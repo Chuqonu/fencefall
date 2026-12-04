@@ -1,24 +1,27 @@
-// A fence bite reports remaining health. fence_hit.ratio is fence hp / max hp
-// after the bite, from 0 to 1. At or below 30% of max, ratio is <= 0.3.
-// Above 30%, ratio is > 0.3. The enemy is planted on the fence. Catalog
-// damage is left alone, and the hero stays on slot 2.
+// Wall damage & hit events across melee v6 enemies:
+// - Melee bites emit wall_hit (aliased to fence_hit in describeFeedback) with exact amount and wall HP ratios.
+// - Wall Immunity stacks block damage cleanly (blockedByImmunity: true) + counterattack.
+// - Emptying wall HP to 0 triggers true defeat with zero free lethal surge cheese.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRun} from '../src/engine.js';
-import {ARENA, DIFFICULTIES, STEP} from '../src/shared.js';
-import {ENEMIES} from '../src/data/enemies.js';
-import {spawnEnemy} from '../src/systems/movement.js';
+import {createRun, prepare, step} from '../src/engine.js';
+import {ARENA, STEP} from '../src/shared.js';
+import {ENEMIES, ENEMY_KINDS} from '../src/data/enemies.js';
+import {getStopY, spawnEnemy} from '../src/systems/movement.js';
 import {updateCombat} from '../src/systems/combat.js';
+import {describeFeedback} from '../src/render/effects.js';
 
-const KINDS = Object.keys(ENEMIES).filter(kind => !ENEMIES[kind].attackRange);
+const MELEE_KINDS = ENEMY_KINDS.filter((kind) => !ENEMIES[kind].range);
 const LOW = 0.3;
 
 function fresh(runId) {
-  return createRun({seed: 830, difficulty: 'normal', runId});
-}
-
-function catalogDamage(state, kind) {
-  return ENEMIES[kind].damage * DIFFICULTIES[state.difficulty].damage;
+  const state = prepare(createRun({seed: 830, difficulty: 'normal', runId}));
+  state.gun.fireTimer = 600;
+  state.fence.flatDr = 0;
+  state.fence.pctDr = 0;
+  state.fence.immunityHits = 0;
+  state.metaStats.wallSkills = [];
+  return state;
 }
 
 function plant(state, kind) {
@@ -26,148 +29,93 @@ function plant(state, kind) {
     x: 180,
     y: ARENA.fenceY,
     hp: 1e7,
-    maxHp: 1e7,
-    driftAmp: 0,
-    driftVelocity: 0,
+    exactStats: true,
   });
+  enemy.y = getStopY(enemy);
+  enemy.attacking = true;
+  enemy.attackTimer = 0;
+  enemy.burrowed = false;
   enemy.driftAmp = 0;
   enemy.driftVelocity = 0;
   return enemy;
 }
 
-function assertHero(state, heroId, label) {
-  const hero = state.slots[2].unit;
-  assert.ok(hero, label);
-  assert.equal(hero.kind, 'hero', label);
-  assert.equal(hero.type, 'hero', label);
-  assert.equal(hero.id, heroId, label);
-  assert.equal(state.slots.filter(slot => slot.unit && slot.unit.kind === 'hero').length, 1, label);
-}
-
 function biteOnce(state) {
   state.events = [];
   updateCombat(state, STEP);
-  const hits = state.events.filter(event => event && event.type === 'fence_hit');
-  assert.equal(hits.length, 1);
-  return hits[0];
+  return state.events.filter((e) => e && e.type === 'wall_hit');
 }
 
-function assertRatio(event, state, label) {
-  const ratio = event.ratio;
-  const expected = state.fence.hp / state.fence.maxHp;
-  assert.equal(typeof ratio, 'number', label);
-  assert.equal(Number.isFinite(ratio), true, label);
-  assert.ok(ratio >= 0 && ratio <= 1, `${label} ratio ${ratio} is outside 0..1`);
-  assert.ok(Math.abs(ratio - expected) <= 1e-12, `${label} ratio ${ratio} vs hp/max ${expected}`);
-  return ratio;
-}
+for (const kind of MELEE_KINDS) {
+  test(`a ${kind} melee attack emits wall_hit and reduces wall HP accurately across high/30%/low bands`, () => {
+    const multiHit = Math.max(1, ENEMIES[kind].special?.multiHit || 1);
 
-for (const kind of KINDS) {
-  test(`a ${kind} bite above 30% fence health reports ratio > 0.3`, () => {
-    const state = fresh(`fence-ratio-high-${kind}`);
-    const heroId = state.slots[2].unit.id;
-    assertHero(state, heroId, kind);
-    const enemy = plant(state, kind);
-    const stopY = ARENA.fenceY - enemy.radius;
-    assert.ok(Math.abs(enemy.y - stopY) <= 1e-6, `${kind} is not on the fence at ${enemy.y}`);
+    // 1) High HP band (> 30%)
+    const highState = fresh(`wall-ratio-high-${kind}`);
+    const enemy = plant(highState, kind);
+    const hitDmg = enemy.damage;
+    const totalDmg = hitDmg * multiHit;
+    const maxHp = highState.fence.maxHp;
+    assert.ok(totalDmg > 0 && totalDmg < maxHp * 0.5, kind);
 
-    const damage = catalogDamage(state, kind);
-    const maxHp = state.fence.maxHp;
-    const startHp = state.fence.hp;
-    assert.equal(enemy.damage, damage, kind);
-    assert.ok(damage > 0 && damage < startHp, kind);
-    assert.ok((startHp - damage) / maxHp > LOW, kind);
+    const highHits = biteOnce(highState);
+    assert.equal(highHits.length, multiHit, kind);
+    assert.equal(highState.fence.hp, maxHp - totalDmg, kind);
+    assert.equal(highState.stats.fenceDamage, totalDmg, kind);
+    assert.ok(highState.fence.hp / maxHp > LOW, kind);
+    for (const ev of highHits) {
+      assert.equal(ev.amount, hitDmg, kind);
+      assert.equal(ev.blockedByImmunity, false, kind);
+      const fb = describeFeedback(ev);
+      assert.equal(fb?.type, 'fence_hit', kind);
+    }
 
-    const event = biteOnce(state);
-    assert.equal(state.fence.hp, startHp - damage, kind);
-    assert.equal(state.fence.maxHp, maxHp, kind);
-    assert.equal(state.stats.fenceDamage, damage, kind);
-    assert.equal(event.damage, damage, kind);
-    assert.equal(enemy.damage, damage, kind);
-    assert.equal(enemy.attackInterval, ENEMIES[kind].attackInterval, kind);
-    const ratio = assertRatio(event, state, kind);
-    assert.ok(ratio > LOW, `${kind} ratio ${ratio}`);
-    assertHero(state, heroId, kind);
-    assert.equal(state.phase, 'playing', kind);
-  });
+    // 2) Landing exactly at 30% wall HP
+    const lineState = fresh(`wall-ratio-line-${kind}`);
+    plant(lineState, kind);
+    const lineHp = Math.round(lineState.fence.maxHp * LOW);
+    lineState.fence.hp = lineHp + totalDmg;
+    const lineHits = biteOnce(lineState);
+    assert.equal(lineHits.length, multiHit, kind);
+    assert.equal(lineState.fence.hp, lineHp, kind);
+    assert.ok(lineState.fence.hp / lineState.fence.maxHp <= LOW + 1e-3, kind);
 
-  test(`a ${kind} bite at 30% fence health reports ratio <= 0.3`, () => {
-    const state = fresh(`fence-ratio-line-${kind}`);
-    const heroId = state.slots[2].unit.id;
-    assertHero(state, heroId, kind);
-    const enemy = plant(state, kind);
-    const stopY = ARENA.fenceY - enemy.radius;
-    assert.ok(Math.abs(enemy.y - stopY) <= 1e-6, `${kind} is not on the fence at ${enemy.y}`);
-
-    const damage = catalogDamage(state, kind);
-    const maxHp = state.fence.maxHp;
-    const line = maxHp * LOW;
-    const startHp = line + damage;
-    assert.equal(enemy.damage, damage, kind);
-    assert.ok(startHp <= maxHp, `${kind} start ${startHp} exceeds max ${maxHp}`);
-    assert.equal(line / maxHp <= LOW, true, kind);
-    state.fence.hp = startHp;
-
-    const event = biteOnce(state);
-    assert.equal(state.fence.hp, line, kind);
-    assert.equal(state.fence.maxHp, maxHp, kind);
-    assert.equal(state.stats.fenceDamage, damage, kind);
-    assert.equal(event.damage, damage, kind);
-    assert.equal(enemy.damage, damage, kind);
-    const ratio = assertRatio(event, state, kind);
-    assert.ok(ratio <= LOW, `${kind} ratio ${ratio}`);
-    assert.ok(state.fence.hp / maxHp <= LOW, kind);
-    assertHero(state, heroId, kind);
-  });
-
-  test(`a ${kind} bite below 30% fence health reports ratio <= 0.3`, () => {
-    const state = fresh(`fence-ratio-low-${kind}`);
-    const heroId = state.slots[2].unit.id;
-    assertHero(state, heroId, kind);
-    const enemy = plant(state, kind);
-
-    const damage = catalogDamage(state, kind);
-    const maxHp = state.fence.maxHp;
-    const startHp = maxHp * LOW;
-    assert.equal(enemy.damage, damage, kind);
-    assert.ok(damage < startHp, kind);
-    state.fence.hp = startHp;
-
-    const event = biteOnce(state);
-    const expectedHp = startHp - damage;
-    assert.equal(state.fence.hp, expectedHp, kind);
-    assert.equal(state.fence.maxHp, maxHp, kind);
-    assert.ok(expectedHp / maxHp < LOW, kind);
-    assert.equal(state.stats.fenceDamage, damage, kind);
-    assert.equal(event.damage, damage, kind);
-    assert.equal(enemy.damage, damage, kind);
-    const ratio = assertRatio(event, state, kind);
-    assert.ok(ratio <= LOW, `${kind} ratio ${ratio}`);
-    assert.ok(ratio < LOW, `${kind} ratio ${ratio} is not under 30%`);
-    assertHero(state, heroId, kind);
+    // 3) Below 30% wall HP
+    const lowState = fresh(`wall-ratio-low-${kind}`);
+    plant(lowState, kind);
+    lowState.fence.hp = lineHp;
+    const lowHits = biteOnce(lowState);
+    assert.equal(lowHits.length, multiHit, kind);
+    assert.equal(lowState.fence.hp, lineHp - totalDmg, kind);
+    assert.ok(lowState.fence.hp / lowState.fence.maxHp < LOW, kind);
   });
 }
 
-test('a bite that empties the fence reports ratio 0', () => {
-  const kind = 'shambler';
-  const state = fresh('fence-ratio-empty');
-  const heroId = state.slots[2].unit.id;
-  assertHero(state, heroId, kind);
-  const enemy = plant(state, kind);
-  const damage = catalogDamage(state, kind);
-  const maxHp = state.fence.maxHp;
-  assert.equal(enemy.damage, damage);
-  assert.ok(damage > 1 && damage < maxHp);
-  state.surge.charges = 0;
+test('wall immunity blocks hits cleanly, counterattacks, and 0 wall HP ends in true defeat', () => {
+  const state = fresh('wall-immunity-and-defeat');
+  state.fence.immunityHits = 1;
+  state.fence.maxImmunityHits = 1;
+  const enemy = plant(state, 'walker');
+  const hpBefore = state.fence.hp;
+  const enemyHpBefore = enemy.hp;
+
+  const blockedHits = biteOnce(state);
+  assert.equal(blockedHits.length, 1);
+  assert.equal(blockedHits[0].amount, 0);
+  assert.equal(blockedHits[0].blockedByImmunity, true);
+  assert.equal(state.fence.hp, hpBefore);
+  assert.equal(state.fence.immunityHits, 0);
+  assert.ok(enemy.hp < enemyHpBefore, 'wall immunity should counterattack the attacker');
+  assert.ok(state.events.some((e) => e.type === 'popup' && e.tag === 'wall_immune'));
+
+  // Lethal hit drops wall to 0 HP -> step transitions straight to defeat (no free surge cheese)
   state.fence.hp = 1;
-
-  const event = biteOnce(state);
+  enemy.attackTimer = 0;
+  const lethalHits = biteOnce(state);
+  assert.equal(lethalHits.length, 1);
   assert.equal(state.fence.hp, 0);
-  assert.equal(state.fence.maxHp, maxHp);
-  assert.equal(state.stats.fenceDamage, 1);
-  assert.equal(event.damage, 1);
-  assert.equal(enemy.damage, damage);
-  const ratio = assertRatio(event, state, kind);
-  assert.equal(ratio, 0);
-  assertHero(state, heroId, kind);
+
+  step(state);
+  assert.equal(state.phase, 'defeat');
+  assert.ok(state.events.some((e) => e.type === 'run_end' && e.outcome === 'defeat' && e.stars === 0));
 });

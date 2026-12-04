@@ -1,22 +1,21 @@
-// Offscreen shots that combat still keeps must remain in a save.
-// The visible field is the 360×640 arena. Storage matches the combat cull
-// window: x in [-100, width + 100], y in [-120, height + 80].
+// Offscreen shots inside storage bounds round-trip cleanly via exportRun/exportSave/importSave,
+// and far-offscreen non-bouncing shots are culled on combat step.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createProfile, createRun} from '../src/engine.js';
-import {ARENA, STEP, createUnit} from '../src/shared.js';
+import {createProfile, createRun, exportRun} from '../src/engine.js';
+import {ARENA, STEP} from '../src/shared.js';
 import {spawnEnemy} from '../src/systems/movement.js';
 import {updateCombat} from '../src/systems/combat.js';
 import {exportSave, importSave, loadRun} from '../src/storage.js';
 
 const STORAGE = {
-  minX: -100,
-  maxX: ARENA.width + 100,
-  minY: -120,
-  maxY: ARENA.height + 80
+  minX: -150,
+  maxX: ARENA.width + 150,
+  minY: -150,
+  maxY: ARENA.height + 150,
 };
 
-// A few pixels past the arena, plus the inclusive storage edges.
+// A few pixels past the arena, plus the inclusive exportRun/storage edges.
 const PLACES = [
   {name: 'just left of the field', x: -4, y: 240},
   {name: 'just right of the field', x: ARENA.width + 4, y: 240},
@@ -25,7 +24,7 @@ const PLACES = [
   {name: 'left storage edge', x: STORAGE.minX, y: 240},
   {name: 'right storage edge', x: STORAGE.maxX, y: 240},
   {name: 'top storage edge', x: 180, y: STORAGE.minY},
-  {name: 'bottom storage edge', x: 180, y: STORAGE.maxY}
+  {name: 'bottom storage edge', x: 180, y: STORAGE.maxY},
 ];
 
 function memoryStorage() {
@@ -39,7 +38,7 @@ function memoryStorage() {
     },
     removeItem(key) {
       data.delete(key);
-    }
+    },
   };
 }
 
@@ -57,17 +56,13 @@ function freshShot(name) {
     seed: 20,
     difficulty: 'normal',
     profile,
-    runId: `projectile-cull-${name.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '')}`
+    runId: `projectile-cull-${name.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '')}`,
   });
-  state.slots[2].unit.cooldown = 600;
-  const slot = state.slots[0];
-  slot.unit = createUnit(state, 'bolt', 1, 'tower');
-  slot.unit.cooldown = 0;
-  spawnEnemy(state, 'shambler', {
-    x: slot.x,
-    y: slot.y - 180,
+  spawnEnemy(state, 'walker', {
+    x: ARENA.heroX,
+    y: ARENA.fenceY - 180,
     damage: 0,
-    attackCooldown: 10
+    attackCooldown: 10,
   });
   updateCombat(state, STEP);
   assert.equal(state.projectiles.length, 1, name);
@@ -90,7 +85,7 @@ test('a projectile just outside the field and inside storage bounds exports and 
     const damage = projectile.damage;
     const life = projectile.life;
 
-    const text = exportSave(profile, state);
+    const text = exportSave(profile, exportRun(state));
     const storage = memoryStorage();
     const imported = importSave(text, storage);
     assert.equal(imported.ok, true, `${place.name}: ${imported.reason}`);
@@ -118,4 +113,15 @@ test('a projectile just outside the field and inside storage bounds exports and 
     );
     assert.equal(imported.run.fence.maxHp, fenceMax, place.name);
   }
+});
+
+test('non-bouncing projectiles that travel well outside the arena are marked expired on combat update', () => {
+  const {state, projectile} = freshShot('out-of-bounds');
+  projectile.x = -50;
+  projectile.y = 240;
+  projectile.vx = -200;
+  projectile.vy = 0;
+  projectile.bouncesLeft = 0;
+  updateCombat(state, STEP);
+  assert.equal(projectile.life, 0);
 });

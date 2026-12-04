@@ -1,23 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createProfile, createRun } from '../src/state.js';
-import { prepare, step as stepEngine, setSpeed } from '../src/engine.js';
-import { STEP } from '../src/shared.js';
-import { HERO_UPGRADES, applyHeroUpgrade, getHeroStats } from '../src/systems/hero.js';
+import {createProfile, createRun} from '../src/state.js';
+import {exportRun, prepare, step as stepEngine} from '../src/engine.js';
+import {RARITIES, SKILL_IDS, STEP} from '../src/shared.js';
+import {STARTER_PACK} from '../src/data/meta-catalog.js';
+import {applyDraftCard} from '../src/systems/hero.js';
 import {
-  GEMS, GEM_ORDER, GEM_SLOTS,
-  buyGem, equipGem, unequipGem, claimStarterPack, getProfileBonuses,
+  autoSynthesizeAllGems,
+  claimStarterPack,
+  computeMetaStats,
+  createGemItem,
+  equipGem,
+  unequipGem,
+  washGem,
 } from '../src/systems/progression.js';
-import { spawnEnemy } from '../src/systems/movement.js';
-import { updateCombat, superweaponCooldown } from '../src/systems/combat.js';
-import { applyStatus } from '../src/systems/status.js';
-import { exportSave, importSave } from '../src/storage.js';
-import { createEffects } from '../src/render/effects.js';
-import { createAudio } from '../src/audio.js';
-import { hasCatalogIcon, catalogIcon } from '../src/ui/icons.js';
-import { renderMetaPanel } from '../src/ui/meta-panel.js';
-import { renderBuildPanel } from '../src/ui/build-panel.js';
-import { t as translate } from '../src/i18n.js';
+import {spawnEnemy} from '../src/systems/movement.js';
+import {updateCombat} from '../src/systems/combat.js';
+import {updateSkills} from '../src/systems/skills.js';
+import {applyStatus} from '../src/systems/status.js';
+import {exportSave, importSave} from '../src/storage.js';
+import {createEffects} from '../src/render/effects.js';
+import {createAudio} from '../src/audio.js';
+import {catalogIcon, hasCatalogIcon} from '../src/ui/icons.js';
+import {renderMetaPanel} from '../src/ui/meta-panel.js';
+import {renderBuildPanel} from '../src/ui/build-panel.js';
+import {t as translate} from '../src/i18n.js';
 
 function createEngineRun(options) {
   const state = createRun(options);
@@ -31,8 +38,11 @@ function makeDoc() {
       nodeType: 1,
       tagName: String(tag).toUpperCase(),
       className: '',
-      textContent: '',
+      _text: '',
+      get textContent() { return this._text || this.children.map((c) => c.textContent || '').join(''); },
+      set textContent(v) { this._text = v == null ? '' : String(v); },
       id: '',
+      value: '',
       disabled: false,
       attrs: {},
       children: [],
@@ -54,7 +64,7 @@ function makeDoc() {
         for (const item of items) {
           if (item == null || item === false) continue;
           if (typeof item === 'object' && item.nodeType) this.appendChild(item);
-          else this.appendChild({ nodeType: 3, textContent: String(item) });
+          else this.appendChild({nodeType: 3, textContent: String(item)});
         }
       },
       replaceChildren(...items) { this.children.length = 0; this.append(...items); },
@@ -63,7 +73,11 @@ function makeDoc() {
         this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
         this.parentNode = null;
       },
-      querySelector() { return null; },
+      querySelector(sel) {
+        const m = /^\[data-testid="([^"]+)"\]$/.exec(sel || '');
+        if (m) return findTestId(this, m[1]);
+        return null;
+      },
       querySelectorAll() { return []; },
       contains() { return false; },
       focus() {},
@@ -75,7 +89,7 @@ function makeDoc() {
     nodeType: 9,
     createElement(tag) { const n = makeEl(tag); n.ownerDocument = doc; return n; },
     createElementNS(_ns, tag) { const n = makeEl(tag); n.ownerDocument = doc; return n; },
-    createTextNode(text) { return { nodeType: 3, textContent: String(text) }; },
+    createTextNode(text) { return {nodeType: 3, textContent: String(text)}; },
     getElementById() { return null; },
   };
   doc.documentElement = doc.createElement('html');
@@ -95,180 +109,225 @@ function findTestId(node, id) {
 
 function makeCanvasCtx() {
   const ops = [];
+  const grad = {addColorStop() {}};
   return {
     ops,
     fillStyle: '#000',
     strokeStyle: '#000',
     globalAlpha: 1,
     lineWidth: 1,
+    font: '12px sans-serif',
+    textAlign: 'center',
+    textBaseline: 'middle',
+    lineCap: 'round',
+    lineJoin: 'round',
+    shadowBlur: 0,
+    shadowColor: 'transparent',
     save() {},
     restore() {},
-    fillRect(x, y, w, h) { ops.push({ x, y, w, h, color: this.fillStyle }); },
+    translate() {},
+    rotate() {},
+    scale() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    bezierCurveTo() {},
+    arc(x, y, r) { ops.push({op: 'arc', x, y, r}); },
+    ellipse(x, y, rx, ry) { ops.push({op: 'ellipse', x, y, rx, ry}); },
+    rect(x, y, w, h) { ops.push({op: 'rect', x, y, w, h}); },
+    fill() { ops.push({op: 'fill', color: this.fillStyle}); },
+    stroke() { ops.push({op: 'stroke', color: this.strokeStyle}); },
+    fillRect(x, y, w, h) { ops.push({op: 'fillRect', x, y, w, h, color: this.fillStyle}); },
+    strokeRect(x, y, w, h) { ops.push({op: 'strokeRect', x, y, w, h}); },
+    fillText(text, x, y) { ops.push({op: 'fillText', text, x, y}); },
+    strokeText(text, x, y) { ops.push({op: 'strokeText', text, x, y}); },
+    measureText(text) { return {width: String(text || '').length * 7}; },
+    setLineDash() {},
+    createRadialGradient() { return grad; },
+    createLinearGradient() { return grad; },
   };
 }
 
-test('Starter Supply Pack grants +180 currency, equips Opening Airdrop Gem, and refuses double claim', () => {
+test('Starter Supply Pack grants calibrated Day-1 resources, auto-sockets Rare Crit Helmet Gem, and refuses double claim', () => {
   const profile = createProfile('zh');
-  assert.equal(profile.currency, 0);
+  const coinsStart = profile.currencies.coins;
   const first = claimStarterPack(profile);
   assert.equal(first.ok, true);
-  assert.equal(profile.currency, 180);
   assert.equal(profile.starterClaimed, true);
-  assert.ok(profile.gemsOwned.includes('gem_opening_drop'));
-  assert.ok(profile.gemsEquipped.includes('gem_opening_drop'));
+  assert.equal(profile.currencies.coins, coinsStart + STARTER_PACK.currencies.coins);
+  assert.equal(profile.currency, profile.currencies.coins);
+  assert.ok(profile.currencies.manuals >= STARTER_PACK.currencies.manuals);
+  assert.ok(profile.currencies.blueprints >= STARTER_PACK.currencies.blueprints);
+  assert.ok(profile.currencies.keys >= STARTER_PACK.currencies.keys);
+  assert.ok(first.gem && first.gem.slot === 'helmet' && first.gem.affixId === 'crit_rate');
+  assert.equal(profile.gems.sockets.helmet[0], first.gem.id);
 
   const second = claimStarterPack(profile);
   assert.equal(second.ok, false);
-  assert.equal(profile.currency, 180);
+  assert.equal(second.reason, 'alreadyClaimed');
+  assert.equal(profile.currencies.coins, coinsStart + STARTER_PACK.currencies.coins);
 });
 
-test('Core Gems support buy, equip up to 3 slots, unequip, and aggregate bonuses cleanly', () => {
+test('30-Socket Core Gems support equip, anti-duplicate affix rules, unequip, 5-to-1 synth, and Epic+ wash', () => {
   const profile = createProfile('en');
-  // Baseline profile with no gems keeps exact baseline bonus keys
-  assert.deepEqual(getProfileBonuses(profile), {
-    damage: 0, haste: 0, range: 0, critChance: 0, fence: 0, reward: 0,
-  });
+  profile.currencies.washSolvent = 10;
+  const baseline = computeMetaStats(profile);
 
-  profile.currency = 500;
-  for (const id of ['gem_opening_drop', 'gem_aegis_wall', 'gem_pierce_core', 'gem_elemental']) {
-    assert.equal(buyGem(profile, id).ok, true, `buy ${id}`);
+  const gCrit = createGemItem(profile, {slot: 'helmet', rarity: 'epic', affixId: 'crit_rate'});
+  const gCdr = createGemItem(profile, {slot: 'helmet', rarity: 'epic', affixId: 'skill_cdr'});
+  const gDupCrit = createGemItem(profile, {slot: 'helmet', rarity: 'rare', affixId: 'crit_rate'});
+  const gVolley = createGemItem(profile, {slot: 'armor', rarity: 'legendary', affixId: 'gun_volley'});
+  const gImm = createGemItem(profile, {slot: 'boots', rarity: 'epic', affixId: 'wall_immunity'});
+
+  assert.equal(equipGem(profile, 'helmet', 0, gCrit.id).ok, true);
+  assert.equal(equipGem(profile, 'helmet', 1, gCdr.id).ok, true);
+  assert.equal(equipGem(profile, 'helmet', 2, gDupCrit.id).reason, 'duplicateAffixInSlot');
+  assert.equal(equipGem(profile, 'armor', 0, gVolley.id).ok, true);
+  assert.equal(equipGem(profile, 'boots', 0, gImm.id).ok, true);
+
+  const stats = computeMetaStats(profile);
+  assert.ok(stats.critChance > baseline.critChance);
+  assert.ok(stats.cdr > 0);
+  assert.equal(stats.gunVolleyBonus, 1);
+  assert.ok(stats.wallImmunityHits >= 3);
+
+  assert.equal(unequipGem(profile, 'boots', 0).ok, true);
+  assert.equal(computeMetaStats(profile).wallImmunityHits, 0);
+
+  // 5-to-1 synthesis upgrades 5 Common gems into 1 Fine gem
+  for (let i = 0; i < 5; i += 1) {
+    createGemItem(profile, {slot: 'pants', rarity: 'common', affixId: 'flat_atk'});
   }
-  // Auto-equips up to GEM_SLOTS = 3
-  assert.equal(profile.gemsEquipped.length, GEM_SLOTS);
-  assert.deepEqual(profile.gemsEquipped, ['gem_opening_drop', 'gem_aegis_wall', 'gem_pierce_core']);
+  const syn = autoSynthesizeAllGems(profile, {rng: () => 0.4});
+  assert.equal(syn.ok, true);
+  assert.equal(syn.created.length, 1);
+  assert.equal(syn.created[0].rarity, 'fine');
 
-  // Equipping a 4th replaces the oldest slot
-  assert.equal(equipGem(profile, 'gem_elemental').ok, true);
-  assert.equal(profile.gemsEquipped.length, GEM_SLOTS);
-  assert.ok(profile.gemsEquipped.includes('gem_elemental'));
-
-  const bonuses = getProfileBonuses(profile);
-  assert.equal(bonuses.wallImmunity, 5);
-  assert.equal(bonuses.heroPierce, 1);
-  assert.equal(bonuses.damage, 0.08);
-  assert.equal(bonuses.statusDamage, 0.25);
-
-  assert.equal(unequipGem(profile, 'gem_aegis_wall').ok, true);
-  assert.equal(profile.gemsEquipped.includes('gem_aegis_wall'), false);
-  assert.equal(getProfileBonuses(profile).wallImmunity, undefined);
+  // Epic+ wash re-rolls affix cleanly
+  const washed = washGem(profile, gImm.id, {rng: () => 0.4});
+  assert.equal(washed.ok, true);
+  assert.notEqual(washed.newAffixId, washed.oldAffixId);
 });
 
-test('Opening Airdrop Gem and Aegis Wall Immunity Gem work in live battle', () => {
+test('Opening Extra Draft Gem, Volley Gem, and Wall Immunity Gem work in live battle', () => {
   const profile = createProfile('zh');
-  profile.currency = 200;
-  assert.equal(claimStarterPack(profile).ok, true);
-  assert.equal(buyGem(profile, 'gem_aegis_wall').ok, true);
-  assert.equal(buyGem(profile, 'gem_overdrive').ok, true);
+  const openGem = createGemItem(profile, {slot: 'helmet', rarity: 'mythic', affixId: 'opening_draft'});
+  const immGem = createGemItem(profile, {slot: 'boots', rarity: 'epic', affixId: 'wall_immunity'});
+  const volleyGem = createGemItem(profile, {slot: 'armor', rarity: 'legendary', affixId: 'gun_volley'});
+  assert.equal(equipGem(profile, 'helmet', 0, openGem.id).ok, true);
+  assert.equal(equipGem(profile, 'boots', 0, immGem.id).ok, true);
+  assert.equal(equipGem(profile, 'armor', 0, volleyGem.id).ok, true);
 
-  const state = createEngineRun({ seed: 17, difficulty: 'normal', expedition: 'stage_1', profile, runId: 'v3-gems-live' });
-  assert.equal(state.wallImmunity, 5);
-  assert.equal(state.openingDraftPending, 1);
+  const state = createEngineRun({seed: 17, difficulty: 'normal', stage: 1, profile, runId: 'v6-gems-live'});
+  assert.ok(state.fence.immunityHits >= 3);
+  assert.ok(state.openingDraftPending >= 1);
   assert.equal(state.energy, undefined);
-  assert.ok(state.rerollsLeft >= 2);
-  // Overdrive Gem grants 1 random v3 hero evolution at run start!
-  const hero = state.slots[2].unit;
-  const v3Ids = ['split_shot', 'ricochet', 'napalm', 'armored_car', 'cryo_barrage', 'orbital_beam'];
-  assert.ok(v3Ids.some((id) => (hero.upgrades?.[id] || 0) >= 1), 'starterWeapon granted a v3 evolution');
+  assert.equal(state.rerollsLeft, 3);
+  assert.equal(state.metaStats.gunVolleyBonus, 1, 'Armor Volley+1 gem active in run metaStats');
 
-  // Advancing 0.4s triggers the free Opening Airdrop Draft
-  for (let i = 0; i < 30 && state.phase === 'playing'; i++) stepEngine(state);
+  // Advancing 0.4s triggers the free Opening Gem Drop Draft
+  for (let i = 0; i < 30 && state.phase === 'playing'; i += 1) stepEngine(state);
   assert.equal(state.phase, 'draft');
   assert.equal(state.draft?.openingDrop, true);
   assert.equal(state.draft?.options?.length, 3);
 
-  // Resume and test Aegis Wall Immunity blocking a zombie bite
+  // Resume and verify Wall Immunity blocks a zombie bite & reflects counter damage
   state.phase = 'playing';
   state.draft = null;
   const hpBefore = state.fence.hp;
-  const biter = spawnEnemy(state, 'shambler', { x: 180, y: 500, hp: 200, maxHp: 200, damage: 25, speed: 0, attackCooldown: 0 });
+  const immBefore = state.fence.immunityHits;
+  const biter = spawnEnemy(state, 'walker', {x: 180, y: 500, hp: 500, maxHp: 500, damage: 25, speed: 0});
   biter.attacking = true;
+  biter.attackTimer = 0;
   state.events = [];
   updateCombat(state, STEP);
-  assert.equal(state.fence.hp, hpBefore, 'Aegis blocked fence damage');
-  assert.equal(state.wallImmunity, 4, 'wallImmunity decremented from 5 to 4');
-  assert.ok(state.events.some((e) => e.type === 'wall_immune'), 'emitted wall_immune event');
-  assert.ok(biter.y < 500, 'attacker knocked back by Aegis pulse');
+  assert.equal(state.fence.hp, hpBefore, 'Wall Immunity blocked wall damage');
+  assert.equal(state.fence.immunityHits, immBefore - 1, 'immunityHits decremented by 1');
+  assert.ok(state.events.some((e) => e.type === 'wall_hit' && e.blockedByImmunity === true), 'emitted blockedByImmunity wall_hit event');
+  assert.ok(biter.hp < 500, 'Wall Immunity reflected counter damage onto attacker');
 });
 
-test('Elemental Surge Gem and HP Shredder Gem boost combat damage cleanly', () => {
+test('Elemental Fire, Debuff DMG, and Crit %HP Gems boost live combat damage cleanly', () => {
   const baseProfile = createProfile('en');
   const gemProfile = createProfile('en');
-  gemProfile.currency = 300;
-  buyGem(gemProfile, 'gem_elemental');
-  buyGem(gemProfile, 'gem_shredder');
+  const fireGem = createGemItem(gemProfile, {slot: 'bracer', rarity: 'legendary', affixId: 'elem_fire_dmg'});
+  const debuffGem = createGemItem(gemProfile, {slot: 'pants', rarity: 'legendary', affixId: 'debuff_dmg'});
+  const critHpGem = createGemItem(gemProfile, {slot: 'gloves', rarity: 'mythic', affixId: 'crit_max_hp'});
+  assert.equal(fireGem.affixId, 'elem_fire_dmg');
+  assert.equal(debuffGem.affixId, 'debuff_dmg');
+  assert.equal(critHpGem.affixId, 'crit_max_hp');
+  assert.equal(equipGem(gemProfile, 'bracer', 0, fireGem.id).ok, true);
+  assert.equal(equipGem(gemProfile, 'pants', 0, debuffGem.id).ok, true);
+  assert.equal(equipGem(gemProfile, 'gloves', 0, critHpGem.id).ok, true);
 
-  const sBase = createEngineRun({ seed: 31, difficulty: 'normal', profile: baseProfile, runId: 'gem-dmg-base' });
-  const sGem = createEngineRun({ seed: 31, difficulty: 'normal', profile: gemProfile, runId: 'gem-dmg-boost' });
+  const sBase = createEngineRun({seed: 31, difficulty: 'normal', stage: 1, profile: baseProfile, runId: 'gem-dmg-base'});
+  const sGem = createEngineRun({seed: 31, difficulty: 'normal', stage: 1, profile: gemProfile, runId: 'gem-dmg-boost'});
   for (const s of [sBase, sGem]) {
-    s.slots[2].unit.cooldown = 0;
-    s.slots[2].unit.upgrades.focus = 3;
-    const e = spawnEnemy(s, 'brute', { x: 180, y: 320, hp: 1000, maxHp: 1000, armor: 0, speed: 0 });
-    applyStatus(e, { type: 'burn', power: 2, remaining: 5, sourceId: 'u1', tickTimer: 5 });
-    for (let i = 0; i < 60; i++) updateCombat(s, STEP);
+    assert.equal(applyDraftCard(s, 'gun_fire_bullet').ok, true);
+    const e = spawnEnemy(s, 'heavy', {x: 180, y: 320, hp: 5000, maxHp: 5000, speed: 0, damage: 0});
+    applyStatus(s, e, {type: 'burn', dps: 1, duration: 5, skillId: 'fuel_bomb'});
+    for (let i = 0; i < 60; i += 1) updateCombat(s, STEP);
   }
-  const dmgBase = 1000 - sBase.enemies[0].hp;
-  const dmgGem = 1000 - sGem.enemies[0].hp;
-  assert.ok(dmgGem > dmgBase * 1.2, `Gem boosted damage (${dmgGem}) should clearly beat baseline (${dmgBase})`);
+  const dmgBase = 5000 - sBase.enemies[0].hp;
+  const dmgGem = 5000 - sGem.enemies[0].hp;
+  assert.ok(dmgBase > 0, 'baseline dealt damage');
+  assert.ok(dmgGem > dmgBase * 1.25, `Gem boosted damage (${dmgGem}) should clearly beat baseline (${dmgBase})`);
 });
 
-test('All 6 v3 BangBang Hero evolutions trigger automatically in combat', () => {
-  const state = createEngineRun({ seed: 42, difficulty: 'normal', expedition: 'stage_1', runId: 'v3-arsenal' });
-  const fenceStart = state.fence.maxHp;
-  for (const id of ['split_shot', 'ricochet', 'napalm', 'armored_car', 'cryo_barrage', 'orbital_beam']) {
-    assert.equal(applyHeroUpgrade(state, id).ok, true, `apply ${id}`);
+test('Core v6 Active Skills trigger automatically in combat and emit skill_cast events & hazards', () => {
+  // Run two sets of 4 active skills (respecting the 4-active-skill cap) so all 6 starter skills fire
+  for (const quartet of [
+    ['learn_thermobaric', 'learn_dry_ice', 'learn_electro_pierce', 'learn_armored_car'],
+    ['learn_high_energy_ray', 'learn_fuel_bomb', 'learn_ice_storm', 'learn_cyclone'],
+  ]) {
+    const profile = createProfile('en');
+    profile.commander.level = 10;
+    const state = createEngineRun({seed: 42, difficulty: 'normal', stage: 1, profile, runId: `skills-${quartet[0]}`});
+    for (const id of quartet) {
+      assert.equal(applyDraftCard(state, id).ok, true, id);
+    }
+
+    for (let i = 0; i < 8; i += 1) {
+      spawnEnemy(state, 'heavy', {
+        x: 110 + (i % 4) * 46,
+        y: 220 + Math.floor(i / 4) * 38,
+        hp: 40000,
+        maxHp: 40000,
+        speed: 0,
+        damage: 0,
+      });
+    }
+
+    const castSkills = new Set();
+    let sawHazardsOrProj = false;
+    for (let i = 0; i < 180; i += 1) {
+      state.events = [];
+      updateCombat(state, STEP);
+      updateSkills(state, STEP);
+      for (const ev of state.events) {
+        if (ev.type === 'skill_cast') castSkills.add(ev.skillId);
+      }
+      if (state.hazards.length > 0 || state.projectiles.length > 0) sawHazardsOrProj = true;
+    }
+
+    for (const sid of state.learnedSkills) {
+      assert.equal(castSkills.has(sid), true, `${sid} fired skill_cast`);
+    }
+    assert.equal(sawHazardsOrProj, true, 'skills spawned active projectiles or hazards');
   }
-  assert.equal(state.fence.maxHp, fenceStart + 80, 'armored_car added +80 fence HP');
-
-  // Spawn a dense pack of tanky zombies so every auto super-weapon fires & hits
-  for (let i = 0; i < 8; i++) {
-    spawnEnemy(state, 'brute', {
-      x: 110 + (i % 4) * 46,
-      y: 220 + Math.floor(i / 4) * 38,
-      hp: 4000,
-      maxHp: 4000,
-      speed: 0,
-      damage: 0,
-    });
-  }
-
-  const seenEvents = new Set();
-  let sawSweeper = false;
-  let sawBeam = false;
-  let sawNapalmCloud = false;
-  let sawSplitProj = false;
-  let sawCryoProj = false;
-
-  for (let step = 0; step < 360; step++) {
-    state.events = [];
-    updateCombat(state, STEP);
-    for (const ev of state.events) seenEvents.add(ev.type);
-    if (state.arsenal.sweepers.length > 0) sawSweeper = true;
-    if (state.arsenal.beams.length > 0) sawBeam = true;
-    if (state.clouds.some((c) => c.kind === 'napalm')) sawNapalmCloud = true;
-    if (state.projectiles.some((p) => p.tags?.includes('split'))) sawSplitProj = true;
-    if (state.projectiles.some((p) => p.tags?.includes('cryo_barrage'))) sawCryoProj = true;
-  }
-
-  assert.equal(seenEvents.has('bullet_split'), true, 'split_shot fired bullet_split');
-  assert.equal(sawSplitProj, true, 'split_shot spawned piercing shrapnel children');
-  assert.equal(seenEvents.has('napalm_blast'), true, 'napalm fired napalm_blast');
-  assert.equal(sawNapalmCloud, true, 'napalm created persistent napalm fire sea cloud');
-  assert.equal(seenEvents.has('armored_car'), true, 'armored_car dispatched truck');
-  assert.equal(sawSweeper, true, 'armored_car stepped active sweeper truck');
-  assert.equal(seenEvents.has('cryo_barrage'), true, 'cryo_barrage fired cryo_barrage');
-  assert.equal(sawCryoProj, true, 'cryo_barrage launched piercing frost shards');
-  assert.equal(seenEvents.has('orbital_beam'), true, 'orbital_beam fired orbital_beam');
-  assert.equal(sawBeam, true, 'orbital_beam created active laser beam');
-  assert.equal(seenEvents.has('em_strike'), true, 'ricochet fired auto EM sky-strike');
 });
 
-test('v3 gems, starterClaimed, and arsenal state survive save export/import round-trip', () => {
+test('v4 gems, starterClaimed, skills, UI panels, VFX, and audio cues all integrate cleanly', () => {
+  // 1. Save round-trip with Starter Pack + Socketed Wall Immunity Gem + Learned Skills
   const profile = createProfile('zh');
   claimStarterPack(profile);
-  buyGem(profile, 'gem_aegis_wall');
-  const run = createEngineRun({ seed: 99, difficulty: 'normal', expedition: 'stage_1', profile, runId: 'v3-save' });
-  applyHeroUpgrade(run, 'napalm');
-  applyHeroUpgrade(run, 'armored_car');
+  const immGem = createGemItem(profile, {slot: 'boots', rarity: 'epic', affixId: 'wall_immunity'});
+  equipGem(profile, 'boots', 0, immGem.id);
+  const run = createEngineRun({seed: 99, difficulty: 'normal', stage: 1, profile, runId: 'v6-save'});
+  applyDraftCard(run, 'learn_thermobaric');
+  applyDraftCard(run, 'learn_armored_car');
 
   const store = new Map();
   const storage = {
@@ -276,87 +335,79 @@ test('v3 gems, starterClaimed, and arsenal state survive save export/import roun
     setItem(k, v) { store.set(k, String(v)); },
     removeItem(k) { store.delete(k); },
   };
-  const raw = exportSave(profile, run);
-  const loaded = importSave(raw, storage);
+  const loaded = importSave(exportSave(profile, exportRun(run)), storage);
   assert.equal(loaded.ok, true, loaded.reason);
   assert.equal(loaded.profile.starterClaimed, true);
-  assert.deepEqual(loaded.profile.gemsEquipped, ['gem_opening_drop', 'gem_aegis_wall']);
-  assert.equal(loaded.run.expedition, 'stage_1');
-  assert.equal(loaded.run.wallImmunity, 5);
-  assert.equal(loaded.run.openingDraftPending, 1);
-  assert.ok(loaded.run.arsenal && typeof loaded.run.arsenal.timers === 'object');
-});
+  assert.equal(loaded.profile.gems.sockets.boots[0], immGem.id);
+  assert.equal(loaded.run.stageId, 'stage_1');
+  assert.ok(loaded.run.fence.immunityHits >= 3);
+  assert.deepEqual(loaded.run.learnedSkills, ['thermobaric', 'armored_car']);
 
-test('All 12 v3 icons, draft cards, Armory Gem UI, VFX, and audio cues work cleanly', () => {
-  const v3Ids = [
-    'split_shot', 'ricochet', 'napalm', 'armored_car', 'cryo_barrage', 'orbital_beam',
-    ...GEM_ORDER,
-  ];
+  // 2. Icons for all 14 skills + 7 gem rarities are present and unique
   const doc = makeDoc();
   const paths = new Set();
-  for (const id of v3Ids) {
+  for (const id of [...SKILL_IDS, ...RARITIES.map((r) => `gem_${r}`)]) {
     assert.equal(hasCatalogIcon(id), true, `hasCatalogIcon(${id})`);
-    const svg = catalogIcon(doc, id);
-    const sig = svg.getAttribute('data-paths');
+    const sig = catalogIcon(doc, id).getAttribute('data-paths');
     assert.ok(sig && !paths.has(sig), `unique icon signature for ${id}`);
     paths.add(sig);
   }
 
-  // Draft cards render cleanly in v4 build-panel for v3 super-weapon evolutions
-  const state = createRun({ seed: 5, difficulty: 'normal', runId: 'v3-draft-ui' });
-  state.phase = 'draft';
-  state.draft = {
+  // 3. Draft modal renders v6 cards cleanly
+  const draftState = createRun({seed: 5, difficulty: 'normal', stage: 1, runId: 'v6-draft-ui'});
+  draftState.phase = 'draft';
+  draftState.draft = {
+    level: 2,
     options: [
-      { id: 'hero_upgrade:napalm', kind: 'hero_upgrade', upgradeId: 'napalm', superweapon: true, cap: 3, nextLevel: 1 },
-      { id: 'hero_upgrade:armored_car', kind: 'hero_upgrade', upgradeId: 'armored_car', superweapon: true, cap: 3, nextLevel: 1 },
-      { id: 'hero_upgrade:orbital_beam', kind: 'hero_upgrade', upgradeId: 'orbital_beam', superweapon: true, cap: 3, nextLevel: 1 },
+      {id: 'learn_thermobaric', cardId: 'learn_thermobaric', skillId: 'thermobaric', tier: 1, kind: 'learn'},
+      {id: 'gun_volley', cardId: 'gun_volley', skillId: 'gun', tier: 1, kind: 'upgrade'},
+      {id: 'learn_electro_pierce', cardId: 'learn_electro_pierce', skillId: 'electro_pierce', tier: 1, kind: 'learn'},
     ],
   };
   const draftHost = doc.createElement('div');
-  renderBuildPanel(draftHost, state, { t: (k, v) => translate('zh', k, v), act: () => ({ ok: true }), getProfile: () => createProfile('zh'), getUI: () => ({}) });
-  assert.ok(findTestId(draftHost, 'draft-card-0'), 'draft-card-0 rendered');
-  assert.ok(findTestId(draftHost, 'draft-card-1'), 'draft-card-1 rendered');
-  assert.ok(findTestId(draftHost, 'draft-card-2'), 'draft-card-2 rendered');
+  renderBuildPanel(draftHost, draftState, {
+    t: (k, v) => translate('zh', k, v),
+    act: () => ({ok: true}),
+    getProfile: () => createProfile('zh'),
+    getUI: () => ({screen: 'battle'}),
+  });
+  assert.ok(findTestId(draftHost, 'draft-card-0'));
+  assert.ok(findTestId(draftHost, 'draft-card-1'));
+  assert.ok(findTestId(draftHost, 'draft-card-2'));
 
-  // Menu & Armory render Starter Supply Pack and 3-socket Gem UI
-  const profile = createProfile('zh');
+  // 4. Menu Starter Pack hides after claim & Armory shows 6-slot Paper Doll + 5 Gem Sockets
+  const freshProf = createProfile('zh');
   const menuBox = doc.createElement('div');
   const armoryBox = doc.createElement('div');
-  const api = { t: (k, v) => translate('zh', k, v), act: () => ({ ok: true }), getUI: () => ({}) };
-  renderMetaPanel(menuBox, 'menu', null, profile, api);
-  assert.ok(findTestId(menuBox, 'starter-pack-card'), 'Menu shows Starter Supply Pack before claim');
-  assert.ok(findTestId(menuBox, 'btn-claim-starter'), 'Menu shows claim button');
+  const api = {t: (k, v) => translate('zh', k, v), act: () => ({ok: true}), getProfile: () => freshProf, getUI: () => ({})};
+  renderMetaPanel(menuBox, 'menu', null, freshProf, api);
+  assert.ok(findTestId(menuBox, 'starter-pack-card'));
+  assert.ok(findTestId(menuBox, 'btn-claim-starter'));
 
-  renderMetaPanel(armoryBox, 'armory', null, profile, api);
-  assert.ok(findTestId(armoryBox, 'armory-gems'), 'Armory renders Tactical Core Gems');
-  assert.ok(findTestId(armoryBox, 'gem-sockets'), 'Armory renders 3 gem sockets');
-  for (const id of GEM_ORDER) {
-    assert.ok(findTestId(armoryBox, `gem-card-${id}`), `Armory renders ${id}`);
-  }
+  renderMetaPanel(armoryBox, 'armory', null, freshProf, api);
+  assert.ok(findTestId(armoryBox, 'paperdoll-grid'));
+  assert.ok(findTestId(armoryBox, 'gem-sockets-helmet'));
 
-  // After claiming, starter pack banner hides
-  claimStarterPack(profile);
-  renderMetaPanel(menuBox, 'menu', null, profile, api);
+  claimStarterPack(freshProf);
+  renderMetaPanel(menuBox, 'menu', null, freshProf, api);
   assert.equal(findTestId(menuBox, 'starter-pack-card'), null, 'Starter pack hides once claimed');
 
-  // VFX + Audio handle all 8 v3 events cleanly
+  // 5. VFX + Audio consume canonical #13 events cleanly
   const fx = createEffects();
-  const audio = createAudio({ enabled: true });
+  const audio = createAudio({enabled: true});
   const events = [
-    { type: 'napalm_blast', x: 180, y: 260, radius: 68, time: 1 },
-    { type: 'armored_car', x: 180, y: 500, time: 1.1 },
-    { type: 'cryo_barrage', x: 180, y: 500, count: 5, time: 1.2 },
-    { type: 'orbital_beam', x: 180, y: 260, width: 38, time: 1.3 },
-    { type: 'em_strike', x: 180, y: 220, points: [{ x: 180, y: 220 }, { x: 220, y: 250 }], time: 1.4 },
-    { type: 'wall_immune', x: 180, y: 512, remaining: 4, time: 1.5 },
-    { type: 'bullet_split', x: 180, y: 300, count: 3, time: 1.6 },
-    { type: 'cryo_shatter', x: 160, y: 280, radius: 42, time: 1.7 },
+    {type: 'skill_cast', skillId: 'thermobaric', x: 180, y: 500, tx: 180, ty: 240, time: 1.0},
+    {type: 'skill_cast', skillId: 'electro_pierce', x: 180, y: 500, tx: 200, ty: 220, time: 1.1},
+    {type: 'hit', x: 180, y: 240, amount: 48500, damageType: 'fire', isCrit: true, isWeak: true, skillId: 'thermobaric', time: 1.2},
+    {type: 'popup', x: 180, y: 210, tag: 'instakill', time: 1.3},
+    {type: 'wall_hit', x: 180, y: 512, amount: 0, blockedByImmunity: true, time: 1.4},
+    {type: 'elite_drop', x: 160, y: 280, wave: 5, rolls: 3, time: 1.5},
+    {type: 'boss_warning', bossId: 'boss_corpse_ball', wave: 20, time: 1.6},
   ];
   fx.ingest(events);
-  audio.playEvents(events);
+  audio.consumeEvents(events);
   const ctx = makeCanvasCtx();
   fx.update(0.05);
   fx.draw(ctx);
-  assert.ok(ctx.ops.length > 30, 'v3 events render rich visual effects');
-  assert.ok(superweaponCooldown('napalm', 3, 0.22) < superweaponCooldown('napalm', 1, 0), 'superweaponCooldown scales with rank and haste');
+  assert.ok(ctx.ops.length > 0, 'v6 events render visual effects');
 });

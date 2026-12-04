@@ -5,6 +5,8 @@
     "src/boot.js",
     "src/data/enemies.js",
     "src/data/expeditions.js",
+    "src/data/meta-catalog.js",
+    "src/data/skills.js",
     "src/data/towers.js",
     "src/engine.js",
     "src/i18n.js",
@@ -21,6 +23,7 @@
     "src/systems/hero.js",
     "src/systems/movement.js",
     "src/systems/progression.js",
+    "src/systems/skills.js",
     "src/systems/status.js",
     "src/systems/waves.js",
     "src/ui/build-panel.js",
@@ -41,8 +44,8 @@
     "css": "dist/static/assets/app.css"
   },
   "bytes": {
-    "standalone": 849594,
-    "script": 809188,
-    "css": 39682
+    "standalone": 1337547,
+    "script": 1290090,
+    "css": 46733
   }
 }

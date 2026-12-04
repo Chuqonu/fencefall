@@ -7,12 +7,13 @@ import {advance, createRun, setSpeed, step} from '../src/engine.js';
 import {t} from '../src/i18n.js';
 import {STEP} from '../src/shared.js';
 
-const SPEEDS = [1, 1.5, 3];
+const SPEEDS = [1, 1.5, 2, 3];
 const SEED = 1516;
 const FRAMES = 120;
 
 function fresh(speed) {
   const state = createRun({seed: SEED, runId: `speed-ratio-${speed}`, difficulty: 'normal'});
+  state.nextDraftXp = 1e9;
   setSpeed(state, speed);
   assert.equal(state.speed, speed);
   return state;
@@ -28,20 +29,21 @@ function countsOf(runs) {
   return runs.map(state => state.tick).join(':');
 }
 
-test('the same duration consumes fixed steps at 1x, 1.5x, and 3x in the ratio 2:3:6', () => {
+test('the same duration consumes fixed steps at 1x, 1.5x, 2x, and 3x in the ratio 2:3:4:6', () => {
   assert.equal(STEP, 1 / 60);
 
   const runs = SPEEDS.map(speed => play(speed, FRAMES));
   const ticks = runs.map(state => state.tick);
-  const [one, mid, triple] = ticks;
-  const expected = [FRAMES * 2 / 2, FRAMES * 3 / 2, FRAMES * 6 / 2];
+  const [one, mid, dbl, triple] = ticks;
+  const expected = [FRAMES * 2 / 2, FRAMES * 3 / 2, FRAMES * 4 / 2, FRAMES * 6 / 2];
 
   assert.deepEqual(
     ticks,
     expected,
-    `speeds 1, 1.5, 3 consumed ${countsOf(runs)} steps over ${FRAMES} frames; expected ${expected.join(':')} (2:3:6)`,
+    `speeds 1, 1.5, 2, 3 consumed ${countsOf(runs)} steps over ${FRAMES} frames; expected ${expected.join(':')} (2:3:4:6)`,
   );
   assert.equal(one * 3, mid * 2, `1x:1.5x was ${one}:${mid}`);
+  assert.equal(one * 2, dbl, `1x:2x was ${one}:${dbl}`);
   assert.equal(one * 6, triple * 2, `1x:3x was ${one}:${triple}`);
   assert.equal(mid * 2, triple, `1.5x:3x was ${mid}:${triple}`);
 
@@ -59,12 +61,13 @@ test('the same duration consumes fixed steps at 1x, 1.5x, and 3x in the ratio 2:
     );
   }
 
-  const [slow, between, fast] = runs;
+  const [slow, between, twice, fast] = runs;
   assert.ok(Math.abs(between.time / slow.time - 1.5) < 1e-9, `1.5x sim time ${between.time} vs 1x ${slow.time}`);
+  assert.ok(Math.abs(twice.time / slow.time - 2) < 1e-9, `2x sim time ${twice.time} vs 1x ${slow.time}`);
   assert.ok(Math.abs(fast.time / slow.time - 3) < 1e-9, `3x sim time ${fast.time} vs 1x ${slow.time}`);
 });
 
-test('1.5x advances by the shared STEP, including a two-frame duration of exactly 2:3:6', () => {
+test('1.5x and 2x advance by the shared STEP, including a two-frame duration of exactly 2:3:4:6', () => {
   for (const speed of SPEEDS) {
     const state = fresh(speed);
     const before = state.time;
@@ -85,8 +88,8 @@ test('1.5x advances by the shared STEP, including a two-frame duration of exactl
   const onceTicks = once.map(state => state.tick);
   assert.deepEqual(
     onceTicks,
-    [12, 18, 36],
-    `one ${slice}s advance consumed ${onceTicks.join(':')}; expected 12:18:36`,
+    [12, 18, 24, 36],
+    `one ${slice}s advance consumed ${onceTicks.join(':')}; expected 12:18:24:36`,
   );
   for (const state of once) {
     assert.equal(state.accumulator, 0, `${state.speed}x accumulator ${state.accumulator}`);
@@ -97,11 +100,10 @@ test('1.5x advances by the shared STEP, including a two-frame duration of exactl
   }
 
   const twoFrames = SPEEDS.map(speed => play(speed, 2).tick);
-  assert.deepEqual(twoFrames, [2, 3, 6], `two frames consumed ${twoFrames.join(':')}; expected 2:3:6`);
+  assert.deepEqual(twoFrames, [2, 3, 4, 6], `two frames consumed ${twoFrames.join(':')}; expected 2:3:4:6`);
 });
 
 test('10x spends the same STEP ten times faster than 1x', () => {
-  // 36 frames is 6 sim seconds at 10x, the same playing stretch the 3x sample uses.
   const frames = 36;
   const slow = play(1, frames);
   const fast = play(10, frames);
@@ -128,23 +130,18 @@ test('10x spends the same STEP ten times faster than 1x', () => {
   assert.equal(play(10, 2).tick, 20);
 });
 
-test('help text allows 10× and still names 1×, 1.5×, and 3×', () => {
-  for (const key of ['helpSpeed', 'speedHint', 'bad-speed', 'speed10']) {
-    const en = t('en', key);
+test('v6 battle HUD speed labels cover 1×, 2×, 3× in both languages without forbidden characters', () => {
+  assert.equal(t('en', 'speed'), 'Speed');
+  assert.equal(t('zh', 'speed'), '倍速');
+  assert.equal(t('en', 'speed1'), '1×');
+  assert.equal(t('zh', 'speed1'), '1×');
+  assert.equal(t('en', 'speed2'), '2×');
+  assert.equal(t('zh', 'speed2'), '2×');
+  assert.equal(t('en', 'speed3'), '3×');
+  assert.equal(t('zh', 'speed3'), '3×');
+  for (const key of ['speed', 'speed1', 'speed2', 'speed3', 'helpOverview', 'helpDraft', 'helpFence']) {
     const zh = t('zh', key);
-    for (const text of [en, zh]) {
-      assert.match(text, /10/);
-      assert.equal(text.includes('篱'), false, `${key} ${text}`);
-    }
-    if (key !== 'speed10') {
-      assert.match(en, /1\.5×/);
-      assert.match(en, /3×/);
-      assert.match(zh, /1\.5×/);
-      assert.match(zh, /3×/);
-    }
+    assert.ok(zh && zh !== key, `missing zh key ${key}`);
+    assert.equal(zh.includes('篱'), false, `${key} ${zh}`);
   }
-  assert.equal(t('en', 'speed10'), '10×');
-  assert.equal(t('zh', 'speed10'), '10×');
-  assert.equal(t('en', 'ariaSpeed10'), 'Set speed to 10×');
-  assert.equal(t('zh', 'ariaSpeed10'), '速度设为 10×');
 });

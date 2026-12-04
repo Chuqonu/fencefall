@@ -1,4 +1,4 @@
-// Coming back to a hidden fight must resume from the short fight-row button.
+// Coming back to a hidden fight must resume cleanly from the battle HUD pause/resume button or Space.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createController} from '../src/boot.js';
@@ -25,7 +25,8 @@ function makeNode(tag) {
     dataset: {},
     style: {
       width: '',
-      setProperty(name, value) { this[name] = value; }
+      setProperty(name, value) { this[name] = value; },
+      removeProperty(name) { delete this[name]; },
     },
     classList: {
       toggle(name, force) {
@@ -90,6 +91,11 @@ function makeNode(tag) {
     emit(type, event) {
       for (const fn of listeners.get(type) || []) fn(event);
     },
+    querySelector(selector) {
+      const match = /^\[data-testid="([^"]+)"\]$/.exec(selector || '');
+      if (match) return findByTestId(node, match[1]);
+      return null;
+    },
     closest(selector) {
       let current = node;
       while (current) {
@@ -108,6 +114,7 @@ function makeNode(tag) {
       return false;
     },
     setPointerCapture() {},
+    releasePointerCapture() {},
     remove() {
       if (!node.parent) return;
       node.parent.children = node.parent.children.filter(child => child !== node);
@@ -125,6 +132,8 @@ function installDocument() {
     documentElement,
     title: '',
     createElement(tag) { return makeNode(tag); },
+    createElementNS(_ns, tag) { return makeNode(tag); },
+    createTextNode(text) { return {nodeType: 3, textContent: String(text)}; },
     addEventListener(type, fn) {
       if (type === 'keydown') keys.push(fn);
       documentElement.addEventListener(type, fn);
@@ -198,18 +207,17 @@ function pressResume(root) {
   shell.emit('click', {target: button});
 }
 
-test('a hidden fight shows a short Resume button and one tap starts the clock', async () => {
+test('a hidden fight switches the pause button to resume and one tap starts the clock', async () => {
   const fight = await heldFight('en', {paused: false});
   try {
     const button = findByTestId(fight.root, 'btn-pause');
     assert.equal(button.disabled, false);
-    assert.equal(button.textContent, 'Resume');
     assert.equal(button.getAttribute('data-action'), 'resume');
-    assert.equal(button.textContent.includes('hidden'), false);
+    assert.equal(button.dataset.iconKey, 'play');
     assert.equal(findByTestId(fight.root, 'hud-phase').textContent, 'Paused');
-    assert.equal(findByTestId(fight.root, 'btn-speed-1').textContent, '1×');
-    assert.equal(findByTestId(fight.root, 'btn-speed-10').textContent, '10×');
-    assert.equal(findByTestId(fight.root, 'btn-fight-menu').textContent, 'Menu');
+    assert.equal(findByTestId(fight.root, 'hud-phase').hidden, false);
+    assert.equal(findByTestId(fight.root, 'btn-speed-cycle').textContent, '1×');
+    assert.ok(findByTestId(fight.root, 'btn-fight-menu'));
 
     pressResume(fight.root);
     assert.equal(fight.state.hiddenPaused, false);
@@ -217,22 +225,24 @@ test('a hidden fight shows a short Resume button and one tap starts the clock', 
     advance(fight.state, 0.5);
     assert.ok(fight.state.tick > fight.tick);
     fight.shell.render();
-    assert.equal(findByTestId(fight.root, 'btn-pause').textContent, 'Pause');
     assert.equal(findByTestId(fight.root, 'btn-pause').getAttribute('data-action'), 'pause');
+    assert.equal(findByTestId(fight.root, 'btn-pause').dataset.iconKey, 'pause');
+    assert.equal(findByTestId(fight.root, 'hud-phase').hidden, true);
   } finally {
     fight.close();
   }
 });
 
-test('a hidden fight in Chinese uses the short resume label', async () => {
+test('a hidden fight in Chinese shows the short paused badge and resume action', async () => {
   const fight = await heldFight('zh', {paused: false});
   try {
     const button = findByTestId(fight.root, 'btn-pause');
     assert.equal(button.disabled, false);
-    assert.equal(button.textContent, '继续');
-    assert.equal(button.textContent.includes('页面已隐藏'), false);
+    assert.equal(button.getAttribute('data-action'), 'resume');
+    assert.equal(button.dataset.iconKey, 'play');
     assert.equal(findByTestId(fight.root, 'hud-phase').textContent, '已暂停');
-    assert.equal(findByTestId(fight.root, 'btn-fight-menu').textContent, '菜单');
+    assert.equal(findByTestId(fight.root, 'hud-phase').textContent.includes('页面已隐藏'), false);
+    assert.ok(findByTestId(fight.root, 'btn-fight-menu'));
   } finally {
     fight.close();
   }
@@ -241,7 +251,7 @@ test('a hidden fight in Chinese uses the short resume label', async () => {
 test('one Resume tap starts a fight that was paused and then hidden', async () => {
   const fight = await heldFight('en', {paused: true});
   try {
-    assert.equal(findByTestId(fight.root, 'btn-pause').textContent, 'Resume');
+    assert.equal(findByTestId(fight.root, 'btn-pause').getAttribute('data-action'), 'resume');
     pressResume(fight.root);
     assert.equal(fight.state.hiddenPaused, false);
     assert.equal(fight.state.paused, false);

@@ -1,15 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {advance, createRun, setSpeed} from '../src/engine.js';
+import {advance, createProfile, createRun, setSpeed} from '../src/engine.js';
 import {STEP} from '../src/shared.js';
 
 const FRAME = 1 / 60;
 const WALL_CAP = 0.25;
 const GAP = 8;
 const SEED = 16016;
+const FIXED_PROFILE = createProfile('en', {nowMs: 1700000000000});
 
 function fresh(id, speed) {
-  const state = createRun({seed: SEED, runId: id, difficulty: 'normal'});
+  const state = createRun({seed: SEED, runId: id, difficulty: 'normal', profile: FIXED_PROFILE});
+  state.nextDraftXp = 1e9;
   setSpeed(state, speed);
   return state;
 }
@@ -28,7 +30,7 @@ function withoutSpeed(state) {
 
 test('advancing with a large gap, then pausing, does not apply that gap after resume', () => {
   for (const flag of ['paused', 'hiddenPaused']) {
-    for (const speed of [1, 3, 10]) {
+    for (const speed of [1, 2, 3, 10]) {
       const subject = fresh(`${flag}-${speed}`, speed);
       advance(subject, STEP * 0.6);
       assert.equal(subject.phase, 'playing');
@@ -85,7 +87,7 @@ test('advancing with a large gap, then pausing, does not apply that gap after re
   }
 });
 
-test('1x and 3x spend the same fixed steps for the same simulation time', () => {
+test('1x, 2x, 3x, and 10x spend the same fixed steps for the same simulation time', () => {
   const simSeconds = 4;
   function run(speed) {
     const state = fresh(`steps-${speed}`, speed);
@@ -95,23 +97,30 @@ test('1x and 3x spend the same fixed steps for the same simulation time', () => 
   }
 
   const one = run(1);
+  const dbl = run(2);
   const triple = run(3);
   const ten = run(10);
   assert.equal(one.speed, 1);
+  assert.equal(dbl.speed, 2);
   assert.equal(triple.speed, 3);
   assert.equal(ten.speed, 10);
   assert.equal(one.phase, 'playing');
+  assert.equal(dbl.phase, 'playing');
   assert.equal(triple.phase, 'playing');
   assert.equal(ten.phase, 'playing');
+  assert.equal(one.tick, dbl.tick);
   assert.equal(one.tick, triple.tick);
   assert.equal(one.tick, ten.tick);
   assert.equal(one.tick, simSeconds * 60);
   assert.equal(one.accumulator, 0);
+  assert.equal(dbl.accumulator, 0);
   assert.equal(triple.accumulator, 0);
   assert.equal(ten.accumulator, 0);
+  assert.ok(Math.abs(one.time - dbl.time) < 1e-9);
   assert.ok(Math.abs(one.time - triple.time) < 1e-9);
   assert.ok(Math.abs(one.time - ten.time) < 1e-9);
   assert.ok(Math.abs(one.time - simSeconds) < 1e-6);
+  assert.deepEqual(withoutSpeed(one), withoutSpeed(dbl));
   assert.deepEqual(withoutSpeed(one), withoutSpeed(triple));
   assert.deepEqual(withoutSpeed(one), withoutSpeed(ten));
 });

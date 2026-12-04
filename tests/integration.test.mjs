@@ -1,36 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DIFFICULTIES} from '../src/shared.js';
 import {advance, applyProfileBonuses, createRun, integrationInfo, prepare, setSpeed, simulate, step, takeEvents} from '../src/engine.js';
+import {computeMetaStats} from '../src/systems/progression.js';
 import {ACTIONS, createController} from '../src/boot.js';
 
-test('profile bonuses apply once and ignore corrupt fence values', () => {
+test('metaStats bonuses apply once and preserve uncapped high-stage wall HP', () => {
   const state = createRun({runId:'bonus', difficulty:'normal'});
-  const before = state.fence.maxHp;
-  applyProfileBonuses(state, {fence:40, damage:0.1, haste:-5, range:12, critChance:0.05, reward:0.2});
+  applyProfileBonuses(state, {baseAtk: 240, wallMaxHp: 5000, critChance: 0.12, critDamage: 1.8, cdr: 0.1, gunDmgPct: 0.2, elemDmg: {}});
   assert.equal(state.initialized, true);
-  assert.equal(state.fence.maxHp, before + 40);
-  assert.equal(state.fence.hp, before + 40);
-  assert.equal(state.systems.integration.bonuses.damage, 0.1);
-  applyProfileBonuses(state, {fence:40});
-  assert.equal(state.fence.maxHp, before + 40);
-  const corrupt = createRun({runId:'corrupt'});
-  applyProfileBonuses(corrupt, {fence:5000});
-  assert.equal(corrupt.fence.maxHp, DIFFICULTIES.normal.fence);
-  assert.equal(corrupt.initialized, true);
+  assert.equal(state.fence.maxHp, 5000);
+  assert.equal(state.fence.hp, 5000);
+  assert.equal(state.metaStats.baseAtk, 240);
+  // Once initialized, subsequent bonus calls do not overwrite state
+  applyProfileBonuses(state, {baseAtk: 9999, wallMaxHp: 99999});
+  assert.equal(state.fence.maxHp, 5000);
+  assert.equal(state.metaStats.baseAtk, 240);
 });
 
-test('fixed steps match across 1x and 3x and pause drops banked time', () => {
+test('fixed steps match across 1x, 2x, and 3x and pause drops banked time', () => {
   const slow = createRun({seed:11, runId:'slow'});
+  const dbl = createRun({seed:11, runId:'dbl'});
   const fast = createRun({seed:11, runId:'fast'});
+  slow.nextDraftXp = 1e9;
+  dbl.nextDraftXp = 1e9;
+  fast.nextDraftXp = 1e9;
   setSpeed(slow, 1);
+  setSpeed(dbl, 2);
   setSpeed(fast, 3);
   for (let frame = 0; frame < 60; frame += 1) advance(slow, 1 / 60);
+  for (let frame = 0; frame < 30; frame += 1) advance(dbl, 1 / 60);
   for (let frame = 0; frame < 20; frame += 1) advance(fast, 1 / 60);
+  assert.equal(slow.tick, dbl.tick);
   assert.equal(slow.tick, fast.tick);
   assert.equal(slow.phase, fast.phase);
   assert.ok(Math.abs(slow.time - fast.time) < 1e-6);
-  if (!integrationInfo().present.waves) assert.equal(slow.tick, 60);
   const paused = createRun({runId:'hold'});
   advance(paused, 1 / 60);
   paused.paused = true;
@@ -43,7 +46,7 @@ test('fixed steps match across 1x and 3x and pause drops banked time', () => {
   assert.equal(paused.tick, 1);
 });
 
-test('defeat and victory are terminal and do not invent a result without waves', () => {
+test('defeat and victory are terminal and emit terminal events once', () => {
   const lost = createRun({runId:'lost'});
   prepare(lost);
   lost.fence.hp = 0;
@@ -56,40 +59,40 @@ test('defeat and victory are terminal and do not invent a result without waves',
   assert.equal(lost.tick, tick);
   assert.equal(takeEvents(lost).length, 0);
 
-  const idle = createRun({runId:'idle'});
-  simulate(idle, 2);
-  if (!integrationInfo().present.waves) {
-    assert.equal(idle.phase, 'playing');
-    assert.equal(idle.tick, 120);
-    assert.equal(idle.fence.hp, DIFFICULTIES.normal.fence);
-  }
-
-  if (!integrationInfo().present.waves) {
-    const won = createRun({runId:'won'});
-    prepare(won);
-    won.director.done = true;
-    step(won);
-    assert.equal(won.phase, 'victory');
-    assert.equal(takeEvents(won).filter(event => event.type === 'victory').length, 1);
-  }
+  const won = createRun({runId:'won'});
+  prepare(won);
+  won.director.done = true;
+  won.director.queue = [];
+  won.enemies = [];
+  step(won);
+  assert.equal(won.phase, 'victory');
+  assert.equal(takeEvents(won).filter(event => event.type === 'victory').length, 1);
+  const wonTick = won.tick;
+  step(won);
+  assert.equal(won.tick, wonTick);
+  assert.equal(takeEvents(won).length, 0);
 });
 
-test('controller actions obey planning rules without pretending missing modules succeeded', async () => {
+test('controller actions obey v6 planning, speed, aim, and snapshot rules', async () => {
   const api = await createController();
   const info = api.integration();
-  assert.equal(typeof info.engine.present.combat, 'boolean');
+  assert.equal(info.engine.contract, 4);
+  assert.equal(info.engine.present.combat, true);
+  assert.equal(info.engine.present.skills, true);
   const fresh = api.act('chooseDraft', {index:0});
   assert.equal(fresh.ok, false);
   api.act('start', {difficulty:'easy', seed:5, runId:'controller'});
   const state = api.getState();
+  const expectedWallHp = Math.round(computeMetaStats(api.getProfile()).wallMaxHp);
   assert.equal(state.slots.filter(slot => slot.unit).length, 1);
   assert.equal(state.slots[2].unit.kind, 'hero');
-  assert.equal(state.fence.maxHp, DIFFICULTIES.easy.fence);
+  assert.equal(state.fence.maxHp, expectedWallHp);
+  assert.ok(state.fence.maxHp >= 1000);
   assert.equal(state.initialized, true);
   const currency = state.profileSnapshot.currency;
-  api.getProfile().currency = 50;
+  assert.equal(currency, 100);
+  api.getProfile().currency = 500;
   assert.equal(state.profileSnapshot.currency, currency);
-  assert.equal(state.profileSnapshot.currency, 0);
   const tick = state.tick;
   const rng = state.rng;
   const nextId = state.nextId;
@@ -118,17 +121,23 @@ test('controller actions obey planning rules without pretending missing modules 
   assert.equal(state.slots[6].unit, null);
   assert.equal(api.act('setTargeting', {index:2, mode:'strongest'}).ok, true);
   assert.equal(state.slots[2].unit.targeting, 'strongest');
-  assert.equal(state.slots[2].unit.kind, 'hero');
-  const speed = api.act('speed', {value:2});
-  assert.equal(speed.ok, false);
+  assert.equal(state.hero.targeting, 'strongest');
+  assert.equal(api.act('manualAim', {active:true, x:220, y:180}).ok, true);
+  assert.equal(state.manualAim.active, true);
+  assert.equal(state.manualAim.x, 220);
+  assert.equal(state.manualAim.y, 180);
+  // v6 permitted speeds: [1, 1.5, 2, 3, 10]
+  assert.equal(api.act('speed', {value:4}).ok, false);
   assert.equal(state.speed, 1);
+  assert.equal(api.act('speed', {value:2}).ok, true);
+  assert.equal(state.speed, 2);
   assert.equal(api.act('speed', {value:3}).ok, true);
   assert.equal(state.speed, 3);
   assert.equal(api.act('speed', {value:1.5}).ok, true);
   assert.equal(state.speed, 1.5);
   assert.equal(api.act('speed', {value:10}).ok, true);
   assert.equal(state.speed, 10);
-  assert.equal(api.act('speed', {value:2}).ok, false);
+  assert.equal(api.act('speed', {value:99}).ok, false);
   assert.equal(state.speed, 10);
   state.hiddenPaused = true;
   state.paused = true;
@@ -141,15 +150,6 @@ test('controller actions obey planning rules without pretending missing modules 
   assert.equal(state.runId, 'controller');
   advance(state, 1);
   assert.equal(state.tick, running);
-  if (!info.engine.present.drafts) assert.equal(api.act('chooseDraft', {index:0}).reason, 'bad-phase');
-  if (!info.modules.progression) {
-    assert.equal(api.act('buyEquipment', {id:'missing'}).reason, 'unavailable');
-    api.act('abandon');
-    assert.equal(state.phase, 'defeat');
-    assert.equal(state.settlement, null);
-    assert.equal(api.getProfile().currency, 50);
-    assert.equal(api.getUI().screen, 'results');
-  }
   for (const action of ACTIONS) {
     const outcome = api.act(action, {});
     assert.equal(typeof outcome.ok, 'boolean');

@@ -1,206 +1,673 @@
-// Headless players use the same engine, legal planning actions and fixed simulation clock as the UI.
-import {getRecipe} from '../src/data/recipes.js';
-import {exportSave,importSave} from '../src/storage.js';
-import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
-import {availableParallelism} from 'node:os';
-import {mkdirSync,writeFileSync} from 'node:fs';
-import {createRun,createProfile,prepare,step,takeEvents} from '../src/engine.js';
-import {chooseDraft,placePending,rerollDraft} from '../src/systems/drafts.js';
-import {deployFieldUnit} from '../src/systems/field.js';
-import {mergeUnits,previewMerge} from '../src/systems/merges.js';
-import {setTargeting} from '../src/systems/combat.js';
-import {EXPEDITION_ORDER} from '../src/data/expeditions.js';
+// Headless 200-Stage Balance Verifier for Fencefall v6 (1:1 《向僵尸开炮》).
+// Uses the exact same engine, legal draft/reroll/roulette actions, meta-progression APIs,
+// and 60Hz fixed simulation clock as the browser UI.
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { availableParallelism } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import {
+  createProfile,
+  createRun,
+  prepare,
+  step,
+  takeEvents,
+  exportRun,
+  chooseDraft,
+  rerollDraft,
+  claimEliteRoulette,
+} from '../src/engine.js';
+import {
+  claimStarterPack,
+  computeMetaStats,
+  createGearItem,
+  equipGearItem,
+  createGemItem,
+  equipGem,
+  reinforceGearSlot,
+  upgradeSkill,
+  upgradeBastion,
+  openSupplyCrate,
+} from '../src/systems/progression.js';
+import { exportSave, importSave } from '../src/storage.js';
+import { getStageSpec } from '../src/data/expeditions.js';
+import { GEAR_SLOTS, SKILL_IDS } from '../src/shared.js';
 
-const tactics=['aggressive','hybrid_econ','control'];
-const byPolicy={
-  aggressive:['fire','lightning','bolt','poison','frost','support'],
-  hybrid_econ:['fire','poison','lightning','frost','bolt','support'],
-  control:['frost','lightning','fire','support','bolt','poison'],
-  mono:['fire','lightning','bolt','frost','support','poison'],
-  solo:['bolt','fire','lightning','frost','poison','support']
-};
-function deploy(state,policy) {
-  if (['random','solo'].includes(policy)) return;
-  const hero=state.slots[2].unit;
-  if (state.kills>=30) {
-    // A developed gun can thin the front or switch to the elite its allies are struggling with.
-    const share=hero.kills/state.kills;
-    const mode=share>0.34?'strongest':share<0.25?'weakest':'foremost';
-    if (mode!==hero.targeting) setTargeting(state,2,mode);
+const MILESTONE_STAGES = [1, 5, 10, 15, 20, 35, 40, 45, 50, 100, 150, 200];
+
+function buildProfile(spec) {
+  if (spec.kind === 'fresh') {
+    return createProfile();
   }
-  const walls=[7,6,8,5,9];
-  const order=policy==='control' ? [['flare',2],['spikes',1],['spikes',3]] : [['spikes',2],['flare',1],['spikes',3]];
-  for (const [kind,i] of [...walls.map(i=>['bulwark',i]),...order,['spikes',0],['spikes',4]]) {
-    if (!state.fieldSlots[i].unit) deployFieldUnit(state,kind,i);
+  if (spec.kind === 'starter_raw') {
+    const p = createProfile();
+    claimStarterPack(p);
+    return p;
   }
-}
-function merge(state,policy) {
-  if (policy==='solo'||policy==='random') return;
-  let best=null;
-  for (const to of state.slots) for (const from of state.slots) {
-    const a=from.unit,b=to.unit;
-    if (!a || !b || a.kind==='hero'||b.kind==='hero'||from===to || a.rank!==b.rank) continue;
-    if (policy==='mono' && a.type!==b.type) continue;
-    const result=previewMerge(state,from.index,to.index);
-    if (!result.ok) continue;
-    const priority=3*result.result.rank + (result.result.kind==='hybrid'?2:0) + (to.row===0?1:0);
-    if (!best || priority>best.priority) best={from,to,priority};
-  }
-  if (best) mergeUnits(state,best.from.index,best.to.index);
-}
-function pick(state,policy,random) {
-  const cards=state.draft.options;
-  if (policy==='random') return Math.floor(random()*cards.length);
-  const units=state.slots.map(s=>s.unit).filter(Boolean),hero=units.find(u=>u.kind==='hero');
-  const upgrades=['volley','shrapnel','pierce','strike','cadence','focus','frostbite','bastion'];
-  const attack=units.filter(u=>u.kind!=='hero'&&u.type!=='harvest');
-  function score(c) {
-    if (c.kind==='hero_upgrade') {
-      const base=policy==='solo'?100: (attack.length>0 && (hero.kills/Math.max(1,state.kills)<0.20 || (state.draftLevel%3===0 && hero.kills/state.kills<0.27)) ? 17 : 3);
-      return base + (8-upgrades.indexOf(c.upgradeId))*0.6;
-    }
-    if (policy==='solo') return -99;
-    if (c.type==='harvest') return policy==='hybrid_econ' && !units.some(u=>u.type==='harvest') && state.draftLevel<=6 ? 35 : -1;
-    const matches=attack.filter(u=>u.rank===1 && (u.type===c.type || u.kind==='hybrid' && previewParent(u,c.type)));
-    return 13-byPolicy[policy].indexOf(c.type)*0.9+Math.min(matches.length,1)*4;
-  }
-  return cards.map((c,i)=>({i,s:score(c)})).sort((a,b)=>b.s-a.s)[0].i;
-}
-function previewParent(u,type) {return getRecipe(u.type)?.parents.includes(type);}
-function plan(state,policy,random) {
-  let i=pick(state,policy,random);
-  if (policy!=='solo' && policy!=='random' && state.energy>=100 && state.draft.options[i].kind==='tower' &&
-      !['fire','lightning','frost','harvest'].includes(state.draft.options[i].type) && rerollDraft(state).ok) i=pick(state,policy,random);
-  if (policy==='solo' && state.draft.options[i].kind!=='hero_upgrade') {
-    // Solo restriction: decline an all-tower offer; no resources or units are granted.
-    state.draft=null; state.phase='playing'; return;
-  }
-  if (!chooseDraft(state,i).ok) throw Error('invalid policy choice');
-  if (state.phase==='placing') {
-    const type=state.pendingUnit.unit.type;
-    const slots=state.slots.filter(s=>!s.unit);
-    const order=type==='harvest'?[7,6,8,5,9,1,3,0,4]:[1,3,0,4,7,6,8,5,9];
-    const slot=policy==='random'?slots[Math.floor(random()*slots.length)] : order.map(i=>slots.find(s=>s.index===i)).find(Boolean);
-    const index=slot?.index ?? state.slots.find(s=>s.unit?.kind!=='hero').index;
-    if (!placePending(state,index,{replace:!slot}).ok) throw Error('invalid policy placement');
-    if (policy==='control' && type!=='harvest') setTargeting(state,index,'priority');
-  }
-  merge(state,policy);
-}
-function median(nums) {
-  const a=[...nums].sort((x,y)=>x-y), n=a.length;
-  return n ? (a[(n-1)>>1]+a[n>>1])/2 : 0;
-}
-function play({difficulty,policy,seed,expedition='watch',gear=false,checkSave=false}) {
-  const profile=createProfile();
-  if (gear) {
-    profile.equipped={weapon:'prism_lens',charm:'runner_charm',armor:'surge_capacitor'};
-    profile.equipmentOwned=Object.values(profile.equipped);
-    profile.permanent={damage:4,haste:4,vitality:4,economy:4};
-  }
-  const s=createRun({difficulty,seed,expedition,profile,runId:'sim-'+seed});prepare(s);
-  let rng=seed,heroKills=0,noPressure=0,stalledTime=0,emptyTime=0,firstDraft=null;
-  const random=()=>((rng=(Math.imul(1664525,rng)+1013904223)>>>0)/4294967296);
-  const live=[];
-  while (s.phase==='playing' || s.phase==='draft') {
-    if (s.time>650) throw Error('timed out '+JSON.stringify({difficulty,policy,seed,expedition}));
-    if (s.phase==='draft') { firstDraft??=s.time; plan(s,policy,random); }
-    if (s.tick%60===0) deploy(s,policy);
-    const wasOccupied=s.enemies.some(e=>e.hp>0 && !e.dead);
-    const damage=s.stats.damage, fence=s.fence.hp;
-    step(s);
-    const occupied=wasOccupied || s.enemies.some(e=>e.hp>0 && !e.dead);
-    if (!occupied) emptyTime+=1/60;
-    if (!occupied || s.stats.damage-damage>1e-9 || fence-s.fence.hp>1e-9) noPressure=0;
-    else if ((noPressure+=1/60)>3) stalledTime+=1/60;
-    for (const e of takeEvents(s)) if (e.type==='kill') {
-      if (e.towerType==='hero') heroKills++;
-    }
-    if (checkSave && s.tick%3600===0) {
-      const data=new Map();
-      const store={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
-      const imported=importSave(exportSave(profile,s),store);
-      if (!imported.ok) throw Error('Invalid live checkpoint at '+s.time+': '+imported.reason);
-    }
-    if (s.tick%60===0) {
-      const count=s.enemies.filter(e=>e.hp>0 && e.y>=0 && e.y<=512).length;
-      live.push(count);
-    }
-  }
-  return {difficulty,policy,seed,expedition,gear,result:s.phase,time:+s.time.toFixed(2),drafts:s.draftLevel,firstDraft,
-    median:median(live),peak:Math.max(...live),empty:emptyTime/s.time,stalled:Number(stalledTime>20),stalledTime,
-    heroShare:heroKills/Math.max(1,s.kills),kills:s.kills,merges:s.stats.merges,wave:s.wave,hp:s.fence.hp};
-}
-if (!isMainThread) {
-  for (const job of workerData) parentPort.postMessage(play(job));
-} else {
-  const args={};
-  const argv=process.argv.slice(2);
-  for (let i=0;i<argv.length;i++) {
-    const [key,inline]=argv[i].replace(/^--?/,'').split('=');
-    args[key]=inline ?? (argv[i+1] && !argv[i+1].startsWith('-') ? argv[++i] : true);
-  }
-  args.difficulty??=args.difficulties;
-  args.policy??=args.policies;
-  if ('help' in args || 'h' in args) {
-    console.log('node scripts/balance.mjs [--seed-count=10 | --seeds=11,42,73] [--difficulty=normal] [--policy=control] [--quick=1] [--output=name] [--verify]');
-    process.exit(0);
-  }
-  const verify='verify' in args;
-  const seeds=args.seeds ? String(args.seeds).split(',').map(Number) : Array.from({length:Number(args['seed-count']??10)},(_,i)=>11+31*i);
-  const count=seeds.length;
-  if (seeds.some(s=>!Number.isInteger(s)) || new Set(seeds).size!==count) throw Error('Provide distinct integer seeds.');
-  if (!Number.isInteger(count) || count<1 || (verify && (count<5 || args.quick || args.policy || args.difficulty))) throw Error('Verification requires the full matrix and at least five seeds.');
-  const jobs=[];
-  for (const seed of seeds) {
-    for (const difficulty of (args.difficulty?.split(',')||['easy','normal','hard','nightmare'])) {
-      const policies=args.policy?.split(',').map(p=>p==='greedy'?'aggressive':p)||(difficulty==='normal'?[...tactics,'random','solo','mono']:tactics);
-      for (const policy of policies) {
-        jobs.push({difficulty,policy,seed,checkSave:verify && seed===seeds[0] && policy==='control' && difficulty==='normal'});
-        if (difficulty==='hard' && !args.quick) jobs.push({difficulty,policy,seed,gear:true});
+  if (spec.kind === 'starter_spent') {
+    const p = createProfile();
+    claimStarterPack(p);
+    // Spend all starter pack resources realistically before attempting higher stages
+    for (const slot of GEAR_SLOTS) reinforceGearSlot(p, slot);
+    upgradeSkill(p, 'gun');
+    upgradeSkill(p, 'thermobaric');
+    upgradeBastion(p);
+    openSupplyCrate(p, 'ordinary', 1, { currency: 'keys' });
+    openSupplyCrate(p, 'ordinary', 1, { currency: 'keys' });
+    const used = Object.fromEntries(GEAR_SLOTS.map((s) => [s, 0]));
+    for (const g of p.gems.bag) {
+      if (used[g.slot] < 5) {
+        const res = equipGem(p, g.slot, used[g.slot], g.id);
+        if (res.ok) used[g.slot] += 1;
       }
     }
-    if (!args.quick) for (const expedition of EXPEDITION_ORDER.slice(1)) for (const policy of ['aggressive','control']) jobs.push({difficulty:'normal',policy,seed,expedition});
+    return p;
   }
-  const rows=[], threads=Math.min(8,availableParallelism(),jobs.length);
-  await Promise.all(Array.from({length:threads},(_,i)=>new Promise((resolve,reject)=>{
-    const worker=new Worker(new URL(import.meta.url),{workerData:jobs.filter((_,j)=>j%threads===i)});
-    worker.on('message',row=>rows.push(row));worker.on('error',reject);worker.on('exit',code=>code?reject(Error('worker '+code)):resolve());
-  })));
-  rows.sort((a,b)=>a.expedition.localeCompare(b.expedition)||a.difficulty.localeCompare(b.difficulty)||a.policy.localeCompare(b.policy)||a.seed-b.seed||a.gear-b.gear);
-  mkdirSync('artifacts',{recursive:true});
-  writeFileSync(args.out || 'artifacts/'+(args.output||'balance')+'.json',JSON.stringify(rows,null,2));
-  const groups=new Map();
-  for (const row of rows) {
-    const key=[row.expedition,row.difficulty,row.policy,row.gear?'geared':'base'].join('/');
-    if (!groups.has(key)) groups.set(key,[]);
-    groups.get(key).push(row);
+  // Era-progressed profile built strictly via authentic progression APIs
+  const p = createProfile();
+  p.commander.level = spec.cmdLv;
+  p.bastion.level = spec.bastionLv;
+  for (const slot of GEAR_SLOTS) {
+    p.gear.slotLevels[slot] = spec.slotLv;
+    const item = createGearItem(p, { slot, tier: spec.gearTier, rarity: spec.rarity });
+    equipGearItem(p, item.id);
   }
-  for (const [key,r] of groups) {
-    const wins=r.filter(x=>x.result==='victory');
-    console.log(key,wins.length+'/'+r.length,'wins',r.map(x=>[x.seed,x.time,x.drafts,x.median,x.peak,(100*x.heroShare).toFixed(1),x.stalled].join(':')).join(' '));
+  for (const id of SKILL_IDS) {
+    p.skills[id] = id === 'gun' ? Math.min(30, spec.gunLv ?? spec.skillLv) : spec.skillLv;
   }
-  if (verify) {
-    const main=rows.filter(r=>r.expedition==='watch');
-    const normal=main.filter(r=>r.difficulty==='normal' && tactics.includes(r.policy));
-    const victories=normal.filter(r=>r.result==='victory');
-    const rate=rs=>rs.filter(r=>r.result==='victory').length/rs.length;
-    const gates=[];
-    const gate=(ok,label)=>{gates.push(Boolean(ok));console.log(ok?'PASS':'FAIL',label);};
-    const within=(x,lo,hi)=>x>=lo && x<=hi;
-    gate(victories.length>0 && victories.every(r=>within(r.time,390,500) && within(r.drafts,22,32)),'Normal winning duration and drafts');
-    gate(normal.every(r=>r.median>=8 && r.peak>=25 && r.empty<0.08),'Normal density and empty fraction');
-    gate(rows.every(r=>r.stalled===0),'No combat-stalled alerts');
-    gate(victories.every(r=>within(r.heroShare,.20,.42)),'Hero share in every Normal victory');
-    for (const policy of tactics) gate(within(rate(normal.filter(r=>r.policy===policy)),.70,.85),policy+' Normal 70–85%');
-    for (const [difficulty,lo,hi] of [['easy',.9,1],['normal',.6,.85],['hard',.2,.5],['nightmare',0,.15]]) {
-      gate(within(rate(main.filter(r=>r.difficulty===difficulty && !r.gear && tactics.includes(r.policy))),lo,hi),difficulty+' baseline rate');
+  if (spec.extraSkills) {
+    for (const [id, lv] of Object.entries(spec.extraSkills)) {
+      p.skills[id] = lv;
     }
-    gate(rate(main.filter(r=>r.difficulty==='hard' && r.gear))>=.7,'Hard equipped');
-    gate(rate(main.filter(r=>r.policy==='solo'))===0,'Solo always loses');
-    gate(rate(main.filter(r=>r.policy==='random'))<=.2,'Random win rate');
-    gate(rate(normal.filter(r=>r.policy==='hybrid_econ'))>=rate(main.filter(r=>r.policy==='mono')),'Hybrid versus single-type merges');
-    for (const id of EXPEDITION_ORDER.slice(1)) gate(rows.some(r=>r.expedition===id && r.result==='victory'),id+' Normal clear');
-    if (gates.includes(false)) process.exitCode=1;
+  }
+  const used = Object.fromEntries(GEAR_SLOTS.map((s) => [s, 0]));
+  for (const [slot, affixId, rarity] of spec.gems || []) {
+    const gem = createGemItem(p, { slot, rarity, affixId });
+    if (gem && used[slot] < 5) {
+      const res = equipGem(p, slot, used[slot], gem.id);
+      if (res.ok) used[slot] += 1;
+    }
+  }
+  return p;
+}
+
+const PROFILES = {
+  fresh: { kind: 'fresh' },
+  starter_raw: { kind: 'starter_raw' },
+  starter_spent: { kind: 'starter_spent' },
+  era1_s5: {
+    kind: 'era',
+    cmdLv: 5, slotLv: 5, gearTier: 1, rarity: 'fine', skillLv: 3, bastionLv: 5,
+    gems: [['helmet', 'crit_rate', 'rare'], ['armor', 'wall_immunity', 'fine'], ['gloves', 'elem_fire_dmg', 'fine']],
+  },
+  era1_s10: {
+    kind: 'era',
+    cmdLv: 10, slotLv: 10, gearTier: 1, rarity: 'rare', skillLv: 6, bastionLv: 10,
+    gems: [['helmet', 'crit_rate', 'rare'], ['armor', 'gun_volley', 'rare'], ['gloves', 'gun_pierce', 'rare'], ['boots', 'wall_immunity', 'rare']],
+  },
+  era1_s15: {
+    kind: 'era',
+    cmdLv: 15, slotLv: 15, gearTier: 2, rarity: 'rare', skillLv: 8, bastionLv: 15,
+    gems: [['helmet', 'crit_rate', 'epic'], ['armor', 'gun_volley', 'rare'], ['gloves', 'gun_pierce', 'rare'], ['boots', 'wall_immunity', 'rare']],
+  },
+  era1_s20: {
+    kind: 'era',
+    cmdLv: 20, slotLv: 20, gearTier: 2, rarity: 'epic', skillLv: 10, bastionLv: 20,
+    gems: [
+      ['helmet', 'crit_rate', 'epic'],
+      ['armor', 'gun_volley', 'epic'],
+      ['gloves', 'gun_pierce', 'epic'],
+      ['bracer', 'elite_boss_dmg', 'epic'],
+      ['boots', 'wall_immunity', 'epic'],
+    ],
+  },
+  era2_s35: {
+    kind: 'era',
+    cmdLv: 28, slotLv: 28, gearTier: 4, rarity: 'epic', skillLv: 14, bastionLv: 30,
+    gems: [
+      ['helmet', 'crit_rate', 'epic'],
+      ['armor', 'gun_volley', 'epic'],
+      ['gloves', 'gun_pierce', 'epic'],
+      ['bracer', 'elite_boss_dmg', 'epic'],
+      ['pants', 'elem_ice_dmg', 'epic'],
+      ['boots', 'wall_immunity', 'epic'],
+    ],
+  },
+  era2_s35_phys: {
+    // Same Era-2 power, Gun Lv.10 (<14 so no elemental bullet bypass) for pure-physical trap check
+    kind: 'era',
+    cmdLv: 28, slotLv: 28, gearTier: 4, rarity: 'epic', skillLv: 14, gunLv: 10, bastionLv: 30,
+    gems: [
+      ['helmet', 'crit_rate', 'epic'],
+      ['armor', 'gun_volley', 'epic'],
+      ['gloves', 'gun_pierce', 'epic'],
+      ['bracer', 'elite_boss_dmg', 'epic'],
+      ['pants', 'elem_phys_dmg', 'epic'],
+      ['boots', 'wall_immunity', 'epic'],
+    ],
+  },
+  era2_s40: {
+    kind: 'era',
+    cmdLv: 32, slotLv: 32, gearTier: 4, rarity: 'epic', skillLv: 14, bastionLv: 34,
+    gems: [
+      ['helmet', 'crit_rate', 'epic'],
+      ['armor', 'gun_volley', 'epic'],
+      ['gloves', 'gun_pierce', 'epic'],
+      ['bracer', 'elite_boss_dmg', 'epic'],
+      ['pants', 'elem_phys_dmg', 'epic'],
+      ['boots', 'wall_immunity', 'epic'],
+    ],
+  },
+  era2_s45: {
+    kind: 'era',
+    cmdLv: 38, slotLv: 38, gearTier: 5, rarity: 'epic', skillLv: 16, bastionLv: 38,
+    gems: [
+      ['helmet', 'crit_rate', 'epic'],
+      ['armor', 'gun_volley', 'epic'],
+      ['gloves', 'gun_pierce', 'epic'],
+      ['bracer', 'elite_boss_dmg', 'epic'],
+      ['pants', 'elem_elec_dmg', 'epic'],
+      ['boots', 'wall_immunity', 'epic'],
+    ],
+  },
+  era2_s50: {
+    kind: 'era',
+    cmdLv: 44, slotLv: 44, gearTier: 5, rarity: 'legendary', skillLv: 18, bastionLv: 44,
+    gems: [
+      ['helmet', 'crit_rate', 'legendary'],
+      ['armor', 'gun_volley', 'legendary'],
+      ['gloves', 'gun_pierce', 'legendary'],
+      ['bracer', 'elite_boss_dmg', 'legendary'],
+      ['pants', 'elem_fire_dmg', 'legendary'],
+      ['boots', 'wall_immunity', 'legendary'],
+    ],
+  },
+  era3_s100: {
+    kind: 'era',
+    cmdLv: 96, slotLv: 96, gearTier: 10, rarity: 'mythic', skillLv: 24, bastionLv: 80,
+    gems: [
+      ['helmet', 'crit_rate', 'mythic'], ['helmet', 'opening_draft', 'mythic'], ['helmet', 'wall_immunity', 'mythic'],
+      ['armor', 'gun_volley', 'mythic'], ['armor', 'per_skill_dmg', 'mythic'], ['armor', 'skill_cdr', 'mythic'],
+      ['gloves', 'gun_pierce', 'mythic'], ['gloves', 'crit_max_hp', 'mythic'], ['gloves', 'crit_rate', 'mythic'],
+      ['bracer', 'elite_boss_dmg', 'mythic'], ['bracer', 'ignore_resist', 'mythic'], ['bracer', 'crit_max_hp', 'mythic'],
+      ['pants', 'instakill', 'mythic'], ['pants', 'wind_pct_burn', 'mythic'], ['pants', 'crit_max_hp', 'mythic'],
+      ['boots', 'teleport', 'mythic'], ['boots', 'wall_immunity', 'mythic'], ['boots', 'wave_heal', 'mythic'],
+    ],
+  },
+  era4_s150: {
+    kind: 'era',
+    cmdLv: 125, slotLv: 125, gearTier: 15, rarity: 'supreme', skillLv: 28, bastionLv: 105,
+    gems: [
+      ['helmet', 'hit_max_hp', 'supreme'], ['helmet', 'crit_rate', 'supreme'], ['helmet', 'opening_draft', 'supreme'], ['helmet', 'skill_cdr', 'supreme'], ['helmet', 'wall_immunity', 'supreme'],
+      ['armor', 'gun_volley', 'supreme'], ['armor', 'elec_pct_burn', 'supreme'], ['armor', 'skill_cdr', 'supreme'], ['armor', 'freeze_burn_stacks', 'supreme'], ['armor', 'wall_immunity', 'supreme'],
+      ['gloves', 'thermo_pct_burn', 'supreme'], ['gloves', 'crit_max_hp', 'supreme'], ['gloves', 'gun_pierce', 'supreme'], ['gloves', 'crit_rate', 'supreme'], ['gloves', 'wall_immunity', 'supreme'],
+      ['bracer', 'ignore_resist', 'supreme'], ['bracer', 'crit_max_hp', 'supreme'], ['bracer', 'crit_rate', 'supreme'], ['bracer', 'debuff_duration', 'supreme'], ['bracer', 'wall_immunity', 'supreme'],
+      ['pants', 'instakill', 'supreme'], ['pants', 'wind_pct_burn', 'supreme'], ['pants', 'crit_max_hp', 'supreme'], ['pants', 'crit_rate', 'supreme'], ['pants', 'wall_immunity', 'supreme'],
+      ['boots', 'teleport', 'supreme'], ['boots', 'wall_immunity', 'supreme'], ['boots', 'wave_heal', 'supreme'], ['boots', 'skill_cdr', 'supreme'], ['boots', 'thermo_burn_zone', 'supreme'],
+    ],
+  },
+  era5_s200: {
+    kind: 'era',
+    cmdLv: 150, slotLv: 150, gearTier: 20, rarity: 'supreme', skillLv: 31, gunLv: 30, bastionLv: 120,
+    gems: [
+      ['helmet', 'hit_max_hp', 'supreme'], ['helmet', 'crit_rate', 'supreme'], ['helmet', 'opening_draft', 'supreme'], ['helmet', 'skill_cdr', 'supreme'], ['helmet', 'wall_immunity', 'supreme'],
+      ['armor', 'gun_volley', 'supreme'], ['armor', 'elec_pct_burn', 'supreme'], ['armor', 'skill_cdr', 'supreme'], ['armor', 'freeze_burn_stacks', 'supreme'], ['armor', 'wall_immunity', 'supreme'],
+      ['gloves', 'thermo_pct_burn', 'supreme'], ['gloves', 'crit_max_hp', 'supreme'], ['gloves', 'gun_pierce', 'supreme'], ['gloves', 'crit_rate', 'supreme'], ['gloves', 'wall_immunity', 'supreme'],
+      ['bracer', 'ignore_resist', 'supreme'], ['bracer', 'crit_max_hp', 'supreme'], ['bracer', 'crit_rate', 'supreme'], ['bracer', 'debuff_duration', 'supreme'], ['bracer', 'wall_immunity', 'supreme'],
+      ['pants', 'instakill', 'supreme'], ['pants', 'wind_pct_burn', 'supreme'], ['pants', 'crit_max_hp', 'supreme'], ['pants', 'crit_rate', 'supreme'], ['pants', 'wall_immunity', 'supreme'],
+      ['boots', 'teleport', 'supreme'], ['boots', 'wall_immunity', 'supreme'], ['boots', 'wave_heal', 'supreme'], ['boots', 'skill_cdr', 'supreme'], ['boots', 'thermo_burn_zone', 'supreme'],
+    ],
+  },
+};
+
+function scoreCard(card, policy) {
+  const {
+    prefSkills = ['thermobaric', 'dry_ice', 'electro_pierce', 'high_energy_ray'],
+    avoidSkills = [],
+    gunElem = null,
+    preferGun = true,
+    truePctPriority = false,
+  } = policy;
+
+  if (avoidSkills.includes(card.skillId)) return -500;
+  const wantElem = (el) => (Array.isArray(gunElem) ? gunElem.includes(el) : gunElem === el);
+  if (card.id === 'gun_fire_bullet') return wantElem('fire') ? 240 : -300;
+  if (card.id === 'gun_electro_bullet') return wantElem('electric') ? 240 : -300;
+  if (card.id === 'gun_cryo_bullet') return wantElem('ice') ? 240 : -300;
+
+  if (card.kind === 'learn') {
+    const idx = prefSkills.indexOf(card.skillId);
+    if (idx >= 0) return (truePctPriority ? 300 : 195) - idx * 15;
+    return -80;
+  }
+
+  if (card.skillId === 'gun') {
+    if (!preferGun) return -120;
+    const gunWeights = {
+      gun_volley: 145,
+      gun_burst: 140,
+      gun_split_4: 136,
+      gun_split_2: 130,
+      gun_pierce: 126,
+      gun_split_blast: 124,
+      gun_explosive: 120,
+      gun_dmg_amp: 116,
+      gun_rapid_fire: 114,
+      gun_cryo_shards: 118,
+      gun_pierce_bounce: 112,
+      gun_ricochet: 108,
+      gun_sub_amp: 104,
+      gun_explosive_amp: 104,
+    };
+    return gunWeights[card.id] ?? 80;
+  }
+
+  const idx = prefSkills.indexOf(card.skillId);
+  const base = idx >= 0 ? (truePctPriority ? 165 : 125) - idx * 8 : -20;
+  return base + (card.tier || 1) * 20;
+}
+
+function chooseBestDraft(state, policy) {
+  const pick = () => {
+    let bestIdx = 0;
+    let bestScore = -1e9;
+    const opts = state.draft?.options || [];
+    for (let i = 0; i < opts.length; i += 1) {
+      const sc = scoreCard(opts[i], policy);
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestIdx = i;
+      }
+    }
+    return { bestIdx, bestScore };
+  };
+
+  let { bestIdx, bestScore } = pick();
+  const rerollFloor = policy.truePctPriority ? 200 : 60;
+  while (
+    bestScore < rerollFloor
+    && (!policy.truePctPriority || state.learnedSkills.length < 2)
+    && state.rerollsLeft > 0
+  ) {
+    if (!rerollDraft(state).ok) break;
+    ({ bestIdx, bestScore } = pick());
+  }
+  const chosen = chooseDraft(state, bestIdx);
+  if (!chosen.ok) {
+    throw new Error(`Invalid draft pick on stage ${state.stageNumber}: ${chosen.reason}`);
+  }
+}
+
+function simulateJob(job) {
+  const profile = buildProfile(PROFILES[job.profileKey]);
+  const meta = computeMetaStats(profile);
+  const spec = getStageSpec(job.stage);
+  const state = createRun({
+    stageId: `stage_${job.stage}`,
+    profile,
+    seed: job.seed,
+    runId: `bal-${job.id}-${job.stage}-${job.seed}`,
+  });
+  prepare(state);
+
+  const maxSimSeconds = job.maxSeconds ?? 650;
+  let drafts = 0;
+  let roulettes = 0;
+  let saveChecked = false;
+  let stalledTicks = 0;
+  let idleTicks = 0;
+
+  while (state.phase === 'playing' || state.phase === 'draft') {
+    if (state.time > maxSimSeconds) {
+      throw new Error(`Simulation timed out on ${job.id} S${job.stage} seed=${job.seed} at W${state.wave.current}`);
+    }
+    if (state.eliteRoulette && !state.eliteRoulette.resolved) {
+      claimEliteRoulette(state);
+      roulettes += 1;
+    }
+    if (state.phase === 'draft' && state.draft?.options?.length) {
+      chooseBestDraft(state, job.policy);
+      drafts += 1;
+    }
+
+    const prevDmg = state.stats.damage;
+    const prevFence = state.fence.hp;
+    const prevEventLen = state.events.length;
+    const hasEnemies = state.enemies.some((e) => e && !e.dead && e.hp > 0);
+    step(state);
+
+    if (hasEnemies) {
+      let interacted = state.stats.damage !== prevDmg || state.fence.hp !== prevFence;
+      if (!interacted && state.events.length > prevEventLen) {
+        for (let ei = prevEventLen; ei < state.events.length; ei += 1) {
+          const ev = state.events[ei];
+          if (ev && (ev.type === 'hit' || (ev.type === 'popup' && ev.tag === 'immune'))) {
+            interacted = true;
+            break;
+          }
+        }
+      }
+      if (!interacted) {
+        idleTicks += 1;
+        if (idleTicks > 180) stalledTicks += 1;
+      } else {
+        idleTicks = 0;
+      }
+    } else {
+      idleTicks = 0;
+    }
+
+    if (state.events.length > 256) takeEvents(state);
+
+    if (job.checkSave && !saveChecked && state.tick === 3600) {
+      const mem = new Map();
+      const store = {
+        getItem: (k) => mem.get(k) ?? null,
+        setItem: (k, v) => mem.set(k, v),
+        removeItem: (k) => mem.delete(k),
+      };
+      const payload = exportSave(profile, exportRun(state));
+      const res = importSave(payload, store);
+      if (!res.ok) {
+        throw new Error(`Mid-wave checkpoint importSave failed on S${job.stage}: ${res.reason}`);
+      }
+      saveChecked = true;
+    }
+  }
+
+  const totalDmg = Object.values(state.skillDamage || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+  const gunShare = totalDmg > 0 ? (state.skillDamage.gun || 0) / totalDmg : 0;
+
+  return {
+    id: job.id,
+    group: job.group,
+    stage: job.stage,
+    boss: spec.boss || null,
+    seed: job.seed,
+    result: state.phase,
+    wave: state.wave.current,
+    totalWaves: state.wave.total,
+    time: Math.round(state.time * 10) / 10,
+    hpPct: Math.round((state.fence.hp / Math.max(1, state.fence.maxHp)) * 100),
+    level: state.level,
+    drafts,
+    roulettes,
+    kills: state.kills,
+    gunShare: Math.round(gunShare * 1000) / 10,
+    atk: Math.round(meta.baseAtk),
+    recAtk: spec.recAtk,
+    power: Math.round(meta.combatPower),
+    recPower: spec.recPower,
+    skills: state.learnedSkills.slice(),
+    stalled: stalledTicks > 600 ? 1 : 0,
+    saveChecked,
+  };
+}
+
+function buildMatrix(seeds, quick) {
+  const s3 = quick ? seeds.slice(0, 1) : seeds.slice(0, Math.min(3, seeds.length));
+  const s5 = quick ? seeds.slice(0, 2) : seeds;
+  const scenarios = [
+    // 1. Fresh 0-meta: must clear S1, must fail S5/S10/S20
+    {
+      id: 'fresh_s1', group: 'fresh', stage: 1, profileKey: 'fresh', seeds: s3,
+      policy: { prefSkills: ['thermobaric', 'dry_ice', 'electro_pierce', 'high_energy_ray'] },
+      checkSave: true, expect: { minWinRate: 1.0 },
+    },
+    {
+      id: 'fresh_s5', group: 'fresh', stage: 5, profileKey: 'fresh', seeds: s3,
+      policy: { prefSkills: ['thermobaric', 'dry_ice', 'electro_pierce', 'high_energy_ray'] },
+      expect: { maxWinRate: 0.0 },
+    },
+    {
+      id: 'fresh_s10', group: 'fresh', stage: 10, profileKey: 'fresh', seeds: s3,
+      policy: { prefSkills: ['thermobaric', 'dry_ice', 'electro_pierce', 'high_energy_ray'] },
+      expect: { maxWinRate: 0.0 },
+    },
+    {
+      id: 'fresh_s20', group: 'fresh', stage: 20, profileKey: 'fresh', seeds: s3,
+      policy: { prefSkills: ['electro_pierce', 'thermobaric', 'high_energy_ray', 'fuel_bomb'] },
+      expect: { maxWinRate: 0.0 },
+    },
+
+    // 2. Day-1 Starter Pack (raw & optimally spent): must clear S1, must NOT beat S10/S20
+    {
+      id: 'starter_s1', group: 'starter', stage: 1, profileKey: 'starter_raw', seeds: s3,
+      policy: { prefSkills: ['thermobaric', 'dry_ice', 'electro_pierce', 'high_energy_ray'] },
+      expect: { minWinRate: 1.0 },
+    },
+    {
+      id: 'starter_spent_s10', group: 'starter', stage: 10, profileKey: 'starter_spent', seeds: s3,
+      policy: { prefSkills: ['thermobaric', 'dry_ice', 'electro_pierce', 'high_energy_ray'] },
+      expect: { maxWinRate: 0.0 },
+    },
+    {
+      id: 'starter_spent_s20', group: 'starter', stage: 20, profileKey: 'starter_spent', seeds: s3,
+      policy: { prefSkills: ['electro_pierce', 'thermobaric', 'high_energy_ray', 'fuel_bomb'] },
+      expect: { maxWinRate: 0.0 },
+    },
+
+    // 3. Era-progressed counter-builds across all milestone stages
+    {
+      id: 'era1_s5_corpse_ball', group: 'era_clear', stage: 5, profileKey: 'era1_s5', seeds: s3,
+      policy: { prefSkills: ['thermobaric', 'fuel_bomb', 'high_energy_ray', 'electro_pierce'], gunElem: 'fire' },
+      expect: { minWinRate: 1.0 },
+    },
+    {
+      id: 'era1_s10', group: 'era_clear', stage: 10, profileKey: 'era1_s10', seeds: s3,
+      policy: { prefSkills: ['thermobaric', 'dry_ice', 'electro_pierce', 'high_energy_ray'], gunElem: 'fire' },
+      expect: { minWinRate: 1.0 },
+    },
+    {
+      id: 'era1_s15_glutton', group: 'era_clear', stage: 15, profileKey: 'era1_s15', seeds: s3,
+      policy: { prefSkills: ['high_energy_ray', 'guided_laser', 'thermobaric', 'electro_pierce'], gunElem: 'fire' },
+      expect: { minWinRate: 1.0 },
+    },
+    {
+      id: 'era1_s20_abyssal', group: 'era_clear', stage: 20, profileKey: 'era1_s20', seeds: s3,
+      policy: { prefSkills: ['electro_pierce', 'arc_electron', 'thermobaric', 'high_energy_ray'], avoidSkills: ['dry_ice', 'ice_storm'], gunElem: 'electric' },
+      checkSave: true, expect: { minWinRate: 1.0 },
+    },
+    {
+      id: 'era2_s35_harvester', group: 'era_clear', stage: 35, profileKey: 'era2_s35', seeds: s3,
+      policy: { prefSkills: ['dry_ice', 'cyclone', 'ice_storm', 'air_blade'], avoidSkills: ['armored_car', 'drone', 'airstrike'], gunElem: 'ice' },
+      expect: { minWinRate: 1.0 },
+    },
+    {
+      id: 'era2_s40_elem_breaker', group: 'era_clear', stage: 40, profileKey: 'era2_s40', seeds: s3,
+      policy: { prefSkills: ['armored_car', 'drone', 'airstrike', 'thermobaric'], gunElem: null },
+      expect: { minWinRate: 1.0 },
+    },
+    {
+      id: 'era2_s45_flame_overlord', group: 'era_clear', stage: 45, profileKey: 'era2_s45', seeds: s3,
+      policy: { prefSkills: ['electro_pierce', 'arc_electron', 'high_energy_ray', 'cyclone'], avoidSkills: ['thermobaric', 'fuel_bomb', 'dry_ice', 'ice_storm'], gunElem: 'electric' },
+      expect: { minWinRate: 1.0 },
+    },
+    {
+      id: 'era2_s50_storm_vanguard', group: 'era_clear', stage: 50, profileKey: 'era2_s50', seeds: s3,
+      policy: { prefSkills: ['thermobaric', 'dry_ice', 'ice_storm', 'cyclone'], avoidSkills: ['electro_pierce', 'arc_electron', 'high_energy_ray', 'guided_laser'], gunElem: 'fire' },
+      expect: { minWinRate: 1.0 },
+    },
+    {
+      id: 'era3_s100_chaos_maker', group: 'era_clear', stage: 100, profileKey: 'era3_s100', seeds: s3,
+      policy: { prefSkills: ['cyclone', 'thermobaric', 'fuel_bomb', 'dry_ice'], gunElem: 'fire', truePctPriority: true },
+      expect: { minWinRate: 0.66 },
+    },
+    {
+      id: 'era4_s150_chaos_maker', group: 'era_clear', stage: 150, profileKey: 'era4_s150', seeds: s5,
+      policy: { prefSkills: ['thermobaric', 'cyclone', 'fuel_bomb', 'electro_pierce'], gunElem: 'ice', truePctPriority: true },
+      expect: { minWinRate: 0.6 },
+    },
+    {
+      id: 'era5_s200_chaos_maker', group: 'era_clear', stage: 200, profileKey: 'era5_s200', seeds: s5,
+      policy: { prefSkills: ['thermobaric', 'cyclone', 'fuel_bomb', 'electro_pierce'], gunElem: 'ice', truePctPriority: true },
+      expect: { minWinRate: 0.5 },
+    },
+
+    // 4. Wrong-element & Under-geared checks proving counter-play & meta scaling matter
+    {
+      id: 'wrong_s35_phys_only', group: 'counterplay', stage: 35, profileKey: 'era2_s35_phys', seeds: s3,
+      policy: {
+        prefSkills: ['armored_car', 'drone', 'airstrike'],
+        avoidSkills: ['dry_ice', 'ice_storm', 'cyclone', 'air_blade', 'electro_pierce', 'arc_electron', 'high_energy_ray', 'guided_laser', 'thermobaric', 'fuel_bomb'],
+        gunElem: null,
+      },
+      expect: { maxWinRate: 0.0 },
+    },
+    {
+      id: 'wrong_s40_elem_only', group: 'counterplay', stage: 40, profileKey: 'era2_s40', seeds: s3,
+      policy: {
+        prefSkills: ['dry_ice', 'ice_storm', 'electro_pierce', 'high_energy_ray'],
+        avoidSkills: ['armored_car', 'drone', 'airstrike'],
+        gunElem: ['ice', 'fire', 'electric'],
+        preferGun: false,
+      },
+      expect: { maxWinRate: 0.0 },
+    },
+    {
+      id: 'wrong_s45_fire_ice_only', group: 'counterplay', stage: 45, profileKey: 'era2_s45', seeds: s3,
+      policy: {
+        prefSkills: ['thermobaric', 'fuel_bomb', 'dry_ice', 'ice_storm'],
+        avoidSkills: ['electro_pierce', 'arc_electron', 'high_energy_ray', 'guided_laser', 'armored_car', 'drone', 'airstrike', 'cyclone', 'air_blade'],
+        gunElem: ['fire', 'ice'],
+        preferGun: false,
+      },
+      expect: { maxWinRate: 0.0 },
+    },
+    {
+      id: 'wrong_s50_elec_energy_only', group: 'counterplay', stage: 50, profileKey: 'era2_s50', seeds: s3,
+      policy: {
+        prefSkills: ['electro_pierce', 'arc_electron', 'high_energy_ray', 'guided_laser'],
+        avoidSkills: ['thermobaric', 'fuel_bomb', 'dry_ice', 'ice_storm', 'armored_car', 'drone', 'airstrike', 'cyclone', 'air_blade'],
+        gunElem: 'electric',
+        preferGun: false,
+      },
+      expect: { maxWinRate: 0.0 },
+    },
+    {
+      id: 'undergeared_era1_on_s50', group: 'counterplay', stage: 50, profileKey: 'era1_s20', seeds: s3,
+      policy: { prefSkills: ['thermobaric', 'dry_ice', 'ice_storm', 'cyclone'], gunElem: 'fire' },
+      expect: { maxWinRate: 0.0 },
+    },
+    {
+      id: 'undergeared_era2_on_s100', group: 'counterplay', stage: 100, profileKey: 'era2_s50', seeds: s3,
+      policy: { prefSkills: ['cyclone', 'thermobaric', 'fuel_bomb', 'dry_ice'], gunElem: 'fire' },
+      expect: { maxWinRate: 0.0 },
+    },
+  ];
+  return scenarios;
+}
+
+if (!isMainThread) {
+  for (const job of workerData) {
+    parentPort.postMessage(simulateJob(job));
+  }
+} else {
+  const args = {};
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i += 1) {
+    const [key, inline] = argv[i].replace(/^--?/, '').split('=');
+    args[key] = inline ?? (argv[i + 1] && !argv[i + 1].startsWith('-') ? argv[++i] : true);
+  }
+  if ('help' in args || 'h' in args) {
+    console.log('Usage: node scripts/balance.mjs [--seeds=11,42,73,104,135] [--seed-count=5] [--quick] [--output=balance]');
+    process.exit(0);
+  }
+
+  const quick = Boolean(args.quick);
+  const defaultSeeds = [11, 42, 73, 104, 135];
+  const seeds = args.seeds
+    ? String(args.seeds).split(',').map(Number)
+    : args['seed-count']
+      ? Array.from({ length: Number(args['seed-count']) }, (_, i) => 11 + 31 * i)
+      : defaultSeeds;
+
+  if (!seeds.length || seeds.some((s) => !Number.isInteger(s)) || new Set(seeds).size !== seeds.length) {
+    throw new Error('Provide distinct integer seeds.');
+  }
+
+  const scenarios = buildMatrix(seeds, quick);
+  const jobs = [];
+  for (const sc of scenarios) {
+    sc.seeds.forEach((seed, idx) => {
+      jobs.push({
+        id: sc.id,
+        group: sc.group,
+        stage: sc.stage,
+        profileKey: sc.profileKey,
+        policy: sc.policy,
+        seed,
+        checkSave: Boolean(sc.checkSave && idx === 0),
+      });
+    });
+  }
+
+  const t0 = Date.now();
+  const rows = [];
+  const threads = Math.min(8, availableParallelism(), jobs.length);
+  await Promise.all(
+    Array.from({ length: threads }, (_, i) => new Promise((resolve, reject) => {
+      const worker = new Worker(new URL(import.meta.url), {
+        workerData: jobs.filter((_, j) => j % threads === i),
+      });
+      worker.on('message', (row) => rows.push(row));
+      worker.on('error', reject);
+      worker.on('exit', (code) => (code ? reject(new Error(`Balance worker exited with code ${code}`)) : resolve()));
+    }))
+  );
+
+  rows.sort((a, b) => a.stage - b.stage || a.id.localeCompare(b.id) || a.seed - b.seed);
+  mkdirSync('artifacts', { recursive: true });
+  const outPath = args.out || `artifacts/${args.output || 'balance'}.json`;
+  writeFileSync(outPath, `${JSON.stringify({ milestones: MILESTONE_STAGES, elapsedMs: Date.now() - t0, rows }, null, 2)}\n`);
+
+  const byId = new Map();
+  for (const r of rows) {
+    if (!byId.has(r.id)) byId.set(r.id, []);
+    byId.get(r.id).push(r);
+  }
+
+  console.log(`\n=== Fencefall v6 200-Stage Balance Verifier (${jobs.length} runs in ${((Date.now() - t0) / 1000).toFixed(2)}s) ===`);
+  const gates = [];
+  const checkGate = (ok, label, detail) => {
+    gates.push(Boolean(ok));
+    console.log(`${ok ? 'PASS' : 'FAIL'}  ${label.padEnd(32)} ${detail}`);
+  };
+
+  for (const sc of scenarios) {
+    const list = byId.get(sc.id) || [];
+    const wins = list.filter((r) => r.result === 'victory').length;
+    const rate = list.length ? wins / list.length : 0;
+    const avgWave = (list.reduce((a, r) => a + r.wave, 0) / Math.max(1, list.length)).toFixed(1);
+    const avgTime = (list.reduce((a, r) => a + r.time, 0) / Math.max(1, list.length)).toFixed(0);
+    const avgHp = (list.reduce((a, r) => a + r.hpPct, 0) / Math.max(1, list.length)).toFixed(0);
+    const sample = list[0];
+    let ok = list.length > 0;
+    if (sc.expect.minWinRate != null) ok &&= rate >= sc.expect.minWinRate;
+    if (sc.expect.maxWinRate != null) ok &&= rate <= sc.expect.maxWinRate;
+    const detail = `S${String(sc.stage).padEnd(3)} ${wins}/${list.length} wins | ATK ${String(sample.atk).padEnd(5)}(rec ${String(sample.recAtk).padEnd(5)}) | W${avgWave}/20 ${avgTime}s HP=${avgHp}% gun=${sample.gunShare}% boss=${sample.boss || '-'}`;
+    checkGate(ok, sc.id, detail);
+  }
+
+  // Global invariants across all runs
+  checkGate(
+    rows.every((r) => r.stalled === 0),
+    'no_combat_stalls',
+    `stalled=${rows.filter((r) => r.stalled > 0).length}/${rows.length}`
+  );
+  checkGate(
+    rows.filter((r) => r.saveChecked).length >= 2,
+    'live_checkpoint_save_import',
+    `verified=${rows.filter((r) => r.saveChecked).length} mid-wave saves`
+  );
+  const coveredStages = new Set(rows.map((r) => r.stage));
+  checkGate(
+    MILESTONE_STAGES.every((s) => coveredStages.has(s)),
+    'all_12_milestones_covered',
+    MILESTONE_STAGES.join(',')
+  );
+
+  const passed = gates.filter(Boolean).length;
+  console.log(`\nSummary: ${passed}/${gates.length} gates passed -> ${outPath}`);
+  if (passed !== gates.length) {
+    process.exitCode = 1;
   }
 }

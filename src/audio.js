@@ -41,8 +41,13 @@ const BGM_TICK_MS = 65;
 const AUDIO_LIMITS = Object.freeze({
   shot: 3,
   hit: 4,
+  popup: 3,
+  skill_cast: 3,
   kill: 3,
+  elite_drop: 2,
   fence_hit: 2,
+  wall_skill: 2,
+  wave_start: 1,
   upgrade_tower: 2,
   draft: 1,
   victory: 1,
@@ -68,8 +73,13 @@ const AUDIO_LIMITS = Object.freeze({
 const GAPS = Object.freeze({
   shot: 0.048,
   hit: 0.032,
+  popup: 0.045,
+  skill_cast: 0.08,
   kill: 0.055,
+  elite_drop: 0.25,
   fence_hit: 0.075,
+  wall_skill: 0.14,
+  wave_start: 0.4,
   upgrade_tower: 0.16,
   draft: 0.2,
   victory: 0.35,
@@ -95,8 +105,11 @@ const GAPS = Object.freeze({
 const PRIORITY = Object.freeze({
   victory: 0,
   defeat: 1,
+  elite_drop: 2,
   fence_surge: 2,
   orbital_beam: 2,
+  skill_cast: 3,
+  wall_skill: 3,
   napalm_blast: 3,
   armored_car: 3,
   upgrade_tower: 3,
@@ -105,7 +118,9 @@ const PRIORITY = Object.freeze({
   em_strike: 4,
   wall_immune: 5,
   boss: 5,
+  wave_start: 5,
   wave_horde: 5,
+  popup: 5,
   fence_hit: 6,
   corpse_explode: 7,
   cryo_shatter: 7,
@@ -120,10 +135,15 @@ const PRIORITY = Object.freeze({
 });
 
 const PITCH = Object.freeze({
+  physical: 330,
   bolt: 620,
   fire: 175,
+  ice: 880,
   frost: 880,
+  electric: 1175,
   lightning: 1175,
+  wind: 540,
+  energy: 740,
   poison: 215,
   support: 587,
   hero: 330,
@@ -814,16 +834,28 @@ export function createAudio(options) {
           tone({ freq: 185, dur: 0.085, type: 'sawtooth', gain: g(0.12), slide: -85, lpf: 780, lpfEnd: 320, delay }),
         );
       }
-      if (behavior === 'frost') {
+      if (behavior === 'frost' || behavior === 'ice') {
         return layers(
           tone({ freq: N.A5, dur: 0.08, type: 'sine', gain: g(0.18), slide: 295, wet: 0.25, delay }),
           tone({ freq: N.D6, dur: 0.055, type: 'triangle', gain: g(0.11), wet: 0.28, delay: delay + 0.018 }),
         );
       }
-      if (behavior === 'lightning') {
+      if (behavior === 'lightning' || behavior === 'electric') {
         return layers(
           noise({ dur: 0.05, gain: g(0.19), band: 2600, bandEnd: 1100, q: 1.1, kind: 'crackle', delay }),
           tone({ freq: N.D6, dur: 0.05, type: 'triangle', gain: g(0.14), slide: -720, lpf: 2600, delay }),
+        );
+      }
+      if (behavior === 'wind') {
+        return layers(
+          noise({ dur: 0.075, gain: g(0.16), band: 950, bandEnd: 2200, q: 1.3, kind: 'pink', delay }),
+          tone({ freq: N.G5, dur: 0.055, type: 'sine', gain: g(0.11), slide: 180, wet: 0.2, delay }),
+        );
+      }
+      if (behavior === 'energy') {
+        return layers(
+          tone({ freq: N.A5, dur: 0.065, type: 'triangle', gain: g(0.16), slide: -240, lpf: 2400, wet: 0.22, delay }),
+          tone({ freq: N.D5, dur: 0.05, type: 'sine', gain: g(0.11), slide: 160, delay }),
         );
       }
       if (behavior === 'poison') {
@@ -838,7 +870,7 @@ export function createAudio(options) {
           tone({ freq: N.A5, dur: 0.065, type: 'triangle', gain: g(0.11), wet: 0.22, delay: delay + 0.018 }),
         );
       }
-      if (behavior === 'hero') {
+      if (behavior === 'hero' || behavior === 'physical') {
         // Modern punchy tactical carbine: tight low kick + warm breech snap + crisp mechanical crack
         return layers(
           tone({ freq: wobble(168, desc.time), dur: 0.048, type: 'sine', gain: g(0.22), slide: -108, attack: 0.002, delay }),
@@ -888,6 +920,24 @@ export function createAudio(options) {
     killNoteIdx += 1;
     killStamp = now;
 
+    if (desc.isBoss) {
+      return safe(() => layers(
+        tone({ freq: 112, dur: 0.32, type: 'sine', gain: 0.32, slide: -70, attack: 0.002, delay }),
+        noise({ dur: 0.28, gain: 0.24, band: 920, bandEnd: 180, filterType: 'lowpass', kind: 'pink', wet: 0.28, delay }),
+        tone({ freq: N.D5, dur: 0.14, type: 'triangle', gain: 0.22, wet: 0.35, delay: delay + 0.04 }),
+        tone({ freq: N.A5, dur: 0.16, type: 'triangle', gain: 0.22, wet: 0.38, delay: delay + 0.10 }),
+        tone({ freq: N.D6, dur: 0.28, type: 'sine', gain: 0.24, wet: 0.46, delay: delay + 0.16 }),
+      ));
+    }
+    if (desc.isElite) {
+      return safe(() => layers(
+        tone({ freq: 155, dur: 0.16, type: 'sine', gain: 0.25, slide: -95, attack: 0.002, delay }),
+        noise({ dur: 0.12, gain: 0.19, band: 1100, bandEnd: 320, filterType: 'lowpass', kind: 'pink', delay }),
+        tone({ freq: N.A5, dur: 0.14, type: 'triangle', gain: 0.18, wet: 0.36, delay: delay + 0.03 }),
+        tone({ freq: N.D6, dur: 0.18, type: 'sine', gain: 0.18, wet: 0.42, delay: delay + 0.07 }),
+      ));
+    }
+
     // Juicy arcade pop + soft crunch + harmonizing pentatonic XP sparkle!
     return safe(() => layers(
       tone({ freq: wobble(265, desc.time), dur: 0.046, type: 'sine', gain: 0.2, slide: 310, attack: 0.002, delay }),
@@ -897,6 +947,12 @@ export function createAudio(options) {
   }
 
   function playFence(desc, delay) {
+    if (desc.blockedByImmunity || desc.blockedByShield) {
+      return playWallImmune(delay);
+    }
+    if (desc.deflected) {
+      return playDeflect(delay);
+    }
     const extra = desc.damage != null && desc.damage > 0 ? Math.min(0.03, desc.damage / 500) : 0;
     const failing = desc.ratio != null && desc.ratio <= 0.3;
     const freq = failing ? 118 : 78;
@@ -1125,6 +1181,231 @@ export function createAudio(options) {
         delay,
       });
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Wave-2 #13 Skill Casts, Popups, Supply Drops, Wall Skills & UI Helpers
+  // -------------------------------------------------------------------------
+
+  function playDeflect(delay = 0) {
+    // Crisp metallic ricochet ping
+    return safe(() => layers(
+      tone({ freq: N.A5, dur: 0.09, type: 'triangle', gain: 0.2, slide: 840, attack: 0.002, wet: 0.32, delay }),
+      tone({ freq: N.E6, dur: 0.075, type: 'sine', gain: 0.14, slide: 360, attack: 0.002, wet: 0.36, delay: delay + 0.015 }),
+    ));
+  }
+
+  function playPopup(desc, delay = 0) {
+    const tag = desc.tag || '';
+    return safe(() => {
+      if (tag === 'instakill') {
+        // Seismic crimson bass drop + razor metallic slash!
+        return layers(
+          tone({ freq: 108, dur: 0.34, type: 'sine', gain: 0.34, slide: -68, attack: 0.002, delay }),
+          noise({ dur: 0.16, gain: 0.24, band: 3400, bandEnd: 920, q: 1.4, kind: 'crackle', wet: 0.3, delay }),
+          tone({ freq: N.D6, dur: 0.16, type: 'triangle', gain: 0.2, slide: -520, wet: 0.38, delay: delay + 0.02 }),
+        );
+      }
+      if (tag === 'teleport') {
+        // Swirling sci-fi dimensional warp whoosh
+        return layers(
+          tone({ freq: 310, dur: 0.18, type: 'sine', gain: 0.2, slide: 760, wet: 0.38, delay }),
+          tone({ freq: 880, dur: 0.16, type: 'triangle', gain: 0.15, slide: -480, wet: 0.42, delay: delay + 0.07 }),
+          noise({ dur: 0.16, gain: 0.12, band: 1200, bandEnd: 3200, q: 1.5, kind: 'pink', wet: 0.3, delay }),
+        );
+      }
+      if (tag === 'frozen') {
+        return playCryoShatter(delay);
+      }
+      if (tag === 'paralyze') {
+        return layers(
+          noise({ dur: 0.08, gain: 0.18, band: 2800, bandEnd: 1200, q: 1.1, kind: 'crackle', delay }),
+          tone({ freq: 1320, dur: 0.07, type: 'triangle', gain: 0.14, slide: -780, lpf: 2600, delay }),
+        );
+      }
+      if (tag === 'shield_break') {
+        return layers(
+          noise({ dur: 0.12, gain: 0.22, band: 2600, q: 1.0, filterType: 'highpass', kind: 'crackle', wet: 0.28, delay }),
+          tone({ freq: N.A5, dur: 0.11, type: 'triangle', gain: 0.2, slide: 420, wet: 0.34, delay }),
+          tone({ freq: N.D6, dur: 0.13, type: 'sine', gain: 0.17, wet: 0.38, delay: delay + 0.03 }),
+        );
+      }
+      if (tag === 'wall_immune') {
+        return playWallImmune(delay);
+      }
+      if (tag === 'deflect') {
+        return playDeflect(delay);
+      }
+      if (tag === 'immune' || tag === 'resist') {
+        // Metallic muted clink
+        return layers(
+          tone({ freq: 1280, dur: 0.045, type: 'triangle', gain: 0.12, slide: -380, lpf: 1900, attack: 0.002, delay }),
+          tone({ freq: 520, dur: 0.04, type: 'sine', gain: 0.09, slide: -120, delay }),
+        );
+      }
+      if (tag === 'enrage') {
+        return layers(
+          tone({ freq: 120, dur: 0.22, type: 'sawtooth', gain: 0.2, slide: -36, lpf: 620, wet: 0.25, delay }),
+          noise({ dur: 0.18, gain: 0.18, band: 420, bandEnd: 140, filterType: 'lowpass', kind: 'pink', delay }),
+        );
+      }
+      if (tag === 'heal') {
+        return tone({ freq: N.G5, dur: 0.09, type: 'sine', gain: 0.14, slide: 210, wet: 0.28, delay });
+      }
+      // weak or fallback
+      return tone({ freq: N.E6, dur: 0.055, type: 'triangle', gain: 0.13, attack: 0.002, wet: 0.22, delay });
+    });
+  }
+
+  function playSkillCast(desc, delay = 0) {
+    const sk = desc.skillId || '';
+    const evolved = desc.evolved === true;
+    return safe(() => {
+      switch (sk) {
+        case 'thermobaric':
+          return layers(
+            tone({ freq: 145, dur: 0.18, type: 'sine', gain: 0.24, slide: -85, attack: 0.002, delay }),
+            noise({ dur: 0.2, gain: 0.22, band: 960, bandEnd: 260, filterType: 'lowpass', kind: 'pink', wet: 0.22, delay }),
+          );
+        case 'dry_ice':
+          return playCryoBarrage(delay);
+        case 'electro_pierce':
+          return playEmStrike(delay);
+        case 'armored_car':
+          return playArmoredCar(delay);
+        case 'high_energy_ray':
+        case 'guided_laser':
+          return playOrbitalBeam(delay);
+        case 'fuel_bomb':
+          return playNapalmBlast(delay);
+        case 'cyclone':
+          // Swirling filtered wind vortex whoosh!
+          return layers(
+            noise({ dur: 0.34, gain: 0.22, band: 420, bandEnd: 1750, q: 1.6, kind: 'pink', wet: 0.34, delay }),
+            tone({ freq: 240, dur: 0.28, type: 'sine', gain: 0.14, slide: 360, wet: 0.32, delay }),
+          );
+        case 'ice_storm':
+          // Howling blizzard wind + crystal shatter chimes
+          return layers(
+            noise({ dur: 0.32, gain: 0.2, band: 1200, bandEnd: 3400, q: 1.4, kind: 'white', wet: 0.35, delay }),
+            tone({ freq: N.D6, dur: 0.16, type: 'sine', gain: 0.17, wet: 0.42, delay }),
+            tone({ freq: N.A6, dur: 0.18, type: 'triangle', gain: 0.14, wet: 0.44, delay: delay + 0.05 }),
+          );
+        case 'arc_electron':
+          // Multi-spark bouncing electric arc cascade
+          return layers(
+            noise({ dur: 0.12, gain: 0.19, band: 3100, bandEnd: 1400, q: 1.1, kind: 'crackle', wet: 0.24, delay }),
+            tone({ freq: N.A5, dur: 0.07, type: 'triangle', gain: 0.15, slide: 420, delay }),
+            tone({ freq: N.E6, dur: 0.08, type: 'sine', gain: 0.13, slide: -380, delay: delay + 0.045 }),
+          );
+        case 'air_blade':
+          // Razor-sharp sweeping wind crescent swoosh
+          return layers(
+            noise({ dur: 0.18, gain: 0.21, band: 2200, bandEnd: 680, q: 1.5, kind: 'white', wet: 0.26, delay }),
+            tone({ freq: N.G5, dur: 0.14, type: 'triangle', gain: 0.15, slide: -340, lpf: 2400, wet: 0.24, delay }),
+          );
+        case 'airstrike':
+          // Descending bomb siren whistle + thunderous carpet/nuke boom!
+          return layers(
+            tone({ freq: 920, dur: 0.22, type: 'sine', gain: 0.16, slide: -580, wet: 0.3, delay }),
+            tone({ freq: evolved ? 82 : 112, dur: evolved ? 0.42 : 0.3, type: 'sine', gain: evolved ? 0.34 : 0.28, slide: -64, attack: 0.002, delay: delay + 0.14 }),
+            noise({ dur: evolved ? 0.42 : 0.32, gain: evolved ? 0.28 : 0.24, band: 920, bandEnd: 160, filterType: 'lowpass', kind: 'pink', wet: 0.3, delay: delay + 0.14 }),
+          );
+        case 'drone':
+          // Agile quad-rotor electric whirr + target-lock chirp
+          return layers(
+            tone({ freq: 290, dur: 0.22, type: 'triangle', gain: 0.14, slide: 140, lpf: 1200, delay }),
+            tone({ freq: N.D6, dur: 0.055, type: 'sine', gain: 0.14, attack: 0.002, wet: 0.25, delay: delay + 0.04 }),
+            tone({ freq: N.A6, dur: 0.065, type: 'sine', gain: 0.12, attack: 0.002, wet: 0.28, delay: delay + 0.09 }),
+          );
+        default:
+          return tone({ freq: N.A5, dur: 0.1, type: 'triangle', gain: 0.16, slide: 180, wet: 0.26, delay });
+      }
+    });
+  }
+
+  function playEliteDrop(desc, delay = 0) {
+    // Celebratory Golden Supply Crate Fanfare!
+    const rolls = Number(desc?.rolls) || 1;
+    return safe(() => layers(
+      tone({ freq: N.D5, dur: 0.11, type: 'triangle', gain: 0.21, wet: 0.34, delay }),
+      tone({ freq: N.Fs5, dur: 0.11, type: 'triangle', gain: 0.22, wet: 0.36, delay: delay + 0.06 }),
+      tone({ freq: N.A5, dur: 0.13, type: 'triangle', gain: 0.23, wet: 0.38, delay: delay + 0.12 }),
+      tone({ freq: N.D6, dur: rolls >= 3 ? 0.26 : 0.2, type: 'sine', gain: 0.24, wet: 0.46, delay: delay + 0.18 }),
+      rolls >= 5 ? tone({ freq: N.Fs6 || 1479.98, dur: 0.28, type: 'sine', gain: 0.2, wet: 0.48, delay: delay + 0.24 }) : false,
+    ));
+  }
+
+  function playWallSkill(desc, delay = 0) {
+    const id = desc.wallSkillId || '';
+    if (id === 'shockwave') return playFenceSurge(delay);
+    if (id === 'fire_moat') return playNapalmBlast(delay);
+    if (id === 'electric_fence') return playEmStrike(delay);
+    if (id === 'warp_counter') return playPopup({ tag: 'teleport' }, delay);
+    if (id === 'repair_drone') {
+      return safe(() => layers(
+        tone({ freq: N.D5, dur: 0.12, type: 'sine', gain: 0.16, slide: 180, wet: 0.32, delay }),
+        tone({ freq: N.A5, dur: 0.16, type: 'triangle', gain: 0.15, wet: 0.36, delay: delay + 0.06 }),
+      ));
+    }
+    return playWallImmune(delay);
+  }
+
+  function playWaveStart(desc, delay = 0) {
+    if (desc.isBossWave) return playBoss({ approach: true }, delay);
+    if (desc.isEliteWave) return playWaveHorde(delay);
+    return safe(() => tone({ freq: N.A4, dur: 0.1, type: 'triangle', gain: 0.12, slide: 110, wet: 0.24, delay }));
+  }
+
+  // Direct UI SFX Helper Methods (safe when muted or before unlock)
+  function canDirectSfx() {
+    return alive && enabled === true && context && context.state === 'running' && master;
+  }
+
+  function playUiClick() {
+    if (!canDirectSfx()) return false;
+    return playUi({ cue: 'ui' }, 0);
+  }
+
+  function playUpgrade() {
+    if (!canDirectSfx()) return false;
+    return safe(() => layers(
+      tone({ freq: N.D5, dur: 0.09, type: 'triangle', gain: 0.2, attack: 0.002, wet: 0.3, delay: 0 }),
+      tone({ freq: N.A5, dur: 0.11, type: 'triangle', gain: 0.21, attack: 0.002, wet: 0.34, delay: 0.055 }),
+      tone({ freq: N.D6, dur: 0.18, type: 'sine', gain: 0.22, attack: 0.002, wet: 0.42, delay: 0.11 }),
+    ));
+  }
+
+  function playGemSynth() {
+    if (!canDirectSfx()) return false;
+    // Shimmering crystalline 5-to-1 gem fusion arpeggio
+    return safe(() => layers(
+      tone({ freq: N.F5, dur: 0.1, type: 'sine', gain: 0.18, wet: 0.38, delay: 0 }),
+      tone({ freq: N.A5, dur: 0.11, type: 'sine', gain: 0.19, wet: 0.4, delay: 0.05 }),
+      tone({ freq: N.C6, dur: 0.12, type: 'triangle', gain: 0.2, wet: 0.42, delay: 0.1 }),
+      tone({ freq: N.F6, dur: 0.24, type: 'sine', gain: 0.22, wet: 0.5, delay: 0.15 }),
+      tone({ freq: N.A6, dur: 0.22, type: 'sine', gain: 0.16, wet: 0.52, delay: 0.2 }),
+    ));
+  }
+
+  function playRouletteTick() {
+    if (!canDirectSfx()) return false;
+    return safe(() => layers(
+      tone({ freq: N.A5, dur: 0.028, type: 'triangle', gain: 0.14, slide: 140, attack: 0.0015, delay: 0 }),
+      noise({ dur: 0.018, gain: 0.09, band: 2600, q: 1.4, kind: 'crackle', delay: 0 }),
+    ));
+  }
+
+  function playRouletteJackpot(rolls = 5) {
+    if (!canDirectSfx()) return false;
+    return safe(() => layers(
+      tone({ freq: N.D5, dur: 0.1, type: 'triangle', gain: 0.22, wet: 0.32, delay: 0 }),
+      tone({ freq: N.Fs5, dur: 0.1, type: 'triangle', gain: 0.23, wet: 0.34, delay: 0.065 }),
+      tone({ freq: N.A5, dur: 0.11, type: 'triangle', gain: 0.24, wet: 0.36, delay: 0.13 }),
+      tone({ freq: N.D6, dur: 0.3, type: 'sine', gain: 0.26, wet: 0.48, delay: 0.195 }),
+      rolls >= 3 ? tone({ freq: N.A6, dur: 0.32, type: 'sine', gain: 0.2, wet: 0.5, delay: 0.26 }) : false,
+      rolls >= 5 ? tone({ freq: N.D4, dur: 0.36, type: 'sine', gain: 0.18, wet: 0.34, delay: 0.195 }) : false,
+    ));
   }
 
   // -------------------------------------------------------------------------
@@ -1594,8 +1875,13 @@ export function createAudio(options) {
     switch (desc.type) {
       case 'shot': return playShot(desc, delay);
       case 'hit': return playHit(desc, delay);
+      case 'popup': return playPopup(desc, delay);
+      case 'skill_cast': return playSkillCast(desc, delay);
       case 'kill': return playKill(desc, delay);
+      case 'elite_drop': return playEliteDrop(desc, delay);
       case 'fence_hit': return playFence(desc, delay);
+      case 'wall_skill': return playWallSkill(desc, delay);
+      case 'wave_start': return playWaveStart(desc, delay);
       case 'upgrade_tower': return playMerge(desc, delay);
       case 'draft': return playDraft(delay);
       case 'victory': return playVictory();
@@ -1672,6 +1958,10 @@ export function createAudio(options) {
     playMotion(list);
   }
 
+  function setMuted(muted) {
+    setEnabled(muted !== true);
+  }
+
   function destroy() {
     if (!alive) return;
     alive = false;
@@ -1700,5 +1990,27 @@ export function createAudio(options) {
     }
   }
 
-  return { unlock, setEnabled, setMusicMode, getMusicMode, playEvents, destroy };
+  return {
+    unlock,
+    setEnabled,
+    setMuted,
+    setMusicMode,
+    updateBgm: setMusicMode,
+    getMusicMode,
+    playEvents,
+    consumeEvents: playEvents,
+    playUiClick,
+    playUpgrade,
+    playGemSynth,
+    playRouletteTick,
+    playRouletteJackpot,
+    destroy,
+  };
 }
+
+export class AudioEngine {
+  constructor(options) {
+    Object.assign(this, createAudio(options));
+  }
+}
+

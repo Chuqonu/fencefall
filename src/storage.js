@@ -1,114 +1,159 @@
 /**
- * Fencefall persistence. Profile and run are stored separately from UI/session state.
+ * Fencefall persistence (Contract v4 — 1:1 《向僵尸开炮》 200-Stage Architecture).
  *
- * Keys (app-specific): PROFILE_KEY, RUN_KEY.
- * Export wrapper: {format: SAVE_FORMAT, version, profile, run|null}.
+ * Keys: PROFILE_KEY, RUN_KEY.
+ * Export wrapper: { format: SAVE_FORMAT, version: CONTRACT_VERSION, profile, run | null }.
  *
- * Boot:
- *   const profile = loadProfile() ?? createProfile(language);
- *   const run = loadRun(); // null when there is nothing safe to resume
- * loadProfile/loadRun return null for a missing, corrupt, oversized, or unreadable
- * save. They never throw and never write. A missing profile is not defaulted to
- * English here — the caller picks the locale.
- *
- * saveRun/loadRun/export/import persist a paused snapshot: paused true, hiddenPaused
- * false, events [], accumulator 0. The live object is not mutated. Slot rectangles
- * are rewritten from slotGeometry(index); the unit in that slot is kept. RNG, seed,
- * nextId, statuses, director, settlement, and plain JSON domain fields (including
- * state.systems) are kept. nextId is raised only when a living entity id would
- * otherwise collide with a future uid().
- *
- * Settlement order so a reload cannot pay twice:
- *   1. Set state.settlement once and do not change it afterward.
- *   2. If profile.settledRuns lacks state.runId, append it and add currency.
- *   3. saveProfile(profile) first, then saveRun(state).
- * A crash after 3 reloads the paid profile with the previous run. settleRun must
- * no-op when settledRuns already contains runId OR state.settlement is already set.
- * This module never grants currency and never drops a settlement or settled run id.
- * importSave validates the whole file, then writes profile and run together and
- * restores both previous values if either write fails. An invalid import does not
- * replace a valid save. A null run in an otherwise valid file clears the run key.
- *
- * Phase invariants: draft has three options and no pending unit; placing has both;
- * playing, victory, and defeat have neither. Exactly one hero (type hero, rank 1).
- * Storage sanity ceilings are higher than gameplay caps: permanent levels <= 1000,
- * currency <= 1e9, import text <= 1_500_000 characters.
+ * Guarantees:
+ * - loadProfile / loadRun return null on missing, corrupt, oversized, or unreadable saves.
+ *   They never throw and never write.
+ * - migrateProfile cleanly upgrades v1 / v2 / v3 profiles to valid v4 profiles
+ *   (preserving coins, highestCleared, stars, language, muted, speed, settledRuns, best).
+ * - saveRun / loadRun / exportSave / importSave persist a paused snapshot without
+ *   mutating live state (paused: true, hiddenPaused: false, events: [], accumulator: 0).
+ * - importSave validates the entire payload first, then writes profile and run atomically
+ *   with rollback if either write fails.
  */
-import {CONTRACT_VERSION, BASE_TYPES, DIFFICULTIES, ARENA, TARGET_MODES, slotGeometry} from './shared.js';
+import {
+  ACTIVE_SKILL_IDS,
+  ARENA,
+  BASE_TYPES,
+  CONTRACT_VERSION,
+  CURRENCIES,
+  DIFFICULTIES,
+  GEAR_SLOTS,
+  MAX_ACTIVE_SKILLS,
+  RARITIES,
+  SKILL_IDS,
+  STATUS_TYPES,
+  TARGET_MODES,
+  TOTAL_STAGES,
+  WAVES_PER_STAGE,
+  clamp,
+  slotGeometry,
+} from './shared.js';
+import { ENEMY_KINDS } from './data/enemies.js';
+import {
+  BASTION_MAX_LEVEL,
+  COMMANDER_MAX_LEVEL,
+  GEAR_SLOT_MAX_LEVEL,
+  GEM_AFFIXES,
+  GEM_SOCKETS_PER_SLOT,
+  getGearBaseStats,
+  getGemAffixValue,
+  getSkillMaxMetaLevel,
+} from './data/meta-catalog.js';
+import { createDefaultProfile } from './state.js';
+import { addCommanderExp } from './systems/progression.js';
 
+export { CONTRACT_VERSION };
 export const PROFILE_KEY = 'fencefall.v1.profile';
 export const RUN_KEY = 'fencefall.v1.run';
 export const SAVE_FORMAT = 'fencefall-save';
 
-const MAX_IMPORT_CHARS = 1_500_000;
-const MAX_DEPTH = 10;
-const MAX_OBJECT_KEYS = 200;
-const MAX_ARRAY = 4000;
-const MAX_STRING = 4000;
-const MAX_ABS_NUMBER = 1e12;
-const MAX_ENEMIES = 800;
-const MAX_PROJECTILES = 1000;
-const MAX_CLOUDS = 24;
-const MAX_QUEUE = 4000;
-const MAX_STATUSES = 16;
-const MAX_TAGS = 16;
-const MAX_VISITED = 64;
-const MAX_UPGRADES = 32;
-const MAX_SETTLED = 2000;
-const MAX_EQUIPMENT = 128;
-const MAX_PERMANENT = 1000;
-const MAX_CURRENCY = 1e9;
-const MAX_TIME = 1e7;
-const MAX_TICK = 1e9;
+export const STORAGE_LIMITS = Object.freeze({
+  MAX_IMPORT_CHARS: 3_500_000,
+  MAX_DEPTH: 14,
+  MAX_OBJECT_KEYS: 2048,
+  MAX_ARRAY: 8192,
+  MAX_STRING: 8000,
+  MAX_ABS_NUMBER: 1e15,
+  MAX_UPGRADES: 256,
+  MAX_EQUIPMENT: 512,
+  MAX_GEMS: 1024,
+  MAX_SETTLED: 2000,
+  MAX_CURRENCY: 1e15,
+  MAX_HP: 1e15,
+  MAX_FENCE: 1e15,
+  MAX_STAT: 1e15,
+  MAX_DAMAGE: 1e15,
+});
+
+const MAX_IMPORT_CHARS = STORAGE_LIMITS.MAX_IMPORT_CHARS;
+const MAX_DEPTH = STORAGE_LIMITS.MAX_DEPTH;
+const MAX_OBJECT_KEYS = STORAGE_LIMITS.MAX_OBJECT_KEYS;
+const MAX_ARRAY = STORAGE_LIMITS.MAX_ARRAY;
+const MAX_STRING = STORAGE_LIMITS.MAX_STRING;
+const MAX_ABS_NUMBER = STORAGE_LIMITS.MAX_ABS_NUMBER;
+const MAX_ENEMIES = 1200;
+const MAX_PROJECTILES = 2000;
+const MAX_HAZARDS = 256;
+const MAX_CLOUDS = 128;
+const MAX_EFFECTS = 512;
+const MAX_QUEUE = 8000;
+const MAX_STATUSES = 32;
+const MAX_TAGS = 32;
+const MAX_VISITED = 256;
+const MAX_UPGRADES = STORAGE_LIMITS.MAX_UPGRADES;
+const MAX_SETTLED = STORAGE_LIMITS.MAX_SETTLED;
+const MAX_EQUIPMENT = STORAGE_LIMITS.MAX_EQUIPMENT;
+const MAX_GEMS = STORAGE_LIMITS.MAX_GEMS;
+const MAX_CURRENCY = STORAGE_LIMITS.MAX_CURRENCY;
+const MAX_TIME = 1e8;
+const MAX_TICK = 1e10;
 const MAX_NEXT_ID = 1e9;
 const MAX_WAVE = 100000;
-const MAX_FENCE = 1e6;
-const MAX_STAT = 1e12;
-const MAX_HP = 1e9;
-const MAX_UNIT_KILLS = 1e7;
+const MAX_FENCE = STORAGE_LIMITS.MAX_FENCE;
+const MAX_STAT = STORAGE_LIMITS.MAX_STAT;
+const MAX_HP = STORAGE_LIMITS.MAX_HP;
+const MAX_DAMAGE = STORAGE_LIMITS.MAX_DAMAGE;
+const MAX_UNIT_KILLS = 1e8;
 const UINT32 = 4294967295;
 
 const BASE_TYPE_SET = new Set(BASE_TYPES);
-const ENEMY_KINDS = new Set(['shambler', 'runner', 'brute', 'armored', 'spitter', 'swarm', 'boss', 'leaper', 'splitter', 'mender', 'shade', 'banner', 'warden', 'charge', 'hush']);
-const STATUS_TYPES = new Set(['burn', 'poison', 'slow', 'stun', 'brittle']);
-const PHASES = new Set(['playing', 'draft', 'victory', 'defeat']);
+const ENEMY_KIND_SET = new Set(ENEMY_KINDS);
+const STATUS_TYPE_SET = new Set(STATUS_TYPES);
+const GEAR_SLOT_SET = new Set(GEAR_SLOTS);
+const RARITY_SET = new Set(RARITIES);
+const SKILL_ID_SET = new Set(SKILL_IDS);
+const ACTIVE_SKILL_SET = new Set(ACTIVE_SKILL_IDS);
+const PHASES = new Set(['playing', 'draft', 'roulette', 'victory', 'defeat', 'abandon']);
 const RESULTS = new Set(['victory', 'defeat', 'abandon']);
-const EQUIPPED_SLOTS = ['weapon', 'charm', 'armor'];
-const PERMANENT_KEYS = ['damage', 'haste', 'vitality', 'economy'];
+const VALID_SPEEDS = new Set([1, 1.5, 2, 3, 10]);
 const ID_RE = /^[A-Za-z0-9._:-]+$/;
 const UID_RE = /^[A-Za-z]{1,8}(\d+)$/;
 
-const PROFILE_KEYS = new Set(['version', 'currency', 'equipmentOwned', 'equipped', 'permanent', 'settledRuns', 'best', 'settings']);
-const SETTINGS_KEYS = new Set(['language', 'sound', 'reducedMotion', 'difficulty']);
-const RUN_KEYS = new Set([
-  'version', 'runId', 'seed', 'rng', 'nextId', 'time', 'tick', 'accumulator', 'phase', 'paused', 'hiddenPaused',
-  'speed', 'difficulty', 'wave', 'waveTime', 'director', 'kills', 'xp', 'nextDraftXp', 'draftLevel', 'fence',
-  'slots', 'enemies', 'projectiles', 'clouds', 'events', 'draft', 'profileSnapshot', 'settlement',
-  'stats', 'initialized', 'endless', 'systems', 'expedition', 'rerollsLeft', 'draftRerollsUsed', 'surge'
+const PROFILE_KNOWN_KEYS = new Set([
+  'version', 'currency', 'commander', 'currencies', 'gear', 'gems', 'skills', 'bastion',
+  'campaign', 'patrol', 'cratePity', 'metaRng', 'starterClaimed', 'language', 'muted',
+  'speed', 'hintDismissed', 'totalRuns', 'totalKills', 'settledRuns', 'settlementLedger',
+  'best', 'settings',
 ]);
-const DIRECTOR_KEYS = new Set(['nextWave', 'queue', 'done']);
-const FENCE_KEYS = new Set(['hp', 'maxHp']);
-const STAT_KEYS = new Set(['damage', 'fenceDamage', 'crits']);
-const UNIT_KEYS = new Set(['id', 'kind', 'type', 'rank', 'upgrades', 'cooldown', 'kills', 'targeting']);
-const ENEMY_KEYS = new Set([
-  'id', 'kind', 'x', 'y', 'hp', 'maxHp', 'speed', 'radius', 'damage', 'attackInterval', 'attackCooldown',
-  'xp', 'armor', 'driftPhase', 'driftVelocity', 'statuses', 'attacking', 'dead'
+const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'difficulty', 'expedition']);
+const RUN_KNOWN_KEYS = new Set([
+  'version', 'runId', 'seed', 'rng', 'nextId', 'time', 'tick', 'accumulator', 'phase',
+  'paused', 'hiddenPaused', 'speed', 'difficulty', 'stageId', 'stageNumber', 'expedition',
+  'metaStats', 'gun', 'learnedSkills', 'upgrades', 'skillCooldowns', 'skillDamage',
+  'rerollsLeft', 'draftRerollsUsed', 'openingDraftPending', 'eliteRoulette', 'pendingRoulettes',
+  'fence', 'manualAim', 'hero', 'wave', 'waveTime', 'director', 'kills', 'eliteKills',
+  'bossKills', 'xp', 'level', 'nextDraftXp', 'draftLevel', 'slots', 'enemies', 'projectiles',
+  'hazards', 'clouds', 'effects', 'events', 'draft', 'profileSnapshot', 'settlement',
+  'stats', 'initialized', 'endless', 'systems',
 ]);
-const STATUS_KEYS = new Set(['type', 'power', 'remaining', 'sourceId', 'stacks', 'tickTimer']);
-const PROJECTILE_KEYS = new Set([
-  'id', 'sourceId', 'targetId', 'x', 'y', 'speed', 'damage', 'crit', 'tags', 'splash', 'chain', 'chainRange',
-  'pierce', 'visited', 'life'
+const DIRECTOR_KNOWN_KEYS = new Set(['nextWave', 'queue', 'done']);
+const FENCE_KNOWN_KEYS = new Set([
+  'hp', 'maxHp', 'flatDr', 'pctDr', 'immunityHits', 'maxImmunityHits',
+  'skillCooldowns', 'shieldTimer', 'flashTimer', 'waveHitTaken',
 ]);
-const OPTION_KEYS = new Set(['id', 'kind', 'type', 'upgradeId', 'action', 'rank', 'nextRank', 'cap', 'nextLevel', 'superweapon']);
-const DRAFT_KEYS = new Set(['options']);
-const SETTLEMENT_KEYS = new Set(['runId', 'currency', 'difficulty', 'result', 'time', 'kills', 'wave']);
+const STAT_KNOWN_KEYS = new Set(['damage', 'fenceDamage', 'crits', 'instakills', 'teleports']);
+const UNIT_KNOWN_KEYS = new Set(['id', 'kind', 'type', 'rank', 'upgrades', 'cooldown', 'kills', 'targeting']);
+const ENEMY_KNOWN_KEYS = new Set([
+  'id', 'kind', 'x', 'y', 'hp', 'maxHp', 'speed', 'radius', 'damage', 'attackInterval',
+  'attackCooldown', 'xp', 'armor', 'driftPhase', 'driftVelocity', 'statuses', 'attacking', 'dead',
+]);
+const STATUS_KNOWN_KEYS = new Set(['type', 'power', 'remaining', 'sourceId', 'stacks', 'tickTimer']);
+const PROJECTILE_KNOWN_KEYS = new Set([
+  'id', 'sourceId', 'targetId', 'x', 'y', 'speed', 'damage', 'crit', 'tags',
+  'splash', 'chain', 'chainRange', 'pierce', 'visited', 'life',
+]);
+const SETTLEMENT_KNOWN_KEYS = new Set(['runId', 'currency', 'difficulty', 'result', 'time', 'kills', 'wave']);
 
 function fail(reason) {
-  return {ok: false, reason};
+  return { ok: false, reason };
 }
 
 function pass(value) {
-  return {ok: true, value};
+  return { ok: true, value };
 }
 
 function isPlain(value) {
@@ -148,8 +193,9 @@ function isDifficulty(value) {
 }
 
 function canonicalSpeed(value) {
-  if (value === 1 || value === 3 || value === 10) return value;
-  if (typeof value === 'number' && Math.abs(value - 1.5) < 1e-9) return 1.5;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  if (VALID_SPEEDS.has(value)) return value;
+  if (Math.abs(value - 1.5) < 1e-9) return 1.5;
   return null;
 }
 
@@ -217,7 +263,9 @@ function sanitizeJson(value, seen = new WeakSet(), depth = 0) {
 }
 
 function copyExtensions(source, target, known) {
-  for (const key of Object.keys(source)) {
+  const keys = Object.keys(source);
+  if (keys.length > MAX_OBJECT_KEYS) return fail('invalid_bounds');
+  for (const key of keys) {
     if (known.has(key)) continue;
     if (!isSafeKey(key)) return fail('invalid_run');
     const next = sanitizeJson(source[key]);
@@ -227,103 +275,478 @@ function copyExtensions(source, target, known) {
   return pass(target);
 }
 
-function validateProfile(profile) {
-  if (!isPlain(profile)) return fail('invalid_profile');
-  if ((profile.version === 1 || profile.version === 2) && isPlain(profile.permanent) && isPlain(profile.equipped) && Array.isArray(profile.equipmentOwned)) {
-    const rename = {
-      hawk_brace: 'kinetic_core',
-      stormglass_edge: 'prism_lens',
-      survey_bead: 'sun_spindle',
-      ward_planks: 'vanguard_kit',
-      bastion_mail: 'surge_capacitor'
-    };
-    const mapped = (id) => (Object.hasOwn(rename, id) ? rename[id] : id);
-    profile = {
-      ...profile,
-      version: CONTRACT_VERSION,
-      permanent: {economy: 0, ...profile.permanent},
-      equipmentOwned: [...new Set(profile.equipmentOwned.map(mapped))],
-      equipped: Object.fromEntries(Object.entries(profile.equipped).map(([slot, id]) => [slot, mapped(id)]))
-    };
-  }
-  if (profile.version !== CONTRACT_VERSION) return fail('invalid_version');
-  if (typeof profile.currency !== 'number' || !Number.isFinite(profile.currency)) return fail('invalid_profile');
-  if (!isNum(profile.currency, 0, MAX_CURRENCY)) return fail('invalid_bounds');
-  if (!Array.isArray(profile.equipmentOwned) || profile.equipmentOwned.length > MAX_EQUIPMENT) {
-    return fail(Array.isArray(profile.equipmentOwned) ? 'invalid_bounds' : 'invalid_profile');
-  }
-  if (!isPlain(profile.equipped) || !isPlain(profile.permanent) || !isPlain(profile.settings)) return fail('invalid_profile');
-  if (!Array.isArray(profile.settledRuns)) return fail('invalid_profile');
-  if (profile.settledRuns.length > MAX_SETTLED) return fail('invalid_bounds');
-  if (!isPlain(profile.best)) return fail('invalid_profile');
+// =============================================================================
+// Profile Migration (v1 / v2 / v3 -> v4) & Validation
+// =============================================================================
+export function migrateProfile(raw) {
+  if (!isPlain(raw)) return null;
 
-  const owned = [];
-  const ownedSet = new Set();
-  for (const id of profile.equipmentOwned) {
-    if (!isId(id, 64)) return fail('invalid_profile');
-    if (ownedSet.has(id)) return fail('invalid_profile');
-    ownedSet.add(id);
-    owned.push(id);
+  if (raw.version === CONTRACT_VERSION) {
+    const lang = raw.language === 'zh' || raw.settings?.language === 'zh' ? 'zh' : 'en';
+    const base = createDefaultProfile(lang);
+    const out = {
+      ...base,
+      ...raw,
+      version: CONTRACT_VERSION,
+      language: lang,
+    };
+    if (isPlain(raw.currencies)) {
+      out.currencies = { ...base.currencies, ...raw.currencies };
+    }
+    if (typeof raw.currency === 'number' && Number.isFinite(raw.currency) && !isPlain(raw.currencies)) {
+      out.currencies.coins = raw.currency;
+    }
+    out.currency = out.currencies.coins;
+    out.muted = typeof raw.muted === 'boolean'
+      ? raw.muted
+      : (isPlain(raw.settings) && typeof raw.settings.sound === 'boolean' ? !raw.settings.sound : false);
+    const sp = canonicalSpeed(raw.speed);
+    out.speed = sp ?? 1;
+    out.settings = {
+      ...base.settings,
+      ...(isPlain(raw.settings) ? raw.settings : {}),
+      language: lang,
+      sound: !out.muted,
+    };
+    return out;
   }
-  for (const slot of EQUIPPED_SLOTS) {
-    if (!Object.hasOwn(profile.equipped, slot)) return fail('invalid_profile');
+
+  if (raw.version !== 1 && raw.version !== 2 && raw.version !== 3) {
+    return null;
   }
-  if (Object.keys(profile.equipped).some((key) => !EQUIPPED_SLOTS.includes(key))) return fail('invalid_profile');
-  const equipped = {weapon: null, charm: null, armor: null};
-  const used = new Set();
-  for (const slot of EQUIPPED_SLOTS) {
-    const id = profile.equipped[slot];
-    if (id === null) continue;
-    if (typeof id !== 'string' || !ownedSet.has(id) || used.has(id)) return fail('invalid_profile');
-    used.add(id);
+
+  // Reject obviously corrupt legacy currency/settings before migrating.
+  if (raw.currency !== undefined && (typeof raw.currency !== 'number' || !Number.isFinite(raw.currency) || raw.currency < 0 || raw.currency > MAX_CURRENCY)) {
+    return null;
+  }
+  if (raw.settings !== undefined && !isPlain(raw.settings)) return null;
+  if (raw.settings?.language !== undefined && raw.settings.language !== 'en' && raw.settings.language !== 'zh') {
+    return null;
+  }
+  if (raw.settings?.difficulty !== undefined && !isDifficulty(raw.settings.difficulty)) {
+    return null;
+  }
+
+  const lang = raw.settings?.language === 'zh' || raw.language === 'zh' ? 'zh' : 'en';
+  const migrated = createDefaultProfile(lang);
+
+  // Preserve coins (carry over exact legacy balance; if legacy had 0, keep 0 instead of inflating).
+  const legacyCoins = typeof raw.currency === 'number' && Number.isFinite(raw.currency)
+    ? clamp(Math.floor(raw.currency), 0, MAX_CURRENCY)
+    : 0;
+  migrated.currencies.coins = legacyCoins;
+  migrated.currency = legacyCoins;
+
+  // Preserve language, muted, speed, reducedMotion, difficulty.
+  migrated.language = lang;
+  migrated.muted = raw.muted === true || raw.settings?.sound === false;
+  migrated.speed = canonicalSpeed(raw.speed) ?? 1;
+  migrated.starterClaimed = raw.starterClaimed === true;
+  migrated.hintDismissed = raw.hintDismissed === true;
+  migrated.settings.language = lang;
+  migrated.settings.sound = !migrated.muted;
+  migrated.settings.reducedMotion = raw.settings?.reducedMotion === true;
+  migrated.settings.difficulty = isDifficulty(raw.settings?.difficulty) ? raw.settings.difficulty : 'normal';
+
+  // Preserve campaign progress & stars from v1/v2/v3 `expeditions`.
+  let highestCleared = 0;
+  if (isPlain(raw.expeditions)) {
+    for (const [key, rec] of Object.entries(raw.expeditions)) {
+      const match = /^stage_(\d+)$/.exec(key);
+      if (!match || !isPlain(rec)) continue;
+      const num = Number(match[1]);
+      if (num < 1 || num > TOTAL_STAGES) continue;
+      const clears = Number(rec.clears) || 0;
+      const stars = clamp(Math.floor(Number(rec.stars) || 0), 0, 3);
+      if (clears > 0 || stars > 0) {
+        highestCleared = Math.max(highestCleared, num);
+        migrated.campaign.firstCleared[key] = true;
+        migrated.campaign.stars[key] = Math.max(stars, clears > 0 ? 1 : 0);
+      }
+    }
+  }
+  migrated.campaign.highestCleared = highestCleared;
+  migrated.campaign.selectedStage = clamp(highestCleared + 1, 1, TOTAL_STAGES);
+  migrated.settings.expedition = `stage_${migrated.campaign.selectedStage}`;
+
+  // Convert legacy permanent ranks into fair v4 materials & Commander EXP.
+  if (isPlain(raw.permanent)) {
+    let totalLegacyRanks = 0;
+    for (const key of ['damage', 'haste', 'vitality', 'economy']) {
+      const v = raw.permanent[key];
+      if (typeof v === 'number' && Number.isInteger(v) && v > 0) {
+        totalLegacyRanks += Math.min(v, 50);
+      }
+    }
+    if (totalLegacyRanks > 0) {
+      migrated.currencies.blueprints += totalLegacyRanks * 3;
+      migrated.currencies.manuals += totalLegacyRanks * 3;
+      migrated.currencies.wallMats += totalLegacyRanks * 3;
+      addCommanderExp(migrated, totalLegacyRanks * 60);
+    }
+  }
+
+  // Preserve settledRuns & best records.
+  if (Array.isArray(raw.settledRuns)) {
+    migrated.settledRuns = raw.settledRuns
+      .filter((id) => isId(id, 96))
+      .slice(-MAX_SETTLED);
+  }
+  if (isPlain(raw.best)) {
+    const cleanBest = sanitizeJson(raw.best);
+    if (cleanBest.ok) migrated.best = cleanBest.value;
+  }
+
+  migrated.version = CONTRACT_VERSION;
+  return migrated;
+}
+
+function validateGearItem(item, seenIds) {
+  if (!isPlain(item)) return fail('invalid_profile');
+  if (!isId(item.id, 64) || seenIds.has(item.id)) return fail('invalid_profile');
+  if (!GEAR_SLOT_SET.has(item.slot)) return fail('invalid_enum');
+  if (!isInt(item.tier, 1, 20)) return fail('invalid_bounds');
+  if (!RARITY_SET.has(item.rarity)) return fail('invalid_enum');
+  const fallback = getGearBaseStats(item.slot, item.tier, item.rarity);
+  const baseAtk = item.baseAtk === undefined ? fallback.baseAtk : item.baseAtk;
+  const baseHp = item.baseHp === undefined ? fallback.baseHp : item.baseHp;
+  if (!isNum(baseAtk, 0, MAX_STAT) || !isNum(baseHp, 0, MAX_HP)) return fail('invalid_bounds');
+  const locked = item.locked === undefined ? false : item.locked;
+  if (!isBool(locked)) return fail('invalid_profile');
+
+  const subAffixes = [];
+  if (item.subAffixes !== undefined) {
+    if (!Array.isArray(item.subAffixes) || item.subAffixes.length > 6) return fail('invalid_profile');
+    for (const sub of item.subAffixes) {
+      if (!isPlain(sub) || !isId(sub.id, 64) || !isId(sub.stat, 64)) return fail('invalid_profile');
+      if (!isNum(sub.value, 0, MAX_STAT)) return fail('invalid_bounds');
+      subAffixes.push({ id: sub.id, stat: sub.stat, value: sub.value });
+    }
+  }
+  seenIds.add(item.id);
+  return pass({
+    id: item.id,
+    slot: item.slot,
+    tier: item.tier,
+    rarity: item.rarity,
+    baseAtk,
+    baseHp,
+    subAffixes,
+    locked,
+  });
+}
+
+function validateGemItem(gem, seenIds) {
+  if (!isPlain(gem)) return fail('invalid_profile');
+  if (!isId(gem.id, 64) || seenIds.has(gem.id)) return fail('invalid_profile');
+  if (!GEAR_SLOT_SET.has(gem.slot)) return fail('invalid_enum');
+  if (!RARITY_SET.has(gem.rarity)) return fail('invalid_enum');
+  const spec = typeof gem.affixId === 'string' ? GEM_AFFIXES[gem.affixId] : null;
+  if (!spec || !spec.eligibleSlots.includes(gem.slot)) return fail('invalid_enum');
+  const canonicalVal = getGemAffixValue(gem.affixId, gem.rarity);
+  if (canonicalVal === null) return fail('invalid_enum');
+  const locked = gem.locked === undefined ? false : gem.locked;
+  if (!isBool(locked)) return fail('invalid_profile');
+  seenIds.add(gem.id);
+  return pass({
+    id: gem.id,
+    slot: gem.slot,
+    rarity: gem.rarity,
+    affixId: gem.affixId,
+    value: canonicalVal,
+    locked,
+  });
+}
+
+export function validateProfile(raw) {
+  if (!isPlain(raw)) return fail('invalid_profile');
+
+  let profile = raw;
+  if (profile.version === 1 || profile.version === 2 || profile.version === 3) {
+    profile = migrateProfile(profile);
+    if (!profile) return fail('invalid_profile');
+  } else if (profile.version !== CONTRACT_VERSION) {
+    return fail('invalid_version');
+  }
+
+  // Commander
+  if (!isPlain(profile.commander)) return fail('invalid_profile');
+  if (!isInt(profile.commander.level, 1, COMMANDER_MAX_LEVEL)) return fail('invalid_bounds');
+  if (!isNum(profile.commander.exp, 0, MAX_STAT)) return fail('invalid_bounds');
+  const commander = { level: profile.commander.level, exp: Math.floor(profile.commander.exp) };
+
+  // Currencies
+  if (!isPlain(profile.currencies)) return fail('invalid_profile');
+  const currencies = {};
+  for (const key of CURRENCIES) {
+    const val = profile.currencies[key] === undefined ? 0 : profile.currencies[key];
+    if (typeof val !== 'number' || !Number.isFinite(val)) return fail('invalid_profile');
+    if (!isNum(val, 0, MAX_CURRENCY)) return fail('invalid_bounds');
+    currencies[key] = val;
+  }
+  if (profile.currency !== undefined) {
+    if (typeof profile.currency !== 'number' || !Number.isFinite(profile.currency)) return fail('invalid_profile');
+    if (!isNum(profile.currency, 0, MAX_CURRENCY)) return fail('invalid_bounds');
+  }
+
+  // Gear
+  if (!isPlain(profile.gear)) return fail('invalid_profile');
+  if (!isPlain(profile.gear.slotLevels) || !isPlain(profile.gear.equipped) || !Array.isArray(profile.gear.bag)) {
+    return fail('invalid_profile');
+  }
+  if (profile.gear.bag.length > MAX_EQUIPMENT) return fail('invalid_bounds');
+  const slotLevels = {};
+  for (const slot of GEAR_SLOTS) {
+    const lv = profile.gear.slotLevels[slot] === undefined ? 0 : profile.gear.slotLevels[slot];
+    if (!isInt(lv, 0, GEAR_SLOT_MAX_LEVEL)) return fail('invalid_bounds');
+    slotLevels[slot] = lv;
+  }
+  const gearBag = [];
+  const gearById = new Map();
+  const seenGearIds = new Set();
+  for (const rawItem of profile.gear.bag) {
+    const res = validateGearItem(rawItem, seenGearIds);
+    if (!res.ok) return res;
+    gearBag.push(res.value);
+    gearById.set(res.value.id, res.value);
+  }
+  const equipped = {};
+  const usedGear = new Set();
+  for (const slot of GEAR_SLOTS) {
+    const id = profile.gear.equipped[slot] ?? null;
+    if (id === null) {
+      equipped[slot] = null;
+      continue;
+    }
+    if (typeof id !== 'string' || !gearById.has(id) || usedGear.has(id)) return fail('invalid_profile');
+    if (gearById.get(id).slot !== slot) return fail('invalid_profile');
+    usedGear.add(id);
     equipped[slot] = id;
   }
+  const nextGearId = isInt(profile.gear.nextGearId, 1, MAX_NEXT_ID)
+    ? profile.gear.nextGearId
+    : gearBag.length + 1;
 
-  for (const key of PERMANENT_KEYS) {
-    if (!Object.hasOwn(profile.permanent, key)) return fail('invalid_profile');
-    if (typeof profile.permanent[key] !== 'number' || !Number.isFinite(profile.permanent[key])) return fail('invalid_profile');
-    if (!isInt(profile.permanent[key], 0, MAX_PERMANENT)) return fail('invalid_bounds');
+  // Gems
+  if (!isPlain(profile.gems)) return fail('invalid_profile');
+  if (!isPlain(profile.gems.sockets) || !Array.isArray(profile.gems.bag)) return fail('invalid_profile');
+  if (profile.gems.bag.length > MAX_GEMS) return fail('invalid_bounds');
+  const gemBag = [];
+  const gemById = new Map();
+  const seenGemIds = new Set();
+  for (const rawGem of profile.gems.bag) {
+    const res = validateGemItem(rawGem, seenGemIds);
+    if (!res.ok) return res;
+    gemBag.push(res.value);
+    gemById.set(res.value.id, res.value);
   }
-  if (Object.keys(profile.permanent).some((key) => !PERMANENT_KEYS.includes(key))) return fail('invalid_profile');
-  const permanent = {
-    damage: profile.permanent.damage,
-    haste: profile.permanent.haste,
-    economy: profile.permanent.economy,
-    vitality: profile.permanent.vitality
+  const sockets = {};
+  const usedGems = new Set();
+  for (const slot of GEAR_SLOTS) {
+    const arr = profile.gems.sockets[slot];
+    if (!Array.isArray(arr) || arr.length !== GEM_SOCKETS_PER_SLOT) return fail('invalid_profile');
+    const seenAffixes = new Set();
+    const cleanSockets = [];
+    for (const id of arr) {
+      if (id === null) {
+        cleanSockets.push(null);
+        continue;
+      }
+      if (typeof id !== 'string' || !gemById.has(id) || usedGems.has(id)) return fail('invalid_profile');
+      const g = gemById.get(id);
+      if (g.slot !== slot) return fail('invalid_profile');
+      if (seenAffixes.has(g.affixId)) return fail('invalid_profile');
+      seenAffixes.add(g.affixId);
+      usedGems.add(id);
+      cleanSockets.push(id);
+    }
+    sockets[slot] = cleanSockets;
+  }
+  const nextGemId = isInt(profile.gems.nextGemId, 1, MAX_NEXT_ID)
+    ? profile.gems.nextGemId
+    : gemBag.length + 1;
+
+  // Skills
+  if (!isPlain(profile.skills)) return fail('invalid_profile');
+  const skills = {};
+  for (const id of SKILL_IDS) {
+    const lv = profile.skills[id] === undefined ? 1 : profile.skills[id];
+    if (!isInt(lv, 1, getSkillMaxMetaLevel(id))) return fail('invalid_bounds');
+    skills[id] = lv;
+  }
+
+  // Bastion
+  if (!isPlain(profile.bastion)) return fail('invalid_profile');
+  if (!isInt(profile.bastion.level, 1, BASTION_MAX_LEVEL)) return fail('invalid_bounds');
+  const bastion = { level: profile.bastion.level };
+
+  // Campaign (supports all 200 stages cleanly with MAX_OBJECT_KEYS = 2048)
+  if (!isPlain(profile.campaign)) return fail('invalid_profile');
+  if (!isInt(profile.campaign.highestCleared, 0, TOTAL_STAGES)) return fail('invalid_bounds');
+  if (!isInt(profile.campaign.selectedStage, 1, TOTAL_STAGES)) return fail('invalid_bounds');
+  const stars = {};
+  if (isPlain(profile.campaign.stars)) {
+    const keys = Object.keys(profile.campaign.stars);
+    if (keys.length > MAX_OBJECT_KEYS) return fail('invalid_bounds');
+    for (const k of keys) {
+      if (!isSafeKey(k)) return fail('invalid_profile');
+      const v = profile.campaign.stars[k];
+      if (!isInt(v, 0, 3)) return fail('invalid_bounds');
+      stars[k] = v;
+    }
+  } else if (profile.campaign.stars !== undefined) {
+    return fail('invalid_profile');
+  }
+  const validateBoolMap = (obj) => {
+    if (obj === undefined) return pass({});
+    if (!isPlain(obj)) return fail('invalid_profile');
+    const keys = Object.keys(obj);
+    if (keys.length > MAX_OBJECT_KEYS) return fail('invalid_bounds');
+    const out = {};
+    for (const k of keys) {
+      if (!isSafeKey(k) || !isBool(obj[k])) return fail('invalid_profile');
+      out[k] = obj[k];
+    }
+    return pass(out);
+  };
+  const firstCleared = validateBoolMap(profile.campaign.firstCleared);
+  if (!firstCleared.ok) return firstCleared;
+  const claimedChapterChests = validateBoolMap(profile.campaign.claimedChapterChests);
+  if (!claimedChapterChests.ok) return claimedChapterChests;
+  const claimedStageKeys = validateBoolMap(profile.campaign.claimedStageKeys);
+  if (!claimedStageKeys.ok) return claimedStageKeys;
+
+  // Patrol
+  const rawPatrol = isPlain(profile.patrol) ? profile.patrol : { lastClaimMs: 0, sweepsToday: 0, lastSweepDay: '1970-01-01' };
+  if (!isNum(rawPatrol.lastClaimMs ?? 0, 0, MAX_ABS_NUMBER)) return fail('invalid_bounds');
+  if (!isInt(rawPatrol.sweepsToday ?? 0, 0, 1000)) return fail('invalid_bounds');
+  const lastSweepDay = typeof rawPatrol.lastSweepDay === 'string' && rawPatrol.lastSweepDay.length <= 32
+    ? rawPatrol.lastSweepDay
+    : '1970-01-01';
+  const patrol = {
+    lastClaimMs: rawPatrol.lastClaimMs ?? 0,
+    sweepsToday: rawPatrol.sweepsToday ?? 0,
+    lastSweepDay,
   };
 
-  const settledRuns = [];
-  for (const id of profile.settledRuns) {
-    if (!isId(id, 96)) return fail('invalid_profile');
-    settledRuns.push(id);
+  // Crate pity & RNG
+  const rawPity = isPlain(profile.cratePity) ? profile.cratePity : {};
+  const cratePity = {
+    ordinary: isInt(rawPity.ordinary, 0, 1000) ? rawPity.ordinary : 0,
+    radiant: isInt(rawPity.radiant, 0, 1000) ? rawPity.radiant : 0,
+    radiantMythic: isInt(rawPity.radiantMythic, 0, 1000) ? rawPity.radiantMythic : 0,
+  };
+  const metaRng = isInt(profile.metaRng, 1, UINT32) ? profile.metaRng : 133791;
+
+  // Preferences & stats
+  if (profile.settings !== undefined && !isPlain(profile.settings)) {
+    return fail('invalid_profile');
   }
+  const rawSettings = profile.settings ?? {};
+  if (profile.language !== undefined && profile.language !== 'en' && profile.language !== 'zh') {
+    return fail('invalid_enum');
+  }
+  if (rawSettings.language !== undefined && rawSettings.language !== 'en' && rawSettings.language !== 'zh') {
+    return fail('invalid_enum');
+  }
+  const language = rawSettings.language ?? profile.language ?? 'en';
+  const muted = profile.muted === undefined
+    ? (rawSettings.sound === false)
+    : profile.muted;
+  if (!isBool(muted)) return fail('invalid_profile');
+  const speed = canonicalSpeed(profile.speed === undefined ? 1 : profile.speed);
+  if (speed === null) return fail('invalid_enum');
+  const starterClaimed = profile.starterClaimed === undefined ? false : profile.starterClaimed;
+  if (!isBool(starterClaimed)) return fail('invalid_profile');
+  const hintDismissed = profile.hintDismissed === undefined ? false : profile.hintDismissed;
+  if (!isBool(hintDismissed)) return fail('invalid_profile');
+  const totalRuns = profile.totalRuns === undefined ? 0 : profile.totalRuns;
+  const totalKills = profile.totalKills === undefined ? 0 : profile.totalKills;
+  if (!isInt(totalRuns, 0, MAX_TICK) || !isInt(totalKills, 0, MAX_STAT)) return fail('invalid_bounds');
 
-  const best = sanitizeJson(profile.best);
-  if (!best.ok) return fail(best.reason === 'invalid_bounds' ? 'invalid_bounds' : 'invalid_profile');
+  // Settled runs & ledger & best
+  const settledRuns = [];
+  if (profile.settledRuns !== undefined) {
+    if (!Array.isArray(profile.settledRuns)) return fail('invalid_profile');
+    if (profile.settledRuns.length > MAX_SETTLED) return fail('invalid_bounds');
+    for (const id of profile.settledRuns) {
+      if (!isId(id, 96)) return fail('invalid_profile');
+      settledRuns.push(id);
+    }
+  }
+  const ledger = profile.settlementLedger === undefined ? pass({}) : sanitizeJson(profile.settlementLedger);
+  if (!ledger.ok || !isPlain(ledger.value)) return fail(ledger.reason === 'invalid_bounds' ? 'invalid_bounds' : 'invalid_profile');
+  const best = profile.best === undefined ? pass({}) : sanitizeJson(profile.best);
+  if (!best.ok || !isPlain(best.value)) return fail(best.reason === 'invalid_bounds' ? 'invalid_bounds' : 'invalid_profile');
 
-  const {language, sound, reducedMotion, difficulty} = profile.settings;
-  if (language !== 'en' && language !== 'zh') return fail('invalid_enum');
-  if (!isBool(sound) || !isBool(reducedMotion)) return fail('invalid_profile');
+  // Settings (synced with language/muted/selectedStage)
+  const difficulty = rawSettings.difficulty === undefined ? 'normal' : rawSettings.difficulty;
   if (!isDifficulty(difficulty)) return fail('invalid_enum');
-  const settings = {language, sound, reducedMotion, difficulty};
-  const settingsExtra = copyExtensions(profile.settings, settings, SETTINGS_KEYS);
+  const reducedMotion = rawSettings.reducedMotion === undefined ? false : rawSettings.reducedMotion;
+  if (!isBool(reducedMotion)) return fail('invalid_profile');
+  const expedition = typeof rawSettings.expedition === 'string' && /^stage_\d+$/.test(rawSettings.expedition)
+    ? rawSettings.expedition
+    : `stage_${profile.campaign.selectedStage}`;
+  const settings = {
+    language,
+    sound: !muted,
+    reducedMotion,
+    difficulty,
+    expedition,
+  };
+  const settingsExtra = copyExtensions(rawSettings, settings, SETTINGS_KNOWN_KEYS);
   if (!settingsExtra.ok) return fail(settingsExtra.reason === 'invalid_bounds' ? 'invalid_bounds' : 'invalid_profile');
 
   const value = {
     version: CONTRACT_VERSION,
-    currency: profile.currency,
-    equipmentOwned: owned,
-    equipped,
-    permanent,
+    currency: currencies.coins,
+    commander,
+    currencies,
+    gear: {
+      slotLevels,
+      equipped,
+      bag: gearBag,
+      nextGearId,
+    },
+    gems: {
+      sockets,
+      bag: gemBag,
+      nextGemId,
+    },
+    skills,
+    bastion,
+    campaign: {
+      highestCleared: profile.campaign.highestCleared,
+      selectedStage: profile.campaign.selectedStage,
+      stars,
+      firstCleared: firstCleared.value,
+      claimedChapterChests: claimedChapterChests.value,
+      claimedStageKeys: claimedStageKeys.value,
+    },
+    patrol,
+    cratePity,
+    metaRng,
+    starterClaimed,
+    language,
+    muted,
+    speed,
+    hintDismissed,
+    totalRuns,
+    totalKills,
     settledRuns,
+    settlementLedger: ledger.value,
     best: best.value,
-    settings
+    settings,
   };
-  const extra = copyExtensions(profile, value, PROFILE_KEYS);
+
+  const extra = copyExtensions(profile, value, PROFILE_KNOWN_KEYS);
   if (!extra.ok) return fail(extra.reason === 'invalid_bounds' ? 'invalid_bounds' : 'invalid_profile');
   return pass(value);
 }
 
+// =============================================================================
+// Run State Validation (Contract v4)
+// =============================================================================
 function validateUpgrades(upgrades) {
   if (!isPlain(upgrades)) return fail('invalid_run');
   const keys = Object.keys(upgrades);
@@ -338,16 +761,13 @@ function validateUpgrades(upgrades) {
   return pass(out);
 }
 
-function validateUnit(unit, role, ids, mark) {
+function validateUnit(unit, ids, mark) {
   if (!isPlain(unit)) return fail('invalid_run');
-  if (!isId(unit.id, 64)) return fail('invalid_run');
-  if (!claimId(unit.id, ids)) return fail('invalid_run');
+  if (!isId(unit.id, 64) || !claimId(unit.id, ids)) return fail('invalid_run');
   noteUid(unit.id, mark);
-  const {kind, type, rank} = unit;
+  const { kind, type, rank } = unit;
   if (kind === 'hero') {
-    if (role === 'defender' || type !== 'hero' || rank !== 1) return fail('invalid_hero');
-  } else if (role === 'hero') {
-    return fail('invalid_hero');
+    if (type !== 'hero' || rank !== 1) return fail('invalid_hero');
   } else if (kind === 'tower') {
     if (!BASE_TYPE_SET.has(type)) return fail('invalid_enum');
     if (!isInt(rank, 1, 4)) return fail('invalid_bounds');
@@ -357,8 +777,8 @@ function validateUnit(unit, role, ids, mark) {
   if (!TARGET_MODES.includes(unit.targeting)) return fail('invalid_run');
   const upgrades = validateUpgrades(unit.upgrades);
   if (!upgrades.ok) return upgrades;
-  if (!isNum(unit.cooldown, 0, 600)) return fail(typeof unit.cooldown === 'number' ? 'invalid_bounds' : 'invalid_run');
-  if (!isInt(unit.kills, 0, MAX_UNIT_KILLS)) return fail(typeof unit.kills === 'number' ? 'invalid_bounds' : 'invalid_run');
+  if (!isNum(unit.cooldown, 0, 600)) return fail('invalid_bounds');
+  if (!isInt(unit.kills, 0, MAX_UNIT_KILLS)) return fail('invalid_bounds');
   const value = {
     id: unit.id,
     kind,
@@ -367,39 +787,35 @@ function validateUnit(unit, role, ids, mark) {
     upgrades: upgrades.value,
     cooldown: unit.cooldown,
     kills: unit.kills,
-    targeting: unit.targeting
+    targeting: unit.targeting,
   };
-  const extra = copyExtensions(unit, value, UNIT_KEYS);
+  const extra = copyExtensions(unit, value, UNIT_KNOWN_KEYS);
   if (!extra.ok) return extra;
   return pass(value);
 }
 
 function validateStatus(status) {
   if (!isPlain(status)) return fail('invalid_run');
-  if (!STATUS_TYPES.has(status.type)) return fail('invalid_enum');
+  if (!STATUS_TYPE_SET.has(status.type)) return fail('invalid_enum');
   if (typeof status.power !== 'number' || !Number.isFinite(status.power)) return fail('invalid_run');
-  if (status.type === 'slow') {
-    if (!isNum(status.power, 0, 1)) return fail('invalid_bounds');
-  } else if (!isNum(status.power, 0, 1e6)) {
-    return fail('invalid_bounds');
-  }
-  if (!isNum(status.remaining, 0, 3600)) return fail(typeof status.remaining === 'number' ? 'invalid_bounds' : 'invalid_run');
+  if (!isNum(status.power, 0, MAX_DAMAGE)) return fail('invalid_bounds');
+  if (!isNum(status.remaining, 0, 3600)) return fail('invalid_bounds');
   if (!isId(status.sourceId, 64)) return fail('invalid_run');
   const value = {
     type: status.type,
     power: status.power,
     remaining: status.remaining,
-    sourceId: status.sourceId
+    sourceId: status.sourceId,
   };
   if (status.stacks !== undefined) {
-    if (!isInt(status.stacks, 0, 100)) return fail(typeof status.stacks === 'number' ? 'invalid_bounds' : 'invalid_run');
+    if (!isInt(status.stacks, 0, 1000)) return fail('invalid_bounds');
     value.stacks = status.stacks;
   }
   if (status.tickTimer !== undefined) {
-    if (!isNum(status.tickTimer, 0, 3600)) return fail(typeof status.tickTimer === 'number' ? 'invalid_bounds' : 'invalid_run');
+    if (!isNum(status.tickTimer, 0, 3600)) return fail('invalid_bounds');
     value.tickTimer = status.tickTimer;
   }
-  const extra = copyExtensions(status, value, STATUS_KEYS);
+  const extra = copyExtensions(status, value, STATUS_KNOWN_KEYS);
   if (!extra.ok) return extra;
   return pass(value);
 }
@@ -408,30 +824,24 @@ function validateEnemy(enemy, ids, mark) {
   if (!isPlain(enemy)) return fail('invalid_run');
   if (!isId(enemy.id, 64) || !claimId(enemy.id, ids)) return fail('invalid_run');
   noteUid(enemy.id, mark);
-  for (const key of ['revealed','priority']) {
-    if (key in enemy && !isBool(enemy[key])) return fail('invalid_run');
-  }
-  if (enemy.blockedByFieldId!=null && !isId(enemy.blockedByFieldId)) return fail('invalid_run');
-  if (enemy.statusResist!=null && (!isPlain(enemy.statusResist) || Object.values(enemy.statusResist).some(value=>!isNum(value,0,1)))) return fail('invalid_run');
-  if (!ENEMY_KINDS.has(enemy.kind)) return fail('invalid_enum');
-  if (!isNum(enemy.x, ARENA.enemyMinX - 32, ARENA.enemyMaxX + 32)) return fail('invalid_bounds');
-  if (!isNum(enemy.y, ARENA.spawnY - 80, ARENA.fenceY + 80)) return fail('invalid_bounds');
-  if (typeof enemy.maxHp !== 'number' || !Number.isFinite(enemy.maxHp)) return fail('invalid_run');
+  if (!ENEMY_KIND_SET.has(enemy.kind)) return fail('invalid_enum');
+  if (!isNum(enemy.x, ARENA.enemyMinX - 64, ARENA.enemyMaxX + 64)) return fail('invalid_bounds');
+  if (!isNum(enemy.y, ARENA.spawnY - 120, ARENA.fenceY + 120)) return fail('invalid_bounds');
   if (!isNum(enemy.maxHp, 1e-6, MAX_HP)) return fail('invalid_bounds');
   if (typeof enemy.hp !== 'number' || !Number.isFinite(enemy.hp)) return fail('invalid_run');
   const hp = clampDust(enemy.hp, enemy.maxHp);
   if (hp === null || hp < 0) return fail('invalid_bounds');
-  if (!isNum(enemy.speed, 1e-6, 2000)) return fail('invalid_bounds');
-  if (!isNum(enemy.radius, 1e-6, 180)) return fail('invalid_bounds');
-  if (!isNum(enemy.damage, 0, 1e6)) return fail('invalid_bounds');
+  if (!isNum(enemy.speed, 0, 3000)) return fail('invalid_bounds');
+  if (!isNum(enemy.radius, 1e-6, 240)) return fail('invalid_bounds');
+  if (!isNum(enemy.damage, 0, MAX_DAMAGE)) return fail('invalid_bounds');
   if (!isNum(enemy.attackInterval, 1e-6, 600)) return fail('invalid_bounds');
   if (!isNum(enemy.attackCooldown, 0, 600)) return fail('invalid_bounds');
-  if (!isNum(enemy.xp, 0, 1e6)) return fail('invalid_bounds');
-  if (typeof enemy.armor !== 'number' || !Number.isFinite(enemy.armor)) return fail('invalid_run');
-  const armor = clampDust(enemy.armor, 0.8);
-  if (armor === null || armor < 0) return fail('invalid_bounds');
-  if (!isNum(enemy.driftPhase, -1e9, 1e9)) return fail('invalid_bounds');
-  if (!isNum(enemy.driftVelocity, -400, 400)) return fail('invalid_bounds');
+  if (!isNum(enemy.xp, 0, MAX_STAT)) return fail('invalid_bounds');
+  const armorVal = enemy.armor === undefined ? 0 : enemy.armor;
+  if (!isNum(armorVal, 0, 1)) return fail('invalid_bounds');
+  const driftPhase = enemy.driftPhase === undefined ? 0 : enemy.driftPhase;
+  const driftVelocity = enemy.driftVelocity === undefined ? 0 : enemy.driftVelocity;
+  if (!isNum(driftPhase, -1e9, 1e9) || !isNum(driftVelocity, -600, 600)) return fail('invalid_bounds');
   if (!Array.isArray(enemy.statuses) || enemy.statuses.length > MAX_STATUSES) {
     return fail(Array.isArray(enemy.statuses) ? 'invalid_bounds' : 'invalid_run');
   }
@@ -455,14 +865,14 @@ function validateEnemy(enemy, ids, mark) {
     attackInterval: enemy.attackInterval,
     attackCooldown: enemy.attackCooldown,
     xp: enemy.xp,
-    armor,
-    driftPhase: enemy.driftPhase,
-    driftVelocity: enemy.driftVelocity,
+    armor: armorVal,
+    driftPhase,
+    driftVelocity,
     statuses,
     attacking: enemy.attacking,
-    dead: enemy.dead
+    dead: enemy.dead,
   };
-  const extra = copyExtensions(enemy, value, ENEMY_KEYS);
+  const extra = copyExtensions(enemy, value, ENEMY_KNOWN_KEYS);
   if (!extra.ok) return extra;
   return pass(value);
 }
@@ -472,151 +882,70 @@ function validateProjectile(projectile, ids, mark) {
   if (!isId(projectile.id, 64) || !claimId(projectile.id, ids)) return fail('invalid_run');
   noteUid(projectile.id, mark);
   if (!isId(projectile.sourceId, 64)) return fail('invalid_run');
-  if (!(projectile.targetId === null || isId(projectile.targetId, 64))) return fail('invalid_run');
-  // Match the live projectile culling bounds in combat, including piercing
-  // shots that briefly travel beyond the visible field.
-  if (!isNum(projectile.x, -100, ARENA.width + 100)) return fail('invalid_bounds');
-  if (!isNum(projectile.y, -120, ARENA.height + 80)) return fail('invalid_bounds');
-  if (!isNum(projectile.speed, 1e-6, 20000)) return fail('invalid_bounds');
-  if (!isNum(projectile.damage, 0, 1e9)) return fail('invalid_bounds');
+  if (!(projectile.targetId === null || projectile.targetId === undefined || isId(projectile.targetId, 64))) {
+    return fail('invalid_run');
+  }
+  if (!isNum(projectile.x, -160, ARENA.width + 160)) return fail('invalid_bounds');
+  if (!isNum(projectile.y, -160, ARENA.height + 160)) return fail('invalid_bounds');
+  if (!isNum(projectile.speed, 0, 20000)) return fail('invalid_bounds');
+  if (!isNum(projectile.damage, 0, MAX_DAMAGE)) return fail('invalid_bounds');
   if (!isBool(projectile.crit)) return fail('invalid_run');
-  if (!Array.isArray(projectile.tags) || projectile.tags.length > MAX_TAGS) return fail('invalid_run');
-  if (!isNum(projectile.splash, 0, 400)) return fail('invalid_bounds');
-  if (!isInt(projectile.chain, 0, 30)) return fail('invalid_bounds');
-  if (!isNum(projectile.chainRange, 1e-6, 500)) return fail('invalid_bounds');
-  if (!isInt(projectile.pierce, 0, 30)) return fail('invalid_bounds');
-  if (!Array.isArray(projectile.visited) || projectile.visited.length > MAX_VISITED) return fail('invalid_run');
-  if (!isNum(projectile.life, 0, 120)) return fail('invalid_bounds');
+  const rawTags = projectile.tags === undefined ? [] : projectile.tags;
+  if (!Array.isArray(rawTags) || rawTags.length > MAX_TAGS) return fail('invalid_run');
   const tags = [];
-  for (const tag of projectile.tags) {
-    if (typeof tag !== 'string' || tag.length < 1 || tag.length > 32 || !/^[A-Za-z0-9_-]+$/.test(tag)) return fail('invalid_run');
+  for (const tag of rawTags) {
+    if (typeof tag !== 'string' || tag.length < 1 || tag.length > 40) return fail('invalid_run');
     tags.push(tag);
   }
+  const splash = projectile.splash === undefined ? 0 : projectile.splash;
+  const chain = projectile.chain === undefined ? 0 : projectile.chain;
+  const chainRange = projectile.chainRange === undefined ? 120 : projectile.chainRange;
+  const pierce = projectile.pierce === undefined ? 0 : projectile.pierce;
+  const life = projectile.life === undefined ? 1 : projectile.life;
+  if (!isNum(splash, 0, 600) || !isInt(chain, 0, 100) || !isNum(chainRange, 0, 800)) return fail('invalid_bounds');
+  if (!isInt(pierce, 0, 200) || !isNum(life, 0, 120)) return fail('invalid_bounds');
+  const rawVisited = projectile.visited === undefined ? [] : projectile.visited;
+  if (!Array.isArray(rawVisited) || rawVisited.length > MAX_VISITED) return fail('invalid_run');
   const visited = [];
-  for (const id of projectile.visited) {
+  for (const id of rawVisited) {
     if (!isId(id, 64)) return fail('invalid_run');
     visited.push(id);
   }
   const value = {
     id: projectile.id,
     sourceId: projectile.sourceId,
-    targetId: projectile.targetId,
+    targetId: projectile.targetId ?? null,
     x: projectile.x,
     y: projectile.y,
     speed: projectile.speed,
     damage: projectile.damage,
     crit: projectile.crit,
     tags,
-    splash: projectile.splash,
-    chain: projectile.chain,
-    chainRange: projectile.chainRange,
-    pierce: projectile.pierce,
+    splash,
+    chain,
+    chainRange,
+    pierce,
     visited,
-    life: projectile.life
+    life,
   };
-  const extra = copyExtensions(projectile, value, PROJECTILE_KEYS);
-  if (!extra.ok) return extra;
-  return pass(value);
-}
-
-function validateCloud(cloud, ids, mark) {
-  const next = sanitizeJson(cloud);
-  if (!next.ok) return next;
-  if (!isPlain(next.value)) return fail('invalid_run');
-  for (const [key,power,lo,hi] of [['slow','factor',0,1],['brittle','power',0,2],['poison','dps',0,100000]]) {
-    if (!(key in cloud)) continue;
-    const effect=cloud[key];
-    if (!isPlain(effect) || !isNum(effect[power],lo,hi) || !isNum(effect.duration,0.01,120)) return fail('invalid_run');
-    if (key==='poison' && !isInt(effect.maxStacks,1,32)) return fail('invalid_run');
-  }
-  const cloudValue = next.value;
-  if (!isId(cloud.id) || !isId(cloud.sourceId) || !isId(cloud.kind) || !isNum(cloud.x,-80,440) ||
-      !isNum(cloud.y,-120,680) || !isNum(cloud.radius,1,400) || !isNum(cloud.duration,0.01,120) ||
-      !isNum(cloud.remaining,0,cloud.duration) || !isNum(cloud.tick,0.05,30) ||
-      !isNum(cloud.tickTimer,-1e-8,cloud.tick) || !isNum(cloud.dps,0,100000)) return fail('invalid_run');
-  if ('x' in cloudValue && !isNum(cloudValue.x, -80, ARENA.width + 80)) return fail('invalid_bounds');
-  if ('y' in cloudValue && !isNum(cloudValue.y, -120, ARENA.height + 40)) return fail('invalid_bounds');
-  if ('id' in cloudValue) {
-    if (!isId(cloudValue.id, 64) || !claimId(cloudValue.id, ids)) return fail('invalid_run');
-    noteUid(cloudValue.id, mark);
-  }
-  return pass(cloudValue);
-}
-
-function optionSignature(option) {
-  return `${option.kind}|${option.type || ''}|${option.upgradeId || ''}`;
-}
-
-function validateOption(option) {
-  if (!isPlain(option) || !isId(option.id, 64)) return fail('invalid_run');
-  const value = {id: option.id, kind: option.kind};
-  if (option.kind === 'tower') {
-    if (!BASE_TYPE_SET.has(option.type)) return fail('invalid_enum');
-    if (option.upgradeId != null) return fail('invalid_run');
-    value.type = option.type;
-    if (option.action !== undefined) {
-      if (option.action !== 'deploy' && option.action !== 'upgrade') return fail('invalid_enum');
-      value.action = option.action;
-    }
-    if (option.rank !== undefined) {
-      if (!isInt(option.rank, 0, 4)) return fail('invalid_bounds');
-      value.rank = option.rank;
-    }
-    if (option.nextRank !== undefined) {
-      if (!isInt(option.nextRank, 1, 4)) return fail('invalid_bounds');
-      value.nextRank = option.nextRank;
-    }
-    if (option.cap !== undefined) {
-      if (!isInt(option.cap, 1, 4)) return fail('invalid_bounds');
-      value.cap = option.cap;
-    }
-  } else if (option.kind === 'hero_upgrade') {
-    if (!isId(option.upgradeId, 64) || option.type != null) return fail('invalid_run');
-    value.upgradeId = option.upgradeId;
-    if (option.superweapon !== undefined) {
-      if (!isBool(option.superweapon)) return fail('invalid_run');
-      value.superweapon = option.superweapon;
-    }
-    if (option.cap !== undefined) {
-      if (!isInt(option.cap, 1, 32)) return fail('invalid_bounds');
-      value.cap = option.cap;
-    }
-    if (option.nextLevel !== undefined) {
-      if (!isInt(option.nextLevel, 1, 32)) return fail('invalid_bounds');
-      value.nextLevel = option.nextLevel;
-    }
-  } else {
-    return fail('invalid_enum');
-  }
-  const extra = copyExtensions(option, value, OPTION_KEYS);
+  const extra = copyExtensions(projectile, value, PROJECTILE_KNOWN_KEYS);
   if (!extra.ok) return extra;
   return pass(value);
 }
 
 function validateDraft(draft) {
-  if (draft === null) return pass(null);
-  if (!isPlain(draft) || !Array.isArray(draft.options) || draft.options.length < 1 || draft.options.length > 3) return fail('invalid_run');
-  const options = [];
-  const ids = new Set();
-  const signatures = new Set();
-  for (const option of draft.options) {
-    const next = validateOption(option);
-    if (!next.ok) return next;
-    const signature = optionSignature(next.value);
-    if (ids.has(next.value.id) || signatures.has(signature)) return fail('invalid_run');
-    ids.add(next.value.id);
-    signatures.add(signature);
-    options.push(next.value);
+  if (draft === null || draft === undefined) return pass(null);
+  if (!isPlain(draft) || !Array.isArray(draft.options) || draft.options.length < 1 || draft.options.length > 5) {
+    return fail('invalid_run');
   }
-  const value = {options};
-  const extra = copyExtensions(draft, value, DRAFT_KEYS);
-  if (!extra.ok) return extra;
-  return pass(value);
+  const clean = sanitizeJson(draft);
+  if (!clean.ok) return clean;
+  return pass(clean.value);
 }
 
 function validateDirector(director) {
   if (!isPlain(director)) return fail('invalid_run');
-  if (!isInt(director.nextWave, 0, MAX_WAVE)) return fail(typeof director.nextWave === 'number' ? 'invalid_bounds' : 'invalid_run');
+  if (!isInt(director.nextWave, 0, MAX_WAVE)) return fail('invalid_bounds');
   if (!Array.isArray(director.queue)) return fail('invalid_run');
   if (director.queue.length > MAX_QUEUE) return fail('invalid_bounds');
   if (!isBool(director.done)) return fail('invalid_run');
@@ -626,14 +955,14 @@ function validateDirector(director) {
     if (!next.ok) return next;
     queue.push(next.value);
   }
-  const value = {nextWave: director.nextWave, queue, done: director.done};
-  const extra = copyExtensions(director, value, DIRECTOR_KEYS);
+  const value = { nextWave: director.nextWave, queue, done: director.done };
+  const extra = copyExtensions(director, value, DIRECTOR_KNOWN_KEYS);
   if (!extra.ok) return extra;
   return pass(value);
 }
 
 function validateSettlement(settlement, runId, difficulty) {
-  if (settlement === null) return pass(null);
+  if (settlement === null || settlement === undefined) return pass(null);
   if (!isPlain(settlement)) return fail('invalid_settlement');
   if (settlement.runId !== runId || !isId(settlement.runId, 96)) return fail('invalid_settlement');
   if (!isNum(settlement.currency, 0, MAX_CURRENCY)) return fail('invalid_settlement');
@@ -649,19 +978,24 @@ function validateSettlement(settlement, runId, difficulty) {
     result: settlement.result,
     time: settlement.time,
     kills: settlement.kills,
-    wave: settlement.wave
+    wave: settlement.wave,
   };
-  const extra = copyExtensions(settlement, value, SETTLEMENT_KEYS);
+  const extra = copyExtensions(settlement, value, SETTLEMENT_KNOWN_KEYS);
   if (!extra.ok) return fail('invalid_settlement');
   return pass(value);
 }
 
-function validatePhaseShape(phase, draft) {
-  if (phase === 'draft') return draft !== null;
-  return draft === null;
+function validateWave(wave) {
+  if (isInt(wave, 0, MAX_WAVE)) return pass(wave);
+  if (!isPlain(wave)) return fail('invalid_run');
+  if (!isInt(wave.current, 0, MAX_WAVE)) return fail('invalid_bounds');
+  if (!isInt(wave.total ?? WAVES_PER_STAGE, 1, MAX_WAVE)) return fail('invalid_bounds');
+  const clean = sanitizeJson(wave);
+  if (!clean.ok) return clean;
+  return pass(clean.value);
 }
 
-function validateRun(state) {
+export function validateRun(state) {
   if (!isPlain(state)) return fail('invalid_run');
   if (state.version !== CONTRACT_VERSION) return fail('invalid_version');
   if (!isId(state.runId, 96)) return fail('invalid_run');
@@ -674,67 +1008,157 @@ function validateRun(state) {
   const speed = canonicalSpeed(state.speed);
   if (speed === null) return fail('invalid_enum');
   if (!isDifficulty(state.difficulty)) return fail('invalid_enum');
-  if (!isInt(state.wave, 0, MAX_WAVE)) return fail('invalid_bounds');
-  if (!isNum(state.waveTime, 0, MAX_TIME)) return fail('invalid_bounds');
+
+  const wave = validateWave(state.wave);
+  if (!wave.ok) return wave;
+  if (!isNum(state.waveTime ?? 0, 0, MAX_TIME)) return fail('invalid_bounds');
   if (!isInt(state.kills, 0, MAX_UNIT_KILLS)) return fail('invalid_bounds');
-  if (!isNum(state.xp, 0, MAX_CURRENCY) || !isNum(state.nextDraftXp, 1e-6, MAX_CURRENCY)) return fail('invalid_bounds');
-  if (!isInt(state.draftLevel, 0, MAX_WAVE)) return fail('invalid_bounds');
+  if (!isNum(state.xp, 0, MAX_STAT) || !isNum(state.nextDraftXp, 1e-6, MAX_STAT)) return fail('invalid_bounds');
+  if (!isInt(state.draftLevel ?? 0, 0, MAX_WAVE)) return fail('invalid_bounds');
   if (!isBool(state.initialized) || !isBool(state.endless)) return fail('invalid_run');
   if (!Array.isArray(state.events)) return fail('invalid_run');
+
+  // Fence
   if (!isPlain(state.fence)) return fail('invalid_run');
   if (!isNum(state.fence.maxHp, 1e-6, MAX_FENCE)) return fail('invalid_bounds');
   if (typeof state.fence.hp !== 'number' || !Number.isFinite(state.fence.hp)) return fail('invalid_run');
   const fenceHp = clampDust(state.fence.hp, state.fence.maxHp);
   if (fenceHp === null || fenceHp < 0) return fail('invalid_bounds');
+  const fence = {
+    hp: fenceHp,
+    maxHp: state.fence.maxHp,
+    flatDr: isNum(state.fence.flatDr ?? 0, 0, MAX_FENCE) ? (state.fence.flatDr ?? 0) : 0,
+    pctDr: isNum(state.fence.pctDr ?? 0, 0, 0.99) ? (state.fence.pctDr ?? 0) : 0,
+    immunityHits: isInt(state.fence.immunityHits ?? 0, 0, 1000) ? (state.fence.immunityHits ?? 0) : 0,
+    maxImmunityHits: isInt(state.fence.maxImmunityHits ?? 0, 0, 1000) ? (state.fence.maxImmunityHits ?? 0) : 0,
+    skillCooldowns: {},
+    shieldTimer: isNum(state.fence.shieldTimer ?? 0, 0, 3600) ? (state.fence.shieldTimer ?? 0) : 0,
+    flashTimer: isNum(state.fence.flashTimer ?? 0, 0, 60) ? (state.fence.flashTimer ?? 0) : 0,
+    waveHitTaken: Boolean(state.fence.waveHitTaken),
+  };
+  if (state.fence.skillCooldowns !== undefined) {
+    const cleanCd = sanitizeJson(state.fence.skillCooldowns);
+    if (!cleanCd.ok || !isPlain(cleanCd.value)) return fail('invalid_run');
+    fence.skillCooldowns = cleanCd.value;
+  }
+  const fenceExtra = copyExtensions(state.fence, fence, FENCE_KNOWN_KEYS);
+  if (!fenceExtra.ok) return fenceExtra;
+
+  // Stats
   if (!isPlain(state.stats)) return fail('invalid_run');
   if (!isNum(state.stats.damage, 0, MAX_STAT) || !isNum(state.stats.fenceDamage, 0, MAX_STAT)) return fail('invalid_bounds');
   if (!isInt(state.stats.crits, 0, MAX_UNIT_KILLS)) return fail('invalid_bounds');
+  const stats = {
+    damage: state.stats.damage,
+    fenceDamage: state.stats.fenceDamage,
+    crits: state.stats.crits,
+    instakills: isInt(state.stats.instakills ?? 0, 0, MAX_UNIT_KILLS) ? (state.stats.instakills ?? 0) : 0,
+    teleports: isInt(state.stats.teleports ?? 0, 0, MAX_UNIT_KILLS) ? (state.stats.teleports ?? 0) : 0,
+  };
+  const statsExtra = copyExtensions(state.stats, stats, STAT_KNOWN_KEYS);
+  if (!statsExtra.ok) return statsExtra;
+
+  // Gun, Learned Skills, Upgrades, Skill Cooldowns & Skill Damage
+  const gun = state.gun === undefined ? pass(null) : sanitizeJson(state.gun);
+  if (!gun.ok || (gun.value !== null && !isPlain(gun.value))) return fail('invalid_run');
+
+  const learnedSkills = [];
+  if (state.learnedSkills !== undefined) {
+    if (!Array.isArray(state.learnedSkills) || state.learnedSkills.length > MAX_ACTIVE_SKILLS) return fail('invalid_run');
+    const seen = new Set();
+    for (const s of state.learnedSkills) {
+      if (typeof s !== 'string' || !ACTIVE_SKILL_SET.has(s) || seen.has(s)) return fail('invalid_enum');
+      seen.add(s);
+      learnedSkills.push(s);
+    }
+  }
+
+  const upgrades = state.upgrades === undefined ? pass({}) : validateUpgrades(state.upgrades);
+  if (!upgrades.ok) return upgrades;
+
+  const skillCooldowns = state.skillCooldowns === undefined ? pass({}) : sanitizeJson(state.skillCooldowns);
+  if (!skillCooldowns.ok || !isPlain(skillCooldowns.value)) return fail('invalid_run');
+
+  const skillDamage = state.skillDamage === undefined ? pass({ gun: 0, wall: 0 }) : sanitizeJson(state.skillDamage);
+  if (!skillDamage.ok || !isPlain(skillDamage.value)) return fail('invalid_run');
+
+  const rerollsLeft = state.rerollsLeft === undefined ? 3 : state.rerollsLeft;
+  const draftRerollsUsed = state.draftRerollsUsed === undefined ? 0 : state.draftRerollsUsed;
+  if (!isInt(rerollsLeft, 0, 50) || !isInt(draftRerollsUsed, 0, 50)) return fail('invalid_bounds');
+
+  const eliteRoulette = state.eliteRoulette === undefined || state.eliteRoulette === null
+    ? pass(null)
+    : sanitizeJson(state.eliteRoulette);
+  if (!eliteRoulette.ok || (eliteRoulette.value !== null && !isPlain(eliteRoulette.value))) return fail('invalid_run');
+
+  const pendingRoulettes = state.pendingRoulettes === undefined
+    ? pass([])
+    : sanitizeJson(state.pendingRoulettes);
+  if (!pendingRoulettes.ok || !Array.isArray(pendingRoulettes.value) || pendingRoulettes.value.length > 32) {
+    return fail('invalid_run');
+  }
+
+  const manualAim = state.manualAim === undefined
+    ? pass({ active: false, x: ARENA.heroX, y: Math.round(ARENA.fenceY * 0.5) })
+    : sanitizeJson(state.manualAim);
+  if (!manualAim.ok || !isPlain(manualAim.value)) return fail('invalid_run');
+
+  const hero = state.hero === undefined
+    ? pass({ x: ARENA.heroX, y: ARENA.heroY, angle: -Math.PI / 2, targeting: 'foremost' })
+    : sanitizeJson(state.hero);
+  if (!hero.ok || !isPlain(hero.value)) return fail('invalid_run');
+
+  const metaStats = state.metaStats === undefined ? pass(null) : sanitizeJson(state.metaStats);
+  if (!metaStats.ok || (metaStats.value !== null && !isPlain(metaStats.value))) return fail('invalid_run');
 
   const director = validateDirector(state.director);
   if (!director.ok) return director;
   const draft = validateDraft(state.draft);
   if (!draft.ok) return draft;
+  if (state.phase === 'draft' && draft.value === null) return fail('invalid_run');
+  if (state.phase !== 'draft' && draft.value !== null) return fail('invalid_run');
+
   const snapshot = validateProfile(state.profileSnapshot);
   if (!snapshot.ok) return fail(snapshot.reason === 'invalid_version' ? 'invalid_version' : 'invalid_run');
   const settlement = validateSettlement(state.settlement, state.runId, state.difficulty);
   if (!settlement.ok) return settlement;
 
-  if (!Array.isArray(state.slots) || state.slots.length !== 10) return fail('invalid_slots');
+  // Arrays
   if (!Array.isArray(state.enemies) || state.enemies.length > MAX_ENEMIES) {
     return fail(Array.isArray(state.enemies) ? 'invalid_bounds' : 'invalid_run');
   }
   if (!Array.isArray(state.projectiles) || state.projectiles.length > MAX_PROJECTILES) {
     return fail(Array.isArray(state.projectiles) ? 'invalid_bounds' : 'invalid_run');
   }
-  if (!Array.isArray(state.clouds) || state.clouds.length > MAX_CLOUDS) {
-    return fail(Array.isArray(state.clouds) ? 'invalid_bounds' : 'invalid_run');
-  }
+  const rawHazards = state.hazards === undefined ? [] : state.hazards;
+  if (!Array.isArray(rawHazards) || rawHazards.length > MAX_HAZARDS) return fail('invalid_bounds');
+  const rawClouds = state.clouds === undefined ? [] : state.clouds;
+  if (!Array.isArray(rawClouds) || rawClouds.length > MAX_CLOUDS) return fail('invalid_bounds');
+  const rawEffects = state.effects === undefined ? [] : state.effects;
+  if (!Array.isArray(rawEffects) || rawEffects.length > MAX_EFFECTS) return fail('invalid_bounds');
 
   const ids = new Set();
-  const mark = {high: 0};
-  if (!isInt(state.rerollsLeft, 0, 20) || !isInt(state.draftRerollsUsed, 0, 3)) return fail('invalid_run');
-  const surge = state.surge;
-  if (!isPlain(surge) || !isInt(surge.maxCharges, 1, 2) || !isInt(surge.charges, 0, surge.maxCharges) ||
-      !isNum(surge.cooldown, 0, 10) || !isNum(surge.shieldTimer, 0, 3) || !Array.isArray(surge.thresholdsUsed) ||
-      surge.thresholdsUsed.length > 2 || new Set(surge.thresholdsUsed).size !== surge.thresholdsUsed.length ||
-      surge.thresholdsUsed.some((t) => t !== 0.5 && t !== 0.2)) return fail('invalid_run');
+  const mark = { high: 0 };
 
   const slots = [];
-  let heroes = 0;
-  for (let index = 0; index < 10; index++) {
-    const slot = state.slots[index];
-    if (!isPlain(slot) || slot.index !== index) return fail('invalid_slots');
-    let unit = null;
-    if (slot.unit !== null) {
-      const next = validateUnit(slot.unit, 'any', ids, mark);
-      if (!next.ok) return next;
-      unit = next.value;
-      if (unit.kind === 'hero') heroes++;
+  if (Array.isArray(state.slots) && state.slots.length === 10) {
+    let heroes = 0;
+    for (let index = 0; index < 10; index += 1) {
+      const slot = state.slots[index];
+      if (!isPlain(slot) || slot.index !== index) return fail('invalid_slots');
+      let unit = null;
+      if (slot.unit !== null) {
+        const next = validateUnit(slot.unit, ids, mark);
+        if (!next.ok) return next;
+        unit = next.value;
+        if (unit.kind === 'hero') heroes += 1;
+      }
+      slots.push({ ...slotGeometry(index), unit });
     }
-    slots.push({...slotGeometry(index), unit});
+    if (heroes !== 1) return fail('invalid_hero');
+  } else if (state.slots !== undefined) {
+    return fail('invalid_slots');
   }
-  if (heroes !== 1) return fail('invalid_hero');
-  if (!validatePhaseShape(state.phase, draft.value)) return fail('invalid_run');
 
   const enemies = [];
   for (const enemy of state.enemies) {
@@ -748,12 +1172,12 @@ function validateRun(state) {
     if (!next.ok) return next;
     projectiles.push(next.value);
   }
-  const clouds = [];
-  for (const cloud of state.clouds) {
-    const next = validateCloud(cloud, ids, mark);
-    if (!next.ok) return next;
-    clouds.push(next.value);
-  }
+  const hazards = sanitizeJson(rawHazards);
+  if (!hazards.ok) return hazards;
+  const clouds = sanitizeJson(rawClouds);
+  if (!clouds.ok) return clouds;
+  const effects = sanitizeJson(rawEffects);
+  if (!effects.ok) return effects;
 
   let nextId = state.nextId;
   if (nextId <= mark.high) {
@@ -761,16 +1185,13 @@ function validateRun(state) {
     nextId = mark.high + 1;
   }
 
-  const fence = {hp: fenceHp, maxHp: state.fence.maxHp};
-  const fenceExtra = copyExtensions(state.fence, fence, FENCE_KEYS);
-  if (!fenceExtra.ok) return fenceExtra;
-  const stats = {
-    damage: state.stats.damage,
-    fenceDamage: state.stats.fenceDamage,
-    crits: state.stats.crits
-  };
-  const statsExtra = copyExtensions(state.stats, stats, STAT_KEYS);
-  if (!statsExtra.ok) return statsExtra;
+  const stageNum = isInt(state.stageNumber, 1, TOTAL_STAGES) ? state.stageNumber : 1;
+  const stageId = typeof state.stageId === 'string' && /^stage_\d+$/.test(state.stageId)
+    ? state.stageId
+    : `stage_${stageNum}`;
+  const expedition = typeof state.expedition === 'string' && /^[a-z0-9_]+$/.test(state.expedition) && state.expedition.length <= 32
+    ? state.expedition
+    : stageId;
 
   const value = {
     version: CONTRACT_VERSION,
@@ -786,18 +1207,39 @@ function validateRun(state) {
     hiddenPaused: false,
     speed,
     difficulty: state.difficulty,
-    wave: state.wave,
-    waveTime: state.waveTime,
+    stageId,
+    stageNumber: stageNum,
+    expedition,
+    metaStats: metaStats.value,
+    gun: gun.value,
+    learnedSkills,
+    upgrades: upgrades.value,
+    skillCooldowns: skillCooldowns.value,
+    skillDamage: skillDamage.value,
+    rerollsLeft,
+    draftRerollsUsed,
+    openingDraftPending: isInt(state.openingDraftPending ?? 0, 0, 20) ? (state.openingDraftPending ?? 0) : 0,
+    eliteRoulette: eliteRoulette.value,
+    pendingRoulettes: pendingRoulettes.value,
+    fence,
+    manualAim: manualAim.value,
+    hero: hero.value,
+    wave: wave.value,
+    waveTime: state.waveTime ?? 0,
     director: director.value,
     kills: state.kills,
+    eliteKills: isInt(state.eliteKills ?? 0, 0, MAX_UNIT_KILLS) ? (state.eliteKills ?? 0) : 0,
+    bossKills: isInt(state.bossKills ?? 0, 0, MAX_UNIT_KILLS) ? (state.bossKills ?? 0) : 0,
     xp: state.xp,
+    level: isInt(state.level ?? 1, 1, 200) ? (state.level ?? 1) : 1,
     nextDraftXp: state.nextDraftXp,
-    draftLevel: state.draftLevel,
-    fence,
+    draftLevel: state.draftLevel ?? 0,
     slots,
     enemies,
     projectiles,
-    clouds,
+    hazards: hazards.value,
+    clouds: clouds.value,
+    effects: effects.value,
     events: [],
     draft: draft.value,
     profileSnapshot: snapshot.value,
@@ -805,34 +1247,23 @@ function validateRun(state) {
     stats,
     initialized: state.initialized,
     endless: state.endless,
-    rerollsLeft: state.rerollsLeft,
-    draftRerollsUsed: state.draftRerollsUsed,
-    surge: {
-      charges: surge.charges,
-      maxCharges: surge.maxCharges,
-      shieldTimer: surge.shieldTimer,
-      cooldown: surge.cooldown,
-      thresholdsUsed: [...surge.thresholdsUsed]
-    }
   };
+
   if (state.systems !== undefined) {
     if (!isPlain(state.systems)) return fail('invalid_run');
-    const systems = {};
-    const systemsExtra = copyExtensions(state.systems, systems, new Set());
-    if (!systemsExtra.ok) return systemsExtra;
-    value.systems = systems;
+    const sysClean = sanitizeJson(state.systems);
+    if (!sysClean.ok) return sysClean;
+    value.systems = sysClean.value;
   }
-  if (state.expedition !== undefined) {
-    if (typeof state.expedition !== 'string' || state.expedition.length < 1 || state.expedition.length > 32 || !/^[a-z0-9_]+$/.test(state.expedition)) {
-      return fail('invalid_run');
-    }
-    value.expedition = state.expedition;
-  }
-  const extra = copyExtensions(state, value, RUN_KEYS);
+
+  const extra = copyExtensions(state, value, RUN_KNOWN_KEYS);
   if (!extra.ok) return extra;
   return pass(value);
 }
 
+// =============================================================================
+// Storage IO & Import/Export
+// =============================================================================
 function resolveStorage(storage, mode) {
   let store = storage;
   if (store === undefined) {
@@ -886,8 +1317,7 @@ function isQuotaError(error) {
 }
 
 function parseStored(raw, validate) {
-  if (!raw.ok) return null;
-  if (raw.value === null) return null;
+  if (!raw.ok || raw.value === null) return null;
   let parsed;
   try {
     parsed = JSON.parse(raw.value);
@@ -930,13 +1360,13 @@ export function loadProfile(storage) {
 
 export function saveProfile(profile, storage) {
   const validated = validateProfile(profile);
-  if (!validated.ok) return {ok: false, reason: validated.reason};
+  if (!validated.ok) return { ok: false, reason: validated.reason };
   const store = resolveStorage(storage, 'write');
-  if (!store) return {ok: false, reason: 'storage_unavailable'};
+  if (!store) return { ok: false, reason: 'storage_unavailable' };
   const text = encode(validated.value, 'invalid_profile');
-  if (!text.ok) return {ok: false, reason: text.reason};
+  if (!text.ok) return { ok: false, reason: text.reason };
   const written = writeRaw(store, PROFILE_KEY, text.value);
-  return written.ok ? {ok: true} : {ok: false, reason: written.reason};
+  return written.ok ? { ok: true } : { ok: false, reason: written.reason };
 }
 
 export function legacyRunNotice(storage) {
@@ -946,7 +1376,7 @@ export function legacyRunNotice(storage) {
   if (!raw.ok || !raw.value) return '';
   try {
     const ver = JSON.parse(raw.value)?.version;
-    return (ver === 1 || ver === 2) ? 'legacyRunReset' : '';
+    return (ver === 1 || ver === 2 || ver === 3) ? 'legacyRunReset' : '';
   } catch {
     return '';
   }
@@ -960,20 +1390,20 @@ export function loadRun(storage) {
 
 export function saveRun(state, storage) {
   const validated = validateRun(state);
-  if (!validated.ok) return {ok: false, reason: validated.reason};
+  if (!validated.ok) return { ok: false, reason: validated.reason };
   const store = resolveStorage(storage, 'write');
-  if (!store) return {ok: false, reason: 'storage_unavailable'};
+  if (!store) return { ok: false, reason: 'storage_unavailable' };
   const text = encode(validated.value, 'invalid_run');
-  if (!text.ok) return {ok: false, reason: text.reason};
+  if (!text.ok) return { ok: false, reason: text.reason };
   const written = writeRaw(store, RUN_KEY, text.value);
-  return written.ok ? {ok: true} : {ok: false, reason: written.reason};
+  return written.ok ? { ok: true } : { ok: false, reason: written.reason };
 }
 
 export function clearRun(storage) {
   const store = resolveStorage(storage, 'remove');
-  if (!store) return {ok: false, reason: 'storage_unavailable'};
+  if (!store) return { ok: false, reason: 'storage_unavailable' };
   const removed = removeRaw(store, RUN_KEY);
-  return removed.ok ? {ok: true} : {ok: false, reason: removed.reason};
+  return removed.ok ? { ok: true } : { ok: false, reason: removed.reason };
 }
 
 export function exportSave(profile, state) {
@@ -989,45 +1419,50 @@ export function exportSave(profile, state) {
     format: SAVE_FORMAT,
     version: CONTRACT_VERSION,
     profile: validatedProfile.value,
-    run
+    run,
   }, 'invalid_run');
   if (!text.ok) throw invalidInput(text.reason);
   return text.value;
 }
 
 export function importSave(text, storage) {
-  if (typeof text !== 'string') return {ok: false, reason: 'invalid_json'};
+  if (typeof text !== 'string') return { ok: false, reason: 'invalid_json' };
   const source = text.charCodeAt(0) === 0xfeff ? text.slice(1).trim() : text.trim();
-  if (!source) return {ok: false, reason: 'invalid_json'};
-  if (source.length > MAX_IMPORT_CHARS) return {ok: false, reason: 'too_large'};
+  if (!source) return { ok: false, reason: 'invalid_json' };
+  if (source.length > MAX_IMPORT_CHARS) return { ok: false, reason: 'too_large' };
   let parsed;
   try {
     parsed = JSON.parse(source);
   } catch {
-    return {ok: false, reason: 'invalid_json'};
+    return { ok: false, reason: 'invalid_json' };
   }
-  if (!isPlain(parsed)) return {ok: false, reason: 'invalid_format'};
+  if (!isPlain(parsed)) return { ok: false, reason: 'invalid_format' };
   const keys = Object.keys(parsed);
   if (keys.length !== 4 || keys.some((key) => !['format', 'version', 'profile', 'run'].includes(key))) {
-    return {ok: false, reason: 'invalid_format'};
+    return { ok: false, reason: 'invalid_format' };
   }
-  if (parsed.format !== SAVE_FORMAT) return {ok: false, reason: 'invalid_format'};
-  if (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== CONTRACT_VERSION) return {ok: false, reason: 'invalid_version'};
+  if (parsed.format !== SAVE_FORMAT) return { ok: false, reason: 'invalid_format' };
+  if (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3 && parsed.version !== CONTRACT_VERSION) {
+    return { ok: false, reason: 'invalid_version' };
+  }
   const profile = validateProfile(parsed.profile);
-  if (!profile.ok) return {ok: false, reason: profile.reason};
+  if (!profile.ok) return { ok: false, reason: profile.reason };
+
   let run = null;
-  const runReset = (parsed.version === 1 || parsed.version === 2) && parsed.run != null;
+  const isLegacy = parsed.version === 1 || parsed.version === 2 || parsed.version === 3;
+  const runReset = isLegacy && parsed.run != null;
   if (parsed.run !== null && !runReset) {
     const validatedRun = validateRun(parsed.run);
-    if (!validatedRun.ok) return {ok: false, reason: validatedRun.reason};
+    if (!validatedRun.ok) return { ok: false, reason: validatedRun.reason };
     run = validatedRun.value;
   }
+
   const store = resolveStorage(storage, 'import');
-  if (!store) return {ok: false, reason: 'storage_unavailable'};
+  if (!store) return { ok: false, reason: 'storage_unavailable' };
   const profileText = encode(profile.value, 'invalid_profile');
   const runText = run ? encode(run, 'invalid_run') : null;
-  if (!profileText.ok) return {ok: false, reason: profileText.reason};
-  if (runText && !runText.ok) return {ok: false, reason: runText.reason};
+  if (!profileText.ok) return { ok: false, reason: profileText.reason };
+  if (runText && !runText.ok) return { ok: false, reason: runText.reason };
 
   let prevProfile;
   let prevRun;
@@ -1035,7 +1470,7 @@ export function importSave(text, storage) {
     prevProfile = store.getItem(PROFILE_KEY);
     prevRun = store.getItem(RUN_KEY);
   } catch {
-    return {ok: false, reason: 'storage_unavailable'};
+    return { ok: false, reason: 'storage_unavailable' };
   }
   const hadProfile = typeof prevProfile === 'string';
   const hadRun = typeof prevRun === 'string';
@@ -1047,9 +1482,9 @@ export function importSave(text, storage) {
     try {
       restorePair(store, hadProfile, prevProfile, hadRun, prevRun);
     } catch {
-      /* The failed write is still reported. A second storage failure cannot finish the rollback. */
+      /* Rollback failed; original error is still reported. */
     }
-    return {ok: false, reason: isQuotaError(error) ? 'quota' : 'storage_unavailable'};
+    return { ok: false, reason: isQuotaError(error) ? 'quota' : 'storage_unavailable' };
   }
-  return {ok: true, profile: profile.value, run, ...(runReset ? {notice: 'legacyRunReset'} : {})};
+  return { ok: true, profile: profile.value, run, ...(runReset ? { notice: 'legacyRunReset' } : {}) };
 }

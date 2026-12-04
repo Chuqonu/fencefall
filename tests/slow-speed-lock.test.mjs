@@ -1,6 +1,6 @@
 // Slow scales the speed already stored on the enemy, once.
 // A 0.5 slow moves half of that speed in one second and leaves enemy.speed alone.
-// Stun at the same spot does not move. The hero stays on slot 2.
+// Stun, freeze, and paralyze at the same spot do not move. The hero stays on slot 2.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRun} from '../src/engine.js';
@@ -22,19 +22,18 @@ function heroSlots(state) {
   return slots;
 }
 
-function placeShambler(state) {
-  const enemy = spawnEnemy(state, 'shambler', {
+function placeWalker(state) {
+  const enemy = spawnEnemy(state, 'walker', {
     x: X,
     y: Y,
-    armor: 0,
-    driftAmp: 0,
-    driftFreq: 0,
-    driftPhase: 0,
+    speed: SPEED,
   });
   enemy.speed = SPEED;
-  enemy.armor = 0;
-  assert.equal(enemy.kind, 'shambler');
-  assert.equal(enemy.armor, 0);
+  enemy.driftAmp = 0;
+  enemy.driftFreq = 0;
+  enemy.driftPhase = 0;
+  enemy.driftVelocity = 0;
+  assert.equal(enemy.kind, 'walker');
   assert.equal(enemy.speed, SPEED);
   assert.equal(enemy.x, X);
   assert.equal(enemy.y, Y);
@@ -42,7 +41,7 @@ function placeShambler(state) {
   return enemy;
 }
 
-test('a slowed shambler moves at half speed once, and stun does not move or rewrite speed', () => {
+test('a slowed walker moves at half speed once, and stun/freeze/paralyze do not move or rewrite speed', () => {
   const state = createRun({seed: 614, difficulty: 'normal', runId: 'slow-speed-lock'});
   assert.equal(state.phase, 'playing');
   assert.equal(state.paused, false);
@@ -51,27 +50,15 @@ test('a slowed shambler moves at half speed once, and stun does not move or rewr
   assert.equal(hero.kind, 'hero');
   assert.deepEqual(heroSlots(state), [2]);
 
-  const slowed = placeShambler(state);
-  const stunned = placeShambler(state);
-  assert.equal(slowed.x, stunned.x);
-  assert.equal(slowed.y, stunned.y);
+  const slowed = placeWalker(state);
+  const stunned = placeWalker(state);
+  const frozen = placeWalker(state);
+  const paralyzed = placeWalker(state);
 
-  const slow = applyStatus(slowed, {
-    type: 'slow',
-    power: SLOW_FACTOR,
-    remaining: 4,
-    sourceId: hero.id,
-  });
-  const stun = applyStatus(stunned, {
-    type: 'stun',
-    power: 1,
-    remaining: 2,
-    sourceId: hero.id,
-  });
-  assert.equal(slow.ok, true, slow.reason);
-  assert.equal(stun.ok, true, stun.reason);
-  assert.equal(slowed.speed, SPEED);
-  assert.equal(stunned.speed, SPEED);
+  assert.equal(applyStatus(state, slowed, {type: 'slow', power: SLOW_FACTOR, duration: 4}).ok, true);
+  assert.equal(applyStatus(state, stunned, {type: 'stun', duration: 2}).ok, true);
+  assert.equal(applyStatus(state, frozen, {type: 'freeze', duration: 2}).ok, true);
+  assert.equal(applyStatus(state, paralyzed, {type: 'paralyze', duration: 2}).ok, true);
 
   const startY = slowed.y;
   updateMovement(state, STEP_SECONDS);
@@ -79,9 +66,11 @@ test('a slowed shambler moves at half speed once, and stun does not move or rewr
   assert.equal(slowed.y - startY, SPEED * SLOW_FACTOR);
   assert.equal(slowed.y, startY + SPEED / 2);
   assert.equal(slowed.speed, SPEED);
-  assert.equal(stunned.y, startY);
-  assert.equal(stunned.x, X);
-  assert.equal(stunned.speed, SPEED);
+  for (const held of [stunned, frozen, paralyzed]) {
+    assert.equal(held.y, startY);
+    assert.equal(held.x, X);
+    assert.equal(held.speed, SPEED);
+  }
   assert.equal(state.slots[2].unit, hero);
   assert.equal(state.slots[2].unit.kind, 'hero');
   assert.deepEqual(heroSlots(state), [2]);

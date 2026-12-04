@@ -1,176 +1,129 @@
-// Runner Charm haste applies to the hero on the profile that starts a run.
-// Rank-1 bolt stats stay on the tower catalog. Haste, crit chance, and range
-// text names the hero and keeps the catalog amount. Fence and reward lines do not.
+// Meta gear, slot reinforcements, and 30-socket gems flow cleanly from profile
+// into live run metaStats and Primary Firearm (hero) stats, and every gem / sub-affix
+// renders clear, value-preserving bilingual copy in both en and zh.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createUnit} from '../src/shared.js';
 import {createProfile, createRun} from '../src/state.js';
-import {getUnitStats} from '../src/data/towers.js';
-import {getHeroStats} from '../src/systems/hero.js';
-import {EQUIPMENT, PERMANENT_UPGRADES, buyEquipment, equipItem, getProfileBonuses} from '../src/systems/progression.js';
-
-const SCOPE_KEYS = ['haste', 'critChance', 'range'];
-const BONUS_KEYS = ['damage', 'haste', 'range', 'critChance', 'fence', 'reward'];
-
-function positiveBonus(bonuses, key) {
-  const value = bonuses && bonuses[key];
-  return typeof value === 'number' && Number.isFinite(value) && value > 0;
-}
-
-function scopeKeys(bonuses) {
-  return SCOPE_KEYS.filter(key => positiveBonus(bonuses, key));
-}
-
-function gearEntries() {
-  const equipment = Object.values(EQUIPMENT).map(item => ({
-    kind: 'equipment',
-    id: item.id,
-    bonuses: item.bonuses,
-    description: item.description
-  }));
-  const permanent = Object.values(PERMANENT_UPGRADES).map(item => ({
-    kind: 'permanent',
-    id: item.id,
-    bonuses: item.bonuses,
-    description: item.description
-  }));
-  return equipment.concat(permanent);
-}
-
-function escapeRegExp(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function percentToken(fraction) {
-  const tenths = Math.round(fraction * 1000) / 10;
-  const digits = Number.isInteger(tenths) ? String(tenths) : tenths.toFixed(1);
-  return `${digits}%`;
-}
-
-function amountToken(key, value) {
-  if (key === 'range' || key === 'fence') return String(value);
-  return percentToken(value);
-}
-
-function hasAmount(text, token) {
-  if (typeof text !== 'string' || !token) return false;
-  if (token.endsWith('%')) {
-    const number = escapeRegExp(token.slice(0, -1));
-    return new RegExp(`(?<!\\d)${number}%`).test(text);
-  }
-  return new RegExp(`(?<!\\d)${escapeRegExp(token)}(?!\\d)`).test(text);
-}
-
-function runnerCharm() {
-  const matches = Object.values(EQUIPMENT).filter(item => item && item.name && item.name.en === 'Runner Charm');
-  assert.equal(matches.length, 1, 'Runner Charm');
-  return matches[0];
-}
+import {prepare} from '../src/engine.js';
+import {getGunStats, getHeroStats} from '../src/systems/hero.js';
+import {
+  GEAR_SUB_AFFIXES,
+  GEM_AFFIXES,
+  RARITIES,
+  getGemAffixValue,
+} from '../src/data/meta-catalog.js';
+import {
+  computeMetaStats,
+  createGearItem,
+  createGemItem,
+  equipGearItem,
+  equipGem,
+  reinforceGearSlot,
+  upgradeBastion,
+} from '../src/systems/progression.js';
+import {formatGemEffect, formatSubAffix} from '../src/i18n.js';
 
 function heroUnit(state) {
-  const unit = state.slots.map(slot => slot.unit).find(unit => unit && (unit.kind === 'hero' || unit.type === 'hero'));
-  assert.ok(unit, 'run starts with a hero');
+  const unit = state.slots.map(slot => slot.unit).find(u => u && (u.kind === 'hero' || u.type === 'hero'));
+  assert.ok(unit, 'run starts with an anchored hero');
   return unit;
 }
 
-function equippedProfile(item) {
-  const profile = createProfile();
-  profile.currency = item.cost;
-  const bought = buyEquipment(profile, item.id);
-  assert.equal(bought.ok, true, bought && bought.reason);
-  const equipped = equipItem(profile, item.id);
-  assert.equal(equipped.ok, true, equipped && equipped.reason);
-  assert.equal(profile.equipped[item.slot], item.id);
-  assert.ok(profile.equipmentOwned.includes(item.id));
-  return profile;
-}
+test('CDR, Crit, Volley, Pierce gems and higher-tier gear scale live Primary Firearm stats on a started run', () => {
+  const plainProfile = createProfile('en');
+  const plain = createRun({seed: 21, difficulty: 'normal', stage: 1, profile: plainProfile, runId: 'gear-plain'});
+  prepare(plain);
 
-test('Runner Charm on the starting profile lowers the hero interval and leaves a rank-1 bolt unchanged', () => {
-  const charm = runnerCharm();
-  assert.equal(charm.slot, 'charm');
-  assert.ok(positiveBonus(charm.bonuses, 'haste'), 'Runner Charm haste');
-  const haste = charm.bonuses.haste;
-  const cost = charm.cost;
+  const gearedProfile = createProfile('en');
+  gearedProfile.commander.level = 10;
+  gearedProfile.currencies.coins = 50000;
+  gearedProfile.currency = 50000;
+  gearedProfile.currencies.blueprints = 200;
+  gearedProfile.currencies.wallMats = 200;
 
-  const plainProfile = createProfile();
-  const plain = createRun({seed: 21, difficulty: 'normal', profile: plainProfile, runId: 'gear-plain'});
-  const gearedProfile = equippedProfile(charm);
-  const geared = createRun({seed: 21, difficulty: 'normal', profile: gearedProfile, runId: 'gear-charm'});
+  // Equip T4 Legendary gloves + reinforce slot
+  const gloves = createGearItem(gearedProfile, {slot: 'gloves', tier: 4, rarity: 'legendary', rng: () => 0.3});
+  assert.equal(equipGearItem(gearedProfile, gloves.id).ok, true);
+  for (let i = 0; i < 5; i += 1) {
+    assert.equal(reinforceGearSlot(gearedProfile, 'gloves').ok, true);
+  }
 
-  assert.equal(charm.bonuses.haste, haste);
-  assert.equal(charm.cost, cost);
-  assert.equal(plain.profileSnapshot.equipped.charm, null);
-  assert.equal(geared.profileSnapshot.equipped.charm, charm.id);
-  assert.ok(geared.profileSnapshot.equipmentOwned.includes(charm.id));
+  // Upgrade Bastion for extra Wall HP / DR
+  for (let i = 0; i < 4; i += 1) {
+    assert.equal(upgradeBastion(gearedProfile).ok, true);
+  }
 
-  const plainBonuses = getProfileBonuses(plain.profileSnapshot);
-  const gearedBonuses = getProfileBonuses(geared.profileSnapshot);
-  assert.equal(plainBonuses.haste, 0);
-  assert.equal(gearedBonuses.haste, haste);
-  assert.equal(gearedBonuses.damage, 0);
-  assert.equal(gearedBonuses.range, 0);
-  assert.equal(gearedBonuses.critChance, 0);
-  assert.equal(gearedBonuses.fence, 0);
-  assert.equal(gearedBonuses.reward, 0);
+  // Socket authentic core gems: skill_cdr (helmet), crit_rate (helmet), gun_volley (armor), gun_pierce (gloves)
+  const cdrGem = createGemItem(gearedProfile, {slot: 'helmet', rarity: 'epic', affixId: 'skill_cdr'});
+  const critGem = createGemItem(gearedProfile, {slot: 'helmet', rarity: 'legendary', affixId: 'crit_rate'});
+  const volleyGem = createGemItem(gearedProfile, {slot: 'armor', rarity: 'legendary', affixId: 'gun_volley'});
+  const pierceGem = createGemItem(gearedProfile, {slot: 'gloves', rarity: 'epic', affixId: 'gun_pierce'});
+
+  assert.equal(equipGem(gearedProfile, 'helmet', 0, cdrGem.id).ok, true);
+  assert.equal(equipGem(gearedProfile, 'helmet', 1, critGem.id).ok, true);
+  assert.equal(equipGem(gearedProfile, 'armor', 0, volleyGem.id).ok, true);
+  assert.equal(equipGem(gearedProfile, 'gloves', 0, pierceGem.id).ok, true);
+
+  const geared = createRun({seed: 21, difficulty: 'normal', stage: 1, profile: gearedProfile, runId: 'gear-boosted'});
+  prepare(geared);
+
+  const plainMeta = computeMetaStats(plainProfile);
+  const gearedMeta = computeMetaStats(gearedProfile);
+  assert.ok(gearedMeta.baseAtk > plainMeta.baseAtk, 'gear + reinforcement raised baseAtk');
+  assert.ok(gearedMeta.wallMaxHp > plainMeta.wallMaxHp, 'bastion raised wallMaxHp');
+  assert.ok(gearedMeta.cdr > 0, 'CDR gem applied');
+  assert.ok(gearedMeta.critChance > plainMeta.critChance, 'Crit gem applied');
+  assert.equal(gearedMeta.gunVolleyBonus, 1, 'Armor Volley+1 gem applied');
+  assert.equal(gearedMeta.gunPierceBonus, 1, 'Gloves Pierce+1 gem applied');
+
+  const plainGun = getGunStats(plain);
+  const gearedGun = getGunStats(geared);
+  assert.ok(gearedGun.fireInterval < plainGun.fireInterval, `CDR lowered fire interval (${gearedGun.fireInterval} < ${plainGun.fireInterval})`);
+  assert.equal(gearedGun.volleyCount, plainGun.volleyCount + 1, 'Armor gem added +1 parallel volley');
+  assert.equal(gearedGun.pierce, plainGun.pierce + 1, 'Gloves gem added +1 gun pierce');
+  assert.ok(gearedGun.critChance > plainGun.critChance, 'Crit gem raised gun critChance');
 
   const plainHero = getHeroStats(heroUnit(plain), plain);
   const gearedHero = getHeroStats(heroUnit(geared), geared);
-  assert.ok(Number.isFinite(plainHero.interval) && plainHero.interval > 0);
-  assert.ok(Number.isFinite(gearedHero.interval) && gearedHero.interval > 0);
-  assert.ok(
-    gearedHero.interval < plainHero.interval,
-    `hero interval with Runner Charm ${gearedHero.interval} is not lower than ${plainHero.interval}`
-  );
-
-  const plainBolt = createUnit(plain, 'bolt', 1, 'tower');
-  const gearedBolt = createUnit(geared, 'bolt', 1, 'tower');
-  plain.slots[0].unit = plainBolt;
-  geared.slots[0].unit = gearedBolt;
-  assert.equal(plainBolt.type, 'bolt');
-  assert.equal(gearedBolt.type, 'bolt');
-  assert.equal(plainBolt.rank, 1);
-  assert.equal(gearedBolt.rank, 1);
-  const base=getUnitStats(plainBolt,plain);
-  assert.deepEqual(getUnitStats(gearedBolt,geared),{...base,interval:base.interval/(1+haste)});
+  assert.ok(gearedHero.interval < plainHero.interval);
+  assert.ok(gearedHero.damage > plainHero.damage);
+  assert.equal(geared.fence.maxHp, gearedMeta.wallMaxHp);
+  assert.ok(geared.fence.maxHp > plain.fence.maxHp);
 });
 
-test('haste, crit chance, and range gear is present on equipment and permanent upgrades', () => {
-  const scoped = gearEntries().filter(entry => scopeKeys(entry.bonuses).length > 0);
-  assert.ok(scoped.some(entry => entry.kind === 'equipment' && positiveBonus(entry.bonuses, 'haste')));
-  assert.ok(scoped.some(entry => entry.kind === 'permanent' && positiveBonus(entry.bonuses, 'haste')));
-  assert.ok(scoped.some(entry => positiveBonus(entry.bonuses, 'critChance')));
-  assert.ok(scoped.some(entry => positiveBonus(entry.bonuses, 'critKnockback')));
-});
+test('all 36 gem affixes and 12 gear sub-affixes have clear bilingual text and formatted values', () => {
+  const affixes = Object.values(GEM_AFFIXES);
+  assert.equal(affixes.length, 36);
 
-for (const entry of gearEntries()) {
-  const keys = scopeKeys(entry.bonuses);
-  if (!keys.length) continue;
-  test(`${entry.kind} ${entry.id} clearly describes ${keys.join(', ')} in both languages`, () => {
-    assert.equal(typeof entry.description?.en, 'string', `${entry.id} English description`);
-    assert.equal(typeof entry.description?.zh, 'string', `${entry.id} Chinese description`);
-    assert.ok(entry.description.en.trim().length > 0, `${entry.kind} ${entry.id} English`);
-    assert.ok(entry.description.zh.trim().length > 0, `${entry.kind} ${entry.id} Chinese`);
-    for (const key of keys) {
-      const token = amountToken(key, entry.bonuses[key]);
-      assert.ok(hasAmount(entry.description.en, token), `${entry.id} English keeps ${key} ${token}`);
-      assert.ok(hasAmount(entry.description.zh, token), `${entry.id} Chinese keeps ${key} ${token}`);
-    }
-  });
-}
+  for (const spec of affixes) {
+    assert.equal(typeof spec.name?.en, 'string', `${spec.id} en name`);
+    assert.equal(typeof spec.name?.zh, 'string', `${spec.id} zh name`);
+    assert.ok(spec.name.en.trim().length > 0, `${spec.id} en name non-empty`);
+    assert.ok(spec.name.zh.trim().length > 0, `${spec.id} zh name non-empty`);
+    assert.equal(typeof spec.desc?.en, 'string', `${spec.id} en desc`);
+    assert.equal(typeof spec.desc?.zh, 'string', `${spec.id} zh desc`);
+    assert.ok(spec.desc.en.trim().length > 0, `${spec.id} en desc non-empty`);
+    assert.ok(spec.desc.zh.trim().length > 0, `${spec.id} zh desc non-empty`);
+    assert.ok(Array.isArray(spec.eligibleSlots) && spec.eligibleSlots.length > 0, `${spec.id} eligibleSlots`);
 
-test('fence-only and reward-only text keeps its amount without a hero requirement', () => {
-  const exempt = gearEntries().filter(entry => {
-    const keys = BONUS_KEYS.filter(key => positiveBonus(entry.bonuses, key));
-    return keys.length > 0 && keys.every(key => key === 'fence' || key === 'reward');
-  });
-  assert.ok(exempt.length > 0, 'fence-only or reward-only gear');
-  for (const entry of exempt) {
-    assert.equal(scopeKeys(entry.bonuses).length, 0, `${entry.id} is outside hero-scoped bonuses`);
-    for (const key of ['fence', 'reward']) {
-      if (!positiveBonus(entry.bonuses, key)) continue;
-      const token = amountToken(key, entry.bonuses[key]);
-      assert.ok(hasAmount(entry.description.en, token), `${entry.id} English keeps ${key} ${token}`);
-      assert.ok(hasAmount(entry.description.zh, token), `${entry.id} Chinese keeps ${key} ${token}`);
-    }
+    // Find first legal rarity for this affix and verify formatGemEffect in both languages
+    const validRarity = RARITIES.find((r) => getGemAffixValue(spec.id, r) !== null);
+    assert.ok(validRarity, `${spec.id} has at least one valid rarity`);
+    const val = getGemAffixValue(spec.id, validRarity);
+    const enFmt = formatGemEffect(spec.id, val, 'en');
+    const zhFmt = formatGemEffect(spec.id, val, 'zh');
+    assert.ok(typeof enFmt === 'string' && enFmt.length > 0 && !enFmt.includes(spec.id), `${spec.id} en format: ${enFmt}`);
+    assert.ok(typeof zhFmt === 'string' && zhFmt.length > 0 && !zhFmt.includes(spec.id), `${spec.id} zh format: ${zhFmt}`);
+  }
+
+  assert.equal(GEAR_SUB_AFFIXES.length, 12);
+  for (const sub of GEAR_SUB_AFFIXES) {
+    assert.ok(sub.name?.en?.trim().length > 0, `${sub.id} en name`);
+    assert.ok(sub.name?.zh?.trim().length > 0, `${sub.id} zh name`);
+    const sample = {id: sub.id, stat: sub.stat, value: sub.values[3]};
+    const enSub = formatSubAffix(sample, 'en');
+    const zhSub = formatSubAffix(sample, 'zh');
+    assert.ok(enSub.includes('+'), `${sub.id} en formatted value: ${enSub}`);
+    assert.ok(zhSub.includes('+'), `${sub.id} zh formatted value: ${zhSub}`);
   }
 });

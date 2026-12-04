@@ -1,433 +1,941 @@
-// 20-Stage Campaign ("向僵尸开炮" linear stage progression: stage_1 .. stage_20).
-export const TOTAL_STAGES = 20;
+/**
+ * 1:1 《向僵尸开炮》 200-Stage Campaign (20 Chapters × 10 Stages, 20 Waves/Stage).
+ *
+ * - Continuous Stage 1–200 scaling formulas (recAtk, recPower, walkerHp, walkerDmg, gearTier, stageEnemyCount)
+ * - Handcrafted Stages 1–20 (Era 1) + iconic milestone Bosses through Stage 200
+ * - Lazy-cached getStageSpec() & getStagePhases(): zero eager 200-stage wave expansion on module import!
+ */
+import {
+  STAGES_PER_CHAPTER,
+  TOTAL_STAGES,
+  WAVES_PER_STAGE,
+  clamp,
+  createSeededRng,
+  freezeDeep,
+  hashSeed,
+} from '../shared.js';
+import { ELITE_MODIFIER_IDS, ENEMIES } from './enemies.js';
 
-export const CHAPTERS = Object.freeze([
-  { id: 1, range: [1, 5], name: { en: 'Ch.1 Wasteland Line', zh: '第一章 · 荒原防线' } },
-  { id: 2, range: [6, 10], name: { en: 'Ch.2 Ruined Siege', zh: '第二章 · 废土围城' } },
-  { id: 3, range: [11, 15], name: { en: 'Ch.3 Scorched Front', zh: '第三章 · 焦土决战' } },
-  { id: 4, range: [16, 20], name: { en: 'Ch.4 Final Bastion', zh: '第四章 · 终末壁垒' } },
-]);
+export { TOTAL_STAGES, STAGES_PER_CHAPTER, WAVES_PER_STAGE };
 
-const pack = (kind, count, interval, healthScale = 1, delay = 0, speedScale = 1) => ({
-  kind,
-  count,
-  interval,
-  healthScale,
-  delay,
-  speedScale,
-});
-const phase = (id, from, until, every, name, groups, horde = false) => ({ id, from, until, every, name, groups, horde });
-
-// Stage blueprint tuples:
-// [stageNum, enShort, zhShort, focusEn, focusZh, summaryEn, summaryZh, hpScale, enemies, buildPhases]
-function roundScale(v) {
-  return Math.round(v * 100) / 100;
-}
-
-function makeStandardPhases(s, hp, opts) {
-  const {
-    primary = 'shambler',
-    secondary = 'runner',
-    elite = 'armored',
-    support = null,
-    bossScale = 0,
-    vanguardScale = 0,
-    swarmCount = 14,
-  } = opts;
-  const n = (en, zh) => ({ en, zh });
-  const h = (mult) => roundScale(hp * mult);
-  const phases = [
-    // Act 1 · Quiet Opening (0.5s, Wave 1): ONLY a few slow shamblers — calm deliberate rifle pace
-    phase(
-      `s${s}-open`, 0.5, 1.5, 1,
-      n(`Stage ${s} · Quiet Line`, `第 ${s} 关 · 零星试探`),
-      [
-        pack('shambler', 4, 1.2, h(0.28), 0, 0.7),
-        pack('swarm', 2, 1.1, h(0.24), 2.4, 0.72),
-      ]
-    ),
-    // Act 2 · Slow Skirmish (6s - 62s, every 8s -> 7 waves): sparse, calm trickle while early buffs stack
-    phase(
-      `s${s}-rush`, 6, 62, 8,
-      n('First Wave', '初潮逼近'),
-      [
-        pack('swarm', Math.max(4, Math.round(swarmCount * 0.34)), 1.45, h(0.35), 0, 0.78),
-        pack(primary, primary === 'swarm' ? Math.round(swarmCount * 0.32) : 2, primary === 'swarm' ? 1.4 : 2.8, h(0.4), 1.6, 0.8),
-        pack(secondary, secondary === 'runner' || secondary === 'swarm' ? 2 : 1, 3.0, h(0.44), 4.0, 0.82),
-      ],
-      false
-    ),
-    // Act 3 · Rising Tide (62s - 134s, every 8s -> 9 waves): elites join, tempo picks up as first Auto Skills unlock
-    phase(
-      `s${s}-surge`, 62, 134, 8,
-      n('Rising Tide', '尸潮涌动'),
-      [
-        pack('swarm', Math.round(swarmCount * 0.95), 0.56, h(0.75), 0, 0.94),
-        pack(primary, primary === 'swarm' ? Math.round(swarmCount * 0.9) : 4, primary === 'swarm' ? 0.56 : 1.8, h(0.85), 1.0, 0.96),
-        pack(elite, elite === 'brute' ? 1 : 2, 2.8, h(0.95), 2.6, 0.95),
-        ...(support ? [pack(support, 1, 0, h(0.88), 4.0, 0.96)] : []),
-      ],
-      true
-    ),
-    // Act 4 · Steel Clash (134s - 214s, every 8s -> 10 waves): dense mixed lines, faster march, growing HP
-    phase(
-      `s${s}-clash`, 134, 214, 8,
-      n('Steel Clash', '正面激战'),
-      [
-        pack('swarm', Math.round(swarmCount * 1.55), 0.34, h(1.45), 0, 1.08),
-        pack(secondary, secondary === 'runner' ? 5 : 3, secondary === 'runner' ? 1.4 : 2.1, h(1.62), 0.7, 1.1),
-        pack(elite, elite === 'brute' ? 2 : 3, 2.2, h(1.8), 2.0, 1.06),
-        ...(support ? [pack(support, support === 'hush' ? 1 : 2, 2.6, h(1.65), 3.4, 1.08)] : []),
-      ],
-      false
-    ),
-  ];
-
-  // Optional Mid-Stage Vanguard Mini-Boss on Boss / Late Stages (5, 10, 15, 19, 20)
-  if (vanguardScale > 0) {
-    phases.push(
-      phase(
-        `s${s}-vanguard`, 154, 155, 1,
-        n('Vanguard Boss', '先锋巨兽'),
-        [
-          pack('boss', 1, 0, roundScale(vanguardScale * 1.6), 0, 1.05),
-          pack('swarm', Math.round(swarmCount * 1.5), 0.32, h(1.5), 0.3, 1.08),
-          pack(secondary, 4, 1.25, h(1.6), 1.1, 1.1),
-        ],
-        true
-      )
-    );
-  }
-
-  // Act 5 · Crimson Storm (214s - 294s, every 8s -> 10 waves): intense high-speed horde vs multi-skill barrage
-  phases.push(
-    phase(
-      `s${s}-storm`, 214, 294, 8,
-      n('Crimson Storm', '赤潮狂攻'),
-      [
-        pack('swarm', Math.round(swarmCount * 2.35), 0.21, h(2.6), 0, 1.2),
-        pack(primary, primary === 'swarm' ? Math.round(swarmCount * 1.8) : 6, primary === 'swarm' ? 0.26 : 1.15, h(2.9), 0.4, 1.22),
-        pack(elite, elite === 'brute' ? 3 : 4, 1.7, h(3.25), 1.5, 1.18),
-        ...(support ? [pack(support, support === 'hush' ? 1 : 2, 2.3, h(2.85), 2.8, 1.22)] : []),
-      ],
-      true
-    )
-  );
-
-  // Act 6 · Apocalyptic Overdrive (294s - 366s, every 8s -> 9 waves): massive screen-filling zombie tidal waves!
-  phases.push(
-    phase(
-      `s${s}-overdrive`, 294, 366, 8,
-      n('Apocalypse Surge', '末日狂潮'),
-      [
-        pack('swarm', Math.round(swarmCount * 3.3), 0.12, h(4.4), 0, 1.3),
-        pack(secondary, secondary === 'runner' ? 9 : 6, secondary === 'runner' ? 0.72 : 1.15, h(4.8), 0.3, 1.32),
-        pack(elite, elite === 'brute' ? 4 : 6, 1.25, h(5.2), 1.1, 1.28),
-        ...(support ? [pack(support, 2, 2.1, h(4.6), 2.4, 1.3)] : []),
-      ],
-      true
-    )
-  );
-
-  // Act 7 · Cataclysm Buildup (366s - 382s, 2 massive waves right into Finale)
-  phases.push(
-    phase(
-      `s${s}-siege`, 366, 382, 8,
-      n('Last Stand', '死守防线'),
-      [
-        pack('swarm', Math.round(swarmCount * 4.0), 0.1, h(5.8), 0, 1.36),
-        pack(primary, primary === 'swarm' ? Math.round(swarmCount * 2.8) : 9, primary === 'swarm' ? 0.15 : 0.85, h(6.2), 0.2, 1.36),
-        pack(elite, elite === 'brute' ? 5 : 7, 1.05, h(6.6), 0.9, 1.32),
-        ...(support ? [pack(support, 2, 1.9, h(5.8), 2.1, 1.35)] : []),
-      ],
-      true
-    )
-  );
-
-  // Finale · Boss Siege or Cataclysm Assault at 382s (~49-50 total waves, ~6.3 min full arc!)
-  if (bossScale > 0) {
-    phases.push(
-      phase(
-        `s${s}-boss`, 382, 383, 1,
-        n('Boss Siege', '首领压境'),
-        [
-          pack('boss', 1, 0, roundScale(bossScale * 2.85), 0, 1.16),
-          pack('swarm', Math.round(swarmCount * 4.4), 0.1, h(6.0), 0.2, 1.38),
-          pack(elite, 6, 1.2, h(6.8), 0.8, 1.34),
-          ...(support ? [pack(support, 3, 1.7, h(6.0), 1.8, 1.36)] : []),
-        ],
-        true
-      )
-    );
-  } else {
-    phases.push(
-      phase(
-        `s${s}-finale`, 382, 383, 1,
-        n('Final Assault', '终局总攻'),
-        [
-          pack('swarm', Math.round(swarmCount * 4.6), 0.09, h(6.2), 0, 1.4),
-          pack(elite, elite === 'brute' ? 6 : 8, 1.0, h(7.0), 0.5, 1.34),
-          pack(secondary, secondary === 'runner' ? 12 : 8, 0.7, h(6.4), 0.2, 1.4),
-          ...(support ? [pack(support, 3, 1.6, h(6.2), 1.6, 1.38)] : []),
-        ],
-        true
-      )
-    );
-  }
-  return phases;
-}
-
-const STAGE_SPECS = [
-  // Chapter 1: 荒原防线 (Stages 1-5) — Welcoming pure Solo-Gunner onboarding -> Boss 1
-  {
-    stage: 1, chapter: 1, hp: 0.65, xpPace: 1.05, swarmCount: 12,
-    en: 'Ash Outpost', zh: '灰烬前哨',
-    focusEn: 'Horde intro · Rapid upgrades', focusZh: '割草入门 · 极速成型',
-    summaryEn: 'Waves of shamblers and gnawers march toward the wall. Pick Gun Mods and Auto Skills to unleash bullet storms!',
-    summaryZh: '开局迎战成群蹒者与尘啮，三选一解锁枪械强化与自动技能，轻松割草！',
-    enemies: ['shambler', 'swarm'],
-    opts: { primary: 'shambler', secondary: 'swarm', elite: 'shambler', swarmCount: 12 },
-  },
-  {
-    stage: 2, chapter: 1, hp: 0.78, xpPace: 1.15, swarmCount: 14,
-    en: 'Broken Bridge', zh: '断桥尸群',
-    focusEn: 'Fast Wire Runners', focusZh: '极速线驰突进',
-    summaryEn: 'Fast Wire Runners dash straight for the wall. Frost Rounds and Rapid Fire keep them pinned down.',
-    summaryZh: '高速线驰者混入尸潮直冲城墙，急冻减速弹与极速连射轻松拦截。',
-    enemies: ['shambler', 'swarm', 'runner'],
-    opts: { primary: 'runner', secondary: 'shambler', elite: 'runner', swarmCount: 14 },
-  },
-  {
-    stage: 3, chapter: 1, hp: 0.92, xpPace: 1.25, swarmCount: 15,
-    en: 'Acid Crossing', zh: '酸雾路口',
-    focusEn: 'Ranged Sap Spitters', focusZh: '远程喷酸工兵',
-    summaryEn: 'Sap Spitters halt mid-field to spit acid at the wall. Tap the Gunner to switch Priority targeting!',
-    summaryZh: '腐浆喷者在中距离停步喷酸，点击枪手切「高危」优先点杀它们。',
-    enemies: ['swarm', 'runner', 'spitter'],
-    opts: { primary: 'spitter', secondary: 'runner', elite: 'spitter', swarmCount: 15 },
-  },
-  {
-    stage: 4, chapter: 1, hp: 1.08, xpPace: 1.32, swarmCount: 16,
-    en: 'Rusted Barricade', zh: '铁锈路障',
-    focusEn: 'Armored & Gate Brutes', focusZh: '重甲板甲与蛮兽',
-    summaryEn: 'Plate Walkers shrug off light shots while Gate Brutes march behind. Armor Pierce and Napalm melt them.',
-    summaryZh: '板甲行者与闸门蛮兽重装压境，穿甲弹芯与燃油火海是最佳克星。',
-    enemies: ['swarm', 'armored', 'brute', 'spitter'],
-    opts: { primary: 'armored', secondary: 'spitter', elite: 'brute', swarmCount: 16 },
-  },
-  {
-    stage: 5, chapter: 1, hp: 1.25, xpPace: 1.35, swarmCount: 17, boss: true,
-    en: 'First Crown', zh: '初代冠兽',
-    focusEn: 'Chapter 1 Boss Siege', focusZh: '第一章首领决战',
-    summaryEn: 'Crown Breach leads its first siege! Stack Deadeye Crit, Armor Pierce, and Orbital Laser to crush it.',
-    summaryZh: '冠裂兽首次率领尸潮压境！搭配致命暴击、穿甲与高能激光柱击溃首领。',
-    enemies: ['swarm', 'runner', 'armored', 'boss'],
-    opts: { primary: 'runner', secondary: 'spitter', elite: 'armored', vanguardScale: 0.55, bossScale: 0.95, swarmCount: 17 },
-  },
-
-  // Chapter 2: 废土围城 (Stages 6-10) — Splitters, Leapers, Menders, Shades -> Boss 2
-  {
-    stage: 6, chapter: 2, hp: 1.48, xpPace: 1.45, swarmCount: 18,
-    en: 'Brood Tide', zh: '裂巢涌动',
-    focusEn: 'Crack Broods & Swarms', focusZh: '分裂裂巢与虫海',
-    summaryEn: 'Crack Broods burst into dust gnawers on death. Napalm Fire Sea and Split Shrapnel clear crowds fast.',
-    summaryZh: '裂巢阵亡后会分裂出大量尘啮，燃油火海与子母分裂弹清场极爽。',
-    enemies: ['swarm', 'splitter', 'runner'],
-    opts: { primary: 'splitter', secondary: 'runner', elite: 'splitter', swarmCount: 18 },
-  },
-  {
-    stage: 7, chapter: 2, hp: 1.72, xpPace: 1.50, swarmCount: 19,
-    en: 'Leaper Ambush', zh: '灰跃突袭',
-    focusEn: 'Leaping Ash Packs', focusZh: '跃袭突进伏击',
-    summaryEn: 'Ash Leapers crouch and vault toward the wall. Glacial Barrage and EM Chain Strike break their charge.',
-    summaryZh: '灰跃者蓄力扑跃直逼城墙，干冰齐射柱与电磁连锁雷可打断突袭。',
-    enemies: ['leaper', 'runner', 'swarm'],
-    opts: { primary: 'leaper', secondary: 'runner', elite: 'leaper', support: 'spitter', swarmCount: 19 },
-  },
-  {
-    stage: 8, chapter: 2, hp: 2.00, xpPace: 1.55, swarmCount: 20,
-    en: 'Mender Column', zh: '烬医方阵',
-    focusEn: 'Healers behind Tanks', focusZh: '治疗方阵与重盾',
-    summaryEn: 'Ash Menders heal wounded Plate Walkers. Use Priority targeting or heavy AoE skills to break their line.',
-    summaryZh: '烬补者在重甲后方持续回血，切「高危」索敌或自动技能群攻快速破阵。',
-    enemies: ['armored', 'mender', 'spitter'],
-    opts: { primary: 'armored', secondary: 'spitter', elite: 'brute', support: 'mender', swarmCount: 20 },
-  },
-  {
-    stage: 9, chapter: 2, hp: 2.30, xpPace: 1.60, swarmCount: 20,
-    en: 'Shade Corridor', zh: '幽影长廊',
-    focusEn: 'Phasing Wall Shades', focusZh: '虚化幽影潜行',
-    summaryEn: 'Wall Shades phase out to dodge direct bullets—Napalm Fire Sea and Flame Rounds still scorch them.',
-    summaryZh: '幽影周期虚化规避直射，燃油火海与烈焰爆裂弹仍可持续灼烧击杀。',
-    enemies: ['shade', 'spitter', 'leaper'],
-    opts: { primary: 'shade', secondary: 'leaper', elite: 'spitter', support: 'mender', swarmCount: 20 },
-  },
-  {
-    stage: 10, chapter: 2, hp: 2.65, xpPace: 1.62, swarmCount: 21, boss: true,
-    en: 'Horde Overlord', zh: '狂潮领主',
-    focusEn: 'Chapter 2 Boss Siege', focusZh: '第二章首领决战',
-    summaryEn: 'An empowered Crown Breach advances with Mender and Splitter escorts. Socket Core Gems in the Armory!',
-    summaryZh: '强化冠裂兽携烬补者与裂巢压境，前往军械库镶嵌核心宝石与武装全力迎战！',
-    enemies: ['splitter', 'mender', 'armored', 'boss'],
-    opts: { primary: 'splitter', secondary: 'leaper', elite: 'armored', support: 'mender', vanguardScale: 1.1, bossScale: 1.85, swarmCount: 21 },
-  },
-
-  // Chapter 3: 焦土决战 (Stages 11-15) — Banners, Wardens, Charges, Hush -> Double Boss 3
-  {
-    stage: 11, chapter: 3, hp: 3.05, xpPace: 1.70, swarmCount: 22,
-    en: 'Crimson Standard', zh: '血旗冲锋',
-    focusEn: 'Haste Banner Rush', focusZh: '加速旗孽冲锋',
-    summaryEn: 'Standard Wretches accelerate nearby zombies. Snipe banners early and sweep lanes with Armored Sweeper!',
-    summaryZh: '旗孽令周围尸群狂飙加速，优先点杀旗手并用重装装甲车碾压清路！',
-    enemies: ['banner', 'runner', 'leaper', 'swarm'],
-    opts: { primary: 'runner', secondary: 'leaper', elite: 'armored', support: 'banner', swarmCount: 22 },
-  },
-  {
-    stage: 12, chapter: 3, hp: 3.50, xpPace: 1.75, swarmCount: 23,
-    en: 'Aegis Phalanx', zh: '盾墙推进',
-    focusEn: 'Shielded Heavy Packs', focusZh: '护盾烬卫重装阵',
-    summaryEn: 'Ash Wardens shield nearby Brutes and Plate Walkers. Drop Wardens first to shatter the phalanx.',
-    summaryZh: '烬卫为同伴提供强力减伤护盾，优先斩杀烬卫瓦解重装方阵。',
-    enemies: ['warden', 'armored', 'brute', 'mender'],
-    opts: { primary: 'armored', secondary: 'mender', elite: 'brute', support: 'warden', swarmCount: 23 },
-  },
-  {
-    stage: 13, chapter: 3, hp: 4.00, xpPace: 1.80, swarmCount: 24,
-    en: 'Cinder Tunnel', zh: '爆燃矿道',
-    focusEn: 'Explosive Cinder Charges', focusZh: '引线自爆烬爆者',
-    summaryEn: 'Cinder Charges ignite explosive fuses right at your wall. Knockback & burst stop them before detonation!',
-    summaryZh: '烬爆者贴墙点燃引线爆发巨额伤害，靠击退与高爆发在引爆前清除。',
-    enemies: ['charge', 'runner', 'splitter', 'spitter'],
-    opts: { primary: 'splitter', secondary: 'runner', elite: 'charge', support: 'spitter', swarmCount: 24 },
-  },
-  {
-    stage: 14, chapter: 3, hp: 4.55, xpPace: 1.85, swarmCount: 24,
-    en: 'Silent Night', zh: '寂静寒夜',
-    focusEn: 'Ash Hush Jamming', focusZh: '烬寂降频干扰',
-    summaryEn: 'Ash Hush slows fire rate while clamped to the wall. Pair Orbital Laser and EM Chain Strike to clear it fast!',
-    summaryZh: '烬寂贴墙会拖慢攻速，搭配高能激光柱与电磁连锁雷迅速清场。',
-    enemies: ['hush', 'shade', 'spitter', 'warden'],
-    opts: { primary: 'shade', secondary: 'spitter', elite: 'warden', support: 'hush', swarmCount: 24 },
-  },
-  {
-    stage: 15, chapter: 3, hp: 5.15, xpPace: 1.85, swarmCount: 25, boss: true,
-    en: 'Scorched Sovereign', zh: '焦土霸主',
-    focusEn: 'Vanguard + Boss Siege', focusZh: '双首领焦土决战',
-    summaryEn: 'A mid-stage Vanguard Boss tests your wall before the Scorched Sovereign arrives with Wardens & Banners.',
-    summaryZh: '中段先锋巨兽先声夺人，终局焦土霸主携旗孽与烬卫全面总攻！',
-    enemies: ['banner', 'warden', 'charge', 'boss'],
-    opts: { primary: 'charge', secondary: 'banner', elite: 'warden', support: 'mender', vanguardScale: 1.7, bossScale: 3.1, swarmCount: 25 },
-  },
-
-  // Chapter 4: 终末壁垒 (Stages 16-20) — Endgame Mastery
-  {
-    stage: 16, chapter: 4, hp: 5.80, xpPace: 1.90, swarmCount: 25,
-    en: 'Iron Deluge', zh: '钢铁洪流',
-    focusEn: 'Juggernaut Armored Wave', focusZh: '重甲蛮兽钢铁洪流',
-    summaryEn: 'Wall-to-wall Brutes, Armored walkers, Wardens, and Menders. Bring HP Shredder & Armor Pierce!',
-    summaryZh: '蛮兽、板甲、烬卫与烬补者全重装压境，百分比斩杀宝石与穿甲显威！',
-    enemies: ['brute', 'armored', 'warden', 'mender'],
-    opts: { primary: 'armored', secondary: 'mender', elite: 'brute', support: 'warden', swarmCount: 25 },
-  },
-  {
-    stage: 17, chapter: 4, hp: 6.50, xpPace: 1.95, swarmCount: 26,
-    en: 'Shadow Detonation', zh: '暗影爆破',
-    focusEn: 'Shades, Charges & Banners', focusZh: '幽影自爆极速突袭',
-    summaryEn: 'Banner-boosted Leapers, phasing Shades, and Cinder Charges strike from every angle.',
-    summaryZh: '旗孽加速的灰跃、幽影与自爆烬爆多路齐发，靠全屏自动技能压制致胜！',
-    enemies: ['shade', 'charge', 'leaper', 'banner'],
-    opts: { primary: 'shade', secondary: 'leaper', elite: 'charge', support: 'banner', swarmCount: 26 },
-  },
-  {
-    stage: 18, chapter: 4, hp: 7.25, xpPace: 2.00, swarmCount: 27,
-    en: 'Hushed Horde', zh: '静默尸海',
-    focusEn: 'Massive Swarm & Hush', focusZh: '静默干扰无尽虫海',
-    summaryEn: 'Relentless Brood splits and Spitters backed by Ash Hush jamming. Keep Auto Skills cycling non-stop!',
-    summaryZh: '裂巢、喷酸与烬寂交织成铺天盖地的尸海，靠高频自动技能循环破局！',
-    enemies: ['hush', 'splitter', 'swarm', 'spitter'],
-    opts: { primary: 'splitter', secondary: 'spitter', elite: 'charge', support: 'hush', swarmCount: 27 },
-  },
-  {
-    stage: 19, chapter: 4, hp: 8.10, xpPace: 2.00, swarmCount: 28,
-    en: 'Eve of Dawn', zh: '破晓前夜',
-    focusEn: 'All-Elite Gauntlet', focusZh: '全精英混合试炼',
-    summaryEn: 'Every elite zombie role plus a Vanguard Crown Breach tests your complete build before Stage 20.',
-    summaryZh: '全部精英尸种与先锋巨兽齐上阵，第 20 关终极决战前的全能检验！',
-    enemies: ['banner', 'warden', 'hush', 'brute'],
-    opts: { primary: 'warden', secondary: 'banner', elite: 'brute', support: 'hush', vanguardScale: 2.4, swarmCount: 28 },
-  },
-  {
-    stage: 20, chapter: 4, hp: 9.00, xpPace: 2.05, swarmCount: 29, boss: true,
-    en: 'Crown Cataclysm', zh: '终局冠裂',
-    focusEn: 'Stage 20 Final Boss', focusZh: '第 20 关终极首领',
-    summaryEn: 'The ultimate 20th-stage bastion defense! Conquer the Vanguard and full-power Crown Breach to master the campaign.',
-    summaryZh: '前 20 关终极决战！击溃先锋巨兽与满血终局冠裂兽，荣登城墙之巅！',
-    enemies: ['banner', 'warden', 'charge', 'boss'],
-    opts: { primary: 'armored', secondary: 'charge', elite: 'warden', support: 'banner', vanguardScale: 2.6, bossScale: 4.5, swarmCount: 29 },
-  },
+const RAW_CHAPTERS = [
+  // Era 1 (Stages 1-20)
+  { id: 1, era: 1, biome: 'wasteland', en: 'Wasteland Outpost', zh: '废土前哨', palette: { sky: '#18242e', ground: '#302b24', accent: '#d89b52' } },
+  { id: 2, era: 1, biome: 'harbor', en: 'Harbor Horde', zh: '港口尸潮', palette: { sky: '#132635', ground: '#27313a', accent: '#62b2d8' } },
+  // Era 2 (Stages 21-50)
+  { id: 3, era: 2, biome: 'tundra', en: 'Frozen Frontline', zh: '冰原防线', palette: { sky: '#16293d', ground: '#2e3f4e', accent: '#8de2ff' } },
+  { id: 4, era: 2, biome: 'industrial', en: 'Industrial Ruins', zh: '工业废墟', palette: { sky: '#241e1c', ground: '#352e2b', accent: '#e08b46' } },
+  { id: 5, era: 2, biome: 'canyon', en: 'Rift Fortress', zh: '裂谷堡垒', palette: { sky: '#2b1b18', ground: '#402922', accent: '#ef6e48' } },
+  // Era 3 (Stages 51-100)
+  { id: 6, era: 3, biome: 'shadow_factory', en: 'Shadow Factory', zh: '暗影工厂', palette: { sky: '#171522', ground: '#262433', accent: '#a87dff' } },
+  { id: 7, era: 3, biome: 'scorched', en: 'Scorched Purgatory', zh: '焦土炼狱', palette: { sky: '#2e1410', ground: '#3e2018', accent: '#ff5d2e' } },
+  { id: 8, era: 3, biome: 'storm_tower', en: 'Storm Spire', zh: '雷暴高塔', palette: { sky: '#111e33', ground: '#222b3d', accent: '#ffe14f' } },
+  { id: 9, era: 3, biome: 'frost_citadel', en: 'Frost Citadel', zh: '霜雪要塞', palette: { sky: '#102236', ground: '#25394c', accent: '#63d8ff' } },
+  { id: 10, era: 3, biome: 'chaos_front', en: 'Chaos Frontline', zh: '混沌前线', palette: { sky: '#24122b', ground: '#331e38', accent: '#e05cff' } },
+  // Era 4 (Stages 101-150)
+  { id: 11, era: 4, biome: 'polar_zone', en: 'Polar Deadzone', zh: '极地禁区', palette: { sky: '#0e1d30', ground: '#213345', accent: '#75e8ff' } },
+  { id: 12, era: 4, biome: 'magma_abyss', en: 'Magma Abyss', zh: '熔岩深渊', palette: { sky: '#33110c', ground: '#451c14', accent: '#ff6e26' } },
+  { id: 13, era: 4, biome: 'mech_graveyard', en: 'Mech Graveyard', zh: '机械坟场', palette: { sky: '#1a2026', ground: '#2c3138', accent: '#b9c8d6' } },
+  { id: 14, era: 4, biome: 'plague_city', en: 'Plague Metropolis', zh: '瘟疫都市', palette: { sky: '#132418', ground: '#233326', accent: '#7ee058' } },
+  { id: 15, era: 4, biome: 'void_rift', en: 'Void Rift', zh: '虚空裂隙', palette: { sky: '#180d29', ground: '#27173b', accent: '#c06bff' } },
+  // Era 5 (Stages 151-200)
+  { id: 16, era: 5, biome: 'dark_abbey', en: 'Dark Abbey', zh: '暗黑修道院', palette: { sky: '#1b1420', ground: '#2d2332', accent: '#d8769c' } },
+  { id: 17, era: 5, biome: 'sky_cliff', en: 'Skyward Cliff', zh: '苍穹断崖', palette: { sky: '#13263d', ground: '#27384d', accent: '#72d4ff' } },
+  { id: 18, era: 5, biome: 'iron_throne', en: 'Iron Throne', zh: '钢铁王座', palette: { sky: '#1d1c22', ground: '#302e36', accent: '#f2b857' } },
+  { id: 19, era: 5, biome: 'doomsday', en: 'Doomsday Inferno', zh: '末日炼狱', palette: { sky: '#360d0d', ground: '#471818', accent: '#ff4838' } },
+  { id: 20, era: 5, biome: 'ruined_temple', en: 'Ruined Temple', zh: '破败神庙', palette: { sky: '#1d1226', ground: '#2f203a', accent: '#ffcf54' } },
 ];
 
-export const STAGE_ORDER = Object.freeze(STAGE_SPECS.map((s) => `stage_${s.stage}`));
+export const CHAPTERS = freezeDeep(
+  RAW_CHAPTERS.map((ch, idx) => {
+    const stageStart = idx * STAGES_PER_CHAPTER + 1;
+    const stageEnd = stageStart + STAGES_PER_CHAPTER - 1;
+    return {
+      id: ch.id,
+      index: idx,
+      era: ch.era,
+      biome: ch.biome,
+      nameKey: `chapter.${ch.id}.name`,
+      name: {
+        en: `Ch.${ch.id} · ${ch.en}`,
+        zh: `第 ${ch.id} 章 · ${ch.zh}`,
+      },
+      shortName: { en: ch.en, zh: ch.zh },
+      stageStart,
+      stageEnd,
+      range: [stageStart, stageEnd],
+      starMilestones: [10, 20, 30],
+      palette: ch.palette,
+    };
+  })
+);
+
+export const STAGE_ORDER = Object.freeze(
+  Array.from({ length: TOTAL_STAGES }, (_, i) => `stage_${i + 1}`)
+);
 export const EXPEDITION_ORDER = STAGE_ORDER;
 
-export const STAGES = {};
-export const EXPEDITIONS = {};
+// ===========================================================================
+// CONTINUOUS STAGE 1–200 SCALING FORMULAS (EXACT FROM #7)
+// ===========================================================================
+export function eraOfStage(s) {
+  const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
+  if (n <= 20) return 1;
+  if (n <= 50) return 2;
+  if (n <= 100) return 3;
+  if (n <= 150) return 4;
+  return 5;
+}
 
-for (const spec of STAGE_SPECS) {
-  const id = `stage_${spec.stage}`;
-  const entry = {
-    id,
-    stage: spec.stage,
-    chapter: spec.chapter,
-    boss: Boolean(spec.boss),
-    minutes: 5,
-    xpPace: spec.xpPace,
-    firstClearBonus: 40 + (spec.stage - 1) * 10,
-    shortName: { en: spec.en, zh: spec.zh },
-    name: { en: `Stage ${spec.stage} · ${spec.en}`, zh: `第 ${spec.stage} 关 · ${spec.zh}` },
-    focus: { en: spec.focusEn, zh: spec.focusZh },
-    summary: { en: spec.summaryEn, zh: spec.summaryZh },
-    enemies: spec.enemies.slice(),
-    phases: makeStandardPhases(spec.stage, spec.hp, spec.opts),
-  };
-  STAGES[id] = entry;
-  EXPEDITIONS[id] = entry;
+const ERA_HP_MULTS = [1.0, 1.0, 1.15, 1.35, 1.80, 2.60];
+
+export function eraHpMult(s) {
+  return ERA_HP_MULTS[eraOfStage(s)];
+}
+
+export function recAtk(s) {
+  const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
+  return Math.round(50 + 18 * n + 0.28 * n * n);
+}
+
+export function recPower(s) {
+  const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
+  return Math.round(recAtk(n) * (1.8 + 0.012 * n));
+}
+
+export function walkerHp(s) {
+  const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
+  return Math.round(45 * (1 + 0.22 * (n - 1)) * Math.pow(1.046, n - 1) * eraHpMult(n));
+}
+
+export function walkerDmg(s) {
+  const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
+  return Math.round(12 * (1 + 0.14 * (n - 1)) * Math.pow(1.024, n - 1));
+}
+
+export function gearTier(s) {
+  const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
+  return Math.min(20, Math.max(1, Math.ceil(n / STAGES_PER_CHAPTER)));
+}
+
+export function stageEnemyCount(s) {
+  const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
+  return Math.min(480, Math.round(130 + 2.2 * n));
+}
+
+export function waveHpMult(wave) {
+  const w = clamp(Math.floor(Number(wave) || 1), 1, WAVES_PER_STAGE);
+  return Math.round((1 + 0.04 * (w - 1)) * 1000) / 1000;
+}
+
+// ===========================================================================
+// HANDCRAFTED STAGES 1–20 & ICONIC BOSS MILESTONES (21–200)
+// ===========================================================================
+const HANDCRAFTED_STAGES = Object.freeze({
+  1: {
+    en: 'Outpost Perimeter', zh: '前哨外围',
+    focusEn: 'Tutorial · Gun + Thermo + Electro', focusZh: '开荒入门 · 枪械/温压/电磁',
+    summaryEn: 'Baseline horde of Walkers and Twin-Heads. Learn active skills and stack gun mods!',
+    summaryZh: '迎战普通僵尸与双头僵尸，体验三选一枪械强化与自动技能爽感！',
+    enemies: ['walker', 'twohead'],
+    boss: null,
+  },
+  2: {
+    en: 'Highway Rush', zh: '公路突袭',
+    focusEn: 'Fast Swift Hyenas', focusZh: '极速鬣狗冲锋',
+    summaryEn: 'Swift Hyenas sprint straight for the wall. Grab Volley, Burst, or Fire damage!',
+    summaryZh: '迅捷鬣狗高速冲锋威胁城墙满血，推荐齐射/连发与火系清场。',
+    enemies: ['walker', 'hyena'],
+    boss: null,
+  },
+  3: {
+    en: 'Crossroad Swarm', zh: '路口尸群',
+    focusEn: 'First Density Test', focusZh: '首次尸潮密度检验',
+    summaryEn: 'Mixed waves of Walkers, Hyenas, and Twin-Heads test early wave-clear synergies.',
+    summaryZh: '普通、鬣狗与双头混合推进，优先成型分裂子弹或范围自动技能。',
+    enemies: ['walker', 'hyena', 'twohead'],
+    boss: null,
+  },
+  4: {
+    en: 'Streetball Court', zh: '球场远袭',
+    focusEn: 'First Ranged Mob (Basketball)', focusZh: '首个远程怪 · 篮球僵尸',
+    summaryEn: 'Basketball Zombies halt mid-lane to lob projectiles at your wall! Drag to manual-aim snipe them.',
+    summaryZh: '篮球僵尸在中距离停步砸墙！按住屏幕手动控枪点杀远程保三星！',
+    enemies: ['walker', 'hyena', 'basketball'],
+    boss: null,
+  },
+  5: {
+    en: 'First Breach', zh: '初次决战',
+    focusEn: 'Boss: Corpse Ball + Heavy', focusZh: '首领：尸球首领 + 沉重僵尸',
+    summaryEn: 'First progression wall! Knockback-immune Heavies escort the Corpse Ball Overlord. Upgrade Gear & Skills!',
+    summaryZh: '首个卡点关！免击退沉重僵尸护航尸球首领，强化装备与火系火力击溃首领！',
+    enemies: ['walker', 'hyena', 'heavy'],
+    boss: 'boss_corpse_ball',
+  },
+  6: {
+    en: 'Crow Overpass', zh: '鸦群高架',
+    focusEn: 'First Flying Mob (Ground Immune)', focusZh: '首个空中单位 · 食腐鸟',
+    summaryEn: 'Carrion Crows fly above Armored Cars and Fuel Bombs! Bring Wind, Electric, or Gun firepower.',
+    summaryZh: '食腐鸟完全免疫装甲车与燃油火海！用枪械、电磁穿刺与风系制空拦截。',
+    enemies: ['walker', 'crow', 'heavy'],
+    boss: null,
+  },
+  7: {
+    en: 'Sky & Court', zh: '空地交火',
+    focusEn: 'Flying + Ranged Crossfire', focusZh: '空中与远程双重压制',
+    summaryEn: 'Carrion Crows and Basketball Zombies attack from sky and mid-range simultaneously.',
+    summaryZh: '食腐鸟与篮球僵尸空地联动，灵活控枪优先清理远程威胁。',
+    enemies: ['walker', 'crow', 'basketball'],
+    boss: null,
+  },
+  8: {
+    en: 'Riot Barricade', zh: '盾墙街区',
+    focusEn: 'First Shield Zombie (-50% Ballistic)', focusZh: '持盾僵尸 · 弹道减伤',
+    summaryEn: 'Riot Shield Zombies halve ballistic damage and block pierce. Melt them with Electric (+50%)!',
+    summaryZh: '持盾僵尸弹道减伤 50% 并阻挡穿透，用电磁穿刺与跃迁电子（+50%）破盾！',
+    enemies: ['walker', 'shield', 'hyena'],
+    boss: null,
+  },
+  9: {
+    en: 'Field Hospital', zh: '战地医院',
+    focusEn: 'First Healer (Bandage Medic)', focusZh: '医疗僵尸 · 火伤翻倍禁疗',
+    summaryEn: 'Bandage Medics heal nearby zombies continuously. Counter with Fire (+100% DMG & burn anti-heal)!',
+    summaryZh: '绷带僵尸持续治疗尸群！携带温压弹/燃油弹（火伤 +100% 且灼烧禁疗）！',
+    enemies: ['crow', 'twohead', 'bandage'],
+    boss: null,
+  },
+  10: {
+    en: 'Wasteland Capstone', zh: '荒原终战',
+    focusEn: 'Ch.1 Capstone Boss: Frenzied Corpse Ball', focusZh: '第一章终战：尸球首领·狂暴',
+    summaryEn: 'A frenzied Corpse Ball leads Heavy and Basketball escorts. Clear to unlock full Patrol & Gem crafting!',
+    summaryZh: '狂暴尸球首领携重装与远程压境！通关后大幅提升巡逻收益。',
+    enemies: ['walker', 'basketball', 'heavy'],
+    boss: 'boss_corpse_ball',
+    bossTitle: { en: 'Frenzied Corpse Ball', zh: '尸球首领·狂暴' },
+    bossHpBonus: 1.15,
+  },
+  11: {
+    en: 'Dockyard Sparks', zh: '码头电弧',
+    focusEn: 'Electric-Resist Thunder Lizards', focusZh: '电抗雷蜥高速多段啃墙',
+    summaryEn: 'Thunder Lizards resist Electric and shred Wall Immunity with rapid bites. Bring Ice or Fire!',
+    summaryZh: '闪电蜥蜴电抗 50% 且高频啃墙破免疫，用冰/火（+50%）迅速阻截！',
+    enemies: ['walker', 'heavy', 'lizard'],
+    boss: null,
+  },
+  12: {
+    en: 'Burning Pier', zh: '烈焰栈桥',
+    focusEn: 'Fire-Resist Flame Zombies + Crows', focusZh: '火抗烈焰僵尸 + 空中鸦群',
+    summaryEn: 'Flame Zombies resist Fire and burn your wall while Crows sweep overhead. Counter with Ice!',
+    summaryZh: '火焰僵尸火抗 50% 且免疫灼烧，搭配空中食腐鸟，切冰系轻松克制。',
+    enemies: ['crow', 'twohead', 'flame'],
+    boss: null,
+  },
+  13: {
+    en: 'Feral Cargo Bay', zh: '狂袭货仓',
+    focusEn: 'High-Speed Multi-Hit Rush', focusZh: '双高速单位狂冲防线',
+    summaryEn: 'Swift Hyenas and Thunder Lizards rush the wall relentlessly. Stack Wall Immunity & CC!',
+    summaryZh: '鬣狗与雷蜥双高速冲锋，城墙压力陡增，急冻减速与防线免疫宝石立功！',
+    enemies: ['walker', 'hyena', 'lizard'],
+    boss: null,
+  },
+  14: {
+    en: 'Harbor Tennis Club', zh: '海港球馆',
+    focusEn: 'Anti-Gun Wall: Tennis Zombies', focusZh: '抗弹壁垒 · 网球僵尸',
+    summaryEn: 'Tennis Zombies halve Gun/Ballistic DMG while pelting your wall! Use Electric skills (+50%)!',
+    summaryZh: '网球僵尸弹道减伤 50% 且高频远程发球，靠电磁穿刺与跃迁电子破局！',
+    enemies: ['walker', 'tennis', 'twohead'],
+    boss: null,
+  },
+  15: {
+    en: 'Glutton Wharf', zh: '暴食码头',
+    focusEn: 'Boss: The Glutton (-70% Wind, +50% Energy)', focusZh: '首领：暴食者（弱能量+50%）',
+    summaryEn: 'The Glutton halves debuff durations and shrugs off Wind (-70%). Melt it with High-Energy Ray & Guided Laser!',
+    summaryZh: '首个机制克制首领！暴食者风抗 70% 且控时减半，高能射线与制导激光伤害 +50%！',
+    enemies: ['crow', 'shield', 'heavy'],
+    boss: 'boss_glutton',
+  },
+  16: {
+    en: 'Armored Container', zh: '重甲集装箱',
+    focusEn: 'Armored Zombies (6-Hit Shield)', focusZh: '护甲僵尸 · 6次免伤护盾',
+    summaryEn: 'Armored Zombies spawn with 6-hit immunity shields and -50% Physical DMG. Rapid hits + Energy (+50%) break them!',
+    summaryZh: '护甲僵尸自带 6 次受击护盾且物抗 50%，高频连射破盾并用能量系（+50%）收割！',
+    enemies: ['hyena', 'crow', 'armored'],
+    boss: null,
+  },
+  17: {
+    en: 'Signal Beacon', zh: '信号灯塔',
+    focusEn: 'Antenna + Healer + Shield Phalanx', focusZh: '远程电击 + 治疗 + 重盾方阵',
+    summaryEn: 'Long-range Antenna Zombies fire behind Shields healed by Bandage Medics. Fire & Physical break the formation!',
+    summaryZh: '天线僵尸在重盾与医疗后方远程电击！火焰灼烧禁疗并搭配高爆发突破防阵。',
+    enemies: ['antenna', 'bandage', 'shield'],
+    boss: null,
+  },
+  18: {
+    en: 'Static Quayside', zh: '静电堤岸',
+    focusEn: 'Anti-Gun & Anti-Electric Trio', focusZh: '抗弹+抗电复合防线',
+    summaryEn: 'Thunder Lizards, Shields, and Tennis Zombies punish pure Gun or pure Electric builds. Bring Fire, Ice & Energy!',
+    summaryZh: '雷蜥、持盾与网球僵尸封锁纯枪械与纯电，切换火/冰/能量混伤破局！',
+    enemies: ['lizard', 'shield', 'tennis'],
+    boss: null,
+  },
+  19: {
+    en: 'Quarantine Pier', zh: '隔离长堤',
+    focusEn: 'Bandage Elite Summoner Rush', focusZh: '医疗精英召唤尸潮',
+    summaryEn: 'Bandage Medics and Twin-Heads sustain an endless frontline. Ignite them with Fuel Bomb & Thermobaric!',
+    summaryZh: '精英绷带僵尸不断治疗并召唤幼体，燃油火海与温压弹灼烧禁疗最解气！',
+    enemies: ['walker', 'bandage', 'twohead'],
+    boss: null,
+  },
+  20: {
+    en: 'Abyssal Harbor', zh: '深海终港',
+    focusEn: 'Ch.2 Landmark Boss: Abyssal Leviathan (NO ICE!)', focusZh: '经典卡关壁垒：深海巨兽（禁用冰系！）',
+    summaryEn: 'Abyssal Leviathan unleashes 3-hit ranged bursts, ignores Burn, and HEALS 4% HP when Frozen! Counter with Electric (+50%)!',
+    summaryZh: '第 20 关标志性首领！深海巨兽远程 3 连击、免灼烧且【冰冻反回 4% 血】！切电系强杀！',
+    enemies: ['walker', 'basketball', 'heavy'],
+    boss: 'boss_abyssal',
+  },
+});
+
+// Handcrafted iconic milestones across Stages 21–200 (from #7 & #9)
+const MILESTONE_OVERRIDES = Object.freeze({
+  25: { boss: 'boss_glutton', enemies: ['wasp', 'shield', 'heavy'], en: 'Frozen Gorge', zh: '冰谷暴食' },
+  28: { boss: 'boss_wasp_queen', enemies: ['wasp', 'crow', 'frostbeast'], en: 'Hive Above Ice', zh: '极寒蜂巢' },
+  30: { boss: 'boss_troll', enemies: ['frostbeast', 'bandage', 'berserker'], en: 'Troll Glacier', zh: '巨魔冰原' },
+  35: {
+    boss: 'boss_harvester',
+    enemies: ['armored', 'frostbeast', 'wasp'],
+    en: 'Harvester Foundry', zh: '开垦者铸厂',
+    focusEn: 'S-Boss Wall: 100% PHYSICAL IMMUNE!', focusZh: '经典 S 级壁垒：完全免疫物理伤害！',
+  },
+  40: {
+    boss: 'boss_elem_breaker',
+    enemies: ['shield', 'berserker', 'antenna'],
+    en: 'Nullifier Core', zh: '破元核心',
+    focusEn: 'S-Boss Wall: 100% ELEMENTAL IMMUNE!', focusZh: '经典 S 级壁垒：免疫全部元素伤害！',
+  },
+  44: { boss: 'boss_wasp_queen', enemies: ['wasp', 'crow', 'tennis'], en: 'Sky Swarm Rift', zh: '裂谷蜂潮' },
+  45: {
+    boss: 'boss_flame_overlord',
+    enemies: ['flame', 'berserker', 'heavy'],
+    en: 'Overlord Caldera', zh: '火爹熔炉',
+    focusEn: 'Iconic Wall "火爹": 100% FIRE & ICE IMMUNE!', focusZh: '传奇壁垒「火爹」：完全免疫火系与冰系！',
+  },
+  46: {
+    boss: null,
+    enemies: ['basketball', 'tennis', 'wasp'],
+    en: 'Triple Ranged Ambush', zh: '三远程狙击阵',
+    focusEn: 'Signature Triple-Ranged Stage!', focusZh: '经典三远程地狱关！',
+  },
+  50: {
+    boss: 'boss_storm_vanguard',
+    enemies: ['lizard', 'antenna', 'wasp'],
+    en: 'Storm Bastion', zh: '风暴要塞',
+    focusEn: 'Era 2 Finale: Immune Electric & Energy!', focusZh: '第二纪元终战：免疫电系与能量！',
+  },
+  52: { boss: 'boss_abyssal', enemies: ['burrower', 'basketball', 'shield'] },
+  53: { boss: 'boss_troll', enemies: ['splitter', 'bandage', 'frostbeast'] },
+  54: {
+    boss: 'boss_warden',
+    enemies: ['armored', 'shield', 'tennis'],
+    en: 'Iron Fortress Gate', zh: '看守者铁壁',
+    focusEn: 'Warden Debut: -90% Ballistic DMG!', focusZh: '看守者首秀：弹道减伤 90%！',
+  },
+  55: { boss: 'boss_harvester', enemies: ['splitter', 'frostbeast', 'wasp'] },
+  57: { boss: 'boss_elem_breaker', enemies: ['burrower', 'armored', 'berserker'] },
+  59: { boss: 'boss_storm_vanguard', enemies: ['lizard', 'crow', 'splitter'] },
+  60: { boss: 'boss_flame_overlord', enemies: ['flame', 'splitter', 'heavy'] },
+  62: { boss: 'boss_warden', enemies: ['shield', 'tennis', 'bandage'] },
+  63: { boss: 'boss_harvester', enemies: ['frostbeast', 'burrower', 'wasp'] },
+  66: { boss: 'boss_elem_breaker', enemies: ['berserker', 'armored', 'antenna'] },
+  68: { boss: 'boss_wasp_queen', enemies: ['wasp', 'crow', 'burrower'] },
+  69: { boss: 'boss_flame_overlord', enemies: ['flame', 'frostbeast', 'splitter'] },
+  73: { boss: 'boss_harvester', enemies: ['armored', 'wasp', 'burrower'] },
+  74: { boss: 'boss_elem_breaker', enemies: ['shield', 'berserker', 'splitter'] },
+  81: { boss: 'boss_elem_breaker', enemies: ['frostbeast', 'armored', 'antenna'] },
+  83: { boss: 'boss_harvester', enemies: ['burrower', 'wasp', 'berserker'] },
+  86: { boss: 'boss_flame_overlord', enemies: ['flame', 'bandage', 'frostbeast'] },
+  91: { boss: 'boss_flame_overlord', enemies: ['flame', 'berserker', 'wasp'] },
+  99: { boss: 'boss_flame_overlord', enemies: ['flame', 'frostbeast', 'burrower'] },
+  100: {
+    boss: 'boss_chaos_maker',
+    enemies: ['frostbeast', 'wasp', 'bandage'],
+    en: 'Chaos Nexus', zh: '混沌中枢',
+    bossTitle: { en: 'Chaos Maker', zh: '混沌制造者' },
+    focusEn: 'Stage 100 S+ Boss: Summons on hit, Immune ALL CC!',
+    focusZh: '第 100 关 S+ 终极首领：全免控且受击召唤！',
+  },
+  115: { boss: 'boss_wasp_queen', enemies: ['wasp', 'crow', 'frostbeast'] },
+  150: {
+    boss: 'boss_chaos_maker',
+    enemies: ['frostbeast', 'bandage', 'burrower'],
+    en: 'Void Sovereign Rift', zh: '虚空混沌二阶',
+    bossTitle: { en: 'Chaos Maker II', zh: '混沌制造者·二阶' },
+    bossHpBonus: 1.2,
+    focusEn: 'Stage 150 Era 4 Finale: Requires True %HP Builds!',
+    focusZh: '第 150 关第四纪元终战：真百分比流派大考！',
+  },
+  165: { boss: 'boss_wasp_queen', enemies: ['wasp', 'tennis', 'frostbeast'] },
+  174: {
+    boss: 'boss_flame_overlord',
+    enemies: ['flame', 'frostbeast', 'wasp'],
+    en: 'Inferno Despair Wall', zh: '174关·火爹绝望壁垒',
+    bossTitle: { en: 'Infernal Flame Overlord', zh: '烈焰掌控者·绝望之壁' },
+    bossHpBonus: 1.25,
+    focusEn: 'Legendary Stage 174 Flame Overlord Wall!',
+    focusZh: '传说级第 174 关「火爹」终极壁垒！',
+  },
+  200: {
+    boss: 'boss_chaos_maker',
+    enemies: ['frostbeast', 'wasp', 'berserker'],
+    en: 'Temple of Final Chaos', zh: '破败神庙·终焉之战',
+    bossTitle: { en: 'Final Chaos Maker', zh: '终焉混沌制造者' },
+    bossHpBonus: 1.5,
+    focusEn: 'Stage 200 Grand Finale — Ultimate Bastion Mastery!',
+    focusZh: '第 200 关终极神庙决战——向僵尸开炮巅峰试炼！',
+  },
+});
+
+const ERA_POOLS = Object.freeze({
+  2: {
+    core: ['walker', 'twohead', 'hyena', 'heavy', 'flame', 'lizard'],
+    tactical: ['wasp', 'crow', 'basketball', 'tennis', 'antenna', 'shield', 'armored'],
+    specialist: ['frostbeast', 'berserker', 'bandage', 'armored', 'shield', 'wasp'],
+  },
+  3: {
+    core: ['twohead', 'heavy', 'flame', 'lizard', 'splitter', 'burrower'],
+    tactical: ['wasp', 'crow', 'tennis', 'antenna', 'shield', 'armored'],
+    specialist: ['frostbeast', 'berserker', 'bandage', 'splitter', 'burrower'],
+  },
+  4: {
+    core: ['heavy', 'flame', 'lizard', 'splitter', 'burrower', 'armored'],
+    tactical: ['wasp', 'tennis', 'antenna', 'shield', 'crow'],
+    specialist: ['frostbeast', 'berserker', 'bandage', 'burrower', 'splitter'],
+  },
+  5: {
+    core: ['armored', 'flame', 'lizard', 'splitter', 'burrower', 'heavy'],
+    tactical: ['wasp', 'tennis', 'antenna', 'shield'],
+    specialist: ['frostbeast', 'berserker', 'bandage', 'burrower', 'splitter'],
+  },
+});
+
+const ERA_BOSS_ROTATION = Object.freeze({
+  3: ['boss_glutton', 'boss_abyssal', 'boss_troll', 'boss_warden', 'boss_harvester', 'boss_elem_breaker', 'boss_storm_vanguard', 'boss_flame_overlord', 'boss_wasp_queen'],
+  4: ['boss_harvester', 'boss_elem_breaker', 'boss_flame_overlord', 'boss_warden', 'boss_abyssal', 'boss_storm_vanguard', 'boss_wasp_queen', 'boss_troll'],
+  5: ['boss_flame_overlord', 'boss_harvester', 'boss_elem_breaker', 'boss_warden', 'boss_abyssal', 'boss_storm_vanguard', 'boss_wasp_queen', 'boss_chaos_maker'],
+});
+
+const STAGE_SUFFIX_EN = [
+  'Vanguard', 'Breach', 'Crossfire', 'Siege', 'Deadlock',
+  'Onslaught', 'Peril', 'Storm', 'Gauntlet', 'Reckoning',
+];
+const STAGE_SUFFIX_ZH = [
+  '前沿', '突围', '交火', '围城', '死守',
+  '狂袭', '险境', '风暴', '试炼', '决战',
+];
+
+const specCache = new Map();
+const phasesCache = new Map();
+const expeditionCache = new Map();
+
+export function stageId(num) {
+  const n = clamp(Math.floor(Number(num) || 1), 1, TOTAL_STAGES);
+  return `stage_${n}`;
+}
+export const stageIdFor = stageId;
+
+export function stageNumber(idOrNum) {
+  if (typeof idOrNum === 'number' && Number.isFinite(idOrNum)) {
+    const n = Math.floor(idOrNum);
+    return n >= 1 && n <= TOTAL_STAGES ? n : 0;
+  }
+  if (typeof idOrNum !== 'string') return 0;
+  const m = /^stage_(\d+)$/.exec(idOrNum);
+  if (!m) return 0;
+  const n = Number(m[1]);
+  return n >= 1 && n <= TOTAL_STAGES ? n : 0;
 }
 
 export function isExpedition(id) {
-  return typeof id === 'string' && Object.prototype.hasOwnProperty.call(EXPEDITIONS, id);
+  return stageNumber(id) > 0;
 }
 
-export function stageNumber(id) {
-  if (typeof id !== 'string') return 0;
-  const spec = STAGES[id];
-  return spec ? spec.stage : 0;
-}
-
-export function stageIdFor(num) {
-  const n = Math.max(1, Math.min(TOTAL_STAGES, Math.floor(Number(num) || 1)));
-  return `stage_${n}`;
-}
-
-export function nextStageId(id) {
-  const n = stageNumber(id);
+export function nextStageId(idOrNum) {
+  const n = stageNumber(idOrNum);
   if (n <= 0 || n >= TOTAL_STAGES) return null;
   return `stage_${n + 1}`;
 }
 
-export function stageClearRecord(profile, id) {
+export function getChapterForStage(idOrNum) {
+  const n = clamp(stageNumber(idOrNum) || 1, 1, TOTAL_STAGES);
+  const idx = Math.floor((n - 1) / STAGES_PER_CHAPTER);
+  return CHAPTERS[idx];
+}
+
+function pickUnique(pool, rng, excludeSet) {
+  const filtered = pool.filter((k) => !excludeSet.has(k));
+  const list = filtered.length > 0 ? filtered : pool;
+  const chosen = list[Math.floor(rng() * list.length)];
+  excludeSet.add(chosen);
+  return chosen;
+}
+
+function resolveStageBoss(n, era, rng) {
+  if (Object.prototype.hasOwnProperty.call(MILESTONE_OVERRIDES, n)) {
+    return MILESTONE_OVERRIDES[n].boss ?? null;
+  }
+  if (era === 2) return null; // All Era 2 bosses (25, 28, 30, 35, 40, 44, 45, 50) are explicitly pinned
+  if (era === 3) {
+    // Boss every 3-4 stages in Era 3
+    if (n % 4 === 0 || n === 77 || n === 89 || n === 95) {
+      const rot = ERA_BOSS_ROTATION[3];
+      return rot[(n + Math.floor(rng() * rot.length)) % rot.length];
+    }
+    return null;
+  }
+  if (era === 4) {
+    // Boss every 2-3 stages in Era 4
+    if (n % 3 === 0 || n % 5 === 0) {
+      const rot = ERA_BOSS_ROTATION[4];
+      return rot[(n * 3 + Math.floor(rng() * 3)) % rot.length];
+    }
+    return null;
+  }
+  // Era 5 (151-200): Boss every 2 stages
+  if (n % 2 === 0) {
+    const rot = ERA_BOSS_ROTATION[5];
+    return rot[(Math.floor(n / 2) + Math.floor(rng() * 2)) % rot.length];
+  }
+  return null;
+}
+
+function buildStageSpec(n) {
+  const chapter = getChapterForStage(n);
+  const era = eraOfStage(n);
+  const rng = createSeededRng(hashSeed(`stage_spec_${n}`));
+
+  const hc = HANDCRAFTED_STAGES[n] || null;
+  const mo = MILESTONE_OVERRIDES[n] || null;
+
+  let enemies;
+  let boss = null;
+  let bossTitle = null;
+  let bossHpBonus = 1.0;
+  let shortEn;
+  let shortZh;
+  let focusEn;
+  let focusZh;
+  let summaryEn;
+  let summaryZh;
+
+  if (hc) {
+    enemies = hc.enemies.slice();
+    boss = hc.boss;
+    bossTitle = hc.bossTitle || (boss ? ENEMIES[boss].name : null);
+    bossHpBonus = hc.bossHpBonus ?? 1.0;
+    shortEn = hc.en;
+    shortZh = hc.zh;
+    focusEn = hc.focusEn;
+    focusZh = hc.focusZh;
+    summaryEn = hc.summaryEn;
+    summaryZh = hc.summaryZh;
+  } else {
+    boss = resolveStageBoss(n, era, rng);
+    bossTitle = mo?.bossTitle || (boss ? ENEMIES[boss].name : null);
+    bossHpBonus = mo?.bossHpBonus ?? (n >= 151 ? 1.15 : n >= 101 ? 1.08 : 1.0);
+
+    if (mo?.enemies) {
+      enemies = mo.enemies.slice();
+    } else {
+      const pool = ERA_POOLS[era];
+      const used = new Set();
+      const a = pickUnique(pool.core, rng, used);
+      const b = pickUnique(pool.tactical, rng, used);
+      const c = pickUnique(pool.specialist, rng, used);
+      enemies = [a, b, c];
+    }
+
+    const slotInChap = (n - 1) % STAGES_PER_CHAPTER;
+    shortEn = mo?.en || `${chapter.shortName.en} ${STAGE_SUFFIX_EN[slotInChap]}`;
+    shortZh = mo?.zh || `${chapter.shortName.zh}·${STAGE_SUFFIX_ZH[slotInChap]}`;
+
+    const enemyNamesEn = enemies.map((k) => ENEMIES[k].name.en).join(' / ');
+    const enemyNamesZh = enemies.map((k) => ENEMIES[k].name.zh).join(' / ');
+
+    focusEn = mo?.focusEn || (boss ? `Boss: ${bossTitle.en}` : `Era ${era} · ${enemyNamesEn}`);
+    focusZh = mo?.focusZh || (boss ? `首领：${bossTitle.zh}` : `第 ${era} 纪元 · ${enemyNamesZh}`);
+
+    summaryEn = boss
+      ? `20-wave defense culminating against ${bossTitle.en}. Check elemental immunities & weaknesses before deploying!`
+      : `20-wave ${chapter.shortName.en} defense against ${enemyNamesEn}. Adapt gems & skills to enemy resistances!`;
+    summaryZh = boss
+      ? `20 波防线决战「${bossTitle.zh}」与 ${enemyNamesZh}，出战前务必查看克制与免疫情报！`
+      : `20 波「${chapter.shortName.zh}」防线迎战 ${enemyNamesZh}，合理搭配宝石与技能克制敌群！`;
+  }
+
+  const wHp = walkerHp(n);
+  const wDmg = walkerDmg(n);
+  const rAtk = recAtk(n);
+  const rPow = recPower(n);
+  const gTier = gearTier(n);
+  const totalCount = stageEnemyCount(n);
+
+  const spec = {
+    id: `stage_${n}`,
+    stage: n,
+    chapter: chapter.id,
+    chapterIndex: chapter.index,
+    era,
+    biome: chapter.biome,
+    palette: chapter.palette,
+    wavesCount: WAVES_PER_STAGE,
+    minutes: 4,
+    xpPace: Math.round((1.0 + n * 0.008) * 100) / 100,
+    boss,
+    hasBoss: Boolean(boss),
+    bossTitle,
+    bossHpBonus,
+    enemies,
+    allEnemyKinds: boss ? [...enemies, boss] : enemies.slice(),
+    recAtk: rAtk,
+    recPower: rPow,
+    walkerHp: wHp,
+    walkerDmg: wDmg,
+    gearTier: gTier,
+    totalEnemyCount: totalCount,
+    dualEliteWave10: n >= 51,
+    dualEliteWave15: n >= 101,
+    firstClearBonus: Math.round(80 + n * 35 + n * n * 0.6),
+    shortName: { en: shortEn, zh: shortZh },
+    name: { en: `Stage ${n} · ${shortEn}`, zh: `第 ${n} 关 · ${shortZh}` },
+    focus: { en: focusEn, zh: focusZh },
+    summary: { en: summaryEn, zh: summaryZh },
+  };
+
+  return freezeDeep(spec);
+}
+
+/**
+ * Lazily builds and caches the lightweight Stage Spec for stage 1..200.
+ * Never builds 20-wave spawn schedules until getStagePhases() is called.
+ */
+export function getStageSpec(idOrNum) {
+  const n = stageNumber(idOrNum);
+  if (n <= 0) return null;
+  let cached = specCache.get(n);
+  if (!cached) {
+    cached = buildStageSpec(n);
+    specCache.set(n, cached);
+  }
+  return cached;
+}
+
+// 20-wave relative density weights (front-light W1-4, steady ramp W6-14, climax W16-20)
+const WAVE_WEIGHTS = Object.freeze([
+  0.42, 0.52, 0.64, 0.76, 0.72, // W1-W5 (W5 Elite)
+  0.86, 0.94, 1.02, 1.08, 0.92, // W6-W10 (W10 Elite)
+  1.12, 1.18, 1.24, 1.28, 1.05, // W11-W15 (W15 Elite)
+  1.34, 1.40, 1.46, 1.52, 1.15, // W16-W20 (W20 Boss/Climax)
+]);
+const WAVE_WEIGHT_SUM = WAVE_WEIGHTS.reduce((a, b) => a + b, 0);
+
+function pickEliteModifiers(stageNum, waveNum, rng, count) {
+  if (count <= 0) return [];
+  const mods = [];
+  const used = new Set();
+  for (let i = 0; i < count; i += 1) {
+    const idx = Math.floor(rng() * ELITE_MODIFIER_IDS.length);
+    const pick = ELITE_MODIFIER_IDS[idx];
+    if (!used.has(pick)) {
+      used.add(pick);
+      mods.push(pick);
+    }
+  }
+  return mods;
+}
+
+function makeGroup(kind, count, interval, delay, stageNum, waveNum, opts = {}) {
+  const def = ENEMIES[kind];
+  const wMult = waveHpMult(waveNum);
+  const wHp = walkerHp(stageNum);
+  const wDmg = walkerDmg(stageNum);
+  const hp = opts.hp ?? Math.max(1, Math.round(wHp * def.hpMult * wMult * (opts.hpMultOverride ?? 1)));
+  const damage = opts.damage ?? Math.max(1, Math.round(wDmg * def.damageMult * (opts.dmgMultOverride ?? 1)));
+  const speedScale = Math.round((opts.speedScale ?? (1 + Math.min(0.28, (stageNum - 1) * 0.0014))) * 1000) / 1000;
+  return {
+    kind,
+    count: Math.max(1, Math.round(count)),
+    interval: Math.round(Math.max(0, interval) * 100) / 100,
+    delay: Math.round(Math.max(0, delay) * 100) / 100,
+    hp,
+    damage,
+    healthScale: Math.round((hp / Math.max(1, def.hp)) * 1000) / 1000,
+    speedScale,
+    isElite: Boolean(opts.isElite),
+    isBoss: Boolean(opts.isBoss),
+    eliteModifiers: opts.eliteModifiers || [],
+    dropsRoulette: Boolean(opts.dropsRoulette),
+    exact: Boolean(opts.exact || opts.isElite || opts.isBoss),
+  };
+}
+
+function buildStagePhases(n) {
+  const spec = getStageSpec(n);
+  const rng = createSeededRng(hashSeed(`stage_waves_${n}`));
+  const primary = spec.enemies[0] || 'walker';
+  const secondary = spec.enemies[1] || primary;
+  const tertiary = spec.enemies[2] || secondary;
+  const totalRegular = spec.totalEnemyCount;
+  const wHp = spec.walkerHp;
+  const wDmg = spec.walkerDmg;
+
+  const phases = [];
+  let cursor = 0.5;
+
+  for (let w = 1; w <= WAVES_PER_STAGE; w += 1) {
+    const isEliteWave = w === 5 || w === 10 || w === 15;
+    const isDualElite = (w === 10 && n >= 51) || (w === 15 && n >= 101);
+    const isBossWave = w === 20 && Boolean(spec.boss);
+    const isFinalWave = w === 20;
+
+    // Snappy ~10-13s per wave (~225s total spawn duration = ~3.8-4.5 min full run)
+    const duration = isBossWave ? 16 : isEliteWave ? 13 : w <= 4 ? 10 : 11;
+    const from = Math.round(cursor * 10) / 10;
+    const until = Math.round((cursor + duration) * 10) / 10;
+    cursor = until;
+
+    const waveTotal = Math.max(4, Math.round((totalRegular * WAVE_WEIGHTS[w - 1]) / WAVE_WEIGHT_SUM));
+    const groups = [];
+    const span = Math.max(3, duration - 2.5);
+
+    if (w <= 4) {
+      // Waves 1-4: Warm-up & early build formation
+      const c1 = Math.max(2, Math.round(waveTotal * 0.65));
+      const c2 = Math.max(1, waveTotal - c1);
+      groups.push(makeGroup(primary, c1, span / Math.max(1, c1), 0, n, w));
+      if (w >= 2 || secondary !== primary) {
+        groups.push(makeGroup(secondary, c2, span / Math.max(1, c2), 1.6, n, w));
+      }
+      if (w === 4 && tertiary !== secondary) {
+        groups.push(makeGroup(tertiary, Math.max(1, Math.round(waveTotal * 0.2)), 1.8, 3.2, n, w));
+      }
+    } else if (isEliteWave) {
+      // Waves 5, 10, 15: Elite Spawn (+ Supply Roulette drop!) + escort pack
+      const eliteWalkMult = w === 5 ? 14 : w === 10 ? 18 : 22;
+      const eliteKind = w === 5 ? secondary : w === 10 ? tertiary : (spec.enemies[2] || primary);
+      const eliteCount = isDualElite ? 2 : 1;
+      const modCount = n >= 151 ? 2 : n >= 51 ? 1 : 0;
+
+      for (let eIdx = 0; eIdx < eliteCount; eIdx += 1) {
+        const kindForElite = eIdx === 0 ? eliteKind : (secondary === eliteKind ? primary : secondary);
+        const mods = pickEliteModifiers(n, w + eIdx * 7, rng, modCount);
+        const perEliteScale = isDualElite ? 0.82 : 1.0;
+        const eliteHp = Math.round(wHp * eliteWalkMult * waveHpMult(w) * perEliteScale);
+        const eliteDmg = Math.round(wDmg * ENEMIES[kindForElite].damageMult * 1.9);
+        groups.push(
+          makeGroup(kindForElite, 1, 0, eIdx * 1.4, n, w, {
+            hp: eliteHp,
+            damage: eliteDmg,
+            isElite: true,
+            eliteModifiers: mods,
+            dropsRoulette: eIdx === 0,
+            exact: true,
+          })
+        );
+      }
+
+      // Escort pack
+      const c1 = Math.max(3, Math.round(waveTotal * 0.55));
+      const c2 = Math.max(2, waveTotal - c1);
+      groups.push(makeGroup(primary, c1, span / c1, 0.8, n, w));
+      groups.push(makeGroup(secondary, c2, span / c2, 2.0, n, w));
+    } else if (isFinalWave) {
+      // Wave 20: Final Boss (on Boss stages) OR Mega-Elite Pack (non-Boss stages) + Climax Escort
+      if (isBossWave) {
+        const bossDef = ENEMIES[spec.boss];
+        const bossHp = Math.round(wHp * bossDef.hpMult * (spec.bossHpBonus || 1) * waveHpMult(20));
+        const bossDmg = Math.round(wDmg * bossDef.damageMult);
+        groups.push(
+          makeGroup(spec.boss, 1, 0, 0.5, n, 20, {
+            hp: bossHp,
+            damage: bossDmg,
+            isBoss: true,
+            exact: true,
+          })
+        );
+      } else {
+        // Non-Boss Stage Finale: Dual Mega-Elites (24× Walker HP)
+        const modCount = n >= 101 ? 2 : n >= 21 ? 1 : 0;
+        for (let eIdx = 0; eIdx < 2; eIdx += 1) {
+          const megaKind = eIdx === 0 ? tertiary : secondary;
+          const mods = pickEliteModifiers(n, 20 + eIdx * 11, rng, modCount);
+          const megaHp = Math.round(wHp * 24 * waveHpMult(20));
+          const megaDmg = Math.round(wDmg * ENEMIES[megaKind].damageMult * 2.2);
+          groups.push(
+            makeGroup(megaKind, 1, 0, 0.4 + eIdx * 1.6, n, 20, {
+              hp: megaHp,
+              damage: megaDmg,
+              isElite: true,
+              eliteModifiers: mods,
+              dropsRoulette: false,
+              exact: true,
+            })
+          );
+        }
+      }
+      const c1 = Math.max(4, Math.round(waveTotal * 0.45));
+      const c2 = Math.max(3, Math.round(waveTotal * 0.30));
+      const c3 = Math.max(2, waveTotal - c1 - c2);
+      groups.push(makeGroup(primary, c1, span / c1, 1.0, n, 20));
+      groups.push(makeGroup(secondary, c2, span / c2, 2.2, n, 20));
+      groups.push(makeGroup(tertiary, c3, span / c3, 3.4, n, 20));
+    } else {
+      // Standard ramp & climax waves (W6-9, W11-14, W16-19)
+      const ratioPrimary = w <= 9 ? 0.48 : w <= 14 ? 0.40 : 0.34;
+      const ratioSecondary = w <= 9 ? 0.32 : 0.33;
+      const c1 = Math.max(2, Math.round(waveTotal * ratioPrimary));
+      const c2 = Math.max(2, Math.round(waveTotal * ratioSecondary));
+      const c3 = Math.max(1, waveTotal - c1 - c2);
+      groups.push(makeGroup(primary, c1, span / c1, 0, n, w));
+      groups.push(makeGroup(secondary, c2, span / c2, 0.9, n, w));
+      groups.push(makeGroup(tertiary, c3, span / c3, 1.9, n, w));
+    }
+
+    const waveName = isBossWave
+      ? { en: `Wave 20 · Boss: ${spec.bossTitle.en}`, zh: `第 20 波 · 首领：${spec.bossTitle.zh}` }
+      : isFinalWave
+        ? { en: 'Wave 20 · Final Assault', zh: '第 20 波 · 终局总攻' }
+        : isDualElite
+          ? { en: `Wave ${w} · Dual Elite Alert`, zh: `第 ${w} 波 · 双精英压境` }
+          : isEliteWave
+            ? { en: `Wave ${w} · Elite Supply Drop`, zh: `第 ${w} 波 · 精英空投` }
+            : { en: `Wave ${w} / 20`, zh: `第 ${w} / 20 波` };
+
+    phases.push({
+      id: `s${n}-w${w}`,
+      wave: w,
+      from,
+      until,
+      every: duration,
+      isEliteWave,
+      isDualElite,
+      isBossWave,
+      isFinalWave,
+      horde: isEliteWave || w >= 17,
+      name: waveName,
+      groups,
+    });
+  }
+
+  return freezeDeep(phases);
+}
+
+/**
+ * Lazily builds and caches the 20-wave phase array for stage 1..200.
+ */
+export function getStagePhases(idOrNum) {
+  const n = stageNumber(idOrNum);
+  if (n <= 0) return null;
+  let cached = phasesCache.get(n);
+  if (!cached) {
+    cached = buildStagePhases(n);
+    phasesCache.set(n, cached);
+  }
+  return cached;
+}
+
+/**
+ * Compatibility helper returning a stage object whose `.phases` property
+ * is lazily evaluated via getStagePhases() on first access.
+ */
+export function getExpedition(idOrNum) {
+  const n = stageNumber(idOrNum);
+  if (n <= 0) return null;
+  let entry = expeditionCache.get(n);
+  if (!entry) {
+    const spec = getStageSpec(n);
+    entry = Object.create(spec, {
+      phases: {
+        enumerable: true,
+        configurable: false,
+        get() {
+          return getStagePhases(n);
+        },
+      },
+    });
+    Object.freeze(entry);
+    expeditionCache.set(n, entry);
+  }
+  return entry;
+}
+
+const lazyStageProxyHandler = {
+  get(target, prop, receiver) {
+    if (typeof prop === 'string' && isExpedition(prop)) {
+      return getExpedition(prop);
+    }
+    return Reflect.get(target, prop, receiver);
+  },
+  has(_target, prop) {
+    return typeof prop === 'string' && isExpedition(prop);
+  },
+  ownKeys() {
+    return STAGE_ORDER.slice();
+  },
+  getOwnPropertyDescriptor(_target, prop) {
+    if (typeof prop === 'string' && isExpedition(prop)) {
+      return {
+        enumerable: true,
+        configurable: true,
+        get() {
+          return getExpedition(prop);
+        },
+      };
+    }
+    return undefined;
+  },
+};
+
+export const EXPEDITIONS = new Proxy({}, lazyStageProxyHandler);
+export const STAGES = EXPEDITIONS;
+
+// ===========================================================================
+// CAMPAIGN PROGRESS HELPERS (Profile v4 + Legacy v3 compatibility)
+// ===========================================================================
+export function stageClearRecord(profile, idOrNum) {
+  const n = stageNumber(idOrNum);
+  if (n <= 0) return { clears: 0, stars: 0, bestTime: null };
+  const id = `stage_${n}`;
+
+  // Profile v4 canonical shape (`profile.campaign`)
+  if (profile?.campaign && typeof profile.campaign === 'object') {
+    const starsMap = profile.campaign.stars || {};
+    const firstCleared = profile.campaign.firstCleared || {};
+    const rawStars = Number(starsMap[id] ?? starsMap[n] ?? 0);
+    const stars = Number.isFinite(rawStars) ? clamp(Math.floor(rawStars), 0, 3) : 0;
+    const cleared = Boolean(firstCleared[id] || firstCleared[n] || stars > 0 || n <= (profile.campaign.highestCleared || 0));
+    return {
+      clears: cleared ? Math.max(1, stars > 0 ? 1 : 0) : 0,
+      stars: cleared ? Math.max(1, stars) : 0,
+      bestTime: null,
+    };
+  }
+
+  // Legacy v3 fallback (`profile.expeditions`)
   const rec = profile?.expeditions?.[id];
   if (!rec || typeof rec !== 'object') return { clears: 0, stars: 0, bestTime: null };
   const clears = Number.isFinite(rec.clears) ? Math.max(0, Math.floor(rec.clears)) : 0;
-  const stars = Number.isFinite(rec.stars) ? Math.max(0, Math.min(3, Math.floor(rec.stars))) : (clears > 0 ? 1 : 0);
+  const stars = Number.isFinite(rec.stars) ? clamp(Math.floor(rec.stars), 0, 3) : (clears > 0 ? 1 : 0);
   const bestTime = Number.isFinite(rec.bestTime) ? rec.bestTime : null;
   return { clears, stars, bestTime };
 }
 
 export function highestClearedStage(profile) {
+  if (profile?.campaign && Number.isFinite(profile.campaign.highestCleared)) {
+    return clamp(Math.floor(profile.campaign.highestCleared), 0, TOTAL_STAGES);
+  }
   let highest = 0;
   for (let n = 1; n <= TOTAL_STAGES; n += 1) {
-    if (stageClearRecord(profile, `stage_${n}`).clears > 0) highest = n;
+    if (stageClearRecord(profile, n).clears > 0) highest = n;
   }
   return highest;
 }
@@ -440,26 +948,33 @@ export function highestUnlockedStageId(profile) {
   return `stage_${highestUnlockedStage(profile)}`;
 }
 
-export function isStageUnlocked(profile, id) {
-  const n = stageNumber(id);
+export function isStageUnlocked(profile, idOrNum) {
+  const n = stageNumber(idOrNum);
   if (n <= 0) return false;
   return n <= highestUnlockedStage(profile);
 }
 
 export function totalStarsEarned(profile) {
+  if (profile?.campaign?.stars && typeof profile.campaign.stars === 'object') {
+    let sum = 0;
+    for (const val of Object.values(profile.campaign.stars)) {
+      if (Number.isFinite(val)) sum += clamp(Math.floor(val), 0, 3);
+    }
+    return sum;
+  }
   let sum = 0;
   for (let n = 1; n <= TOTAL_STAGES; n += 1) {
-    sum += stageClearRecord(profile, `stage_${n}`).stars;
+    sum += stageClearRecord(profile, n).stars;
   }
   return sum;
 }
 
-freezeDeep(STAGES);
-freezeDeep(EXPEDITIONS);
-freezeDeep(STAGE_ORDER);
-
-function freezeDeep(value) {
-  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
-  for (const key of Object.keys(value)) freezeDeep(value[key]);
-  return Object.freeze(value);
+export function chapterStarsEarned(profile, chapterIdOrIndex) {
+  const ch = CHAPTERS.find((c) => c.id === chapterIdOrIndex || c.index === chapterIdOrIndex) || CHAPTERS[0];
+  if (!ch) return 0;
+  let sum = 0;
+  for (let n = ch.stageStart; n <= ch.stageEnd; n += 1) {
+    sum += stageClearRecord(profile, n).stars;
+  }
+  return sum;
 }

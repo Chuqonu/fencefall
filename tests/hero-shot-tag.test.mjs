@@ -1,15 +1,14 @@
-// A hero shot lists the hero tag before poison, burn, or slow so the field
-// can color the body as the hero. A bolt tower shot is not a hero shot.
-// The hero starts on slot 2. Damage, execute, and fence damage stay as they are.
+// The center gunner starts on slot 2 and fires gun_bullet projectiles tagged
+// with skillId='gun' and the active bullet element (physical/fire/ice/electric).
+// Active skill shells and enemy projectiles carry distinct kind, skillId, and owner fields.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRun} from '../src/engine.js';
-import {STEP, createUnit} from '../src/shared.js';
+import {createRun, prepare} from '../src/engine.js';
+import {ARENA, STEP} from '../src/shared.js';
 import {spawnEnemy} from '../src/systems/movement.js';
 import {updateCombat} from '../src/systems/combat.js';
-import {applyHeroUpgrade} from '../src/systems/hero.js';
-
-const STATUS_TAGS = ['burn', 'burn', 'slow'];
+import {applyDraftCard} from '../src/systems/hero.js';
+import {updateSkills} from '../src/systems/skills.js';
 
 function heroOnSlot2(state) {
   const hero = state.slots[2].unit;
@@ -20,83 +19,92 @@ function heroOnSlot2(state) {
   return hero;
 }
 
-function hold(state, exceptId) {
-  for (const slot of state.slots) {
-    if (!slot.unit) continue;
-    slot.unit.cooldown = slot.unit.id === exceptId ? 0 : 600;
-  }
-}
-
-function spawnInFront(state, slot) {
-  return spawnEnemy(state, 'shambler', {
-    x: slot.x,
-    y: slot.y - 108,
+function spawnInFront(state, y = ARENA.fenceY - 140) {
+  return spawnEnemy(state, 'walker', {
+    x: ARENA.heroX,
+    y,
     hp: 1e6,
-    maxHp: 1e6,
-    armor: 0,
     damage: 0,
     speed: 0,
-    driftAmp: 0,
-    attackCooldown: 30
+    exactStats: true,
   });
 }
 
-function fireOne(state, unit) {
-  hold(state, unit.id);
+function fireOneGunShot(state) {
+  state.gun.fireTimer = 0;
+  state.gun.reloadTimer = 0;
   state.projectiles = [];
   state.events = [];
   updateCombat(state, STEP);
-  assert.equal(state.projectiles.length, 1, 'one shot');
-  const projectile = state.projectiles[0];
-  assert.equal(projectile.sourceId, unit.id);
-  assert.ok(Array.isArray(projectile.tags));
-  return projectile;
+  assert.equal(state.projectiles.length, 1, 'one firearm shot');
+  return state.projectiles[0];
 }
 
-function assertHeroBeforeStatus(tags) {
-  const heroAt = tags.indexOf('hero');
-  assert.ok(heroAt >= 0, 'hero tag');
-  assert.equal(tags[0], 'hero', 'hero is the first tag');
-  assert.ok(tags.includes('burn'), 'poison tag');
-  for (const status of STATUS_TAGS) {
-    const at = tags.indexOf(status);
-    if (at === -1) continue;
-    assert.ok(heroAt < at, `hero before ${status}: ${tags.join(',')}`);
-  }
-}
-
-test('a burning hero shot lists hero before poison', () => {
+test('a fire-converted hero shot tags skillId=gun, element=fire, and ignites the target on impact', () => {
   const state = createRun({seed: 41, difficulty: 'normal', runId: 'hero-shot-tag'});
+  prepare(state);
   const hero = heroOnSlot2(state);
-  assert.equal(applyHeroUpgrade(state, 'shrapnel').ok, true);
-  assert.equal(hero.upgrades.shrapnel, 1);
+
+  // Baseline physical gun bullet
+  const enemy = spawnInFront(state);
+  const phys = fireOneGunShot(state);
+  assert.equal(phys.kind, 'gun_bullet');
+  assert.equal(phys.skillId, 'gun');
+  assert.equal(phys.owner, 'player');
+  assert.equal(phys.element, 'physical');
+  assert.equal(phys.damageType, 'physical');
+  assert.equal(phys.burnDuration, 0);
+
+  // Apply Fire Bullet conversion
+  assert.equal(applyDraftCard(state, 'gun_fire_bullet').ok, true);
+  assert.equal(state.gun.element, 'fire');
   assert.equal(state.slots[2].unit, hero);
 
-  const enemy = spawnInFront(state, state.slots[2]);
-  const projectile = fireOne(state, hero);
-  assert.equal(projectile.targetId, enemy.id);
-  assert.equal(projectile.towerType, 'hero');
-  assert.ok(projectile.effects.burn && projectile.effects.burn.dps > 0, 'poison effect on the hero shot');
-  assertHeroBeforeStatus(projectile.tags);
-  assert.equal(state.slots[2].unit, hero);
+  const fiery = fireOneGunShot(state);
+  assert.equal(fiery.kind, 'gun_bullet');
+  assert.equal(fiery.skillId, 'gun');
+  assert.equal(fiery.owner, 'player');
+  assert.equal(fiery.element, 'fire');
+  assert.equal(fiery.damageType, 'fire');
+  assert.ok(fiery.burnDuration > 0 && fiery.burnCoeff > 0, 'fire bullet carries burn payload');
+
+  // Advance until the bullet impacts the walker and applies burn
+  state.gun.fireTimer = 99;
+  for (let i = 0; i < 60 && state.projectiles.length > 0; i += 1) {
+    updateCombat(state, STEP);
+    state.projectiles = state.projectiles.filter(p => p.life > 0);
+  }
+  assert.ok(enemy.statuses.burn && enemy.statuses.burn.remaining > 0, 'fire bullet ignited target');
+  assert.equal(enemy.statuses.burn.skillId, 'gun');
 });
 
-test('a bolt tower shot is not tagged hero', () => {
-  const state = createRun({seed: 42, difficulty: 'normal', runId: 'bolt-shot-tag'});
+test('active skill projectiles and enemy ranged shots are distinct from gun_bullet shots', () => {
+  const state = createRun({seed: 42, difficulty: 'normal', runId: 'skill-enemy-shot-tag'});
+  prepare(state);
   const hero = heroOnSlot2(state);
-  const slot = state.slots[0];
-  assert.equal(slot.unit, null);
-  const bolt = createUnit(state, 'bolt', 1, 'tower');
-  slot.unit = bolt;
-  assert.equal(bolt.type, 'bolt');
-  assert.equal(bolt.kind, 'tower');
 
-  const enemy = spawnInFront(state, slot);
-  const projectile = fireOne(state, bolt);
-  assert.equal(projectile.targetId, enemy.id);
-  assert.equal(projectile.towerType, 'bolt');
-  assert.equal(projectile.tags.includes('hero'), false);
-  assert.equal(projectile.tags[0], 'bolt');
+  assert.equal(applyDraftCard(state, 'learn_thermobaric').ok, true);
+  state.skillCooldowns.thermobaric = 0;
+  state.gun.fireTimer = 99;
+  spawnInFront(state, 220);
+
+  updateSkills(state, STEP);
+  const thermo = state.projectiles.find(p => p.kind === 'thermobaric');
+  assert.ok(thermo, 'thermobaric skill spawned its own projectile');
+  assert.equal(thermo.skillId, 'thermobaric');
+  assert.equal(thermo.owner, 'player');
+  assert.equal(thermo.damageType, 'fire');
+  assert.notEqual(thermo.kind, 'gun_bullet');
+
+  // Enemy ranged projectile (basketball zombie) carries owner='enemy' and kind='enemy_shot'
+  state.projectiles = [];
+  const ranged = spawnEnemy(state, 'basketball', {x: ARENA.heroX, y: ARENA.fenceY - 200, hp: 1e6, exactStats: true});
+  ranged.attacking = true;
+  ranged.attackTimer = 0;
+  updateCombat(state, STEP);
+  const enemyShot = state.projectiles.find(p => p.owner === 'enemy');
+  assert.ok(enemyShot, 'basketball zombie fired an enemy_shot');
+  assert.equal(enemyShot.kind, 'enemy_shot');
+  assert.equal(enemyShot.attackerId, ranged.id);
   assert.equal(state.slots[2].unit, hero);
-  assert.equal(hero.kind, 'hero');
 });

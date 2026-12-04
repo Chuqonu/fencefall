@@ -1,8 +1,11 @@
-// The wave chip stays the wave number. Progress stays off the HUD.
+// The battle HUD shows Stage #N, Wave X/20 (no percent), Wall HP & immunity badge,
+// Critical danger chip (yields to Pause), Boss HP multi-segment banner, and 1×/2×/3× speed cycling.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRun} from '../src/state.js';
-import {WAVES, getWaveInfo, updateWaves} from '../src/systems/waves.js';
+import {createProfile, createRun} from '../src/state.js';
+import {setSpeed} from '../src/engine.js';
+import {spawnEnemy} from '../src/systems/movement.js';
+import {getWaveInfo} from '../src/systems/waves.js';
 import {mountShell} from '../src/ui/shell.js';
 import {t as translate} from '../src/i18n.js';
 
@@ -17,7 +20,9 @@ function makeNode(tag) {
     dataset: {},
     style: {
       width: '',
-      setProperty(name, value) { this[name] = value; }
+      background: '',
+      setProperty(name, value) { this[name] = value; },
+      removeProperty(name) { delete this[name]; },
     },
     classList: {
       toggle(name, force) {
@@ -30,7 +35,14 @@ function makeNode(tag) {
       remove(name) { names.delete(name); },
       contains(name) { return names.has(name); }
     },
-    textContent: '',
+    _text: '',
+    get textContent() {
+      if (node._text) return node._text;
+      return node.children.map(child => child.textContent || '').join('');
+    },
+    set textContent(value) {
+      node._text = value == null ? '' : String(value);
+    },
     hidden: false,
     disabled: false,
     inert: false,
@@ -72,7 +84,33 @@ function makeNode(tag) {
       const list = listeners.get(type) || [];
       listeners.set(type, list.filter(item => item !== fn));
     },
+    emit(type, event) {
+      for (const fn of listeners.get(type) || []) fn(event);
+    },
+    querySelector(selector) {
+      const match = /^\[data-testid="([^"]+)"\]$/.exec(selector || '');
+      if (match) return findByTestId(node, match[1]);
+      return null;
+    },
+    closest(selector) {
+      let current = node;
+      while (current) {
+        if (selector === '[data-ui]' && current.getAttribute?.('data-ui')) return current;
+        if (selector === 'button[data-action]' && current.tagName === 'BUTTON' && current.getAttribute?.('data-action')) return current;
+        current = current.parent;
+      }
+      return null;
+    },
+    contains(other) {
+      let current = other;
+      while (current) {
+        if (current === node) return true;
+        current = current.parent;
+      }
+      return false;
+    },
     setPointerCapture() {},
+    releasePointerCapture() {},
     remove() {
       if (!node.parent) return;
       node.parent.children = node.parent.children.filter(child => child !== node);
@@ -89,6 +127,8 @@ function installDocument() {
     documentElement,
     title: '',
     createElement(tag) { return makeNode(tag); },
+    createElementNS(_ns, tag) { return makeNode(tag); },
+    createTextNode(text) { return {nodeType: 3, textContent: String(text)}; },
     addEventListener(type, fn) { documentElement.addEventListener(type, fn); },
     removeEventListener(type, fn) { documentElement.removeEventListener(type, fn); }
   };
@@ -113,15 +153,26 @@ function mount(state, language = 'en') {
   const restore = installDocument();
   const root = makeNode('div');
   const holder = {state};
+  const profile = createProfile(language);
+  const actions = [];
   const view = mountShell(root, {
-    act() {},
+    act(action, payload) {
+      actions.push({action, payload});
+      if (action === 'speed' && holder.state) {
+        setSpeed(holder.state, payload.value);
+      }
+      return {ok: true};
+    },
     t(key, vars) { return translate(language, key, vars); },
     getState() { return holder.state; },
-    getProfile() { return {settings: {language, sound: false, reducedMotion: false}}; },
+    getProfile() { return profile; },
     getUI() { return {screen: 'battle'}; }
   });
   return {
+    root,
     holder,
+    actions,
+    node(id) { return findByTestId(root, id); },
     text(id) { return findByTestId(root, id)?.textContent ?? ''; },
     fenceFill() {
       const meter = findByTestId(root, 'hud-fence');
@@ -144,178 +195,120 @@ function mount(state, language = 'en') {
   };
 }
 
-function atProgress(wave, fraction) {
-  const state = createRun({seed: 5, difficulty: 'normal', runId: 'wave-hud'});
-  const current = WAVES[wave - 1];
-  const next = WAVES[wave];
-  const end = next && Number.isFinite(next.start) ? next.start : current.start + 30;
-  state.wave = wave;
-  state.director.nextWave = wave;
-  state.director.queue = [];
-  state.time = current.start + (end - current.start) * fraction;
-  return state;
-}
+test('the battle HUD names the stage and wave out of 20 without percentages in both languages', () => {
+  const state = createRun({seed: 5, difficulty: 'normal', runId: 'wave-hud-stage', expedition: 'stage_7'});
+  state.wave.current = 3;
+  state.wave.total = 20;
+  const info = getWaveInfo(state);
+  assert.equal(info.stageNum, 7);
+  assert.equal(info.wave, 3);
+  assert.equal(info.total, 20);
 
-test('the battle names the stage without changing the wave number', () => {
-  const state = createRun({seed: 5, difficulty: 'normal', runId: 'wave-hud-sortie', expedition: 'stage_7'});
-  state.wave = 2;
-  const hud = mount(state);
+  const en = mount(state, 'en');
   try {
-    assert.equal(hud.text('hud-sortie'), 'Stage 7 · Leaper Ambush');
-    assert.equal(hud.text('hud-stage'), 'S7');
-    assert.equal(hud.text('hud-wave-value'), '2');
+    assert.equal(en.text('hud-stage'), 'S7');
+    assert.equal(en.text('hud-wave-value'), 'W 3/20');
+    assert.equal(en.text('hud-wave-value').includes('%'), false);
   } finally {
-    hud.close();
+    en.close();
   }
+
   const zh = mount(state, 'zh');
   try {
-    assert.equal(zh.text('hud-sortie'), '第 7 关 · 灰跃突袭');
     assert.equal(zh.text('hud-stage'), '第7关');
+    assert.equal(zh.text('hud-wave-value'), '波 3/20');
+    assert.equal(zh.text('hud-wave-value').includes('%'), false);
   } finally {
     zh.close();
   }
 });
 
-test('the wave value stays a dash with no run and a plain number before wave 1', () => {
-  const empty = mount(null);
-  try {
-    assert.equal(empty.text('hud-wave-value'), '—');
-  } finally {
-    empty.close();
-  }
-
-  const state = createRun({seed: 5, difficulty: 'normal', runId: 'wave-hud-early'});
-  assert.ok(getWaveInfo(state).wave < 1);
-  const early = mount(state);
-  try {
-    assert.equal(early.text('hud-wave-value'), '0');
-    assert.equal(early.text('hud-wave-value').includes('%'), false);
-  } finally {
-    early.close();
-  }
-});
-
-test('a started wave keeps the number on the wave value and leaves the percent off the HUD', () => {
-  const state = atProgress(3, 0.4);
-  const info = getWaveInfo(state);
-  assert.equal(info.wave, 3);
-  assert.ok(info.progress >= 0 && info.progress <= 1);
-  assert.equal(Math.round(info.progress * 100), 40);
-
-  const hud = mount(state);
-  try {
-    assert.equal(hud.text('hud-wave-value'), '3');
-    assert.equal(hud.text('hud-wave-value').includes('%'), false);
-
-    const later = atProgress(3, 1);
-    hud.holder.state = later;
-    hud.render();
-    const full = getWaveInfo(later);
-    assert.equal(Math.round(full.progress * 100), 100);
-    assert.equal(hud.text('hud-wave-value'), '3');
-    assert.equal(hud.text('hud-wave-value').includes('%'), false);
-  } finally {
-    hud.close();
-  }
-});
-
-test('a failing fence uses the danger chip unless pause wins', () => {
+test('a failing wall shows the danger chip and low meter unless pause wins, and wall immunity badge tracks stacks', () => {
   const low = createRun({seed: 6, difficulty: 'normal', runId: 'fence-danger'});
-  low.fence.hp = 160;
-  low.fence.maxHp = 600;
+  low.fence.maxHp = 1200;
+  low.fence.hp = 240; // 20% <= 25% critical threshold
+  low.fence.immunityHits = 4;
+
   const zh = mount(low, 'zh');
   try {
-    assert.equal(zh.text('hud-phase'), '城墙危急');
+    assert.equal(zh.text('hud-phase'), '防线危急!');
+    assert.equal(zh.node('hud-phase').hidden, false);
     assert.match(zh.fenceFill(), /is-low/);
+    assert.equal(zh.node('hud-wall-immunity').hidden, false);
+    assert.equal(zh.text('hud-wall-immunity'), '🛡️×4');
   } finally {
     zh.close();
   }
+
   const safe = createRun({seed: 6, difficulty: 'normal', runId: 'fence-safe'});
-  safe.fence.hp = 500;
-  safe.fence.maxHp = 600;
+  safe.fence.maxHp = 1200;
+  safe.fence.hp = 1000;
+  safe.fence.immunityHits = 0;
+
   const calm = mount(safe, 'en');
   try {
     assert.equal(calm.text('hud-phase'), '');
+    assert.equal(calm.node('hud-phase').hidden, true);
     assert.equal(calm.fenceFill().includes('is-low'), false);
+    assert.equal(calm.node('hud-wall-immunity').hidden, true);
   } finally {
     calm.close();
   }
+
   low.paused = true;
   const paused = mount(low, 'en');
   try {
     assert.equal(paused.text('hud-phase'), 'Paused');
+    assert.equal(paused.node('hud-phase').hidden, false);
   } finally {
     paused.close();
   }
 });
 
-test('an approaching boss puts the next wave hint on the battle line', () => {
-  const first = WAVES.find(wave => wave.boss === true);
-  const state = createRun({seed: 9, difficulty: 'normal', runId: 'boss-hint-line'});
-  state.time = first.start - 8;
-  state.director.nextWave = WAVES.indexOf(first);
-  state.director.playerHint = {en: 'Current ash.', zh: '当前灰烬。'};
-  updateWaves(state);
+test('an active Wave 20 Boss shows the multi-segment Boss HP banner with weakness/immunity tags', () => {
+  const state = createRun({seed: 9, difficulty: 'normal', stage: 20, runId: 'boss-hud-banner'});
+  state.wave.current = 20;
+
   const hud = mount(state, 'en');
   try {
-    assert.equal(hud.text('hud-phase'), 'Boss Incoming');
-    assert.equal(hud.text('hud-hint'), state.director.nextHint.en);
-    assert.equal(hud.text('hud-hint').includes('Current ash'), false);
+    assert.equal(hud.node('hud-boss-banner').hidden, true, 'hidden before boss spawns');
+
+    spawnEnemy(state, 'boss_abyssal', {x: 180, y: 120, hp: 67500, maxHp: 67500, isBoss: true});
+    hud.render();
+
+    assert.equal(hud.node('hud-boss-banner').hidden, false, 'visible when boss is alive');
+    assert.ok(hud.text('boss-name').length > 0, 'boss name shown');
+    assert.match(hud.text('boss-bars-count'), /^×\d+$/);
+    assert.ok(hud.text('boss-hp-text').includes('/'), 'boss HP text shown');
+    assert.ok(hud.node('boss-tags').children.length > 0, 'weakness/immunity tags rendered');
   } finally {
     hud.close();
   }
-  const zh = mount(state, 'zh');
-  try {
-    assert.equal(zh.text('hud-hint'), state.director.nextHint.zh);
-  } finally {
-    zh.close();
-  }
 });
 
-test('a queued boss keeps the boss hint instead of the following pack', () => {
-  const first = WAVES.find(wave => wave.boss === true);
-  const state = createRun({seed: 9, difficulty: 'normal', runId: 'boss-queued-hint'});
-  state.time = first.start - 8;
-  state.director.nextWave = WAVES.indexOf(first);
-  updateWaves(state);
-  state.time = first.start;
-  updateWaves(state);
-  const hud = mount(state, 'en');
-  try {
-    assert.ok(state.enemies.some(e=>e.kind==='boss'));
-    assert.equal(hud.text('hud-phase'), '');
-    assert.equal(hud.text('hud-hint'), state.director.playerHint.en);
-    assert.equal(hud.text('hud-hint').includes('advance on the fence'), false);
-  } finally {
-    hud.close();
-  }
-  const zh = mount(state, 'zh');
-  try {
-    assert.equal(zh.text('hud-hint'), state.director.playerHint.zh);
-    assert.equal(zh.text('hud-hint').includes('正向栅栏推进'), false);
-  } finally {
-    zh.close();
-  }
-});
-
-test('the fight HUD keeps 1×, 1.5×, 3×, and 10×', () => {
+test('the battle HUD speed button cycles 1× -> 2× -> 3× -> 1× cleanly', () => {
   const state = createRun({seed: 5, difficulty: 'normal', runId: 'speed-hud'});
   const hud = mount(state, 'en');
   try {
-    assert.equal(hud.text('btn-speed-1'), '1×');
-    assert.equal(hud.text('btn-speed-1-5'), '1.5×');
-    assert.equal(hud.text('btn-speed-3'), '3×');
-    assert.equal(hud.text('btn-speed-10'), '10×');
+    const btn = hud.node('btn-speed-cycle');
+    const shell = hud.node('shell-root');
+    assert.equal(btn.textContent, '1×');
+
+    shell.emit('click', {target: btn});
+    hud.render();
+    assert.equal(state.speed, 2);
+    assert.equal(btn.textContent, '2×');
+
+    shell.emit('click', {target: btn});
+    hud.render();
+    assert.equal(state.speed, 3);
+    assert.equal(btn.textContent, '3×');
+
+    shell.emit('click', {target: btn});
+    hud.render();
+    assert.equal(state.speed, 1);
+    assert.equal(btn.textContent, '1×');
   } finally {
     hud.close();
-  }
-  const zh = mount(state, 'zh');
-  try {
-    assert.equal(zh.text('btn-speed-1'), '1×');
-    assert.equal(zh.text('btn-speed-1-5'), '1.5×');
-    assert.equal(zh.text('btn-speed-3'), '3×');
-    assert.equal(zh.text('btn-speed-10'), '10×');
-  } finally {
-    zh.close();
   }
 });

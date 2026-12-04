@@ -1,23 +1,23 @@
-// Simulation verification for the Fencefall contract.
-// Domain modules are imported from their documented paths. The scaffold
-// engine.step only advances the clock, so domain checks call the systems in
-// the lead integration order at the fixed STEP. Speed must not rescale those
-// steps, and equal step counts must match across 1x / 1.5x / 3x / 10x.
+// Simulation verification for the Fencefall v6 (Contract v4 / 200-Stage) architecture.
+// Domain modules are imported from their documented paths. Speed must not rescale fixed
+// STEP physics, and equal step counts must match across 1x / 1.5x / 2x / 3x / 10x.
 import test, {describe} from 'node:test';
 import assert from 'node:assert/strict';
-import {createRun, advance, setSpeed} from '../src/engine.js';
+import {createProfile, createRun, advance, setSpeed} from '../src/engine.js';
+import {runXpRequired} from '../src/state.js';
 import {ARENA, DIFFICULTIES, STEP, BASE_TYPES, createUnit, distance, slotGeometry} from '../src/shared.js';
 import {sampleSpawnX, spawnEnemy, updateMovement} from '../src/systems/movement.js';
-import {updateCombat, damageEnemy, killEnemy} from '../src/systems/combat.js';
-import {applyStatus, updateStatuses, getSpeedFactor} from '../src/systems/status.js';
+import {updateCombat, damageEnemy, killEnemy, selectTarget} from '../src/systems/combat.js';
+import {applyStatus, updateStatuses, getSpeedFactor, STATUS_TYPES} from '../src/systems/status.js';
 import {ENEMIES} from '../src/data/enemies.js';
-import {updateWaves, getWaveInfo, WAVES} from '../src/systems/waves.js';
-import {HERO_UPGRADES, getHeroStats, applyHeroUpgrade} from '../src/systems/hero.js';
+import {getStagePhases} from '../src/data/expeditions.js';
+import {updateWaves, getWaveInfo} from '../src/systems/waves.js';
+import {HERO_UPGRADES, getGunStats, getHeroStats, applyHeroUpgrade} from '../src/systems/hero.js';
 import {TOWERS, getUnitStats} from '../src/data/towers.js';
 
-const KINDS = ['shambler', 'runner', 'brute', 'armored', 'spitter', 'swarm', 'boss'];
+const KINDS = ['walker', 'hyena', 'heavy', 'armored', 'basketball', 'crow', 'mini_rusher', 'boss_corpse_ball'];
 const SLOT_X = Array.from({length: ARENA.cols}, (_, col) => slotGeometry(col).x);
-const STATUS_TYPES = ['burn', 'poison', 'slow', 'stun', 'brittle'];
+const FIXED_PROFILE = createProfile('en', {nowMs: 1700000000000});
 
 function nearly(actual, expected, tol, label) {
   assert.ok(Number.isFinite(actual), `${label}: ${actual} is not finite`);
@@ -33,7 +33,12 @@ function emptyBoard(state) {
 }
 
 function fresh(seed, extra = {}) {
-  return createRun({seed, runId: extra.runId || `sim-${seed}-${extra.difficulty || 'normal'}`, ...extra});
+  return createRun({
+    seed,
+    profile: FIXED_PROFILE,
+    runId: extra.runId || `sim-${seed}-${extra.difficulty || 'normal'}`,
+    ...extra,
+  });
 }
 
 function spawnStat(difficulty, kind, overrides = {}) {
@@ -119,16 +124,16 @@ function digest(state) {
       x: enemy.x,
       y: enemy.y,
       hp: enemy.hp,
-      dead: enemy.dead
+      dead: enemy.dead,
     })),
     projectiles: state.projectiles.map(projectile => ({
       id: projectile.id,
       x: projectile.x,
       y: projectile.y,
-      targetId: projectile.targetId,
-      damage: projectile.damage
+      kind: projectile.kind,
+      damage: projectile.damage,
     })),
-    slots: state.slots.map(slot => slot.unit ? [slot.unit.id, slot.unit.kind, slot.unit.type, slot.unit.rank, slot.unit.cooldown, slot.unit.kills] : null)
+    gun: {mag: state.gun.mag, fireTimer: state.gun.fireTimer, reloadTimer: state.gun.reloadTimer},
   });
 }
 
@@ -170,58 +175,36 @@ function assertEnemyShape(enemy) {
   assert.equal(typeof enemy.id, 'string');
   assert.equal(enemy.dead, false);
   assert.equal(enemy.attacking, false);
-  assert.ok(Array.isArray(enemy.statuses));
-  for (const key of ['x', 'y', 'hp', 'maxHp', 'speed', 'radius', 'damage', 'attackInterval', 'attackCooldown', 'xp', 'armor', 'driftPhase']) {
+  assert.ok(enemy.statuses && typeof enemy.statuses === 'object' && !Array.isArray(enemy.statuses));
+  assert.ok(enemy.layer === 'ground' || enemy.layer === 'air');
+  for (const key of ['x', 'y', 'hp', 'maxHp', 'speed', 'radius', 'damage', 'attackInterval', 'attackCooldown', 'xp', 'driftPhase', 'driftVelocity']) {
     finiteNumber(enemy[key], key);
-  }
-  const drift = enemy.driftVelocity;
-  if (typeof drift === 'number') finiteNumber(drift, 'driftVelocity');
-  else {
-    assert.ok(drift && typeof drift === 'object' && !Array.isArray(drift), 'driftVelocity');
-    const nums = Object.values(drift).filter(value => typeof value === 'number');
-    assert.ok(nums.length > 0, 'driftVelocity has a numeric component');
-    for (const value of nums) assert.ok(Number.isFinite(value), 'driftVelocity component');
   }
   assert.ok(enemy.hp > 0 && enemy.maxHp >= enemy.hp);
   assert.ok(enemy.speed > 0 && enemy.radius > 0 && enemy.damage > 0);
   assert.ok(enemy.attackInterval > 0 && enemy.xp > 0);
-  assert.ok(enemy.armor >= 0 && enemy.armor <= 0.8);
   assert.ok(enemy.x >= ARENA.enemyMinX && enemy.x <= ARENA.enemyMaxX);
 }
 
 function rearReach() {
-  const probe = spawnEnemy(fresh(8, {runId: 'radius-probe'}), 'shambler', {x: 180, y: 0});
+  const probe = spawnEnemy(fresh(8, {runId: 'radius-probe'}), 'walker', {x: 180, y: 0});
   return ARENA.backY - (ARENA.fenceY - probe.radius);
 }
 
-function placeTower(state, slotIndex, type) {
-  const unit = createUnit(state, type, 1, 'tower');
-  unit.cooldown = 0;
-  state.slots[slotIndex].unit = unit;
-  return unit;
-}
-
 function combatWatch(state, steps) {
-  const targeted = new Set();
   const projectileIds = new Set();
   let shots = 0;
   for (let i = 0; i < steps; i++) {
     updateCombat(state, STEP);
     for (const event of state.events) {
       if (event.type === 'shot') shots += 1;
-      if (event.targetId) targeted.add(event.targetId);
     }
     for (const projectile of state.projectiles) {
       if (!projectileIds.has(projectile.id)) projectileIds.add(projectile.id);
-      if (projectile.targetId) targeted.add(projectile.targetId);
     }
     state.events.length = 0;
   }
-  return {shots, targeted, projectiles: projectileIds.size};
-}
-
-function engaged(enemy, hp0, watch) {
-  return enemy.dead || enemy.hp < hp0 - 0.01 || watch.targeted.has(enemy.id);
+  return {shots, projectiles: projectileIds.size};
 }
 
 describe('simulation', {concurrency: 1}, () => {
@@ -274,7 +257,7 @@ describe('simulation', {concurrency: 1}, () => {
   test('spawned enemies use a bounded center-weighted spread rather than columns', () => {
     const state = fresh(1234, {runId: 'spawn-spread'});
     const xs = [];
-    for (let i = 0; i < 600; i++) xs.push(spawnEnemy(state, 'shambler').x);
+    for (let i = 0; i < 600; i++) xs.push(spawnEnemy(state, 'walker').x);
     const stats = summarizeX(xs);
     const buckets = new Set(xs.map(x => Math.round(x)));
     assert.ok(stats.min >= ARENA.enemyMinX && stats.max <= ARENA.enemyMaxX);
@@ -288,7 +271,8 @@ describe('simulation', {concurrency: 1}, () => {
     assert.equal(state.fence.hp, state.fence.maxHp);
   });
 
-  test('enemy catalog spawns seven distinct roles with finite contract fields', () => {
+  test('enemy catalog spawns distinct v6 zombie & boss roles with finite contract fields', () => {
+    assert.equal(Object.keys(ENEMIES).length, 30, '18 regular + mini_rusher + 11 bosses = 30');
     for (const kind of KINDS) {
       assert.ok(ENEMIES[kind], kind);
       for (const text of [ENEMIES[kind].name?.en, ENEMIES[kind].name?.zh, ENEMIES[kind].description?.en, ENEMIES[kind].description?.zh]) {
@@ -305,21 +289,22 @@ describe('simulation', {concurrency: 1}, () => {
     const names = KINDS.map(kind => ENEMIES[kind].name.en);
     assert.equal(new Set(names).size, KINDS.length);
     const spawned = Object.fromEntries(KINDS.map(kind => [kind, spawnStat('normal', kind).enemy]));
-    assert.ok(spawned.runner.speed > spawned.shambler.speed, 'runner should be faster than a shambler');
-    assert.ok(spawned.brute.hp > spawned.shambler.hp, 'brute should be tougher than a shambler');
-    assert.ok(spawned.armored.armor > spawned.shambler.armor, 'armored should have more armor');
-    assert.ok(spawned.swarm.hp < spawned.brute.hp, 'swarm should be frailer than a brute');
-    assert.ok(KINDS.every(kind => spawned.boss.radius > spawned[kind].radius || kind === 'boss'));
+    assert.ok(spawned.hyena.speed > spawned.walker.speed, 'hyena should be faster than a walker');
+    assert.ok(spawned.heavy.hp > spawned.walker.hp, 'heavy should be tougher than a walker');
+    assert.equal(spawned.armored.hitShield, 6, 'armored zombie spawns with 6-hit shield');
+    assert.equal(spawned.crow.layer, 'air', 'crow spawns on the air layer');
+    assert.ok(spawned.mini_rusher.hp < spawned.heavy.hp, 'mini_rusher should be frailer than heavy');
+    assert.ok(KINDS.every(kind => spawned.boss_corpse_ball.radius > spawned[kind].radius || kind === 'boss_corpse_ball'));
     const speeds = new Set(KINDS.map(kind => spawned[kind].speed));
     const healths = new Set(KINDS.map(kind => spawned[kind].hp));
-    assert.ok(speeds.size >= 3 && healths.size >= 3);
+    assert.ok(speeds.size >= 4 && healths.size >= 4);
   });
 
   test('difficulty health, speed, and damage are applied once at spawn', () => {
-    const normal = spawnStat('normal', 'brute').enemy;
-    const easy = spawnStat('easy', 'brute').enemy;
-    const hard = spawnStat('hard', 'brute').enemy;
-    const nightmare = spawnStat('nightmare', 'brute').enemy;
+    const normal = spawnStat('normal', 'heavy').enemy;
+    const easy = spawnStat('easy', 'heavy').enemy;
+    const hard = spawnStat('hard', 'heavy').enemy;
+    const nightmare = spawnStat('nightmare', 'heavy').enemy;
     assertRatio(easy.hp, normal.hp, DIFFICULTIES.easy.health, 'easy hp');
     assertRatio(easy.maxHp, normal.maxHp, DIFFICULTIES.easy.health, 'easy maxHp');
     assertRatio(easy.speed, normal.speed, DIFFICULTIES.easy.speed, 'easy speed');
@@ -331,14 +316,14 @@ describe('simulation', {concurrency: 1}, () => {
     assertRatio(nightmare.speed, normal.speed, DIFFICULTIES.nightmare.speed, 'nightmare speed');
     assertRatio(nightmare.damage, normal.damage, DIFFICULTIES.nightmare.damage, 'nightmare damage');
 
-    const base = spawnStat('normal', 'shambler').enemy;
-    const scaled = spawnStat('normal', 'shambler', {healthScale: 2}).enemy;
+    const base = spawnStat('normal', 'walker').enemy;
+    const scaled = spawnStat('normal', 'walker', {healthScale: 2}).enemy;
     assertRatio(scaled.hp, base.hp, 2, 'healthScale hp');
     assertRatio(scaled.maxHp, base.maxHp, 2, 'healthScale maxHp');
 
-    const {state, enemy} = spawnStat('nightmare', 'boss', {hp: 37, maxHp: 41, x: 150, y: 12});
+    const {state, enemy} = spawnStat('nightmare', 'boss_corpse_ball', {hp: 37, exactStats: true, x: 150, y: 12});
     assert.equal(enemy.hp, 37);
-    assert.equal(enemy.maxHp, 41);
+    assert.equal(enemy.maxHp, 37);
     assert.equal(enemy.x, 150);
     assert.equal(enemy.y, 12);
     assert.equal(state.kills, 0);
@@ -360,10 +345,10 @@ describe('simulation', {concurrency: 1}, () => {
     assert.equal(state.slots[2].col, 2);
     assert.equal(state.slots[2].x, 180);
     assert.equal(state.slots[2].y, ARENA.frontY);
-    assert.equal(state.fence.maxHp, DIFFICULTIES.normal.fence);
+    assert.equal(state.fence.maxHp, Math.round(state.metaStats.wallMaxHp));
     hero.hp = 500;
     const heroId = hero.id;
-    spawnEnemy(state, 'shambler', {x: 180, y: ARENA.fenceY - 20, hp: 5000, maxHp: 5000});
+    spawnEnemy(state, 'walker', {x: 180, y: ARENA.fenceY - 20, hp: 5000, exactStats: true});
     repeat(90, () => {
       updateMovement(state, STEP);
       updateStatuses(state, STEP, damageEnemy);
@@ -377,26 +362,19 @@ describe('simulation', {concurrency: 1}, () => {
     assert.equal(state.slots.filter(slot => slot.unit && slot.unit.kind !== 'hero').length, 0);
   });
 
-  test('hero upgrades stay on the single hero and invalid upgrades do nothing', () => {
+  test('draft card upgrades apply cleanly to run.upgrades and invalid cards do nothing', () => {
     const state = fresh(6, {runId: 'hero-up'});
     const heroId = state.slots[2].unit.id;
     const ids = Object.keys(HERO_UPGRADES);
-    assert.ok(ids.length >= 6, `upgrade count ${ids.length}`);
-    let applied = null;
-    for (const id of ids) {
-      const result = applyHeroUpgrade(state, id);
-      assert.equal(typeof result?.ok, 'boolean');
-      if (result.ok) {
-        applied = id;
-        break;
-      }
-    }
-    assert.ok(applied, 'at least one documented hero upgrade should apply');
+    assert.ok(ids.length >= 100, `v6 draft card catalog count ${ids.length}`);
+    const applied = applyHeroUpgrade(state, 'gun_dmg_amp');
+    assert.equal(applied.ok, true);
+    assert.equal(state.upgrades.gun_dmg_amp, 1);
     assert.equal(heroCount(state), 1);
     assert.equal(state.slots[2].unit.id, heroId);
     assert.equal(state.slots[2].unit.kind, 'hero');
     assert.equal(state.xp, 0);
-    assert.equal(state.nextDraftXp, 6);
+    assert.equal(state.nextDraftXp, runXpRequired(1));
     assert.equal(state.slots.filter(slot => slot.unit).length, 1);
     const bad = applyHeroUpgrade(state, 'not-a-real-upgrade');
     assert.equal(bad.ok, false);
@@ -405,7 +383,7 @@ describe('simulation', {concurrency: 1}, () => {
     assert.equal(state.xp, 0);
   });
 
-  test('hero and tower ranges reach from the rear row and stats stay finite', () => {
+  test('hero and compatibility tower ranges reach from the rear row and stats stay finite', () => {
     const state = fresh(7, {runId: 'ranges'});
     const hero = state.slots[2].unit;
     const rng = state.rng;
@@ -420,7 +398,6 @@ describe('simulation', {concurrency: 1}, () => {
       assert.ok(stats.range + 0.01 >= need, `hero range ${stats.range} < rear fence reach ${need}`);
     }
     nearly(viaCatalog.range, heroStats.range, 0.01, 'hero range delegation');
-    nearly(viaCatalog.damage, heroStats.damage, 0.01, 'hero damage delegation');
     assert.equal(state.rng, rng);
 
     for (const type of BASE_TYPES) {
@@ -457,7 +434,7 @@ describe('simulation', {concurrency: 1}, () => {
     const state = fresh(21, {runId: 'drift'});
     emptyBoard(state);
     const startX = [28, 60, 95, 140, 180, 210, 250, 300, 340];
-    const enemies = startX.map(x => spawnEnemy(state, 'shambler', {x, y: 180}));
+    const enemies = startX.map(x => spawnEnemy(state, 'walker', {x, y: 180}));
     const prev = enemies.map(enemy => ({x: enemy.x, y: enemy.y}));
     const travel = enemies.map(() => 0);
     let maxStepX = 0;
@@ -490,7 +467,7 @@ describe('simulation', {concurrency: 1}, () => {
   test('enemies stop at the fence and dead or stunned enemies do not move', () => {
     const state = fresh(22, {runId: 'stop'});
     emptyBoard(state);
-    const enemy = spawnEnemy(state, 'runner', {x: 180, y: 260});
+    const enemy = spawnEnemy(state, 'hyena', {x: 180, y: 260});
     enemy.speed = 90;
     const stopY = ARENA.fenceY - enemy.radius;
     enemy.y = Math.min(enemy.y, stopY - 40);
@@ -507,15 +484,15 @@ describe('simulation', {concurrency: 1}, () => {
     assert.ok(Math.abs(enemy.y - parked) <= 2, `fence y drifted ${enemy.y} from ${parked}`);
     assert.ok(peak <= stopY + 0.75);
 
-    const dead = spawnEnemy(state, 'shambler', {x: 40, y: 80});
+    const dead = spawnEnemy(state, 'walker', {x: 40, y: 80});
     dead.dead = true;
     const deadAt = {x: dead.x, y: dead.y};
     moveFor(state, 0.5);
     assert.equal(dead.x, deadAt.x);
     assert.equal(dead.y, deadAt.y);
 
-    const stunned = spawnEnemy(state, 'shambler', {x: 300, y: 90});
-    applyStatus(stunned, {type: 'stun', power: 1, remaining: 100, sourceId: 'stun'});
+    const stunned = spawnEnemy(state, 'walker', {x: 300, y: 90});
+    applyStatus(state, stunned, {type: 'stun', duration: 100});
     const stunAt = {x: stunned.x, y: stunned.y};
     moveFor(state, 0.5);
     assert.equal(stunned.x, stunAt.x);
@@ -527,10 +504,9 @@ describe('simulation', {concurrency: 1}, () => {
     function march(seed, slowed) {
       const state = fresh(seed, {runId: slowed ? 'slow' : 'fast'});
       emptyBoard(state);
-      const enemy = spawnEnemy(state, 'shambler', {x: 180, y: 120});
+      const enemy = spawnEnemy(state, 'walker', {x: 180, y: 120});
       enemy.speed = 60;
-      enemy.statuses = [];
-      if (slowed) applyStatus(enemy, {type: 'slow', power: 0.5, remaining: 100, sourceId: 'slow'});
+      if (slowed) applyStatus(state, enemy, {type: 'slow', power: 0.5, duration: 100});
       const factor = getSpeedFactor(enemy);
       const y0 = enemy.y;
       moveFor(state, 0.5);
@@ -546,8 +522,8 @@ describe('simulation', {concurrency: 1}, () => {
     nearly(slow.dy / fast.dy, 0.5, 0.18, 'slow movement ratio');
 
     const stacked = fresh(31, {runId: 'stack-slow'});
-    const enemy = spawnEnemy(stacked, 'shambler', {x: 180, y: 20});
-    for (let i = 0; i < 10; i++) applyStatus(enemy, {type: 'slow', power: 0.65, remaining: 5, sourceId: 's'});
+    const enemy = spawnEnemy(stacked, 'walker', {x: 180, y: 20});
+    for (let i = 0; i < 10; i++) applyStatus(stacked, enemy, {type: 'slow', power: 0.65, duration: 5});
     const factor = getSpeedFactor(enemy);
     assert.ok(factor <= 0.7 && factor >= 0.5, `stacked slow collapsed to ${factor}`);
     tickStatuses(stacked, 0.2);
@@ -558,15 +534,15 @@ describe('simulation', {concurrency: 1}, () => {
   });
 
   test('movement uses the spawned speed once and ignores the speed control', () => {
-    const easy = spawnStat('easy', 'runner').enemy;
-    const hard = spawnStat('hard', 'runner').enemy;
+    const easy = spawnStat('easy', 'hyena').enemy;
+    const hard = spawnStat('hard', 'hyena').enemy;
     assertRatio(hard.speed, easy.speed, DIFFICULTIES.hard.speed / DIFFICULTIES.easy.speed, 'spawn speed ratio');
 
     function advanceY(difficulty, speedControl) {
       const state = fresh(32, {difficulty, runId: `mv-${difficulty}-${speedControl}`});
       emptyBoard(state);
       state.speed = speedControl;
-      const enemy = spawnEnemy(state, 'runner', {x: 180, y: 40});
+      const enemy = spawnEnemy(state, 'hyena', {x: 180, y: 40});
       const speed = enemy.speed;
       const y0 = enemy.y;
       repeat(30, () => updateMovement(state, STEP));
@@ -579,63 +555,54 @@ describe('simulation', {concurrency: 1}, () => {
     assert.equal(triple.speed, normal.speed);
   });
 
-  test('armor reduces damage inside [0, 0.8] and a kill is credited once', () => {
-    function loss(armor, amount) {
-      const state = fresh(40, {runId: `arm-${armor}`});
-      const enemy = spawnEnemy(state, 'shambler', {x: 180, y: 30, hp: 5000, maxHp: 5000});
-      enemy.hp = 5000;
-      enemy.armor = armor;
-      enemy.dead = false;
-      damageEnemy(state, enemy, amount, {sourceId: 'src', type: 'bolt', crit: false});
-      return {loss: 5000 - enemy.hp, recorded: state.stats.damage, kills: state.kills, enemy};
+  test('elemental resistances, hitShield, and kill-once accounting work accurately', () => {
+    const state = fresh(40, {runId: 'resist-shield'});
+    // Armored zombie blocks first 6 hits via hitShield, then resists 50% physical & takes +50% energy
+    const armored = spawnEnemy(state, 'armored', {x: 180, y: 80, hp: 5000, exactStats: true});
+    for (let i = 0; i < 6; i += 1) {
+      assert.equal(damageEnemy(state, armored, 100, {damageType: 'physical', noCrit: true}), 0);
     }
-    for (const [armor, fraction] of [[0, 1], [0.5, 0.5], [0.8, 0.2], [0.95, 0.2], [-0.4, 1]]) {
-      const hit = loss(armor, 100);
-      nearly(hit.loss, 100 * fraction, 1.01, `armor ${armor}`);
-      nearly(hit.recorded, hit.loss, 1.01, `stats.damage armor ${armor}`);
-      assert.equal(hit.kills, 0);
-      assert.equal(hit.enemy.dead, false);
-    }
+    assert.equal(armored.hitShield, 0);
+    assert.equal(armored.hp, 5000);
+    nearly(damageEnemy(state, armored, 100, {damageType: 'physical', noCrit: true}), 50, 0.01, 'armored 50% phys resist');
+    nearly(damageEnemy(state, armored, 100, {damageType: 'energy', noCrit: true}), 150, 0.01, 'armored +50% energy weak');
 
-    const state = fresh(41, {runId: 'kill-once'});
-    const hero = state.slots[2].unit;
-    const enemy = spawnEnemy(state, 'shambler', {x: 180, y: 30});
-    enemy.hp = 40;
-    enemy.armor = 0;
-    enemy.dead = false;
-    const xp = enemy.xp;
-    assert.ok(xp > 0);
-    damageEnemy(state, enemy, 40, {sourceId: hero.id, type: 'bolt', crit: false});
+    // Harvester Drill Boss is 100% immune to physical
+    const harvester = spawnEnemy(state, 'boss_harvester', {x: 180, y: 120, hp: 5000, exactStats: true});
+    assert.equal(damageEnemy(state, harvester, 500, {damageType: 'physical', noCrit: true}), 0);
+    assert.equal(harvester.hp, 5000);
+
+    // Kill is credited once across repeated damageEnemy or killEnemy calls
+    const kState = fresh(41, {runId: 'kill-once'});
+    const enemy = spawnEnemy(kState, 'walker', {x: 180, y: 30, hp: 40, exactStats: true});
+    damageEnemy(kState, enemy, 40, {damageType: 'physical', skillId: 'gun', noCrit: true});
     assert.equal(enemy.dead, true);
-    assert.equal(state.kills, 1);
-    assert.equal(state.xp, xp);
-    assert.equal(hero.kills, 1);
-    const damage = state.stats.damage;
-    damageEnemy(state, enemy, 40, {sourceId: hero.id, type: 'bolt', crit: true});
-    assert.equal(state.kills, 1);
-    assert.equal(state.xp, xp);
-    assert.equal(hero.kills, 1);
-    assert.equal(state.stats.damage, damage);
+    assert.equal(kState.kills, 1);
+    assert.ok(kState.xp > 0);
+    const xpAfter = kState.xp;
+    const damageAfter = kState.stats.damage;
+    damageEnemy(kState, enemy, 40, {damageType: 'physical', skillId: 'gun', forceCrit: true});
+    assert.equal(kState.kills, 1);
+    assert.equal(kState.xp, xpAfter);
+    assert.equal(kState.stats.damage, damageAfter);
 
-    const other = spawnEnemy(state, 'runner', {x: 120, y: 30});
-    other.hp = 25;
-    killEnemy(state, other, hero.id);
+    const other = spawnEnemy(kState, 'hyena', {x: 120, y: 30, hp: 25, exactStats: true});
+    killEnemy(kState, other, 'gun');
     assert.equal(other.dead, true);
-    assert.equal(state.kills, 2);
-    assert.equal(state.xp, xp + other.xp);
-    killEnemy(state, other, hero.id);
-    assert.equal(state.kills, 2);
-    assert.equal(state.xp, xp + other.xp);
-    assert.equal(heroCount(state), 1);
+    assert.equal(kState.kills, 2);
+    const xpTwo = kState.xp;
+    killEnemy(kState, other, 'gun');
+    assert.equal(kState.kills, 2);
+    assert.equal(kState.xp, xpTwo);
+    assert.equal(heroCount(kState), 1);
   });
 
-  test('critical hits are recorded only when the hit says so', () => {
+  test('critical hits are recorded only when a crit occurs', () => {
     const state = fresh(42, {runId: 'crit'});
-    const enemy = spawnEnemy(state, 'shambler', {x: 180, y: 30, hp: 1000, maxHp: 1000});
-    enemy.armor = 0;
-    damageEnemy(state, enemy, 10, {sourceId: 'src', type: 'bolt', crit: false});
+    const enemy = spawnEnemy(state, 'walker', {x: 180, y: 30, hp: 1000, exactStats: true});
+    damageEnemy(state, enemy, 10, {damageType: 'physical', noCrit: true});
     assert.equal(state.stats.crits, 0);
-    damageEnemy(state, enemy, 10, {sourceId: 'src', type: 'bolt', crit: true});
+    damageEnemy(state, enemy, 10, {damageType: 'physical', forceCrit: true});
     assert.equal(state.stats.crits, 1);
     assert.ok(enemy.hp < 1000);
     assert.equal(enemy.dead, false);
@@ -644,44 +611,47 @@ describe('simulation', {concurrency: 1}, () => {
   test('statuses expire on simulation time and stop dealing damage', () => {
     const state = fresh(50, {runId: 'status-expire'});
     emptyBoard(state);
-    const enemy = spawnEnemy(state, 'shambler', {x: 180, y: 40, hp: 100000, maxHp: 100000});
-    enemy.armor = 0;
+    const enemy = spawnEnemy(state, 'walker', {x: 180, y: 40, hp: 100000, exactStats: true});
     for (const type of STATUS_TYPES) {
-      applyStatus(enemy, {type, power: type === 'slow' ? 0.65 : 4, remaining: 3, sourceId: 'src'});
+      const spec = type === 'slow'
+        ? {type, power: 0.65, duration: 3}
+        : type === 'burn'
+          ? {type, dps: 10, duration: 3}
+          : type === 'frostbite'
+            ? {type, stacks: 2, frostburnDps: 4, duration: 3}
+            : type === 'vulnerable'
+              ? {type, bonus: 0.3, duration: 3}
+              : {type, duration: 3};
+      assert.equal(applyStatus(state, enemy, spec).ok, true, `apply ${type}`);
     }
     JSON.parse(JSON.stringify(enemy.statuses));
-    assert.ok(STATUS_TYPES.every(type => enemy.statuses.some(status => status.type === type)));
+    assert.ok(STATUS_TYPES.every(type => enemy.statuses[type] && enemy.statuses[type].remaining > 0));
     updateStatuses(state, 0.5, damageEnemy);
-    const stun = enemy.statuses.find(status => status.type === 'stun');
+    const stun = enemy.statuses.stun;
     assert.ok(stun, 'stun missing after a partial step');
     assert.ok(stun.remaining < 2.7 && stun.remaining > 2.2, `stun remaining ${stun.remaining}`);
 
-    const burning = spawnEnemy(state, 'shambler', {x: 150, y: 40, hp: 100000, maxHp: 100000});
-    burning.armor = 0;
-    burning.statuses = [];
-    applyStatus(burning, {type: 'burn', power: 10, remaining: 2, sourceId: 'src'});
+    const burning = spawnEnemy(state, 'walker', {x: 150, y: 40, hp: 100000, exactStats: true});
+    applyStatus(state, burning, {type: 'burn', dps: 10, duration: 2});
     tickStatuses(state, 2);
     const burned = 100000 - burning.hp;
-    assert.ok(burned >= 10 && burned <= 40, `burn dealt ${burned}, power is damage per second`);
-    assert.ok(!burning.statuses.some(status => status.type === 'burn' && status.remaining > 0.02));
+    assert.ok(burned >= 10 && burned <= 40, `burn dealt ${burned}, dps is damage per second`);
+    assert.equal(burning.statuses.burn, null);
     const after = burning.hp;
     tickStatuses(state, 2);
     assert.equal(burning.hp, after);
     assert.equal(burning.dead, false);
 
-    const poisoned = spawnEnemy(state, 'shambler', {x: 220, y: 40, hp: 100000, maxHp: 100000});
-    poisoned.armor = 0;
-    poisoned.statuses = [];
-    applyStatus(poisoned, {type: 'poison', power: 8, remaining: 1.5, sourceId: 'src'});
+    const chilled = spawnEnemy(state, 'walker', {x: 220, y: 40, hp: 100000, exactStats: true});
+    applyStatus(state, chilled, {type: 'frostbite', stacks: 2, frostburnDps: 8, duration: 1.5});
     tickStatuses(state, 1.5);
-    assert.ok(100000 - poisoned.hp > 4, 'poison should deal damage');
-    const poisonHp = poisoned.hp;
+    assert.ok(100000 - chilled.hp > 4, 'frostburn should deal damage');
+    const chillHp = chilled.hp;
     tickStatuses(state, 2);
-    assert.equal(poisoned.hp, poisonHp);
+    assert.equal(chilled.hp, chillHp);
 
-    const slowed = spawnEnemy(state, 'shambler', {x: 250, y: 40});
-    slowed.statuses = [];
-    applyStatus(slowed, {type: 'slow', power: 0.65, remaining: 0.4, sourceId: 'src'});
+    const slowed = spawnEnemy(state, 'walker', {x: 250, y: 40});
+    applyStatus(state, slowed, {type: 'slow', power: 0.65, duration: 0.4});
     nearly(getSpeedFactor(slowed), 0.65, 0.05, 'single slow');
     tickStatuses(state, 0.5);
     nearly(getSpeedFactor(slowed), 1, 0.001, 'slow expiry');
@@ -692,14 +662,10 @@ describe('simulation', {concurrency: 1}, () => {
     const stepped = fresh(51, {runId: 'dot-steps'});
     const lumped = fresh(51, {runId: 'dot-lump'});
     for (const state of [stepped, lumped]) emptyBoard(state);
-    const a = spawnEnemy(stepped, 'shambler', {x: 180, y: 10, hp: 100000, maxHp: 100000});
-    const b = spawnEnemy(lumped, 'shambler', {x: 180, y: 10, hp: 100000, maxHp: 100000});
-    a.armor = 0;
-    b.armor = 0;
-    a.statuses = [];
-    b.statuses = [];
-    applyStatus(a, {type: 'burn', power: 12, remaining: 1, sourceId: 'src'});
-    applyStatus(b, {type: 'burn', power: 12, remaining: 1, sourceId: 'src'});
+    const a = spawnEnemy(stepped, 'walker', {x: 180, y: 10, hp: 100000, exactStats: true});
+    const b = spawnEnemy(lumped, 'walker', {x: 180, y: 10, hp: 100000, exactStats: true});
+    applyStatus(stepped, a, {type: 'burn', dps: 12, duration: 1});
+    applyStatus(lumped, b, {type: 'burn', dps: 12, duration: 1});
     tickStatuses(stepped, 1);
     updateStatuses(lumped, 1, damageEnemy);
     const lossA = 100000 - a.hp;
@@ -708,154 +674,113 @@ describe('simulation', {concurrency: 1}, () => {
     nearly(lossB, lossA, Math.max(6, lossA * 0.5), 'large DOT step');
     assert.ok(Number.isFinite(b.hp));
     updateStatuses(lumped, 10, damageEnemy);
-    assert.ok(!b.statuses.some(status => status.type === 'burn' && status.remaining > 0.02));
+    assert.equal(b.statuses.burn, null);
     assert.ok(Number.isFinite(b.hp));
 
     const state = fresh(52, {runId: 'dot-kill'});
-    const hero = state.slots[2].unit;
-    hero.cooldown = 100;
-    const enemy = spawnEnemy(state, 'shambler', {x: 180, y: 15, hp: 8, maxHp: 8});
-    enemy.hp = 8;
-    enemy.armor = 0;
-    enemy.statuses = [];
-    const xp = enemy.xp;
-    applyStatus(enemy, {type: 'burn', power: 40, remaining: 3, sourceId: hero.id});
+    const enemy = spawnEnemy(state, 'walker', {x: 180, y: 15, hp: 8, exactStats: true});
+    applyStatus(state, enemy, {type: 'burn', dps: 40, duration: 3, skillId: 'fuel_bomb'});
     updateStatuses(state, 1, damageEnemy);
     assert.equal(enemy.dead, true);
     assert.equal(state.kills, 1);
-    assert.equal(state.xp, xp);
-    assert.equal(hero.kills, 1);
+    assert.ok(state.xp > 0);
     assert.ok(Number.isFinite(enemy.hp));
+    const xpAfter = state.xp;
     const damage = state.stats.damage;
     updateStatuses(state, 3, damageEnemy);
     assert.equal(state.kills, 1);
-    assert.equal(state.xp, xp);
-    assert.equal(hero.kills, 1);
+    assert.equal(state.xp, xpAfter);
     nearly(state.stats.damage, damage, 0.01, 'DOT after death');
 
-    const dead = spawnEnemy(state, 'swarm', {x: 90, y: 15, hp: 50, maxHp: 50});
-    dead.hp = 50;
+    const dead = spawnEnemy(state, 'mini_rusher', {x: 90, y: 15, hp: 50, exactStats: true});
     dead.dead = true;
-    dead.statuses = [];
-    applyStatus(dead, {type: 'poison', power: 30, remaining: 2, sourceId: hero.id});
+    applyStatus(state, dead, {type: 'burn', dps: 30, duration: 2});
     updateStatuses(state, 2, damageEnemy);
     assert.equal(dead.hp, 50);
     assert.equal(state.kills, 1);
   });
 
-  test('poison stacks stay bounded and a speed flag does not age statuses faster', () => {
+  test('frostbite stacks stay bounded and a speed flag does not age statuses faster', () => {
     const state = fresh(53, {runId: 'stacks'});
-    const enemy = spawnEnemy(state, 'shambler', {x: 180, y: 10});
-    enemy.statuses = [];
-    for (let i = 0; i < 40; i++) applyStatus(enemy, {type: 'poison', power: 2, remaining: 4, sourceId: 'p', stacks: 1});
-    const stacks = enemy.statuses.filter(status => status.type === 'poison').reduce((total, status) => total + (status.stacks || 1), 0);
-    assert.ok(stacks >= 1 && stacks <= 20, `poison stacks ${stacks}`);
+    const enemy = spawnEnemy(state, 'walker', {x: 180, y: 10});
+    for (let i = 0; i < 40; i++) {
+      applyStatus(state, enemy, {type: 'frostbite', stacks: 1, frostburnDps: 2, duration: 4});
+    }
+    const stacks = enemy.statuses.frostbite?.stacks || 0;
+    assert.equal(stacks, 6, `default frostbite stacks capped at 6, got ${stacks}`);
 
     const timed = fresh(54, {runId: 'status-speed'});
     timed.speed = 3;
-    const slowed = spawnEnemy(timed, 'shambler', {x: 180, y: 10});
-    slowed.statuses = [];
-    applyStatus(slowed, {type: 'slow', power: 0.65, remaining: 1, sourceId: 's'});
+    const slowed = spawnEnemy(timed, 'walker', {x: 180, y: 10});
+    applyStatus(timed, slowed, {type: 'slow', power: 0.65, duration: 1});
     updateStatuses(timed, STEP, damageEnemy);
-    const remaining = slowed.statuses.find(status => status.type === 'slow')?.remaining;
+    const remaining = slowed.statuses.slow?.remaining;
     assert.ok(remaining >= 1 - 0.04 && remaining <= 1, `slow remaining ${remaining} followed the speed control`);
   });
 
-  test('towers acquire a real geometric target across columns and ignore out-of-range enemies', () => {
+  test('targeting acquires a real geometric target across columns and ignores out-of-range enemies', () => {
     const state = fresh(60, {runId: 'target'});
-    emptyBoard(state);
-    const slot = state.slots[0];
-    const unit = placeTower(state, 0, 'bolt');
-    const stats = getUnitStats(unit, state);
-    assert.ok((stats.chain || 0) === 0 || stats.chainRange < 200);
-    const dx = 96;
-    const x = Math.min(ARENA.enemyMaxX, slot.x + dx);
-    const dy = Math.min(70, Math.max(24, Math.sqrt(Math.max(0, (stats.range * 0.7) ** 2 - (x - slot.x) ** 2))));
-    const y = slot.y - dy;
-    const reach = distance({x: slot.x, y: slot.y}, {x, y});
-    assert.ok(reach < stats.range - 1, `fixture distance ${reach} range ${stats.range}`);
-    assert.ok(Math.abs(x - slot.x) > 70);
-    const pitch = state.slots[1].x - state.slots[0].x;
-    assert.notEqual(Math.round((x - state.slots[0].x) / pitch), slot.col);
-    const inside = spawnEnemy(state, 'brute', {x, y, hp: 1e7, maxHp: 1e7});
-    inside.speed = 0;
-    inside.armor = 0;
+    const origin = {x: slotGeometry(0).x, y: slotGeometry(0).y};
+    const range = 260;
+    const inside = spawnEnemy(state, 'heavy', {x: origin.x + 110, y: origin.y - 120, hp: 1e7, speed: 0, exactStats: true});
     inside.driftVelocity = 0;
-    const farY = slot.y - stats.range - 160;
-    const outside = spawnEnemy(state, 'brute', {x: slot.x, y: farY, hp: 1e7, maxHp: 1e7});
-    outside.speed = 0;
-    outside.armor = 0;
+    const outside = spawnEnemy(state, 'heavy', {x: origin.x, y: origin.y - range - 140, hp: 1e7, speed: 0, exactStats: true});
     outside.driftVelocity = 0;
-    const far = distance({x: slot.x, y: slot.y}, outside);
-    assert.ok(far > stats.range + 30, `outside distance ${far}`);
-    const insideHp = inside.hp;
-    const outsideHp = outside.hp;
-    const watch = combatWatch(state, 180);
-    assert.ok(engaged(inside, insideHp, watch), `cross-column enemy was not acquired (range ${stats.range}, distance ${reach})`);
-    assert.ok(!engaged(outside, outsideHp, watch), 'same-column enemy outside range was hit');
-    assert.equal(outside.hp, outsideHp);
-    assert.equal(heroCount(state), 0);
+    assert.ok(distance(origin, inside) < range - 1);
+    assert.ok(distance(origin, outside) > range + 30);
+
+    const chosen = selectTarget(state, origin, range, 'foremost');
+    assert.equal(chosen?.id, inside.id, 'cross-column enemy inside range selected');
+
+    // Center gunner fires at cross-column target inside battlefield
+    state.enemies = [inside];
+    const hp0 = inside.hp;
+    const watch = combatWatch(state, 90);
+    assert.ok(watch.shots > 0 && inside.hp < hp0, 'center gunner engaged cross-column target');
   });
 
-  test('a rear defender can hit a fence-line threat in front of it', () => {
+  test('the center gunner hits a fence-line threat directly in front of the wall', () => {
     const state = fresh(61, {runId: 'rear'});
-    emptyBoard(state);
-    const unit = placeTower(state, 7, 'bolt');
-    const stats = getUnitStats(unit, state);
-    const slot = state.slots[7];
-    const probe = spawnEnemy(state, 'shambler', {x: 20, y: -20, hp: 10, maxHp: 10});
-    const y = ARENA.fenceY - probe.radius;
-    state.enemies = state.enemies.filter(enemy => enemy !== probe);
-    const threat = spawnEnemy(state, 'brute', {x: slot.x, y, hp: 1e7, maxHp: 1e7});
-    threat.speed = 0;
-    threat.armor = 0;
+    const threat = spawnEnemy(state, 'heavy', {x: ARENA.heroX, y: ARENA.fenceY - 17, hp: 1e7, speed: 0, exactStats: true});
+    threat.driftAmp = 0;
     threat.driftVelocity = 0;
-    const reach = distance(slot, threat);
-    assert.ok(stats.range + 0.01 >= reach, `rear range ${stats.range} cannot reach fence threat at ${reach}`);
     const hp0 = threat.hp;
-    const watch = combatWatch(state, 180);
-    assert.ok(engaged(threat, hp0, watch), 'rear defender did not engage the fence-line threat');
+    const watch = combatWatch(state, 90);
+    assert.ok(watch.shots > 0 && threat.hp < hp0, 'gunner did not engage fence-line threat');
   });
 
-  test('fire cadence follows the attack interval and is not multiplied by the speed control', () => {
+  test('fire cadence follows the gun fireInterval and is not multiplied by the speed control', () => {
     function shotsAt(speed) {
       const state = fresh(62, {runId: `cadence-${speed}`});
-      emptyBoard(state);
       state.speed = speed;
-      const unit = placeTower(state, 2, 'bolt');
-      const stats = getUnitStats(unit, state);
-      const slot = state.slots[2];
-      const enemy = spawnEnemy(state, 'brute', {x: slot.x, y: slot.y - Math.min(48, stats.range * 0.4), hp: 1e8, maxHp: 1e8});
-      enemy.speed = 0;
-      enemy.armor = 0;
+      const gunStats = getGunStats(state);
+      const enemy = spawnEnemy(state, 'heavy', {x: ARENA.heroX, y: ARENA.fenceY - 120, hp: 1e8, speed: 0, exactStats: true});
+      enemy.driftAmp = 0;
       enemy.driftVelocity = 0;
-      assert.ok(distance(slot, enemy) < stats.range - 1);
-      const simTime = 4;
+      const simTime = 2; // stays inside 30-round magazine so cadence reflects pure fireInterval
       const watch = combatWatch(state, Math.round(simTime / STEP));
-      const observed = watch.shots > 0 ? watch.shots : watch.projectiles;
-      return {observed, hpLoss: 1e8 - enemy.hp, stats};
+      return {observed: watch.shots, hpLoss: 1e8 - enemy.hp, interval: gunStats.fireInterval};
     }
     const normal = shotsAt(1);
     const triple = shotsAt(3);
-    const expected = 4 / normal.stats.interval;
-    assert.ok(normal.observed > 0 || normal.hpLoss > 0, 'bolt produced neither shots nor damage');
-    if (normal.observed > 0) {
-      assert.ok(normal.observed >= Math.max(1, Math.floor(expected) - 1), `shots ${normal.observed} below interval ${normal.stats.interval}`);
-      assert.ok(normal.observed <= Math.ceil(expected) + 2, `shots ${normal.observed} above interval ${normal.stats.interval}`);
-      assert.equal(triple.observed, normal.observed);
-    } else {
-      const swing = Math.max(1, (normal.stats.damage || 1) * (normal.stats.critMultiplier || 1.75));
-      nearly(triple.hpLoss, normal.hpLoss, swing, 'cadence damage changed with speed control');
-    }
+    const expected = 2 / normal.interval;
+    assert.ok(normal.observed >= Math.floor(expected) - 1, `shots ${normal.observed} below interval ${normal.interval}`);
+    assert.ok(normal.observed <= Math.ceil(expected) + 2, `shots ${normal.observed} above interval ${normal.interval}`);
+    assert.equal(triple.observed, normal.observed);
   });
 
   test('enemies damage the shared fence only after contact, including off-column positions', () => {
     function fenceCase(setup) {
       const state = fresh(70, {runId: `fence-${setup}`});
-      emptyBoard(state);
-      const enemy = spawnEnemy(state, setup === 'spitter' ? 'spitter' : 'shambler', {x: 200, y: 30});
+      state.gun.fireTimer = 999;
+      state.metaStats.wallSkills = [];
+      state.fence.flatDr = 0;
+      state.fence.pctDr = 0;
+      state.fence.immunityHits = 0;
+      const enemy = spawnEnemy(state, setup === 'ranged_far' ? 'basketball' : 'walker', {x: 200, y: 30, exactStats: true});
       enemy.damage = 10;
       enemy.attackInterval = 0.5;
+      enemy.attackTimer = 0;
       enemy.attackCooldown = 0;
       enemy.speed = 0;
       enemy.driftVelocity = 0;
@@ -866,7 +791,7 @@ describe('simulation', {concurrency: 1}, () => {
         enemy.y = 24;
         enemy.attacking = false;
       }
-      if (setup === 'overkill') { state.surge.charges=0; state.fence.hp=5; }
+      if (setup === 'overkill') { state.fence.hp = 5; }
       const hp0 = state.fence.hp;
       const damage0 = state.stats.fenceDamage;
       repeat(120, () => updateCombat(state, STEP));
@@ -880,21 +805,22 @@ describe('simulation', {concurrency: 1}, () => {
     const far = fenceCase('far');
     assert.equal(far.loss, 0);
     assert.equal(far.fenceDamage, 0);
-    const spitter = fenceCase('spitter');
-    assert.equal(spitter.loss, 0, 'a spitter away from the fence damaged it');
+    const rangedFar = fenceCase('ranged_far');
+    assert.equal(rangedFar.loss, 0, 'a ranged zombie far from stop-line damaged the wall');
     const overkill = fenceCase('overkill');
     assert.equal(overkill.hp, 0);
     repeat(60, () => updateCombat(overkill.state, STEP));
     assert.equal(overkill.state.fence.hp, 0);
 
     const state = fresh(71, {runId: 'fence-hero'});
+    state.gun.fireTimer = 999;
+    state.metaStats.wallSkills = [];
     const hero = state.slots[2].unit;
     hero.hp = 500;
-    hero.cooldown = 100;
-    const boss = spawnEnemy(state, 'boss', {x: 200, y: 10});
+    const boss = spawnEnemy(state, 'boss_corpse_ball', {x: 200, y: 10});
     boss.y = ARENA.fenceY - boss.radius;
     boss.attacking = true;
-    boss.attackCooldown = 0;
+    boss.attackTimer = 0;
     boss.speed = 0;
     const before = state.fence.hp;
     repeat(90, () => updateCombat(state, STEP));
@@ -908,31 +834,34 @@ describe('simulation', {concurrency: 1}, () => {
 
   test('projectiles move by speed*dt and still collide when the speed control is 3x', () => {
     const state = fresh(80, {runId: 'projectile'});
-    emptyBoard(state);
+    state.gun.fireTimer = 999;
     state.speed = 3;
-    const tower = placeTower(state, 0, 'bolt');
-    tower.cooldown = 100;
-    const enemy = spawnEnemy(state, 'brute', {x: 180, y: -10, hp: 500, maxHp: 500});
-    enemy.armor = 0;
-    enemy.speed = 0;
+    const enemy = spawnEnemy(state, 'heavy', {x: 180, y: 120, hp: 500, speed: 0, exactStats: true});
+    enemy.driftAmp = 0;
     enemy.driftVelocity = 0;
-    assert.ok(distance(state.slots[0], enemy) > getUnitStats(tower, state).range + 20);
     const projectile = {
       id: 'p-manual',
-      sourceId: tower.id,
-      targetId: enemy.id,
+      kind: 'gun_bullet',
+      owner: 'player',
+      skillId: 'gun',
+      sourceId: 'gun',
       x: enemy.x,
       y: enemy.y + 180,
+      vx: 0,
+      vy: -300,
       speed: 300,
-      damage: 30,
-      crit: false,
-      tags: [],
-      splash: 0,
-      chain: 0,
-      chainRange: 70,
-      pierce: 0,
-      visited: [],
-      life: 3
+      radius: 4,
+      angle: -Math.PI / 2,
+      damageType: 'physical',
+      element: 'physical',
+      isBallistic: true,
+      hitsAir: true,
+      coeff: 0.5,
+      inRunTotalMult: 1,
+      pierceLeft: 0,
+      bouncesLeft: 0,
+      hitIds: [],
+      life: 3,
     };
     state.projectiles.push(projectile);
     const start = {x: projectile.x, y: projectile.y};
@@ -941,16 +870,15 @@ describe('simulation', {concurrency: 1}, () => {
     assert.ok(moved, 'projectile was dropped before traveling');
     const traveled = Math.hypot(moved.x - start.x, moved.y - start.y);
     const stepDistance = 300 * STEP;
-    nearly(traveled, stepDistance, stepDistance * 0.4 + 0.25, 'projectile step');
+    nearly(traveled, stepDistance, 0.25, 'projectile step');
     assert.ok(traveled < stepDistance * 2, `projectile step ${traveled} was scaled by the 3x control`);
-    const guard = 80;
     let guardSteps = 0;
-    while (enemy.hp === 500 && guardSteps < guard && state.projectiles.some(item => item.id === projectile.id)) {
+    while (enemy.hp === 500 && guardSteps < 80 && projectile.life > 0) {
       updateCombat(state, STEP);
       guardSteps += 1;
     }
     assert.ok(enemy.hp < 500, 'fixed steps never collided with the target');
-    assert.ok(500 - enemy.hp <= 30 * 4, `projectile hit repeatedly for ${500 - enemy.hp}`);
+    assert.equal(projectile.life, 0, 'non-piercing bullet terminated on hit');
     assert.equal(state.fence.hp, state.fence.maxHp);
   });
 
@@ -983,7 +911,7 @@ describe('simulation', {concurrency: 1}, () => {
     assert.equal(state.tick, 1);
     state.paused = false;
 
-    for (const phase of ['draft', 'placing', 'victory', 'defeat']) {
+    for (const phase of ['draft', 'roulette', 'victory', 'defeat']) {
       const sample = fresh(91, {runId: phase});
       sample.phase = phase;
       sample.accumulator = 0.02;
@@ -995,15 +923,18 @@ describe('simulation', {concurrency: 1}, () => {
       assert.equal(sample.phase, phase);
     }
 
+    // v6 permitted speeds: [1, 1.5, 2, 3, 10]
     setSpeed(state, 1.5);
     assert.equal(state.speed, 1.5);
     setSpeed(state, 2);
-    assert.equal(state.speed, 1.5);
+    assert.equal(state.speed, 2);
+    setSpeed(state, 4);
+    assert.equal(state.speed, 2);
     setSpeed(state, 3);
     assert.equal(state.speed, 3);
     setSpeed(state, 10);
     assert.equal(state.speed, 10);
-    setSpeed(state, 2);
+    setSpeed(state, 4);
     assert.equal(state.speed, 10);
     setSpeed(state, 1);
     assert.equal(state.speed, 1);
@@ -1015,36 +946,43 @@ describe('simulation', {concurrency: 1}, () => {
     assert.equal(state.tick, tick);
   });
 
-  test('1x, 1.5x, 3x, and 10x spend the same fixed steps for the same simulation time', () => {
+  test('1x, 1.5x, 2x, 3x, and 10x spend the same fixed steps for the same simulation time', () => {
     function ticksFor(speed, wallSeconds) {
       const state = fresh(92, {runId: `clock-${speed}`});
+      state.nextDraftXp = 1e9;
       setSpeed(state, speed);
       pump(advance, state, wallSeconds);
       return state;
     }
     const one = ticksFor(1, 1);
     const mid = ticksFor(1.5, 1);
+    const dbl = ticksFor(2, 1);
     const triple = ticksFor(3, 1);
     const ten = ticksFor(10, 1);
     nearly(one.tick, 60, 1, '1x ticks per wall second');
     nearly(mid.tick, 90, 2, '1.5x ticks per wall second');
+    nearly(dbl.tick, 120, 2, '2x ticks per wall second');
     nearly(triple.tick, 180, 2, '3x ticks per wall second');
     nearly(ten.tick, 600, 2, '10x ticks per wall second');
     nearly(one.time, 1, 0.03, '1x sim time');
     nearly(mid.time, 1.5, 0.04, '1.5x sim time');
+    nearly(dbl.time, 2, 0.04, '2x sim time');
     nearly(triple.time, 3, 0.05, '3x sim time');
     nearly(ten.time, 10, 0.05, '10x sim time');
 
-    const same = [1, 1.5, 3, 10].map(speed => ticksFor(speed, 3 / speed));
+    const same = [1, 1.5, 2, 3, 10].map(speed => ticksFor(speed, 3 / speed));
     nearly(same[1].tick, same[0].tick, 1, '1.5x equal-sim ticks');
-    nearly(same[2].tick, same[0].tick, 1, '3x equal-sim ticks');
-    nearly(same[3].tick, same[0].tick, 1, '10x equal-sim ticks');
+    nearly(same[2].tick, same[0].tick, 1, '2x equal-sim ticks');
+    nearly(same[3].tick, same[0].tick, 1, '3x equal-sim ticks');
+    nearly(same[4].tick, same[0].tick, 1, '10x equal-sim ticks');
     nearly(same[0].time, 3, 0.04, 'equal sim time');
     nearly(same[1].time, same[0].time, STEP, '1.5x time match');
-    nearly(same[2].time, same[0].time, STEP, '3x time match');
-    nearly(same[3].time, same[0].time, STEP, '10x time match');
+    nearly(same[2].time, same[0].time, STEP, '2x time match');
+    nearly(same[3].time, same[0].time, STEP, '3x time match');
+    nearly(same[4].time, same[0].time, STEP, '10x time match');
 
     const capped = fresh(93, {runId: 'cap'});
+    capped.nextDraftXp = 1e9;
     setSpeed(capped, 3);
     advance(capped, 10);
     assert.ok(capped.tick < 90, `single advance ran ${capped.tick} steps`);
@@ -1059,6 +997,7 @@ describe('simulation', {concurrency: 1}, () => {
     assert.equal(tripleStep.tick, 3);
 
     const tenSlice = fresh(195, {runId: 'ten-slice'});
+    tenSlice.nextDraftXp = 1e9;
     setSpeed(tenSlice, 10);
     advance(tenSlice, 10);
     assert.equal(tenSlice.tick, 150);
@@ -1072,9 +1011,11 @@ describe('simulation', {concurrency: 1}, () => {
   });
 
   test('domain steps match the engine clock and do not rescale with the speed control', () => {
-    for (const speed of [1, 1.5, 3, 10]) {
+    for (const speed of [1, 1.5, 2, 3, 10]) {
       const clock = fresh(100, {runId: `parity-clock-${speed}`});
       const domain = fresh(100, {runId: `parity-domain-${speed}`});
+      clock.nextDraftXp = 1e9;
+      domain.nextDraftXp = 1e9;
       setSpeed(clock, speed);
       setSpeed(domain, speed);
       pump(advance, clock, 0.5);
@@ -1085,8 +1026,9 @@ describe('simulation', {concurrency: 1}, () => {
     }
 
     const steps = 240;
-    const runs = [1, 1.5, 3, 10].map(speed => {
+    const runs = [1, 1.5, 2, 3, 10].map(speed => {
       const state = fresh(101, {runId: `inv-${speed}`});
+      state.nextDraftXp = 1e9;
       state.speed = speed;
       repeat(steps, () => domainStep(state, STEP));
       return state;
@@ -1094,11 +1036,12 @@ describe('simulation', {concurrency: 1}, () => {
     assert.equal(digest(runs[1]), digest(runs[0]));
     assert.equal(digest(runs[2]), digest(runs[0]));
     assert.equal(digest(runs[3]), digest(runs[0]));
+    assert.equal(digest(runs[4]), digest(runs[0]));
     assert.equal(runs[0].tick, steps);
     assert.ok(runs[0].time > 3 && runs[0].time < 5);
 
     const paused = fresh(102, {runId: 'domain-pause'});
-    const enemy = spawnEnemy(paused, 'shambler', {x: 180, y: 140});
+    const enemy = spawnEnemy(paused, 'walker', {x: 180, y: 140});
     const y0 = enemy.y;
     const rng = paused.rng;
     paused.paused = true;
@@ -1123,9 +1066,9 @@ describe('simulation', {concurrency: 1}, () => {
 
   test('restart is a new run with cleared timers, entities, and exactly one hero', () => {
     const dirty = fresh(110, {runId: 'dirty', difficulty: 'hard'});
-    const enemy = spawnEnemy(dirty, 'shambler', {x: 180, y: 100});
-    applyStatus(enemy, {type: 'burn', power: 5, remaining: 4, sourceId: 'src'});
-    dirty.projectiles.push({id: 'p', sourceId: 'u', targetId: enemy.id, x: 10, y: 10, speed: 20, damage: 1, crit: false, tags: [], splash: 0, chain: 0, chainRange: 70, pierce: 0, visited: [], life: 1});
+    const enemy = spawnEnemy(dirty, 'walker', {x: 180, y: 100});
+    applyStatus(dirty, enemy, {type: 'burn', dps: 5, duration: 4});
+    dirty.projectiles.push({id: 'p', kind: 'gun_bullet', owner: 'player', x: 10, y: 10, vx: 0, vy: -20, life: 1});
     dirty.clouds.push({id: 'cloud'});
     dirty.events.push({type: 'hit', time: 1});
     dirty.phase = 'draft';
@@ -1136,13 +1079,12 @@ describe('simulation', {concurrency: 1}, () => {
     dirty.kills = 3;
     dirty.fence.hp = 12;
     dirty.draft = {options: [{id: 'a'}, {id: 'b'}, {id: 'c'}]};
-    dirty.pendingUnit = {unit: {id: 'pending'}, replace: false};
     dirty.accumulator = 0.2;
     dirty.time = 80;
     dirty.tick = 999;
-    dirty.wave = 4;
+    dirty.wave.current = 4;
     dirty.waveTime = 6;
-    dirty.director = {nextWave: 4, queue: [{kind: 'boss'}], done: false};
+    dirty.director = {nextWave: 4, queue: [{kind: 'boss_corpse_ball'}], done: false};
     dirty.slots[2].unit.cooldown = 2;
     dirty.stats.damage = 50;
     moveFor(dirty, 0.2);
@@ -1158,7 +1100,9 @@ describe('simulation', {concurrency: 1}, () => {
     assert.equal(restarted.speed, 1);
     assert.equal(restarted.kills, 0);
     assert.equal(restarted.xp, 0);
-    assert.equal(restarted.wave, 0);
+    assert.equal(restarted.wave.current, 1);
+    assert.equal(restarted.wave.cleared, 0);
+    assert.equal(restarted.wave.total, 20);
     assert.equal(restarted.waveTime, 0);
     assert.deepEqual(restarted.director, {nextWave: 0, queue: [], done: false});
     assert.equal(restarted.enemies.length, 0);
@@ -1167,7 +1111,7 @@ describe('simulation', {concurrency: 1}, () => {
     assert.equal(restarted.draft, null);
     assert.equal(restarted.settlement, null);
     assert.equal(restarted.fence.hp, restarted.fence.maxHp);
-    assert.equal(restarted.fence.maxHp, DIFFICULTIES.hard.fence);
+    assert.equal(restarted.fence.maxHp, Math.round(restarted.metaStats.wallMaxHp));
     assert.equal(restarted.stats.damage, 0);
     assert.equal(heroCount(restarted), 1);
     assert.equal(restarted.slots[2].unit.kind, 'hero');
@@ -1180,8 +1124,8 @@ describe('simulation', {concurrency: 1}, () => {
   });
 
   test('scheduled pressure starts early, stays inside the arena, and does not end the run', () => {
-    const scheduleSize = Array.isArray(WAVES) ? WAVES.length : Object.keys(WAVES || {}).length;
-    assert.ok(scheduleSize >= 5, `wave schedule size ${scheduleSize}`);
+    const phases = getStagePhases(1);
+    assert.equal(phases.length, 20, `wave schedule size ${phases.length}`);
     const state = fresh(120, {difficulty: 'easy', runId: 'waves'});
     state.initialized = true;
     const hero = state.slots[2].unit;

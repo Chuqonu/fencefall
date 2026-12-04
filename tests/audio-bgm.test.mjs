@@ -217,18 +217,32 @@ test('redesigned SFX palette uses warm non-square combat chimes, cycling kill sp
     }
     assert.ok(new Set(killSparkles).size >= 3, `kill sparkles should progress melodically: ${killSparkles}`);
 
-    // All signature auto-skills + UI + Draft produce rich multi-voice cues without harsh square waves
+    // All signature v6 skill_cast / popup / elite_drop / wall_hit + legacy cues produce multi-voice non-square cues
     const cues = [
-      'napalm_blast', 'armored_car', 'cryo_barrage', 'orbital_beam', 'em_strike',
-      'wall_immune', 'fence_surge', 'draft', 'draft_reroll', 'wave_horde', 'ui',
+      { type: 'skill_cast', skillId: 'thermobaric' },
+      { type: 'skill_cast', skillId: 'dry_ice' },
+      { type: 'skill_cast', skillId: 'electro_pierce' },
+      { type: 'skill_cast', skillId: 'armored_car' },
+      { type: 'skill_cast', skillId: 'high_energy_ray' },
+      { type: 'skill_cast', skillId: 'fuel_bomb' },
+      { type: 'skill_cast', skillId: 'ice_storm' },
+      { type: 'skill_cast', skillId: 'airstrike' },
+      { type: 'popup', tag: 'instakill' },
+      { type: 'popup', tag: 'wall_immune' },
+      { type: 'elite_drop', rolls: 3 },
+      { type: 'wall_hit', amount: 15, blockedByImmunity: false },
+      { type: 'wall_skill', wallSkillId: 'shockwave' },
+      { type: 'draft' },
+      { type: 'draft_reroll' },
+      { type: 'ui' },
     ];
-    for (const type of cues) {
+    for (const ev of cues) {
       ctx.currentTime += 0.7;
       mark = rig.voices.length;
-      audio.playEvents([{ type, time: ctx.currentTime, x: 180, y: 260 }]);
+      audio.playEvents([{ ...ev, time: ctx.currentTime, x: 180, y: 260 }]);
       const played = rig.voices.slice(mark).filter((v) => v.kind === 'osc' || v.kind === 'noise');
-      assert.ok(played.length >= 2, `${type} should schedule a multi-layered cue`);
-      assert.equal(played.some((v) => v.type === 'square'), false, `${type} avoids harsh square waves`);
+      assert.ok(played.length >= 2, `${ev.type}${ev.skillId ? `:${ev.skillId}` : ''} should schedule a multi-layered cue`);
+      assert.equal(played.some((v) => v.type === 'square'), false, `${ev.type} avoids harsh square waves`);
     }
 
     audio.destroy();
@@ -324,7 +338,7 @@ test('controller defaults sound ON and drives adaptive BGM modes across menu, ba
   assert.equal(fakeAudio.enabled, true);
   assert.equal(modes.at(-1), 'menu', 'lobby starts in menu BGM mode');
 
-  api.act('start', { expedition: 'stage_01', seed: 42 });
+  api.act('start', { expedition: 'stage_1', seed: 42 });
   assert.equal(modes.at(-1), 'battle', 'starting a stage switches to battle BGM');
 
   // Trigger draft phase
@@ -333,9 +347,16 @@ test('controller defaults sound ON and drives adaptive BGM modes across menu, ba
   api.syncMusic();
   assert.equal(modes.at(-1), 'draft', 'draft popup ducks BGM into draft mode');
 
-  // Return to playing with an active boss
+  // Unresolved Elite Supply Roulette also ducks BGM into draft mode
   state.phase = 'playing';
-  state.enemies.push({ id: 99, kind: 'boss', dead: false, x: 180, y: 120 });
+  state.eliteRoulette = { id: 'roul1', wave: 5, rolls: 3, awardedCards: [], resolved: false };
+  api.syncMusic();
+  assert.equal(modes.at(-1), 'draft', 'elite roulette modal ducks BGM into draft mode');
+  state.eliteRoulette = null;
+
+  // Return to playing with an active v6 boss
+  state.phase = 'playing';
+  state.enemies.push({ id: 'e99', kind: 'boss_corpse_ball', isBoss: true, dead: false, x: 180, y: 120 });
   api.syncMusic();
   assert.equal(modes.at(-1), 'boss', 'boss presence switches to boss BGM');
 

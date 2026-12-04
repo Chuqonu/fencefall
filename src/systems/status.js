@@ -1,72 +1,45 @@
 /**
- * Enemy status effects. One object of each type is stored on enemy.statuses.
- * This module does not import combat. DOT damage is delivered through the
- * damageEnemy-shaped callback so kill credit, armor, and XP stay in combat.
+ * Full 1:1 《向僵尸开炮》 Status Effect System.
  *
- * Status: {type, power, remaining, sourceId, stacks?, tickTimer?, maxStacks?}
- *   burn     power = damage per second, no stacks. Weaker burns are ignored.
- *   poison   power = damage per second per stack. Stacks grow by 1 up to
- *            maxStacks (default 5, hard cap 8). Highest power and highest
- *            maxStacks are kept. Duration is refreshed, never added.
- *   slow     power = remaining speed factor, e.g. 0.65 keeps 65% speed.
- *            Clamped to [0.2, 1). Stronger means a lower factor. 0 is rejected;
- *            a full stop is stun. getSpeedFactor does not write enemy.speed.
- *   stun     movement factor 0. Remaining is capped at 4s so hits cannot
- *            bank a long lock. isStunned is separate from death.
- *   brittle  power = bonus fraction of damage taken (0.25 = +25%), cap +100%.
- *            Combat should multiply incoming damage by getDamageTakenFactor
- *            once, before armor. DOT amounts passed to the callback are raw.
+ * Canonical `enemy.statuses` map (#13):
+ *   { burn, freeze, slow, paralyze, stun, vulnerable, frostbite }
  *
- * Reapplying never shortens a live effect and never sums durations. The longer
- * remaining time is kept, then clamped (16s, or 4s for stun). Equal or
- * stronger burns/slows/brittles refresh; a weaker one is left untouched.
- * Poison still adds a stack when it does not increase power.
- *
- * DOT uses a 0.25s cadence. tickTimer accumulates unpaid seconds, including
- * across large dt, and a leftover partial is paid when the effect expires.
- * Payment stops once enemy.dead or hp <= 0, so a long step cannot keep
- * damaging a corpse. tickTimer is presentation/cadence state and is part of
- * the serializable status so a saved run keeps its phase.
- *
- * Callback options: {sourceId, type:'burn'|'poison', crit:false, dot:true}.
- * dot:true means combat must not re-apply on-hit statuses.
- *
- * applyStatus has no run state. Apply/refresh markers are flushed on the next
- * updateStatuses call (combat runs after statuses, so the event is one step
- * later). Events use type 'status' and action 'apply' | 'refresh' | 'expire'.
- * Intensity changes emit refresh; a pure duration refresh does not.
- *
- * Optional hooks for bosses: enemy.statusImmune = ['stun'], and
- * enemy.statusResist = {slow: 0.5} shortens that type's incoming duration
- * (1 = immune). Unknown status entries are preserved.
- *
- * updateStatuses does not advance time, tick, or RNG, and does not remove
- * enemies. It no-ops when paused, hiddenPaused, or phase is a non-playing
- * string. A partial state with no phase still updates.
+ * Key rules (#7, #8, #14):
+ * - NO flat 400 DPS cap on Burn! Supports both ATK-scaled fire burn AND uncapped True %HP burns
+ *   (Fuel Bomb Lv.26 1%/s, Wind 风百, Thermo 温百, Electro 电百, Laser 激百, Scorched Earth, Fallout).
+ * - Freeze stops movement & attack, immediately terminates `berserker` <30% invuln/enrage, and
+ *   triggers `boss_abyssal` 4% Max HP heal!
+ * - Paralyze interrupts & locks movement/attacks (respects statusResist like Thunder Lizard -50%).
+ * - Vulnerable (+30% / +45% Drone) & stacking Frostbite (+3%/stack + Frostburn gem DoT).
+ * - Respects `enemyDef.statusImmune`, Armored Zombie `hitShield` debuff immunity, `metaStats.debuffDurationPct`,
+ *   `boss_glutton` -50% debuff duration, and `bandage`/`boss_troll` -75% (-80% Sulfur) heal suppression while burning.
  */
-import {clamp, emit} from '../shared.js';
+import { DAMAGE_TYPES, clamp, emit } from '../shared.js';
+import { ENEMIES, resolveElementResist } from '../data/enemies.js';
 
-export const STATUS_TYPES = Object.freeze(['burn', 'poison', 'slow', 'stun', 'brittle']);
+export const STATUS_TYPES = Object.freeze([
+  'burn',
+  'freeze',
+  'slow',
+  'paralyze',
+  'stun',
+  'vulnerable',
+  'frostbite',
+]);
 
 export const STATUS_LIMITS = Object.freeze({
-  maxDuration: 16,
-  maxStun: 4,
-  minSlow: 0.2,
-  maxBrittle: 1,
-  maxBurnDps: 400,
-  maxPoisonDps: 200,
-  defaultPoisonStacks: 5,
-  maxPoisonStacks: 8,
-  dotTick: 0.25
+  maxDuration: 24,
+  maxHardCc: 6,
+  minSlow: 0.15,
+  dotTick: 0.5,
+  defaultFrostbiteMaxStacks: 6,
 });
 
-const TYPES = new Set(STATUS_TYPES);
-const DOT_TYPES = new Set(['burn', 'poison']);
+const STATUS_SET = new Set(STATUS_TYPES);
 const EPS = 1e-4;
-const pendingNotify = new WeakMap();
 
-function finite(value) {
-  return typeof value === 'number' && Number.isFinite(value);
+function finite(v) {
+  return typeof v === 'number' && Number.isFinite(v);
 }
 
 function isDead(enemy) {
@@ -74,443 +47,595 @@ function isDead(enemy) {
   return finite(enemy.hp) && enemy.hp <= 0;
 }
 
-function cleanSource(id) {
-  if (typeof id === 'string' && id.length > 0) return id;
-  if (typeof id === 'number' && Number.isFinite(id)) return String(id);
-  return null;
+function getDef(enemy) {
+  return enemy && typeof enemy.kind === 'string' ? ENEMIES[enemy.kind] || null : null;
 }
 
-function durationCap(type) {
-  return type === 'stun' ? STATUS_LIMITS.maxStun : STATUS_LIMITS.maxDuration;
-}
-
-function immune(enemy, type) {
-  const list = enemy && (enemy.statusImmune || enemy.immune);
-  return Array.isArray(list) && list.includes(type);
-}
-
-export function statusDurationScale(enemy, type) {
-  const table = enemy && enemy.statusResist;
-  if (!table || typeof table !== 'object') return 1;
-  const resist = table[type];
-  if (!finite(resist)) return 1;
-  return 1 - clamp(resist, 0, 1);
-}
-
-function readPower(type, input) {
-  if (finite(input.power)) return input.power;
-  if (type === 'slow' && finite(input.factor)) return input.factor;
-  if ((type === 'burn' || type === 'poison') && finite(input.dps)) return input.dps;
-  if (type === 'brittle' && finite(input.bonus)) return input.bonus;
-  if (type === 'stun') return 1;
-  return NaN;
-}
-
-function readDuration(input) {
-  if (finite(input.remaining)) return input.remaining;
-  if (finite(input.duration)) return input.duration;
-  return NaN;
-}
-
-function readMaxStacks(input, previous) {
-  const requested = finite(input.maxStacks) ? Math.floor(input.maxStacks) : STATUS_LIMITS.defaultPoisonStacks;
-  const prior = finite(previous) ? previous : 0;
-  return clamp(Math.max(prior, requested), 1, STATUS_LIMITS.maxPoisonStacks);
-}
-
-function normalize(enemy, input) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return {ok: false, reason: 'invalid'};
-  const type = typeof input.type === 'string' ? input.type.toLowerCase() : '';
-  if (!TYPES.has(type)) return {ok: false, reason: 'invalid'};
-  if (isDead(enemy)) return {ok: false, reason: 'dead'};
-  if (immune(enemy, type)) return {ok: false, reason: 'immune'};
-
-  let power = readPower(type, input);
-  let remaining = readDuration(input);
-  if (!finite(remaining) || remaining <= EPS) return {ok: false, reason: 'invalid'};
-  if (type !== 'stun' && !finite(power)) return {ok: false, reason: 'invalid'};
-
-  remaining = clamp(remaining * statusDurationScale(enemy, type), 0, durationCap(type));
-  if (remaining <= EPS) return {ok: false, reason: 'immune'};
-
-  if (type === 'burn') power = clamp(power, 0, STATUS_LIMITS.maxBurnDps);
-  else if (type === 'poison') power = clamp(power, 0, STATUS_LIMITS.maxPoisonDps);
-  else if (type === 'slow') {
-    // 0 would freeze without counting as a stun, so it is invalid rather than clamped.
-    if (power <= 0) return {ok: false, reason: 'invalid'};
-    if (power >= 1) return {ok: false, reason: 'ineffective'};
-    power = clamp(power, STATUS_LIMITS.minSlow, 1);
-  } else if (type === 'brittle') power = clamp(power, 0, STATUS_LIMITS.maxBrittle);
-  else power = 1;
-
-  if ((type === 'burn' || type === 'poison' || type === 'brittle') && power <= 0) return {ok: false, reason: 'ineffective'};
-
+export function createEmptyStatuses() {
   return {
-    ok: true,
-    spec: {
-      type,
-      power,
-      remaining,
-      sourceId: cleanSource(input.sourceId),
-      maxStacks: type === 'poison' ? readMaxStacks(input, 0) : 1
-    }
+    burn: null,
+    freeze: null,
+    slow: null,
+    paralyze: null,
+    stun: null,
+    vulnerable: null,
+    frostbite: null,
   };
-}
-
-function ensureList(enemy) {
-  if (!Array.isArray(enemy.statuses)) enemy.statuses = [];
-  return enemy.statuses;
-}
-
-function sameType(list, type) {
-  const found = [];
-  for (const status of list) {
-    if (status && status.type === type) found.push(status);
-  }
-  return found;
-}
-
-function mergeDuplicate(keep, extra) {
-  const type = keep.type;
-  if (type === 'slow') keep.power = Math.min(finite(keep.power) ? keep.power : 1, finite(extra.power) ? extra.power : 1);
-  else if (type === 'stun') keep.power = 1;
-  else keep.power = Math.max(finite(keep.power) ? keep.power : 0, finite(extra.power) ? extra.power : 0);
-  keep.remaining = Math.max(finite(keep.remaining) ? keep.remaining : 0, finite(extra.remaining) ? extra.remaining : 0);
-  if (type === 'poison') {
-    const stacks = (finite(keep.stacks) ? keep.stacks : 1) + (finite(extra.stacks) ? extra.stacks : 1);
-    keep.maxStacks = readMaxStacks(keep, finite(extra.maxStacks) ? extra.maxStacks : 0);
-    keep.stacks = clamp(Math.round(stacks), 1, keep.maxStacks);
-  }
-  if (DOT_TYPES.has(type)) {
-    const accrued = Math.max(finite(keep.tickTimer) ? keep.tickTimer : 0, finite(extra.tickTimer) ? extra.tickTimer : 0);
-    keep.tickTimer = Math.min(accrued, STATUS_LIMITS.maxDuration);
-  }
-}
-
-function collapse(list) {
-  const out = [];
-  const index = new Map();
-  for (const status of list) {
-    if (!status || typeof status !== 'object') continue;
-    if (!TYPES.has(status.type)) {
-      out.push(status);
-      continue;
-    }
-    const prior = index.get(status.type);
-    if (!prior) {
-      index.set(status.type, status);
-      out.push(status);
-      continue;
-    }
-    mergeDuplicate(prior, status);
-  }
-  return out;
-}
-
-function markNotify(status, action) {
-  // Keep the original apply if this object has not been announced yet.
-  if (pendingNotify.get(status) === 'apply') return;
-  pendingNotify.set(status, action);
-}
-
-function takeNotify(status) {
-  const action = pendingNotify.get(status);
-  if (!action) return null;
-  pendingNotify.delete(status);
-  return action;
-}
-
-function blankStatus(spec) {
-  const status = {
-    type: spec.type,
-    power: spec.power,
-    remaining: spec.remaining,
-    sourceId: spec.sourceId
-  };
-  if (spec.type === 'poison') {
-    status.stacks = 1;
-    status.maxStacks = spec.maxStacks;
-    status.tickTimer = 0;
-  } else if (spec.type === 'burn') {
-    status.tickTimer = 0;
-  }
-  return status;
-}
-
-function stronger(type, next, prev) {
-  if (!finite(prev)) return type !== 'stun';
-  if (type === 'slow') return next < prev - 1e-6;
-  if (type === 'stun') return false;
-  return next > prev + 1e-6;
-}
-
-function powerEqual(type, next, prev) {
-  if (type === 'stun') return true;
-  if (!finite(prev)) return false;
-  return Math.abs(next - prev) <= 1e-6;
 }
 
 /**
- * Apply or refresh one status on an enemy. Does not allocate ids or touch RNG.
- * Returns {ok, reason, status?, action?}. action is apply, refresh, unchanged, or reject.
+ * Normalizes enemy.statuses into the canonical plain-JSON object shape (#13).
  */
-export function applyStatus(enemy, status) {
-  if (!enemy || typeof enemy !== 'object') return {ok: false, reason: 'invalid', action: 'reject'};
-  const normalized = normalize(enemy, status);
-  if (!normalized.ok) return {ok: false, reason: normalized.reason, action: 'reject'};
-  const spec = normalized.spec;
-  const list = collapse(ensureList(enemy));
-  enemy.statuses = list;
-  const existing = sameType(list, spec.type)[0] || null;
-
-  if (!existing) {
-    const created = blankStatus(spec);
-    list.push(created);
-    markNotify(created, 'apply');
-    return {ok: true, reason: 'applied', action: 'apply', status: created};
-  }
-
-  const cap = durationCap(spec.type);
-  let changed = false;
-  if (spec.type === 'poison') {
-    const maxStacks = readMaxStacks(spec, existing.maxStacks);
-    const currentStacks = clamp(Math.round(finite(existing.stacks) ? existing.stacks : 1), 1, maxStacks);
-    const stacks = clamp(currentStacks + 1, 1, maxStacks);
-    const currentPower = finite(existing.power) ? existing.power : 0;
-    const power = clamp(Math.max(currentPower, spec.power), 0, STATUS_LIMITS.maxPoisonDps);
-    const currentRemaining = finite(existing.remaining) ? existing.remaining : 0;
-    const remaining = clamp(Math.max(currentRemaining, spec.remaining), 0, cap);
-    if (maxStacks !== existing.maxStacks || stacks !== currentStacks || power !== currentPower || remaining - currentRemaining > 1e-6) {
-      changed = stacks !== currentStacks || power - currentPower > 1e-6;
-      existing.maxStacks = maxStacks;
-      existing.stacks = stacks;
-      existing.power = power;
-      existing.remaining = remaining;
-      existing.sourceId = spec.sourceId;
-      if (!finite(existing.tickTimer) || existing.tickTimer < 0) existing.tickTimer = 0;
-      if (changed) markNotify(existing, 'refresh');
-      return {ok: true, reason: 'refreshed', action: 'refresh', status: existing};
+export function ensureStatuses(enemy) {
+  if (!enemy || typeof enemy !== 'object') return createEmptyStatuses();
+  if (!enemy.statuses || typeof enemy.statuses !== 'object' || Array.isArray(enemy.statuses)) {
+    const map = createEmptyStatuses();
+    if (Array.isArray(enemy.statuses)) {
+      for (const item of enemy.statuses) {
+        if (item && typeof item.type === 'string' && STATUS_SET.has(item.type)) {
+          map[item.type] = { ...item };
+        }
+      }
     }
-    return {ok: true, reason: 'unchanged', action: 'unchanged', status: existing};
+    enemy.statuses = map;
+  } else {
+    for (const k of STATUS_TYPES) {
+      if (!(k in enemy.statuses)) enemy.statuses[k] = null;
+    }
   }
-
-  const prevPower = finite(existing.power) ? existing.power : (spec.type === 'slow' ? 1 : 0);
-  const prevRemaining = finite(existing.remaining) ? existing.remaining : 0;
-  const upgraded = stronger(spec.type, spec.power, prevPower);
-  const equal = powerEqual(spec.type, spec.power, prevPower);
-  if (!upgraded && !equal) return {ok: false, reason: 'weaker', action: 'reject', status: existing};
-
-  const remaining = clamp(Math.max(prevRemaining, spec.remaining), 0, cap);
-  const nextPower = spec.type === 'slow'
-    ? Math.min(prevPower, spec.power)
-    : spec.type === 'stun' ? 1 : Math.max(prevPower, spec.power);
-  if (nextPower !== existing.power || remaining - existing.remaining > 1e-6) {
-    const intensified = spec.type !== 'stun' && Math.abs(nextPower - existing.power) > 1e-6;
-    existing.power = nextPower;
-    existing.remaining = remaining;
-    existing.sourceId = spec.sourceId;
-    if (intensified) markNotify(existing, 'refresh');
-    return {ok: true, reason: 'refreshed', action: 'refresh', status: existing};
-  }
-  return {ok: true, reason: 'unchanged', action: 'unchanged', status: existing};
+  return enemy.statuses;
 }
 
-/** 0 when dead or stunned, otherwise the strongest slow factor, or 1. */
-export function getSpeedFactor(enemy) {
-  if (!enemy || typeof enemy !== 'object') return 1;
-  if (isDead(enemy)) return 0;
-  const list = Array.isArray(enemy.statuses) ? enemy.statuses : null;
-  if (!list) return 1;
-  let factor = 1;
-  for (const status of list) {
-    if (!status || !(status.remaining > 0)) continue;
-    if (status.type === 'stun') return 0;
-    if (status.type === 'slow' && finite(status.power)) {
-      factor = Math.min(factor, clamp(status.power, STATUS_LIMITS.minSlow, 1));
+export function isStatusImmune(enemy, type) {
+  if (!enemy) return true;
+  if (enemy.burrowed) return true;
+  const def = getDef(enemy);
+  // Armored Zombie's 6-hit shield blocks debuffs too
+  if ((enemy.hitShield || 0) > 0 && def?.special?.hitShieldDebuffImmune) {
+    return true;
+  }
+  if (Array.isArray(enemy.statusImmune) && enemy.statusImmune.includes(type)) return true;
+  if (Array.isArray(def?.statusImmune) && def.statusImmune.includes(type)) return true;
+  return false;
+}
+
+export function statusDurationScale(enemy, type, state = null) {
+  const def = getDef(enemy);
+  let scale = 1.0;
+
+  // Enemy-specific per-type resistance (e.g. lizard paralyze: 0.5 -> 50% duration)
+  const enemyResist = enemy?.statusResist?.[type] ?? def?.statusResist?.[type];
+  if (finite(enemyResist)) {
+    scale *= 1 - clamp(enemyResist, 0, 1);
+  }
+
+  // Boss Glutton -50% all debuff durations
+  const allMult = def?.special?.debuffDurationMult;
+  if (finite(allMult)) {
+    scale *= clamp(allMult, 0, 1);
+  } else {
+    const allRes = enemy?.statusResist?.allDebuffDuration ?? def?.statusResist?.allDebuffDuration;
+    if (finite(allRes)) scale *= 1 - clamp(allRes, 0, 1);
+  }
+
+  // Player gem debuffDurationPct bonus
+  const gemBonus = state?.metaStats?.debuffDurationPct;
+  if (finite(gemBonus) && gemBonus > 0) {
+    scale *= 1 + gemBonus;
+  }
+
+  return Math.max(0, scale);
+}
+
+/**
+ * Applies a status effect to an enemy.
+ * Supports both `(state, enemy, spec)` and legacy `(enemy, spec)` call signatures.
+ */
+export function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
+  let state = null;
+  let enemy = null;
+  let spec = null;
+
+  if (maybeSpec !== undefined) {
+    state = stateOrEnemy;
+    enemy = enemyOrSpec;
+    spec = maybeSpec;
+  } else {
+    enemy = stateOrEnemy;
+    spec = enemyOrSpec;
+  }
+
+  if (!enemy || !spec || typeof spec !== 'object' || isDead(enemy)) {
+    return { ok: false, reason: 'invalid' };
+  }
+
+  let type = typeof spec.type === 'string' ? spec.type.toLowerCase() : '';
+  if (type === 'brittle') type = 'vulnerable';
+  if (!STATUS_SET.has(type)) return { ok: false, reason: 'invalid' };
+
+  const def = getDef(enemy);
+
+  // Special case: Abyssal Leviathan heals 4% Max HP when hit by Freeze!
+  if (type === 'freeze' && (def?.healOnFreeze || 0) > 0) {
+    if ((enemy.freezeHealIcd || 0) <= 0) {
+      const healAmt = Math.max(1, Math.round(enemy.maxHp * def.healOnFreeze));
+      enemy.hp = Math.min(enemy.maxHp, enemy.hp + healAmt);
+      enemy.freezeHealIcd = 1.0;
+      if (state) {
+        emit(state, 'popup', { x: enemy.x, y: enemy.y - (enemy.radius || 14), tag: 'heal', amount: healAmt });
+      }
     }
+    return { ok: false, reason: 'healed_on_freeze' };
+  }
+
+  if (isStatusImmune(enemy, type)) {
+    return { ok: false, reason: 'immune' };
+  }
+
+  // Elemental immunity check for fire burn (unless true %HP non-fire source handled via applyPercentDot)
+  if (type === 'burn' && !spec.ignoreElementImmunity) {
+    const dmgType = spec.damageType || 'fire';
+    if (resolveElementResist(def, dmgType, false, false) <= 0) {
+      return { ok: false, reason: 'immune' };
+    }
+  }
+
+  const rawDuration = finite(spec.duration) ? spec.duration : (finite(spec.remaining) ? spec.remaining : 0);
+  if (rawDuration <= EPS) return { ok: false, reason: 'invalid' };
+
+  const durScale = statusDurationScale(enemy, type, state);
+  const cap = (type === 'freeze' || type === 'stun' || type === 'paralyze')
+    ? STATUS_LIMITS.maxHardCc
+    : STATUS_LIMITS.maxDuration;
+  const duration = clamp(rawDuration * durScale, 0, cap);
+  if (duration <= EPS) return { ok: false, reason: 'immune' };
+
+  const statuses = ensureStatuses(enemy);
+  const existing = statuses[type];
+
+  if (type === 'burn') {
+    const dps = Math.max(0, finite(spec.dps) ? spec.dps : (finite(spec.power) ? spec.power : 0));
+    const antiHealPct = clamp(finite(spec.antiHealPct) ? spec.antiHealPct : 0.75, 0, 0.95);
+    const sourceSkillId = typeof spec.skillId === 'string' ? spec.skillId : (spec.sourceId || 'fire');
+    const isSulfur = Boolean(spec.isSulfur);
+    if (dps <= 0 && !(finite(spec.truePctHpPerSec) && spec.truePctHpPerSec > 0)) {
+      return { ok: false, reason: 'ineffective' };
+    }
+
+    if (!existing) {
+      statuses.burn = {
+        remaining: duration,
+        dps,
+        antiHealPct,
+        isSulfur,
+        skillId: sourceSkillId,
+        tickTimer: 0,
+        pctSources: {},
+      };
+    } else {
+      existing.remaining = Math.max(existing.remaining, duration);
+      if (dps >= (existing.dps || 0)) {
+        existing.dps = dps;
+        existing.skillId = sourceSkillId;
+      }
+      existing.antiHealPct = Math.max(existing.antiHealPct || 0, antiHealPct);
+      existing.isSulfur = existing.isSulfur || isSulfur;
+      if (!existing.pctSources || typeof existing.pctSources !== 'object') existing.pctSources = {};
+    }
+
+    if (finite(spec.truePctHpPerSec) && spec.truePctHpPerSec > 0) {
+      const key = spec.pctSourceKey || sourceSkillId || 'burn_pct';
+      const dmgType = DAMAGE_TYPES.includes(spec.damageType) ? spec.damageType : 'fire';
+      statuses.burn.pctSources[key] = {
+        pctPerSec: Math.max(statuses.burn.pctSources[key]?.pctPerSec || 0, spec.truePctHpPerSec),
+        remaining: Math.max(statuses.burn.pctSources[key]?.remaining || 0, duration),
+        damageType: dmgType,
+        skillId: sourceSkillId,
+      };
+    }
+    return { ok: true, action: existing ? 'refresh' : 'apply' };
+  }
+
+  if (type === 'freeze') {
+    const wasFrozen = Boolean(existing && existing.remaining > 0);
+    if (enemy.isBoss && !wasFrozen && (enemy.bossCcImmuneTimer || 0) > 0) {
+      return { ok: false, reason: 'boss_cc_immune' };
+    }
+    const effDur = enemy.isBoss ? Math.min(1.0, duration * 0.35) : duration;
+    // Freeze immediately stops Chainsaw Berserker's <30% invuln + speed enrage!
+    if (enemy.enraged && def?.special?.stoppedByFreeze) {
+      enemy.enraged = false;
+      enemy.invulnTimer = 0;
+    }
+    const shatterPctHp = Math.max(
+      existing?.shatterPctHp || 0,
+      finite(spec.shatterPctHp) ? spec.shatterPctHp : 0
+    );
+    statuses.freeze = {
+      remaining: existing ? Math.max(existing.remaining, effDur) : effDur,
+      shatterPctHp,
+      skillId: spec.skillId || existing?.skillId || 'ice_storm',
+    };
+    if (!wasFrozen && state) {
+      emit(state, 'popup', { x: enemy.x, y: enemy.y - (enemy.radius || 12), tag: 'frozen' });
+    }
+    return { ok: true, action: wasFrozen ? 'refresh' : 'apply' };
+  }
+
+  if (type === 'paralyze') {
+    const wasParalyzed = Boolean(existing && existing.remaining > 0);
+    if (enemy.isBoss && !wasParalyzed && (enemy.bossCcImmuneTimer || 0) > 0) {
+      return { ok: false, reason: 'boss_cc_immune' };
+    }
+    const effDur = enemy.isBoss ? Math.min(0.9, duration * 0.35) : duration;
+    statuses.paralyze = {
+      remaining: existing ? Math.max(existing.remaining, effDur) : effDur,
+      skillId: spec.skillId || existing?.skillId || 'electro_pierce',
+    };
+    if (!wasParalyzed && state) {
+      emit(state, 'popup', { x: enemy.x, y: enemy.y - (enemy.radius || 12), tag: 'paralyze' });
+    }
+    return { ok: true, action: wasParalyzed ? 'refresh' : 'apply' };
+  }
+
+  if (type === 'stun') {
+    const wasStunned = Boolean(existing && existing.remaining > 0);
+    if (enemy.isBoss && !wasStunned && (enemy.bossCcImmuneTimer || 0) > 0) {
+      return { ok: false, reason: 'boss_cc_immune' };
+    }
+    const effDur = enemy.isBoss ? Math.min(0.9, duration * 0.35) : duration;
+    statuses.stun = {
+      remaining: existing ? Math.max(existing.remaining, effDur) : effDur,
+      skillId: spec.skillId || existing?.skillId || 'stun',
+    };
+    return { ok: true, action: wasStunned ? 'refresh' : 'apply' };
+  }
+
+  if (type === 'slow') {
+    const factor = finite(spec.factor) ? spec.factor : (finite(spec.power) ? spec.power : 0.7);
+    if (factor <= 0 || factor >= 1) return { ok: false, reason: 'invalid' };
+    const clampedFactor = clamp(factor, STATUS_LIMITS.minSlow, 0.99);
+    if (!existing) {
+      statuses.slow = { remaining: duration, power: clampedFactor };
+      return { ok: true, action: 'apply' };
+    }
+    if (clampedFactor <= existing.power + EPS) {
+      existing.power = Math.min(existing.power, clampedFactor);
+      existing.remaining = Math.max(existing.remaining, duration);
+      return { ok: true, action: 'refresh' };
+    }
+    return { ok: true, action: 'ignored' };
+  }
+
+  if (type === 'vulnerable') {
+    const bonus = finite(spec.bonus) ? spec.bonus : (finite(spec.power) ? spec.power : 0.30);
+    if (bonus <= 0) return { ok: false, reason: 'ineffective' };
+    if (!existing) {
+      statuses.vulnerable = { remaining: duration, power: bonus, skillId: spec.skillId || 'drone' };
+      return { ok: true, action: 'apply' };
+    }
+    existing.power = Math.max(existing.power || 0, bonus);
+    existing.remaining = Math.max(existing.remaining, duration);
+    return { ok: true, action: 'refresh' };
+  }
+
+  if (type === 'frostbite') {
+    const infiniteStacks = Boolean(spec.infiniteStacks);
+    const gemStacks = Math.floor(state?.metaStats?.specialGems?.freezeBurnStacks || 0);
+    const maxStacks = infiniteStacks
+      ? 999
+      : Math.max(STATUS_LIMITS.defaultFrostbiteMaxStacks, gemStacks, finite(spec.maxStacks) ? spec.maxStacks : 0);
+    const addStacks = Math.max(1, Math.floor(finite(spec.stacks) ? spec.stacks : 1));
+    const perStackAmp = finite(spec.perStackAmp) ? spec.perStackAmp : 0.03;
+    const frostburnDps = finite(spec.frostburnDps) ? spec.frostburnDps : 0;
+
+    if (!existing) {
+      statuses.frostbite = {
+        remaining: duration,
+        stacks: Math.min(maxStacks, addStacks),
+        maxStacks,
+        perStackAmp,
+        dps: frostburnDps,
+        tickTimer: 0,
+        skillId: spec.skillId || 'dry_ice',
+      };
+      return { ok: true, action: 'apply' };
+    }
+    existing.maxStacks = Math.max(existing.maxStacks || maxStacks, maxStacks);
+    existing.stacks = Math.min(existing.maxStacks, (existing.stacks || 1) + addStacks);
+    existing.remaining = Math.max(existing.remaining, duration);
+    existing.perStackAmp = Math.max(existing.perStackAmp || 0.03, perStackAmp);
+    existing.dps = Math.max(existing.dps || 0, frostburnDps);
+    return { ok: true, action: 'refresh' };
+  }
+
+  return { ok: false, reason: 'invalid' };
+}
+
+/**
+ * Applies an uncapped True %HP DoT source (风百, 温百, 电百, 激百, 燃油Lv26, 焦土策略, 核爆余烬).
+ * Respects elemental immunity of that damageType (e.g., Element Breaker immune to all 5 elements,
+ * Flame Overlord immune to Fire & Ice), while allowing Electric/Wind/Energy %HP DoTs even on
+ * Fire-burn-immune bosses like Abyssal Leviathan!
+ */
+export function applyPercentDot(state, enemy, { sourceKey, damageType = 'fire', pctPerSec, duration, skillId }) {
+  if (!enemy || isDead(enemy) || enemy.burrowed) return false;
+  if (!finite(pctPerSec) || pctPerSec <= 0 || !finite(duration) || duration <= EPS) return false;
+
+  const def = getDef(enemy);
+  if ((enemy.hitShield || 0) > 0 && def?.special?.hitShieldDebuffImmune) return false;
+
+  const type = DAMAGE_TYPES.includes(damageType) ? damageType : 'fire';
+  // True %HP DoTs respect elemental immunity (e.g. Flame Overlord fire:0, Elem Breaker all elem:0)
+  // while still working on burn-status-immune Frost Beast (fire:3.0) and Chaos Maker (fire:0.7)!
+  if (resolveElementResist(def, type, false, false) <= 0) return false;
+
+  const durScale = statusDurationScale(enemy, type === 'fire' ? 'burn' : 'slow', state);
+  const scaledDur = clamp(duration * durScale, 0.25, STATUS_LIMITS.maxDuration);
+  const statuses = ensureStatuses(enemy);
+
+  if (!statuses.burn) {
+    statuses.burn = {
+      remaining: scaledDur,
+      dps: 0,
+      antiHealPct: type === 'fire' ? 0.75 : 0,
+      isSulfur: false,
+      skillId: skillId || sourceKey || 'burn',
+      tickTimer: 0,
+      pctSources: {},
+    };
+  }
+  if (!statuses.burn.pctSources || typeof statuses.burn.pctSources !== 'object') {
+    statuses.burn.pctSources = {};
+  }
+  const key = sourceKey || `${skillId || 'dot'}_${type}`;
+  const prev = statuses.burn.pctSources[key];
+  statuses.burn.pctSources[key] = {
+    pctPerSec: Math.max(prev?.pctPerSec || 0, pctPerSec),
+    remaining: Math.max(prev?.remaining || 0, scaledDur),
+    damageType: type,
+    skillId: skillId || prev?.skillId || 'burn',
+  };
+  statuses.burn.remaining = Math.max(statuses.burn.remaining || 0, scaledDur);
+  return true;
+}
+
+function readStatus(enemy, type) {
+  const s = enemy?.statuses;
+  if (!s) return null;
+  if (Array.isArray(s)) {
+    for (const item of s) {
+      if (item && item.type === type && item.remaining > 0) return item;
+    }
+    return null;
+  }
+  const entry = s[type];
+  return entry && entry.remaining > 0 ? entry : null;
+}
+
+export function isFrozen(enemy) {
+  return Boolean(readStatus(enemy, 'freeze'));
+}
+
+export function isParalyzed(enemy) {
+  return Boolean(readStatus(enemy, 'paralyze'));
+}
+
+export function isStunned(enemy) {
+  return Boolean(readStatus(enemy, 'stun'));
+}
+
+export function isIncapacitated(enemy) {
+  return isFrozen(enemy) || isParalyzed(enemy) || isStunned(enemy);
+}
+
+export function isBurning(enemy) {
+  return Boolean(readStatus(enemy, 'burn'));
+}
+
+export function isFrostbitten(enemy) {
+  const fb = readStatus(enemy, 'frostbite');
+  return Boolean((fb && (fb.stacks || 0) > 0) || readStatus(enemy, 'freeze'));
+}
+
+export function hasAnyDebuff(enemy) {
+  for (const key of STATUS_TYPES) {
+    if (readStatus(enemy, key)) return true;
+  }
+  return false;
+}
+
+export function getSpeedFactor(enemy) {
+  if (!enemy || isDead(enemy)) return 0;
+  if (isIncapacitated(enemy)) return 0;
+  const slow = readStatus(enemy, 'slow');
+  if (slow && finite(slow.power)) {
+    return clamp(slow.power, STATUS_LIMITS.minSlow, 1);
+  }
+  return 1;
+}
+
+export function getDamageTakenFactor(enemy, damageType = 'physical') {
+  let factor = 1.0;
+  const vuln = readStatus(enemy, 'vulnerable');
+  if (vuln && finite(vuln.power)) {
+    factor *= 1 + vuln.power;
+  }
+  const fb = readStatus(enemy, 'frostbite');
+  if (fb && (fb.stacks || 0) > 0) {
+    const perStack = finite(fb.perStackAmp) ? fb.perStackAmp : 0.03;
+    const iceExtra = damageType === 'ice' ? 0.02 : 0;
+    factor *= 1 + fb.stacks * (perStack + iceExtra);
   }
   return factor;
 }
 
-/** True only for a living enemy with a stun that still has time left. */
-export function isStunned(enemy) {
-  if (!enemy || typeof enemy !== 'object' || isDead(enemy)) return false;
-  const list = enemy.statuses;
-  if (!Array.isArray(list)) return false;
-  return list.some(status => status && status.type === 'stun' && status.remaining > 0);
+/**
+ * Returns remaining heal ratio (e.g. 0.25 when burning = -75% heal suppression, 0.20 with Sulfur Flame).
+ */
+export function getHealMultiplier(enemy) {
+  const burn = readStatus(enemy, 'burn');
+  if (burn) {
+    const def = getDef(enemy);
+    const antiHeal = Math.max(
+      burn.antiHealPct || 0,
+      def?.special?.burnAntiHeal || 0
+    );
+    if (antiHeal > 0) return clamp(1 - antiHeal, 0.05, 1);
+  }
+  return 1;
 }
 
 /**
- * Damage taken multiplier from brittle. 1 means no bonus.
- * Apply once in damageEnemy before the armor reduction.
+ * Advances all status durations and ticks Burn / True %HP / Frostburn DoTs.
  */
-export function getDamageTakenFactor(enemy) {
-  if (!enemy || typeof enemy !== 'object' || isDead(enemy)) return 1;
-  const list = enemy.statuses;
-  if (!Array.isArray(list)) return 1;
-  let bonus = 0;
-  for (const status of list) {
-    if (!status || status.type !== 'brittle' || !(status.remaining > 0) || !finite(status.power)) continue;
-    bonus += Math.max(0, status.power);
-  }
-  return 1 + Math.min(STATUS_LIMITS.maxBrittle, bonus);
-}
-
-function dotDps(status) {
-  if (!status || !finite(status.power) || status.power <= 0) return 0;
-  if (status.type === 'burn') return clamp(status.power, 0, STATUS_LIMITS.maxBurnDps);
-  if (status.type === 'poison') {
-    const stacks = clamp(finite(status.stacks) ? status.stacks : 1, 1, STATUS_LIMITS.maxPoisonStacks);
-    return clamp(status.power, 0, STATUS_LIMITS.maxPoisonDps) * stacks;
-  }
-  return 0;
-}
-
-function emitStatus(state, enemy, status, action, damage) {
-  if (!state || !Array.isArray(state.events)) return;
-  const data = {
-    action,
-    statusType: status.type,
-    enemyId: enemy.id ?? null,
-    sourceId: status.sourceId ?? null,
-    power: status.power,
-    stacks: finite(status.stacks) ? status.stacks : 1,
-    remaining: Math.max(0, finite(status.remaining) ? status.remaining : 0)
-  };
-  if (finite(enemy.x)) data.x = enemy.x;
-  if (finite(enemy.y)) data.y = enemy.y;
-  if (finite(damage) && damage > 0) data.damage = damage;
-  emit(state, 'status', data);
-}
-
-function flushNotify(state, enemy, status) {
-  const action = takeNotify(status);
-  if (action) emitStatus(state, enemy, status, action);
-}
-
-function drainUnpaid(status) {
-  const tick = STATUS_LIMITS.dotTick;
-  if (!finite(status.tickTimer) || status.tickTimer < 0) status.tickTimer = 0;
-  // Discard whole unpaid ticks. Keeping only the phase stops a later callback
-  // from bursting damage for time that was never paid.
-  status.tickTimer %= tick;
-  if (status.remaining <= EPS) status.tickTimer = 0;
-}
-
-function damageOptions(status) {
-  const type = status.type;
-  const options = {sourceId: status.sourceId ?? null, type, crit: false, dot: true};
-  if (type === 'burn' || type === 'poison') options.towerType = type;
-  return options;
-}
-
-function payDot(state, enemy, status, dps, damageCallback) {
-  const tick = STATUS_LIMITS.dotTick;
-  let guard = 0;
-  while (status.tickTimer >= tick - 1e-8 && !isDead(enemy) && guard++ < 160) {
-    // The cadence tolerance may pay a tick a fraction before the boundary.
-    // Keep the remainder non-negative so every live frame is saveable.
-    status.tickTimer = Math.max(0, status.tickTimer - tick);
-    damageCallback(state, enemy, dps * tick, damageOptions(status));
-  }
-  // Leftover below one tick is paid only when the effect ends, so totals match
-  // dps * duration without a large-step burst after death.
-  if (!isDead(enemy) && status.remaining <= EPS && status.tickTimer > EPS && status.tickTimer < tick + EPS) {
-    const partial = status.tickTimer;
-    status.tickTimer = 0;
-    damageCallback(state, enemy, dps * partial, damageOptions(status));
-  }
-  if (isDead(enemy) || status.remaining <= EPS) status.tickTimer = 0;
-}
-
-function advanceClock(status, dt) {
-  const starting = finite(status.remaining) ? Math.max(0, status.remaining) : 0;
-  const budget = Math.min(dt, starting);
-  let remaining = starting - dt;
-  if (!(remaining > EPS)) remaining = 0;
-  status.remaining = remaining;
-  return budget;
-}
-
-function applyDot(state, enemy, status, dt, damageCallback) {
-  const budget = advanceClock(status, dt);
-  if (!finite(status.tickTimer) || status.tickTimer < 0) status.tickTimer = 0;
-  if (status.tickTimer > STATUS_LIMITS.maxDuration) status.tickTimer = STATUS_LIMITS.maxDuration;
-  status.tickTimer += budget;
-  const dps = dotDps(status);
-  const canDamage = dps > 0 && typeof damageCallback === 'function' && !isDead(enemy);
-  if (!canDamage) {
-    drainUnpaid(status);
-    return;
-  }
-  payDot(state, enemy, status, dps, damageCallback);
-}
-
-function expireStatuses(state, enemy, processing) {
-  const keep = [];
-  const seen = new Set();
-  for (const status of enemy.statuses) {
-    if (!status || typeof status !== 'object') continue;
-    if (!TYPES.has(status.type)) {
-      keep.push(status);
-      continue;
-    }
-    if (seen.has(status.type)) continue;
-    seen.add(status.type);
-    if (finite(status.remaining) && status.remaining > EPS) {
-      keep.push(status);
-      continue;
-    }
-    status.remaining = 0;
-    if (processing.includes(status)) emitStatus(state, enemy, status, 'expire');
-  }
-  enemy.statuses = keep;
-}
-
-function simulating(state) {
-  if (state.paused === true || state.hiddenPaused === true) return false;
-  if (typeof state.phase === 'string' && state.phase !== 'playing') return false;
-  return true;
-}
-
-/**
- * Advance every enemy's statuses by dt simulation seconds.
- * damageCallback(state, enemy, amount, options) matches damageEnemy.
- * Safe to omit the callback when only timers should move.
- */
-let statusDepth = 0;
-
 export function updateStatuses(state, dt, damageCallback) {
-  if (!state || !Array.isArray(state.enemies)) return;
-  if (!simulating(state)) return;
-  if (!finite(dt) || dt < 0) return;
-  if (statusDepth > 0) return;
-  statusDepth += 1;
-  try {
-    const enemies = state.enemies.slice();
-    for (const enemy of enemies) {
-      if (!enemy || typeof enemy !== 'object' || !Array.isArray(enemy.statuses)) continue;
-      if (enemy.statuses.length === 0) continue;
-      enemy.statuses = collapse(enemy.statuses);
-      const processing = enemy.statuses.slice();
-      for (const status of processing) flushNotify(state, enemy, status);
-      if (dt > 0) {
-        for (const type of ['burn', 'poison']) {
-          const status = processing.find(item => item.type === type);
-          if (status) applyDot(state, enemy, status, dt, damageCallback);
-        }
-        for (const status of processing) {
-          if (!TYPES.has(status.type) || DOT_TYPES.has(status.type)) continue;
-          if (!finite(status.remaining)) {
-            status.remaining = 0;
+  if (!state || !Array.isArray(state.enemies) || !finite(dt) || dt <= 0) return;
+  if (state.paused || state.hiddenPaused) return;
+  if (typeof state.phase === 'string' && state.phase !== 'playing') return;
+
+  for (const enemy of state.enemies) {
+    if (!enemy || isDead(enemy)) continue;
+    const statuses = ensureStatuses(enemy);
+    const def = getDef(enemy);
+
+    // 1. Burn + Uncapped True %HP Burn ticks
+    if (statuses.burn) {
+      const b = statuses.burn;
+      b.remaining -= dt;
+      b.tickTimer = (b.tickTimer || 0) + dt;
+
+      // Update pctSource durations
+      let maxPctRem = 0;
+      const pctSources = b.pctSources && typeof b.pctSources === 'object' ? b.pctSources : null;
+      if (pctSources) {
+        for (const [key, src] of Object.entries(pctSources)) {
+          if (!src || src.remaining <= 0) {
+            delete pctSources[key];
             continue;
           }
-          advanceClock(status, dt);
+          src.remaining -= dt;
+          if (src.remaining > maxPctRem) maxPctRem = src.remaining;
         }
       }
-      expireStatuses(state, enemy, processing);
+
+      if (b.tickTimer >= STATUS_LIMITS.dotTick || b.remaining <= EPS) {
+        const paySec = Math.min(b.tickTimer, STATUS_LIMITS.dotTick * 2);
+        b.tickTimer = Math.max(0, b.tickTimer - paySec);
+
+        if (paySec > EPS && typeof damageCallback === 'function') {
+          // Standard ATK-based Fire Burn
+          if ((b.dps || 0) > 0 && !isDead(enemy)) {
+            const burnMult = def?.special?.burnMult || 1.0;
+            const amount = b.dps * paySec * burnMult;
+            damageCallback(state, enemy, amount, {
+              damageType: 'fire',
+              skillId: b.skillId || 'fuel_bomb',
+              isDot: true,
+              noCrit: true,
+              hitsAir: true,
+            });
+          }
+
+          // Uncapped True %HP DoT sources (Fuel Lv.26, Wind/Thermo/Elec/Laser %HP gems, Scorched Earth, Fallout)
+          if (pctSources && !isDead(enemy)) {
+            for (const [key, src] of Object.entries(pctSources)) {
+              if (!src || !(src.pctPerSec > 0)) continue;
+              const pctAmt = enemy.maxHp * src.pctPerSec * paySec;
+              if (pctAmt > 0 && !isDead(enemy)) {
+                damageCallback(state, enemy, pctAmt, {
+                  damageType: src.damageType || 'fire',
+                  skillId: src.skillId || b.skillId || 'fuel_bomb',
+                  isDot: true,
+                  trueDamage: true,
+                  isPercentHp: true,
+                  noCrit: true,
+                  hitsAir: true,
+                });
+              }
+              if (src.remaining <= EPS) delete pctSources[key];
+            }
+          }
+        }
+      }
+
+      const hasLivePct = pctSources && Object.keys(pctSources).length > 0;
+      if (b.remaining <= EPS && !hasLivePct) {
+        statuses.burn = null;
+      } else if (hasLivePct && b.remaining <= EPS) {
+        b.remaining = maxPctRem;
+        b.dps = 0;
+      }
     }
-  } finally {
-    statusDepth -= 1;
+
+    if (isDead(enemy)) continue;
+
+    if (enemy.bossCcImmuneTimer > 0) {
+      enemy.bossCcImmuneTimer = Math.max(0, enemy.bossCcImmuneTimer - dt);
+    }
+
+    // 2. Freeze (and Ice Storm Lv.31 Glacial Shatter on expiry)
+    if (statuses.freeze) {
+      statuses.freeze.remaining -= dt;
+      if (statuses.freeze.remaining <= EPS) {
+        const shatterPct = statuses.freeze.shatterPctHp || 0;
+        const skillId = statuses.freeze.skillId || 'ice_storm';
+        statuses.freeze = null;
+        if (enemy.isBoss) enemy.bossCcImmuneTimer = 3.0;
+        if (shatterPct > 0 && typeof damageCallback === 'function' && !isDead(enemy)) {
+          damageCallback(state, enemy, enemy.maxHp * shatterPct, {
+            damageType: 'ice',
+            skillId,
+            isDot: true,
+            trueDamage: true,
+            isPercentHp: true,
+            noCrit: true,
+            hitsAir: true,
+          });
+        }
+      }
+    }
+
+    if (isDead(enemy)) continue;
+
+    // 3. Frostbite (stacking amp + optional Frostburn gem DoT)
+    if (statuses.frostbite) {
+      const fb = statuses.frostbite;
+      fb.remaining -= dt;
+      if ((fb.dps || 0) > 0) {
+        fb.tickTimer = (fb.tickTimer || 0) + dt;
+        if (fb.tickTimer >= STATUS_LIMITS.dotTick || fb.remaining <= EPS) {
+          const paySec = Math.min(fb.tickTimer, STATUS_LIMITS.dotTick * 2);
+          fb.tickTimer = Math.max(0, fb.tickTimer - paySec);
+          if (paySec > EPS && typeof damageCallback === 'function' && !isDead(enemy)) {
+            damageCallback(state, enemy, fb.dps * (fb.stacks || 1) * paySec, {
+              damageType: 'ice',
+              skillId: fb.skillId || 'dry_ice',
+              isDot: true,
+              noCrit: true,
+              hitsAir: true,
+            });
+          }
+        }
+      }
+      if (fb.remaining <= EPS) {
+        statuses.frostbite = null;
+      }
+    }
+
+    if (isDead(enemy)) continue;
+
+    // 4. Slow, Paralyze, Stun, Vulnerable countdown
+    for (const key of ['slow', 'paralyze', 'stun', 'vulnerable']) {
+      if (statuses[key]) {
+        statuses[key].remaining -= dt;
+        if (statuses[key].remaining <= EPS) {
+          statuses[key] = null;
+          if (enemy.isBoss && (key === 'paralyze' || key === 'stun')) {
+            enemy.bossCcImmuneTimer = 3.0;
+          }
+        }
+      }
+    }
   }
 }

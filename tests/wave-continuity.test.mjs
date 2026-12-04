@@ -1,27 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRun, simulate, takeEvents } from '../src/engine.js';
-import { chooseDraft } from '../src/systems/drafts.js';
-import { getHeroStats, isAutoSkill } from '../src/systems/hero.js';
+import { getStagePhases } from '../src/data/expeditions.js';
+import { chooseDraft, claimEliteRoulette } from '../src/systems/drafts.js';
+import { getGunStats } from '../src/systems/hero.js';
 import { updateWaves, getWaveInfo } from '../src/systems/waves.js';
 
-test('stage_1 waves overlap continuously with dramatic early-to-late escalation over ~49 waves', () => {
+test('stage_1 clears all 20 waves with smooth continuity, elite roulettes, and early-to-late power escalation', () => {
   const state = createRun({ expedition: 'stage_1', seed: 101, difficulty: 'normal', runId: 'continuity-s1' });
   let maxEmptyRun = 0;
   let emptyRun = 0;
-  let sawOverlapAtWave2 = false;
-  let prevWave = 0;
+  let roulettesClaimed = 0;
   let earlySnap = null;
   let lateSnap = null;
 
-  const prio = ['volley', 'cadence', 'napalm', 'cryo_barrage', 'split_shot', 'armored_car', 'orbital_beam', 'ricochet', 'strike', 'focus', 'overclock'];
-  for (let stepIdx = 0; stepIdx < 5000 && state.phase !== 'victory' && state.phase !== 'defeat'; stepIdx++) {
+  const prio = [
+    'gun_volley', 'gun_burst', 'gun_dmg_amp', 'gun_split_2', 'gun_explosive',
+    'learn_thermobaric', 'learn_electro_pierce', 'learn_dry_ice', 'learn_fuel_bomb',
+    'thermo_blast_dmg', 'elec_split', 'dry_ice_burst',
+  ];
+  for (let stepIdx = 0; stepIdx < 4000 && state.phase !== 'victory' && state.phase !== 'defeat'; stepIdx++) {
+    if (state.eliteRoulette && !state.eliteRoulette.resolved) {
+      assert.equal(claimEliteRoulette(state).ok, true);
+      roulettesClaimed += 1;
+    }
     if (state.phase === 'draft') {
       const opts = state.draft.options;
       let pick = 0;
       let best = 999;
       opts.forEach((o, idx) => {
-        const p = prio.indexOf(o.upgradeId);
+        const p = prio.indexOf(o.id);
         if (p >= 0 && p < best) { best = p; pick = idx; }
       });
       chooseDraft(state, pick);
@@ -29,11 +37,7 @@ test('stage_1 waves overlap continuously with dramatic early-to-late escalation 
     simulate(state, 0.1);
     takeEvents(state);
     const living = state.enemies.filter((e) => !e.dead && e.hp > 0);
-    if (state.wave === 2 && prevWave === 1 && living.length > 0) {
-      sawOverlapAtWave2 = true;
-    }
-    prevWave = state.wave;
-    if (state.time >= 1.0 && state.phase === 'playing' && !state.director.done) {
+    if (state.time >= 1.5 && state.phase === 'playing' && !state.director.done) {
       if (living.length === 0) {
         emptyRun += 0.1;
         if (emptyRun > maxEmptyRun) maxEmptyRun = emptyRun;
@@ -41,78 +45,86 @@ test('stage_1 waves overlap continuously with dramatic early-to-late escalation 
         emptyRun = 0;
       }
     }
-    if (!earlySnap && state.time >= 3.5 && living.length > 0) {
-      const st = getHeroStats(state.slots[2].unit, state);
+    if (!earlySnap && state.wave.current <= 2 && state.time >= 2.5 && living.length > 0) {
+      const gs = getGunStats(state);
       earlySnap = {
-        avgHp: living.reduce((a, e) => a + e.maxHp, 0) / living.length,
-        avgSpeed: living.reduce((a, e) => a + e.speed, 0) / living.length,
-        bulletsPerSec: (1 + (st.multishot || 0)) / st.interval,
+        maxEnemyHp: Math.max(...living.map((e) => e.maxHp)),
+        bulletsPerCycle: gs.volleyCount * gs.burstCount,
       };
     }
-    if (!lateSnap && state.wave >= 44 && living.length > 0) {
-      const hero = state.slots[2].unit;
-      const st = getHeroStats(hero, state);
-      const skills = Object.entries(hero.upgrades || {}).filter(([k, v]) => isAutoSkill(k) && v > 0).length;
+    if (!lateSnap && state.wave.current >= 18 && living.length > 0) {
+      const gs = getGunStats(state);
       lateSnap = {
-        avgHp: living.reduce((a, e) => a + e.maxHp, 0) / living.length,
-        avgSpeed: living.reduce((a, e) => a + e.speed, 0) / living.length,
-        bulletsPerSec: (1 + (st.multishot || 0)) / st.interval,
-        skills,
+        maxEnemyHp: Math.max(...living.map((e) => e.maxHp)),
+        bulletsPerCycle: gs.volleyCount * gs.burstCount,
+        skills: state.learnedSkills.length,
       };
     }
   }
 
-  assert.equal(state.phase, 'victory', 'Stage 1 should clear cleanly');
-  assert.equal(sawOverlapAtWave2, true, 'Wave 2 must start spawning while Wave 1 zombies are still alive on the field');
-  assert.ok(state.wave >= 48, `Expected ~30% expanded wave count (>=48), got ${state.wave}`);
-  assert.ok(maxEmptyRun <= 0.6, `Expected near-zero dead gaps between waves, saw ${maxEmptyRun.toFixed(2)}s empty road`);
+  assert.equal(state.phase, 'victory', 'Stage 1 should clear cleanly on 0-meta profile');
+  assert.equal(state.wave.current, 20, 'Stage 1 reaches Wave 20');
+  assert.equal(state.wave.cleared, 20, 'All 20 waves cleared');
+  assert.ok(roulettesClaimed >= 1, `Expected Elite Supply Roulettes on W5/10/15, claimed ${roulettesClaimed}`);
+  assert.ok(maxEmptyRun <= 3.0, `Expected crisp wave cadence without long dead gaps, saw ${maxEmptyRun.toFixed(2)}s`);
   assert.ok(earlySnap && lateSnap, 'Both early and late snapshots captured');
-  assert.ok(lateSnap.avgHp >= earlySnap.avgHp * 8, `Late zombie HP should scale dramatically (${earlySnap.avgHp.toFixed(1)} -> ${lateSnap.avgHp.toFixed(1)})`);
-  assert.ok(lateSnap.avgSpeed > earlySnap.avgSpeed * 1.25, `Late zombie tempo should accelerate (${earlySnap.avgSpeed.toFixed(1)} -> ${lateSnap.avgSpeed.toFixed(1)})`);
-  assert.ok(lateSnap.bulletsPerSec >= earlySnap.bulletsPerSec * 5, `Late gunfire should explode vs slow opening (${earlySnap.bulletsPerSec.toFixed(2)} -> ${lateSnap.bulletsPerSec.toFixed(2)}/s)`);
-  assert.ok(lateSnap.skills >= 4, `Late build unlocks multiple Auto Skills (${lateSnap.skills})`);
+  assert.ok(lateSnap.maxEnemyHp > earlySnap.maxEnemyHp, `Late wave HP escalates (${earlySnap.maxEnemyHp} -> ${lateSnap.maxEnemyHp})`);
+  assert.ok(lateSnap.skills >= 2, `Late build unlocks multiple Active Skills (${lateSnap.skills})`);
+  assert.ok(state.skillDamage.gun > 0, 'Gun dealt meaningful damage');
 });
 
 test('early wave pull-in immediately spawns the next wave when the player shreds the current wave fast', () => {
   const state = createRun({ expedition: 'stage_1', seed: 202, difficulty: 'normal', runId: 'early-pull' });
-  // Advance past Wave 1 start (0.5s) and Wave 2 start (6.0s)
+  const phases = getStagePhases(1);
   state.nextDraftXp = 1e9;
-  simulate(state, 6.5);
-  assert.equal(state.wave, 2);
+  // Advance past Wave 1 (0.5s) and Wave 2 start (phases[1].from = 10.5s)
+  simulate(state, phases[1].from + 0.5);
+  assert.equal(state.wave.current, 2);
 
-  // Simulate high-DPS player clearing almost all Wave 2 zombies and draining queue to 1
+  // Simulate high-DPS player clearing almost all Wave 2 zombies and draining queue
   const living = state.enemies.filter((e) => !e.dead);
   for (let i = 2; i < living.length; i++) {
     living[i].dead = true;
     living[i].hp = 0;
   }
-  state.director.queue = state.director.queue.slice(0, 1);
+  state.director.queue = [];
 
-  // Advance past EARLY_PULL_MIN_AGE (2.2s after wave 2 started at 6.0s -> t = 8.5s, well before scheduled 14.0s!)
-  state.time = 8.5;
+  // Advance past EARLY_PULL_THIN_AGE (3.2s after wave 2 started at 10.5s -> t = 14.2s, well before scheduled 20.5s!)
+  state.time = phases[1].from + 3.7;
   updateWaves(state, 0);
 
-  assert.equal(state.wave, 3, 'Wave 3 should be pulled in early at t=8.5s while Wave 2 still has living zombies');
+  assert.equal(state.wave.current, 3, 'Wave 3 should be pulled in early while Wave 2 is thinning');
   assert.ok(state.systems.waves.timeShift > 4, `Expected positive timeShift, got ${state.systems.waves.timeShift}`);
   const info = getWaveInfo(state);
-  assert.ok(info.living >= 2, 'Previous wave zombies and newly spawned Wave 3 zombies coexist on screen');
-  assert.ok(info.nextIn > 0 && info.nextIn <= 8.5, `Subsequent wave cadence stays smooth: nextIn=${info.nextIn}`);
+  assert.ok(info.remaining >= 4, 'Wave 3 queued/spawned enemies alongside remaining Wave 2');
 });
 
-test('early wave pull-in keeps a brief boss approach lead before pulling a boss wave', () => {
+test('early wave pull-in keeps a brief boss approach lead before pulling a Wave 20 boss wave', () => {
   const state = createRun({ expedition: 'stage_5', seed: 303, difficulty: 'normal', runId: 'early-boss-lead' });
+  const phases = getStagePhases(5);
+  const w19 = phases[18];
+  const w20 = phases[19];
+  assert.equal(w20.isBossWave, true);
+
   state.nextDraftXp = 1e9;
-  // Jump to wave right before the vanguard boss at 154s
-  state.time = 150.5;
+  // Advance cleanly into Wave 19 (just before Wave 20 Boss)
+  state.director.nextWave = 18;
+  state.time = w19.from + 0.1;
   updateWaves(state, 0);
-  const bossWaveBefore = state.wave;
+  assert.equal(state.wave.current, 19);
+
+  // Wipe Wave 19 quickly (waveAge >= EARLY_PULL_CLEAR_AGE = 1.2s, while w20.from is still ~8s away)
   state.enemies = [];
   state.director.queue = [];
-  // Set waveStartedAt to 146 and time to 148.5 -> wait to 154 is 5.5s
-  state.systems.waves.waveStartedAt = 146;
-  state.time = 148.5;
+  state.time = w19.from + 2.0;
   updateWaves(state, 0);
-  const info = getWaveInfo(state);
-  assert.equal(state.wave, bossWaveBefore, 'Boss wave should not insta-spawn without warning lead');
-  assert.ok(info.nextIn > 1.0 && info.nextIn <= 1.6, `Boss wave pulled to crisp ~1.5s warning lead, got ${info.nextIn}`);
+
+  const nextStart = w20.from - state.systems.waves.timeShift;
+  const lead = nextStart - state.time;
+  assert.equal(state.wave.current, 19, 'Boss wave should not insta-spawn without warning lead');
+  assert.ok(lead >= 1.2 && lead <= 1.6, `Boss wave pulled to crisp ~1.4s warning lead, got ${lead.toFixed(2)}s`);
+  // On the very next tick inside the 2.0s warning window, boss_warning fires before Wave 20 starts
+  updateWaves(state, 0);
+  assert.equal(state.wave.current, 19);
+  assert.equal(state.events.some(e => e.type === 'boss_warning'), true, 'boss_warning emitted during lead');
 });

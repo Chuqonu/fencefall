@@ -1,36 +1,40 @@
-import {superweaponCooldown} from '../systems/combat.js';
-import {ARENA, DIFFICULTIES, slotGeometry} from '../shared.js';
-import {bossApproaching, getWaveInfo} from '../systems/waves.js';
-import {ENEMIES} from '../data/enemies.js';
-import {EXPEDITIONS, stageNumber} from '../data/expeditions.js';
-import {catalogIcon, navIcon} from './icons.js';
-import {formatNumber, localize} from '../i18n.js';
+/**
+ * Fencefall v6 (1:1 《向僵尸开炮》) — App Shell & In-Battle HUD.
+ *
+ * - Non-battle screens: Slim Top App Bar (Commander Lv, Power, Coins/Diamonds/Keys,
+ *   Sound, ZH/EN, Settings) + Sticky 5-Tab Bottom Navigation (`战斗/装备/技能/防线/图鉴`).
+ * - Battle screen:
+ *   - Compact Top Bar: Stage #N, Wave X/20, Enemies Remaining, Wall HP + Immunity (`🛡️×N`),
+ *     Speed toggle (`1×/2×/3×`), Pause, Menu + Run XP Bar (`Lv.X`).
+ *   - Top Boss HP Banner (Wave 20 Boss): Boss icon, Name, Tier, Multi-segment HP bar (`×N`),
+ *     and live Weakness / Immunity badges.
+ *   - Bottom 5-Slot Live Skill Bar: Slot 0 Gun (mag/reload/element/aim) + 4 Active Skills
+ *     with conic-gradient cooldown sweep rings & rank badges.
+ *   - Canvas pointer down/move/up Manual Aim (`控枪`) wired directly to `manualAim`.
+ */
+import {ARENA, MAX_ACTIVE_SKILLS, WAVES_PER_STAGE, slotGeometry} from '../shared.js';
+import {ENEMIES, getEnemyResists, getEnemyWeaknesses} from '../data/enemies.js';
+import {SKILLS, getCard} from '../data/skills.js';
+import {getStageSpec, stageNumber} from '../data/expeditions.js';
+import {computeMetaStats} from '../systems/progression.js';
+import {catalogIcon, currencyIcon, navIcon} from './icons.js';
+import {formatNum, localize, t as translate} from '../i18n.js';
 
-const SPEEDS = [1, 1.5, 3, 10];
-const SCREEN_NAMES = ['menu', 'battle', 'armory', 'codex', 'settings', 'howto', 'results'];
+const CYCLE_SPEEDS = [1, 2, 3];
+const SCREEN_NAMES = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
+
 const BOTTOM_TABS = Object.freeze([
   {name: 'menu', icon: 'battle', labelKey: 'tabBattle'},
   {name: 'armory', icon: 'armory', labelKey: 'tabArmory'},
+  {name: 'skills', icon: 'skills', labelKey: 'tabSkills'},
+  {name: 'bastion', icon: 'bastion', labelKey: 'tabBastion'},
   {name: 'codex', icon: 'codex', labelKey: 'tabCodex'},
-  {name: 'settings', icon: 'settings', labelKey: 'tabSettings'},
-]);
-const ARSENAL_SPECS = Object.freeze([
-  {id: 'napalm', labelKey: 'arsenalNapalm', accent: '#ff6c30'},
-  {id: 'armored_car', labelKey: 'arsenalCar', accent: '#f0cb72'},
-  {id: 'cryo_barrage', labelKey: 'arsenalCryo', accent: '#7ce8ff'},
-  {id: 'orbital_beam', labelKey: 'arsenalBeam', accent: '#54f0ff'},
-  {id: 'ricochet', labelKey: 'arsenalEm', accent: '#ffe14a'},
 ]);
 
-/**
- * Mobile-first App Shell & Live Battle HUD (Fencefall v5).
- * - Non-battle screens use a slim Top App Bar + Sticky 4-Tab Bottom Navigation Bar.
- * - Battle screen uses an unobstructed full-height HD vector canvas, slim translucent
- *   Top Status/XP strip, floating Auto-Skill cooldown strip, and thumb-zone Bottom
- *   Control Dock (Pause/Resume · 1× 1.5× 3× 10× · Menu).
- * - Solo Wall Gunner is permanently anchored on the central platform; tapping the Gunner
- *   toggles the Gunner Stats & Targeting Priority bottom sheet.
- */
+const BOSS_BAR_COLORS = Object.freeze([
+  '#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', '#06b6d4', '#8b5cf6', '#ec4899',
+]);
+
 export function mountShell(root, api) {
   if (!root || typeof root.appendChild !== 'function') {
     throw new Error('mountShell requires a root element');
@@ -40,220 +44,324 @@ export function mountShell(root, api) {
   }
 
   const doc = root.ownerDocument || globalThis.document;
-  const shell = el('div', {class: 'shell', 'data-testid': 'shell-root'});
+  const shell = el(doc, 'div', {class: 'shell', 'data-testid': 'shell-root'});
 
-  // --- Non-battle Top App Bar ---
-  const topbar = el('header', {class: 'topbar'});
-  const brand = el('div', {class: 'brand'});
-  const brandCrest = el('span', {class: 'brand-crest', 'aria-hidden': 'true'}, [navIcon(doc, 'shield', 18)]);
-  const title = el('h1', {class: 'brand-title', 'data-testid': 'title'});
-  const subtitle = el('p', {class: 'brand-sub muted', 'data-testid': 'subtitle'});
-  const brandCopy = el('div', {class: 'brand-copy'}, [title, subtitle]);
-  brand.append(brandCrest, brandCopy);
+  // =========================================================================
+  // 1. NON-BATTLE TOP APP BAR
+  // =========================================================================
+  const topbar = el(doc, 'header', {class: 'topbar', 'data-testid': 'topbar'});
+  const cmdLvNode = el(doc, 'span', {class: 'top-cmd-lv', 'data-testid': 'topbar-cmd-lv', text: 'Lv.1'});
+  const powerValNode = el(doc, 'strong', {class: 'top-power-val', 'data-testid': 'topbar-power', text: '0'});
+  const brand = el(doc, 'div', {class: 'brand'}, [
+    el(doc, 'span', {class: 'brand-crest', 'aria-hidden': 'true'}, [navIcon(doc, 'shield', 18)]),
+    el(doc, 'div', {class: 'brand-copy'}, [
+      el(doc, 'div', {class: 'brand-title-row'}, [
+        el(doc, 'h1', {class: 'brand-title', 'data-testid': 'title'}),
+        cmdLvNode,
+      ]),
+      el(doc, 'span', {class: 'top-power-chip'}, [
+        navIcon(doc, 'power', 12),
+        powerValNode,
+      ]),
+    ]),
+  ]);
+  const titleNode = brand.querySelector('[data-testid="title"]');
 
-  const coinValueNode = el('strong', {class: 'top-coin-val', 'data-testid': 'topbar-currency-value'});
-  const coinChip = el('span', {class: 'top-coin', 'data-testid': 'topbar-currency'}, [
-    navIcon(doc, 'coin', 16),
-    coinValueNode
+  const coinVal = el(doc, 'strong', {'data-testid': 'topbar-currency-value'});
+  const diaVal = el(doc, 'strong', {'data-testid': 'topbar-diamonds-value'});
+  const keyVal = el(doc, 'strong', {'data-testid': 'topbar-keys-value'});
+
+  const currenciesBar = el(doc, 'div', {class: 'top-currencies'}, [
+    el(doc, 'span', {class: 'top-chip is-coin', 'data-testid': 'topbar-currency'}, [currencyIcon(doc, 'coins', 14), coinVal]),
+    el(doc, 'span', {class: 'top-chip is-dia', 'data-testid': 'topbar-diamonds'}, [currencyIcon(doc, 'diamonds', 14), diaVal]),
+    el(doc, 'span', {class: 'top-chip is-key', 'data-testid': 'topbar-keys'}, [currencyIcon(doc, 'keys', 14), keyVal]),
   ]);
 
-  const langGroup = el('div', {class: 'lang-seg', role: 'group'});
-  const langZh = controlButton('btn-language-zh', 'language');
+  const langGroup = el(doc, 'div', {class: 'lang-seg', role: 'group'});
+  const langZh = controlButton(doc, 'btn-language-zh', 'language');
   langZh.className = 'btn seg-btn';
   langZh.dataset.value = 'zh';
-  const langEn = controlButton('btn-language-en', 'language');
+  const langEn = controlButton(doc, 'btn-language-en', 'language');
   langEn.className = 'btn seg-btn';
   langEn.dataset.value = 'en';
   langGroup.append(langZh, langEn);
 
-  const soundButton = controlButton('btn-sound', 'sound');
+  const soundButton = controlButton(doc, 'btn-sound', 'sound');
   soundButton.className = 'btn icon-btn';
-  const tools = el('div', {class: 'top-tools'}, [coinChip, soundButton, langGroup]);
+  const settingsBtn = controlButton(doc, 'btn-topbar-settings', 'screen');
+  settingsBtn.className = 'btn icon-btn';
+  settingsBtn.dataset.name = 'settings';
+  settingsBtn.append(navIcon(doc, 'settings', 17));
+
+  const tools = el(doc, 'div', {class: 'top-tools'}, [currenciesBar, soundButton, langGroup, settingsBtn]);
   topbar.append(brand, tools);
 
-  // --- Battle Stage & Canvas ---
-  const body = el('div', {class: 'shell-body'});
-  const fieldSlot = el('div', {class: 'field-slot'});
-  const fieldFrame = el('div', {class: 'field-frame', 'data-testid': 'field-frame'});
-  const canvas = el('canvas', {
+  // =========================================================================
+  // 2. BATTLE STAGE & CANVAS
+  // =========================================================================
+  const body = el(doc, 'div', {class: 'shell-body'});
+  const fieldSlot = el(doc, 'div', {class: 'field-slot'});
+  const fieldFrame = el(doc, 'div', {class: 'field-frame', 'data-testid': 'field-frame'});
+  const canvas = el(doc, 'canvas', {
     class: 'field',
     id: 'ff-canvas',
     'data-testid': 'field-canvas',
-    tabindex: '0'
+    tabindex: '0',
   });
   canvas.width = ARENA.width;
   canvas.height = ARENA.height;
-  const fieldHelp = el('p', {class: 'sr-only', id: 'ff-field-help'});
+  const fieldHelp = el(doc, 'p', {class: 'sr-only', id: 'ff-field-help'});
   canvas.setAttribute('aria-describedby', 'ff-field-help');
   fieldFrame.append(canvas, fieldHelp);
   fieldSlot.append(fieldFrame);
 
-  const panelRoot = el('div', {
+  const panelRoot = el(doc, 'div', {
     class: 'panel-root',
     id: 'ff-panel',
     'data-ui': 'panel',
-    'data-testid': 'panel-root'
+    'data-testid': 'panel-root',
   });
-  const panelWrap = el('div', {class: 'panel-wrap'});
-  panelWrap.append(panelRoot);
+  const panelWrap = el(doc, 'div', {class: 'panel-wrap'}, [panelRoot]);
   body.append(fieldSlot, panelWrap);
 
-  // --- Battle Top Translucent Status + XP Strip ---
-  const hud = el('header', {class: 'hud battle-top', 'data-testid': 'hud'});
+  // =========================================================================
+  // 3. IN-BATTLE COMPACT TOP HUD + BOSS HP BANNER
+  // =========================================================================
+  const hud = el(doc, 'header', {class: 'hud battle-top', 'data-testid': 'hud'});
 
-  const fenceLabel = el('span', {class: 'sr-only'});
-  const fenceValue = el('strong', {class: 'wall-hp-val', 'data-testid': 'hud-fence-value'});
-  const fenceFill = el('div', {class: 'meter-fill'});
-  const fenceMeter = el('div', {class: 'wall-hp-pill', 'data-testid': 'hud-fence'}, [
-    el('span', {class: 'wall-hp-icon', 'aria-hidden': 'true'}, [navIcon(doc, 'shield', 14)]),
-    el('div', {class: 'wall-hp-body'}, [
-      el('div', {class: 'wall-hp-head'}, [fenceLabel, fenceValue]),
-      el('div', {class: 'meter-track'}, [fenceFill])
-    ])
+  const stageChip = el(doc, 'span', {class: 'hud-stage-pill', 'data-testid': 'hud-stage'});
+  const waveValue = el(doc, 'strong', {class: 'hud-wave-val', 'data-testid': 'hud-wave-value'});
+  const remainValue = el(doc, 'span', {class: 'hud-rem-val', 'data-testid': 'hud-enemies-left'});
+
+  const fenceValue = el(doc, 'strong', {class: 'wall-hp-val', 'data-testid': 'hud-fence-value'});
+  const fenceFill = el(doc, 'div', {class: 'meter-fill'});
+  const fenceMeter = el(doc, 'div', {class: 'wall-hp-pill', 'data-testid': 'hud-fence'}, [
+    el(doc, 'span', {class: 'wall-hp-icon', 'aria-hidden': 'true'}, [navIcon(doc, 'shield', 13)]),
+    el(doc, 'div', {class: 'wall-hp-body'}, [
+      fenceValue,
+      el(doc, 'div', {class: 'meter-track'}, [fenceFill]),
+    ]),
   ]);
+  const immunityBadge = el(doc, 'span', {class: 'hud-chip hud-aegis-chip', 'data-testid': 'hud-wall-immunity', hidden: true});
 
-  const aegisValue = el('strong', {class: 'hud-chip hud-aegis-chip', 'data-testid': 'hud-wall-immunity', hidden: true});
-  const surgeValue = el('strong', {class: 'hud-chip hud-surge-chip', 'data-testid': 'hud-surge', hidden: true});
-
-  const stageChip = el('span', {class: 'hud-stage-pill', 'data-testid': 'hud-stage', hidden: true});
-  const waveLabel = el('span', {class: 'stat-label'});
-  const waveValue = el('strong', {class: 'stat-value', 'data-testid': 'hud-wave-value'});
-  const waveProgress = el('small', {'data-testid': 'hud-wave-progress'});
-  const waveStat = el('div', {class: 'stat wave-pill', 'data-testid': 'hud-wave'}, [waveLabel, waveValue, waveProgress]);
-
-  const phase = el('span', {class: 'badge hud-phase-pill', 'data-testid': 'hud-phase', hidden: true});
-  const sortie = el('span', {class: 'badge hud-sortie hud-quiet', 'data-testid': 'hud-sortie'});
-  const killsValue = el('strong', {class: 'stat-value', 'data-testid': 'hud-kills-value'});
-  const timeValue = el('strong', {class: 'stat-value', 'data-testid': 'hud-time-value'});
-  const currencyValue = el('strong', {class: 'stat-value', 'data-testid': 'hud-currency-value'});
-  const difficulty = el('span', {class: 'badge hud-quiet', 'data-testid': 'hud-difficulty'});
-
-  const topLeft = el('div', {class: 'hud-left'}, [fenceMeter, aegisValue, surgeValue]);
-  const topRight = el('div', {class: 'hud-right'}, [stageChip, waveStat, phase]);
-  const hudTopRow = el('div', {class: 'hud-row-main'}, [topLeft, topRight]);
-
-  const xpLabel = el('span', {class: 'xp-lv-pill', 'data-testid': 'hud-xp-level'});
-  const xpValue = el('strong', {class: 'xp-val-text', 'data-testid': 'hud-xp-value'});
-  const xpFill = el('div', {class: 'meter-fill is-xp'});
-  const xpMeter = el('div', {class: 'xp-strip', 'data-testid': 'hud-xp'}, [
-    xpLabel,
-    el('div', {class: 'meter-track is-xp-track'}, [xpFill]),
-    xpValue
-  ]);
-
-  const waveHint = el('p', {class: 'hud-hint', 'data-testid': 'hud-hint', hidden: true});
-  const message = el('p', {class: 'hud-message', 'data-testid': 'hud-message'});
-  const live = el('p', {class: 'sr-only', 'aria-live': 'polite', 'data-testid': 'hud-live'});
-  const quietStats = el('div', {class: 'hud-quiet', 'aria-hidden': 'true'}, [sortie, killsValue, timeValue, currencyValue, difficulty]);
-
-  hud.append(hudTopRow, xpMeter, waveHint, message, quietStats, live);
-
-  // --- Floating Auto-Arsenal Super-Weapon Cooldown Strip ---
-  const arsenalBar = el('div', {class: 'hud-arsenal', 'data-testid': 'hud-arsenal', hidden: true, 'aria-hidden': 'true'});
-  const arsenalItems = ARSENAL_SPECS.map((spec) => {
-    const label = el('span', {class: 'arsenal-label'});
-    const fill = el('span', {class: 'arsenal-fill'});
-    const pill = el('span', {
-      class: 'arsenal-pill',
-      'data-testid': `hud-arsenal-${spec.id}`,
-      style: `--arsenal-accent:${spec.accent}`,
-      hidden: true,
-    }, [label, el('span', {class: 'arsenal-track'}, [fill])]);
-    arsenalBar.append(pill);
-    return {...spec, pill, label, fill};
-  });
-
-  // --- Thumb-Zone Battle Bottom Control Dock ---
-  const battleDock = el('footer', {class: 'battle-dock', 'data-testid': 'battle-dock'});
-  const pauseButton = controlButton('btn-pause', 'pause');
-  pauseButton.className = 'btn dock-btn dock-pause';
-  const speedButtons = SPEEDS.map((value) => {
-    const button = controlButton(speedTestId(value), 'speed');
-    button.className = 'btn speed-btn';
-    button.dataset.value = String(value);
-    button.textContent = speedLabel(value);
-    return button;
-  });
-  const speedRow = el('div', {class: 'speed-row', role: 'group'});
-  speedRow.append(...speedButtons);
-  const battleSoundButton = controlButton('btn-battle-sound', 'sound');
-  battleSoundButton.className = 'btn dock-btn dock-sound';
-  const menuButton = controlButton('btn-fight-menu', 'screen');
-  menuButton.className = 'btn dock-btn dock-menu';
+  const speedButton = controlButton(doc, 'btn-speed-cycle', 'speedCycle');
+  speedButton.className = 'btn hud-ctrl-btn is-speed';
+  const pauseButton = controlButton(doc, 'btn-pause', 'pause');
+  pauseButton.className = 'btn hud-ctrl-btn is-pause';
+  const menuButton = controlButton(doc, 'btn-fight-menu', 'screen');
+  menuButton.className = 'btn hud-ctrl-btn is-menu';
   menuButton.dataset.name = 'menu';
-  battleDock.append(pauseButton, speedRow, battleSoundButton, menuButton);
+  menuButton.append(navIcon(doc, 'menu', 15));
 
-  // --- Non-Battle Mobile Sticky Bottom Tab Bar ---
-  const bottomNav = el('nav', {class: 'bottom-nav', 'data-testid': 'screen-nav'});
+  const hudRow1 = el(doc, 'div', {class: 'hud-row-main'}, [
+    el(doc, 'div', {class: 'hud-left'}, [stageChip, waveValue, remainValue]),
+    el(doc, 'div', {class: 'hud-center'}, [fenceMeter, immunityBadge]),
+    el(doc, 'div', {class: 'hud-right'}, [speedButton, pauseButton, menuButton]),
+  ]);
+
+  // Run XP Strip
+  const xpLabel = el(doc, 'span', {class: 'xp-lv-pill', 'data-testid': 'hud-xp-level', text: 'Lv.1'});
+  const xpFill = el(doc, 'div', {class: 'meter-fill is-xp'});
+  const xpValue = el(doc, 'strong', {class: 'xp-val-text', 'data-testid': 'hud-xp-value'});
+  const manualAimPill = el(doc, 'span', {class: 'hud-aim-pill', 'data-testid': 'hud-manual-aim', hidden: true});
+  const xpStrip = el(doc, 'div', {class: 'xp-strip', 'data-testid': 'hud-xp'}, [
+    xpLabel,
+    el(doc, 'div', {class: 'meter-track is-xp-track'}, [xpFill]),
+    xpValue,
+    manualAimPill,
+  ]);
+
+  // Top Boss HP Banner (appears during Boss Wave 20)
+  const bossIconHost = el(doc, 'span', {class: 'boss-banner-icon'});
+  const bossNameNode = el(doc, 'strong', {class: 'boss-banner-name', 'data-testid': 'boss-name'});
+  const bossTierNode = el(doc, 'span', {class: 'boss-tier-badge'});
+  const bossBarsCountNode = el(doc, 'span', {class: 'boss-bars-count', 'data-testid': 'boss-bars-count'});
+  const bossHpTextNode = el(doc, 'span', {class: 'boss-hp-text', 'data-testid': 'boss-hp-text'});
+  const bossTrackUnder = el(doc, 'div', {class: 'boss-bar-under'});
+  const bossTrackFill = el(doc, 'div', {class: 'boss-bar-fill'});
+  const bossTagsRow = el(doc, 'div', {class: 'boss-tags-row', 'data-testid': 'boss-tags'});
+  const bossBanner = el(doc, 'div', {class: 'boss-banner', 'data-testid': 'hud-boss-banner', hidden: true}, [
+    bossIconHost,
+    el(doc, 'div', {class: 'boss-banner-body'}, [
+      el(doc, 'div', {class: 'boss-banner-head'}, [
+        bossNameNode,
+        bossTierNode,
+        bossHpTextNode,
+        bossBarsCountNode,
+      ]),
+      el(doc, 'div', {class: 'boss-bar-track'}, [bossTrackUnder, bossTrackFill]),
+      bossTagsRow,
+    ]),
+  ]);
+
+  const phaseBadgeNode = el(doc, 'span', {class: 'badge hud-phase-pill', 'data-testid': 'hud-phase', hidden: true});
+  const messageNode = el(doc, 'p', {class: 'hud-message', 'data-testid': 'hud-message'});
+  const liveNode = el(doc, 'p', {class: 'sr-only', 'aria-live': 'polite', 'data-testid': 'hud-live'});
+
+  hud.append(hudRow1, xpStrip, bossBanner, phaseBadgeNode, messageNode, liveNode);
+
+  // =========================================================================
+  // 4. BOTTOM 5-SLOT LIVE SKILL BAR (Slot 0 Gun + 4 Active Skills)
+  // =========================================================================
+  const skillBar = el(doc, 'footer', {class: 'skill-bar', 'data-testid': 'hud-skill-bar'});
+
+  // Slot 0: Primary Gun (clickable to toggle Gunner Inspector)
+  const gunIconHost = el(doc, 'span', {class: 'sk-slot-icon'}, [catalogIcon(doc, 'gun', 34)]);
+  const gunElemBadge = el(doc, 'span', {class: 'sk-elem-badge', 'data-testid': 'hud-gun-elem'});
+  const gunMagText = el(doc, 'span', {class: 'sk-slot-sub', 'data-testid': 'hud-gun-mag'});
+  const gunReloadBar = el(doc, 'span', {class: 'sk-reload-fill'});
+  const gunSlotBtn = controlButton(doc, 'hud-skill-slot-0', 'inspectGun');
+  gunSlotBtn.className = 'sk-slot is-gun';
+  gunSlotBtn.append(
+    gunIconHost,
+    gunElemBadge,
+    gunMagText,
+    el(doc, 'span', {class: 'sk-reload-track'}, [gunReloadBar]),
+  );
+  skillBar.append(gunSlotBtn);
+
+  // Slots 1..4: Active Skills with Conic Cooldown Ring & Rank Badge
+  const activeSlots = [];
+  for (let i = 0; i < MAX_ACTIVE_SKILLS; i += 1) {
+    const iconHost = el(doc, 'span', {class: 'sk-slot-icon'});
+    const cdSweep = el(doc, 'span', {class: 'sk-cd-sweep'});
+    const cdText = el(doc, 'span', {class: 'sk-cd-text'});
+    const rankBadge = el(doc, 'span', {class: 'sk-rank-badge'});
+    const nameLabel = el(doc, 'span', {class: 'sk-slot-sub'});
+    const slotEl = el(doc, 'div', {
+      class: 'sk-slot is-empty',
+      'data-testid': `hud-skill-slot-${i + 1}`,
+    }, [iconHost, cdSweep, cdText, rankBadge, nameLabel]);
+    skillBar.append(slotEl);
+    activeSlots.push({slotEl, iconHost, cdSweep, cdText, rankBadge, nameLabel, renderedSkillId: ''});
+  }
+
+  // =========================================================================
+  // 5. NON-BATTLE 5-TAB STICKY BOTTOM NAVIGATION
+  // =========================================================================
+  const bottomNav = el(doc, 'nav', {class: 'bottom-nav', 'data-testid': 'screen-nav'});
   const screenButtons = new Map();
   for (const tab of BOTTOM_TABS) {
-    const button = controlButton(`btn-screen-${tab.name}`, 'screen');
+    const button = controlButton(doc, `btn-screen-${tab.name}`, 'screen');
     button.className = 'tab-btn';
     button.dataset.name = tab.name;
-    const iconWrap = el('span', {class: 'tab-icon'}, [navIcon(doc, tab.icon, 22)]);
-    const dot = el('span', {class: 'tab-dot', hidden: true});
+    const iconWrap = el(doc, 'span', {class: 'tab-icon'}, [navIcon(doc, tab.icon, 21)]);
+    const dot = el(doc, 'span', {class: 'tab-dot', hidden: true});
     iconWrap.append(dot);
-    const labelNode = el('span', {class: 'tab-label'});
+    const labelNode = el(doc, 'span', {class: 'tab-label'});
     button.append(iconWrap, labelNode);
     bottomNav.append(button);
     screenButtons.set(tab.name, {button, labelNode, dot, labelKey: tab.labelKey});
   }
 
-  const overlayRoot = el('div', {
+  const overlayRoot = el(doc, 'div', {
     class: 'overlay-root',
     id: 'ff-overlay',
     'data-ui': 'overlay',
-    'data-testid': 'overlay-root'
+    'data-testid': 'overlay-root',
   });
-  const menuRoot = el('div', {
+  const menuRoot = el(doc, 'div', {
     class: 'menu-root',
     id: 'ff-menu',
     'data-ui': 'menu',
-    'data-testid': 'menu-root'
+    'data-testid': 'menu-root',
   });
 
-  shell.append(topbar, body, hud, arsenalBar, battleDock, overlayRoot, menuRoot, bottomNav);
+  shell.append(topbar, body, hud, skillBar, overlayRoot, menuRoot, bottomNav);
   root.replaceChildren(shell);
 
+  // =========================================================================
+  // POINTER MANUAL AIM (控枪) + HERO INSPECTOR TAP
+  // =========================================================================
   let dead = false;
-  let pointer = null;
-  let suppressClick = false;
-  let clickTimer = 0;
+  let pointerState = null;
   let lastKey = '';
   let lastPaint = 0;
+  let lastBossId = '';
   let timer = 0;
 
+  function isTerminalPhase(phase) {
+    return phase === 'victory' || phase === 'defeat' || phase === 'abandon';
+  }
+
+  function clientToArena(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    if (!(rect.width > 0) || !(rect.height > 0)) return null;
+    const fit = Math.min(rect.width / ARENA.width, rect.height / ARENA.height);
+    if (!(fit > 0)) return null;
+    const destW = ARENA.width * fit;
+    const destH = ARENA.height * fit;
+    const offsetX = (rect.width - destW) / 2;
+    const offsetY = (rect.height - destH) / 2;
+    const x = Math.max(0, Math.min(ARENA.width, (clientX - rect.left - offsetX) / fit));
+    const y = Math.max(0, Math.min(ARENA.height, (clientY - rect.top - offsetY) / fit));
+    return {x: Math.round(x), y: Math.round(y)};
+  }
+
+  function isOverlayBlocking(state) {
+    if (!state) return true;
+    if (state.phase === 'draft' || state.phase === 'roulette') return true;
+    if (state.eliteRoulette && !state.eliteRoulette.resolved) return true;
+    return false;
+  }
+
   function onPointerDown(event) {
-    if (dead || event.button !== 0) return;
-    pointer = {
+    if (dead || (event.button != null && event.button !== 0)) return;
+    const state = readState();
+    const ui = readUI();
+    if (!state || screenName(ui, state) !== 'battle' || isOverlayBlocking(state)) return;
+    const pos = clientToArena(event.clientX, event.clientY);
+    if (!pos) return;
+    const nearHero = pos.y >= ARENA.fenceY - 12 && Math.abs(pos.x - ARENA.heroX) <= 46;
+    pointerState = {
       id: event.pointerId,
-      type: event.pointerType || 'mouse',
-      x: event.clientX,
-      y: event.clientY,
+      startX: event.clientX,
+      startY: event.clientY,
+      aiming: !nearHero && state.phase === 'playing' && !state.paused,
+      nearHero,
     };
+    try { canvas.setPointerCapture?.(event.pointerId); } catch { /* ignore */ }
+    if (pointerState.aiming) {
+      api.act('manualAim', {active: true, x: pos.x, y: pos.y});
+    }
   }
 
-  function onPointerUp(event) {
-    if (dead) return;
-    if (pointer && pointer.id !== event.pointerId) return;
-    const startX = pointer ? pointer.x : event.clientX;
-    const startY = pointer ? pointer.y : event.clientY;
-    const pointerType = pointer?.type || event.pointerType;
-    pointer = null;
-    suppressClick = true;
-    clearTimeout(clickTimer);
-    clickTimer = setTimeout(() => { suppressClick = false; }, 400);
-    if (Math.hypot(event.clientX - startX, event.clientY - startY) > 36) return;
-    handleTap(event.clientX, event.clientY, pointerType);
+  function onPointerMove(event) {
+    if (dead || !pointerState || pointerState.id !== event.pointerId) return;
+    const state = readState();
+    if (!state || state.phase !== 'playing' || state.paused || isOverlayBlocking(state)) return;
+    const pos = clientToArena(event.clientX, event.clientY);
+    if (!pos) return;
+    if (!pointerState.aiming && Math.hypot(event.clientX - pointerState.startX, event.clientY - pointerState.startY) > 8) {
+      pointerState.aiming = true;
+    }
+    if (pointerState.aiming) {
+      api.act('manualAim', {active: true, x: pos.x, y: pos.y});
+    }
   }
 
-  function onPointerCancel() {
-    pointer = null;
-  }
+  function onPointerEnd(event) {
+    if (dead || !pointerState || pointerState.id !== event.pointerId) return;
+    const wasAiming = pointerState.aiming;
+    const wasNearHero = pointerState.nearHero;
+    const dist = Math.hypot(event.clientX - pointerState.startX, event.clientY - pointerState.startY);
+    pointerState = null;
+    try { canvas.releasePointerCapture?.(event.pointerId); } catch { /* ignore */ }
 
-  function onClick(event) {
-    if (dead || suppressClick) return;
-    handleTap(event.clientX, event.clientY, 'mouse');
+    if (wasAiming) {
+      const pos = clientToArena(event.clientX, event.clientY) || {x: ARENA.heroX, y: ARENA.fenceY * 0.5};
+      api.act('manualAim', {active: false, x: pos.x, y: pos.y});
+    } else if (wasNearHero && dist <= 24) {
+      const state = readState();
+      const ui = readUI();
+      if (state && !isOverlayBlocking(state)) {
+        const heroIdx = findHeroSlotIndex(state);
+        if (heroIdx >= 0) {
+          const next = ui?.selectedSlot === heroIdx ? -1 : heroIdx;
+          api.act('selectSlot', {index: next});
+        }
+      }
+    }
   }
 
   function onControl(event) {
@@ -262,8 +370,22 @@ export function mountShell(root, api) {
     const button = event.target.closest?.('button[data-action]');
     if (!button || button.dataset.shellControl !== 'true' || !shell.contains(button) || button.disabled) return;
     const action = button.dataset.action;
-    if (action === 'speed') {
-      api.act('speed', {value: Number(button.dataset.value)});
+    if (action === 'speedCycle') {
+      const state = readState();
+      const cur = Number(state?.speed) || 1;
+      const idx = CYCLE_SPEEDS.indexOf(cur);
+      const next = CYCLE_SPEEDS[(idx + 1) % CYCLE_SPEEDS.length];
+      api.act('speed', {value: next});
+      return;
+    }
+    if (action === 'inspectGun') {
+      const state = readState();
+      const ui = readUI();
+      if (!state || isOverlayBlocking(state)) return;
+      const heroIdx = findHeroSlotIndex(state);
+      if (heroIdx >= 0) {
+        api.act('selectSlot', {index: ui?.selectedSlot === heroIdx ? -1 : heroIdx});
+      }
       return;
     }
     if (action === 'language') {
@@ -284,65 +406,54 @@ export function mountShell(root, api) {
     const state = readState();
     const ui = readUI();
     const screen = screenName(ui, state);
-    const phaseName = state?.phase || '';
-    const onControlKey = isControlTarget(event.target);
 
     if (event.code === 'Escape') {
-      if (screen !== 'battle') {
-        if (state && state.phase !== 'victory' && state.phase !== 'defeat') {
-          event.preventDefault();
-          api.act('screen', {name: 'battle'});
-        }
-        return;
-      }
-      if (slotIndex(ui?.selectedSlot) >= 0) {
+      if (screen !== 'battle' && state && !isTerminalPhase(state.phase)) {
+        event.preventDefault();
+        api.act('screen', {name: 'battle'});
+      } else if (screen === 'battle' && Number(ui?.selectedSlot) >= 0) {
         event.preventDefault();
         api.act('selectSlot', {index: -1});
       }
       return;
     }
-
-    if (onControlKey && (event.code === 'Space' || event.code === 'Enter' || event.code === 'NumpadEnter')) return;
-
     if (event.code === 'KeyM') {
       event.preventDefault();
-      api.act('screen', {name: screen === 'menu' && state ? 'battle' : 'menu'});
+      api.act('screen', {name: screen === 'menu' && state && !isTerminalPhase(state.phase) ? 'battle' : 'menu'});
       return;
     }
-
     if ((event.code === 'Space' || event.code === 'KeyP') && screen === 'battle' && state) {
-      if (phaseName === 'victory' || phaseName === 'defeat') return;
-      const held = state.paused === true || state.hiddenPaused === true;
-      if (phaseName === 'draft' && !held) return;
+      if (isTerminalPhase(state.phase) || isOverlayBlocking(state)) return;
       event.preventDefault();
-      if (held) releaseHold();
+      if (state.paused || state.hiddenPaused) releaseHold();
       else api.act('pause');
       return;
     }
-
     const digit = digitFromCode(event.code);
     if (digit == null || screen !== 'battle' || !state) return;
-    if (phaseName === 'draft') {
+    if (state.phase === 'draft' && !state.eliteRoulette) {
       if (digit >= 1 && digit <= 3) {
         event.preventDefault();
         api.act('chooseDraft', {index: digit - 1});
       }
       return;
     }
-    const value = SPEEDS[digit - 1];
-    if (value != null) {
+    if (!isOverlayBlocking(state) && digit >= 1 && digit <= 3) {
       event.preventDefault();
-      api.act('speed', {value});
+      api.act('speed', {value: CYCLE_SPEEDS[digit - 1]});
     }
   }
 
   canvas.addEventListener('pointerdown', onPointerDown);
-  canvas.addEventListener('pointerup', onPointerUp);
-  canvas.addEventListener('pointercancel', onPointerCancel);
-  canvas.addEventListener('click', onClick);
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerup', onPointerEnd);
+  canvas.addEventListener('pointercancel', onPointerEnd);
   shell.addEventListener('click', onControl);
-  document.addEventListener('keydown', onKey);
+  doc.addEventListener('keydown', onKey);
 
+  // =========================================================================
+  // RENDER & LIVE HUD PAINT LOOP
+  // =========================================================================
   function render() {
     if (dead) return;
     const state = readState();
@@ -350,26 +461,27 @@ export function mountShell(root, api) {
     const ui = readUI();
     const key = structuralKey(state, profile, ui);
     const now = globalThis.performance?.now?.() ?? Date.now();
-    if (key === lastKey && now - lastPaint < 180) return;
+    if (key === lastKey && now - lastPaint < 120) return;
     lastKey = key;
     lastPaint = now;
     paint(state, profile, ui);
   }
 
   function paint(state, profile, ui) {
-    const language = languageOf(profile);
+    const lang = languageOf(profile);
     const screen = screenName(ui, state);
     const phaseName = state?.phase || '';
     const paused = Boolean(state?.paused);
     const hiddenPaused = Boolean(state?.hiddenPaused);
-    const liveRun = Boolean(state && state.phase !== 'victory' && state.phase !== 'defeat');
+    const liveRun = Boolean(state && !isTerminalPhase(state.phase));
+    const rouletteOpen = Boolean(state?.eliteRoulette && !state.eliteRoulette.resolved) || phaseName === 'roulette';
+    const overlayOpen = screen === 'battle' && (phaseName === 'draft' || rouletteOpen);
 
-    setText(title, text('title'));
-    setText(subtitle, text('subtitle'));
-    if (document.documentElement.lang !== language) document.documentElement.lang = language;
-    const titleText = text('title');
-    const subtitleText = text('subtitle');
-    if (titleText && subtitleText) document.title = `${titleText} · ${subtitleText}`;
+    setText(titleNode, text('title'));
+    if (doc.documentElement.lang !== (lang === 'zh' ? 'zh-CN' : 'en')) {
+      doc.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    }
+    doc.title = `${text('title')} · ${text('subtitle')}`;
 
     shell.dataset.screen = screen;
     shell.dataset.phase = phaseName;
@@ -377,20 +489,20 @@ export function mountShell(root, api) {
     shell.classList.toggle('is-menu', screen !== 'battle');
     shell.classList.toggle('is-battle', screen === 'battle');
     shell.classList.toggle('is-paused', paused || hiddenPaused);
-    shell.classList.toggle('is-draft', phaseName === 'draft');
+    shell.classList.toggle('is-draft', overlayOpen);
     shell.classList.toggle('is-victory', phaseName === 'victory');
-    shell.classList.toggle('is-defeat', phaseName === 'defeat');
+    shell.classList.toggle('is-defeat', phaseName === 'defeat' || phaseName === 'abandon');
     shell.classList.toggle('is-reduced-motion', profile?.settings?.reducedMotion === true);
 
     const menuOpen = screen !== 'battle';
-    fieldSlot.inert = menuOpen || phaseName === 'draft';
+    fieldSlot.inert = menuOpen || overlayOpen;
     panelWrap.inert = menuOpen;
     hud.inert = menuOpen;
-    battleDock.inert = menuOpen;
+    skillBar.inert = menuOpen;
 
     const topH = menuOpen ? topbar.offsetHeight : hud.offsetHeight;
     if (topH > 0) shell.style.setProperty('--topbar-height', `${topH}px`);
-    const dockH = menuOpen ? bottomNav.offsetHeight : battleDock.offsetHeight;
+    const dockH = menuOpen ? bottomNav.offsetHeight : skillBar.offsetHeight;
     if (dockH > 0) shell.style.setProperty('--dock-height', `${dockH}px`);
 
     const frameBox = typeof fieldFrame.getBoundingClientRect === 'function' ? fieldFrame.getBoundingClientRect() : null;
@@ -405,221 +517,253 @@ export function mountShell(root, api) {
     }
     shell.classList.toggle('has-side-card', screen === 'battle' && boardLeft >= 240);
 
-    // Topbar tools & coin chip
-    setText(coinValueNode, profile ? num(finite(profile.currency, 0), language) : '0');
+    // --- Topbar Stats & Currencies ---
+    const metaStats = profile ? computeMetaStats(profile) : null;
+    const cur = profile?.currencies || {};
+    setText(cmdLvNode, `Lv.${profile?.commander?.level || 1}`);
+    setText(powerValNode, formatNum(metaStats?.combatPower || 0, lang));
+    setText(coinVal, formatNum(cur.coins ?? profile?.currency ?? 0, lang));
+    setText(diaVal, formatNum(cur.diamonds ?? 0, lang));
+    setText(keyVal, formatNum(cur.keys ?? 0, lang));
+
     const soundOn = profile?.settings?.sound === true;
     setText(langZh, '中');
     setText(langEn, 'EN');
-    langGroup.setAttribute('aria-label', text('language'));
-    langZh.setAttribute('aria-pressed', language === 'zh' ? 'true' : 'false');
-    langEn.setAttribute('aria-pressed', language === 'en' ? 'true' : 'false');
-    langZh.classList.toggle('is-active', language === 'zh');
-    langEn.classList.toggle('is-active', language === 'en');
+    langZh.classList.toggle('is-active', lang === 'zh');
+    langEn.classList.toggle('is-active', lang === 'en');
+    langZh.setAttribute('aria-pressed', lang === 'zh' ? 'true' : 'false');
+    langEn.setAttribute('aria-pressed', lang === 'en' ? 'true' : 'false');
 
     const soundIconKey = soundOn ? 'soundOn' : 'soundOff';
     if (soundButton.dataset.iconKey !== soundIconKey) {
       soundButton.dataset.iconKey = soundIconKey;
-      soundButton.replaceChildren(navIcon(doc, soundIconKey, 18));
+      soundButton.replaceChildren(navIcon(doc, soundIconKey, 17));
     }
-    soundButton.setAttribute('aria-label', soundOn ? text('soundOn') : text('soundOff'));
-    soundButton.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
     soundButton.classList.toggle('is-active', soundOn);
+    soundButton.setAttribute('aria-label', soundOn ? text('soundOn') : text('soundOff'));
+    settingsBtn.classList.toggle('is-active', screen === 'settings');
+    settingsBtn.setAttribute('aria-label', text('settings'));
 
-    if (battleSoundButton.dataset.iconKey !== soundIconKey) {
-      battleSoundButton.dataset.iconKey = soundIconKey;
-      battleSoundButton.replaceChildren(navIcon(doc, soundIconKey, 17));
-    }
-    battleSoundButton.setAttribute('aria-label', soundOn ? text('soundOn') : text('soundOff'));
-    battleSoundButton.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
-    battleSoundButton.classList.toggle('is-active', soundOn);
-
-    // Bottom Navigation Tabs (non-battle)
-    bottomNav.setAttribute('aria-label', titleText || 'Fencefall');
-    const activeTab = screen === 'results' ? 'menu' : screen === 'howto' ? 'settings' : screen;
+    // --- 5-Tab Bottom Nav ---
+    const activeTab = screen === 'results' ? 'menu' : (screen === 'settings' || screen === 'howto') ? 'codex' : screen;
     for (const [name, entry] of screenButtons) {
       setText(entry.labelNode, text(entry.labelKey));
       const isCurrent = name === activeTab;
       entry.button.classList.toggle('is-active', isCurrent);
       if (isCurrent) entry.button.setAttribute('aria-current', 'page');
       else entry.button.removeAttribute('aria-current');
-      entry.dot.hidden = !(name === 'menu' && liveRun);
+      entry.dot.hidden = !(
+        (name === 'menu' && (liveRun || !profile?.starterClaimed))
+        || (name === 'armory' && (cur.keys || 0) >= 1)
+      );
     }
 
-    const selected = slotIndex(ui?.selectedSlot);
-    const unitOpen = screen === 'battle' && selected >= 0 && Boolean(state?.slots?.[selected]?.unit) && phaseName !== 'draft';
+    const selected = Number.isInteger(ui?.selectedSlot) ? ui.selectedSlot : -1;
+    const unitOpen = screen === 'battle' && selected >= 0 && Boolean(state?.slots?.[selected]?.unit) && !overlayOpen;
     shell.classList.toggle('is-unit-open', unitOpen);
-    const overlayOpen = screen === 'battle' && phaseName === 'draft';
     overlayRoot.classList.toggle('is-open', overlayOpen);
     overlayRoot.classList.toggle('is-modal', overlayOpen);
     menuRoot.classList.toggle('is-open', menuOpen);
 
-    canvas.setAttribute('aria-label', [text('fence'), text('helpPlacement'), text('helpRange')].filter(Boolean).join(' · '));
-    setText(fieldHelp, [text('helpPlacement'), text('helpRange'), text('helpFence')].filter(Boolean).join(' '));
+    // --- In-Battle HUD ---
+    if (screen === 'battle' && state) {
+      const sNum = state.stageNum || state.stageNumber || stageNumber(state.stageId || state.expedition) || 1;
+      const curWave = typeof state.wave === 'object' ? (state.wave.current || 1) : (Number(state.wave) || 1);
+      const totalWaves = typeof state.wave === 'object' ? (state.wave.total || WAVES_PER_STAGE) : WAVES_PER_STAGE;
+      const aliveCount = Array.isArray(state.enemies) ? state.enemies.filter((e) => e && !e.dead && e.hp > 0).length : 0;
+      const queuedCount = Array.isArray(state.director?.queue) ? state.director.queue.length : 0;
+      const remCount = aliveCount + queuedCount;
 
-    // Battle Controls (Bottom Dock)
-    const runReady = Boolean(state);
-    const speedLocked = !runReady || phaseName === 'victory' || phaseName === 'defeat';
-    const held = paused || hiddenPaused;
-    pauseButton.disabled = speedLocked;
-    pauseButton.setAttribute('data-action', held ? 'resume' : 'pause');
-    pauseButton.setAttribute('aria-pressed', held ? 'true' : 'false');
-    pauseButton.setAttribute('aria-label', held ? text('resume') : text('pause'));
-    const pauseMode = held ? 'play' : 'pause';
-    const pauseLabel = held ? text('resume') : text('pause');
-    if (pauseButton.dataset.iconKey !== `${pauseMode}:${pauseLabel}`) {
-      pauseButton.dataset.iconKey = `${pauseMode}:${pauseLabel}`;
-      pauseButton.replaceChildren(navIcon(doc, pauseMode, 16), el('span', {class: 'dock-lbl'}, [pauseLabel]));
-    }
+      setText(stageChip, lang === 'zh' ? `第${sNum}关` : `S${sNum}`);
+      setText(waveValue, lang === 'zh' ? `波 ${curWave}/${totalWaves}` : `W ${curWave}/${totalWaves}`);
+      setText(remainValue, text('enemiesLeft', {n: remCount}));
 
-    const menuLabel = text('menu');
-    if (menuButton.dataset.iconKey !== menuLabel) {
-      menuButton.dataset.iconKey = menuLabel;
-      menuButton.replaceChildren(navIcon(doc, 'menu', 16), el('span', {class: 'dock-lbl'}, [menuLabel]));
-    }
-    menuButton.setAttribute('aria-label', menuLabel);
+      const fenceHp = Number.isFinite(state.fence?.hp) ? state.fence.hp : 0;
+      const fenceMax = Number.isFinite(state.fence?.maxHp) && state.fence.maxHp > 0 ? state.fence.maxHp : 1;
+      const fencePct = clamp01(fenceHp / fenceMax);
+      setText(fenceValue, `${formatNum(Math.ceil(Math.max(0, fenceHp)), lang)}/${formatNum(Math.ceil(fenceMax), lang)}`);
+      fenceFill.className = `meter-fill${fencePct <= 0.3 ? ' is-low' : fencePct <= 0.6 ? ' is-mid' : ''}`;
+      setWidth(fenceFill, fencePct);
 
-    speedRow.setAttribute('aria-label', text('speed'));
-    for (const button of speedButtons) {
-      const value = Number(button.dataset.value);
-      const active = runReady && Number(state.speed) === value;
-      button.disabled = speedLocked;
-      button.classList.toggle('is-active', active);
-      button.setAttribute('aria-pressed', active ? 'true' : 'false');
-      button.setAttribute('aria-label', `${text('speed')} ${speedLabel(value)}`);
-    }
+      const immHits = Math.max(0, Math.floor(Number(state.fence?.immunityHits ?? state.wallImmunity) || 0));
+      immunityBadge.hidden = immHits <= 0;
+      if (immHits > 0) setText(immunityBadge, `🛡️×${immHits}`);
 
-    // Battle Top Status & XP
-    const fence = state?.fence;
-    const fenceHp = finite(fence?.hp, 0);
-    const fenceMax = finite(fence?.maxHp, 0);
-    const fencePct = fenceMax > 0 ? clamp01(fenceHp / fenceMax) : 0;
-    setText(fenceLabel, text('fence'));
-    setText(fenceValue, runReady ? `${num(Math.ceil(Math.max(0, fenceHp)), language)}/${num(Math.ceil(fenceMax), language)}` : '—');
-    fenceFill.className = `meter-fill${fencePct <= 0.3 ? ' is-low' : fencePct <= 0.6 ? ' is-mid' : ''}`;
-    setWidth(fenceFill, fencePct);
+      const spd = Number(state.speed) || 1;
+      setText(speedButton, `${spd}×`);
+      speedButton.disabled = isTerminalPhase(phaseName);
 
-    const xp = finite(state?.xp, 0);
-    const nextXp = finite(state?.nextDraftXp, 0);
-    const xpPct = nextXp > 0 ? clamp01(xp / nextXp) : 0;
-    setText(xpLabel, runReady ? `Lv.${num(finite(state?.draftLevel, 0) + 1, language)}` : 'Lv.1');
-    setText(xpValue, runReady ? `${num(Math.floor(xp), language)}/${num(Math.ceil(nextXp), language)}` : '—');
-    setWidth(xpFill, xpPct);
+      const held = paused || hiddenPaused;
+      pauseButton.disabled = isTerminalPhase(phaseName);
+      pauseButton.setAttribute('data-action', held ? 'resume' : 'pause');
+      const pKey = held ? 'play' : 'pause';
+      if (pauseButton.dataset.iconKey !== pKey) {
+        pauseButton.dataset.iconKey = pKey;
+        pauseButton.replaceChildren(navIcon(doc, pKey, 15));
+      }
 
-    if (state) {
-      const charges = Number.isFinite(state.surge?.charges) ? state.surge.charges : 0;
-      const shieldActive = (state.surge?.shieldTimer || 0) > 0;
-      surgeValue.hidden = charges <= 0 && !shieldActive;
-      setText(surgeValue, `${text('surge')} ${charges}`);
-      surgeValue.classList.toggle('is-active', shieldActive);
+      // XP bar & Run Level
+      const runLv = Math.max(1, Number(state.level) || ((Number(state.draftLevel) || 0) + 1));
+      const xp = Number(state.xp) || 0;
+      const nextXp = Math.max(1, Number(state.nextDraftXp) || 20);
+      setText(xpLabel, `Lv.${runLv}`);
+      setText(xpValue, `${Math.floor(xp)}/${Math.ceil(nextXp)}`);
+      setWidth(xpFill, clamp01(xp / nextXp));
 
-      const wallImmune = Number.isFinite(state.wallImmunity) ? Math.max(0, Math.floor(state.wallImmunity)) : 0;
-      aegisValue.hidden = wallImmune <= 0;
-      if (wallImmune > 0) setText(aegisValue, `${text('aegisChip')}×${wallImmune}`);
+      manualAimPill.hidden = !(state.manualAim && state.manualAim.active);
+      if (!manualAimPill.hidden) setText(manualAimPill, text('manualAimOn'));
 
-      const heroUnit = state.slots?.find((s) => s?.unit && (s.unit.kind === 'hero' || s.unit.type === 'hero'))?.unit;
-      const upg = heroUnit?.upgrades && typeof heroUnit.upgrades === 'object' ? heroUnit.upgrades : {};
-      const timers = state.arsenal?.timers || {};
-      const swHaste = Number(state.systems?.integration?.bonuses?.superweaponHaste) || 0;
-      let anyArsenal = false;
-      for (const item of arsenalItems) {
-        const rank = Math.max(0, Math.floor(Number(upg[item.id]) || 0));
-        if (rank <= 0) {
-          item.pill.hidden = true;
+      // Boss HP Banner (multi-segment HP bar + Weakness/Immunity tags)
+      const activeBoss = Array.isArray(state.enemies)
+        ? state.enemies.find((e) => e && !e.dead && e.hp > 0 && (e.isBoss || String(e.kind || '').startsWith('boss_')))
+        : null;
+      if (activeBoss) {
+        bossBanner.hidden = false;
+        const bDef = ENEMIES[activeBoss.kind] || null;
+        const spec = getStageSpec(sNum);
+        const bName = (spec?.boss === activeBoss.kind && spec?.bossTitle)
+          ? localize(spec.bossTitle, lang)
+          : (bDef ? localize(bDef.name, lang) : activeBoss.kind);
+        setText(bossNameNode, bName);
+        setText(bossTierNode, bDef?.bossTier ? `Tier ${bDef.bossTier}` : 'BOSS');
+        const hp = Math.max(0, Number(activeBoss.hp) || 0);
+        const maxHp = Math.max(1, Number(activeBoss.maxHp) || 1);
+        const totalBars = bDef?.bossTier === 'S+' ? 20 : bDef?.bossTier === 'S' ? 15 : bDef?.bossTier === 'A' ? 12 : 8;
+        const perBar = maxHp / totalBars;
+        const exactBars = hp / perBar;
+        const curBarIdx = Math.min(totalBars - 1, Math.floor(Math.max(0, exactBars - 1e-6)));
+        const barFillPct = clamp01(exactBars - curBarIdx);
+        const barsLeft = Math.max(1, Math.ceil(exactBars));
+
+        setText(bossHpTextNode, `${formatNum(hp, lang)} / ${formatNum(maxHp, lang)}`);
+        setText(bossBarsCountNode, `×${barsLeft}`);
+        bossTrackFill.style.background = BOSS_BAR_COLORS[curBarIdx % BOSS_BAR_COLORS.length];
+        setWidth(bossTrackFill, barFillPct);
+        bossTrackUnder.style.background = curBarIdx > 0
+          ? BOSS_BAR_COLORS[(curBarIdx - 1) % BOSS_BAR_COLORS.length]
+          : 'rgba(15, 23, 32, 0.9)';
+
+        if (lastBossId !== activeBoss.kind) {
+          lastBossId = activeBoss.kind;
+          bossIconHost.replaceChildren(catalogIcon(doc, activeBoss.kind, 38));
+          bossTagsRow.replaceChildren();
+          if (bDef) {
+            for (const w of getEnemyWeaknesses(bDef)) {
+              bossTagsRow.append(el(doc, 'span', {
+                class: `intel-tag is-weak is-el-${w.type}`,
+                text: `${text(`elemShort.${w.type}`)}+${w.bonusPct}%`,
+              }));
+            }
+            for (const r of getEnemyResists(bDef)) {
+              const lbl = r.kind === 'immune'
+                ? text(`immune.${r.type}`)
+                : r.kind === 'resist'
+                  ? `${text(`elemShort.${r.type}`)}-${r.reducePct}%`
+                  : localize(r.label, lang);
+              bossTagsRow.append(el(doc, 'span', {
+                class: `intel-tag ${r.kind === 'immune' || r.kind === 'heal_on_freeze' ? 'is-imm' : 'is-res'}`,
+                text: lbl,
+              }));
+            }
+          }
+        }
+      } else {
+        bossBanner.hidden = true;
+        lastBossId = '';
+      }
+
+      // Bottom 5-Slot Live Skill Bar
+      const gun = state.gun || {};
+      const gunElem = gun.element || 'physical';
+      gunElemBadge.className = `sk-elem-badge is-el-${gunElem}`;
+      setText(gunElemBadge, text(`elemShort.${gunElem}`));
+      const maxMag = Math.max(1, Number(gun.maxMag) || 30);
+      const curMag = Math.max(0, Math.floor(Number(gun.mag) ?? maxMag));
+      const reloading = Number(gun.reloadTimer) > 0;
+      const reloadTotal = Math.max(0.1, Number(gun.reloadTime) || 1.5);
+      setText(gunMagText, reloading ? text('reloading') : `${curMag}/${maxMag}`);
+      setWidth(gunReloadBar, reloading ? clamp01(1 - gun.reloadTimer / reloadTotal) : clamp01(curMag / maxMag));
+      gunSlotBtn.classList.toggle('is-reloading', reloading);
+      gunSlotBtn.classList.toggle('is-aiming', Boolean(state.manualAim?.active));
+      gunSlotBtn.classList.toggle('is-selected', unitOpen);
+
+      const learned = Array.isArray(state.learnedSkills) ? state.learnedSkills : [];
+      const cds = state.skillCooldowns || {};
+      const upgrades = state.upgrades || {};
+      const cdr = Math.min(0.7, Number(state.metaStats?.cdr) || 0);
+
+      for (let i = 0; i < MAX_ACTIVE_SKILLS; i += 1) {
+        const slot = activeSlots[i];
+        const sid = learned[i] || '';
+        if (!sid || !SKILLS[sid]) {
+          slot.slotEl.className = 'sk-slot is-empty';
+          if (slot.renderedSkillId !== '') {
+            slot.renderedSkillId = '';
+            slot.iconHost.replaceChildren(el(doc, 'span', {class: 'sk-empty-plus', text: '+'}));
+          }
+          slot.cdSweep.style.removeProperty('--cd-pct');
+          slot.cdSweep.hidden = true;
+          setText(slot.cdText, '');
+          setText(slot.rankBadge, '');
+          slot.rankBadge.hidden = true;
+          setText(slot.nameLabel, lang === 'zh' ? '空槽' : 'Empty');
           continue;
         }
-        anyArsenal = true;
-        item.pill.hidden = false;
-        const maxCd = superweaponCooldown(item.id, rank, swHaste);
-        const rem = Number.isFinite(timers[item.id]) ? Math.max(0, timers[item.id]) : 0;
-        const pct = maxCd > 0 ? clamp01(1 - rem / maxCd) : 1;
-        setText(item.label, `${text(item.labelKey)} ${rank}`);
-        setWidth(item.fill, pct);
-        item.pill.classList.toggle('is-firing', pct >= 0.9 || rem <= 0.35);
+        const sk = SKILLS[sid];
+        if (slot.renderedSkillId !== sid) {
+          slot.renderedSkillId = sid;
+          slot.iconHost.replaceChildren(catalogIcon(doc, sid, 34));
+        }
+        const remCd = Math.max(0, Number(cds[sid]) || 0);
+        const baseCd = Math.max(0.5, (sk.baseCooldown || 5) * (1 - cdr));
+        const pct = clamp01(remCd / baseCd);
+        const onCd = remCd > 0.08;
+        slot.slotEl.className = `sk-slot is-filled is-el-${sk.damageType}${onCd ? ' is-cd' : ' is-ready'}`;
+        slot.cdSweep.hidden = !onCd;
+        if (onCd) {
+          slot.cdSweep.style.setProperty('--cd-pct', `${Math.round(pct * 360)}deg`);
+          setText(slot.cdText, `${remCd.toFixed(1)}s`);
+        } else {
+          setText(slot.cdText, '');
+        }
+        // Count cards invested in this skill
+        let ranks = 1;
+        for (const [cid, r] of Object.entries(upgrades)) {
+          const c = getCard(cid);
+          if (c && c.skillId === sid && c.kind !== 'learn') ranks += Number(r) || 0;
+        }
+        slot.rankBadge.hidden = false;
+        setText(slot.rankBadge, `Lv.${ranks}`);
+        setText(slot.nameLabel, localize(sk.shortName || sk.name, lang));
       }
-      arsenalBar.hidden = !anyArsenal || screen !== 'battle';
-    } else {
-      arsenalBar.hidden = true;
+
+      // Phase badge & messages
+      const pTxt = held ? text('paused') : fencePct <= 0.25 ? text('fenceDanger') : '';
+      phaseBadgeNode.hidden = !pTxt;
+      setText(phaseBadgeNode, pTxt);
+      phaseBadgeNode.classList.toggle('is-danger', pTxt === text('fenceDanger'));
+
+      const note = messageText(ui?.message, lang);
+      setText(messageNode, note);
+      setText(liveNode, [pTxt, note].filter(Boolean).join(' · '));
     }
-
-    const sortieName = runReady ? sortieLabel(state, language) : '';
-    setText(sortie, sortieName);
-    const sNum = runReady ? stageNumber(state.expedition) : 0;
-    stageChip.hidden = sNum <= 0;
-    if (sNum > 0) setText(stageChip, language === 'zh' ? `第${sNum}关` : `S${sNum}`);
-    setText(waveLabel, language === 'zh' ? '波' : 'W');
-    setText(waveValue, runReady ? num(finite(state.wave, 0), language) : '—');
-    setText(waveProgress, runReady ? `${Math.round((getWaveInfo(state).progress || 0) * 100)}%` : '');
-    setText(killsValue, runReady ? num(finite(state?.kills, 0), language) : '—');
-    setText(timeValue, runReady ? formatClock(state?.time) : '—');
-    setText(currencyValue, profile ? num(finite(profile.currency, 0), language) : '—');
-    const diff = state?.difficulty ? DIFFICULTIES[state.difficulty] : null;
-    setText(difficulty, diff ? contentText(diff.name, language) : '');
-
-    const phaseText = phaseBadge(state);
-    setText(phase, phaseText);
-    phase.hidden = !phaseText;
-    phase.classList.toggle('is-boss', Boolean(phaseText && phaseText === text('bossWarning')));
-    phase.classList.toggle('is-danger', Boolean(phaseText && phaseText === text('fenceDanger')));
-
-    const note = messageText(ui?.message, language);
-    setText(message, note);
-    const hintLine = screen === 'battle' && phaseName !== 'draft' ? playerHintLine(state, language) : '';
-    setText(waveHint, hintLine);
-    waveHint.hidden = !hintLine;
-    paintHintIcon(waveHint, hintKind(state, language, hintLine));
-    setText(live, [phaseText, note].filter(Boolean).join(' · '));
-  }
-
-  function handleTap(clientX, clientY, pointerType) {
-    const state = readState();
-    const ui = readUI();
-    if (!state || screenName(ui, state) !== 'battle') return;
-    if (state.phase === 'draft') return;
-    const hit = heroSlotFromClient(clientX, clientY, pointerType, state);
-    if (hit >= 0) {
-      const next = slotIndex(ui?.selectedSlot) === hit ? -1 : hit;
-      api.act('selectSlot', {index: next});
-      return;
-    }
-    if (slotIndex(ui?.selectedSlot) >= 0) {
-      api.act('selectSlot', {index: -1});
-    }
-  }
-
-  function heroSlotFromClient(clientX, clientY, pointerType, state) {
-    const rect = canvas.getBoundingClientRect();
-    if (!(rect.width > 0) || !(rect.height > 0)) return -1;
-    const x = ((clientX - rect.left) / rect.width) * ARENA.width;
-    const y = ((clientY - rect.top) / rect.height) * ARENA.height;
-    if (x < -16 || y < -16 || x > ARENA.width + 16 || y > ARENA.height + 16) return -1;
-    const slots = Array.isArray(state?.slots) ? state.slots : [];
-    const heroIndex = slots.findIndex((s) => s?.unit && (s.unit.kind === 'hero' || s.unit.type === 'hero'));
-    if (heroIndex < 0) return -1;
-    const center = slotGeometry(heroIndex);
-    const touch = pointerType === 'touch' || pointerType === 'pen';
-    const rx = touch ? 54 : 44;
-    const ry = touch ? 46 : 38;
-    const dx = Math.abs(x - center.x);
-    const dy = Math.abs(y - (center.y - 2));
-    return (dx <= rx && dy <= ry) ? heroIndex : -1;
   }
 
   function destroy() {
     if (dead) return;
     dead = true;
     clearInterval(timer);
-    clearTimeout(clickTimer);
     canvas.removeEventListener('pointerdown', onPointerDown);
-    canvas.removeEventListener('pointerup', onPointerUp);
-    canvas.removeEventListener('pointercancel', onPointerCancel);
-    canvas.removeEventListener('click', onClick);
+    canvas.removeEventListener('pointermove', onPointerMove);
+    canvas.removeEventListener('pointerup', onPointerEnd);
+    canvas.removeEventListener('pointercancel', onPointerEnd);
     shell.removeEventListener('click', onControl);
-    document.removeEventListener('keydown', onKey);
+    doc.removeEventListener('keydown', onKey);
     shell.remove();
   }
 
   render();
-  timer = setInterval(() => { render(); }, 200);
+  timer = setInterval(() => render(), 140);
   if (timer && typeof timer.unref === 'function') timer.unref();
 
   return {render, destroy, canvas, overlayRoot, panelRoot, menuRoot};
@@ -628,154 +772,58 @@ export function mountShell(root, api) {
     try {
       if (typeof api.t === 'function') {
         const value = api.t(key, vars);
-        if (typeof value === 'string') return value;
+        if (typeof value === 'string' && value !== key) return value;
       }
     } catch { /* fallback */ }
-    return key;
+    return translate(languageOf(readProfile()), key, vars);
   }
-
   function readState() { try { return api.getState?.() || null; } catch { return null; } }
   function readProfile() { try { return api.getProfile?.() || null; } catch { return null; } }
   function readUI() { try { return api.getUI?.() || null; } catch { return null; } }
 
   function releaseHold() {
     api.act('resume');
-    const state = readState();
-    if (state && (state.hiddenPaused === true || state.paused === true)) api.act('resume');
+    const st = readState();
+    if (st && (st.hiddenPaused === true || st.paused === true)) api.act('resume');
   }
 
-  function phaseBadge(state) {
-    if (!state) return '';
-    if (state.phase === 'victory') return text('victory');
-    if (state.phase === 'defeat') return text('defeat');
-    if (state.phase === 'playing' && (state.paused || state.hiddenPaused)) return text('paused');
-    if (bossApproaching(state)) return text('bossWarning');
-    if (fenceFailing(state)) return text('fenceDanger');
-    return '';
-  }
-
-  function messageText(value, language) {
-    if (value == null || value === false || value === '') return '';
-    if (typeof value === 'string' || typeof value === 'number') {
-      const raw = String(value);
-      const translated = text(raw);
-      return translated && translated !== raw ? translated : raw;
-    }
-    if (typeof value === 'object') {
-      if (typeof value.key === 'string') return text(value.key, value.vars || {});
-      if (typeof value.text === 'string') return value.text;
-      return contentText(value, language);
-    }
-    return '';
+  function messageText(value, lang) {
+    if (!value) return '';
+    if (typeof value === 'string') return text(value);
+    if (typeof value === 'object' && value.key) return text(value.key, value.vars);
+    return localize(value, lang);
   }
 }
 
-function hintLineFrom(hint, language) {
-  if (!hint || typeof hint !== 'object' || Array.isArray(hint)) return '';
-  if (typeof hint.en !== 'string' || typeof hint.zh !== 'string') return '';
-  if (!hint.en.trim() || !hint.zh.trim()) return '';
-  const line = contentText(hint, language);
-  return typeof line === 'string' ? line.trim() : '';
+function findHeroSlotIndex(state) {
+  if (!Array.isArray(state?.slots)) return -1;
+  return state.slots.findIndex((s) => s?.unit && (s.unit.kind === 'hero' || s.unit.type === 'hero'));
 }
 
-function queuedBoss(state) {
-  const queue = state?.director?.queue;
-  return Array.isArray(queue) && queue.some((item) => item && item.kind === 'boss');
-}
-
-function sortieLabel(state, language) {
-  const id = state?.expedition;
-  const row = typeof id === 'string' ? EXPEDITIONS[id] : null;
-  const name = row?.name;
-  if (!name || typeof name !== 'object') return '';
-  const line = name[language] || name.en;
-  return typeof line === 'string' ? line : '';
-}
-
-function hintKind(state, language, shown) {
-  if (!shown) return '';
-  const current = hintLineFrom(state?.director?.playerHint, language);
-  if (shown !== current) return '';
-  const intro = state?.systems?.waves?.current?.intro;
-  return typeof intro === 'string' && ENEMIES[intro] ? intro : '';
-}
-
-function existingHintIcon(node) {
-  if (typeof node.querySelector === 'function') return node.querySelector('[data-hint-icon]');
-  return null;
-}
-
-function paintHintIcon(node, kind) {
-  const previous = existingHintIcon(node);
-  if (!kind) {
-    if (previous?.remove) previous.remove();
-    node.classList?.remove('has-icon');
-    return;
-  }
-  if (previous?.getAttribute?.('data-icon') === kind) {
-    node.classList?.add('has-icon');
-    return;
-  }
-  if (previous?.remove) previous.remove();
-  const doc = node.ownerDocument || globalThis.document;
-  if (!doc || typeof doc.createElement !== 'function') return;
-  try {
-    const icon = catalogIcon(doc, kind);
-    icon.setAttribute('data-hint-icon', 'true');
-    icon.setAttribute('aria-hidden', 'true');
-    if (icon.style) {
-      icon.style.width = '20px';
-      icon.style.height = '20px';
-      icon.style.minWidth = '20px';
-      icon.style.minHeight = '20px';
-    }
-    node.append(icon);
-    node.classList?.add('has-icon');
-  } catch {
-    node.classList?.remove('has-icon');
-  }
-}
-
-function playerHintLine(state, language) {
-  if (!queuedBoss(state) && bossApproaching(state)) {
-    const upcoming = hintLineFrom(state?.director?.nextHint, language);
-    if (upcoming) return upcoming;
-  }
-  return hintLineFrom(state?.director?.playerHint, language);
-}
-
-function controlButton(testid, action) {
-  return el('button', {
+function controlButton(doc, testid, action) {
+  return el(doc, 'button', {
     class: 'btn',
     type: 'button',
     'data-testid': testid,
     'data-action': action,
-    'data-shell-control': 'true'
+    'data-shell-control': 'true',
   });
 }
 
-function el(tag, attrs, children) {
-  const node = document.createElement(tag);
+function el(doc, tag, attrs, children) {
+  const node = doc.createElement(tag);
   if (attrs) {
-    for (const [key, value] of Object.entries(attrs)) {
-      if (value == null || value === false) continue;
-      if (key === 'class') node.className = value;
-      else node.setAttribute(key, String(value));
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === 'class') node.className = v;
+      else if (k === 'text') node.textContent = String(v);
+      else node.setAttribute(k, String(v));
     }
   }
   if (children) {
-    if (children.length === 1 && typeof children[0] === 'string') {
-      node.textContent = children[0];
-    } else {
-      for (const child of children) {
-        if (child == null || child === false) continue;
-        if (typeof child === 'string' || typeof child === 'number') {
-          if (typeof document.createTextNode === 'function') node.append(document.createTextNode(String(child)));
-          else node.textContent = (node.textContent || '') + String(child);
-        } else {
-          node.append(child);
-        }
-      }
+    for (const c of children) {
+      if (c == null || c === false) continue;
+      node.append(typeof c === 'string' || typeof c === 'number' ? doc.createTextNode(String(c)) : c);
     }
   }
   return node;
@@ -791,7 +839,9 @@ function setWidth(node, pct) {
   if (node && node.style.width !== next) node.style.width = next;
 }
 
-function languageOf(profile) { return profile?.settings?.language === 'zh' ? 'zh' : 'en'; }
+function languageOf(profile) {
+  return (profile?.settings?.language || profile?.language) === 'zh' ? 'zh' : 'en';
+}
 
 function screenName(ui, state) {
   const name = ui?.screen;
@@ -799,105 +849,54 @@ function screenName(ui, state) {
   return state ? 'battle' : 'menu';
 }
 
-function slotIndex(value) { return Number.isInteger(value) ? value : -1; }
-function validSlot(index, state) { return Number.isInteger(index) && index >= 0 && index < (state?.slots?.length || 0); }
+function clamp01(n) { return Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0)); }
 
-function structuralKey(state, profile, ui) {
-  const slots = state?.slots?.map((slot) => {
-    const unit = slot?.unit;
-    return unit ? `${unit.id}:${unit.kind}:${unit.type}:${unit.rank}:${unit.targeting}` : '';
-  }).join(',') ?? '';
-  const draft = state?.draft?.options?.map((option) => option?.id || '').join(',') ?? '';
-  return [
-    screenName(ui, state),
-    state?.phase ?? '',
-    state?.paused ? 1 : 0,
-    state?.hiddenPaused ? 1 : 0,
-    state?.speed ?? '',
-    profile?.settings?.language ?? '',
-    profile?.settings?.sound ? 1 : 0,
-    profile?.settings?.reducedMotion ? 1 : 0,
-    ui?.selectedSlot ?? '',
-    typeof ui?.message === 'string' ? ui.message : '',
-    state?.wave ?? '',
-    state?.surge?.charges ?? '',
-    state?.surge?.shieldTimer > 0 ? 1 : 0,
-    state?.wallImmunity ?? '',
-    ...ARSENAL_SPECS.map((spec) => Math.floor(finite(state?.arsenal?.timers?.[spec.id], 0) * 2)),
-    playerHintKey(state?.director?.playerHint),
-    playerHintKey(state?.director?.nextHint),
-    state?.draftLevel ?? '',
-    state?.nextDraftXp ?? '',
-    state?.difficulty ?? '',
-    draft,
-    slots,
-    state?.settlement?.result ?? '',
-    profile?.currency ?? '',
-    state?.fence?.maxHp ?? '',
-    Math.round(finite(state?.fence?.hp, 0)),
-    Math.floor(finite(state?.xp, 0)),
-    state?.kills ?? '',
-    Math.floor(finite(state?.time, 0))
-  ].join('|');
+function isTypingTarget(target) {
+  if (!target) return false;
+  const tag = String(target.tagName || '').toLowerCase();
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable === true;
 }
 
 function digitFromCode(code) {
-  if (code?.startsWith('Digit')) return Number(code.slice(5));
-  if (code?.startsWith('Numpad')) return Number(code.slice(6));
+  if (typeof code !== 'string') return null;
+  if (code.startsWith('Digit')) return Number(code.slice(5));
+  if (code.startsWith('Numpad')) return Number(code.slice(6));
   return null;
 }
 
-function isTypingTarget(target) {
-  if (!target || typeof target !== 'object') return false;
-  const tag = target.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-  return Boolean(target.isContentEditable);
+function structuralKey(state, profile, ui) {
+  const cur = profile?.currencies || {};
+  const wave = typeof state?.wave === 'object' ? `${state.wave.current}/${state.wave.total}` : String(state?.wave ?? '');
+  const boss = Array.isArray(state?.enemies)
+    ? state.enemies.find((e) => e && !e.dead && e.hp > 0 && (e.isBoss || String(e.kind || '').startsWith('boss_')))
+    : null;
+  return [
+    screenName(ui, state),
+    ui?.selectedSlot ?? -1,
+    ui?.message || '',
+    languageOf(profile),
+    profile?.settings?.sound ? 1 : 0,
+    profile?.settings?.reducedMotion ? 1 : 0,
+    profile?.commander?.level ?? 1,
+    cur.coins ?? profile?.currency ?? 0,
+    cur.diamonds ?? 0,
+    cur.keys ?? 0,
+    state?.phase || '',
+    state?.paused ? 1 : 0,
+    state?.speed ?? 1,
+    state?.stageNum ?? state?.stageNumber ?? '',
+    wave,
+    state?.enemies?.length ?? 0,
+    Math.ceil(state?.fence?.hp ?? 0),
+    state?.fence?.immunityHits ?? 0,
+    Math.floor(state?.xp ?? 0),
+    state?.level ?? state?.draftLevel ?? 0,
+    state?.gun?.mag ?? 0,
+    state?.gun?.reloadTimer > 0 ? 1 : 0,
+    state?.gun?.element || '',
+    state?.manualAim?.active ? 1 : 0,
+    (state?.learnedSkills || []).join(','),
+    state?.eliteRoulette?.id || '',
+    boss ? `${boss.kind}:${Math.ceil(boss.hp)}` : '',
+  ].join('|');
 }
-
-function isControlTarget(target) {
-  if (!target || typeof target !== 'object') return false;
-  const tag = target.tagName;
-  return tag === 'BUTTON' || tag === 'A' || Boolean(target.closest?.('button, a'));
-}
-
-function finite(value, fallback) { return Number.isFinite(value) ? value : fallback; }
-function clamp01(value) { return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0; }
-
-function num(value, language) {
-  const n = Number.isFinite(value) ? value : 0;
-  try {
-    const formatted = formatNumber(n, language);
-    if (typeof formatted === 'string' || typeof formatted === 'number') return String(formatted);
-  } catch { /* fallback */ }
-  return String(n);
-}
-
-function fenceFailing(state) {
-  const hp = state?.fence?.hp;
-  const max = state?.fence?.maxHp;
-  if (typeof hp !== 'number' || typeof max !== 'number' || !(max > 0) || !(hp > 0)) return false;
-  return hp / max <= 0.3;
-}
-
-function playerHintKey(hint) {
-  if (!hint || typeof hint !== 'object') return '';
-  return `${hint.en || ''}\n${hint.zh || ''}`;
-}
-
-function contentText(value, language) {
-  try {
-    const localized = localize(value, language);
-    if (typeof localized === 'string') return localized;
-  } catch { /* fallback */ }
-  if (value && typeof value === 'object') return value[language] || value.en || value.zh || '';
-  return value == null ? '' : String(value);
-}
-
-function formatClock(seconds) {
-  const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
-  const total = Math.floor(safe);
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
-}
-
-function speedLabel(value) { return value === 1.5 ? '1.5×' : `${value}×`; }
-function speedTestId(value) { return value === 1.5 ? 'btn-speed-1-5' : `btn-speed-${value}`; }

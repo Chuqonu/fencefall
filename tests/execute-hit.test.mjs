@@ -1,216 +1,124 @@
-// Execute multiplies the hit that already includes it when the enemy's
-// current health fraction is at or below EXECUTE_THRESHOLD. Above that
-// fraction the same hit keeps its ordinary damage.
+// v6 Conditional & Percent-HP Damage Math:
+// 1. highHpDmgPct amplifies damage strictly when enemy.hp / enemy.maxHp > 0.7 (not at <= 0.7).
+// 2. critMaxHpPct (暴百) & hitMaxHpPct (头百) add min(maxHp * pct, baseAtk * capMult).
+// 3. instakillChance (秒杀) clamps to baseAtk * instakillCapMult on massive-HP regular zombies.
+// 4. Explosive AoE judges each enemy individually by its own health fraction.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
-import {createRun} from '../src/engine.js';
-import {STEP, uid} from '../src/shared.js';
+import {createRun, prepare} from '../src/engine.js';
+import {STEP} from '../src/shared.js';
+import {applyDraftCard} from '../src/systems/hero.js';
 import {spawnEnemy} from '../src/systems/movement.js';
-import {updateCombat} from '../src/systems/combat.js';
-
-const combatSource = readFileSync(
-  fileURLToPath(new URL('../src/systems/combat.js', import.meta.url)),
-  'utf8'
-);
-
-function readConst(name) {
-  const matched = combatSource.match(new RegExp(`const\\s+${name}\\s*=\\s*([0-9]*\\.?[0-9]+)\\s*;`, 'g'));
-  assert.ok(matched && matched.length === 1, `${name} is declared once in combat.js`);
-  const value = Number(matched[0].replace(/.*=\s*/, '').replace(';', ''));
-  assert.equal(Number.isFinite(value), true, name);
-  return value;
-}
-
-const EXECUTE_THRESHOLD = readConst('EXECUTE_THRESHOLD');
-const EXECUTE_MULTIPLIER = readConst('EXECUTE_MULTIPLIER');
-const MAX_HP = 10000;
-const BASE_DAMAGE = 80;
+import {addProjectile, damageEnemy, updateCombat} from '../src/systems/combat.js';
 
 function near(actual, expected, label) {
   assert.ok(Math.abs(actual - expected) <= 1e-6, `${label}: ${actual} vs ${expected}`);
 }
 
-function fresh(name) {
-  const state = createRun({
-    seed: 41,
-    difficulty: 'normal',
-    runId: `execute-hit-${name.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '')}`
+function fresh(runId, metaOverrides = {}) {
+  const state = prepare(createRun({seed: 41, difficulty: 'normal', runId}));
+  state.gun.fireTimer = 600;
+  Object.assign(state.metaStats, {
+    baseAtk: 100,
+    critChance: 0,
+    critDamage: 2.0,
+    highHpDmgPct: 0,
+    eliteBossDmgPct: 0,
+    debuffDmgPct: 0,
+    early5WaveDmgPct: 0,
+    perLearnedSkillDmgPct: 0,
+    critMaxHpPct: 0,
+    critMaxHpCapMult: 4.0,
+    hitMaxHpPct: 0,
+    hitMaxHpCapMult: 3.0,
+    instakillChance: 0,
+    instakillCapMult: 2500,
+    ...metaOverrides,
   });
-  for (const slot of state.slots) {
-    if (slot.unit) slot.unit.cooldown = 600;
-  }
   return state;
 }
 
-function place(state, hp, maxHp = MAX_HP, x = 180, y = 220) {
-  const enemy = spawnEnemy(state, 'shambler', {
-    x,
-    y,
-    hp,
-    maxHp,
-    armor: 0,
-    damage: 0,
-    speed: 0,
-    radius: 13,
-    attackCooldown: 30
-  });
-  assert.equal(enemy.hp, hp);
-  assert.equal(enemy.maxHp, maxHp);
-  assert.equal(enemy.armor, 0);
-  assert.equal(enemy.attacking, false);
-  assert.ok(enemy.hp > BASE_DAMAGE * EXECUTE_MULTIPLIER, 'the body can show the full execute hit');
-  enemy.statuses = [];
-  return enemy;
-}
-
-function launch(state, enemy, fields = {}) {
-  const projectile = {
-    id: uid(state, 'p'),
-    sourceId: state.slots[2].unit.id,
-    targetId: enemy.id,
-    x: enemy.x,
-    y: enemy.y + 36,
-    speed: 2400,
-    damage: BASE_DAMAGE,
-    crit: false,
-    critMultiplier: 1,
-    critChance: 0,
-    tags: [],
-    splash: 0,
-    chain: 0,
-    chainRange: 70,
-    pierce: 0,
-    visited: [],
-    life: 3,
-    dirx: 0,
-    diry: -1,
-    aimx: enemy.x,
-    aimy: enemy.y,
-    impactType: null,
-    effects: {},
-    mechanics: ['execute'],
-    towerType: null,
-    ...fields
-  };
-  state.projectiles = [projectile];
-  state.events = [];
-  state.stats.damage = 0;
-  state.stats.crits = 0;
-  return projectile;
-}
-
-function strike(name, hp, maxHp = MAX_HP, fields = {}) {
-  const state = fresh(name);
-  const enemy = place(state, hp, maxHp);
-  const fraction = enemy.hp / enemy.maxHp;
-  const projectile = launch(state, enemy, fields);
-  const before = enemy.hp;
-  const fenceHp = state.fence.hp;
-  updateCombat(state, STEP);
-  const hits = state.events.filter(event => event.type === 'hit' && event.targetId === enemy.id);
-  assert.equal(hits.length, 1, name);
-  assert.equal(hits[0].attack, 'projectile', name);
-  assert.equal(hits[0].crit, !!projectile.crit, name);
-  const dealt = before - enemy.hp;
-  near(hits[0].damage, dealt, name);
-  near(state.stats.damage, dealt, name);
-  assert.equal(state.stats.crits, projectile.crit ? 1 : 0, name);
-  assert.equal(enemy.dead, false, name);
-  assert.equal(state.kills, 0, name);
-  assert.equal(state.projectiles.length, 0, name);
-  assert.equal(state.fence.hp, fenceHp, name);
-  assert.equal((enemy.statuses || []).length, 0, name);
-  return {dealt, fraction, projectile};
-}
-
-function expectDamage(fraction, fields) {
-  let amount = Number.isFinite(fields.damage) ? fields.damage : BASE_DAMAGE;
-  if (fields.crit) amount *= Math.max(1, Number.isFinite(fields.critMultiplier) ? fields.critMultiplier : 1);
-  const mechanics = fields.mechanics || ['execute'];
-  if (mechanics.includes('execute') && fraction <= EXECUTE_THRESHOLD) amount *= EXECUTE_MULTIPLIER;
-  return amount;
-}
-
-test('execute uses the threshold and multiplier declared in combat', () => {
-  assert.equal(EXECUTE_THRESHOLD, 0.4);
-  assert.equal(EXECUTE_MULTIPLIER, 1.35);
-  assert.ok(EXECUTE_THRESHOLD > 0 && EXECUTE_THRESHOLD < 1);
-});
-
-test('an execute hit is heavier at or below the health fraction and ordinary above it', () => {
+test('highHpDmgPct multiplies hits strictly above 70% HP and keeps ordinary damage at or below 70%', () => {
   const rows = [
-    {name: 'exactly the threshold', hp: 4000, maxHp: 10000, bonus: true},
-    {name: 'exactly the threshold on another max health', hp: 200, maxHp: 500, bonus: true},
-    {name: 'one health below the threshold', hp: 3999, maxHp: 10000, bonus: true},
-    {name: 'well below the threshold', hp: 2000, maxHp: 10000, bonus: true},
-    {name: 'one health above the threshold', hp: 4001, maxHp: 10000, bonus: false},
-    {name: 'one health above the threshold on another max health', hp: 201, maxHp: 500, bonus: false},
-    {name: 'full health', hp: 10000, maxHp: 10000, bonus: false},
-    {name: 'exactly the threshold without execute', hp: 4000, maxHp: 10000, bonus: false, mechanics: []},
-    {name: 'below the threshold without execute', hp: 200, maxHp: 500, bonus: false, mechanics: []},
-    {name: 'execute listed after another mechanic at the threshold', hp: 4000, maxHp: 10000, bonus: true, mechanics: ['fence_focus', 'execute']},
-    {name: 'execute listed after another mechanic above the threshold', hp: 10000, maxHp: 10000, bonus: false, mechanics: ['fence_focus', 'execute']}
+    {name: 'full HP', hp: 10000, maxHp: 10000, bonus: true},
+    {name: 'just above 70%', hp: 7001, maxHp: 10000, bonus: true},
+    {name: 'exactly 70%', hp: 7000, maxHp: 10000, bonus: false},
+    {name: 'below 70%', hp: 4000, maxHp: 10000, bonus: false},
   ];
-
   for (const row of rows) {
-    const fraction = row.hp / row.maxHp;
-    const mechanics = row.mechanics || ['execute'];
-    const armed = mechanics.includes('execute') && fraction <= EXECUTE_THRESHOLD;
-    assert.equal(armed, row.bonus, row.name);
-
-    const fields = {mechanics};
-    const shot = strike(row.name, row.hp, row.maxHp, fields);
-    near(shot.fraction, fraction, row.name);
-    near(shot.dealt, expectDamage(shot.fraction, fields), row.name);
-    if (row.bonus) {
-      assert.ok(shot.dealt > BASE_DAMAGE, row.name);
-      near(shot.dealt, BASE_DAMAGE * EXECUTE_MULTIPLIER, row.name);
-    } else {
-      assert.equal(shot.dealt, BASE_DAMAGE, row.name);
-    }
+    const state = fresh(`high-hp-${row.name}`, {highHpDmgPct: 0.35});
+    const enemy = spawnEnemy(state, 'walker', {x: 180, y: 220, hp: row.maxHp, exactStats: true});
+    enemy.hp = row.hp;
+    const dealt = damageEnemy(state, enemy, 80, {damageType: 'physical', skillId: 'gun', noCrit: true});
+    const expected = row.bonus ? 80 * 1.35 : 80;
+    near(dealt, expected, row.name);
   }
 });
 
-test('execute still follows the threshold after a crit is included', () => {
-  const fields = {crit: true, critMultiplier: 2, mechanics: ['execute']};
-  const at = strike('crit at the threshold', 4000, 10000, fields);
-  const above = strike('crit above the threshold', 4001, 10000, fields);
-  const plain = strike('crit without execute', 4000, 10000, {crit: true, critMultiplier: 2, mechanics: []});
+test('critMaxHpPct and hitMaxHpPct add exact capped %HP bonus both below and at the ATK cap', () => {
+  // Below cap: maxHp=5000 * 0.04 = 200 < baseAtk(100) * 4 = 400
+  const stateSmall = fresh('pct-below-cap', {critMaxHpPct: 0.04, critMaxHpCapMult: 4.0, hitMaxHpPct: 0.02, hitMaxHpCapMult: 3.0});
+  const eSmall = spawnEnemy(stateSmall, 'walker', {x: 180, y: 220, hp: 5000, exactStats: true});
+  const dNonCrit = damageEnemy(stateSmall, eSmall, 80, {damageType: 'physical', noCrit: true});
+  near(dNonCrit, 80 + 100, 'hitMaxHp below cap'); // 5000*0.02 = 100
+  const dCrit = damageEnemy(stateSmall, eSmall, 80, {damageType: 'physical', forceCrit: true});
+  near(dCrit, 80 * 2.0 + 200 + 100, 'critMaxHp + hitMaxHp below cap');
 
-  assert.equal(at.fraction, EXECUTE_THRESHOLD);
-  assert.ok(above.fraction > EXECUTE_THRESHOLD);
-  assert.equal(plain.dealt, BASE_DAMAGE * 2);
-  near(at.dealt, plain.dealt * EXECUTE_MULTIPLIER, 'crit at the threshold');
-  assert.equal(above.dealt, plain.dealt, 'crit above the threshold');
-  near(at.dealt, expectDamage(at.fraction, fields), 'crit formula at the threshold');
-  near(above.dealt, expectDamage(above.fraction, fields), 'crit formula above the threshold');
+  // Above cap: maxHp=100000 * 0.04 = 4000 -> capped at baseAtk(100) * 4 = 400; hitMaxHp capped at 300
+  const stateBig = fresh('pct-at-cap', {critMaxHpPct: 0.04, critMaxHpCapMult: 4.0, hitMaxHpPct: 0.02, hitMaxHpCapMult: 3.0});
+  const eBig = spawnEnemy(stateBig, 'walker', {x: 180, y: 220, hp: 100000, exactStats: true});
+  const dBigCrit = damageEnemy(stateBig, eBig, 80, {damageType: 'physical', forceCrit: true});
+  near(dBigCrit, 80 * 2.0 + 400 + 300, 'critMaxHp + hitMaxHp clamped to capMult');
 });
 
-test('one execute shot judges each enemy by its own health fraction', () => {
-  const state = fresh('per-enemy');
-  const primary = place(state, 10000, 10000, 180, 220);
-  const weakened = place(state, 4000, 10000, 210, 220);
-  const healthy = place(state, 10000, 10000, 150, 220);
-  const splash = 48;
-  assert.equal(weakened.hp / weakened.maxHp, EXECUTE_THRESHOLD);
-  assert.ok(primary.hp / primary.maxHp > EXECUTE_THRESHOLD);
-  assert.ok(healthy.hp / healthy.maxHp > EXECUTE_THRESHOLD);
-  assert.ok(Math.hypot(weakened.x - primary.x, weakened.y - primary.y) <= splash);
-  assert.ok(Math.hypot(healthy.x - primary.x, healthy.y - primary.y) <= splash);
+test('instakill clamps damage to baseAtk * instakillCapMult when regular enemy HP exceeds the cap', () => {
+  const state = fresh('instakill-cap', {baseAtk: 100, instakillChance: 1.0, instakillCapMult: 20});
+  const tank = spawnEnemy(state, 'heavy', {x: 180, y: 220, hp: 5000, exactStats: true});
+  const dealt = damageEnemy(state, tank, 80, {damageType: 'physical', noCrit: true});
+  assert.equal(dealt, 2000); // 100 * 20
+  assert.equal(tank.hp, 3000);
+  assert.equal(tank.dead, false);
+  assert.equal(state.stats.instakills, 1);
+});
 
-  const before = new Map(state.enemies.map(enemy => [enemy.id, enemy.hp]));
-  launch(state, primary, {splash, mechanics: ['execute']});
+test('one explosive gun shot judges each splashed enemy by its own health fraction', () => {
+  const state = fresh('explosive-per-enemy', {baseAtk: 100, highHpDmgPct: 0.50});
+  applyDraftCard(state, 'learn_thermobaric');
+  applyDraftCard(state, 'gun_explosive');
+
+  const primary = spawnEnemy(state, 'walker', {x: 180, y: 220, hp: 10000, exactStats: true});
+  const highNeighbor = spawnEnemy(state, 'walker', {x: 205, y: 220, hp: 10000, exactStats: true});
+  const lowNeighbor = spawnEnemy(state, 'walker', {x: 155, y: 220, hp: 10000, exactStats: true});
+  lowNeighbor.hp = 5000; // <= 70% HP
+  primary.speed = 0;
+  highNeighbor.speed = 0;
+  lowNeighbor.speed = 0;
+
+  addProjectile(state, {
+    kind: 'gun_bullet',
+    owner: 'player',
+    skillId: 'gun',
+    x: 180,
+    y: 250,
+    vx: 0,
+    vy: -2400,
+    radius: 4,
+    angle: -Math.PI / 2,
+    damageType: 'physical',
+    element: 'physical',
+    isBallistic: true,
+    hitsAir: true,
+    coeff: 1.0,
+    inRunTotalMult: 1.0,
+    explosive: true,
+    explosiveDmgRatio: 0.60,
+    explosiveRadius: 48,
+    life: 2,
+  });
+
   updateCombat(state, STEP);
-
-  const hits = state.events.filter(event => event.type === 'hit');
-  assert.deepEqual(hits.map(event => event.targetId), [primary.id, weakened.id, healthy.id]);
-  assert.deepEqual(hits.map(event => event.attack), ['projectile', 'splash', 'splash']);
-  assert.equal(before.get(primary.id) - primary.hp, BASE_DAMAGE);
-  near(before.get(weakened.id) - weakened.hp, BASE_DAMAGE * EXECUTE_MULTIPLIER, 'weakened splash');
-  assert.equal(before.get(healthy.id) - healthy.hp, BASE_DAMAGE);
-  assert.equal(weakened.dead, false);
-  assert.equal(state.kills, 0);
-  assert.equal(state.projectiles.length, 0);
+  const highLost = 10000 - highNeighbor.hp;
+  const lowLost = 5000 - lowNeighbor.hp;
+  assert.ok(highLost > 0 && lowLost > 0, `both neighbors splashed: high=${highLost}, low=${lowLost}`);
+  near(highLost / lowLost, 1.5, 'high-HP neighbor should take 1.5x the splash damage of low-HP neighbor');
 });

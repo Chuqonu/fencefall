@@ -1,32 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {CONTRACT_VERSION, BASE_TYPES, DIFFICULTIES, createUnit} from '../src/shared.js';
+import {CONTRACT_VERSION, GEAR_SLOTS, MAX_ACTIVE_SKILLS} from '../src/shared.js';
 import {createProfile, createRun} from '../src/state.js';
-import {HERO_BASE, HERO_UPGRADES, applyHeroUpgrade, getHeroStats} from '../src/systems/hero.js';
-import {draftXpCost, updateDrafts, chooseDraft} from '../src/systems/drafts.js';
+import {exportRun, prepare, simulate} from '../src/engine.js';
+import {createController} from '../src/boot.js';
+import {DRAFT_CARD_MAP, getCard} from '../src/data/skills.js';
 import {
-  EQUIPMENT,
-  PERMANENT_UPGRADES,
-  getProfileBonuses,
-  buyEquipment,
-  equipItem,
-  purchasePermanent,
-  settleRun
+  getBastionUpgradeCost,
+  getSkillUpgradeCost,
+  getSlotReinforceCost,
+} from '../src/data/meta-catalog.js';
+import {applyDraftCard, getGunStats, getHeroStats} from '../src/systems/hero.js';
+import {chooseDraft, draftXpCost, updateDrafts} from '../src/systems/drafts.js';
+import {
+  addCommanderExp,
+  autoSynthesizeAllGems,
+  claimChapterStarChest,
+  claimIdlePatrol,
+  claimStageKeyMilestone,
+  claimStarterPack,
+  computeMetaStats,
+  createGearItem,
+  createGemItem,
+  equipGearItem,
+  equipGem,
+  forgeGearSlot,
+  performQuickSweep,
+  reinforceGearSlot,
+  salvageGearItem,
+  settleRun,
+  upgradeBastion,
+  upgradeSkill,
+  washGem,
 } from '../src/systems/progression.js';
 import {
   PROFILE_KEY,
   RUN_KEY,
   SAVE_FORMAT,
-  loadProfile,
-  saveProfile,
-  loadRun,
-  saveRun,
   clearRun,
   exportSave,
-  importSave
+  importSave,
+  loadProfile,
+  loadRun,
+  saveProfile,
+  saveRun,
 } from '../src/storage.js';
 
-const STATS = {time: 250, kills: 40, wave: 10};
 let paySeq = 0;
 
 function memoryStorage() {
@@ -44,20 +63,6 @@ function memoryStorage() {
   };
 }
 
-function heroOf(state) {
-  return state.slots.find(slot => slot.unit && (slot.unit.kind === 'hero' || slot.unit.type === 'hero')).unit;
-}
-
-function capHero(state, exceptId) {
-  const hero = heroOf(state);
-  hero.upgrades = hero.upgrades && typeof hero.upgrades === 'object' ? hero.upgrades : {};
-  for (const [id, spec] of Object.entries(HERO_UPGRADES)) {
-    if (id === exceptId) delete hero.upgrades[id];
-    else hero.upgrades[id] = spec.cap;
-  }
-  return hero;
-}
-
 function openDraft(state, extraXp = 0) {
   state.phase = 'playing';
   state.draft = null;
@@ -72,248 +77,246 @@ function assertOptions(state) {
   assert.ok(Array.isArray(options));
   assert.equal(options.length, 3);
   assert.equal(new Set(options.map(card => card.id)).size, 3);
-  const hero = heroOf(state);
-  for (const card of options) {
-    if (card.kind === 'hero_upgrade') {
-      const spec = HERO_UPGRADES[card.upgradeId];
-      assert.ok(spec, card.upgradeId);
-      const level = Number(hero.upgrades?.[card.upgradeId] || 0);
-      assert.ok(level < spec.cap, card.upgradeId);
-    } else {
-      assert.equal(card.kind, 'tower');
-      assert.ok(BASE_TYPES.includes(card.type), card.type);
-      assert.ok(card.action === 'deploy' || card.action === 'upgrade');
-    }
+  for (const option of options) {
+    const spec = DRAFT_CARD_MAP[option.id];
+    assert.ok(spec, option.id);
+    const rank = Number(state.upgrades?.[option.id] || 0);
+    assert.ok(rank < spec.maxRank, option.id);
   }
 }
 
-function award(difficulty, phase, progress, profile = createProfile()) {
+function award(stage, phase, {time = 250, kills = 132, wavesCleared = 20, fenceRatio = 1} = {}, profile = createProfile()) {
   paySeq += 1;
   const state = createRun({
     seed: 1000 + paySeq,
-    difficulty,
+    difficulty: 'normal',
+    stage,
     profile,
-    runId: `pay-${paySeq}`
+    runId: `pay-${paySeq}`,
   });
   state.phase = phase;
-  state.time = progress.time;
-  state.kills = progress.kills;
-  state.wave = progress.wave;
+  state.time = time;
+  state.kills = kills;
+  state.wave.current = Math.max(1, Math.min(20, wavesCleared));
+  state.wave.cleared = wavesCleared;
+  state.fence.hp = Math.round(state.fence.maxHp * fenceRatio);
   return {profile, state, settlement: settleRun(profile, state)};
 }
 
-test('opening a draft spends the threshold once and offers exactly three choices', () => {
-  const state = createRun({seed: 7, difficulty: 'normal', runId: 'draft-spend'});
-  assert.equal(state.nextDraftXp, draftXpCost(0));
+test('opening a draft spends the Run XP threshold once and offers exactly three distinct choices', () => {
+  const state = createRun({seed: 7, difficulty: 'normal', stage: 1, runId: 'draft-spend'});
+  assert.equal(state.level, 1);
+  assert.equal(state.nextDraftXp, draftXpCost(1));
   openDraft(state, 2);
   assert.equal(state.phase, 'draft');
   assert.equal(state.xp, 2);
+  assert.equal(state.level, 2);
   assert.equal(state.draftLevel, 1);
-  assert.equal(state.nextDraftXp, draftXpCost(1));
+  assert.equal(state.nextDraftXp, draftXpCost(2));
   assertOptions(state);
 });
 
-test('hero upgrades stop at their caps and a capped card is not applied', () => {
-  const state = createRun({seed: 12, difficulty: 'normal', runId: 'hero-caps'});
-  const hero = heroOf(state);
+test('draft cards stop at maxRank, 4-active-skill cap rejects a 5th learn card, and a capped option is rejected', () => {
+  const state = createRun({seed: 12, difficulty: 'normal', stage: 1, runId: 'card-caps'});
+  prepare(state);
   const untouched = JSON.stringify(state);
-  assert.equal(applyHeroUpgrade(state, 'nope').reason, 'unknown_upgrade');
+  assert.equal(applyDraftCard(state, 'nope').reason, 'unknown_card');
   assert.equal(JSON.stringify(state), untouched);
-  const base = getHeroStats(hero, state);
-  for (let i = 0; i < HERO_UPGRADES.strike.cap; i += 1) assert.equal(applyHeroUpgrade(state, 'strike').ok, true);
-  assert.equal(applyHeroUpgrade(state, 'strike').reason, 'upgrade_capped');
-  assert.equal(hero.upgrades.strike, HERO_UPGRADES.strike.cap);
-  assert.equal(getHeroStats(hero, state).damage, base.damage + HERO_UPGRADES.strike.effect.damageAdd * HERO_UPGRADES.strike.cap);
-  assert.deepEqual(getHeroStats(hero, state), getHeroStats(hero, state));
-  for (let i = 0; i < HERO_UPGRADES.pierce.cap; i += 1) assert.equal(applyHeroUpgrade(state, 'pierce').ok, true);
-  assert.equal(applyHeroUpgrade(state, 'pierce').reason, 'upgrade_capped');
-  assert.equal(getHeroStats(hero, state).pierce, HERO_BASE.pierce + HERO_UPGRADES.pierce.cap);
-  capHero(state, 'overclock');
+
+  const dmgCard = getCard('gun_dmg_amp');
+  const baseGun = getHeroStats(state.slots[2].unit, state);
+  for (let i = 0; i < dmgCard.maxRank; i += 1) {
+    assert.equal(applyDraftCard(state, 'gun_dmg_amp').ok, true);
+  }
+  assert.equal(applyDraftCard(state, 'gun_dmg_amp').reason, 'card_capped');
+  assert.equal(state.upgrades.gun_dmg_amp, dmgCard.maxRank);
+  assert.ok(getHeroStats(state.slots[2].unit, state).damage > baseGun.damage);
+  assert.equal(getGunStats(state).bulletVisualScale, Number((1 + 0.15 * dmgCard.maxRank).toFixed(4)));
+
+  // Learn 4 active skills -> 5th learn card must be rejected with slots_full
+  for (const learnId of ['learn_thermobaric', 'learn_dry_ice', 'learn_electro_pierce', 'learn_fuel_bomb']) {
+    assert.equal(applyDraftCard(state, learnId).ok, true, learnId);
+  }
+  assert.equal(state.learnedSkills.length, MAX_ACTIVE_SKILLS);
+  assert.equal(applyDraftCard(state, 'learn_armored_car').reason, 'slots_full');
+
+  // Injecting a capped card into draft options must fail cleanly without mutating run state
   openDraft(state);
-  assert.equal(state.draft.options.length, 1);
-  assert.equal(state.draft.options[0].kind, 'hero_upgrade');
-  assert.equal(state.draft.options[0].upgradeId, 'overclock');
-  const level = hero.upgrades.strike;
-  const xp = state.xp;
-  const slots = JSON.stringify(state.slots);
-  state.draft.options[0] = {id: 'hero_upgrade:strike', kind: 'hero_upgrade', upgradeId: 'strike'};
+  const xpBefore = state.xp;
+  const upgradesBefore = JSON.stringify(state.upgrades);
+  state.draft.options[0] = {id: 'gun_dmg_amp', cardId: 'gun_dmg_amp', skillId: 'gun', kind: 'upgrade'};
   const rejected = chooseDraft(state, 0);
   assert.equal(rejected.ok, false);
-  assert.equal(rejected.reason, 'upgrade_capped');
-  assert.equal(hero.upgrades.strike, level);
-  assert.equal(state.xp, xp);
+  assert.equal(rejected.reason, 'card_capped');
+  assert.equal(state.xp, xpBefore);
   assert.equal(state.phase, 'draft');
-  assert.equal(JSON.stringify(state.slots), slots);
+  assert.equal(JSON.stringify(state.upgrades), upgradesBefore);
 });
 
-test('equipment and permanent purchases charge catalog prices and apply only when equipped', () => {
-  assert.deepEqual([...new Set(Object.values(EQUIPMENT).map(item => item.slot))].sort(), ['armor', 'charm', 'weapon']);
-  for (const item of Object.values(EQUIPMENT)) {
-    assert.equal(typeof item.name.en, 'string');
-    assert.equal(typeof item.name.zh, 'string');
-    assert.ok(Number.isInteger(item.cost) && item.cost > 0);
+test('v6 6-slot gear, 30-socket gems, skill research, bastion, patrol, and milestones enforce exact rules and costs', () => {
+  const profile = createProfile('zh');
+  const baseMeta = computeMetaStats(profile);
+
+  // Starter pack grants calibrated Day-1 currencies and equips Rare Crit Helmet Gem
+  const pack = claimStarterPack(profile);
+  assert.equal(pack.ok, true);
+  assert.equal(claimStarterPack(profile).reason, 'alreadyClaimed');
+  assert.ok(computeMetaStats(profile).critChance > baseMeta.critChance);
+
+  // Slot reinforcement is capped at Commander Level
+  const cost0 = getSlotReinforceCost(0);
+  assert.equal(reinforceGearSlot(profile, 'helmet').ok, true);
+  assert.equal(profile.gear.slotLevels.helmet, 1);
+  assert.equal(reinforceGearSlot(profile, 'helmet').reason, 'commanderLevelCap');
+
+  // Level commander up to unlock further slot reinforcements and active skills
+  const expRes = addCommanderExp(profile, 5000);
+  assert.equal(expRes.ok, true);
+  assert.ok(profile.commander.level >= 8, 'commander leveled up');
+  assert.ok(expRes.newlyUnlockedSkills.length > 0);
+  assert.equal(reinforceGearSlot(profile, 'helmet').ok, true);
+  assert.equal(profile.gear.slotLevels.helmet, 2);
+  assert.ok(cost0.coins > 0 && cost0.blueprints > 0);
+
+  // Gear equip / salvage / forge ascension
+  profile.currencies.coins = 100000;
+  profile.currency = 100000;
+  profile.currencies.forgingStones = 200;
+  profile.currencies.manuals = 200;
+  profile.currencies.wallMats = 200;
+  profile.currencies.washSolvent = 20;
+
+  const spare = createGearItem(profile, {slot: 'armor', tier: 2, rarity: 'fine', rng: () => 0.4});
+  const metaBeforeEquip = computeMetaStats(profile);
+  assert.equal(equipGearItem(profile, spare.id).ok, true);
+  assert.ok(computeMetaStats(profile).wallMaxHp > metaBeforeEquip.wallMaxHp);
+
+  const salvageable = createGearItem(profile, {slot: 'boots', tier: 1, rarity: 'common', rng: () => 0.4});
+  assert.equal(salvageGearItem(profile, spare.id).reason, 'itemEquipped');
+  const sal = salvageGearItem(profile, salvageable.id);
+  assert.equal(sal.ok, true);
+  assert.ok(sal.forgingStones > 0);
+
+  const forged = forgeGearSlot(profile, 'armor', {rng: () => 0.5});
+  assert.equal(forged.ok, true);
+  assert.equal(forged.oldRarity, 'fine');
+  assert.equal(forged.newRarity, 'rare');
+
+  // 30-socket gems: 5-to-1 synthesis + Epic wash + anti-duplicate affix
+  for (let i = 0; i < 5; i += 1) {
+    createGemItem(profile, {slot: 'gloves', rarity: 'common', affixId: 'flat_atk'});
   }
-  for (const spec of Object.values(PERMANENT_UPGRADES)) {
-    assert.equal(spec.cap, spec.costs.length);
-    assert.equal(spec.cost, spec.costs[0]);
-    for (let i = 1; i < spec.costs.length; i += 1) assert.ok(spec.costs[i] > spec.costs[i - 1]);
+  const synth = autoSynthesizeAllGems(profile, {rng: () => 0.5});
+  assert.equal(synth.ok, true);
+  assert.equal(synth.created.length, 1);
+  assert.equal(synth.created[0].rarity, 'fine');
+
+  const epicGem = createGemItem(profile, {slot: 'boots', rarity: 'epic', affixId: 'skill_cdr'});
+  const washed = washGem(profile, epicGem.id, {rng: () => 0.5});
+  assert.equal(washed.ok, true);
+  assert.notEqual(washed.newAffixId, washed.oldAffixId);
+  assert.equal(washGem(profile, synth.created[0].id).reason, 'rarityTooLow');
+
+  // Skill upgrade grants +2% Global Crit DMG per level
+  const critBeforeSkill = computeMetaStats(profile).critDamage;
+  const skCost = getSkillUpgradeCost('gun', 1);
+  const coinsBeforeSkill = profile.currencies.coins;
+  const upSk = upgradeSkill(profile, 'gun');
+  assert.equal(upSk.ok, true);
+  assert.equal(upSk.globalCritDmgGain, 0.02);
+  assert.equal(profile.currencies.coins, coinsBeforeSkill - skCost.coins);
+  assert.equal(computeMetaStats(profile).critDamage, Number((critBeforeSkill + 0.02).toFixed(4)));
+
+  // Bastion upgrade scales Wall HP & unlocks wall skills at milestones (Lv.3 reinforced_armor)
+  const bCost = getBastionUpgradeCost(1);
+  assert.ok(bCost.coins > 0 && bCost.wallMats > 0);
+  const wallBefore = computeMetaStats(profile).wallMaxHp;
+  assert.equal(upgradeBastion(profile).ok, true);
+  const b3 = upgradeBastion(profile);
+  assert.equal(b3.ok, true);
+  assert.equal(b3.level, 3);
+  assert.equal(b3.newlyUnlockedSkill, 'reinforced_armor');
+  assert.ok(computeMetaStats(profile).wallMaxHp > wallBefore);
+
+  // Chapter Star Chest (10★), Stage Key Milestone (Stage 5), Patrol (4h), and Quick Sweep
+  for (let s = 1; s <= 5; s += 1) {
+    profile.campaign.stars[`stage_${s}`] = 3;
   }
-  assert.equal(EQUIPMENT.splinter_bow.cost, 60);
-  assert.equal(EQUIPMENT.splinter_bow.bonuses.damage, 0.08);
-  assert.equal(EQUIPMENT.kinetic_core.cost, 150);
-  assert.equal(EQUIPMENT.kinetic_core.bonuses.damage, 0.06);
-  assert.equal(EQUIPMENT.kinetic_core.bonuses.critChance, 0.05);
-  assert.equal(EQUIPMENT.kinetic_core.bonuses.critKnockback, 10);
-  assert.equal(EQUIPMENT.fence_nails.cost, 50);
-  assert.equal(EQUIPMENT.fence_nails.bonuses.fence, 60);
-  assert.equal(EQUIPMENT.bounty_seal.cost, 240);
-  assert.equal(EQUIPMENT.bounty_seal.bonuses.reward, 0.2);
-  assert.deepEqual(PERMANENT_UPGRADES.damage.costs, [40, 70, 110, 170, 240]);
-  assert.equal(PERMANENT_UPGRADES.damage.bonuses.damage, 0.04);
-
-  const stray = createProfile();
-  stray.equipped.weapon = 'splinter_bow';
-  assert.equal(getProfileBonuses(stray).damage, 0);
-
-  const profile = createProfile();
-  profile.currency = EQUIPMENT.splinter_bow.cost - 1;
-  assert.equal(buyEquipment(profile, 'splinter_bow').reason, 'insufficientCurrency');
-  assert.equal(profile.currency, 59);
-  assert.deepEqual(profile.equipmentOwned, []);
-  assert.equal(equipItem(profile, 'splinter_bow').reason, 'notOwned');
-  assert.equal(buyEquipment(profile, 'missing-gear').reason, 'unknownItem');
-  assert.equal(purchasePermanent(profile, 'missing-track').reason, 'unknownUpgrade');
-
-  const total = EQUIPMENT.splinter_bow.cost + EQUIPMENT.kinetic_core.cost + EQUIPMENT.fence_nails.cost + PERMANENT_UPGRADES.damage.costs[0];
-  profile.currency = total;
-  assert.equal(buyEquipment(profile, 'splinter_bow').ok, true);
-  assert.equal(profile.currency, total - 60);
-  assert.equal(profile.equipped.weapon, null);
-  assert.deepEqual(getProfileBonuses(profile), {damage: 0, haste: 0, range: 0, critChance: 0, fence: 0, reward: 0});
-  assert.equal(equipItem(profile, 'splinter_bow').ok, true);
-  assert.equal(getProfileBonuses(profile).damage, 0.08);
-  assert.equal(buyEquipment(profile, 'kinetic_core').ok, true);
-  assert.equal(equipItem(profile, 'kinetic_core').ok, true);
-  assert.equal(profile.equipped.weapon, 'kinetic_core');
-  assert.ok(profile.equipmentOwned.includes('splinter_bow'));
-  assert.equal(buyEquipment(profile, 'fence_nails').ok, true);
-  assert.equal(equipItem(profile, 'fence_nails').ok, true);
-  assert.equal(profile.equipped.armor, 'fence_nails');
-  assert.equal(purchasePermanent(profile, 'damage').ok, true);
-  assert.equal(profile.permanent.damage, 1);
-  assert.equal(profile.currency, 0);
-  assert.deepEqual(getProfileBonuses(profile), {
-    damage: 0.1,
-    haste: 0,
-    range: 0,
-    critChance: 0.05,
-    fence: 60,
-    critKnockback: 10,
-    reward: 0
-  });
-  const geared = createRun({seed: 70, difficulty: 'normal', profile, runId: 'gear-hero'});
-  const stats = getHeroStats(geared.slots[2].unit, geared);
-  assert.equal(stats.damage, Number((HERO_BASE.damage * 1.1).toFixed(4)));
-  assert.equal(stats.range, HERO_BASE.range);
-  assert.equal(stats.critChance, Number((HERO_BASE.critChance + 0.05).toFixed(4)));
-  assert.equal(buyEquipment(profile, 'splinter_bow').reason, 'alreadyOwned');
-  assert.equal(purchasePermanent(profile, 'damage').reason, 'insufficientCurrency');
-  assert.equal(profile.permanent.damage, 1);
-  profile.currency = 500;
-  profile.permanent.damage = PERMANENT_UPGRADES.damage.cap;
-  assert.equal(purchasePermanent(profile, 'damage').reason, 'maxLevel');
-  assert.equal(profile.currency, 500);
-  assert.equal(profile.permanent.damage, 5);
+  profile.campaign.highestCleared = 5;
+  assert.equal(claimChapterStarChest(profile, 0, 10, {rng: () => 0.5}).ok, true);
+  assert.equal(claimChapterStarChest(profile, 0, 10).reason, 'alreadyClaimed');
+  assert.equal(claimStageKeyMilestone(profile, 5).ok, true);
+  assert.equal(claimStageKeyMilestone(profile, 5).reason, 'alreadyClaimed');
+  const now = profile.patrol.lastClaimMs + 4 * 3600_000;
+  const patrolRes = claimIdlePatrol(profile, now, {rng: () => 0.5});
+  assert.equal(patrolRes.ok, true);
+  assert.ok(patrolRes.rewards.coins > 0 && patrolRes.rewards.gems.length >= 1);
+  const sweepRes = performQuickSweep(profile, now, {rng: () => 0.5});
+  assert.equal(sweepRes.ok, true);
+  assert.equal(sweepRes.stage, 5);
+  assert.equal(GEAR_SLOTS.length, 6);
 });
 
-test('settlement scales with difficulty and pays a run only once', () => {
-  assert.equal(DIFFICULTIES.easy.reward, 1);
-  assert.equal(DIFFICULTIES.normal.reward, 1.4);
-  assert.equal(DIFFICULTIES.hard.reward, 1.9);
-  assert.equal(DIFFICULTIES.nightmare.reward, 2.5);
+test('settlement scales by stage and stars, pays partial defeat loot, and settles each runId strictly once', async () => {
+  const s1_1star = award(1, 'victory', {fenceRatio: 0.2});
+  const s1_3star = award(1, 'victory', {fenceRatio: 1.0});
+  const s10_3star = award(10, 'victory', {fenceRatio: 1.0});
 
-  const easy = award('easy', 'victory', STATS);
-  const normal = award('normal', 'victory', STATS);
-  const hard = award('hard', 'victory', STATS);
-  const nightmare = award('nightmare', 'victory', STATS);
-  assert.equal(easy.settlement.result, 'victory');
-  assert.equal(easy.settlement.currency, 53);
-  assert.equal(normal.settlement.currency, 74);
-  assert.equal(hard.settlement.currency, 101);
-  assert.equal(nightmare.settlement.currency, 133);
-  assert.equal(normal.profile.currency, 74);
-  assert.equal(Object.isFrozen(normal.settlement), true);
-  assert.equal(settleRun(normal.profile, normal.state), normal.settlement);
-  assert.equal(normal.profile.currency, 74);
-  assert.deepEqual(normal.profile.settledRuns, [normal.state.runId]);
-  assert.equal(normal.profile.best.normal.victories, 1);
-  const token = normal.settlement;
-  normal.state.settlement = null;
-  assert.equal(settleRun(normal.profile, normal.state), token);
-  assert.equal(normal.profile.currency, 74);
-  assert.equal(normal.profile.best.normal.victories, 1);
+  assert.equal(s1_1star.settlement.stars, 1);
+  assert.equal(s1_3star.settlement.stars, 3);
+  assert.ok(s1_3star.settlement.coins > s1_1star.settlement.coins, '3-star pays more than 1-star');
+  assert.ok(s10_3star.settlement.coins > s1_3star.settlement.coins, 'Stage 10 pays more than Stage 1');
+  assert.equal(Object.isFrozen(s1_3star.settlement), true);
 
-  assert.equal(award('normal', 'defeat', STATS).settlement.currency, 35);
-  const partial = award('normal', 'playing', STATS);
-  assert.equal(partial.settlement.result, 'abandon');
-  assert.equal(partial.settlement.currency, 17);
-  const fresh = award('nightmare', 'playing', {time: 0, kills: 20, wave: 4});
-  assert.equal(fresh.settlement.result, 'abandon');
-  assert.equal(fresh.settlement.currency, 0);
-  assert.equal(fresh.profile.currency, 0);
-  assert.deepEqual(fresh.profile.best, {});
-  assert.equal(settleRun(fresh.profile, fresh.state), fresh.settlement);
-  assert.equal(fresh.profile.currency, 0);
-  assert.equal(award('hard', 'playing', {time: 20, kills: 2, wave: 1}).settlement.currency, 0);
+  // Idempotency even when run.settlement is cleared
+  const coinsAfterFirst = s1_3star.profile.currencies.coins;
+  assert.equal(settleRun(s1_3star.profile, s1_3star.state), s1_3star.settlement);
+  assert.equal(s1_3star.profile.currencies.coins, coinsAfterFirst);
+  const token = s1_3star.settlement;
+  s1_3star.state.settlement = null;
+  assert.equal(settleRun(s1_3star.profile, s1_3star.state), token);
+  assert.equal(s1_3star.profile.currencies.coins, coinsAfterFirst);
+  assert.equal(s1_3star.profile.best.normal.victories, 1);
 
-  const owned = createProfile();
-  owned.currency = EQUIPMENT.bounty_seal.cost;
-  assert.equal(buyEquipment(owned, 'bounty_seal').ok, true);
-  assert.equal(award('normal', 'victory', STATS, owned).settlement.currency, 74);
-  assert.equal(owned.currency, 74);
+  // Defeat fail-safe partial rewards scale with waves survived
+  const defEarly = award(5, 'defeat', {time: 40, kills: 15, wavesCleared: 3, fenceRatio: 0});
+  const defLate = award(5, 'defeat', {time: 180, kills: 90, wavesCleared: 16, fenceRatio: 0});
+  assert.ok(defEarly.settlement.coins > 0);
+  assert.ok(defLate.settlement.coins > defEarly.settlement.coins);
 
-  const rich = createProfile();
-  rich.currency = EQUIPMENT.bounty_seal.cost;
-  assert.equal(buyEquipment(rich, 'bounty_seal').ok, true);
-  assert.equal(equipItem(rich, 'bounty_seal').ok, true);
-  assert.equal(getProfileBonuses(rich).reward, 0.2);
-  const boosted = award('normal', 'victory', STATS, rich);
-  assert.equal(boosted.settlement.currency, 89);
-  assert.equal(rich.currency, 89);
-  assert.equal(settleRun(rich, boosted.state), boosted.settlement);
-  assert.equal(rich.currency, 89);
-
-  const lateProfile = createProfile();
-  lateProfile.currency = EQUIPMENT.bounty_seal.cost;
-  const late = createRun({seed: 77, difficulty: 'normal', profile: lateProfile, runId: 'late-equip'});
-  assert.equal(buyEquipment(lateProfile, 'bounty_seal').ok, true);
-  assert.equal(equipItem(lateProfile, 'bounty_seal').ok, true);
-  late.phase = 'victory';
-  late.time = STATS.time;
-  late.kills = STATS.kills;
-  late.wave = STATS.wave;
-  assert.equal(getProfileBonuses(late.profileSnapshot).reward, 0);
-  assert.equal(getProfileBonuses(lateProfile).reward, 0.2);
-  assert.equal(settleRun(lateProfile, late).currency, 74);
-  assert.equal(lateProfile.currency, 74);
+  // Controller abandon settles partial loot cleanly and persists terminal phase
+  const store = memoryStorage();
+  const ctrl = await createController({storage: store});
+  assert.equal(ctrl.act('start', {seed: 55, stage: 1, runId: 'ctrl-abandon'}).ok, true);
+  simulate(ctrl.getState(), 6);
+  const coinsBefore = ctrl.getProfile().currencies.coins;
+  const ab = ctrl.act('abandon');
+  assert.equal(ab.ok, true, ab.reason);
+  assert.equal(ab.settlement.result, 'abandon');
+  assert.ok(ctrl.getProfile().currencies.coins > coinsBefore);
+  assert.equal(loadRun(store).phase, 'abandon');
 });
 
-test('a valid profile and run save independently and reload paused', () => {
+test('a valid v4 profile and run save independently and reload paused without mutating live state', () => {
   const store = memoryStorage();
   const profile = createProfile('en');
+  profile.currencies.coins = 21;
   profile.currency = 21;
-  const state = createRun({seed: 42, difficulty: 'hard', profile, runId: 'run-live'});
-  state.slots[2].unit.upgrades.strike = 2;
+  const state = createRun({seed: 42, difficulty: 'hard', stage: 1, profile, runId: 'run-live'});
+  prepare(state);
+  assert.equal(applyDraftCard(state, 'gun_dmg_amp').ok, true);
+  assert.equal(applyDraftCard(state, 'gun_dmg_amp').ok, true);
   state.xp = state.nextDraftXp;
   assert.equal(updateDrafts(state).ok, true);
-  assert.equal(state.slots[2].unit.upgrades.strike, 2);
+  assert.equal(state.upgrades.gun_dmg_amp, 2);
   state.hiddenPaused = true;
   state.accumulator = 0.25;
   state.events.push({type: 'ui', time: 1});
   state.systems = {progression: {marked: true}};
-  state.director.queue.push({kind: 'shambler', delay: 1.25});
+  state.director.queue.push({kind: 'walker', at: 1.25});
+
   assert.equal(saveProfile(profile, store).ok, true);
-  assert.equal(saveRun(state, store).ok, true);
+  assert.equal(saveRun(exportRun(state), store).ok, true);
   assert.equal(state.paused, false);
   assert.equal(state.hiddenPaused, true);
   assert.equal(state.accumulator, 0.25);
@@ -331,28 +334,30 @@ test('a valid profile and run save independently and reload paused', () => {
   assert.deepEqual(loaded.events, []);
   assert.equal(loaded.draft.options.length, 3);
   assert.deepEqual(loaded.draft.options.map(card => card.id), state.draft.options.map(card => card.id));
-  assert.equal(loaded.slots[2].unit.upgrades.strike, 2);
+  assert.equal(loaded.upgrades.gun_dmg_amp, 2);
   assert.equal(loaded.slots.filter(slot => slot.unit?.kind === 'hero').length, 1);
   assert.equal(loaded.systems.progression.marked, true);
-  assert.equal(loaded.director.queue[0].kind, 'shambler');
-  assert.equal(loaded.profileSnapshot.currency, 21);
+  assert.equal(loaded.director.queue[0].kind, 'walker');
+  assert.equal(loaded.profileSnapshot.currencies.coins, 21);
   assert.equal(loaded.profileSnapshot.settings.language, 'en');
-  assert.equal(loadProfile(store).currency, 21);
+  assert.equal(loadProfile(store).currencies.coins, 21);
   assert.notEqual(PROFILE_KEY, RUN_KEY);
 
+  profile.language = 'zh';
   profile.settings.language = 'zh';
+  profile.currencies.coins = 80;
   profile.currency = 80;
   assert.equal(saveProfile(profile, store).ok, true);
   assert.equal(loadRun(store).runId, 'run-live');
-  assert.equal(loadRun(store).profileSnapshot.currency, 21);
+  assert.equal(loadRun(store).profileSnapshot.currencies.coins, 21);
   assert.equal(loadRun(store).profileSnapshot.settings.language, 'en');
-  assert.equal(loadProfile(store).currency, 80);
+  assert.equal(loadProfile(store).currencies.coins, 80);
   assert.equal(loadProfile(store).settings.language, 'zh');
   assert.equal(clearRun(store).ok, true);
   assert.equal(loadRun(store), null);
-  assert.equal(loadProfile(store).currency, 80);
+  assert.equal(loadProfile(store).currencies.coins, 80);
 
-  const exported = exportSave(profile, state);
+  const exported = exportSave(profile, exportRun(state));
   const other = memoryStorage();
   other.setItem(PROFILE_KEY, 'old-profile');
   other.setItem(RUN_KEY, 'old-run');
@@ -362,40 +367,42 @@ test('a valid profile and run save independently and reload paused', () => {
   const imported = importSave(exported, other);
   assert.equal(imported.ok, true);
   assert.equal(importSave('{', other).ok, false);
-  assert.equal(loadProfile(other).currency, 80);
+  assert.equal(loadProfile(other).currencies.coins, 80);
   assert.equal(loadProfile(other).settings.language, 'zh');
   assert.equal(loadRun(other).runId, 'run-live');
   assert.equal(loadRun(other).paused, true);
-  assert.equal(loadRun(other).profileSnapshot.currency, 21);
+  assert.equal(loadRun(other).profileSnapshot.currencies.coins, 21);
   assert.equal(loadRun(other).profileSnapshot.settings.language, 'en');
 });
 
 test('invalid imports and rejected writes preserve the bytes already stored', () => {
   const store = memoryStorage();
   const profile = createProfile('en');
+  profile.currencies.coins = 15;
   profile.currency = 15;
-  const state = createRun({seed: 11, difficulty: 'hard', profile, runId: 'kept-run'});
-  state.slots[0].unit = createUnit(state, 'frost', 2, 'tower');
+  const state = createRun({seed: 11, difficulty: 'hard', stage: 2, profile, runId: 'kept-run'});
+  prepare(state);
+  assert.equal(applyDraftCard(state, 'learn_dry_ice').ok, true);
   state.accumulator = 0.5;
   state.events.push({type: 'ui'});
   assert.equal(saveProfile(profile, store).ok, true);
-  assert.equal(saveRun(state, store).ok, true);
+  assert.equal(saveRun(exportRun(state), store).ok, true);
   assert.equal(state.paused, false);
   assert.equal(state.accumulator, 0.5);
+
   const rawProfile = store.getItem(PROFILE_KEY);
   const rawRun = store.getItem(RUN_KEY);
   const savedProfile = JSON.parse(rawProfile);
   const savedRun = JSON.parse(rawRun);
-  assert.equal(loadProfile(store).currency, 15);
+  assert.equal(loadProfile(store).currencies.coins, 15);
   assert.equal(loadRun(store).runId, 'kept-run');
   assert.equal(loadRun(store).paused, true);
   assert.equal(loadRun(store).accumulator, 0);
   assert.deepEqual(loadRun(store).events, []);
-  assert.equal(loadRun(store).slots[0].unit.type, 'frost');
-  assert.equal(loadRun(store).slots[0].unit.rank, 2);
+  assert.deepEqual(loadRun(store).learnedSkills, ['dry_ice']);
 
   const twoHeroes = JSON.parse(rawRun);
-  twoHeroes.slots[0].unit = {...twoHeroes.slots[2].unit, id: 'u9'};
+  twoHeroes.slots[0].unit = {...twoHeroes.slots[2].unit, id: 'u99'};
   const samples = [
     null,
     '',
@@ -403,7 +410,7 @@ test('invalid imports and rejected writes preserve the bytes already stored', ()
     '[]',
     JSON.stringify({format: SAVE_FORMAT, version: 999, profile: savedProfile, run: savedRun}),
     JSON.stringify({format: SAVE_FORMAT, version: CONTRACT_VERSION, profile: savedProfile, run: null, extra: true}),
-    JSON.stringify({format: SAVE_FORMAT, version: CONTRACT_VERSION, profile: savedProfile, run: twoHeroes})
+    JSON.stringify({format: SAVE_FORMAT, version: CONTRACT_VERSION, profile: savedProfile, run: twoHeroes}),
   ];
   for (const sample of samples) {
     const result = importSave(sample, store);
@@ -412,13 +419,15 @@ test('invalid imports and rejected writes preserve the bytes already stored', ()
     assert.equal(store.getItem(PROFILE_KEY), rawProfile);
     assert.equal(store.getItem(RUN_KEY), rawRun);
   }
-  assert.equal(loadProfile(store).currency, 15);
+  assert.equal(loadProfile(store).currencies.coins, 15);
   assert.equal(loadRun(store).runId, 'kept-run');
-  assert.equal(loadRun(store).slots[0].unit.rank, 2);
 
   const broken = createRun({seed: 1, difficulty: 'normal', runId: 'missing-hero'});
   broken.slots[2].unit = null;
-  assert.equal(saveRun(broken, store).ok, false);
+  const missingHeroRes = saveRun(exportRun(broken), store);
+  assert.equal(missingHeroRes.ok, false);
+  assert.equal(missingHeroRes.reason, 'invalid_hero');
+
   const brokeProfile = createProfile();
   brokeProfile.settings.language = 'nope';
   assert.equal(saveProfile(brokeProfile, store).reason, 'invalid_enum');

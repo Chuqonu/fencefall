@@ -1,85 +1,77 @@
-// Boss enrage applies once. updateWaves reads ENEMIES.boss.enrage and, when a
-// live boss's hp / maxHp falls to that threshold, multiplies speed and damage
-// once and emits one boss_enrage event. A later update at the same HP must
-// leave those stats and that event count alone.
+// Boss & Berserker enrage triggers exactly once and never compounds speed or duplicates events.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRun} from '../src/engine.js';
+import {createRun, prepare} from '../src/engine.js';
 import {STEP} from '../src/shared.js';
 import {ENEMIES} from '../src/data/enemies.js';
-import {spawnEnemy} from '../src/systems/movement.js';
-import {updateWaves} from '../src/systems/waves.js';
+import {spawnEnemy, updateMovement} from '../src/systems/movement.js';
 
-const enrage = ENEMIES.boss.enrage;
-const threshold = enrage?.threshold;
+const bossSpecial = ENEMIES.boss_corpse_ball.special;
+const threshold = bossSpecial.enrageThreshold;
 
-function finiteScale(value) {
-  return Number.isFinite(value) && value > 0 ? value : 1;
+function enrageEvents(state) {
+  return (state.events || []).filter((event) => event?.type === 'boss_enrage');
 }
 
-function enrageEvents(state, id) {
-  return (state.events || []).filter(event => event?.type === 'boss_enrage' && event.id === id);
-}
-
-test('boss enrage scales speed and damage once and does not emit a second boss_enrage', () => {
-  assert.ok(Number.isFinite(threshold), 'boss data enrage threshold is missing');
-  assert.ok(threshold > 0 && threshold < 1, `boss data enrage threshold ${threshold} is outside (0, 1)`);
-
-  const speedScale = finiteScale(enrage.speedScale);
-  const damageScale = finiteScale(enrage.damageScale);
-  assert.ok(speedScale > 1, `boss enrage speedScale ${enrage.speedScale} does not increase speed`);
-  assert.ok(damageScale > 1, `boss enrage damageScale ${enrage.damageScale} does not increase damage`);
+test('boss_corpse_ball enrage applies once at 50% HP and does not compound or emit twice', () => {
+  assert.equal(threshold, 0.5);
+  assert.ok(bossSpecial.enrageSpeedMult > 1);
 
   const maxHp = 1000;
   const atHp = maxHp * threshold;
-  const aboveHp = Math.min(maxHp, Math.floor(atHp) + 1);
-  assert.ok(aboveHp / maxHp > threshold, `setup HP ${aboveHp}/${maxHp} is not above threshold ${threshold}`);
-  assert.ok(atHp > 0 && atHp / maxHp <= threshold, `threshold HP ${atHp}/${maxHp} is not at or below ${threshold}`);
+  const aboveHp = Math.floor(atHp) + 1;
 
-  const state = createRun({seed: 402, difficulty: 'normal', runId: 'enrage-once'});
-  const enemy = spawnEnemy(state, 'boss', {x: 180, y: 120, hp: aboveHp, maxHp});
-  assert.equal(enemy.kind, 'boss');
-  assert.notEqual(enemy.enraged, true);
+  const state = prepare(createRun({seed: 402, difficulty: 'normal', stage: 5, runId: 'enrage-once'}));
+  const enemy = spawnEnemy(state, 'boss_corpse_ball', {x: 180, y: 120, hp: maxHp, exactStats: true});
+  enemy.hp = aboveHp;
+  const baseSpeed = enemy.speed;
+  assert.equal(enemy.enraged, false);
 
-  updateWaves(state, STEP);
-  assert.notEqual(enemy.enraged, true, `boss enraged while still above threshold ${threshold}`);
-  assert.equal(enrageEvents(state, enemy.id).length, 0, 'boss_enrage emitted above the data threshold');
+  updateMovement(state, STEP);
+  assert.equal(enemy.enraged, false);
+  assert.equal(enrageEvents(state).length, 0);
 
-  const speed = enemy.speed;
-  const damage = enemy.damage;
   enemy.hp = atHp;
-  assert.equal(enemy.hp / enemy.maxHp <= threshold, true, `dropped HP is not at threshold ${threshold}`);
-  assert.ok(enemy.hp > 0, 'dropped HP is not live');
+  const y1 = enemy.y;
+  updateMovement(state, STEP);
+  const step1 = enemy.y - y1;
+  assert.equal(enemy.enraged, true);
+  assert.equal(enemy.speed, baseSpeed, 'base speed must not be overwritten');
+  assert.ok(Math.abs(step1 - baseSpeed * bossSpecial.enrageSpeedMult * STEP) < 1e-6);
+  assert.equal(enrageEvents(state).length, 1);
+  assert.equal(enemy.hp, atHp);
 
-  updateWaves(state, STEP);
-  const speedOnce = speed * speedScale;
-  const damageOnce = damage * damageScale;
-  assert.equal(enemy.enraged, true, `boss at threshold ${threshold} did not set enemy.enraged`);
-  assert.equal(enemy.speed, speedOnce, `speed after first enrage: expected ${speed} * ${speedScale}`);
-  assert.equal(enemy.damage, damageOnce, `damage after first enrage: expected ${damage} * ${damageScale}`);
-  assert.ok(enemy.speed > speed, 'speed did not increase on the first enrage');
-  assert.ok(enemy.damage > damage, 'damage did not increase on the first enrage');
-  assert.equal(enrageEvents(state, enemy.id).length, 1, 'boss_enrage was not emitted once');
-  assert.equal(enemy.hp, atHp, 'first enrage update changed HP');
+  // Repeated ticks at the same HP keep 1.25x speed (no compounding) and 1 boss_enrage event
+  const y2 = enemy.y;
+  updateMovement(state, STEP);
+  const step2 = enemy.y - y2;
+  assert.equal(enemy.enraged, true);
+  assert.equal(enemy.speed, baseSpeed);
+  assert.ok(Math.abs(step2 - step1) < 1e-9, `second step ${step2} differed from first ${step1}`);
+  assert.equal(enrageEvents(state).length, 1);
+});
 
-  const speedAfterFirst = enemy.speed;
-  const damageAfterFirst = enemy.damage;
-  updateWaves(state, STEP);
-  assert.equal(enemy.hp, atHp, 'HP left the enrage threshold before the second update');
-  assert.equal(
-    enemy.speed,
-    speedAfterFirst,
-    `second update scaled speed again: first ${speedAfterFirst}, second ${enemy.speed}`,
-  );
-  assert.equal(
-    enemy.damage,
-    damageAfterFirst,
-    `second update scaled damage again: first ${damageAfterFirst}, second ${enemy.damage}`,
-  );
-  assert.equal(enemy.enraged, true, 'enemy.enraged cleared on the second update');
-  assert.equal(
-    enrageEvents(state, enemy.id).length,
-    1,
-    `second update emitted another boss_enrage (count ${enrageEvents(state, enemy.id).length})`,
-  );
+test('berserker <30% HP invuln enrage triggers at most once per enemy', () => {
+  const state = prepare(createRun({seed: 403, difficulty: 'normal', stage: 26, runId: 'berserker-once'}));
+  const z = spawnEnemy(state, 'berserker', {x: 180, y: 60, hp: 1000, exactStats: true});
+  z.hp = 250;
+
+  updateMovement(state, STEP);
+  assert.equal(z.enrageTriggered, true);
+  assert.equal(z.enraged, true);
+  assert.ok(z.invulnTimer > 0);
+  assert.equal(state.events.filter((e) => e.type === 'popup' && e.tag === 'enrage').length, 1);
+
+  // Let the 2.5s enrage duration expire while still below 30% HP
+  for (let i = 0; i < 160; i += 1) {
+    updateMovement(state, STEP);
+  }
+  assert.equal(z.enraged, false);
+  assert.equal(z.invulnTimer, 0);
+
+  // Further ticks while still at 25% HP must NOT re-trigger enrage or invulnerability
+  updateMovement(state, STEP);
+  assert.equal(z.enraged, false);
+  assert.equal(z.invulnTimer, 0);
+  assert.equal(state.events.filter((e) => e.type === 'popup' && e.tag === 'enrage').length, 1);
 });

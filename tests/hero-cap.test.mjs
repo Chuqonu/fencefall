@@ -1,58 +1,22 @@
+// Draft card maxRank enforcement across all 115 v6 DRAFT_CARDS, live Gun stat preservation
+// after rejected past-cap applies, and strict 4-active-skill slot cap enforcement.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRun} from '../src/state.js';
-import {HERO_UPGRADES, applyHeroUpgrade, getHeroStats} from '../src/systems/hero.js';
-import {getUnitStats} from '../src/data/towers.js';
-
-const STAT_LABEL = {
-  damage: 'damage',
-  interval: 'attack interval',
-  range: 'range',
-  critChance: 'crit chance',
-  critMultiplier: 'crit multiplier',
-  pierce: 'pierce',
-  poison: 'poison'
-};
+import {createRun, prepare} from '../src/engine.js';
+import {MAX_ACTIVE_SKILLS} from '../src/shared.js';
+import {DRAFT_CARDS} from '../src/data/skills.js';
+import {applyDraftCard, getGunStats, getHeroStats} from '../src/systems/hero.js';
 
 function heroUnits(state) {
   return state.slots
-    .filter(slot => slot.unit && (slot.unit.kind === 'hero' || slot.unit.type === 'hero'))
-    .map(slot => slot.unit);
-}
-
-function namedStats(upgrade) {
-  const effect = upgrade && upgrade.effect && typeof upgrade.effect === 'object' ? upgrade.effect : {};
-  const named = [];
-  if (Number(effect.damageAdd) > 0 || Number(effect.damage) > 0) named.push('damage');
-  if (Number(effect.haste) > 0 || Number(effect.interval) > 0) named.push('interval');
-  if (Number(effect.range) > 0) named.push('range');
-  if (Number(effect.critChance) > 0) named.push('critChance');
-  if (Number(effect.critMultiplier) > 0) named.push('critMultiplier');
-  if (Number(effect.pierce) > 0) named.push('pierce');
-  if (effect.poison && typeof effect.poison === 'object') named.push('poison');
-  for (const stat of ['splash','fence','multishot','brittle']) if (effect[stat]) named.push(stat);
-  return named;
-}
-
-function poisonValue(stats) {
-  const poison = stats && stats.poison;
-  if (!poison || typeof poison !== 'object') return 0;
-  const dps = Number(poison.dps);
-  const duration = Number(poison.duration);
-  return (Number.isFinite(dps) ? dps : 0) + (Number.isFinite(duration) ? duration : 0);
-}
-
-function readStat(stats, name) {
-  if (name === 'brittle') return stats.brittle?.power || 0;
-  if (name === 'poison') return poisonValue(stats);
-  const value = stats ? stats[name] : undefined;
-  return Number.isFinite(value) ? value : 0;
+    .filter((slot) => slot.unit && (slot.unit.kind === 'hero' || slot.unit.type === 'hero'))
+    .map((slot) => slot.unit);
 }
 
 function assertSingleHero(state, id, heroId) {
   const heroes = heroUnits(state);
   assert.equal(heroes.length, 1, `${id} hero count`);
-  assert.equal(state.slots.filter(slot => slot.unit).length, 1, `${id} unit count`);
+  assert.equal(state.slots.filter((slot) => slot.unit).length, 1, `${id} unit count`);
   assert.equal(heroes[0].id, heroId, `${id} hero id`);
   assert.equal(heroes[0].kind, 'hero', `${id} kind`);
   assert.equal(heroes[0].type, 'hero', `${id} type`);
@@ -60,63 +24,86 @@ function assertSingleHero(state, id, heroId) {
   return heroes[0];
 }
 
-for (const id of Object.keys(HERO_UPGRADES)) {
-  test(`hero upgrade ${id} at its cap rejects another apply and keeps the stat`, () => {
-    const spec = HERO_UPGRADES[id];
-    const cap = spec.cap;
-    assert.ok(Number.isInteger(cap) && cap >= 1, `${id} cap ${cap}`);
-    const named = namedStats(spec);
-    assert.ok(named.length > 0, `${id} names no combat stat`);
+// Gun prerequisite setup so Tier-2/3 Gun cards visibly change their named stat on getGunStats
+const GUN_PREREQS = {
+  gun_split_4: ['gun_dmg_amp', 'gun_split_2'],
+  gun_sub_amp: ['gun_dmg_amp', 'gun_split_2'],
+  gun_explosive_amp: ['gun_explosive'],
+  gun_split_blast: ['gun_dmg_amp', 'gun_split_2', 'gun_explosive'],
+  gun_cryo_shards: ['gun_cryo_bullet'],
+};
 
-    const state = createRun({seed: 19, difficulty: 'normal', runId: `hero-cap-${id}`});
-    const hero = assertSingleHero(state, id, heroUnits(state)[0].id);
+const GUN_STAT_CHECK = {
+  gun_dmg_amp: (a, b) => b.inRunDmgPct > a.inRunDmgPct && b.bulletVisualScale > a.bulletVisualScale,
+  gun_burst: (a, b) => b.burstCount > a.burstCount,
+  gun_volley: (a, b) => b.volleyCount > a.volleyCount,
+  gun_rapid_fire: (a, b) => b.fireInterval < a.fireInterval,
+  gun_split_2: (a, b) => b.splitCount === 2 && a.splitCount === 0,
+  gun_split_4: (a, b) => b.splitCount === 4 && a.splitCount === 2,
+  gun_sub_amp: (a, b) => b.splitDmgRatio > a.splitDmgRatio,
+  gun_explosive: (a, b) => b.explosive === true && a.explosive === false && b.explosiveRadius > 0,
+  gun_explosive_amp: (a, b) => b.explosiveRadius > a.explosiveRadius && b.explosiveDmgRatio > a.explosiveDmgRatio,
+  gun_split_blast: (a, b) => b.splitExplosive === true && a.splitExplosive === false,
+  gun_pierce: (a, b) => b.pierce > a.pierce,
+  gun_ricochet: (a, b) => b.wallBounces > a.wallBounces,
+  gun_pierce_bounce: (a, b) => b.pierce > a.pierce && b.wallBounces > a.wallBounces,
+  gun_fire_bullet: (a, b) => b.element === 'fire' && b.burnDuration > 0,
+  gun_electro_bullet: (a, b) => b.element === 'electric' && b.paralyzeDuration > 0,
+  gun_cryo_bullet: (a, b) => b.element === 'ice' && b.freezeDuration > 0,
+  gun_cryo_shards: (a, b) => b.cryoShardCount === 4 && a.cryoShardCount === 0,
+};
+
+test('every v6 draft card applies up to maxRank, rejects past cap with card_capped, and preserves stats', () => {
+  assert.ok(DRAFT_CARDS.length >= 100, `expected full v6 catalog, got ${DRAFT_CARDS.length}`);
+
+  for (const card of DRAFT_CARDS) {
+    assert.ok(Number.isInteger(card.maxRank) && card.maxRank >= 1, `${card.id} maxRank ${card.maxRank}`);
+    const state = prepare(createRun({seed: 19, difficulty: 'normal', runId: `cap-${card.id}`}));
+    const hero = assertSingleHero(state, card.id, heroUnits(state)[0].id);
     const heroId = hero.id;
-    const openedHero = getHeroStats(hero, state);
-    const openedUnit = getUnitStats(hero, state);
 
-    for (let rank = 1; rank <= cap; rank += 1) {
-      const applied = applyHeroUpgrade(state, id);
-      assert.equal(applied.ok, true, `${id} rank ${rank} ${applied && applied.reason ? applied.reason : 'did not apply'}`);
-      assert.equal(hero.upgrades[id], rank, `${id} stored rank`);
-      assertSingleHero(state, id, heroId);
+    for (const prereq of GUN_PREREQS[card.id] || []) {
+      assert.equal(applyDraftCard(state, prereq).ok, true, `${card.id} prereq ${prereq}`);
+    }
+    const beforeGun = getGunStats(state);
+
+    for (let rank = 1; rank <= card.maxRank; rank += 1) {
+      const applied = applyDraftCard(state, card.id);
+      assert.equal(applied.ok, true, `${card.id} rank ${rank}: ${applied.reason}`);
+      assert.equal(state.upgrades[card.id], rank, `${card.id} stored rank`);
+      assertSingleHero(state, card.id, heroId);
     }
 
+    const atCapGun = getGunStats(state);
     const atCapHero = getHeroStats(hero, state);
-    const atCapUnit = getUnitStats(hero, state);
-    for (const name of named) {
-      const label = STAT_LABEL[name] || name;
-      const opened = readStat(openedHero, name);
-      const capped = readStat(atCapHero, name);
-      if (name === 'interval') {
-        assert.ok(capped < opened, `${id} ${label} at cap is ${capped}; opened at ${opened}`);
-      } else {
-        assert.ok(capped > opened, `${id} ${label} at cap is ${capped}; opened at ${opened}`);
-      }
-      const openedViaUnit = readStat(openedUnit, name);
-      const cappedViaUnit = readStat(atCapUnit, name);
-      if (name === 'interval') {
-        assert.ok(cappedViaUnit < openedViaUnit, `${id} unit ${label} at cap is ${cappedViaUnit}; opened at ${openedViaUnit}`);
-      } else {
-        assert.ok(cappedViaUnit > openedViaUnit, `${id} unit ${label} at cap is ${cappedViaUnit}; opened at ${openedViaUnit}`);
-      }
+    if (GUN_STAT_CHECK[card.id]) {
+      assert.equal(GUN_STAT_CHECK[card.id](beforeGun, atCapGun), true, `${card.id} did not change its Gun stat`);
     }
 
-    const level = hero.upgrades[id];
-    const extra = applyHeroUpgrade(state, id);
-    assert.equal(extra.ok, false, `${id} apply past cap succeeded`);
-    assert.equal(extra.reason, 'upgrade_capped', `${id} reason`);
-    assert.equal(hero.upgrades[id], level, `${id} stored level`);
-    assert.equal(hero.upgrades[id], cap, `${id} cap level`);
+    // Applying one more past maxRank must reject with card_capped and leave all stats unchanged
+    const extra = applyDraftCard(state, card.id);
+    assert.equal(extra.ok, false, `${card.id} applied past maxRank`);
+    assert.equal(extra.reason, 'card_capped', `${card.id} reason`);
+    assert.equal(state.upgrades[card.id], card.maxRank, `${card.id} rank mutated past cap`);
+    assert.deepEqual(getGunStats(state), atCapGun, `${card.id} gun stats mutated past cap`);
+    assert.deepEqual(getHeroStats(hero, state), atCapHero, `${card.id} hero stats mutated past cap`);
+    assertSingleHero(state, card.id, heroId);
+  }
+});
 
-    const afterHero = getHeroStats(hero, state);
-    const afterUnit = getUnitStats(hero, state);
-    for (const name of named) {
-      const label = STAT_LABEL[name] || name;
-      assert.equal(readStat(afterHero, name), readStat(atCapHero, name), `${id} ${label} changed after the capped apply`);
-      assert.equal(readStat(afterUnit, name), readStat(atCapUnit, name), `${id} unit ${label} changed after the capped apply`);
-    }
-    assert.deepEqual(afterHero, atCapHero, `${id} hero stats`);
-    assert.deepEqual(afterUnit, atCapUnit, `${id} unit stats`);
-    assertSingleHero(state, id, heroId);
-  });
-}
+test('learning a 5th active skill is rejected with slots_full while keeping the 4 learned skills intact', () => {
+  assert.equal(MAX_ACTIVE_SKILLS, 4);
+  const state = prepare(createRun({seed: 22, difficulty: 'normal', runId: 'active-slot-cap'}));
+  const four = ['learn_thermobaric', 'learn_dry_ice', 'learn_electro_pierce', 'learn_fuel_bomb'];
+  for (const id of four) {
+    assert.equal(applyDraftCard(state, id).ok, true, id);
+  }
+  assert.equal(state.learnedSkills.length, 4);
+
+  const fifth = applyDraftCard(state, 'learn_armored_car');
+  assert.equal(fifth.ok, false);
+  assert.equal(fifth.reason, 'slots_full');
+  assert.equal(state.learnedSkills.length, 4);
+  assert.equal(state.learnedSkills.includes('armored_car'), false);
+  assert.equal(state.upgrades.learn_armored_car, undefined);
+});

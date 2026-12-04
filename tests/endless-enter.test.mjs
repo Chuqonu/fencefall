@@ -155,7 +155,7 @@ test('the endless action is listed and follows the current run', async () => {
     result: 'victory',
     time: state.time,
     kills: state.kills,
-    wave: state.wave,
+    wave: state.wave.current,
   };
   assert.equal(api.act('endless').ok, true);
   assert.equal(profile.currency, currency);

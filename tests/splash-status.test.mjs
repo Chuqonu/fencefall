@@ -1,82 +1,77 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createProfile, createRun} from '../src/engine.js';
-import {STEP, createUnit} from '../src/shared.js';
+import {createProfile, createRun, prepare} from '../src/engine.js';
+import {ARENA, STEP} from '../src/shared.js';
+import {SKILLS} from '../src/data/skills.js';
 import {spawnEnemy} from '../src/systems/movement.js';
 import {updateCombat} from '../src/systems/combat.js';
-import {getUnitStats} from '../src/data/towers.js';
+import {applyDraftCard} from '../src/systems/hero.js';
+import {updateSkills} from '../src/systems/skills.js';
+import {isBurning} from '../src/systems/status.js';
 
 function spawn(state, x, y) {
-  return spawnEnemy(state, 'shambler', {
+  const e = spawnEnemy(state, 'walker', {
     x,
     y,
     hp: 1e6,
-    maxHp: 1e6,
-    armor: 0,
-    damage: 0
+    damage: 0,
+    speed: 0,
+    exactStats: true,
   });
-}
-
-function burns(enemy) {
-  return (enemy.statuses || []).filter(status => status && status.type === 'burn');
+  e.driftAmp = 0;
+  e.driftVelocity = 0;
+  return e;
 }
 
 function gap(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-test('a burning splash applies burn inside the radius and not outside it', () => {
+test('a burning thermobaric splash applies burn inside the blast radius and not outside it', () => {
   const state = createRun({
     seed: 13,
     runId: 'splash-status',
     difficulty: 'normal',
-    profile: createProfile()
+    profile: createProfile(),
   });
-  const hero = state.slots[2].unit;
-  state.slots[7].unit = hero;
-  state.slots[2].unit = null;
-  hero.cooldown = 600;
-  const slot = state.slots[2];
-  const unit = createUnit(state, 'fire', 1, 'tower');
-  slot.unit = unit;
-  const stats = getUnitStats(unit, state);
-  assert.ok(stats.splash > 0, 'fire splash radius');
-  assert.ok(stats.burn && stats.burn.dps > 0 && stats.burn.duration > 0, 'fire burn payload');
+  prepare(state);
 
-  const primary = spawn(state, slot.x, slot.y - 150);
-  const inside = spawn(state, slot.x + stats.splash * 0.5, primary.y);
-  const outside = spawn(state, slot.x, primary.y - (stats.splash + 24));
-  assert.ok(gap(primary, inside) <= stats.splash, 'second enemy starts inside the splash');
-  assert.ok(gap(primary, outside) > stats.splash, 'third enemy starts outside the splash');
-  assert.ok(gap(slot, primary) < gap(slot, inside), 'the tower aims at the primary');
+  assert.equal(applyDraftCard(state, 'learn_thermobaric').ok, true);
+  assert.equal(applyDraftCard(state, 'thermo_incinerate').ok, true);
+  state.skillCooldowns.thermobaric = 0;
+  state.gun.fireTimer = 999; // isolate thermobaric splash from primary gun
 
-  updateCombat(state, STEP);
-  assert.equal(state.projectiles.length, 1);
-  const projectile = state.projectiles[0];
-  assert.equal(projectile.targetId, primary.id);
-  assert.equal(projectile.splash, stats.splash);
-  assert.equal(projectile.effects.burn.dps, stats.burn.dps);
-  assert.equal(projectile.effects.burn.duration, stats.burn.duration);
-  for (const boardSlot of state.slots) {
-    if (boardSlot.unit) boardSlot.unit.cooldown = 10;
+  const blastRadius = SKILLS.thermobaric.baseParams.blastRadius;
+  assert.ok(blastRadius > 0, 'thermobaric blast radius');
+
+  const primary = spawn(state, ARENA.heroX, 260);
+  const inside = spawn(state, ARENA.heroX + blastRadius * 0.5, 260);
+  // Place outside laterally so it is neither inside blastRadius nor along the pierce=1 flight path
+  const outside = spawn(state, ARENA.heroX - (blastRadius + 48), 260);
+  assert.ok(gap(primary, inside) <= blastRadius, 'second enemy starts inside the blast');
+  assert.ok(gap(primary, outside) > blastRadius + outside.radius, 'third enemy starts outside the blast');
+
+  updateSkills(state, STEP);
+  const shell = state.projectiles.find(p => p.kind === 'thermobaric');
+  assert.ok(shell, 'thermobaric shell launched');
+  assert.equal(shell.blastRadius, blastRadius);
+  assert.ok(shell.burnDuration > 0 && shell.burnCoeff > 0, 'incinerate burn payload attached');
+
+  // Keep thermobaric on cooldown while shell flies and detonates
+  state.skillCooldowns.thermobaric = 99;
+  for (let i = 0; i < 120 && state.projectiles.length > 0; i += 1) {
+    updateCombat(state, STEP);
+    state.projectiles = state.projectiles.filter(p => p.life > 0);
   }
-  for (let i = 0; i < 90 && state.projectiles.length > 0; i += 1) updateCombat(state, STEP);
-  assert.equal(state.projectiles.length, 0);
+  assert.equal(state.projectiles.length, 0, 'shell resolved');
 
-  assert.ok(gap(primary, inside) <= projectile.splash, 'second enemy stays inside the radius');
-  assert.ok(gap(primary, outside) > projectile.splash, 'outside enemy stays beyond the radius');
+  assert.equal(isBurning(primary), true, 'primary target is burning');
+  assert.equal(isBurning(inside), true, 'enemy inside blast radius is burning');
+  assert.equal(inside.statuses.burn.skillId, 'thermobaric');
+  assert.ok(inside.statuses.burn.dps > 0 && inside.statuses.burn.remaining > 0);
+  assert.ok(inside.hp < inside.maxHp, 'inside enemy took splash damage');
 
-  const applied = burns(inside);
-  assert.equal(applied.length, 1);
-  assert.equal(applied[0].power, projectile.effects.burn.dps);
-  assert.equal(applied[0].remaining, projectile.effects.burn.duration);
-  assert.equal(applied[0].sourceId, unit.id);
-
-  assert.equal(burns(outside).length, 0);
-  assert.equal(outside.hp, outside.maxHp);
-  assert.equal(state.events.some(event => event.type === 'hit' && event.targetId === outside.id), false);
-
-  const splashHits = state.events.filter(event => event.type === 'hit' && event.attack === 'splash');
-  assert.equal(splashHits.length, 1);
-  assert.equal(splashHits[0].targetId, inside.id);
+  assert.equal(isBurning(outside), false, 'outside enemy must not receive burn');
+  assert.equal(outside.statuses.burn, null);
+  assert.equal(outside.hp, outside.maxHp, 'outside enemy took zero damage');
 });

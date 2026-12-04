@@ -1,131 +1,120 @@
-// A rank-1 banner hastes a neighboring rank-1 bolt and itself.
-// Haste shortens the cooldown written after a shot. It leaves the target's speed alone.
+// v6 Haste mechanics:
+// 1. Rapid Fire & meta CDR shorten Primary Firearm fireInterval without changing enemy speed.
+// 2. Elemental CDR combos shorten Active Skill cooldowns.
+// 3. Elite Vanguard Aura hastes nearby zombies without rewriting their base enemy.speed,
+//    and stops applying when the aura holder is incapacitated or out of range.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRun} from '../src/engine.js';
-import {STEP, createUnit, distance} from '../src/shared.js';
-import {spawnEnemy} from '../src/systems/movement.js';
-import {AURA_HASTE_CAP, MIN_ATTACK_INTERVAL, updateCombat} from '../src/systems/combat.js';
-import {getUnitStats} from '../src/data/towers.js';
+import {createRun, prepare} from '../src/engine.js';
+import {STEP} from '../src/shared.js';
+import {ELITE_MODIFIERS} from '../src/data/enemies.js';
+import {applyDraftCard, getGunStats} from '../src/systems/hero.js';
+import {spawnEnemy, updateMovement} from '../src/systems/movement.js';
+import {updateCombat} from '../src/systems/combat.js';
+import {applyStatus} from '../src/systems/status.js';
+import {getEffectiveSkillCooldown} from '../src/systems/skills.js';
 
-const PARKED = 600;
+test('Rapid Fire and meta CDR shorten gun fireInterval and leave enemy speed untouched', () => {
+  const plain = prepare(createRun({seed: 11, difficulty: 'normal', runId: 'haste-plain'}));
+  const hasted = prepare(createRun({seed: 11, difficulty: 'normal', runId: 'haste-rapid'}));
 
-function heroes(state) {
-  return state.slots.filter(slot => slot.unit && (slot.unit.kind === 'hero' || slot.unit.type === 'hero'));
-}
+  hasted.metaStats.cdr = 0.20;
+  assert.equal(applyDraftCard(hasted, 'gun_rapid_fire').ok, true);
+  assert.equal(applyDraftCard(hasted, 'gun_rapid_fire').ok, true);
 
-function parkHero(state) {
-  const found = heroes(state);
-  assert.equal(found.length, 1);
-  const hero = found[0].unit;
-  hero.cooldown = PARKED;
-  return hero;
-}
+  const plainStats = getGunStats(plain);
+  const hastedStats = getGunStats(hasted);
+  assert.ok(
+    hastedStats.fireInterval < plainStats.fireInterval,
+    `hasted interval ${hastedStats.fireInterval} should be shorter than ${plainStats.fireInterval}`
+  );
+  // Expected: 0.28 * (1 - 0.20) / (1 + 0.20) = 0.1867
+  const expectedInterval = Math.round((0.28 * 0.80 / 1.20) * 10000) / 10000;
+  assert.equal(hastedStats.fireInterval, expectedInterval);
 
-function place(state, index, type) {
-  const unit = createUnit(state, type, 1, 'tower');
-  assert.equal(unit.rank, 1);
-  unit.cooldown = 0;
-  state.slots[index].unit = unit;
-  return unit;
-}
+  const ePlain = spawnEnemy(plain, 'walker', {x: 180, y: 260, hp: 1e6, exactStats: true});
+  const eHasted = spawnEnemy(hasted, 'walker', {x: 180, y: 260, hp: 1e6, exactStats: true});
+  const baseSpeedPlain = ePlain.speed;
+  const baseSpeedHasted = eHasted.speed;
 
-function scaledInterval(interval, haste) {
-  const applied = Math.min(AURA_HASTE_CAP, Math.max(0, haste));
-  return Math.max(MIN_ATTACK_INTERVAL, interval / (1 + applied));
-}
+  plain.gun.fireTimer = 0;
+  hasted.gun.fireTimer = 0;
+  updateCombat(plain, STEP);
+  updateCombat(hasted, STEP);
 
-function cooldownAfterShot(interval, haste) {
-  return -STEP + scaledInterval(interval, haste);
-}
+  assert.equal(plain.events.filter((e) => e.type === 'shot').length, 1);
+  assert.equal(hasted.events.filter((e) => e.type === 'shot').length, 1);
+  assert.ok(hasted.gun.fireTimer < plain.gun.fireTimer);
+  assert.equal(ePlain.speed, baseSpeedPlain);
+  assert.equal(eHasted.speed, baseSpeedHasted);
+  assert.equal(plain.slots[2].unit.kind, 'hero');
+  assert.equal(hasted.slots[2].unit.kind, 'hero');
+});
 
-function near(actual, expected, label) {
-  assert.ok(Math.abs(actual - expected) <= 1e-9, `${label}: ${actual} vs ${expected}`);
-}
+test('CDR and cross-skill resonance combos shorten active skill cooldowns', () => {
+  const base = prepare(createRun({seed: 12, difficulty: 'normal', runId: 'cdr-base'}));
+  const buffed = prepare(createRun({seed: 12, difficulty: 'normal', runId: 'cdr-buffed'}));
+  buffed.metaStats.cdr = 0.15;
+  applyDraftCard(buffed, 'learn_dry_ice');
+  applyDraftCard(buffed, 'learn_ice_storm');
+  applyDraftCard(buffed, 'combo_ice_cdr');
 
-function field(seed, runId, withBanner) {
-  const state = createRun({seed, difficulty: 'normal', runId});
-  const hero = parkHero(state);
-  const bolt = place(state, 0, 'bolt');
-  const banner = withBanner ? place(state, 1, 'support') : null;
-  const slot = state.slots[0];
-  const enemy = spawnEnemy(state, 'shambler', {
-    x: slot.x,
-    y: slot.y - 140,
-    hp: 1e6,
-    maxHp: 1e6,
-    armor: 0,
-    damage: 0,
-    attackCooldown: PARKED,
-    driftAmp: 0,
-    driftFreq: 0,
-    driftPhase: 0,
-    driftVelocity: 0
+  const baseIceCd = getEffectiveSkillCooldown(base, 'ice_storm');
+  const buffedIceCd = getEffectiveSkillCooldown(buffed, 'ice_storm');
+  assert.ok(buffedIceCd < baseIceCd, `buffed ${buffedIceCd} should be < base ${baseIceCd}`);
+  // 9.5 * (1 - 0.35) = 6.18
+  assert.equal(buffedIceCd, Math.round(9.5 * (1 - 0.35) * 100) / 100);
+});
+
+test('vanguard_aura elite hastes nearby zombies without mutating base speed, and stops when frozen', () => {
+  const mod = ELITE_MODIFIERS.vanguard_aura;
+  assert.ok(mod && mod.hasteAuraRange > 0 && mod.hasteAuraBonus > 0);
+
+  const control = prepare(createRun({seed: 15, difficulty: 'normal', runId: 'aura-ctrl'}));
+  const boosted = prepare(createRun({seed: 15, difficulty: 'normal', runId: 'aura-boost'}));
+
+  const plainWalker = spawnEnemy(control, 'walker', {x: 180, y: 80, hp: 1e5, exactStats: true});
+  const auraWalker = spawnEnemy(boosted, 'walker', {x: 180, y: 80, hp: 1e5, exactStats: true});
+  const farWalker = spawnEnemy(boosted, 'walker', {x: 180, y: 260, hp: 1e5, exactStats: true});
+  const vanguard = spawnEnemy(boosted, 'heavy', {
+    x: 180,
+    y: 110,
+    hp: 1e5,
+    isElite: true,
+    eliteModifiers: ['vanguard_aura'],
+    exactStats: true,
   });
-  return {state, hero, bolt, banner, enemy};
-}
 
-test('a rank-1 banner hastes a neighboring rank-1 bolt and its own shot', () => {
-  const plain = field(11, 'aura-haste-plain', false);
-  const buffed = field(11, 'aura-haste-banner', true);
+  const baseSpeed = plainWalker.speed;
+  assert.equal(auraWalker.speed, baseSpeed);
+  assert.equal(vanguard.hasteAuraRange, mod.hasteAuraRange);
+  assert.equal(vanguard.hasteAuraBonus, mod.hasteAuraBonus);
 
-  const boltStats = getUnitStats(plain.bolt, plain.state);
-  const buffedBoltStats = getUnitStats(buffed.bolt, buffed.state);
-  const bannerStats = getUnitStats(buffed.banner, buffed.state);
-  const haste = bannerStats.aura && Number(bannerStats.aura.haste);
-  assert.equal(buffedBoltStats.interval, boltStats.interval);
-  assert.ok(haste > 0, 'banner aura has no haste');
-  assert.ok(distance(buffed.state.slots[0], buffed.state.slots[1]) <= bannerStats.aura.range);
-  assert.ok(distance(buffed.enemy, buffed.state.slots[0]) <= buffedBoltStats.range);
-  assert.ok(distance(buffed.enemy, buffed.state.slots[1]) <= bannerStats.range);
-  assert.ok(distance(plain.enemy, plain.state.slots[0]) <= boltStats.range);
+  const farStartY = farWalker.y;
+  for (let i = 0; i < 30; i += 1) {
+    updateMovement(control, STEP);
+    updateMovement(boosted, STEP);
+  }
 
-  const plainSpeed = plain.enemy.speed;
-  const buffedSpeed = buffed.enemy.speed;
-  assert.equal(typeof plainSpeed, 'number');
-  assert.ok(Number.isFinite(plainSpeed) && plainSpeed > 0);
-  assert.equal(typeof buffedSpeed, 'number');
-  assert.ok(Number.isFinite(buffedSpeed) && buffedSpeed > 0);
+  const plainDelta = plainWalker.y - 80;
+  const boostedDelta = auraWalker.y - 80;
+  const farDelta = farWalker.y - farStartY;
 
-  updateCombat(plain.state, STEP);
-  updateCombat(buffed.state, STEP);
+  assert.ok(boostedDelta > plainDelta * 1.20, `boosted ${boostedDelta} vs plain ${plainDelta}`);
+  assert.ok(Math.abs(farDelta - plainDelta) < 1e-6, `out-of-range walker moved ${farDelta} vs ${plainDelta}`);
+  assert.equal(plainWalker.speed, baseSpeed, 'base speed must not be mutated');
+  assert.equal(auraWalker.speed, baseSpeed, 'boosted walker base speed must not be mutated');
 
-  const plainShots = plain.state.events.filter(event => event.type === 'shot');
-  const buffedShots = buffed.state.events.filter(event => event.type === 'shot');
-  assert.equal(plainShots.length, 1);
-  assert.equal(plainShots[0].sourceId, plain.bolt.id);
-  assert.equal(plainShots[0].targetId, plain.enemy.id);
-  assert.equal(buffedShots.length, 2);
-  const boltShot = buffedShots.find(event => event.sourceId === buffed.bolt.id);
-  const bannerShot = buffedShots.find(event => event.sourceId === buffed.banner.id);
-  assert.ok(boltShot);
-  assert.ok(bannerShot);
-  assert.equal(boltShot.targetId, buffed.enemy.id);
-  assert.equal(bannerShot.targetId, buffed.enemy.id);
-  assert.equal(plainShots.some(event => event.sourceId === plain.hero.id), false);
-  assert.equal(buffedShots.some(event => event.sourceId === buffed.hero.id), false);
-
+  // Freezing the vanguard elite disables its haste aura immediately
+  assert.equal(applyStatus(boosted, vanguard, {type: 'freeze', duration: 2.0}).ok, true);
+  const yPlainBefore = plainWalker.y;
+  const yBoostBefore = auraWalker.y;
+  for (let i = 0; i < 15; i += 1) {
+    updateMovement(control, STEP);
+    updateMovement(boosted, STEP);
+  }
   assert.ok(
-    buffed.bolt.cooldown < plain.bolt.cooldown,
-    `bolt cooldown ${buffed.bolt.cooldown} is not shorter than ${plain.bolt.cooldown}`
+    Math.abs((auraWalker.y - yBoostBefore) - (plainWalker.y - yPlainBefore)) < 1e-6,
+    'frozen vanguard should not grant haste'
   );
-  near(plain.bolt.cooldown, cooldownAfterShot(boltStats.interval, 0), 'plain bolt cooldown');
-  near(buffed.bolt.cooldown, cooldownAfterShot(buffedBoltStats.interval, haste), 'hasted bolt cooldown');
-  near(buffed.banner.cooldown, cooldownAfterShot(bannerStats.interval, haste), 'banner cooldown');
-  assert.ok(
-    buffed.banner.cooldown < bannerStats.interval,
-    `banner cooldown ${buffed.banner.cooldown} is not shorter than interval ${bannerStats.interval}`
-  );
-
-  assert.equal(plain.enemy.speed, plainSpeed);
-  assert.equal(buffed.enemy.speed, buffedSpeed);
-  assert.equal(heroes(plain.state).length, 1);
-  assert.equal(heroes(buffed.state).length, 1);
-  assert.equal(plain.state.slots[2].unit, plain.hero);
-  assert.equal(buffed.state.slots[2].unit, buffed.hero);
-  near(plain.hero.cooldown, PARKED - STEP, 'parked hero');
-  near(buffed.hero.cooldown, PARKED - STEP, 'parked hero beside banner');
-  assert.equal(buffed.bolt.rank, 1);
-  assert.equal(buffed.banner.rank, 1);
-  assert.equal(buffed.banner.type, 'support');
 });

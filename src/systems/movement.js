@@ -1,93 +1,40 @@
-// Spawn placement and enemy travel.
-//
-// sampleSpawnX draws a truncated normal with rejection sampling so mass stays
-// near the center and is not piled on the arena edges.
-// spawnEnemy applies DIFFICULTIES health, speed and damage exactly once.
-// healthScale is an extra HP multiplier for the director (wave growth).
-// Finite overrides hp, maxHp, speed and damage replace the scaled values
-// and are not multiplied again. Pass wave growth as healthScale, not as a
-// pre-scaled hp, or difficulty will not be applied.
-//
-// Domain fields on each enemy (JSON-safe, persist with the run):
-//   driftAnchor  oscillation center, logical px
-//   driftFreq    rad/s
-//   driftAmp     lateral amplitude, logical px (orbit stays inside the arena)
-//   driftPhase   current angle, rad
-//   driftVelocity  analytic lateral speed, px/s (not a second integrator)
-//
-// Leap, phase, banner, and ward numbers are copied from the catalog only when
-// that mechanic object is present. They are not difficulty-scaled. A finite
-// override of the same name replaces the catalog number. Missing mechanics
-// add no keys.
-//   leapEvery, leapWindup, leapDistance, leapClock, leapTimer
-//     Crouch for leapWindup, then jump leapDistance along y only.
-//     leapClock waits until the next crouch. leapTimer is the crouch left.
-//     No leap when speed <= 0 or the center is within 36px of the stop line.
-//   phaseOpen, phaseShut, phaseClock, phased
-//     Open and shut alternate even while stunned, and never change x or y.
-//   bannerRange, bannerHaste
-//     Other living enemies inside the range add haste to forward movement,
-//     summed and capped at 0.45. A banner does not buff itself. Haste is not
-//     applied while the enemy is planted on the fence. Drift is unchanged.
-//   wardRange, wardReduction
-//     Reduction is capped at 0.4. A warden does not shield itself; combat
-//     assigns the shield.
-//   chargeGap, chargeWindup, chargeDamage, chargeTimer, chargeLit
-//     chargeDamage is scaled once by difficulty damage. The fuse lights only
-//     after fence contact. Combat applies the blast. Gap is the approach tell.
-//   hushFactor
-//     While this enemy is on the fence and not stunned, defender cooldowns
-//     recharge at this rate. 0.75 means 75% of the usual recharge. It does not
-//     stack, and it does not change enemy.speed.
-//
-// updateMovement does not write enemy.speed. Slow is getSpeedFactor.
-// Dead enemies and stun (status remaining > 0) do not move.
-// Living enemies stop with center y <= fenceY - radius, then set attacking
-// and end lateral drift. Drift during the approach stays inside [enemyMinX, enemyMaxX].
-
+/**
+ * Spawn placement, enemy movement, special archetype behaviors, auras & knockback/vortex physics.
+ *
+ * Covers all 18 Regular Zombies + mini_rusher + 11 Iconic Bosses (#7, #8, #13, #14):
+ * - Ground vs Air (`layer: 'ground' | 'air'`)
+ * - `burrower`: untargetable for first 45% of lane (`y < fenceY * 0.45`), then surfaces
+ * - `berserker`: <30% HP triggers 2.5s invuln + 2x speed unless Frozen
+ * - `hyena`: fast rusher
+ * - Ranged units (`basketball`, `tennis`, `antenna`, `wasp`, `boss_abyssal`, `boss_wasp_queen`, `boss_chaos_maker`)
+ *   stopping at attack range to fire wall projectiles
+ * - `bandage`: heals self 3% HP/s + nearby allies 2.5% HP/s (-75% cut by Burn); Elite summons mini_rusher
+ * - `boss_troll`: regens 2.5% Max HP over 5s after hit (suppressed by Burn)
+ * - `boss_corpse_ball` half-HP enrage, `boss_storm_vanguard` periodic gust charge, `boss_wasp_queen` wasp summon
+ * - Elite modifiers (`frenzied`, `armored_shell`, `regenerating`, `unstoppable`, `vanguard_aura`, `volatile`)
+ * - Knockback, cyclone vortex pull (respecting `knockbackImmune`), and Teleport-to-spawn
+ */
 import { ARENA, DIFFICULTIES, clamp, emit, random, uid } from '../shared.js';
-import { ENEMIES } from '../data/enemies.js';
-import { getSpeedFactor } from './status.js';
+import { ELITE_MODIFIERS, ENEMIES } from '../data/enemies.js';
+import { getStageSpec, waveHpMult } from '../data/expeditions.js';
+import {
+  createEmptyStatuses,
+  getHealMultiplier,
+  getSpeedFactor,
+  isFrozen,
+  isIncapacitated,
+} from './status.js';
 
 const TAU = Math.PI * 2;
-const SPAWN_ATTEMPTS = 32;
+const SPAWN_ATTEMPTS = 24;
 const DRIFT_FREQ_MIN = 0.55;
-const DRIFT_FREQ_SPAN = 0.65;
-const DRIFT_AMP_MIN = 8;
+const DRIFT_FREQ_SPAN = 0.6;
+const DRIFT_AMP_MIN = 6;
 const DRIFT_AMP_SPAN = 10;
-const DRIFT_AMP_CAP = 24;
-const LEAP_STOP_GAP = 36;
-const BANNER_HASTE_CAP = 2;
-
-const FALLBACK = Object.freeze({
-  hp: 40,
-  speed: 30,
-  radius: 12,
-  damage: 6,
-  attackInterval: 1.2,
-  xp: 2,
-  armor: 0,
-});
+const DRIFT_AMP_CAP = 20;
 
 function finite(value, fallback) {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
-
-function readStat(entry, names, fallback) {
-  const bags = [];
-  if (entry && typeof entry === 'object') {
-    bags.push(entry);
-    if (entry.stats && typeof entry.stats === 'object') bags.push(entry.stats);
-    if (entry.base && typeof entry.base === 'object') bags.push(entry.base);
-  }
-  for (let b = 0; b < bags.length; b++) {
-    const bag = bags[b];
-    for (let n = 0; n < names.length; n++) {
-      const value = bag[names[n]];
-      if (typeof value === 'number' && Number.isFinite(value)) return value;
-    }
-  }
-  return fallback;
 }
 
 function difficultyOf(state) {
@@ -108,50 +55,30 @@ function wrapPhase(phase) {
   return p;
 }
 
-function catalogEntry(kind) {
-  if (!ENEMIES || typeof ENEMIES !== 'object') return null;
-  const entry = ENEMIES[kind];
-  return entry && typeof entry === 'object' ? entry : null;
-}
-
-function isStunned(enemy) {
-  const list = enemy.statuses;
-  if (!Array.isArray(list)) return false;
-  for (let i = 0; i < list.length; i++) {
-    const status = list[i];
-    if (status && status.type === 'stun' && finite(status.remaining, 0) > 0) return true;
+export function sampleSpawnX(state, mean = 180, sigma = 68) {
+  const minX = ARENA.enemyMinX + 8;
+  const maxX = ARENA.enemyMaxX - 8;
+  const m = clamp(finite(mean, 180), minX, maxX);
+  const s = Math.max(8, finite(sigma, 68));
+  for (let i = 0; i < SPAWN_ATTEMPTS; i += 1) {
+    const x = m + normalZ(state) * s;
+    if (x >= minX && x <= maxX) return Math.round(x * 10) / 10;
   }
-  return false;
+  return Math.round(clamp(m + (random(state) * 2 - 1) * s, minX, maxX) * 10) / 10;
 }
 
-function movementFactor(enemy) {
-  const factor = getSpeedFactor(enemy);
-  if (typeof factor !== 'number' || !Number.isFinite(factor)) return 1;
-  return clamp(factor, 0, 1);
-}
-
-function bodyRadius(enemy) {
-  const radius = finite(enemy.radius, FALLBACK.radius);
-  if (!(radius > 0)) return FALLBACK.radius;
-  return radius;
-}
-
-// Orbit is anchor + sin(phase) * amp, and it must contain x and stay in range.
 function fitDrift(x, phase, amp, freq) {
   const minX = ARENA.enemyMinX;
   const maxX = ARENA.enemyMaxX;
-  const safeFreq = clamp(finite(freq, DRIFT_FREQ_MIN), 0, 8);
-  let mag = Math.abs(finite(amp, 0));
-  if (mag > DRIFT_AMP_CAP) mag = DRIFT_AMP_CAP;
+  const safeFreq = clamp(finite(freq, DRIFT_FREQ_MIN), 0, 6);
+  let mag = Math.min(DRIFT_AMP_CAP, Math.abs(finite(amp, 0)));
   const sine = Math.sin(phase);
   const room = Math.max(0, Math.min(x - minX, maxX - x));
   const limit = room / (1 + Math.abs(sine));
   if (mag > limit) mag = limit;
   const signed = amp < 0 ? -mag : mag;
   const anchor = x - sine * signed;
-  const low = anchor - mag;
-  const high = anchor + mag;
-  if (low < minX - 1e-6 || high > maxX + 1e-6) {
+  if (anchor - mag < minX - 1e-4 || anchor + mag > maxX + 1e-4) {
     return { driftAnchor: x, driftAmp: 0, driftFreq: safeFreq, driftPhase: phase, driftVelocity: 0 };
   }
   return {
@@ -163,350 +90,456 @@ function fitDrift(x, phase, amp, freq) {
   };
 }
 
-function mechanicBag(entry, name) {
-  if (!entry || typeof entry !== 'object') return null;
-  const bag = entry[name];
-  if (!bag || typeof bag !== 'object' || Array.isArray(bag)) return null;
-  return bag;
-}
-
-function pickFinite(override, catalog) {
-  if (Number.isFinite(override)) return override;
-  if (Number.isFinite(catalog)) return catalog;
-  return null;
-}
-
-function attachLeap(enemy, entry, opts) {
-  const bag = mechanicBag(entry, 'leap');
-  if (!bag) return;
-  const every = pickFinite(opts.leapEvery, bag.every);
-  const windup = pickFinite(opts.leapWindup, bag.windup);
-  const distance = pickFinite(opts.leapDistance, bag.distance);
-  if (!(every > 0) || !(distance > 0)) return;
-  enemy.leapEvery = every;
-  enemy.leapWindup = windup === null ? 0 : windup;
-  enemy.leapDistance = distance;
-  enemy.leapClock = Number.isFinite(opts.leapClock) ? opts.leapClock : every;
-  enemy.leapTimer = Number.isFinite(opts.leapTimer) ? opts.leapTimer : 0;
-}
-
-function attachPhase(enemy, entry, opts) {
-  const bag = mechanicBag(entry, 'phase');
-  if (!bag) return;
-  const open = pickFinite(opts.phaseOpen, bag.open);
-  const shut = pickFinite(opts.phaseShut, bag.shut);
-  if (!(open > 0) || !(shut > 0)) return;
-  enemy.phaseOpen = open;
-  enemy.phaseShut = shut;
-  enemy.phaseClock = Number.isFinite(opts.phaseClock) ? opts.phaseClock : open;
-  enemy.phased = opts.phased === true;
-}
-
-function attachBanner(enemy, entry, opts) {
-  const bag = mechanicBag(entry, 'banner');
-  if (!bag) return;
-  const range = pickFinite(opts.bannerRange, bag.range);
-  const haste = pickFinite(opts.bannerHaste, bag.haste);
-  if (!(range > 0) || !(haste > 0)) return;
-  enemy.bannerRange = range;
-  enemy.bannerHaste = haste;
-}
-
-function attachWard(enemy, entry, opts) {
-  const bag = mechanicBag(entry, 'ward');
-  if (!bag) return;
-  const range = pickFinite(opts.wardRange, bag.range);
-  const reduction = pickFinite(opts.wardReduction, bag.reduction);
-  if (!(range > 0) || !(reduction > 0)) return;
-  enemy.wardRange = range;
-  enemy.wardReduction = Math.min(0.4, reduction);
-}
-
-function attachCharge(state, enemy, entry, opts) {
-  const bag = mechanicBag(entry, 'charge');
-  if (!bag) return;
-  const gap = pickFinite(opts.chargeGap, bag.gap);
-  const windup = pickFinite(opts.chargeWindup, bag.windup);
-  const damage = pickFinite(opts.chargeDamage, bag.damage);
-  if (!(gap > 0) || !(windup > 0) || !(damage > 0)) return;
-  const row = state && DIFFICULTIES[state.difficulty];
-  const scale = row && Number.isFinite(row.damage) ? row.damage : 1;
-  enemy.chargeGap = gap;
-  enemy.chargeWindup = windup;
-  enemy.chargeDamage = damage * scale;
-  enemy.chargeTimer = Number.isFinite(opts.chargeTimer) ? opts.chargeTimer : 0;
-  enemy.chargeLit = opts.chargeLit === true;
-}
-
-function attachHush(enemy, entry, opts) {
-  const bag = mechanicBag(entry, 'hush');
-  if (!bag) return;
-  const factor = pickFinite(opts.hushFactor, bag.factor);
-  if (!(factor > 0) || factor >= 1) return;
-  enemy.hushFactor = Math.max(0.5, Math.min(0.85, factor));
-}
-
-function initDrift(state, x, overrides) {
-  const phase = Number.isFinite(overrides.driftPhase) ? overrides.driftPhase : random(state) * TAU;
-  const freq = Number.isFinite(overrides.driftFreq)
-    ? overrides.driftFreq
-    : DRIFT_FREQ_MIN + random(state) * DRIFT_FREQ_SPAN;
-  const amp = Number.isFinite(overrides.driftAmp)
-    ? overrides.driftAmp
-    : DRIFT_AMP_MIN + random(state) * DRIFT_AMP_SPAN;
-  return fitDrift(x, phase, amp, freq);
-}
-
-function applyDrift(enemy, dt, factor) {
-  if (!Number.isFinite(enemy.driftAnchor) || !Number.isFinite(enemy.driftAmp)) {
-    const repaired = fitDrift(
-      finite(enemy.x, 180),
-      finite(enemy.driftPhase, 0),
-      finite(enemy.driftAmp, 0),
-      finite(enemy.driftFreq, 0),
-    );
-    enemy.driftAnchor = repaired.driftAnchor;
-    enemy.driftAmp = repaired.driftAmp;
-    enemy.driftFreq = repaired.driftFreq;
-    enemy.driftPhase = repaired.driftPhase;
-    enemy.driftVelocity = repaired.driftVelocity;
+/**
+ * Computes the stop Y coordinate for an enemy (ranged units halt at attack range, melee at fenceY - radius).
+ */
+export function getStopY(enemy) {
+  const radius = finite(enemy?.radius, 12);
+  const range = finite(enemy?.range, 0);
+  if (range > 0) {
+    return clamp(ARENA.fenceY - range, 96, ARENA.fenceY - radius);
   }
-  const freq = finite(enemy.driftFreq, 0);
-  const amp = finite(enemy.driftAmp, 0);
-  const phase = wrapPhase(finite(enemy.driftPhase, 0) + freq * factor * dt);
-  let x = enemy.driftAnchor + Math.sin(phase) * amp;
-  if (x < ARENA.enemyMinX || x > ARENA.enemyMaxX) {
-    x = clamp(x, ARENA.enemyMinX, ARENA.enemyMaxX);
-    enemy.driftAnchor = x;
-    enemy.driftAmp = 0;
-    enemy.driftVelocity = 0;
-    enemy.driftPhase = phase;
-    enemy.x = x;
-    return;
-  }
-  enemy.driftPhase = phase;
-  enemy.driftVelocity = amp * freq * factor * Math.cos(phase);
-  enemy.x = x;
+  return ARENA.fenceY - radius;
 }
 
-export function sampleSpawnX(state, mean = 180, sigma = 60) {
-  const mu = finite(mean, 180);
-  const sig = Math.abs(finite(sigma, 60));
-  const minX = ARENA.enemyMinX;
-  const maxX = ARENA.enemyMaxX;
-  if (!(sig > 0)) return clamp(mu, minX, maxX);
-  for (let i = 0; i < SPAWN_ATTEMPTS; i++) {
-    const x = mu + normalZ(state) * sig;
-    if (x >= minX && x <= maxX) return x;
-  }
-  // Exhausted tails still land on the mean, not on a clamped edge.
-  return clamp(mu, minX, maxX);
-}
-
+/**
+ * Spawns an enemy with full v6 Stage 1-200 stats, Elite modifiers, and canonical #13 render fields.
+ */
 export function spawnEnemy(state, kind, overrides = {}) {
-  const opts = overrides && typeof overrides === 'object' ? overrides : {};
-  const key = typeof kind === 'string' && kind ? kind : 'shambler';
-  const entry = catalogEntry(key);
+  if (!state || typeof state !== 'object') return null;
+  if (!Array.isArray(state.enemies)) state.enemies = [];
+
+  const def = (typeof kind === 'string' && ENEMIES[kind]) ? ENEMIES[kind] : ENEMIES.walker;
+  const actualKind = def.id;
   const diff = difficultyOf(state);
-  const healthMul = finite(diff.health, 1);
-  const speedMul = finite(diff.speed, 1);
-  const damageMul = finite(diff.damage, 1);
-  let healthScale = finite(opts.healthScale, 1);
-  if (!(healthScale >= 0)) healthScale = 1;
+  const stageNum = state.stageNumber || state.stageNum || 1;
+  const waveNum = Math.max(1, Math.floor(finite(overrides.waveNum, state.wave?.current || 1)));
+  const spec = getStageSpec(stageNum);
 
-  const baseHp = Math.max(0, readStat(entry, ['hp', 'health', 'maxHp'], FALLBACK.hp));
-  const baseSpeed = Math.max(0, readStat(entry, ['speed', 'moveSpeed'], FALLBACK.speed));
-  const baseDamage = Math.max(0, readStat(entry, ['damage', 'attackDamage'], FALLBACK.damage));
-  const baseRadius = readStat(entry, ['radius', 'bodyRadius'], FALLBACK.radius);
-  const baseInterval = readStat(entry, ['attackInterval', 'interval'], FALLBACK.attackInterval);
-  const baseXp = readStat(entry, ['xp', 'experience'], FALLBACK.xp);
-  const baseArmor = readStat(entry, ['armor'], FALLBACK.armor);
+  const isBoss = Boolean(overrides.isBoss ?? def.isBoss);
+  const isElite = Boolean(overrides.isElite) && !isBoss;
+  const eliteModifiers = Array.isArray(overrides.eliteModifiers)
+    ? overrides.eliteModifiers.filter((m) => Boolean(ELITE_MODIFIERS[m]))
+    : [];
 
-  const computedHp = baseHp * healthMul * healthScale;
-  const hpGiven = Number.isFinite(opts.hp);
-  const maxGiven = Number.isFinite(opts.maxHp);
+  // Base HP & Damage scaling:
+  // If overrides.hp / overrides.damage are supplied (e.g. from getStagePhases), apply difficulty once
+  // (unless exactStats === true). Otherwise compute directly from stage spec * waveHpMult * def multipliers.
+  const baseWalkerHp = spec ? spec.walkerHp : 45;
+  const baseWalkerDmg = spec ? spec.walkerDmg : 12;
+  const wMult = waveHpMult(waveNum);
+
   let hp;
-  let maxHp;
-  if (hpGiven && maxGiven) {
-    maxHp = Math.max(0, opts.maxHp);
-    hp = clamp(opts.hp, 0, maxHp > 0 ? maxHp : 0);
-    if (!(maxHp > 0)) maxHp = hp;
-  } else if (hpGiven) {
-    hp = Math.max(0, opts.hp);
-    maxHp = hp;
-  } else if (maxGiven) {
-    maxHp = Math.max(0, opts.maxHp);
-    hp = maxHp;
+  if (Number.isFinite(overrides.hp) && overrides.hp > 0) {
+    hp = overrides.exactStats ? overrides.hp : Math.round(overrides.hp * diff.health);
   } else {
-    maxHp = Math.max(0, computedHp);
-    hp = maxHp;
+    const hScale = finite(overrides.healthScale, 1);
+    hp = Math.round(baseWalkerHp * def.hpMult * wMult * hScale * diff.health);
   }
 
-  let speedScale = finite(opts.speedScale, 1);
-  if (!(speedScale > 0)) speedScale = 1;
-  const speed = Math.max(0, Number.isFinite(opts.speed) ? opts.speed : baseSpeed * speedMul * speedScale);
-  const damage = Math.max(0, Number.isFinite(opts.damage) ? opts.damage : baseDamage * damageMul);
-  let radius = Number.isFinite(opts.radius) ? opts.radius : baseRadius;
-  if (!(radius > 0)) radius = FALLBACK.radius;
-  radius = clamp(radius, 1, 96);
-  let attackInterval = Number.isFinite(opts.attackInterval) ? opts.attackInterval : baseInterval;
-  if (!(attackInterval > 0)) attackInterval = FALLBACK.attackInterval;
-  const xp = Math.max(0, Number.isFinite(opts.xp) ? opts.xp : baseXp);
-  const armor = clamp(Number.isFinite(opts.armor) ? opts.armor : baseArmor, 0, 0.8);
-  const attackCooldown = Math.max(0, finite(opts.attackCooldown, 0));
+  let damage;
+  if (Number.isFinite(overrides.damage) && overrides.damage > 0) {
+    damage = overrides.exactStats ? overrides.damage : Math.round(overrides.damage * diff.damage);
+  } else {
+    damage = Math.round(baseWalkerDmg * def.damageMult * diff.damage);
+  }
 
-  const stopY = ARENA.fenceY - radius;
-  let x = Number.isFinite(opts.x) ? clamp(opts.x, ARENA.enemyMinX, ARENA.enemyMaxX) : sampleSpawnX(state);
-  let y = Number.isFinite(opts.y) ? opts.y : ARENA.spawnY;
-  if (y > stopY) y = stopY;
+  let speed = finite(overrides.speed, def.speed * finite(overrides.speedScale, 1) * diff.speed);
+  let radius = finite(overrides.radius, def.radius);
+  let hitShield = Math.max(0, Math.floor(finite(overrides.hitShield, def.hitShield || 0)));
 
-  const drift = initDrift(state, x, opts);
+  const statusImmune = Array.isArray(def.statusImmune) ? [...def.statusImmune] : [];
+  const statusResist = def.statusResist && typeof def.statusResist === 'object' ? { ...def.statusResist } : {};
+
+  // Apply Elite modifiers
+  let eliteRegenPct = 0;
+  let hasteAuraRange = 0;
+  let hasteAuraBonus = 0;
+  let deathBlastWallDmgMult = 0;
+
+  if (isElite) {
+    radius = Math.round(radius * 1.25);
+  }
+
+  for (const modId of eliteModifiers) {
+    const mod = ELITE_MODIFIERS[modId];
+    if (!mod) continue;
+    if (mod.hpMult && mod.hpMult !== 1) hp = Math.round(hp * mod.hpMult);
+    if (mod.speedMult && mod.speedMult !== 1) speed *= mod.speedMult;
+    if (mod.damageMult && mod.damageMult !== 1) damage = Math.round(damage * mod.damageMult);
+    if (mod.hitShieldAdd) hitShield += mod.hitShieldAdd;
+    if (mod.regenPctPerSec) eliteRegenPct += mod.regenPctPerSec;
+    if (Array.isArray(mod.statusImmuneAdd)) {
+      for (const st of mod.statusImmuneAdd) {
+        if (!statusImmune.includes(st)) statusImmune.push(st);
+      }
+    }
+    if (mod.hasteAuraRange) {
+      hasteAuraRange = Math.max(hasteAuraRange, mod.hasteAuraRange);
+      hasteAuraBonus = Math.max(hasteAuraBonus, mod.hasteAuraBonus || 0.25);
+    }
+    if (mod.deathBlastWallDmgMult) {
+      deathBlastWallDmgMult = Math.max(deathBlastWallDmgMult, mod.deathBlastWallDmgMult);
+    }
+  }
+
+  hp = Math.max(1, Math.round(hp));
+  damage = Math.max(1, Math.round(damage));
+  speed = Math.max(6, Math.round(speed * 100) / 100);
+
+  const x = Number.isFinite(overrides.x)
+    ? clamp(overrides.x, ARENA.enemyMinX, ARENA.enemyMaxX)
+    : sampleSpawnX(state, isBoss ? ARENA.heroX : 180, isBoss ? 36 : 74);
+  const y = Number.isFinite(overrides.y) ? overrides.y : ARENA.spawnY;
+
+  const driftPhase = wrapPhase(random(state) * TAU);
+  const driftFreq = DRIFT_FREQ_MIN + random(state) * DRIFT_FREQ_SPAN;
+  const rawAmp = isBoss ? 0 : (DRIFT_AMP_MIN + random(state) * DRIFT_AMP_SPAN) * (random(state) < 0.5 ? -1 : 1);
+  const drift = fitDrift(x, driftPhase, rawAmp, driftFreq);
+
+  const xp = Math.max(
+    1,
+    Math.round(finite(overrides.xp, isElite ? def.xp * 4 : def.xp))
+  );
+
+  const burrowed = Boolean(def.special?.burrowUntilRatio > 0 && y < ARENA.fenceY * def.special.burrowUntilRatio);
+
   const enemy = {
     id: uid(state, 'e'),
-    kind: key,
-    ...(entry.attackRange ? {attackRange:entry.attackRange,projectileSpeed:entry.projectileSpeed} : {}),
-    ...(entry.statusResist ? {statusResist:{...entry.statusResist}} : {}),
+    kind: actualKind,
     x,
     y,
     hp,
-    maxHp,
+    maxHp: hp,
+    damage,
     speed,
     radius,
-    damage,
-    attackInterval,
-    attackCooldown,
     xp,
-    armor,
-    driftPhase: drift.driftPhase,
-    driftVelocity: drift.driftVelocity,
-    driftFreq: drift.driftFreq,
-    driftAmp: drift.driftAmp,
-    driftAnchor: drift.driftAnchor,
-    statuses: [],
-    attacking: y >= stopY - 1e-6,
+    threat: isBoss ? Math.max(8, def.threat) : isElite ? Math.max(5, def.threat + 2) : def.threat,
+    priority: Boolean(def.priority || isBoss || isElite),
+    layer: def.layer || 'ground',
+    range: def.range || 0,
+    attackInterval: def.attackCooldown || 1.2,
+    attackCooldown: 0.35,
+    attackTimer: 0.35,
+    isElite,
+    eliteMod: eliteModifiers[0] || null,
+    eliteModifiers,
+    dropsRoulette: Boolean(overrides.dropsRoulette && isElite),
+    isBoss,
+    hitShield,
+    maxHitShield: hitShield,
+    burrowed,
+    enraged: false,
+    enrageTriggered: false,
+    invulnTimer: 0,
+    regenTimer: 0,
+    eliteRegenPct,
+    hasteAuraRange,
+    hasteAuraBonus,
+    deathBlastWallDmgMult,
+    summonTimer: isElite && def.special?.eliteSummonInterval
+      ? def.special.eliteSummonInterval
+      : (def.special?.summonInterval || 0),
+    summonCooldown: 0,
+    summonsSpawned: 0,
+    gustTimer: def.special?.gustChargeInterval || 0,
+    gustActiveTimer: 0,
+    freezeHealIcd: 0,
+    statusImmune,
+    statusResist,
+    statuses: createEmptyStatuses(),
+    flashTimer: 0,
+    attacking: false,
     dead: false,
+    waveNum,
+    ...drift,
   };
 
-  attachLeap(enemy, entry, opts);
-  attachPhase(enemy, entry, opts);
-  attachBanner(enemy, entry, opts);
-  attachWard(enemy, entry, opts);
-  attachCharge(state, enemy, entry, opts);
-  attachHush(enemy, entry, opts);
-
-  if (!Array.isArray(state.enemies)) state.enemies = [];
   state.enemies.push(enemy);
   return enemy;
 }
 
-function tickPhase(state, enemy, dt) {
-  if (!(enemy.phaseOpen > 0) || !(enemy.phaseShut > 0)) return;
-  if (!Number.isFinite(enemy.phaseClock)) return;
-  enemy.phaseClock -= dt;
-  if (enemy.phaseClock > 0) return;
-  enemy.phased = enemy.phased !== true;
-  enemy.phaseClock = enemy.phased ? enemy.phaseShut : enemy.phaseOpen;
-  emit(state, 'phase', {x: enemy.x, y: enemy.y, phased: enemy.phased === true});
+/**
+ * Spawns a stage-scaled minion (used by Splitter, Elite Bandage, Wasp Queen, Chaos Maker).
+ */
+export function spawnScaledMinion(state, kind, x, y, hpMultScale = 1.0, opts = {}) {
+  const def = ENEMIES[kind] || ENEMIES.mini_rusher;
+  const stageNum = state.stageNumber || state.stageNum || 1;
+  const waveNum = Math.max(1, state.wave?.current || 1);
+  const spec = getStageSpec(stageNum);
+  const wHp = spec ? spec.walkerHp : 45;
+  const wDmg = spec ? spec.walkerDmg : 12;
+  const hp = Math.max(1, Math.round(wHp * def.hpMult * waveHpMult(waveNum) * hpMultScale));
+  const damage = Math.max(1, Math.round(wDmg * def.damageMult));
+  return spawnEnemy(state, kind, {
+    x: clamp(x, ARENA.enemyMinX, ARENA.enemyMaxX),
+    y: clamp(y, 4, ARENA.fenceY - def.radius - 2),
+    hp,
+    damage,
+    xp: opts.xp ?? Math.max(0, Math.floor(def.xp * 0.5)),
+    waveNum,
+    isElite: false,
+    isBoss: false,
+    ...opts,
+  });
 }
 
-function dashLeap(state, enemy, stopY) {
-  enemy.leapTimer = 0;
-  const end = Math.min(stopY, enemy.y + enemy.leapDistance);
-  enemy.airTime = 0.35;
-  enemy.y = end;
-  enemy.attacking = enemy.y >= stopY - 1e-6;
-  emit(state, 'leap', {x: enemy.x, y: enemy.y});
-}
+/**
+ * Applies knockback along -y, respecting knockback immunity & burrowed state.
+ */
+export function applyKnockback(enemy, distPx) {
+  if (!enemy || enemy.dead || enemy.hp <= 0 || enemy.burrowed) return false;
+  if (!(distPx > 0)) return false;
+  if (Array.isArray(enemy.statusImmune) && enemy.statusImmune.includes('knockback')) return false;
+  const def = ENEMIES[enemy.kind];
+  if (Array.isArray(def?.statusImmune) && def.statusImmune.includes('knockback')) return false;
 
-function updateLeap(state, enemy, dt, stopY) {
-  if (!(enemy.leapEvery > 0) || !(enemy.leapDistance > 0)) return false;
-  if (!(enemy.speed > 0) || !(enemy.y < stopY - LEAP_STOP_GAP)) return false;
-
-  if (enemy.leapTimer > 0) {
-    enemy.leapTimer -= dt;
-    if (enemy.leapTimer > 0) return true;
-    dashLeap(state, enemy, stopY);
-    return true;
+  const actualDist = enemy.isBoss ? distPx * 0.15 : enemy.isElite ? distPx * 0.55 : distPx;
+  enemy.y = Math.max(ARENA.spawnY + 12, enemy.y - actualDist);
+  if (enemy.y < getStopY(enemy) - 1) {
+    enemy.attacking = false;
   }
-
-  const clock = (Number.isFinite(enemy.leapClock) ? enemy.leapClock : enemy.leapEvery) - dt;
-  if (clock > 0) {
-    enemy.leapClock = clock;
-    return false;
-  }
-
-  enemy.leapClock = enemy.leapEvery;
-  if (enemy.leapWindup > 0) {
-    enemy.leapTimer = enemy.leapWindup;
-    return true;
-  }
-  dashLeap(state, enemy, stopY);
   return true;
 }
 
-function allyHaste(enemies, self) {
-  let sum = 0;
-  for (let i = 0; i < enemies.length; i++) {
-    const other = enemies[i];
-    if (other === self || !other || typeof other !== 'object') continue;
-    if (other.dead || !(other.hp > 0)) continue;
-    const range = other.bannerRange;
-    const haste = other.bannerHaste;
-    if (!(range > 0) || !(haste > 0)) continue;
-    const dx = other.x - self.x;
-    const dy = other.y - self.y;
-    if (dx * dx + dy * dy <= range * range) sum += haste;
+/**
+ * Pulls an enemy toward a cyclone / vortex center, respecting knockback immunity & burrowed state.
+ */
+export function pullEnemyToward(enemy, tx, ty, strength, dt) {
+  if (!enemy || enemy.dead || enemy.hp <= 0 || enemy.burrowed) return false;
+  if (!(strength > 0) || !(dt > 0)) return false;
+  if (Array.isArray(enemy.statusImmune) && enemy.statusImmune.includes('knockback')) return false;
+  const def = ENEMIES[enemy.kind];
+  if (Array.isArray(def?.statusImmune) && def.statusImmune.includes('knockback')) return false;
+
+  const dx = tx - enemy.x;
+  const dy = ty - enemy.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 4) return false;
+
+  const mult = enemy.isBoss ? 0.25 : enemy.isElite ? 0.55 : 1.0;
+  const step = Math.min(dist, strength * mult * dt);
+  enemy.x = clamp(enemy.x + (dx / dist) * step, ARENA.enemyMinX, ARENA.enemyMaxX);
+  enemy.y = clamp(enemy.y + (dy / dist) * step, 8, getStopY(enemy));
+  enemy.driftAnchor = enemy.x;
+  if (enemy.y < getStopY(enemy) - 1) {
+    enemy.attacking = false;
   }
-  return sum > BANNER_HASTE_CAP ? BANNER_HASTE_CAP : sum;
+  return true;
 }
 
+/**
+ * Teleports a non-Boss enemy back near the top of the arena (Boots Teleport Gem / Warp Counter).
+ */
+export function teleportEnemyToSpawn(state, enemy) {
+  if (!enemy || enemy.dead || enemy.hp <= 0 || enemy.isBoss || enemy.burrowed) return false;
+  const fromX = enemy.x;
+  const fromY = enemy.y;
+  enemy.y = 24;
+  enemy.attacking = false;
+  enemy.driftAnchor = enemy.x;
+  if (state) {
+    if (!Array.isArray(state.effects)) state.effects = [];
+    state.effects.push({
+      id: uid(state, 'fx'),
+      kind: 'teleport_portal',
+      x: fromX,
+      y: fromY,
+      tx: enemy.x,
+      ty: enemy.y,
+      radius: 22,
+      timer: 0.45,
+      maxTimer: 0.45,
+      damageType: 'energy',
+    });
+    emit(state, 'popup', { x: fromX, y: fromY - 12, tag: 'teleport' });
+  }
+  return true;
+}
+
+/**
+ * Advances all living enemies: movement, burrow surfacing, berserker enrage, healing, regens,
+ * elite vanguard auras, gust charges, and periodic summons.
+ */
 export function updateMovement(state, dt) {
-  if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused) return;
-  if (!Number.isFinite(dt) || dt <= 0) return;
-  const enemies = state.enemies;
-  if (!Array.isArray(enemies)) return;
+  if (!state || !Array.isArray(state.enemies) || !(dt > 0)) return;
+  if (state.paused || state.hiddenPaused) return;
+  if (typeof state.phase === 'string' && state.phase !== 'playing') return;
 
-  for (let i = 0; i < enemies.length; i++) {
-    const enemy = enemies[i];
-    if (!enemy || typeof enemy !== 'object') continue;
-    if (enemy.dead || !(enemy.hp > 0)) {
-      enemy.attacking = false;
+  // Snapshot living enemies for aura/healing checks (avoids mid-iteration summon issues)
+  const living = [];
+  for (const e of state.enemies) {
+    if (e && !e.dead && e.hp > 0) living.push(e);
+  }
+
+  // Collect vanguard aura emitters and bandage healers
+  const auraHolders = [];
+  const healers = [];
+  for (const e of living) {
+    if ((e.hasteAuraRange || 0) > 0 && !isIncapacitated(e)) auraHolders.push(e);
+    if (e.kind === 'bandage' && !isIncapacitated(e)) healers.push(e);
+  }
+
+  for (const enemy of living) {
+    const def = ENEMIES[enemy.kind] || ENEMIES.walker;
+    const special = def.special || null;
+
+    // 1. Decay visual/internal timers
+    if (enemy.flashTimer > 0) enemy.flashTimer = Math.max(0, enemy.flashTimer - dt);
+    if (enemy.invulnTimer > 0) enemy.invulnTimer = Math.max(0, enemy.invulnTimer - dt);
+    if (enemy.freezeHealIcd > 0) enemy.freezeHealIcd = Math.max(0, enemy.freezeHealIcd - dt);
+    if (enemy.summonCooldown > 0) enemy.summonCooldown = Math.max(0, enemy.summonCooldown - dt);
+
+    // 2. Berserker <30% HP invuln + 2x speed enrage (ONLY Freeze stops it!)
+    if (enemy.kind === 'berserker' && special) {
+      if (isFrozen(enemy)) {
+        enemy.enraged = false;
+        enemy.invulnTimer = 0;
+      } else {
+        if (!enemy.enrageTriggered && enemy.hp / enemy.maxHp < special.enrageThreshold) {
+          enemy.enrageTriggered = true;
+          enemy.enraged = true;
+          enemy.invulnTimer = special.enrageDuration;
+          emit(state, 'popup', { x: enemy.x, y: enemy.y - enemy.radius, tag: 'enrage' });
+        }
+        if (enemy.enraged && enemy.invulnTimer <= 0) {
+          enemy.enraged = false;
+        }
+      }
+    }
+
+    // 3. Corpse Ball Boss 50% HP enrage
+    if (enemy.kind === 'boss_corpse_ball' && special && !enemy.enraged && enemy.hp / enemy.maxHp <= special.enrageThreshold) {
+      enemy.enraged = true;
+      emit(state, 'boss_enrage', { bossId: enemy.kind });
+      emit(state, 'popup', { x: enemy.x, y: enemy.y - enemy.radius, tag: 'enrage' });
+    }
+
+    // 4. Storm Vanguard periodic gust charge
+    if (enemy.kind === 'boss_storm_vanguard' && special && !isIncapacitated(enemy)) {
+      if (enemy.gustActiveTimer > 0) {
+        enemy.gustActiveTimer = Math.max(0, enemy.gustActiveTimer - dt);
+      } else {
+        enemy.gustTimer = (enemy.gustTimer || special.gustChargeInterval) - dt;
+        if (enemy.gustTimer <= 0) {
+          enemy.gustActiveTimer = special.gustChargeDuration;
+          enemy.gustTimer = special.gustChargeInterval;
+        }
+      }
+    }
+
+    // 5. Self-Regeneration: Bandage Medic (3%/s), Troll Boss (2.5%/5s after hit), Regenerating Elite (1.5%/s)
+    const healMult = getHealMultiplier(enemy);
+    if (enemy.kind === 'bandage' && special?.selfRegenPct > 0 && enemy.hp < enemy.maxHp) {
+      enemy.hp = Math.min(enemy.maxHp, enemy.hp + enemy.maxHp * special.selfRegenPct * healMult * dt);
+    }
+    if (enemy.kind === 'boss_troll' && enemy.regenTimer > 0) {
+      enemy.regenTimer = Math.max(0, enemy.regenTimer - dt);
+      const ratePerSec = (special?.onHitRegenPct || 0.025) / (special?.onHitRegenDuration || 5.0);
+      if (enemy.hp < enemy.maxHp) {
+        enemy.hp = Math.min(enemy.maxHp, enemy.hp + enemy.maxHp * ratePerSec * healMult * dt);
+      }
+    }
+    if ((enemy.eliteRegenPct || 0) > 0 && enemy.hp < enemy.maxHp) {
+      enemy.hp = Math.min(enemy.maxHp, enemy.hp + enemy.maxHp * enemy.eliteRegenPct * healMult * dt);
+    }
+
+    // 6. Periodic Summons (Elite Bandage & Boss Wasp Queen)
+    if (!isIncapacitated(enemy)) {
+      if (enemy.isElite && enemy.kind === 'bandage' && special?.eliteSummonKind) {
+        enemy.summonTimer -= dt;
+        if (enemy.summonTimer <= 0 && enemy.summonsSpawned < 9) {
+          enemy.summonTimer = special.eliteSummonInterval || 8.0;
+          const cnt = Math.min(special.eliteSummonCount || 3, 9 - enemy.summonsSpawned);
+          for (let i = 0; i < cnt; i += 1) {
+            const ox = (i - (cnt - 1) / 2) * 18;
+            spawnScaledMinion(state, special.eliteSummonKind, enemy.x + ox, enemy.y + 8, 1.0, { xp: 0 });
+            enemy.summonsSpawned += 1;
+          }
+        }
+      } else if (enemy.kind === 'boss_wasp_queen' && special?.summonKind) {
+        enemy.summonTimer -= dt;
+        if (enemy.summonTimer <= 0 && enemy.summonsSpawned < (special.maxSummons || 6)) {
+          enemy.summonTimer = special.summonInterval || 10.0;
+          const cnt = Math.min(special.summonCount || 2, (special.maxSummons || 6) - enemy.summonsSpawned);
+          for (let i = 0; i < cnt; i += 1) {
+            const ox = (i === 0 ? -26 : 26);
+            spawnScaledMinion(state, special.summonKind, enemy.x + ox, enemy.y + 10, 0.85, { xp: 1 });
+            enemy.summonsSpawned += 1;
+          }
+        }
+      }
+    }
+
+    // 7. Movement & Stop-Line Logic
+    const stopY = getStopY(enemy);
+    const speedFactor = getSpeedFactor(enemy);
+    if (speedFactor <= 0 || isIncapacitated(enemy)) {
       continue;
     }
-    if (!Array.isArray(enemy.statuses)) enemy.statuses = [];
 
-    const radius = bodyRadius(enemy);
-    const stopY = ARENA.fenceY - (enemy.attackRange || radius);
-    if (!Number.isFinite(enemy.y)) enemy.y = ARENA.spawnY;
-    if (!Number.isFinite(enemy.x)) enemy.x = clamp(finite(enemy.driftAnchor, 180), ARENA.enemyMinX, ARENA.enemyMaxX);
-    if (enemy.y > stopY) enemy.y = stopY;
-
-    tickPhase(state, enemy, dt);
-    if (enemy.revealTimer > 0) {
-      enemy.revealTimer = Math.max(0, enemy.revealTimer - dt);
-      enemy.revealed = enemy.revealTimer > 0;
+    let speedMult = speedFactor;
+    if (enemy.enraged && special?.enrageSpeedMult) {
+      speedMult *= special.enrageSpeedMult;
     }
-    if (enemy.airTime > 0) { enemy.airTime = Math.max(0, enemy.airTime - dt); continue; }
+    if (enemy.gustActiveTimer > 0 && special?.gustChargeSpeedMult) {
+      speedMult *= special.gustChargeSpeedMult;
+    }
 
-    if (isStunned(enemy)) {
+    // Vanguard Elite Haste Aura
+    if (auraHolders.length > 0 && !enemy.attacking) {
+      let auraBoost = 0;
+      for (const holder of auraHolders) {
+        if (holder.id === enemy.id) continue;
+        if (Math.hypot(holder.x - enemy.x, holder.y - enemy.y) <= holder.hasteAuraRange) {
+          auraBoost = Math.max(auraBoost, holder.hasteAuraBonus || 0.25);
+        }
+      }
+      speedMult *= 1 + auraBoost;
+    }
+
+    if (enemy.y < stopY - 0.5) {
       enemy.attacking = false;
-      continue;
+      enemy.y = Math.min(stopY, enemy.y + enemy.speed * speedMult * dt);
+
+      // Gentle lateral drift during approach (not for burrowed or boss)
+      if (!enemy.burrowed && enemy.driftAmp && enemy.driftFreq) {
+        enemy.driftPhase = wrapPhase(enemy.driftPhase + enemy.driftFreq * speedMult * dt);
+        const nextX = enemy.driftAnchor + Math.sin(enemy.driftPhase) * enemy.driftAmp;
+        enemy.x = clamp(nextX, ARENA.enemyMinX, ARENA.enemyMaxX);
+        enemy.driftVelocity = enemy.driftAmp * enemy.driftFreq * Math.cos(enemy.driftPhase);
+      }
+
+      // Tunnel Burrower surfaces after first 45% of lane
+      if (enemy.burrowed && special?.burrowUntilRatio > 0) {
+        if (enemy.y >= ARENA.fenceY * special.burrowUntilRatio) {
+          enemy.burrowed = false;
+        }
+      }
     }
 
-    if (updateLeap(state, enemy, dt, stopY)) continue;
-
-    const factor = movementFactor(enemy);
-    const speed = finite(enemy.speed, 0) > 0 ? enemy.speed : 0;
-    const haste = enemy.y >= stopY - 1e-6 ? 0 : allyHaste(enemies, enemy);
-    const dy = speed * factor * dt * (1 + haste);
-    // Plant at the fence: y stops on the contact line and lateral sway stops with it.
-    if (enemy.y + dy >= stopY) {
+    if (enemy.y >= stopY - 0.5) {
       enemy.y = stopY;
       enemy.attacking = true;
-    } else {
-      enemy.y += dy;
-      enemy.attacking = false;
-      applyDrift(enemy, dt, factor);
+      enemy.driftVelocity = 0;
+      if (enemy.burrowed) enemy.burrowed = false;
+    }
+  }
+
+  // 8. Bandage Medic AoE ally heal aura (2.5% Max HP/s within 96px, cut -75% if healer is burning)
+  if (healers.length > 0) {
+    for (const healer of healers) {
+      const special = ENEMIES.bandage.special;
+      const healMult = getHealMultiplier(healer);
+      const auraRange = special.auraRange || 96;
+      const auraPct = (special.auraHealPct || 0.025) * healMult;
+      for (const ally of living) {
+        if (ally.id === healer.id || ally.hp >= ally.maxHp || ally.burrowed) continue;
+        if (Math.hypot(ally.x - healer.x, ally.y - healer.y) <= auraRange) {
+          ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * auraPct * dt);
+        }
+      }
     }
   }
 }

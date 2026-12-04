@@ -1,135 +1,97 @@
+// Draft cards carry accurate bilingual (en/zh) descriptions naming the combat stat
+// or mechanic they actually modify.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createUnit} from '../src/shared.js';
-import {createRun} from '../src/state.js';
-import {HERO_UPGRADES} from '../src/systems/hero.js';
+import {createRun, prepare} from '../src/engine.js';
+import {DRAFT_CARDS, DRAFT_CARD_MAP} from '../src/data/skills.js';
 import {generateDraft} from '../src/systems/drafts.js';
 
-// Player-facing names for the stat an upgrade actually changes.
-// Catalog sentences and the short draft labels both count.
-const STAT_TEXT = {
-  damage: {en: ['damage'], zh: ['伤害']},
-  interval: {en: ['attack speed', 'attack interval', 'haste'], zh: ['攻击速度', '攻速', '攻击间隔']},
-  range: {en: ['range'], zh: ['射程']},
-  critChance: {en: ['critical hit chance', 'crit chance', 'critical chance', 'crit'], zh: ['暴击率', '暴击']},
-  critMultiplier: {en: ['critical multiplier', 'crit multiplier', 'crit damage', 'critical damage'], zh: ['暴击倍率', '暴击伤害', '暴击']},
-  pierce: {en: ['pierce'], zh: ['穿透']},
-  poison: {en: ['poison'], zh: ['毒素', '中毒', '毒']},
+const GUN_STAT_WORDS = {
+  gun_dmg_amp: {en: ['dmg', 'damage'], zh: ['伤害']},
+  gun_burst: {en: ['burst'], zh: ['连发']},
+  gun_volley: {en: ['parallel', 'bullet', 'volley'], zh: ['齐射', '并行子弹']},
+  gun_rapid_fire: {en: ['fire rate', 'attack speed'], zh: ['射速', '攻速']},
+  gun_split_2: {en: ['split', 'secondary'], zh: ['分裂', '次级子弹']},
+  gun_split_4: {en: ['4', 'secondary', 'split'], zh: ['4', '分裂', '散射']},
+  gun_sub_amp: {en: ['secondary', 'damage'], zh: ['次级子弹', '伤害']},
+  gun_explosive: {en: ['blast', 'explos'], zh: ['爆炸']},
+  gun_explosive_amp: {en: ['blast', 'radius'], zh: ['爆炸', '半径']},
+  gun_split_blast: {en: ['split', 'explos'], zh: ['分裂', '爆炸']},
+  gun_pierce: {en: ['pierce'], zh: ['穿透']},
+  gun_ricochet: {en: ['bounce'], zh: ['反弹', '弹射']},
+  gun_pierce_bounce: {en: ['bounce', 'pierce'], zh: ['弹射', '穿透']},
+  gun_fire_bullet: {en: ['fire', 'burn'], zh: ['火焰', '灼烧']},
+  gun_electro_bullet: {en: ['electric', 'paralyze'], zh: ['电系', '麻痹']},
+  gun_cryo_bullet: {en: ['ice', 'freeze'], zh: ['冰系', '冰冻']},
+  gun_cryo_shards: {en: ['shard', 'ice'], zh: ['冰片', '冰冻']},
 };
 
-function changedStats(upgrade) {
-  const effect = upgrade && upgrade.effect && typeof upgrade.effect === 'object' ? upgrade.effect : {};
-  const named = [];
-  if (Number(effect.damageAdd) > 0 || Number(effect.damage) > 0) named.push('damage');
-  if (Number(effect.haste) > 0 || Number(effect.interval) > 0) named.push('interval');
-  if (Number(effect.range) > 0) named.push('range');
-  if (Number(effect.critChance) > 0) named.push('critChance');
-  if (Number(effect.critMultiplier) > 0) named.push('critMultiplier');
-  if (Number(effect.pierce) > 0) named.push('pierce');
-  if (effect.poison && typeof effect.poison === 'object') named.push('poison');
-  return named;
+function includesAny(text, words) {
+  const hay = String(text || '').toLowerCase();
+  return words.some((w) => hay.includes(String(w).toLowerCase()));
 }
 
-function isHero(unit) {
-  return !!unit && (unit.kind === 'hero' || unit.type === 'hero');
+function assertBilingualCard(card) {
+  assert.ok(card && typeof card === 'object', 'card missing');
+  assert.equal(typeof card.name?.en, 'string', `${card.id} name.en`);
+  assert.equal(typeof card.name?.zh, 'string', `${card.id} name.zh`);
+  assert.ok(card.name.en.trim().length > 0, `${card.id} empty name.en`);
+  assert.ok(card.name.zh.trim().length > 0, `${card.id} empty name.zh`);
+  assert.equal(typeof card.description?.en, 'string', `${card.id} description.en`);
+  assert.equal(typeof card.description?.zh, 'string', `${card.id} description.zh`);
+  assert.ok(card.description.en.trim().length > 0, `${card.id} empty description.en`);
+  assert.ok(card.description.zh.trim().length > 0, `${card.id} empty description.zh`);
 }
 
-function fillBoard(state) {
-  for (let index = 0; index < state.slots.length; index += 1) {
-    if (isHero(state.slots[index].unit)) continue;
-    state.slots[index].unit = createUnit(state, 'bolt', 1, 'tower');
-  }
-}
-
-function draftedHeroCards() {
-  const cards = [];
-  const seen = new Set();
+function collectDraftedCards() {
+  const seen = new Map();
   for (let seed = 1; seed <= 48; seed += 1) {
-    const state = createRun({seed, difficulty: 'normal', runId: `hero-card-stat-${seed}`});
-    fillBoard(state);
-    const options = generateDraft(state);
-    for (const card of options || []) {
-      if (!card || card.kind !== 'hero_upgrade' || typeof card.upgradeId !== 'string') continue;
-      if (seen.has(card.upgradeId)) continue;
-      seen.add(card.upgradeId);
-      cards.push(card);
+    const state = prepare(createRun({seed, difficulty: 'normal', runId: `hero-card-stat-${seed}`}));
+    state.metaStats.skillLevels.gun = 14;
+    for (const card of generateDraft(state)) {
+      if (!seen.has(card.id)) seen.set(card.id, card);
     }
   }
-  return cards;
+  return [...seen.values()];
 }
 
-function catalogCard(id) {
-  return {id: `hero_upgrade:${id}`, kind: 'hero_upgrade', upgradeId: id, replace: false};
-}
+const drafted = collectDraftedCards();
 
-function cardStats(card) {
-  const upgrade = card && HERO_UPGRADES[card.upgradeId];
-  return changedStats(upgrade);
-}
-
-// Prefer a card the draft already produced. An existing catalog id is enough
-// when that upgrade simply was not in the sampled three-card offers.
-function pickCard(drafted, accept) {
-  const offered = drafted.find(card => accept(cardStats(card)));
-  if (offered) return offered;
-  const id = Object.keys(HERO_UPGRADES).find(key => accept(changedStats(HERO_UPGRADES[key])));
-  return id ? catalogCard(id) : null;
-}
-
-function readLang(value, lang) {
-  if (typeof value === 'string') return lang === 'en' ? value.trim() : '';
-  if (value && typeof value === 'object' && typeof value[lang] === 'string') return value[lang].trim();
-  return '';
-}
-
-function exposedDescription(card) {
-  const onCard = card && (card.description ?? card.summary ?? card.effectText ?? card.text ?? card.blurb);
-  if (onCard != null && (typeof onCard === 'string' || typeof onCard === 'object')) {
-    return onCard;
+test('all 115 v6 draft cards expose non-empty bilingual names and descriptions', () => {
+  assert.ok(DRAFT_CARDS.length >= 100);
+  for (const card of DRAFT_CARDS) {
+    assertBilingualCard(card);
   }
-  const catalog = card && HERO_UPGRADES[card.upgradeId];
-  return catalog ? catalog.description : undefined;
-}
-
-function includesStat(text, words) {
-  const hay = String(text).toLowerCase();
-  return words.some(word => hay.includes(String(word).toLowerCase()));
-}
-
-function assertNamesStat(card, stat) {
-  const id = card && card.upgradeId ? card.upgradeId : 'hero upgrade';
-  const description = exposedDescription(card);
-  assert.ok(description != null && description !== '', `${id} missing field description`);
-  const english = readLang(description, 'en');
-  const chinese = readLang(description, 'zh');
-  assert.ok(english, `${id} missing field description.en`);
-  assert.ok(chinese, `${id} missing field description.zh`);
-  const words = STAT_TEXT[stat];
-  assert.ok(words, `${id} missing field ${stat}`);
-  assert.ok(
-    includesStat(english, words.en),
-    `${id} description.en does not name ${words.en[0]} (${stat})`
-  );
-  assert.ok(
-    includesStat(chinese, words.zh),
-    `${id} description.zh does not name ${words.zh[0]} (${stat})`
-  );
-}
-
-const drafted = draftedHeroCards();
-
-test('a drafted damage upgrade names damage in English and Chinese', () => {
-  assert.ok(drafted.length > 0, 'draft produced no hero upgrade card');
-  const card = pickCard(drafted, stats => stats.includes('damage'));
-  assert.ok(card, 'missing field description for a damage upgrade');
-  assertNamesStat(card, 'damage');
 });
 
-test('a drafted non-damage upgrade names its stat in English and Chinese', () => {
-  assert.ok(drafted.length > 0, 'draft produced no hero upgrade card');
-  const card = pickCard(drafted, stats => stats.length > 0 && !stats.includes('damage'));
-  assert.ok(card, 'missing field description for a non-damage upgrade');
-  const stat = cardStats(card).find(name => name !== 'damage');
-  assert.ok(stat, `${card.upgradeId || 'hero upgrade'} missing field description`);
-  assertNamesStat(card, stat);
+test('every Gun tree card names its changed stat/mechanic in both English and Chinese', () => {
+  for (const [id, words] of Object.entries(GUN_STAT_WORDS)) {
+    const card = DRAFT_CARD_MAP[id];
+    assert.ok(card, `missing gun card ${id}`);
+    assertBilingualCard(card);
+    assert.ok(
+      includesAny(card.description.en, words.en),
+      `${id} description.en "${card.description.en}" does not mention ${words.en.join('/')}`
+    );
+    assert.ok(
+      includesAny(card.description.zh, words.zh),
+      `${id} description.zh "${card.description.zh}" does not mention ${words.zh.join('/')}`
+    );
+  }
+});
+
+test('drafted damage and non-damage cards both expose matching bilingual stat descriptions', () => {
+  assert.ok(drafted.length >= 6, `expected drafted cards, got ${drafted.length}`);
+  const dmgCard = drafted.find((c) => c.id === 'gun_dmg_amp');
+  assert.ok(dmgCard, 'expected gun_dmg_amp in drafted pool');
+  assertBilingualCard(dmgCard);
+  assert.ok(includesAny(dmgCard.description.en, ['dmg', 'damage']));
+  assert.ok(includesAny(dmgCard.description.zh, ['伤害']));
+
+  const nonDmgGun = drafted.find((c) => c.skillId === 'gun' && c.id !== 'gun_dmg_amp');
+  assert.ok(nonDmgGun, 'expected a non-damage-amp gun card in drafted pool');
+  const words = GUN_STAT_WORDS[nonDmgGun.id];
+  assert.ok(words, `unexpected gun card ${nonDmgGun.id}`);
+  assert.ok(includesAny(nonDmgGun.description.en, words.en));
+  assert.ok(includesAny(nonDmgGun.description.zh, words.zh));
 });

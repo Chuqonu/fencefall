@@ -1,48 +1,42 @@
 /**
- * Fencefall combat feedback visuals.
+ * Fencefall — Combat Feedback VFX, Damage Numbers, Text Popups, Hazards & Transient Effects.
  *
- * createEffects() -> {ingest(events), update(dt), draw(ctx, {reducedMotion}), clear()}
- * Draw in logical arena pixels. The renderer owns the view transform.
- * Call ingest, then update(seconds), then draw. Do not ingest during draw.
- * This module never reads or advances gameplay RNG.
+ * Exports:
+ *   - describeFeedback(event)
+ *   - collectFeedback(events, limits)
+ *   - createEffects() -> { ingest(events), update(dt), draw(ctx, options), clear(), setLanguage(lang) }
+ *   - drawHazardsGround(ctx, hazards, time, reduced)
+ *   - drawHazardsOverhead(ctx, hazards, time, reduced)
+ *   - drawRunEffects(ctx, runEffects, time, reduced)
  *
- * Event names: shot, hit, kill, fence_hit, merge, draft, victory, defeat, ui,
- * leap, split, mend, phase.
- * Optional fields: x, y, targetX, targetY, damage, crit, towerType, rank, splash,
- * chain, pierce, attack, points, stacks, slot/slotIndex/fromIndex/toIndex, time.
- * Missing fields are skipped. emit() copies payload after `type`, so a payload
- * `type` of bolt/fire/frost/lightning/poison/support/hero/burn/slow/stun/brittle
- * is recovered as shot, hit, or status when position or damage is present.
- * Reduced motion skips decorative particle trails and keeps a short impact mark,
- * rings at their start size, crits, and numbers. A critical mark is a longer gold
- * plus; a normal mark is a shorter plus. Traveling debris is dropped.
- * A plain shot is a short arrow. A pierce shot is a thin needle along the aim.
- * A splash burst is a hollow ring. A chain jump is a kinked bolt. Other impacts
- * stay starbursts with a damage number. A critical hit adds one gold diamond
- * flash and a thicker ring; a normal hit does not. A fence hit is a red bite in the rail.
- * Leap, split, mend, and phase draw only when x and y are finite. Leap is a
- * short downward streak, split is a few chips, mend is one upward mote, and
- * phase is a faint ring. Other fields on those events are ignored.
+ * Simulation state and gameplay RNG are never mutated.
  */
-import { ARENA, slotGeometry } from '../shared.js';
+import { ARENA, clamp, formatCompactNumber, slotGeometry } from '../shared.js';
 
-const MAX_PARTICLES = 220;
-const MAX_FLOATERS = 28;
-const MAX_RINGS = 24;
+const MAX_PARTICLES = 320;
+const MAX_FLOATERS = 64;
+const MAX_RINGS = 36;
 const SCAN_LIMIT = 400;
+const INK = '#12181e';
 
 const LIMITS = Object.freeze({
   shot: 10,
-  hit: 14,
-  kill: 10,
-  fence_hit: 4,
+  hit: 24,
+  popup: 16,
+  skill_cast: 8,
+  kill: 12,
+  elite_drop: 4,
+  fence_hit: 6,
+  wall_skill: 4,
+  wave_start: 2,
+  upgrade_tower: 3,
   merge: 3,
   draft: 2,
   victory: 1,
   defeat: 1,
   ui: 4,
   status: 6,
-  boss: 1,
+  boss: 2,
   leap: 6,
   split: 6,
   mend: 6,
@@ -65,20 +59,25 @@ const LIMITS = Object.freeze({
   cryo_barrage: 2,
   orbital_beam: 2,
   em_strike: 3,
-  wall_immune: 3,
+  wall_immune: 4,
   bullet_split: 8,
   cryo_shatter: 6,
 });
 
 const PALETTES = Object.freeze({
+  physical: { core: '#ffffff', hot: '#f8fafc', mid: '#e2c46a', dim: '#6d5424' },
   bolt: { core: '#fff6d2', hot: '#ffe56a', mid: '#e2a63a', dim: '#7a4e16' },
-  fire: { core: '#fff1c9', hot: '#ff9a3c', mid: '#e23b16', dim: '#6a160e' },
+  fire: { core: '#fff1c9', hot: '#ff6e30', mid: '#e23b16', dim: '#6a160e' },
+  ice: { core: '#f4fdff', hot: '#78eeff', mid: '#3ec4e0', dim: '#1c5f8a' },
   frost: { core: '#f4fdff', hot: '#b9f3ff', mid: '#3ec4e0', dim: '#1c5f8a' },
+  electric: { core: '#ffffff', hot: '#ffe85c', mid: '#5cc8ff', dim: '#264498' },
   lightning: { core: '#ffffff', hot: '#d5e4ff', mid: '#7aa2ff', dim: '#2a3e98' },
+  wind: { core: '#ecfff6', hot: '#64f0b4', mid: '#34b882', dim: '#14523a' },
+  energy: { core: '#fff0ff', hot: '#e078ff', mid: '#a842e8', dim: '#46166c' },
   poison: { core: '#f2ffc8', hot: '#b6e84a', mid: '#4f8f1e', dim: '#1e320c' },
   support: { core: '#fff8e6', hot: '#f0cb72', mid: '#5ec8b0', dim: '#1f564c' },
   hero: { core: '#fff8e8', hot: '#f0cb72', mid: '#e09a3a', dim: '#6d3c12' },
-  neutral: { core: '#f2f5f4', hot: '#d5ddd8', mid: '#8aa097', dim: '#3d524c' },
+  neutral: { core: '#f2f5f4', hot: '#f8fafc', mid: '#8aa097', dim: '#3d524c' },
   brittle: { core: '#fff8ee', hot: '#f0cb72', mid: '#d7a25a', dim: '#6a4a28' },
   fence: { core: '#fff2dd', hot: '#e7c89a', mid: '#9b7951', dim: '#5c4128' },
   kill: { core: '#fff4ea', hot: '#ffd0a8', mid: '#d07048', dim: '#5a241c' },
@@ -87,7 +86,7 @@ const PALETTES = Object.freeze({
   ui: { core: '#e7eef0', hot: '#c5d4d8', mid: '#7f989e', dim: '#31464c' },
   draft: { core: '#fff6d4', hot: '#f0cb72', mid: '#d7a441', dim: '#6a4a16' },
   boss: { core: '#ffe8ff', hot: '#e2a0ea', mid: '#8d3eae', dim: '#3c1848' },
-  heal: { core: '#f3fff8', hot: '#9be7c4', mid: '#3eae86', dim: '#145445' },
+  heal: { core: '#f3fff8', hot: '#78f2a8', mid: '#3eae86', dim: '#145445' },
   surge: { core: '#ffffff', hot: '#9ef0ff', mid: '#4ac8f0', dim: '#185470' },
   steam: { core: '#ffffff', hot: '#e6fbff', mid: '#ffaa5a', dim: '#3c7a90' },
   catalyst: { core: '#ffffff', hot: '#e4ff7a', mid: '#b0ff3a', dim: '#3e6a14' },
@@ -108,18 +107,40 @@ const HYBRID_PALETTES = Object.freeze([
 ]);
 
 const ELEMENT_BEHAVIOR = Object.freeze({
+  physical: 'physical',
   bolt: 'bolt',
+  gun: 'physical',
+  armored_car: 'bolt',
+  airstrike: 'bolt',
+  drone: 'bolt',
   fire: 'fire',
   burn: 'fire',
   napalm: 'fire',
   shrapnel: 'fire',
+  thermobaric: 'fire',
+  fuel_bomb: 'fire',
+  ice: 'ice',
   frost: 'frost',
   slow: 'frost',
+  freeze: 'ice',
+  frostbite: 'ice',
   cryo_barrage: 'frost',
+  dry_ice: 'ice',
+  ice_storm: 'ice',
+  electric: 'electric',
   lightning: 'lightning',
+  paralyze: 'electric',
   stun: 'lightning',
+  electro_pierce: 'electric',
+  arc_electron: 'electric',
   orbital_beam: 'lightning',
   ricochet: 'lightning',
+  wind: 'wind',
+  cyclone: 'wind',
+  air_blade: 'wind',
+  energy: 'energy',
+  high_energy_ray: 'energy',
+  guided_laser: 'energy',
   brittle: 'brittle',
   poison: 'poison',
   support: 'support',
@@ -128,12 +149,27 @@ const ELEMENT_BEHAVIOR = Object.freeze({
   buff: 'support',
   hero: 'hero',
   split_shot: 'hero',
-  armored_car: 'bolt',
+});
+
+// Bilingual Text Popup table for `event.type === 'popup'`
+const POPUP_STYLES = Object.freeze({
+  immune: { en: 'IMMUNE', zh: '免疫', color: '#d0dce6', scale: 2.0, life: 0.72 },
+  instakill: { en: 'INSTAKILL!', zh: '秒杀!', color: '#ff2e52', scale: 3.1, life: 0.92, crit: true },
+  teleport: { en: 'WARP', zh: '传送', color: '#d678ff', scale: 2.3, life: 0.78 },
+  frozen: { en: 'FROZEN', zh: '冻结', color: '#82f2ff', scale: 2.1, life: 0.70 },
+  paralyze: { en: 'SHOCK', zh: '麻痹', color: '#ffe854', scale: 2.1, life: 0.70 },
+  shield_break: { en: 'BREAK!', zh: '破盾!', color: '#6eeaff', scale: 2.5, life: 0.80, crit: true },
+  resist: { en: 'RESIST', zh: '抵抗', color: '#9ca8b4', scale: 1.75, life: 0.62 },
+  weak: { en: 'WEAK!', zh: '弱点!', color: '#ffbf38', scale: 2.25, life: 0.68 },
+  heal: { en: 'HEAL', zh: '治疗', color: '#6ef29e', scale: 1.9, life: 0.66 },
+  wall_immune: { en: 'BLOCK', zh: '防线免疫', color: '#84f4ff', scale: 2.4, life: 0.78 },
+  deflect: { en: 'DEFLECT!', zh: '偏折!', color: '#ffd45c', scale: 2.4, life: 0.76 },
+  enrage: { en: 'ENRAGE!', zh: '狂暴!', color: '#ff4232', scale: 2.7, life: 0.86, crit: true },
 });
 
 const FEEDBACK = new Set([
-  'shot', 'hit', 'kill', 'fence_hit', 'upgrade_tower', 'draft',
-  'victory', 'defeat', 'ui', 'status', 'boss',
+  'shot', 'hit', 'popup', 'skill_cast', 'kill', 'elite_drop', 'fence_hit', 'wall_skill',
+  'wave_start', 'upgrade_tower', 'draft', 'victory', 'defeat', 'ui', 'status', 'boss',
   'leap', 'split', 'mend', 'phase',
   'fence_surge', 'corpse_explode', 'cloud_spawn', 'knockback',
   'wave_horde', 'draft_reroll', 'targeting_change',
@@ -141,21 +177,19 @@ const FEEDBACK = new Set([
   'em_strike', 'wall_immune', 'bullet_split', 'cryo_shatter',
 ]);
 
-// These need a finite x and y on the event. Slot fallback and extra fields are ignored.
 const TELLS = new Set(['leap', 'split', 'mend', 'phase']);
 
 const LEAP_INK = Object.freeze({ core: '#fff1d0', hot: '#e2a23a', mid: '#e2a23a', dim: '#6e5424' });
 const SPLIT_CHIPS = Object.freeze(['#efe6d2', '#d7c4a4', '#8c8374']);
-
-// Full-motion shapes. Reduced motion does not draw these; a short impact stands in
-// when the particle was the hit or shot itself.
 const REDUCED_TRAILS = new Set(['spark', 'mote', 'orbit', 'arc', 'streak', 'needle', 'jump', 'burst']);
 
 const ALIAS = Object.freeze({
   fencehit: 'fence_hit',
   fence_damage: 'fence_hit',
   fence_attack: 'fence_hit',
+  wall_hit: 'fence_hit',
   death: 'kill',
+  enemy_kill: 'kill',
   enemy_killed: 'kill',
   killed: 'kill',
   draft_open: 'draft',
@@ -167,12 +201,14 @@ const ALIAS = Object.freeze({
   boss_spawn: 'boss',
   boss_enter: 'boss',
   boss_approach: 'boss',
+  boss_warning: 'boss',
   boss_enrage: 'boss',
 });
 
 const CRIT_TYPES = new Set(['crit', 'critical', 'critical_hit']);
 const SKIP_TAG = new Set(['crit', 'critical', 'splash', 'pierce', 'chain', 'aoe']);
 
+// Minimal-ctx pixel glyphs (for unit tests using fillRect-only stubs)
 const GLYPHS = Object.freeze({
   0: ['111', '101', '101', '101', '111'],
   1: ['010', '110', '010', '010', '111'],
@@ -186,13 +222,23 @@ const GLYPHS = Object.freeze({
   9: ['111', '101', '111', '001', '111'],
   '.': ['000', '000', '000', '000', '010'],
   '+': ['000', '010', '111', '010', '000'],
+  '!': ['010', '010', '010', '000', '010'],
+  K: ['101', '101', '110', '101', '101'],
+  M: ['101', '111', '101', '101', '101'],
+  B: ['110', '101', '110', '101', '110'],
+  T: ['111', '010', '010', '010', '010'],
 });
 
 const STYLE = Object.freeze({
+  physical: { jitter: 3, sparks: 4, speed: 72, gravity: 0, up: false, arc: true },
   bolt: { jitter: 3, sparks: 4, speed: 78, gravity: 0, up: false, arc: true },
   fire: { jitter: 7, sparks: 6, speed: 48, gravity: -30, up: true, arc: true },
+  ice: { jitter: 2, sparks: 5, speed: 34, gravity: 0, up: false, arc: true },
   frost: { jitter: 2, sparks: 5, speed: 30, gravity: 0, up: false, arc: true },
+  electric: { jitter: 16, sparks: 4, speed: 96, gravity: 0, up: false, arc: true },
   lightning: { jitter: 16, sparks: 3, speed: 96, gravity: 0, up: false, arc: true },
+  wind: { jitter: 6, sparks: 5, speed: 62, gravity: -12, up: false, arc: true },
+  energy: { jitter: 4, sparks: 5, speed: 84, gravity: 0, up: false, arc: true },
   poison: { jitter: 2, sparks: 5, speed: 26, gravity: 110, up: false, arc: false },
   support: { jitter: 0, sparks: 0, speed: 0, gravity: 0, up: false, arc: false, ring: true },
   hero: { jitter: 4, sparks: 4, speed: 64, gravity: 16, up: false, arc: true },
@@ -239,6 +285,25 @@ function saneY(y) {
   return y >= -120 && y <= ARENA.height + 120;
 }
 
+function isRich(ctx) {
+  return Boolean(ctx && typeof ctx.beginPath === 'function' && typeof ctx.arc === 'function' && typeof ctx.stroke === 'function');
+}
+
+function rRect(ctx, x, y, w, h, r) {
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
 function readTags(event) {
   if (Array.isArray(event.tags)) return event.tags;
   if (typeof event.tags === 'string') return [event.tags];
@@ -272,14 +337,14 @@ function readRatio(event) {
 
 function readHeal(event, hint) {
   const direct = finite(event.heal);
-  if (direct != null && direct > 0) return Math.min(direct, 9999);
+  if (direct != null && direct > 0) return direct;
   const alt = finite(event.healing);
-  if (alt != null && alt > 0) return Math.min(alt, 9999);
+  if (alt != null && alt > 0) return alt;
   if (hint === 'heal' || hint === 'buff') {
     const amount = finite(event.amount);
-    if (amount != null && amount > 0) return Math.min(amount, 9999);
+    if (amount != null && amount > 0) return amount;
     const damage = finite(event.damage);
-    if (damage != null && damage > 0) return Math.min(damage, 9999);
+    if (damage != null && damage > 0) return damage;
   }
   return null;
 }
@@ -318,8 +383,6 @@ function deliveryName(value) {
   return '';
 }
 
-// One event draws one shape. Attack wins, then a single mechanic field or tag.
-// Bolt, fire, and lightning are the base pierce, splash, and chain towers.
 function readDelivery(event, type) {
   const named = deliveryName(event.attack) || deliveryName(event.impact) || deliveryName(event.impactType);
   if (named) return named;
@@ -359,7 +422,7 @@ function readDelivery(event, type) {
 function readElement(event, hint, feedbackType) {
   const statusName = normName(event.status) || normName(event.statusType);
   if (feedbackType === 'status' && statusName) return statusName;
-  const keys = ['towerType', 'unitType', 'sourceType', 'attackerType', 'damageType', 'element'];
+  const keys = ['damageType', 'element', 'towerType', 'unitType', 'sourceType', 'attackerType', 'skillId'];
   for (let i = 0; i < keys.length; i++) {
     const name = normName(event[keys[i]]);
     if (name) return name;
@@ -450,6 +513,9 @@ function readPoints(event) {
 
 function resolveKind(event) {
   const raw = normName(event.type);
+  if (raw === 'run_end') {
+    return { type: event.outcome === 'victory' ? 'victory' : 'defeat', forceCrit: false, hint: '' };
+  }
   const hinted = normName(event.eventType || event.event);
   const candidates = [];
   if (raw) candidates.push(raw);
@@ -458,7 +524,7 @@ function resolveKind(event) {
     const name = candidates[i];
     if (CRIT_TYPES.has(name)) return { type: 'hit', forceCrit: true, hint: '' };
     const aliased = ALIAS[name] || name;
-    if (FEEDBACK.has(aliased)) return { type: aliased, forceCrit: false, hint: '' };
+    if (FEEDBACK.has(aliased)) return { type: aliased, forceCrit: false, hint: '', rawName: name };
   }
   for (let i = 0; i < candidates.length; i++) {
     if (ELEMENT_BEHAVIOR[candidates[i]]) return { type: '', forceCrit: false, hint: candidates[i] };
@@ -505,7 +571,6 @@ function tellFeedback(type, event) {
 
 /**
  * Pure description of one feedback event. Returns null when the event is not visual/audio feedback.
- * @param {object} event
  */
 export function describeFeedback(event) {
   if (!event || typeof event !== 'object' || Array.isArray(event)) return null;
@@ -528,15 +593,35 @@ export function describeFeedback(event) {
   const loose = readLooseXY(event);
   let position = loose.x != null && loose.y != null ? { x: loose.x, y: loose.y, fromSlot: false } : null;
   if (!position) position = slotPoint(event, type);
-  const cueName = normName(event.name || event.tone || event.id || '');
+  const cueName = normName(event.cue || event.name || event.tone || event.id || '');
   const cue = type === 'ui' && (cueName === 'error' || cueName === 'invalid' || cueName === 'cancel' || event.ok === false)
     ? 'error'
     : (type === 'ui' ? 'ui' : '');
+  const isBossWarning = resolved.rawName === 'boss_warning' || (type === 'boss' && event.warning === true);
   return {
     type,
     element,
     behavior,
     crit: resolved.forceCrit || isCrit(event),
+    isWeak: event.isWeak === true,
+    isResist: event.isResist === true,
+    isPercentHp: event.isPercentHp === true,
+    damageType: normName(event.damageType || event.element || ''),
+    skillId: normName(event.skillId || ''),
+    wallSkillId: normName(event.wallSkillId || ''),
+    tag: normName(event.tag || ''),
+    evolved: event.evolved === true,
+    isElite: event.isElite === true,
+    isBoss: event.isBoss === true,
+    isEliteWave: event.isEliteWave === true,
+    isBossWave: event.isBossWave === true,
+    rolls: finite(event.rolls) ?? 1,
+    angle: finite(event.angle),
+    isVolley: event.isVolley === true,
+    isSplit: event.isSplit === true,
+    blockedByImmunity: event.blockedByImmunity === true,
+    blockedByShield: event.blockedByShield === true,
+    deflected: event.deflected === true,
     damage,
     heal: readHeal(event, resolved.hint || element),
     position,
@@ -552,7 +637,7 @@ export function describeFeedback(event) {
     points: readPoints(event),
     time: finite(event.time) ?? 0,
     cue,
-    approach: type === 'boss' && event.warning === true,
+    approach: isBossWarning,
     execute: event.execute === true,
     ratio: readRatio(event),
     reaction: typeof event.reaction === 'string' ? normName(event.reaction) : '',
@@ -573,7 +658,6 @@ function asList(events) {
 
 /**
  * Cap and describe a shared event batch. Does not mutate the input array.
- * When `limits` is provided, only its own keys are kept.
  */
 export function collectFeedback(events, limits) {
   const list = asList(events);
@@ -597,7 +681,7 @@ export function collectFeedback(events, limits) {
     const cap = table[type];
     if (!Number.isFinite(cap) || cap <= 0) continue;
     if (type === 'hit' || type === 'kill') {
-      bucket.sort((a, b) => Number(b.crit) - Number(a.crit) || (b.damage || 0) - (a.damage || 0));
+      bucket.sort((a, b) => Number(b.crit) - Number(a.crit) || Number(b.isPercentHp) - Number(a.isPercentHp) || (b.damage || 0) - (a.damage || 0));
     }
     const count = Math.min(bucket.length, Math.floor(cap));
     for (let i = 0; i < count; i++) out.push(bucket[i]);
@@ -605,12 +689,35 @@ export function collectFeedback(events, limits) {
   return out;
 }
 
-function formatDamage(value) {
+/**
+ * Clean compact damage formatter — ZERO 9999 cap!
+ * Formats `45`, `1.2K`, `48.5K`, `3.2M`, `1.4B` (en) or `45`, `1.2万`, `3.5亿` (zh).
+ */
+export function formatDamageNumber(value, lang = 'en') {
   if (!Number.isFinite(value) || value <= 0) return '';
-  const rounded = value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
-  if (!(rounded > 0)) return '';
-  const capped = Math.min(rounded, 9999);
-  return Number.isInteger(capped) ? String(capped) : capped.toFixed(1);
+  if (value < 10) {
+    const r = Math.round(value * 10) / 10;
+    if (!(r > 0)) return '';
+    return Number.isInteger(r) ? String(r) : r.toFixed(1);
+  }
+  if (value < 1000) return String(Math.round(value));
+  return formatCompactNumber(value, lang);
+}
+
+function damageColorFor(desc, palette) {
+  if (desc.crit) return '#ffe44d';
+  if (desc.isPercentHp) return '#ff3456';
+  if (desc.isResist) return '#9aa6b2';
+  if (desc.isWeak) return '#ffbf38';
+  const dt = desc.damageType || desc.behavior;
+  if (dt === 'fire') return '#ff6d32';
+  if (dt === 'ice' || dt === 'frost') return '#78eeff';
+  if (dt === 'electric' || dt === 'lightning') return '#ffe85c';
+  if (dt === 'wind') return '#64f0b4';
+  if (dt === 'energy') return '#e078ff';
+  if (dt === 'poison') return '#a8f04a';
+  if (dt === 'physical') return '#f8fafc';
+  return palette.hot || '#f8fafc';
 }
 
 function fade(item) {
@@ -621,10 +728,10 @@ function fade(item) {
 }
 
 function fallbackPoint(type) {
-  if (type === 'fence_hit' || type === 'defeat') return { x: ARENA.width / 2, y: ARENA.fenceY };
+  if (type === 'fence_hit' || type === 'defeat' || type === 'wall_skill') return { x: ARENA.width / 2, y: ARENA.fenceY };
   if (type === 'merge') return { x: ARENA.width / 2, y: ARENA.frontY - 24 };
   if (type === 'draft') return { x: ARENA.width / 2, y: 76 };
-  if (type === 'victory') return { x: ARENA.width / 2, y: 220 };
+  if (type === 'victory' || type === 'elite_drop') return { x: ARENA.width / 2, y: 220 };
   if (type === 'boss') return { x: ARENA.width / 2, y: 84 };
   return null;
 }
@@ -639,8 +746,6 @@ function visualPoint(desc) {
   return fallbackPoint(desc.type);
 }
 
-// Defenders sit below the fence and fire toward the field, so a shot with no
-// target aims up. Eight directions keep the arrow on whole pixels.
 function shotOctant(desc, point) {
   let dx = 0;
   let dy = point.y >= ARENA.fenceY - 4 ? -1 : 1;
@@ -651,6 +756,9 @@ function shotOctant(desc, point) {
       dx = tdx;
       dy = tdy;
     }
+  } else if (Number.isFinite(desc.angle)) {
+    dx = Math.cos(desc.angle);
+    dy = Math.sin(desc.angle);
   }
   const adx = Math.abs(dx);
   const ady = Math.abs(dy);
@@ -662,11 +770,925 @@ function shotOctant(desc, point) {
   return { x: ux, y: uy };
 }
 
+// =========================================================================
+// #13 GROUND & OVERHEAD HAZARDS RENDERING (`run.hazards`)
+// =========================================================================
+
+function hazardRatio(h) {
+  const t = finite(h.timer) ?? finite(h.remaining) ?? 1;
+  const m = finite(h.maxTimer) ?? finite(h.duration) ?? Math.max(t, 1);
+  return m > 0 ? clamp(t / m, 0, 1) : 1;
+}
+
+function drawFirePool(ctx, x, y, r, fadeAmt, evolved, time, reduced, seed) {
+  const flicker = reduced ? 0.9 : (0.82 + 0.18 * Math.sin(time * 13 + seed));
+  const pool = ctx.createRadialGradient(x, y, r * 0.08, x, y, r);
+  if (evolved) {
+    // Sulfur Flame / evolved super-burn
+    pool.addColorStop(0, `rgba(255, 240, 148, ${(0.52 * fadeAmt * flicker).toFixed(3)})`);
+    pool.addColorStop(0.42, `rgba(255, 112, 34, ${(0.40 * fadeAmt * flicker).toFixed(3)})`);
+    pool.addColorStop(0.76, `rgba(196, 44, 128, ${(0.26 * fadeAmt).toFixed(3)})`);
+    pool.addColorStop(1, 'rgba(150, 20, 40, 0)');
+  } else {
+    pool.addColorStop(0, `rgba(255, 224, 96, ${(0.46 * fadeAmt * flicker).toFixed(3)})`);
+    pool.addColorStop(0.5, `rgba(255, 98, 24, ${(0.36 * fadeAmt * flicker).toFixed(3)})`);
+    pool.addColorStop(0.86, `rgba(196, 36, 14, ${(0.22 * fadeAmt).toFixed(3)})`);
+    pool.addColorStop(1, 'rgba(180, 24, 10, 0)');
+  }
+  ctx.fillStyle = pool;
+  ctx.beginPath();
+  ctx.ellipse(x, y, r, r * 0.84, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = evolved ? `rgba(255, 194, 92, ${(0.72 * fadeAmt).toFixed(3)})` : `rgba(255, 166, 62, ${(0.62 * fadeAmt).toFixed(3)})`;
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash?.([6, 4]);
+  ctx.beginPath();
+  ctx.ellipse(x, y, r * 0.96, r * 0.8, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash?.([]);
+
+  const flames = Math.min(12, Math.max(5, Math.round(r / 6)));
+  for (let k = 0; k < flames; k++) {
+    const h = mix(seed + k * 37);
+    const ang = ((h & 255) / 255) * Math.PI * 2;
+    const dist = (((h >>> 8) & 255) / 255) * (r * 0.72);
+    const fx = x + Math.cos(ang) * dist;
+    const fy = y + Math.sin(ang) * dist * 0.78;
+    const sway = reduced ? 0 : Math.sin(time * 12 + k * 1.7) * 2.2;
+    const fh = (8 + (h % 6)) * (reduced ? 0.9 : 0.8 + 0.28 * Math.sin(time * 15 + k * 2.3));
+    const fw = 4.2 + (h % 3);
+
+    ctx.globalAlpha = 0.84 * fadeAmt;
+    ctx.fillStyle = evolved && k % 3 === 0 ? '#e642a8' : '#ff5418';
+    ctx.beginPath();
+    ctx.moveTo(fx - fw, fy);
+    ctx.quadraticCurveTo(fx - fw * 0.8, fy - fh * 0.65, fx + sway, fy - fh);
+    ctx.quadraticCurveTo(fx + fw * 0.8, fy - fh * 0.65, fx + fw, fy);
+    ctx.quadraticCurveTo(fx, fy + 2.5, fx - fw, fy);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#ffe568';
+    ctx.beginPath();
+    ctx.moveTo(fx - fw * 0.45, fy - 0.5);
+    ctx.quadraticCurveTo(fx - fw * 0.3, fy - fh * 0.42, fx + sway * 0.6, fy - fh * 0.62);
+    ctx.quadraticCurveTo(fx + fw * 0.3, fy - fh * 0.42, fx + fw * 0.45, fy - 0.5);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+function drawIceStormZone(ctx, x, y, r, fadeAmt, evolved, time, reduced, seed) {
+  // Translucent blizzard ground sheet
+  const bg = ctx.createRadialGradient(x, y, r * 0.1, x, y, r);
+  bg.addColorStop(0, `rgba(202, 248, 255, ${(0.42 * fadeAmt).toFixed(3)})`);
+  bg.addColorStop(0.55, `rgba(78, 184, 255, ${(0.28 * fadeAmt).toFixed(3)})`);
+  bg.addColorStop(1, 'rgba(34, 124, 200, 0)');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.ellipse(x, y, r, r * 0.86, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Spinning frosted snow perimeter
+  const spin = reduced ? 0 : time * 2.8;
+  ctx.strokeStyle = `rgba(170, 242, 255, ${(0.76 * fadeAmt).toFixed(3)})`;
+  ctx.lineWidth = evolved ? 2.4 : 1.6;
+  ctx.beginPath();
+  ctx.ellipse(x, y, r * 0.94, r * 0.80, 0, spin, spin + Math.PI * 1.45);
+  ctx.stroke();
+
+  // Swirling blizzard wind arcs & falling snowflakes inside zone
+  ctx.strokeStyle = `rgba(232, 252, 255, ${(0.62 * fadeAmt).toFixed(3)})`;
+  ctx.lineWidth = 1.4;
+  for (let k = 0; k < 3; k++) {
+    const a = spin * 1.5 + (k * Math.PI * 2) / 3;
+    const sr = r * (0.35 + k * 0.22);
+    ctx.beginPath();
+    ctx.ellipse(x, y, sr, sr * 0.75, 0, a, a + 1.4);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = `rgba(240, 252, 255, ${(0.88 * fadeAmt).toFixed(3)})`;
+  const flakes = Math.min(14, Math.max(6, Math.round(r / 5)));
+  for (let k = 0; k < flakes; k++) {
+    const h = mix(seed + k * 29);
+    const a = ((h & 255) / 255) * Math.PI * 2 + spin * (k % 2 === 0 ? 1 : 0.6);
+    const d = (((h >>> 8) & 255) / 255) * r * 0.82;
+    ctx.beginPath();
+    ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.8, 1.8 + (h % 2) * 0.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawElectroField(ctx, x, y, r, fadeAmt, time, reduced, seed) {
+  const pulse = reduced ? 0.85 : 0.68 + 0.32 * Math.sin(time * 22 + seed);
+  const bg = ctx.createRadialGradient(x, y, r * 0.1, x, y, r);
+  bg.addColorStop(0, `rgba(255, 240, 120, ${(0.32 * fadeAmt * pulse).toFixed(3)})`);
+  bg.addColorStop(0.55, `rgba(88, 186, 255, ${(0.24 * fadeAmt).toFixed(3)})`);
+  bg.addColorStop(1, 'rgba(60, 130, 255, 0)');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.ellipse(x, y, r, r * 0.84, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = `rgba(255, 232, 86, ${(0.82 * fadeAmt * pulse).toFixed(3)})`;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.ellipse(x, y, r * 0.94, r * 0.78, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Snapping interior lightning arcs
+  ctx.strokeStyle = `rgba(176, 244, 255, ${(0.85 * fadeAmt).toFixed(3)})`;
+  ctx.lineWidth = 1.4;
+  for (let k = 0; k < 3; k++) {
+    const a1 = time * 4 + k * 2.1 + seed;
+    const a2 = a1 + 2.4;
+    const x1 = x + Math.cos(a1) * r * 0.72;
+    const y1 = y + Math.sin(a1) * r * 0.60;
+    const x2 = x + Math.cos(a2) * r * 0.72;
+    const y2 = y + Math.sin(a2) * r * 0.60;
+    const mx = (x1 + x2) / 2 + Math.sin(time * 32 + k) * 7;
+    const my = (y1 + y2) / 2 + Math.cos(time * 28 + k) * 5;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1); ctx.lineTo(mx, my); ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+}
+
+function drawVehicleHazard(ctx, h, time, reduced) {
+  const cx = h.x;
+  const cy = h.y;
+  const kind = h.kind;
+  const isTrain = kind === 'scorched_train';
+  const isTank = kind === 'heavy_tank';
+  const hw = clamp((finite(h.width) || (isTank ? 56 : isTrain ? 52 : 46)) * 0.5, 18, 34);
+  const len = isTrain ? 58 : isTank ? 44 : 36;
+  const treadShift = reduced ? 0 : (time * 52) % 6;
+
+  // Fiery Scorched Train wake trail behind vehicle!
+  if (isTrain || h.evolved) {
+    const wake = ctx.createLinearGradient(cx, cy + len * 0.4, cx, cy + len + 42);
+    wake.addColorStop(0, 'rgba(255, 118, 34, 0.58)');
+    wake.addColorStop(0.5, 'rgba(255, 62, 18, 0.28)');
+    wake.addColorStop(1, 'rgba(200, 32, 12, 0)');
+    ctx.fillStyle = wake;
+    ctx.fillRect(cx - hw * 0.85, cy + len * 0.4, hw * 1.7, 54);
+  }
+
+  // Twin headlight cones
+  for (const side of [-1, 1]) {
+    const lx = cx + side * (hw - 7);
+    const cone = ctx.createLinearGradient(lx, cy - len * 0.5, lx, cy - len * 0.5 - 46);
+    cone.addColorStop(0, isTrain ? 'rgba(255, 182, 92, 0.44)' : 'rgba(255, 242, 162, 0.36)');
+    cone.addColorStop(1, 'rgba(255, 242, 162, 0)');
+    ctx.fillStyle = cone;
+    ctx.beginPath();
+    ctx.moveTo(lx - 3, cy - len * 0.5);
+    ctx.lineTo(lx - 12, cy - len * 0.5 - 46);
+    ctx.lineTo(lx + 12, cy - len * 0.5 - 46);
+    ctx.lineTo(lx + 3, cy - len * 0.5);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Contact shadow
+  ctx.fillStyle = 'rgba(6, 10, 14, 0.48)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 4, hw + 4, len * 0.62, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Armored tracks / treads
+  for (const side of [-1, 1]) {
+    const tx = side < 0 ? cx - hw : cx + hw - 7;
+    rRect(ctx, tx, cy - len * 0.42, 7, len * 0.88, 2.6);
+    ctx.fillStyle = '#182026';
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.7;
+    ctx.stroke();
+    ctx.fillStyle = isTrain ? '#ff7c32' : '#5a6b75';
+    for (let ty = -len * 0.36 + treadShift; ty < len * 0.42; ty += 6) {
+      ctx.fillRect(tx + 1.2, cy + ty, 4.5, 2.2);
+    }
+  }
+
+  // Main chassis
+  const bw = (hw - 5) * 2;
+  const bx = cx - bw / 2;
+  const bodyGrad = ctx.createLinearGradient(bx, cy - len * 0.45, bx + bw, cy + len * 0.45);
+  if (isTrain) {
+    bodyGrad.addColorStop(0, '#c84228');
+    bodyGrad.addColorStop(0.5, '#6e201a');
+    bodyGrad.addColorStop(1, '#2c1012');
+  } else if (isTank) {
+    bodyGrad.addColorStop(0, '#7c8e6e');
+    bodyGrad.addColorStop(0.5, '#4b5c42');
+    bodyGrad.addColorStop(1, '#243020');
+  } else {
+    bodyGrad.addColorStop(0, '#627c8e');
+    bodyGrad.addColorStop(0.5, '#3b505e');
+    bodyGrad.addColorStop(1, '#22313b');
+  }
+  rRect(ctx, bx, cy - len * 0.46, bw, len * 0.94, 5.5);
+  ctx.fillStyle = bodyGrad;
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.1;
+  ctx.stroke();
+
+  if (isTank) {
+    // Heavy Battle Tank rotating turret + long main cannon barrel!
+    ctx.fillStyle = '#3a4a34';
+    ctx.beginPath();
+    ctx.arc(cx, cy + 2, bw * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    rRect(ctx, cx - 3.2, cy - len * 0.85, 6.4, len * 0.82, 2);
+    ctx.fillStyle = '#5c6e54';
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // Armored Windshield
+    const winGrad = ctx.createLinearGradient(bx + 4, cy - 6, bx + bw - 4, cy + 2);
+    winGrad.addColorStop(0, isTrain ? '#ffdc68' : '#a6f8ff');
+    winGrad.addColorStop(1, isTrain ? '#c84414' : '#186684');
+    rRect(ctx, bx + 3.5, cy - 6, bw - 7, 7, 2.4);
+    ctx.fillStyle = winGrad;
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Front V-shaped steel ram-plow / blazing cowcatcher
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - len * 0.68);
+  ctx.lineTo(cx + hw + 4, cy - len * 0.46);
+  ctx.lineTo(cx + hw + 2, cy - len * 0.32);
+  ctx.lineTo(cx, cy - len * 0.44);
+  ctx.lineTo(cx - hw - 2, cy - len * 0.32);
+  ctx.lineTo(cx - hw - 4, cy - len * 0.46);
+  ctx.closePath();
+  ctx.fillStyle = isTrain ? '#ff9634' : '#b8ccd8';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.0;
+  ctx.stroke();
+}
+
+const GROUND_HAZARD_KINDS = new Set([
+  'fuel_fire', 'thermo_fire', 'ice_storm', 'electro_field',
+  'wall_fire_moat', 'frag_mine', 'electric_fence', 'airstrike_marker',
+  'armored_car', 'heavy_tank', 'scorched_train',
+]);
+
+const OVERHEAD_HAZARD_KINDS = new Set([
+  'high_energy_ray', 'high_energy_wave', 'guided_laser',
+  'cyclone', 'fire_cyclone', 'frost_cyclone',
+  'airstrike_blast', 'nuke_blast', 'drone', 'repair_drone',
+]);
+
+/**
+ * Renders ground-level hazards (`run.hazards`) underneath ground enemies.
+ */
+export function drawHazardsGround(ctx, hazards, time = 0, reduced = false) {
+  if (!ctx || !Array.isArray(hazards) || hazards.length === 0) return;
+  const rich = isRich(ctx);
+  ctx.save();
+  try {
+    for (let i = 0; i < hazards.length; i++) {
+      const h = hazards[i];
+      if (!h || !GROUND_HAZARD_KINDS.has(h.kind)) continue;
+      const x = finite(h.x) ?? ARENA.width / 2;
+      const y = finite(h.y) ?? ARENA.fenceY - 24;
+      const fadeAmt = clamp(hazardRatio(h) * 2.5, 0.25, 1);
+      const seed = hashString(String(h.id || i));
+
+      if (!rich) {
+        const r = finite(h.radius) || 24;
+        ctx.fillStyle = h.kind.includes('ice') ? '#78eeff' : h.kind.includes('elec') ? '#ffe85c' : '#ff6824';
+        ctx.fillRect?.(Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2));
+        continue;
+      }
+
+      ctx.save();
+      if (h.kind === 'fuel_fire' || h.kind === 'thermo_fire') {
+        const r = clamp(finite(h.radius) || 60, 14, 140);
+        drawFirePool(ctx, x, y, r, fadeAmt, h.evolved === true, time, reduced, seed);
+      } else if (h.kind === 'ice_storm') {
+        const r = clamp(finite(h.radius) || 64, 16, 150);
+        drawIceStormZone(ctx, x, y, r, fadeAmt, h.evolved === true, time, reduced, seed);
+      } else if (h.kind === 'electro_field') {
+        const r = clamp(finite(h.radius) || 44, 14, 120);
+        drawElectroField(ctx, x, y, r, fadeAmt, time, reduced, seed);
+      } else if (h.kind === 'wall_fire_moat') {
+        // Blazing wall-wide fire moat trench just ahead of FENCE_Y!
+        const my = finite(h.y) ?? (ARENA.fenceY - 26);
+        const mh = finite(h.height) || 26;
+        const flick = reduced ? 0.9 : 0.8 + 0.2 * Math.sin(time * 16);
+        const grad = ctx.createLinearGradient(0, my - mh, 0, my + 8);
+        grad.addColorStop(0, 'rgba(255, 100, 24, 0)');
+        grad.addColorStop(0.55, `rgba(255, 96, 20, ${(0.52 * fadeAmt * flick).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(255, 224, 92, ${(0.64 * fadeAmt * flick).toFixed(3)})`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(16, my - mh, ARENA.width - 32, mh + 8);
+        for (let fx = 28; fx < ARENA.width - 28; fx += 18) {
+          const fh = 10 + Math.sin(time * 15 + fx) * 4;
+          ctx.fillStyle = '#ff5818';
+          ctx.beginPath();
+          ctx.moveTo(fx - 7, my + 4);
+          ctx.quadraticCurveTo(fx, my - fh, fx + 7, my + 4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#ffe868';
+          ctx.beginPath();
+          ctx.moveTo(fx - 3.5, my + 4);
+          ctx.quadraticCurveTo(fx, my - fh * 0.55, fx + 3.5, my + 4);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (h.kind === 'frag_mine') {
+        // Metallic proximity mine with blinking red sensor LED & trigger ring
+        const trigR = clamp(finite(h.radius) || 34, 14, 80);
+        const blink = reduced ? 1 : (Math.sin(time * 10 + seed) > 0 ? 1 : 0.25);
+        ctx.strokeStyle = `rgba(255, 92, 64, ${(0.32 * blink).toFixed(3)})`;
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash?.([4, 4]);
+        ctx.beginPath();
+        ctx.ellipse(x, y, trigR * 0.55, trigR * 0.42, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash?.([]);
+
+        ctx.fillStyle = '#485862';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(x, y, 7.5, 5.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = blink > 0.5 ? '#ff3a28' : '#781814';
+        ctx.beginPath();
+        ctx.arc(x, y - 1, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (h.kind === 'electric_fence') {
+        const ey = finite(h.y) ?? (ARENA.fenceY - 18);
+        const spark = reduced ? 0.85 : 0.65 + 0.35 * Math.sin(time * 26);
+        ctx.strokeStyle = `rgba(116, 236, 255, ${(0.88 * spark).toFixed(3)})`;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(12, ey);
+        for (let ex = 24; ex <= ARENA.width - 12; ex += 14) {
+          ctx.lineTo(ex, ey + (reduced ? 0 : Math.sin(time * 38 + ex) * 3.2));
+        }
+        ctx.stroke();
+        ctx.strokeStyle = '#fff27a';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      } else if (h.kind === 'airstrike_marker') {
+        // Pulsing tactical target reticle countdown zone
+        const r = clamp(finite(h.radius) || 64, 20, 120);
+        const ratio = hazardRatio(h);
+        const pulse = reduced ? 0.85 : 0.68 + 0.32 * Math.sin(time * 16);
+        ctx.fillStyle = `rgba(255, 62, 34, ${(0.18 * pulse).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(x, y, r, r * 0.85, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(255, 92, 48, ${(0.85 * pulse).toFixed(3)})`;
+        ctx.lineWidth = 2.0;
+        ctx.setLineDash?.([7, 4]);
+        ctx.beginPath();
+        ctx.ellipse(x, y, r, r * 0.85, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash?.([]);
+
+        // Shrinking inner impact ring
+        const innerR = Math.max(4, r * ratio);
+        ctx.strokeStyle = '#ffe862';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(x, y, innerR, innerR * 0.85, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (h.kind === 'armored_car' || h.kind === 'heavy_tank' || h.kind === 'scorched_train') {
+        drawVehicleHazard(ctx, h, time, reduced);
+      }
+      ctx.restore();
+    }
+  } finally {
+    ctx.restore();
+  }
+}
+
+/**
+ * Renders overhead hazards (`run.hazards`) above enemies & projectiles:
+ * High-Energy Ray/Wave, Guided Laser, Cyclones (Wind/Fire/Frost), Drones, Repair Drones, Airstrike/Nuke Blasts.
+ */
+export function drawHazardsOverhead(ctx, hazards, time = 0, reduced = false) {
+  if (!ctx || !Array.isArray(hazards) || hazards.length === 0) return;
+  const rich = isRich(ctx);
+  ctx.save();
+  try {
+    for (let i = 0; i < hazards.length; i++) {
+      const h = hazards[i];
+      if (!h || !OVERHEAD_HAZARD_KINDS.has(h.kind)) continue;
+      const x = finite(h.x) ?? ARENA.width / 2;
+      const y = finite(h.y) ?? 220;
+      const ratio = hazardRatio(h);
+      const fadeAmt = clamp(ratio * 2.2, 0.2, 1);
+
+      if (!rich) {
+        const r = finite(h.radius) || finite(h.width) || 24;
+        ctx.fillStyle = h.kind.includes('laser') ? '#d26bff' : h.kind.includes('ray') ? '#52f0c8' : '#63e2a0';
+        ctx.fillRect?.(Math.round(x - r / 2), Math.round(y - r / 2), Math.round(r), Math.round(r));
+        continue;
+      }
+
+      ctx.save();
+      if (h.kind === 'high_energy_ray' || h.kind === 'high_energy_wave') {
+        // Sweeping Vertical / Wide Prism Laser Beam!
+        const isWave = h.kind === 'high_energy_wave' || h.evolved === true;
+        const w = clamp(finite(h.width) || (isWave ? 56 : 26), 14, ARENA.width) * (0.55 + 0.45 * fadeAmt);
+        const pulse = reduced ? 1 : (0.86 + 0.14 * Math.sin(time * 42 + i));
+        const half = Math.min(ARENA.width * 0.56, w * (isWave ? 0.54 : 0.72) * pulse);
+        const yA = finite(h.y);
+        const yB = finite(h.ty);
+        let topY = yA != null && yB != null ? Math.min(yA, yB) : 0;
+        let botY = yA != null && yB != null ? Math.max(yA, yB) : (yB ?? yA ?? (ARENA.fenceY - 6));
+        if (botY - topY < 8) {
+          topY = 0;
+          botY = ARENA.fenceY - 6;
+        }
+
+        const colGrad = ctx.createLinearGradient(x - half, 0, x + half, 0);
+        colGrad.addColorStop(0, 'rgba(60, 238, 200, 0)');
+        colGrad.addColorStop(0.22, isWave ? `rgba(116, 232, 255, ${(0.52 * fadeAmt).toFixed(3)})` : `rgba(82, 240, 200, ${(0.45 * fadeAmt).toFixed(3)})`);
+        colGrad.addColorStop(0.42, `rgba(196, 255, 242, ${(0.86 * fadeAmt).toFixed(3)})`);
+        colGrad.addColorStop(0.5, `rgba(255, 255, 255, ${(0.98 * fadeAmt).toFixed(3)})`);
+        colGrad.addColorStop(0.58, `rgba(196, 255, 242, ${(0.86 * fadeAmt).toFixed(3)})`);
+        colGrad.addColorStop(0.78, isWave ? `rgba(116, 232, 255, ${(0.52 * fadeAmt).toFixed(3)})` : `rgba(82, 240, 200, ${(0.45 * fadeAmt).toFixed(3)})`);
+        colGrad.addColorStop(1, 'rgba(60, 238, 200, 0)');
+        ctx.fillStyle = colGrad;
+        ctx.fillRect(x - half, topY, half * 2, botY - topY);
+
+        if (!reduced) {
+          const scan = (time * 460 + i * 71) % 68;
+          ctx.strokeStyle = `rgba(232, 255, 250, ${(0.76 * fadeAmt).toFixed(3)})`;
+          ctx.lineWidth = 2.0;
+          for (let sy = topY + scan; sy < botY; sy += 68) {
+            ctx.beginPath();
+            ctx.ellipse(x, sy, half * 0.65, 4.5, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+        // Impact plasma flare
+        const flare = ctx.createRadialGradient(x, botY - 2, 2, x, botY - 2, Math.min(ARENA.width * 0.55, half * 1.15));
+        flare.addColorStop(0, `rgba(255, 255, 255, ${(0.95 * fadeAmt).toFixed(3)})`);
+        flare.addColorStop(0.45, `rgba(92, 244, 212, ${(0.65 * fadeAmt).toFixed(3)})`);
+        flare.addColorStop(1, 'rgba(56, 216, 200, 0)');
+        ctx.fillStyle = flare;
+        ctx.beginPath();
+        ctx.ellipse(x, botY - 2, Math.min(ARENA.width * 0.55, half * 1.15), 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (h.kind === 'guided_laser') {
+        // Orbital lock-on reticle + continuous piercing violet-magenta beam!
+        const tx = finite(h.tx) ?? x;
+        const ty = finite(h.ty) ?? y;
+        const r = clamp(finite(h.radius) || 20, 12, 46);
+        const pulse = reduced ? 1 : 0.85 + 0.15 * Math.sin(time * 32);
+
+        // Orbital beam shaft from sky down to locked target
+        const bw = (h.evolved ? 16 : 11) * pulse;
+        const bGrad = ctx.createLinearGradient(tx - bw, 0, tx + bw, 0);
+        bGrad.addColorStop(0, 'rgba(210, 107, 255, 0)');
+        bGrad.addColorStop(0.32, `rgba(210, 107, 255, ${(0.65 * fadeAmt).toFixed(3)})`);
+        bGrad.addColorStop(0.5, `rgba(255, 240, 255, ${(0.98 * fadeAmt).toFixed(3)})`);
+        bGrad.addColorStop(0.68, `rgba(210, 107, 255, ${(0.65 * fadeAmt).toFixed(3)})`);
+        bGrad.addColorStop(1, 'rgba(210, 107, 255, 0)');
+        ctx.fillStyle = bGrad;
+        ctx.fillRect(tx - bw, 0, bw * 2, ty + 4);
+
+        // Orbital Lock-On Rotating Reticle around target
+        const spin = reduced ? 0 : time * 3.8;
+        ctx.strokeStyle = `rgba(232, 134, 255, ${(0.92 * fadeAmt).toFixed(3)})`;
+        ctx.lineWidth = 2.0;
+        ctx.save();
+        ctx.translate(tx, ty);
+        ctx.rotate(spin);
+        for (let k = 0; k < 4; k++) {
+          const a = (k * Math.PI) / 2 + 0.25;
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 0.85, a, a + 1.0);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Blinding focal point burn
+        const burn = ctx.createRadialGradient(tx, ty, 1, tx, ty, r);
+        burn.addColorStop(0, `rgba(255, 255, 255, ${(0.95 * fadeAmt).toFixed(3)})`);
+        burn.addColorStop(0.45, `rgba(224, 118, 255, ${(0.62 * fadeAmt).toFixed(3)})`);
+        burn.addColorStop(1, 'rgba(180, 62, 255, 0)');
+        ctx.fillStyle = burn;
+        ctx.beginPath();
+        ctx.arc(tx, ty, r, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (h.kind === 'cyclone' || h.kind === 'fire_cyclone' || h.kind === 'frost_cyclone') {
+        // Spinning swirling funnel vortex (Wind / Fire Tornado / Frost Cyclone)!
+        const r = clamp(finite(h.radius) || 50, 20, 110);
+        const isFire = h.kind === 'fire_cyclone';
+        const isFrost = h.kind === 'frost_cyclone';
+        const spin = reduced ? 0 : time * 7.8;
+
+        const baseCol = isFire ? 'rgba(255, 106, 36, ' : isFrost ? 'rgba(110, 224, 255, ' : 'rgba(99, 226, 160, ';
+        const ringCol = isFire ? '#ff8e38' : isFrost ? '#98f2ff' : '#8ef4c4';
+        const hiCol = isFire ? '#fff08a' : '#ffffff';
+
+        // Ground suction shadow + glow
+        const base = ctx.createRadialGradient(x, y, 4, x, y, r);
+        base.addColorStop(0, `${baseCol}${(0.34 * fadeAmt).toFixed(3)})`);
+        base.addColorStop(0.7, `${baseCol}${(0.16 * fadeAmt).toFixed(3)})`);
+        base.addColorStop(1, `${baseCol}0)`);
+        ctx.fillStyle = base;
+        ctx.beginPath();
+        ctx.ellipse(x, y, r, r * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Stacked swirling funnel rings rising upward!
+        for (let tier = 0; tier < 5; tier++) {
+          const frac = tier / 4;
+          const ry = y + 4 - tier * 8.5;
+          const rx = r * (0.28 + frac * 0.62);
+          const a = spin * (tier % 2 === 0 ? 1 : -0.8) + tier * 1.1;
+          ctx.strokeStyle = tier % 2 === 0 ? ringCol : hiCol;
+          ctx.globalAlpha = (0.85 - frac * 0.25) * fadeAmt;
+          ctx.lineWidth = 2.6 - frac * 0.7;
+          ctx.beginPath();
+          ctx.ellipse(x + Math.sin(spin + tier) * 2.5, ry, rx, rx * 0.34, 0, a, a + Math.PI * 1.35);
+          ctx.stroke();
+        }
+
+        // Orbiting debris / fire embers / ice shards
+        ctx.globalAlpha = 0.9 * fadeAmt;
+        for (let k = 0; k < 6; k++) {
+          const a = spin * 1.3 + (k * Math.PI * 2) / 6;
+          const d = r * (0.45 + (k % 3) * 0.18);
+          const px = x + Math.cos(a) * d;
+          const py = y - 6 - (k % 3) * 10 + Math.sin(a) * d * 0.32;
+          ctx.fillStyle = k % 2 === 0 ? hiCol : ringCol;
+          ctx.beginPath();
+          ctx.arc(px, py, isFire ? 2.6 : 2.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (h.kind === 'airstrike_blast' || h.kind === 'nuke_blast') {
+        // Massive Airstrike Blast / Tactical Nuke Mushroom Flash!
+        const isNuke = h.kind === 'nuke_blast' || h.evolved === true;
+        const r = clamp(finite(h.radius) || (isNuke ? 105 : 68), 28, 160);
+        const expand = 1 - ratio;
+        const curR = r * (0.45 + expand * 0.72);
+
+        // Blinding core + thermal mushroom ring
+        const fg = ctx.createRadialGradient(x, y, 2, x, y, curR);
+        fg.addColorStop(0, `rgba(255, 255, 240, ${(0.96 * fadeAmt).toFixed(3)})`);
+        fg.addColorStop(0.32, isNuke ? `rgba(255, 224, 96, ${(0.88 * fadeAmt).toFixed(3)})` : `rgba(255, 168, 56, ${(0.82 * fadeAmt).toFixed(3)})`);
+        fg.addColorStop(0.7, isNuke ? `rgba(255, 72, 24, ${(0.55 * fadeAmt).toFixed(3)})` : `rgba(224, 56, 20, ${(0.45 * fadeAmt).toFixed(3)})`);
+        fg.addColorStop(1, 'rgba(180, 20, 12, 0)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(x, y, curR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Mushroom cloud cap + radiation shockwave ring on Nuke!
+        if (isNuke) {
+          ctx.strokeStyle = `rgba(255, 236, 134, ${(0.92 * fadeAmt).toFixed(3)})`;
+          ctx.lineWidth = 3.6;
+          ctx.beginPath();
+          ctx.arc(x, y, curR * 1.12, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = `rgba(255, 118, 38, ${(0.62 * fadeAmt).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(x, y - curR * 0.42, curR * 0.65, curR * 0.34, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (h.kind === 'drone' || h.kind === 'repair_drone') {
+        const isRepair = h.kind === 'repair_drone';
+        const isFlame = !isRepair && h.evolved === true;
+        const bob = reduced ? 0 : Math.sin(time * 9 + i * 2) * 2.5;
+        const dy = y - 14 + bob;
+
+        // Ground shadow
+        ctx.fillStyle = 'rgba(6, 10, 16, 0.36)';
+        ctx.beginPath();
+        ctx.ellipse(x, y + 4, 10, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Laser Scan Cone / Repair Welding Beam
+        const beamGrad = ctx.createLinearGradient(x, dy + 4, x, y + 6);
+        if (isRepair) {
+          beamGrad.addColorStop(0, 'rgba(110, 255, 162, 0.72)');
+          beamGrad.addColorStop(1, 'rgba(110, 255, 162, 0)');
+        } else if (isFlame) {
+          beamGrad.addColorStop(0, 'rgba(255, 118, 34, 0.62)');
+          beamGrad.addColorStop(1, 'rgba(255, 86, 20, 0)');
+        } else {
+          beamGrad.addColorStop(0, 'rgba(182, 118, 255, 0.52)');
+          beamGrad.addColorStop(1, 'rgba(110, 204, 255, 0)');
+        }
+        ctx.fillStyle = beamGrad;
+        ctx.beginPath();
+        ctx.moveTo(x - 3, dy + 4);
+        ctx.lineTo(x + 3, dy + 4);
+        ctx.lineTo(x + 15, y + 6);
+        ctx.lineTo(x - 15, y + 6);
+        ctx.closePath();
+        ctx.fill();
+
+        // Quad-rotor drone frame & spinning rotor blurs
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(x - 10, dy - 5); ctx.lineTo(x + 10, dy + 5);
+        ctx.moveTo(x + 10, dy - 5); ctx.lineTo(x - 10, dy + 5);
+        ctx.stroke();
+
+        for (const [rx, ry] of [[-10, -5], [10, -5], [-10, 5], [10, 5]]) {
+          ctx.fillStyle = 'rgba(216, 246, 255, 0.45)';
+          ctx.beginPath();
+          ctx.ellipse(x + rx, dy + ry, 5.2, 2.2, reduced ? 0 : time * 24, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Central fuselage hull
+        rRect(ctx, x - 6.5, dy - 4.5, 13, 9, 3.5);
+        ctx.fillStyle = isRepair ? '#38c878' : isFlame ? '#e85a22' : '#4a8ec8';
+        ctx.fill();
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // Scanner lens eye
+        ctx.fillStyle = isRepair ? '#d6ffe6' : isFlame ? '#ffe868' : '#d898ff';
+        ctx.beginPath();
+        ctx.arc(x, dy, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  } finally {
+    ctx.restore();
+  }
+}
+
+// =========================================================================
+// #13 TRANSIENT RUN EFFECTS (`run.effects`)
+// =========================================================================
+
+export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
+  if (!ctx || !Array.isArray(runEffects) || runEffects.length === 0) return;
+  const rich = isRich(ctx);
+  ctx.save();
+  try {
+    for (let i = 0; i < runEffects.length; i++) {
+      const ef = runEffects[i];
+      if (!ef || !ef.kind) continue;
+      const x = finite(ef.x) ?? ARENA.width / 2;
+      const y = finite(ef.y) ?? 220;
+      const t = finite(ef.timer) ?? 0.3;
+      const m = finite(ef.maxTimer) ?? Math.max(t, 0.3);
+      const ratio = m > 0 ? clamp(t / m, 0, 1) : 1;
+      const progress = 1 - ratio;
+
+      if (!rich) {
+        const r = finite(ef.radius) || 20;
+        ctx.fillStyle = '#ffe56a';
+        ctx.fillRect?.(Math.round(x - r / 2), Math.round(y - r / 2), Math.round(r), Math.round(r));
+        continue;
+      }
+
+      ctx.save();
+      if (ef.kind === 'explosion' || ef.kind === 'mega_explosion' || ef.kind === 'nuke_explosion') {
+        const isNuke = ef.kind === 'nuke_explosion';
+        const isMega = ef.kind === 'mega_explosion' || isNuke;
+        const r = clamp(finite(ef.radius) || (isNuke ? 96 : isMega ? 68 : 42), 14, 160);
+        const curR = r * (0.35 + progress * 0.8);
+        const g = ctx.createRadialGradient(x, y, 2, x, y, curR);
+        g.addColorStop(0, `rgba(255, 255, 232, ${(0.95 * ratio).toFixed(3)})`);
+        g.addColorStop(0.4, `rgba(255, 148, 40, ${(0.78 * ratio).toFixed(3)})`);
+        g.addColorStop(0.78, `rgba(224, 46, 18, ${(0.42 * ratio).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(160, 20, 10, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, curR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = isNuke ? `rgba(255, 236, 122, ${(0.95 * ratio).toFixed(3)})` : `rgba(255, 198, 92, ${(0.82 * ratio).toFixed(3)})`;
+        ctx.lineWidth = isMega ? 3.2 : 2.0;
+        ctx.beginPath();
+        ctx.arc(x, y, curR * 1.08, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (ef.kind === 'electro_bolt') {
+        // Jagged sky-to-target lightning bolt (supports both {x,y:0,tx,ty} and {x,y})
+        const seed = hashString(String(ef.id || i));
+        const endX = finite(ef.tx) ?? x;
+        const hasTargetY = finite(ef.ty) != null && ef.ty > 0;
+        const endY = hasTargetY ? ef.ty : y;
+        const startY = (hasTargetY && y < ef.ty) ? y : 0;
+        const startX = (hasTargetY && finite(ef.tx) != null && Math.abs(ef.tx - x) > 4)
+          ? x
+          : (endX + ((seed % 19) - 9) * 2);
+        const segs = 7;
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        for (let s = 1; s < segs; s++) {
+          const frac = s / segs;
+          const jx = (rand01(seed + s * 17) - 0.5) * 26;
+          ctx.lineTo(startX + (endX - startX) * frac + jx, startY + (endY - startY) * frac);
+        }
+        ctx.lineTo(endX, endY);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = `rgba(92, 196, 255, ${(0.58 * ratio).toFixed(3)})`;
+        ctx.lineWidth = 7.5;
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(255, 234, 78, ${(0.95 * ratio).toFixed(3)})`;
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(255, 255, 255, ${ratio.toFixed(3)})`;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(255, 238, 108, ${(0.85 * ratio).toFixed(3)})`;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(endX, endY, 10 + progress * 22, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (ef.kind === 'arc_chain') {
+        // Multi-hop jagged chain lightning across `points` or `(x,y)->(tx,ty)`
+        const pts = Array.isArray(ef.points) && ef.points.length >= 2
+          ? ef.points
+          : (finite(ef.tx) != null && finite(ef.ty) != null ? [{ x, y }, { x: ef.tx, y: ef.ty }] : []);
+        if (pts.length >= 2) {
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let k = 1; k < pts.length; k++) {
+            const a = pts[k - 1];
+            const b = pts[k];
+            const mx = (a.x + b.x) / 2 + ((k % 2 ? 1 : -1) * 7);
+            const my = (a.y + b.y) / 2 + ((k % 2 ? -1 : 1) * 5);
+            ctx.lineTo(mx, my);
+            ctx.lineTo(b.x, b.y);
+          }
+          ctx.strokeStyle = `rgba(148, 134, 255, ${(0.55 * ratio).toFixed(3)})`;
+          ctx.lineWidth = 5.5;
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(216, 240, 255, ${(0.95 * ratio).toFixed(3)})`;
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(255, 255, 255, ${ratio.toFixed(3)})`;
+          ctx.lineWidth = 1.0;
+          ctx.stroke();
+        }
+      } else if (ef.kind === 'freeze_nova') {
+        // Expanding crystalline frost nova + 6 radiating frost spears!
+        const r = clamp(finite(ef.radius) || 54, 18, 120) * (0.3 + progress * 0.85);
+        ctx.strokeStyle = `rgba(130, 242, 255, ${(0.92 * ratio).toFixed(3)})`;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = `rgba(178, 248, 255, ${(0.24 * ratio).toFixed(3)})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(255, 255, 255, ${(0.9 * ratio).toFixed(3)})`;
+        ctx.lineWidth = 1.8;
+        for (let k = 0; k < 6; k++) {
+          const a = (k * Math.PI) / 3;
+          ctx.beginPath();
+          ctx.moveTo(x + Math.cos(a) * r * 0.35, y + Math.sin(a) * r * 0.35);
+          ctx.lineTo(x + Math.cos(a) * r * 1.15, y + Math.sin(a) * r * 1.15);
+          ctx.stroke();
+        }
+      } else if (ef.kind === 'shockwave') {
+        const r = clamp(finite(ef.radius) || 110, 30, 220) * (0.25 + progress * 0.9);
+        ctx.strokeStyle = `rgba(136, 238, 255, ${(0.88 * ratio).toFixed(3)})`;
+        ctx.lineWidth = 4.2 * ratio + 1.2;
+        ctx.beginPath();
+        ctx.arc(x, y, r, Math.PI * 1.08, Math.PI * 1.92);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(255, 244, 182, ${(0.92 * ratio).toFixed(3)})`;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      } else if (ef.kind === 'teleport_portal') {
+        // Swirling purple dimensional warp ring!
+        const r = clamp(finite(ef.radius) || 26, 14, 52) * (0.65 + Math.sin(progress * Math.PI) * 0.45);
+        const spin = reduced ? 0 : time * 8;
+        const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+        g.addColorStop(0, `rgba(255, 232, 255, ${(0.92 * ratio).toFixed(3)})`);
+        g.addColorStop(0.45, `rgba(186, 78, 255, ${(0.68 * ratio).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(92, 20, 160, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(226, 146, 255, ${(0.94 * ratio).toFixed(3)})`;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 0.85, spin, spin + Math.PI * 1.5);
+        ctx.stroke();
+      } else if (ef.kind === 'instakill_slash') {
+        // Dramatic blazing crimson X slash!
+        const len = clamp(finite(ef.radius) || 28, 18, 52) * (0.85 + progress * 0.35);
+        ctx.translate(x, y);
+        ctx.globalAlpha = ratio;
+        ctx.lineCap = 'round';
+        for (const [ax, ay, bx, by] of [[-len, -len, len, len], [len, -len, -len, len]]) {
+          ctx.strokeStyle = '#3a0610';
+          ctx.lineWidth = 7.5;
+          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+          ctx.strokeStyle = '#ff2848';
+          ctx.lineWidth = 4.6;
+          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+          ctx.strokeStyle = '#fff5b8';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath(); ctx.moveTo(ax * 0.85, ay * 0.85); ctx.lineTo(bx * 0.85, by * 0.85); ctx.stroke();
+        }
+      } else if (ef.kind === 'crate_drop') {
+        // Iconic golden parachuting Supply Crate descending onto the battlefield!
+        const dropY = y - ratio * 52;
+        const sway = reduced ? 0 : Math.sin(time * 7) * 4;
+        ctx.translate(x + sway, dropY);
+
+        // Shimmering vertical golden beacon
+        const beacon = ctx.createLinearGradient(0, -64, 0, 16);
+        beacon.addColorStop(0, 'rgba(255, 224, 96, 0)');
+        beacon.addColorStop(0.5, `rgba(255, 218, 86, ${(0.32 * ratio).toFixed(3)})`);
+        beacon.addColorStop(1, 'rgba(255, 218, 86, 0)');
+        ctx.fillStyle = beacon;
+        ctx.fillRect(-14, -64, 28, 80);
+
+        // Parachute canopy & cords
+        ctx.strokeStyle = '#e8dec4';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(-12, -18); ctx.lineTo(-5, -4);
+        ctx.moveTo(12, -18); ctx.lineTo(5, -4);
+        ctx.moveTo(0, -21); ctx.lineTo(0, -4);
+        ctx.stroke();
+
+        ctx.fillStyle = '#fff4d4';
+        ctx.strokeStyle = '#c88418';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, -18, 13, Math.PI, Math.PI * 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Golden armored supply crate box
+        rRect(ctx, -9, -5, 18, 14, 3);
+        const cg = ctx.createLinearGradient(-9, -5, 9, 9);
+        cg.addColorStop(0, '#ffe878');
+        cg.addColorStop(0.5, '#e8a428');
+        cg.addColorStop(1, '#985c10');
+        ctx.fillStyle = cg;
+        ctx.fill();
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-2, -3, 4, 10);
+        ctx.fillRect(-7, 0, 14, 3);
+      } else if (ef.kind === 'shield_flash') {
+        const sy = finite(ef.y) ?? (ARENA.fenceY - 12);
+        ctx.strokeStyle = `rgba(146, 246, 255, ${(0.95 * ratio).toFixed(3)})`;
+        ctx.lineWidth = 4.5 * ratio + 1.5;
+        ctx.beginPath();
+        ctx.moveTo(8, sy + 4);
+        ctx.quadraticCurveTo(ARENA.width / 2, sy - 14, ARENA.width - 8, sy + 4);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  } finally {
+    ctx.restore();
+  }
+}
+
+// =========================================================================
+// PARTICLE, RING, DAMAGE NUMBER & TEXT POPUP ENGINE (`createEffects`)
+// =========================================================================
+
 export function createEffects() {
   const particles = [];
   const floaters = [];
   const rings = [];
   let salt = 1;
+  let currentLang = 'en';
+
+  function setLanguage(lang) {
+    currentLang = lang === 'zh' ? 'zh' : 'en';
+  }
 
   function nextSeed(desc, index) {
     salt = (salt + 0x6d2b79f5) >>> 0;
@@ -720,8 +1742,6 @@ export function createEffects() {
     });
   }
 
-  // Pierce is a 1px shaft with a tip. It runs backward through the origin,
-  // so it does not read as the fletched arrow used for a plain shot.
   function pushNeedle(x, y, ux, uy, length, palette, crit, life) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     if ((ux | 0) === 0 && (uy | 0) === 0) return;
@@ -744,7 +1764,6 @@ export function createEffects() {
     });
   }
 
-  // Splash is a hollow ring. The radius stays small so one burst is a few pixels.
   function pushBurst(x, y, radius, palette, life, crit) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     pushParticle({
@@ -795,7 +1814,6 @@ export function createEffects() {
     });
   }
 
-  // Two hard kinks, at least 5px off the straight line, so a jump is not a needle.
   function kinkedJump(x0, y0, x1, y1) {
     const dx = x1 - x0;
     const dy = y1 - y0;
@@ -831,18 +1849,9 @@ export function createEffects() {
     ];
   }
 
-  // Crit-only. One particle, so it stays inside the particle cap. The diamond
-  // is not the plus, needle, hollow ring, or kinked bolt used by other hits.
   function pushFlash(x, y, life) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    pushParticle({
-      kind: 'flash',
-      x: Math.round(x),
-      y: Math.round(y),
-      life,
-      maxLife: life,
-      motionOnly: false,
-    });
+    pushParticle({ kind: 'flash', x: Math.round(x), y: Math.round(y), life, maxLife: life, motionOnly: false });
   }
 
   function pushImpact(x, y, arm, palette, crit, life) {
@@ -863,15 +1872,7 @@ export function createEffects() {
 
   function pushNotch(x, y, heavy, life) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    pushParticle({
-      kind: 'notch',
-      x: Math.round(x),
-      y: Math.round(y),
-      heavy: !!heavy,
-      life,
-      maxLife: life,
-      motionOnly: false,
-    });
+    pushParticle({ kind: 'notch', x: Math.round(x), y: Math.round(y), heavy: !!heavy, life, maxLife: life, motionOnly: false });
   }
 
   function pushSpark(x, y, angle, speed, color, life, size, gravity) {
@@ -892,9 +1893,7 @@ export function createEffects() {
   function burst(x, y, count, speed, gravity, upward, color, life, seed, size) {
     for (let i = 0; i < count; i++) {
       const roll = rand01(seed + i * 19);
-      const angle = upward
-        ? -Math.PI / 2 + (roll - 0.5) * Math.PI
-        : roll * Math.PI * 2;
+      const angle = upward ? -Math.PI / 2 + (roll - 0.5) * Math.PI : roll * Math.PI * 2;
       const varied = speed * (0.55 + rand01(seed + i * 31) * 0.7);
       pushSpark(x, y, angle, varied, color, life, size, gravity);
     }
@@ -926,57 +1925,13 @@ export function createEffects() {
 
   function pushPips(x, y, count, color, life) {
     if (!(count > 0)) return;
-    pushParticle({
-      kind: 'pips',
-      x, y,
-      count: Math.max(1, Math.min(4, count)),
-      color,
-      life,
-      maxLife: life,
-      motionOnly: false,
-    });
-  }
-
-  function pushFloater(x, y, text, color, scale, crit, channel, life, seed) {
-    if (!text) return;
-    const anchorX = x;
-    const anchorY = y - (channel === 'fence' ? 20 : 12);
-    const amount = Number(String(text).replace('+', '')) || 0;
-    const recent = findFloater(anchorX, anchorY, channel, crit, color);
-    if (recent) {
-      recent.amount = (recent.amount || 0) + amount;
-      const merged = formatDamage(recent.amount);
-      if (merged) recent.text = (channel === 'heal' || channel === 'energy') ? `+${merged}` : merged;
-      recent.life = recent.maxLife;
-      recent.scale = Math.max(recent.scale, scale);
-      return;
-    }
-    const jitter = (rand01(seed) - 0.5) * 6;
-    const originX = Math.round(anchorX + jitter);
-    const originY = Math.round(anchorY);
-    floaters.push({
-      x: originX,
-      y: originY,
-      originX,
-      originY,
-      anchorX,
-      anchorY,
-      text,
-      color,
-      scale,
-      crit,
-      execute: false,
-      channel,
-      amount,
-      vy: -22,
-      life,
-      maxLife: life,
-    });
+    pushParticle({ kind: 'pips', x, y, count: Math.max(1, Math.min(4, count)), color, life, maxLife: life, motionOnly: false });
   }
 
   function findFloater(x, y, channel, crit, color) {
     for (let i = floaters.length - 1; i >= 0; i--) {
       const floater = floaters[i];
+      if (floater.isPopup) continue;
       if (floater.channel !== channel || floater.crit !== crit) continue;
       if (color && floater.color !== color) continue;
       if (floater.maxLife - floater.life > 0.12) continue;
@@ -987,27 +1942,151 @@ export function createEffects() {
     return null;
   }
 
+  function pushFloater(x, y, rawAmount, color, scale, crit, channel, life, seed, extra = {}) {
+    if (!extra.isPopup && !(rawAmount > 0)) return;
+    const anchorX = x;
+    const anchorY = y - (channel === 'fence' ? 20 : 12);
+    if (!extra.isPopup) {
+      const recent = findFloater(anchorX, anchorY, channel, crit, color);
+      if (recent) {
+        recent.amount = (recent.amount || 0) + rawAmount;
+        recent.life = recent.maxLife;
+        recent.scale = Math.max(recent.scale, scale);
+        return;
+      }
+    }
+    const jitter = (rand01(seed) - 0.5) * (extra.isPopup ? 10 : 8);
+    const originX = Math.round(anchorX + jitter);
+    const originY = Math.round(anchorY);
+    floaters.push({
+      x: originX,
+      y: originY,
+      originX,
+      originY,
+      anchorX,
+      anchorY,
+      amount: rawAmount || 0,
+      popupTag: extra.popupTag || '',
+      isPopup: Boolean(extra.isPopup),
+      isPercentHp: Boolean(extra.isPercentHp),
+      color,
+      scale,
+      crit: Boolean(crit),
+      execute: Boolean(extra.execute),
+      channel,
+      vy: extra.isPopup ? -28 : (crit ? -26 : -22),
+      life,
+      maxLife: life,
+    });
+  }
+
   function showNumber(desc, x, y, seed, palette) {
     if (desc.damage != null && desc.damage > 0) {
-      const text = formatDamage(desc.damage);
-      const lift = desc.crit ? 16 : 4;
+      const color = damageColorFor(desc, palette);
+      const lift = desc.crit ? 16 : desc.isPercentHp ? 12 : 4;
       const nx = desc.behavior === 'poison' ? x + 12 : desc.behavior === 'fire' ? x - 6 : x;
-      pushFloater(
-        nx, y - lift, text,
-        desc.crit ? '#ffe56a' : palette.hot,
-        desc.crit ? 3 : 2,
-        desc.crit,
-        'hit',
-        desc.crit ? 0.62 : 0.5,
-        seed,
-      );
-      const floater = floaters[floaters.length - 1];
-      if (floater && desc.execute === true) floater.execute = true;
+      const scale = desc.crit ? 3.0 : desc.isPercentHp ? 2.5 : desc.isWeak ? 2.3 : desc.isResist ? 1.65 : 2.0;
+      const life = desc.crit ? 0.68 : desc.isPercentHp ? 0.62 : 0.52;
+      pushFloater(nx, y - lift, desc.damage, color, scale, desc.crit, 'hit', life, seed, {
+        execute: desc.execute === true,
+        isPercentHp: desc.isPercentHp === true,
+      });
       return;
     }
     if (desc.heal != null && desc.heal > 0) {
-      const text = formatDamage(desc.heal);
-      if (text) pushFloater(x, y, `+${text}`, PALETTES.heal.hot, 2, false, 'heal', 0.5, seed);
+      pushFloater(x, y, desc.heal, PALETTES.heal.hot, 2.0, false, 'heal', 0.52, seed);
+    }
+  }
+
+  function spawnPopup(desc, seed) {
+    const style = POPUP_STYLES[desc.tag];
+    if (!style) return;
+    const point = visualPoint(desc) || { x: ARENA.width / 2, y: ARENA.fenceY - 24 };
+    pushFloater(
+      point.x,
+      point.y - 14,
+      0,
+      style.color,
+      style.scale,
+      Boolean(style.crit),
+      'popup',
+      style.life,
+      seed,
+      { isPopup: true, popupTag: desc.tag }
+    );
+    if (desc.tag === 'instakill') {
+      pushFlash(point.x, point.y, 0.36);
+      pushRing(point.x, point.y, 16, 62, '#ff2e52', 0.38, 2);
+      burst(point.x, point.y, 10, 92, 0, false, '#ff4868', 0.36, seed, 2);
+    } else if (desc.tag === 'teleport') {
+      pushRing(point.x, point.y, 14, 46, '#d678ff', 0.34, 2);
+    } else if (desc.tag === 'shield_break') {
+      pushRing(point.x, point.y, 12, 48, '#6eeaff', 0.32, 2);
+      burst(point.x, point.y, 7, 72, 24, false, '#8cf4ff', 0.3, seed, 2);
+    } else if (desc.tag === 'wall_immune' || desc.tag === 'deflect') {
+      pushRing(point.x, point.y, 12, 42, style.color, 0.3, 2);
+    }
+  }
+
+  function spawnSkillCast(desc, seed) {
+    const point = visualPoint(desc) || { x: ARENA.width / 2, y: ARENA.fenceY - 20 };
+    const palette = paletteFor(desc.skillId || desc.element, behaviorFrom(desc.skillId || desc.element));
+    const sk = desc.skillId;
+    if (sk === 'electro_pierce' || sk === 'arc_electron') {
+      const target = desc.target || point;
+      pushArc(target.x + ((seed & 7) - 3) * 4, 4, target.x, target.y, '#ffffff', 0.28, 16, seed);
+      pushRing(target.x, target.y, 12, 48, '#ffe85c', 0.34, 2);
+      pushFlash(target.x, target.y, 0.24);
+    } else if (sk === 'thermobaric' || sk === 'fuel_bomb') {
+      pushRing(point.x, point.y, 14, 52, PALETTES.fire.hot, 0.34, 2);
+      burst(point.x, point.y, 8, 72, -26, true, PALETTES.fire.hot, 0.34, seed, 2);
+    } else if (sk === 'dry_ice' || sk === 'ice_storm') {
+      pushRing(point.x, point.y, 14, 54, PALETTES.ice.hot, 0.34, 2);
+      burst(point.x, point.y, 8, 68, -16, true, PALETTES.ice.hot, 0.32, seed, 2);
+    } else if (sk === 'cyclone' || sk === 'air_blade') {
+      pushRing(point.x, point.y, 16, 60, PALETTES.wind.hot, 0.36, 2);
+      burst(point.x, point.y, 6, 64, 0, false, PALETTES.wind.hot, 0.3, seed, 2);
+    } else if (sk === 'high_energy_ray' || sk === 'guided_laser') {
+      const target = desc.target || point;
+      pushRing(target.x, target.y, 14, 56, PALETTES.energy.hot, 0.36, 2);
+      pushFlash(target.x, target.y, 0.26);
+    } else if (sk === 'airstrike') {
+      const target = desc.target || point;
+      pushRing(target.x, target.y, 18, 74, '#ff7834', 0.42, 2);
+      burst(target.x, target.y, 10, 86, 16, false, '#ff9a3c', 0.38, seed, 2);
+    } else {
+      pushRing(point.x, point.y, 12, 46, palette.hot, 0.32, 2);
+      burst(point.x, point.y, 6, 60, 0, false, palette.hot, 0.28, seed, 2);
+    }
+  }
+
+  function spawnEliteDrop(desc, seed) {
+    const point = visualPoint(desc) || { x: ARENA.width / 2, y: 220 };
+    pushRing(point.x, point.y, 16, 76, '#ffe45c', 0.52, 2);
+    pushRing(point.x, point.y, 8, 48, '#ffffff', 0.42, 2);
+    pushFlash(point.x, point.y, 0.38);
+    burst(point.x, point.y, 14, 96, -18, false, '#ffe45c', 0.48, seed, 2);
+  }
+
+  function spawnWallSkill(desc, seed) {
+    const x = desc.x != null ? desc.x : ARENA.width / 2;
+    const y = desc.y != null ? desc.y : (ARENA.fenceY - 8);
+    const id = desc.wallSkillId;
+    if (id === 'shockwave') {
+      spawnFenceSurge(desc, seed);
+    } else if (id === 'fire_moat') {
+      pushParticle({ kind: 'glowline', y: ARENA.fenceY - 12, color: PALETTES.fire.hot, broken: false, life: 0.5, maxLife: 0.5, motionOnly: false });
+      burst(x, y - 6, 10, 74, -30, true, PALETTES.fire.hot, 0.38, seed, 2);
+    } else if (id === 'repair_drone') {
+      pushRing(x, y, 12, 42, PALETTES.heal.hot, 0.38, 2);
+      burst(x, y, 6, 46, -24, true, PALETTES.heal.hot, 0.36, seed, 2);
+    } else if (id === 'electric_fence') {
+      pushParticle({ kind: 'glowline', y: ARENA.fenceY - 14, color: '#ffe85c', broken: false, life: 0.36, maxLife: 0.36, motionOnly: false });
+      burst(x, y - 4, 7, 68, 0, false, '#8cf4ff', 0.28, seed, 2);
+    } else if (id === 'warp_counter') {
+      pushRing(x, y - 10, 14, 52, '#d678ff', 0.38, 2);
+    } else {
+      pushRing(x, y, 12, 46, PALETTES.aegis.hot, 0.34, 2);
     }
   }
 
@@ -1061,11 +2140,11 @@ export function createEffects() {
     } else {
       if (desc.splash > 0) pushRing(point.x, point.y, desc.splash, 10, palette.mid, 0.28, 2);
       pushImpact(point.x, point.y, desc.crit ? 6 : 4, palette, desc.crit, desc.crit ? 0.28 : 0.2);
-      if (desc.points.length && (desc.behavior === 'lightning' || desc.chain > 0)) {
+      if (desc.points.length && (desc.behavior === 'lightning' || desc.behavior === 'electric' || desc.chain > 0)) {
         const hops = Math.min(desc.points.length, desc.chain > 0 ? desc.chain : 1, 3);
         for (let i = 0; i < hops; i++) {
           const hop = desc.points[i];
-          pushArc(point.x, point.y, hop.x, hop.y, palette.core, 0.12, desc.behavior === 'lightning' ? 10 : 4, seed + i * 9);
+          pushArc(point.x, point.y, hop.x, hop.y, palette.core, 0.12, 10, seed + i * 9);
         }
       }
     }
@@ -1075,11 +2154,9 @@ export function createEffects() {
     }
     if (desc.reaction === 'steam') {
       pushRing(point.x, point.y, 14, 42, PALETTES.steam.hot, 0.36, 2);
-      pushRing(point.x, point.y, 8, 28, PALETTES.steam.mid, 0.28, 1);
       burst(point.x, point.y, 7, 46, -42, true, PALETTES.steam.hot, 0.34, seed + 11, 2);
     } else if (desc.reaction === 'catalyst') {
       pushRing(point.x, point.y, 12, 46, PALETTES.catalyst.hot, 0.36, 2);
-      pushPlus(point.x, point.y, 5, PALETTES.catalyst.hot, '#ffffff', 0.26);
       burst(point.x, point.y, 7, 64, 0, false, PALETTES.catalyst.mid, 0.3, seed + 13, 2);
     }
     showNumber(desc, point.x, point.y, seed, palette);
@@ -1090,6 +2167,19 @@ export function createEffects() {
     const point = visualPoint(desc);
     if (!point) return;
     const palette = paletteFor(desc.element, desc.behavior);
+    if (desc.isBoss) {
+      pushRing(point.x, point.y, 18, 92, '#ffe45c', 0.56, 2);
+      pushRing(point.x, point.y, 10, 62, '#ff5c44', 0.44, 2);
+      pushFlash(point.x, point.y, 0.42);
+      burst(point.x, point.y, 18, 110, 20, false, '#ffe45c', 0.52, seed, 2);
+      return;
+    }
+    if (desc.isElite) {
+      pushRing(point.x, point.y, 12, 64, '#ffe45c', 0.42, 2);
+      pushFlash(point.x, point.y, 0.3);
+      burst(point.x, point.y, 12, 82, 26, false, '#ffe45c', 0.4, seed, 2);
+      return;
+    }
     pushRing(point.x, point.y, 8, 40, PALETTES.kill.hot, 0.32);
     pushPlus(point.x, point.y, 3, PALETTES.kill.core, palette.hot, 0.2);
     burst(point.x, point.y, 8, 58, 40, false, PALETTES.kill.mid, 0.34, seed, 2);
@@ -1099,10 +2189,18 @@ export function createEffects() {
   function spawnFence(desc, seed) {
     const x = desc.x != null ? desc.x : (desc.position ? desc.position.x : ARENA.width / 2);
     const y = ARENA.fenceY;
+    if (desc.blockedByImmunity || desc.blockedByShield) {
+      spawnWallImmune(desc, seed);
+      return;
+    }
+    if (desc.deflected) {
+      pushRing(x, y - 6, 10, 44, '#ffd45c', 0.28, 2);
+      pushStreak(x, y - 6, 0, -1, 14, PALETTES.draft, true, 0.22);
+      return;
+    }
     const damage = desc.damage != null && desc.damage > 0 ? desc.damage : 0;
     pushNotch(x, y, damage >= 12, 0.46);
-    const text = formatDamage(damage);
-    if (text) pushFloater(x, y, text, '#ffb4a8', 2, false, 'fence', 0.52, seed);
+    if (damage > 0) pushFloater(x, y, damage, '#ffb4a8', 2, false, 'fence', 0.52, seed);
   }
 
   function spawnMerge(desc, seed) {
@@ -1117,19 +2215,12 @@ export function createEffects() {
       const angle = rand01(seed + i * 11) * Math.PI * 2;
       pushParticle({
         kind: 'orbit',
-        cx: point.x,
-        cy: point.y,
-        angle,
+        cx: point.x, cy: point.y, angle,
         radius: 12 + rand01(seed + i * 7) * 10,
         spin: (rand01(seed + i) < 0.5 ? -1 : 1) * (5 + rand01(seed + i * 3) * 3),
-        radial: -26,
-        x: point.x,
-        y: point.y,
-        size: 2,
+        radial: -26, x: point.x, y: point.y, size: 2,
         color: i % 2 ? palette.hot : palette.core,
-        life: 0.48,
-        maxLife: 0.48,
-        motionOnly: true,
+        life: 0.48, maxLife: 0.48, motionOnly: true,
       });
     }
     if (desc.rank != null) pushPips(point.x, point.y - 16, desc.rank, palette.hot, 0.62);
@@ -1152,16 +2243,11 @@ export function createEffects() {
     for (let i = 0; i < 8; i++) {
       const x = 28 + rand01(seed + i * 17) * (ARENA.width - 56);
       pushParticle({
-        kind: 'mote',
-        x,
-        y: ARENA.fenceY - rand01(seed + i) * 16,
+        kind: 'mote', x, y: ARENA.fenceY - rand01(seed + i) * 16,
         vx: (rand01(seed + i * 5) - 0.5) * 14,
         vy: -(18 + rand01(seed + i * 9) * 28),
-        size: 2,
-        color: i % 2 ? PALETTES.victory.core : PALETTES.victory.hot,
-        life: 0.62,
-        maxLife: 0.62,
-        motionOnly: true,
+        size: 2, color: i % 2 ? PALETTES.victory.core : PALETTES.victory.hot,
+        life: 0.62, maxLife: 0.62, motionOnly: true,
       });
     }
   }
@@ -1201,14 +2287,12 @@ export function createEffects() {
     return { x, y };
   }
 
-  // Short shaft pointing down. Reduced motion keeps the usual short impact.
   function spawnLeap(desc) {
     const point = tellPoint(desc);
     if (!point) return;
     pushStreak(point.x, point.y, 0, 1, 6, LEAP_INK, false, 0.16);
   }
 
-  // One still chip, plus two scraps that reduced motion drops.
   function spawnSplit(desc, seed) {
     const point = tellPoint(desc);
     if (!point) return;
@@ -1219,30 +2303,17 @@ export function createEffects() {
     }
   }
 
-  // One mote rising a short way. Reduced motion keeps a still mark at the origin.
   function spawnMend(desc) {
     const point = tellPoint(desc);
     if (!point) return;
     pushParticle({
-      kind: 'mote',
-      x: point.x,
-      y: point.y,
-      vx: 0,
-      vy: -18,
-      size: 2,
-      color: PALETTES.heal.hot,
-      life: 0.26,
-      maxLife: 0.26,
-      motionOnly: true,
-      markWhenReduced: true,
-      markX: point.x,
-      markY: point.y,
-      shaft: PALETTES.heal.hot,
-      core: PALETTES.heal.core,
+      kind: 'mote', x: point.x, y: point.y, vx: 0, vy: -18, size: 2,
+      color: PALETTES.heal.hot, life: 0.26, maxLife: 0.26,
+      motionOnly: true, markWhenReduced: true, markX: point.x, markY: point.y,
+      shaft: PALETTES.heal.hot, core: PALETTES.heal.core,
     });
   }
 
-  // Thin ring, held faint so it does not read as a kill or a hit.
   function spawnPhase(desc) {
     const point = tellPoint(desc);
     if (!point) return;
@@ -1263,22 +2334,16 @@ export function createEffects() {
     pushParticle({ kind: 'glowline', y: y - 4, color: PALETTES.surge.hot, broken: false, life: 0.65, maxLife: 0.65, motionOnly: false });
     pushParticle({ kind: 'glowline', y: y - 8, color: PALETTES.draft.hot, broken: false, life: 0.48, maxLife: 0.48, motionOnly: false });
     for (let i = 0; i < 4; i++) {
-      const rx = 54 + i * 84;
-      pushRing(rx, y - 6, 12, 85, i % 2 ? PALETTES.surge.hot : PALETTES.draft.hot, 0.48, 2);
+      pushRing(54 + i * 84, y - 6, 12, 85, i % 2 ? PALETTES.surge.hot : PALETTES.draft.hot, 0.48, 2);
     }
     for (let i = 0; i < 14; i++) {
       const sx = 24 + rand01(seed + i * 17) * (ARENA.width - 48);
       pushParticle({
-        kind: 'mote',
-        x: sx,
-        y: y - 4,
+        kind: 'mote', x: sx, y: y - 4,
         vx: (rand01(seed + i * 7) - 0.5) * 28,
         vy: -(85 + rand01(seed + i * 11) * 95),
-        size: 2,
-        color: i % 2 ? PALETTES.surge.core : PALETTES.draft.hot,
-        life: 0.46,
-        maxLife: 0.46,
-        motionOnly: true,
+        size: 2, color: i % 2 ? PALETTES.surge.core : PALETTES.draft.hot,
+        life: 0.46, maxLife: 0.46, motionOnly: true,
       });
     }
   }
@@ -1291,7 +2356,6 @@ export function createEffects() {
     pushRing(point.x, point.y, Math.round(r * 0.25), r * 1.1, PALETTES.poison.hot, 0.32, 1);
     pushFlash(point.x, point.y, 0.26);
     burst(point.x, point.y, 10, 82, 30, false, PALETTES.fire.mid, 0.36, seed, 2);
-    burst(point.x, point.y, 6, 62, 18, false, PALETTES.poison.hot, 0.34, seed + 23, 2);
   }
 
   function spawnCloudSpawn(desc) {
@@ -1315,7 +2379,6 @@ export function createEffects() {
     pushRing(point.x, point.y, Math.round(r * 0.25), r * 1.15, PALETTES.napalm.mid, 0.36, 2);
     pushFlash(point.x, point.y, 0.32);
     burst(point.x, point.y, 12, 92, -32, true, PALETTES.napalm.hot, 0.42, seed, 2);
-    burst(point.x, point.y, 6, 68, 22, false, PALETTES.napalm.mid, 0.34, seed + 17, 2);
   }
 
   function spawnArmoredCar(desc, seed) {
@@ -1342,12 +2405,9 @@ export function createEffects() {
   }
 
   function spawnEmStrike(desc, seed) {
-    const points = desc.points && desc.points.length
-      ? desc.points
-      : (desc.position ? [desc.position] : []);
+    const points = desc.points && desc.points.length ? desc.points : (desc.position ? [desc.position] : []);
     if (!points.length) return;
     const first = points[0];
-    // Jagged sky-to-ground lightning bolt descending onto the first zombie
     pushArc(first.x + ((seed & 7) - 3) * 4, 4, first.x, first.y, '#ffffff', 0.28, 16, seed);
     pushArc(first.x + ((seed & 7) - 3) * 4 + 2, 4, first.x, first.y, PALETTES.orbital.hot, 0.24, 14, seed + 5);
     pushRing(first.x, first.y, 12, 48, PALETTES.orbital.hot, 0.34, 2);
@@ -1391,8 +2451,12 @@ export function createEffects() {
     switch (desc.type) {
       case 'shot': spawnShot(desc, seed); break;
       case 'hit': spawnHit(desc, seed); break;
+      case 'popup': spawnPopup(desc, seed); break;
+      case 'skill_cast': spawnSkillCast(desc, seed); break;
       case 'kill': spawnKill(desc, seed); break;
+      case 'elite_drop': spawnEliteDrop(desc, seed); break;
       case 'fence_hit': spawnFence(desc, seed); break;
+      case 'wall_skill': spawnWallSkill(desc, seed); break;
       case 'upgrade_tower': spawnMerge(desc, seed); break;
       case 'draft': spawnDraft(desc); break;
       case 'victory': spawnVictory(desc, seed); break;
@@ -1489,7 +2553,6 @@ export function createEffects() {
   function update(dt) {
     if (!Number.isFinite(dt) || dt <= 0) return;
     if (particles.length + floaters.length + rings.length === 0) return;
-    // A stalled tab should drop leftover flashes instead of replaying them.
     if (dt >= 1.25) {
       clear();
       return;
@@ -1504,22 +2567,18 @@ export function createEffects() {
     }
   }
 
-  function isRich(ctx) {
-    return typeof ctx.beginPath === 'function' && typeof ctx.arc === 'function' && typeof ctx.stroke === 'function';
-  }
-
   function drawPixelRing(ctx, x, y, radius, color, alpha, weight) {
     if (!(radius > 0) || alpha < 0.02) return;
     if (isRich(ctx)) {
       ctx.save();
       ctx.globalAlpha = alpha * 0.35;
       ctx.strokeStyle = color;
-      ctx.lineWidth = (weight > 1 ? 4.2 : 2.6);
+      ctx.lineWidth = weight > 1 ? 4.2 : 2.6;
       ctx.beginPath();
       ctx.arc(x, y, radius, 0, Math.PI * 2);
       ctx.stroke();
       ctx.globalAlpha = alpha;
-      ctx.lineWidth = (weight > 1 ? 2.2 : 1.4);
+      ctx.lineWidth = weight > 1 ? 2.2 : 1.4;
       ctx.beginPath();
       ctx.arc(x, y, radius, 0, Math.PI * 2);
       ctx.stroke();
@@ -1583,10 +2642,6 @@ export function createEffects() {
     for (let i = 0; i <= len - 3; i++) ctx.fillRect(ox + ux * i, oy + uy * i, 1, 1);
     ctx.fillStyle = particle.head;
     for (let i = Math.max(0, len - 2); i <= len; i++) ctx.fillRect(ox + ux * i, oy + uy * i, 1, 1);
-    const bx = ox + ux * (len - 2);
-    const by = oy + uy * (len - 2);
-    ctx.fillRect(bx + px * 2, by + py * 2, 1, 1);
-    ctx.fillRect(bx - px * 2, by - py * 2, 1, 1);
   }
 
   function drawNeedle(ctx, particle, alpha) {
@@ -1617,19 +2672,11 @@ export function createEffects() {
     }
     const ox = Math.round(particle.x);
     const oy = Math.round(particle.y);
-    const px = -uy;
-    const py = ux;
-    const back = 5;
     ctx.globalAlpha = alpha;
     ctx.fillStyle = particle.shaft;
-    for (let i = -back; i <= len - 2; i++) ctx.fillRect(ox + ux * i, oy + uy * i, 1, 1);
+    for (let i = -5; i <= len - 2; i++) ctx.fillRect(ox + ux * i, oy + uy * i, 1, 1);
     ctx.fillStyle = particle.head;
     ctx.fillRect(ox + ux * len, oy + uy * len, 1, 1);
-    ctx.fillRect(ox + ux * (len - 1) + px, oy + uy * (len - 1) + py, 1, 1);
-    ctx.fillRect(ox + ux * (len - 1) - px, oy + uy * (len - 1) - py, 1, 1);
-    ctx.fillStyle = particle.edge;
-    ctx.fillRect(ox - ux * back + px, oy - uy * back + py, 1, 1);
-    ctx.fillRect(ox - ux * back - px, oy - uy * back - py, 1, 1);
   }
 
   function drawBurst(ctx, particle, alpha) {
@@ -1658,278 +2705,11 @@ export function createEffects() {
     const cx = Math.round(particle.x);
     const cy = Math.round(particle.y);
     ctx.globalAlpha = alpha;
-    ctx.fillStyle = particle.edge || particle.color;
+    ctx.fillStyle = particle.color;
     for (let i = 0; i < 12; i++) {
       const angle = (i / 12) * Math.PI * 2;
       ctx.fillRect(Math.round(cx + Math.cos(angle) * radius), Math.round(cy + Math.sin(angle) * radius), 1, 1);
     }
-    ctx.fillStyle = particle.color;
-    const inner = Math.max(3, radius - 3);
-    for (let i = 0; i < 8; i++) {
-      const angle = (i / 8) * Math.PI * 2 + 0.4;
-      ctx.fillRect(Math.round(cx + Math.cos(angle) * inner), Math.round(cy + Math.sin(angle) * inner), 1, 1);
-    }
-    ctx.fillStyle = particle.core || particle.color;
-    ctx.fillRect(cx, cy - radius - 2, 1, 2);
-    ctx.fillRect(cx, cy + radius + 1, 1, 2);
-    ctx.fillRect(cx - radius - 2, cy, 2, 1);
-    ctx.fillRect(cx + radius + 1, cy, 2, 1);
-  }
-
-  function drawJump(ctx, particle, alpha) {
-    if (alpha < 0.02 || !particle.points || particle.points.length < 2) return;
-    if (isRich(ctx)) {
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(particle.points[0].x, particle.points[0].y);
-      for (let i = 1; i < particle.points.length; i++) {
-        ctx.lineTo(particle.points[i].x, particle.points[i].y);
-      }
-      ctx.globalAlpha = alpha * 0.45;
-      ctx.strokeStyle = particle.edge || '#58b8ff';
-      ctx.lineWidth = 5.0;
-      ctx.stroke();
-      ctx.globalAlpha = alpha * 0.92;
-      ctx.strokeStyle = particle.color || '#a6e4ff';
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
-      ctx.globalAlpha = alpha;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.1;
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = particle.color;
-    for (let i = 1; i < particle.points.length; i++) {
-      const a = particle.points[i - 1];
-      const b = particle.points[i];
-      drawSegment(ctx, a.x, a.y, b.x, b.y);
-    }
-    if (particle.points.length >= 3) {
-      const a = particle.points[1];
-      const b = particle.points[2];
-      ctx.fillStyle = particle.edge || particle.color;
-      drawSegment(ctx, a.x + 1, a.y, b.x + 1, b.y - 1);
-    }
-  }
-
-  function drawDiamond(ctx, cx, cy, radius) {
-    const reach = radius | 0;
-    for (let dx = -reach; dx <= reach; dx++) {
-      const dy = reach - Math.abs(dx);
-      ctx.fillRect(cx + dx, cy - dy, 1, 1);
-      if (dy) ctx.fillRect(cx + dx, cy + dy, 1, 1);
-    }
-  }
-
-  function drawFlash(ctx, particle, alpha) {
-    if (alpha < 0.02) return;
-    if (isRich(ctx)) {
-      const cx = particle.x;
-      const cy = particle.y;
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.globalAlpha = alpha;
-      // 4-point blazing cartoon golden crit star
-      ctx.beginPath();
-      const spikes = 4;
-      for (let i = 0; i < spikes * 2; i++) {
-        const r = i % 2 === 0 ? 12 : 4.2;
-        const a = (i * Math.PI) / spikes;
-        const px = Math.cos(a) * r;
-        const py = Math.sin(a) * r;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fillStyle = '#ffe56a';
-      ctx.fill();
-      ctx.strokeStyle = '#5c340e';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      return;
-    }
-    const cx = Math.round(particle.x);
-    const cy = Math.round(particle.y);
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = '#3a2410';
-    drawDiamond(ctx, cx, cy, 8);
-    ctx.fillStyle = '#ffe56a';
-    drawDiamond(ctx, cx, cy, 6);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(cx - 3, cy, 7, 1);
-    ctx.fillRect(cx, cy - 3, 1, 7);
-    ctx.fillRect(cx - 1, cy - 1, 3, 3);
-    ctx.fillRect(cx - 11, cy, 2, 1);
-    ctx.fillRect(cx + 10, cy, 2, 1);
-    ctx.fillRect(cx, cy - 11, 1, 2);
-    ctx.fillRect(cx, cy + 10, 1, 2);
-  }
-
-  function drawImpact(ctx, particle, alpha, short) {
-    if (alpha < 0.02) return;
-    let arm = Math.max(3, particle.arm | 0);
-    if (short) arm = particle.crit ? 4 : 3;
-    if (isRich(ctx)) {
-      const cx = particle.x;
-      const cy = particle.y;
-      const spikes = short ? 4 : 6;
-      const outer = arm + 2.5;
-      const inner = Math.max(2.2, outer * 0.42);
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.globalAlpha = alpha;
-      ctx.beginPath();
-      for (let i = 0; i < spikes * 2; i++) {
-        const r = i % 2 === 0 ? outer : inner;
-        const a = (i * Math.PI) / spikes;
-        const px = Math.cos(a) * r;
-        const py = Math.sin(a) * r;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fillStyle = short && particle.crit ? '#ffe56a' : particle.color;
-      ctx.fill();
-      ctx.strokeStyle = '#140e0c';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      ctx.fillStyle = particle.core || '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, Math.max(1.5, inner * 0.6), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      return;
-    }
-    const cx = Math.round(particle.x);
-    const cy = Math.round(particle.y);
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = '#140e0c';
-    ctx.fillRect(cx - arm, cy - 1, arm * 2 + 1, 3);
-    ctx.fillRect(cx - 1, cy - arm, 3, arm * 2 + 1);
-    ctx.fillStyle = short && particle.crit ? '#ffe56a' : particle.color;
-    ctx.fillRect(cx - arm, cy, arm * 2 + 1, 1);
-    ctx.fillRect(cx, cy - arm, 1, arm * 2 + 1);
-    if (!short) {
-      for (let i = 2; i < arm; i++) {
-        ctx.fillRect(cx + i, cy + i, 1, 1);
-        ctx.fillRect(cx - i, cy + i, 1, 1);
-        ctx.fillRect(cx + i, cy - i, 1, 1);
-        ctx.fillRect(cx - i, cy - i, 1, 1);
-      }
-    }
-    ctx.fillStyle = particle.core || particle.color;
-    ctx.fillRect(cx - 1, cy - 1, 3, 3);
-    if (particle.crit) {
-      ctx.fillStyle = '#ffe56a';
-      ctx.fillRect(cx - arm, cy, 1, 1);
-      ctx.fillRect(cx + arm, cy, 1, 1);
-      ctx.fillRect(cx, cy - arm, 1, 1);
-      ctx.fillRect(cx, cy + arm, 1, 1);
-    }
-  }
-
-  function drawNotch(ctx, particle, alpha) {
-    if (alpha < 0.02) return;
-    if (isRich(ctx)) {
-      const cx = particle.x;
-      const y = particle.y;
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = '#ff5a3c';
-      ctx.beginPath();
-      ctx.arc(cx, y, particle.heavy ? 8 : 5.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#fff2dd';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-    const cx = Math.round(particle.x);
-    const y = Math.round(particle.y);
-    const heavy = particle.heavy ? 1 : 0;
-    const wing = 4 + heavy;
-    const gap = 2 + heavy;
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = '#1a100c';
-    ctx.fillRect(cx - gap, y - 2, gap * 2, 5);
-    ctx.fillStyle = '#fff2dd';
-    ctx.fillRect(cx - wing - gap, y - 2, wing, 2);
-    ctx.fillRect(cx + gap, y - 2, wing, 2);
-    ctx.fillStyle = '#e7c89a';
-    ctx.fillRect(cx - wing - gap, y, wing, 1);
-    ctx.fillRect(cx + gap, y, wing, 1);
-    ctx.fillStyle = '#ff5a3c';
-    ctx.fillRect(cx - 1, y - 8, 2, 6);
-    ctx.fillStyle = '#fff2dd';
-    ctx.fillRect(cx - 1, y - 8, 2, 1);
-    ctx.fillStyle = '#c4543c';
-    ctx.fillRect(cx - 2 - heavy, y + 3, 1, 2);
-    ctx.fillRect(cx + 1 + heavy, y + 3, 1, 2);
-    ctx.fillStyle = '#e7c89a';
-    ctx.fillRect(cx - 3 - heavy, y + 5, 1, 1);
-    ctx.fillRect(cx + 2 + heavy, y + 5, 1, 1);
-  }
-
-  function drawPlus(ctx, x, y, arm, color, core, alpha) {
-    if (alpha < 0.02) return;
-    if (isRich(ctx)) {
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2.2;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(x - arm, y);
-      ctx.lineTo(x + arm, y);
-      ctx.moveTo(x, y - arm);
-      ctx.lineTo(x, y + arm);
-      ctx.stroke();
-      ctx.fillStyle = core || '#ffffff';
-      ctx.beginPath();
-      ctx.arc(x, y, 1.4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      return;
-    }
-    const cx = Math.round(x);
-    const cy = Math.round(y);
-    const reach = Math.max(1, arm | 0);
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = color;
-    ctx.fillRect(cx - reach, cy, reach * 2 + 1, 1);
-    ctx.fillRect(cx, cy - reach, 1, reach * 2 + 1);
-    ctx.fillStyle = core || color;
-    ctx.fillRect(cx, cy, 1, 1);
-  }
-
-  function drawDot(ctx, particle, alpha) {
-    if (alpha < 0.02 || !Number.isFinite(particle.x) || !Number.isFinite(particle.y)) return;
-    const size = particle.life < particle.maxLife * 0.35 ? 1.2 : (particle.size || 2.2);
-    if (isRich(ctx)) {
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = particle.color;
-      ctx.beginPath();
-      ctx.arc(particle.x, particle.y, Math.max(1, size * 0.68), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      return;
-    }
-    const s = Math.max(1, Math.round(size));
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = particle.color;
-    ctx.fillRect(Math.round(particle.x - s / 2), Math.round(particle.y - s / 2), s, s);
   }
 
   function drawSegment(ctx, x0, y0, x1, y1) {
@@ -1953,6 +2733,194 @@ export function createEffects() {
     }
   }
 
+  function drawJump(ctx, particle, alpha) {
+    if (alpha < 0.02 || !particle.points || particle.points.length < 2) return;
+    if (isRich(ctx)) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(particle.points[0].x, particle.points[0].y);
+      for (let i = 1; i < particle.points.length; i++) ctx.lineTo(particle.points[i].x, particle.points[i].y);
+      ctx.globalAlpha = alpha * 0.45;
+      ctx.strokeStyle = particle.edge || '#58b8ff';
+      ctx.lineWidth = 5.0;
+      ctx.stroke();
+      ctx.globalAlpha = alpha * 0.92;
+      ctx.strokeStyle = particle.color || '#a6e4ff';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = particle.color;
+    for (let i = 1; i < particle.points.length; i++) {
+      drawSegment(ctx, particle.points[i - 1].x, particle.points[i - 1].y, particle.points[i].x, particle.points[i].y);
+    }
+  }
+
+  function drawDiamond(ctx, cx, cy, radius) {
+    const reach = radius | 0;
+    for (let dx = -reach; dx <= reach; dx++) {
+      const dy = reach - Math.abs(dx);
+      ctx.fillRect(cx + dx, cy - dy, 1, 1);
+      if (dy) ctx.fillRect(cx + dx, cy + dy, 1, 1);
+    }
+  }
+
+  function drawFlash(ctx, particle, alpha) {
+    if (alpha < 0.02) return;
+    if (isRich(ctx)) {
+      ctx.save();
+      ctx.translate(particle.x, particle.y);
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const r = i % 2 === 0 ? 12 : 4.2;
+        const a = (i * Math.PI) / 4;
+        if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#ffe56a';
+      ctx.fill();
+      ctx.strokeStyle = '#5c340e';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    const cx = Math.round(particle.x);
+    const cy = Math.round(particle.y);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#3a2410';
+    drawDiamond(ctx, cx, cy, 8);
+    ctx.fillStyle = '#ffe56a';
+    drawDiamond(ctx, cx, cy, 6);
+  }
+
+  function drawImpact(ctx, particle, alpha, short) {
+    if (alpha < 0.02) return;
+    let arm = Math.max(3, particle.arm | 0);
+    if (short) arm = particle.crit ? 4 : 3;
+    if (isRich(ctx)) {
+      const spikes = short ? 4 : 6;
+      const outer = arm + 2.5;
+      const inner = Math.max(2.2, outer * 0.42);
+      ctx.save();
+      ctx.translate(particle.x, particle.y);
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      for (let i = 0; i < spikes * 2; i++) {
+        const r = i % 2 === 0 ? outer : inner;
+        const a = (i * Math.PI) / spikes;
+        if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fillStyle = short && particle.crit ? '#ffe56a' : particle.color;
+      ctx.fill();
+      ctx.strokeStyle = '#140e0c';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = particle.core || '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(1.5, inner * 0.6), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    const cx = Math.round(particle.x);
+    const cy = Math.round(particle.y);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#140e0c';
+    ctx.fillRect(cx - arm, cy - 1, arm * 2 + 1, 3);
+    ctx.fillRect(cx - 1, cy - arm, 3, arm * 2 + 1);
+    ctx.fillStyle = short && particle.crit ? '#ffe56a' : particle.color;
+    ctx.fillRect(cx - arm, cy, arm * 2 + 1, 1);
+    ctx.fillRect(cx, cy - arm, 1, arm * 2 + 1);
+    ctx.fillStyle = particle.core || particle.color;
+    ctx.fillRect(cx - 1, cy - 1, 3, 3);
+  }
+
+  function drawNotch(ctx, particle, alpha) {
+    if (alpha < 0.02) return;
+    if (isRich(ctx)) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = '#ff5a3c';
+      ctx.beginPath();
+      ctx.arc(particle.x, particle.y, particle.heavy ? 8 : 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff2dd';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+    const cx = Math.round(particle.x);
+    const y = Math.round(particle.y);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#ff5a3c';
+    ctx.fillRect(cx - 2, y - 4, 4, 6);
+  }
+
+  function drawPlus(ctx, x, y, arm, color, core, alpha) {
+    if (alpha < 0.02) return;
+    if (isRich(ctx)) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x - arm, y); ctx.lineTo(x + arm, y);
+      ctx.moveTo(x, y - arm); ctx.lineTo(x, y + arm);
+      ctx.stroke();
+      ctx.fillStyle = core || '#ffffff';
+      ctx.beginPath();
+      ctx.arc(x, y, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    const cx = Math.round(x);
+    const cy = Math.round(y);
+    const reach = Math.max(1, arm | 0);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+    ctx.fillRect(cx - reach, cy, reach * 2 + 1, 1);
+    ctx.fillRect(cx, cy - reach, 1, reach * 2 + 1);
+  }
+
+  function drawDot(ctx, particle, alpha) {
+    if (alpha < 0.02 || !Number.isFinite(particle.x) || !Number.isFinite(particle.y)) return;
+    const size = particle.life < particle.maxLife * 0.35 ? 1.2 : (particle.size || 2.2);
+    if (isRich(ctx)) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = particle.color;
+      ctx.beginPath();
+      ctx.arc(particle.x, particle.y, Math.max(1, size * 0.68), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    const s = Math.max(1, Math.round(size));
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = particle.color;
+    ctx.fillRect(Math.round(particle.x - s / 2), Math.round(particle.y - s / 2), s, s);
+  }
+
   function drawArc(ctx, particle, alpha) {
     if (alpha < 0.02 || !particle.points || particle.points.length < 2) return;
     if (isRich(ctx)) {
@@ -1961,9 +2929,7 @@ export function createEffects() {
       ctx.lineJoin = 'round';
       ctx.beginPath();
       ctx.moveTo(particle.points[0].x, particle.points[0].y);
-      for (let i = 1; i < particle.points.length; i++) {
-        ctx.lineTo(particle.points[i].x, particle.points[i].y);
-      }
+      for (let i = 1; i < particle.points.length; i++) ctx.lineTo(particle.points[i].x, particle.points[i].y);
       ctx.globalAlpha = alpha * 0.45;
       ctx.strokeStyle = particle.color;
       ctx.lineWidth = 4.6;
@@ -1978,9 +2944,7 @@ export function createEffects() {
     ctx.globalAlpha = alpha;
     ctx.fillStyle = particle.color;
     for (let i = 1; i < particle.points.length; i++) {
-      const a = particle.points[i - 1];
-      const b = particle.points[i];
-      drawSegment(ctx, a.x, a.y, b.x, b.y);
+      drawSegment(ctx, particle.points[i - 1].x, particle.points[i - 1].y, particle.points[i].x, particle.points[i].y);
     }
   }
 
@@ -2005,8 +2969,7 @@ export function createEffects() {
     ctx.globalAlpha = alpha;
     ctx.fillStyle = particle.color;
     for (let i = 0; i < particle.length; i += 2) {
-      const drop = i % 4 === 0 ? 1 : 0;
-      ctx.fillRect(start + i, y + drop, 2, 1);
+      ctx.fillRect(start + i, y + (i % 4 === 0 ? 1 : 0), 2, 1);
     }
   }
 
@@ -2029,23 +2992,35 @@ export function createEffects() {
     const y = Math.round(particle.y);
     for (let x = 8; x < ARENA.width - 8; x += 3) {
       if (particle.broken && x % 9 === 0) continue;
-      const jag = particle.broken && x % 12 < 4 ? 1 : 0;
-      ctx.fillRect(x, y + jag, 2, 1);
+      ctx.fillRect(x, y, 2, 1);
     }
   }
 
-  function drawText(ctx, text, x, y, color, scale, alpha, pop = 1) {
+  function floaterDisplayText(floater, lang) {
+    if (floater.isPopup) {
+      const style = POPUP_STYLES[floater.popupTag];
+      if (!style) return floater.popupTag.toUpperCase();
+      return lang === 'zh' ? style.zh : style.en;
+    }
+    const base = formatDamageNumber(floater.amount, lang);
+    if (!base) return '';
+    if (floater.channel === 'heal' || floater.channel === 'energy') return `+${base}`;
+    if (floater.crit) return `${base}!`;
+    return base;
+  }
+
+  function drawText(ctx, text, x, y, color, scale, alpha, pop = 1, isPopup = false) {
     if (!text || alpha < 0.02) return;
     if (typeof ctx.fillText === 'function' && typeof ctx.strokeText === 'function') {
-      const isCritNum = (scale || 1) >= 2;
-      const fontSize = Math.round((isCritNum ? 13 : 10) * pop);
+      const basePx = isPopup ? (scale >= 2.8 ? 14 : scale >= 2.3 ? 12 : 10.5) : (scale >= 2.8 ? 14 : scale >= 2.3 ? 12 : scale <= 1.7 ? 9 : 10.5);
+      const fontSize = Math.round(basePx * pop);
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.font = `900 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif`;
+      ctx.font = `900 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
-      ctx.lineWidth = isCritNum ? 3.2 : 2.5;
+      ctx.lineWidth = scale >= 2.5 ? 3.5 : 2.6;
       ctx.strokeStyle = '#11161b';
       ctx.strokeText(text, x, y);
       ctx.fillStyle = color;
@@ -2053,7 +3028,7 @@ export function createEffects() {
       ctx.restore();
       return;
     }
-    const size = Math.max(1, scale | 0);
+    const size = Math.max(1, Math.round(scale) | 0);
     const advance = 3 * size + size;
     const origin = Math.round(x - (text.length * advance - size) / 2);
     const top = Math.round(y);
@@ -2081,13 +3056,14 @@ export function createEffects() {
     blit(0, 0);
   }
 
-  function drawFloater(ctx, floater, reduced) {
+  function drawFloater(ctx, floater, reduced, lang) {
     const alpha = fade(floater);
     const x = reduced ? floater.originX : floater.x;
     const y = reduced ? floater.originY : floater.y;
     const age = floater.maxLife > 0 ? 1 - floater.life / floater.maxLife : 1;
-    const pop = reduced ? 1 : (age < 0.16 ? 1 + (1 - age / 0.16) * 0.32 : 1);
-    drawText(ctx, floater.text, x, y, floater.color, floater.scale, alpha, pop);
+    const pop = reduced ? 1 : (age < 0.16 ? 1 + (1 - age / 0.16) * (floater.crit || floater.isPopup ? 0.38 : 0.28) : 1);
+    const text = floaterDisplayText(floater, lang);
+    drawText(ctx, text, x, y, floater.color, floater.scale, alpha, pop, floater.isPopup);
     if (floater.execute === true && alpha >= 0.02) {
       ctx.save();
       ctx.globalAlpha = alpha;
@@ -2107,8 +3083,7 @@ export function createEffects() {
     const x = Number.isFinite(particle.markX) ? particle.markX : particle.x;
     const y = Number.isFinite(particle.markY) ? particle.markY : particle.y;
     drawImpact(ctx, {
-      x,
-      y,
+      x, y,
       arm: particle.crit ? 4 : 3,
       color: particle.crit ? '#ffe56a' : (particle.shaft || particle.color || particle.head || '#d5ddd8'),
       core: particle.crit ? '#fff6d2' : (particle.core || particle.head || '#f2f5f4'),
@@ -2137,47 +3112,26 @@ export function createEffects() {
         ctx.fillStyle = particle.color;
         ctx.fillRect(Math.round(particle.x - particle.w / 2), Math.round(particle.y - particle.h / 2), particle.w, particle.h);
         break;
-      case 'arc':
-        drawArc(ctx, particle, alpha);
-        break;
-      case 'pips':
-        drawPips(ctx, particle, alpha);
-        break;
-      case 'crack':
-        drawCrack(ctx, particle, alpha);
-        break;
-      case 'streak':
-        drawStreak(ctx, particle, alpha);
-        break;
-      case 'needle':
-        drawNeedle(ctx, particle, alpha);
-        break;
-      case 'burst':
-        drawBurst(ctx, particle, alpha);
-        break;
-      case 'jump':
-        drawJump(ctx, particle, alpha);
-        break;
-      case 'impact':
-        drawImpact(ctx, particle, alpha, reduced);
-        break;
-      case 'flash':
-        drawFlash(ctx, particle, alpha);
-        break;
-      case 'notch':
-        drawNotch(ctx, particle, alpha);
-        break;
-      case 'glowline':
-        drawGlowline(ctx, particle, alpha);
-        break;
-      default:
-        break;
+      case 'arc': drawArc(ctx, particle, alpha); break;
+      case 'pips': drawPips(ctx, particle, alpha); break;
+      case 'crack': drawCrack(ctx, particle, alpha); break;
+      case 'streak': drawStreak(ctx, particle, alpha); break;
+      case 'needle': drawNeedle(ctx, particle, alpha); break;
+      case 'burst': drawBurst(ctx, particle, alpha); break;
+      case 'jump': drawJump(ctx, particle, alpha); break;
+      case 'impact': drawImpact(ctx, particle, alpha, reduced); break;
+      case 'flash': drawFlash(ctx, particle, alpha); break;
+      case 'notch': drawNotch(ctx, particle, alpha); break;
+      case 'glowline': drawGlowline(ctx, particle, alpha); break;
+      default: break;
     }
   }
 
   function draw(ctx, options) {
     if (!ctx || typeof ctx.save !== 'function' || typeof ctx.fillRect !== 'function') return;
     const reduced = Boolean(options && options.reducedMotion);
+    const lang = options?.lang === 'zh' || options?.language === 'zh' ? 'zh'
+      : (options?.lang === 'en' || options?.language === 'en' ? 'en' : currentLang);
     ctx.save();
     try {
       try { ctx.imageSmoothingEnabled = true; } catch { /* partial mock contexts */ }
@@ -2187,7 +3141,7 @@ export function createEffects() {
         drawPixelRing(ctx, ring.x, ring.y, reduced ? ring.r0 : ring.r, ring.color, fade(ring) * veil, ring.weight);
       }
       for (let i = 0; i < particles.length; i++) drawParticle(ctx, particles[i], reduced);
-      for (let i = 0; i < floaters.length; i++) drawFloater(ctx, floaters[i], reduced);
+      for (let i = 0; i < floaters.length; i++) drawFloater(ctx, floaters[i], reduced, lang);
     } finally {
       ctx.restore();
     }
@@ -2199,5 +3153,5 @@ export function createEffects() {
     rings.length = 0;
   }
 
-  return { ingest, update, draw, clear };
+  return { ingest, update, draw, clear, setLanguage };
 }

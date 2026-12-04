@@ -1,7 +1,7 @@
 // Changing the profile language between en and zh must keep the active run.
-// Fence HP, board units (including a unit waiting to be placed), seed, and
-// elapsed simulation time stay at the live values. The live fence is marked
-// below the last saved snapshot so a reload or a fresh start cannot pass.
+// Fence HP, learned skills, draft upgrades, gun state, seed, and elapsed simulation
+// time stay at the live values. The live fence is marked below the last saved snapshot
+// so a reload or a fresh start cannot pass.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createController} from '../src/boot.js';
@@ -35,7 +35,9 @@ function marks(state) {
     time: state.time,
     fenceHp: state.fence.hp,
     units: state.slots.map(slot => unitSnapshot(slot?.unit)),
-    pending: unitSnapshot(state.pendingUnit?.unit)
+    upgrades: structuredClone(state.upgrades || {}),
+    learnedSkills: [...(state.learnedSkills || [])],
+    gunElement: state.gun?.element || 'physical',
   };
 }
 
@@ -46,7 +48,9 @@ function assertKept(state, before, label) {
   assert.equal(after.time, before.time, `${label} time`);
   assert.equal(after.fenceHp, before.fenceHp, `${label} fence hp`);
   assert.deepEqual(after.units, before.units, `${label} units`);
-  assert.deepEqual(after.pending, before.pending, `${label} pending unit`);
+  assert.deepEqual(after.upgrades, before.upgrades, `${label} upgrades`);
+  assert.deepEqual(after.learnedSkills, before.learnedSkills, `${label} learnedSkills`);
+  assert.equal(after.gunElement, before.gunElement, `${label} gunElement`);
 }
 
 function flip(api, state) {
@@ -56,11 +60,13 @@ function flip(api, state) {
   const switched = api.act('language', {value: next});
   assert.equal(switched.ok, true, switched.reason);
   assert.equal(api.getProfile().settings.language, next);
+  assert.equal(api.getProfile().language, next);
   assert.equal(api.getState(), state);
   assertKept(state, before, next);
   const back = api.act('language', {value: start});
   assert.equal(back.ok, true, back.reason);
   assert.equal(api.getProfile().settings.language, start);
+  assert.equal(api.getProfile().language, start);
   assert.equal(api.getState(), state);
   assertKept(state, before, start);
   return before;
@@ -81,8 +87,8 @@ function markFence(state, hp) {
   assert.equal(state.fence.hp, hp);
 }
 
-test('switching language during a run keeps fence HP, units, seed, and time', async () => {
-  const api = await createController({storage: memoryStorage()});
+test('switching language during a run keeps fence HP, upgrades, learned skills, seed, and time', async () => {
+  const api = await createController({storage: memoryStorage(), profile: createProfile('en')});
   assert.equal(api.getProfile().settings.language, 'en');
   assert.equal(api.act('start', {seed: 42, difficulty: 'normal', runId: 'language-switch-run'}).ok, true);
   const state = api.getState();
@@ -95,6 +101,7 @@ test('switching language during a run keeps fence HP, units, seed, and time', as
   elapse(state, 4);
   markFence(state, 543);
   flip(api, state);
+
   const beforeReject = marks(state);
   const rejected = api.act('language', {value: 'de'});
   assert.equal(rejected.ok, false);
@@ -109,13 +116,12 @@ test('switching language during a run keeps fence HP, units, seed, and time', as
   assert.equal(state.phase, 'draft');
   flip(api, state);
 
-  const choice = state.draft.options.findIndex(option => option.kind === 'hero_upgrade');
-  assert.ok(choice >= 0);
-  const picked = state.draft.options[choice];
-  assert.equal(api.act('chooseDraft', {index: choice}).ok, true);
+  const picked = state.draft.options[0];
+  assert.ok(picked && typeof picked.id === 'string');
+  assert.equal(api.act('chooseDraft', {index: 0}).ok, true);
   assert.equal(state.phase, 'playing');
   assert.equal(state.slots[2].unit, hero);
-  assert.equal(hero.upgrades[picked.upgradeId], 1);
+  assert.equal(state.upgrades[picked.id], 1);
   markFence(state, 500);
   flip(api, state);
 
@@ -129,7 +135,7 @@ test('switching language during a run keeps fence HP, units, seed, and time', as
   assert.ok(kept.time > 4);
   assert.equal(kept.units.filter(Boolean).length, 1);
   assert.equal(kept.units[2].id, hero.id);
-  assert.equal(kept.units[2].upgrades[picked.upgradeId], 1);
+  assert.equal(kept.upgrades[picked.id], 1);
 });
 
 test('a run started in zh keeps its clock, fence, units, and seed when switched to en', async () => {

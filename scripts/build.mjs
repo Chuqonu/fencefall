@@ -1313,13 +1313,23 @@ function selfTest() {
 function verifyEngineBundle(root) {
   const exists = id => diskExists(root, id);
   const graph = bundleGraph('src/engine.js', id => diskRead(root, id), exists);
+  for (const required of ['src/data/skills.js', 'src/data/meta-catalog.js', 'src/systems/skills.js']) {
+    assert(Object.prototype.hasOwnProperty.call(graph.factories, required), `bundled engine missing ${required}`);
+  }
   const js = renderRuntime(graph.factories, 'src/engine.js', {capture: true, prefix: graph.prefix});
   const ns = runCapture(js);
-  const run = ns.createRun({seed: 1, runId: 'build-check'});
+  const profile = ns.createProfile();
+  assert(profile.version === 4, 'bundled v4 profile version');
+  const run = ns.createRun({seed: 1, profile, runId: 'build-check'});
+  assert(run.version === 4, 'bundled v4 run version');
   assert(run.slots.length === 10, 'bundled createRun slot count');
   assert(run.slots.filter(slot => slot.unit).length === 1, 'bundled roster');
   assert(run.slots[2].unit.kind === 'hero', 'bundled hero slot');
-  assert(run.fence.maxHp === 600, 'bundled normal fence');
+  assert(run.fence.maxHp >= 1000, `bundled normal fence >= 1000 (got ${run.fence.maxHp})`);
+  assert(run.wave.total === 20, 'bundled 20-wave stage cadence');
+  const run200 = ns.createRun({seed: 2, profile, stageId: 'stage_200', runId: 'build-check-200'});
+  assert(run200.stageNumber === 200 && run200.stageId === 'stage_200', 'bundled 200-stage campaign');
+  assert(run200.wave.total === 20, 'bundled stage 200 wave count');
   const tick = run.tick;
   ns.advance(run, 1 / 60);
   assert(run.tick === tick + 1, 'bundled advance');
@@ -1327,9 +1337,11 @@ function verifyEngineBundle(root) {
   ns.advance(run, 1);
   assert(run.tick === tick + 1, 'bundled pause');
   ns.setSpeed(run, 3);
-  assert(run.speed === 3, 'bundled speed');
+  assert(run.speed === 3, 'bundled speed 3x');
   ns.setSpeed(run, 2);
-  assert(run.speed === 3, 'bundled rejected speed');
+  assert(run.speed === 2, 'bundled speed 2x');
+  ns.setSpeed(run, 4);
+  assert(run.speed === 2, 'bundled rejected speed');
 }
 
 function writeBuild(root, outDir) {
@@ -1386,32 +1398,47 @@ function writeBuild(root, outDir) {
   return report;
 }
 
-function execEntry(root) {
+async function execEntry(root) {
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   const built = createBundle(root, detectEntry(html, id => diskExists(root, id)), html);
   const calls = [];
   function box() {
     const target = function() { return box(); };
+    const props = Object.create(null);
     return new Proxy(target, {
       get(obj, prop) {
         if (prop === Symbol.toPrimitive) return () => 0;
         if (prop === 'then') return undefined;
         if (prop === 'hidden') return false;
         if (typeof prop === 'symbol') return undefined;
-        if (prop in obj && prop !== 'prototype') return obj[prop];
+        if (prop in props) return props[prop];
         const child = box();
-        obj[prop] = child;
+        props[prop] = child;
         return child;
       },
-      set(obj, prop, value) { obj[prop] = value; calls.push(String(prop)); return true; }
+      set(obj, prop, value) { props[prop] = value; calls.push(String(prop)); return true; }
     });
   }
-  const sandbox = {console, document: box(), performance: {now() { return 0; }}, requestAnimationFrame() { return 1; }};
+  const sandbox = {
+    console,
+    document: box(),
+    performance: {now() { return 0; }},
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+    setTimeout() { return 1; },
+    clearTimeout() {},
+    setInterval() { return 1; },
+    clearInterval() {},
+    addEventListener() {},
+    removeEventListener() {},
+    matchMedia() { return {matches: false, addEventListener() {}, removeEventListener() {}}; },
+  };
   sandbox.globalThis = sandbox;
   sandbox.window = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(built.js, sandbox, {timeout: 3000});
-  if (!calls.includes('innerHTML')) fail('--exec did not reach the scaffold boot document write');
+  await new Promise(resolve => setImmediate(resolve));
+  if (!calls.includes('innerHTML') && !calls.includes('textContent')) fail('--exec did not reach the scaffold boot document write');
   console.log('  exec: scaffold bundle ran under a DOM stand-in (not a browser)');
 }
 
@@ -1426,7 +1453,7 @@ async function main(argv) {
   const outDir = outFlag >= 0 ? path.resolve(argv[outFlag + 1] || '') : path.join(ROOT, 'dist');
   if (!outDir || outDir === path.parse(outDir).root) fail('missing --out directory');
   writeBuild(ROOT, outDir);
-  if (argv.includes('--exec')) execEntry(ROOT);
+  if (argv.includes('--exec')) await execEntry(ROOT);
 }
 
 const invoked = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

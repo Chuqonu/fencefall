@@ -1,33 +1,43 @@
 /**
- * Fencefall v5 — PvZ2-Style Illustrated Cel-Shaded SVG Icon Library.
+ * Fencefall v6 (1:1 《向僵尸开炮》) — Cel-Shaded Parametric SVG Badge Library.
  *
- * Every skill, gun mod, core gem, gear item, permanent upgrade, hero portrait,
- * and zombie codex bust is rendered as a bold-outlined, multi-tone cel-shaded
- * mobile-game badge (`viewBox="0 0 48 48"`, zero external assets).
- *
- * Deterministic `data-paths` signature per id guarantees uniqueness across the
- * entire catalog while unique per-call `<defs>` gradient IDs prevent SVG URL
- * collisions when multiple badges share the DOM.
+ * Covers every catalog asset with a provably unique geometry signature:
+ * - 14 Skills (gun + 13 active skills)
+ * - 6 Gear Slots (helmet, armor, bracer, gloves, pants, boots)
+ * - 7 Gem Rarity Cuts (gem_common .. gem_supreme)
+ * - 8 Currencies (coins, blueprints, manuals, forgingStones, washSolvent, wallMats, keys, diamonds)
+ * - 10 Bastion Wall Skills (shockwave .. warp_counter)
+ * - 6 Damage Element Badges (physical, fire, ice, electric, wind, energy) + Air/Ground layers
+ * - 30 Enemies & Bosses (18 regular + mini_rusher + 11 iconic bosses)
+ * - Hero portrait, Supply Crates, Patrol Car, and crisp UI navigation icons.
  */
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const INK = '#10161d';
+const INK = '#0e141b';
 const WHITE = '#ffffff';
 
 let gradSeq = 0;
 
 const THEMES = Object.freeze({
-  fire:     {top: '#8c2810', mid: '#48140a', bot: '#1e0806', border: '#ff8a3a', glint: '#ffd28a'},
-  frost:    {top: '#186484', mid: '#0e364c', bot: '#071a26', border: '#72e8ff', glint: '#d4faff'},
-  electric: {top: '#244888', mid: '#12244a', bot: '#081024', border: '#ffe458', glint: '#fff8b8'},
-  gold:     {top: '#784e14', mid: '#3e270a', bot: '#1a1004', border: '#f8d062', glint: '#fff2b0'},
-  crimson:  {top: '#781a2c', mid: '#3e0e18', bot: '#1c060b', border: '#ff6c74', glint: '#ffc2c8'},
-  steel:    {top: '#3a566a', mid: '#1e303d', bot: '#0e1820', border: '#92c4dc', glint: '#d8f0fc'},
-  emerald:  {top: '#186240', mid: '#0e3624', bot: '#071a12', border: '#6ee89e', glint: '#c6ffe0'},
-  toxic:    {top: '#386416', mid: '#1e380c', bot: '#0d1a06', border: '#9ef052', glint: '#e0ffa8'},
-  purple:   {top: '#542478', mid: '#2c1242', bot: '#140820', border: '#cc8aff', glint: '#ecd0ff'},
-  hero:     {top: '#285882', mid: '#14304a', bot: '#0a1826', border: '#f8d264', glint: '#fff2b8'},
-  zombie:   {top: '#2a4636', mid: '#172820', bot: '#0c1612', border: '#74ad86', glint: '#bfe6c8'},
-  boss:     {top: '#6e142c', mid: '#3a0a18', bot: '#18040b', border: '#ff6268', glint: '#ffc0c4'},
+  fire:     {top: '#962b12', mid: '#4e160a', bot: '#1e0805', border: '#ff7d34'},
+  ice:      {top: '#186a8c', mid: '#0d384f', bot: '#061a26', border: '#74e8ff'},
+  electric: {top: '#284a90', mid: '#14264e', bot: '#091126', border: '#ffe54d'},
+  wind:     {top: '#166a4c', mid: '#0c3a2a', bot: '#061a14', border: '#64eba8'},
+  energy:   {top: '#522482', mid: '#2c1248', bot: '#140822', border: '#d678ff'},
+  physical: {top: '#645032', mid: '#382c1a', bot: '#19130b', border: '#e6c278'},
+  gold:     {top: '#7e5214', mid: '#442b0a', bot: '#1d1204', border: '#f8d262'},
+  crimson:  {top: '#821a2e', mid: '#440d18', bot: '#1c050a', border: '#ff5d6e'},
+  steel:    {top: '#3e5c72', mid: '#203342', bot: '#0f1922', border: '#98cae4'},
+  emerald:  {top: '#1a6842', mid: '#0e3a24', bot: '#071b11', border: '#5de898'},
+  hero:     {top: '#285a86', mid: '#14324d', bot: '#091826', border: '#f8d262'},
+  zombie:   {top: '#2c4a38', mid: '#182b20', bot: '#0c1611', border: '#78b48c'},
+  boss:     {top: '#78142c', mid: '#3e0a18', bot: '#1a040b', border: '#ff5864'},
+  common:   {top: '#4c5968', mid: '#2b333d', bot: '#14191f', border: '#cbd5e1'},
+  fine:     {top: '#1b6a3c', mid: '#0f3c22', bot: '#071c10', border: '#4ade80'},
+  rare:     {top: '#14588c', mid: '#0b3252', bot: '#061828', border: '#38bdf8'},
+  epic:     {top: '#5e248a', mid: '#34134e', bot: '#180824', border: '#c084fc'},
+  legendary:{top: '#8e4512', mid: '#4e2408', bot: '#220f04', border: '#fb923c'},
+  mythic:   {top: '#8c1630', mid: '#4c0b1a', bot: '#20040b', border: '#f43f5e'},
+  supreme:  {top: '#9a6812', mid: '#562052', bot: '#161b3a', border: '#fbbf24'},
 });
 
 const P = (d, fill = 'none', stroke = INK, width = 1.8) => ['path', {
@@ -59,25 +69,7 @@ const L = (x1, y1, x2, y2, stroke, width = 2) => ['line', {
   x1, y1, x2, y2, stroke, 'stroke-width': width, 'stroke-linecap': 'round',
 }];
 
-// Reusable cel-shaded bullet/shell helper angled along (cx, cy, angleDeg, len, rad, body, tip)
-function bullet(cx, cy, deg, len, rad, body, tip, shine = '#fff6cc') {
-  const tf = `rotate(${deg} ${cx} ${cy})`;
-  const x0 = cx - len * 0.55;
-  const w = len * 0.62;
-  return [
-    ['g', {transform: tf}, [
-      // Metallic brass/steel casing
-      R(x0, cy - rad, w, rad * 2, body, INK, 1.4, 1.7),
-      // Pointed warhead cone
-      P(`M${x0 + w - 0.5} ${cy - rad} Q${cx + len * 0.55} ${cy} ${x0 + w - 0.5} ${cy + rad} Z`, tip, INK, 1.7),
-      // Specular highlight bar
-      R(x0 + 2, cy - rad * 0.55, w * 0.72, rad * 0.48, shine, 'none', 0.8),
-    ]],
-  ];
-}
-
-// Reusable 4-point cartoon sparkle star
-function star4(cx, cy, outer, inner, fill = '#fff8c4', stroke = INK, width = 1.2) {
+function star4(cx, cy, outer, inner, fill = '#fff8c4', stroke = INK, width = 1.1) {
   const pts = [];
   for (let i = 0; i < 8; i++) {
     const r = i % 2 === 0 ? outer : inner;
@@ -87,872 +79,843 @@ function star4(cx, cy, outer, inner, fill = '#fff8c4', stroke = INK, width = 1.2
   return G(pts.join(' '), fill, stroke, width);
 }
 
-// Reusable 3D faceted gem base
-function gemBase(ptsOuter, ptsTop, ptsLeft, ptsRight, cMain, cTop, cDark, cRim) {
+function bullet(cx, cy, deg, len, rad, body, tip, shine = '#fff6cc') {
+  const tf = `rotate(${deg} ${cx} ${cy})`;
+  const x0 = cx - len * 0.55;
+  const w = len * 0.62;
+  return [['g', {transform: tf}, [
+    R(x0, cy - rad, w, rad * 2, body, INK, 1.3, 1.6),
+    P(`M${x0 + w - 0.5} ${cy - rad} Q${cx + len * 0.55} ${cy} ${x0 + w - 0.5} ${cy + rad} Z`, tip, INK, 1.6),
+    R(x0 + 2, cy - rad * 0.55, w * 0.7, rad * 0.45, shine, 'none', 0.8),
+  ]]];
+}
+
+function zombieBust({skin = '#7ec472', shade = '#4c8848', eye = '#fff4a0', pupil = '#141c18', mouth = '#2c1016', r = 12, cy = 26, extras = []}) {
   return [
-    G(ptsOuter, cMain, INK, 2.2),
-    G(ptsTop, cTop, 'none'),
-    G(ptsLeft, cRim, 'none'),
-    G(ptsRight, cDark, 'none'),
-    G(ptsOuter, 'none', INK, 2.1),
-    // Glossy facet corner sparkle
-    star4(15, 14, 4.2, 1.4, WHITE, 'none'),
+    C(24, cy, r, skin, INK, 2.0),
+    P(`M${24 - r * 0.7} ${cy + r * 0.35} A${r * 0.9} ${r * 0.9} 0 0 0 ${24 + r * 0.8} ${cy + r * 0.1} A${r * 0.94} ${r * 0.94} 0 0 1 ${24 - r * 0.7} ${cy + r * 0.35} Z`, shade, 'none'),
+    C(24 - r * 0.36, cy - r * 0.1, r * 0.25, eye, INK, 1.4),
+    C(24 + r * 0.36, cy - r * 0.08, r * 0.21, eye, INK, 1.4),
+    C(24 - r * 0.33, cy - r * 0.08, r * 0.1, pupil, 'none'),
+    C(24 + r * 0.33, cy - r * 0.06, r * 0.09, pupil, 'none'),
+    R(24 - r * 0.42, cy + r * 0.34, r * 0.84, r * 0.3, mouth, INK, 1.8, 1.3),
+    R(24 - r * 0.24, cy + r * 0.36, r * 0.19, r * 0.18, '#f8f4e4', 'none', 0.5),
+    R(24 + r * 0.08, cy + r * 0.36, r * 0.19, r * 0.18, '#f8f4e4', 'none', 0.5),
+    ...extras,
   ];
 }
 
-// Reusable PvZ2 cartoon zombie bust base (head + eyes + goofy buck teeth)
-function zombieHead(cx, cy, r, skin, skinShade, eyeBg = '#fff6b0', pupil = '#141c18', mouth = '#2b1218') {
+function gemCut(outer, top, left, right, cMain, cTop, cDark, cRim, extra = []) {
   return [
-    C(cx, cy, r, skin, INK, 2.1),
-    // Cheek shadow crescent
-    P(`M${cx - r * 0.72} ${cy + r * 0.4} A${r * 0.92} ${r * 0.92} 0 0 0 ${cx + r * 0.82} ${cy + r * 0.1} A${r * 0.95} ${r * 0.95} 0 0 1 ${cx - r * 0.72} ${cy + r * 0.4} Z`, skinShade, 'none'),
-    // Glossy forehead shine
-    E(cx - r * 0.34, cy - r * 0.42, r * 0.28, r * 0.14, 'rgba(255,255,255,0.34)', 'none', 0, `rotate(-25 ${cx - r * 0.34} ${cy - r * 0.42})`),
-    // Expressive mismatched PvZ2 eyes
-    C(cx - r * 0.36, cy - r * 0.08, r * 0.27, eyeBg, INK, 1.5),
-    C(cx + r * 0.36, cy - r * 0.06, r * 0.22, eyeBg, INK, 1.5),
-    C(cx - r * 0.32, cy - r * 0.06, r * 0.11, pupil, 'none'),
-    C(cx + r * 0.33, cy - r * 0.04, r * 0.09, pupil, 'none'),
-    // Toothy grin
-    R(cx - r * 0.44, cy + r * 0.34, r * 0.88, r * 0.32, mouth, INK, 2, 1.3),
-    R(cx - r * 0.28, cy + r * 0.36, r * 0.22, r * 0.2, '#f8f4e4', 'none', 0.6),
-    R(cx + r * 0.08, cy + r * 0.36, r * 0.2, r * 0.18, '#f8f4e4', 'none', 0.6),
+    G(outer, cMain, INK, 2.1),
+    G(top, cTop, 'none'),
+    G(left, cRim, 'none'),
+    G(right, cDark, 'none'),
+    G(outer, 'none', INK, 2.0),
+    star4(15, 13, 3.8, 1.2, WHITE, 'none'),
+    ...extra,
   ];
 }
 
-// =========================================================================
-// ICON DEFINITIONS: { theme, draw: () => svgParts }
-// =========================================================================
 const MARKS = {
-  // -----------------------------------------------------------------------
-  // HERO PORTRAIT (Wall Gunner)
-  // -----------------------------------------------------------------------
+  // =========================================================================
+  // HERO PORTRAIT
+  // =========================================================================
   hero: {
     theme: 'hero',
     draw: () => [
-      // Fluttering crimson commander scarf behind shoulders
-      P('M12 32 Q6 36 8 42 L18 38 Z', '#d93842', INK, 1.8),
-      // Armored blue torso & brass shoulder pauldrons
-      R(13, 30, 22, 14, '#2f5878', INK, 5, 2),
-      E(12, 34, 5.2, 6, '#e8b042', INK, 1.9),
-      E(36, 34, 5.2, 6, '#e8b042', INK, 1.9),
-      // Chest reactor core
-      C(24, 37, 3.4, '#6cf4ff', INK, 1.4),
-      // Red scarf collar
-      R(15, 28, 18, 5, '#e8444c', INK, 2.5, 1.6),
-      // Glossy steel-blue combat helmet
-      C(24, 19, 12.2, '#467698', INK, 2.1),
-      P('M21 7 H27 L26 16 H22 Z', '#f8d262', INK, 1.4),
-      E(18, 13, 3.6, 1.8, 'rgba(235,250,255,0.58)', 'none', 0, 'rotate(-30 18 13)'),
-      // Glowing cyan tactical visor goggles
-      R(14.5, 16, 19, 7.6, '#46d8f8', INK, 3.6, 1.9),
-      P('M17 17.6 H23 L20.5 21.8 H16.5 Z', 'rgba(255,255,255,0.82)', 'none'),
+      P('M11 33 Q6 37 8 42 L18 38 Z', '#d93842', INK, 1.7),
+      R(13, 30, 22, 13, '#2f5878', INK, 5, 1.9),
+      E(12, 34, 5, 5.5, '#e8b042', INK, 1.8),
+      E(36, 34, 5, 5.5, '#e8b042', INK, 1.8),
+      C(24, 37, 3.2, '#6cf4ff', INK, 1.3),
+      C(24, 19, 12, '#467698', INK, 2.0),
+      P('M21 7 H27 L26 16 H22 Z', '#f8d262', INK, 1.3),
+      R(14.5, 16, 19, 7.2, '#46d8f8', INK, 3.4, 1.8),
+      P('M17 17.5 H23 L20.5 21.5 H16.5 Z', 'rgba(255,255,255,0.85)', 'none'),
     ],
   },
 
-  // -----------------------------------------------------------------------
-  // 6 AUTO SKILLS (自动技能)
-  // -----------------------------------------------------------------------
-  split_shot: {
+  // =========================================================================
+  // 14 SKILLS (gun + 13 active skills)
+  // =========================================================================
+  gun: {
+    theme: 'gold',
+    draw: () => [
+      G('34,11 43,16 36,20 42,24 34,26 36,19', '#ff9e2c', INK, 1.4),
+      R(7, 17, 25, 9, '#5e788a', INK, 2.2, 2.0),
+      R(28, 18.5, 10, 4.5, '#9cb6c8', INK, 1.2, 1.6),
+      R(10, 14, 14, 3.5, '#f2c864', INK, 1, 1.4),
+      P('M12 26 L9 39 L16 39 L18 26 Z', '#334652', INK, 1.8),
+      P('M21 26 L23 36 L28 35 L26 26 Z', '#c99332', INK, 1.6),
+      ...bullet(36, 34, -22, 12, 2.6, '#f6c848', '#ff642c'),
+    ],
+  },
+  thermobaric: {
     theme: 'fire',
     draw: () => [
-      // Fiery split starburst behind impact point
-      G('18,12 21,19 29,17 24,24 30,30 22,29 19,37 15,29 8,30 13,24 9,17 16,19', '#ff9832', INK, 1.5),
-      G('18,17 20,21 25,21 21,24 23,29 18,26 14,29 15,24 12,21 16,21', '#fff4a8', 'none'),
-      // Incoming primary glowing round (left)
-      ...bullet(11, 24, 0, 12, 3.2, '#d88c2c', '#ff4c28'),
-      // 3 piercing golden shrapnel sub-bullets fanning out right!
-      ...bullet(33, 12, -32, 13, 2.6, '#f6c848', '#fff4b4'),
-      ...bullet(36, 24, 0, 14, 2.8, '#f6c848', '#ff642c'),
-      ...bullet(33, 36, 32, 13, 2.6, '#f6c848', '#fff4b4'),
+      C(24, 24, 15, 'rgba(255,112,40,0.28)', '#ff8c38', 1.5),
+      G('24,6 28,16 39,14 32,23 41,31 30,31 28,42 21,33 10,36 16,26 7,19 18,18', '#ff5e1c', INK, 1.9),
+      G('24,13 27,20 34,20 28,25 31,32 24,28 17,32 20,25 14,20 21,20', '#ffe45e', 'none'),
+      ...bullet(24, 24, -40, 18, 4.2, '#d83a22', '#ffcb48'),
     ],
   },
-
-  ricochet: {
+  dry_ice: {
+    theme: 'ice',
+    draw: () => [
+      G('10,13 17,22 17,35 10,27', '#4cc4f0', INK, 1.7),
+      G('38,13 38,27 31,35 31,22', '#4cc4f0', INK, 1.7),
+      G('24,5 31,20 24,41 17,20', '#8cf0ff', INK, 2.1),
+      G('24,7 24,38 19,20', WHITE, 'none'),
+      star4(24, 16, 4.2, 1.4, WHITE, 'none'),
+    ],
+  },
+  electro_pierce: {
     theme: 'electric',
     draw: () => [
-      // Glowing electric plasma aura arcs
-      C(13, 33, 6.2, 'rgba(84,224,255,0.28)', '#62dcff', 1.4),
-      C(35, 13, 6.2, 'rgba(84,224,255,0.28)', '#62dcff', 1.4),
-      // Thick jagged cel-shaded chain lightning bolt
-      G('34,6 17,22 25,23 11,42 32,25 24,24 38,11', '#ffe84a', INK, 2.1),
-      G('32,10 21,21 26,22 17,36 29,26 24,25', WHITE, 'none'),
-      // Spark nodes
-      star4(13, 33, 4.5, 1.6, '#8cf4ff', INK, 1.1),
-      star4(36, 13, 4.5, 1.6, '#fff8b8', INK, 1.1),
+      E(24, 39, 14, 4.2, 'rgba(255,232,74,0.34)', '#ffe84a', 1.4),
+      G('31,5 15,23 23,23 16,41 34,21 25,21', '#ffe84a', INK, 2.1),
+      G('28,10 19,22 25,22 20,35 30,22 24,22', WHITE, 'none'),
+      star4(36, 13, 3.8, 1.3, '#88f4ff', INK, 1.0),
     ],
   },
-
-  napalm: {
-    theme: 'fire',
-    draw: () => [
-      // Scorching magma pool at bottom
-      E(24, 38, 17, 5.2, '#e83e14', INK, 1.8),
-      E(24, 38, 11, 2.8, '#ffbe3c', 'none'),
-      // Roaring cartoon fire sea tongues
-      P('M10 38 C7 29 12 22 16 26 C17 16 23 10 25 18 C29 12 35 18 33 26 C38 23 41 31 38 38 Z', '#ff5c1a', INK, 2.0),
-      P('M15 37 C14 30 18 26 21 29 C23 22 27 21 28 28 C31 26 34 31 33 37 Z', '#ffdc52', 'none'),
-      // Iconic red-and-yellow napalm fuel canister dropping in from top-left!
-      ['g', {transform: 'rotate(-28 22 16)'}, [
-        R(15, 9, 14, 15, '#d93226', INK, 3.2, 1.9),
-        R(15, 14, 14, 4.5, '#ffd84c', INK, 0.5, 1.3),
-        R(19, 6, 6, 3.5, '#7e909c', INK, 1, 1.4),
-        R(17.5, 10.5, 2.5, 11, 'rgba(255,255,255,0.42)', 'none', 1),
-      ]],
-    ],
-  },
-
   armored_car: {
     theme: 'steel',
     draw: () => [
-      // Headlight beams
-      G('14,14 9,4 19,4', 'rgba(255,242,150,0.34)', 'none'),
-      G('34,14 29,4 39,4', 'rgba(255,242,150,0.34)', 'none'),
-      // Heavy rubber treads
       R(8, 16, 6, 24, '#1b242a', INK, 2, 1.8),
       R(34, 16, 6, 24, '#1b242a', INK, 2, 1.8),
-      // Main cel-shaded armored steel truck body
       R(13, 15, 22, 26, '#526e80', INK, 4.5, 2.0),
-      R(16, 17, 16, 6, '#7b99ac', 'none', 2),
-      // Glossy cyan slit windshield
-      R(16, 23, 16, 6.2, '#5ce2ff', INK, 2, 1.6),
-      P('M18 24.5 H24 L22 28 H17.5 Z', 'rgba(255,255,255,0.8)', 'none'),
-      // Roof hatch & red tactical beacon
-      C(24, 34, 4.5, '#334652', INK, 1.6),
-      C(24, 34, 2.1, '#ff4d3c', 'none'),
-      // Heavy V-shaped steel ram-plow with hazard stripes
+      R(16, 23, 16, 6, '#5ce2ff', INK, 2, 1.6),
+      C(24, 34, 4.2, '#334652', INK, 1.5),
+      C(24, 34, 1.9, '#ff4d3c', 'none'),
       G('24,6 41,13 39,18 24,13 9,18 7,13', '#dce8f0', INK, 2.0),
-      R(14, 11.5, 4.5, 2.8, '#f8cc42', 'none', 0.6),
-      R(21.8, 9.5, 4.5, 2.8, '#f8cc42', 'none', 0.6),
-      R(29.5, 11.5, 4.5, 2.8, '#f8cc42', 'none', 0.6),
     ],
   },
-
-  cryo_barrage: {
-    theme: 'frost',
+  high_energy_ray: {
+    theme: 'wind',
     draw: () => [
-      // Frosty burst mist at base
-      E(24, 38, 15, 4.8, 'rgba(150,242,255,0.45)', '#88ecff', 1.4),
-      // Left & right angled faceted ice spears
-      G('10,12 18,22 18,37 10,28', '#52c8f0', INK, 1.8),
-      G('10,12 15,23 15,33 11,26', '#d8fbff', 'none'),
-      G('38,12 38,28 30,37 30,22', '#52c8f0', INK, 1.8),
-      G('38,12 37,26 33,33 33,23', '#d8fbff', 'none'),
-      // Center giant glacial ice lance
-      G('24,5 30,19 24,39 18,19', '#88ecff', INK, 2.1),
-      G('24,6 24,37 19.5,19', WHITE, 'none'),
-      star4(24, 15, 4.2, 1.4, WHITE, 'none'),
+      R(18, 4, 12, 40, 'rgba(82,240,200,0.34)', '#52f0c8', 3, 1.5),
+      R(21, 4, 6, 40, '#96ffe6', INK, 2, 1.6),
+      R(22.8, 4, 2.4, 40, WHITE, 'none', 1),
+      E(24, 38, 15, 4.8, '#52f0c8', INK, 1.7),
+      star4(24, 16, 5.5, 1.6, WHITE, INK, 1.1),
     ],
   },
-
-  orbital_beam: {
-    theme: 'frost',
+  guided_laser: {
+    theme: 'energy',
     draw: () => [
-      // Outer glowing plasma column
-      R(15, 10, 18, 29, 'rgba(72,226,255,0.42)', 'none', 2),
-      R(18.5, 10, 11, 29, '#62e8ff', INK, 2, 1.6),
-      R(21.5, 10, 5, 29, WHITE, 'none', 1),
-      // Sci-fi orbital emitter ring at top
-      R(12, 6, 24, 6, '#587488', INK, 3, 1.9),
-      R(18, 7.5, 12, 3, '#aef8ff', 'none', 1.5),
-      // Blazing concentric ground shockwave crater
-      E(24, 38, 16, 5.2, '#4ad6ff', INK, 1.8),
-      E(24, 38, 10, 3, WHITE, 'none'),
-      // Ascending energy rings along beam
-      E(24, 21, 9.5, 2.6, 'none', '#d4fbff', 1.7),
-      E(24, 30, 11, 3, 'none', '#fff2a4', 1.6),
+      C(24, 26, 13, 'none', '#e08cff', 2.0),
+      L(24, 9, 24, 16, '#f6b8ff', 2.0),
+      L(24, 36, 24, 43, '#f6b8ff', 2.0),
+      L(7, 26, 14, 26, '#f6b8ff', 2.0),
+      L(34, 26, 41, 26, '#f6b8ff', 2.0),
+      P('M19 4 L29 4 L26 26 L22 26 Z', '#d26bff', INK, 1.7),
+      C(24, 26, 5.2, '#ff88f2', INK, 1.7),
+      C(24, 26, 2.2, WHITE, 'none'),
     ],
   },
-
-  // -----------------------------------------------------------------------
-  // 9 GUN MODS (枪械强化)
-  // -----------------------------------------------------------------------
-  volley: {
-    theme: 'gold',
+  cyclone: {
+    theme: 'wind',
     draw: () => [
-      // Crisp golden fan motion arcs
-      P('M12 36 Q24 27 36 36', 'none', '#ffe278', 2.2),
-      // 3 brass-and-crimson cartridges launching in a spread fan!
-      ...bullet(13, 22, -108, 17, 3.6, '#d8962e', '#ff6438'),
-      ...bullet(24, 18, -90, 19, 4.0, '#f2bd42', '#ff4c2c'),
-      ...bullet(35, 22, -72, 17, 3.6, '#d8962e', '#ff6438'),
-      // Small bright muzzle flash at base
-      star4(24, 37, 5.8, 2.2, '#fff5a6', INK, 1.3),
+      P('M10 12 Q24 6 38 12 Q36 18 24 18 Q12 18 10 12 Z', '#80f4b8', INK, 1.8),
+      P('M13 21 Q24 17 35 21 Q33 26 24 26 Q15 26 13 21 Z', '#52dc96', INK, 1.8),
+      P('M17 30 Q24 27 31 30 Q29 34 24 34 Q19 34 17 30 Z', '#38b878', INK, 1.8),
+      P('M21 37 Q24 35 27 37 L24 43 Z', '#a8ffd0', INK, 1.6),
     ],
   },
-
-  strike: {
-    theme: 'crimson',
+  fuel_bomb: {
+    theme: 'fire',
     draw: () => [
-      // Dramatic impact explosion burst behind shell
-      G('34,10 36,16 42,15 38,20 42,26 35,25 33,31 29,25 23,25 27,20 24,14 30,15', '#ff9234', INK, 1.5),
-      // Massive heavy-caliber high-explosive brass cannon shell angled diagonally!
-      ['g', {transform: 'rotate(-42 23 25)'}, [
-        R(7, 17.5, 20, 15, '#e8a832', INK, 2.6, 2.1),
-        R(21, 17.5, 5, 15, '#d83226', INK, 0.6, 1.6),
-        P('M26.5 17.5 Q42 25 26.5 32.5 Z', '#ff5432', INK, 2.1),
-        R(10, 20, 13, 3.4, '#fff4b4', 'none', 1.2),
-        R(5.5, 16.5, 3.6, 17, '#c67d1e', INK, 1.2, 1.6),
+      E(24, 38, 16, 4.8, '#e83c14', INK, 1.8),
+      P('M10 38 C8 29 13 23 17 27 C18 17 24 11 26 19 C30 13 36 19 34 27 C39 24 41 31 38 38 Z', '#ff5a1a', INK, 1.9),
+      P('M16 37 C15 31 19 27 22 30 C24 24 28 24 29 30 C32 28 34 32 33 37 Z', '#ffdc52', 'none'),
+      ['g', {transform: 'rotate(-26 22 16)'}, [
+        R(15, 8, 13, 14, '#d93226', INK, 3, 1.8),
+        R(15, 13, 13, 4, '#ffd84c', INK, 0.5, 1.2),
       ]],
     ],
   },
-
-  cadence: {
-    theme: 'gold',
+  ice_storm: {
+    theme: 'ice',
     draw: () => [
-      // Rapid speed streaks
-      L(6, 14, 15, 14, '#ffe578', 2.2),
-      L(5, 24, 13, 24, '#ffffff', 2.2),
-      L(6, 34, 15, 34, '#ffe578', 2.2),
-      // Sleek twin rotary gun barrels firing right
-      R(9, 17, 18, 6.2, '#627c8e', INK, 2, 1.9),
-      R(9, 25, 18, 6.2, '#4a6274', INK, 2, 1.9),
-      R(12, 18.6, 11, 2, '#b4d0e0', 'none', 0.8),
-      R(21, 15.5, 4, 17, '#d8a034', INK, 1.2, 1.6),
-      // Blazing cartoon starburst muzzle flash + flying bullets
-      G('28,24 33,14 34,20 43,17 37,24 43,31 34,28 33,34', '#ff9832', INK, 1.6),
-      G('30,24 34,19 39,24 34,29', '#fff8c0', 'none'),
+      C(24, 24, 15, 'rgba(78,184,255,0.28)', '#64d0ff', 1.8),
+      L(24, 7, 24, 41, '#a8f4ff', 2.8),
+      L(7, 24, 41, 24, '#a8f4ff', 2.8),
+      L(12, 12, 36, 36, '#58c8ff', 2.2),
+      L(36, 12, 12, 36, '#58c8ff', 2.2),
+      G('24,16 32,24 24,32 16,24', WHITE, INK, 1.8),
     ],
   },
-
-  pierce: {
-    theme: 'steel',
+  arc_electron: {
+    theme: 'energy',
     draw: () => [
-      // Cracked steel shield plate tilted on the right side
-      P('M24 9 L37 13 V25 Q37 35 25 40 L21 35 L26 27 L19 24 L25 18 Z', '#6b8496', INK, 2.0),
-      P('M26 12 L34 15 V24 Q34 31 26 36 L24 33 L28 26 L23 23 L27 18 Z', '#9bb5c7', 'none'),
-      // Jagged breach crack & glowing energy streak
-      L(6, 35, 22, 23, '#72eaff', 3.4),
-      // Gleaming brass-and-steel sabot round punching straight through diagonally!
-      ...bullet(24, 23, -34, 28, 4.2, '#e8b23c', '#d8f8ff', '#ffffff'),
-      // Flying metallic armor shards & golden impact sparks
-      G('31,8 36,6 34,12', '#ffe45e', INK, 1.2),
-      G('36,33 41,31 39,37', '#ffe45e', INK, 1.2),
-      star4(26, 22, 5.2, 1.8, '#fff8c0', INK, 1.1),
+      C(12, 14, 5.2, '#b098ff', INK, 1.8),
+      C(36, 16, 5.2, '#82e6ff', INK, 1.8),
+      C(24, 37, 5.8, '#ffe552', INK, 1.8),
+      P('M16 15 L23 12 L25 18 L31 16', 'none', '#fff078', 2.6),
+      P('M34 20 L31 28 L27 27 L26 32', 'none', '#84f4ff', 2.6),
+      P('M14 19 L17 28 L21 26 L22 32', 'none', '#d6b4ff', 2.6),
     ],
   },
-
-  shrapnel: {
+  air_blade: {
+    theme: 'wind',
+    draw: () => [
+      P('M9 35 C12 16 26 8 40 12 C28 16 22 24 20 38 C16 37 12 36 9 35 Z', '#96f8d8', INK, 2.0),
+      P('M14 33 C17 19 27 13 36 14 C27 18 22 25 20 34 Z', WHITE, 'none'),
+      L(28, 30, 39, 24, '#64eba8', 2.2),
+      L(30, 36, 40, 31, '#64eba8', 2.0),
+    ],
+  },
+  airstrike: {
     theme: 'fire',
     draw: () => [
-      // Roaring fiery dragon's-breath explosion cloud
-      P('M9 34 C6 25 10 15 18 16 C20 8 28 6 31 14 C38 12 42 20 39 28 C42 34 36 40 28 39 C22 42 12 40 9 34 Z', '#ff5a1c', INK, 2.0),
-      P('M14 33 C12 27 16 20 21 21 C23 15 28 15 30 20 C35 20 36 27 33 33 Z', '#ffd84a', 'none'),
-      // Flaming incandescent bullet rocketing diagonally up-right!
-      ...bullet(25, 23, -38, 22, 4.6, '#d93224', '#fff296', '#ffffff'),
-      star4(37, 11, 4.5, 1.5, '#fff8c0', INK, 1.1),
+      P('M24 7 L29 17 L41 21 L29 24 L27 33 L24 30 L21 33 L19 24 L7 21 L19 17 Z', '#8ca4b4', INK, 1.9),
+      C(16, 36, 4.5, '#ff6a28', INK, 1.6),
+      C(24, 39, 5.2, '#ffae34', INK, 1.6),
+      C(32, 36, 4.5, '#ff6a28', INK, 1.6),
     ],
   },
-
-  frostbite: {
-    theme: 'frost',
-    draw: () => [
-      // Crisp glowing ice snowflake backdrop
-      L(24, 7, 24, 41, '#9cf4ff', 2.4),
-      L(7, 24, 41, 24, '#9cf4ff', 2.4),
-      L(12, 12, 36, 36, '#72e2ff', 2.0),
-      L(36, 12, 12, 36, '#72e2ff', 2.0),
-      // Frosted diamond cryo-core bullet angled diagonally up-right!
-      ...bullet(24, 24, -40, 22, 4.6, '#349ec8', '#d4fbff', '#ffffff'),
-      // Sharp crystalline icicle crown glint
-      star4(14, 14, 4.2, 1.4, WHITE, INK, 1.0),
-      star4(35, 34, 3.6, 1.2, '#b6f6ff', 'none'),
-    ],
-  },
-
-  focus: {
-    theme: 'crimson',
-    draw: () => [
-      // Tactical sniper scope outer ring
-      C(24, 24, 14.5, 'rgba(255,70,70,0.16)', '#ff5e58', 2.4),
-      C(24, 24, 9.5, 'none', '#ffd862', 1.6),
-      // Crosshair ticks
-      L(24, 5, 24, 13, '#ffe88a', 2.4),
-      L(24, 35, 24, 43, '#ffe88a', 2.4),
-      L(5, 24, 13, 24, '#ffe88a', 2.4),
-      L(35, 24, 43, 24, '#ffe88a', 2.4),
-      // Explosive golden-crimson critical star dead center!
-      star4(24, 24, 8.2, 3.0, '#ffe652', INK, 1.6),
-      C(24, 24, 2.2, '#ff3832', 'none'),
-    ],
-  },
-
-  bastion: {
+  drone: {
     theme: 'steel',
     draw: () => [
-      // Glowing cyan energy wall shield arc behind battlement
-      P('M7 18 Q24 6 41 18', 'none', '#6ef0ff', 3.2),
-      // Heavy steel fortress wall battlement with merlons
-      P('M8 40 V19 H14 V23 H20 V19 H28 V23 H34 V19 H40 V40 Z', '#6c8494', INK, 2.1),
-      R(9, 25, 30, 5, '#9ab2c2', 'none', 1),
-      // Yellow-and-black hazard stripe base
-      R(9, 34, 30, 5, '#f6c844', INK, 1, 1.4),
-      G('13,34 17,34 14,39 10,39', '#1b2228', 'none'),
-      G('22,34 26,34 23,39 19,39', '#1b2228', 'none'),
-      G('31,34 35,34 32,39 28,39', '#1b2228', 'none'),
-      // Radiant cyan shield crest centered on the wall
-      P('M24 22 L31 25 V31 Q24 37 17 31 V25 Z', '#4ed8ff', INK, 1.7),
-      P('M24 24.5 L28 26.5 V30 Q24 34 20 30 V26.5 Z', '#d2faff', 'none'),
+      L(11, 13, 37, 35, '#9ec4dc', 2.6),
+      L(37, 13, 11, 35, '#9ec4dc', 2.6),
+      C(11, 13, 5.2, 'rgba(110,196,255,0.45)', '#6ec4ff', 1.8),
+      C(37, 13, 5.2, 'rgba(110,196,255,0.45)', '#6ec4ff', 1.8),
+      C(11, 35, 5.2, 'rgba(110,196,255,0.45)', '#6ec4ff', 1.8),
+      C(37, 35, 5.2, 'rgba(110,196,255,0.45)', '#6ec4ff', 1.8),
+      R(18, 17, 12, 14, '#4b6c82', INK, 4, 2.0),
+      C(24, 24, 3.2, '#ff5c4a', INK, 1.3),
     ],
   },
 
-  overclock: {
+  // =========================================================================
+  // 6 GEAR SLOTS
+  // =========================================================================
+  helmet: {
+    theme: 'steel',
+    draw: () => [
+      P('M10 27 C10 13 17 8 24 8 C31 8 38 13 38 27 L35 37 L13 37 Z', '#5b7f98', INK, 2.1),
+      P('M21 8 H27 L26 20 H22 Z', '#f6cd5a', INK, 1.5),
+      R(14, 21, 20, 8, '#58e4ff', INK, 3.5, 1.8),
+      P('M17 22.5 H24 L21.5 27 H16.5 Z', 'rgba(255,255,255,0.82)', 'none'),
+    ],
+  },
+  armor: {
+    theme: 'steel',
+    draw: () => [
+      P('M14 9 L20 13 H28 L34 9 L41 17 L36 24 L34 39 H14 L12 24 L7 17 Z', '#4c6d84', INK, 2.1),
+      G('24,17 30,23 24,31 18,23', '#68e8ff', INK, 1.6),
+      R(16, 33, 16, 4, '#e6b84c', INK, 1, 1.3),
+    ],
+  },
+  bracer: {
+    theme: 'gold',
+    draw: () => [
+      P('M14 11 H34 L37 37 H11 Z', '#7d8e9c', INK, 2.1),
+      R(13, 15, 22, 5, '#e8b642', INK, 1.5, 1.5),
+      R(12, 28, 24, 5, '#e8b642', INK, 1.5, 1.5),
+      C(24, 24, 3.4, '#6cf0ff', INK, 1.4),
+    ],
+  },
+  gloves: {
+    theme: 'physical',
+    draw: () => [
+      R(13, 19, 22, 16, '#8c6b42', INK, 5, 2.0),
+      R(14, 11, 5, 11, '#b8925c', INK, 2.2, 1.7),
+      R(20, 9, 5, 13, '#b8925c', INK, 2.2, 1.7),
+      R(26, 10, 5, 12, '#b8925c', INK, 2.2, 1.7),
+      R(32, 13, 5, 10, '#b8925c', INK, 2.2, 1.7),
+      R(15, 34, 18, 6, '#e6bd56', INK, 2, 1.7),
+    ],
+  },
+  pants: {
+    theme: 'steel',
+    draw: () => [
+      P('M12 9 H36 L38 39 H27 L24 23 L21 39 H10 Z', '#476278', INK, 2.1),
+      R(12, 9, 24, 5, '#d8a43c', INK, 1.2, 1.5),
+      R(12, 24, 8, 5, '#7c9cb2', INK, 1.5, 1.3),
+      R(28, 24, 8, 5, '#7c9cb2', INK, 1.5, 1.3),
+    ],
+  },
+  boots: {
+    theme: 'physical',
+    draw: () => [
+      P('M15 9 H27 L28 28 L39 31 C40 35 38 39 34 39 H12 L13 28 Z', '#6b543c', INK, 2.1),
+      R(14, 12, 14, 4.5, '#e2b44c', INK, 1.2, 1.4),
+      R(12, 35, 26, 4.5, '#2b3640', INK, 1.5, 1.5),
+    ],
+  },
+
+  // =========================================================================
+  // 7 GEM RARITY CUTS
+  // =========================================================================
+  gem_common: {
+    theme: 'common',
+    draw: () => gemCut('24,8 37,24 24,40 11,24', '24,8 32,20 24,25 16,20', '11,24 16,20 24,40', '37,24 32,20 24,40', '#cbd5e1', '#f8fafc', '#64748b', '#e2e8f0'),
+  },
+  gem_fine: {
+    theme: 'fine',
+    draw: () => gemCut('16,8 32,8 39,24 32,40 16,40 9,24', '16,8 32,8 28,19 20,19', '9,24 16,8 20,19 16,40', '39,24 32,8 28,19 32,40', '#4ade80', '#bbf7d0', '#15803d', '#86efac'),
+  },
+  gem_rare: {
+    theme: 'rare',
+    draw: () => gemCut('24,6 38,20 33,39 15,39 10,20', '24,6 32,19 24,24 16,19', '10,20 16,19 15,39', '38,20 32,19 33,39', '#38bdf8', '#e0f2fe', '#0369a1', '#7dd3fc'),
+  },
+  gem_epic: {
+    theme: 'epic',
+    draw: () => gemCut('15,7 33,7 41,17 41,31 33,41 15,41 7,31 7,17', '15,7 33,7 33,18 15,18', '7,17 15,18 15,41 7,31', '41,17 33,18 33,41 41,31', '#c084fc', '#f3e8ff', '#6b21a8', '#d8b4fe'),
+  },
+  gem_legendary: {
+    theme: 'legendary',
+    draw: () => gemCut('24,5 38,16 34,36 24,43 14,36 10,16', '24,5 32,16 24,25 16,16', '10,16 16,16 24,43 14,36', '38,16 32,16 24,43 34,36', '#fb923c', '#ffedd5', '#c2410c', '#fdba74', [star4(34, 13, 3.6, 1.2, '#fff7cc', 'none')]),
+  },
+  gem_mythic: {
+    theme: 'mythic',
+    draw: () => gemCut('24,6 39,14 39,29 24,43 9,29 9,14', '24,6 34,15 24,24 14,15', '9,14 14,15 24,43 9,29', '39,14 34,15 24,43 39,29', '#f43f5e', '#ffe4e6', '#9f1239', '#fda4af', [star4(24, 24, 5.4, 1.8, '#fff2b2', INK, 1.0)]),
+  },
+  gem_supreme: {
+    theme: 'supreme',
+    draw: () => gemCut('24,4 37,11 42,24 37,37 24,44 11,37 6,24 11,11', '24,4 33,14 24,24 15,14', '6,24 15,14 24,44 11,37', '42,24 33,14 24,44 37,37', '#fbbf24', '#fef9c3', '#e11d48', '#38bdf8', [
+      G('24,13 32,24 24,35 16,24', '#ffffff', INK, 1.4),
+      star4(36, 11, 4.2, 1.4, '#fff8c4', 'none'),
+    ]),
+  },
+
+  // =========================================================================
+  // 8 CURRENCIES
+  // =========================================================================
+  coins: {
+    theme: 'gold',
+    draw: () => [
+      C(24, 24, 15, '#f6c848', INK, 2.1),
+      C(24, 24, 11, '#d89a24', '#fff2a6', 1.4),
+      R(21.5, 16, 5, 16, '#fff2a6', INK, 1.5, 1.4),
+    ],
+  },
+  blueprints: {
+    theme: 'rare',
+    draw: () => [
+      R(9, 10, 30, 28, '#1e62a8', INK, 3, 2.0),
+      R(13, 14, 22, 20, 'none', '#8cd4ff', 1.5, 1.3),
+      L(17, 20, 31, 20, '#d8f4ff', 1.6),
+      L(17, 26, 28, 26, '#d8f4ff', 1.6),
+      C(29, 28, 3.2, '#f8d262', INK, 1.2),
+    ],
+  },
+  manuals: {
+    theme: 'emerald',
+    draw: () => [
+      R(11, 8, 26, 32, '#2c8a56', INK, 3.5, 2.0),
+      R(11, 8, 6, 32, '#1a5a36', INK, 2, 1.6),
+      R(20, 14, 13, 8, '#f6d468', INK, 1.5, 1.4),
+      L(20, 27, 33, 27, '#c8f8dc', 2.0),
+      L(20, 32, 30, 32, '#c8f8dc', 2.0),
+    ],
+  },
+  forgingStones: {
     theme: 'fire',
     draw: () => [
-      // Blazing overdrive turbine ring
-      C(24, 24, 15, '#42160c', '#ff9832', 2.4),
-      C(24, 24, 11, '#8c2810', 'none'),
-      // Double blazing power-up chevrons
-      G('24,9 35,23 29,23 24,16 19,23 13,23', '#ffe652', INK, 1.8),
-      G('24,20 35,34 29,34 24,27 19,34 13,34', '#ff6a24', INK, 1.8),
-      star4(24, 12, 4.2, 1.4, WHITE, 'none'),
+      G('14,13 28,8 39,18 35,36 18,40 9,28', '#8c5236', INK, 2.1),
+      G('18,16 28,12 34,20 27,31 16,27', '#ff8234', INK, 1.4),
+      star4(26, 20, 4.5, 1.5, '#fff0a4', 'none'),
     ],
   },
-
-  // -----------------------------------------------------------------------
-  // 6 CORE GEMS (核心宝石 — 璀璨切面 3D 宝石)
-  // -----------------------------------------------------------------------
-  gem_opening_drop: {
-    theme: 'frost',
+  washSolvent: {
+    theme: 'epic',
     draw: () => [
-      ...gemBase(
-        '24,6 39,15 39,33 24,42 9,33 9,15',
-        '24,6 39,15 24,20 9,15',
-        '9,15 24,20 24,42 9,33',
-        '39,15 39,33 24,42 24,20',
-        '#2c9ce0', '#8ef0ff', '#165a8a', '#42b8f4'
-      ),
-      // Crisp parachute + golden supply crate emblem inside gem
-      P('M16 21 A8 8 0 0 1 32 21 Z', WHITE, INK, 1.5),
-      L(17, 21, 22, 28, '#e8f6ff', 1.3),
-      L(31, 21, 26, 28, '#e8f6ff', 1.3),
-      R(19.5, 27.5, 9, 7, '#f8cc4e', INK, 1.4, 1.5),
-      L(24, 28, 24, 34, '#a66214', 1.3),
+      R(19, 7, 10, 6, '#9cb0c0', INK, 1.5, 1.7),
+      P('M19 13 L12 29 C10 35 14 40 20 40 H28 C34 40 38 35 36 29 L29 13 Z', '#c084fc', INK, 2.0),
+      P('M14 31 H34 C35 35 32 38 28 38 H20 C16 38 13 35 14 31 Z', '#f0abfc', 'none'),
+      C(21, 27, 2.2, WHITE, 'none'),
     ],
   },
-
-  gem_aegis_wall: {
-    theme: 'frost',
-    draw: () => [
-      ...gemBase(
-        '24,6 39,14 36,33 24,42 12,33 9,14',
-        '24,6 39,14 24,18 9,14',
-        '9,14 24,18 24,42 12,33',
-        '39,14 36,33 24,42 24,18',
-        '#26b6dc', '#aaf6ff', '#12607c', '#4ad4f4'
-      ),
-      // Armored battlement crown inside shield gem
-      P('M16 30 V20 H20 V23 H22.5 V20 H25.5 V23 H28 V20 H32 V30 Z', '#fff8de', INK, 1.5),
-      R(16, 31, 16, 3, '#f8cc4e', INK, 1, 1.2),
-    ],
-  },
-
-  gem_pierce_core: {
-    theme: 'crimson',
-    draw: () => [
-      ...gemBase(
-        '16,7 32,7 41,16 41,32 32,41 16,41 7,32 7,16',
-        '16,7 32,7 34,16 14,16',
-        '7,16 14,16 14,32 7,32',
-        '34,16 41,16 41,32 32,41 16,41 14,32',
-        '#d93246', '#ff8c96', '#7a1222', '#ef4e60'
-      ),
-      // Silver piercing lance slicing diagonally across ruby gem
-      ...bullet(24, 24, -45, 26, 3.6, '#d8e8f2', '#ffffff', '#ffffff'),
-    ],
-  },
-
-  gem_elemental: {
-    theme: 'gold',
-    draw: () => [
-      // Split Fire-Ruby (left) + Ice-Sapphire (right) diamond gem!
-      G('24,5 40,24 24,43 8,24', '#303840', INK, 2.2),
-      G('24,6 9,24 24,42', '#ff5e22', 'none'),
-      G('24,6 15,24 24,20', '#ffb84a', 'none'),
-      G('24,6 39,24 24,42', '#30b8f0', 'none'),
-      G('24,6 33,24 24,20', '#aef6ff', 'none'),
-      G('24,5 40,24 24,43 8,24', 'none', INK, 2.2),
-      L(24, 6, 24, 42, INK, 1.8),
-      star4(24, 24, 7.5, 2.6, '#fff8b8', INK, 1.4),
-    ],
-  },
-
-  gem_shredder: {
-    theme: 'crimson',
-    draw: () => [
-      ...gemBase(
-        '24,5 39,19 34,40 24,43 14,40 9,19',
-        '24,5 39,19 24,18 9,19',
-        '9,19 24,18 24,43 14,40',
-        '39,19 34,40 24,43 24,18',
-        '#c92232', '#ff7878', '#680c18', '#e83e4c'
-      ),
-      // Fierce golden cross-slash blades
-      G('14,17 18,14 34,31 30,34', '#ffe45a', INK, 1.5),
-      G('30,14 34,17 18,34 14,31', '#ffe45a', INK, 1.5),
-      C(24, 24, 3.2, WHITE, INK, 1.2),
-    ],
-  },
-
-  gem_overdrive: {
-    theme: 'emerald',
-    draw: () => [
-      ...gemBase(
-        '24,6 39,15 39,33 24,42 9,33 9,15',
-        '24,6 39,15 24,19 9,15',
-        '9,15 24,19 24,42 9,33',
-        '39,15 39,33 24,42 24,19',
-        '#2ab868', '#8cf6b6', '#126438', '#44d682'
-      ),
-      // Blazing golden overdrive lightning bolt
-      G('27,12 16,25 23,25 20,36 33,22 26,22', '#ffe84e', INK, 1.7),
-      G('26,15 20,24 24,24 23,31 29,23 25,23', WHITE, 'none'),
-    ],
-  },
-
-  // -----------------------------------------------------------------------
-  // 9 EQUIPMENT GEAR ITEMS (军械武装装备)
-  // -----------------------------------------------------------------------
-  splinter_bow: {
-    theme: 'gold',
-    draw: () => [
-      // Heavy recurve war-bow & gleaming golden arrow
-      P('M16 8 C6 16 6 32 16 40', 'none', '#f2be48', 4.2),
-      P('M16 8 C6 16 6 32 16 40', 'none', '#fff0a4', 1.4),
-      P('M16 8 L23 24 L16 40', 'none', '#d8e4ec', 1.8),
-      ...bullet(28, 24, 0, 24, 3.2, '#c88c28', '#ffe468'),
-      G('34,18 42,24 34,30 36,24', '#fff29c', INK, 1.5),
-    ],
-  },
-
-  kinetic_core: {
-    theme: 'gold',
-    draw: () => [
-      // Sci-fi weapon kinetic power core
-      P('M11 16 C16 8 32 8 37 16 L35 33 C30 40 18 40 13 33 Z', '#425c6e', INK, 2.1),
-      R(7, 20, 6, 8, '#f0be48', INK, 1.5, 1.6),
-      R(35, 20, 6, 8, '#f0be48', INK, 1.5, 1.6),
-      C(24, 24, 8.2, '#162834', '#f8d262', 2.0),
-      C(24, 24, 5.0, '#62ecff', 'none'),
-      C(22.5, 22.5, 2.0, WHITE, 'none'),
-    ],
-  },
-
-  prism_lens: {
-    theme: 'frost',
-    draw: () => [
-      // Precision crystal scope lens
-      G('24,6 38,24 24,42 10,24', '#38b4e4', INK, 2.1),
-      G('24,6 38,24 24,24', '#a8f4ff', 'none'),
-      G('24,6 10,24 24,24', '#62d4f8', 'none'),
-      C(24, 24, 6.2, 'none', '#fff4a6', 2.0),
-      L(24, 13, 24, 35, WHITE, 1.5),
-      L(14, 24, 34, 24, WHITE, 1.5),
-    ],
-  },
-
-  runner_charm: {
-    theme: 'emerald',
-    draw: () => [
-      // Winged speed talisman
-      P('M6 16 Q14 14 19 22 Q12 24 7 29 Q13 27 18 28 L12 34', '#8ef4c0', INK, 1.6),
-      P('M42 16 Q34 14 29 22 Q36 24 41 29 Q35 27 30 28 L36 34', '#8ef4c0', INK, 1.6),
-      G('24,10 33,24 24,39 15,24', '#f8cc4e', INK, 2.0),
-      G('24,14 29,24 24,34 19,24', '#fff4b4', 'none'),
-      C(24, 9, 3, '#ffe678', INK, 1.5),
-    ],
-  },
-
-  sun_spindle: {
-    theme: 'gold',
-    draw: () => [
-      // Radiant sun gear medallion
-      G('24,5 27,12 35,8 33,16 42,18 36,24 42,30 33,32 35,40 27,36 24,43 21,36 13,40 15,32 6,30 12,24 6,18 15,16 13,8 21,12', '#f6b834', INK, 1.7),
-      C(24, 24, 9.5, '#ffe468', INK, 1.8),
-      C(24, 24, 4.5, '#ff7828', INK, 1.4),
-      C(22.5, 22.5, 1.6, WHITE, 'none'),
-    ],
-  },
-
-  bounty_seal: {
-    theme: 'gold',
-    draw: () => [
-      // Royal bounty gold medal with crimson ribbon
-      G('16,32 12,43 19,39 22,43 22,32', '#d9363e', INK, 1.6),
-      G('32,32 36,43 29,39 26,43 26,32', '#d9363e', INK, 1.6),
-      C(24, 21, 13.5, '#f4bc38', INK, 2.1),
-      C(24, 21, 9.6, '#d6901c', '#fff0a4', 1.4),
-      G('24,12 26.8,18 33,18.4 28,22.5 29.6,28.5 24,25.2 18.4,28.5 20,22.5 15,18.4 21.2,18', '#fff5b0', INK, 1.3),
-    ],
-  },
-
-  fence_nails: {
+  wallMats: {
     theme: 'steel',
     draw: () => [
-      // Heavy spiked steel barricade plate
-      R(8, 22, 32, 16, '#587080', INK, 3, 2.0),
-      R(10, 24, 28, 4.5, '#9ab2c2', 'none', 1.5),
-      // 3 sharp steel spikes bolted across the top
-      G('14,7 19,22 9,22', '#dce8f0', INK, 1.9),
-      G('24,5 29,22 19,22', '#f6fafe', INK, 1.9),
-      G('34,7 39,22 29,22', '#dce8f0', INK, 1.9),
-      C(14, 31, 2.4, '#f6cc52', INK, 1.2),
-      C(24, 31, 2.4, '#f6cc52', INK, 1.2),
-      C(34, 31, 2.4, '#f6cc52', INK, 1.2),
+      R(8, 27, 15, 10, '#8ca0b0', INK, 1.5, 1.8),
+      R(25, 27, 15, 10, '#728696', INK, 1.5, 1.8),
+      R(16, 16, 16, 10, '#a6bccd', INK, 1.5, 1.8),
+      R(11, 9, 26, 6, '#e6b84c', INK, 1.5, 1.6),
     ],
   },
-
-  vanguard_kit: {
-    theme: 'steel',
-    draw: () => [
-      // Spiked heavy riot-shield armor
-      P('M24 6 L39 12 V26 Q39 36 24 42 Q9 36 9 26 V12 Z', '#4c6678', INK, 2.1),
-      P('M24 10 L35 14.5 V25 Q35 33 24 37.5 Q13 33 13 25 V14.5 Z', '#7896aa', INK, 1.4),
-      // Golden diagonal armored ribs & thorn spikes
-      R(14, 21, 20, 5.5, '#f2c248', INK, 1.5, 1.6),
-      G('6,18 10,15 10,21', '#ffe888', INK, 1.3),
-      G('42,18 38,15 38,21', '#ffe888', INK, 1.3),
-      C(24, 23.8, 2.2, '#4ae4ff', INK, 1.1),
-    ],
-  },
-
-  surge_capacitor: {
-    theme: 'frost',
-    draw: () => [
-      // Glowing cyan shockwave capacitor coil
-      P('M8 18 Q24 6 40 18', 'none', '#8ef4ff', 3.2),
-      P('M12 24 Q24 14 36 24', 'none', '#56d8ff', 2.8),
-      R(13, 25, 22, 14, '#365468', INK, 3.5, 2.0),
-      R(17, 28.5, 14, 7, '#64ecff', INK, 2, 1.4),
-      R(19, 30, 8, 2.2, WHITE, 'none', 1),
-      star4(24, 15, 4.8, 1.6, '#fff6a8', INK, 1.1),
-    ],
-  },
-
-  // -----------------------------------------------------------------------
-  // 4 PERMANENT ARMORY UPGRADES (永久强化)
-  // -----------------------------------------------------------------------
-  damage: {
-    theme: 'crimson',
-    draw: () => [
-      // Bold crossed artillery/firepower emblem
-      G('24,6 37,24 24,42 11,24', '#8c1d28', '#ff7868', 1.8),
-      ...bullet(24, 24, -45, 24, 4.4, '#f2b838', '#ff4c2c'),
-      star4(34, 14, 5.2, 1.8, '#fff6a6', INK, 1.2),
-    ],
-  },
-
-  haste: {
+  keys: {
     theme: 'gold',
     draw: () => [
-      // Twin blazing golden speed chevrons
-      G('8,11 19,11 31,24 19,37 8,37 20,24', '#ff9832', INK, 2.0),
-      G('20,11 31,11 43,24 31,37 20,37 32,24', '#ffe652', INK, 2.0),
-      G('24,14 29,14 38,24 29,34 24,34 33,24', '#fff8c8', 'none'),
+      C(16, 20, 8, '#f8d262', INK, 2.0),
+      C(16, 20, 3.2, '#442b0a', INK, 1.4),
+      R(23, 18, 17, 4.5, '#f8d262', INK, 1.2, 1.8),
+      R(31, 22, 3.5, 7, '#f8d262', INK, 1, 1.6),
+      R(36, 22, 3.5, 5.5, '#f8d262', INK, 1, 1.6),
     ],
   },
-
-  vitality: {
-    theme: 'emerald',
+  diamonds: {
+    theme: 'rare',
     draw: () => [
-      // Emerald-steel fortified heart shield
-      P('M24 7 L38 13 V25 Q38 35 24 41 Q10 35 10 25 V13 Z', '#32a866', INK, 2.1),
-      P('M24 11 L34 15.5 V24.5 Q34 32 24 36.5 Q14 32 14 24.5 V15.5 Z', '#6ce89c', 'none'),
-      // Crisp white medic/fortress cross
-      R(21, 16, 6, 16, WHITE, INK, 1.5, 1.5),
-      R(16, 21, 16, 6, WHITE, INK, 1.5, 1.5),
-      R(21.8, 17, 4.4, 14, WHITE, 'none', 1),
+      G('14,10 34,10 42,20 24,40 6,20', '#54dcff', INK, 2.1),
+      G('14,10 34,10 29,20 19,20', '#dff9ff', 'none'),
+      G('6,20 19,20 24,40', '#24a0dc', 'none'),
+      G('42,20 29,20 24,40', '#1676b2', 'none'),
+      L(6, 20, 42, 20, INK, 1.5),
     ],
   },
 
-  economy: {
+  // =========================================================================
+  // 10 BASTION WALL SKILLS
+  // =========================================================================
+  shockwave: {
     theme: 'gold',
     draw: () => [
-      // Gleaming stack of golden coins + sparkle
-      E(24, 34, 13, 5.5, '#d68a18', INK, 1.9),
-      E(24, 28, 13, 5.5, '#eab02c', INK, 1.9),
-      E(24, 22, 13, 5.5, '#ffd84e', INK, 1.9),
-      E(24, 22, 8.5, 3.0, '#fff29c', '#c87e14', 1.2),
-      star4(35, 12, 5.2, 1.8, '#fff8c4', INK, 1.2),
+      R(8, 34, 32, 7, '#7c92a2', INK, 2, 1.8),
+      P('M12 28 Q24 18 36 28', 'none', '#ffd858', 3.2),
+      P('M8 21 Q24 7 40 21', 'none', '#ff9838', 3.0),
     ],
   },
-
-  // -----------------------------------------------------------------------
-  // 15 PVZ2-STYLE CEL-SHADED ZOMBIE CODEX PORTRAITS (僵尸图鉴)
-  // -----------------------------------------------------------------------
-  shambler: {
-    theme: 'zombie',
-    draw: () => [
-      // Tattered brown jacket shoulders & reaching hands
-      R(12, 31, 24, 12, '#6c4d3c', INK, 5, 2.0),
-      R(21, 32, 6, 10, '#c8423a', INK, 1, 1.3),
-      ...zombieHead(24, 21, 12.2, '#78be62', '#4c883c'),
-    ],
-  },
-
-  runner: {
-    theme: 'zombie',
-    draw: () => [
-      // Speed streaks
-      L(5, 16, 12, 16, '#ffe468', 2.2),
-      L(4, 24, 11, 24, '#ffe468', 2.2),
-      R(14, 32, 22, 11, '#d87028', INK, 4.5, 1.9),
-      ...zombieHead(26, 21, 11.2, '#62c496', '#388e68'),
-      // Iconic blazing red runner headband + fluttering tails!
-      R(14.5, 13, 23, 4.2, '#e83a36', INK, 1.6, 1.6),
-      P('M15 15 L6 11 L9 18 Z', '#e83a36', INK, 1.5),
-    ],
-  },
-
-  brute: {
-    theme: 'crimson',
-    draw: () => [
-      // Massive hulking juggernaut shoulders & spiked iron pauldrons
-      R(6, 26, 36, 17, '#5c6648', INK, 7, 2.1),
-      E(10, 31, 6.2, 6.2, '#4a5864', INK, 1.8),
-      E(38, 31, 6.2, 6.2, '#4a5864', INK, 1.8),
-      G('8,22 12,26 6,27', '#dce6ee', INK, 1.3),
-      G('40,22 36,26 42,27', '#dce6ee', INK, 1.3),
-      ...zombieHead(24, 19, 11.5, '#688c4e', '#3e5c2c', '#ffd652'),
-      // Angry furrowed unibrow
-      P('M16 14 L24 18 L32 14', 'none', INK, 2.8),
-    ],
-  },
-
-  armored: {
+  reinforced_armor: {
     theme: 'steel',
     draw: () => [
-      // Heavy steel chest plate & pauldrons
-      R(10, 30, 28, 13, '#587080', INK, 5, 2.0),
-      R(18, 33, 12, 6, '#8ea8b8', INK, 1.5, 1.3),
-      // Iconic PvZ2 iron bucket / knight helmet!
-      P('M12 28 V14 Q24 5 36 14 V28 Z', '#7890a0', INK, 2.1),
-      P('M15 14 Q24 9 28 13 L25 26 H15 Z', '#a4bccb', 'none'),
-      // Visor slit with glowing zombie eyes peering out
-      R(15, 19, 18, 6.2, '#141c22', INK, 2, 1.5),
-      C(20, 22, 2.1, '#ffe45a', 'none'),
-      C(28, 22, 2.1, '#ffe45a', 'none'),
-      // Gold helmet brow rivets
-      C(16, 15, 1.3, '#f6cc52', 'none'),
-      C(32, 15, 1.3, '#f6cc52', 'none'),
+      P('M24 7 L38 13 V25 C38 34 31 39 24 42 C17 39 10 34 10 25 V13 Z', '#7ea2ba', INK, 2.1),
+      P('M24 12 L33 16 V24 C33 30 29 34 24 37 C19 34 15 30 15 24 V16 Z', '#dcebf5', INK, 1.5),
+      R(21.5, 17, 5, 14, '#4c6c82', 'none', 1),
+      R(17, 21.5, 14, 5, '#4c6c82', 'none', 1),
     ],
   },
-
-  spitter: {
-    theme: 'toxic',
-    draw: () => [
-      // Acid-stained torso
-      R(13, 32, 22, 11, '#36582c', INK, 5, 1.9),
-      // Bloated glowing acid-green spitter cheeks
-      ...zombieHead(22, 22, 11.5, '#8ee848', '#52a424', '#ffff9e'),
-      C(14, 25, 4.5, '#b6ff5a', INK, 1.6),
-      C(30, 25, 4.5, '#b6ff5a', INK, 1.6),
-      // Flying toxic acid globs!
-      C(38, 16, 3.6, '#b8ff4e', INK, 1.5),
-      C(40, 25, 2.6, '#96f03c', INK, 1.3),
-      C(36, 10, 2.0, '#e6ffb4', 'none'),
-    ],
-  },
-
-  swarm: {
-    theme: 'zombie',
-    draw: () => [
-      // Cute trio of mischievous mini goblin-zombies with pointy ears!
-      G('8,24 14,22 14,28', '#7cd458', INK, 1.4),
-      G('40,24 34,22 34,28', '#7cd458', INK, 1.4),
-      ...zombieHead(14, 30, 7.6, '#7cd458', '#4c9632'),
-      ...zombieHead(34, 30, 7.6, '#7cd458', '#4c9632'),
-      G('15,15 20,13 20,19', '#94e468', INK, 1.4),
-      G('33,15 28,13 28,19', '#94e468', INK, 1.4),
-      ...zombieHead(24, 18, 8.6, '#94e468', '#5aa43c'),
-    ],
-  },
-
-  boss: {
-    theme: 'boss',
-    draw: () => [
-      // Massive dark demon shoulders
-      R(7, 30, 34, 13, '#4c1836', INK, 6, 2.1),
-      // Curved obsidian boss horns
-      P('M14 19 C7 15 6 8 12 6 C11 11 14 13 18 14 Z', '#2a1220', INK, 1.8),
-      P('M34 19 C41 15 42 8 36 6 C37 11 34 13 30 14 Z', '#2a1220', INK, 1.8),
-      // Fiery Tyrant Boss Head
-      ...zombieHead(24, 24, 12.2, '#8a3468', '#52183c', '#ff4838', '#fff6a6', '#220810'),
-      // Blazing golden royal boss crown
-      G('13,15 16,6 21,12 24,5 27,12 32,6 35,15', '#ffd84c', INK, 1.8),
-      C(24, 11, 2.0, '#ff4838', INK, 1.0),
-    ],
-  },
-
-  leaper: {
-    theme: 'gold',
-    draw: () => [
-      // Coiled golden leap arc behind jumper
-      P('M8 38 Q24 6 40 24', 'none', '#ffe262', 2.8),
-      G('42,26 36,24 40,19', '#ffe262', INK, 1.3),
-      // Amber jumper tunic
-      R(12, 32, 22, 11, '#d98a24', INK, 5, 1.9),
-      ...zombieHead(23, 22, 10.8, '#8ec85a', '#568e32'),
-      // Pointy orange-gold jumper cone hat!
-      G('13,16 23,5 33,16', '#ff9828', INK, 1.9),
-      G('17,15 23,8 25,15', '#ffd268', 'none'),
-    ],
-  },
-
-  splitter: {
-    theme: 'purple',
-    draw: () => [
-      // Glowing purple twin-core slime sphere splitting down a glowing crack!
-      C(24, 24, 14.5, '#8c48d8', INK, 2.2),
-      P('M24 10 A14 14 0 0 1 24 38 Z', '#682ca8', 'none'),
-      // Bright electric split fissure right down the middle
-      P('M24 9 L20 18 L27 24 L21 31 L25 39', 'none', '#f0c8ff', 2.8),
-      // Twin mischievous eyes on each half
-      R(13, 21, 5.5, 4.5, WHITE, INK, 1.5, 1.3),
-      R(29.5, 21, 5.5, 4.5, WHITE, INK, 1.5, 1.3),
-      C(16, 23.2, 1.5, INK, 'none'),
-      C(32, 23.2, 1.5, INK, 'none'),
-      // Mini split buds
-      C(10, 12, 3.2, '#b87cff', INK, 1.4),
-      C(38, 36, 3.2, '#b87cff', INK, 1.4),
-    ],
-  },
-
-  mender: {
-    theme: 'emerald',
-    draw: () => [
-      // Medic coat & glowing emerald heal staff orb
-      R(11, 32, 22, 11, '#3e8c58', INK, 5, 1.9),
-      L(37, 17, 37, 41, '#a06c38', 3.0),
-      C(37, 15, 5.2, '#5effa8', INK, 1.8),
-      C(35.5, 13.5, 1.8, WHITE, 'none'),
-      ...zombieHead(21, 23, 10.6, '#76c268', '#468c3c'),
-      // Crisp white medic nurse cap with green cross
-      R(13, 8, 16, 7.2, '#f4faf6', INK, 2, 1.8),
-      R(19.6, 9.5, 2.8, 4.6, '#2cc464', 'none', 0.5),
-      R(18.6, 10.5, 4.8, 2.6, '#2cc464', 'none', 0.5),
-    ],
-  },
-
-  shade: {
-    theme: 'frost',
-    draw: () => [
-      // Translucent spooky cel-shaded icy-blue ghost silhouette!
-      P('M12 37 V21 A12 12 0 0 1 36 21 V37 L31 33 L27 39 L24 34 L20 39 L16 33 Z', '#62b8f6', INK, 2.1),
-      P('M16 19 A8 8 0 0 1 28 14 Q21 16 17 26 Z', '#c8f0ff', 'none'),
-      // Glowing spectral eyes
-      E(19.5, 21, 2.6, 3.4, WHITE, INK, 1.3),
-      E(28.5, 21, 2.6, 3.4, WHITE, INK, 1.3),
-      C(20, 21.5, 1.1, '#122640', 'none'),
-      C(28, 21.5, 1.1, '#122640', 'none'),
-      E(24, 27.5, 2.4, 3.0, '#183452', 'none'),
-    ],
-  },
-
-  banner: {
-    theme: 'crimson',
-    draw: () => [
-      // Waving crimson-gold war banner on staff
-      L(11, 7, 11, 42, '#c89448', 3.0),
-      P('M11 8 H38 L33 15 L38 22 H11 Z', '#e2343c', INK, 1.9),
-      C(21, 15, 3.4, '#ffe252', INK, 1.2),
-      // Officer zombie peeking beneath banner
-      R(18, 34, 20, 9, '#9a282e', INK, 4, 1.8),
-      ...zombieHead(28, 28, 8.6, '#76be64', '#4a883c'),
-    ],
-  },
-
-  warden: {
-    theme: 'steel',
-    draw: () => [
-      // Guard zombie peeking behind huge glowing steel heater shield
-      ...zombieHead(28, 18, 9.6, '#6ea872', '#447848'),
-      R(19, 28, 18, 14, '#3a4e60', INK, 4, 1.8),
-      // Big fortified front heater shield with golden cross!
-      P('M20 15 L33 20 V31 Q20 42 7 31 V20 Z', '#5280a8', INK, 2.1),
-      P('M20 18.5 L29.5 22 V30 Q20 38 10.5 30 V22 Z', '#80bce8', 'none'),
-      R(18.2, 21, 3.6, 13, '#ffe25e', INK, 1, 1.2),
-      R(13.5, 25, 13, 3.6, '#ffe25e', INK, 1, 1.2),
-    ],
-  },
-
-  charge: {
+  fire_moat: {
     theme: 'fire',
     draw: () => [
-      // Sapper zombie behind big sizzling cartoon bomb!
-      ...zombieHead(18, 18, 9.0, '#82ba58', '#528632'),
-      // Sizzling bomb body
-      C(28, 31, 9.6, '#2a323a', INK, 2.1),
-      E(24.5, 27.5, 3.2, 1.8, 'rgba(255,255,255,0.42)', 'none', 0, 'rotate(-30 24.5 27.5)'),
-      R(25.5, 19.5, 5, 3.8, '#6e7c86', INK, 1, 1.5),
-      // Burning curved fuse + bright orange-gold spark star neatly framed inside badge
-      P('M28 19.5 Q31.5 13 36 14', 'none', '#f0c478', 2.2),
-      star4(36, 14, 5.6, 2.0, '#ffe44c', '#ff4c1c', 1.4),
+      R(7, 33, 34, 8, '#5a6e7e', INK, 2, 1.8),
+      P('M9 33 C8 23 13 18 16 23 C19 14 24 10 26 20 C30 14 35 18 34 24 C38 22 40 28 39 33 Z', '#ff5e1c', INK, 1.9),
+      P('M15 32 C15 26 19 23 22 27 C24 21 28 22 30 27 C33 25 34 29 33 32 Z', '#ffe252', 'none'),
+    ],
+  },
+  frag_mines: {
+    theme: 'crimson',
+    draw: () => [
+      E(24, 30, 14, 8, '#4a5a66', INK, 2.0),
+      E(24, 27, 11, 5.5, '#6e8290', INK, 1.6),
+      C(24, 25, 3.8, '#ff4238', INK, 1.4),
+      star4(24, 12, 5.2, 1.6, '#ffcf48', INK, 1.1),
+    ],
+  },
+  interceptor_missile: {
+    theme: 'fire',
+    draw: () => [
+      ...bullet(26, 22, -45, 26, 4.5, '#d6e2ec', '#ff4c32'),
+      P('M12 36 Q16 32 19 29', 'none', '#ffbe42', 3.4),
+      G('10,27 16,29 14,35', '#ff642c', INK, 1.3),
+    ],
+  },
+  deflect_ranged: {
+    theme: 'ice',
+    draw: () => [
+      P('M17 9 Q31 24 17 39', 'none', '#78ecff', 4.0),
+      P('M38 14 L25 23 L38 33', 'none', '#ffe258', 2.8),
+      G('40,34 32,35 37,28', '#ffe258', INK, 1.3),
+    ],
+  },
+  emergency_shield: {
+    theme: 'ice',
+    draw: () => [
+      C(24, 24, 15, 'rgba(98,230,255,0.28)', '#74ecff', 2.4),
+      G('24,11 35,17 35,31 24,37 13,31 13,17', 'rgba(180,248,255,0.4)', WHITE, 1.6),
+      star4(24, 24, 5.2, 1.8, WHITE, 'none'),
+    ],
+  },
+  repair_drone: {
+    theme: 'emerald',
+    draw: () => [
+      R(13, 16, 22, 18, '#44b878', INK, 5, 2.0),
+      R(21.5, 19, 5, 12, WHITE, 'none', 1),
+      R(18, 22.5, 12, 5, WHITE, 'none', 1),
+      L(10, 12, 20, 12, '#a8ffd0', 2.6),
+      L(28, 12, 38, 12, '#a8ffd0', 2.6),
+    ],
+  },
+  electric_fence: {
+    theme: 'electric',
+    draw: () => [
+      R(9, 10, 5, 30, '#6e8496', INK, 1.5, 1.8),
+      R(34, 10, 5, 30, '#6e8496', INK, 1.5, 1.8),
+      P('M14 16 L21 13 L26 19 L34 15', 'none', '#ffe84a', 2.8),
+      P('M14 27 L22 24 L27 30 L34 26', 'none', '#7ceeff', 2.8),
+    ],
+  },
+  warp_counter: {
+    theme: 'energy',
+    draw: () => [
+      E(24, 24, 14, 16, 'rgba(200,118,255,0.34)', '#d882ff', 2.4),
+      E(24, 24, 8, 10, 'rgba(120,236,255,0.45)', '#88f0ff', 1.8),
+      P('M24 34 L24 14 M18 20 L24 14 L30 20', 'none', WHITE, 2.4),
     ],
   },
 
-  hush: {
-    theme: 'purple',
+  // =========================================================================
+  // 6 DAMAGE ELEMENTS + AIR/GROUND + CRATES
+  // =========================================================================
+  physical: {
+    theme: 'physical',
     draw: () => [
-      // Hooded silence wraith projecting glowing cyan mute ring
-      P('M12 40 L15 22 Q24 9 33 22 L36 40 Z', '#2a3e54', INK, 2.1),
-      C(24, 22, 7.6, '#141c24', INK, 1.8),
-      C(21, 21, 1.8, '#7cf4ff', 'none'),
-      C(27, 21, 1.8, '#7cf4ff', 'none'),
-      // Glowing cyan silence wave halo at front
-      C(24, 33, 7.6, 'rgba(84,232,255,0.22)', '#74f0ff', 2.6),
-      L(18.5, 33, 29.5, 33, WHITE, 2.2),
-    ],
-  },
-
-  // -----------------------------------------------------------------------
-  // LEGACY BASE ELEMENT ICONS (kept unique & upgraded for compatibility)
-  // -----------------------------------------------------------------------
-  bolt: {
-    theme: 'gold',
-    draw: () => [
-      ...bullet(24, 24, -90, 26, 4.6, '#e8b638', '#fff4a6'),
-      L(16, 40, 32, 40, '#f8d262', 2.6),
+      ...bullet(24, 24, -45, 24, 4.8, '#e8bc54', '#fff0a4'),
+      L(10, 38, 20, 38, '#e8bc54', 2.4),
     ],
   },
   fire: {
     theme: 'fire',
     draw: () => [
-      P('M24 41 C14 41 10 31 14 23 C16 26 18 19 21 15 C22 19 25 10 27 7 C29 15 33 16 35 22 C39 20 39 30 36 36 C33 40 29 41 24 41 Z', '#ff581a', INK, 2.0),
+      P('M24 41 C14 41 10 31 14 23 C17 26 19 18 22 14 C23 18 26 9 28 7 C30 15 34 17 36 23 C39 21 39 31 36 36 C33 40 29 41 24 41 Z', '#ff581a', INK, 2.0),
       P('M24 38 C18 38 17 31 20 26 C22 28 24 21 26 19 C28 24 31 25 31 31 C31 36 28 38 24 38 Z', '#ffe258', 'none'),
     ],
   },
-  frost: {
-    theme: 'frost',
+  ice: {
+    theme: 'ice',
     draw: () => [
-      L(24, 7, 24, 41, '#9cf4ff', 3.0),
-      L(7, 24, 41, 24, '#9cf4ff', 3.0),
-      L(11, 11, 37, 37, '#6ce2ff', 2.4),
-      L(37, 11, 11, 37, '#6ce2ff', 2.4),
-      G('24,16 32,24 24,32 16,24', WHITE, INK, 1.6),
+      G('24,6 34,24 24,42 14,24', '#7ee8ff', INK, 2.1),
+      G('24,8 24,40 16,24', '#e0fbff', 'none'),
+      L(10, 24, 38, 24, WHITE, 2.0),
     ],
   },
-  lightning: {
+  electric: {
     theme: 'electric',
     draw: () => [
       G('29,5 13,25 22,25 17,43 36,21 26,21', '#ffe84a', INK, 2.1),
       G('27,10 18,23 24,23 21,36 31,23 25,23', WHITE, 'none'),
     ],
   },
-  poison: {
-    theme: 'toxic',
+  wind: {
+    theme: 'wind',
     draw: () => [
-      P('M24 7 C24 7 38 20 38 29 A14 14 0 1 1 10 29 C10 20 24 7 24 7 Z', '#7ce644', INK, 2.1),
-      C(18, 28, 3.2, '#e6ffc0', 'none'),
-      C(29, 32, 2.0, '#44941c', 'none'),
+      P('M9 18 H30 C35 18 35 11 30 11 C26 11 25 14 26 15', 'none', '#7cf4b8', 3.0),
+      P('M7 25 H36 C41 25 41 32 36 32 C32 32 31 29 32 28', 'none', '#b4ffe0', 3.0),
+      P('M12 32 H26', 'none', '#56d896', 2.8),
     ],
   },
-  support: {
+  energy: {
+    theme: 'energy',
+    draw: () => [
+      C(24, 24, 13, 'rgba(214,120,255,0.34)', '#e094ff', 2.0),
+      star4(24, 24, 13, 4.5, '#f2ccff', INK, 1.6),
+      C(24, 24, 4.2, WHITE, 'none'),
+    ],
+  },
+  layer_air: {
+    theme: 'ice',
+    draw: () => [
+      P('M6 27 Q16 14 24 22 Q32 14 42 27 Q31 24 24 31 Q17 24 6 27 Z', '#9ee8ff', INK, 2.0),
+    ],
+  },
+  layer_ground: {
+    theme: 'physical',
+    draw: () => [
+      R(8, 29, 32, 8, '#a88456', INK, 2, 1.9),
+      P('M15 29 L19 15 H29 L33 29', '#d8b478', INK, 1.8),
+    ],
+  },
+  crate_ordinary: {
+    theme: 'rare',
+    draw: () => [
+      R(9, 14, 30, 24, '#2a6c9e', INK, 4, 2.1),
+      R(9, 14, 30, 9, '#4494cc', INK, 3, 1.9),
+      R(20, 19, 8, 9, '#f8d262', INK, 2, 1.6),
+    ],
+  },
+  crate_radiant: {
+    theme: 'legendary',
+    draw: () => [
+      R(8, 13, 32, 26, '#c85e16', INK, 4.5, 2.1),
+      R(8, 13, 32, 10, '#f8b434', INK, 3.5, 1.9),
+      G('24,18 29,24 24,31 19,24', '#6cf4ff', INK, 1.6),
+      star4(37, 11, 4.5, 1.5, '#fff6b0', 'none'),
+    ],
+  },
+  patrol_car: {
     theme: 'emerald',
     draw: () => [
-      L(13, 8, 13, 41, '#e8c45e', 3.2),
-      P('M13 10 H38 L31 18 L38 26 H13 Z', '#6ee8c8', INK, 2.0),
-      star4(23, 18, 4.4, 1.6, '#fff8c4', 'none'),
+      R(9, 19, 30, 14, '#448a62', INK, 4, 2.0),
+      R(15, 12, 18, 9, '#72c294', INK, 3, 1.8),
+      C(16, 34, 4.6, '#1c262c', '#d8e6ee', 1.6),
+      C(32, 34, 4.6, '#1c262c', '#d8e6ee', 1.6),
+      R(21, 9, 6, 3, '#ff5442', INK, 1, 1.2),
+    ],
+  },
+
+  // =========================================================================
+  // 18 REGULAR ZOMBIES + MINI_RUSHER
+  // =========================================================================
+  walker: {
+    theme: 'zombie',
+    draw: () => zombieBust({skin: '#7bc272', shade: '#4c8646'}),
+  },
+  hyena: {
+    theme: 'zombie',
+    draw: () => [
+      G('12,18 10,8 20,14', '#9c724c', INK, 1.8),
+      G('36,18 38,8 28,14', '#9c724c', INK, 1.8),
+      ...zombieBust({skin: '#b88656', shade: '#7c5432', eye: '#ff5242', r: 11, cy: 27}),
+    ],
+  },
+  heavy: {
+    theme: 'zombie',
+    draw: () => zombieBust({
+      skin: '#648e66', shade: '#3c5e3e', r: 14.5, cy: 26,
+      extras: [R(12, 10, 24, 5, '#4c5c66', INK, 2, 1.6)],
+    }),
+  },
+  twohead: {
+    theme: 'zombie',
+    draw: () => [
+      C(17, 25, 9.5, '#78b86a', INK, 1.9),
+      C(31, 25, 9.5, '#86c674', INK, 1.9),
+      C(15, 23, 2.2, '#ffe868', INK, 1.2),
+      C(29, 23, 2.2, '#ffe868', INK, 1.2),
+      C(34, 23, 2.2, '#ffe868', INK, 1.2),
+      R(13, 29, 8, 3, '#2b1218', INK, 1, 1.1),
+      R(27, 29, 8, 3, '#2b1218', INK, 1, 1.1),
+    ],
+  },
+  crow: {
+    theme: 'ice',
+    draw: () => [
+      P('M6 22 Q15 11 24 20 Q33 11 42 22 Q34 26 24 24 Q14 26 6 22 Z', '#2e3844', INK, 2.0),
+      C(24, 23, 7, '#465464', INK, 1.8),
+      G('24,26 28,33 20,33', '#f2b844', INK, 1.6),
+      C(21.5, 21.5, 1.8, '#ff4c42', 'none'),
+      C(26.5, 21.5, 1.8, '#ff4c42', 'none'),
+    ],
+  },
+  wasp: {
+    theme: 'electric',
+    draw: () => [
+      E(14, 17, 8, 4, 'rgba(200,248,255,0.6)', INK, 1.4, 'rotate(-28 14 17)'),
+      E(34, 17, 8, 4, 'rgba(200,248,255,0.6)', INK, 1.4, 'rotate(28 34 17)'),
+      E(24, 27, 9, 12, '#ffd83a', INK, 2.0),
+      R(16, 23, 16, 3.2, '#1c1e22', 'none', 0.5),
+      R(17, 29, 14, 3.2, '#1c1e22', 'none', 0.5),
+      G('21,38 27,38 24,44', '#72f054', INK, 1.4),
+    ],
+  },
+  basketball: {
+    theme: 'fire',
+    draw: () => [
+      ...zombieBust({skin: '#76b86c', shade: '#487e42', r: 10.5, cy: 22}),
+      C(34, 34, 7.5, '#f07424', INK, 1.8),
+      L(27, 34, 41, 34, INK, 1.3),
+      L(34, 27, 34, 41, INK, 1.3),
+    ],
+  },
+  tennis: {
+    theme: 'emerald',
+    draw: () => [
+      ...zombieBust({skin: '#78be72', shade: '#4b8248', r: 10.5, cy: 23}),
+      C(34, 33, 6.5, '#c8f042', INK, 1.8),
+      P('M30 29 Q34 33 30 37', 'none', WHITE, 1.5),
+      P('M38 29 Q34 33 38 37', 'none', WHITE, 1.5),
+    ],
+  },
+  antenna: {
+    theme: 'electric',
+    draw: () => [
+      L(24, 6, 24, 16, '#c8dce8', 2.4),
+      C(24, 7, 3.2, '#ffe84a', INK, 1.4),
+      ...zombieBust({skin: '#6ea884', shade: '#406c52', eye: '#72f0ff', r: 11, cy: 28}),
+    ],
+  },
+  shield: {
+    theme: 'steel',
+    draw: () => [
+      ...zombieBust({skin: '#70b068', shade: '#447640', r: 10, cy: 20}),
+      R(12, 23, 24, 18, '#547086', INK, 3.5, 2.0),
+      R(16, 26, 16, 5, '#6cf0ff', INK, 1.5, 1.4),
+    ],
+  },
+  armored: {
+    theme: 'steel',
+    draw: () => [
+      R(11, 10, 26, 28, '#688296', INK, 7, 2.1),
+      R(16, 18, 16, 6, '#ff6a42', INK, 2, 1.5),
+      R(15, 28, 18, 5, '#b6cad8', INK, 1.5, 1.4),
+      star4(36, 12, 4.0, 1.4, '#88f4ff', 'none'),
+    ],
+  },
+  bandage: {
+    theme: 'emerald',
+    draw: () => zombieBust({
+      skin: '#e6dec8', shade: '#b8ae92', eye: '#52e884', r: 12, cy: 26,
+      extras: [
+        L(13, 21, 35, 24, '#9e9478', 1.6),
+        R(21.5, 9, 5, 9, '#ef4444', INK, 1, 1.2),
+        R(19.5, 11, 9, 5, '#ef4444', INK, 1, 1.2),
+      ],
+    }),
+  },
+  flame: {
+    theme: 'fire',
+    draw: () => [
+      P('M12 22 C13 11 20 7 24 12 C28 6 35 11 36 22 Z', '#ff641e', INK, 1.8),
+      ...zombieBust({skin: '#c44a2a', shade: '#7c2414', eye: '#ffe852', r: 11, cy: 28}),
+    ],
+  },
+  lizard: {
+    theme: 'electric',
+    draw: () => [
+      G('10,20 18,12 30,12 38,20 32,36 16,36', '#4aa88c', INK, 2.0),
+      C(18, 22, 2.8, '#ffe84a', INK, 1.3),
+      C(30, 22, 2.8, '#ffe84a', INK, 1.3),
+      G('26,7 20,16 25,16 22,23 29,14 24,14', '#ffe84a', INK, 1.2),
+    ],
+  },
+  frostbeast: {
+    theme: 'ice',
+    draw: () => [
+      G('10,33 13,15 24,8 35,15 38,33 30,39 18,39', '#6ed4f4', INK, 2.1),
+      G('16,16 24,11 32,16 28,28 20,28', '#c8f6ff', INK, 1.4),
+      C(19, 25, 2.4, '#143046', 'none'),
+      C(29, 25, 2.4, '#143046', 'none'),
+    ],
+  },
+  berserker: {
+    theme: 'crimson',
+    draw: () => [
+      ...zombieBust({skin: '#b85c58', shade: '#7a3230', eye: '#ff3838', r: 11, cy: 22}),
+      R(8, 31, 32, 7, '#d8e4ec', INK, 2, 1.8),
+      R(8, 31, 10, 7, '#e84438', INK, 2, 1.6),
+    ],
+  },
+  splitter: {
+    theme: 'energy',
+    draw: () => [
+      C(16, 22, 8.5, '#9c68d8', INK, 1.9),
+      C(32, 26, 8.5, '#b67cf0', INK, 1.9),
+      C(22, 34, 6.5, '#7ee874', INK, 1.7),
+      C(15, 21, 2.0, '#fff278', 'none'),
+      C(32, 25, 2.0, '#fff278', 'none'),
+    ],
+  },
+  burrower: {
+    theme: 'physical',
+    draw: () => [
+      E(24, 36, 16, 5, '#684c32', INK, 1.8),
+      P('M14 35 C14 16 18 10 24 10 C30 10 34 16 34 35 Z', '#9e7850', INK, 2.0),
+      C(24, 21, 5.5, '#3a1414', INK, 1.6),
+      star4(24, 21, 4.2, 1.6, '#f6e8c8', 'none'),
+    ],
+  },
+  mini_rusher: {
+    theme: 'zombie',
+    draw: () => zombieBust({skin: '#9ce068', shade: '#609c38', eye: '#ff5242', r: 8.5, cy: 27}),
+  },
+
+  // =========================================================================
+  // 11 ICONIC BOSSES
+  // =========================================================================
+  boss_corpse_ball: {
+    theme: 'boss',
+    draw: () => [
+      C(24, 25, 15.5, '#7c8e64', INK, 2.2),
+      C(17, 20, 5.2, '#96aa78', INK, 1.5),
+      C(31, 21, 5.2, '#869a6a', INK, 1.5),
+      C(24, 30, 5.8, '#6c7e54', INK, 1.5),
+      C(17, 19, 2.0, '#ff4838', 'none'),
+      C(31, 20, 2.0, '#ff4838', 'none'),
+      C(24, 29, 2.2, '#ffe852', 'none'),
+    ],
+  },
+  boss_glutton: {
+    theme: 'boss',
+    draw: () => [
+      C(24, 25, 15, '#925e6c', INK, 2.2),
+      C(18, 17, 2.6, '#ffe852', INK, 1.3),
+      C(30, 17, 2.6, '#ffe852', INK, 1.3),
+      P('M12 26 Q24 41 36 26 Z', '#380a14', INK, 1.9),
+      G('15,27 18,32 21,27 24,33 27,27 30,32 33,27', '#f8f0dc', 'none'),
+    ],
+  },
+  boss_abyssal: {
+    theme: 'ice',
+    draw: () => [
+      P('M10 38 Q12 28 18 30 M38 38 Q36 28 30 30 M16 40 Q24 32 32 40', 'none', '#28a0b8', 3.4),
+      C(24, 21, 13, '#1d6e8c', INK, 2.2),
+      C(18, 19, 3.2, '#74ffdc', INK, 1.4),
+      C(30, 19, 3.2, '#74ffdc', INK, 1.4),
+      R(18, 26, 12, 4, '#0c2432', INK, 1.5, 1.3),
+    ],
+  },
+  boss_troll: {
+    theme: 'emerald',
+    draw: () => [
+      ...zombieBust({
+        skin: '#4ea064', shade: '#2a663c', eye: '#ff5242', r: 13.5, cy: 26,
+        extras: [
+          G('14,32 11,24 18,31', '#f6f0d8', INK, 1.4),
+          G('34,32 37,24 30,31', '#f6f0d8', INK, 1.4),
+        ],
+      }),
+    ],
+  },
+  boss_harvester: {
+    theme: 'steel',
+    draw: () => [
+      R(11, 10, 26, 16, '#5c7282', INK, 4, 2.1),
+      R(16, 15, 16, 5, '#ff4838', INK, 2, 1.5),
+      G('12,26 36,26 24,42', '#d2dee8', INK, 2.1),
+      L(16, 30, 32, 30, INK, 1.6),
+      L(19, 35, 29, 35, INK, 1.6),
+    ],
+  },
+  boss_elem_breaker: {
+    theme: 'energy',
+    draw: () => [
+      G('24,6 40,18 34,39 14,39 8,18', '#3c2454', INK, 2.2),
+      G('24,12 34,20 30,34 18,34 14,20', '#b86cff', INK, 1.6),
+      C(24, 24, 5.2, '#ffffff', INK, 1.6),
+      L(13, 13, 35, 35, '#ff4858', 2.6),
+    ],
+  },
+  boss_flame_overlord: {
+    theme: 'fire',
+    draw: () => [
+      G('12,18 10,6 19,14 24,5 29,14 38,6 36,18', '#ffae28', INK, 1.9),
+      C(24, 27, 13.5, '#b82814', INK, 2.2),
+      G('16,24 22,26 18,29', '#fff068', 'none'),
+      G('32,24 26,26 30,29', '#fff068', 'none'),
+      R(17, 32, 14, 4.5, '#ffdc52', INK, 1.5, 1.4),
+    ],
+  },
+  boss_storm_vanguard: {
+    theme: 'electric',
+    draw: () => [
+      P('M8 14 L20 22 L12 36 L24 30 L36 36 L28 22 L40 14 L24 17 Z', '#3e6cb8', INK, 2.0),
+      C(24, 24, 7.5, '#ffe84a', INK, 1.9),
+      C(24, 24, 3.0, WHITE, 'none'),
+    ],
+  },
+  boss_warden: {
+    theme: 'steel',
+    draw: () => [
+      R(9, 10, 30, 30, '#445868', INK, 5, 2.2),
+      R(14, 15, 20, 20, '#6a8498', INK, 3, 1.8),
+      R(17, 20, 14, 5, '#68e8ff', INK, 2, 1.5),
+      R(17, 28, 14, 4, '#f0c048', INK, 1, 1.3),
+    ],
+  },
+  boss_chaos_maker: {
+    theme: 'supreme',
+    draw: () => [
+      C(24, 24, 16, '#2e1042', '#ff5478', 2.2),
+      G('24,6 28,15 38,11 33,21 42,26 32,30 35,40 24,34 13,40 16,30 6,26 15,21 10,11 20,15', '#a636e8', INK, 1.8),
+      C(24, 24, 6.2, '#ffdc4a', INK, 1.7),
+      C(24, 24, 2.6, '#ff2644', 'none'),
+    ],
+  },
+  boss_wasp_queen: {
+    theme: 'boss',
+    draw: () => [
+      E(12, 16, 9, 4.5, 'rgba(255,220,240,0.65)', INK, 1.5, 'rotate(-30 12 16)'),
+      E(36, 16, 9, 4.5, 'rgba(255,220,240,0.65)', INK, 1.5, 'rotate(30 36 16)'),
+      G('18,12 21,6 24,11 27,6 30,12', '#f8d262', INK, 1.5),
+      E(24, 27, 10.5, 13, '#ff4c58', INK, 2.0),
+      R(15, 23, 18, 3.5, '#1c1018', 'none', 0.5),
+      R(16, 29, 16, 3.5, '#1c1018', 'none', 0.5),
+      G('20,39 28,39 24,45', '#ffe852', INK, 1.5),
     ],
   },
 };
@@ -961,7 +924,7 @@ function fallback(id) {
   let n = 0;
   const text = String(id || '');
   for (let i = 0; i < text.length; i++) n = (n + text.charCodeAt(i) * (i + 1)) % 97;
-  const inset = 10 + (n % 4);
+  const inset = 10 + (n % 5);
   return {
     theme: 'gold',
     draw: () => [
@@ -980,7 +943,7 @@ function serializeParts(parts) {
   }).join(';');
 }
 
-// Compile-time uniqueness verification across every icon in MARKS
+// Compile-time uniqueness check across every icon in MARKS
 const seen = new Map();
 for (const id of Object.keys(MARKS)) {
   const entry = MARKS[id];
@@ -994,11 +957,7 @@ for (const id of Object.keys(MARKS)) {
 function svgElement(doc, tag, attrs) {
   let node = null;
   if (doc && typeof doc.createElementNS === 'function') {
-    try {
-      node = doc.createElementNS(SVG_NS, tag);
-    } catch {
-      node = null;
-    }
+    try { node = doc.createElementNS(SVG_NS, tag); } catch { node = null; }
   }
   if (!node) node = doc.createElement(tag);
   for (const [key, value] of Object.entries(attrs || {})) {
@@ -1011,36 +970,33 @@ function svgElement(doc, tag, attrs) {
 function appendParts(doc, parent, parts, sigOut) {
   for (const [tag, attrs, children] of parts) {
     const node = svgElement(doc, tag, attrs);
-    if (Array.isArray(children)) {
-      appendParts(doc, node, children, sigOut);
-    }
+    if (Array.isArray(children)) appendParts(doc, node, children, sigOut);
     parent.appendChild(node);
     sigOut.push(tag + ':' + (attrs.d || attrs.points || [attrs.cx, attrs.cy, attrs.r, attrs.x, attrs.y, attrs.x1, attrs.y1].filter((v) => v != null).join(',')));
   }
 }
 
-/** Crisp cel-shaded illustrated SVG badge for any catalog id. */
-export function catalogIcon(doc, id) {
+export function catalogIcon(doc, id, size = 44) {
   const key = typeof id === 'string' && id ? id : 'mark';
   const entry = Object.prototype.hasOwnProperty.call(MARKS, key) ? MARKS[key] : fallback(key);
   const theme = THEMES[entry.theme] || THEMES.gold;
   const parts = entry.draw();
   const safe = key.replace(/[^A-Za-z0-9_-]/g, '-');
   const gid = `ffbg-${++gradSeq}`;
+  const px = Number.isFinite(size) ? size : 44;
 
   const svg = svgElement(doc, 'svg', {
     class: 'catalog-icon',
     viewBox: '0 0 48 48',
-    width: '44',
-    height: '44',
-    style: 'width:44px;height:44px;min-width:44px;min-height:44px;flex:0 0 44px;display:block',
+    width: String(px),
+    height: String(px),
+    style: `width:${px}px;height:${px}px;min-width:${px}px;min-height:${px}px;flex:0 0 ${px}px;display:block`,
     'data-icon': key,
     'data-testid': `catalog-icon-${safe}`,
     'aria-hidden': 'true',
     focusable: 'false',
   });
 
-  // Rich radial-gradient badge backdrop (unique gradient id per render prevents DOM clashes)
   const defs = svgElement(doc, 'defs');
   const grad = svgElement(doc, 'radialGradient', {id: gid, cx: '36%', cy: '26%', r: '78%'});
   grad.appendChild(svgElement(doc, 'stop', {offset: '0%', 'stop-color': theme.top}));
@@ -1049,18 +1005,11 @@ export function catalogIcon(doc, id) {
   defs.appendChild(grad);
   svg.appendChild(defs);
 
-  // Outer dark rim + glossy gradient rounded badge plate
-  svg.appendChild(svgElement(doc, 'rect', {
-    x: '1', y: '1', width: '46', height: '46', rx: '11',
-    fill: '#0a1016',
-  }));
+  svg.appendChild(svgElement(doc, 'rect', {x: '1', y: '1', width: '46', height: '46', rx: '11', fill: '#0a1016'}));
   svg.appendChild(svgElement(doc, 'rect', {
     x: '2.2', y: '2.2', width: '43.6', height: '43.6', rx: '9.8',
-    fill: `url(#${gid})`,
-    stroke: theme.border,
-    'stroke-width': '1.8',
+    fill: `url(#${gid})`, stroke: theme.border, 'stroke-width': '1.8',
   }));
-  // Glossy mobile-game top sheen arc
   svg.appendChild(svgElement(doc, 'path', {
     d: 'M4.5 13 C4.5 7 7.5 4.5 13 4.5 H35 C40.5 4.5 43.5 7 43.5 13 V17 Q24 23 4.5 17 Z',
     fill: 'rgba(255, 255, 255, 0.13)',
@@ -1079,9 +1028,18 @@ export function hasCatalogIcon(id) {
 const UI_PATHS = {
   battle: 'M12 2L4 6v6c0 5.5 3.4 9.6 8 11 4.6-1.4 8-5.5 8-11V6l-8-4zm0 4.2l4.5 2.3v3.5c0 3.2-1.8 5.9-4.5 7-2.7-1.1-4.5-3.8-4.5-7V8.5L12 6.2z',
   armory: 'M12 2l3 5.5L21 9l-4.5 4.2 1.2 6.3L12 16.5 6.3 19.5l1.2-6.3L3 9l6-1.5L12 2z',
+  skills: 'M13 2L4 14h7l-1 8 10-12h-7l0-8z',
+  bastion: 'M3 20h18v-2H3v2zm2-4h14V7h-3v3h-2V7h-4v3H8V7H5v9z',
   codex: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 0-3 3V4zm3 3v10h8V7H8z',
   settings: 'M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.2 4.6l-1.7 1a6.9 6.9 0 0 1-.6 1.4l.5 1.9-1.8 1.8-1.9-.5a6.9 6.9 0 0 1-1.4.6l-1 1.7H9.7l-1-1.7a6.9 6.9 0 0 1-1.4-.6l-1.9.5-1.8-1.8.5-1.9a6.9 6.9 0 0 1-.6-1.4l-1.7-1v-2.2l1.7-1a6.9 6.9 0 0 1 .6-1.4l-.5-1.9 1.8-1.8 1.9.5a6.9 6.9 0 0 1 1.4-.6l1-1.7h2.6l1 1.7a6.9 6.9 0 0 1 1.4.6l1.9-.5 1.8 1.8-.5 1.9a6.9 6.9 0 0 1 .6 1.4l1.7 1v2.2z',
   coin: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 3a6 6 0 1 1 0 12 6 6 0 0 1 0-12zm-1 2.5v7h2v-7h-2z',
+  diamond: 'M6 4h12l4 6-10 11L2 10l4-6zm2.3 2L5.5 9.8 12 17.2l6.5-7.4L15.7 6H8.3z',
+  key: 'M7.5 14.5a4.5 4.5 0 1 1 4.1-6.3H21v3h-2v2.5h-2.5V11.2h-4.9a4.5 4.5 0 0 1-4.1 3.3zm0-6.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
+  manual: 'M5 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3 4v10h8V7H8z',
+  blueprint: 'M4 5h16v14H4V5zm2 2v10h12V7H6zm2 2h8v2H8V9zm0 4h5v2H8v-2z',
+  wallMat: 'M3 15h8v5H3v-5zm10 0h8v5h-8v-5zM8 9h8v5H8V9zM5 4h14v4H5V4z',
+  stone: 'M12 2l7 5 2 8-5 7H8l-5-7 2-8 7-5z',
+  solvent: 'M9 3h6v2h-1v4.2l4.6 8.3A2 2 0 0 1 16.9 21H7.1a2 2 0 0 1-1.7-3.5L10 9.2V5H9V3z',
   soundOn: 'M4 9v6h4l5 4V5L8 9H4zm12.5 3a3.5 3.5 0 0 0-2-3.2v6.4a3.5 3.5 0 0 0 2-3.2zm-2-7.3v2.1a5.8 5.8 0 0 1 0 10.4v2.1a7.8 7.8 0 0 0 0-14.6z',
   soundOff: 'M4 9v6h4l5 4V5L8 9H4zm12.6 3l2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4-2.7-2.7z',
   pause: 'M6 5h4v14H6V5zm8 0h4v14h-4V5z',
@@ -1089,9 +1047,28 @@ const UI_PATHS = {
   menu: 'M4 6h16v2.2H4V6zm0 4.9h16v2.2H4v-2.2zm0 4.9h16V18H4v-2.2z',
   reroll: 'M17.6 6.4A7.5 7.5 0 1 0 19.3 14h-2.2a5.4 5.4 0 1 1-1.1-5.8L13.5 11H20V4.5l-2.4 1.9z',
   shield: 'M12 2L4 5.5v6c0 5.1 3.4 9.4 8 10.8 4.6-1.4 8-5.7 8-10.8v-6L12 2z',
+  lock: 'M7 11V7a5 5 0 0 1 10 0v4h2v10H5V11h2zm2 0h6V7a3 3 0 0 0-6 0v4z',
+  unlock: 'M7 11V7a5 5 0 0 1 9.5-2h-2.2A3 3 0 0 0 9 7v4h10v10H5V11h2z',
+  power: 'M13 2L4 14h7l-1 8 10-12h-7V2z',
+  skull: 'M12 3a8 8 0 0 0-8 8c0 3 1.6 5.4 4 6.7V21h8v-3.3c2.4-1.3 4-3.7 4-6.7a8 8 0 0 0-8-8zm-3 9a1.8 1.8 0 1 1 0-3.6 1.8 1.8 0 0 1 0 3.6zm6 0a1.8 1.8 0 1 1 0-3.6 1.8 1.8 0 0 1 0 3.6z',
+  crate: 'M3 7l9-4 9 4v10l-9 4-9-4V7zm9 2.2L6.2 6.8 12 4.3l5.8 2.5L12 9.2zm-7 1.2v5.4l6 2.7v-5.4l-6-2.7zm14 0l-6 2.7v5.4l6-2.7v-5.4z',
+  aim: 'M11 2h2v3.1A7 7 0 0 1 18.9 11H22v2h-3.1A7 7 0 0 1 13 18.9V22h-2v-3.1A7 7 0 0 1 5.1 13H2v-2h3.1A7 7 0 0 1 11 5.1V2zm1 5a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4z',
+  trash: 'M6 7h12l-1 13H7L6 7zm3-3h6l1 2H8l1-2z',
 };
 
+const CURRENCY_TO_NAV = Object.freeze({
+  coins: 'coin',
+  diamonds: 'diamond',
+  keys: 'key',
+  manuals: 'manual',
+  blueprints: 'blueprint',
+  wallMats: 'wallMat',
+  forgingStones: 'stone',
+  washSolvent: 'solvent',
+});
+
 export function navIcon(doc, name, size = 20) {
+  const mapped = CURRENCY_TO_NAV[name] || name;
   const svg = svgElement(doc, 'svg', {
     class: 'ui-icon',
     viewBox: '0 0 24 24',
@@ -1101,8 +1078,12 @@ export function navIcon(doc, name, size = 20) {
     focusable: 'false',
   });
   svg.appendChild(svgElement(doc, 'path', {
-    d: UI_PATHS[name] || UI_PATHS.battle,
+    d: UI_PATHS[mapped] || UI_PATHS.battle,
     fill: 'currentColor',
   }));
   return svg;
+}
+
+export function currencyIcon(doc, currencyId, size = 15) {
+  return navIcon(doc, CURRENCY_TO_NAV[currencyId] || 'coin', size);
 }

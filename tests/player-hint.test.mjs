@@ -1,86 +1,106 @@
-// After a campaign wave starts, state.director.playerHint is {en, zh} with
-// non-empty strings. A fresh run may leave the field off until that wave.
+// Stage intel (name, focus, summary) stays bilingual across all 200 stages,
+// and the 20-wave director exposes accurate wave, elite, and boss signals.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRun, simulate} from '../src/engine.js';
-import {WAVES} from '../src/systems/waves.js';
+import {getStagePhases, getStageSpec} from '../src/data/expeditions.js';
+import {bossApproaching, getWaveInfo, updateWaves} from '../src/systems/waves.js';
 
 const FRAME = 1 / 60;
 
-function fresh(runId) {
-  return createRun({seed: 402, difficulty: 'normal', runId});
+function assertBilingualText(obj, label) {
+  assert.ok(obj && typeof obj === 'object' && !Array.isArray(obj), `${label} must be an object`);
+  assert.equal(typeof obj.en, 'string', `${label}.en`);
+  assert.equal(typeof obj.zh, 'string', `${label}.zh`);
+  assert.ok(obj.en.trim().length > 0, `${label}.en is empty`);
+  assert.ok(obj.zh.trim().length > 0, `${label}.zh is empty`);
 }
 
-function campaignStarted(state) {
-  const wave = Number(state?.wave);
-  const next = Number(state?.director?.nextWave);
-  return (Number.isFinite(wave) && wave >= 1) || (Number.isFinite(next) && next >= 1);
-}
+test('stage intel provides distinct bilingual name, focus, and summary across all 200 stages', () => {
+  const milestones = [1, 4, 5, 6, 8, 9, 10, 20, 35, 40, 45, 50, 100, 150, 200];
+  for (const s of milestones) {
+    const spec = getStageSpec(s);
+    assert.ok(spec, `stage ${s}`);
+    assert.equal(spec.stage, s);
+    assertBilingualText(spec.name, `stage ${s} name`);
+    assertBilingualText(spec.focus, `stage ${s} focus`);
+    assertBilingualText(spec.summary, `stage ${s} summary`);
+    assert.ok(Array.isArray(spec.enemies) && spec.enemies.length >= 2);
+  }
 
-function assertPlayerHint(hint, label) {
-  assert.ok(
-    hint != null && typeof hint === 'object' && !Array.isArray(hint),
-    `${label}: state.director.playerHint must be an object`
-  );
-  assert.equal(typeof hint.en, 'string', `${label}: playerHint.en`);
-  assert.equal(typeof hint.zh, 'string', `${label}: playerHint.zh`);
-  assert.ok(hint.en.trim().length > 0, `${label}: playerHint.en is empty`);
-  assert.ok(hint.zh.trim().length > 0, `${label}: playerHint.zh is empty`);
-}
+  // Distinct handcrafted stages describe their own threat rather than duplicating copy
+  assert.notEqual(getStageSpec(4).focus.en, getStageSpec(6).focus.en);
+  assert.notEqual(getStageSpec(4).focus.zh, getStageSpec(6).focus.zh);
+  assert.notEqual(getStageSpec(5).summary.en, getStageSpec(20).summary.en);
+  assert.notEqual(getStageSpec(5).summary.zh, getStageSpec(20).summary.zh);
+});
 
-test('a fresh run before the first wave may omit director.playerHint', () => {
-  const state = fresh('player-hint-fresh');
+test('a fresh run transitions cleanly into Wave 1 and reports live wave info', () => {
+  const state = createRun({seed: 402, difficulty: 'normal', stage: 1, runId: 'wave-info-fresh'});
   assert.equal(state.phase, 'playing');
   assert.equal(state.endless, false);
-  assert.equal(campaignStarted(state), false);
-  if (state.director.playerHint !== undefined) assertPlayerHint(state.director.playerHint, 'fresh');
+  assert.equal(state.director.nextWave, 0);
 
-  const opening = Number(WAVES[0]?.start);
-  assert.ok(Number.isFinite(opening) && opening > FRAME, 'campaign has a first wave after the opening frame');
-  while (!campaignStarted(state) && state.phase === 'playing' && state.time + FRAME < opening - 1e-9) {
-    simulate(state, FRAME);
-    assert.equal(campaignStarted(state), false);
-    if (state.director.playerHint !== undefined) assertPlayerHint(state.director.playerHint, `t=${state.time}`);
-  }
-  assert.equal(campaignStarted(state), false);
-  assert.ok(state.time < opening);
-});
+  const phases = getStagePhases(1);
+  assert.equal(phases.length, 20);
+  const opening = phases[0].from;
+  assert.ok(Number.isFinite(opening) && opening >= 0);
 
-test('director.playerHint has non-empty en and zh after a campaign wave starts', () => {
-  const state = fresh('player-hint-wave');
-  const opening = Number(WAVES[0]?.start);
-  assert.ok(Number.isFinite(opening), 'campaign schedule has a first wave');
-  const limit = opening + 2;
-  while (!campaignStarted(state) && state.phase === 'playing' && state.time < limit) {
-    simulate(state, 0.25);
-  }
-  assert.equal(state.phase, 'playing', `phase ${state.phase} at t=${state.time}`);
-  assert.equal(state.endless, false);
-  assert.equal(campaignStarted(state), true, `wave ${state.wave} next ${state.director?.nextWave} at t=${state.time}`);
-  assert.ok(state.wave >= 1, `wave ${state.wave}`);
-  assert.ok(state.director.nextWave >= 1, `nextWave ${state.director.nextWave}`);
-  assertPlayerHint(state.director.playerHint, `wave ${state.wave}`);
+  const before = getWaveInfo(state);
+  assert.equal(before.stageNum, 1);
+  assert.equal(before.wave, 1);
+  assert.equal(before.total, 20);
+  assert.equal(before.isEliteWave, false);
+  assert.equal(before.isBossWave, false);
 
-  const holdUntil = state.time + 2;
-  while (state.phase === 'playing' && state.time < holdUntil) {
-    simulate(state, 0.25);
-    assert.equal(campaignStarted(state), true);
-    assertPlayerHint(state.director.playerHint, `wave ${state.wave} t=${state.time.toFixed(2)}`);
-  }
-});
-
-test('the current wave hint and the next wave hint stay different', () => {
-  const state = fresh('hint-split');
+  // Advance past Wave 1 start
   state.nextDraftXp = 1e12;
-  let checked = 0;
-  for (let i = 0; i < 8000 && state.phase === 'playing' && state.time < 40; i += 1) {
+  let sawWave1Start = false;
+  for (let i = 0; i < 600 && state.director.nextWave < 1; i += 1) {
     simulate(state, FRAME);
-    const current = state.director?.playerHint;
-    const upcoming = state.director?.nextHint;
-    if (!current?.en || !upcoming?.en) continue;
-    assert.notEqual(current.en.trim(), upcoming.en.trim());
-    assert.notEqual(current.zh.trim(), upcoming.zh.trim());
-    checked += 1;
+    if (state.events.some((e) => e.type === 'wave_start' && e.wave === 1)) sawWave1Start = true;
   }
-  assert.ok(checked > 10, `compared ${checked} current/next pairs`);
+  assert.equal(state.director.nextWave >= 1, true);
+  assert.equal(sawWave1Start, true, 'wave_start emitted for Wave 1');
+
+  const active = getWaveInfo(state);
+  assert.equal(active.wave, 1);
+  assert.ok(active.remaining > 0, 'Wave 1 has living or queued zombies');
+});
+
+test('elite waves (5/10/15) and Stage 5 Wave 20 boss emit accurate wave and boss_warning cues', () => {
+  const state = createRun({seed: 405, difficulty: 'normal', stage: 5, runId: 'wave-info-boss'});
+  const phases = getStagePhases(5);
+  assert.equal(phases.length, 20);
+  assert.equal(phases[4].isEliteWave, true, 'Wave 5 is an Elite wave');
+  assert.equal(phases[9].isEliteWave, true, 'Wave 10 is an Elite wave');
+  assert.equal(phases[14].isEliteWave, true, 'Wave 15 is an Elite wave');
+  assert.equal(phases[19].isBossWave, true, 'Wave 20 is a Boss wave on Stage 5');
+
+  // Elite wave check
+  state.wave.current = 5;
+  assert.equal(getWaveInfo(state).isEliteWave, true);
+  assert.equal(bossApproaching(state), false);
+
+  // Approaching Wave 20 Boss triggers boss_warning and bossApproaching()
+  const bossPhase = phases[19];
+  state.director.nextWave = 19;
+  state.wave.current = 19;
+  state.time = Math.max(0, bossPhase.from - 1.0);
+  state.systems = {waves: {timeShift: 0, waveStartedAt: bossPhase.from - 15, bossWarned: false, endlessIndex: 0, endlessNextAt: 0, pendingWaveClears: 0}};
+  state.events = [];
+  updateWaves(state, FRAME);
+
+  assert.equal(bossApproaching(state), true);
+  assert.ok(state.events.some((e) => e.type === 'boss_warning' && e.bossId === 'boss_corpse_ball'));
+
+  // Entering Wave 20 starts the Boss wave
+  state.time = bossPhase.from;
+  state.events = [];
+  updateWaves(state, FRAME);
+  const bossInfo = getWaveInfo(state);
+  assert.equal(bossInfo.wave, 20);
+  assert.equal(bossInfo.isBossWave, true);
+  assert.equal(bossInfo.bossId, 'boss_corpse_ball');
+  assert.ok(state.events.some((e) => e.type === 'wave_start' && e.wave === 20 && e.isBossWave === true));
 });

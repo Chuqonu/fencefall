@@ -1,34 +1,40 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createProfile} from '../src/state.js';
+import {CURRENCIES, GEAR_SLOTS, RARITIES, SKILL_IDS} from '../src/shared.js';
+import {ENEMIES, ENEMY_KINDS, REGULAR_ENEMY_KINDS, SUMMON_ENEMY_KINDS, BOSS_KINDS} from '../src/data/enemies.js';
+import {SKILLS} from '../src/data/skills.js';
+import {WALL_SKILLS} from '../src/data/meta-catalog.js';
+import {claimStarterPack} from '../src/systems/progression.js';
 import {renderMetaPanel} from '../src/ui/meta-panel.js';
+import {catalogIcon, hasCatalogIcon} from '../src/ui/icons.js';
 import {t} from '../src/i18n.js';
-import {EQUIPMENT, PERMANENT_UPGRADES} from '../src/systems/progression.js';
-import {HERO_UPGRADES} from '../src/systems/hero.js';
-import {TOWERS} from '../src/data/towers.js';
-import {ENEMIES} from '../src/data/enemies.js';
-import {hasCatalogIcon} from '../src/ui/icons.js';
 
 function element(doc, tag) {
   const node = {
     nodeType: 1,
     tagName: String(tag).toUpperCase(),
     className: '',
-    textContent: '',
+    _text: '',
+    get textContent() { return this._text || this.children.map((c) => c.textContent || '').join(''); },
+    set textContent(v) { this._text = v == null ? '' : String(v); },
     id: '',
+    value: '',
+    disabled: false,
     attrs: {},
     children: [],
     style: {},
     ownerDocument: doc,
     parentNode: null,
+    listeners: {},
     setAttribute(name, value) {
       this.attrs[name] = String(value);
       if (name === 'id') this.id = String(value);
+      if (name === 'class') this.className = String(value);
     },
     getAttribute(name) {
       return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null;
     },
-    listeners: {},
     addEventListener(type, fn) {
       (this.listeners[type] = this.listeners[type] || []).push(fn);
     },
@@ -38,13 +44,21 @@ function element(doc, tag) {
       return child;
     },
     append(...items) {
-      for (const item of items) if (item) this.appendChild(item);
+      for (const item of items) {
+        if (item == null || item === false) continue;
+        if (typeof item === 'object' && item.nodeType) this.appendChild(item);
+        else this.appendChild({nodeType: 3, textContent: String(item)});
+      }
     },
     replaceChildren(...items) {
       this.children.length = 0;
       this.append(...items);
     },
-    querySelector() { return null; },
+    querySelector(sel) {
+      const m = /^\[data-testid="([^"]+)"\]$/.exec(sel || '');
+      if (m) return findByTestId(this, m[1]);
+      return null;
+    },
     querySelectorAll() { return []; },
     contains() { return false; },
     focus() {},
@@ -58,6 +72,7 @@ function documentStub() {
   const doc = {
     nodeType: 9,
     createElement(tag) { return element(doc, tag); },
+    createElementNS(_ns, tag) { return element(doc, tag); },
     createTextNode(text) { return {nodeType: 3, textContent: String(text)}; },
     getElementById() { return null; },
     querySelectorAll() { return []; },
@@ -84,17 +99,18 @@ function walk(node, out = []) {
   return out;
 }
 
-function panel(language, screen) {
+function panel(language, screen, setupProfile) {
   const doc = documentStub();
   const container = element(doc, 'div');
   const profile = createProfile(language);
-  profile.equipmentOwned = ['splinter_bow'];
+  if (typeof setupProfile === 'function') setupProfile(profile);
   renderMetaPanel(container, screen, null, profile, {
-    t: key => t(language, key),
+    t: (key, vars) => t(language, key, vars),
     act: () => ({ok: false}),
+    getProfile: () => profile,
     getUI: () => ({}),
   });
-  return container;
+  return {container, profile};
 }
 
 function clickTab(container, testid) {
@@ -104,11 +120,11 @@ function clickTab(container, testid) {
 }
 
 function iconBeforeDescription(card, id, description) {
+  assert.ok(card, `card ${id}`);
   const nodes = walk(card);
   const icon = nodes.find(node => node.getAttribute?.('data-icon') === id);
   const name = nodes.find(node => node.tagName === 'H3');
   const desc = nodes.find(node => node.tagName === 'P' && node.textContent === description);
-  assert.ok(card, `card ${id}`);
   assert.ok(icon, `icon ${id}`);
   assert.equal(String(icon.tagName).toLowerCase(), 'svg');
   assert.equal(hasCatalogIcon(id), true, id);
@@ -121,61 +137,100 @@ function iconBeforeDescription(card, id, description) {
   return {icon, desc, nodes};
 }
 
-test('equipment, permanent upgrades, and hero upgrades render an icon before the description', () => {
-  const drawn = new Map();
-  for (const language of ['en', 'zh']) {
-    const armory = panel(language, 'armory');
-    clickTab(armory, 'armory-tab-gear');
-    for (const item of Object.values(EQUIPMENT)) {
-      const card = findByTestId(armory, `equipment-${item.id}`);
-      const {icon, desc, nodes} = iconBeforeDescription(card, item.id, item.description[language]);
-      const controlId = item.id === 'splinter_bow' ? `equip-${item.id}` : `buy-${item.id}`;
-      const control = nodes.find(node => node.getAttribute?.('data-testid') === controlId);
-      assert.ok(control, controlId);
-      assert.ok(nodes.indexOf(desc) < nodes.indexOf(control), `${controlId} stays after the description`);
-      const paths = icon.getAttribute('data-paths');
-      assert.ok(paths, `drawing ${item.id}`);
-      if (!drawn.has(item.id)) drawn.set(item.id, paths);
-      else assert.equal(paths, drawn.get(item.id), `${item.id} keeps one icon in ${language}`);
-    }
-    clickTab(armory, 'armory-tab-upgrades');
-    for (const upgrade of Object.values(PERMANENT_UPGRADES)) {
-      const card = findByTestId(armory, `permanent-${upgrade.id}`);
-      const {icon, desc, nodes} = iconBeforeDescription(card, upgrade.id, upgrade.description[language]);
-      const control = nodes.find(node => node.getAttribute?.('data-testid') === `upgrade-${upgrade.id}`);
-      assert.ok(control, `upgrade-${upgrade.id}`);
-      assert.ok(nodes.indexOf(desc) < nodes.indexOf(control));
-      const paths = icon.getAttribute('data-paths');
-      if (!drawn.has(upgrade.id)) drawn.set(upgrade.id, paths);
-      else assert.equal(paths, drawn.get(upgrade.id));
-    }
-    const codex = panel(language, 'codex');
-    clickTab(codex, 'codex-tab-hero');
-    for (const upgrade of Object.values(HERO_UPGRADES)) {
-      const card = findByTestId(codex, `codex-hero-${upgrade.id}`);
-      const {icon} = iconBeforeDescription(card, upgrade.id, upgrade.description[language].replace(/^(Hero · |英雄 · )/, ''));
-      const paths = icon.getAttribute('data-paths');
-      if (!drawn.has(upgrade.id)) drawn.set(upgrade.id, paths);
-      else assert.equal(paths, drawn.get(upgrade.id));
-    }
+test('every v6 catalog asset (skills, gear, gems, currencies, wall skills, 30 enemies/bosses) has a unique SVG icon', () => {
+  const doc = documentStub();
+  const allIds = [
+    'hero', 'patrol_car', 'crate_ordinary', 'crate_radiant',
+    ...SKILL_IDS,
+    ...GEAR_SLOTS,
+    ...RARITIES.map((r) => `gem_${r}`),
+    ...CURRENCIES,
+    ...WALL_SKILLS.map((w) => w.id),
+    ...ENEMY_KINDS,
+  ];
+  const signatures = new Set();
+  for (const id of allIds) {
+    assert.equal(hasCatalogIcon(id), true, `hasCatalogIcon(${id})`);
+    const svg = catalogIcon(doc, id, 44);
+    assert.equal(String(svg.tagName).toLowerCase(), 'svg');
+    const paths = svg.getAttribute('data-paths');
+    assert.ok(paths && paths.length > 0, `data-paths for ${id}`);
+    assert.equal(signatures.has(paths), false, `duplicate SVG signature on ${id}`);
+    signatures.add(paths);
   }
-  const signatures = new Set(drawn.values());
-  assert.equal(signatures.size, drawn.size, 'each id has its own icon');
+  assert.equal(signatures.size, allIds.length);
 });
 
-test('codex guns/skills and enemies use the same icon-then-description card (no towers or recipes tabs)', () => {
+test('Skills, Bastion, and Armory tabs render an icon before name and description in both languages', () => {
+  const drawn = new Map();
   for (const language of ['en', 'zh']) {
-    const codex = panel(language, 'codex');
+    // 1. Skills tab: all 14 skills (gun + 13 active)
+    const {container: skillsEl} = panel(language, 'skills');
+    for (const sid of SKILL_IDS) {
+      const sk = SKILLS[sid];
+      const card = findByTestId(skillsEl, `skill-card-${sid}`);
+      const {icon, desc, nodes} = iconBeforeDescription(card, sid, sk.description[language]);
+      const control = nodes.find(node => node.getAttribute?.('data-testid') === `btn-upgrade-skill-${sid}`);
+      assert.ok(control, `btn-upgrade-skill-${sid}`);
+      assert.ok(nodes.indexOf(desc) < nodes.indexOf(control), `upgrade button after description for ${sid}`);
+      const paths = icon.getAttribute('data-paths');
+      if (!drawn.has(sid)) drawn.set(sid, paths);
+      else assert.equal(paths, drawn.get(sid), `${sid} keeps identical SVG in ${language}`);
+    }
+
+    // 2. Bastion tab: all 10 wall defense skills
+    const {container: bastionEl} = panel(language, 'bastion');
+    for (const ws of WALL_SKILLS) {
+      const card = findByTestId(bastionEl, `wall-skill-${ws.id}`);
+      const {icon} = iconBeforeDescription(card, ws.id, ws.desc[language]);
+      const paths = icon.getAttribute('data-paths');
+      if (!drawn.has(ws.id)) drawn.set(ws.id, paths);
+      else assert.equal(paths, drawn.get(ws.id));
+    }
+
+    // 3. Armory paper-doll + gear bag + gem bag + supply crates
+    const {container: armoryEl} = panel(language, 'armory', (p) => {
+      claimStarterPack(p);
+    });
+    for (const slot of GEAR_SLOTS) {
+      const tile = findByTestId(armoryEl, `paperdoll-slot-${slot}`);
+      assert.ok(tile, `paperdoll-slot-${slot}`);
+      const icon = walk(tile).find(n => n.getAttribute?.('data-icon') === slot);
+      assert.ok(icon, `paperdoll icon ${slot}`);
+    }
+    clickTab(armoryEl, 'armory-tab-crates');
+    assert.ok(findByTestId(armoryEl, 'crate-card-ordinary'), 'ordinary crate card');
+    assert.ok(findByTestId(armoryEl, 'crate-card-radiant'), 'radiant crate card');
+  }
+  const signatures = new Set(drawn.values());
+  assert.equal(signatures.size, drawn.size, 'every skill and bastion skill has a distinct icon');
+});
+
+test('Codex zombies, bosses, and skills use the icon-then-description card with zero legacy towers/recipes tabs', () => {
+  for (const language of ['en', 'zh']) {
+    const {container: codex} = panel(language, 'codex');
     assert.equal(findByTestId(codex, 'codex-tab-recipes'), null, 'recipes tab is removed');
     assert.equal(findByTestId(codex, 'codex-tab-towers'), null, 'towers tab is removed');
-    clickTab(codex, 'codex-tab-hero');
-    for (const upgrade of Object.values(HERO_UPGRADES)) {
-      iconBeforeDescription(findByTestId(codex, `codex-hero-${upgrade.id}`), upgrade.id, upgrade.description[language]);
-    }
-    clickTab(codex, 'codex-tab-enemies');
-    for (const [id, enemy] of Object.entries(ENEMIES)) {
+
+    // Zombies tab: 18 regular + mini_rusher
+    clickTab(codex, 'codex-tab-zombies');
+    for (const id of [...REGULAR_ENEMY_KINDS, ...SUMMON_ENEMY_KINDS]) {
       const card = findByTestId(codex, `codex-enemy-${id}`);
-      iconBeforeDescription(card, id, enemy.description[language]);
+      iconBeforeDescription(card, id, ENEMIES[id].description[language]);
+    }
+
+    // Bosses tab: all 11 bosses
+    clickTab(codex, 'codex-tab-bosses');
+    for (const id of BOSS_KINDS) {
+      const card = findByTestId(codex, `codex-enemy-${id}`);
+      iconBeforeDescription(card, id, ENEMIES[id].description[language]);
+    }
+
+    // Skills tab: all 14 skills
+    clickTab(codex, 'codex-tab-skills');
+    for (const sid of SKILL_IDS) {
+      const card = findByTestId(codex, `codex-skill-${sid}`);
+      iconBeforeDescription(card, sid, SKILLS[sid].description[language]);
     }
   }
 });

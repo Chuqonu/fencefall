@@ -76,33 +76,72 @@ function findByTestId(node, id) {
   return null;
 }
 
-function render(language, phase) {
+function render(language, phase, stageId = 'stage_1') {
   const doc = documentStub();
   const container = element(doc, 'div');
   const profile = createProfile(language);
-  const run = createRun({seed: 3, difficulty: 'normal', runId: 'endless-offer', profile});
+  const run = createRun({seed: 3, difficulty: 'normal', runId: `endless-offer-${stageId}`, profile, stageId});
   run.phase = phase;
-  run.settlement = {result: phase, currency: 12};
+  run.skillDamage = {gun: 4200, thermobaric: 6800};
+  run.settlement = {
+    result: phase,
+    stageNumber: run.stageNumber,
+    stars: phase === 'victory' ? 3 : 0,
+    currency: 180,
+    coins: 180,
+    exp: 120,
+    blueprints: 3,
+    manuals: 3,
+    wallMats: 2,
+    wavesCleared: phase === 'victory' ? 20 : 8,
+  };
   renderMetaPanel(container, 'results', run, profile, {
-    t: key => t(language, key),
+    t: (key, vars) => t(language, key, vars),
     act: () => ({ok: false}),
     getUI: () => ({}),
   });
   return container;
 }
 
-test('a victory result offers endless in the active language and hides it on defeat', () => {
-  const zh = render('zh', 'victory');
-  assert.equal(findByTestId(zh, 'btn-endless')?.textContent, '继续无尽模式');
-  const en = render('en', 'victory');
-  assert.equal(findByTestId(en, 'btn-endless')?.textContent, 'Enter Endless');
-  assert.equal(findByTestId(render('zh', 'defeat'), 'btn-endless'), null);
+function collectText(node) {
+  if (!node) return '';
+  if (node.nodeType === 3) return node.textContent || '';
+  return [node.textContent || '', ...(node.children || []).map(collectText)].join(' ');
+}
+
+test('a victory result offers Next Stage in both languages, renders loot and damage breakdown, and hides defeat upgrade CTA', () => {
+  const zh = render('zh', 'victory', 'stage_1');
+  assert.equal(findByTestId(zh, 'btn-next-stage')?.textContent, '下一关 · 第 2 关');
+  assert.equal(findByTestId(zh, 'btn-results-upgrade'), null);
+  assert.ok(findByTestId(zh, 'result-loot-grid'), 'zh victory shows multi-currency loot grid');
+  assert.ok(findByTestId(zh, 'damage-breakdown'), 'zh victory shows skill damage breakdown');
+
+  const en = render('en', 'victory', 'stage_1');
+  assert.equal(findByTestId(en, 'btn-next-stage')?.textContent, 'Next · Stage 2');
+  assert.equal(findByTestId(en, 'btn-results-upgrade'), null);
+  assert.ok(findByTestId(en, 'result-loot-grid'), 'en victory shows multi-currency loot grid');
+  assert.ok(findByTestId(en, 'damage-breakdown'), 'en victory shows skill damage breakdown');
+
+  // Stage 200 finale has no next stage and displays the 200-stage completion banner
+  const finalEn = render('en', 'victory', 'stage_200');
+  assert.equal(findByTestId(finalEn, 'btn-next-stage'), null);
+  assert.match(collectText(finalEn), /All 200 Stages Conquered/);
+  const finalZh = render('zh', 'victory', 'stage_200');
+  assert.equal(findByTestId(finalZh, 'btn-next-stage'), null);
+  assert.match(collectText(finalZh), /200/);
+
+  // Endless mode i18n copy remains cleanly localized in both languages
+  assert.equal(t('en', 'endlessEnter'), 'Continue Endless');
+  assert.equal(t('zh', 'endlessEnter'), '继续无尽挑战');
 });
 
-test('a defeat result shows an Armory unlock recommendation in both languages', () => {
-  const zh = findByTestId(render('zh', 'defeat'), 'result-armory-tip')?.textContent || '';
-  const en = findByTestId(render('en', 'defeat'), 'result-armory-tip')?.textContent || '';
-  assert.match(zh, /35/);
-  assert.match(en, /35/);
-  assert.equal(findByTestId(render('en', 'victory'), 'result-armory-tip'), null);
+test('a defeat result shows an Armory/Skills upgrade CTA and partial loot in both languages', () => {
+  const zh = render('zh', 'defeat', 'stage_5');
+  const en = render('en', 'defeat', 'stage_5');
+  assert.equal(findByTestId(zh, 'btn-next-stage'), null);
+  assert.equal(findByTestId(en, 'btn-next-stage'), null);
+  assert.match(findByTestId(zh, 'btn-results-upgrade')?.textContent || '', /前往强化装备与技能/);
+  assert.match(findByTestId(en, 'btn-results-upgrade')?.textContent || '', /Upgrade Gear & Skills/);
+  assert.ok(findByTestId(zh, 'result-loot-grid'), 'defeat displays fail-safe partial loot');
+  assert.ok(findByTestId(en, 'result-loot-grid'), 'defeat displays fail-safe partial loot');
 });

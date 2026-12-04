@@ -23,7 +23,9 @@ function memoryStorage() {
 
 function flaggedProfile() {
   const profile = createProfile('zh');
+  profile.currencies.coins = CURRENCY;
   profile.currency = CURRENCY;
+  profile.muted = true;
   profile.settings.reducedMotion = true;
   profile.settings.sound = false;
   profile.settings.difficulty = 'normal';
@@ -32,12 +34,16 @@ function flaggedProfile() {
 
 function assertFlags(profile, label) {
   assert.ok(profile, label);
+  assert.equal(profile.language, 'zh', label);
   assert.equal(profile.settings.language, 'zh', label);
   assert.equal(profile.settings.reducedMotion, true, label);
+  assert.equal(profile.muted, true, label);
+  assert.equal(profile.settings.sound, false, label);
+  assert.equal(profile.currencies.coins, CURRENCY, label);
   assert.equal(profile.currency, CURRENCY, label);
 }
 
-test('saving and loading keeps language zh and reduced motion together', async () => {
+test('saving and loading keeps language zh, muted, and reduced motion together', async () => {
   const storage = memoryStorage();
   const profile = flaggedProfile();
   assert.equal(profile.settings.language, 'zh');
@@ -47,6 +53,7 @@ test('saving and loading keeps language zh and reduced motion together', async (
   const stored = JSON.parse(storage.getItem(PROFILE_KEY));
   assert.equal(stored.settings.language, 'zh');
   assert.equal(stored.settings.reducedMotion, true);
+  assert.equal(stored.currencies.coins, CURRENCY);
   assert.equal(stored.currency, CURRENCY);
   assertFlags(loadProfile(storage), 'loadProfile');
 
@@ -80,10 +87,11 @@ test('a corrupt language does not turn reduced motion off or wipe currency', asy
   const parsed = JSON.parse(saved);
   assert.equal(parsed.settings.language, 'zh');
   assert.equal(parsed.settings.reducedMotion, true);
-  assert.equal(parsed.currency, CURRENCY);
+  assert.equal(parsed.currencies.coins, CURRENCY);
 
   for (const language of ['nope', 'zh-CN', 'ZH', '', null]) {
     const attempt = flaggedProfile();
+    attempt.currencies.coins = 0;
     attempt.currency = 0;
     attempt.settings.reducedMotion = false;
     attempt.settings.language = language;
@@ -97,6 +105,7 @@ test('a corrupt language does not turn reduced motion off or wipe currency', asy
   const packet = JSON.parse(exportSave(profile, null));
   packet.profile.settings.language = 'corrupt';
   packet.profile.settings.reducedMotion = false;
+  packet.profile.currencies.coins = 0;
   packet.profile.currency = 0;
   const imported = importSave(JSON.stringify(packet), storage);
   assert.equal(imported.ok, false);
@@ -117,6 +126,7 @@ test('a corrupt language does not turn reduced motion off or wipe currency', asy
   const corruptFile = JSON.parse(exported.text);
   corruptFile.profile.settings.language = 'nope';
   corruptFile.profile.settings.reducedMotion = false;
+  corruptFile.profile.currencies.coins = 0;
   corruptFile.profile.currency = 0;
   const rejectedImport = session.act('importSave', {text: JSON.stringify(corruptFile)});
   assert.equal(rejectedImport.ok, false);
@@ -130,7 +140,7 @@ test('a corrupt language does not turn reduced motion off or wipe currency', asy
   storage.setItem(PROFILE_KEY, JSON.stringify(damaged));
   const damagedBytes = storage.getItem(PROFILE_KEY);
   assert.equal(JSON.parse(damagedBytes).settings.reducedMotion, true);
-  assert.equal(JSON.parse(damagedBytes).currency, CURRENCY);
+  assert.equal(JSON.parse(damagedBytes).currencies.coins, CURRENCY);
   assert.equal(loadProfile(storage), null);
   assert.equal(storage.getItem(PROFILE_KEY), damagedBytes);
 
@@ -138,5 +148,5 @@ test('a corrupt language does not turn reduced motion off or wipe currency', asy
   assert.equal(afterDamage.act('language', {value: 'nope'}).reason, 'bad-language');
   assert.equal(storage.getItem(PROFILE_KEY), damagedBytes);
   assert.equal(JSON.parse(storage.getItem(PROFILE_KEY)).settings.reducedMotion, true);
-  assert.equal(JSON.parse(storage.getItem(PROFILE_KEY)).currency, CURRENCY);
+  assert.equal(JSON.parse(storage.getItem(PROFILE_KEY)).currencies.coins, CURRENCY);
 });

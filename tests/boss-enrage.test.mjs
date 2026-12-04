@@ -1,117 +1,97 @@
-// Boss enrage belongs to updateWaves. It reads ENEMIES[kind].enrage and, once,
-// sets enemy.enraged when a live body's hp / maxHp drops to that threshold.
-// Speed, damage, and attackInterval then move by that same enrage record.
+// Boss & Berserker enrage belongs to updateMovement:
+// - boss_corpse_ball enrages at <= 50% HP (1.25x speed, boss_enrage + popup:'enrage').
+// - berserker enrages below 30% HP (2.5s invulnerability + 2.0x speed), stopped ONLY by Freeze.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRun} from '../src/engine.js';
+import {createRun, prepare} from '../src/engine.js';
 import {STEP} from '../src/shared.js';
 import {ENEMIES} from '../src/data/enemies.js';
-import {spawnEnemy} from '../src/systems/movement.js';
-import {updateWaves} from '../src/systems/waves.js';
+import {spawnEnemy, updateMovement} from '../src/systems/movement.js';
+import {damageEnemy} from '../src/systems/combat.js';
+import {applyStatus} from '../src/systems/status.js';
 
-const enrage = ENEMIES.boss.enrage;
-const threshold = enrage?.threshold;
-
-function finiteScale(value) {
-  return Number.isFinite(value) && value > 0 ? value : 1;
-}
+const bossSpecial = ENEMIES.boss_corpse_ball.special;
+const threshold = bossSpecial?.enrageThreshold;
 
 function fresh(runId) {
-  return createRun({seed: 401, difficulty: 'normal', runId});
+  return prepare(createRun({seed: 401, difficulty: 'normal', stage: 5, runId}));
 }
 
-function placeBoss(state, hp, maxHp) {
-  return spawnEnemy(state, 'boss', {x: 180, y: 120, hp, maxHp});
-}
-
-function assertThreshold(label) {
-  assert.ok(Number.isFinite(threshold), `${label}: waves.js boss enrage threshold is missing`);
-  assert.ok(threshold > 0 && threshold < 1, `${label}: waves.js boss enrage threshold ${threshold} is outside (0, 1)`);
-}
-
-test('boss copy says enrage is half of max HP and the threshold stays 0.5', () => {
-  assert.equal(ENEMIES.boss.hp, 3600);
+test('boss_corpse_ball above 50% HP stays calm and advances at base speed', () => {
   assert.equal(threshold, 0.5);
-  assert.match(ENEMIES.boss.description.en, /half \(0\.5\)/);
-  assert.match(ENEMIES.boss.description.zh, /一半（0\.5）/);
-});
+  assert.equal(bossSpecial.enrageSpeedMult, 1.25);
 
-test(`boss above the waves.js enrage threshold ${threshold} stays calm`, () => {
-  assertThreshold('calm');
-  const maxHp = 1000;
-  const aboveHp = Math.min(maxHp, Math.floor(maxHp * threshold) + 1);
-  assert.ok(aboveHp / maxHp > threshold, `no HP sits above enrage threshold ${threshold}`);
   const state = fresh('boss-enrage-calm');
-  const enemy = placeBoss(state, aboveHp, maxHp);
-  const speed = enemy.speed;
-  const damage = enemy.damage;
-  const attackInterval = enemy.attackInterval;
-  assert.equal(enemy.kind, 'boss');
-  assert.ok(enemy.hp / enemy.maxHp > threshold, `setup ratio is not above enrage threshold ${threshold}`);
-  updateWaves(state, STEP);
-  updateWaves(state, STEP);
-  assert.notEqual(enemy.enraged, true, `boss above enrage threshold ${threshold} set enemy.enraged`);
-  assert.equal(enemy.speed, speed, `speed changed above enrage threshold ${threshold}`);
-  assert.equal(enemy.damage, damage, `damage changed above enrage threshold ${threshold}`);
-  assert.equal(enemy.attackInterval, attackInterval, `attackInterval changed above enrage threshold ${threshold}`);
-  assert.equal(
-    state.events.some(event => event?.type === 'boss_enrage'),
-    false,
-    `boss_enrage emitted above enrage threshold ${threshold}`,
-  );
+  const enemy = spawnEnemy(state, 'boss_corpse_ball', {x: 180, y: 120, hp: 1000, exactStats: true});
+  enemy.hp = 501;
+  const startY = enemy.y;
+  const baseSpeed = enemy.speed;
+
+  updateMovement(state, STEP);
+  updateMovement(state, STEP);
+
+  assert.equal(enemy.enraged, false);
+  assert.equal(enemy.speed, baseSpeed);
+  assert.ok(Math.abs((enemy.y - startY) - baseSpeed * 2 * STEP) < 1e-6);
+  assert.equal(state.events.some((e) => e?.type === 'boss_enrage'), false);
 });
 
-test(`boss at the waves.js enrage threshold ${threshold} sets enemy.enraged and scales speed and damage`, () => {
-  assertThreshold('enrage');
-  const maxHp = 1000;
-  const atHp = maxHp * threshold;
-  const aboveHp = Math.min(maxHp, Math.floor(atHp) + 1);
-  assert.ok(atHp > 0 && atHp / maxHp <= threshold, `at-threshold HP is not <= enrage threshold ${threshold}`);
-  assert.ok(aboveHp / maxHp > threshold, `no HP sits above enrage threshold ${threshold}`);
+test('boss_corpse_ball at 50% HP sets enraged, moves 1.25x faster without mutating base speed, and emits once', () => {
   const state = fresh('boss-enrage-drop');
-  const enemy = placeBoss(state, aboveHp, maxHp);
-  updateWaves(state, STEP);
-  assert.notEqual(enemy.enraged, true, `boss above enrage threshold ${threshold} enraged before the drop`);
+  const enemy = spawnEnemy(state, 'boss_corpse_ball', {x: 180, y: 120, hp: 1000, exactStats: true});
+  enemy.hp = 501;
+  updateMovement(state, STEP);
+  assert.equal(enemy.enraged, false);
 
-  const speed = enemy.speed;
-  const damage = enemy.damage;
-  const attackInterval = enemy.attackInterval;
-  enemy.hp = atHp;
-  assert.ok(enemy.hp / enemy.maxHp <= threshold, `dropped HP is not at enrage threshold ${threshold}`);
-  assert.ok(enemy.hp > 0, `dropped HP is not live at enrage threshold ${threshold}`);
+  const baseSpeed = enemy.speed;
+  enemy.hp = 500;
+  const yBefore = enemy.y;
+  updateMovement(state, STEP);
 
-  updateWaves(state, STEP);
-  const speedScale = finiteScale(enrage.speedScale);
-  const damageScale = finiteScale(enrage.damageScale);
-  const intervalScale = finiteScale(enrage.intervalScale);
-  const expectedSpeed = speed * speedScale;
-  const expectedDamage = damage * damageScale;
-  const expectedInterval = Math.max(0.35, attackInterval * intervalScale);
-  assert.equal(enemy.enraged, true, `boss at enrage threshold ${threshold} did not set enemy.enraged`);
-  assert.equal(enemy.speed, expectedSpeed, `speed at enrage threshold ${threshold}: expected ${speed} * ${speedScale}`);
-  assert.equal(enemy.damage, expectedDamage, `damage at enrage threshold ${threshold}: expected ${damage} * ${damageScale}`);
-  assert.equal(
-    enemy.attackInterval,
-    expectedInterval,
-    `attackInterval at enrage threshold ${threshold}: expected max(0.35, ${attackInterval} * ${intervalScale})`,
+  assert.equal(enemy.enraged, true);
+  assert.equal(enemy.speed, baseSpeed, 'base speed stays intact while multiplier applies in movement');
+  assert.ok(
+    Math.abs((enemy.y - yBefore) - baseSpeed * bossSpecial.enrageSpeedMult * STEP) < 1e-6,
+    `enraged step ${enemy.y - yBefore} vs expected ${baseSpeed * bossSpecial.enrageSpeedMult * STEP}`
   );
-  assert.ok(speedScale > 1 || damageScale > 1, `enrage threshold ${threshold} did not increase speed or damage`);
-  if (speedScale > 1) assert.ok(enemy.speed > speed, `speed did not increase at enrage threshold ${threshold}`);
-  if (damageScale > 1) assert.ok(enemy.damage > damage, `damage did not increase at enrage threshold ${threshold}`);
-  assert.equal(
-    state.events.filter(event => event?.type === 'boss_enrage' && event.id === enemy.id).length,
-    1,
-    `boss_enrage count at enrage threshold ${threshold}`,
-  );
+  assert.equal(state.events.filter((e) => e?.type === 'boss_enrage' && e.bossId === 'boss_corpse_ball').length, 1);
+  assert.equal(state.events.filter((e) => e?.type === 'popup' && e.tag === 'enrage').length, 1);
 
-  updateWaves(state, STEP);
-  assert.equal(enemy.enraged, true, `enemy.enraged cleared after enrage threshold ${threshold}`);
-  assert.equal(enemy.speed, expectedSpeed, `speed scaled again after enrage threshold ${threshold}`);
-  assert.equal(enemy.damage, expectedDamage, `damage scaled again after enrage threshold ${threshold}`);
-  assert.equal(enemy.attackInterval, expectedInterval, `attackInterval scaled again after enrage threshold ${threshold}`);
-  assert.equal(
-    state.events.filter(event => event?.type === 'boss_enrage' && event.id === enemy.id).length,
-    1,
-    `boss_enrage repeated after enrage threshold ${threshold}`,
-  );
+  const ySecond = enemy.y;
+  updateMovement(state, STEP);
+  assert.equal(enemy.enraged, true);
+  assert.ok(Math.abs((enemy.y - ySecond) - baseSpeed * bossSpecial.enrageSpeedMult * STEP) < 1e-6);
+  assert.equal(state.events.filter((e) => e?.type === 'boss_enrage').length, 1);
+});
+
+test('berserker below 30% HP gains 2.5s invuln + 2x speed, and Freeze cancels both', () => {
+  const spec = ENEMIES.berserker.special;
+  assert.equal(spec.enrageThreshold, 0.30);
+  assert.equal(spec.enrageDuration, 2.5);
+  assert.equal(spec.enrageSpeedMult, 2.0);
+  assert.equal(spec.stoppedByFreeze, true);
+
+  const state = fresh('berserker-enrage');
+  const z = spawnEnemy(state, 'berserker', {x: 180, y: 100, hp: 1000, exactStats: true});
+  z.hp = 290;
+
+  const yBefore = z.y;
+  updateMovement(state, STEP);
+  assert.equal(z.enraged, true);
+  assert.equal(z.enrageTriggered, true);
+  assert.ok(z.invulnTimer > 2.4 && z.invulnTimer <= 2.5);
+  assert.ok(Math.abs((z.y - yBefore) - z.speed * 2.0 * STEP) < 1e-6);
+
+  // Direct damage is blocked while invulnerable
+  const dealtWhileInvuln = damageEnemy(state, z, 200, {damageType: 'physical'});
+  assert.equal(dealtWhileInvuln, 0);
+  assert.equal(z.hp, 290);
+
+  // Freeze immediately stops berserker enrage and invulnerability
+  assert.equal(applyStatus(state, z, {type: 'freeze', duration: 1.5}).ok, true);
+  assert.equal(z.enraged, false);
+  assert.equal(z.invulnTimer, 0);
+  const dealtAfterFreeze = damageEnemy(state, z, 100, {damageType: 'ice', noCrit: true});
+  assert.ok(dealtAfterFreeze > 0);
+  assert.ok(z.hp < 290);
 });

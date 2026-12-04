@@ -1,13 +1,18 @@
-import {DIFFICULTIES, canPlan, clone} from './shared.js';
-import {highestUnlockedStageId, isExpedition, isStageUnlocked, stageNumber} from './data/expeditions.js';
-import {advance, createProfile, createRun, enterEndless, exportRun, integrationInfo, prepare, setSpeed, takeEvents} from './engine.js';
-import {setTargeting} from './systems/combat.js';
-import * as hero from './systems/hero.js';
+import {DIFFICULTIES, GEAR_SLOTS, SKILL_IDS, clone} from './shared.js';
+import {createDefaultProfile, createRunState} from './state.js';
+import {
+  highestUnlockedStageId,
+  isExpedition,
+  isStageUnlocked,
+  stageIdFor,
+  stageNumber,
+} from './data/expeditions.js';
+import * as engine from './engine.js';
+import * as combat from './systems/combat.js';
 import * as drafts from './systems/drafts.js';
 import * as progression from './systems/progression.js';
 import * as storage from './storage.js';
 import * as i18n from './i18n.js';
-import * as towers from './data/towers.js';
 import * as waves from './systems/waves.js';
 import * as shellMod from './ui/shell.js';
 import * as build from './ui/build-panel.js';
@@ -15,21 +20,27 @@ import * as meta from './ui/meta-panel.js';
 import * as audioMod from './audio.js';
 import * as rendererMod from './render/renderer.js';
 
-const SCREENS = ['menu', 'battle', 'armory', 'codex', 'settings', 'howto', 'results'];
+const SCREENS = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
+const PERMITTED_SPEEDS = [1, 1.5, 2, 3, 10];
+
 export const ACTIONS = Object.freeze([
   'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion',
-  'screen', 'selectSlot', 'move', 'dragDrop', 'chooseDraft', 'rerollDraft', 'setTargeting',
-  'buyEquipment', 'equip', 'upgradePermanent', 'buyGem', 'equipGem', 'unequipGem', 'claimStarterPack',
-  'exportSave', 'importSave', 'hover', 'endless'
+  'screen', 'selectStage', 'selectSlot', 'move', 'dragDrop', 'chooseDraft', 'rerollDraft',
+  'claimEliteRoulette', 'manualAim', 'setTargeting',
+  'reinforceSlot', 'equipGear', 'equip', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
+  'equipGem', 'unequipGem', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'openSupplyCrate',
+  'upgradeSkill', 'upgradeBastion',
+  'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack',
+  'exportSave', 'importSave', 'hover', 'endless',
 ]);
 
 const MODULES = {
-  hero, drafts, progression, storage, i18n, towers, waves,
+  engine, combat, drafts, progression, storage, i18n, waves,
   shell: shellMod, build, meta, audio: audioMod, renderer: rendererMod,
 };
 
 function detectLanguage() {
-  const value = globalThis.navigator?.languages?.[0] || globalThis.navigator?.language || 'en';
+  const value = globalThis.navigator?.languages?.[0] || globalThis.navigator?.language || 'zh';
   return String(value).toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }
 
@@ -40,6 +51,78 @@ function resultOf(value, reason = 'error') {
 
 function integerSlot(index) {
   return Number.isInteger(index) && index >= 0 && index < 10;
+}
+
+function exportRunSafe(run) {
+  if (typeof engine.exportRun === 'function') return engine.exportRun(run);
+  const out = clone(run);
+  out.events = [];
+  out.accumulator = 0;
+  return out;
+}
+
+function takeEventsSafe(run) {
+  if (typeof engine.takeEvents === 'function') return engine.takeEvents(run);
+  if (!run || !Array.isArray(run.events)) return [];
+  return run.events.splice(0);
+}
+
+function profileHash(p) {
+  if (!p || typeof p !== 'object') return '';
+  const cur = p.currencies || {};
+  const gBag = Array.isArray(p.gear?.bag) ? p.gear.bag : [];
+  const mBag = Array.isArray(p.gems?.bag) ? p.gems.bag : [];
+  let gSig = gBag.length;
+  for (let i = 0; i < gBag.length; i += 1) {
+    const it = gBag[i];
+    if (it) gSig = (gSig * 31 + it.tier * 7 + (it.rarity?.charCodeAt(0) || 0) + (it.locked ? 3 : 0)) | 0;
+  }
+  let mSig = mBag.length;
+  for (let i = 0; i < mBag.length; i += 1) {
+    const gm = mBag[i];
+    if (gm) mSig = (mSig * 31 + (gm.affixId?.length || 0) * 13 + (gm.affixId?.charCodeAt(0) || 0) + (gm.rarity?.charCodeAt(0) || 0) + (gm.locked ? 5 : 0)) | 0;
+  }
+  const socks = GEAR_SLOTS.map((s) => (p.gems?.sockets?.[s] || []).join('.')).join(';');
+  const slotLvs = GEAR_SLOTS.map((s) => p.gear?.slotLevels?.[s] ?? 0).join(',');
+  const eqGear = GEAR_SLOTS.map((s) => p.gear?.equipped?.[s] || '').join(',');
+  const skLvs = SKILL_IDS.map((s) => p.skills?.[s] ?? 1).join(',');
+  const starMap = p.campaign?.stars || {};
+  let starSum = 0;
+  for (const v of Object.values(starMap)) starSum += Number(v) || 0;
+
+  return [
+    p.settings?.language || p.language || 'zh',
+    p.settings?.sound ? 1 : 0,
+    p.settings?.reducedMotion ? 1 : 0,
+    p.commander?.level ?? 1,
+    p.commander?.exp ?? 0,
+    cur.coins ?? p.currency ?? 0,
+    cur.blueprints ?? 0,
+    cur.manuals ?? 0,
+    cur.forgingStones ?? 0,
+    cur.washSolvent ?? 0,
+    cur.wallMats ?? 0,
+    cur.keys ?? 0,
+    cur.diamonds ?? 0,
+    slotLvs,
+    eqGear,
+    gSig,
+    socks,
+    mSig,
+    skLvs,
+    p.bastion?.level ?? 1,
+    p.campaign?.highestCleared ?? 0,
+    p.campaign?.selectedStage ?? 1,
+    starSum,
+    Object.keys(p.campaign?.claimedChapterChests || {}).length,
+    Object.keys(p.campaign?.claimedStageKeys || {}).length,
+    p.patrol?.lastClaimMs ?? 0,
+    p.patrol?.sweepsToday ?? 0,
+    p.cratePity?.ordinary ?? 0,
+    p.cratePity?.radiant ?? 0,
+    p.cratePity?.radiantMythic ?? 0,
+    p.starterClaimed ? 1 : 0,
+  ].join('|');
 }
 
 export async function createController(options = {}) {
@@ -78,7 +161,10 @@ export async function createController(options = {}) {
     return null;
   }
 
-  if (!profile) profile = loadProfile() || createProfile(detectLanguage());
+  if (!profile) {
+    const maker = engine.createProfile || createDefaultProfile;
+    profile = loadProfile() || maker(detectLanguage());
+  }
   storedRun = loadStoredRun();
   if (!storedRun) ui.message = storageCall('legacyRunNotice', []) || '';
   if (storedRun && storedRun.phase === 'playing') storedRun.paused = true;
@@ -88,35 +174,36 @@ export async function createController(options = {}) {
   }
   function saveRun() {
     if (!run) return;
-    try { storageCall('saveRun', [exportRun(run)]); } catch (error) { console.error('[fencefall] run save failed', error); }
+    try { storageCall('saveRun', [exportRunSafe(run)]); } catch (error) { console.error('[fencefall] run save failed', error); }
+  }
+
+  function isTerminalPhase(phase) {
+    return phase === 'victory' || phase === 'defeat' || phase === 'abandon';
   }
 
   function translate(key, vars) {
-    const language = profile.settings?.language === 'zh' ? 'zh' : 'en';
+    const language = (profile.settings?.language || profile.language) === 'zh' ? 'zh' : 'en';
     const aliases = {
       'not-planning': 'notPlanning', 'bad-slot': 'invalidSlot', 'no-run': 'noSave', 'bad-choice': 'invalidChoice',
       not_planning: 'notPlanning', hero_protected: 'heroProtected', invalid_slot: 'invalidSlot',
       empty_slot: 'emptySlot', same_slot: 'sameSlot', max_rank: 'maxRank',
+      no_rerolls: 'noRerolls', no_draft: 'noSave', bad_index: 'invalidChoice',
+      quotaExceeded: 'quota', tooLarge: 'too_large', storageUnavailable: 'storage_unavailable',
+      versionMismatch: 'invalid_version', corruptSave: 'invalid_json',
     };
     const lookupKey = aliases[key] || key;
-    if (typeof modules.i18n?.t === 'function') {
-      try {
-        const value = modules.i18n.t(language, lookupKey, vars || {});
-        if (typeof value === 'string' && value !== lookupKey && value !== key) return value;
-      } catch (error) {
-        console.error(error);
-      }
-    }
-    return i18n.t(language, lookupKey, vars);
+    return i18n.t(language, lookupKey, vars || {});
   }
 
   function maybeSettle() {
-    if (!run || (run.phase !== 'victory' && run.phase !== 'defeat')) return null;
+    if (!run || !isTerminalPhase(run.phase)) return null;
     if (run.settlement || settledIds.has(run.runId)) return run.settlement || null;
     settledIds.add(run.runId);
-    if (typeof modules.progression?.settleRun !== 'function') return null;
     try {
-      const settled = modules.progression.settleRun(profile, run);
+      const settled = progression.settleRun(profile, run);
+      if (profile.settings && profile.campaign?.selectedStage >= 1) {
+        profile.settings.expedition = stageIdFor(profile.campaign.selectedStage);
+      }
       saveProfile();
       saveRun();
       return settled;
@@ -129,10 +216,17 @@ export async function createController(options = {}) {
 
   function settleTerminal() {
     if (!run) return {ok: false, reason: 'no-run'};
-    if (run.phase !== 'victory' && run.phase !== 'defeat') return {ok: false, reason: 'bad-phase'};
+    if (!isTerminalPhase(run.phase)) return {ok: false, reason: 'bad-phase'};
     maybeSettle();
     if (ui.screen === 'battle') ui.screen = 'results';
     return {ok: true, settlement: run.settlement || null};
+  }
+
+  function runMeta(fn, ...args) {
+    if (typeof fn !== 'function') return {ok: false, reason: 'unavailable'};
+    const res = resultOf(fn(profile, ...args));
+    if (res.ok) saveProfile();
+    return res;
   }
 
   function perform(action, payload) {
@@ -140,19 +234,38 @@ export async function createController(options = {}) {
       const requested = payload.difficulty || profile.settings?.difficulty || 'normal';
       const difficulty = Object.prototype.hasOwnProperty.call(DIFFICULTIES, requested) ? requested : 'normal';
       profile.settings.difficulty = difficulty;
-      const seed = Number.isFinite(Number(payload.seed)) ? Number(payload.seed) >>> 0 : Math.floor(Math.random() * 0x100000000) >>> 0;
-      const savedExp = typeof profile.settings?.expedition === 'string' && isExpedition(profile.settings.expedition)
+      const seed = Number.isFinite(Number(payload.seed))
+        ? Number(payload.seed) >>> 0
+        : Math.floor(Math.random() * 0x100000000) >>> 0;
+
+      const campStage = Number(profile.campaign?.selectedStage);
+      const campExp = Number.isInteger(campStage) && campStage >= 1 ? stageIdFor(campStage) : null;
+      const settingsExp = typeof profile.settings?.expedition === 'string' && isExpedition(profile.settings.expedition)
         ? profile.settings.expedition
         : null;
-      const expedition = typeof payload.expedition === 'string' && isExpedition(payload.expedition)
-        ? payload.expedition
-        : (savedExp && isStageUnlocked(profile, savedExp) ? savedExp : highestUnlockedStageId(profile));
+      const savedExp = campExp || settingsExp || highestUnlockedStageId(profile);
+      const rawStage = payload.expedition ?? payload.stageId ?? payload.stage;
+      const requestedId = typeof rawStage === 'number'
+        ? stageIdFor(rawStage)
+        : (typeof rawStage === 'string' && isExpedition(rawStage) ? rawStage : null);
+      const expedition = requestedId || (isStageUnlocked(profile, savedExp) ? savedExp : highestUnlockedStageId(profile));
       if (stageNumber(expedition) > 0 && !isStageUnlocked(profile, expedition)) {
         return {ok: false, reason: 'stageLocked'};
       }
-      run = createRun({seed, difficulty, profile, runId: typeof payload.runId === 'string' ? payload.runId : undefined, expedition});
-      if (typeof run.expedition === 'string') profile.settings.expedition = run.expedition;
-      prepare(run);
+      const sNum = stageNumber(expedition) || 1;
+      const runCreator = engine.startRun || engine.createRun || createRunState;
+      run = runCreator({
+        seed,
+        difficulty,
+        profile,
+        runId: typeof payload.runId === 'string' ? payload.runId : undefined,
+        expedition,
+        stageId: expedition,
+        stage: sNum,
+      });
+      profile.settings.expedition = expedition;
+      if (profile.campaign) profile.campaign.selectedStage = sNum;
+      engine.prepare?.(run);
       ui.screen = 'battle';
       ui.selectedSlot = -1;
       ui.hoverSlot = -1;
@@ -162,11 +275,25 @@ export async function createController(options = {}) {
       saveRun();
       return {ok: true};
     }
+
+    if (action === 'selectStage') {
+      const sNum = stageNumber(payload.stage ?? payload.stageId ?? payload.expedition);
+      if (sNum <= 0) return {ok: false, reason: 'invalidStage'};
+      if (!isStageUnlocked(profile, sNum)) return {ok: false, reason: 'stageLocked'};
+      if (profile.campaign) profile.campaign.selectedStage = sNum;
+      profile.settings.expedition = stageIdFor(sNum);
+      saveProfile();
+      return {ok: true, stage: sNum};
+    }
+
     if (action === 'restart') {
       const difficulty = run?.difficulty || profile.settings?.difficulty || 'normal';
-      const expedition = typeof run?.expedition === 'string' ? run.expedition : profile.settings?.expedition;
+      const expedition = typeof run?.expedition === 'string'
+        ? run.expedition
+        : stageIdFor(run?.stageNum || profile.campaign?.selectedStage || 1);
       return perform('start', {difficulty, seed: payload.seed, expedition});
     }
+
     if (action === 'resume') {
       if (!run) {
         if (!storedRun) storedRun = loadStoredRun();
@@ -174,8 +301,8 @@ export async function createController(options = {}) {
         run = storedRun;
         storedRun = null;
         if (run.phase === 'playing') run.paused = true;
-        prepare(run);
-        ui.screen = 'battle';
+        engine.prepare?.(run);
+        ui.screen = isTerminalPhase(run.phase) ? 'results' : 'battle';
         return {ok: true, paused: run.paused === true};
       }
       if (run.hiddenPaused) {
@@ -189,166 +316,251 @@ export async function createController(options = {}) {
       saveRun();
       return {ok: true, paused: false};
     }
+
     if (action === 'pause') {
       if (!run) return {ok: false, reason: 'no-run'};
-      if (run.phase === 'victory' || run.phase === 'defeat') return {ok: false, reason: 'bad-phase'};
-      run.paused = run.paused !== true;
+      if (isTerminalPhase(run.phase)) return {ok: false, reason: 'bad-phase'};
+      if (typeof engine.togglePause === 'function') engine.togglePause(run);
+      else run.paused = run.paused !== true;
       saveRun();
       return {ok: true, paused: run.paused};
     }
+
     if (action === 'abandon') {
       if (!run) return {ok: false, reason: 'no-run'};
-      if (run.phase !== 'victory' && run.phase !== 'defeat') run.phase = 'defeat';
+      if (typeof engine.abandonRun === 'function') {
+        engine.abandonRun(run);
+      } else if (!isTerminalPhase(run.phase)) {
+        run.phase = 'abandon';
+      }
+      const res = settleTerminal();
       ui.screen = 'results';
       saveRun();
-      return settleTerminal();
+      return res;
     }
+
     if (action === 'endless') {
       if (!run) return {ok: false, reason: 'no-run'};
-      const outcome = enterEndless(run);
-      if (!outcome.ok) return outcome;
+      if (typeof engine.enterEndless === 'function') {
+        const outcome = engine.enterEndless(run);
+        if (!outcome.ok) return outcome;
+      } else {
+        run.endless = true;
+        run.phase = 'playing';
+        run.paused = false;
+      }
       ui.screen = 'battle';
       saveRun();
       return {ok: true};
     }
+
     if (action === 'speed') {
       if (!run) return {ok: false, reason: 'no-run'};
       const value = Number(payload.value);
-      if (![1, 1.5, 3, 10].includes(value)) return {ok: false, reason: 'bad-speed'};
-      setSpeed(run, value);
+      if (!PERMITTED_SPEEDS.includes(value)) return {ok: false, reason: 'bad-speed'};
+      engine.setSpeed?.(run, value);
+      run.speed = value;
+      profile.speed = value;
+      saveProfile();
       return {ok: true, speed: run.speed};
     }
+
     if (action === 'language') {
       if (payload.value !== 'en' && payload.value !== 'zh') return {ok: false, reason: 'bad-language'};
       profile.settings.language = payload.value;
-      if (globalThis.document?.documentElement) globalThis.document.documentElement.lang = payload.value === 'zh' ? 'zh-CN' : 'en';
+      profile.language = payload.value;
+      if (globalThis.document?.documentElement) {
+        globalThis.document.documentElement.lang = payload.value === 'zh' ? 'zh-CN' : 'en';
+      }
       saveProfile();
       return {ok: true};
     }
+
     if (action === 'sound') {
       const value = typeof payload.value === 'boolean' ? payload.value : profile.settings.sound !== true;
       profile.settings.sound = value;
+      profile.muted = !value;
       try {
-        audio?.setEnabled(value);
+        audio?.setEnabled?.(value);
+        audio?.setMuted?.(!value);
         if (value) {
           const unlocked = audio?.unlock?.();
           if (unlocked && typeof unlocked.then === 'function') {
-            unlocked.then(() => {
-              syncMusic();
-              try { audio?.playEvents?.([{type: 'ui', time: 0}], {reducedMotion: profile.settings.reducedMotion === true}); } catch { /* ignore */ }
-            });
+            unlocked.then(() => syncMusic(true));
           } else {
-            syncMusic();
+            syncMusic(true);
           }
         } else {
-          syncMusic();
+          syncMusic(true);
         }
       } catch (error) { console.error(error); }
       saveProfile();
       return {ok: true, sound: value};
     }
+
     if (action === 'reducedMotion') {
       const value = typeof payload.value === 'boolean' ? payload.value : profile.settings.reducedMotion !== true;
       profile.settings.reducedMotion = value;
-      try { audio?.playEvents?.([], {reducedMotion: value}); } catch { /* ignore */ }
       saveProfile();
       return {ok: true, reducedMotion: value};
     }
+
     if (action === 'screen') {
       if (!SCREENS.includes(payload.name)) return {ok: false, reason: 'bad-screen'};
       if (payload.name === 'battle' && !run) return perform('resume');
       if (payload.name === 'results' && !run) return {ok: false, reason: 'no-run'};
-      if (payload.name !== 'battle' && ui.screen === 'battle' && run && run.phase === 'playing') run.paused = true;
+      if (payload.name !== 'battle' && ui.screen === 'battle' && run && run.phase === 'playing') {
+        run.paused = true;
+      }
       ui.screen = payload.name;
       return {ok: true};
     }
+
     if (action === 'hover') {
       ui.hoverSlot = integerSlot(payload.index) ? payload.index : -1;
       const intent = payload.intent;
       ui.hoverIntent = ui.hoverSlot >= 0 && (intent === 'empty' || intent === 'swap' || intent === 'illegal') ? intent : '';
       return {ok: true};
     }
+
+    if (action === 'manualAim') {
+      if (!run) return {ok: false, reason: 'no-run'};
+      const active = Boolean(payload.active);
+      const x = Number.isFinite(Number(payload.x)) ? Number(payload.x) : 180;
+      const y = Number.isFinite(Number(payload.y)) ? Number(payload.y) : 256;
+      if (typeof engine.setManualAim === 'function') {
+        engine.setManualAim(run, active, x, y);
+      } else {
+        run.manualAim = {active, x, y};
+      }
+      return {ok: true};
+    }
+
     if (action === 'setTargeting') {
       if (!run) return {ok: false, reason: 'no-run'};
-      const result = setTargeting(run, payload.index, payload.mode);
-      if (result.ok) saveRun();
-      return result;
+      if (typeof engine.setTargetMode === 'function') {
+        const res = resultOf(engine.setTargetMode(run, payload.mode, payload.index));
+        if (res.ok) saveRun();
+        return res;
+      }
+      if (typeof combat.setTargeting === 'function') {
+        const res = resultOf(combat.setTargeting(run, payload.index, payload.mode));
+        if (res.ok) {
+          if (run.hero && payload.mode) run.hero.targeting = payload.mode;
+          saveRun();
+        }
+        return res;
+      }
+      if (run.hero && payload.mode) run.hero.targeting = payload.mode;
+      saveRun();
+      return {ok: true};
     }
+
+    if (action === 'chooseDraft') return chooseDraft(payload.index);
+
     if (action === 'rerollDraft') {
       if (!run) return {ok: false, reason: 'no-run'};
-      const result = drafts.rerollDraft(run);
-      if (result.ok) saveRun();
-      return result;
+      const fn = engine.rerollDraft || drafts.rerollDraft;
+      if (typeof fn !== 'function') return {ok: false, reason: 'unavailable'};
+      const res = resultOf(fn(run), 'noRerolls');
+      if (res.ok) saveRun();
+      return res;
     }
+
+    if (action === 'claimEliteRoulette') {
+      if (!run) return {ok: false, reason: 'no-run'};
+      const fn = engine.claimEliteRoulette || drafts.claimEliteRoulette;
+      if (typeof fn === 'function') {
+        const res = resultOf(fn(run));
+        if (res.ok) saveRun();
+        return res;
+      }
+      if (run.eliteRoulette) {
+        run.eliteRoulette.resolved = true;
+        run.eliteRoulette = null;
+      }
+      if (run.phase === 'roulette') run.phase = 'playing';
+      run.paused = false;
+      saveRun();
+      return {ok: true};
+    }
+
     if (action === 'selectSlot') {
       if (!run) return {ok: false, reason: 'no-run'};
       const index = payload.index;
-      if (index === -1) {
-        ui.selectedSlot = -1;
-        return {ok: true, index: -1};
-      }
+      if (index === -1) { ui.selectedSlot = -1; return {ok: true, index: -1}; }
       if (!integerSlot(index)) return {ok: false, reason: 'bad-slot'};
-      if (!run.slots?.[index]?.unit) {
-        ui.selectedSlot = -1;
-        return {ok: true, index: -1};
-      }
-      const previous = ui.selectedSlot;
-      ui.selectedSlot = previous === index ? -1 : index;
+      if (!run.slots?.[index]?.unit) { ui.selectedSlot = -1; return {ok: true, index: -1}; }
+      ui.selectedSlot = ui.selectedSlot === index ? -1 : index;
       return {ok: true, index: ui.selectedSlot};
     }
-    if (action === 'move') return moveUnits(payload.from, payload.to);
-    if (action === 'dragDrop') return dragDrop(payload.from, payload.to);
-    if (action === 'chooseDraft') return chooseDraft(payload.index);
-    if (action === 'buyEquipment') return profileAction('buyEquipment', payload.id);
-    if (action === 'equip') return profileAction('equipItem', payload.id);
-    if (action === 'upgradePermanent') return profileAction('purchasePermanent', payload.id);
-    if (action === 'buyGem') return profileAction('buyGem', payload.id);
-    if (action === 'equipGem') return profileAction('equipGem', payload.id);
-    if (action === 'unequipGem') return profileAction('unequipGem', payload.id);
-    if (action === 'claimStarterPack') return profileAction('claimStarterPack');
+
+    // --- Wave-1 Meta Progression Actions ---
+    if (action === 'reinforceSlot') return runMeta(progression.reinforceGearSlot, payload.slot);
+    if (action === 'equipGear' || action === 'equip') return runMeta(progression.equipGearItem, payload.itemId || payload.id);
+    if (action === 'toggleGearLock') return runMeta(progression.toggleGearLock, payload.itemId || payload.id);
+    if (action === 'salvageGear') return runMeta(progression.salvageGearItem, payload.itemId || payload.id);
+    if (action === 'salvageAllLowerGear') return runMeta(progression.salvageAllLowerGear);
+    if (action === 'forgeSlot') return runMeta(progression.forgeGearSlot, payload.slot);
+
+    if (action === 'equipGem') {
+      return runMeta(progression.equipGem, payload.slot, payload.socketIdx, payload.gemId || payload.id);
+    }
+    if (action === 'unequipGem') {
+      if (payload.slot != null && Number.isInteger(payload.socketIdx)) {
+        return runMeta(progression.unequipGem, payload.slot, payload.socketIdx);
+      }
+      return runMeta(progression.unequipGem, payload.gemId || payload.id);
+    }
+    if (action === 'toggleGemLock') return runMeta(progression.toggleGemLock, payload.gemId || payload.id);
+    if (action === 'synthesizeGems') return runMeta(progression.synthesizeGems, payload);
+    if (action === 'autoSynthesizeGems') return runMeta(progression.autoSynthesizeAllGems);
+    if (action === 'washGem') return runMeta(progression.washGem, payload.gemId || payload.id);
+    if (action === 'openSupplyCrate') {
+      return runMeta(progression.openSupplyCrate, payload.tier || 'ordinary', payload.count || 1, payload);
+    }
+
+    if (action === 'upgradeSkill') return runMeta(progression.upgradeSkill, payload.skillId || payload.id);
+    if (action === 'upgradeBastion') return runMeta(progression.upgradeBastion);
+
+    if (action === 'claimChapterChest') {
+      return runMeta(progression.claimChapterStarChest, payload.chapterIdx, payload.milestone);
+    }
+    if (action === 'claimStageKey') return runMeta(progression.claimStageKeyMilestone, payload.stageMilestone);
+    if (action === 'claimPatrol') return runMeta(progression.claimIdlePatrol);
+    if (action === 'quickSweep') return runMeta(progression.performQuickSweep);
+    if (action === 'claimStarterPack') return runMeta(progression.claimStarterPack);
+
+    if (action === 'move' || action === 'dragDrop') return {ok: false, reason: 'heroFixed'};
     if (action === 'exportSave') return exportCurrent();
     if (action === 'importSave') return importCurrent(payload.text);
     return {ok: false, reason: 'unknown-action'};
-  }
-
-  function moveUnits(from, to) {
-    void from;
-    void to;
-    if (!run) return {ok: false, reason: 'no-run'};
-    return {ok: false, reason: 'heroFixed'};
-  }
-
-  function dragDrop(from, to) {
-    void from;
-    void to;
-    if (!run) return {ok: false, reason: 'no-run'};
-    return {ok: false, reason: 'heroFixed', snapped: true};
   }
 
   function chooseDraft(index) {
     if (!run) return {ok: false, reason: 'no-run'};
     if (run.phase !== 'draft' || !run.draft || !Array.isArray(run.draft.options)) return {ok: false, reason: 'bad-phase'};
     if (!Number.isInteger(index) || index < 0 || index >= run.draft.options.length) return {ok: false, reason: 'bad-choice'};
-    if (typeof modules.drafts?.chooseDraft !== 'function') return {ok: false, reason: 'unavailable'};
-    const choice = resultOf(modules.drafts.chooseDraft(run, index));
+    const fn = engine.chooseDraftOption || drafts.chooseDraft || drafts.chooseDraftOption;
+    if (typeof fn !== 'function') return {ok: false, reason: 'unavailable'};
+    const choice = resultOf(fn(run, index));
     if (choice.ok) saveRun();
     return choice;
   }
 
-  function profileAction(name, id) {
-    const fn = modules.progression && modules.progression[name];
-    if (typeof fn !== 'function') return {ok: false, reason: 'unavailable'};
-    const acted = resultOf(fn(profile, id));
-    if (acted.ok) saveProfile();
-    return acted;
-  }
-
   function exportCurrent() {
-    if (typeof modules.storage?.exportSave !== 'function') return {ok: false, reason: 'unavailable'};
+    const callExport = (runArg) => (
+      injected
+        ? storage.exportSave(profile, runArg, injected)
+        : storage.exportSave(profile, runArg)
+    );
     try {
-      const text = injected
-        ? modules.storage.exportSave(profile, run ? exportRun(run) : null, injected)
-        : modules.storage.exportSave(profile, run ? exportRun(run) : null);
+      let text;
+      try {
+        text = callExport(run ? exportRunSafe(run) : null);
+      } catch {
+        text = callExport(null);
+      }
       if (typeof text !== 'string') return {ok: false, reason: 'exportSave'};
       ui.exportText = text;
       return {ok: true, text};
@@ -359,38 +571,39 @@ export async function createController(options = {}) {
   }
 
   function importCurrent(text) {
-    if (typeof text !== 'string' || text.length === 0) return {ok: false, reason: 'importError'};
-    if (typeof modules.storage?.importSave !== 'function') return {ok: false, reason: 'unavailable'};
-    let imported;
+    if (typeof text !== 'string' || text.length === 0) return {ok: false, reason: 'importEmpty'};
     try {
-      imported = injected ? modules.storage.importSave(text, injected) : modules.storage.importSave(text);
+      const imported = injected ? storage.importSave(text, injected) : storage.importSave(text);
+      const parsed = resultOf(imported, 'invalidSave');
+      if (!parsed.ok) return parsed;
+      if (imported.profile && typeof imported.profile === 'object') profile = imported.profile;
+      else {
+        const loaded = loadProfile();
+        if (loaded) profile = loaded;
+      }
+      const nextRun = imported.run && typeof imported.run === 'object' ? imported.run : loadStoredRun();
+      if (nextRun) {
+        run = nextRun;
+        if (run.phase === 'playing') run.paused = true;
+        engine.prepare?.(run);
+        ui.screen = isTerminalPhase(run.phase) ? 'results' : 'battle';
+      } else {
+        run = null;
+        storedRun = null;
+      }
+      if (imported.notice) { run = null; storedRun = null; ui.screen = 'menu'; }
+      return {ok: true, notice: imported.notice};
     } catch (error) {
       console.error(error);
-      return {ok: false, reason: 'importError'};
+      return {ok: false, reason: 'invalidSave'};
     }
-    const parsed = resultOf(imported, 'importError');
-    if (!parsed.ok) return parsed;
-    if (imported.profile && typeof imported.profile === 'object') profile = imported.profile;
-    else {
-      const loaded = loadProfile();
-      if (loaded) profile = loaded;
-    }
-    const nextRun = imported.run && typeof imported.run === 'object' ? imported.run : loadStoredRun();
-    if (nextRun) {
-      run = nextRun;
-      if (run.phase === 'playing') run.paused = true;
-      prepare(run);
-      ui.screen = run.phase === 'victory' || run.phase === 'defeat' ? 'results' : 'battle';
-    }
-    if (imported.notice) { run = null; storedRun = null; ui.screen = 'menu'; }
-    return {ok: true, notice: imported.notice};
   }
 
-  const UI_CUE_ACTIONS = new Set([
-    'start', 'restart', 'resume', 'pause', 'speed', 'language', 'screen', 'chooseDraft',
-    'buyEquipment', 'equip', 'upgradePermanent', 'buyGem', 'equipGem', 'unequipGem',
-    'claimStarterPack', 'endless', 'exportSave', 'importSave',
+  const UPGRADE_SFX_ACTIONS = new Set([
+    'reinforceSlot', 'forgeSlot', 'upgradeSkill', 'upgradeBastion', 'claimStarterPack',
+    'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
   ]);
+  const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem', 'openSupplyCrate']);
 
   function computeMusicMode() {
     if (globalThis.document?.hidden) return 'silent';
@@ -399,9 +612,11 @@ export async function createController(options = {}) {
     if (ui.screen !== 'battle') return 'menu';
     const state = run || storedRun;
     if (!state || state.paused || state.hiddenPaused) return 'silent';
-    if (state.phase === 'victory' || state.phase === 'defeat') return 'silent';
-    if (state.phase === 'draft') return 'draft';
-    const hasBoss = Array.isArray(state.enemies) && state.enemies.some((e) => e && !e.dead && e.kind === 'boss');
+    if (isTerminalPhase(state.phase)) return 'silent';
+    if (state.phase === 'draft' || state.phase === 'roulette' || (state.eliteRoulette && !state.eliteRoulette.resolved)) {
+      return 'draft';
+    }
+    const hasBoss = Array.isArray(state.enemies) && state.enemies.some((e) => e && !e.dead && (e.isBoss || String(e.kind || '').startsWith('boss_')));
     if (hasBoss || waves.bossApproaching?.(state)) return 'boss';
     return 'battle';
   }
@@ -409,11 +624,14 @@ export async function createController(options = {}) {
   let lastMusicMode = '';
 
   function syncMusic(force = false) {
-    if (!audio || typeof audio.setMusicMode !== 'function') return;
+    if (!audio) return;
     const next = computeMusicMode();
     if (!force && next === lastMusicMode) return;
     lastMusicMode = next;
-    try { audio.setMusicMode(next); } catch (error) { console.error(error); }
+    try {
+      if (typeof audio.updateBgm === 'function') audio.updateBgm(next);
+      else audio.setMusicMode?.(next);
+    } catch (error) { console.error(error); }
   }
 
   function act(action, payload = {}) {
@@ -424,22 +642,29 @@ export async function createController(options = {}) {
       console.error('[fencefall] action failed', action, error);
       outcome = {ok: false, reason: 'error'};
     }
-    if (!outcome.ok) ui.message = outcome.reason || 'invalid';
-    else ui.message = outcome.notice || '';
-    if (action !== 'hover' && action !== 'sound') {
+    if (action !== 'manualAim' && action !== 'hover') {
+      if (!outcome.ok) ui.message = outcome.reason || 'error';
+      else ui.message = outcome.notice || '';
       try {
         if (!outcome.ok) {
           audio?.playEvents?.([{type: 'ui', cue: 'error', time: 0}], {reducedMotion: profile.settings.reducedMotion === true});
-        } else if (UI_CUE_ACTIONS.has(action)) {
-          audio?.playEvents?.([{type: 'ui', time: 0}], {reducedMotion: profile.settings.reducedMotion === true});
+        } else if (action === 'claimEliteRoulette') {
+          audio?.playRouletteJackpot?.();
+        } else if (SYNTH_SFX_ACTIONS.has(action)) {
+          audio?.playGemSynth?.();
+        } else if (UPGRADE_SFX_ACTIONS.has(action)) {
+          audio?.playUpgrade?.();
+        } else if (action !== 'sound') {
+          if (typeof audio?.playUiClick === 'function') audio.playUiClick();
+          else audio?.playEvents?.([{type: 'ui', time: 0}], {reducedMotion: profile.settings.reducedMotion === true});
         }
       } catch { /* ignore */ }
+      syncMusic();
     }
-    syncMusic();
     return outcome;
   }
 
-  const api = {
+  return {
     getState: () => run || storedRun,
     getProfile: () => profile,
     t: translate,
@@ -456,7 +681,9 @@ export async function createController(options = {}) {
       audio = instance || null;
       lastMusicMode = '';
       try {
-        audio?.setEnabled(profile.settings.sound === true);
+        const on = profile.settings.sound === true;
+        audio?.setEnabled?.(on);
+        audio?.setMuted?.(!on);
         syncMusic(true);
       } catch (error) { console.error(error); }
     },
@@ -469,27 +696,28 @@ export async function createController(options = {}) {
     },
     syncMusic,
     publish(events) {
-      if (events?.length) {
-        try { audio?.playEvents?.(events, {reducedMotion: profile.settings.reducedMotion === true}); }
-        catch (error) { console.error(error); }
-      }
+      if (!events?.length || !audio) return;
+      try {
+        if (typeof audio.consumeEvents === 'function') audio.consumeEvents(events);
+        else audio.playEvents?.(events, {reducedMotion: profile.settings.reducedMotion === true});
+      } catch (error) { console.error(error); }
     },
     settleTerminal,
-    integration: () => ({engine: integrationInfo(), modules: Object.fromEntries(Object.entries(MODULES).map(([key, value]) => [key, !!value]))}),
+    integration: () => ({
+      engine: engine.integrationInfo?.() || {contract: 4},
+      modules: Object.fromEntries(Object.entries(MODULES).map(([k, v]) => [k, !!v])),
+    }),
   };
-  return api;
 }
 
 function clear(node) {
   if (node) node.replaceChildren();
 }
 
-function mountShell(root, api, modules) {
-  if (typeof modules.shell?.mountShell !== 'function') return null;
+function mountShell(root, api) {
   try {
-    const mounted = modules.shell.mountShell(root, api);
-    if (!mounted?.canvas) return null;
-    return mounted;
+    const mounted = shellMod.mountShell(root, api);
+    return mounted?.canvas ? mounted : null;
   } catch (error) {
     console.error('[fencefall] shell unavailable', error);
     return null;
@@ -500,85 +728,98 @@ async function mount() {
   const root = document.getElementById('app');
   if (!root) return;
   const api = await createController();
-  const modules = MODULES;
-  const shell = mountShell(root, api, modules);
+  const shell = mountShell(root, api);
   if (!shell) return;
   const canvas = shell.canvas;
+
   let renderer = null;
-  if (canvas && typeof modules.renderer?.createRenderer === 'function') {
-    try { renderer = modules.renderer.createRenderer(canvas); renderer.resize?.(); } catch (error) { console.error(error); renderer = null; }
+  if (canvas && typeof rendererMod.createRenderer === 'function') {
+    try { renderer = rendererMod.createRenderer(canvas); renderer.resize?.(); }
+    catch (error) { console.error(error); renderer = null; }
   }
-  if (typeof modules.audio?.createAudio === 'function') {
-    try { api.setAudio(modules.audio.createAudio({settings: api.getProfile().settings})); } catch (error) { console.error(error); }
+  if (typeof audioMod.createAudio === 'function') {
+    try { api.setAudio(audioMod.createAudio({settings: api.getProfile().settings})); }
+    catch (error) { console.error(error); }
   }
 
   let last = performance.now();
   let seen = '';
+
   const draw = () => {
     const state = api.getState();
     const view = api.getUI();
     if (renderer && state) {
-      renderer.draw(state, {
+      const prof = api.getProfile();
+      const language = (prof?.settings?.language || prof?.language) === 'zh' ? 'zh' : 'en';
+      const uiState = {
         selectedSlot: view.selectedSlot,
         hoverSlot: view.hoverSlot,
         hoverIntent: view.hoverIntent,
-        settings: {reducedMotion: api.getProfile().settings.reducedMotion === true},
-        range: true
-      });
+        lang: language,
+        language,
+        settings: {
+          reducedMotion: prof?.settings?.reducedMotion === true,
+          language,
+        },
+        range: true,
+      };
+      if (typeof renderer.render === 'function') renderer.render(state, uiState);
+      else renderer.draw?.(state, uiState);
     }
   };
+
   const refresh = () => {
     const view = api.getUI();
     const state = api.getState();
+    const prof = api.getProfile();
     api.syncMusic?.();
-    const selectedUnit = state?.slots?.[view.selectedSlot]?.unit;
+    const hasRoulette = Boolean(state?.eliteRoulette && !state.eliteRoulette.resolved) || state?.phase === 'roulette';
+
     const mark = [
       view.screen,
       view.selectedSlot,
-      selectedUnit?.id || '',
-      selectedUnit?.rank || '',
-      selectedUnit?.targeting || '',
-      state?.rerollsLeft ?? '',
-      state?.draftRerollsUsed ?? '',
       view.message,
       view.exportText.length,
-      state?.phase,
-      state?.paused,
-      state?.hiddenPaused,
-      state?.speed,
-      state?.draftLevel,
-      state?.draft?.options?.map((option) => option.id).join(',') || '',
-      api.getProfile().settings.language,
-      api.getProfile().settings.sound,
-      api.getProfile().settings.reducedMotion,
-      api.getProfile().currency,
-      (api.getProfile().gemsEquipped || []).join(','),
-      (api.getProfile().gemsOwned || []).length,
-      api.getProfile().starterClaimed ? 1 : 0,
-      Object.values(api.getProfile().equipped || {}).join(','),
-      Object.values(api.getProfile().permanent || {}).join(','),
-    ].join('|');
+      state?.phase || '',
+      state?.paused ? 1 : 0,
+      state?.hiddenPaused ? 1 : 0,
+      state?.speed ?? 1,
+      state?.level ?? state?.draftLevel ?? 0,
+      state?.rerollsLeft ?? 0,
+      state?.draftRerollsUsed ?? 0,
+      state?.draft?.options?.map((o) => o?.id || o?.cardId || '').join(',') || '',
+      hasRoulette ? `R:${state?.eliteRoulette?.id || 1}:${state?.eliteRoulette?.rolls || 1}` : '',
+      (state?.learnedSkills || []).join(','),
+      Object.keys(state?.upgrades || {}).length,
+      state?.hero?.targeting || '',
+      state?.gun?.element || '',
+      profileHash(prof),
+    ].join('||');
+
     if (mark === seen) return;
     seen = mark;
+
     try {
-      if (shell) {
-        const stateNow = api.getState();
-        if (view.screen === 'battle' && stateNow && typeof modules.build?.renderBuildPanel === 'function') {
-          const host = stateNow.phase === 'draft' ? shell.overlayRoot : shell.panelRoot;
-          clear(host === shell.overlayRoot ? shell.panelRoot : shell.overlayRoot);
-          modules.build.renderBuildPanel(host, stateNow, api);
-        } else if (view.screen === 'battle') {
-          clear(shell.overlayRoot);
-          clear(shell.panelRoot);
-        }
-        if (view.screen !== 'battle' && typeof modules.meta?.renderMetaPanel === 'function') {
-          modules.meta.renderMetaPanel(shell.menuRoot || shell.panelRoot, view.screen, stateNow, api.getProfile(), api);
-        } else clear(shell.menuRoot);
+      const stateNow = api.getState();
+      if (view.screen === 'battle' && stateNow) {
+        const isModal = stateNow.phase === 'draft' || hasRoulette;
+        const host = isModal ? shell.overlayRoot : shell.panelRoot;
+        clear(host === shell.overlayRoot ? shell.panelRoot : shell.overlayRoot);
+        build.renderBuildPanel(host, stateNow, api);
+      } else if (view.screen === 'battle') {
+        clear(shell.overlayRoot);
+        clear(shell.panelRoot);
+      }
+      if (view.screen !== 'battle') {
+        meta.renderMetaPanel(shell.menuRoot || shell.panelRoot, view.screen, stateNow, api.getProfile(), api);
+      } else {
+        clear(shell.menuRoot);
       }
     } catch (error) {
       console.error('[fencefall] ui render failed', error);
     }
   };
+
   document.addEventListener('pointerdown', () => api.unlockAudio(), {passive: true});
   document.addEventListener('keydown', () => api.unlockAudio(), {passive: true});
   document.addEventListener('visibilitychange', () => {
@@ -588,6 +829,7 @@ async function mount() {
     api.syncMusic?.();
     refresh();
   });
+
   const frame = (now) => {
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     last = now;
@@ -595,21 +837,27 @@ async function mount() {
     const view = api.getUI();
     if (state && view.screen === 'battle') {
       if (document.hidden) state.hiddenPaused = true;
-      const phase = state.phase;
-      try { advance(state, dt); } catch (error) { console.error(error); }
-      const events = takeEvents(state);
+      const prevPhase = state.phase;
+      try {
+        if (typeof engine.advanceRun === 'function') engine.advanceRun(state, dt);
+        else engine.advance?.(state, dt);
+      } catch (error) { console.error(error); }
+      const events = takeEventsSafe(state);
       if (events.length) {
         const copies = events.map((item) => ({...item}));
         try { renderer?.ingestEvents?.(copies.map((item) => ({...item}))); } catch (error) { console.error(error); }
         api.publish(copies);
       }
-      if (state.phase !== phase && (state.phase === 'victory' || state.phase === 'defeat')) api.settleTerminal();
+      if (state.phase !== prevPhase && (state.phase === 'victory' || state.phase === 'defeat' || state.phase === 'abandon')) {
+        api.settleTerminal();
+      }
     }
     try { draw(); } catch (error) { console.error(error); }
     try { shell?.render?.(); } catch (error) { console.error(error); }
     refresh();
     requestAnimationFrame(frame);
   };
+
   refresh();
   draw();
   requestAnimationFrame(frame);

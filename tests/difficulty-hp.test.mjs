@@ -1,69 +1,87 @@
-// Starting fence max HP is the documented absolute value for each difficulty.
-// Harder difficulties must not open with more fence HP than easy.
+// v6 Wall HP & Difficulty Scaling:
+// - Starting wall max HP derives from metaStats.wallMaxHp (Bastion + Gear + Gems; uncapped > 1000).
+// - DIFFICULTIES scales enemy health, speed, damage, count, and reward strictly monotonically
+//   from easy -> normal -> hard -> nightmare.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DIFFICULTIES} from '../src/shared.js';
 import {createProfile, createRun, prepare} from '../src/engine.js';
-
-// Absolute fence HP from docs/CONTRACT_REVIEW.md and DIFFICULTIES.fence.
-const DOCUMENTED_FENCE_MAX_HP = Object.freeze({
-  easy: 650,
-  normal: 600,
-  hard: 570,
-  nightmare: 540
-});
+import {computeMetaStats, upgradeBastion} from '../src/systems/progression.js';
+import {spawnEnemy} from '../src/systems/movement.js';
 
 const ORDER = ['easy', 'normal', 'hard', 'nightmare'];
 
-function startRun(difficulty, seed) {
-  const state = createRun({
-    seed,
-    difficulty,
-    profile: createProfile(),
-    runId: `difficulty-hp-${difficulty}-${seed}`
-  });
-  assert.equal(state.fence.maxHp, DOCUMENTED_FENCE_MAX_HP[difficulty], `${difficulty} before prepare`);
-  assert.equal(state.fence.hp, DOCUMENTED_FENCE_MAX_HP[difficulty], `${difficulty} hp before prepare`);
-  prepare(state);
-  return state;
-}
-
-test('documented difficulties use distinct absolute fence max HP', () => {
-  for (const id of ORDER) {
-    assert.equal(DIFFICULTIES[id].fence, DOCUMENTED_FENCE_MAX_HP[id], `${id} fence`);
-  }
-  assert.equal(new Set(ORDER.map(id => DIFFICULTIES[id].fence)).size, ORDER.length);
-  for (const id of ['normal', 'hard', 'nightmare']) {
-    assert.ok(DIFFICULTIES[id].fence <= DIFFICULTIES.easy.fence, `${id} documents more fence HP than easy`);
+test('DIFFICULTIES defines strictly monotonic enemy scaling and legacy fence metadata', () => {
+  assert.deepEqual(
+    ORDER.map((id) => DIFFICULTIES[id].fence),
+    [650, 600, 570, 540]
+  );
+  for (let i = 1; i < ORDER.length; i += 1) {
+    const prev = DIFFICULTIES[ORDER[i - 1]];
+    const curr = DIFFICULTIES[ORDER[i]];
+    assert.ok(curr.health > prev.health, `${ORDER[i]} health`);
+    assert.ok(curr.speed > prev.speed, `${ORDER[i]} speed`);
+    assert.ok(curr.damage > prev.damage, `${ORDER[i]} damage`);
+    assert.ok(curr.count > prev.count, `${ORDER[i]} count`);
+    assert.ok(curr.reward > prev.reward, `${ORDER[i]} reward`);
+    assert.ok(curr.fence < prev.fence, `${ORDER[i]} fence`);
   }
 });
 
-test('easy, normal, hard, and nightmare start at the documented fence max HP', () => {
+test('starting wall max HP matches computeMetaStats(profile).wallMaxHp without any 600 or 1000 cap', () => {
+  const freshProfile = createProfile();
+  const freshMeta = computeMetaStats(freshProfile);
+  assert.ok(freshMeta.wallMaxHp >= 1000, `fresh wallMaxHp ${freshMeta.wallMaxHp} should be >= 1000`);
+
   for (const seed of [1, 17, 650]) {
-    const started = {};
     for (const id of ORDER) {
-      const state = startRun(id, seed);
-      started[id] = state;
-      assert.equal(state.difficulty, id, `${id} seed ${seed}`);
-      assert.equal(state.phase, 'playing', `${id} seed ${seed}`);
-      assert.equal(state.fence.maxHp, DOCUMENTED_FENCE_MAX_HP[id], `${id} maxHp seed ${seed}`);
-      assert.equal(state.fence.hp, DOCUMENTED_FENCE_MAX_HP[id], `${id} hp seed ${seed}`);
-      assert.equal(state.fence.hp, state.fence.maxHp, `${id} starts at full fence`);
+      const state = createRun({
+        seed,
+        difficulty: id,
+        profile: freshProfile,
+        runId: `difficulty-hp-${id}-${seed}`,
+      });
+      assert.equal(state.fence.maxHp, Math.round(freshMeta.wallMaxHp), `${id} before prepare`);
+      assert.equal(state.fence.hp, Math.round(freshMeta.wallMaxHp), `${id} hp before prepare`);
+      prepare(state);
+      assert.equal(state.difficulty, id);
+      assert.equal(state.phase, 'playing');
+      assert.equal(state.fence.maxHp, Math.round(freshMeta.wallMaxHp), `${id} after prepare`);
+      assert.equal(state.fence.hp, state.fence.maxHp);
     }
-    const easyMax = started.easy.fence.maxHp;
-    const easyHp = started.easy.fence.hp;
-    for (const id of ['normal', 'hard', 'nightmare']) {
-      assert.ok(
-        started[id].fence.maxHp <= easyMax,
-        `${id} fence max HP ${started[id].fence.maxHp} is above easy ${easyMax}`
-      );
-      assert.ok(
-        started[id].fence.hp <= easyHp,
-        `${id} starting fence HP ${started[id].fence.hp} is above easy ${easyHp}`
-      );
+  }
+
+  // Upgrading Bastion raises starting wallMaxHp cleanly well above 1000
+  const upgraded = createProfile();
+  upgraded.currencies.coins = 500000;
+  upgraded.currencies.wallMats = 5000;
+  for (let i = 0; i < 10; i += 1) {
+    assert.equal(upgradeBastion(upgraded).ok, true);
+  }
+  const upMeta = computeMetaStats(upgraded);
+  assert.ok(upMeta.wallMaxHp > freshMeta.wallMaxHp + 1000, `upgraded wallMaxHp ${upMeta.wallMaxHp}`);
+  const run = prepare(createRun({seed: 7, difficulty: 'normal', profile: upgraded, runId: 'bastion-wall'}));
+  assert.equal(run.fence.maxHp, Math.round(upMeta.wallMaxHp));
+  assert.equal(run.fence.hp, run.fence.maxHp);
+});
+
+test('harder difficulties spawn strictly stronger, faster, harder-hitting enemies', () => {
+  for (const seed of [1, 17]) {
+    const spawned = {};
+    for (const id of ORDER) {
+      const state = prepare(createRun({seed, difficulty: id, stage: 5, runId: `diff-enemy-${id}-${seed}`}));
+      spawned[id] = spawnEnemy(state, 'heavy', {x: 180, y: 120});
     }
-    assert.ok(started.normal.fence.maxHp < started.easy.fence.maxHp);
-    assert.ok(started.hard.fence.maxHp < started.normal.fence.maxHp);
-    assert.ok(started.nightmare.fence.maxHp < started.hard.fence.maxHp);
+    assert.ok(spawned.normal.hp > spawned.easy.hp);
+    assert.ok(spawned.hard.hp > spawned.normal.hp);
+    assert.ok(spawned.nightmare.hp > spawned.hard.hp);
+
+    assert.ok(spawned.normal.damage > spawned.easy.damage);
+    assert.ok(spawned.hard.damage > spawned.normal.damage);
+    assert.ok(spawned.nightmare.damage > spawned.hard.damage);
+
+    assert.ok(spawned.normal.speed > spawned.easy.speed);
+    assert.ok(spawned.hard.speed > spawned.normal.speed);
+    assert.ok(spawned.nightmare.speed > spawned.hard.speed);
   }
 });

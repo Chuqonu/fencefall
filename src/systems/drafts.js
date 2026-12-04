@@ -1,294 +1,382 @@
 /**
- * Three-choice roguelike drafts (Fencefall v5 — Pure Solo Gunner).
+ * In-Run 3-Pick Roguelike Drafts, Rerolls & Elite Kill Supply Crate Roulette.
  *
- * One tap resolves immediately:
- * - Every 3-of-1 draft offers ONLY Hero Gun Mods (枪械强化) and Auto Skills (自动技能).
- * - Side turrets & 2×5 slot grid are removed; the Gunner holds the center wall position.
- * - Draft rerolls spend `rerollsLeft` charges.
+ * Strictly adheres to #7, #8, #13, #14:
+ * - Run XP pacing via `xpRequiredForRunLevel(level)` (reaches Run Lv.18–20 across 20 waves).
+ * - 4-Active-Skill slot cap: once 4 active skills are learned, draft pool locks strictly to
+ *   Slot 0 Gun + those 4 learned skills (enforced via `skills.isCardEligible`).
+ * - Weighted 3-pick selection highlighting Tier-3 Evolutions & Cross-Skill Combos.
+ * - `rerollDraft(run)` spends 1 of 3 free rerolls per run.
+ * - Supports `openingExtraDrafts` & `startSkills` gems.
+ * - `rollEliteRoulette(run)` / `claimEliteRoulette(run)`: 1 (55%) / 3 (33%) / 5 (12%)
+ *   bonus upgrades from learned skills + Gun!
  */
-import {HERO_UPGRADES, isAutoSkill, availableHeroUpgradeIds, applyHeroUpgrade} from './hero.js';
-import {EXPEDITIONS} from '../data/expeditions.js';
-import {clone, emit, random} from '../shared.js';
+import { MAX_ACTIVE_SKILLS, emit, random, uid } from '../shared.js';
+import {
+  DRAFT_CARD_MAP,
+  getCard,
+  getEligibleCards,
+  isCardEligible,
+  xpRequiredForRunLevel,
+} from '../data/skills.js';
+import { applyDraftCard } from './hero.js';
 
-/** XP required to open the next draft after `opened` drafts have already been granted. */
-export function draftXpCost(opened) {
-  const n = Number.isFinite(opened) ? Math.max(0, Math.floor(opened)) : 0;
-  return 6 + 4 * n;
+const FALLBACK_OVERCLOCK_CARDS = Object.freeze([
+  {
+    id: 'gun_overclock',
+    skillId: 'gun',
+    tier: 2,
+    kind: 'upgrade',
+    maxRank: 99,
+    weight: 1.0,
+    effects: { gunDmgPct: 0.15 },
+    name: { en: 'Firearm Overclock', zh: '枪械超频' },
+    description: { en: 'Primary Firearm damage +15% (repeatable).', zh: '枪械所有伤害额外 +15%（可无限叠加）。' },
+    nameKey: 'card.gun_overclock.name',
+    descKey: 'card.gun_overclock.desc',
+  },
+  {
+    id: 'skill_overclock',
+    skillId: 'gun',
+    tier: 2,
+    kind: 'upgrade',
+    maxRank: 99,
+    weight: 1.0,
+    effects: { allSkillDmgPct: 0.15 },
+    name: { en: 'Tactical Overclock', zh: '全技能超频' },
+    description: { en: 'All Active Skill damage +15% (repeatable).', zh: '所有自动技能伤害额外 +15%（可无限叠加）。' },
+    nameKey: 'card.skill_overclock.name',
+    descKey: 'card.skill_overclock.desc',
+  },
+]);
+
+function ok(extra = {}) {
+  return { ok: true, ...extra };
 }
 
+function fail(reason) {
+  return { ok: false, reason };
+}
+
+export function draftXpCost(level = 1) {
+  return xpRequiredForRunLevel(Math.max(1, Math.floor(Number(level) || 1)));
+}
+
+function formatOption(state, card) {
+  const currentRank = Math.max(0, Math.floor(Number(state?.upgrades?.[card.id]) || 0));
+  const isEvo = card.kind === 'evolution' || card.kind === 'combo' || card.tier === 3;
+  return {
+    id: card.id,
+    cardId: card.id,
+    upgradeId: card.id,
+    skillId: card.skillId,
+    tier: card.tier,
+    kind: card.kind,
+    maxRank: card.maxRank,
+    cap: card.maxRank,
+    currentRank,
+    nextRank: currentRank + 1,
+    nextLevel: currentRank + 1,
+    isEvolution: isEvo,
+    superweapon: card.skillId !== 'gun',
+    name: card.name,
+    description: card.description,
+    nameKey: card.nameKey,
+    descKey: card.descKey,
+    effects: card.effects,
+    requiresSkills: card.requiresSkills || [],
+    requiresCards: card.requiresCards || [],
+  };
+}
+
+function effectiveCardWeight(state, card) {
+  let w = Number(card.weight) || 1.0;
+  const learnedCount = Array.isArray(state?.learnedSkills) ? state.learnedSkills.length : 0;
+  const gunRanks = Object.entries(state?.upgrades || {})
+    .filter(([id]) => id.startsWith('gun_'))
+    .reduce((sum, [, r]) => sum + (Number(r) || 0), 0);
+
+  // Early-run pacing: nudge players to discover their first 2 active skills & core gun mods
+  if (card.kind === 'learn' && learnedCount < 2) {
+    w *= 1.45;
+  } else if (card.kind === 'learn' && learnedCount < MAX_ACTIVE_SKILLS) {
+    w *= 1.05;
+  }
+  if (card.skillId === 'gun' && gunRanks < 2) {
+    w *= 1.3;
+  }
+  // Highlight unlocked Tier-3 Evolutions & Cross-Skill Combos
+  if (card.tier === 3 || card.kind === 'evolution' || card.kind === 'combo') {
+    w *= 1.25;
+  }
+  return Math.max(0.05, w);
+}
+
+function weightedPickOne(state, pool, weightFn) {
+  if (!pool.length) return null;
+  let total = 0;
+  for (const item of pool) total += Math.max(0.01, weightFn(item));
+  let roll = random(state) * total;
+  for (const item of pool) {
+    roll -= Math.max(0.01, weightFn(item));
+    if (roll <= 0) return item;
+  }
+  return pool[pool.length - 1];
+}
+
+/**
+ * Generates up to 3 distinct weighted eligible draft cards respecting the 4-active-skill cap,
+ * meta-level gates, prerequisites, and mutual exclusions.
+ */
 export function generateDraft(state) {
-  if (!state || !Array.isArray(state.slots)) {
-    return ['volley', 'napalm', 'cadence'].map((id) => heroCard(state, id));
-  }
-  const heroIds = new Set(availableUpgradeIds(state));
-  const cards = allValidCards(state, heroIds);
-  let picked = uniqueCards(selectThree(state, cards)).filter((card) => cardValid(card, heroIds));
-  if (picked.length < 3) {
-    const used = new Set(picked.map((card) => card.id));
-    for (const card of cards) {
-      if (used.has(card.id) || !cardValid(card, heroIds)) continue;
-      picked.push(card);
-      used.add(card.id);
-      if (picked.length === 3) break;
+  if (!state || typeof state !== 'object') return [];
+  const metaLevels = state.metaStats?.skillLevels || {};
+  const eligible = getEligibleCards(state, metaLevels);
+
+  const picked = [];
+  const remaining = eligible.slice();
+
+  while (picked.length < 3 && remaining.length > 0) {
+    // Encourage build variety on pick #2 when possible (mix Gun & Active Skill cards)
+    let subPool = remaining;
+    if (picked.length === 1) {
+      const firstIsGun = picked[0].skillId === 'gun';
+      const opposite = remaining.filter((c) => (firstIsGun ? c.skillId !== 'gun' : c.skillId === 'gun'));
+      if (opposite.length > 0 && random(state) < 0.72) {
+        subPool = opposite;
+      }
     }
+    const chosen = weightedPickOne(state, subPool, (c) => effectiveCardWeight(state, c));
+    if (!chosen) break;
+    picked.push(chosen);
+    const idx = remaining.findIndex((c) => c.id === chosen.id);
+    if (idx !== -1) remaining.splice(idx, 1);
   }
-  return shuffle(state, picked.slice(0, 3));
+
+  // Repeatable overclock fallback if all catalog cards are capped
+  let fbIdx = 0;
+  while (picked.length < 3 && fbIdx < FALLBACK_OVERCLOCK_CARDS.length) {
+    const fb = FALLBACK_OVERCLOCK_CARDS[fbIdx++];
+    if (!picked.some((c) => c.id === fb.id)) picked.push(fb);
+  }
+
+  return picked.map((card) => formatOption(state, card));
 }
 
+/**
+ * Spends 1 of `state.rerollsLeft` (default 3/run) to regenerate 3 fresh weighted cards.
+ */
 export function rerollDraft(state) {
-  if (state?.phase !== 'draft' || !state.draft || (state.draftRerollsUsed || 0) >= 3) return fail('unavailable');
+  if (!state || state.phase !== 'draft' || !state.draft) return fail('no_draft');
   const left = Number.isFinite(state.rerollsLeft) ? Math.floor(state.rerollsLeft) : 0;
-  if (left <= 0) return fail('unavailable');
-  const before = state.draft.options.map((c) => c.id).sort().join('|');
-  let cards = state.draft.options;
-  for (let i = 0; i < 8; i++) {
-    const next = generateDraft(state);
-    if (next.length >= 1) cards = next;
-    if (next.map((c) => c.id).sort().join('|') !== before) break;
+  if (left <= 0) return fail('no_rerolls');
+
+  const prevKey = (state.draft.options || []).map((o) => o.id).sort().join('|');
+  let nextOptions = state.draft.options;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const candidate = generateDraft(state);
+    if (candidate.length > 0) nextOptions = candidate;
+    if (candidate.map((o) => o.id).sort().join('|') !== prevKey) break;
   }
-  state.draft.options = cards;
+
+  state.draft.options = nextOptions;
   state.rerollsLeft = left - 1;
   state.draftRerollsUsed = (state.draftRerollsUsed || 0) + 1;
-  emit(state, 'draft_reroll', {rerollsLeft: state.rerollsLeft, rerollsUsed: state.draftRerollsUsed});
-  return ok();
+  emit(state, 'draft_reroll', {
+    rerollsLeft: state.rerollsLeft,
+    rerollsUsed: state.draftRerollsUsed,
+  });
+  return ok({ rerollsLeft: state.rerollsLeft, options: nextOptions });
 }
 
-export function updateDrafts(state) {
-  if (!state || state.phase !== 'playing' || !Array.isArray(state.slots) || state.slots.length !== 10) {
-    return fail('not_playing');
-  }
-  if (state.settlement || defeatPending(state) || victoryPending(state)) return fail('not_playing');
-  if (state.draft) return fail('busy');
-  const freeOpening = (state.openingDraftPending || 0) > 0 && state.time >= 0.35;
-  const cost = state.nextDraftXp;
-  if (!freeOpening && (!Number.isFinite(state.xp) || !Number.isFinite(cost) || cost <= 0 || state.xp < cost)) {
-    return fail('not_ready');
-  }
-  const options = generateDraft(state);
-  if (!Array.isArray(options) || options.length === 0) {
-    return fail('no_options');
-  }
-  if (freeOpening) {
-    state.openingDraftPending = Math.max(0, Math.floor(state.openingDraftPending) - 1);
-  } else {
-    state.xp = normalizeXp(state.xp - cost);
-    const opened = Number.isFinite(state.draftLevel) ? Math.max(0, Math.floor(state.draftLevel)) : 0;
-    state.draftLevel = opened + 1;
-    const stagePace = EXPEDITIONS[state.expedition]?.xpPace;
-    const pace = Number.isFinite(stagePace) ? stagePace * 0.78 : (state.expedition === 'watch' ? 1 : 0.68);
-    state.nextDraftXp = Math.max(4, Math.ceil(draftXpCost(state.draftLevel) * pace));
-  }
-  state.draftRerollsUsed = 0;
-  state.draft = freeOpening ? {options, openingDrop: true} : {options};
-  state.phase = 'draft';
-  if (!Array.isArray(state.events)) state.events = [];
-  emit(state, 'draft', {level: state.draftLevel, xp: state.xp, nextDraftXp: state.nextDraftXp, openingDrop: freeOpening});
-  return ok();
-}
-
+/**
+ * Chooses draft option at `index`, applies the card to Gun or Active Skill, and resumes combat.
+ */
 export function chooseDraft(state, index) {
   if (!state || state.phase !== 'draft' || !state.draft || !Array.isArray(state.draft.options)) {
     return fail('no_draft');
   }
-  if (!Number.isInteger(index) || index < 0 || index >= state.draft.options.length) return fail('bad_index');
+  if (!Number.isInteger(index) || index < 0 || index >= state.draft.options.length) {
+    return fail('bad_index');
+  }
   const option = state.draft.options[index];
-  if (!option || typeof option !== 'object') return fail('bad_option');
+  if (!option || typeof option.id !== 'string') return fail('bad_option');
 
-  if (option.kind === 'hero_upgrade') {
-    if (typeof option.upgradeId !== 'string' || !option.upgradeId) return fail('bad_option');
-    const hero = findHero(state);
-    const slots = clone(state.slots);
-    const slotsJson = JSON.stringify(state.slots);
-    const upgrades = hero ? clone(hero.upgrades || {}) : null;
-    const snap = economySnapshot(state);
-    const stats = state.stats ? clone(state.stats) : null;
-    const statsJson = stats ? JSON.stringify(stats) : null;
-    let result;
-    try {
-      result = applyHeroUpgrade(state, option.upgradeId);
-    } catch {
-      result = {ok: false, reason: 'upgrade_failed'};
-    }
-    if (!result || result.ok !== true) {
-      if (hero && upgrades && findHero(state) === hero && JSON.stringify(hero.upgrades) !== JSON.stringify(upgrades)) {
-        hero.upgrades = upgrades;
-      }
-      if (JSON.stringify(state.slots) !== slotsJson) state.slots = slots;
-      if (stats && JSON.stringify(state.stats) !== statsJson) state.stats = stats;
-      restoreEconomy(state, snap);
-      return fail(result?.reason || 'upgrade_failed');
-    }
-    if (stats && JSON.stringify(state.stats) !== statsJson) state.stats = stats;
-    state.xp = snap.xp;
-    state.nextDraftXp = snap.nextDraftXp;
-    state.draftLevel = snap.draftLevel;
-    state.paused = snap.paused;
-    state.hiddenPaused = snap.hiddenPaused;
-    state.kills = snap.kills;
-    state.draft = null;
-    state.phase = 'playing';
-    if (!Array.isArray(state.events)) state.events = [];
-    emit(state, 'ui', {action: 'choose_draft', kind: 'hero_upgrade', upgradeId: option.upgradeId});
-    return ok();
-  }
+  const res = applyDraftCard(state, option.id);
+  if (!res.ok) return fail(res.reason || 'apply_failed');
 
-  return fail('bad_option');
+  state.draft = null;
+  state.phase = 'playing';
+  emit(state, 'ui', {
+    action: 'choose_draft',
+    cardId: option.id,
+    skillId: option.skillId,
+    rank: res.rank,
+  });
+  return ok({ cardId: option.id, skillId: option.skillId, rank: res.rank });
 }
 
-function ok() { return {ok: true}; }
-function fail(reason) { return {ok: false, reason}; }
+/**
+ * Rolls an Elite Kill Supply Crate Roulette (`1` / `3` / `5` bonus cards from owned skills + Gun).
+ * Each rolled card is evaluated sequentially on a virtual upgrades copy so earlier rolls can
+ * unlock Tier-3 evolutions for subsequent rolls within the same 3-roll or 5-roll jackpot!
+ */
+export function rollEliteRoulette(state, entry = null) {
+  if (!state || typeof state !== 'object') return fail('invalid_state');
+  const rolls = entry?.rolls || (random(state) < 0.55 ? 1 : random(state) < 0.88 ? 3 : 5);
+  const wave = entry?.wave || state.wave?.current || 1;
+  const id = entry?.id || uid(state, 'roul');
 
-function normalizeXp(value) {
-  if (!Number.isFinite(value) || value <= 0.000001) return 0;
-  return Math.round(value * 1000) / 1000;
-}
-
-function economySnapshot(state) {
-  return {
-    xp: state.xp,
-    nextDraftXp: state.nextDraftXp,
-    draftLevel: state.draftLevel,
-    rng: state.rng,
-    nextId: state.nextId,
-    phase: state.phase,
-    paused: state.paused,
-    hiddenPaused: state.hiddenPaused,
-    kills: state.kills
+  const metaLevels = state.metaStats?.skillLevels || {};
+  const virtualState = {
+    upgrades: { ...(state.upgrades || {}) },
+    learnedSkills: Array.isArray(state.learnedSkills) ? [...state.learnedSkills] : [],
+    metaStats: state.metaStats,
   };
-}
 
-function restoreEconomy(state, snap) {
-  state.xp = snap.xp;
-  state.nextDraftXp = snap.nextDraftXp;
-  state.draftLevel = snap.draftLevel;
-  state.rng = snap.rng;
-  state.nextId = snap.nextId;
-  state.phase = snap.phase;
-  state.paused = snap.paused;
-  state.hiddenPaused = snap.hiddenPaused;
-  state.kills = snap.kills;
-}
+  const awardedCards = [];
+  const awardedOptions = [];
 
-function isHero(unit) {
-  return !!unit && (unit.kind === 'hero' || unit.type === 'hero');
-}
+  for (let i = 0; i < rolls; i += 1) {
+    const allEligible = getEligibleCards(virtualState, metaLevels);
+    // Prefer upgrades/evolutions/combos for owned skills + Gun (non-learn cards)
+    const ownedPool = allEligible.filter((c) => c.kind !== 'learn');
+    const pool = ownedPool.length > 0 ? ownedPool : allEligible;
 
-function findHero(state) {
-  for (const slot of state.slots || []) {
-    if (isHero(slot?.unit)) return slot.unit;
+    let picked = weightedPickOne(state, pool, (c) => effectiveCardWeight(virtualState, c));
+    if (!picked) {
+      picked = FALLBACK_OVERCLOCK_CARDS[i % FALLBACK_OVERCLOCK_CARDS.length];
+    }
+
+    awardedCards.push(picked.id);
+    awardedOptions.push(formatOption(virtualState, picked));
+
+    // Advance virtual state so multi-rolls stay strictly legal & unlock synergies
+    if (picked.kind === 'learn') {
+      if (!virtualState.learnedSkills.includes(picked.skillId) && virtualState.learnedSkills.length < MAX_ACTIVE_SKILLS) {
+        virtualState.learnedSkills.push(picked.skillId);
+      }
+      virtualState.upgrades[picked.id] = 1;
+    } else {
+      virtualState.upgrades[picked.id] = (virtualState.upgrades[picked.id] || 0) + 1;
+    }
   }
-  return null;
+
+  state.eliteRoulette = {
+    id,
+    wave,
+    rolls,
+    awardedCards,
+    awardedOptions,
+    resolved: false,
+  };
+
+  return ok({ roulette: state.eliteRoulette });
 }
 
-function defeatPending(state) {
-  return !!(state.fence && Number.isFinite(state.fence.hp) && state.fence.hp <= 0);
+/**
+ * Confirms & applies all rolled cards in `state.eliteRoulette`, clears modal, and unpauses!
+ */
+export function claimEliteRoulette(state) {
+  if (!state || !state.eliteRoulette) return fail('no_roulette');
+  const roulette = state.eliteRoulette;
+  const applied = [];
+
+  if (!roulette.resolved && Array.isArray(roulette.awardedCards)) {
+    for (const cardId of roulette.awardedCards) {
+      const res = applyDraftCard(state, cardId);
+      if (res.ok) applied.push(cardId);
+    }
+    roulette.resolved = true;
+  }
+
+  const summary = {
+    id: roulette.id,
+    wave: roulette.wave,
+    rolls: roulette.rolls,
+    awardedCards: applied,
+  };
+
+  state.eliteRoulette = null;
+  state.paused = false;
+  if (state.phase === 'roulette') state.phase = 'playing';
+
+  emit(state, 'ui', {
+    action: 'claim_elite_roulette',
+    ...summary,
+  });
+
+  return ok(summary);
 }
 
-function victoryPending(state) {
+function defeatOrVictoryPending(state) {
+  if (state.fence && Number.isFinite(state.fence.hp) && state.fence.hp <= 0) return true;
   if (state.endless === true) return false;
-  if (!state.director || state.director.done !== true) return false;
-  for (const enemy of state.enemies || []) {
-    if (enemy && enemy.dead !== true && Number.isFinite(enemy.hp) && enemy.hp > 0) return false;
+  if (state.director?.done !== true) return false;
+  const queueEmpty = !Array.isArray(state.director?.queue) || state.director.queue.length === 0;
+  if (!queueEmpty) return false;
+  for (const e of state.enemies || []) {
+    if (e && !e.dead && e.hp > 0) return false;
   }
   return true;
 }
 
-function upgradeSpec(id) {
-  return HERO_UPGRADES?.[id] || null;
-}
+/**
+ * Checks whether to open an Elite Supply Roulette, an Opening Extra Draft, or an XP Level-Up Draft.
+ */
+export function updateDrafts(state) {
+  if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused) {
+    return fail('not_playing');
+  }
+  if (state.settlement || defeatOrVictoryPending(state)) return fail('not_playing');
+  if (state.draft || (state.eliteRoulette && !state.eliteRoulette.resolved)) return fail('busy');
 
-function readCap(spec) {
-  const cap = Number(spec?.cap);
-  return Number.isFinite(cap) && cap > 0 ? cap : null;
-}
+  // 1. Pending Elite Supply Crate Roulette takes priority!
+  if (Array.isArray(state.pendingRoulettes) && state.pendingRoulettes.length > 0) {
+    const nextEntry = state.pendingRoulettes.shift();
+    return rollEliteRoulette(state, nextEntry);
+  }
 
-function readLevel(hero, id) {
-  if (!hero?.upgrades || typeof hero.upgrades !== 'object') return 0;
-  const raw = hero.upgrades[id];
-  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
-  return 0;
-}
+  // 2. Opening Extra Draft Gem (Helmet Mythic/Supreme)
+  const freeOpening = (state.openingDraftPending || 0) > 0 && state.time >= 0.25;
+  const cost = Number.isFinite(state.nextDraftXp) && state.nextDraftXp > 0
+    ? state.nextDraftXp
+    : xpRequiredForRunLevel(state.level || 1);
 
-function availableUpgradeIds(state) {
-  const hero = findHero(state);
-  return hero ? availableHeroUpgradeIds(hero) : [];
-}
+  if (!freeOpening && (!Number.isFinite(state.xp) || state.xp < cost)) {
+    return fail('not_ready');
+  }
 
-function heroCard(state, id) {
-  const spec = upgradeSpec(id);
-  const cap = readCap(spec);
-  const level = readLevel(findHero(state), id);
-  const card = {
-    id: `hero_upgrade:${id}`,
-    kind: 'hero_upgrade',
-    upgradeId: id,
-    superweapon: isAutoSkill(id)
+  const options = generateDraft(state);
+  if (!Array.isArray(options) || options.length === 0) {
+    return fail('no_options');
+  }
+
+  if (freeOpening) {
+    state.openingDraftPending = Math.max(0, Math.floor(state.openingDraftPending) - 1);
+  } else {
+    state.xp = Math.max(0, Math.round((state.xp - cost) * 1000) / 1000);
+    state.level = Math.max(1, Math.floor(Number(state.level) || 1)) + 1;
+    state.draftLevel = (Math.floor(Number(state.draftLevel) || 0)) + 1;
+    state.nextDraftXp = xpRequiredForRunLevel(state.level);
+  }
+
+  state.draft = {
+    options,
+    level: state.level || 1,
+    openingDrop: freeOpening,
   };
-  if (cap != null) card.cap = cap;
-  card.nextLevel = level + 1;
-  if (spec?.description?.en && spec?.description?.zh) card.description = spec.description;
-  return card;
+  state.phase = 'draft';
+
+  emit(state, 'draft_open', { level: state.level || 1, openingDrop: freeOpening });
+  emit(state, 'draft', {
+    level: state.level || 1,
+    xp: state.xp,
+    nextDraftXp: state.nextDraftXp,
+    openingDrop: freeOpening,
+  });
+
+  return ok({ level: state.level, openingDrop: freeOpening });
 }
 
-function allValidCards(state, heroIds) {
-  const mainIds = [];
-  for (const id of heroIds) {
-    if (id !== 'overclock') mainIds.push(id);
-  }
-  const cards = mainIds.map((id) => heroCard(state, id));
-  if (cards.length < 3 && heroIds.has('overclock')) {
-    cards.push(heroCard(state, 'overclock'));
-  }
-  return uniqueCards(cards);
-}
-
-function cardValid(card, heroIds) {
-  if (!card || typeof card !== 'object' || typeof card.id !== 'string' || !card.id) return false;
-  return card.kind === 'hero_upgrade' && typeof card.upgradeId === 'string' && heroIds.has(card.upgradeId);
-}
-
-function uniqueCards(cards) {
-  const out = [];
-  const seen = new Set();
-  for (const card of cards) {
-    if (!card || seen.has(card.id)) continue;
-    seen.add(card.id);
-    out.push(card);
-  }
-  return out;
-}
-
-function selectThree(state, cards) {
-  const skills = shuffle(state, cards.filter((c) => c.superweapon));
-  const gunMods = shuffle(state, cards.filter((c) => !c.superweapon && c.upgradeId !== 'overclock'));
-  const fallback = cards.filter((c) => c.upgradeId === 'overclock');
-  const picked = [];
-  const take = (pool) => {
-    while (pool.length) {
-      const next = pool.shift();
-      if (!picked.some((p) => p.id === next.id)) {
-        picked.push(next);
-        return true;
-      }
-    }
-    return false;
-  };
-  // Always mix Auto Skills (自动技能) and Gun Mods (枪械强化): 1–2 of each whenever available
-  take(skills);
-  take(gunMods);
-  const rest = shuffle(state, [...skills, ...gunMods]);
-  while (picked.length < 3 && rest.length) take(rest);
-  while (picked.length < 3 && fallback.length) take(fallback);
-  return picked.slice(0, 3);
-}
-
-function shuffle(state, items) {
-  const arr = items.slice();
-  for (let i = arr.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(random(state) * (i + 1));
-    const swap = arr[i];
-    arr[i] = arr[j];
-    arr[j] = swap;
-  }
-  return arr;
-}
+export { DRAFT_CARD_MAP, getCard, isCardEligible, xpRequiredForRunLevel };

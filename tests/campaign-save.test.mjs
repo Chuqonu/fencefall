@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createProfile, createRun, exportRun} from '../src/engine.js';
+import {createProfile, createRun, exportRun, prepare} from '../src/engine.js';
+import {applyDraftCard} from '../src/systems/hero.js';
 import {chooseDraft, draftXpCost, updateDrafts} from '../src/systems/drafts.js';
 import {settleRun} from '../src/systems/progression.js';
 import {exportSave, importSave, loadProfile, loadRun} from '../src/storage.js';
-import {BASE_TYPES, createUnit} from '../src/shared.js';
+import {MAX_ACTIVE_SKILLS} from '../src/shared.js';
 
 function memoryStorage() {
   const data = new Map();
@@ -21,13 +22,15 @@ function memoryStorage() {
   };
 }
 
-function beginRun(seed, runId) {
+function beginRun(seed, runId, stage = 1) {
   const profile = createProfile();
-  const state = createRun({seed, difficulty: 'normal', profile, runId});
+  const state = createRun({seed, difficulty: 'normal', stage, profile, runId});
+  prepare(state);
   state.time = 96;
   state.tick = 120;
   state.kills = 11;
-  state.wave = 3;
+  state.wave.current = 3;
+  state.wave.cleared = 2;
   state.xp = state.nextDraftXp + 2.5;
   return {profile, state};
 }
@@ -42,11 +45,14 @@ function liveStamp(state) {
     rng: state.rng,
     nextId: state.nextId,
     xp: state.xp,
+    level: state.level,
     draftLevel: state.draftLevel,
     nextDraftXp: state.nextDraftXp,
     rerollsLeft: state.rerollsLeft,
     draft: state.draft,
-    slots: state.slots.map(slot => slot.unit)
+    upgrades: state.upgrades,
+    learnedSkills: state.learnedSkills,
+    slots: state.slots.map(slot => slot.unit),
   });
 }
 
@@ -72,16 +78,6 @@ function openDraft(state) {
   return opened;
 }
 
-function fillBoard(state) {
-  let typeIdx = 0;
-  for (let i = 0; i < state.slots.length; i += 1) {
-    if (state.slots[i].unit) continue;
-    state.slots[i].unit = createUnit(state, BASE_TYPES[typeIdx % BASE_TYPES.length], 1, 'tower');
-    typeIdx += 1;
-  }
-  assert.equal(state.slots.filter(slot => slot.unit).length, 10);
-}
-
 function assertRoundTrip(loaded, state) {
   assert.equal(loaded.runId, state.runId);
   assert.equal(loaded.seed, state.seed);
@@ -95,15 +91,20 @@ function assertRoundTrip(loaded, state) {
   assert.equal(loaded.time, state.time);
   assert.equal(loaded.tick, state.tick);
   assert.equal(loaded.kills, state.kills);
-  assert.equal(loaded.wave, state.wave);
+  assert.deepEqual(loaded.wave, state.wave);
   assert.equal(loaded.xp, state.xp);
+  assert.equal(loaded.level, state.level);
   assert.equal(loaded.draftLevel, state.draftLevel);
   assert.equal(loaded.nextDraftXp, state.nextDraftXp);
   assert.equal(loaded.rerollsLeft, state.rerollsLeft);
   assert.equal(loaded.difficulty, state.difficulty);
   assert.equal(loaded.speed, state.speed);
+  assert.equal(loaded.stageId, state.stageId);
+  assert.equal(loaded.stageNumber, state.stageNumber);
   assert.equal(loaded.fence.hp, state.fence.hp);
   assert.equal(loaded.fence.maxHp, state.fence.maxHp);
+  assert.deepEqual(loaded.learnedSkills, state.learnedSkills);
+  assert.deepEqual(loaded.upgrades, state.upgrades);
   assert.deepEqual(boardView(loaded), boardView(state));
   assert.deepEqual(jsonView(loaded.draft), jsonView(state.draft));
 }
@@ -135,81 +136,89 @@ function importText(text) {
   return {storage, loaded, loadedProfile};
 }
 
-test('a draft-phase run exports and imports with the same offer and 1-tap deploys immediately', () => {
+test('a draft-phase run exports and imports with the same offer and 1-tap applies immediately', () => {
   const {profile, state} = beginRun(2101, 'campaign-draft');
-  assert.equal(state.nextDraftXp, draftXpCost(0));
-  openDraft(state);
-  assert.equal(state.draftLevel, 1);
   assert.equal(state.nextDraftXp, draftXpCost(1));
+  openDraft(state);
+  assert.equal(state.level, 2);
+  assert.equal(state.draftLevel, 1);
+  assert.equal(state.nextDraftXp, draftXpCost(2));
   assert.equal(state.xp, 2.5);
-  assert.ok(state.events.some(event => event.type === 'draft'));
+  assert.ok(state.events.some(event => event.type === 'draft_open'));
   assert.equal(state.slots.filter(slot => slot.unit).length, 1);
 
   const {loaded, loadedProfile} = importText(exportText(profile, state));
   assertRoundTrip(loaded, state);
   assert.equal(loaded.phase, 'draft');
-  assert.equal(loadedProfile.currency, profile.currency);
+  assert.equal(loadedProfile.currencies.coins, profile.currencies.coins);
   assert.equal(state.phase, 'draft');
-  assert.ok(state.events.some(event => event.type === 'draft'));
+  assert.ok(state.events.some(event => event.type === 'draft_open'));
 
-  const choice = loaded.draft.options.findIndex(option => option.kind === 'hero_upgrade');
-  assert.ok(choice >= 0);
-  const card = loaded.draft.options[choice];
-  const chosen = chooseDraft(loaded, choice);
+  const card = loaded.draft.options[0];
+  assert.ok(card && typeof card.id === 'string');
+  const chosen = chooseDraft(loaded, 0);
   assert.equal(chosen.ok, true, chosen.reason);
   assert.equal(loaded.phase, 'playing');
   assert.equal(loaded.draft, null);
-  const hero = loaded.slots[2].unit;
-  assert.ok(hero && hero.kind === 'hero', '1-tap draft upgrades the anchored center gunner');
-  assert.equal(hero.upgrades[card.upgradeId], 1);
+  assert.equal(loaded.upgrades[card.id], 1);
+  if (card.kind === 'learn') {
+    assert.ok(loaded.learnedSkills.includes(card.skillId));
+  }
   assert.equal(loaded.slots.filter(slot => slot.unit).length, 1);
 });
 
-test('a board that already has ten units exports and imports every defender', () => {
-  const {profile, state} = beginRun(2103, 'campaign-full-board');
-  fillBoard(state);
-  const marked = state.slots.find(slot => slot.unit && slot.unit.kind === 'tower');
-  assert.ok(marked);
-  marked.unit.rank = 3;
-  marked.unit.kills = 6;
-  marked.unit.cooldown = 0.5;
-  assert.equal(state.phase, 'playing');
-  assert.equal(state.draft, null);
-  assert.equal(state.slots.filter(slot => slot.unit?.kind === 'hero').length, 1);
+test('a run with 4 learned active skills and gun upgrades round-trips and enforces the 4-skill cap on next draft', () => {
+  const {profile, state} = beginRun(2103, 'campaign-four-skills', 15);
+  for (const learnId of ['learn_thermobaric', 'learn_dry_ice', 'learn_electro_pierce', 'learn_high_energy_ray']) {
+    assert.equal(applyDraftCard(state, learnId).ok, true, learnId);
+  }
+  assert.equal(applyDraftCard(state, 'gun_dmg_amp').ok, true);
+  assert.equal(applyDraftCard(state, 'gun_volley').ok, true);
+  assert.equal(state.learnedSkills.length, MAX_ACTIVE_SKILLS);
+  state.skillDamage.gun = 14200;
+  state.skillDamage.thermobaric = 8900;
 
   const {loaded, loadedProfile} = importText(exportText(profile, state));
   assertRoundTrip(loaded, state);
   assert.equal(loaded.phase, 'playing');
-  assert.equal(loaded.slots.length, 10);
-  assert.equal(loaded.slots.filter(slot => slot.unit).length, 10);
-  assert.equal(loaded.slots.filter(slot => slot.unit.kind === 'hero').length, 1);
-  assert.equal(new Set(loaded.slots.map(slot => slot.unit.id)).size, 10);
-  assert.equal(loaded.slots[marked.index].unit.rank, 3);
-  assert.equal(loaded.slots[marked.index].unit.kills, 6);
-  assert.equal(loaded.slots[marked.index].unit.cooldown, 0.5);
-  assert.equal(loadedProfile.currency, 0);
+  assert.equal(loaded.stageNumber, 15);
+  assert.equal(loaded.learnedSkills.length, MAX_ACTIVE_SKILLS);
+  assert.equal(loaded.upgrades.gun_dmg_amp, 1);
+  assert.equal(loaded.upgrades.gun_volley, 1);
+  assert.equal(loaded.skillDamage.gun, 14200);
+  assert.equal(loaded.skillDamage.thermobaric, 8900);
+  assert.equal(loadedProfile.currencies.coins, 100);
 
+  // Unpause and open the next draft — must not offer any new 'learn' cards when 4 active skills are full
+  loaded.paused = false;
   loaded.xp = loaded.nextDraftXp;
   const reopened = updateDrafts(loaded);
   assert.equal(reopened.ok, true, reopened.reason);
   assert.equal(loaded.phase, 'draft');
   assert.equal(loaded.draft.options.length, 3);
-  assert.equal(loaded.slots.filter(slot => slot.unit).length, 10);
+  assert.equal(loaded.draft.options.some(o => o.kind === 'learn'), false, '4-active-skill cap locks out new learn cards');
 });
 
-test('a settled victory pays currency once when settleRun is called twice', () => {
+test('a settled victory pays currency once when settleRun is called twice and across import', () => {
   const profile = createProfile();
-  const state = createRun({seed: 2104, difficulty: 'normal', profile, runId: 'campaign-victory'});
+  const state = createRun({seed: 2104, difficulty: 'normal', stage: 1, profile, runId: 'campaign-victory'});
   state.phase = 'victory';
   state.time = 250;
-  state.kills = 40;
-  state.wave = 10;
-  const starting = profile.currency;
+  state.kills = 132;
+  state.wave.current = 20;
+  state.wave.cleared = 20;
+  const starting = profile.currencies.coins;
 
   const first = settleRun(profile, state);
   assert.equal(first.result, 'victory');
-  assert.equal(first.currency, 74);
-  assert.equal(profile.currency, starting + first.currency);
+  assert.equal(first.stars, 3);
+  assert.equal(first.isFirstClear, true);
+  assert.ok(first.coins > 0);
+  assert.equal(first.currency, first.coins);
+  assert.equal(profile.currencies.coins, starting + first.coins);
+  assert.equal(profile.currency, starting + first.coins);
+  assert.equal(profile.campaign.highestCleared, 1);
+  assert.equal(profile.campaign.stars.stage_1, 3);
   assert.deepEqual(profile.settledRuns, [state.runId]);
   assert.equal(profile.best.normal.victories, 1);
   assert.equal(profile.best.normal.currency, first.currency);
@@ -218,7 +227,7 @@ test('a settled victory pays currency once when settleRun is called twice', () =
   assert.equal(second, first);
   assert.equal(second.currency, first.currency);
   assert.equal(second.result, 'victory');
-  assert.equal(profile.currency, starting + first.currency);
+  assert.equal(profile.currencies.coins, starting + first.coins);
   assert.deepEqual(profile.settledRuns, [state.runId]);
   assert.equal(profile.best.normal.victories, 1);
 
@@ -229,16 +238,16 @@ test('a settled victory pays currency once when settleRun is called twice', () =
   assert.equal(loaded.settlement.result, 'victory');
   assert.equal(loaded.settlement.currency, first.currency);
   assert.equal(loaded.settlement.time, 250);
-  assert.equal(loaded.settlement.kills, 40);
-  assert.equal(loaded.settlement.wave, 10);
-  assert.equal(loadedProfile.currency, profile.currency);
+  assert.equal(loaded.settlement.kills, 132);
+  assert.equal(loaded.settlement.wave, 20);
+  assert.equal(loadedProfile.currencies.coins, profile.currencies.coins);
   assert.deepEqual(loadedProfile.settledRuns, [state.runId]);
   assert.equal(loadedProfile.best.normal.victories, 1);
 
   const third = settleRun(loadedProfile, loaded);
   assert.equal(third.currency, first.currency);
   assert.equal(third.result, 'victory');
-  assert.equal(loadedProfile.currency, profile.currency);
+  assert.equal(loadedProfile.currencies.coins, profile.currencies.coins);
   assert.deepEqual(loadedProfile.settledRuns, [state.runId]);
   assert.equal(loadedProfile.best.normal.victories, 1);
 });

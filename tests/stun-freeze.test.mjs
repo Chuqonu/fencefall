@@ -19,16 +19,12 @@ function distanceToFence(enemy) {
 }
 
 function place(state, y) {
-  const enemy = spawnEnemy(state, 'runner', {
+  const enemy = spawnEnemy(state, 'hyena', {
     x: 180,
     y,
     speed: SPEED,
     hp: 500,
-    maxHp: 500,
-    driftAmp: 0,
-    driftFreq: 0,
-    driftPhase: 0,
-    driftVelocity: 0,
+    exactStats: true,
   });
   enemy.speed = SPEED;
   enemy.driftAmp = 0;
@@ -104,7 +100,7 @@ test('a stun expires and the enemy can reduce its distance to the fence again', 
   const duration = 0.35;
   const applied = stun(enemy, duration);
   assert.equal(applied.ok, true);
-  const status = enemy.statuses.find(item => item && item.type === 'stun');
+  const status = enemy.statuses.stun;
   assert.ok(status, 'stun was not applied');
   assert.equal(Number.isFinite(status.remaining), true);
   assert.ok(status.remaining > STEP, `stun remaining ${status.remaining} is shorter than one step`);
@@ -129,10 +125,7 @@ test('a stun expires and the enemy can reduce its distance to the fence again', 
   let frames = 1;
   for (; frames < maxFrames && isStunned(enemy); frames += 1) updateStatuses(state, STEP);
   assert.equal(isStunned(enemy), false, `stun still active after ${frames} status ticks`);
-  assert.equal(
-    enemy.statuses.some(item => item && item.type === 'stun' && item.remaining > 0),
-    false,
-  );
+  assert.equal(enemy.statuses.stun, null);
   assert.equal(getSpeedFactor(enemy), 1);
   assert.equal(enemy.y, y0);
   assert.equal(enemy.speed, speed);

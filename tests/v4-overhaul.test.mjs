@@ -1,35 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import {existsSync} from 'node:fs';
 import {
-  CONTRACT_VERSION, BASE_TYPES, AUTO_DEPLOY_ORDER, TARGET_MODES, STEP, createUnit
+  BASE_TYPES,
+  CONTRACT_VERSION,
+  MAX_ACTIVE_SKILLS,
+  STEP,
+  TARGET_MODES,
+  TOTAL_STAGES,
 } from '../src/shared.js';
-import { createProfile, createRun } from '../src/state.js';
-import { prepare, step, integrationInfo } from '../src/engine.js';
-import { TOWERS, RANK_SCALE, getUnitStats } from '../src/data/towers.js';
-import { applyHeroUpgrade } from '../src/systems/hero.js';
-import { chooseDraft, rerollDraft, updateDrafts, generateDraft } from '../src/systems/drafts.js';
-import { spawnEnemy } from '../src/systems/movement.js';
-import { updateCombat } from '../src/systems/combat.js';
-import { buyEquipment, equipItem, getProfileBonuses, claimStarterPack } from '../src/systems/progression.js';
-import { exportSave, importSave } from '../src/storage.js';
-import { createController, ACTIONS } from '../src/boot.js';
-import { renderBuildPanel } from '../src/ui/build-panel.js';
-import { renderMetaPanel } from '../src/ui/meta-panel.js';
-import { t } from '../src/i18n.js';
+import {createProfile, createRun} from '../src/state.js';
+import {exportRun, integrationInfo, prepare} from '../src/engine.js';
+import {TOWERS} from '../src/data/towers.js';
+import {DRAFT_CARD_MAP} from '../src/data/skills.js';
+import {applyDraftCard, getHeroStats} from '../src/systems/hero.js';
+import {chooseDraft, generateDraft, rerollDraft, rollEliteRoulette, updateDrafts} from '../src/systems/drafts.js';
+import {spawnEnemy} from '../src/systems/movement.js';
+import {updateCombat} from '../src/systems/combat.js';
+import {claimStarterPack, createGemItem, equipGem, upgradeBastion} from '../src/systems/progression.js';
+import {exportSave, importSave} from '../src/storage.js';
+import {ACTIONS, createController} from '../src/boot.js';
+import {renderBuildPanel} from '../src/ui/build-panel.js';
+import {renderMetaPanel} from '../src/ui/meta-panel.js';
+import {t} from '../src/i18n.js';
 
 function memoryStorage() {
   const map = new Map();
   return {
     getItem(k) { return map.has(k) ? map.get(k) : null; },
     setItem(k, v) { map.set(k, String(v)); },
-    removeItem(k) { map.delete(k); }
+    removeItem(k) { map.delete(k); },
   };
 }
 
 function makeDoc() {
   function makeEl(tag) {
-    const el = {
+    return {
       nodeType: 1,
       tagName: String(tag).toUpperCase(),
       className: '',
@@ -37,6 +43,7 @@ function makeDoc() {
       get textContent() { return this._text || this.children.map(c => c.textContent || '').join(''); },
       set textContent(v) { this._text = v == null ? '' : String(v); },
       id: '',
+      value: '',
       disabled: false,
       attrs: {},
       children: [],
@@ -56,7 +63,7 @@ function makeDoc() {
         for (const item of items) {
           if (item == null || item === false) continue;
           if (typeof item === 'object' && item.nodeType) this.appendChild(item);
-          else this.appendChild({ nodeType: 3, textContent: String(item) });
+          else this.appendChild({nodeType: 3, textContent: String(item)});
         }
       },
       replaceChildren(...items) { this.children.length = 0; this.append(...items); },
@@ -65,21 +72,24 @@ function makeDoc() {
         this.parentNode.children = this.parentNode.children.filter(c => c !== this);
         this.parentNode = null;
       },
-      querySelector() { return null; },
+      querySelector(sel) {
+        const m = /^\[data-testid="([^"]+)"\]$/.exec(sel || '');
+        if (m) return findTestId(this, m[1]);
+        return null;
+      },
       querySelectorAll() { return []; },
       contains() { return false; },
       focus() {},
       get lastChild() { return this.children.at(-1) || null; },
-      get childNodes() { return this.children; }
+      get childNodes() { return this.children; },
     };
-    return el;
   }
   const doc = {
     nodeType: 9,
     createElement(tag) { const n = makeEl(tag); n.ownerDocument = doc; return n; },
     createElementNS(_ns, tag) { const n = makeEl(tag); n.ownerDocument = doc; return n; },
-    createTextNode(text) { return { nodeType: 3, textContent: String(text) }; },
-    getElementById() { return null; }
+    createTextNode(text) { return {nodeType: 3, textContent: String(text)}; },
+    getElementById() { return null; },
   };
   doc.documentElement = doc.createElement('html');
   doc.head = doc.createElement('head');
@@ -96,9 +106,10 @@ function findTestId(node, id) {
   return null;
 }
 
-test('v4 removes all PvZ field modules, merge tower modules, harvest tower, and energy currency', () => {
-  assert.equal(CONTRACT_VERSION, 3);
-  assert.equal(integrationInfo().contract, 3);
+test('v6 removes all PvZ field modules, merge tower modules, harvest tower, and energy currency (Contract v4)', () => {
+  assert.equal(CONTRACT_VERSION, 4);
+  assert.equal(integrationInfo().contract, 4);
+  assert.equal(TOTAL_STAGES, 200);
   assert.equal(existsSync('src/data/field-units.js'), false);
   assert.equal(existsSync('src/systems/field.js'), false);
   assert.equal(existsSync('src/data/recipes.js'), false);
@@ -106,67 +117,79 @@ test('v4 removes all PvZ field modules, merge tower modules, harvest tower, and 
   assert.deepEqual(BASE_TYPES, ['bolt', 'fire', 'frost', 'lightning', 'poison', 'support']);
   assert.equal(TOWERS.harvest, undefined);
 
-  const state = createRun({ seed: 101, difficulty: 'normal', runId: 'v4-clean-state' });
+  const state = createRun({seed: 101, difficulty: 'normal', stage: 1, runId: 'v6-clean-state'});
   assert.equal(state.energy, undefined);
   assert.equal(state.maxEnergy, undefined);
   assert.equal(state.fieldSlots, undefined);
   assert.equal(state.fieldCooldowns, undefined);
   assert.equal(state.pendingUnit, undefined);
   assert.equal(state.stats.merges, undefined);
-  assert.equal(state.rerollsLeft, 2);
+  assert.equal(state.rerollsLeft, 3);
+  assert.ok(Array.isArray(state.learnedSkills));
+  assert.ok(state.gun && state.gun.maxMag === 30);
 
   for (const banned of ['place', 'cancelPlacement', 'mergePreview', 'mergeConfirm', 'mergeCancel', 'deployField', 'clearField']) {
     assert.equal(ACTIONS.includes(banned), false, `${banned} must not be in ACTIONS`);
   }
+  for (const required of ['rerollDraft', 'claimEliteRoulette', 'manualAim', 'reinforceSlot', 'equipGem', 'autoSynthesizeGems', 'washGem', 'openSupplyCrate', 'upgradeSkill', 'upgradeBastion', 'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep']) {
+    assert.equal(ACTIONS.includes(required), true, `${required} must be in ACTIONS`);
+  }
 });
 
-test('v5 1-tap draft offers ONLY Gun Mods & Auto Skills (zero turrets) and scales up to cap', () => {
-  const state = createRun({ seed: 202, difficulty: 'normal', runId: 'v5-1tap-solo' });
+test('1-tap draft offers ONLY v6 Gun Mods & Active Skills (zero turrets), scales to maxRank, and enforces 4-skill cap', () => {
+  const state = createRun({seed: 202, difficulty: 'normal', stage: 1, runId: 'v6-1tap-solo'});
   prepare(state);
 
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 20; i += 1) {
     const cards = generateDraft(state);
     assert.equal(cards.length, 3);
     assert.equal(cards.some(c => c.kind === 'tower'), false, 'zero turret cards offered');
-    assert.ok(cards.every(c => c.kind === 'hero_upgrade'), 'every card is a Gun Mod or Auto Skill');
+    assert.ok(cards.every(c => Boolean(DRAFT_CARD_MAP[c.id])), 'every card is a canonical v6 draft card');
   }
 
-  const dmgBefore = getUnitStats(state.slots[2].unit, state).damage;
-  for (let next = 1; next <= 5; next++) {
+  const dmgBefore = getHeroStats(state.slots[2].unit, state).damage;
+  const maxRank = DRAFT_CARD_MAP.gun_dmg_amp.maxRank;
+  for (let next = 1; next <= maxRank; next += 1) {
     state.phase = 'draft';
     state.draft = {
+      level: next + 1,
       options: [
-        { id: 'hero_upgrade:strike', kind: 'hero_upgrade', upgradeId: 'strike', superweapon: false, cap: 5, nextLevel: next },
-        { id: 'hero_upgrade:napalm', kind: 'hero_upgrade', upgradeId: 'napalm', superweapon: true, cap: 4, nextLevel: 1 },
-        { id: 'hero_upgrade:volley', kind: 'hero_upgrade', upgradeId: 'volley', superweapon: false, cap: 3, nextLevel: 1 }
-      ]
+        {id: 'gun_dmg_amp', cardId: 'gun_dmg_amp', skillId: 'gun', tier: 1, kind: 'upgrade'},
+        {id: 'learn_thermobaric', cardId: 'learn_thermobaric', skillId: 'thermobaric', tier: 1, kind: 'learn'},
+        {id: 'gun_volley', cardId: 'gun_volley', skillId: 'gun', tier: 1, kind: 'upgrade'},
+      ],
     };
     const res = chooseDraft(state, 0);
     assert.equal(res.ok, true);
     assert.equal(state.phase, 'playing');
-    assert.equal(state.slots[2].unit.upgrades.strike, next);
+    assert.equal(state.upgrades.gun_dmg_amp, next);
     assert.equal(state.slots.filter(s => s.unit).length, 1);
   }
 
-  const dmgMax = getUnitStats(state.slots[2].unit, state).damage;
-  assert.ok(dmgMax >= dmgBefore + 25, `Lv.5 Heavy Rounds damage (${dmgMax}) scales cleanly over Lv.0 (${dmgBefore})`);
+  const dmgMax = getHeroStats(state.slots[2].unit, state).damage;
+  assert.ok(dmgMax > dmgBefore * 2.0, `Max rank gun_dmg_amp (${dmgMax}) scales cleanly over Lv.0 (${dmgBefore})`);
 
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < 15; i += 1) {
     const cards = generateDraft(state);
-    assert.equal(cards.some(c => c.upgradeId === 'strike'), false, 'maxed Gun Mod excluded from draft');
+    assert.equal(cards.some(c => c.id === 'gun_dmg_amp'), false, 'maxed Gun Mod excluded from draft');
+  }
+
+  // Fill all 4 active slots and verify learn cards are excluded
+  for (const id of ['learn_thermobaric', 'learn_dry_ice', 'learn_electro_pierce', 'learn_fuel_bomb']) {
+    assert.equal(applyDraftCard(state, id).ok, true);
+  }
+  assert.equal(state.learnedSkills.length, MAX_ACTIVE_SKILLS);
+  for (let i = 0; i < 15; i += 1) {
+    const cards = generateDraft(state);
+    assert.equal(cards.some(c => c.kind === 'learn'), false, '4-skill cap locks out learn cards');
   }
 });
 
 test('charge-based rerollDraft spends rerollsLeft cleanly and stops when depleted', () => {
   const profile = createProfile('zh');
-  profile.currency = 500;
-  buyEquipment(profile, 'sun_spindle');
-  equipItem(profile, 'sun_spindle');
-  assert.equal(getProfileBonuses(profile).freeRerolls, 1);
-
-  const state = createRun({ seed: 303, difficulty: 'normal', profile, runId: 'v4-reroll' });
+  const state = createRun({seed: 303, difficulty: 'normal', stage: 1, profile, runId: 'v6-reroll'});
   prepare(state);
-  assert.equal(state.rerollsLeft, 3, 'base 2 + sun_spindle 1 = 3 reroll charges');
+  assert.equal(state.rerollsLeft, 3, 'v6 starts with 3 reroll charges per run');
 
   state.xp = state.nextDraftXp;
   assert.equal(updateDrafts(state).ok, true);
@@ -178,87 +201,133 @@ test('charge-based rerollDraft spends rerollsLeft cleanly and stops when deplete
   assert.equal(state.rerollsLeft, 1);
   assert.equal(rerollDraft(state).ok, true);
   assert.equal(state.rerollsLeft, 0);
-  assert.equal(rerollDraft(state).ok, false, 'cannot reroll with 0 charges left');
+  const exhausted = rerollDraft(state);
+  assert.equal(exhausted.ok, false, 'cannot reroll with 0 charges left');
+  assert.equal(exhausted.reason, 'no_rerolls');
 });
 
-test('wall thorns reflect damage on melee hits and Bastion upgrade grants +120 wall HP and +1 Aegis immunity', () => {
+test('Bastion fortification and Wall Immunity gem fortify wall HP and counter melee attackers', () => {
   const profile = createProfile('en');
-  profile.currency = 500;
-  buyEquipment(profile, 'vanguard_kit');
-  equipItem(profile, 'vanguard_kit');
-  const state = createRun({ seed: 404, difficulty: 'normal', profile, runId: 'v4-thorns-bastion' });
+  profile.currencies.coins = 500000;
+  profile.currency = 500000;
+  profile.currencies.wallMats = 5000;
+
+  const baseState = createRun({seed: 404, difficulty: 'normal', stage: 1, profile, runId: 'v6-wall-base'});
+  prepare(baseState);
+  const baseWallHp = baseState.fence.maxHp;
+
+  // Upgrade Bastion to Lv.35 to unlock Electric Fence wall skill + higher Wall HP & DR
+  while (profile.bastion.level < 35) {
+    assert.equal(upgradeBastion(profile).ok, true);
+  }
+  const immGem = createGemItem(profile, {slot: 'boots', rarity: 'epic', affixId: 'wall_immunity'});
+  assert.equal(equipGem(profile, 'boots', 0, immGem.id).ok, true);
+
+  const state = createRun({seed: 404, difficulty: 'normal', stage: 1, profile, runId: 'v6-wall-fortified'});
   prepare(state);
-  const maxBefore = state.fence.maxHp;
-  const immBefore = state.wallImmunity;
+  assert.ok(state.fence.maxHp > baseWallHp * 2, 'Bastion Lv.35 significantly boosted wallMaxHp');
+  assert.ok(state.fence.immunityHits >= 3, 'Wall Immunity gem granted hit immunity');
+  assert.ok(state.metaStats.wallSkills.includes('electric_fence'));
 
-  assert.equal(applyHeroUpgrade(state, 'bastion').ok, true);
-  assert.equal(state.fence.maxHp, maxBefore + 120);
-  assert.equal(state.wallImmunity, immBefore + 1);
-
-  // Consume Aegis immunity first, then verify thorns reflect damage to melee attacker
-  state.wallImmunity = 0;
-  const biter = spawnEnemy(state, 'shambler', { x: 180, y: 500, hp: 100, maxHp: 100, damage: 10, speed: 0, attackCooldown: 0 });
+  // Melee attacker hitting wall triggers immunity block + 70% ATK counterattack
+  const biter = spawnEnemy(state, 'walker', {x: 180, y: 500, hp: 1000, maxHp: 1000, damage: 20, speed: 0});
   biter.attacking = true;
-  updateCombat(state, STEP);
-  assert.ok(biter.hp < 100, `wall thorns reflected damage (${biter.hp} < 100)`);
+  biter.attackTimer = 0;
+  // Step melee attacks (accounting for 15% Emergency Shield chance at Bastion Lv.35) until immunity counter procs
+  for (let i = 0; i < 10 && biter.hp === 1000; i += 1) {
+    biter.attackTimer = 0;
+    updateCombat(state, STEP);
+  }
+  assert.equal(state.fence.hp, state.fence.maxHp, 'Wall Immunity/Shield absorbed hits without HP loss');
+  assert.ok(biter.hp < 1000, `Wall counter reflected damage (${biter.hp} < 1000)`);
 });
 
-test('v5 keeps Gunner anchored at center slot 2 and setTargeting switches all 4 targeting modes directly', async () => {
-  const api = await createController({ storage: memoryStorage() });
-  assert.equal(api.act('start', { seed: 505, difficulty: 'normal', runId: 'v5-fixed-target' }).ok, true);
+test('Gunner stays anchored at center slot 2, setTargeting switches all 4 modes, and manualAim clamps coordinates', async () => {
+  const api = await createController({storage: memoryStorage()});
+  assert.equal(api.act('start', {seed: 505, difficulty: 'normal', stage: 1, runId: 'v6-fixed-target'}).ok, true);
   const state = api.getState();
   const hero = state.slots[2].unit;
 
-  const dragged = api.act('dragDrop', { from: 2, to: 1 });
+  const dragged = api.act('dragDrop', {from: 2, to: 1});
   assert.equal(dragged.ok, false);
   assert.equal(dragged.reason, 'heroFixed');
   assert.equal(state.slots[2].unit, hero);
   assert.equal(state.slots[1].unit, null);
 
   for (const mode of TARGET_MODES) {
-    assert.equal(api.act('setTargeting', { index: 2, mode }).ok, true);
+    assert.equal(api.act('setTargeting', {index: 2, mode}).ok, true);
+    assert.equal(state.hero.targeting, mode);
     assert.equal(state.slots[2].unit.targeting, mode);
   }
+
+  assert.equal(api.act('manualAim', {active: true, x: 999, y: -50}).ok, true);
+  assert.equal(state.manualAim.active, true);
+  assert.equal(state.manualAim.x, 360);
+  assert.equal(state.manualAim.y, 0);
+  assert.equal(api.act('manualAim', {active: false, x: 180, y: 200}).ok, true);
+  assert.equal(state.manualAim.active, false);
 });
 
-test('mobile-first v5 UI renders Home, 3-Tab Armory, 2-Tab Codex (zero Turrets tab), Draft modal, and 4-mode Gunner Sheet', () => {
+test('mobile-first v6 UI renders 200-Stage Lobby, Armory, Skills, Bastion, Codex, Draft, Roulette, and Gunner Sheet', () => {
   const doc = makeDoc();
   const profile = createProfile('zh');
   const api = {
     t: (k, v) => t('zh', k, v),
-    act: () => ({ ok: true }),
+    act: () => ({ok: true}),
     getProfile: () => profile,
-    getUI: () => ({ selectedSlot: 2 })
+    getUI: () => ({screen: 'battle', selectedSlot: 2}),
   };
 
-  // Home Lobby (20-Stage Campaign)
+  // 1. Lobby (200-Stage Paginated Chapter Selector — strictly 10 stage cells per chapter)
   const home = doc.createElement('div');
   renderMetaPanel(home, 'menu', null, profile, api);
-  assert.ok(findTestId(home, 'starter-pack-card'), 'Starter Pack visible on Home');
-  assert.ok(findTestId(home, 'stage-switcher'), 'Stage switcher rendered');
-  assert.ok(findTestId(home, 'stage-strip'), '1-20 stage strip rendered');
-  assert.ok(findTestId(home, 'btn-toggle-stage-grid'), 'All 20 stages grid toggle rendered');
-  assert.ok(findTestId(home, 'btn-start'), 'Primary Start Stage CTA rendered');
-  assert.equal(findTestId(home, 'difficulty-bar'), null, 'No redundant 4-difficulty selector on Home');
+  assert.ok(findTestId(home, 'starter-pack-card'), 'Starter Pack visible on Lobby');
+  assert.ok(findTestId(home, 'chapter-bar'), 'Chapter switcher rendered');
+  const stageGrid = findTestId(home, 'stage-grid');
+  assert.ok(stageGrid && stageGrid.children.length === 10, 'strictly 10 stages rendered per chapter');
+  assert.ok(findTestId(home, 'chapter-star-chests'), 'Chapter Star Chests rendered');
+  assert.ok(findTestId(home, 'stage-intel-panel'), 'Pre-Stage Intel Panel rendered');
+  assert.ok(findTestId(home, 'patrol-card'), 'Patrol & Quick Sweep card rendered');
+  assert.ok(findTestId(home, 'btn-start'), 'Primary Deploy CTA rendered');
+  assert.equal(findTestId(home, 'difficulty-bar'), null, 'No redundant difficulty bar on Lobby');
 
-  // 3-Tab Armory (Gems / Gear / Upgrades)
+  // 2. Armory (6-Slot Paper Doll + Workbench + 5 Gem Sockets + 3 Sub-Tabs)
   const armory = doc.createElement('div');
   renderMetaPanel(armory, 'armory', null, profile, api);
+  assert.ok(findTestId(armory, 'paperdoll-grid'));
+  assert.ok(findTestId(armory, 'slot-workbench'));
+  assert.ok(findTestId(armory, 'gem-sockets-helmet'));
   assert.ok(findTestId(armory, 'armory-tab-gems'));
   assert.ok(findTestId(armory, 'armory-tab-gear'));
-  assert.ok(findTestId(armory, 'armory-tab-upgrades'));
-  assert.ok(findTestId(armory, 'gem-sockets'));
+  assert.ok(findTestId(armory, 'armory-tab-crates'));
 
-  // 2-Tab Codex (Guns & Skills / Zombies — zero Turrets or Recipes tabs)
+  // 3. Skills Tab (14 Skills + Global Crit DMG banner)
+  const skillsEl = doc.createElement('div');
+  renderMetaPanel(skillsEl, 'skills', null, profile, api);
+  assert.ok(findTestId(skillsEl, 'skills-crit-bonus'));
+  assert.ok(findTestId(skillsEl, 'skill-card-gun'));
+  assert.ok(findTestId(skillsEl, 'skill-card-thermobaric'));
+
+  // 4. Bastion Tab (Lv.1-120 + 10 Wall Skills)
+  const bastionEl = doc.createElement('div');
+  renderMetaPanel(bastionEl, 'bastion', null, profile, api);
+  assert.ok(findTestId(bastionEl, 'bastion-level'));
+  assert.ok(findTestId(bastionEl, 'wall-skills-grid'));
+  assert.equal(findTestId(bastionEl, 'wall-skills-grid').children.length, 10);
+
+  // 5. Codex (Zombies / Bosses / Skills / Settings — zero Turrets or Recipes tabs)
   const codex = doc.createElement('div');
   renderMetaPanel(codex, 'codex', null, profile, api);
   assert.equal(findTestId(codex, 'codex-tab-towers'), null);
-  assert.ok(findTestId(codex, 'codex-tab-hero'));
-  assert.ok(findTestId(codex, 'codex-tab-enemies'));
   assert.equal(findTestId(codex, 'codex-tab-recipes'), null);
+  assert.ok(findTestId(codex, 'codex-tab-zombies'));
+  assert.ok(findTestId(codex, 'codex-tab-bosses'));
+  assert.ok(findTestId(codex, 'codex-tab-skills'));
+  assert.ok(findTestId(codex, 'codex-tab-settings'));
 
-  // Draft Modal with 3 Gun Mod / Auto Skill cards + Reroll button
-  const run = createRun({ seed: 606, difficulty: 'normal', expedition: 'stage_1', profile, runId: 'v5-ui' });
+  // 6. Draft Modal with 3 cards + Reroll button
+  const run = createRun({seed: 606, difficulty: 'normal', stage: 1, profile, runId: 'v6-ui'});
+  prepare(run);
   run.xp = run.nextDraftXp;
   updateDrafts(run);
   const draftHost = doc.createElement('div');
@@ -269,7 +338,7 @@ test('mobile-first v5 UI renders Home, 3-Tab Armory, 2-Tab Codex (zero Turrets t
   assert.ok(findTestId(draftHost, 'draft-choice-2'));
   assert.ok(findTestId(draftHost, 'reroll-draft'));
 
-  // Gunner Sheet with direct 4-mode targeting buttons
+  // 7. Gunner Inspector Sheet with 4-mode targeting buttons
   chooseDraft(run, 0);
   const sheetHost = doc.createElement('div');
   renderBuildPanel(sheetHost, run, api);
@@ -277,24 +346,38 @@ test('mobile-first v5 UI renders Home, 3-Tab Armory, 2-Tab Codex (zero Turrets t
   for (const mode of TARGET_MODES) {
     assert.ok(findTestId(sheetHost, `target-mode-${mode}`), `targeting button ${mode}`);
   }
+
+  // 8. Elite Supply Crate Roulette Modal
+  rollEliteRoulette(run, {wave: 5, rolls: 3});
+  const rouletteHost = doc.createElement('div');
+  renderBuildPanel(rouletteHost, run, api);
+  assert.ok(findTestId(rouletteHost, 'elite-roulette-modal'));
+  assert.ok(findTestId(rouletteHost, 'btn-claim-roulette'));
 });
 
-test('v1 and v2 saves migrate to v3 profile cleanly and v3 stage saves round-trip completely', () => {
+test('Stage 5 and Stage 200 v4 saves round-trip completely with full meta and run state', () => {
   const store = memoryStorage();
   const profile = createProfile('zh');
   claimStarterPack(profile);
-  const run = createRun({ seed: 707, difficulty: 'normal', expedition: 'stage_5', profile, runId: 'v4-roundtrip' });
-  prepare(run);
-  run.rerollsLeft = 1;
-  run.slots[1].unit = createUnit(run, 'lightning', 3, 'tower');
+  profile.campaign.highestCleared = 199;
+  profile.campaign.selectedStage = 200;
 
-  const raw = exportSave(profile, run);
-  const res = importSave(raw, store);
-  assert.equal(res.ok, true, res.reason);
-  assert.equal(res.profile.version, CONTRACT_VERSION);
-  assert.equal(res.run.version, CONTRACT_VERSION);
-  assert.equal(res.run.expedition, 'stage_5');
-  assert.equal(res.run.rerollsLeft, 1);
-  assert.equal(res.run.slots[1].unit.type, 'lightning');
-  assert.equal(res.run.slots[1].unit.rank, 3);
+  for (const stage of [5, 200]) {
+    const run = createRun({seed: 707 + stage, difficulty: 'normal', stage, profile, runId: `v6-stage-${stage}`});
+    prepare(run);
+    run.rerollsLeft = 1;
+    assert.equal(applyDraftCard(run, 'learn_electro_pierce').ok, true);
+    assert.equal(applyDraftCard(run, 'gun_volley').ok, true);
+
+    const raw = exportSave(profile, exportRun(run));
+    const res = importSave(raw, store);
+    assert.equal(res.ok, true, `stage ${stage}: ${res.reason}`);
+    assert.equal(res.profile.version, CONTRACT_VERSION);
+    assert.equal(res.run.version, CONTRACT_VERSION);
+    assert.equal(res.run.stageId, `stage_${stage}`);
+    assert.equal(res.run.stageNumber, stage);
+    assert.equal(res.run.rerollsLeft, 1);
+    assert.deepEqual(res.run.learnedSkills, ['electro_pierce']);
+    assert.equal(res.run.upgrades.gun_volley, 1);
+  }
 });

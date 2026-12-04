@@ -1,31 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createUnit} from '../src/shared.js';
+import {MAX_ACTIVE_SKILLS} from '../src/shared.js';
 import {createRun} from '../src/state.js';
-import {chooseDraft, updateDrafts} from '../src/systems/drafts.js';
+import {applyDraftCard} from '../src/systems/hero.js';
+import {chooseDraft, rerollDraft, updateDrafts} from '../src/systems/drafts.js';
 
 const SEEDS = [1, 4, 9, 16, 25, 36, 49, 64];
-const OPENS_PER_BOARD = 3;
-
-function isHero(unit) {
-  return !!unit && (unit.kind === 'hero' || unit.type === 'hero');
-}
-
-function emptySlots(state) {
-  return state.slots.filter(slot => !slot.unit).length;
-}
-
-function fillBoard(state) {
-  for (let index = 0; index < state.slots.length; index += 1) {
-    if (isHero(state.slots[index].unit)) continue;
-    state.slots[index].unit = createUnit(state, 'bolt', 1, 'tower');
-  }
-}
+const OPENS_PER_RUN = 3;
 
 function openDraft(state, label) {
   state.phase = 'playing';
   state.draft = null;
-  state.pendingUnit = null;
   state.paused = false;
   state.hiddenPaused = false;
   state.xp = state.nextDraftXp;
@@ -39,38 +24,49 @@ function openDraft(state, label) {
   return options;
 }
 
-function takeHeroUpgrade(state, label) {
-  const index = state.draft.options.findIndex(card => card.kind === 'hero_upgrade');
-  assert.ok(index >= 0, `${label} had no hero upgrade to keep the board`);
-  const chosen = chooseDraft(state, index);
-  assert.equal(chosen.ok, true, `${label}: ${chosen.reason}`);
-  assert.equal(state.phase, 'playing', label);
-  assert.equal(state.draft, null, label);
-}
-
-test('every opened draft has exactly three options on an empty board and a full board', () => {
+test('every opened draft has 3 distinct eligible cards on fresh runs and when all 4 active skill slots are full', () => {
   for (const seed of SEEDS) {
-    const empty = createRun({seed, difficulty: 'normal', runId: `three-empty-${seed}`});
-    assert.equal(empty.slots.filter(slot => slot.unit).length, 1, `seed ${seed} starts with the hero only`);
-    assert.ok(emptySlots(empty) > 0, `seed ${seed}`);
-    for (let opened = 1; opened <= OPENS_PER_BOARD; opened += 1) {
-      const label = `empty seed ${seed} draft ${opened}`;
-      openDraft(empty, label);
-      assert.ok(emptySlots(empty) > 0, label);
-      takeHeroUpgrade(empty, label);
-      assert.equal(empty.slots.filter(slot => slot.unit && !isHero(slot.unit)).length, 0, label);
+    // Fresh run: 0 active skills learned
+    const fresh = createRun({seed, difficulty: 'normal', runId: `three-fresh-${seed}`});
+    assert.equal(fresh.learnedSkills.length, 0);
+    for (let opened = 1; opened <= OPENS_PER_RUN; opened += 1) {
+      const label = `fresh seed ${seed} draft ${opened}`;
+      const options = openDraft(fresh, label);
+      assert.ok(options.every(c => typeof c.skillId === 'string' && typeof c.kind === 'string'), label);
+      const chosen = chooseDraft(fresh, 0);
+      assert.equal(chosen.ok, true, `${label}: ${chosen.reason}`);
+      assert.equal(fresh.phase, 'playing', label);
+      assert.equal(fresh.draft, null, label);
     }
 
+    // Full 4-active-skill cap: pool locks strictly to Slot 0 Gun + the 4 learned skills
     const full = createRun({seed, difficulty: 'normal', runId: `three-full-${seed}`});
-    fillBoard(full);
-    assert.equal(emptySlots(full), 0, `seed ${seed}`);
-    assert.equal(full.slots.filter(slot => isHero(slot.unit)).length, 1, `seed ${seed}`);
-    for (let opened = 1; opened <= OPENS_PER_BOARD; opened += 1) {
+    for (const id of ['learn_thermobaric', 'learn_dry_ice', 'learn_electro_pierce', 'learn_armored_car']) {
+      assert.equal(applyDraftCard(full, id).ok, true);
+    }
+    assert.equal(full.learnedSkills.length, MAX_ACTIVE_SKILLS);
+    const allowedSkills = new Set(['gun', ...full.learnedSkills]);
+
+    for (let opened = 1; opened <= OPENS_PER_RUN; opened += 1) {
       const label = `full seed ${seed} draft ${opened}`;
-      openDraft(full, label);
-      assert.equal(emptySlots(full), 0, label);
-      takeHeroUpgrade(full, label);
-      assert.equal(emptySlots(full), 0, label);
+      const options = openDraft(full, label);
+      for (const card of options) {
+        assert.notEqual(card.kind, 'learn', `${label} offered new learn card ${card.id} when 4 slots full`);
+        assert.ok(allowedSkills.has(card.skillId), `${label} offered unlearned skill ${card.skillId}`);
+      }
+      if (opened === 1) {
+        const rerolled = rerollDraft(full);
+        assert.equal(rerolled.ok, true, `${label} reroll failed: ${rerolled.reason}`);
+        assert.equal(full.draft.options.length, 3, `${label} reroll length`);
+        assert.equal(new Set(full.draft.options.map(c => c.id)).size, 3, `${label} reroll distinct`);
+        for (const card of full.draft.options) {
+          assert.notEqual(card.kind, 'learn');
+          assert.ok(allowedSkills.has(card.skillId));
+        }
+      }
+      const chosen = chooseDraft(full, 0);
+      assert.equal(chosen.ok, true, `${label}: ${chosen.reason}`);
+      assert.equal(full.learnedSkills.length, MAX_ACTIVE_SKILLS);
     }
   }
 });

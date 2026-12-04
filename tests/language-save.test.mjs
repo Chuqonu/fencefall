@@ -23,7 +23,9 @@ function memoryStorage() {
 
 function savedZhProfile() {
   const profile = createProfile('zh');
+  profile.currencies.coins = CURRENCY;
   profile.currency = CURRENCY;
+  profile.muted = false;
   profile.settings.sound = true;
   profile.settings.difficulty = 'hard';
   return profile;
@@ -31,7 +33,9 @@ function savedZhProfile() {
 
 function assertZhWallet(profile, label) {
   assert.ok(profile, label);
+  assert.equal(profile.language, 'zh', label);
   assert.equal(profile.settings.language, 'zh', label);
+  assert.equal(profile.currencies.coins, CURRENCY, label);
   assert.equal(profile.currency, CURRENCY, label);
   assert.equal(profile.settings.sound, true, label);
   assert.equal(profile.settings.difficulty, 'hard', label);
@@ -53,6 +57,7 @@ test('a profile saved with language zh loads as zh', async () => {
   const imported = importSave(text, importedStorage);
   assert.equal(imported.ok, true, imported.reason);
   assert.equal(imported.profile.settings.language, 'zh');
+  assert.equal(imported.profile.currencies.coins, CURRENCY);
   assert.equal(imported.profile.currency, CURRENCY);
   assertZhWallet(loadProfile(importedStorage), 'imported profile');
 
@@ -66,10 +71,12 @@ test('a corrupt language does not wipe currency', async () => {
   assert.equal(saveProfile(profile, storage).ok, true);
   const saved = storage.getItem(PROFILE_KEY);
   assert.equal(JSON.parse(saved).settings.language, 'zh');
+  assert.equal(JSON.parse(saved).currencies.coins, CURRENCY);
   assert.equal(JSON.parse(saved).currency, CURRENCY);
 
   for (const language of ['nope', 'zh-CN', 'ZH', '', null]) {
     const attempt = savedZhProfile();
+    attempt.currencies.coins = 0;
     attempt.currency = 0;
     attempt.settings.language = language;
     const result = saveProfile(attempt, storage);
@@ -81,6 +88,7 @@ test('a corrupt language does not wipe currency', async () => {
 
   const packet = JSON.parse(exportSave(profile, null));
   packet.profile.settings.language = 'corrupt';
+  packet.profile.currencies.coins = 0;
   packet.profile.currency = 0;
   const imported = importSave(JSON.stringify(packet), storage);
   assert.equal(imported.ok, false);
@@ -100,6 +108,7 @@ test('a corrupt language does not wipe currency', async () => {
   assert.equal(exported.ok, true);
   const corruptFile = JSON.parse(exported.text);
   corruptFile.profile.settings.language = 'nope';
+  corruptFile.profile.currencies.coins = 0;
   corruptFile.profile.currency = 0;
   const rejectedImport = session.act('importSave', {text: JSON.stringify(corruptFile)});
   assert.equal(rejectedImport.ok, false);
@@ -112,12 +121,12 @@ test('a corrupt language does not wipe currency', async () => {
   damaged.settings.language = 'corrupt';
   storage.setItem(PROFILE_KEY, JSON.stringify(damaged));
   const damagedBytes = storage.getItem(PROFILE_KEY);
-  assert.equal(JSON.parse(damagedBytes).currency, CURRENCY);
+  assert.equal(JSON.parse(damagedBytes).currencies.coins, CURRENCY);
   assert.equal(loadProfile(storage), null);
   assert.equal(storage.getItem(PROFILE_KEY), damagedBytes);
 
   const afterDamage = await createController({storage});
   assert.equal(afterDamage.act('language', {value: 'nope'}).reason, 'bad-language');
   assert.equal(storage.getItem(PROFILE_KEY), damagedBytes);
-  assert.equal(JSON.parse(storage.getItem(PROFILE_KEY)).currency, CURRENCY);
+  assert.equal(JSON.parse(storage.getItem(PROFILE_KEY)).currencies.coins, CURRENCY);
 });
