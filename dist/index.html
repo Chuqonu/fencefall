@@ -550,6 +550,40 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 }
 .m-vip-tool-btn.is-muted { border-color: rgba(148, 184, 224, 0.3); background: linear-gradient(180deg, #212e40 0%, #151f2d 100%); color: var(--muted); }
 
+/* --- GitHub Gist Automatic Cloud Sync Panel --- */
+.m-cloud-pill {
+  display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px;
+  font-size: 0.64rem; font-weight: 900; white-space: nowrap;
+  background: rgba(16, 78, 48, 0.92); border: 1px solid rgba(74, 222, 128, 0.62); color: #bbf7d0;
+}
+.m-cloud-pill.is-syncing { background: rgba(16, 68, 108, 0.92); border-color: rgba(56, 189, 248, 0.72); color: #bae6fd; }
+.m-cloud-pill.is-error { background: rgba(124, 24, 28, 0.94); border-color: rgba(248, 113, 113, 0.72); color: #fecaca; }
+.m-cloud-box {
+  display: flex; flex-direction: column; gap: 7px; padding: 9px 10px; border-radius: 11px;
+  background: rgba(8, 15, 25, 0.78); border: 1.5px solid rgba(148, 184, 224, 0.24);
+}
+.m-cloud-box.is-connected {
+  border-color: rgba(74, 222, 128, 0.45);
+  background: linear-gradient(180deg, rgba(14, 46, 36, 0.65) 0%, rgba(9, 17, 26, 0.9) 100%);
+}
+.m-cloud-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.m-cloud-title { display: inline-flex; align-items: center; gap: 5px; font-size: 0.78rem; color: #dcfce7; }
+.m-cloud-box:not(.is-connected) .m-cloud-title { color: #e2edf8; }
+.m-cloud-hint { font-size: 0.69rem; color: var(--muted); line-height: 1.32; }
+.m-cloud-err { font-size: 0.7rem; font-weight: 800; color: #fca5a5; line-height: 1.3; }
+.m-cloud-token-link {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 34px; padding: 5px 10px; border-radius: 9px;
+  font-size: 0.75rem; font-weight: 900; text-decoration: none;
+  background: linear-gradient(180deg, #1d3552 0%, #112136 100%);
+  border: 1.5px solid rgba(76, 212, 255, 0.55); color: #a5f3fc;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 0 #070c14;
+}
+.m-cloud-token-link:hover { filter: brightness(1.08); }
+.m-cloud-input { font-size: 0.78rem; letter-spacing: 0; }
+.m-cloud-btn { min-height: 36px; font-size: 0.78rem; border-radius: 9px; }
+.m-cloud-btn.is-muted { border-color: rgba(148, 184, 224, 0.3); background: linear-gradient(180deg, #212e40 0%, #151f2d 100%); color: var(--muted); }
+
 /* --- HERO STAGE SHOWCASE DIORAMA CARD (ABOVE THE FOLD!) --- */
 .m-hero-stage-card {
   padding: 10px;
@@ -3984,6 +4018,7 @@ const __ff_m12 = __ff_load("src/ui/meta-panel.js");
 const __ff_m13 = __ff_load("src/audio.js");
 const __ff_m14 = __ff_load("src/render/renderer.js");
 const __ff_m15 = __ff_load("src/account.js");
+const __ff_m16 = __ff_load("src/cloud-sync.js");
 const DIFFICULTIES = __ff_m0["DIFFICULTIES"];
 const GEAR_SLOTS = __ff_m0["GEAR_SLOTS"];
 const SKILL_IDS = __ff_m0["SKILL_IDS"];
@@ -4008,6 +4043,8 @@ const meta = __ff_m12;
 const audioMod = __ff_m13;
 const rendererMod = __ff_m14;
 const account = __ff_m15;
+const cloudSync = __ff_m16;
+
 
 
 
@@ -4037,13 +4074,14 @@ const ACTIONS = Object.freeze([
   'upgradeSkill', 'upgradeBastion',
   'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack',
   'loginCode', 'logoutAccount', 'getSyncLink', 'vipTopUpMats', 'vipUnlockStages', 'vipResetProgress',
+  'cloudConnect', 'cloudDisconnect', 'cloudSyncNow', 'cloudForcePush', 'cloudForcePull', 'getCloudPairingLink',
   'exportSave', 'importSave', 'hover', 'endless',
 ]);
 __ff_exports["ACTIONS"] = ACTIONS;
 
 
 const MODULES = {
-  engine, combat, drafts, progression, storage, i18n, waves, account,
+  engine, combat, drafts, progression, storage, i18n, waves, account, cloudSync,
   shell: shellMod, build, meta, audio: audioMod, renderer: rendererMod,
 };
 
@@ -4138,6 +4176,8 @@ function profileHash(p) {
 async function createController(options = {}) {
   const modules = MODULES;
   const injected = options.storage || null;
+  const fetchImpl = options.fetch || null;
+  const cloudDebounceMs = Number.isFinite(options.cloudDebounceMs) ? Math.max(0, options.cloudDebounceMs) : 1200;
   let activeCode = options.profile ? null : account.loadActiveCode(injected);
   let recentCodes = account.loadRecentCodes(injected);
   let profile = options.profile || null;
@@ -4146,6 +4186,35 @@ async function createController(options = {}) {
   let audio = null;
   const settledIds = new Set();
   const ui = {screen: 'menu', selectedSlot: -1, hoverSlot: -1, hoverIntent: '', message: '', exportText: ''};
+
+  // --- GitHub Gist Cloud Sync State ---
+  let cloudCfg = options.profile ? {token: '', gistId: '', user: ''} : cloudSync.loadCloudConfig(injected);
+  const cloudState = {
+    connected: Boolean(cloudCfg.token),
+    status: cloudCfg.token ? 'idle' : 'off',
+    user: cloudCfg.user || '',
+    gistId: cloudCfg.gistId || '',
+    lastSyncAt: 0,
+    lastDirection: '',
+    error: '',
+    rev: 0,
+  };
+  let cloudTimer = null;
+  let cloudInFlight = null;
+  let lastCloudAttemptAt = 0;
+
+  function cloudSnapshot() {
+    return {
+      connected: cloudState.connected,
+      status: cloudState.status,
+      user: cloudState.user,
+      gistId: cloudState.gistId,
+      lastSyncAt: cloudState.lastSyncAt,
+      lastDirection: cloudState.lastDirection,
+      error: cloudState.error,
+      rev: cloudState.rev,
+    };
+  }
 
   function currentStore() {
     return account.scopedStorage(injected, activeCode);
@@ -4191,8 +4260,28 @@ async function createController(options = {}) {
   if (!storedRun) ui.message = storageCall('legacyRunNotice', []) || '';
   if (storedRun && storedRun.phase === 'playing') storedRun.paused = true;
 
-  function saveProfile() {
+  function scheduleCloudPush(immediate = false) {
+    if (!cloudCfg.token) return;
+    if (cloudTimer) {
+      clearTimeout(cloudTimer);
+      cloudTimer = null;
+    }
+    if (immediate || cloudDebounceMs === 0) {
+      void syncCloud('auto');
+      return;
+    }
+    cloudTimer = setTimeout(() => {
+      cloudTimer = null;
+      void syncCloud('auto');
+    }, cloudDebounceMs);
+  }
+
+  function saveProfile({markDirty = true, pushImmediate = false} = {}) {
     try { storageCall('saveProfile', [profile]); } catch (error) { console.error('[fencefall] profile save failed', error); }
+    if (markDirty) {
+      cloudSync.saveLocalUpdatedAt(activeCode, Date.now(), injected);
+      scheduleCloudPush(pushImmediate);
+    }
   }
   function saveRun() {
     if (!run) return;
@@ -4226,7 +4315,7 @@ async function createController(options = {}) {
       if (profile.settings && profile.campaign?.selectedStage >= 1) {
         profile.settings.expedition = stageIdFor(profile.campaign.selectedStage);
       }
-      saveProfile();
+      saveProfile({markDirty: true, pushImmediate: true});
       saveRun();
       return settled;
     } catch (error) {
@@ -4560,6 +4649,13 @@ async function createController(options = {}) {
     if (action === 'vipUnlockStages') return runVipTool('unlock');
     if (action === 'vipResetProgress') return runVipTool('reset');
 
+    if (action === 'cloudConnect') return connectCloudSync(payload.token ?? payload.input);
+    if (action === 'cloudDisconnect') return disconnectCloudSync();
+    if (action === 'cloudSyncNow') return triggerCloudSync('auto');
+    if (action === 'cloudForcePush') return triggerCloudSync('push');
+    if (action === 'cloudForcePull') return triggerCloudSync('pull');
+    if (action === 'getCloudPairingLink') return generateCloudPairingLink(payload.baseUrl);
+
     if (action === 'move' || action === 'dragDrop') return {ok: false, reason: 'heroFixed'};
     if (action === 'exportSave') return exportCurrent();
     if (action === 'importSave') return importCurrent(payload.text);
@@ -4579,7 +4675,173 @@ async function createController(options = {}) {
     } catch { /* ignore */ }
   }
 
+  function applyRemoteProfile(remoteProfile, remoteUpdatedAt) {
+    if (!remoteProfile || typeof remoteProfile !== 'object') return false;
+    try {
+      const savePayload = storage.exportSave(remoteProfile, null);
+      const store = currentStore();
+      const imported = store ? storage.importSave(savePayload, store) : storage.importSave(savePayload);
+      if (!imported?.ok || !imported.profile) return false;
+      profile = imported.profile;
+      account.applyAccountEntitlements(profile, activeCode);
+      saveProfile({markDirty: false});
+      cloudSync.saveLocalUpdatedAt(activeCode, remoteUpdatedAt || Date.now(), injected);
+      if (ui.screen !== 'battle') {
+        run = null;
+        storedRun = null;
+        settledIds.clear();
+      }
+      syncAudioAndLang();
+      return true;
+    } catch (error) {
+      console.error('[fencefall] apply remote profile failed', error);
+      return false;
+    }
+  }
+
+  async function syncCloud(mode = 'auto', {forceNew = false} = {}) {
+    if (!cloudCfg.token) {
+      return {ok: false, reason: 'cloudNotConnected'};
+    }
+    if (cloudInFlight) {
+      if (mode === 'auto' && !forceNew) return cloudInFlight;
+      try { await cloudInFlight; } catch { /* proceed with fresh sync */ }
+    }
+
+    const syncCode = activeCode;
+    const localUpdatedAt = cloudSync.loadLocalUpdatedAt(syncCode, injected);
+    lastCloudAttemptAt = Date.now();
+    cloudState.status = 'syncing';
+    cloudState.error = '';
+    cloudState.rev += 1;
+
+    const task = (async () => {
+      try {
+        const res = await cloudSync.syncWithGist({
+          token: cloudCfg.token,
+          gistId: cloudCfg.gistId,
+          code: syncCode,
+          profile,
+          localUpdatedAt,
+          mode,
+          fetchImpl,
+        });
+
+        if (!res?.ok) {
+          cloudState.status = 'error';
+          cloudState.error = res?.reason || 'cloudApiError';
+          cloudState.rev += 1;
+          return res || {ok: false, reason: 'cloudApiError'};
+        }
+
+        if (res.gistId && res.gistId !== cloudCfg.gistId) cloudCfg.gistId = res.gistId;
+        if (res.user && res.user !== cloudCfg.user) cloudCfg.user = res.user;
+        cloudSync.saveCloudConfig(cloudCfg, injected);
+        cloudState.gistId = cloudCfg.gistId;
+        cloudState.user = cloudCfg.user;
+
+        // Guard against switching accounts mid-flight
+        if (syncCode === activeCode && res.direction === 'pulled' && res.remoteProfile) {
+          if (ui.screen !== 'battle' || mode === 'pull') {
+            applyRemoteProfile(res.remoteProfile, res.updatedAt);
+          }
+        } else if (syncCode === activeCode && res.updatedAt) {
+          cloudSync.saveLocalUpdatedAt(syncCode, res.updatedAt, injected);
+        }
+
+        cloudState.status = 'synced';
+        cloudState.lastSyncAt = Date.now();
+        cloudState.lastDirection = res.direction || 'noop';
+        cloudState.error = '';
+        cloudState.rev += 1;
+        return {
+          ok: true,
+          direction: res.direction,
+          user: cloudState.user,
+          gistId: cloudState.gistId,
+          updatedAt: res.updatedAt,
+        };
+      } catch (error) {
+        console.error('[fencefall] cloud sync failed', error);
+        cloudState.status = 'error';
+        cloudState.error = 'cloudNetworkError';
+        cloudState.rev += 1;
+        return {ok: false, reason: 'cloudNetworkError'};
+      } finally {
+        cloudInFlight = null;
+      }
+    })();
+
+    cloudInFlight = task;
+    return task;
+  }
+
+  function connectCloudSync(rawInput) {
+    const parsed = cloudSync.parseCloudPairingInput(rawInput);
+    if (!parsed.ok) return {ok: false, reason: parsed.reason || 'cloudInvalidToken'};
+    if (parsed.code && parsed.code !== activeCode) {
+      loginWithInput(parsed.code);
+    }
+    cloudCfg = {
+      token: parsed.token,
+      gistId: parsed.token === cloudCfg.token ? cloudCfg.gistId : '',
+      user: parsed.token === cloudCfg.token ? cloudCfg.user : '',
+    };
+    cloudSync.saveCloudConfig(cloudCfg, injected);
+    cloudState.connected = true;
+    cloudState.status = 'syncing';
+    cloudState.gistId = cloudCfg.gistId;
+    cloudState.user = cloudCfg.user;
+    cloudState.error = '';
+    cloudState.rev += 1;
+    const promise = syncCloud('auto', {forceNew: true});
+    return {ok: true, connecting: true, code: activeCode, promise};
+  }
+
+  function disconnectCloudSync() {
+    if (cloudTimer) {
+      clearTimeout(cloudTimer);
+      cloudTimer = null;
+    }
+    cloudCfg = {token: '', gistId: '', user: ''};
+    cloudSync.clearCloudConfig(injected);
+    cloudState.connected = false;
+    cloudState.status = 'off';
+    cloudState.user = '';
+    cloudState.gistId = '';
+    cloudState.lastSyncAt = 0;
+    cloudState.lastDirection = '';
+    cloudState.error = '';
+    cloudState.rev += 1;
+    return {ok: true};
+  }
+
+  function triggerCloudSync(mode = 'auto') {
+    if (!cloudCfg.token) return {ok: false, reason: 'cloudNotConnected'};
+    const promise = syncCloud(mode);
+    return {ok: true, mode, promise};
+  }
+
+  function generateCloudPairingLink(baseUrl) {
+    if (!cloudCfg.token) return {ok: false, reason: 'cloudNotConnected'};
+    const href = typeof baseUrl === 'string' && baseUrl
+      ? baseUrl
+      : (globalThis.location?.href || 'https://chuqonu.github.io/fencefall/');
+    const url = cloudSync.buildCloudPairingUrl(href, cloudCfg.token, activeCode);
+    return {ok: true, url, code: activeCode};
+  }
+
   function loginWithInput(rawInput) {
+    // Allow pasting a GitHub Cloud Pairing link (#ghsync=...) directly into the login box too!
+    if (typeof rawInput === 'string' && rawInput.includes('#ghsync=')) {
+      const paired = cloudSync.parseCloudPairingInput(rawInput);
+      if (paired.ok) {
+        if (paired.code) loginWithInput(paired.code);
+        const conn = connectCloudSync(rawInput);
+        return {ok: true, code: activeCode, synced: true, vip: isVipActive(), cloud: true, promise: conn.promise};
+      }
+    }
+
     const parsed = account.parseLoginInput(rawInput);
     if (parsed.kind === 'invalid') return {ok: false, reason: 'invalidCode'};
 
@@ -4599,7 +4861,7 @@ async function createController(options = {}) {
       if (!imported?.ok) return {ok: false, reason: imported?.reason || 'invalidSave'};
       profile = imported.profile;
       account.applyAccountEntitlements(profile, activeCode);
-      saveProfile();
+      saveProfile({markDirty: true, pushImmediate: true});
       run = null;
       storedRun = null;
       settledIds.clear();
@@ -4625,7 +4887,8 @@ async function createController(options = {}) {
       profile.settings.reducedMotion = prevMotion;
     }
     account.applyAccountEntitlements(profile, activeCode);
-    saveProfile();
+    // Do NOT mark brand-new untouched accounts dirty so cloud auto-pull restores progress instead of overwriting it!
+    saveProfile({markDirty: false});
 
     run = null;
     storedRun = loadStoredRun();
@@ -4635,6 +4898,7 @@ async function createController(options = {}) {
     ui.selectedSlot = -1;
     ui.exportText = '';
     syncAudioAndLang();
+    if (cloudCfg.token) void syncCloud('auto');
     return {ok: true, code: activeCode, synced: false, vip: isVipActive()};
   }
 
@@ -4653,6 +4917,7 @@ async function createController(options = {}) {
     ui.selectedSlot = -1;
     ui.exportText = '';
     syncAudioAndLang();
+    if (cloudCfg.token) void syncCloud('auto');
     return {ok: true, code: null, vip: false};
   }
 
@@ -4676,7 +4941,7 @@ async function createController(options = {}) {
     } else {
       return {ok: false, reason: 'unknown-action'};
     }
-    saveProfile();
+    saveProfile({markDirty: true, pushImmediate: kind === 'reset'});
     return {ok: true, kind};
   }
 
@@ -4817,7 +5082,12 @@ async function createController(options = {}) {
       code: activeCode,
       vip: isVipActive(),
       recentCodes: recentCodes.slice(),
+      cloud: cloudSnapshot(),
     }),
+    getCloudSync: cloudSnapshot,
+    syncCloud,
+    connectCloud: connectCloudSync,
+    disconnectCloud: disconnectCloudSync,
     t: translate,
     act,
     getUI: () => ({
@@ -4880,16 +5150,23 @@ async function mount() {
   if (!root) return;
   const api = await createController();
 
-  // Support 1-tap bookmark/cross-device links: ?code=CHUQONU or ?code=CHUQONU&sync=FFSYNC1...
-  if (typeof window !== 'undefined' && window.location?.search) {
+  // Support 1-tap bookmark/cross-device links:
+  //   ?code=CHUQONU
+  //   ?code=CHUQONU&sync=FFSYNC1...
+  //   ?code=CHUQONU#ghsync=<token>  (hash-only GitHub Gist auto cloud pairing — stripped immediately)
+  let cloudConnectedFromHash = false;
+  if (typeof window !== 'undefined' && (window.location?.search || window.location?.hash)) {
     try {
-      const params = new URLSearchParams(window.location.search);
+      const fullHref = window.location.href;
+      const params = new URLSearchParams(window.location.search || '');
       const syncParam = params.get('sync');
       const codeParam = params.get('code');
+      const hasCloudHash = (window.location.hash || '').includes('ghsync=');
+
       if (syncParam) {
-        const res = api.act('loginCode', {input: window.location.href});
+        const res = api.act('loginCode', {input: fullHref});
         if (res?.ok && window.history?.replaceState) {
-          const clean = new URL(window.location.href);
+          const clean = new URL(fullHref);
           clean.searchParams.delete('sync');
           if (res.code) clean.searchParams.set('code', res.code);
           window.history.replaceState(null, '', clean.toString());
@@ -4897,9 +5174,24 @@ async function mount() {
       } else if (codeParam) {
         api.act('loginCode', {code: codeParam});
       }
+
+      if (hasCloudHash) {
+        const paired = api.connectCloud(fullHref);
+        if (paired?.ok) cloudConnectedFromHash = true;
+        if (window.history?.replaceState) {
+          const clean = new URL(window.location.href);
+          clean.hash = '';
+          window.history.replaceState(null, '', clean.toString());
+        }
+      }
     } catch (error) {
       console.error('[fencefall] url account sync failed', error);
     }
+  }
+
+  // Trigger background GitHub Gist cloud sync on startup when already connected
+  if (!cloudConnectedFromHash && api.getCloudSync?.().connected) {
+    void api.syncCloud('auto');
   }
 
   const shell = mountShell(root, api);
@@ -4918,6 +5210,18 @@ async function mount() {
 
   let last = performance.now();
   let seen = '';
+  let lastFocusSyncMs = Date.now();
+
+  const maybePullOnForeground = () => {
+    if (document.hidden) return;
+    const cloud = api.getCloudSync?.();
+    if (!cloud?.connected || cloud.status === 'syncing') return;
+    if (api.getUI?.().screen === 'battle') return;
+    const now = Date.now();
+    if (now - lastFocusSyncMs < 12000) return;
+    lastFocusSyncMs = now;
+    void api.syncCloud('auto');
+  };
 
   const draw = () => {
     const state = api.getState();
@@ -4946,6 +5250,7 @@ async function mount() {
     const view = api.getUI();
     const state = api.getState();
     const prof = api.getProfile();
+    const cloud = api.getCloudSync?.();
     api.syncMusic?.();
     const hasRoulette = Boolean(state?.eliteRoulette && !state.eliteRoulette.resolved) || state?.phase === 'roulette';
 
@@ -4967,6 +5272,7 @@ async function mount() {
       Object.keys(state?.upgrades || {}).length,
       state?.hero?.targeting || '',
       state?.gun?.element || '',
+      cloud ? `C:${cloud.rev}:${cloud.status}` : '',
       profileHash(prof),
     ].join('||');
 
@@ -5001,8 +5307,10 @@ async function mount() {
     if (state && document.hidden) state.hiddenPaused = true;
     last = performance.now();
     api.syncMusic?.();
+    maybePullOnForeground();
     refresh();
   });
+  window.addEventListener('focus', maybePullOnForeground);
 
   const frame = (now) => {
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
@@ -5039,6 +5347,511 @@ async function mount() {
 }
 
 if (typeof document !== 'undefined' && document.getElementById('app')) mount();
+
+};
+__ff_factories["src/cloud-sync.js"] = function(__ff_exports, __ff_load) {
+"use strict";
+__ff_exports["cloudAccountTag"] = cloudAccountTag;
+__ff_exports["gistFileName"] = gistFileName;
+__ff_exports["accountMetaKey"] = accountMetaKey;
+__ff_exports["loadCloudConfig"] = loadCloudConfig;
+__ff_exports["saveCloudConfig"] = saveCloudConfig;
+__ff_exports["clearCloudConfig"] = clearCloudConfig;
+__ff_exports["loadLocalUpdatedAt"] = loadLocalUpdatedAt;
+__ff_exports["saveLocalUpdatedAt"] = saveLocalUpdatedAt;
+__ff_exports["isLikelyGitHubToken"] = isLikelyGitHubToken;
+__ff_exports["buildCloudPairingUrl"] = buildCloudPairingUrl;
+__ff_exports["parseCloudPairingInput"] = parseCloudPairingInput;
+__ff_exports["verifyAndFindOrCreateGist"] = verifyAndFindOrCreateGist;
+__ff_exports["readRemoteAccount"] = readRemoteAccount;
+__ff_exports["pushAccountToGist"] = pushAccountToGist;
+__ff_exports["syncWithGist"] = syncWithGist;
+const __ff_m0 = __ff_load("src/account.js");
+const normalizeCode = __ff_m0["normalizeCode"];
+/**
+ * Fencefall v6 — Free GitHub Gist Auto Cloud Sync.
+ *
+ * Stores each login code's save as `fencefall-<CODE>.json` inside a single
+ * Secret (private) GitHub Gist (`[Fencefall Cloud Save]`).
+ *
+ * Security guarantees:
+ * - The user's GitHub Personal Access Token (`gist` scope only) lives strictly
+ *   in local browser storage (`GIST_TOKEN_KEY`) and is NEVER written into any
+ *   profile save, export payload, or URL query string.
+ * - Cross-device pairing links put the token ONLY in the URL `#hash` fragment
+ *   (`#ghsync=<token>`), which browsers never transmit to HTTP servers, and
+ *   boot.js strips the `#hash` immediately via `history.replaceState`.
+ */
+
+
+const GIST_API_BASE = 'https://api.github.com';
+__ff_exports["GIST_API_BASE"] = GIST_API_BASE;
+
+const GIST_DESCRIPTION = '[Fencefall Cloud Save] Auto-synced multi-device game saves';
+__ff_exports["GIST_DESCRIPTION"] = GIST_DESCRIPTION;
+
+const GIST_DESCRIPTION_PREFIX = '[Fencefall Cloud Save]';
+__ff_exports["GIST_DESCRIPTION_PREFIX"] = GIST_DESCRIPTION_PREFIX;
+
+const GIST_TOKEN_KEY = 'fencefall.v1.cloud.gist.token';
+__ff_exports["GIST_TOKEN_KEY"] = GIST_TOKEN_KEY;
+
+const GIST_ID_KEY = 'fencefall.v1.cloud.gist.id';
+__ff_exports["GIST_ID_KEY"] = GIST_ID_KEY;
+
+const GIST_USER_KEY = 'fencefall.v1.cloud.gist.user';
+__ff_exports["GIST_USER_KEY"] = GIST_USER_KEY;
+
+const CLOUD_FORMAT = 'fencefall-cloud-v1';
+__ff_exports["CLOUD_FORMAT"] = CLOUD_FORMAT;
+
+const GITHUB_TOKEN_CREATE_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=Fencefall+Cloud+Sync';
+__ff_exports["GITHUB_TOKEN_CREATE_URL"] = GITHUB_TOKEN_CREATE_URL;
+
+
+const MAX_SETTLED_RUNS_CLOUD = 120;
+
+function defaultStorage() {
+  try {
+    if (typeof globalThis.localStorage !== 'undefined') return globalThis.localStorage;
+  } catch { /* ignore */ }
+  return null;
+}
+
+function cloudAccountTag(code) {
+  return normalizeCode(code) || 'GUEST';
+}
+
+function gistFileName(code) {
+  return `fencefall-${cloudAccountTag(code)}.json`;
+}
+
+function accountMetaKey(code) {
+  return `fencefall.v1.cloud.meta.${cloudAccountTag(code)}`;
+}
+
+function loadCloudConfig(storage) {
+  const store = storage || defaultStorage();
+  if (!store || typeof store.getItem !== 'function') {
+    return {token: '', gistId: '', user: ''};
+  }
+  try {
+    return {
+      token: String(store.getItem(GIST_TOKEN_KEY) || '').trim(),
+      gistId: String(store.getItem(GIST_ID_KEY) || '').trim(),
+      user: String(store.getItem(GIST_USER_KEY) || '').trim(),
+    };
+  } catch {
+    return {token: '', gistId: '', user: ''};
+  }
+}
+
+function saveCloudConfig({token, gistId, user} = {}, storage) {
+  const store = storage || defaultStorage();
+  if (!store || typeof store.setItem !== 'function') return false;
+  try {
+    if (typeof token === 'string') {
+      const clean = token.trim();
+      if (clean) store.setItem(GIST_TOKEN_KEY, clean);
+      else store.removeItem?.(GIST_TOKEN_KEY);
+    }
+    if (typeof gistId === 'string') {
+      const clean = gistId.trim();
+      if (clean) store.setItem(GIST_ID_KEY, clean);
+      else store.removeItem?.(GIST_ID_KEY);
+    }
+    if (typeof user === 'string') {
+      const clean = user.trim();
+      if (clean) store.setItem(GIST_USER_KEY, clean);
+      else store.removeItem?.(GIST_USER_KEY);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function clearCloudConfig(storage) {
+  const store = storage || defaultStorage();
+  if (!store || typeof store.removeItem !== 'function') return false;
+  try {
+    store.removeItem(GIST_TOKEN_KEY);
+    store.removeItem(GIST_ID_KEY);
+    store.removeItem(GIST_USER_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function loadLocalUpdatedAt(code, storage) {
+  const store = storage || defaultStorage();
+  if (!store || typeof store.getItem !== 'function') return 0;
+  try {
+    const raw = store.getItem(accountMetaKey(code));
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw);
+    const ts = Number(parsed?.updatedAt);
+    return Number.isFinite(ts) && ts > 0 ? ts : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveLocalUpdatedAt(code, ts, storage) {
+  const store = storage || defaultStorage();
+  if (!store || typeof store.setItem !== 'function') return false;
+  const cleanTs = Number.isFinite(Number(ts)) && Number(ts) > 0 ? Math.floor(Number(ts)) : Date.now();
+  try {
+    store.setItem(accountMetaKey(code), JSON.stringify({updatedAt: cleanTs}));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isLikelyGitHubToken(raw) {
+  if (typeof raw !== 'string') return false;
+  const s = raw.trim();
+  if (s.length < 16 || s.length > 256) return false;
+  if (/\s/.test(s)) return false;
+  return /^[A-Za-z0-9_.-]+$/.test(s);
+}
+
+/**
+ * Builds a private pairing link for your own second device.
+ * The token is placed strictly in `#hash` so it is never sent to any HTTP server.
+ */
+function buildCloudPairingUrl(baseHref, token, code) {
+  const cleanToken = String(token || '').trim();
+  if (!cleanToken) return '';
+  const norm = normalizeCode(code);
+  const hash = `#ghsync=${encodeURIComponent(cleanToken)}`;
+  try {
+    const url = new URL(baseHref || 'https://chuqonu.github.io/fencefall/');
+    url.search = '';
+    url.hash = '';
+    if (norm) url.searchParams.set('code', norm);
+    return `${url.toString()}${hash}`;
+  } catch {
+    const qs = norm ? `?code=${encodeURIComponent(norm)}` : '';
+    return `https://chuqonu.github.io/fencefall/${qs}${hash}`;
+  }
+}
+
+/**
+ * Parses either a raw GitHub token (`ghp_...` / `github_pat_...`)
+ * or a pairing URL (`https://.../?code=CHUQONU#ghsync=ghp_...`).
+ */
+function parseCloudPairingInput(raw) {
+  if (typeof raw !== 'string') return {ok: false, reason: 'cloudInvalidToken'};
+  const trimmed = raw.trim();
+  if (!trimmed) return {ok: false, reason: 'cloudInvalidToken'};
+
+  if (trimmed.includes('#ghsync=') || /^https?:\/\//i.test(trimmed)) {
+    try {
+      const url = /^https?:\/\//i.test(trimmed)
+        ? new URL(trimmed)
+        : new URL(`https://fencefall.local/${trimmed.startsWith('#') ? trimmed : `#${trimmed}`}`);
+      const hashStr = (url.hash || '').replace(/^#/, '');
+      const hashParams = new URLSearchParams(hashStr);
+      const token = (hashParams.get('ghsync') || '').trim();
+      const code = normalizeCode(url.searchParams.get('code') || hashParams.get('code') || '');
+      if (isLikelyGitHubToken(token)) {
+        return {ok: true, token, code};
+      }
+      return {ok: false, reason: 'cloudInvalidToken'};
+    } catch {
+      return {ok: false, reason: 'cloudInvalidToken'};
+    }
+  }
+
+  if (isLikelyGitHubToken(trimmed)) {
+    return {ok: true, token: trimmed, code: null};
+  }
+  return {ok: false, reason: 'cloudInvalidToken'};
+}
+
+function sanitizeProfileForCloud(profile, code) {
+  const compact = JSON.parse(JSON.stringify(profile || {}));
+  if (Array.isArray(compact.settledRuns) && compact.settledRuns.length > MAX_SETTLED_RUNS_CLOUD) {
+    compact.settledRuns = compact.settledRuns.slice(-MAX_SETTLED_RUNS_CLOUD);
+  }
+  compact.settlementLedger = {};
+  const norm = normalizeCode(code);
+  if (norm) compact.accountCode = norm;
+  else delete compact.accountCode;
+  return compact;
+}
+
+async function ghRequest(path, {token, method = 'GET', body = null, fetchImpl = null} = {}) {
+  const fetcher = fetchImpl || globalThis.fetch;
+  if (typeof fetcher !== 'function') {
+    return {ok: false, status: 0, reason: 'cloudNetworkError'};
+  }
+  const cleanToken = String(token || '').trim();
+  if (!cleanToken) return {ok: false, status: 0, reason: 'cloudInvalidToken'};
+
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${cleanToken}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+  const init = {method, headers, cache: 'no-store'};
+  if (body != null) {
+    headers['Content-Type'] = 'application/json';
+    init.body = typeof body === 'string' ? body : JSON.stringify(body);
+  }
+
+  let res;
+  try {
+    res = await fetcher(`${GIST_API_BASE}${path}`, init);
+  } catch {
+    return {ok: false, status: 0, reason: 'cloudNetworkError'};
+  }
+
+  let data = null;
+  try {
+    data = await res.json();
+  } catch { /* empty body */ }
+
+  if (res.status === 401 || res.status === 403) {
+    return {ok: false, status: res.status, reason: 'cloudAuthFailed', data};
+  }
+  if (res.status === 404) {
+    return {ok: false, status: 404, reason: 'cloudNotFound', data};
+  }
+  if (!res.ok) {
+    return {ok: false, status: res.status, reason: 'cloudApiError', data};
+  }
+  return {ok: true, status: res.status, data};
+}
+
+async function verifyAndFindOrCreateGist({token, gistId = '', fetchImpl = null} = {}) {
+  // 1. Fast path: try cached gistId directly
+  if (gistId) {
+    const direct = await ghRequest(`/gists/${encodeURIComponent(gistId)}`, {token, fetchImpl});
+    if (direct.ok && direct.data?.id) {
+      return {
+        ok: true,
+        gist: direct.data,
+        gistId: direct.data.id,
+        user: direct.data.owner?.login || '',
+      };
+    }
+    if (direct.reason === 'cloudAuthFailed' || direct.reason === 'cloudNetworkError') {
+      return direct;
+    }
+  }
+
+  // 2. Discover existing Fencefall Cloud Save Gist on this GitHub account
+  const listRes = await ghRequest('/gists?per_page=100', {token, fetchImpl});
+  if (!listRes.ok) return listRes;
+
+  const list = Array.isArray(listRes.data) ? listRes.data : [];
+  const found = list.find((g) => (
+    g && typeof g.description === 'string' && g.description.startsWith(GIST_DESCRIPTION_PREFIX)
+  ));
+  if (found && found.id) {
+    // List endpoint omits file contents; fetch full Gist payload
+    const full = await ghRequest(`/gists/${encodeURIComponent(found.id)}`, {token, fetchImpl});
+    if (!full.ok) return full;
+    return {
+      ok: true,
+      gist: full.data,
+      gistId: full.data.id,
+      user: full.data.owner?.login || found.owner?.login || '',
+    };
+  }
+
+  // 3. First-time setup: create a brand-new Secret (private) Gist
+  const created = await ghRequest('/gists', {
+    token,
+    method: 'POST',
+    fetchImpl,
+    body: {
+      description: GIST_DESCRIPTION,
+      public: false,
+      files: {
+        'fencefall-meta.json': {
+          content: JSON.stringify({app: 'fencefall', format: CLOUD_FORMAT, createdAt: Date.now()}, null, 2),
+        },
+      },
+    },
+  });
+  if (!created.ok) return created;
+  return {
+    ok: true,
+    gist: created.data,
+    gistId: created.data.id,
+    user: created.data.owner?.login || '',
+  };
+}
+
+async function readRemoteAccount(gist, code, {fetchImpl = null} = {}) {
+  const fileName = gistFileName(code);
+  const file = gist?.files?.[fileName];
+  if (!file) return null;
+
+  let raw = typeof file.content === 'string' ? file.content : '';
+  if (file.truncated && file.raw_url) {
+    const fetcher = fetchImpl || globalThis.fetch;
+    if (typeof fetcher === 'function') {
+      try {
+        const res = await fetcher(file.raw_url, {cache: 'no-store'});
+        if (res.ok) raw = await res.text();
+      } catch { /* fall back to inline content */ }
+    }
+  }
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !parsed.profile || typeof parsed.profile !== 'object') {
+      return null;
+    }
+    const updatedAt = Number(parsed.updatedAt) || 0;
+    return {
+      code: cloudAccountTag(code),
+      updatedAt,
+      profile: parsed.profile,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function pushAccountToGist({token, gistId, code, profile, updatedAt, fetchImpl = null}) {
+  const ts = Number.isFinite(Number(updatedAt)) && Number(updatedAt) > 0 ? Math.floor(Number(updatedAt)) : Date.now();
+  const payload = {
+    format: CLOUD_FORMAT,
+    code: cloudAccountTag(code),
+    updatedAt: ts,
+    profile: sanitizeProfileForCloud(profile, code),
+  };
+  const patched = await ghRequest(`/gists/${encodeURIComponent(gistId)}`, {
+    token,
+    method: 'PATCH',
+    fetchImpl,
+    body: {
+      description: GIST_DESCRIPTION,
+      files: {
+        [gistFileName(code)]: {
+          content: JSON.stringify(payload),
+        },
+      },
+    },
+  });
+  if (!patched.ok) return patched;
+  return {
+    ok: true,
+    gistId: patched.data?.id || gistId,
+    user: patched.data?.owner?.login || '',
+    updatedAt: ts,
+  };
+}
+
+/**
+ * Bidirectional sync for the active login code against the user's Secret GitHub Gist.
+ *
+ * mode:
+ * - 'auto': newer updatedAt wins; if local was never saved (localUpdatedAt === 0) and
+ *           remote exists, always pulls remote; if remote doesn't exist, pushes local.
+ * - 'push': force-upload local profile to cloud with updatedAt > remote.updatedAt.
+ * - 'pull': force-download remote profile from cloud.
+ */
+async function syncWithGist({
+  token,
+  gistId = '',
+  code,
+  profile,
+  localUpdatedAt = 0,
+  mode = 'auto',
+  fetchImpl = null,
+} = {}) {
+  const located = await verifyAndFindOrCreateGist({token, gistId, fetchImpl});
+  if (!located.ok) return located;
+
+  const {gist, gistId: resolvedId, user} = located;
+  const remote = await readRemoteAccount(gist, code, {fetchImpl});
+  const remoteTs = remote?.updatedAt || 0;
+  const localTs = Number.isFinite(Number(localUpdatedAt)) && Number(localUpdatedAt) > 0
+    ? Math.floor(Number(localUpdatedAt))
+    : 0;
+
+  if (mode === 'pull') {
+    if (!remote) {
+      return {ok: false, reason: 'cloudNoRemoteSave', gistId: resolvedId, user};
+    }
+    return {
+      ok: true,
+      direction: 'pulled',
+      remoteProfile: remote.profile,
+      updatedAt: remoteTs || Date.now(),
+      gistId: resolvedId,
+      user,
+    };
+  }
+
+  if (mode === 'push') {
+    const nextTs = Math.max(Date.now(), remoteTs + 1, localTs);
+    const pushed = await pushAccountToGist({
+      token,
+      gistId: resolvedId,
+      code,
+      profile,
+      updatedAt: nextTs,
+      fetchImpl,
+    });
+    if (!pushed.ok) return pushed;
+    return {
+      ok: true,
+      direction: 'pushed',
+      updatedAt: pushed.updatedAt,
+      gistId: pushed.gistId,
+      user: pushed.user || user,
+    };
+  }
+
+  // mode === 'auto'
+  if (remote && (remoteTs > localTs || (localTs === 0 && remoteTs > 0))) {
+    return {
+      ok: true,
+      direction: 'pulled',
+      remoteProfile: remote.profile,
+      updatedAt: remoteTs,
+      gistId: resolvedId,
+      user,
+    };
+  }
+
+  if (!remote || localTs > remoteTs) {
+    const nextTs = localTs > 0 ? Math.max(localTs, remoteTs + 1) : Date.now();
+    const pushed = await pushAccountToGist({
+      token,
+      gistId: resolvedId,
+      code,
+      profile,
+      updatedAt: nextTs,
+      fetchImpl,
+    });
+    if (!pushed.ok) return pushed;
+    return {
+      ok: true,
+      direction: 'pushed',
+      updatedAt: pushed.updatedAt,
+      gistId: pushed.gistId,
+      user: pushed.user || user,
+    };
+  }
+
+  return {
+    ok: true,
+    direction: 'noop',
+    updatedAt: remoteTs,
+    gistId: resolvedId,
+    user,
+  };
+}
 
 };
 __ff_factories["src/data/enemies.js"] = function(__ff_exports, __ff_load) {
@@ -10939,6 +11752,34 @@ const ROWS = [
   ['vipMatsToppedUp', 'All coins, keys, manuals, blueprints & stones topped up!', '已补满金币、钥匙、手册、图纸与锻造材料！'],
   ['vipStagesUnlocked', 'All 200 stages & Commander Lv.60 unlocked!', '已解锁全部 200 关并提升至指挥官 Lv.60！'],
   ['vipProgressReset', 'Reset to Stage 1 fresh test save (Unlimited Diamonds kept).', '已重置回第 1 关初始测试存档（保留无限钻石）。'],
+  ['cloudTitle', 'GitHub Gist Cloud Auto-Sync (Free)', 'GitHub Gist 自动云同步（免费私密）'],
+  ['cloudHint', 'Auto-syncs PC & Phone saves into your private GitHub Gist.', '绑定后手机与电脑登录同一账号自动云同步，存档保存在你的私密 Gist 中。'],
+  ['cloudCreateToken', '1. Create Free GitHub Token (gist only) ↗', '1. 点此生成 GitHub Token（已自动勾选 gist）↗'],
+  ['cloudTokenPlaceholder', '2. Paste ghp_... token or pairing link', '2. 粘贴 ghp_... Token 或配对链接'],
+  ['cloudConnectBtn', 'Connect Cloud', '连接云同步'],
+  ['cloudConnectedAs', 'Cloud Sync · @{user}', '云同步已连 · @{user}'],
+  ['cloudConnected', 'Cloud Sync Active', '云同步已开启'],
+  ['cloudStatusSyncing', 'Syncing...', '同步中...'],
+  ['cloudStatusSynced', 'Synced {time}', '已同步 {time}'],
+  ['cloudStatusError', 'Sync Retry Needed', '云同步待重试'],
+  ['cloudSyncNow', 'Sync Now', '立即同步'],
+  ['cloudPairDevice', 'Copy 1-Tap Device Pairing Link', '复制另一台设备配对链接'],
+  ['cloudPairHint', 'Private link for your own second device (token is in #hash and auto-erased on open).', '仅发给自己另一台设备打开即可免输配对（密钥在 # 后，打开自动清除网址）。'],
+  ['cloudPairCopied', 'Device pairing link copied! Open it on your phone/PC to auto-connect.', '配对链接已复制！在手机/电脑打开即可自动绑定云同步！'],
+  ['cloudDisconnect', 'Disconnect', '断开云同步'],
+  ['cloudForcePush', 'Upload Local', '本机覆盖云端'],
+  ['cloudForcePull', 'Download Cloud', '云端覆盖本机'],
+  ['cloudConnectedMsg', 'GitHub Gist Cloud Sync connected!', 'GitHub Gist 自动云同步已开启！'],
+  ['cloudPulledMsg', 'Latest cloud progress synced to this device!', '已从云端拉取最新进度！'],
+  ['cloudPushedMsg', 'Progress uploaded to your private GitHub Gist!', '进度已上传至你的私密 GitHub Gist！'],
+  ['cloudUpToDateMsg', 'Already up to date with cloud.', '本机与云端已是最新一致。'],
+  ['cloudDisconnectedMsg', 'Cloud sync disconnected (local saves kept).', '已断开云同步（本地存档仍保留）。'],
+  ['cloudInvalidToken', 'Paste a valid GitHub Token (ghp_...) or pairing link.', '请粘贴有效的 GitHub Token（ghp_...）或配对链接。'],
+  ['cloudAuthFailed', 'GitHub Token rejected — make sure "gist" scope is checked.', 'GitHub Token 无效或缺少 gist 权限，请重新生成并勾选 gist。'],
+  ['cloudNetworkError', 'Cannot reach GitHub right now (offline or blocked).', '暂时无法连接 GitHub，请检查网络后重试。'],
+  ['cloudApiError', 'GitHub Gist sync error. Try again shortly.', 'GitHub Gist 接口返回异常，请稍后重试。'],
+  ['cloudNoRemoteSave', 'No cloud save exists yet for this code.', '云端还没有该账号的存档。'],
+  ['cloudNotConnected', 'Connect GitHub Gist cloud sync first.', '请先连接 GitHub Gist 云同步。'],
   ['error', 'Action could not be completed.', '操作未能完成。'],
 ];
 
@@ -33223,6 +34064,7 @@ const UI_PATHS = {
   trash: 'M6 7h12l-1 13H7L6 7zm3-3h6l1 2H8l1-2z',
   user: 'M12 12a4.5 4.5 0 1 0-4.5-4.5A4.5 4.5 0 0 0 12 12zm0 2.2c-4.2 0-7.6 2.1-7.6 4.8V21h15.2v-2c0-2.7-3.4-4.8-7.6-4.8z',
   sync: 'M12 4V1L8 5l4 4V6a6 6 0 0 1 6 6c0 1-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12a8 8 0 0 0-8-8zm-6 8c0-1 .25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12a8 8 0 0 0 8 8v3l4-4-4-4v3a6 6 0 0 1-6-6z',
+  cloud: 'M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z',
 };
 
 const CURRENCY_TO_NAV = Object.freeze({
@@ -33493,6 +34335,7 @@ const __ff_m4 = __ff_load("src/data/meta-catalog.js");
 const __ff_m5 = __ff_load("src/systems/progression.js");
 const __ff_m6 = __ff_load("src/i18n.js");
 const __ff_m7 = __ff_load("src/ui/icons.js");
+const __ff_m8 = __ff_load("src/cloud-sync.js");
 const ACTIVE_SKILL_IDS = __ff_m0["ACTIVE_SKILL_IDS"];
 const CONTRACT_VERSION = __ff_m0["CONTRACT_VERSION"];
 const GEAR_SLOTS = __ff_m0["GEAR_SLOTS"];
@@ -33563,6 +34406,7 @@ const currencyIcon = __ff_m7["currencyIcon"];
 const navIcon = __ff_m7["navIcon"];
 const settlementCrestSvg = __ff_m7["settlementCrestSvg"];
 const stageDioramaSvg = __ff_m7["stageDioramaSvg"];
+const GITHUB_TOKEN_CREATE_URL = __ff_m8["GITHUB_TOKEN_CREATE_URL"];
 /**
  * Fencefall v6 (1:1 《向僵尸开炮》) — Meta-Progression Screens & Post-Battle Settlement.
  *
@@ -33581,6 +34425,7 @@ const stageDioramaSvg = __ff_m7["stageDioramaSvg"];
  * 6. Post-Battle Settlement (`results`): 1★–3★ Victory or Fail-safe Defeat Loot, Multi-Currency +
  *    Gear/Gem Drop Showcase, Sorted Skill Damage Breakdown Horizontal Bar Chart, Direct CTAs.
  */
+
 
 
 
@@ -33612,6 +34457,8 @@ const local = {
   accountOpen: false,
   codeInput: '',
   syncLink: '',
+  cloudTokenInput: '',
+  cloudPairLink: '',
   exportText: '',
   importText: '',
   flash: null,
@@ -33733,9 +34580,22 @@ function renderEnemyIntelTags(ctx, enemyDef) {
 // =========================================================================
 // 0. PASSWORDLESS CODE LOGIN + VIP UNLIMITED DIAMONDS + CROSS-DEVICE SYNC
 // =========================================================================
+function formatSyncClock(ts) {
+  if (!ts) return '';
+  try {
+    const d = new Date(ts);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
+  } catch {
+    return '';
+  }
+}
+
 function accountCard(ctx, {alwaysOpen = false} = {}) {
   const {doc, api, lang, profile} = ctx;
   const acct = api?.getAccount?.() || {code: profile?.accountCode || null, vip: profile?.unlimitedDiamonds === true, recentCodes: []};
+  const cloud = api?.getCloudSync?.() || acct.cloud || {connected: false, status: 'off', user: '', lastSyncAt: 0, error: ''};
   const code = acct.code || null;
   const isVip = acct.vip === true || profile?.unlimitedDiamonds === true;
   const recent = Array.isArray(acct.recentCodes) ? acct.recentCodes : [];
@@ -33745,6 +34605,28 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
     className: `m-card m-account-card${isVip ? ' is-vip' : ''}`,
     'data-testid': 'account-card',
   });
+
+  const handleCloudPromise = (promise, connectedJustNow = false) => {
+    if (!promise || typeof promise.then !== 'function') return;
+    promise.then((r) => {
+      if (r?.ok) {
+        if (r.direction === 'pulled') {
+          local.stageNum = null;
+          local.chapterIdx = null;
+          local.lastSyncedSelected = null;
+          setFlash(ctx, 'ok', 'cloudPulledMsg');
+        } else if (r.direction === 'pushed') {
+          setFlash(ctx, 'ok', connectedJustNow ? 'cloudConnectedMsg' : 'cloudPushedMsg');
+        } else {
+          setFlash(ctx, 'ok', connectedJustNow ? 'cloudConnectedMsg' : 'cloudUpToDateMsg');
+        }
+      } else {
+        setFlash(ctx, 'warn', r?.reason || 'cloudApiError');
+      }
+    }).catch(() => {
+      setFlash(ctx, 'warn', 'cloudNetworkError');
+    });
+  };
 
   const submitCode = (raw) => {
     const val = String(raw || '').trim();
@@ -33756,10 +34638,15 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
     if (res?.ok) {
       local.codeInput = '';
       local.syncLink = '';
+      local.cloudPairLink = '';
       local.stageNum = null;
       local.chapterIdx = null;
       local.lastSyncedSelected = null;
       local.accountOpen = false;
+      if (res.cloud && res.promise) {
+        handleCloudPromise(res.promise, true);
+        return;
+      }
       const shownCode = res.code || tr(api, lang, 'guestMode');
       if (res.synced) setFlash(ctx, 'ok', 'syncRestored', {code: shownCode});
       else if (res.vip) setFlash(ctx, 'ok', 'loggedInVip', {code: shownCode});
@@ -33768,6 +34655,14 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
       setFlash(ctx, 'warn', res?.reason || 'invalidCode');
     }
   };
+
+  const cloudChipLabel = cloud.status === 'syncing'
+    ? tr(api, lang, 'cloudStatusSyncing')
+    : cloud.status === 'error'
+      ? tr(api, lang, 'cloudStatusError')
+      : cloud.lastSyncAt
+        ? tr(api, lang, 'cloudStatusSynced', {time: formatSyncClock(cloud.lastSyncAt)})
+        : tr(api, lang, 'cloudConnected');
 
   // Slim header row
   const head = h(doc, 'div', {className: 'm-account-head'});
@@ -33784,6 +34679,15 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
       isVip
         ? h(doc, 'span', {className: 'm-vip-badge', 'data-testid': 'account-vip-badge', text: tr(api, lang, 'vipUnlimited')})
         : h(doc, 'span', {className: 'm-account-sub', text: tr(api, lang, 'accountTitle')}),
+      cloud.connected
+        ? h(doc, 'span', {
+            className: `m-cloud-pill is-${cloud.status || 'idle'}`,
+            'data-testid': 'account-cloud-badge',
+          }, [
+            navIcon(doc, 'cloud', 11),
+            h(doc, 'span', {text: cloudChipLabel}),
+          ])
+        : null,
     ]),
   ]);
 
@@ -33838,7 +34742,7 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
 
   if (!expanded) return card;
 
-  // Full Expanded Drawer: Code Switch + Recent Chips + 1-Tap Cross-Device Sync Link + VIP Tools
+  // Full Expanded Drawer: Code Switch + Recent Chips + GitHub Gist Auto Cloud Sync + 1-Tap Sync Link + VIP Tools
   const body = h(doc, 'div', {className: 'm-account-body', 'data-testid': 'account-drawer'});
 
   const formRow = h(doc, 'div', {className: 'm-account-row'});
@@ -33892,6 +34796,7 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
         const res = act(ctx, 'logoutAccount');
         if (res?.ok) {
           local.syncLink = '';
+          local.cloudPairLink = '';
           local.stageNum = null;
           local.chapterIdx = null;
           local.lastSyncedSelected = null;
@@ -33903,7 +34808,161 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
     body.append(chips);
   }
 
-  // 1-Tap Cross-Device Sync Link
+  // --- GitHub Gist Automatic Multi-Device Cloud Sync (Free & Private) ---
+  const cloudBox = h(doc, 'div', {
+    className: `m-cloud-box${cloud.connected ? ' is-connected' : ''}`,
+    'data-testid': 'cloud-sync-box',
+  });
+  const cloudHead = h(doc, 'div', {className: 'm-cloud-head'}, [
+    h(doc, 'span', {className: 'm-cloud-title'}, [
+      navIcon(doc, 'cloud', 14),
+      h(doc, 'strong', {
+        text: cloud.connected
+          ? (cloud.user ? tr(api, lang, 'cloudConnectedAs', {user: cloud.user}) : tr(api, lang, 'cloudConnected'))
+          : tr(api, lang, 'cloudTitle'),
+      }),
+    ]),
+    cloud.connected
+      ? h(doc, 'span', {className: `m-cloud-pill is-${cloud.status || 'idle'}`, text: cloudChipLabel})
+      : null,
+  ]);
+  cloudBox.append(cloudHead);
+
+  if (!cloud.connected) {
+    cloudBox.append(
+      h(doc, 'p', {className: 'm-cloud-hint', text: tr(api, lang, 'cloudHint')}),
+      h(doc, 'a', {
+        className: 'm-cloud-token-link',
+        href: GITHUB_TOKEN_CREATE_URL,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        'data-testid': 'link-create-gh-token',
+        text: tr(api, lang, 'cloudCreateToken'),
+      })
+    );
+    const submitCloud = (raw) => {
+      const val = String(raw || '').trim();
+      const res = act(ctx, 'cloudConnect', {token: val});
+      if (res?.ok) {
+        local.cloudTokenInput = '';
+        local.cloudPairLink = '';
+        handleCloudPromise(res.promise, true);
+      } else {
+        setFlash(ctx, 'warn', res?.reason || 'cloudInvalidToken');
+      }
+    };
+    const tokRow = h(doc, 'div', {className: 'm-account-row'});
+    const tokInp = h(doc, 'input', {
+      type: 'password',
+      className: 'm-code-input m-cloud-input',
+      'data-testid': 'input-cloud-token',
+      placeholder: tr(api, lang, 'cloudTokenPlaceholder'),
+      value: local.cloudTokenInput,
+      autocomplete: 'off',
+      spellcheck: 'false',
+    });
+    tokInp.addEventListener('input', (e) => { local.cloudTokenInput = e.target.value; });
+    tokInp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitCloud(tokInp.value);
+      }
+    });
+    const connBtn = btn(ctx, {
+      testid: 'btn-cloud-connect',
+      className: 'm-code-submit btn-emerald',
+      label: tr(api, lang, 'cloudConnectBtn'),
+    });
+    connBtn.addEventListener('click', () => submitCloud(tokInp.value));
+    tokRow.append(tokInp, connBtn);
+    cloudBox.append(tokRow);
+  } else {
+    if (cloud.status === 'error' && cloud.error) {
+      cloudBox.append(h(doc, 'p', {className: 'm-cloud-err', text: tr(api, lang, cloud.error)}));
+    }
+    const actRow = h(doc, 'div', {className: 'm-row-2'});
+    const nowBtn = btn(ctx, {
+      testid: 'btn-cloud-sync-now',
+      className: 'm-cloud-btn btn-emerald',
+      disabled: cloud.status === 'syncing',
+    }, [navIcon(doc, 'sync', 14), h(doc, 'span', {text: tr(api, lang, 'cloudSyncNow')})]);
+    nowBtn.addEventListener('click', () => {
+      const res = act(ctx, 'cloudSyncNow');
+      if (res?.ok) handleCloudPromise(res.promise, false);
+    });
+    const discBtn = btn(ctx, {
+      testid: 'btn-cloud-disconnect',
+      className: 'm-cloud-btn is-muted',
+      label: tr(api, lang, 'cloudDisconnect'),
+    });
+    discBtn.addEventListener('click', () => {
+      const res = act(ctx, 'cloudDisconnect');
+      if (res?.ok) {
+        local.cloudPairLink = '';
+        setFlash(ctx, 'ok', 'cloudDisconnectedMsg');
+      }
+    });
+    actRow.append(nowBtn, discBtn);
+    cloudBox.append(actRow);
+
+    const pairBtn = btn(ctx, {
+      testid: 'btn-cloud-pair-link',
+      className: 'm-full-btn m-sync-btn',
+    }, [navIcon(doc, 'cloud', 14), h(doc, 'span', {text: tr(api, lang, 'cloudPairDevice')})]);
+    pairBtn.addEventListener('click', () => {
+      const res = act(ctx, 'getCloudPairingLink');
+      if (res?.ok && res.url) {
+        local.cloudPairLink = res.url;
+        setFlash(ctx, 'ok', 'cloudPairCopied');
+        if (globalThis.navigator?.clipboard?.writeText) {
+          globalThis.navigator.clipboard.writeText(res.url).catch(() => {});
+        }
+      }
+    });
+    cloudBox.append(pairBtn);
+
+    if (local.cloudPairLink) {
+      const pairOut = h(doc, 'input', {
+        type: 'text',
+        className: 'm-sync-url',
+        'data-testid': 'cloud-pair-output',
+        readonly: 'true',
+        value: local.cloudPairLink,
+      });
+      pairOut.addEventListener('click', () => { try { pairOut.select(); } catch { /* ignore */ } });
+      cloudBox.append(
+        pairOut,
+        h(doc, 'p', {className: 'm-cloud-hint', text: tr(api, lang, 'cloudPairHint')})
+      );
+    }
+
+    const forceRow = h(doc, 'div', {className: 'm-row-2'});
+    const pushBtn = btn(ctx, {
+      testid: 'btn-cloud-force-push',
+      className: 'm-mini-btn',
+      label: tr(api, lang, 'cloudForcePush'),
+      disabled: cloud.status === 'syncing',
+    });
+    pushBtn.addEventListener('click', () => {
+      const res = act(ctx, 'cloudForcePush');
+      if (res?.ok) handleCloudPromise(res.promise, false);
+    });
+    const pullBtn = btn(ctx, {
+      testid: 'btn-cloud-force-pull',
+      className: 'm-mini-btn',
+      label: tr(api, lang, 'cloudForcePull'),
+      disabled: cloud.status === 'syncing',
+    });
+    pullBtn.addEventListener('click', () => {
+      const res = act(ctx, 'cloudForcePull');
+      if (res?.ok) handleCloudPromise(res.promise, false);
+    });
+    forceRow.append(pushBtn, pullBtn);
+    cloudBox.append(forceRow);
+  }
+  body.append(cloudBox);
+
+  // 1-Tap Offline Cross-Device Sync Link (no token needed)
   const syncBtn = btn(ctx, {
     testid: 'btn-copy-sync-link',
     className: 'm-full-btn m-sync-btn',

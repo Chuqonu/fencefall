@@ -4,6 +4,7 @@
     "src/account.js",
     "src/audio.js",
     "src/boot.js",
+    "src/cloud-sync.js",
     "src/data/enemies.js",
     "src/data/expeditions.js",
     "src/data/meta-catalog.js",
@@ -45,8 +46,8 @@
     "css": "dist/static/assets/app.css"
   },
   "bytes": {
-    "standalone": 1425186,
-    "script": 1343781,
-    "css": 80681
+    "standalone": 1464026,
+    "script": 1380485,
+    "css": 82817
   }
 }

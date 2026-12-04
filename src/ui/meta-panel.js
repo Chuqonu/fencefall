@@ -95,6 +95,7 @@ import {
   t as translate,
 } from '../i18n.js';
 import {bastionWallSvg, catalogIcon, currencyIcon, navIcon, settlementCrestSvg, stageDioramaSvg} from './icons.js';
+import {GITHUB_TOKEN_CREATE_URL} from '../cloud-sync.js';
 
 const SCREENS = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
 
@@ -118,6 +119,8 @@ const local = {
   accountOpen: false,
   codeInput: '',
   syncLink: '',
+  cloudTokenInput: '',
+  cloudPairLink: '',
   exportText: '',
   importText: '',
   flash: null,
@@ -239,9 +242,22 @@ function renderEnemyIntelTags(ctx, enemyDef) {
 // =========================================================================
 // 0. PASSWORDLESS CODE LOGIN + VIP UNLIMITED DIAMONDS + CROSS-DEVICE SYNC
 // =========================================================================
+function formatSyncClock(ts) {
+  if (!ts) return '';
+  try {
+    const d = new Date(ts);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
+  } catch {
+    return '';
+  }
+}
+
 function accountCard(ctx, {alwaysOpen = false} = {}) {
   const {doc, api, lang, profile} = ctx;
   const acct = api?.getAccount?.() || {code: profile?.accountCode || null, vip: profile?.unlimitedDiamonds === true, recentCodes: []};
+  const cloud = api?.getCloudSync?.() || acct.cloud || {connected: false, status: 'off', user: '', lastSyncAt: 0, error: ''};
   const code = acct.code || null;
   const isVip = acct.vip === true || profile?.unlimitedDiamonds === true;
   const recent = Array.isArray(acct.recentCodes) ? acct.recentCodes : [];
@@ -251,6 +267,28 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
     className: `m-card m-account-card${isVip ? ' is-vip' : ''}`,
     'data-testid': 'account-card',
   });
+
+  const handleCloudPromise = (promise, connectedJustNow = false) => {
+    if (!promise || typeof promise.then !== 'function') return;
+    promise.then((r) => {
+      if (r?.ok) {
+        if (r.direction === 'pulled') {
+          local.stageNum = null;
+          local.chapterIdx = null;
+          local.lastSyncedSelected = null;
+          setFlash(ctx, 'ok', 'cloudPulledMsg');
+        } else if (r.direction === 'pushed') {
+          setFlash(ctx, 'ok', connectedJustNow ? 'cloudConnectedMsg' : 'cloudPushedMsg');
+        } else {
+          setFlash(ctx, 'ok', connectedJustNow ? 'cloudConnectedMsg' : 'cloudUpToDateMsg');
+        }
+      } else {
+        setFlash(ctx, 'warn', r?.reason || 'cloudApiError');
+      }
+    }).catch(() => {
+      setFlash(ctx, 'warn', 'cloudNetworkError');
+    });
+  };
 
   const submitCode = (raw) => {
     const val = String(raw || '').trim();
@@ -262,10 +300,15 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
     if (res?.ok) {
       local.codeInput = '';
       local.syncLink = '';
+      local.cloudPairLink = '';
       local.stageNum = null;
       local.chapterIdx = null;
       local.lastSyncedSelected = null;
       local.accountOpen = false;
+      if (res.cloud && res.promise) {
+        handleCloudPromise(res.promise, true);
+        return;
+      }
       const shownCode = res.code || tr(api, lang, 'guestMode');
       if (res.synced) setFlash(ctx, 'ok', 'syncRestored', {code: shownCode});
       else if (res.vip) setFlash(ctx, 'ok', 'loggedInVip', {code: shownCode});
@@ -274,6 +317,14 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
       setFlash(ctx, 'warn', res?.reason || 'invalidCode');
     }
   };
+
+  const cloudChipLabel = cloud.status === 'syncing'
+    ? tr(api, lang, 'cloudStatusSyncing')
+    : cloud.status === 'error'
+      ? tr(api, lang, 'cloudStatusError')
+      : cloud.lastSyncAt
+        ? tr(api, lang, 'cloudStatusSynced', {time: formatSyncClock(cloud.lastSyncAt)})
+        : tr(api, lang, 'cloudConnected');
 
   // Slim header row
   const head = h(doc, 'div', {className: 'm-account-head'});
@@ -290,6 +341,15 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
       isVip
         ? h(doc, 'span', {className: 'm-vip-badge', 'data-testid': 'account-vip-badge', text: tr(api, lang, 'vipUnlimited')})
         : h(doc, 'span', {className: 'm-account-sub', text: tr(api, lang, 'accountTitle')}),
+      cloud.connected
+        ? h(doc, 'span', {
+            className: `m-cloud-pill is-${cloud.status || 'idle'}`,
+            'data-testid': 'account-cloud-badge',
+          }, [
+            navIcon(doc, 'cloud', 11),
+            h(doc, 'span', {text: cloudChipLabel}),
+          ])
+        : null,
     ]),
   ]);
 
@@ -344,7 +404,7 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
 
   if (!expanded) return card;
 
-  // Full Expanded Drawer: Code Switch + Recent Chips + 1-Tap Cross-Device Sync Link + VIP Tools
+  // Full Expanded Drawer: Code Switch + Recent Chips + GitHub Gist Auto Cloud Sync + 1-Tap Sync Link + VIP Tools
   const body = h(doc, 'div', {className: 'm-account-body', 'data-testid': 'account-drawer'});
 
   const formRow = h(doc, 'div', {className: 'm-account-row'});
@@ -398,6 +458,7 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
         const res = act(ctx, 'logoutAccount');
         if (res?.ok) {
           local.syncLink = '';
+          local.cloudPairLink = '';
           local.stageNum = null;
           local.chapterIdx = null;
           local.lastSyncedSelected = null;
@@ -409,7 +470,161 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
     body.append(chips);
   }
 
-  // 1-Tap Cross-Device Sync Link
+  // --- GitHub Gist Automatic Multi-Device Cloud Sync (Free & Private) ---
+  const cloudBox = h(doc, 'div', {
+    className: `m-cloud-box${cloud.connected ? ' is-connected' : ''}`,
+    'data-testid': 'cloud-sync-box',
+  });
+  const cloudHead = h(doc, 'div', {className: 'm-cloud-head'}, [
+    h(doc, 'span', {className: 'm-cloud-title'}, [
+      navIcon(doc, 'cloud', 14),
+      h(doc, 'strong', {
+        text: cloud.connected
+          ? (cloud.user ? tr(api, lang, 'cloudConnectedAs', {user: cloud.user}) : tr(api, lang, 'cloudConnected'))
+          : tr(api, lang, 'cloudTitle'),
+      }),
+    ]),
+    cloud.connected
+      ? h(doc, 'span', {className: `m-cloud-pill is-${cloud.status || 'idle'}`, text: cloudChipLabel})
+      : null,
+  ]);
+  cloudBox.append(cloudHead);
+
+  if (!cloud.connected) {
+    cloudBox.append(
+      h(doc, 'p', {className: 'm-cloud-hint', text: tr(api, lang, 'cloudHint')}),
+      h(doc, 'a', {
+        className: 'm-cloud-token-link',
+        href: GITHUB_TOKEN_CREATE_URL,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        'data-testid': 'link-create-gh-token',
+        text: tr(api, lang, 'cloudCreateToken'),
+      })
+    );
+    const submitCloud = (raw) => {
+      const val = String(raw || '').trim();
+      const res = act(ctx, 'cloudConnect', {token: val});
+      if (res?.ok) {
+        local.cloudTokenInput = '';
+        local.cloudPairLink = '';
+        handleCloudPromise(res.promise, true);
+      } else {
+        setFlash(ctx, 'warn', res?.reason || 'cloudInvalidToken');
+      }
+    };
+    const tokRow = h(doc, 'div', {className: 'm-account-row'});
+    const tokInp = h(doc, 'input', {
+      type: 'password',
+      className: 'm-code-input m-cloud-input',
+      'data-testid': 'input-cloud-token',
+      placeholder: tr(api, lang, 'cloudTokenPlaceholder'),
+      value: local.cloudTokenInput,
+      autocomplete: 'off',
+      spellcheck: 'false',
+    });
+    tokInp.addEventListener('input', (e) => { local.cloudTokenInput = e.target.value; });
+    tokInp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitCloud(tokInp.value);
+      }
+    });
+    const connBtn = btn(ctx, {
+      testid: 'btn-cloud-connect',
+      className: 'm-code-submit btn-emerald',
+      label: tr(api, lang, 'cloudConnectBtn'),
+    });
+    connBtn.addEventListener('click', () => submitCloud(tokInp.value));
+    tokRow.append(tokInp, connBtn);
+    cloudBox.append(tokRow);
+  } else {
+    if (cloud.status === 'error' && cloud.error) {
+      cloudBox.append(h(doc, 'p', {className: 'm-cloud-err', text: tr(api, lang, cloud.error)}));
+    }
+    const actRow = h(doc, 'div', {className: 'm-row-2'});
+    const nowBtn = btn(ctx, {
+      testid: 'btn-cloud-sync-now',
+      className: 'm-cloud-btn btn-emerald',
+      disabled: cloud.status === 'syncing',
+    }, [navIcon(doc, 'sync', 14), h(doc, 'span', {text: tr(api, lang, 'cloudSyncNow')})]);
+    nowBtn.addEventListener('click', () => {
+      const res = act(ctx, 'cloudSyncNow');
+      if (res?.ok) handleCloudPromise(res.promise, false);
+    });
+    const discBtn = btn(ctx, {
+      testid: 'btn-cloud-disconnect',
+      className: 'm-cloud-btn is-muted',
+      label: tr(api, lang, 'cloudDisconnect'),
+    });
+    discBtn.addEventListener('click', () => {
+      const res = act(ctx, 'cloudDisconnect');
+      if (res?.ok) {
+        local.cloudPairLink = '';
+        setFlash(ctx, 'ok', 'cloudDisconnectedMsg');
+      }
+    });
+    actRow.append(nowBtn, discBtn);
+    cloudBox.append(actRow);
+
+    const pairBtn = btn(ctx, {
+      testid: 'btn-cloud-pair-link',
+      className: 'm-full-btn m-sync-btn',
+    }, [navIcon(doc, 'cloud', 14), h(doc, 'span', {text: tr(api, lang, 'cloudPairDevice')})]);
+    pairBtn.addEventListener('click', () => {
+      const res = act(ctx, 'getCloudPairingLink');
+      if (res?.ok && res.url) {
+        local.cloudPairLink = res.url;
+        setFlash(ctx, 'ok', 'cloudPairCopied');
+        if (globalThis.navigator?.clipboard?.writeText) {
+          globalThis.navigator.clipboard.writeText(res.url).catch(() => {});
+        }
+      }
+    });
+    cloudBox.append(pairBtn);
+
+    if (local.cloudPairLink) {
+      const pairOut = h(doc, 'input', {
+        type: 'text',
+        className: 'm-sync-url',
+        'data-testid': 'cloud-pair-output',
+        readonly: 'true',
+        value: local.cloudPairLink,
+      });
+      pairOut.addEventListener('click', () => { try { pairOut.select(); } catch { /* ignore */ } });
+      cloudBox.append(
+        pairOut,
+        h(doc, 'p', {className: 'm-cloud-hint', text: tr(api, lang, 'cloudPairHint')})
+      );
+    }
+
+    const forceRow = h(doc, 'div', {className: 'm-row-2'});
+    const pushBtn = btn(ctx, {
+      testid: 'btn-cloud-force-push',
+      className: 'm-mini-btn',
+      label: tr(api, lang, 'cloudForcePush'),
+      disabled: cloud.status === 'syncing',
+    });
+    pushBtn.addEventListener('click', () => {
+      const res = act(ctx, 'cloudForcePush');
+      if (res?.ok) handleCloudPromise(res.promise, false);
+    });
+    const pullBtn = btn(ctx, {
+      testid: 'btn-cloud-force-pull',
+      className: 'm-mini-btn',
+      label: tr(api, lang, 'cloudForcePull'),
+      disabled: cloud.status === 'syncing',
+    });
+    pullBtn.addEventListener('click', () => {
+      const res = act(ctx, 'cloudForcePull');
+      if (res?.ok) handleCloudPromise(res.promise, false);
+    });
+    forceRow.append(pushBtn, pullBtn);
+    cloudBox.append(forceRow);
+  }
+  body.append(cloudBox);
+
+  // 1-Tap Offline Cross-Device Sync Link (no token needed)
   const syncBtn = btn(ctx, {
     testid: 'btn-copy-sync-link',
     className: 'm-full-btn m-sync-btn',
