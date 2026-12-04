@@ -102,7 +102,7 @@ function tierTagInfo(info, tr) {
 }
 
 // =========================================================================
-// 1. 3-PICK ROGUELIKE DRAFT MODAL
+// 1. 3-PICK ROGUELIKE DRAFT MODAL (ICONIC 3-COLUMN VERTICAL SKILL CARDS)
 // =========================================================================
 function renderDraft(state, lang, tr) {
   const doc = currentDoc;
@@ -119,13 +119,13 @@ function renderDraft(state, lang, tr) {
     'aria-label': isOpening ? tr('openingDropTitle') : tr('chooseOneOfThree'),
   });
 
-  const head = el('div', {class: 'ff-draft-head'});
-  const titleWrap = el('div', {class: 'ff-draft-title-wrap'}, [
+  // Centered Celebratory Level-Up Header
+  const head = el('div', {class: 'ff-draft-head'}, [
     el('span', {
       class: 'ff-draft-eyebrow',
       text: isOpening
         ? (lang === 'zh' ? '开局宝石空投' : 'OPENING GEM DROP')
-        : `Lv.${runLv} · ${tr('slotsCount', {cur: learned.length, max: MAX_ACTIVE_SKILLS})}`,
+        : `LV.${runLv} · ${tr('slotsCount', {cur: learned.length, max: MAX_ACTIVE_SKILLS})}`,
     }),
     el('h2', {
       class: 'ff-draft-title',
@@ -133,30 +133,19 @@ function renderDraft(state, lang, tr) {
       text: isOpening ? tr('openingDropTitle') : tr('chooseOneOfThree'),
     }),
   ]);
-
-  const rerollBtn = btn({
-    class: 'ff-reroll-btn',
-    'data-action': 'rerollDraft',
-    'data-testid': 'reroll-draft',
-    disabled: rerollsLeft <= 0,
-  }, [
-    navIcon(doc, 'reroll', 16),
-    el('span', {text: `${tr('reroll')} (${rerollsLeft})`}),
-  ]);
-  head.append(titleWrap, rerollBtn);
   modal.append(head);
 
-  // Compact Active Learned Skill Strip
+  // Compact Active Learned Skill Loadout Strip (1 Gun + 4 Active Slots)
   const slotBar = el('div', {class: 'ff-draft-slots'});
   slotBar.append(el('span', {class: 'ff-draft-slot-chip is-gun'}, [
-    catalogIcon(doc, 'gun', 20),
+    catalogIcon(doc, 'gun', 18),
     el('span', {text: loc(SKILLS.gun.shortName, lang)}),
   ]));
   for (let i = 0; i < MAX_ACTIVE_SKILLS; i += 1) {
     const sid = learned[i];
     if (sid && SKILLS[sid]) {
       slotBar.append(el('span', {class: 'ff-draft-slot-chip is-filled'}, [
-        catalogIcon(doc, sid, 20),
+        catalogIcon(doc, sid, 18),
         el('span', {text: loc(SKILLS[sid].shortName, lang)}),
       ]));
     } else {
@@ -165,6 +154,7 @@ function renderDraft(state, lang, tr) {
   }
   modal.append(slotBar);
 
+  // Iconic 3-Column Side-by-Side Vertical Skill Cards
   const options = Array.isArray(state.draft?.options) ? state.draft.options : [];
   const list = el('ol', {
     class: 'ff-draft-list',
@@ -176,59 +166,90 @@ function renderDraft(state, lang, tr) {
     const info = resolveCardOption(option, state);
     const tInfo = tierTagInfo(info, tr);
     const isTier3 = info.tier >= 3 || info.kind === 'evolution' || info.kind === 'combo';
-    const cardName = loc(info.card.name, lang) || info.id;
+    const rawName = loc(info.card.name, lang) || info.id;
+    const cardName = info.kind === 'learn'
+      ? rawName.replace(/^(学习[:：]\s*|Learn:\s*)/i, '')
+      : rawName;
     const cardDesc = loc(info.card.description, lang) || '';
     const rankLabel = info.kind === 'learn'
-      ? (lang === 'zh' ? '习得' : 'NEW')
+      ? (lang === 'zh' ? 'NEW' : 'NEW')
       : info.maxRank > 1
         ? `Lv.${info.curRank}→${info.nextRank}`
         : (isTier3 ? 'MAX' : 'Lv.1');
 
     const cardBtn = btn({
       class: `ff-choice is-tier-${info.tier} ${tInfo.cls}${isTier3 ? ' is-tier3-glow' : ''}`,
-      style: `--choice-accent:${info.skill.color || '#f2c864'}`,
+      style: `--choice-accent:${info.skill.color || '#f2c864'};--card-delay:${index * 75}ms`,
       'data-action': 'chooseDraft',
       'data-index': String(index),
       'data-card-id': info.id,
       'data-skill-id': info.skillId,
       'data-tier': String(info.tier),
       'data-testid': `draft-choice-${index}`,
-      'aria-label': `${cardName}. ${tInfo.label}. ${cardDesc}`,
+      'aria-label': `${rawName}. ${tInfo.label}. ${cardDesc}`,
     });
 
-    const iconWrap = el('span', {class: 'ff-choice-icon', 'aria-hidden': 'true'}, [
-      catalogIcon(doc, info.skillId, 46),
-      el('span', {class: `ff-choice-el is-el-${info.skill.damageType}`, text: tr(`elemShort.${info.skill.damageType}`)}),
+    // Top Tier Ribbon Banner
+    const ribbon = el('span', {class: `ff-choice-ribbon ${tInfo.cls}`}, [
+      el('span', {class: 'ff-choice-tag-txt', 'data-testid': `draft-choice-${index}-tag`, text: tInfo.label}),
+      el('span', {class: 'ff-choice-rank', text: rankLabel}),
     ]);
 
-    const metaBadges = [
-      el('span', {class: `ff-choice-tag ${tInfo.cls}`, 'data-testid': `draft-choice-${index}-tag`, text: tInfo.label}),
-      el('span', {class: 'ff-choice-rank', text: rankLabel}),
-    ];
+    // Centered Hero Skill Icon with Halo + Element Corner Badge
+    const iconStage = el('span', {class: 'ff-choice-icon-stage', 'aria-hidden': 'true'}, [
+      el('span', {class: 'ff-choice-halo'}),
+      el('span', {class: 'ff-choice-icon'}, [
+        catalogIcon(doc, info.skillId, 52),
+        el('span', {class: `ff-choice-el is-el-${info.skill.damageType}`, text: tr(`elemShort.${info.skill.damageType}`)}),
+      ]),
+    ]);
+
+    // Sub-tags (Air/Ground or Combo Pair)
+    const subTags = [];
     if (info.kind === 'learn') {
-      metaBadges.push(el('span', {
+      subTags.push(el('span', {
         class: `ff-choice-layer ${info.skill.hitsAir ? 'is-air' : 'is-ground'}`,
         text: info.skill.hitsAir ? tr('hitsAir') : tr('groundOnly'),
       }));
     }
     if (info.kind === 'combo' && Array.isArray(info.card.requiresSkills) && info.card.requiresSkills.length > 1) {
-      const pairText = info.card.requiresSkills.map((s) => loc(SKILLS[s]?.shortName, lang) || s).join(' + ');
-      metaBadges.push(el('span', {class: 'ff-choice-combo-pill', text: `⚡ ${pairText}`}));
+      const pairText = info.card.requiresSkills.map((s) => loc(SKILLS[s]?.shortName, lang) || s).join('+');
+      subTags.push(el('span', {class: 'ff-choice-combo-pill', text: pairText}));
     }
 
     const body = el('span', {class: 'ff-choice-body'}, [
-      el('span', {class: 'ff-choice-top'}, [
-        el('strong', {class: 'ff-choice-name', 'data-testid': `draft-choice-${index}-name`, text: cardName}),
-        ...metaBadges,
-      ]),
+      el('strong', {class: 'ff-choice-name', 'data-testid': `draft-choice-${index}-name`, text: cardName}),
+      subTags.length ? el('span', {class: 'ff-choice-subtags'}, subTags) : null,
       el('span', {class: 'ff-choice-desc', 'data-testid': `draft-choice-${index}-effect`, text: cardDesc}),
     ]);
 
-    cardBtn.append(iconWrap, body, el('span', {class: 'ff-choice-go', 'aria-hidden': 'true', text: '›'}));
-    list.append(el('li', {'data-testid': `draft-card-${index}`}, cardBtn));
+    const pickBar = el('span', {
+      class: `ff-choice-pick ${tInfo.cls}`,
+      'aria-hidden': 'true',
+      text: lang === 'zh' ? '选择' : 'PICK',
+    });
+
+    cardBtn.append(ribbon, iconStage, body, pickBar);
+    list.append(el('li', {class: 'ff-draft-item', 'data-testid': `draft-card-${index}`}, cardBtn));
   });
 
-  modal.append(list, el('p', {class: 'ff-draft-foot', text: tr('draftWaiting')}));
+  // Bottom Footer: Reroll CTA + Tap Hint
+  const rerollBtn = btn({
+    class: `ff-reroll-btn${rerollsLeft > 0 ? ' btn-emerald' : ''}`,
+    'data-action': 'rerollDraft',
+    'data-testid': 'reroll-draft',
+    disabled: rerollsLeft <= 0,
+  }, [
+    navIcon(doc, 'reroll', 16),
+    el('span', {text: `${tr('reroll')} (${rerollsLeft})`}),
+  ]);
+
+  const footRow = el('div', {class: 'ff-draft-footer'}, [
+    rerollBtn,
+    el('p', {class: 'ff-draft-foot', text: tr('draftWaiting')}),
+  ]);
+
+  modal.append(list, footRow);
   return modal;
 }
 
@@ -266,7 +287,13 @@ function renderEliteRoulette(state, lang, tr) {
     'aria-label': tr(headlineKey),
   });
 
+  // Marquee Arcade Lights Bar
+  const marquee = el('div', {class: 'ff-marquee-lights', 'aria-hidden': 'true'},
+    Array.from({length: 9}, (_, i) => el('span', {class: `ff-bulb${i % 2 === 0 ? ' is-even' : ''}`}))
+  );
+
   modal.append(
+    marquee,
     el('div', {class: 'ff-roulette-head'}, [
       el('span', {class: 'ff-roulette-eyebrow', text: tr('rouletteEyebrow', {wave: r.wave || state.wave?.current || 5})}),
       el('h2', {class: 'ff-roulette-title', 'data-testid': 'roulette-title', text: tr(headlineKey)}),
@@ -274,15 +301,15 @@ function renderEliteRoulette(state, lang, tr) {
     ])
   );
 
-  // 3-Reel Slot Machine Showcase
+  // 3-Reel Slot Machine Arcade Cabinet Bay
   const reelIcons = [
     cards[0]?.skillId || 'thermobaric',
     cards[1]?.skillId || cards[0]?.skillId || 'electro_pierce',
     cards[2]?.skillId || cards[0]?.skillId || 'dry_ice',
   ];
   const reels = el('div', {class: 'ff-roulette-reels', 'data-testid': 'roulette-reels'}, [
-    el('div', {class: 'ff-reel is-r1'}, [catalogIcon(doc, reelIcons[0], 40)]),
-    el('div', {class: 'ff-reel is-r2'}, [catalogIcon(doc, reelIcons[1], 40)]),
+    el('div', {class: 'ff-reel is-r1'}, [catalogIcon(doc, reelIcons[0], 42)]),
+    el('div', {class: 'ff-reel is-r2'}, [catalogIcon(doc, reelIcons[1], 42)]),
     el('div', {class: 'ff-reel is-r3 is-mult'}, [
       el('strong', {class: 'ff-reel-mult', text: `×${rolls}`}),
     ]),
@@ -296,7 +323,7 @@ function renderEliteRoulette(state, lang, tr) {
     const tInfo = tierTagInfo(item, tr);
     awardList.append(el('li', {
       class: `ff-roulette-item is-tier-${item.tier} ${tInfo.cls}`,
-      style: `--delay:${idx * 70}ms;--choice-accent:${sk.color || '#f2c864'}`,
+      style: `--delay:${idx * 60}ms;--choice-accent:${sk.color || '#f2c864'}`,
       'data-testid': `roulette-award-${idx}`,
     }, [
       catalogIcon(doc, item.skillId, 38),

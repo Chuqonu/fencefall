@@ -1089,3 +1089,227 @@ export function navIcon(doc, name, size = 20) {
 export function currencyIcon(doc, currencyId, size = 15) {
   return navIcon(doc, CURRENCY_TO_NAV[currencyId] || 'coin', size);
 }
+
+const DIORAMA_BIOMES = [
+  {skyTop: '#241a32', skyMid: '#4c2620', skyBot: '#8c4420', moon: '#ffd978', beam: 'rgba(255, 218, 128, 0.14)', road: '#272c38', accent: '#ff9d2e'},
+  {skyTop: '#0f2027', skyMid: '#183c34', skyBot: '#296045', moon: '#9bf6b8', beam: 'rgba(110, 240, 165, 0.14)', road: '#1e2c2b', accent: '#4ade80'},
+  {skyTop: '#0f1c32', skyMid: '#17385c', skyBot: '#295b82', moon: '#c4f0ff', beam: 'rgba(116, 224, 255, 0.16)', road: '#212d3d', accent: '#5cd8ff'},
+  {skyTop: '#220e1c', skyMid: '#521826', skyBot: '#8f2824', moon: '#ff9678', beam: 'rgba(255, 118, 92, 0.16)', road: '#2a222b', accent: '#ff5c5c'},
+  {skyTop: '#161433', skyMid: '#28225a', skyBot: '#3d2c7a', moon: '#d8b4ff', beam: 'rgba(196, 148, 255, 0.15)', road: '#22243a', accent: '#c084fc'},
+];
+
+export function stageDioramaSvg(doc, chapterIdx = 0, hasBoss = false) {
+  const idx = Math.abs(Math.floor(Number(chapterIdx) || 0)) % DIORAMA_BIOMES.length;
+  const b = hasBoss ? DIORAMA_BIOMES[3] : DIORAMA_BIOMES[idx];
+  const gid = `ffdio-${++gradSeq}`;
+  const svg = svgElement(doc, 'svg', {
+    class: 'm-stage-diorama-svg',
+    viewBox: '0 0 360 128',
+    preserveAspectRatio: 'xMidYMid slice',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+
+  const defs = svgElement(doc, 'defs');
+  const sky = svgElement(doc, 'linearGradient', {id: gid, x1: '0', y1: '0', x2: '0', y2: '1'});
+  sky.appendChild(svgElement(doc, 'stop', {offset: '0%', 'stop-color': b.skyTop}));
+  sky.appendChild(svgElement(doc, 'stop', {offset: '55%', 'stop-color': b.skyMid}));
+  sky.appendChild(svgElement(doc, 'stop', {offset: '100%', 'stop-color': b.skyBot}));
+  defs.appendChild(sky);
+  svg.appendChild(defs);
+
+  // Sky + Moon/Sun + Stars
+  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '0', width: '360', height: '128', fill: `url(#${gid})`}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '296', cy: '34', r: '18', fill: b.moon, opacity: '0.88'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '296', cy: '34', r: '28', fill: b.moon, opacity: '0.16'}));
+  for (const [sx, sy] of [[32, 18], [84, 14], [148, 22], [218, 12], [254, 24], [336, 16]]) {
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(sx), cy: String(sy), r: '1.2', fill: '#fff', opacity: '0.6'}));
+  }
+
+  // Ruined skyline silhouette
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M0 86 L0 56 L18 56 L22 44 L36 44 L36 62 L58 62 L62 36 L82 40 L82 64 L106 64 L110 48 L128 48 L132 68 L166 68 L174 42 L196 42 L200 62 L236 62 L242 32 L262 36 L264 60 L292 60 L300 46 L326 46 L332 64 L360 64 L360 86 Z',
+    fill: '#0e1522',
+    opacity: '0.72',
+  }));
+
+  // Searchlight beams sweeping from the defense wall
+  svg.appendChild(svgElement(doc, 'polygon', {points: '76,104 12,18 68,18', fill: b.beam}));
+  svg.appendChild(svgElement(doc, 'polygon', {points: '284,104 298,18 352,18', fill: b.beam}));
+
+  // Wasteland perspective highway
+  svg.appendChild(svgElement(doc, 'polygon', {points: '0,84 360,84 360,128 0,128', fill: '#141d2b'}));
+  svg.appendChild(svgElement(doc, 'polygon', {points: '126,82 234,82 308,128 52,128', fill: b.road, stroke: '#090e16', 'stroke-width': '1.5'}));
+  svg.appendChild(svgElement(doc, 'path', {d: 'M180 86 L180 95 M180 100 L180 112', stroke: b.accent, 'stroke-width': '2.5', 'stroke-linecap': 'round', opacity: '0.7'}));
+
+  // Approaching Zombie Horde Silhouettes (or Giant Boss Silhouette!)
+  const zombies = hasBoss
+    ? [[118, 72, 0.85], [242, 72, 0.85], [142, 76, 0.95], [218, 76, 0.95]]
+    : [[134, 70, 0.82], [166, 66, 0.92], [196, 68, 0.9], [228, 72, 0.84], [180, 74, 1.05]];
+  for (const [zx, zy, sc] of zombies) {
+    const r = 4.6 * sc;
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(zx), cy: String(zy), r: String(r), fill: '#0b121c', stroke: b.accent, 'stroke-width': '0.9'}));
+    svg.appendChild(svgElement(doc, 'path', {
+      d: `M${zx - 5 * sc} ${zy + 12 * sc} L${zx - 3.5 * sc} ${zy + 4 * sc} L${zx + 3.5 * sc} ${zy + 4 * sc} L${zx + 5 * sc} ${zy + 12 * sc} Z`,
+      fill: '#0b121c',
+    }));
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(zx - 1.5 * sc), cy: String(zy), r: '1', fill: '#7ef98a'}));
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(zx + 1.5 * sc), cy: String(zy), r: '1', fill: '#7ef98a'}));
+  }
+  if (hasBoss) {
+    // Menacing Horned Boss Silhouette at center horizon
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M162 84 L166 56 L157 44 L168 48 L174 38 L180 45 L186 38 L192 48 L203 44 L194 56 L198 84 Z',
+      fill: '#14080e',
+      stroke: '#ff5258',
+      'stroke-width': '1.6',
+    }));
+    svg.appendChild(svgElement(doc, 'circle', {cx: '175', cy: '56', r: '2.1', fill: '#ffef5c'}));
+    svg.appendChild(svgElement(doc, 'circle', {cx: '185', cy: '56', r: '2.1', fill: '#ffef5c'}));
+  }
+
+  // Foreground Steel Defense Bastion Wall + Hazard Stripes
+  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '104', width: '360', height: '24', fill: '#223147', stroke: '#080d14', 'stroke-width': '2'}));
+  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '104', width: '360', height: '5', fill: '#456082'}));
+  for (let hx = 10; hx < 350; hx += 28) {
+    svg.appendChild(svgElement(doc, 'polygon', {
+      points: `${hx},128 ${hx + 10},118 ${hx + 18},118 ${hx + 8},128`,
+      fill: '#f5b025',
+      opacity: '0.85',
+    }));
+  }
+  // Bastion pylons with warm beacons
+  for (const px of [44, 132, 228, 316]) {
+    svg.appendChild(svgElement(doc, 'rect', {x: String(px - 6), y: '98', width: '12', height: '24', rx: '2', fill: '#314561', stroke: '#080d14', 'stroke-width': '1.5'}));
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(px), cy: '104', r: '2.4', fill: b.accent}));
+  }
+  return svg;
+}
+
+export function bastionWallSvg(doc, level = 1) {
+  const lv = Math.max(1, Math.floor(Number(level) || 1));
+  const tier = lv >= 60 ? 3 : lv >= 25 ? 2 : lv >= 10 ? 1 : 0;
+  const accent = tier >= 3 ? '#ffbe3b' : tier === 2 ? '#5cd8ff' : tier === 1 ? '#4ade80' : '#94a3b8';
+  const gid = `ffwall-${++gradSeq}`;
+  const svg = svgElement(doc, 'svg', {
+    class: 'm-bastion-wall-svg',
+    viewBox: '0 0 340 86',
+    preserveAspectRatio: 'xMidYMid slice',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+
+  const defs = svgElement(doc, 'defs');
+  const bg = svgElement(doc, 'linearGradient', {id: gid, x1: '0', y1: '0', x2: '0', y2: '1'});
+  bg.appendChild(svgElement(doc, 'stop', {offset: '0%', 'stop-color': '#122033'}));
+  bg.appendChild(svgElement(doc, 'stop', {offset: '100%', 'stop-color': '#0b121e'}));
+  defs.appendChild(bg);
+  svg.appendChild(defs);
+
+  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '0', width: '340', height: '86', fill: `url(#${gid})`}));
+  // Energy Shield Dome (tier >= 2)
+  if (tier >= 2) {
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M24 44 Q170 -6 316 44',
+      fill: 'none',
+      stroke: accent,
+      'stroke-width': '2.4',
+      'stroke-dasharray': tier >= 3 ? 'none' : '8 5',
+      opacity: '0.78',
+    }));
+  }
+  // Armored Citadel Wall Body
+  svg.appendChild(svgElement(doc, 'rect', {x: '14', y: '34', width: '312', height: '42', rx: '5', fill: '#24354d', stroke: '#070c14', 'stroke-width': '2'}));
+  svg.appendChild(svgElement(doc, 'rect', {x: '16', y: '36', width: '308', height: '8', fill: '#3d5678'}));
+  // Central Armored Gate / Energy Core
+  svg.appendChild(svgElement(doc, 'rect', {x: '132', y: '24', width: '76', height: '52', rx: '6', fill: '#2f4664', stroke: accent, 'stroke-width': '2'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '170', cy: '50', r: '13', fill: '#0c1828', stroke: accent, 'stroke-width': '2.2'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '170', cy: '50', r: '6', fill: accent, opacity: '0.9'}));
+  // Twin Bastion Towers
+  for (const tx of [38, 272]) {
+    svg.appendChild(svgElement(doc, 'rect', {x: String(tx), y: '20', width: '30', height: '56', rx: '4', fill: '#2a3e59', stroke: '#070c14', 'stroke-width': '2'}));
+    svg.appendChild(svgElement(doc, 'rect', {x: String(tx + 6), y: '28', width: '18', height: '7', rx: '2', fill: accent, opacity: '0.9'}));
+  }
+  // Hazard stripe base
+  for (let x = 22; x < 314; x += 26) {
+    svg.appendChild(svgElement(doc, 'polygon', {
+      points: `${x},76 ${x + 9},67 ${x + 17},67 ${x + 8},76`,
+      fill: '#f5b025',
+      opacity: '0.85',
+    }));
+  }
+  return svg;
+}
+
+export function settlementCrestSvg(doc, isWin = true) {
+  const svg = svgElement(doc, 'svg', {
+    class: `m-result-crest${isWin ? ' is-win' : ' is-defeat'}`,
+    viewBox: '0 0 180 68',
+    width: '180',
+    height: '68',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  const wingFill = isWin ? '#f5b025' : '#4a607a';
+  const wingShade = isWin ? '#c4710e' : '#2b3b50';
+  const shieldFill = isWin ? '#ffd95e' : '#7f242a';
+  const coreFill = isWin ? '#fff7d6' : '#fca5a5';
+
+  // Left & Right Tactical Wings
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M62 24 L18 14 L28 28 L12 34 L34 42 L26 50 L66 44 Z',
+    fill: wingFill,
+    stroke: '#070c14',
+    'stroke-width': '2.2',
+    'stroke-linejoin': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M62 32 L26 28 L38 38 L66 40 Z',
+    fill: wingShade,
+    opacity: '0.55',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M118 24 L162 14 L152 28 L168 34 L146 42 L154 50 L114 44 Z',
+    fill: wingFill,
+    stroke: '#070c14',
+    'stroke-width': '2.2',
+    'stroke-linejoin': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M118 32 L154 28 L142 38 L114 40 Z',
+    fill: wingShade,
+    opacity: '0.55',
+  }));
+
+  // Center Armored Shield Crest
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M90 6 L116 15 L112 44 L90 61 L68 44 L64 15 Z',
+    fill: shieldFill,
+    stroke: '#070c14',
+    'stroke-width': '2.6',
+    'stroke-linejoin': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M90 12 L109 19 L106 41 L90 54 L74 41 L71 19 Z',
+    fill: isWin ? '#d97706' : '#45141a',
+  }));
+  // Center Star (Victory) or Tactical Chevron (Retreat/Defeat)
+  if (isWin) {
+    svg.appendChild(svgElement(doc, 'polygon', {
+      points: '90,19 94.5,28.5 105,30 97.5,37 99.2,47.5 90,42.5 80.8,47.5 82.5,37 75,30 85.5,28.5',
+      fill: coreFill,
+      stroke: '#070c14',
+      'stroke-width': '1.6',
+      'stroke-linejoin': 'round',
+    }));
+  } else {
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M79 29 L90 21 L101 29 L101 37 L90 29 L79 37 Z M79 40 L90 32 L101 40 L101 47 L90 39 L79 47 Z',
+      fill: coreFill,
+      stroke: '#070c14',
+      'stroke-width': '1.4',
+      'stroke-linejoin': 'round',
+    }));
+  }
+  return svg;
+}

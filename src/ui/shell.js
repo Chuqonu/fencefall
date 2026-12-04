@@ -53,7 +53,7 @@ export function mountShell(root, api) {
   const cmdLvNode = el(doc, 'span', {class: 'top-cmd-lv', 'data-testid': 'topbar-cmd-lv', text: 'Lv.1'});
   const powerValNode = el(doc, 'strong', {class: 'top-power-val', 'data-testid': 'topbar-power', text: '0'});
   const brand = el(doc, 'div', {class: 'brand'}, [
-    el(doc, 'span', {class: 'brand-crest', 'aria-hidden': 'true'}, [navIcon(doc, 'shield', 18)]),
+    el(doc, 'span', {class: 'brand-crest', 'aria-hidden': 'true'}, [catalogIcon(doc, 'hero', 30)]),
     el(doc, 'div', {class: 'brand-copy'}, [
       el(doc, 'div', {class: 'brand-title-row'}, [
         el(doc, 'h1', {class: 'brand-title', 'data-testid': 'title'}),
