@@ -19,6 +19,7 @@ import * as build from './ui/build-panel.js';
 import * as meta from './ui/meta-panel.js';
 import * as audioMod from './audio.js';
 import * as rendererMod from './render/renderer.js';
+import * as account from './account.js';
 
 const SCREENS = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
 const PERMITTED_SPEEDS = [1, 1.5, 2, 3, 10];
@@ -31,11 +32,12 @@ export const ACTIONS = Object.freeze([
   'equipGem', 'unequipGem', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'openSupplyCrate',
   'upgradeSkill', 'upgradeBastion',
   'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack',
+  'loginCode', 'logoutAccount', 'getSyncLink', 'vipTopUpMats', 'vipUnlockStages', 'vipResetProgress',
   'exportSave', 'importSave', 'hover', 'endless',
 ]);
 
 const MODULES = {
-  engine, combat, drafts, progression, storage, i18n, waves,
+  engine, combat, drafts, progression, storage, i18n, waves, account,
   shell: shellMod, build, meta, audio: audioMod, renderer: rendererMod,
 };
 
@@ -122,12 +124,16 @@ function profileHash(p) {
     p.cratePity?.radiant ?? 0,
     p.cratePity?.radiantMythic ?? 0,
     p.starterClaimed ? 1 : 0,
+    p.accountCode || '',
+    p.unlimitedDiamonds ? 1 : 0,
   ].join('|');
 }
 
 export async function createController(options = {}) {
   const modules = MODULES;
   const injected = options.storage || null;
+  let activeCode = options.profile ? null : account.loadActiveCode(injected);
+  let recentCodes = account.loadRecentCodes(injected);
   let profile = options.profile || null;
   let run = null;
   let storedRun = null;
@@ -135,10 +141,19 @@ export async function createController(options = {}) {
   const settledIds = new Set();
   const ui = {screen: 'menu', selectedSlot: -1, hoverSlot: -1, hoverIntent: '', message: '', exportText: ''};
 
+  function currentStore() {
+    return account.scopedStorage(injected, activeCode);
+  }
+
+  function isVipActive() {
+    return Boolean((activeCode && account.isVipCode(activeCode)) || profile?.unlimitedDiamonds === true);
+  }
+
   function storageCall(name, args) {
     const fn = modules.storage && modules.storage[name];
     if (typeof fn !== 'function') return undefined;
-    return injected ? fn(...args, injected) : fn(...args);
+    const store = currentStore();
+    return store ? fn(...args, store) : fn(...args);
   }
 
   function loadProfile() {
@@ -164,6 +179,7 @@ export async function createController(options = {}) {
   if (!profile) {
     const maker = engine.createProfile || createDefaultProfile;
     profile = loadProfile() || maker(detectLanguage());
+    if (activeCode) account.applyAccountEntitlements(profile, activeCode);
   }
   storedRun = loadStoredRun();
   if (!storedRun) ui.message = storageCall('legacyRunNotice', []) || '';
@@ -531,10 +547,131 @@ export async function createController(options = {}) {
     if (action === 'quickSweep') return runMeta(progression.performQuickSweep);
     if (action === 'claimStarterPack') return runMeta(progression.claimStarterPack);
 
+    if (action === 'loginCode') return loginWithInput(payload.input ?? payload.code);
+    if (action === 'logoutAccount') return logoutToGuest();
+    if (action === 'getSyncLink') return generateSyncLink(payload.baseUrl);
+    if (action === 'vipTopUpMats') return runVipTool('mats');
+    if (action === 'vipUnlockStages') return runVipTool('unlock');
+    if (action === 'vipResetProgress') return runVipTool('reset');
+
     if (action === 'move' || action === 'dragDrop') return {ok: false, reason: 'heroFixed'};
     if (action === 'exportSave') return exportCurrent();
     if (action === 'importSave') return importCurrent(payload.text);
     return {ok: false, reason: 'unknown-action'};
+  }
+
+  function syncAudioAndLang() {
+    const lang = (profile.settings?.language || profile.language) === 'zh' ? 'zh' : 'en';
+    if (globalThis.document?.documentElement) {
+      globalThis.document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    }
+    try {
+      const soundOn = profile.settings?.sound === true;
+      audio?.setEnabled?.(soundOn);
+      audio?.setMuted?.(!soundOn);
+      syncMusic(true);
+    } catch { /* ignore */ }
+  }
+
+  function loginWithInput(rawInput) {
+    const parsed = account.parseLoginInput(rawInput);
+    if (parsed.kind === 'invalid') return {ok: false, reason: 'invalidCode'};
+
+    const prevLang = (profile.settings?.language || profile.language) === 'en' ? 'en' : 'zh';
+    const prevSound = profile.settings?.sound !== false;
+    const prevMotion = profile.settings?.reducedMotion === true;
+
+    if (parsed.kind === 'sync') {
+      activeCode = parsed.code || null;
+      account.saveActiveCode(activeCode, injected);
+      if (activeCode) recentCodes = account.rememberCode(activeCode, injected);
+
+      const candidate = parsed.profile;
+      const savePayload = storage.exportSave(candidate, null);
+      const store = currentStore();
+      const imported = store ? storage.importSave(savePayload, store) : storage.importSave(savePayload);
+      if (!imported?.ok) return {ok: false, reason: imported?.reason || 'invalidSave'};
+      profile = imported.profile;
+      account.applyAccountEntitlements(profile, activeCode);
+      saveProfile();
+      run = null;
+      storedRun = null;
+      settledIds.clear();
+      ui.screen = 'menu';
+      ui.selectedSlot = -1;
+      ui.exportText = '';
+      syncAudioAndLang();
+      return {ok: true, code: activeCode, synced: true, vip: isVipActive()};
+    }
+
+    activeCode = parsed.code;
+    account.saveActiveCode(activeCode, injected);
+    recentCodes = account.rememberCode(activeCode, injected);
+
+    const existing = loadProfile();
+    if (existing) {
+      profile = existing;
+    } else {
+      const maker = engine.createProfile || createDefaultProfile;
+      profile = maker(prevLang);
+      profile.settings.sound = prevSound;
+      profile.muted = !prevSound;
+      profile.settings.reducedMotion = prevMotion;
+    }
+    account.applyAccountEntitlements(profile, activeCode);
+    saveProfile();
+
+    run = null;
+    storedRun = loadStoredRun();
+    if (storedRun && storedRun.phase === 'playing') storedRun.paused = true;
+    settledIds.clear();
+    ui.screen = 'menu';
+    ui.selectedSlot = -1;
+    ui.exportText = '';
+    syncAudioAndLang();
+    return {ok: true, code: activeCode, synced: false, vip: isVipActive()};
+  }
+
+  function logoutToGuest() {
+    const prevLang = (profile.settings?.language || profile.language) === 'en' ? 'en' : 'zh';
+    activeCode = null;
+    account.saveActiveCode(null, injected);
+    const maker = engine.createProfile || createDefaultProfile;
+    profile = loadProfile() || maker(prevLang);
+    account.applyAccountEntitlements(profile, null);
+    run = null;
+    storedRun = loadStoredRun();
+    if (storedRun && storedRun.phase === 'playing') storedRun.paused = true;
+    settledIds.clear();
+    ui.screen = 'menu';
+    ui.selectedSlot = -1;
+    ui.exportText = '';
+    syncAudioAndLang();
+    return {ok: true, code: null, vip: false};
+  }
+
+  function generateSyncLink(baseUrl) {
+    const href = typeof baseUrl === 'string' && baseUrl
+      ? baseUrl
+      : (globalThis.location?.href || 'https://chuqonu.github.io/fencefall/');
+    const {url, token} = account.buildSyncUrl(href, activeCode, profile);
+    return {ok: true, url, token, code: activeCode};
+  }
+
+  function runVipTool(kind) {
+    if (!isVipActive()) return {ok: false, reason: 'vipOnly'};
+    if (kind === 'mats') account.vipTopUpMaterials(profile);
+    else if (kind === 'unlock') account.vipUnlockStages(profile);
+    else if (kind === 'reset') {
+      account.vipResetProgress(profile, activeCode);
+      run = null;
+      storedRun = null;
+      try { storageCall('clearRun', []); } catch { /* ignore */ }
+    } else {
+      return {ok: false, reason: 'unknown-action'};
+    }
+    saveProfile();
+    return {ok: true, kind};
   }
 
   function chooseDraft(index) {
@@ -549,9 +686,10 @@ export async function createController(options = {}) {
   }
 
   function exportCurrent() {
+    const store = currentStore();
     const callExport = (runArg) => (
-      injected
-        ? storage.exportSave(profile, runArg, injected)
+      store
+        ? storage.exportSave(profile, runArg, store)
         : storage.exportSave(profile, runArg)
     );
     try {
@@ -573,7 +711,8 @@ export async function createController(options = {}) {
   function importCurrent(text) {
     if (typeof text !== 'string' || text.length === 0) return {ok: false, reason: 'importEmpty'};
     try {
-      const imported = injected ? storage.importSave(text, injected) : storage.importSave(text);
+      const store = currentStore();
+      const imported = store ? storage.importSave(text, store) : storage.importSave(text);
       const parsed = resultOf(imported, 'invalidSave');
       if (!parsed.ok) return parsed;
       if (imported.profile && typeof imported.profile === 'object') profile = imported.profile;
@@ -581,6 +720,7 @@ export async function createController(options = {}) {
         const loaded = loadProfile();
         if (loaded) profile = loaded;
       }
+      if (activeCode) account.applyAccountEntitlements(profile, activeCode);
       const nextRun = imported.run && typeof imported.run === 'object' ? imported.run : loadStoredRun();
       if (nextRun) {
         run = nextRun;
@@ -667,6 +807,11 @@ export async function createController(options = {}) {
   return {
     getState: () => run || storedRun,
     getProfile: () => profile,
+    getAccount: () => ({
+      code: activeCode,
+      vip: isVipActive(),
+      recentCodes: recentCodes.slice(),
+    }),
     t: translate,
     act,
     getUI: () => ({
@@ -728,6 +873,29 @@ async function mount() {
   const root = document.getElementById('app');
   if (!root) return;
   const api = await createController();
+
+  // Support 1-tap bookmark/cross-device links: ?code=CHUQONU or ?code=CHUQONU&sync=FFSYNC1...
+  if (typeof window !== 'undefined' && window.location?.search) {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const syncParam = params.get('sync');
+      const codeParam = params.get('code');
+      if (syncParam) {
+        const res = api.act('loginCode', {input: window.location.href});
+        if (res?.ok && window.history?.replaceState) {
+          const clean = new URL(window.location.href);
+          clean.searchParams.delete('sync');
+          if (res.code) clean.searchParams.set('code', res.code);
+          window.history.replaceState(null, '', clean.toString());
+        }
+      } else if (codeParam) {
+        api.act('loginCode', {code: codeParam});
+      }
+    } catch (error) {
+      console.error('[fencefall] url account sync failed', error);
+    }
+  }
+
   const shell = mountShell(root, api);
   if (!shell) return;
   const canvas = shell.canvas;

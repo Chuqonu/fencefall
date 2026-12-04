@@ -55,10 +55,15 @@ import {
 } from '../data/meta-catalog.js';
 
 export const MAX_CURRENCY_AMOUNT = 1e15;
+export const UNLIMITED_DIAMONDS = 999_999_999;
 export const GEAR_BAG_LIMIT = 512;
 export const GEM_BAG_LIMIT = 1024;
 const PAID_RUN_LIMIT = 2000;
 const LEDGER_LIMIT = 128;
+
+export function hasUnlimitedDiamonds(profile) {
+  return Boolean(profile && profile.unlimitedDiamonds === true);
+}
 
 export const PROGRESSION_RULES = Object.freeze({
   commanderMaxLevel: COMMANDER_MAX_LEVEL,
@@ -101,6 +106,9 @@ function ensureCurrencies(profile) {
       profile.currencies[key] = 0;
     }
   }
+  if (hasUnlimitedDiamonds(profile)) {
+    profile.currencies.diamonds = UNLIMITED_DIAMONDS;
+  }
   if (typeof profile.currency === 'number' && Number.isFinite(profile.currency) && profile.currency >= 0) {
     if (profile.currencies.coins === 0 && profile.currency > 0) {
       profile.currencies.coins = profile.currency;
@@ -114,6 +122,10 @@ function addCurrency(profile, key, amount) {
   const bag = ensureCurrencies(profile);
   const delta = Math.max(0, Math.floor(Number(amount) || 0));
   if (delta <= 0 || !CURRENCIES.includes(key)) return 0;
+  if (key === 'diamonds' && hasUnlimitedDiamonds(profile)) {
+    bag.diamonds = UNLIMITED_DIAMONDS;
+    return delta;
+  }
   const before = bag[key] || 0;
   const after = Math.min(MAX_CURRENCY_AMOUNT, before + delta);
   bag[key] = after;
@@ -125,6 +137,10 @@ function spendCurrency(profile, key, amount) {
   const bag = ensureCurrencies(profile);
   const cost = Math.max(0, Math.floor(Number(amount) || 0));
   if (!CURRENCIES.includes(key)) return false;
+  if (key === 'diamonds' && hasUnlimitedDiamonds(profile)) {
+    bag.diamonds = UNLIMITED_DIAMONDS;
+    return true;
+  }
   if ((bag[key] || 0) < cost) return false;
   bag[key] -= cost;
   if (key === 'coins') profile.currency = bag[key];
@@ -800,12 +816,16 @@ export function openSupplyCrate(profile, tier = 'ordinary', count = 1, options =
   let paidWith = null;
   let cost = 0;
 
+  const unlimitedDia = hasUnlimitedDiamonds(profile);
   if (options.currency === 'keys') {
     if ((profile.currencies.keys || 0) < keyCost) return fail('insufficientKeys');
     paidWith = 'keys';
     cost = keyCost;
   } else if (options.currency === 'diamonds') {
-    if ((profile.currencies.diamonds || 0) < diamondCost) return fail('insufficientDiamonds');
+    if (!unlimitedDia && (profile.currencies.diamonds || 0) < diamondCost) return fail('insufficientDiamonds');
+    paidWith = 'diamonds';
+    cost = diamondCost;
+  } else if (unlimitedDia) {
     paidWith = 'diamonds';
     cost = diamondCost;
   } else if ((profile.currencies.keys || 0) >= keyCost) {

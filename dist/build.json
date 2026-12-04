@@ -1,6 +1,7 @@
 {
   "entry": "src/boot.js",
   "modules": [
+    "src/account.js",
     "src/audio.js",
     "src/boot.js",
     "src/data/enemies.js",
@@ -44,8 +45,8 @@
     "css": "dist/static/assets/app.css"
   },
   "bytes": {
-    "standalone": 1337547,
-    "script": 1290090,
-    "css": 46733
+    "standalone": 1374714,
+    "script": 1321647,
+    "css": 52343
   }
 }

@@ -265,9 +265,29 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 }
 .top-chip.is-coin { border-color: rgba(245, 202, 92, 0.45); color: #fde68a; }
 .top-chip.is-dia { border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
+.top-chip.is-dia.is-unlimited {
+  background: linear-gradient(135deg, rgba(16, 74, 96, 0.94) 0%, rgba(28, 44, 86, 0.94) 100%);
+  border-color: rgba(116, 228, 255, 0.82);
+  color: #aaf2ff;
+  box-shadow: 0 0 12px rgba(103, 218, 246, 0.36);
+}
+.top-chip.is-dia.is-unlimited strong { font-size: 0.96rem; line-height: 1; font-weight: 900; }
 .top-chip.is-key { border-color: rgba(251, 146, 60, 0.45); color: #fdba74; }
 @media (max-width: 460px) { .top-chip.is-key { display: none; } }
-@media (max-width: 390px) { .top-chip.is-dia { display: none; } }
+@media (max-width: 390px) {
+  .top-chip.is-dia:not(.is-unlimited) { display: none; }
+  .top-currencies:has(.is-dia.is-unlimited) .top-chip.is-coin { display: none; }
+}
+@media (max-width: 375px) {
+  .topbar { gap: 4px; padding-left: 8px; padding-right: 8px; }
+  .brand { gap: 5px; }
+  .brand-crest { width: 26px; height: 26px; flex: 0 0 26px; }
+  .brand-title { font-size: 0.84rem; }
+  .top-tools { gap: 3px; }
+  .top-chip { padding: 0 6px; font-size: 0.72rem; }
+  .top-tools .icon-btn { min-width: 31px; width: 31px; min-height: 31px; height: 31px; }
+  .lang-seg .seg-btn { min-width: 26px; padding: 0 4px; }
+}
 
 .top-tools .icon-btn { min-width: 34px; width: 34px; min-height: 34px; height: 34px; padding: 0; border-radius: 9px; }
 .lang-seg { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--surface-1); border: 1px solid var(--line); }
@@ -333,6 +353,101 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .m-flash.is-warn { border-color: rgba(248, 160, 82, 0.65); background: rgba(96, 44, 14, 0.92); color: #ffdfc2; }
 .m-notice { padding: 8px 11px; border-radius: 11px; font-size: 0.8rem; background: rgba(24, 58, 76, 0.9); border: 1px solid var(--cyan); }
 
+/* --- Passwordless Code Login & VIP Tester Card --- */
+.m-account-card {
+  padding: 11px 13px;
+  gap: 9px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(20, 34, 43, 0.94) 0%, rgba(13, 23, 30, 0.97) 100%);
+}
+.m-account-card.is-vip {
+  border-color: rgba(103, 218, 246, 0.54);
+  background: linear-gradient(180deg, rgba(16, 44, 58, 0.94) 0%, rgba(13, 25, 36, 0.97) 100%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36), inset 0 0 0 1px rgba(103, 218, 246, 0.14);
+}
+.m-account-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.m-account-id { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1 1 auto; }
+.m-account-ico {
+  display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; flex: 0 0 32px;
+  background: rgba(31, 51, 62, 0.9); border: 1px solid var(--line); color: var(--muted);
+}
+.m-account-ico.is-vip {
+  background: linear-gradient(135deg, rgba(26, 114, 146, 0.5) 0%, rgba(44, 68, 128, 0.5) 100%);
+  border-color: rgba(116, 228, 255, 0.72); color: #9ff0ff;
+}
+.m-account-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.m-account-name {
+  font-size: 0.9rem; font-weight: 800; letter-spacing: 0.02em; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.m-account-sub {
+  font-size: 0.72rem; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.m-vip-badge {
+  display: inline-flex; align-items: center; width: fit-content; max-width: 100%;
+  padding: 1px 7px; border-radius: 999px; font-size: 0.7rem; font-weight: 800;
+  background: rgba(18, 86, 110, 0.88); border: 1px solid rgba(116, 228, 255, 0.6); color: #b4f4ff;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.m-account-toggle {
+  min-height: 34px; min-width: 0; padding: 5px 10px; font-size: 0.76rem;
+  border-radius: 9px; flex-shrink: 0; white-space: nowrap;
+}
+.m-account-body {
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+  padding-top: 6px; border-top: 1px solid rgba(132, 174, 188, 0.16);
+}
+.m-account-row { display: flex; align-items: stretch; gap: 7px; min-width: 0; }
+.m-code-input {
+  flex: 1 1 0; min-width: 0; height: 40px; padding: 0 11px; border-radius: 10px;
+  border: 1px solid rgba(132, 174, 188, 0.34); background: rgba(8, 15, 20, 0.92);
+  color: var(--ink); font-size: 0.88rem; font-weight: 700; letter-spacing: 0.03em;
+}
+.m-code-input::placeholder { color: var(--muted); font-weight: 500; letter-spacing: 0; }
+.m-code-input:focus { border-color: var(--cyan); box-shadow: 0 0 0 2px rgba(103, 218, 246, 0.24); }
+.m-code-submit {
+  flex: 0 0 auto; min-height: 40px; min-width: 68px; padding: 6px 14px;
+  font-size: 0.84rem; white-space: nowrap;
+}
+.m-recent-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.m-recent-chip {
+  min-height: 30px; min-width: 0; padding: 4px 10px; border-radius: 999px;
+  font-size: 0.74rem; font-weight: 700; background: rgba(20, 36, 44, 0.92);
+}
+.m-recent-chip.is-active { border-color: var(--cyan); color: #b4f4ff; opacity: 0.9; }
+.m-recent-chip.is-logout { border-color: rgba(239, 91, 74, 0.42); color: #ffb9b0; }
+.m-sync-btn {
+  min-height: 38px; padding: 6px 12px; font-size: 0.82rem;
+  border-color: rgba(103, 218, 246, 0.42); color: #d6f7ff;
+}
+.m-sync-url {
+  width: 100%; min-width: 0; height: 34px; padding: 0 10px; border-radius: 9px;
+  border: 1px dashed rgba(103, 218, 246, 0.45); background: rgba(6, 13, 18, 0.9);
+  color: #9be8fa; font-size: 0.72rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.m-vip-tools {
+  display: flex; flex-direction: column; gap: 6px;
+  padding-top: 6px; border-top: 1px solid rgba(103, 218, 246, 0.18);
+}
+.m-vip-tools-label {
+  font-size: 0.7rem; font-weight: 800; color: var(--cyan);
+  letter-spacing: 0.04em; text-transform: uppercase;
+}
+.m-vip-tools-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.m-vip-tool-btn {
+  min-height: 38px; min-width: 0; padding: 6px 5px; border-radius: 10px;
+  font-size: 0.73rem; font-weight: 700; line-height: 1.2;
+  border-color: rgba(103, 218, 246, 0.42);
+  background: linear-gradient(180deg, rgba(22, 54, 68, 0.95) 0%, rgba(16, 36, 48, 0.96) 100%);
+  color: #dcf9ff;
+}
+.m-vip-tool-btn.is-muted {
+  border-color: rgba(132, 174, 188, 0.3);
+  background: linear-gradient(180deg, rgba(28, 38, 46, 0.9) 0%, rgba(18, 26, 32, 0.94) 100%);
+  color: var(--muted);
+}
+
 /* --- Commander Header & Multi-Currency Strip --- */
 .m-cmd-top { display: flex; align-items: center; gap: 10px; }
 .m-cmd-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
@@ -355,6 +470,11 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .m-cur-k { color: var(--muted); font-size: 0.67rem; }
 .m-cur-chip.is-coins { color: #fde68a; border-color: rgba(245, 202, 92, 0.35); }
 .m-cur-chip.is-diamonds { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
+.m-cur-chip.is-diamonds.is-unlimited {
+  background: linear-gradient(135deg, rgba(16, 74, 96, 0.9), rgba(26, 44, 86, 0.9));
+  border-color: rgba(116, 228, 255, 0.72); color: #aaf2ff;
+}
+.m-cur-chip.is-diamonds.is-unlimited strong { font-size: 0.94rem; line-height: 1; }
 .m-cur-chip.is-keys { color: #fdba74; border-color: rgba(251, 146, 60, 0.35); }
 .m-cur-chip.is-manuals { color: #86efac; border-color: rgba(74, 222, 128, 0.35); }
 .m-cur-chip.is-blueprints { color: #93c5fd; border-color: rgba(96, 165, 250, 0.35); }

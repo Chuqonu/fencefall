@@ -115,6 +115,9 @@ const local = {
   codexFilter: 'all',
   confirmAbandon: false,
   lastCratePull: null,
+  accountOpen: false,
+  codeInput: '',
+  syncLink: '',
   exportText: '',
   importText: '',
   flash: null,
@@ -234,6 +237,265 @@ function renderEnemyIntelTags(ctx, enemyDef) {
 }
 
 // =========================================================================
+// 0. PASSWORDLESS CODE LOGIN + VIP UNLIMITED DIAMONDS + CROSS-DEVICE SYNC
+// =========================================================================
+function accountCard(ctx, {alwaysOpen = false} = {}) {
+  const {doc, api, lang, profile} = ctx;
+  const acct = api?.getAccount?.() || {code: profile?.accountCode || null, vip: profile?.unlimitedDiamonds === true, recentCodes: []};
+  const code = acct.code || null;
+  const isVip = acct.vip === true || profile?.unlimitedDiamonds === true;
+  const recent = Array.isArray(acct.recentCodes) ? acct.recentCodes : [];
+  const expanded = alwaysOpen || local.accountOpen;
+
+  const card = h(doc, 'section', {
+    className: `m-card m-account-card${isVip ? ' is-vip' : ''}`,
+    'data-testid': 'account-card',
+  });
+
+  const submitCode = (raw) => {
+    const val = String(raw || '').trim();
+    if (!val) {
+      setFlash(ctx, 'warn', 'invalidCode');
+      return;
+    }
+    const res = act(ctx, 'loginCode', {input: val});
+    if (res?.ok) {
+      local.codeInput = '';
+      local.syncLink = '';
+      local.stageNum = null;
+      local.chapterIdx = null;
+      local.lastSyncedSelected = null;
+      local.accountOpen = false;
+      const shownCode = res.code || tr(api, lang, 'guestMode');
+      if (res.synced) setFlash(ctx, 'ok', 'syncRestored', {code: shownCode});
+      else if (res.vip) setFlash(ctx, 'ok', 'loggedInVip', {code: shownCode});
+      else setFlash(ctx, 'ok', 'loggedInAs', {code: shownCode});
+    } else {
+      setFlash(ctx, 'warn', res?.reason || 'invalidCode');
+    }
+  };
+
+  // Slim header row
+  const head = h(doc, 'div', {className: 'm-account-head'});
+  const identity = h(doc, 'div', {className: 'm-account-id'}, [
+    h(doc, 'span', {className: `m-account-ico${isVip ? ' is-vip' : ''}`, 'aria-hidden': 'true'}, [
+      navIcon(doc, isVip ? 'diamond' : 'user', 16),
+    ]),
+    h(doc, 'div', {className: 'm-account-meta'}, [
+      h(doc, 'strong', {
+        className: 'm-account-name',
+        'data-testid': 'account-status',
+        text: code || tr(api, lang, 'guestMode'),
+      }),
+      isVip
+        ? h(doc, 'span', {className: 'm-vip-badge', 'data-testid': 'account-vip-badge', text: tr(api, lang, 'vipUnlimited')})
+        : h(doc, 'span', {className: 'm-account-sub', text: tr(api, lang, 'accountTitle')}),
+    ]),
+  ]);
+
+  if (!alwaysOpen) {
+    const toggleBtn = btn(ctx, {
+      testid: 'btn-toggle-account',
+      className: `m-account-toggle${expanded ? ' is-active' : ''}`,
+      label: expanded ? tr(api, lang, 'collapseAccount') : tr(api, lang, 'switchAccount'),
+      pressed: expanded,
+    });
+    toggleBtn.addEventListener('click', () => {
+      local.accountOpen = !local.accountOpen;
+      ctx.rerender();
+    });
+    head.append(identity, toggleBtn);
+  } else {
+    head.append(identity);
+  }
+  card.append(head);
+
+  // Guest quick 1-row login bar right on Home
+  if (!code && !expanded) {
+    const quickRow = h(doc, 'div', {className: 'm-account-row'});
+    const inp = h(doc, 'input', {
+      type: 'text',
+      className: 'm-code-input',
+      'data-testid': 'input-login-code',
+      placeholder: tr(api, lang, 'loginCodePlaceholder'),
+      value: local.codeInput,
+      autocomplete: 'off',
+      autocapitalize: 'characters',
+      spellcheck: 'false',
+    });
+    inp.addEventListener('input', (e) => { local.codeInput = e.target.value; });
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitCode(inp.value);
+      }
+    });
+    const goBtn = btn(ctx, {
+      testid: 'btn-login-code',
+      label: tr(api, lang, 'loginBtn'),
+      primary: true,
+      className: 'm-code-submit',
+    });
+    goBtn.addEventListener('click', () => submitCode(inp.value));
+    quickRow.append(inp, goBtn);
+    card.append(quickRow);
+    return card;
+  }
+
+  if (!expanded) return card;
+
+  // Full Expanded Drawer: Code Switch + Recent Chips + 1-Tap Cross-Device Sync Link + VIP Tools
+  const body = h(doc, 'div', {className: 'm-account-body', 'data-testid': 'account-drawer'});
+
+  const formRow = h(doc, 'div', {className: 'm-account-row'});
+  const input = h(doc, 'input', {
+    type: 'text',
+    className: 'm-code-input',
+    'data-testid': 'input-login-code',
+    placeholder: tr(api, lang, 'loginCodePlaceholder'),
+    value: local.codeInput,
+    autocomplete: 'off',
+    autocapitalize: 'characters',
+    spellcheck: 'false',
+  });
+  input.addEventListener('input', (e) => { local.codeInput = e.target.value; });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitCode(input.value);
+    }
+  });
+  const loginBtn = btn(ctx, {
+    testid: 'btn-login-code',
+    label: tr(api, lang, 'loginBtn'),
+    primary: true,
+    className: 'm-code-submit',
+  });
+  loginBtn.addEventListener('click', () => submitCode(input.value));
+  formRow.append(input, loginBtn);
+  body.append(formRow);
+
+  if (recent.length > 0 || code) {
+    const chips = h(doc, 'div', {className: 'm-recent-row'});
+    for (const item of recent) {
+      const active = item === code;
+      const chip = btn(ctx, {
+        testid: `recent-code-${item}`,
+        className: `m-recent-chip${active ? ' is-active' : ''}`,
+        label: item,
+        disabled: active,
+      });
+      chip.addEventListener('click', () => submitCode(item));
+      chips.append(chip);
+    }
+    if (code) {
+      const outBtn = btn(ctx, {
+        testid: 'btn-logout-account',
+        className: 'm-recent-chip is-logout',
+        label: tr(api, lang, 'logoutGuest'),
+      });
+      outBtn.addEventListener('click', () => {
+        const res = act(ctx, 'logoutAccount');
+        if (res?.ok) {
+          local.syncLink = '';
+          local.stageNum = null;
+          local.chapterIdx = null;
+          local.lastSyncedSelected = null;
+          setFlash(ctx, 'ok', 'loggedOutGuest');
+        }
+      });
+      chips.append(outBtn);
+    }
+    body.append(chips);
+  }
+
+  // 1-Tap Cross-Device Sync Link
+  const syncBtn = btn(ctx, {
+    testid: 'btn-copy-sync-link',
+    className: 'm-full-btn m-sync-btn',
+  }, [navIcon(doc, 'sync', 15), tr(api, lang, 'copySyncLink')]);
+  syncBtn.addEventListener('click', () => {
+    const res = act(ctx, 'getSyncLink');
+    if (res?.ok && res.url) {
+      local.syncLink = res.url;
+      setFlash(ctx, 'ok', 'syncLinkCopied');
+      if (globalThis.navigator?.clipboard?.writeText) {
+        globalThis.navigator.clipboard.writeText(res.url).catch(() => {});
+      }
+    }
+  });
+  body.append(syncBtn);
+
+  if (local.syncLink) {
+    const urlOut = h(doc, 'input', {
+      type: 'text',
+      className: 'm-sync-url',
+      'data-testid': 'sync-link-output',
+      readonly: 'true',
+      value: local.syncLink,
+    });
+    urlOut.addEventListener('click', () => {
+      try { urlOut.select(); } catch { /* ignore */ }
+    });
+    body.append(urlOut);
+  }
+
+  // VIP Unlimited Account Quick Multi-Device Testing Tools
+  if (isVip) {
+    const tools = h(doc, 'div', {className: 'm-vip-tools', 'data-testid': 'vip-tools'});
+    tools.append(h(doc, 'span', {className: 'm-vip-tools-label', text: tr(api, lang, 'vipToolsTitle')}));
+    const btnRow = h(doc, 'div', {className: 'm-vip-tools-grid'});
+
+    const matsBtn = btn(ctx, {
+      testid: 'btn-vip-topup-mats',
+      className: 'm-vip-tool-btn',
+      label: tr(api, lang, 'vipTopUpMats'),
+    });
+    matsBtn.addEventListener('click', () => {
+      const res = act(ctx, 'vipTopUpMats');
+      if (res?.ok) setFlash(ctx, 'ok', 'vipMatsToppedUp');
+    });
+
+    const unlockBtn = btn(ctx, {
+      testid: 'btn-vip-unlock-stages',
+      className: 'm-vip-tool-btn',
+      label: tr(api, lang, 'vipUnlockStages'),
+    });
+    unlockBtn.addEventListener('click', () => {
+      const res = act(ctx, 'vipUnlockStages');
+      if (res?.ok) {
+        local.stageNum = null;
+        local.chapterIdx = null;
+        local.lastSyncedSelected = null;
+        setFlash(ctx, 'ok', 'vipStagesUnlocked');
+      }
+    });
+
+    const resetBtn = btn(ctx, {
+      testid: 'btn-vip-reset',
+      className: 'm-vip-tool-btn is-muted',
+      label: tr(api, lang, 'vipResetProgress'),
+    });
+    resetBtn.addEventListener('click', () => {
+      const res = act(ctx, 'vipResetProgress');
+      if (res?.ok) {
+        local.stageNum = 1;
+        local.chapterIdx = 0;
+        local.lastSyncedSelected = 1;
+        setFlash(ctx, 'ok', 'vipProgressReset');
+      }
+    });
+
+    btnRow.append(matsBtn, unlockBtn, resetBtn);
+    tools.append(btnRow);
+    body.append(tools);
+  }
+
+  card.append(body);
+  return card;
+}
+
+// =========================================================================
 // 1. LOBBY (BATTLE TAB) — 200-STAGE CAMPAIGN, INTEL, PATROL & SWEEP
 // =========================================================================
 function renderMenu(ctx, root) {
@@ -270,8 +532,12 @@ function renderMenu(ctx, root) {
     stack.append(h(doc, 'div', {className: 'm-notice', text: tr(api, lang, 'legacyRunReset')}));
   }
 
+  // --- Passwordless Code Login & VIP Unlimited Diamonds Bar ---
+  stack.append(accountCard(ctx, {alwaysOpen: false}));
+
   // --- Commander Header + Multi-Currency Chips ---
   const expPct = cmdNeed > 0 ? Math.min(100, Math.round((cmdExp / cmdNeed) * 100)) : 100;
+  const unlimitedDia = profile.unlimitedDiamonds === true;
   const cmdCard = h(doc, 'section', {className: 'm-card m-cmd-header', 'data-testid': 'commander-header'}, [
     h(doc, 'div', {className: 'm-cmd-top'}, [
       catalogIcon(doc, 'hero', 46),
@@ -298,11 +564,14 @@ function renderMenu(ctx, root) {
       ['manuals', cur.manuals ?? 0],
       ['blueprints', cur.blueprints ?? 0],
       ['wallMats', cur.wallMats ?? 0],
-    ].map(([cKey, val]) => h(doc, 'span', {className: `m-cur-chip is-${cKey}`, 'data-testid': `cur-${cKey}`}, [
-      currencyIcon(doc, cKey, 13),
-      h(doc, 'span', {className: 'm-cur-k', text: tr(api, lang, cKey)}),
-      h(doc, 'strong', {text: formatNum(val, lang)}),
-    ]))),
+    ].map(([cKey, val]) => {
+      const isInf = cKey === 'diamonds' && unlimitedDia;
+      return h(doc, 'span', {className: `m-cur-chip is-${cKey}${isInf ? ' is-unlimited' : ''}`, 'data-testid': `cur-${cKey}`}, [
+        currencyIcon(doc, cKey, 13),
+        h(doc, 'span', {className: 'm-cur-k', text: tr(api, lang, cKey)}),
+        h(doc, 'strong', {text: isInf ? '∞' : formatNum(val, lang)}),
+      ]);
+    })),
   ]);
   stack.append(cmdCard);
 
@@ -1140,8 +1409,9 @@ function renderSupplyCrates(ctx, host) {
       ? `${tr(api, lang, 'pityProgress', {cur: pity.ordinary || 0, max: spec.pityEpicAt})} (${tr(api, lang, 'rarity.epic.name')})`
       : `${tr(api, lang, 'pityProgress', {cur: pity.radiant || 0, max: spec.pityLegendaryAt})} (${tr(api, lang, 'rarity.legendary.name')}) · ${pity.radiantMythic || 0}/${spec.pityMythicAt} (${tr(api, lang, 'rarity.mythic.name')})`;
 
-    const can1 = (cur.keys || 0) >= spec.costKeys || (cur.diamonds || 0) >= spec.costDiamonds;
-    const can10 = (cur.keys || 0) >= spec.costKeys * 10 || (cur.diamonds || 0) >= spec.costDiamonds * 10;
+    const unlimitedDia = profile.unlimitedDiamonds === true;
+    const can1 = unlimitedDia || (cur.keys || 0) >= spec.costKeys || (cur.diamonds || 0) >= spec.costDiamonds;
+    const can10 = unlimitedDia || (cur.keys || 0) >= spec.costKeys * 10 || (cur.diamonds || 0) >= spec.costDiamonds * 10;
 
     const card = h(doc, 'section', {
       className: `m-card m-crate-card is-${tier}`,
@@ -1162,7 +1432,7 @@ function renderSupplyCrates(ctx, host) {
       testid: `btn-open-crate-${tier}-1`,
       primary: can1,
       disabled: !can1,
-      label: `${tr(api, lang, 'open1x')} (${(cur.keys || 0) >= spec.costKeys ? `${spec.costKeys}🔑` : `${spec.costDiamonds}💎`})`,
+      label: `${tr(api, lang, 'open1x')} (${unlimitedDia ? '∞💎' : ((cur.keys || 0) >= spec.costKeys ? `${spec.costKeys}🔑` : `${spec.costDiamonds}💎`)})`,
     });
     b1.addEventListener('click', () => {
       const res = act(ctx, 'openSupplyCrate', {tier, count: 1});
@@ -1172,7 +1442,7 @@ function renderSupplyCrates(ctx, host) {
       testid: `btn-open-crate-${tier}-10`,
       primary: can10,
       disabled: !can10,
-      label: `${tr(api, lang, 'open10x')} (${(cur.keys || 0) >= spec.costKeys * 10 ? `${spec.costKeys * 10}🔑` : `${spec.costDiamonds * 10}💎`})`,
+      label: `${tr(api, lang, 'open10x')} (${unlimitedDia ? '∞💎' : ((cur.keys || 0) >= spec.costKeys * 10 ? `${spec.costKeys * 10}🔑` : `${spec.costDiamonds * 10}💎`)})`,
     });
     b10.addEventListener('click', () => {
       const res = act(ctx, 'openSupplyCrate', {tier, count: 10});
@@ -1522,6 +1792,7 @@ function renderCodex(ctx, root, forceSettings = false) {
 
 function renderSettingsBody(ctx, stack) {
   const {doc, api, lang, profile} = ctx;
+  stack.append(accountCard(ctx, {alwaysOpen: true}));
   const prefs = h(doc, 'section', {className: 'm-card m-prefs', 'data-testid': 'meta-settings'}, [
     h(doc, 'h2', {text: tr(api, lang, 'settings')}),
     h(doc, 'div', {className: 'm-pref-row'}, [

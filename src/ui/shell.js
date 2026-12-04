@@ -71,9 +71,10 @@ export function mountShell(root, api) {
   const diaVal = el(doc, 'strong', {'data-testid': 'topbar-diamonds-value'});
   const keyVal = el(doc, 'strong', {'data-testid': 'topbar-keys-value'});
 
+  const diaChip = el(doc, 'span', {class: 'top-chip is-dia', 'data-testid': 'topbar-diamonds'}, [currencyIcon(doc, 'diamonds', 14), diaVal]);
   const currenciesBar = el(doc, 'div', {class: 'top-currencies'}, [
     el(doc, 'span', {class: 'top-chip is-coin', 'data-testid': 'topbar-currency'}, [currencyIcon(doc, 'coins', 14), coinVal]),
-    el(doc, 'span', {class: 'top-chip is-dia', 'data-testid': 'topbar-diamonds'}, [currencyIcon(doc, 'diamonds', 14), diaVal]),
+    diaChip,
     el(doc, 'span', {class: 'top-chip is-key', 'data-testid': 'topbar-keys'}, [currencyIcon(doc, 'keys', 14), keyVal]),
   ]);
 
@@ -522,8 +523,10 @@ export function mountShell(root, api) {
     const cur = profile?.currencies || {};
     setText(cmdLvNode, `Lv.${profile?.commander?.level || 1}`);
     setText(powerValNode, formatNum(metaStats?.combatPower || 0, lang));
+    const unlimitedDia = profile?.unlimitedDiamonds === true;
+    diaChip.classList.toggle('is-unlimited', unlimitedDia);
     setText(coinVal, formatNum(cur.coins ?? profile?.currency ?? 0, lang));
-    setText(diaVal, formatNum(cur.diamonds ?? 0, lang));
+    setText(diaVal, unlimitedDia ? '∞' : formatNum(cur.diamonds ?? 0, lang));
     setText(keyVal, formatNum(cur.keys ?? 0, lang));
 
     const soundOn = profile?.settings?.sound === true;
@@ -880,6 +883,8 @@ function structuralKey(state, profile, ui) {
     profile?.commander?.level ?? 1,
     cur.coins ?? profile?.currency ?? 0,
     cur.diamonds ?? 0,
+    profile?.unlimitedDiamonds ? 1 : 0,
+    profile?.accountCode || '',
     cur.keys ?? 0,
     state?.phase || '',
     state?.paused ? 1 : 0,
