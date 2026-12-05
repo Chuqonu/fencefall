@@ -13,6 +13,7 @@
  *   - Canvas pointer down/move/up Manual Aim (`控枪`) wired directly to `manualAim`.
  */
 import {ARENA, MAX_ACTIVE_SKILLS, WAVES_PER_STAGE, slotGeometry} from '../shared.js';
+import {CAMERA_3D, unprojectScreen} from '../render/camera3d.js';
 import {ENEMIES, getEnemyResists, getEnemyWeaknesses} from '../data/enemies.js';
 import {SKILLS, getCard} from '../data/skills.js';
 import {getStageSpec, stageNumber} from '../data/expeditions.js';
@@ -294,9 +295,23 @@ export function mountShell(root, api) {
     const destH = ARENA.height * fit;
     const offsetX = (rect.width - destW) / 2;
     const offsetY = (rect.height - destH) / 2;
-    const x = Math.max(0, Math.min(ARENA.width, (clientX - rect.left - offsetX) / fit));
-    const y = Math.max(0, Math.min(ARENA.height, (clientY - rect.top - offsetY) / fit));
-    return {x: Math.round(x), y: Math.round(y)};
+    const sx = Math.max(0, Math.min(ARENA.width, (clientX - rect.left - offsetX) / fit));
+    const sy = Math.max(0, Math.min(ARENA.height, (clientY - rect.top - offsetY) / fit));
+    const mapped = unprojectScreen(sx, sy);
+    if (sy <= CAMERA_3D.parapetTopY) {
+      return {
+        x: Math.round(Math.max(0, Math.min(ARENA.width, mapped.wx))),
+        y: Math.round(Math.max(0, Math.min(ARENA.fenceY, mapped.wy))),
+        sx,
+        sy,
+      };
+    }
+    return {
+      x: Math.round(Math.max(0, Math.min(ARENA.width, mapped.wx))),
+      y: Math.round(Math.max(0, Math.min(ARENA.height, mapped.wy))),
+      sx,
+      sy,
+    };
   }
 
   function isOverlayBlocking(state) {
@@ -313,7 +328,7 @@ export function mountShell(root, api) {
     if (!state || screenName(ui, state) !== 'battle' || isOverlayBlocking(state)) return;
     const pos = clientToArena(event.clientX, event.clientY);
     if (!pos) return;
-    const nearHero = pos.y >= ARENA.fenceY - 12 && Math.abs(pos.x - ARENA.heroX) <= 46;
+    const nearHero = pos.sy >= CAMERA_3D.parapetTopY && Math.abs(pos.sx - ARENA.heroX) <= 48;
     pointerState = {
       id: event.pointerId,
       startX: event.clientX,

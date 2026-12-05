@@ -12,6 +12,7 @@
     "src/data/towers.js",
     "src/engine.js",
     "src/i18n.js",
+    "src/render/camera3d.js",
     "src/render/defenders.js",
     "src/render/effects.js",
     "src/render/enemies.js",
@@ -46,8 +47,8 @@
     "css": "dist/static/assets/app.css"
   },
   "bytes": {
-    "standalone": 1464026,
-    "script": 1380485,
-    "css": 82817
+    "standalone": 1805338,
+    "script": 1706257,
+    "css": 98357
   }
 }
