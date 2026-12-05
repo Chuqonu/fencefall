@@ -1152,6 +1152,40 @@ async function mount() {
     void api.syncCloud('auto');
   }
 
+  // iOS 26/27 standalone Home Screen Web App guard: suppress Liquid Glass top-edge blur
+  // even on already-installed shortcuts that cached the old black-translucent meta tag.
+  try {
+    const nav = globalThis.navigator;
+    const isStandalone = nav?.standalone === true
+      || globalThis.matchMedia?.('(display-mode: standalone)')?.matches === true;
+    const isIos = /iPhone|iPad|iPod/i.test(String(nav?.userAgent || ''));
+    if (isStandalone && isIos && document.documentElement && document.body) {
+      document.documentElement.classList.add('is-ios-standalone');
+      let guard = document.getElementById('ff-ios-statusbar-guard');
+      if (!guard) {
+        guard = document.createElement('div');
+        guard.id = 'ff-ios-statusbar-guard';
+        guard.className = 'ios-statusbar-guard';
+        guard.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(guard);
+      }
+      const armGuard = () => {
+        if (!guard) return;
+        guard.style.top = '5px';
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (guard) guard.style.top = '0px';
+          });
+        });
+      };
+      armGuard();
+      window.addEventListener?.('pageshow', armGuard);
+      document.addEventListener?.('visibilitychange', () => {
+        if (!document.hidden) armGuard();
+      });
+    }
+  } catch { /* ignore in non-browser stubs */ }
+
   const shell = mountShell(root, api);
   if (!shell) return;
   const canvas = shell.canvas;

@@ -81,7 +81,8 @@ html, body {
   height: 100%;
   margin: 0;
   padding: 0;
-  background: #03060e;
+  background-color: #050811;
+  background: #050811;
   color: var(--ink);
   overflow: hidden;
   overscroll-behavior: none;
@@ -89,14 +90,26 @@ html, body {
 }
 
 body {
+  background-color: #050811;
   background:
     radial-gradient(760px 440px at 50% -6%, rgba(56, 242, 255, 0.18) 0%, transparent 62%),
     radial-gradient(660px 400px at 86% 18%, rgba(255, 51, 102, 0.15) 0%, transparent 64%),
     radial-gradient(640px 400px at 16% 104%, rgba(255, 179, 71, 0.16) 0%, transparent 64%),
-    linear-gradient(180deg, #080d1b 0%, #03060e 100%);
+    linear-gradient(180deg, #080d1b 0%, #050811 100%);
 }
 
-#app { width: 100%; height: 100vh; height: 100dvh; overflow: hidden; }
+.ios-statusbar-guard {
+  position: fixed;
+  top: 5px;
+  left: 0;
+  right: 0;
+  height: 36px;
+  z-index: 1;
+  background: #070d1c;
+  pointer-events: none;
+}
+
+#app { position: relative; z-index: 2; width: 100%; height: 100vh; height: 100dvh; overflow: hidden; }
 h1, h2, h3, h4 { margin: 0; font-weight: 800; line-height: 1.24; letter-spacing: 0.015em; }
 p { margin: 0; overflow-wrap: break-word; }
 small { color: var(--muted); }
@@ -503,16 +516,35 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .topbar {
   position: absolute; z-index: 50; top: 0; left: 0; right: 0;
   display: none; align-items: center; justify-content: space-between; gap: 6px;
-  padding: max(6px, env(safe-area-inset-top)) 10px 7px;
+  padding: calc(env(safe-area-inset-top, 0px) + 6px) 10px 7px;
+  background-color: #09101f;
   background:
     var(--tex-scanlines),
-    linear-gradient(180deg, rgba(14, 22, 40, 0.92) 0%, rgba(7, 11, 22, 0.94) 100%);
+    linear-gradient(180deg, rgba(14, 22, 40, 0.96) 0%, rgba(7, 11, 22, 0.98) 100%);
   backdrop-filter: blur(14px) saturate(140%);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   border-bottom: 1px solid rgba(56, 242, 255, 0.34);
   box-shadow:
     inset 0 -1px 0 rgba(255, 179, 71, 0.2),
     0 6px 24px rgba(0, 0, 0, 0.62);
+}
+@media (display-mode: standalone) {
+  .topbar {
+    background-color: #09101f;
+    background:
+      var(--tex-scanlines),
+      linear-gradient(180deg, #0d1629 0%, #070c18 100%);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+html.is-ios-standalone .topbar {
+  background-color: #09101f;
+  background:
+    var(--tex-scanlines),
+    linear-gradient(180deg, #0d1629 0%, #070c18 100%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 .shell.is-menu .topbar { display: flex; }
 
@@ -1636,8 +1668,8 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .hud.battle-top {
   position: absolute; z-index: 26; top: 0; left: var(--board-left, 0px); width: var(--board-width, 100%);
   display: flex; flex-direction: column; gap: 4px;
-  padding: max(5px, env(safe-area-inset-top)) 6px 8px;
-  background: linear-gradient(180deg, rgba(4, 7, 16, 0.88) 0%, rgba(5, 10, 22, 0.48) 64%, transparent 100%);
+  padding: calc(env(safe-area-inset-top, 0px) + 5px) 6px 8px;
+  background: linear-gradient(180deg, rgba(4, 7, 16, 0.92) 0%, rgba(5, 10, 22, 0.54) 64%, transparent 100%);
   pointer-events: none;
 }
 .hud-row-main { display: flex; align-items: center; justify-content: space-between; gap: 4px; pointer-events: auto; }
