@@ -516,9 +516,11 @@ export function mountShell(root, api) {
     hud.inert = menuOpen;
     skillBar.inert = menuOpen;
 
-    const topH = menuOpen ? topbar.offsetHeight : hud.offsetHeight;
+    const topEl = menuOpen ? topbar : hud;
+    const topH = Math.ceil((typeof topEl.getBoundingClientRect === 'function' ? topEl.getBoundingClientRect().height : 0) || topEl.offsetHeight || 0);
     if (topH > 0) shell.style.setProperty('--topbar-height', `${topH}px`);
-    const dockH = menuOpen ? bottomNav.offsetHeight : skillBar.offsetHeight;
+    const dockEl = menuOpen ? bottomNav : skillBar;
+    const dockH = Math.ceil((typeof dockEl.getBoundingClientRect === 'function' ? dockEl.getBoundingClientRect().height : 0) || dockEl.offsetHeight || 0);
     if (dockH > 0) shell.style.setProperty('--dock-height', `${dockH}px`);
 
     const frameBox = typeof fieldFrame.getBoundingClientRect === 'function' ? fieldFrame.getBoundingClientRect() : null;
@@ -600,7 +602,9 @@ export function mountShell(root, api) {
       const fenceMax = Number.isFinite(state.fence?.maxHp) && state.fence.maxHp > 0 ? state.fence.maxHp : 1;
       const fencePct = clamp01(fenceHp / fenceMax);
       setText(fenceValue, `${formatNum(Math.ceil(Math.max(0, fenceHp)), lang)}/${formatNum(Math.ceil(fenceMax), lang)}`);
-      fenceFill.className = `meter-fill${fencePct <= 0.3 ? ' is-low' : fencePct <= 0.6 ? ' is-mid' : ''}`;
+      const fenceState = fencePct <= 0.3 ? ' is-low' : fencePct <= 0.6 ? ' is-mid' : '';
+      fenceFill.className = `meter-fill${fenceState}`;
+      fenceMeter.className = `wall-hp-pill${fenceState}`;
       setWidth(fenceFill, fencePct);
 
       const immHits = Math.max(0, Math.floor(Number(state.fence?.immunityHits ?? state.wallImmunity) || 0));
@@ -652,10 +656,13 @@ export function mountShell(root, api) {
         const curBarIdx = Math.min(totalBars - 1, Math.floor(Math.max(0, exactBars - 1e-6)));
         const barFillPct = clamp01(exactBars - curBarIdx);
         const barsLeft = Math.max(1, Math.ceil(exactBars));
+        const barCol = BOSS_BAR_COLORS[curBarIdx % BOSS_BAR_COLORS.length];
 
         setText(bossHpTextNode, `${formatNum(hp, lang)} / ${formatNum(maxHp, lang)}`);
         setText(bossBarsCountNode, `×${barsLeft}`);
-        bossTrackFill.style.background = BOSS_BAR_COLORS[curBarIdx % BOSS_BAR_COLORS.length];
+        bossBanner.classList.toggle('is-enraged', hp / maxHp <= 0.35);
+        bossBanner.style?.setProperty?.('--boss-bar-color', barCol);
+        bossTrackFill.style.background = barCol;
         setWidth(bossTrackFill, barFillPct);
         bossTrackUnder.style.background = curBarIdx > 0
           ? BOSS_BAR_COLORS[(curBarIdx - 1) % BOSS_BAR_COLORS.length]
@@ -687,6 +694,7 @@ export function mountShell(root, api) {
         }
       } else {
         bossBanner.hidden = true;
+        bossBanner.classList.toggle('is-enraged', false);
         lastBossId = '';
       }
 
@@ -701,9 +709,7 @@ export function mountShell(root, api) {
       const reloadTotal = Math.max(0.1, Number(gun.reloadTime) || 1.5);
       setText(gunMagText, reloading ? text('reloading') : `${curMag}/${maxMag}`);
       setWidth(gunReloadBar, reloading ? clamp01(1 - gun.reloadTimer / reloadTotal) : clamp01(curMag / maxMag));
-      gunSlotBtn.classList.toggle('is-reloading', reloading);
-      gunSlotBtn.classList.toggle('is-aiming', Boolean(state.manualAim?.active));
-      gunSlotBtn.classList.toggle('is-selected', unitOpen);
+      gunSlotBtn.className = `sk-slot is-gun is-el-${gunElem}${reloading ? ' is-reloading' : ''}${state.manualAim?.active ? ' is-aiming' : ''}${unitOpen ? ' is-selected' : ''}`;
 
       const learned = Array.isArray(state.learnedSkills) ? state.learnedSkills : [];
       const cds = state.skillCooldowns || {};

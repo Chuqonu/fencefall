@@ -824,7 +824,10 @@ function renderMenu(ctx, root) {
     else ctx.rerender();
   });
 
-  const stageBanner = h(doc, 'div', {className: `m-stage-diorama${spec.hasBoss ? ' is-boss' : ''}`}, [
+  const stageBanner = h(doc, 'div', {
+    className: `m-stage-diorama${spec.hasBoss ? ' is-boss' : ''}`,
+    style: `--biome-accent:${spec.hasBoss ? '#ff3366' : (heroChap.palette?.accent || '#38f2ff')}`,
+  }, [
     stageDioramaSvg(doc, heroChap.index, spec.hasBoss),
     h(doc, 'div', {className: 'm-stage-diorama-scrim'}),
     h(doc, 'div', {className: 'm-stage-diorama-top'}, [

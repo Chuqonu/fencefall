@@ -1,33 +1,43 @@
 /**
- * Fencefall — Pseudo-3D (2.5D) Elevated-Rampart Battlefield Environment
+ * Fencefall — v2 Photorealistic Pseudo-3D (2.5D) Elevated-Rampart Environment
  * GTA 6 Vice-Noir × Cyberpunk 2077 Night City Edition (360×640 logical space).
  *
  * Architectural Layers:
  *   1. `drawWorld(ctx, state, opts)` — Distant & street-level backdrop below the Hero:
- *      - Dramatic twilight/neon sky gradients, volumetric under-lit clouds, stars/aurora
- *      - 3-layer mega-city & biome skyline with baked glowing window grids, pulsing
- *        aviation beacons, vertical holographic cyber-billboards, & flying AV light trails
- *      - Perspective wet-asphalt boulevard (cached 2× HD offscreen texture) with curbs,
- *        sidewalks, converging lane markings, tire tracks, grime, & neon-reflecting rain puddles
- *      - Flanking 3D perspective canyon architecture tailored to all 20 chapter biomes
- *        (buildings, highway overpasses, shipping containers, magma chasms, skyway clouds,
- *        cyber-gothic arches, streetlamps with volumetric light cones, palms & car wrecks)
- *      - Lower fortress trench, street-level kill-zone chevrons & sweeping searchlight cones
+ *      - Multi-stop twilight/neon sky, painterly domain-warped fBm backlit clouds
+ *        (`getCloudCanvas`), diagonal crepuscular light shafts, celestial features
+ *      - 3-depth-tier Cyberpunk/Vice-City mega-arcology skyline (atmospheric far ziggurats
+ *        -> mid-ground 3D-extruded spire towers with glass reflection bands & clustered
+ *        office windows -> near-horizon elevated monorail viaduct & specular holo-ads)
+ *      - Sweeping sky searchlights, optical aviation beacons & 3-lane bokeh aerial traffic
+ *      - Perspective wet-asphalt boulevard baked at 2× Retina with 3-depth-band mip-foreshortened
+ *        `getAsphaltTexture` grain, oil slicks, weathered chipped lane paint, storm drainage
+ *        grates, concrete rubble, 3-layer wet-lit road cracks, and irregular organic rain
+ *        puddles with physically rippled `drawWetStreak` neon & muzzle-flash reflections
+ *      - Detailed 3D flanking street canyon across all 20 biomes (textured concrete facades,
+ *        recessed glass bays, rooftop HVAC/antennas, fire escapes, projecting neon blade-signs
+ *        casting colored light pools onto wet sidewalks/gutters, overhanging truss streetlamps
+ *        with rain-catching volumetric cones, feathered palms, & cyber-sedan wrecks with
+ *        headlights and live hazard blinkers)
  *   2. `drawRampartForeground(ctx, state, opts)` — Elevated foreground drawn AFTER enemies,
- *      BEFORE the Hero & rampart defenders:
- *      - Street-level reinforced steel & glowing plasma/electric perimeter fence rails
- *      - Steep foreshortened brutalist concrete & titanium drop wall + deep cast drop shadow
- *        proving the Hero overlooks the zombie-filled street from high up on the city wall
+ *      BEFORE the Hero & rampart defenders (2× Retina cached PBR concrete & gunmetal base):
+ *      - Street-level reinforced barricade & glowing plasma/electric perimeter fence
+ *      - Steep brutalist `getConcreteTexture` fortress drop wall (`sy = 466..506`) with 6
+ *        downward-tapering perspective armored buttress pillars, recessed maintenance ladders,
+ *        heavy parapet overhang AO shadow, machicolation corbels, and angled volumetric wall
+ *        searchlights with drifting dust/rain motes sweeping over the lower perimeter fence
  *      - Glowing hexagonal Aegis Wall Immunity barrier & stack badge
- *      - High beveled rampart parapet & battlement embrasures with dynamic damage cracks,
- *        wall-skill hardware (`reinforced_armor`, `electric_fence`, `deflect_ranged`), & muzzle bounce
- *      - Elevated high command deck with perspective steel plating, power conduits, flanking
- *        defense hardpoint bays, ammo crates, & glowing central Commander firing pad
+ *      - Beveled concrete/titanium parapet with cleanly recessed Wall HP Bar telemetry bezel,
+ *        central firing embrasure, weathered hazard chevrons, dynamic battle-damage cracks &
+ *        muzzle-flash bounce
+ *      - High-altitude `getMetalDeckTexture` brushed-titanium command deck with wet weapon-glow
+ *        sheen, flanking defense hardpoint bays, Commander Firing Pad (`anchorY = 592`), and
+ *        foreground flanking rampart wing-bastions (`x < 34`, `x > 326`) with guardrails,
+ *        sandbags/ammo cases, braided power cables & pulsing warning strobes
  *
- * Simulation state is strictly read-only. Safe minimal-ctx fallback preserved for unit tests.
+ * Simulation state is strictly read-only. Safe minimal-ctx & mock-ctx fallbacks preserved.
  */
 import { ARENA, clamp } from '../shared.js';
-import { CHAPTERS, getChapterForStage } from '../data/expeditions.js';
 import {
   CAMERA_3D,
   projectPoint,
@@ -38,6 +48,15 @@ import {
   lerpColor,
   rgba,
 } from './camera3d.js';
+import {
+  fbm2D,
+  getAsphaltTexture,
+  getConcreteTexture,
+  getMetalDeckTexture,
+  getCloudCanvas,
+  drawGlowSprite,
+  drawWetStreak,
+} from './textures.js';
 
 const W = CAMERA_3D.width;               // 360
 const H = CAMERA_3D.height;              // 640
@@ -48,18 +67,10 @@ const FENCE_BASE_Y = CAMERA_3D.fenceBaseY;       // 478
 const PARAPET_TOP_Y = CAMERA_3D.parapetTopY;     // 504
 const PARAPET_BOT_Y = CAMERA_3D.parapetBottomY;  // 534
 const DECK_HERO_Y = CAMERA_3D.deckHeroY;         // 574
-const FENCE_Y = ARENA.fenceY;            // 512
 
 // =========================================================================
-// DETERMINISTIC SEEDED NOISE & PRNG (ZERO Math.random JITTER)
+// DETERMINISTIC SEEDED PRNG (ZERO Math.random JITTER)
 // =========================================================================
-function hashU32(n) {
-  let x = (n | 0) >>> 0;
-  x = Math.imul(x ^ (x >>> 16), 0x7feb352d);
-  x = Math.imul(x ^ (x >>> 15), 0x846ca68b);
-  return (x ^ (x >>> 16)) >>> 0;
-}
-
 function makeRng(seed) {
   let s = (seed | 0) || 1337;
   return () => {
@@ -88,14 +99,14 @@ const BIOME_PROFILES = Object.freeze({
     skyline: 'vice_metro', flank: 'vice_canyon', roadStyle: 'highway',
     puddleDensity: 1.0, palms: true, avTraffic: true, streetLamps: true,
     billboards: ['VICE-01', 'OUTPOST', 'FUEL'], moon: 'crescent',
-    curbColor: '#485664', curbHi: '#8ea2b4', stripeColor: '#f4c056',
+    curbColor: '#4a5866', curbHi: '#94aab8', stripeColor: '#f4c056',
     accent: '#d89b52',
   },
   harbor: {
     skyline: 'harbor_cranes', flank: 'harbor_dock', roadStyle: 'dockyard',
     puddleDensity: 1.25, palms: true, avTraffic: true, streetLamps: true,
     billboards: ['PIER-09', 'CARGO', 'PORT'], moon: 'crescent',
-    curbColor: '#3a556a', curbHi: '#74acc8', stripeColor: '#66dcff',
+    curbColor: '#3a556a', curbHi: '#78b4d0', stripeColor: '#66dcff',
     accent: '#62b2d8',
   },
   tundra: {
@@ -107,51 +118,51 @@ const BIOME_PROFILES = Object.freeze({
   },
   industrial: {
     skyline: 'refinery', flank: 'foundry', roadStyle: 'grated',
-    puddleDensity: 0.85, palms: false, avTraffic: true, streetLamps: true,
+    puddleDensity: 0.9, palms: false, avTraffic: true, streetLamps: true,
     billboards: ['SMELT', 'FORGE-4', 'WARN'], moon: 'haze',
-    curbColor: '#584840', curbHi: '#9e7c68', stripeColor: '#ff9d44',
+    curbColor: '#584840', curbHi: '#a4826e', stripeColor: '#ff9d44',
     accent: '#e08b46',
   },
   canyon: {
     skyline: 'mesa_comms', flank: 'red_canyon', roadStyle: 'highway',
-    puddleDensity: 0.7, palms: true, avTraffic: true, streetLamps: true,
+    puddleDensity: 0.78, palms: true, avTraffic: true, streetLamps: true,
     billboards: ['RIFT-05', 'NEXUS'], moon: 'crescent',
-    curbColor: '#6d4438', curbHi: '#b4745c', stripeColor: '#ff8a54',
+    curbColor: '#6d4438', curbHi: '#b87a62', stripeColor: '#ff8a54',
     accent: '#ef6e48',
   },
   shadow_factory: {
     skyline: 'arcology', flank: 'cyber_monolith', roadStyle: 'conduit',
     puddleDensity: 1.15, palms: false, avTraffic: true, streetLamps: true,
     billboards: ['CORP', 'BLK-06', 'SYNTH'], moon: 'none',
-    curbColor: '#483c66', curbHi: '#8a76be', stripeColor: '#be84ff',
+    curbColor: '#483c66', curbHi: '#927ec8', stripeColor: '#be84ff',
     accent: '#a87dff',
   },
   scorched: {
     skyline: 'ruined_city', flank: 'inferno_ruins', roadStyle: 'lava_cracks',
-    puddleDensity: 0.45, palms: false, avTraffic: false, streetLamps: false,
+    puddleDensity: 0.55, palms: false, avTraffic: false, streetLamps: false,
     billboards: ['DANGER', 'FALLOUT'], moon: 'blood',
-    curbColor: '#5e2e24', curbHi: '#b45a3a', stripeColor: '#ff6e36',
+    curbColor: '#5e2e24', curbHi: '#ba6040', stripeColor: '#ff6e36',
     accent: '#ff5d2e',
   },
   storm_tower: {
     skyline: 'tesla_spires', flank: 'night_city', roadStyle: 'mirror_wet',
     puddleDensity: 1.4, palms: false, avTraffic: true, streetLamps: true,
     billboards: ['VOLT-8', 'CYBER', 'NEXUS'], moon: 'none',
-    curbColor: '#3f506c', curbHi: '#84a2cc', stripeColor: '#ffe458',
+    curbColor: '#3f506c', curbHi: '#88a8d2', stripeColor: '#ffe458',
     accent: '#ffe14f',
   },
   frost_citadel: {
     skyline: 'frost_fortress', flank: 'ice_crystals', roadStyle: 'icy',
     puddleDensity: 1.0, palms: false, avTraffic: false, streetLamps: true,
     billboards: ['CITADEL', 'ZERO-K'], moon: 'crescent',
-    curbColor: '#4e7ea2', curbHi: '#a4e6ff', stripeColor: '#76e2ff',
+    curbColor: '#4e7ea2', curbHi: '#a8eaff', stripeColor: '#76e2ff',
     accent: '#63d8ff',
   },
   chaos_front: {
     skyline: 'void_obelisks', flank: 'rift_ruins', roadStyle: 'conduit',
     puddleDensity: 1.1, palms: false, avTraffic: true, streetLamps: true,
     billboards: ['CHAOS', 'RIFT-X'], moon: 'rift',
-    curbColor: '#5c3370', curbHi: '#be72e4', stripeColor: '#ff58e8',
+    curbColor: '#5c3370', curbHi: '#c478ea', stripeColor: '#ff58e8',
     accent: '#e05cff',
   },
   polar_zone: {
@@ -163,116 +174,125 @@ const BIOME_PROFILES = Object.freeze({
   },
   magma_abyss: {
     skyline: 'volcanic_crags', flank: 'magma_chasm', roadStyle: 'lava_cracks',
-    puddleDensity: 0.4, palms: false, avTraffic: false, streetLamps: false,
+    puddleDensity: 0.5, palms: false, avTraffic: false, streetLamps: false,
     billboards: ['CORE-12'], moon: 'blood',
-    curbColor: '#662b1c', curbHi: '#d46634', stripeColor: '#ff7e32',
+    curbColor: '#662b1c', curbHi: '#d86a38', stripeColor: '#ff7e32',
     accent: '#ff6e26',
   },
   mech_graveyard: {
     skyline: 'titan_hulls', flank: 'salvage_yard', roadStyle: 'grated',
     puddleDensity: 1.0, palms: false, avTraffic: true, streetLamps: true,
     billboards: ['TITAN', 'SCRAP'], moon: 'crescent',
-    curbColor: '#4e5b68', curbHi: '#96aab8', stripeColor: '#98d8f0',
+    curbColor: '#4e5b68', curbHi: '#9cb0be', stripeColor: '#98d8f0',
     accent: '#b9c8d6',
   },
   plague_city: {
     skyline: 'quarantine_metro', flank: 'quarantine_blocks', roadStyle: 'toxic_wet',
     puddleDensity: 1.25, palms: false, avTraffic: true, streetLamps: true,
     billboards: ['BIO-14', 'LOCKDN', 'HAZARD'], moon: 'haze',
-    curbColor: '#3a5842', curbHi: '#7ab67c', stripeColor: '#86f258',
+    curbColor: '#3a5842', curbHi: '#7eb880', stripeColor: '#86f258',
     accent: '#7ee058',
   },
   void_rift: {
     skyline: 'void_obelisks', flank: 'rift_ruins', roadStyle: 'conduit',
     puddleDensity: 1.2, palms: false, avTraffic: false, streetLamps: true,
     billboards: ['VOID-15', 'OMEGA'], moon: 'rift',
-    curbColor: '#503276', curbHi: '#b07cf4', stripeColor: '#ce68ff',
+    curbColor: '#503276', curbHi: '#b480f8', stripeColor: '#ce68ff',
     accent: '#c06bff',
   },
   dark_abbey: {
     skyline: 'gothic_spires', flank: 'gothic_arches', roadStyle: 'cobble_wet',
     puddleDensity: 1.15, palms: false, avTraffic: false, streetLamps: true,
     billboards: ['ABBEY', 'NOCTIS'], moon: 'crescent',
-    curbColor: '#543c5e', curbHi: '#a87cb4', stripeColor: '#ff76ae',
+    curbColor: '#543c5e', curbHi: '#ac80b8', stripeColor: '#ff76ae',
     accent: '#d8769c',
   },
   sky_cliff: {
     skyline: 'cloud_towers', flank: 'skybridge', roadStyle: 'aero_deck',
     puddleDensity: 0.95, palms: false, avTraffic: true, streetLamps: true,
     billboards: ['SKY-17', 'STRATO'], moon: 'crescent',
-    curbColor: '#5a7896', curbHi: '#b4dcfa', stripeColor: '#76e0ff',
+    curbColor: '#5a7896', curbHi: '#b8e0fc', stripeColor: '#76e0ff',
     accent: '#72d4ff',
   },
   iron_throne: {
     skyline: 'citadel_deco', flank: 'gilded_colonnade', roadStyle: 'runic',
     puddleDensity: 0.95, palms: false, avTraffic: true, streetLamps: true,
     billboards: ['THRONE', 'APEX-18'], moon: 'crescent',
-    curbColor: '#5e564e', curbHi: '#d4b26e', stripeColor: '#ffd060',
+    curbColor: '#5e564e', curbHi: '#d8b672', stripeColor: '#ffd060',
     accent: '#f2b857',
   },
   doomsday: {
     skyline: 'ruined_city', flank: 'magma_chasm', roadStyle: 'lava_cracks',
-    puddleDensity: 0.55, palms: false, avTraffic: false, streetLamps: false,
+    puddleDensity: 0.6, palms: false, avTraffic: false, streetLamps: false,
     billboards: ['ZERO-HR', 'ALERT'], moon: 'blood',
-    curbColor: '#6c2420', curbHi: '#e05846', stripeColor: '#ff4e3c',
+    curbColor: '#6c2420', curbHi: '#e45c4a', stripeColor: '#ff4e3c',
     accent: '#ff4838',
   },
   ruined_temple: {
     skyline: 'cyber_temple', flank: 'temple_pillars', roadStyle: 'runic',
     puddleDensity: 1.0, palms: false, avTraffic: false, streetLamps: true,
     billboards: ['SANCTM', 'FINALE'], moon: 'aurora',
-    curbColor: '#6d5642', curbHi: '#ebc878', stripeColor: '#ffd65c',
+    curbColor: '#6d5642', curbHi: '#efcc7c', stripeColor: '#ffd65c',
     accent: '#ffcf54',
   },
 });
 
-const CHAPTER_BY_BIOME = Object.freeze(
-  Object.fromEntries(CHAPTERS.map((ch) => [ch.biome, ch]))
-);
-
-// Static layout coordinates (world-space) for wet rain puddles & road details
+// Irregular wet-asphalt rainwater pooling zones aligned under streetlamps, neon signs & horizon glow
 const ROAD_PUDDLES = Object.freeze([
-  { wx: 108, wy: 145, rx: 34, ry: 22, seed: 11 },
-  { wx: 256, wy: 195, rx: 38, ry: 24, seed: 23 },
-  { wx: 168, wy: 268, rx: 44, ry: 26, seed: 37 },
-  { wx: 86,  wy: 332, rx: 34, ry: 22, seed: 53 },
-  { wx: 274, wy: 368, rx: 40, ry: 26, seed: 71 },
-  { wx: 148, wy: 428, rx: 46, ry: 25, seed: 89 },
-  { wx: 242, wy: 458, rx: 38, ry: 20, seed: 107 },
+  { wx: 62,  wy: 146, rx: 32, ry: 30, seed: 11, side: -1 },
+  { wx: 298, wy: 184, rx: 34, ry: 32, seed: 23, side: 1 },
+  { wx: 180, wy: 242, rx: 38, ry: 34, seed: 37, side: 0 },
+  { wx: 54,  wy: 314, rx: 34, ry: 34, seed: 53, side: -1 },
+  { wx: 304, wy: 346, rx: 36, ry: 36, seed: 71, side: 1 },
+  { wx: 102, wy: 416, rx: 38, ry: 34, seed: 89, side: -1 },
+  { wx: 266, wy: 444, rx: 38, ry: 32, seed: 107, side: 1 },
 ]);
 
 const ROAD_CRACKS_WORLD = Object.freeze([
-  [[78, 128], [96, 154], [88, 182], [108, 204]],
-  [[268, 172], [250, 198], [262, 228], [244, 248]],
-  [[118, 266], [136, 286], [126, 314], [146, 332]],
-  [[280, 316], [262, 340], [272, 368]],
-  [[92, 386], [112, 408], [104, 434], [122, 448]],
-  [[228, 412], [244, 432], [236, 456]],
+  [[74, 126], [92, 150], [86, 178], [104, 202]],
+  [[272, 168], [254, 194], [264, 224], [246, 246]],
+  [[116, 260], [134, 282], [124, 310], [144, 330]],
+  [[282, 312], [264, 338], [274, 366]],
+  [[88, 382], [108, 404], [100, 432], [118, 448]],
+  [[228, 408], [244, 430], [234, 454]],
 ]);
 
 const ROAD_SCORCHES_WORLD = Object.freeze([
-  [112, 192, 24, 18], [248, 252, 28, 20], [156, 344, 26, 18], [264, 404, 24, 18],
+  [112, 192, 26, 18], [248, 252, 30, 22], [156, 344, 28, 20], [264, 404, 26, 18],
 ]);
 
 const STREET_LAMP_WYS = Object.freeze([76, 192, 316, 422]);
 
+const ABANDONED_CARS = Object.freeze([
+  { wy: 178, side: -1, seed: 19 },
+  { wy: 264, side: 1,  seed: 41 },
+  { wy: 360, side: -1, seed: 67 },
+]);
+
 const CANYON_TIERS = Object.freeze([
-  { wyFar: -12, wyNear: 154, hFar: 62, hNear: 96,  seed: 101 },
-  { wyFar: 162, wyNear: 292, hFar: 88, hNear: 128, seed: 202 },
-  { wyFar: 300, wyNear: 402, hFar: 112, hNear: 152, seed: 303 },
-  { wyFar: 410, wyNear: 484, hFar: 132, hNear: 174, seed: 404 },
+  { wyFar: -12, wyNear: 154, hFar: 64, hNear: 98,  seed: 101 },
+  { wyFar: 162, wyNear: 292, hFar: 90, hNear: 132, seed: 202 },
+  { wyFar: 300, wyNear: 402, hFar: 114, hNear: 156, seed: 303 },
+  { wyFar: 410, wyNear: 484, hFar: 134, hNear: 178, seed: 404 },
 ]);
 
 const STARS = Object.freeze([
-  [18, 11, 1.15, false], [46, 22, 0.9, false], [74, 9, 1.35, true],
-  [112, 19, 0.95, false], [148, 8, 1.1, false], [192, 16, 1.3, true],
-  [226, 10, 1.0, false], [264, 24, 0.85, false], [304, 12, 1.2, false],
-  [338, 18, 1.0, true], [34, 34, 0.8, false], [134, 31, 0.85, false],
-  [244, 33, 0.9, false], [322, 32, 0.85, false],
+  [18, 10, 1.15, false], [46, 21, 0.9, false], [74, 8, 1.35, true],
+  [112, 18, 0.95, false], [148, 7, 1.1, false], [192, 15, 1.3, true],
+  [226, 9, 1.0, false], [264, 22, 0.85, false], [304, 11, 1.2, false],
+  [338, 17, 1.0, true], [34, 33, 0.8, false], [134, 30, 0.85, false],
+  [244, 32, 0.9, false], [322, 31, 0.85, false], [166, 24, 0.85, false],
+]);
+
+const SKYLINE_HOLO_ADS = Object.freeze([
+  { x: 44,  y: 42, w: 11, h: 34, side: -1, idx: 0 },
+  { x: 84,  y: 56, w: 13, h: 25, side: -1, idx: 1 },
+  { x: 263, y: 52, w: 12, h: 29, side: 1,  idx: 2 },
+  { x: 305, y: 38, w: 11, h: 36, side: 1,  idx: 3 },
 ]);
 
 // =========================================================================
-// SAFE CONTEXT HELPERS & OFFSCREEN 2× HD CACHE (LRU MAX 3)
+// SAFE CONTEXT HELPERS & OFFSCREEN 2× HD CACHES (BACKDROP + RAMPART)
 // =========================================================================
 function isRichCtx(ctx) {
   return Boolean(
@@ -324,9 +344,85 @@ function rRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function drawPerspectiveQuad(ctx, x1, y1, x2, y2, x3, y3, x4, y4) {
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.lineTo(x3, y3);
+  ctx.lineTo(x4, y4);
+  ctx.closePath();
+}
+
+/**
+ * Safely fills a rectangular or currently-clipped region with a procedural PBR texture
+ * (`getAsphaltTexture`, `getConcreteTexture`, `getMetalDeckTexture`), gracefully no-oping
+ * on headless/mock contexts that lack `createPattern` / `drawImage`.
+ */
+function fillTextureTiled(
+  ctx,
+  tex,
+  x,
+  y,
+  w,
+  h,
+  alpha = 0.36,
+  scaleX = 1,
+  scaleY = 1,
+  composite = 'source-over',
+  offX = 0,
+  offY = 0
+) {
+  if (!tex || !ctx || !(w > 0) || !(h > 0) || !(alpha > 0.004)) return;
+  const sx = Math.max(0.08, scaleX);
+  const sy = Math.max(0.08, scaleY);
+
+  ctx.save();
+  if (composite && 'globalCompositeOperation' in ctx) {
+    ctx.globalCompositeOperation = composite;
+  }
+  ctx.globalAlpha = (Number.isFinite(ctx.globalAlpha) ? ctx.globalAlpha : 1) * clamp(alpha, 0, 1);
+
+  if (typeof ctx.createPattern === 'function') {
+    const pat = ctx.createPattern(tex, 'repeat');
+    if (pat) {
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      const didClip = safeClip(ctx);
+      ctx.translate(x + offX, y + offY);
+      if (typeof ctx.scale === 'function') ctx.scale(sx, sy);
+      ctx.fillStyle = pat;
+      if (didClip) {
+        ctx.fillRect(-offX / sx - 2, -offY / sy - 2, w / sx + 4, h / sy + 4);
+      } else {
+        ctx.fillRect(0, 0, w / sx, h / sy);
+      }
+      ctx.restore();
+      return;
+    }
+  }
+  if (typeof ctx.drawImage === 'function') {
+    const tw = Math.max(8, (tex.width || 128) * sx);
+    const th = Math.max(8, (tex.height || 128) * sy);
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    safeClip(ctx);
+    const ox = ((offX % tw) + tw) % tw;
+    const oy = ((offY % th) + th) % th;
+    for (let ty = y - th + oy; ty < y + h + th; ty += th) {
+      for (let tx = x - tw + ox; tx < x + w + tw; tx += tw) {
+        ctx.drawImage(tex, tx, ty, tw, th);
+      }
+    }
+  }
+  ctx.restore();
+}
+
 const STATIC_CACHE = new Map();
 const MAX_CACHE_ENTRIES = 3;
-const CACHE_SCALE = 2; // 2× Retina crisp offscreen cache (720×1280)
+const RAMPART_CACHE = new Map();
+const MAX_RAMPART_CACHE = 4;
+const RAMPART_CACHE_TOP = 472;
+const CACHE_SCALE = 2; // 2× Retina crisp offscreen cache
 
 function createOffscreenSurface(width, height) {
   try {
@@ -437,313 +533,627 @@ function heroUpgrades(state) {
 }
 
 // =========================================================================
-// STATIC LAYER 1: SKY, VOLUMETRIC CLOUDS & 3-LAYER MEGA-CITY SKYLINE
+// STATIC LAYER 1: PAINTERLY fBm SKY, CREPUSCULAR GOD-RAYS & 3-TIER SKYLINE
 // =========================================================================
 function drawStaticSky(ctx, lighting, profile, hasBoss) {
-  // Multi-stop GTA 6 Vice-Noir × Cyberpunk twilight sky
-  const skyGrad = ctx.createLinearGradient(0, 0, 0, HORIZON_Y + 12);
-  skyGrad.addColorStop(0, lighting.skyTop);
-  skyGrad.addColorStop(0.45, lighting.skyMid);
-  skyGrad.addColorStop(0.84, lighting.skyHorizon);
-  skyGrad.addColorStop(1, lerpColor(lighting.skyHorizon, lighting.keyLight, 0.24));
+  // 1. Multi-stop GTA 6 Vice-Noir × Cyberpunk twilight sky gradient
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, HORIZON_Y + 14);
+  skyGrad.addColorStop(0.00, lighting.skyTop);
+  skyGrad.addColorStop(0.36, lerpColor(lighting.skyTop, lighting.skyMid, 0.72));
+  skyGrad.addColorStop(0.72, lighting.skyMid);
+  skyGrad.addColorStop(0.92, lighting.skyHorizon);
+  skyGrad.addColorStop(1.00, lerpColor(lighting.skyHorizon, lighting.keyLight, 0.28));
   ctx.fillStyle = skyGrad;
-  ctx.fillRect(0, 0, W, HORIZON_Y + 12);
+  ctx.fillRect(0, 0, W, HORIZON_Y + 14);
 
-  // Dual Vice-City / Night City horizon light-pollution domes
-  const leftDome = ctx.createRadialGradient(54, HORIZON_Y + 2, 8, 54, HORIZON_Y + 2, 145);
-  leftDome.addColorStop(0, rgba(lighting.neonPrimary, hasBoss ? 0.22 : 0.28));
-  leftDome.addColorStop(0.55, rgba(lighting.neonPrimary, 0.08));
+  // 2. Dual Vice-City / Night City horizon light-pollution domes
+  const leftDome = ctx.createRadialGradient(50, HORIZON_Y + 4, 6, 50, HORIZON_Y + 4, 155);
+  leftDome.addColorStop(0, rgba(lighting.neonPrimary, hasBoss ? 0.24 : 0.30));
+  leftDome.addColorStop(0.50, rgba(lighting.neonPrimary, 0.09));
   leftDome.addColorStop(1, rgba(lighting.neonPrimary, 0));
   ctx.fillStyle = leftDome;
-  ctx.fillRect(0, 0, W, HORIZON_Y + 10);
+  ctx.fillRect(0, 0, W, HORIZON_Y + 12);
 
-  const rightDome = ctx.createRadialGradient(306, HORIZON_Y + 2, 8, 306, HORIZON_Y + 2, 150);
-  rightDome.addColorStop(0, rgba(lighting.neonSecondary, hasBoss ? 0.32 : 0.28));
-  rightDome.addColorStop(0.55, rgba(lighting.neonSecondary, 0.09));
+  const rightDome = ctx.createRadialGradient(310, HORIZON_Y + 4, 6, 310, HORIZON_Y + 4, 158);
+  rightDome.addColorStop(0, rgba(lighting.neonSecondary, hasBoss ? 0.34 : 0.30));
+  rightDome.addColorStop(0.50, rgba(lighting.neonSecondary, 0.10));
   rightDome.addColorStop(1, rgba(lighting.neonSecondary, 0));
   ctx.fillStyle = rightDome;
-  ctx.fillRect(0, 0, W, HORIZON_Y + 10);
+  ctx.fillRect(0, 0, W, HORIZON_Y + 12);
 
-  // Center horizon sun/neon atmospheric bloom behind vanishing point
-  const centerGlow = ctx.createRadialGradient(VANISH_X, HORIZON_Y - 2, 6, VANISH_X, HORIZON_Y - 2, 155);
-  centerGlow.addColorStop(0, rgba(lighting.keyLight, hasBoss ? 0.44 : 0.34));
-  centerGlow.addColorStop(0.42, rgba(lighting.puddleSky, 0.16));
+  // Center horizon sunset / city glow bloom behind vanishing boulevard
+  const centerGlow = ctx.createRadialGradient(VANISH_X, HORIZON_Y - 2, 4, VANISH_X, HORIZON_Y - 2, 168);
+  centerGlow.addColorStop(0, rgba(lighting.keyLight, hasBoss ? 0.48 : 0.38));
+  centerGlow.addColorStop(0.38, rgba(lighting.puddleSky, 0.19));
+  centerGlow.addColorStop(0.75, rgba(lighting.skyHorizon, 0.06));
   centerGlow.addColorStop(1, rgba(lighting.skyHorizon, 0));
   ctx.fillStyle = centerGlow;
-  ctx.fillRect(0, 0, W, HORIZON_Y + 10);
+  ctx.fillRect(0, 0, W, HORIZON_Y + 12);
 
-  // Celestial feature: Moon / Blood Moon / Gravitational Void Rift
-  const mx = 286;
-  const my = 28;
+  // 3. Celestial feature: Crescent Moon / Blood Moon / Gravitational Void Rift
+  const mx = 284;
+  const my = 27;
   if (profile.moon === 'rift') {
-    const riftGlow = ctx.createRadialGradient(VANISH_X, 42, 4, VANISH_X, 42, 66);
-    riftGlow.addColorStop(0, rgba('#ffffff', 0.35));
-    riftGlow.addColorStop(0.28, rgba(lighting.neonPrimary, 0.48));
-    riftGlow.addColorStop(0.65, rgba(lighting.neonSecondary, 0.20));
-    riftGlow.addColorStop(1, rgba(lighting.skyTop, 0));
-    ctx.fillStyle = riftGlow;
-    ctx.fillRect(VANISH_X - 70, 0, 140, 112);
-
+    drawGlowSprite(ctx, VANISH_X, 40, 62, lighting.neonPrimary, 0.48, 'screen');
+    drawGlowSprite(ctx, VANISH_X, 40, 34, lighting.neonSecondary, 0.42, 'lighter');
     ctx.save();
-    ctx.strokeStyle = rgba(lighting.neonPrimary, 0.72);
-    ctx.lineWidth = 1.8;
-    drawEllipsePath(ctx, VANISH_X, 42, 34, 11, -0.18);
+    ctx.strokeStyle = rgba(lighting.neonPrimary, 0.78);
+    ctx.lineWidth = 1.9;
+    drawEllipsePath(ctx, VANISH_X, 40, 36, 11.5, -0.18);
     ctx.stroke();
-    ctx.strokeStyle = rgba(lighting.neonSecondary, 0.55);
+    ctx.strokeStyle = rgba(lighting.neonSecondary, 0.62);
     ctx.lineWidth = 1.1;
-    drawEllipsePath(ctx, VANISH_X, 42, 23, 7, -0.18);
+    drawEllipsePath(ctx, VANISH_X, 40, 24, 7.2, -0.18);
     ctx.stroke();
-    ctx.fillStyle = '#07030f';
+    ctx.fillStyle = '#06020e';
     ctx.beginPath();
-    ctx.arc(VANISH_X, 42, 7.5, 0, Math.PI * 2);
+    ctx.arc(VANISH_X, 40, 7.8, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = rgba('#ffffff', 0.55);
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
     ctx.restore();
   } else if (profile.moon !== 'none') {
     const isBlood = hasBoss || profile.moon === 'blood';
-    const moonHalo = ctx.createRadialGradient(mx, my, 4, mx, my, 44);
-    moonHalo.addColorStop(0, rgba(isBlood ? '#ff5444' : lighting.keyLight, isBlood ? 0.50 : 0.32));
-    moonHalo.addColorStop(0.55, rgba(isBlood ? '#ff3848' : lighting.puddleSky, 0.12));
-    moonHalo.addColorStop(1, rgba(lighting.skyTop, 0));
-    ctx.fillStyle = moonHalo;
-    ctx.beginPath();
-    ctx.arc(mx, my, 44, 0, Math.PI * 2);
-    ctx.fill();
+    const moonGlowCol = isBlood ? '#ff4a3c' : lighting.keyLight;
+    drawGlowSprite(ctx, mx, my, 46, moonGlowCol, isBlood ? 0.52 : 0.36, 'screen');
 
-    ctx.fillStyle = isBlood ? '#ff6b58' : lerpColor(lighting.keyLight, '#fff8e8', 0.55);
+    ctx.save();
+    ctx.fillStyle = isBlood ? '#ff6a56' : lerpColor(lighting.keyLight, '#fff9ec', 0.60);
     if (isBlood || profile.moon === 'haze') {
       ctx.beginPath();
-      ctx.arc(mx, my, 11, 0, Math.PI * 2);
+      ctx.arc(mx, my, 10.8, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = rgba(lighting.skyTop, 0.25);
+      ctx.fillStyle = rgba(lighting.skyTop, 0.28);
       ctx.beginPath();
-      ctx.arc(mx - 3, my - 2, 4, 0, Math.PI * 2);
-      ctx.arc(mx + 4, my + 3, 2.8, 0, Math.PI * 2);
+      ctx.arc(mx - 3.2, my - 2.2, 3.8, 0, Math.PI * 2);
+      ctx.arc(mx + 3.8, my + 2.8, 2.7, 0, Math.PI * 2);
+      ctx.arc(mx - 1.0, my + 4.4, 2.0, 0, Math.PI * 2);
       ctx.fill();
     } else {
       ctx.beginPath();
-      ctx.arc(mx, my, 10.5, 0.32 * Math.PI, 1.68 * Math.PI, false);
-      ctx.quadraticCurveTo(mx - 3.5, my, mx + Math.cos(0.32 * Math.PI) * 10.5, my + Math.sin(0.32 * Math.PI) * 10.5);
+      ctx.arc(mx, my, 10.2, 0.32 * Math.PI, 1.68 * Math.PI, false);
+      ctx.quadraticCurveTo(mx - 3.6, my, mx + Math.cos(0.32 * Math.PI) * 10.2, my + Math.sin(0.32 * Math.PI) * 10.2);
       ctx.closePath();
       ctx.fill();
     }
+    ctx.restore();
   }
 
-  // Volumetric layered cloud decks with lit undersides
-  const rng = makeRng(seedFromString(lighting.biome) + 17);
-  const cloudDark = lerpColor(lighting.skyTop, lighting.ambientDark, 0.55);
-  const cloudMid = lerpColor(lighting.skyMid, lighting.ambientDark, 0.30);
-  const cloudRim = lerpColor(lighting.puddleSky, lighting.keyLight, 0.45);
-  for (let band = 0; band < 2; band++) {
-    const baseY = band === 0 ? 34 : 58;
-    const count = band === 0 ? 7 : 9;
-    for (let i = 0; i < count; i++) {
-      const cx = (i / count) * W + (rng() - 0.5) * 44;
-      const cy = baseY + (rng() - 0.5) * 14;
-      const rx = (band === 0 ? 36 : 28) + rng() * 30;
-      const ry = (band === 0 ? 9 : 7) + rng() * 5;
+  // 4. PAINTERLY BACKLIT fBm VOLUMETRIC CLOUDS (`getCloudCanvas` — ZERO flat ellipses!)
+  const cloudKey = `${lighting.biome}|${hasBoss ? 'boss' : 'std'}|v2`;
+  const cloudCanvas = typeof ctx.drawImage === 'function'
+    ? getCloudCanvas(cloudKey, W, HORIZON_Y + 12, lighting)
+    : null;
 
-      // Lit underside rim
-      ctx.fillStyle = rgba(cloudRim, band === 0 ? 0.17 : 0.22);
-      drawEllipsePath(ctx, cx, cy + 2.4, rx * 0.96, ry * 0.68);
-      ctx.fill();
+  if (cloudCanvas) {
+    ctx.save();
+    // Upper volumetric cloud deck catching backlit sunset & neon underside glow
+    ctx.globalAlpha = 0.94;
+    ctx.drawImage(cloudCanvas, 0, 0, W, HORIZON_Y + 12);
 
-      // Dark cloud belly
-      const cg = ctx.createLinearGradient(cx, cy - ry, cx, cy + ry);
-      cg.addColorStop(0, rgba(cloudDark, 0.72));
-      cg.addColorStop(0.75, rgba(cloudMid, 0.58));
-      cg.addColorStop(1, rgba(cloudRim, 0.14));
-      ctx.fillStyle = cg;
-      drawEllipsePath(ctx, cx, cy, rx, ry);
-      ctx.fill();
-    }
+    // Subtle secondary lower cloud strata shifted horizontally for deep atmospheric layering
+    ctx.globalAlpha = 0.36;
+    ctx.drawImage(cloudCanvas, -38, 16, W + 76, HORIZON_Y - 2);
+    ctx.restore();
+  } else {
+    // Headless/mock-ctx smooth painterly haze band fallback (zero flat ellipses!)
+    const hazeG = ctx.createLinearGradient(0, 18, 0, HORIZON_Y);
+    hazeG.addColorStop(0, rgba(lighting.skyTop, 0));
+    hazeG.addColorStop(0.42, rgba(lighting.skyMid, 0.34));
+    hazeG.addColorStop(0.76, rgba(lighting.puddleSky, 0.22));
+    hazeG.addColorStop(1, rgba(lighting.skyHorizon, 0));
+    ctx.fillStyle = hazeG;
+    ctx.fillRect(0, 18, W, HORIZON_Y - 18);
   }
+
+  // 5. Diagonal Volumetric Crepuscular Sky God-Rays piercing through cloud deck!
+  ctx.save();
+  if ('globalCompositeOperation' in ctx) ctx.globalCompositeOperation = 'screen';
+  const rayOriginX = profile.moon === 'rift' ? VANISH_X : 272;
+  const rays = [
+    { ox: rayOriginX - 42, bx: 58,  wTop: 18, wBot: 58, alpha: 0.085, col: lighting.keyLight },
+    { ox: rayOriginX - 18, bx: 138, wTop: 22, wBot: 66, alpha: 0.105, col: lighting.puddleSky },
+    { ox: rayOriginX + 8,  bx: 218, wTop: 20, wBot: 60, alpha: 0.095, col: lighting.keyLight },
+    { ox: rayOriginX + 36, bx: 306, wTop: 16, wBot: 48, alpha: 0.075, col: lighting.neonSecondary },
+  ];
+  for (let i = 0; i < rays.length; i++) {
+    const r = rays[i];
+    const rg = ctx.createLinearGradient(r.ox, 4, r.bx, HORIZON_Y + 4);
+    rg.addColorStop(0.0, rgba(r.col, 0));
+    rg.addColorStop(0.28, rgba(r.col, r.alpha * (hasBoss ? 1.25 : 1)));
+    rg.addColorStop(0.78, rgba(r.col, r.alpha * 0.45));
+    rg.addColorStop(1.0, rgba(r.col, 0));
+    ctx.fillStyle = rg;
+    drawPerspectiveQuad(
+      ctx,
+      r.ox - r.wTop * 0.5, 4,
+      r.ox + r.wTop * 0.5, 4,
+      r.bx + r.wBot * 0.5, HORIZON_Y + 4,
+      r.bx - r.wBot * 0.5, HORIZON_Y + 4
+    );
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
-function drawSkylineTower(ctx, x, w, topY, baseY, fill, rim, rng, neonA, neonB, hasWindows) {
-  ctx.fillStyle = fill;
-  ctx.fillRect(x, topY, w, baseY - topY);
+/**
+ * Draws an architectural 3D-extruded Cyberpunk / Vice-City skyscraper tower with
+ * tapered setbacks, sky-reflective glass curtain bands, and clustered interior windows.
+ */
+function drawMegaTower(ctx, x, w, topY, baseY, lighting, rng, cfg) {
+  const {
+    frontFill,
+    sideFill,
+    rimCol,
+    hasWindows = true,
+    hasGlassBands = true,
+    isFar = false,
+  } = cfg;
+  const h = Math.max(8, baseY - topY);
+  const center = x + w * 0.5;
+  const faceRight = center < VANISH_X; // side facing the center horizon glow
+  const sideW = Math.max(2.5, Math.min(7, w * 0.24));
+  const frontX = faceRight ? x : x + sideW;
+  const frontW = Math.max(4, w - sideW);
+  const sideX = faceRight ? x + frontW : x;
 
-  // Subtle architectural setback or angled cyber roof
-  const style = Math.floor(rng() * 4);
-  if (style === 1 && w >= 14) {
-    const sw = w * 0.62;
-    const sh = 7 + rng() * 10;
-    ctx.fillRect(x + (w - sw) * 0.5, topY - sh, sw, sh);
-    // Rooftop antenna mast
-    ctx.fillStyle = rgba(rim, 0.55);
-    ctx.fillRect(x + w * 0.5 - 0.5, topY - sh - 9, 1, 9);
-  } else if (style === 2 && w >= 12) {
+  // Main tower body with vertical atmospheric shading
+  const bodyG = ctx.createLinearGradient(frontX, topY, frontX, baseY);
+  bodyG.addColorStop(0, lerpColor(frontFill, lighting.skyHorizon, isFar ? 0.14 : 0.22));
+  bodyG.addColorStop(0.65, frontFill);
+  bodyG.addColorStop(1, lerpColor(frontFill, lighting.fogColor, isFar ? 0.52 : 0.30));
+  ctx.fillStyle = bodyG;
+  ctx.fillRect(frontX, topY, frontW, h);
+
+  // Side 3D extruded bevel face catching subtle horizon light
+  const sideG = ctx.createLinearGradient(sideX, topY, sideX, baseY);
+  sideG.addColorStop(0, lerpColor(sideFill, rimCol, isFar ? 0.10 : 0.20));
+  sideG.addColorStop(1, lerpColor(sideFill, lighting.fogColor, isFar ? 0.45 : 0.25));
+  ctx.fillStyle = sideG;
+  ctx.fillRect(sideX, topY + 1.2, sideW, h - 1.2);
+
+  // Distinct tapered architectural crown silhouettes (6 archetypes, zero boxy boredom!)
+  const arch = Math.floor(rng() * 6);
+  ctx.fillStyle = frontFill;
+  if (arch === 0 && w >= 14) {
+    // Stepped Cyberpunk Arcology Pyramid Setback + Needle Spire
+    const sw1 = w * 0.72;
+    const sh1 = 7 + rng() * 9;
+    const sw2 = w * 0.40;
+    const sh2 = 5 + rng() * 7;
+    ctx.fillRect(x + (w - sw1) * 0.5, topY - sh1, sw1, sh1);
+    ctx.fillRect(x + (w - sw2) * 0.5, topY - sh1 - sh2, sw2, sh2);
+    ctx.fillStyle = rgba(rimCol, isFar ? 0.35 : 0.62);
+    ctx.fillRect(x + w * 0.5 - 0.5, topY - sh1 - sh2 - 11, 1.0, 11);
+  } else if (arch === 1 && w >= 12) {
+    // Slanted brutalist diagonal monolith crown with lit penthouse edge
+    const slant = 7 + rng() * 8;
     ctx.beginPath();
-    ctx.moveTo(x, topY);
-    ctx.lineTo(x + w, topY - 7);
-    ctx.lineTo(x + w, topY);
+    if (faceRight) {
+      ctx.moveTo(x, topY - slant);
+      ctx.lineTo(x + w, topY);
+      ctx.lineTo(x, topY);
+    } else {
+      ctx.moveTo(x + w, topY - slant);
+      ctx.lineTo(x, topY);
+      ctx.lineTo(x + w, topY);
+    }
     ctx.closePath();
     ctx.fill();
-  } else if (style === 3 && w >= 14) {
-    ctx.fillStyle = rgba(rim, 0.5);
-    ctx.fillRect(x + w * 0.3, topY - 8, 1, 8);
-    ctx.fillRect(x + w * 0.7, topY - 5, 1, 5);
+    ctx.strokeStyle = rgba(rimCol, isFar ? 0.25 : 0.55);
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(faceRight ? x : x + w, topY - slant);
+    ctx.lineTo(faceRight ? x + w : x, topY);
+    ctx.stroke();
+  } else if (arch === 2 && w >= 14) {
+    // Tapered Neo-Deco / Arasaka tapered spire trapezoid
+    const crownH = 9 + rng() * 10;
+    ctx.beginPath();
+    ctx.moveTo(x + 1, topY);
+    ctx.lineTo(x + w * 0.26, topY - crownH);
+    ctx.lineTo(x + w * 0.74, topY - crownH);
+    ctx.lineTo(x + w - 1, topY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = rgba(lighting.neonPrimary, isFar ? 0.22 : 0.58);
+    ctx.fillRect(x + w * 0.30, topY - crownH + 2, w * 0.40, 1.4);
+    ctx.fillStyle = rgba(rimCol, 0.50);
+    ctx.fillRect(x + w * 0.5 - 0.5, topY - crownH - 9, 1, 9);
+  } else if (arch === 3 && w >= 13) {
+    // Cantilevered rooftop helipad / telecom rack + twin antennas
+    ctx.fillRect(x + 2, topY - 4, w - 4, 4);
+    ctx.fillStyle = rgba(rimCol, isFar ? 0.25 : 0.52);
+    ctx.fillRect(x + w * 0.28, topY - 13, 0.9, 9);
+    ctx.fillRect(x + w * 0.72, topY - 9, 0.9, 5);
+  } else if (arch === 4 && w >= 15) {
+    // Twin shoulder towers with sky-bridge notch
+    const sh = 7 + rng() * 6;
+    ctx.fillRect(x, topY - sh, w * 0.32, sh);
+    ctx.fillRect(x + w * 0.68, topY - sh, w * 0.32, sh);
+    ctx.fillStyle = rgba(lighting.neonSecondary, isFar ? 0.20 : 0.48);
+    ctx.fillRect(x + w * 0.32, topY - sh * 0.55, w * 0.36, 1.5);
   }
 
-  // Rim highlight on side facing vanishing point glow
-  const rimOnRight = x + w * 0.5 < VANISH_X;
-  ctx.fillStyle = rgba(rim, 0.24);
-  ctx.fillRect(rimOnRight ? x + w - 1.2 : x, topY, 1.2, baseY - topY);
-  ctx.fillRect(x, topY, w, 1);
+  // Glowing specular glass curtain-wall reflection bands (sky & horizon bounce)
+  if (hasGlassBands && frontW >= 8) {
+    const bandCount = isFar ? 1 : 2;
+    for (let b = 0; b < bandCount; b++) {
+      const by = topY + h * (0.18 + b * 0.34);
+      const bh = Math.max(3, h * 0.13);
+      if (by + bh > baseY - 6) continue;
+      const gBand = ctx.createLinearGradient(frontX, by, frontX + frontW, by + bh);
+      gBand.addColorStop(0, rgba(lighting.puddleSky, isFar ? 0.08 : 0.16));
+      gBand.addColorStop(0.5, rgba(lighting.keyLight, isFar ? 0.05 : 0.14));
+      gBand.addColorStop(1, rgba(lighting.neonPrimary, isFar ? 0.06 : 0.12));
+      ctx.fillStyle = gBand;
+      ctx.fillRect(frontX + 1, by, frontW - 2, bh);
+    }
+  }
+
+  // Crisp architectural corner rim highlight facing horizon bloom
+  const rimEdgeX = faceRight ? x + w - 1.1 : x;
+  ctx.fillStyle = rgba(rimCol, isFar ? 0.16 : 0.36);
+  ctx.fillRect(rimEdgeX, topY, 1.1, h);
+  ctx.fillStyle = rgba(lighting.keyLight, isFar ? 0.12 : 0.26);
+  ctx.fillRect(x, topY, w, 0.9);
+
+  // Subtle vertical steel curtain mullions on mid-ground towers
+  if (!isFar && frontW >= 12) {
+    ctx.fillStyle = rgba('#04070d', 0.32);
+    const step = Math.max(3.6, frontW / 4);
+    for (let mx = frontX + step; mx < frontX + frontW - 2; mx += step) {
+      ctx.fillRect(mx, topY + 2, 0.7, h - 4);
+    }
+  }
 
   if (!hasWindows) return;
 
-  // Baked micro-pixel Cyberpunk glowing window grids
-  const cols = Math.max(2, Math.floor((w - 4) / 3.4));
-  const winW = Math.max(1.2, (w - 4) / cols - 1.2);
+  // Organic clustered interior office / penthouse window bays (NOT uniform yellow dashes!)
   const startY = topY + 4;
-  const endY = baseY - 6;
-  const litColorWarm = '#ffd996';
-  for (let wy = startY; wy < endY; wy += 4.2) {
-    const bandLit = rng() < 0.22; // illuminated office floor stripe
-    if (bandLit) {
-      ctx.fillStyle = rgba(rng() < 0.55 ? litColorWarm : neonA, 0.36);
-      ctx.fillRect(x + 2, wy, w - 4, 1.5);
+  const endY = baseY - 7;
+  const cols = Math.max(2, Math.floor((frontW - 3) / 3.2));
+  const cellW = (frontW - 3) / cols;
+  const warmCol = '#ffdfa0';
+  const coolCol = '#d8f2ff';
+  const neonA = lighting.neonPrimary;
+  const neonB = lighting.neonSecondary;
+
+  // Occasional vertical corporate neon accent strip along tower spine
+  if (!isFar && rng() < 0.42 && h > 34) {
+    const stripCol = rng() < 0.5 ? neonA : neonB;
+    const sx = faceRight ? frontX + frontW - 2.4 : frontX + 1.4;
+    ctx.fillStyle = rgba(stripCol, 0.62);
+    ctx.fillRect(sx, topY + 5, 1.1, h * 0.58);
+  }
+
+  let wy = startY;
+  while (wy < endY) {
+    const floorType = rng();
+    if (floorType < 0.18) {
+      // Illuminated corporate atrium / sky-lobby band with dark mullion breaks
+      const col = rng() < 0.55 ? warmCol : rng() < 0.8 ? coolCol : neonA;
+      ctx.fillStyle = rgba(col, isFar ? 0.18 : 0.38);
+      ctx.fillRect(frontX + 1.5, wy, frontW - 3, 1.6);
+      ctx.fillStyle = rgba('#05080f', 0.48);
+      for (let c = 1; c < cols; c++) {
+        ctx.fillRect(frontX + 1.5 + c * cellW, wy, 0.8, 1.6);
+      }
+      wy += 4.6;
       continue;
     }
-    for (let c = 0; c < cols; c++) {
-      const r = rng();
-      if (r < 0.26) {
-        ctx.fillStyle = r < 0.14 ? rgba(litColorWarm, 0.42)
-          : r < 0.21 ? rgba(neonA, 0.50)
-          : rgba(neonB, 0.46);
-        ctx.fillRect(x + 2 + c * ((w - 4) / cols), wy, winW, 1.6);
+    if (floorType < 0.58) {
+      // Clustered contiguous lit apartment/office suite (2-3 adjacent windows lit together)
+      const clusterStart = Math.floor(rng() * cols);
+      const clusterLen = 1 + Math.floor(rng() * Math.min(3, cols - clusterStart));
+      const cRoll = rng();
+      const wCol = cRoll < 0.48 ? warmCol : cRoll < 0.72 ? coolCol : cRoll < 0.86 ? neonA : neonB;
+      const wAlpha = (isFar ? 0.20 : 0.34) + rng() * (isFar ? 0.12 : 0.28);
+      ctx.fillStyle = rgba(wCol, wAlpha);
+      for (let c = clusterStart; c < clusterStart + clusterLen; c++) {
+        ctx.fillRect(frontX + 1.5 + c * cellW, wy, Math.max(1.1, cellW - 1.1), 1.4);
       }
     }
+    wy += 3.6 + (rng() < 0.35 ? 2.2 : 0);
   }
 }
 
 function drawStaticHorizonSkyline(ctx, lighting, profile, hasBoss) {
   const rng = makeRng(seedFromString(lighting.biome) + 909);
   const baseY = HORIZON_Y + 6;
-  const farFill = lerpColor(lighting.skyMid, lighting.ambientDark, 0.54);
-  const nearFill = lerpColor(lighting.ambientDark, lighting.skyTop, 0.24);
+  const farFill = lerpColor(lighting.skyMid, lighting.ambientDark, 0.52);
+  const farSide = lerpColor(farFill, lighting.skyHorizon, 0.20);
+  const midFill = lerpColor(lighting.ambientDark, lighting.skyMid, 0.26);
+  const midSide = lerpColor(midFill, lighting.skyHorizon, 0.24);
+  const nearFill = lerpColor(lighting.ambientDark, lighting.skyTop, 0.18);
   const rimColor = hasBoss ? '#ff6454' : lighting.rimColor;
   const kind = profile.skyline;
+  const isNatural = kind === 'arctic_peaks' || kind === 'volcanic_crags' || kind === 'cyber_temple';
 
-  // LAYER A: Far Atmospheric Mountains / Mega-Arcologies / Biome Landmarks
   ctx.save();
+
+  // =========================================================================
+  // TIER 1: FAR ATMOSPHERIC MEGA-ARCOLOGIES & FACETED BIOME MOUNTAINS
+  // =========================================================================
   if (kind === 'arctic_peaks' || kind === 'volcanic_crags' || kind === 'mesa_comms') {
-    ctx.fillStyle = farFill;
+    const peaks = kind === 'mesa_comms'
+      ? [[0, 74], [32, 58], [68, 58], [88, 82], [126, 66], [160, 66], [180, 86], [216, 56], [260, 56], [282, 80], [320, 64], [360, 74]]
+      : [[0, 78], [30, 40], [64, 72], [104, 32], [148, 76], [192, 46], [238, 68], [286, 28], [328, 66], [360, 56]];
+    // Base mountain silhouette
+    const mGrad = ctx.createLinearGradient(0, 28, 0, baseY);
+    mGrad.addColorStop(0, lerpColor(farFill, lighting.skyHorizon, 0.22));
+    mGrad.addColorStop(1, lerpColor(farFill, lighting.fogColor, 0.45));
+    ctx.fillStyle = mGrad;
     ctx.beginPath();
     ctx.moveTo(0, baseY);
-    const pts = kind === 'mesa_comms'
-      ? [[0, 74], [32, 62], [68, 62], [86, 82], [128, 70], [162, 70], [180, 86], [218, 60], [262, 60], [282, 82], [320, 66], [360, 74]]
-      : [[0, 78], [28, 44], [62, 74], [104, 36], [148, 76], [192, 48], [238, 70], [286, 32], [328, 68], [360, 58]];
-    for (const [px, py] of pts) ctx.lineTo(px, py);
+    for (const [px, py] of peaks) ctx.lineTo(px, py);
     ctx.lineTo(W, baseY);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = rgba(rimColor, 0.34);
-    ctx.lineWidth = 1.1;
+
+    // Faceted 3D light vs shadow mountain faces
+    for (let i = 1; i < peaks.length - 1; i += 2) {
+      const [px, py] = peaks[i];
+      const [nx, ny] = peaks[i + 1];
+      const [lx, ly] = peaks[i - 1];
+      // Lit flank facing horizon bloom
+      ctx.fillStyle = rgba(rimColor, kind === 'volcanic_crags' ? 0.16 : 0.20);
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px + (nx - px) * 0.42, baseY);
+      ctx.lineTo(nx, ny);
+      ctx.closePath();
+      ctx.fill();
+      // Deep shadowed leeward ridge
+      ctx.fillStyle = rgba(lighting.ambientDark, 0.36);
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px + (lx - px) * 0.38, baseY);
+      ctx.lineTo(lx, ly);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = rgba(rimColor, 0.38);
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    for (let i = 0; i < peaks.length; i++) {
+      if (i === 0) ctx.moveTo(peaks[i][0], peaks[i][1]);
+      else ctx.lineTo(peaks[i][0], peaks[i][1]);
+    }
     ctx.stroke();
   } else if (kind === 'cyber_temple') {
-    // Stepped ancient cyber-pyramid centered on horizon
-    ctx.fillStyle = farFill;
+    // Monumental stepped Cyber-Pyramid Arcology with glowing sanctum spine
+    const pyG = ctx.createLinearGradient(VANISH_X, 34, VANISH_X, baseY);
+    pyG.addColorStop(0, lerpColor(farFill, lighting.keyLight, 0.20));
+    pyG.addColorStop(1, farFill);
+    ctx.fillStyle = pyG;
     ctx.beginPath();
-    ctx.moveTo(96, baseY);
-    ctx.lineTo(132, 54);
-    ctx.lineTo(156, 54);
-    ctx.lineTo(164, 38);
-    ctx.lineTo(196, 38);
-    ctx.lineTo(204, 54);
-    ctx.lineTo(228, 54);
-    ctx.lineTo(264, baseY);
+    ctx.moveTo(86, baseY);
+    ctx.lineTo(126, 54);
+    ctx.lineTo(152, 54);
+    ctx.lineTo(162, 34);
+    ctx.lineTo(198, 34);
+    ctx.lineTo(208, 54);
+    ctx.lineTo(234, 54);
+    ctx.lineTo(274, baseY);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = rgba(lighting.neonPrimary, 0.45);
-    ctx.lineWidth = 1.2;
+    // Shadowed left pyramid facet
+    ctx.fillStyle = rgba(lighting.ambientDark, 0.34);
+    ctx.beginPath();
+    ctx.moveTo(86, baseY);
+    ctx.lineTo(126, 54);
+    ctx.lineTo(162, 34);
+    ctx.lineTo(VANISH_X, 34);
+    ctx.lineTo(VANISH_X, baseY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = rgba(lighting.neonPrimary, 0.52);
+    ctx.lineWidth = 1.1;
     ctx.stroke();
-    // Glowing sanctum beam line down pyramid center
-    ctx.fillStyle = rgba(lighting.neonPrimary, 0.35);
-    ctx.fillRect(178, 40, 4, baseY - 40);
+    // Sanctum energy beam ascending into sky
+    drawGlowSprite(ctx, VANISH_X, 38, 28, lighting.neonPrimary, 0.42, 'lighter');
+    ctx.fillStyle = rgba(lighting.neonPrimary, 0.42);
+    ctx.fillRect(178.5, 36, 3, baseY - 36);
   } else {
-    // Colossal distant Cyberpunk megastructures / arcology silhouettes
+    // Colossal distant Blade-Runner / Arasaka Pyramid Arcologies & Megatowers
+    const megaArcologies = [
+      { cx: 52,  w: 66, topY: 28 },
+      { cx: 142, w: 54, topY: 42 },
+      { cx: 220, w: 58, topY: 38 },
+      { cx: 312, w: 68, topY: 26 },
+    ];
+    for (let idx = 0; idx < megaArcologies.length; idx++) {
+      const ma = megaArcologies[idx];
+      const halfBot = ma.w * 0.5;
+      const halfTop = ma.w * 0.24;
+      const mh = baseY - ma.topY;
+      const ag = ctx.createLinearGradient(ma.cx, ma.topY, ma.cx, baseY);
+      ag.addColorStop(0, lerpColor(farFill, lighting.skyHorizon, 0.20));
+      ag.addColorStop(0.65, farFill);
+      ag.addColorStop(1, lerpColor(farFill, lighting.fogColor, 0.52));
+      ctx.fillStyle = ag;
+      ctx.beginPath();
+      ctx.moveTo(ma.cx - halfBot, baseY);
+      ctx.lineTo(ma.cx - halfTop, ma.topY);
+      ctx.lineTo(ma.cx + halfTop, ma.topY);
+      ctx.lineTo(ma.cx + halfBot, baseY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Shadowed half-facet for 3D monumental depth
+      ctx.fillStyle = rgba(lighting.ambientDark, 0.26);
+      ctx.beginPath();
+      if (ma.cx < VANISH_X) {
+        ctx.moveTo(ma.cx - halfBot, baseY);
+        ctx.lineTo(ma.cx - halfTop, ma.topY);
+        ctx.lineTo(ma.cx, ma.topY);
+        ctx.lineTo(ma.cx, baseY);
+      } else {
+        ctx.moveTo(ma.cx, baseY);
+        ctx.lineTo(ma.cx, ma.topY);
+        ctx.lineTo(ma.cx + halfTop, ma.topY);
+        ctx.lineTo(ma.cx + halfBot, baseY);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Recessed horizontal mega-atrium light strips & structural buttress ribs
+      for (let f = 0.20; f <= 0.72; f += 0.16) {
+        const ly = ma.topY + mh * f;
+        const hw = halfTop + (halfBot - halfTop) * f;
+        ctx.fillStyle = rgba(idx % 2 === 0 ? lighting.keyLight : lighting.neonPrimary, 0.16);
+        ctx.fillRect(ma.cx - hw * 0.72, ly, hw * 1.44, 1.2);
+      }
+      ctx.strokeStyle = rgba('#04070d', 0.34);
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(ma.cx - halfTop * 0.45, ma.topY);
+      ctx.lineTo(ma.cx - halfBot * 0.45, baseY);
+      ctx.moveTo(ma.cx + halfTop * 0.45, ma.topY);
+      ctx.lineTo(ma.cx + halfBot * 0.45, baseY);
+      ctx.stroke();
+
+      // Crown communications spire & lit edge facing center horizon
+      ctx.fillStyle = rgba(rimColor, 0.32);
+      ctx.fillRect(ma.cx - 0.5, ma.topY - 12, 1.0, 12);
+      ctx.strokeStyle = rgba(rimColor, 0.24);
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      if (ma.cx < VANISH_X) {
+        ctx.moveTo(ma.cx + halfTop, ma.topY);
+        ctx.lineTo(ma.cx + halfBot, baseY);
+      } else {
+        ctx.moveTo(ma.cx - halfTop, ma.topY);
+        ctx.lineTo(ma.cx - halfBot, baseY);
+      }
+      ctx.stroke();
+    }
+
+    // Far atmospheric megacity skyline ridge
     for (let x = -4; x < W; ) {
-      const bw = 18 + Math.floor(rng() * 24);
-      const centerDip = Math.abs(x + bw * 0.5 - VANISH_X) < 56 ? 12 : 0;
-      const bh = 26 + Math.floor(rng() * 44) - centerDip;
+      const bw = 16 + Math.floor(rng() * 20);
+      const centerDip = Math.abs(x + bw * 0.5 - VANISH_X) < 58 ? 14 : 0;
+      const bh = 28 + Math.floor(rng() * 44) - centerDip;
       const topY = baseY - Math.max(16, bh);
-      drawSkylineTower(ctx, x, bw - 2, topY, baseY, farFill, rimColor, rng, lighting.neonPrimary, lighting.neonSecondary, false);
-      x += bw - 2;
+      drawMegaTower(ctx, x, bw - 1, topY, baseY, lighting, rng, {
+        frontFill: farFill,
+        sideFill: farSide,
+        rimCol: rimColor,
+        hasWindows: true,
+        hasGlassBands: true,
+        isFar: true,
+      });
+      x += bw - 1;
     }
   }
 
-  // Atmospheric veil separating far skyline from mid skyline
-  const midMist = ctx.createLinearGradient(0, 46, 0, baseY);
-  midMist.addColorStop(0, rgba(lighting.fogColor, 0));
-  midMist.addColorStop(1, rgba(lighting.fogColor, 0.42));
-  ctx.fillStyle = midMist;
-  ctx.fillRect(0, 46, W, baseY - 46);
+  // Atmospheric veil 1 separating Far Tier 1 from Mid Tier 2
+  const mist1 = ctx.createLinearGradient(0, 36, 0, baseY);
+  mist1.addColorStop(0, rgba(lighting.fogColor, 0));
+  mist1.addColorStop(0.55, rgba(lighting.fogColor, 0.22));
+  mist1.addColorStop(1, rgba(lighting.fogColor, 0.54));
+  ctx.fillStyle = mist1;
+  ctx.fillRect(0, 36, W, baseY - 36);
 
-  // LAYER B: Mid-Horizon Detailed Silhouette Landmarks (Biome-Specific)
+  // =========================================================================
+  // TIER 2: MID-GROUND BIOME LANDMARKS & 3D TAPERED CYBERPUNK SPIRE TOWERS
+  // =========================================================================
   if (kind === 'harbor_cranes') {
-    // Iconic backlit harbor cargo gantry cranes + container stacks
     ctx.fillStyle = nearFill;
-    ctx.fillRect(0, 92, W, baseY - 92);
-    for (const [cx, dir] of [[42, 1], [116, 1], [244, -1], [312, -1]]) {
+    ctx.fillRect(0, 94, W, baseY - 94);
+    for (const [cx, dir] of [[40, 1], [114, 1], [246, -1], [316, -1]]) {
+      // Steel lattice gantry legs
       ctx.fillStyle = nearFill;
-      ctx.fillRect(cx - 3, 52, 6, baseY - 52);
-      ctx.fillRect(cx - 12, 76, 24, 5);
-      // Boom arm
+      ctx.fillRect(cx - 4, 50, 3, baseY - 50);
+      ctx.fillRect(cx + 2, 50, 3, baseY - 50);
+      ctx.fillRect(cx - 12, 74, 24, 5);
+      ctx.strokeStyle = rgba(lighting.rimColor, 0.24);
+      ctx.lineWidth = 0.8;
+      for (let ty = 54; ty < baseY - 8; ty += 9) {
+        ctx.beginPath();
+        ctx.moveTo(cx - 3, ty);
+        ctx.lineTo(cx + 4, ty + 7);
+        ctx.stroke();
+      }
+      // Boom arm & tension cables
       ctx.strokeStyle = nearFill;
-      ctx.lineWidth = 3.2;
+      ctx.lineWidth = 3.4;
       ctx.beginPath();
-      ctx.moveTo(cx - 10 * dir, 56);
-      ctx.lineTo(cx + 38 * dir, 46);
+      ctx.moveTo(cx - 14 * dir, 56);
+      ctx.lineTo(cx + 40 * dir, 44);
       ctx.stroke();
-      ctx.strokeStyle = rgba(lighting.neonPrimary, 0.42);
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = rgba(lighting.neonPrimary, 0.45);
+      ctx.lineWidth = 0.9;
       ctx.beginPath();
-      ctx.moveTo(cx, 48);
-      ctx.lineTo(cx + 36 * dir, 46);
+      ctx.moveTo(cx, 44);
+      ctx.lineTo(cx + 38 * dir, 44);
+      ctx.moveTo(cx, 44);
+      ctx.lineTo(cx - 12 * dir, 56);
       ctx.stroke();
+      // Crane floodlight optical glow
+      drawGlowSprite(ctx, cx + 22 * dir, 49, 10, lighting.keyLight, 0.50, 'lighter');
     }
   } else if (kind === 'refinery') {
-    // Smokestacks, silos, steel trusses
-    for (let x = 6; x < W - 12; x += 32) {
-      const sw = 9 + (x % 5);
-      const topY = 48 + ((x * 13) % 34);
+    for (let x = 6; x < W - 12; x += 30) {
+      const sw = 8 + (x % 5);
+      const topY = 46 + ((x * 13) % 34);
       ctx.fillStyle = nearFill;
       ctx.fillRect(x, topY, sw, baseY - topY);
-      ctx.fillStyle = rgba(lighting.neonPrimary, 0.55);
-      ctx.fillRect(x, topY + 4, sw, 2);
-      // Glowing flare flame tip on alternating stacks
-      if ((x / 32) % 2 === 0) {
-        const fg = ctx.createRadialGradient(x + sw * 0.5, topY - 4, 1, x + sw * 0.5, topY - 4, 14);
-        fg.addColorStop(0, rgba('#ffd87a', 0.8));
-        fg.addColorStop(0.5, rgba(lighting.neonPrimary, 0.35));
-        fg.addColorStop(1, rgba(lighting.neonPrimary, 0));
-        ctx.fillStyle = fg;
-        ctx.beginPath();
-        ctx.arc(x + sw * 0.5, topY - 4, 14, 0, Math.PI * 2);
-        ctx.fill();
+      // Catwalk truss cross-pipes
+      ctx.fillStyle = rgba(lighting.ambientDark, 0.9);
+      ctx.fillRect(x - 6, topY + 18, sw + 18, 2.2);
+      ctx.fillStyle = rgba(lighting.neonPrimary, 0.60);
+      ctx.fillRect(x, topY + 4, sw, 1.8);
+      if ((x / 30) % 2 === 0) {
+        drawGlowSprite(ctx, x + sw * 0.5, topY - 4, 16, lighting.neonPrimary, 0.65, 'lighter');
+        drawGlowSprite(ctx, x + sw * 0.5, topY - 3, 6, '#fff0b2', 0.80, 'lighter');
       }
     }
+  } else if (kind === 'tesla_spires') {
+    for (const [tx, th] of [[42, 74], [108, 56], [252, 58], [318, 76]]) {
+      ctx.fillStyle = nearFill;
+      ctx.beginPath();
+      ctx.moveTo(tx - 8, baseY);
+      ctx.lineTo(tx - 2.5, baseY - th);
+      ctx.lineTo(tx + 2.5, baseY - th);
+      ctx.lineTo(tx + 8, baseY);
+      ctx.closePath();
+      ctx.fill();
+      // Glowing insulator coil rings
+      ctx.strokeStyle = rgba(lighting.neonPrimary, 0.72);
+      ctx.lineWidth = 1.4;
+      for (let r = 0; r < 3; r++) {
+        const ry = baseY - th + 6 + r * 7;
+        const rw = 6 + r * 2.5;
+        ctx.beginPath();
+        ctx.moveTo(tx - rw, ry);
+        ctx.lineTo(tx + rw, ry);
+        ctx.stroke();
+      }
+      drawGlowSprite(ctx, tx, baseY - th - 2, 14, lighting.neonPrimary, 0.58, 'lighter');
+    }
   } else if (kind === 'gothic_spires') {
-    for (const [sx, sh] of [[24, 68], [66, 52], [108, 76], [252, 74], [294, 56], [336, 70]]) {
+    for (const [sx, sh] of [[24, 72], [66, 56], [108, 78], [252, 76], [294, 58], [336, 74]]) {
       ctx.fillStyle = nearFill;
       ctx.beginPath();
       ctx.moveTo(sx - 16, baseY);
-      ctx.lineTo(sx - 10, baseY - sh * 0.55);
+      ctx.lineTo(sx - 9, baseY - sh * 0.55);
       ctx.lineTo(sx, baseY - sh);
-      ctx.lineTo(sx + 10, baseY - sh * 0.55);
+      ctx.lineTo(sx + 9, baseY - sh * 0.55);
       ctx.lineTo(sx + 16, baseY);
       ctx.closePath();
       ctx.fill();
-      // Glowing gothic rose window
-      ctx.fillStyle = rgba(lighting.neonPrimary, 0.55);
+      // Glowing gothic rose window with soft optical bloom
+      drawGlowSprite(ctx, sx, baseY - sh * 0.36, 9, lighting.neonPrimary, 0.45, 'lighter');
+      ctx.fillStyle = rgba(lighting.neonPrimary, 0.78);
       ctx.beginPath();
-      ctx.arc(sx, baseY - sh * 0.36, 3.2, 0, Math.PI * 2);
+      ctx.arc(sx, baseY - sh * 0.36, 3.0, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (kind === 'void_obelisks') {
-    for (const [ox, oh] of [[28, 72], [82, 56], [126, 44], [234, 46], [278, 60], [332, 74]]) {
+    for (const [ox, oh] of [[28, 74], [82, 58], [126, 46], [234, 48], [278, 62], [332, 76]]) {
       ctx.fillStyle = nearFill;
       ctx.beginPath();
       ctx.moveTo(ox - 10, baseY);
@@ -753,148 +1163,424 @@ function drawStaticHorizonSkyline(ctx, lighting, profile, hasBoss) {
       ctx.lineTo(ox + 10, baseY);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = rgba(lighting.neonPrimary, 0.45);
+      ctx.strokeStyle = rgba(lighting.neonPrimary, 0.52);
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.fillStyle = rgba(lighting.neonSecondary, 0.65);
+      ctx.fillStyle = rgba(lighting.neonSecondary, 0.75);
       ctx.fillRect(ox - 1, baseY - oh + 16, 2, oh - 24);
+      // Orbiting fractured shard
+      ctx.fillStyle = nearFill;
+      ctx.fillRect(ox + (ox < VANISH_X ? 9 : -13), baseY - oh + 8, 4, 7);
     }
   } else if (kind === 'titan_hulls') {
-    // Fallen giant mech silhouettes on horizon
     ctx.fillStyle = nearFill;
     for (const [mx, sc] of [[68, 1.0], [286, 1.1]]) {
       ctx.beginPath();
-      ctx.moveTo(mx - 42 * sc, baseY);
-      ctx.lineTo(mx - 26 * sc, baseY - 38 * sc);
-      ctx.lineTo(mx - 6 * sc, baseY - 46 * sc);
-      ctx.lineTo(mx + 18 * sc, baseY - 30 * sc);
-      ctx.lineTo(mx + 40 * sc, baseY);
+      ctx.moveTo(mx - 44 * sc, baseY);
+      ctx.lineTo(mx - 28 * sc, baseY - 40 * sc);
+      ctx.lineTo(mx - 6 * sc, baseY - 48 * sc);
+      ctx.lineTo(mx + 20 * sc, baseY - 32 * sc);
+      ctx.lineTo(mx + 42 * sc, baseY);
       ctx.closePath();
       ctx.fill();
-      // Faint glowing mech optic eye
-      ctx.fillStyle = rgba(lighting.neonPrimary, 0.72);
-      ctx.fillRect(mx - 16 * sc, baseY - 32 * sc, 7 * sc, 2.2);
+      ctx.strokeStyle = rgba(rimColor, 0.30);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      drawGlowSprite(ctx, mx - 12 * sc, baseY - 31 * sc, 10, lighting.neonPrimary, 0.55, 'lighter');
+      ctx.fillStyle = rgba(lighting.neonPrimary, 0.85);
+      ctx.fillRect(mx - 16 * sc, baseY - 32 * sc, 7 * sc, 2.0);
       ctx.fillStyle = nearFill;
+    }
+  } else if (kind === 'ruined_city') {
+    // Jagged ruined skyscraper husks with glowing interior fires
+    for (const [rx, rw, rh] of [[18, 28, 68], [58, 24, 54], [92, 22, 42], [248, 24, 46], [282, 26, 60], [318, 30, 72]]) {
+      ctx.fillStyle = nearFill;
+      ctx.beginPath();
+      ctx.moveTo(rx, baseY);
+      ctx.lineTo(rx, baseY - rh);
+      ctx.lineTo(rx + rw * 0.35, baseY - rh + 8);
+      ctx.lineTo(rx + rw * 0.62, baseY - rh - 3);
+      ctx.lineTo(rx + rw, baseY - rh + 12);
+      ctx.lineTo(rx + rw, baseY);
+      ctx.closePath();
+      ctx.fill();
+      drawGlowSprite(ctx, rx + rw * 0.45, baseY - rh * 0.45, 14, lighting.neonPrimary, 0.36, 'lighter');
     }
   }
 
-  // Dense Cyberpunk Skyscraper clusters framing left & right of vanishing boulevard
+  // Dense Mid-Ground 3D Skyscraper Clusters framing left & right of vanishing boulevard
   const blocks = [
-    [0, 22, 34], [20, 20, 46], [38, 24, 30], [60, 18, 52], [76, 20, 62],
-    [94, 16, 74], [250, 16, 72], [264, 20, 58], [282, 18, 48],
-    [298, 24, 36], [320, 22, 44], [340, 22, 32],
+    [0, 24, 30], [21, 21, 44], [39, 25, 26], [62, 19, 50], [78, 21, 58],
+    [96, 17, 70], [248, 17, 68], [263, 21, 54], [282, 19, 46],
+    [299, 25, 32], [322, 21, 42], [340, 22, 28],
   ];
-  const isNatural = kind === 'arctic_peaks' || kind === 'volcanic_crags' || kind === 'cyber_temple';
   for (let i = 0; i < blocks.length; i++) {
     const [bx, bw, baseTop] = blocks[i];
     if (isNatural && (i === 4 || i === 5 || i === 6 || i === 7)) continue;
     const jitter = Math.floor((rng() - 0.5) * 14);
-    const topY = clamp(baseTop + jitter + (isNatural ? 22 : 0), 22, baseY - 14);
-    drawSkylineTower(
-      ctx,
-      bx,
-      bw,
-      topY,
-      baseY,
-      nearFill,
-      rimColor,
-      rng,
-      lighting.neonPrimary,
-      lighting.neonSecondary,
-      !isNatural || i % 2 === 0
-    );
+    const topY = clamp(baseTop + jitter + (isNatural ? 22 : 0), 18, baseY - 14);
+    drawMegaTower(ctx, bx, bw, topY, baseY, lighting, rng, {
+      frontFill: midFill,
+      sideFill: midSide,
+      rimCol: rimColor,
+      hasWindows: !isNatural || i % 2 === 0,
+      hasGlassBands: !isNatural,
+      isFar: false,
+    });
   }
 
-  // Distant center megacity spires receding behind the road entrance
-  for (let x = 116; x < 244; x += 14) {
+  // Distant center megacity spires receding behind the vanishing road entrance
+  for (let x = 116; x < 244; x += 13) {
     const distFromCenter = Math.abs(x + 6 - VANISH_X);
-    const topY = 74 + Math.floor(rng() * 20) - (distFromCenter > 28 ? 8 : 0);
-    drawSkylineTower(
-      ctx,
-      x,
-      11,
-      topY,
-      baseY,
-      lerpColor(nearFill, lighting.fogColor, 0.35),
-      rimColor,
-      rng,
-      lighting.neonPrimary,
-      lighting.neonSecondary,
-      !isNatural
-    );
+    const topY = 72 + Math.floor(rng() * 20) - (distFromCenter > 26 ? 9 : 0);
+    drawMegaTower(ctx, x, 11, topY, baseY, lighting, rng, {
+      frontFill: lerpColor(midFill, lighting.fogColor, 0.38),
+      sideFill: lerpColor(midSide, lighting.fogColor, 0.34),
+      rimCol: rimColor,
+      hasWindows: !isNatural,
+      hasGlassBands: !isNatural,
+      isFar: true,
+    });
   }
 
-  // Vertical glowing Holographic Cyber-Billboards on skyline rooftops
-  const signs = [
-    { x: 46,  y: 44, w: 9,  h: 32, col: lighting.neonPrimary },
-    { x: 84,  y: 58, w: 12, h: 24, col: lighting.neonSecondary },
-    { x: 266, y: 54, w: 11, h: 28, col: lighting.neonPrimary },
-    { x: 306, y: 40, w: 10, h: 34, col: lighting.neonSecondary },
-  ];
-  for (let i = 0; i < signs.length; i++) {
-    const sg = signs[i];
-    // Soft bloom halo behind billboard
-    const bh = ctx.createRadialGradient(sg.x + sg.w * 0.5, sg.y + sg.h * 0.5, 2, sg.x + sg.w * 0.5, sg.y + sg.h * 0.5, 26);
-    bh.addColorStop(0, rgba(sg.col, 0.38));
-    bh.addColorStop(1, rgba(sg.col, 0));
-    ctx.fillStyle = bh;
-    ctx.fillRect(sg.x - 20, sg.y - 16, sg.w + 40, sg.h + 32);
+  // Atmospheric veil 2 separating Mid Tier 2 from Near-Horizon Tier 3
+  const mist2 = ctx.createLinearGradient(0, 74, 0, baseY + 4);
+  mist2.addColorStop(0, rgba(lighting.fogColor, 0));
+  mist2.addColorStop(1, rgba(lighting.fogColor, 0.36));
+  ctx.fillStyle = mist2;
+  ctx.fillRect(0, 74, W, baseY + 4 - 74);
 
-    ctx.fillStyle = rgba(lighting.ambientDark, 0.85);
+  // =========================================================================
+  // TIER 3: NEAR-HORIZON HOLO-ADS, INDUSTRIAL CRANES & MONORAIL OVERPASS
+  // =========================================================================
+  for (let i = 0; i < SKYLINE_HOLO_ADS.length; i++) {
+    const sg = SKYLINE_HOLO_ADS[i];
+    const col = i % 2 === 0 ? lighting.neonPrimary : lighting.neonSecondary;
+    const cx = sg.x + sg.w * 0.5;
+    const cy = sg.y + sg.h * 0.5;
+
+    // Optical bloom halo behind holo-ad
+    drawGlowSprite(ctx, cx, cy, 24, col, 0.38, 'screen');
+
+    // Steel structural truss posts mounting billboard to roof
+    ctx.fillStyle = '#0a0f18';
+    ctx.fillRect(sg.x + 2, sg.y + sg.h, 1.5, 9);
+    ctx.fillRect(sg.x + sg.w - 3.5, sg.y + sg.h, 1.5, 9);
+
+    // Translucent holo-glass display backing
+    const bg = ctx.createLinearGradient(sg.x, sg.y, sg.x + sg.w, sg.y + sg.h);
+    bg.addColorStop(0, rgba(col, 0.36));
+    bg.addColorStop(0.45, rgba(lighting.ambientDark, 0.88));
+    bg.addColorStop(1, rgba(col, 0.24));
+    ctx.fillStyle = bg;
     ctx.fillRect(sg.x, sg.y, sg.w, sg.h);
-    ctx.strokeStyle = rgba(sg.col, 0.88);
+
+    // Glowing neon frame border
+    ctx.strokeStyle = rgba(col, 0.92);
     ctx.lineWidth = 1.1;
     ctx.strokeRect(sg.x, sg.y, sg.w, sg.h);
 
-    // Stylized glowing cyber-glyph horizontal bars inside sign
-    ctx.fillStyle = rgba(sg.col, 0.85);
-    for (let gy = sg.y + 3; gy < sg.y + sg.h - 3; gy += 4) {
-      const gw = sg.w - 3 - ((gy * 7 + i) % 3);
-      ctx.fillRect(sg.x + 1.5, gy, Math.max(2, gw), 1.6);
+    // Stylized glowing vertical cyber-glyph blocks
+    ctx.fillStyle = rgba('#ffffff', 0.84);
+    ctx.fillRect(sg.x + 2, sg.y + 3, sg.w - 4, 2.2);
+    ctx.fillStyle = rgba(col, 0.88);
+    for (let gy = sg.y + 7.5; gy < sg.y + sg.h - 3; gy += 4.2) {
+      const gw = Math.max(2.5, sg.w - 3.5 - ((gy * 7 + i) % 3));
+      ctx.fillRect(sg.x + 1.8, gy, gw, 1.6);
     }
+
+    // Diagonal glass specular reflection streak across billboard pane!
+    ctx.fillStyle = rgba('#ffffff', 0.20);
+    drawPerspectiveQuad(
+      ctx,
+      sg.x + 1, sg.y + sg.h * 0.38,
+      sg.x + sg.w - 1, sg.y + sg.h * 0.14,
+      sg.x + sg.w - 1, sg.y + sg.h * 0.26,
+      sg.x + 1, sg.y + sg.h * 0.50
+    );
+    ctx.fill();
   }
 
-  // Horizon entry highway overpass gantry framing the vanishing road entrance
+  // Near-Horizon Industrial Highway Overpass / Monorail Viaduct Gantry framing boulevard entrance
   const topEdge = roadEdgesAtScreenY(FIELD_TOP_Y);
-  ctx.fillStyle = lerpColor(nearFill, lighting.fogColor, 0.25);
-  ctx.fillRect(topEdge.left - 10, HORIZON_Y - 12, topEdge.width + 20, 4.5);
-  ctx.fillRect(topEdge.left - 8, HORIZON_Y - 12, 4, 18);
-  ctx.fillRect(topEdge.right + 4, HORIZON_Y - 12, 4, 18);
-  // Gantry overhead neon sign panel
-  ctx.fillStyle = rgba(lighting.neonPrimary, 0.72);
-  ctx.fillRect(VANISH_X - 24, HORIZON_Y - 14, 48, 3);
+  const gLeft = topEdge.left - 24;
+  const gRight = topEdge.right + 24;
+  const gW = gRight - gLeft;
+  const gY = HORIZON_Y - 14;
+
+  // Heavy steel viaduct beam + truss cross-bracing
+  const bridgeG = ctx.createLinearGradient(0, gY, 0, gY + 6.5);
+  bridgeG.addColorStop(0, lerpColor(nearFill, lighting.rimColor, 0.22));
+  bridgeG.addColorStop(0.5, lerpColor(nearFill, lighting.fogColor, 0.22));
+  bridgeG.addColorStop(1, '#070a10');
+  ctx.fillStyle = bridgeG;
+  ctx.fillRect(gLeft, gY, gW, 6.2);
+
+  // Truss lattice struts along overpass underside
+  ctx.strokeStyle = rgba('#070b12', 0.85);
+  ctx.lineWidth = 0.9;
+  for (let bx = gLeft + 4; bx < gRight - 6; bx += 9) {
+    ctx.beginPath();
+    ctx.moveTo(bx, gY + 1);
+    ctx.lineTo(bx + 6, gY + 6);
+    ctx.stroke();
+  }
+
+  // Concrete overpass support piers flanking the road entry
+  for (const px of [topEdge.left - 11, topEdge.right + 5]) {
+    ctx.fillStyle = lerpColor(nearFill, lighting.fogColor, 0.20);
+    ctx.fillRect(px, gY + 2, 6, 20);
+    ctx.fillStyle = rgba(rimColor, 0.28);
+    ctx.fillRect(px < VANISH_X ? px + 5 : px, gY + 2, 1, 20);
+  }
+
+  // Overhead highway neon matrix sign panel + underside sodium-vapor bridge lamps
+  ctx.fillStyle = '#080e16';
+  ctx.fillRect(VANISH_X - 28, gY - 5, 56, 7);
+  ctx.strokeStyle = rgba(lighting.neonPrimary, 0.85);
+  ctx.lineWidth = 0.9;
+  ctx.strokeRect(VANISH_X - 28, gY - 5, 56, 7);
+  ctx.fillStyle = rgba(lighting.neonPrimary, 0.82);
+  ctx.fillRect(VANISH_X - 24, gY - 2.6, 30, 1.8);
+  ctx.fillStyle = rgba(lighting.neonSecondary, 0.82);
+  ctx.fillRect(VANISH_X + 9, gY - 2.6, 15, 1.8);
+
+  for (const lx of [VANISH_X - 38, VANISH_X, VANISH_X + 38]) {
+    drawGlowSprite(ctx, lx, gY + 7, 10, lighting.keyLight, 0.45, 'lighter');
+  }
+
   ctx.restore();
 }
 
 // =========================================================================
-// STATIC LAYER 2: PERSPECTIVE WET-ASPHALT BOULEVARD & FLANKING 3D CANYON
+// STATIC LAYER 2: PIXEL-TEXTURED WET ASPHALT BOULEVARD & 3D STREET CANYON
 // =========================================================================
-function drawPerspectiveQuad(ctx, x1, y1, x2, y2, x3, y3, x4, y4) {
-  ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2, y2);
-  ctx.lineTo(x3, y3);
-  ctx.lineTo(x4, y4);
-  ctx.closePath();
+function drawShadedRoadCrack(ctx, poly, lighting, profile, seed) {
+  const rng = makeRng(seed);
+  const isLava = profile.roadStyle === 'lava_cracks';
+
+  // Fine 4-step micro-subdivision per segment -> genuine natural jagged asphalt fractures (zero straight zig-zags!)
+  const pts = [];
+  for (let i = 0; i < poly.length; i++) {
+    const p = projectPoint(poly[i][0], poly[i][1]);
+    if (i > 0) {
+      const prev = projectPoint(poly[i - 1][0], poly[i - 1][1]);
+      const subs = 4;
+      for (let s = 1; s < subs; s++) {
+        const f = s / subs;
+        const sc = prev.scale + (p.scale - prev.scale) * f;
+        const jx = (rng() - 0.5) * 4.2 * sc;
+        const jy = (rng() - 0.5) * 2.2 * sc;
+        pts.push({
+          sx: prev.sx + (p.sx - prev.sx) * f + jx,
+          sy: prev.sy + (p.sy - prev.sy) * f + jy,
+          scale: sc,
+          fog: prev.fog + (p.fog - prev.fog) * f,
+        });
+      }
+    }
+    pts.push(p);
+  }
+  if (pts.length < 2) return;
+
+  const avgScale = pts[Math.floor(pts.length * 0.5)].scale;
+  const fade = 1 - pts[0].fog * 0.72;
+
+  const trace = (ox, oy) => {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].sx + ox, pts[0].sy + oy);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i].sx + ox, pts[i].sy + oy);
+    }
+  };
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // VOLCANIC MOLTEN FISSURES (Ch.7 Scorched, Ch.12 Magma Abyss, Ch.19 Doomsday)
+  if (isLava) {
+    // 1. Wide charred dark-obsidian scorch & cracked basalt fracture bed
+    trace(0, 0.6);
+    ctx.strokeStyle = rgba('#0b0303', 0.62 * fade);
+    ctx.lineWidth = Math.max(5.5, 11.5 * avgScale);
+    ctx.stroke();
+
+    // Scattered charred dark basalt crust chunks flanking the split
+    for (let i = 1; i < pts.length - 1; i++) {
+      const pt = pts[i];
+      const belly = Math.sin((i / (pts.length - 1)) * Math.PI);
+      const off = (i % 2 === 0 ? 1 : -1) * (2.6 + rng() * 3.4) * pt.scale;
+      const cw = (2.4 + rng() * 3.4) * pt.scale * (0.55 + 0.45 * belly);
+      const ch = (1.6 + rng() * 2.2) * pt.scale;
+      ctx.fillStyle = rgba('#120504', 0.78 * fade);
+      ctx.fillRect(pt.sx + off - cw * 0.5, pt.sy - ch * 0.5, cw, ch);
+      // Warm magma-lit inner rock bevel facing the molten split
+      ctx.fillStyle = rgba('#b83812', 0.36 * fade * belly);
+      ctx.fillRect(pt.sx + off * 0.55 - cw * 0.3, pt.sy - ch * 0.35, cw * 0.55, Math.max(0.7, ch * 0.45));
+    }
+
+    // 2. Soft warm volumetric magma bleed glow warming the charred asphalt crust
+    for (let i = 1; i < pts.length - 1; i += 2) {
+      const pt = pts[i];
+      const belly = Math.sin((i / (pts.length - 1)) * Math.PI);
+      drawGlowSprite(ctx, pt.sx, pt.sy, (14 + belly * 9) * pt.scale, '#ff4c12', (0.18 + 0.16 * belly) * fade, 'lighter');
+    }
+
+    // 3. Recessed dark volcanic basalt trench rim
+    trace(0, 0);
+    ctx.strokeStyle = rgba('#160504', 0.90 * fade);
+    ctx.lineWidth = Math.max(3.2, 5.8 * avgScale);
+    ctx.stroke();
+
+    // 4. Tapered molten crimson -> incandescent orange -> intermittent gold-white core segments
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const f = (i + 0.5) / (pts.length - 1);
+      const belly = Math.sin(f * Math.PI); // pinches naturally to hairline at both tips!
+      const sc = (a.scale + b.scale) * 0.5;
+
+      // Deep molten crimson-orange magma fill
+      ctx.beginPath();
+      ctx.moveTo(a.sx, a.sy);
+      ctx.lineTo(b.sx, b.sy);
+      ctx.strokeStyle = rgba('#e83c0c', (0.52 + 0.36 * belly) * fade);
+      ctx.lineWidth = Math.max(0.9, (1.1 + 2.5 * belly) * sc);
+      ctx.stroke();
+
+      // Bright incandescent orange lava interior
+      if (belly > 0.20) {
+        ctx.strokeStyle = rgba('#ff8620', (0.48 + 0.42 * belly) * fade);
+        ctx.lineWidth = Math.max(0.6, (0.5 + 1.45 * belly) * sc);
+        ctx.stroke();
+      }
+
+      // Intermittent hot gold-white magma hotspot filaments (never a uniform cartoon line!)
+      if (belly > 0.48 && (i % 3 !== 0)) {
+        ctx.strokeStyle = rgba('#ffe884', (0.55 + 0.35 * belly) * fade);
+        ctx.lineWidth = Math.max(0.45, 0.78 * belly * sc);
+        ctx.stroke();
+      }
+    }
+
+    // 5. Charred branching micro-fissures weeping dim red embers
+    for (let i = 2; i < pts.length - 2; i += 3) {
+      const pt = pts[i];
+      const dir = (i % 6 === 2) ? 1 : -1;
+      const mx = pt.sx + dir * (3.2 + rng() * 3.4) * pt.scale;
+      const my = pt.sy + (1.2 + rng() * 2.4) * pt.scale;
+      const bx = mx + dir * (2.6 + rng() * 3.2) * pt.scale;
+      const by = my + (0.8 + rng() * 2.4) * pt.scale;
+      ctx.beginPath();
+      ctx.moveTo(pt.sx, pt.sy);
+      ctx.lineTo(mx, my);
+      ctx.lineTo(bx, by);
+      ctx.strokeStyle = rgba('#120403', 0.82 * fade);
+      ctx.lineWidth = Math.max(1.5, 2.4 * pt.scale);
+      ctx.stroke();
+      ctx.strokeStyle = rgba('#d44414', 0.56 * fade);
+      ctx.lineWidth = Math.max(0.55, 0.85 * pt.scale);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+    return;
+  }
+
+  // STANDARD WET ASPHALT CRACKS (non-volcanic biomes)
+  // 1. Subtle weathered fracture trough shadow
+  trace(0, 0.35);
+  ctx.strokeStyle = rgba('#04060a', 0.20 * fade);
+  ctx.lineWidth = Math.max(1.2, 2.2 * avgScale);
+  ctx.stroke();
+
+  // 2. Delicate wet specular fracture edge catch
+  trace(0.65 * avgScale, -0.5 * avgScale);
+  ctx.strokeStyle = rgba(lerpColor('#d8f0ff', lighting.puddleSky, 0.45), 0.22 * fade);
+  ctx.lineWidth = Math.max(0.5, 0.75 * avgScale);
+  ctx.stroke();
+
+  // 3. Crisp fine asphalt crevice core
+  trace(0, 0);
+  ctx.strokeStyle = rgba('#030508', 0.48 * fade);
+  ctx.lineWidth = Math.max(0.6, 1.05 * avgScale);
+  ctx.stroke();
+
+  // 4. Short delicate branching hairline micro-fissures
+  for (let i = 2; i < pts.length - 2; i += 3) {
+    const pt = pts[i];
+    const dir = (i % 6 === 2) ? 1 : -1;
+    const mx = pt.sx + dir * (2.5 + rng() * 3.0) * pt.scale;
+    const my = pt.sy + (1.0 + rng() * 2.2) * pt.scale;
+    const bx = mx + dir * (2.2 + rng() * 3.2) * pt.scale;
+    const by = my + (0.8 + rng() * 2.6) * pt.scale;
+    ctx.beginPath();
+    ctx.moveTo(pt.sx, pt.sy);
+    ctx.lineTo(mx, my);
+    ctx.lineTo(bx, by);
+    ctx.strokeStyle = rgba('#030508', 0.38 * fade);
+    ctx.lineWidth = Math.max(0.45, 0.65 * pt.scale);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(pt.sx + 0.45, pt.sy - 0.35);
+    ctx.lineTo(mx + 0.45, my - 0.35);
+    ctx.lineTo(bx + 0.45, by - 0.35);
+    ctx.strokeStyle = rgba(lighting.puddleSky, 0.16 * fade);
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawCurbDrainageGrate(ctx, wx, wy, side, lighting) {
+  const p = projectPoint(wx, wy);
+  const fade = 1 - p.fog * 0.65;
+  const gw = 10.5 * p.scale;
+  const gh = 6.2 * p.scale;
+  const x = p.sx - (side < 0 ? 0 : gw);
+  const y = p.sy - gh * 0.5;
+
+  ctx.save();
+  // Dark recessed storm drain trough
+  ctx.fillStyle = rgba('#05080d', 0.82 * fade);
+  ctx.fillRect(x, y, gw, gh);
+  // Cast-iron perimeter frame + specular edge highlight
+  ctx.strokeStyle = rgba(lerpColor('#4a5c6c', lighting.rimColor, 0.22), 0.56 * fade);
+  ctx.lineWidth = Math.max(0.7, 1.0 * p.scale);
+  ctx.strokeRect(x, y, gw, gh);
+  // Parallel iron drainage bars
+  ctx.fillStyle = rgba('#2c3844', 0.78 * fade);
+  const bars = 4;
+  for (let b = 1; b < bars; b++) {
+    ctx.fillRect(x + (gw * b) / bars - 0.5, y + 0.6, Math.max(0.8, 1.1 * p.scale), gh - 1.2);
+  }
+  // Subtle wet runoff sheen draining into gutter grate
+  ctx.fillStyle = rgba(lighting.puddleSky, 0.14 * fade);
+  ctx.fillRect(x + (side < 0 ? gw : -gw * 0.6), y + gh * 0.2, gw * 0.6, gh * 0.6);
+  ctx.restore();
 }
 
 function drawStaticBoulevard(ctx, lighting, profile, hasBoss) {
-  const rng = makeRng(seedFromString(lighting.biome) + 404);
+  const biomeSeed = seedFromString(lighting.biome);
+  const rng = makeRng(biomeSeed + 404);
   const topEdge = roadEdgesAtScreenY(HORIZON_Y);
   const botEdge = roadEdgesAtScreenY(FENCE_BASE_Y + 12);
+  const asphaltTex = getAsphaltTexture(biomeSeed + 7);
+  const concreteTex = getConcreteTexture(biomeSeed + 13);
 
-  // 1. Base flanking ground/abyss fill seamlessly fading in from horizon mist (zero hard cutoff line!)
+  // 1. Base flanking ground/abyss fill seamlessly fading in from horizon mist
   const flankGrad = ctx.createLinearGradient(0, HORIZON_Y, 0, FENCE_BASE_Y + 12);
   if (profile.flank === 'magma_chasm') {
     flankGrad.addColorStop(0, rgba(lighting.skyHorizon, 0.25));
     flankGrad.addColorStop(0.10, '#6e1a0c');
-    flankGrad.addColorStop(0.50, '#c43a10');
-    flankGrad.addColorStop(1, '#f06218');
+    flankGrad.addColorStop(0.50, '#c83c10');
+    flankGrad.addColorStop(1, '#f46618');
   } else if (profile.flank === 'harbor_dock') {
     flankGrad.addColorStop(0, rgba(lighting.fogColor, 0.2));
-    flankGrad.addColorStop(0.12, '#081b2a');
-    flankGrad.addColorStop(0.55, '#0c263a');
-    flankGrad.addColorStop(1, '#061522');
+    flankGrad.addColorStop(0.12, '#071a29');
+    flankGrad.addColorStop(0.55, '#0b2539');
+    flankGrad.addColorStop(1, '#051420');
   } else if (profile.flank === 'skybridge') {
     flankGrad.addColorStop(0, rgba(lighting.skyHorizon, 0.15));
     flankGrad.addColorStop(0.14, lerpColor(lighting.skyHorizon, '#5ea8de', 0.22));
@@ -909,72 +1595,65 @@ function drawStaticBoulevard(ctx, lighting, profile, hasBoss) {
   ctx.fillStyle = flankGrad;
   ctx.fillRect(0, HORIZON_Y, W, FENCE_BASE_Y + 16 - HORIZON_Y);
 
-  // Biome special full-flank ocean / magma / cloud strata backdrops
+  // Biome special full-flank ocean / magma / painterly fBm cloud abyss backdrops
   if (profile.flank === 'harbor_dock') {
-    // Shimmering neon & moon vertical water reflections across both harbor flanks
-    for (const [rx, col] of [[24, lighting.neonPrimary], [58, lighting.neonSecondary], [302, lighting.neonPrimary], [336, lighting.keyLight]]) {
-      const wg = ctx.createLinearGradient(rx, HORIZON_Y + 8, rx, FENCE_BASE_Y);
-      wg.addColorStop(0, rgba(col, 0.32));
-      wg.addColorStop(0.55, rgba(col, 0.12));
-      wg.addColorStop(1, rgba(col, 0));
-      ctx.fillStyle = wg;
-      ctx.fillRect(rx - 10, HORIZON_Y + 8, 20, FENCE_BASE_Y - HORIZON_Y - 12);
-    }
-    ctx.strokeStyle = rgba(lighting.neonPrimary, 0.20);
-    ctx.lineWidth = 1;
-    for (let y = HORIZON_Y + 18; y < FENCE_BASE_Y - 30; y += 16) {
-      for (const sx of [6, 36, 304, 334]) {
-        ctx.beginPath();
-        ctx.moveTo(sx, y);
-        ctx.lineTo(sx + 18 + (y % 9), y);
-        ctx.stroke();
-      }
+    for (const [rx, col] of [
+      [22, lighting.neonPrimary],
+      [54, lighting.neonSecondary],
+      [306, lighting.neonPrimary],
+      [338, lighting.keyLight],
+    ]) {
+      drawWetStreak(ctx, rx, HORIZON_Y + 12, 22, FENCE_BASE_Y - HORIZON_Y - 26, col, 0.44, 0, true);
     }
   } else if (profile.flank === 'magma_chasm') {
-    // Churning bright gold-orange molten lava streams with dark cooled basalt crust islands
     for (const side of [-1, 1]) {
       const lx = side < 0 ? 18 : W - 18;
       const mg = ctx.createLinearGradient(lx - 26, HORIZON_Y, lx + 26, FENCE_BASE_Y);
-      mg.addColorStop(0, rgba('#ffdd58', 0.45));
-      mg.addColorStop(0.45, rgba('#ff8624', 0.52));
-      mg.addColorStop(1, rgba('#ffbe3c', 0.58));
+      mg.addColorStop(0, rgba('#ffdd58', 0.48));
+      mg.addColorStop(0.45, rgba('#ff8624', 0.56));
+      mg.addColorStop(1, rgba('#ffbe3c', 0.62));
       ctx.fillStyle = mg;
       ctx.beginPath();
       ctx.moveTo(side < 0 ? 0 : W, HORIZON_Y + 12);
-      ctx.lineTo(side < 0 ? 78 : W - 78, HORIZON_Y + 12);
+      ctx.lineTo(side < 0 ? 80 : W - 80, HORIZON_Y + 12);
       ctx.lineTo(side < 0 ? 4 : W - 4, FENCE_BASE_Y - 40);
       ctx.lineTo(side < 0 ? 0 : W, FENCE_BASE_Y - 40);
       ctx.closePath();
       ctx.fill();
-      // Molten bright glowing flow veins
-      ctx.strokeStyle = rgba('#fff096', 0.62);
-      ctx.lineWidth = 2.4;
+      // Cooling dark basalt crust plates floating in molten lava
+      ctx.fillStyle = rgba('#1c0806', 0.68);
+      for (let k = 0; k < 5; k++) {
+        const cy = HORIZON_Y + 34 + k * 62;
+        const cx = side < 0 ? 14 + (k % 2) * 14 : W - 14 - (k % 2) * 14;
+        drawPerspectiveQuad(ctx, cx - 10, cy - 6, cx + 8, cy - 10, cx + 12, cy + 7, cx - 8, cy + 9);
+        ctx.fill();
+      }
+      ctx.strokeStyle = rgba('#fff096', 0.68);
+      ctx.lineWidth = 2.2;
       for (let v = 0; v < 3; v++) {
         ctx.beginPath();
-        const sx0 = side < 0 ? 16 + v * 22 : W - 16 - v * 22;
+        const sx0 = side < 0 ? 14 + v * 22 : W - 14 - v * 22;
         ctx.moveTo(sx0, HORIZON_Y + 18);
         ctx.quadraticCurveTo(sx0 - side * 12, 220 + v * 18, side < 0 ? 6 + v * 8 : W - 6 - v * 8, 360 + v * 16);
         ctx.stroke();
       }
     }
   } else if (profile.flank === 'skybridge') {
-    // Sweeping backlit volumetric stratosphere cloud strata drifting below the skyway
-    for (let row = 0; row < 7; row++) {
-      const cy = HORIZON_Y + 22 + row * 46;
-      const alpha = 0.14 + (row % 3) * 0.06;
-      const cg = ctx.createLinearGradient(0, cy - 18, 0, cy + 20);
-      cg.addColorStop(0, rgba('#ffffff', alpha * 1.15));
-      cg.addColorStop(0.55, rgba(lighting.puddleSky, alpha));
-      cg.addColorStop(1, rgba(lighting.skyMid, 0));
-      ctx.fillStyle = cg;
-      drawEllipsePath(ctx, 26 + (row % 2) * 18, cy, 74, 16 + (row % 3) * 4);
-      ctx.fill();
-      drawEllipsePath(ctx, W - 26 - (row % 2) * 18, cy + 12, 76, 17 + (row % 2) * 5);
-      ctx.fill();
+    // Painterly volumetric fBm stratosphere cloud banks drifting below the skybridge!
+    const strataClouds = typeof ctx.drawImage === 'function'
+      ? getCloudCanvas('skybridge_abyss', W, 160, lighting)
+      : null;
+    if (strataClouds) {
+      ctx.save();
+      ctx.globalAlpha = 0.64;
+      ctx.drawImage(strataClouds, 0, HORIZON_Y + 14, W, 160);
+      ctx.globalAlpha = 0.52;
+      ctx.drawImage(strataClouds, -24, HORIZON_Y + 148, W + 48, 195);
+      ctx.restore();
     }
   }
 
-  // 2. Main Perspective Wet-Asphalt Road Surface
+  // 2. Main Perspective Wet-Asphalt Boulevard Surface
   ctx.save();
   drawPerspectiveQuad(
     ctx,
@@ -984,61 +1663,80 @@ function drawStaticBoulevard(ctx, lighting, profile, hasBoss) {
     botEdge.left, botEdge.sy
   );
   const roadGrad = ctx.createLinearGradient(0, HORIZON_Y, 0, FENCE_BASE_Y + 12);
-  roadGrad.addColorStop(0, lerpColor(lighting.fogColor, lighting.roadTint, 0.40));
+  roadGrad.addColorStop(0.00, lerpColor(lighting.fogColor, lighting.roadTint, 0.42));
   roadGrad.addColorStop(0.24, lerpColor(lighting.roadTint, lighting.fogColor, 0.14));
-  roadGrad.addColorStop(0.75, lerpColor(lighting.roadTint, lighting.ambientDark, 0.30));
-  roadGrad.addColorStop(1, lerpColor(lighting.roadTint, lighting.ambientDark, 0.56));
+  roadGrad.addColorStop(0.74, lerpColor(lighting.roadTint, lighting.ambientDark, 0.34));
+  roadGrad.addColorStop(1.00, lerpColor(lighting.roadTint, lighting.ambientDark, 0.58));
   ctx.fillStyle = roadGrad;
   ctx.fill();
 
-  // Clip road surface details strictly inside the perspective asphalt trapezoid
-  const clipped = safeClip(ctx);
+  // Clip all asphalt grain, wear, cracks & markings strictly inside perspective road trapezoid
+  safeClip(ctx);
 
-  // Wet-asphalt specular center sheen & cyberpunk curb neon gutter reflections!
+  // 2a. TRUE PIXEL-TEXTURED WET ASPHALT (`getAsphaltTexture`) in 3 mip-foreshortened depth bands!
+  if (asphaltTex) {
+    // Far band (compressed vertically for perspective foreshortening)
+    fillTextureTiled(ctx, asphaltTex, 0, HORIZON_Y, W, 108, 0.38, 0.46, 0.24, 'source-over', 12, 0);
+    // Mid band
+    fillTextureTiled(ctx, asphaltTex, 0, HORIZON_Y + 96, W, 136, 0.52, 0.72, 0.44, 'source-over', 34, 18);
+    // Foreground near-wall band (crisp gritty mineral aggregate & wet micro-pitting!)
+    fillTextureTiled(ctx, asphaltTex, 0, HORIZON_Y + 216, W, 170, 0.62, 1.00, 0.68, 'source-over', 0, 40);
+    // Subtle micro-contrast mineral highlight pass so tarmac grain catches neon light
+    fillTextureTiled(ctx, asphaltTex, 0, HORIZON_Y + 110, W, 270, 0.26, 0.88, 0.58, 'overlay', 18, 22);
+
+    // Re-harmonize far tarmac smoothly into horizon aerial fog
+    const roadFog = ctx.createLinearGradient(0, HORIZON_Y, 0, HORIZON_Y + 140);
+    roadFog.addColorStop(0, rgba(lighting.fogColor, 0.68));
+    roadFog.addColorStop(0.55, rgba(lighting.roadTint, 0.28));
+    roadFog.addColorStop(1, rgba(lighting.roadTint, 0));
+    ctx.fillStyle = roadFog;
+    ctx.fillRect(0, HORIZON_Y, W, 140);
+  } else {
+    // Deterministic aggregate fallback when offscreen ImageData is absent
+    for (let i = 0; i < 320; i++) {
+      const wy = rng() * 512;
+      const wx = 10 + rng() * 340;
+      const p = projectPoint(wx, wy);
+      const sz = (0.7 + rng() * 1.4) * p.scale;
+      ctx.fillStyle = rng() < 0.44
+        ? rgba(lighting.puddleSky, 0.06 * (1 - p.fog * 0.6))
+        : rgba(lighting.ambientDark, 0.18 * (1 - p.fog * 0.5));
+      ctx.fillRect(p.sx, p.sy, sz * 1.6, sz * 0.85);
+    }
+  }
+
+  // 2b. Wet-asphalt specular center sheen & curb gutter neon bounce
   const sheenGrad = ctx.createLinearGradient(0, 0, W, 0);
-  sheenGrad.addColorStop(0, rgba(lighting.neonPrimary, 0.14));
-  sheenGrad.addColorStop(0.14, rgba(lighting.ambientDark, 0.40));
+  sheenGrad.addColorStop(0.00, rgba(lighting.neonPrimary, 0.16));
+  sheenGrad.addColorStop(0.13, rgba(lighting.ambientDark, 0.42));
   sheenGrad.addColorStop(0.32, rgba(lighting.neonPrimary, 0.06));
   sheenGrad.addColorStop(0.50, rgba(lighting.puddleSky, 0.16));
   sheenGrad.addColorStop(0.68, rgba(lighting.neonSecondary, 0.07));
-  sheenGrad.addColorStop(0.86, rgba(lighting.ambientDark, 0.40));
-  sheenGrad.addColorStop(1, rgba(lighting.neonSecondary, 0.14));
+  sheenGrad.addColorStop(0.87, rgba(lighting.ambientDark, 0.42));
+  sheenGrad.addColorStop(1.00, rgba(lighting.neonSecondary, 0.16));
   ctx.fillStyle = sheenGrad;
   ctx.fillRect(0, HORIZON_Y, W, FENCE_BASE_Y + 12 - HORIZON_Y);
 
-  // Vertical Neon Gutter Specular Streaks reflecting flanking storefronts onto wet asphalt!
-  for (const [wx, col, alpha] of [
-    [22, lighting.neonPrimary, 0.16],
-    [36, lighting.neonSecondary, 0.10],
-    [324, lighting.neonPrimary, 0.10],
-    [338, lighting.neonSecondary, 0.16],
+  // Subtle asphalt oil-slick stains & worn dark rubber patches
+  for (const [owx, owy, orx, ory, tint] of [
+    [136, 170, 28, 18, lighting.neonPrimary],
+    [224, 294, 34, 20, lighting.neonSecondary],
+    [118, 376, 32, 18, lighting.puddleSky],
+    [252, 434, 30, 16, lighting.neonPrimary],
   ]) {
-    const p0 = projectPoint(wx, 10);
-    const p1 = projectPoint(wx, 504);
-    ctx.strokeStyle = rgba(col, alpha);
-    ctx.lineWidth = 10;
-    ctx.beginPath();
-    ctx.moveTo(p0.sx, p0.sy);
-    ctx.lineTo(p1.sx, p1.sy);
-    ctx.stroke();
+    const sp = projectSpan(owx, owy, orx, ory);
+    const og = ctx.createRadialGradient(sp.sx, sp.sy, 1, sp.sx, sp.sy, Math.max(2, sp.rx));
+    og.addColorStop(0, rgba('#04060a', 0.38 * (1 - sp.fog * 0.5)));
+    og.addColorStop(0.62, rgba(tint, 0.08 * (1 - sp.fog * 0.6)));
+    og.addColorStop(1, rgba('#04060a', 0));
+    ctx.fillStyle = og;
+    drawEllipsePath(ctx, sp.sx, sp.sy, sp.rx, sp.ry);
+    ctx.fill();
   }
 
-  // Procedural asphalt micro-grain & aggregate speckle texture (fast & crisp at 2×!)
-  for (let i = 0; i < 480; i++) {
-    const wy = rng() * 512;
-    const wx = 10 + rng() * 340;
-    const p = projectPoint(wx, wy);
-    const sz = (0.7 + rng() * 1.45) * p.scale;
-    const bright = rng() < 0.44;
-    ctx.fillStyle = bright
-      ? rgba(lighting.puddleSky, (0.04 + rng() * 0.08) * (1 - p.fog * 0.6))
-      : rgba(lighting.ambientDark, (0.14 + rng() * 0.18) * (1 - p.fog * 0.5));
-    ctx.fillRect(p.sx, p.sy, sz * 1.6, sz * 0.85);
-  }
-
-  // Biome-specific road surface texture patterns
+  // Biome-specific road deck treatments
   if (profile.roadStyle === 'grated') {
-    ctx.strokeStyle = rgba(lighting.ambientDark, 0.34);
+    ctx.strokeStyle = rgba(lighting.ambientDark, 0.36);
     ctx.lineWidth = 1;
     for (let wy = 24; wy <= 500; wy += 28) {
       const e = roadEdgesAtWorldY(wy);
@@ -1048,7 +1746,7 @@ function drawStaticBoulevard(ctx, lighting, profile, hasBoss) {
       ctx.stroke();
     }
   } else if (profile.roadStyle === 'cobble_wet') {
-    ctx.strokeStyle = rgba(lighting.puddleSky, 0.08);
+    ctx.strokeStyle = rgba(lighting.puddleSky, 0.09);
     ctx.lineWidth = 0.8;
     for (let wy = 32; wy <= 500; wy += 20) {
       const e = roadEdgesAtWorldY(wy);
@@ -1061,23 +1759,22 @@ function drawStaticBoulevard(ctx, lighting, profile, hasBoss) {
     for (const wx of [44, 316]) {
       const pTop = projectPoint(wx, 0);
       const pBot = projectPoint(wx, 512);
-      ctx.strokeStyle = rgba(lighting.neonPrimary, 0.28);
-      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = rgba(lighting.neonPrimary, 0.30);
+      ctx.lineWidth = 2.8;
       ctx.beginPath();
       ctx.moveTo(pTop.sx, pTop.sy);
       ctx.lineTo(pBot.sx, pBot.sy);
       ctx.stroke();
-      ctx.strokeStyle = rgba('#ffffff', 0.32);
+      ctx.strokeStyle = rgba('#ffffff', 0.34);
       ctx.lineWidth = 0.7;
       ctx.stroke();
     }
   } else if (profile.roadStyle === 'icy') {
-    // Soft feathered black-ice specular glare patches across frozen road
     for (const [wx, wy, rx, ry] of [[126, 130, 56, 26], [234, 252, 62, 28], [156, 386, 68, 30]]) {
       const sp = projectSpan(wx, wy, rx, ry);
       const ig = ctx.createRadialGradient(sp.sx, sp.sy, 2, sp.sx, sp.sy, Math.max(4, sp.rx));
-      ig.addColorStop(0, rgba('#ccf6ff', 0.16 * (1 - sp.fog * 0.5)));
-      ig.addColorStop(0.6, rgba('#82dcff', 0.08 * (1 - sp.fog * 0.5)));
+      ig.addColorStop(0, rgba('#ccf6ff', 0.18 * (1 - sp.fog * 0.5)));
+      ig.addColorStop(0.6, rgba('#82dcff', 0.09 * (1 - sp.fog * 0.5)));
       ig.addColorStop(1, rgba('#82dcff', 0));
       ctx.fillStyle = ig;
       drawEllipsePath(ctx, sp.sx, sp.sy, sp.rx, sp.ry);
@@ -1085,54 +1782,71 @@ function drawStaticBoulevard(ctx, lighting, profile, hasBoss) {
     }
   }
 
-  // Worn perspective tire tracks in all 4 lanes
+  // Worn dark rubber perspective tire ruts across all 4 lanes
   for (const twx of [68, 122, 238, 292]) {
     const p0 = projectPoint(twx, 6);
     const p1 = projectPoint(twx, 504);
-    ctx.strokeStyle = rgba(lighting.ambientDark, 0.24);
-    ctx.lineWidth = 6;
+    ctx.strokeStyle = rgba(lighting.ambientDark, 0.28);
+    ctx.lineWidth = 7.2;
     ctx.beginPath();
     ctx.moveTo(p0.sx, p0.sy);
     ctx.lineTo(p1.sx, p1.sy);
     ctx.stroke();
   }
 
-  // Perspective shoulder edge stripes & converging dashed lane markings
+  // 2c. Weathered Perspective Shoulder Lines, Chipped Double Centerlines & Faded Crosswalk
   const stripeCol = hasBoss ? '#ff8864' : profile.stripeColor;
   for (const swx of [16, 344]) {
     const p0 = projectPoint(swx, 4);
     const p1 = projectPoint(swx, 508);
     ctx.strokeStyle = rgba(stripeCol, 0.34);
-    ctx.lineWidth = 2.0;
+    ctx.lineWidth = 1.9;
     ctx.beginPath();
     ctx.moveTo(p0.sx, p0.sy);
     ctx.lineTo(p1.sx, p1.sy);
     ctx.stroke();
   }
 
-  // Double center boulevard lines (true perspective foreshortening!)
+  // Weathered mid-boulevard pedestrian crosswalk bars (wy = 228..248) with heavy tire wear!
+  for (let cwx = 38; cwx <= 316; cwx += 28) {
+    const worn = Math.abs(cwx - 122) < 18 || Math.abs(cwx - 238) < 18 ? 0.42 : 0.78;
+    const a = projectPoint(cwx, 230);
+    const b = projectPoint(cwx + 14, 230);
+    const c = projectPoint(cwx + 14, 246);
+    const d = projectPoint(cwx, 246);
+    ctx.fillStyle = rgba('#d4e4f0', 0.16 * worn * (1 - a.fog * 0.55));
+    drawPerspectiveQuad(ctx, a.sx, a.sy, b.sx, b.sy, c.sx, c.sy, d.sx, d.sy);
+    ctx.fill();
+  }
+
+  // Double centerlines & lane dashes with realistic chipped asphalt wear gaps
   for (let wy = 16; wy < 462; wy += 48) {
     const wyEnd = Math.min(468, wy + 26);
     for (const ox of [-3.5, 3.5]) {
       const a = projectPoint(VANISH_X + ox, wy);
       const b = projectPoint(VANISH_X + ox, wyEnd);
-      const wTop = 1.1 * a.scale;
-      const wBot = 1.3 * b.scale;
-      ctx.fillStyle = rgba(stripeCol, 0.40 * (1 - a.fog * 0.55));
+      const wTop = 1.15 * a.scale;
+      const wBot = 1.35 * b.scale;
+      ctx.fillStyle = rgba(stripeCol, 0.38 * (1 - a.fog * 0.55));
       drawPerspectiveQuad(
         ctx,
         a.sx - wTop, a.sy, a.sx + wTop, a.sy,
         b.sx + wBot, b.sy, b.sx - wBot, b.sy
       );
       ctx.fill();
+      // Subtle dark tarmac scuff chips breaking up uniform vector paint
+      if (rng() < 0.7) {
+        const mid = projectPoint(VANISH_X + ox, (wy + wyEnd) * 0.5 + (rng() - 0.5) * 6);
+        ctx.fillStyle = rgba(lighting.roadTint, 0.58);
+        ctx.fillRect(mid.sx - wBot * 1.1, mid.sy - 1.2, wBot * 2.2, 2.2 * mid.scale);
+      }
     }
-    // Flanking lane dashed markings at wx = 94 and 266
     for (const lwx of [94, 266]) {
       const a = projectPoint(lwx, wy + 8);
       const b = projectPoint(lwx, Math.min(472, wyEnd + 6));
-      ctx.fillStyle = rgba('#d8e8f4', 0.20 * (1 - a.fog * 0.6));
-      const wt = 0.8 * a.scale;
-      const wb = 1.0 * b.scale;
+      const wt = 0.85 * a.scale;
+      const wb = 1.05 * b.scale;
+      ctx.fillStyle = rgba('#d8e8f4', 0.19 * (1 - a.fog * 0.6));
       drawPerspectiveQuad(
         ctx,
         a.sx - wt, a.sy, a.sx + wt, a.sy,
@@ -1142,45 +1856,71 @@ function drawStaticBoulevard(ctx, lighting, profile, hasBoss) {
     }
   }
 
-  // Perspective blast scorch marks & weathered asphalt cracks
+  // 2d. Storm Drainage Grates along gutters + Cast-Iron Manhole Cover + Concrete Rubble Debris
+  for (const wy of [118, 258, 392]) {
+    drawCurbDrainageGrate(ctx, 11, wy, -1, lighting);
+    drawCurbDrainageGrate(ctx, 349, wy + 18, 1, lighting);
+  }
+
+  // Foreshortened cast-iron street manhole cover (wx = 204, wy = 342)
+  {
+    const mh = projectSpan(204, 342, 13, 13);
+    ctx.fillStyle = rgba('#06090f', 0.72);
+    drawEllipsePath(ctx, mh.sx, mh.sy + 0.8, mh.rx + 1.4, mh.ry + 1.0);
+    ctx.fill();
+    ctx.fillStyle = '#202a34';
+    drawEllipsePath(ctx, mh.sx, mh.sy, mh.rx, mh.ry);
+    ctx.fill();
+    ctx.strokeStyle = rgba(lighting.rimColor, 0.34);
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+    ctx.strokeStyle = rgba('#090e14', 0.65);
+    ctx.lineWidth = 0.8;
+    drawEllipsePath(ctx, mh.sx, mh.sy, mh.rx * 0.64, mh.ry * 0.64);
+    ctx.stroke();
+  }
+
+  // Blast scorch marks
   for (const [sx, sy, rx, ry] of ROAD_SCORCHES_WORLD) {
     const sp = projectSpan(sx, sy, rx, ry);
     const sg = ctx.createRadialGradient(sp.sx, sp.sy, 1, sp.sx, sp.sy, Math.max(2, sp.rx));
-    sg.addColorStop(0, rgba('#06080c', 0.42 * (1 - sp.fog * 0.5)));
-    sg.addColorStop(1, rgba('#06080c', 0));
+    sg.addColorStop(0, rgba('#05070b', 0.46 * (1 - sp.fog * 0.5)));
+    sg.addColorStop(0.65, rgba('#05070b', 0.16 * (1 - sp.fog * 0.5)));
+    sg.addColorStop(1, rgba('#05070b', 0));
     ctx.fillStyle = sg;
     drawEllipsePath(ctx, sp.sx, sp.sy, sp.rx, sp.ry);
     ctx.fill();
   }
 
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  for (const poly of ROAD_CRACKS_WORLD) {
-    ctx.beginPath();
-    const p0 = projectPoint(poly[0][0], poly[0][1]);
-    ctx.moveTo(p0.sx, p0.sy);
-    for (let i = 1; i < poly.length; i++) {
-      const pi = projectPoint(poly[i][0], poly[i][1]);
-      ctx.lineTo(pi.sx, pi.sy);
-    }
-    ctx.strokeStyle = rgba('#060a0e', 0.56);
-    ctx.lineWidth = 1.6 * p0.scale;
-    ctx.stroke();
-
-    if (profile.roadStyle === 'lava_cracks') {
-      ctx.strokeStyle = rgba('#ff8428', 0.78);
-      ctx.lineWidth = 1.1 * p0.scale;
-      ctx.stroke();
-    }
+  // 2e. Shaded 3-layer Road Cracks with dark crevice depth + bright wet edge highlights!
+  for (let i = 0; i < ROAD_CRACKS_WORLD.length; i++) {
+    drawShadedRoadCrack(ctx, ROAD_CRACKS_WORLD[i], lighting, profile, biomeSeed + 700 + i * 31);
   }
 
-  // Weathered Kill-Zone Perspective Warning Line right ahead of the lower fence (wy = 474 .. 495)
+  // Small concrete rubble & curb debris chunks with directional shadows
+  for (let i = 0; i < 22; i++) {
+    const onLeft = i % 2 === 0;
+    const wx = onLeft ? (10 + rng() * 34) : (316 + rng() * 34);
+    const wy = 90 + rng() * 380;
+    const p = projectPoint(wx, wy);
+    const rw = (1.8 + rng() * 2.8) * p.scale;
+    const rh = (1.1 + rng() * 1.6) * p.scale;
+    const fade = 1 - p.fog * 0.65;
+    ctx.fillStyle = rgba('#04060a', 0.65 * fade);
+    ctx.fillRect(p.sx + 0.8, p.sy + 0.8, rw, rh);
+    ctx.fillStyle = rgba(lerpColor(profile.curbColor, '#647686', 0.35), 0.72 * fade);
+    ctx.fillRect(p.sx, p.sy, rw, rh);
+    ctx.fillStyle = rgba(profile.curbHi, 0.34 * fade);
+    ctx.fillRect(p.sx, p.sy, rw, Math.max(0.5, rh * 0.4));
+  }
+
+  // 2f. Weathered Kill-Zone Perspective Warning Line right ahead of the lower fence (wy = 472..496)
   const kTop = roadEdgesAtWorldY(472);
   const kBot = roadEdgesAtWorldY(496);
-  ctx.fillStyle = rgba('#090d14', 0.36);
+  ctx.fillStyle = rgba('#080c12', 0.40);
   drawPerspectiveQuad(ctx, kTop.left, kTop.sy, kTop.right, kTop.sy, kBot.right, kBot.sy, kBot.left, kBot.sy);
   ctx.fill();
-  ctx.fillStyle = rgba(hasBoss ? '#ff5844' : '#f4c648', 0.21);
+  ctx.fillStyle = rgba(hasBoss ? '#ff5844' : '#f4c648', 0.22);
   for (let wx = 12; wx < 348; wx += 26) {
     const a = projectPoint(wx, 476);
     const b = projectPoint(wx + 12, 476);
@@ -1189,42 +1929,40 @@ function drawStaticBoulevard(ctx, lighting, profile, hasBoss) {
     drawPerspectiveQuad(ctx, a.sx, a.sy, b.sx, b.sy, c.sx, c.sy, d.sx, d.sy);
     ctx.fill();
   }
-  // Tire scuff wear streaks darkening over the painted chevrons
   for (const twx of [68, 122, 238, 292]) {
     const p0 = projectPoint(twx, 470);
     const p1 = projectPoint(twx, 498);
-    ctx.strokeStyle = rgba('#0a0e14', 0.45);
-    ctx.lineWidth = 10;
+    ctx.strokeStyle = rgba('#090d14', 0.48);
+    ctx.lineWidth = 10.5;
     ctx.beginPath();
     ctx.moveTo(p0.sx, p0.sy);
     ctx.lineTo(p1.sx, p1.sy);
     ctx.stroke();
   }
 
-  if (clipped) ctx.restore();
-  else ctx.restore();
+  ctx.restore();
 
-  // 3. Raised 3D Perspective Concrete Curbs & Sidewalks (Left & Right)
-  drawPerspectiveCurbs(ctx, lighting, profile);
+  // 3. Raised 3D Perspective Concrete Curbs & Textured Sidewalks (Left & Right)
+  drawPerspectiveCurbs(ctx, lighting, profile, concreteTex);
 
-  // 4. Flanking 3D Canyon Architecture (Left & Right, Back-to-Front)
-  drawFlankingCanyon(ctx, lighting, profile, hasBoss);
+  // 4. Flanking 3D Street Canyon Architecture (Left & Right, Back-to-Front)
+  drawFlankingCanyon(ctx, lighting, profile, hasBoss, concreteTex);
 }
 
-function drawPerspectiveCurbs(ctx, lighting, profile) {
+function drawPerspectiveCurbs(ctx, lighting, profile, concreteTex) {
   const eTop = roadEdgesAtScreenY(HORIZON_Y);
   const eBot = roadEdgesAtScreenY(FENCE_BASE_Y + 8);
   const curbTopW = 5;
   const curbBotW = 14;
-  const walkTopW = 14;
-  const walkBotW = 40;
+  const walkTopW = 15;
+  const walkBotW = 42;
 
   for (const side of [-1, 1]) {
     const rTop = side < 0 ? eTop.left : eTop.right;
     const rBot = side < 0 ? eBot.left : eBot.right;
 
-    // Raised Sidewalk Deck
-    ctx.fillStyle = lerpColor(profile.curbColor, lighting.ambientDark, 0.48);
+    // Raised Sidewalk Deck with concrete texture overlay
+    ctx.save();
     drawPerspectiveQuad(
       ctx,
       rTop + side * curbTopW, eTop.sy,
@@ -1232,7 +1970,12 @@ function drawPerspectiveCurbs(ctx, lighting, profile) {
       rBot + side * walkBotW, eBot.sy,
       rBot + side * curbBotW, eBot.sy
     );
+    ctx.fillStyle = lerpColor(profile.curbColor, lighting.ambientDark, 0.46);
     ctx.fill();
+    if (concreteTex && safeClip(ctx)) {
+      fillTextureTiled(ctx, concreteTex, 0, HORIZON_Y, W, FENCE_BASE_Y + 12 - HORIZON_Y, 0.30, 0.65, 0.48, 'overlay');
+    }
+    ctx.restore();
 
     // Curb Top Bevel Face
     ctx.fillStyle = profile.curbColor;
@@ -1245,251 +1988,396 @@ function drawPerspectiveCurbs(ctx, lighting, profile) {
     );
     ctx.fill();
 
-    // Bright Specular Curb Lip Highlight
-    ctx.strokeStyle = rgba(profile.curbHi, 0.72);
+    // Wet Specular Curb Lip Highlight
+    ctx.strokeStyle = rgba(profile.curbHi, 0.74);
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(rTop + side * 1.2, eTop.sy);
     ctx.lineTo(rBot + side * 2.5, eBot.sy);
     ctx.stroke();
 
-    // Dark Gutter AO Seam along road edge
-    ctx.strokeStyle = rgba('#04070b', 0.78);
-    ctx.lineWidth = 2.0;
+    // Deep Dark Gutter AO Seam along road edge
+    ctx.strokeStyle = rgba('#04060a', 0.82);
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.moveTo(rTop, eTop.sy);
     ctx.lineTo(rBot, eBot.sy);
     ctx.stroke();
 
-    // Perspective sidewalk expansion joints & neon curb studs
+    // Perspective sidewalk expansion joints, glowing cyber curb studs & steel bollards
     for (let wy = 40; wy <= 470; wy += 44) {
       const e = roadEdgesAtWorldY(wy);
       const rx = side < 0 ? e.left : e.right;
       const cw = 5 + 8 * e.depth;
-      const ww = 14 + 24 * e.depth;
-      ctx.strokeStyle = rgba('#060a0f', 0.45);
-      ctx.lineWidth = 1.1 * e.scale;
+      const ww = 15 + 25 * e.depth;
+      ctx.strokeStyle = rgba('#060a0f', 0.48);
+      ctx.lineWidth = 1.05 * e.scale;
       ctx.beginPath();
       ctx.moveTo(rx, e.sy);
       ctx.lineTo(rx + side * ww, e.sy);
       ctx.stroke();
 
-      // Tiny luminous cyber-reflector stud on curb
-      ctx.fillStyle = rgba(wy % 88 === 40 ? lighting.neonPrimary : lighting.neonSecondary, 0.65 * (1 - e.fog * 0.5));
-      ctx.fillRect(rx + side * (cw * 0.45) - 1, e.sy - 1, 2.2 * e.scale, 2.0 * e.scale);
+      const studCol = wy % 88 === 40 ? lighting.neonPrimary : lighting.neonSecondary;
+      ctx.fillStyle = rgba(studCol, 0.70 * (1 - e.fog * 0.5));
+      ctx.fillRect(rx + side * (cw * 0.46) - 1, e.sy - 1, 2.2 * e.scale, 2.0 * e.scale);
+
+      // Sleek dark security bollard post on alternating joints
+      if (wy === 128 || wy === 260 || wy === 392) {
+        const bx = rx + side * (cw * 0.85);
+        const bh = 8.5 * e.scale;
+        const bw = 2.4 * e.scale;
+        ctx.fillStyle = '#141d26';
+        ctx.fillRect(bx - bw * 0.5, e.sy - bh, bw, bh);
+        ctx.fillStyle = rgba(studCol, 0.85 * (1 - e.fog * 0.5));
+        ctx.fillRect(bx - bw * 0.5, e.sy - bh, bw, 1.8 * e.scale);
+      }
     }
   }
 }
 
 function drawPalmSilhouette(ctx, baseX, baseY, scale, dir, lighting) {
-  const h = 42 * scale;
-  const topX = baseX + dir * 10 * scale;
+  const h = 44 * scale;
+  const topX = baseX + dir * 11 * scale;
   const topY = baseY - h;
   ctx.save();
-  // Curved trunk
-  ctx.strokeStyle = lerpColor(lighting.ambientDark, '#141822', 0.35);
-  ctx.lineWidth = Math.max(1.8, 3.6 * scale);
+
+  // Tapered curved trunk with segmented bark rings & neon rim
+  const trunkCol = lerpColor(lighting.ambientDark, '#151b24', 0.36);
+  ctx.strokeStyle = trunkCol;
+  ctx.lineWidth = Math.max(2.0, 4.0 * scale);
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(baseX, baseY);
-  ctx.quadraticCurveTo(baseX + dir * 2 * scale, baseY - h * 0.55, topX, topY);
+  ctx.quadraticCurveTo(baseX + dir * 2.4 * scale, baseY - h * 0.54, topX, topY);
   ctx.stroke();
 
-  // Neon rim edge on trunk
-  ctx.strokeStyle = rgba(lighting.neonSecondary, 0.35);
-  ctx.lineWidth = Math.max(0.6, 1.0 * scale);
+  // Bright Vice-City neon rim tracing street-facing edge of trunk
+  ctx.strokeStyle = rgba(lighting.neonSecondary, 0.44);
+  ctx.lineWidth = Math.max(0.6, 1.1 * scale);
   ctx.beginPath();
-  ctx.moveTo(baseX - dir * 1, baseY);
-  ctx.quadraticCurveTo(baseX + dir * 1.2 * scale, baseY - h * 0.55, topX - dir * 0.8, topY);
+  ctx.moveTo(baseX - dir * 1.1 * scale, baseY);
+  ctx.quadraticCurveTo(baseX + dir * 1.3 * scale, baseY - h * 0.54, topX - dir * 0.9 * scale, topY);
   ctx.stroke();
 
-  // Palm fronds fanning from crown
-  const fronds = [-2.4, -1.7, -0.9, -0.2, 0.4, 1.1];
-  for (const ang of fronds) {
-    const len = (16 + Math.abs(Math.cos(ang)) * 7) * scale;
-    const fx = topX + Math.cos(ang) * len;
-    const fy = topY + Math.sin(ang) * len * 0.55 + 6 * scale;
-    ctx.strokeStyle = lerpColor(lighting.ambientDark, '#10161e', 0.3);
-    ctx.lineWidth = Math.max(1.2, 2.6 * scale);
+  // Realistic fanning palm fronds with individual feathered drooping leaflets!
+  const fronds = [
+    { ang: -2.55, len: 21, droop: 7 },
+    { ang: -1.95, len: 24, droop: 6 },
+    { ang: -1.30, len: 22, droop: 4 },
+    { ang: -0.55, len: 24, droop: 6 },
+    { ang: 0.12,  len: 21, droop: 8 },
+    { ang: 0.72,  len: 18, droop: 9 },
+    { ang: 1.35,  len: 15, droop: 8 },
+  ];
+  for (let f = 0; f < fronds.length; f++) {
+    const fr = fronds[f];
+    const len = fr.len * scale;
+    const fx = topX + Math.cos(fr.ang) * len;
+    const fy = topY + Math.sin(fr.ang) * len * 0.52 + fr.droop * scale;
+    const ctrlX = (topX + fx) * 0.5;
+    const ctrlY = Math.min(topY, fy) - 4.5 * scale;
+
+    // Central rachis stem
+    ctx.strokeStyle = lerpColor(lighting.ambientDark, '#0f1620', 0.28);
+    ctx.lineWidth = Math.max(1.0, 2.0 * scale);
     ctx.beginPath();
     ctx.moveTo(topX, topY);
-    ctx.quadraticCurveTo((topX + fx) * 0.5, topY - 4 * scale, fx, fy);
+    ctx.quadraticCurveTo(ctrlX, ctrlY, fx, fy);
     ctx.stroke();
-    ctx.strokeStyle = rgba(lighting.neonPrimary, 0.25);
-    ctx.lineWidth = Math.max(0.5, 0.8 * scale);
-    ctx.stroke();
+
+    // Feathered palm leaflets hanging along the curved frond spine
+    const leafCount = 7;
+    const rimCol = f % 2 === 0 ? lighting.neonPrimary : lighting.neonSecondary;
+    for (let k = 1; k <= leafCount; k++) {
+      const t = k / (leafCount + 0.6);
+      const mt = 1 - t;
+      const lx = mt * mt * topX + 2 * mt * t * ctrlX + t * t * fx;
+      const ly = mt * mt * topY + 2 * mt * t * ctrlY + t * t * fy;
+      const leafLen = (5.2 - Math.abs(t - 0.45) * 4.0) * scale;
+      const sideSign = Math.cos(fr.ang) >= 0 ? 1 : -1;
+
+      ctx.strokeStyle = lerpColor(lighting.ambientDark, '#121c26', 0.30);
+      ctx.lineWidth = Math.max(0.7, 1.35 * scale);
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.lineTo(lx + sideSign * leafLen * 0.45, ly + leafLen);
+      ctx.stroke();
+
+      // Catch subtle neon sky rim on upper leaflets
+      if (k % 2 === 0) {
+        ctx.strokeStyle = rgba(rimCol, 0.30);
+        ctx.lineWidth = Math.max(0.5, 0.7 * scale);
+        ctx.stroke();
+      }
+    }
   }
   ctx.restore();
 }
 
 function drawAbandonedCar(ctx, x, y, scale, side, lighting) {
-  // Compact perspective rusted/cyber sedan silhouette along curb shoulder
-  const w = 18 * scale;
-  const h = 11 * scale;
+  // Detailed Cyberpunk wedge-fastback wrecked sedan along curb shoulder
+  const w = 21 * scale;
+  const h = 12 * scale;
+  const frontDir = side < 0 ? 1 : -1;
   ctx.save();
-  // Ground shadow
-  ctx.fillStyle = rgba('#020408', 0.58);
-  drawEllipsePath(ctx, x, y + 2 * scale, w * 0.66, h * 0.38);
+
+  // Grounded elliptical contact shadow
+  ctx.fillStyle = rgba('#020408', 0.64);
+  drawEllipsePath(ctx, x, y + 2.2 * scale, w * 0.68, h * 0.40);
   ctx.fill();
 
-  // Lower chassis
-  const bodyCol = lerpColor(lighting.ambientDark, '#28303b', 0.42);
-  ctx.fillStyle = bodyCol;
-  rRect(ctx, x - w * 0.5, y - h * 0.65, w, h * 0.72, 2 * scale);
-  ctx.fill();
-
-  // Sloped cabin roof
-  ctx.fillStyle = lerpColor(bodyCol, lighting.skyMid, 0.28);
+  // Wheels tucked in wheel arches
+  ctx.fillStyle = '#080b10';
   ctx.beginPath();
-  ctx.moveTo(x - w * 0.36, y - h * 0.62);
-  ctx.lineTo(x - w * 0.20, y - h * 1.15);
-  ctx.lineTo(x + w * 0.24, y - h * 1.15);
-  ctx.lineTo(x + w * 0.38, y - h * 0.62);
+  ctx.arc(x - w * 0.32, y + 0.8 * scale, 2.7 * scale, 0, Math.PI * 2);
+  ctx.arc(x + w * 0.32, y + 0.8 * scale, 2.7 * scale, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Angular wedge lower chassis with metallic bevel shading
+  const bodyDark = lerpColor(lighting.ambientDark, '#2a3442', 0.45);
+  const bodyG = ctx.createLinearGradient(x, y - h * 0.75, x, y + h * 0.15);
+  bodyG.addColorStop(0, lerpColor(bodyDark, lighting.rimColor, 0.16));
+  bodyG.addColorStop(0.5, bodyDark);
+  bodyG.addColorStop(1, '#0c1118');
+  ctx.fillStyle = bodyG;
+  rRect(ctx, x - w * 0.52, y - h * 0.68, w * 1.04, h * 0.72, 2.2 * scale);
+  ctx.fill();
+  ctx.strokeStyle = '#070a0f';
+  ctx.lineWidth = Math.max(0.7, 1.0 * scale);
+  ctx.stroke();
+
+  // Sloped cyber-fastback roof & tinted glass cabin catching neon reflection
+  ctx.fillStyle = lerpColor(bodyDark, lighting.skyMid, 0.34);
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.38, y - h * 0.64);
+  ctx.lineTo(x - w * 0.22, y - h * 1.18);
+  ctx.lineTo(x + w * 0.22, y - h * 1.18);
+  ctx.lineTo(x + w * 0.40, y - h * 0.64);
   ctx.closePath();
   ctx.fill();
 
-  // Specular hood rim & faint crimson cyber tail-light
-  ctx.strokeStyle = rgba(lighting.rimColor, 0.38);
-  ctx.lineWidth = Math.max(0.7, 1.0 * scale);
+  // Tinted windshield cyan/magenta specular glint
+  const glassG = ctx.createLinearGradient(x - w * 0.22, y - h * 1.12, x + w * 0.22, y - h * 0.68);
+  glassG.addColorStop(0, rgba(lighting.puddleSky, 0.34));
+  glassG.addColorStop(1, rgba('#060a12', 0.85));
+  ctx.fillStyle = glassG;
   ctx.beginPath();
-  ctx.moveTo(x - w * 0.34, y - h * 0.65);
-  ctx.lineTo(x + w * 0.34, y - h * 0.65);
+  ctx.moveTo(x - w * 0.31, y - h * 0.68);
+  ctx.lineTo(x - w * 0.18, y - h * 1.08);
+  ctx.lineTo(x + w * 0.18, y - h * 1.08);
+  ctx.lineTo(x + w * 0.31, y - h * 0.68);
+  ctx.closePath();
+  ctx.fill();
+
+  // Specular metallic hood ridge
+  ctx.strokeStyle = rgba(lighting.rimColor, 0.46);
+  ctx.lineWidth = Math.max(0.7, 1.05 * scale);
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.40, y - h * 0.66);
+  ctx.lineTo(x + w * 0.40, y - h * 0.66);
   ctx.stroke();
 
-  const tailX = side < 0 ? x + w * 0.32 : x - w * 0.42;
-  ctx.fillStyle = rgba('#ff3b48', 0.82);
-  ctx.fillRect(tailX, y - h * 0.48, 3.2 * scale, 1.8 * scale);
+  // Glowing crimson LED cyber tail-light bar + faint headlight beam cone onto wet street
+  const tailX = side < 0 ? x + w * 0.30 : x - w * 0.48;
+  ctx.fillStyle = rgba('#ff3648', 0.90);
+  ctx.fillRect(tailX, y - h * 0.48, 3.8 * scale, 1.7 * scale);
+  drawGlowSprite(ctx, tailX + 1.8 * scale, y - h * 0.40, 6.5 * scale, '#ff3448', 0.42, 'lighter');
+
+  // Weak surviving xenon headlight beam spilling across adjacent wet asphalt
+  const headX = side < 0 ? x + w * 0.46 : x - w * 0.46;
+  const coneG = ctx.createLinearGradient(headX, y - h * 0.35, headX + frontDir * 24 * scale, y + 6 * scale);
+  coneG.addColorStop(0, rgba('#e6f6ff', 0.26));
+  coneG.addColorStop(1, rgba('#e6f6ff', 0));
+  ctx.fillStyle = coneG;
+  ctx.beginPath();
+  ctx.moveTo(headX, y - h * 0.42);
+  ctx.lineTo(headX + frontDir * 24 * scale, y - h * 0.08);
+  ctx.lineTo(headX + frontDir * 24 * scale, y + 9 * scale);
+  ctx.lineTo(headX, y - h * 0.18);
+  ctx.closePath();
+  ctx.fill();
+
   ctx.restore();
 }
 
-function drawCanyonBuildingTier(ctx, tier, side, lighting, profile, hasBoss) {
+function drawCanyonBuildingTier(ctx, tier, side, lighting, profile, hasBoss, concreteTex) {
   const rng = makeRng(seedFromString(lighting.biome) + tier.seed + (side < 0 ? 11 : 73));
   const eFar = roadEdgesAtWorldY(tier.wyFar);
   const eNear = roadEdgesAtWorldY(tier.wyNear);
   const walkFar = 10 + 6 * eFar.depth;
-  const walkNear = 12 + 12 * eNear.depth;
+  const walkNear = 12 + 13 * eNear.depth;
 
   const sxFar = (side < 0 ? eFar.left : eFar.right) + side * walkFar;
   const sxNear = (side < 0 ? eNear.left : eNear.right) + side * walkNear;
   const outerX = side < 0 ? -4 : W + 4;
 
-  // Skip if near edge already swept past screen boundary
   if (side < 0 && sxFar < -2 && sxNear < -2) return;
   if (side > 0 && sxFar > W + 2 && sxNear > W + 2) return;
 
-  // Staggered realistic building heights so skyline steps up/down organically
-  const heightMult = tier.seed === 202 ? 1.18 : tier.seed === 303 ? 0.92 : 1.05;
-  const hFar = tier.hFar * heightMult * (0.88 + rng() * 0.28);
-  const hNear = tier.hNear * heightMult * (0.88 + rng() * 0.26);
+  const heightMult = tier.seed === 202 ? 1.18 : tier.seed === 303 ? 0.94 : 1.05;
+  const hFar = tier.hFar * heightMult * (0.88 + rng() * 0.26);
+  const hNear = tier.hNear * heightMult * (0.88 + rng() * 0.24);
   const topFarY = eFar.sy - hFar;
   const topNearY = eNear.sy - hNear;
-
   const flank = profile.flank;
 
   // SPECIAL NON-BUILDING FLANK BIOMES
   if (flank === 'skybridge') {
-    // Sleek neon aero-guardrail + aerodynamic glass-titanium wind pylons over cloud abyss
     ctx.save();
-    const rFarY = eFar.sy - 12 * eFar.scale;
-    const rNearY = eNear.sy - 18 * eNear.scale;
-    ctx.fillStyle = rgba(lighting.neonPrimary, 0.16);
+    const rFarY = eFar.sy - 13 * eFar.scale;
+    const rNearY = eNear.sy - 19 * eNear.scale;
+    const railG = ctx.createLinearGradient(sxNear, rNearY, sxNear, eNear.sy);
+    railG.addColorStop(0, rgba(lighting.neonPrimary, 0.28));
+    railG.addColorStop(1, rgba(lighting.neonPrimary, 0.06));
+    ctx.fillStyle = railG;
     drawPerspectiveQuad(ctx, sxFar, rFarY, sxNear, rNearY, sxNear, eNear.sy, sxFar, eFar.sy);
     ctx.fill();
-    // Glowing top aero rail + mid rail
-    ctx.strokeStyle = rgba(lighting.neonPrimary, 0.85);
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = rgba(lighting.neonPrimary, 0.88);
+    ctx.lineWidth = 1.9;
     ctx.beginPath();
     ctx.moveTo(sxFar, rFarY);
     ctx.lineTo(sxNear, rNearY);
     ctx.stroke();
-    ctx.strokeStyle = rgba('#ffffff', 0.48);
+    ctx.strokeStyle = rgba('#ffffff', 0.52);
     ctx.lineWidth = 0.8;
     ctx.beginPath();
-    ctx.moveTo(sxFar, rFarY + 4 * eFar.scale);
-    ctx.lineTo(sxNear, rNearY + 6 * eNear.scale);
+    ctx.moveTo(sxFar, rFarY + 4.5 * eFar.scale);
+    ctx.lineTo(sxNear, rNearY + 6.5 * eNear.scale);
     ctx.stroke();
-    // Swept aerodynamic steel wind-pylon
-    const pyH = 38 * eNear.scale;
-    ctx.fillStyle = '#243a4e';
+    // Swept aerodynamic titanium wind-pylon with glowing navigation strobe
+    const pyH = 42 * eNear.scale;
+    const pyG = ctx.createLinearGradient(sxNear, eNear.sy - pyH, sxNear + side * 14 * eNear.scale, eNear.sy);
+    pyG.addColorStop(0, '#5a7f9c');
+    pyG.addColorStop(1, '#1a2c3d');
+    ctx.fillStyle = pyG;
     ctx.beginPath();
     ctx.moveTo(sxNear, eNear.sy);
-    ctx.lineTo(sxNear + side * 6 * eNear.scale, eNear.sy);
-    ctx.lineTo(sxNear + side * 14 * eNear.scale, eNear.sy - pyH);
-    ctx.lineTo(sxNear + side * 9 * eNear.scale, eNear.sy - pyH);
+    ctx.lineTo(sxNear + side * 6.5 * eNear.scale, eNear.sy);
+    ctx.lineTo(sxNear + side * 15 * eNear.scale, eNear.sy - pyH);
+    ctx.lineTo(sxNear + side * 9.5 * eNear.scale, eNear.sy - pyH);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = rgba(lighting.neonPrimary, 0.9);
-    ctx.beginPath();
-    ctx.arc(sxNear + side * 11 * eNear.scale, eNear.sy - pyH, 2.2 * eNear.scale, 0, Math.PI * 2);
-    ctx.fill();
+    drawGlowSprite(ctx, sxNear + side * 12 * eNear.scale, eNear.sy - pyH, 9 * eNear.scale, lighting.neonPrimary, 0.72, 'lighter');
     ctx.restore();
     return;
   }
 
   if (flank === 'magma_chasm') {
-    // Vivid glowing molten lava channel right beside causeway curb + jagged basalt volcanic crags behind!
     ctx.save();
     const channelW = Math.min(20 * eNear.scale, Math.abs(sxNear - outerX) * 0.48);
     const rockNearX = sxNear + side * channelW;
     const rockFarX = sxFar + side * (channelW * 0.65);
 
-    // Bright molten orange-gold heat spill along road curb lip
+    // Molten orange-gold lava river channel glowing along causeway flank
     const heatG = ctx.createLinearGradient(sxNear, eNear.sy, rockNearX, eNear.sy);
-    heatG.addColorStop(0, rgba('#ffdf64', 0.72));
+    heatG.addColorStop(0, rgba('#ffe26a', 0.72));
     heatG.addColorStop(0.55, rgba('#ff6618', 0.56));
-    heatG.addColorStop(1, rgba('#a82008', 0.25));
+    heatG.addColorStop(1, rgba('#a82008', 0.22));
     ctx.fillStyle = heatG;
     drawPerspectiveQuad(ctx, sxFar, eFar.sy, rockFarX, eFar.sy, rockNearX, eNear.sy, sxNear, eNear.sy);
     ctx.fill();
 
-    // Jagged obsidian basalt spire rising out of the lava behind the glowing channel
+    // Multi-layered jagged obsidian basalt canyon cliff rising behind molten river (zero cartoon outline!)
     if ((side < 0 && rockNearX > 4) || (side > 0 && rockNearX < W - 4)) {
-      const spireG = ctx.createLinearGradient(rockNearX, topNearY + 24, outerX, eNear.sy);
-      spireG.addColorStop(0, '#5a1e12');
-      spireG.addColorStop(0.45, '#1e0b0a');
-      spireG.addColorStop(1, '#100505');
-      ctx.fillStyle = spireG;
+      const ridgeY1 = topNearY + 28 + rng() * 14;
+      const ridgeY2 = topNearY + 46 + rng() * 12;
+      const ridgeY3 = topFarY + 34 + rng() * 12;
+      const midX = (rockNearX + outerX) * 0.5;
+
+      // Shadowed basalt cliff mass catching warm molten under-lighting at base
+      ctx.save();
       ctx.beginPath();
       ctx.moveTo(outerX, eNear.sy);
-      ctx.lineTo(outerX, topNearY + 34);
-      ctx.lineTo(rockNearX + side * 6, topNearY + 52);
-      ctx.lineTo(rockFarX + side * 4, topFarY + 34);
+      ctx.lineTo(outerX, ridgeY1);
+      ctx.lineTo(midX, ridgeY1 + 14);
+      ctx.lineTo(rockNearX + side * 6, ridgeY2);
+      ctx.lineTo(rockFarX + side * 4, ridgeY3);
       ctx.lineTo(rockFarX, eFar.sy);
       ctx.lineTo(rockNearX, eNear.sy);
       ctx.closePath();
+      const spireG = ctx.createLinearGradient(rockNearX, eNear.sy, outerX, ridgeY1);
+      spireG.addColorStop(0.00, '#5a1e10');
+      spireG.addColorStop(0.28, '#260d0b');
+      spireG.addColorStop(0.70, '#140707');
+      spireG.addColorStop(1.00, '#0c0405');
+      ctx.fillStyle = spireG;
       ctx.fill();
-      ctx.strokeStyle = rgba('#ff9a38', 0.78);
-      ctx.lineWidth = 1.5;
+      if (concreteTex && safeClip(ctx)) {
+        fillTextureTiled(ctx, concreteTex, side < 0 ? 0 : rockNearX - 4, ridgeY1, Math.abs(outerX - rockNearX) + 8, eNear.sy - ridgeY1, 0.34, 0.7, 0.7, 'overlay');
+      }
+      ctx.restore();
+
+      // Secondary faceted rock ledge shadow + soft upward volcanic heat bounce
+      ctx.fillStyle = rgba('#090304', 0.52);
+      ctx.beginPath();
+      ctx.moveTo(outerX, ridgeY1 + 18);
+      ctx.lineTo(midX, ridgeY1 + 14);
+      ctx.lineTo(rockNearX + side * 2, eNear.sy - 8);
+      ctx.lineTo(outerX, eNear.sy);
+      ctx.closePath();
+      ctx.fill();
+
+      // Glowing molten lava fissure trickling down the dark obsidian cliff face
+      ctx.strokeStyle = rgba('#ff8c2c', 0.55);
+      ctx.lineWidth = Math.max(0.9, 1.4 * eNear.scale);
+      ctx.beginPath();
+      ctx.moveTo(midX, ridgeY1 + 20);
+      ctx.lineTo(midX - side * 4, (ridgeY1 + eNear.sy) * 0.54);
+      ctx.lineTo(rockNearX, eNear.sy - 4);
       ctx.stroke();
+
+      // Subtle warm rim glow strictly along cliff base near the magma river
+      const lavaGlow = ctx.createLinearGradient(rockNearX, eNear.sy, rockNearX + side * 18, eNear.sy - 26);
+      lavaGlow.addColorStop(0, rgba('#ff9028', 0.42));
+      lavaGlow.addColorStop(1, rgba('#ff5210', 0));
+      ctx.fillStyle = lavaGlow;
+      drawPerspectiveQuad(ctx, rockFarX, eFar.sy, rockNearX, eNear.sy, rockNearX + side * 14, eNear.sy - 22, rockFarX + side * 10, eFar.sy - 14);
+      ctx.fill();
     }
     ctx.restore();
     return;
   }
 
   if (flank === 'harbor_dock') {
-    // Pier edge retaining wall + multi-tiered corrugated shipping containers over shimmering harbor water
     ctx.save();
     const chFar = 22 * eFar.scale;
-    const chNear = 30 * eNear.scale;
-    const palette = ['#21485e', '#6d2d30', '#4f4826', '#283f52'];
+    const chNear = 31 * eNear.scale;
+    const palette = ['#214a62', '#6e2e32', '#524b28', '#2a4256'];
     const contCol = palette[(tier.seed + (side < 0 ? 0 : 1)) % palette.length];
     const contColTop = palette[(tier.seed + (side < 0 ? 2 : 3)) % palette.length];
     const contXOuter = sxNear + side * Math.min(54 * eNear.scale, Math.abs(sxNear - outerX));
     const contXOuterFar = sxFar + side * Math.min(36 * eFar.scale, Math.abs(sxFar - outerX));
 
-    // Lower shipping container front face + perspective side face
+    // Dock concrete pier pilings under containers
+    ctx.fillStyle = '#14202c';
+    ctx.fillRect(Math.min(contXOuter, sxNear), eNear.sy - 2, Math.abs(sxNear - contXOuter), 5);
+
+    // Lower corrugated shipping container
     ctx.fillStyle = lerpColor(contCol, lighting.ambientDark, 0.42);
     drawPerspectiveQuad(ctx, contXOuter, eNear.sy - chNear, sxNear, eNear.sy - chNear, sxNear, eNear.sy, contXOuter, eNear.sy);
     ctx.fill();
-    ctx.fillStyle = lerpColor(contCol, lighting.ambientDark, 0.18);
+    ctx.fillStyle = lerpColor(contCol, lighting.ambientDark, 0.16);
     drawPerspectiveQuad(ctx, sxFar, eFar.sy - chFar, sxNear, eNear.sy - chNear, sxNear, eNear.sy, sxFar, eFar.sy);
     ctx.fill();
-    // Roof of lower container
-    ctx.fillStyle = lerpColor(contCol, '#88b4cc', 0.22);
+    // Vertical corrugated steel ribs along container side!
+    ctx.strokeStyle = rgba('#04080e', 0.34);
+    ctx.lineWidth = 1.0;
+    for (let r = 1; r <= 5; r++) {
+      const f = r / 6;
+      const rx = sxFar + (sxNear - sxFar) * f;
+      const ryTop = (eFar.sy - chFar) + ((eNear.sy - chNear) - (eFar.sy - chFar)) * f;
+      const ryBot = eFar.sy + (eNear.sy - eFar.sy) * f;
+      ctx.beginPath();
+      ctx.moveTo(rx, ryTop);
+      ctx.lineTo(rx, ryBot);
+      ctx.stroke();
+    }
+    // Roof
+    ctx.fillStyle = lerpColor(contCol, '#88b4cc', 0.24);
     drawPerspectiveQuad(ctx, contXOuterFar, eFar.sy - chFar, sxFar, eFar.sy - chFar, sxNear, eNear.sy - chNear, contXOuter, eNear.sy - chNear);
     ctx.fill();
 
-    // Stacked upper container on alternating tiers for dramatic dock silhouette
+    // Stacked upper container
     if (tier.seed === 101 || tier.seed === 303) {
       ctx.fillStyle = lerpColor(contColTop, lighting.ambientDark, 0.36);
       drawPerspectiveQuad(ctx, contXOuter, eNear.sy - chNear * 1.9, sxNear, eNear.sy - chNear * 1.9, sxNear, eNear.sy - chNear, contXOuter, eNear.sy - chNear);
@@ -1499,22 +2387,23 @@ function drawCanyonBuildingTier(ctx, tier, side, lighting, profile, hasBoss) {
       ctx.fill();
     }
 
-    // Crisp rim highlight + white industrial hazard stencil & amber maritime beacon
-    ctx.strokeStyle = rgba(lighting.rimColor, 0.45);
+    ctx.strokeStyle = rgba(lighting.rimColor, 0.48);
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(sxFar, eFar.sy - chFar);
     ctx.lineTo(sxNear, eNear.sy - chNear);
     ctx.lineTo(sxNear, eNear.sy);
     ctx.stroke();
-    ctx.fillStyle = rgba(lighting.neonSecondary, 0.65);
+    ctx.fillStyle = rgba(lighting.neonSecondary, 0.72);
     drawPerspectiveQuad(ctx, sxFar, eFar.sy - chFar * 0.56, sxNear, eNear.sy - chNear * 0.56, sxNear, eNear.sy - chNear * 0.44, sxFar, eFar.sy - chFar * 0.44);
     ctx.fill();
     ctx.restore();
     return;
   }
 
-  // STANDARD 3D PERSPECTIVE URBAN / BIOME CANYON ARCHITECTURE (BOTH FRONT + SIDE FACADES!)
+  // =========================================================================
+  // STANDARD 3D PERSPECTIVE URBAN / BIOME CANYON ARCHITECTURE
+  // =========================================================================
   ctx.save();
   const baseDark = lerpColor(lighting.ambientDark, lighting.skyMid, 0.30);
   const frontDark = lerpColor(lighting.ambientDark, lighting.skyMid, 0.20);
@@ -1522,58 +2411,85 @@ function drawCanyonBuildingTier(ctx, tier, side, lighting, profile, hasBoss) {
   const frontRight = side < 0 ? sxNear : outerX;
   const frontW = Math.max(0, frontRight - frontLeft);
   const frontH = Math.max(10, eNear.sy - topNearY);
-
-  // 1. Roof plane receding into distance
-  ctx.fillStyle = lerpColor(lighting.ambientDark, lighting.skyHorizon, 0.26);
-  drawPerspectiveQuad(ctx, outerX, topFarY, sxFar, topFarY, sxNear, topNearY, outerX, topNearY);
-  ctx.fill();
-
-  // 2. FRONT-FACING WALL (facing camera/Hero — packed with architectural floors, lit windows & cyber billboards!)
-  const frontGrad = ctx.createLinearGradient(frontLeft, topNearY, frontRight, eNear.sy);
-  frontGrad.addColorStop(0, lerpColor(frontDark, lighting.skyHorizon, 0.16));
-  frontGrad.addColorStop(0.6, frontDark);
-  frontGrad.addColorStop(1, lerpColor(lighting.ambientDark, '#05070c', 0.35));
-  ctx.fillStyle = frontGrad;
-  ctx.fillRect(frontLeft, topNearY, frontW, frontH);
-
-  // Front facade architectural details (floors, glowing window grid, wall billboard, balconies)
   const floors = 5 + Math.floor(rng() * 3);
   const neonA = lighting.neonPrimary;
   const neonB = lighting.neonSecondary;
   const storeCol = (tier.seed + (side < 0 ? 0 : 1)) % 2 === 0 ? neonA : neonB;
 
+  // 1. Roof Plane + Rooftop HVAC Units, Vents & Comms Antennas!
+  ctx.fillStyle = lerpColor(lighting.ambientDark, lighting.skyHorizon, 0.26);
+  drawPerspectiveQuad(ctx, outerX, topFarY, sxFar, topFarY, sxNear, topNearY, outerX, topNearY);
+  ctx.fill();
+
+  if (frontW > 14 && topNearY > 18) {
+    const hvacX = side < 0 ? sxNear - Math.min(frontW * 0.65, 18 * eNear.scale) : sxNear + 5 * eNear.scale;
+    const hvacW = Math.min(frontW * 0.44, 12 * eNear.scale);
+    const hvacH = 6 * eNear.scale;
+    ctx.fillStyle = lerpColor(frontDark, '#2a3644', 0.40);
+    ctx.fillRect(hvacX, topNearY - hvacH, hvacW, hvacH);
+    ctx.fillStyle = rgba(lighting.rimColor, 0.24);
+    ctx.fillRect(hvacX, topNearY - hvacH, hvacW, 1.0);
+    // Rooftop antenna mast
+    const antX = hvacX + hvacW * 0.5;
+    ctx.fillStyle = rgba(lighting.rimColor, 0.48);
+    ctx.fillRect(antX, topNearY - hvacH - 12 * eNear.scale, 1.0, 12 * eNear.scale);
+  }
+
+  // 2. FRONT-FACING WALL (textured poured concrete + recessed glass window bays + billboards!)
+  const frontGrad = ctx.createLinearGradient(frontLeft, topNearY, frontRight, eNear.sy);
+  frontGrad.addColorStop(0, lerpColor(frontDark, lighting.skyHorizon, 0.16));
+  frontGrad.addColorStop(0.6, frontDark);
+  frontGrad.addColorStop(1, lerpColor(lighting.ambientDark, '#05070c', 0.36));
+  ctx.fillStyle = frontGrad;
+  ctx.fillRect(frontLeft, topNearY, frontW, frontH);
+  if (concreteTex && frontW > 4) {
+    fillTextureTiled(ctx, concreteTex, frontLeft, topNearY, frontW, frontH, 0.22, 0.65, 0.65, 'overlay');
+  }
+
   if (frontW > 10) {
-    // Horizontal concrete floor slabs & lit apartment/office window rows across front facade!
-    const winStepX = Math.max(4.5, 6.2 * eNear.scale);
+    const winStepX = Math.max(5.0, 6.8 * eNear.scale);
     const pad = 4;
     for (let fl = 1; fl <= floors; fl++) {
       const fy = topNearY + (frontH * fl) / (floors + 1);
-      // Dark floor ledge shadow
-      ctx.fillStyle = rgba('#04070c', 0.58);
-      ctx.fillRect(frontLeft, fy, frontW, 1.6);
-      // Subtle top highlight on concrete ledge
-      ctx.fillStyle = rgba(lighting.rimColor, 0.12);
+      ctx.fillStyle = rgba('#04070c', 0.62);
+      ctx.fillRect(frontLeft, fy, frontW, 1.8);
+      ctx.fillStyle = rgba(lighting.rimColor, 0.14);
       ctx.fillRect(frontLeft, fy - 0.8, frontW, 0.8);
 
       if (fl < floors) {
-        const winH = Math.max(2.0, 3.6 * eNear.scale);
+        const winH = Math.max(2.6, 4.4 * eNear.scale);
         const wy = fy - winH - 2.0;
-        const winW = winStepX * 0.58;
+        const winW = winStepX * 0.64;
         for (let wx = frontLeft + pad; wx < frontRight - pad - winW; wx += winStepX) {
+          // Recessed dark window frame
+          ctx.fillStyle = rgba('#04070d', 0.72);
+          ctx.fillRect(wx - 0.6, wy - 0.6, winW + 1.2, winH + 1.2);
           const r = rng();
-          if (r < 0.42) {
-            const wCol = r < 0.22 ? '#ffd996' : r < 0.33 ? neonA : neonB;
-            ctx.fillStyle = rgba(wCol, 0.34 + rng() * 0.34);
+          if (r < 0.40) {
+            // Lit interior room bay (bright upper interior ceiling -> warm gradient -> dim floor)
+            const wCol = r < 0.20 ? '#ffd890' : r < 0.31 ? neonA : neonB;
+            const wg = ctx.createLinearGradient(wx, wy, wx, wy + winH);
+            wg.addColorStop(0, rgba('#ffffff', 0.50));
+            wg.addColorStop(0.35, rgba(wCol, 0.56));
+            wg.addColorStop(1, rgba(wCol, 0.18));
+            ctx.fillStyle = wg;
             ctx.fillRect(wx, wy, winW, winH);
-          } else if (r < 0.65) {
-            ctx.fillStyle = rgba(lighting.skyMid, 0.26);
+          } else {
+            // Unlit glass pane catching subtle vertical twilight reflection
+            const ug = ctx.createLinearGradient(wx, wy, wx, wy + winH);
+            ug.addColorStop(0, rgba(lighting.puddleSky, 0.20));
+            ug.addColorStop(1, rgba(lighting.ambientDark, 0.65));
+            ctx.fillStyle = ug;
             ctx.fillRect(wx, wy, winW, winH);
           }
+          // Glass sill specular glint
+          ctx.fillStyle = rgba(lighting.rimColor, 0.16);
+          ctx.fillRect(wx, wy + winH, winW, 0.7);
         }
       }
     }
 
-    // Large glowing Cyberpunk Wall Holo-Billboard mounted on the front facade!
+    // Glowing Cyberpunk Wall Holo-Billboard mounted on front facade
     if (frontW > 22 && (tier.seed === 202 || tier.seed === 303 || tier.seed === 101)) {
       const bw = Math.min(frontW - 10, 26 * eNear.scale);
       const bh = Math.min(frontH * 0.34, 34 * eNear.scale);
@@ -1581,266 +2497,343 @@ function drawCanyonBuildingTier(ctx, tier, side, lighting, profile, hasBoss) {
       const by = topNearY + frontH * 0.22;
       const bCol = tier.seed === 202 ? neonB : neonA;
 
-      const bhGlow = ctx.createRadialGradient(bx + bw * 0.5, by + bh * 0.5, 2, bx + bw * 0.5, by + bh * 0.5, bw * 1.1);
-      bhGlow.addColorStop(0, rgba(bCol, 0.32));
-      bhGlow.addColorStop(1, rgba(bCol, 0));
-      ctx.fillStyle = bhGlow;
-      ctx.fillRect(bx - bw * 0.6, by - bh * 0.4, bw * 2.2, bh * 1.8);
-
+      drawGlowSprite(ctx, bx + bw * 0.5, by + bh * 0.5, bw * 1.15, bCol, 0.34, 'screen');
       const bGrad = ctx.createLinearGradient(bx, by, bx, by + bh);
-      bGrad.addColorStop(0, rgba(bCol, 0.36));
+      bGrad.addColorStop(0, rgba(bCol, 0.38));
       bGrad.addColorStop(1, rgba(lighting.ambientDark, 0.92));
       ctx.fillStyle = bGrad;
       ctx.fillRect(bx, by, bw, bh);
-      ctx.strokeStyle = rgba(bCol, 0.85);
+      ctx.strokeStyle = rgba(bCol, 0.90);
       ctx.lineWidth = 1.1;
       ctx.strokeRect(bx, by, bw, bh);
-      // Stylized cyber typography / bar graphics on billboard
-      ctx.fillStyle = rgba('#ffffff', 0.72);
-      ctx.fillRect(bx + 2.5, by + 3, bw * 0.65, 2.2);
-      ctx.fillStyle = rgba(bCol, 0.88);
+      ctx.fillStyle = rgba('#ffffff', 0.78);
+      ctx.fillRect(bx + 2.5, by + 3, bw * 0.66, 2.2);
+      ctx.fillStyle = rgba(bCol, 0.90);
       for (let ly = by + 8; ly < by + bh - 3; ly += 4.2) {
         ctx.fillRect(bx + 2.5, ly, bw * (0.4 + ((ly * 11) % 5) * 0.1), 1.8);
       }
+      // Glass diagonal specular reflection
+      ctx.fillStyle = rgba('#ffffff', 0.18);
+      drawPerspectiveQuad(ctx, bx + 1, by + bh * 0.42, bx + bw - 1, by + bh * 0.14, bx + bw - 1, by + bh * 0.26, bx + 1, by + bh * 0.54);
+      ctx.fill();
     }
 
-    // Glowing front ground-level storefront awning & spill
+    // Ground-level storefront neon awning & spill
     const stH = 18 * eNear.scale;
-    ctx.fillStyle = rgba(storeCol, 0.22);
+    const awG = ctx.createLinearGradient(frontLeft, eNear.sy - stH, frontLeft, eNear.sy);
+    awG.addColorStop(0, rgba(storeCol, 0.30));
+    awG.addColorStop(1, rgba(storeCol, 0.05));
+    ctx.fillStyle = awG;
     ctx.fillRect(frontLeft, eNear.sy - stH, frontW, stH - 1);
-    ctx.fillStyle = rgba(storeCol, 0.78);
+    ctx.fillStyle = rgba(storeCol, 0.85);
     ctx.fillRect(frontLeft, eNear.sy - stH, frontW, 1.8);
   }
 
-  // 3. PERSPECTIVE STREET-FACING SIDE FACADE (angled inward along boulevard!)
+  // 3. PERSPECTIVE STREET-FACING SIDE FACADE (with concrete texture, recessed window strips & fire-escape balconies!)
+  ctx.save();
+  drawPerspectiveQuad(ctx, sxFar, topFarY, sxNear, topNearY, sxNear, eNear.sy, sxFar, eFar.sy);
   const facadeGrad = ctx.createLinearGradient(sxNear, topNearY, sxNear, eNear.sy);
   facadeGrad.addColorStop(0, lerpColor(baseDark, lighting.skyHorizon, 0.28));
   facadeGrad.addColorStop(0.55, baseDark);
-  facadeGrad.addColorStop(1, lerpColor(lighting.ambientDark, '#05070c', 0.40));
+  facadeGrad.addColorStop(1, lerpColor(lighting.ambientDark, '#05070c', 0.42));
   ctx.fillStyle = facadeGrad;
-  drawPerspectiveQuad(ctx, sxFar, topFarY, sxNear, topNearY, sxNear, eNear.sy, sxFar, eFar.sy);
   ctx.fill();
+  if (concreteTex && safeClip(ctx)) {
+    const minX = Math.min(sxFar, sxNear);
+    const maxX = Math.max(sxFar, sxNear);
+    const minY = Math.min(topFarY, topNearY);
+    fillTextureTiled(ctx, concreteTex, minX, minY, Math.max(2, maxX - minX), eNear.sy - minY, 0.24, 0.55, 0.65, 'overlay');
+  }
+  ctx.restore();
 
-  // Perspective floor ledges & glowing window bands receding cleanly along side wall
+  // Perspective floor ledges, recessed glowing window bands & steel fire-escape railings
   for (let fl = 1; fl <= floors; fl++) {
     const frac = fl / (floors + 1);
     const yFar = topFarY + (eFar.sy - topFarY) * frac;
     const yNear = topNearY + (eNear.sy - topNearY) * frac;
-    ctx.strokeStyle = rgba('#04070c', 0.60);
-    ctx.lineWidth = 1.0;
+    ctx.strokeStyle = rgba('#04070c', 0.65);
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.moveTo(sxFar, yFar);
     ctx.lineTo(sxNear, yNear);
     ctx.stroke();
 
-    if (fl < floors && rng() < 0.72) {
+    if (fl < floors && rng() < 0.76) {
       const winCol = rng() < 0.48 ? '#ffd68e' : storeCol;
-      const winH = Math.max(1.8, 3.8 * eNear.scale);
-      ctx.fillStyle = rgba(winCol, 0.36 + rng() * 0.30);
+      const winH = Math.max(2.0, 4.0 * eNear.scale);
+      ctx.fillStyle = rgba(winCol, 0.34 + rng() * 0.28);
       drawPerspectiveQuad(
         ctx,
-        sxFar, yFar - winH * 0.7,
+        sxFar, yFar - winH * 0.72,
         sxNear, yNear - winH,
         sxNear, yNear - 1.2,
         sxFar, yFar - 0.8
       );
       ctx.fill();
+      // Subtle vertical concrete mullions dividing recessed glass panes along side facade
+      ctx.strokeStyle = rgba('#060910', 0.62);
+      ctx.lineWidth = 0.9;
+      for (const mf of [0.25, 0.50, 0.75]) {
+        const mx = sxFar + (sxNear - sxFar) * mf;
+        const my = yFar + (yNear - yFar) * mf;
+        const mh = winH * (0.72 + 0.28 * mf);
+        ctx.beginPath();
+        ctx.moveTo(mx, my - mh);
+        ctx.lineTo(mx, my - 1.0);
+        ctx.stroke();
+      }
     }
   }
 
-  // Crisp glowing vertical corner rim highlight facing the neon street
-  ctx.strokeStyle = rgba(hasBoss ? '#ff6458' : lighting.rimColor, 0.52);
-  ctx.lineWidth = 1.6;
+  // Soft painterly vertical corner rim catch facing the neon street
+  ctx.strokeStyle = rgba(hasBoss ? '#ff6458' : lighting.rimColor, 0.34);
+  ctx.lineWidth = 1.1;
   ctx.beginPath();
   ctx.moveTo(sxNear, topNearY);
   ctx.lineTo(sxNear, eNear.sy);
   ctx.stroke();
 
-  // Roofline neon trim / cornice highlight
-  ctx.strokeStyle = rgba(lighting.keyLight, 0.42);
-  ctx.lineWidth = 1.4;
+  // Subtle top concrete cornice sky highlight
+  ctx.strokeStyle = rgba(lighting.keyLight, 0.26);
+  ctx.lineWidth = 1.0;
   ctx.beginPath();
   ctx.moveTo(outerX, topNearY);
   ctx.lineTo(sxNear, topNearY);
   ctx.lineTo(sxFar, topFarY);
   ctx.stroke();
 
-  // Ground-floor neon storefront glow spilling onto the wet sidewalk
+  // Ground-floor neon storefront glow spilling onto wet sidewalk & curb!
   const storeHFar = 14 * eFar.scale;
-  const storeHNear = 21 * eNear.scale;
-  ctx.fillStyle = rgba(storeCol, 0.28);
+  const storeHNear = 22 * eNear.scale;
+  ctx.fillStyle = rgba(storeCol, 0.30);
   drawPerspectiveQuad(
     ctx,
     sxFar, eFar.sy - storeHFar,
     sxNear, eNear.sy - storeHNear,
-    sxNear, eNear.sy - 2,
+    sxNear, eNear.sy - 1.5,
     sxFar, eFar.sy - 1
   );
   ctx.fill();
-  ctx.strokeStyle = rgba(storeCol, 0.90);
+  ctx.strokeStyle = rgba(storeCol, 0.92);
   ctx.lineWidth = Math.max(1.4, 2.2 * eNear.scale);
   ctx.beginPath();
   ctx.moveTo(sxFar, eFar.sy - storeHFar);
   ctx.lineTo(sxNear, eNear.sy - storeHNear);
   ctx.stroke();
 
-  // Projecting vertical glowing Cyberpunk neon blade-sign over sidewalk
-  const signT = 0.54;
-  const signX = sxFar + (sxNear - sxFar) * signT - side * (4.2 * eNear.scale);
-  const signBaseY = eFar.sy + (eNear.sy - eFar.sy) * signT - 26 * eNear.scale;
-  const signH = 28 * eNear.scale;
-  const signW = Math.max(4.0, 6.8 * eNear.scale);
-  const sg = ctx.createRadialGradient(signX, signBaseY - signH * 0.5, 1, signX, signBaseY - signH * 0.5, 26 * eNear.scale);
-  sg.addColorStop(0, rgba(storeCol, 0.44));
-  sg.addColorStop(1, rgba(storeCol, 0));
-  ctx.fillStyle = sg;
-  ctx.beginPath();
-  ctx.arc(signX, signBaseY - signH * 0.5, 26 * eNear.scale, 0, Math.PI * 2);
+  // Colored light pool cast by storefront & blade-sign across the wet sidewalk & gutter!
+  const poolX = sxNear - side * (10 * eNear.scale);
+  const poolG = ctx.createRadialGradient(poolX, eNear.sy, 1, poolX, eNear.sy, 26 * eNear.scale);
+  poolG.addColorStop(0, rgba(storeCol, 0.30));
+  poolG.addColorStop(0.55, rgba(storeCol, 0.11));
+  poolG.addColorStop(1, rgba(storeCol, 0));
+  ctx.fillStyle = poolG;
+  drawEllipsePath(ctx, poolX, eNear.sy, 26 * eNear.scale, 10 * eNear.scale);
   ctx.fill();
 
-  ctx.fillStyle = rgba('#060912', 0.92);
+  // Projecting vertical glowing Cyberpunk neon blade-sign + steel brackets + optical halo
+  const signT = 0.54;
+  const wallSignX = sxFar + (sxNear - sxFar) * signT;
+  const signX = wallSignX - side * (5.2 * eNear.scale);
+  const signBaseY = eFar.sy + (eNear.sy - eFar.sy) * signT - 25 * eNear.scale;
+  const signH = 30 * eNear.scale;
+  const signW = Math.max(4.4, 7.2 * eNear.scale);
+
+  // Steel mounting brackets connecting blade-sign to building corner
+  ctx.strokeStyle = '#0e141c';
+  ctx.lineWidth = Math.max(1.0, 1.5 * eNear.scale);
+  ctx.beginPath();
+  ctx.moveTo(wallSignX, signBaseY - signH * 0.80);
+  ctx.lineTo(signX, signBaseY - signH * 0.80);
+  ctx.moveTo(wallSignX, signBaseY - signH * 0.20);
+  ctx.lineTo(signX, signBaseY - signH * 0.20);
+  ctx.stroke();
+
+  drawGlowSprite(ctx, signX, signBaseY - signH * 0.5, 24 * eNear.scale, storeCol, 0.44, 'screen');
+  ctx.fillStyle = rgba('#050811', 0.94);
   ctx.fillRect(signX - signW * 0.5, signBaseY - signH, signW, signH);
-  ctx.strokeStyle = rgba(storeCol, 0.95);
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = rgba(storeCol, 0.96);
+  ctx.lineWidth = 1.25;
   ctx.strokeRect(signX - signW * 0.5, signBaseY - signH, signW, signH);
-  ctx.fillStyle = rgba(storeCol, 0.90);
-  for (let gy = signBaseY - signH + 3; gy < signBaseY - 3; gy += 3.6) {
-    ctx.fillRect(signX - signW * 0.3, gy, signW * 0.6, 1.6);
+  ctx.fillStyle = rgba('#ffffff', 0.84);
+  ctx.fillRect(signX - signW * 0.30, signBaseY - signH + 2.5, signW * 0.60, 1.8);
+  ctx.fillStyle = rgba(storeCol, 0.92);
+  for (let gy = signBaseY - signH + 6; gy < signBaseY - 3; gy += 3.6) {
+    ctx.fillRect(signX - signW * 0.30, gy, signW * 0.60, 1.5);
   }
 
   // Biome-specific architectural ornaments on flanks
   if (flank === 'ice_crystals' || flank === 'ice_bunker') {
     const cx = sxNear - side * (4 * eNear.scale);
-    ctx.fillStyle = rgba('#82f4ff', 0.72);
+    const ch = 28 * eNear.scale;
+    ctx.fillStyle = rgba('#7ef2ff', 0.74);
     ctx.beginPath();
-    ctx.moveTo(cx, eNear.sy - 26 * eNear.scale);
-    ctx.lineTo(cx + 7 * eNear.scale, eNear.sy);
-    ctx.lineTo(cx - 6 * eNear.scale, eNear.sy);
+    ctx.moveTo(cx, eNear.sy - ch);
+    ctx.lineTo(cx + 7.5 * eNear.scale, eNear.sy);
+    ctx.lineTo(cx - 6.5 * eNear.scale, eNear.sy);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = rgba('#ffffff', 0.45);
+    ctx.fillStyle = rgba('#ffffff', 0.52);
     ctx.beginPath();
-    ctx.moveTo(cx, eNear.sy - 26 * eNear.scale);
-    ctx.lineTo(cx + 2 * eNear.scale, eNear.sy);
-    ctx.lineTo(cx - 2 * eNear.scale, eNear.sy);
+    ctx.moveTo(cx, eNear.sy - ch);
+    ctx.lineTo(cx + 2.2 * eNear.scale, eNear.sy);
+    ctx.lineTo(cx - 2.0 * eNear.scale, eNear.sy);
     ctx.closePath();
     ctx.fill();
+    drawGlowSprite(ctx, cx, eNear.sy - ch * 0.45, 11 * eNear.scale, '#7ef2ff', 0.28, 'lighter');
   } else if (flank === 'gilded_colonnade' || flank === 'temple_pillars') {
-    // Glowing gilded runic vertical pillar bands
-    ctx.strokeStyle = rgba(lighting.neonPrimary, 0.76);
-    ctx.lineWidth = 2.2 * eNear.scale;
+    ctx.strokeStyle = rgba(lighting.neonPrimary, 0.80);
+    ctx.lineWidth = 2.4 * eNear.scale;
     ctx.beginPath();
     ctx.moveTo(sxNear - side * 2, topNearY + 8);
     ctx.lineTo(sxNear - side * 2, eNear.sy - 6);
     ctx.stroke();
-    ctx.strokeStyle = rgba(lighting.neonSecondary, 0.58);
+    ctx.strokeStyle = rgba(lighting.neonSecondary, 0.62);
     ctx.lineWidth = 1.2 * eNear.scale;
     ctx.beginPath();
     ctx.moveTo(sxNear + side * 8 * eNear.scale, topNearY + 14);
     ctx.lineTo(sxNear + side * 8 * eNear.scale, eNear.sy - 8);
     ctx.stroke();
   } else if (flank === 'gothic_arches') {
-    // Illuminated crimson-rose gothic lancet arch recessed on front face
     if (frontW > 14) {
       const ax = side < 0 ? sxNear - frontW * 0.45 : sxNear + frontW * 0.45;
       const aw = Math.min(14, frontW * 0.34);
       const ay = eNear.sy - 32 * eNear.scale;
-      ctx.fillStyle = rgba(lighting.neonPrimary, 0.34);
+      ctx.fillStyle = rgba(lighting.neonPrimary, 0.38);
       ctx.beginPath();
       ctx.moveTo(ax - aw * 0.5, eNear.sy - 4);
       ctx.lineTo(ax - aw * 0.5, ay);
-      ctx.quadraticCurveTo(ax, ay - 12 * eNear.scale, ax + aw * 0.5, ay);
+      ctx.quadraticCurveTo(ax, ay - 13 * eNear.scale, ax + aw * 0.5, ay);
       ctx.lineTo(ax + aw * 0.5, eNear.sy - 4);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = rgba(lighting.neonPrimary, 0.72);
+      ctx.strokeStyle = rgba(lighting.neonPrimary, 0.78);
       ctx.lineWidth = 1;
       ctx.stroke();
     }
+  } else if (flank === 'quarantine_blocks') {
+    // Biohazard quarantine hazard tape & warning floodlight spill
+    ctx.fillStyle = rgba('#d4ff48', 0.48);
+    drawPerspectiveQuad(ctx, sxFar, eFar.sy - 7 * eFar.scale, sxNear, eNear.sy - 10 * eNear.scale, sxNear, eNear.sy - 7.5 * eNear.scale, sxFar, eFar.sy - 5 * eFar.scale);
+    ctx.fill();
+  } else if (flank === 'foundry' || flank === 'salvage_yard') {
+    // Overhead industrial steel exhaust pipe curving out from facade
+    ctx.strokeStyle = '#1b222a';
+    ctx.lineWidth = Math.max(2.2, 4.0 * eNear.scale);
+    ctx.beginPath();
+    ctx.moveTo(sxNear + side * 8, eNear.sy - 38 * eNear.scale);
+    ctx.lineTo(sxNear - side * 5 * eNear.scale, eNear.sy - 38 * eNear.scale);
+    ctx.lineTo(sxNear - side * 5 * eNear.scale, eNear.sy - 18 * eNear.scale);
+    ctx.stroke();
   }
 
   ctx.restore();
 }
 
-function drawFlankingCanyon(ctx, lighting, profile, hasBoss) {
-  // Draw back-to-front canyon tiers on left & right
+function drawFlankingCanyon(ctx, lighting, profile, hasBoss, concreteTex) {
   for (let i = 0; i < CANYON_TIERS.length; i++) {
     const tier = CANYON_TIERS[i];
-    drawCanyonBuildingTier(ctx, tier, -1, lighting, profile, hasBoss);
-    drawCanyonBuildingTier(ctx, tier, 1, lighting, profile, hasBoss);
+    drawCanyonBuildingTier(ctx, tier, -1, lighting, profile, hasBoss, concreteTex);
+    drawCanyonBuildingTier(ctx, tier, 1, lighting, profile, hasBoss, concreteTex);
   }
 
-  // Tall Vice-City backlit palm trees rising along coastal/wasteland/canyon sidewalks
+  // Tall Vice-City backlit palm trees with feathered fronds
   if (profile.palms) {
     for (const [wy, side] of [[68, -1], [94, 1], [198, -1], [224, 1], [326, -1], [352, 1]]) {
       const e = roadEdgesAtWorldY(wy);
-      const px = (side < 0 ? e.left - 8 * e.scale : e.right + 8 * e.scale);
-      drawPalmSilhouette(ctx, px, e.sy, e.scale * 1.28, -side, lighting);
+      const px = side < 0 ? e.left - 8 * e.scale : e.right + 8 * e.scale;
+      drawPalmSilhouette(ctx, px, e.sy, e.scale * 1.30, -side, lighting);
     }
   }
 
-  // Concrete Jersey Barriers & Abandoned Cyber-Car Silhouettes tucked along shoulders
-  for (const [wy, side] of [[176, -1], [260, 1], [356, -1]]) {
-    const e = roadEdgesAtWorldY(wy);
-    const bx = side < 0 ? e.left + 8 * e.scale : e.right - 8 * e.scale;
-    drawAbandonedCar(ctx, bx, e.sy, e.scale * 0.94, side, lighting);
+  // Abandoned Cyberpunk Fastback Sedans along road shoulders
+  for (let i = 0; i < ABANDONED_CARS.length; i++) {
+    const car = ABANDONED_CARS[i];
+    const e = roadEdgesAtWorldY(car.wy);
+    const bx = car.side < 0 ? e.left + 8 * e.scale : e.right - 8 * e.scale;
+    drawAbandonedCar(ctx, bx, e.sy, e.scale * 0.94, car.side, lighting);
   }
 
+  // Weathered Concrete Jersey Barriers along shoulders
   for (const [wy, side] of [[104, 1], [220, -1], [336, 1], [412, -1]]) {
     const e = roadEdgesAtWorldY(wy);
     const jx = side < 0 ? e.left + 3 * e.scale : e.right - 3 * e.scale;
-    const jw = 12 * e.scale;
-    const jh = 5.5 * e.scale;
+    const jw = 13 * e.scale;
+    const jh = 6.0 * e.scale;
+    ctx.fillStyle = rgba('#04060a', 0.55);
+    ctx.fillRect(jx - jw * 0.52, e.sy - 1, jw * 1.04, 2.5 * e.scale);
     ctx.fillStyle = '#2d3742';
-    ctx.fillRect(jx - jw * 0.5, e.sy - jh, jw, jh);
-    ctx.fillStyle = '#687b8c';
-    ctx.fillRect(jx - jw * 0.5, e.sy - jh, jw, 1.5 * e.scale);
-    ctx.fillStyle = rgba('#f4c048', 0.72);
-    ctx.fillRect(jx - jw * 0.25, e.sy - jh * 0.55, jw * 0.5, 1.4 * e.scale);
+    ctx.beginPath();
+    ctx.moveTo(jx - jw * 0.5, e.sy);
+    ctx.lineTo(jx - jw * 0.36, e.sy - jh);
+    ctx.lineTo(jx + jw * 0.36, e.sy - jh);
+    ctx.lineTo(jx + jw * 0.5, e.sy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#708496';
+    ctx.fillRect(jx - jw * 0.36, e.sy - jh, jw * 0.72, 1.5 * e.scale);
+    ctx.fillStyle = rgba('#f4c048', 0.78);
+    ctx.fillRect(jx - jw * 0.24, e.sy - jh * 0.56, jw * 0.48, 1.4 * e.scale);
   }
 
-  // Cantilevered Cyberpunk Streetlamp Poles reaching cleanly OVER the road curbs!
+  // Detailed Cantilevered Steel Truss Streetlamp Poles reaching OVER curbs
   if (profile.streetLamps) {
     for (const wy of STREET_LAMP_WYS) {
       const e = roadEdgesAtWorldY(wy);
       for (const side of [-1, 1]) {
-        const baseX = (side < 0 ? e.left - 2 * e.scale : e.right + 2 * e.scale);
+        const baseX = side < 0 ? e.left - 2 * e.scale : e.right + 2 * e.scale;
         if (baseX < -22 || baseX > W + 22) continue;
-        const poleH = 48 * e.scale;
-        const armLen = 22 * e.scale;
+        const poleH = 49 * e.scale;
+        const armLen = 23 * e.scale;
         const headX = baseX - side * armLen;
         const headY = e.sy - poleH;
 
-        ctx.strokeStyle = '#141d26';
-        ctx.lineWidth = Math.max(1.4, 2.6 * e.scale);
+        // Octagonal dark base plinth
+        ctx.fillStyle = '#141d26';
+        ctx.fillRect(baseX - 2.4 * e.scale, e.sy - 6 * e.scale, 4.8 * e.scale, 6 * e.scale);
+
+        // Main steel mast & cantilevered arm
+        ctx.strokeStyle = '#121b24';
+        ctx.lineWidth = Math.max(1.5, 2.8 * e.scale);
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(baseX, e.sy);
-        ctx.lineTo(baseX, headY + 3 * e.scale);
+        ctx.lineTo(baseX, headY + 3.5 * e.scale);
         ctx.lineTo(headX, headY);
         ctx.stroke();
 
-        // Metallic rim highlight on pole & lamp housing bar
-        ctx.strokeStyle = rgba(lighting.rimColor, 0.45);
-        ctx.lineWidth = Math.max(0.7, 1.0 * e.scale);
+        // Angled structural gusset strut bracing cantilever arm
+        ctx.lineWidth = Math.max(0.8, 1.2 * e.scale);
         ctx.beginPath();
-        ctx.moveTo(baseX - side * 0.7, e.sy);
-        ctx.lineTo(baseX - side * 0.7, headY + 3 * e.scale);
+        ctx.moveTo(baseX, headY + 11 * e.scale);
+        ctx.lineTo(baseX - side * (armLen * 0.45), headY + 2 * e.scale);
+        ctx.stroke();
+
+        // Metallic specular rim highlight on pole
+        ctx.strokeStyle = rgba(lighting.rimColor, 0.46);
+        ctx.lineWidth = Math.max(0.65, 1.0 * e.scale);
+        ctx.beginPath();
+        ctx.moveTo(baseX - side * 0.8, e.sy);
+        ctx.lineTo(baseX - side * 0.8, headY + 3.5 * e.scale);
         ctx.lineTo(headX, headY);
         ctx.stroke();
+
+        // Cobra-head LED fixture housing
+        ctx.fillStyle = '#1c2834';
+        ctx.fillRect(headX - 3.6 * e.scale, headY - 1.5 * e.scale, 7.2 * e.scale, 2.8 * e.scale);
       }
     }
   }
 
-  // Seamless Atmospheric Horizon Distance Mist (bridges sky into far boulevard & canyon!)
-  const fogGrad = ctx.createLinearGradient(0, HORIZON_Y - 18, 0, FIELD_TOP_Y + 145);
-  fogGrad.addColorStop(0, rgba(lighting.fogColor, 0));
-  fogGrad.addColorStop(0.14, rgba(lighting.fogColor, 0.62));
-  fogGrad.addColorStop(0.36, rgba(lighting.fogColor, 0.30));
+  // Seamless Atmospheric Horizon Distance Mist (bridges sky smoothly into far boulevard & canyon!)
+  const fogGrad = ctx.createLinearGradient(0, HORIZON_Y - 18, 0, FIELD_TOP_Y + 150);
+  fogGrad.addColorStop(0.00, rgba(lighting.fogColor, 0));
+  fogGrad.addColorStop(0.14, rgba(lighting.fogColor, 0.64));
+  fogGrad.addColorStop(0.36, rgba(lighting.fogColor, 0.32));
   fogGrad.addColorStop(0.70, rgba(lighting.fogColor, 0.08));
-  fogGrad.addColorStop(1, rgba(lighting.fogColor, 0));
+  fogGrad.addColorStop(1.00, rgba(lighting.fogColor, 0));
   ctx.fillStyle = fogGrad;
-  ctx.fillRect(0, HORIZON_Y - 18, W, 168);
+  ctx.fillRect(0, HORIZON_Y - 18, W, 172);
 }
 
 // =========================================================================
@@ -1851,15 +2844,15 @@ function renderStaticBackdrop(ctx, lighting, profile, hasBoss) {
   drawStaticHorizonSkyline(ctx, lighting, profile, hasBoss);
   drawStaticBoulevard(ctx, lighting, profile, hasBoss);
 
-  // Lower wall trench shadow & base deck underfill (keeps frame solid beneath rampart)
-  const trenchGrad = ctx.createLinearGradient(0, FENCE_BASE_Y - 6, 0, PARAPET_TOP_Y + 4);
-  trenchGrad.addColorStop(0, rgba('#05080d', 0.25));
-  trenchGrad.addColorStop(0.45, '#121922');
-  trenchGrad.addColorStop(1, '#080c12');
+  // Lower wall trench shadow & base deck underfill
+  const trenchGrad = ctx.createLinearGradient(0, FENCE_BASE_Y - 8, 0, PARAPET_TOP_Y + 4);
+  trenchGrad.addColorStop(0, rgba('#04070c', 0.28));
+  trenchGrad.addColorStop(0.45, '#101720');
+  trenchGrad.addColorStop(1, '#070b10');
   ctx.fillStyle = trenchGrad;
-  ctx.fillRect(0, FENCE_BASE_Y - 6, W, PARAPET_TOP_Y + 10 - (FENCE_BASE_Y - 6));
+  ctx.fillRect(0, FENCE_BASE_Y - 8, W, PARAPET_TOP_Y + 12 - (FENCE_BASE_Y - 8));
 
-  ctx.fillStyle = '#0e141c';
+  ctx.fillStyle = '#0c121a';
   ctx.fillRect(0, PARAPET_TOP_Y, W, H - PARAPET_TOP_Y);
 }
 
@@ -1867,7 +2860,6 @@ function getCachedBackdrop(lighting, profile, hasBoss) {
   const key = `${lighting.biome}|${hasBoss ? 1 : 0}`;
   const hit = STATIC_CACHE.get(key);
   if (hit) {
-    // Refresh LRU order
     STATIC_CACHE.delete(key);
     STATIC_CACHE.set(key, hit);
     return hit;
@@ -1890,24 +2882,24 @@ function getCachedBackdrop(lighting, profile, hasBoss) {
 }
 
 // =========================================================================
-// LIVE ANIMATED LAYERS (60 FPS LIGHTWEIGHT DYNAMIC EFFECTS)
+// LIVE ANIMATED LAYERS (SKY, ORGANIC WET-STREAK PUDDLES, STREETLAMPS)
 // =========================================================================
 function drawLiveSkyAnimation(ctx, lighting, profile, time, reduced, hasBoss) {
-  // 1. Polar / Sanctum Volumetric Aurora Borealis Vertical Curtains
+  // 1. Volumetric Aurora Borealis Vertical Curtains
   if (!hasBoss && lighting.weather === 'aurora') {
     ctx.save();
-    for (let s = 0; s < 22; s++) {
-      const f = s / 21;
-      const ax = 16 + f * (W - 32);
-      const undulate = reduced ? 0 : Math.sin(time * 1.2 + f * 5.2) * 8;
-      const baseY = 48 + Math.sin(f * Math.PI * 2.1 + 0.6) * 14 + undulate;
-      const rayH = 26 + Math.sin(f * 7.4 + (reduced ? 0 : time * 1.6)) * 10;
+    for (let s = 0; s < 24; s++) {
+      const f = s / 23;
+      const ax = 12 + f * (W - 24);
+      const undulate = reduced ? 0 : Math.sin(time * 1.1 + f * 5.2) * 8;
+      const baseY = 46 + Math.sin(f * Math.PI * 2.1 + 0.6) * 14 + undulate;
+      const rayH = 28 + Math.sin(f * 7.4 + (reduced ? 0 : time * 1.5)) * 10;
       const col = s % 3 === 0 ? lighting.neonSecondary : lighting.neonPrimary;
-      const alpha = (0.14 + 0.14 * Math.sin(f * Math.PI)) * (reduced ? 0.9 : 0.72 + 0.28 * Math.sin(time * 2.2 + s * 0.7));
+      const alpha = (0.14 + 0.14 * Math.sin(f * Math.PI)) * (reduced ? 0.9 : 0.72 + 0.28 * Math.sin(time * 2.1 + s * 0.7));
       const rg = ctx.createLinearGradient(ax, baseY - rayH, ax, baseY + 6);
       rg.addColorStop(0, rgba(col, 0));
       rg.addColorStop(0.55, rgba(col, alpha));
-      rg.addColorStop(0.88, rgba('#ffffff', alpha * 0.55));
+      rg.addColorStop(0.88, rgba('#ffffff', alpha * 0.52));
       rg.addColorStop(1, rgba(col, 0));
       ctx.fillStyle = rg;
       ctx.fillRect(ax - 7, baseY - rayH, 14, rayH + 6);
@@ -1915,12 +2907,12 @@ function drawLiveSkyAnimation(ctx, lighting, profile, time, reduced, hasBoss) {
     ctx.restore();
   }
 
-  // 2. Subtle Twinkling Stars
+  // 2. Twinkling Stars with subtle crisp sparkle
   for (let i = 0; i < STARS.length; i++) {
     const [sx, sy, sr, warm] = STARS[i];
     const tw = reduced ? 0.72 : 0.35 + 0.65 * Math.sin(time * 2.1 + i * 1.9);
     ctx.save();
-    ctx.globalAlpha = tw * (hasBoss ? 0.38 : 0.78);
+    ctx.globalAlpha = tw * (hasBoss ? 0.36 : 0.78);
     ctx.fillStyle = warm ? '#ffe8a8' : '#d8f4ff';
     ctx.beginPath();
     ctx.arc(sx, sy, sr, 0, Math.PI * 2);
@@ -1928,281 +2920,453 @@ function drawLiveSkyAnimation(ctx, lighting, profile, time, reduced, hasBoss) {
     ctx.restore();
   }
 
-  // 3. Distant City Sweeping Sky-Beams (subtle Cyberpunk atmosphere)
+  // 3. Sweeping Volumetric Sky Searchlight Beams piercing clouds
   if (!reduced) {
     ctx.save();
+    if ('globalCompositeOperation' in ctx) ctx.globalCompositeOperation = 'screen';
     for (const [bx, col, spd, phase] of [
-      [78, lighting.neonPrimary, 0.55, 0.3],
-      [282, lighting.neonSecondary, 0.48, 2.4],
+      [74,  lighting.neonPrimary,   0.52, 0.3],
+      [286, lighting.neonSecondary, 0.45, 2.4],
+      [182, lighting.keyLight,      0.34, 1.4],
     ]) {
-      const ang = Math.sin(time * spd + phase) * 0.32;
-      const topX = bx + Math.sin(ang) * 96;
-      const beamG = ctx.createLinearGradient(bx, HORIZON_Y, topX, 6);
-      beamG.addColorStop(0, rgba(col, 0.16));
-      beamG.addColorStop(0.55, rgba(col, 0.05));
-      beamG.addColorStop(1, rgba(col, 0));
+      const ang = Math.sin(time * spd + phase) * 0.36;
+      const topX = bx + Math.sin(ang) * 102;
+      const beamG = ctx.createLinearGradient(bx, HORIZON_Y, topX, 4);
+      beamG.addColorStop(0.0, rgba(col, 0.20));
+      beamG.addColorStop(0.50, rgba(col, 0.065));
+      beamG.addColorStop(1.0, rgba(col, 0));
       ctx.fillStyle = beamG;
-      ctx.beginPath();
-      ctx.moveTo(bx - 3, HORIZON_Y);
-      ctx.lineTo(bx + 3, HORIZON_Y);
-      ctx.lineTo(topX + 18, 6);
-      ctx.lineTo(topX - 18, 6);
-      ctx.closePath();
+      drawPerspectiveQuad(ctx, bx - 2.5, HORIZON_Y, bx + 2.5, HORIZON_Y, topX + 20, 4, topX - 20, 4);
       ctx.fill();
+      drawGlowSprite(ctx, bx, HORIZON_Y - 2, 10, col, 0.32, 'lighter');
     }
     ctx.restore();
   }
 
-  // 4. Pulsing Red Aviation Warning Beacons on Skyscraper Antennas
+  // 4. Pulsing Red Aviation Warning Beacons using smooth optical bloom (`drawGlowSprite`)
   const beacons = [
-    [28, 30, 0.0], [68, 42, 1.1], [100, 62, 2.2],
-    [258, 60, 0.7], [308, 28, 1.8], [344, 34, 2.9],
+    [28, 28, 0.0], [68, 40, 1.1], [100, 60, 2.2],
+    [258, 58, 0.7], [308, 26, 1.8], [344, 32, 2.9],
   ];
   for (let i = 0; i < beacons.length; i++) {
     const [bx, by, ph] = beacons[i];
-    const pulse = reduced ? 0.8 : 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(time * 3.4 + ph), 3);
-    ctx.save();
-    ctx.globalAlpha = pulse;
-    ctx.fillStyle = rgba('#ff3448', 0.34);
-    ctx.beginPath();
-    ctx.arc(bx, by, 4.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ff6a76';
-    ctx.beginPath();
-    ctx.arc(bx, by, 1.3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    const pulse = reduced ? 0.8 : 0.20 + 0.80 * Math.pow(0.5 + 0.5 * Math.sin(time * 3.4 + ph), 3);
+    drawGlowSprite(ctx, bx, by, 6.5, '#ff3448', 0.62 * pulse, 'lighter');
+    ctx.fillStyle = rgba('#ffd6da', 0.90 * pulse);
+    ctx.fillRect(bx - 0.7, by - 0.7, 1.4, 1.4);
   }
 
-  // 5. Flying AV / Spinner Traffic Light Trails streaking across the Night City skyline
-  if (profile.avTraffic && !reduced) {
+  // 5. Subtle Animated Scanline Shimmer on Rooftop Holographic Ads
+  if (!reduced) {
     ctx.save();
-    for (let i = 0; i < 4; i++) {
-      const dir = i % 2 === 0 ? 1 : -1;
-      const spd = 28 + i * 11;
-      const raw = ((time * spd + i * 97) % (W + 80)) - 40;
-      const ax = dir > 0 ? raw : W - raw;
-      const ay = 52 + i * 10;
-      const col = dir > 0 ? lighting.neonPrimary : '#ff465c';
-      const trailGrad = ctx.createLinearGradient(ax, ay, ax - dir * 18, ay);
-      trailGrad.addColorStop(0, rgba(col, 0.85));
-      trailGrad.addColorStop(1, rgba(col, 0));
-      ctx.strokeStyle = trailGrad;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(ax - dir * 18, ay);
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(ax - 0.8, ay - 0.7, 1.6, 1.4);
+    for (let i = 0; i < SKYLINE_HOLO_ADS.length; i++) {
+      const sg = SKYLINE_HOLO_ADS[i];
+      const col = i % 2 === 0 ? lighting.neonPrimary : lighting.neonSecondary;
+      const scanY = sg.y + ((time * (14 + i * 3) + i * 9) % sg.h);
+      ctx.fillStyle = rgba('#ffffff', 0.34);
+      ctx.fillRect(sg.x + 1, scanY, sg.w - 2, 1.4);
+      ctx.fillStyle = rgba(col, 0.22);
+      ctx.fillRect(sg.x + 1, scanY - 1.5, sg.w - 2, 4.4);
     }
     ctx.restore();
   }
 
-  // 6. Storm Lightning Distant Flash (storm_tower / doomsday)
+  // 6. Bokeh-Lit Multi-Depth Aerial AV / Spinner Traffic Streams
+  if (profile.avTraffic && !reduced) {
+    ctx.save();
+    for (let i = 0; i < 6; i++) {
+      const dir = i % 2 === 0 ? 1 : -1;
+      const lane = i % 3; // 0 = far, 1 = mid, 2 = near
+      const spd = (18 + lane * 14) + (i * 3.5);
+      const raw = ((time * spd + i * 79) % (W + 84)) - 42;
+      const ax = dir > 0 ? raw : W - raw;
+      const ay = 44 + lane * 14 + (i > 2 ? 5 : 0);
+      const trailLen = 12 + lane * 8;
+      const col = dir > 0 ? lighting.neonPrimary : '#ff465c';
+
+      const trailGrad = ctx.createLinearGradient(ax, ay, ax - dir * trailLen, ay);
+      trailGrad.addColorStop(0, rgba(col, 0.88));
+      trailGrad.addColorStop(1, rgba(col, 0));
+      ctx.strokeStyle = trailGrad;
+      ctx.lineWidth = 0.9 + lane * 0.45;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(ax - dir * trailLen, ay);
+      ctx.stroke();
+
+      // Soft optical bokeh orb at nose of flying AV
+      drawGlowSprite(ctx, ax, ay, 3.2 + lane * 1.4, col, 0.65, 'lighter');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(ax - 0.7, ay - 0.6, 1.4, 1.2);
+    }
+    ctx.restore();
+  }
+
+  // 7. Storm Lightning Distant Branching Flash
   if ((lighting.weather === 'storm' || lighting.biome === 'doomsday') && !reduced) {
     const boltCycle = Math.sin(time * 1.9) * Math.sin(time * 7.3);
     if (boltCycle > 0.86) {
       const alpha = (boltCycle - 0.86) * 2.2;
       ctx.save();
-      ctx.fillStyle = rgba(lighting.keyLight, Math.min(0.22, alpha));
+      ctx.fillStyle = rgba(lighting.keyLight, Math.min(0.24, alpha));
       ctx.fillRect(0, 0, W, HORIZON_Y);
-      ctx.strokeStyle = rgba('#ffffff', Math.min(0.85, alpha * 3));
-      ctx.lineWidth = 1.4;
-      const lx = 110 + ((Math.floor(time * 2) * 89) % 140);
+      const lx = 104 + ((Math.floor(time * 2) * 89) % 152);
+      drawGlowSprite(ctx, lx, 34, 34, lighting.keyLight, Math.min(0.55, alpha * 2), 'lighter');
+      ctx.strokeStyle = rgba('#ffffff', Math.min(0.90, alpha * 3.2));
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(lx, 4);
-      ctx.lineTo(lx - 7, 34);
-      ctx.lineTo(lx + 4, 58);
-      ctx.lineTo(lx - 5, 86);
+      ctx.lineTo(lx - 7, 32);
+      ctx.lineTo(lx + 4, 56);
+      ctx.lineTo(lx - 5, 84);
+      ctx.stroke();
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(lx - 7, 32);
+      ctx.lineTo(lx - 17, 50);
       ctx.stroke();
       ctx.restore();
     }
   }
 }
 
+/**
+ * Traces an irregular organic rainwater puddle polygon perturbed by 2D fBm
+ * so every puddle hugs natural asphalt depressions (ZERO flat geometric ovals!).
+ */
+function traceOrganicPuddle(ctx, cx, cy, rx, ry, seed) {
+  const steps = 26;
+  const pts = new Array(steps);
+  for (let i = 0; i < steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const n = fbm2D(ca * 1.45 + seed * 0.37, sa * 1.45 + seed * 0.19, 3, seed);
+    const harm = Math.sin(a * 2 + seed * 1.7) * 0.17 + Math.cos(a * 3 - seed * 0.85) * 0.11;
+    const rScale = clamp(0.58 + n * 0.64 + harm, 0.40, 1.32);
+    pts[i] = [cx + ca * rx * rScale, cy + sa * ry * rScale];
+  }
+  ctx.beginPath();
+  const last = pts[steps - 1];
+  const first = pts[0];
+  ctx.moveTo((last[0] + first[0]) * 0.5, (last[1] + first[1]) * 0.5);
+  for (let i = 0; i < steps; i++) {
+    const curr = pts[i];
+    const next = pts[(i + 1) % steps];
+    ctx.quadraticCurveTo(curr[0], curr[1], (curr[0] + next[0]) * 0.5, (curr[1] + next[1]) * 0.5);
+  }
+  ctx.closePath();
+}
+
+/**
+ * Paints a narrow, silky-smooth, vertically-stretched neon reflection column on dark wet
+ * asphalt (deep glossy mirror look with ultra-subtle micro-ripple shimmer — zero zebra bars!).
+ */
+function drawMirrorReflectionColumn(ctx, x, topY, w, h, color, alpha, time, reduced, seed = 1) {
+  if (!ctx || !(w > 0.6) || !(h > 2) || !(alpha > 0.005)) return;
+  const a = clamp(alpha, 0, 1);
+  const t = reduced ? 0 : time;
+
+  ctx.save();
+  if ('globalCompositeOperation' in ctx) {
+    ctx.globalCompositeOperation = 'screen';
+  }
+
+  // 1. Soft diffuse vertical mirror halo (tapers gently at top & bottom, flares slightly downward)
+  const haloG = ctx.createLinearGradient(x, topY, x, topY + h);
+  haloG.addColorStop(0.00, rgba(color, 0));
+  haloG.addColorStop(0.16, rgba(color, a * 0.44));
+  haloG.addColorStop(0.55, rgba(color, a * 0.28));
+  haloG.addColorStop(0.86, rgba(color, a * 0.10));
+  haloG.addColorStop(1.00, rgba(color, 0));
+  ctx.fillStyle = haloG;
+  drawPerspectiveQuad(
+    ctx,
+    x - w * 0.42, topY,
+    x + w * 0.42, topY,
+    x + w * 0.72, topY + h,
+    x - w * 0.72, topY + h
+  );
+  ctx.fill();
+
+  // 2. Narrow luminous mirror core spine (crisp vertical reflection of actual neon tube / lamp!)
+  const coreCol = lerpColor(color, '#ffffff', 0.46);
+  const coreG = ctx.createLinearGradient(x, topY, x, topY + h);
+  coreG.addColorStop(0.00, rgba(coreCol, 0));
+  coreG.addColorStop(0.18, rgba(coreCol, a * 0.68));
+  coreG.addColorStop(0.52, rgba(color, a * 0.42));
+  coreG.addColorStop(0.88, rgba(color, a * 0.10));
+  coreG.addColorStop(1.00, rgba(color, 0));
+  ctx.fillStyle = coreG;
+  drawPerspectiveQuad(
+    ctx,
+    x - w * 0.16, topY + h * 0.04,
+    x + w * 0.16, topY + h * 0.04,
+    x + w * 0.28, topY + h * 0.92,
+    x - w * 0.28, topY + h * 0.92
+  );
+  ctx.fill();
+
+  // 3. Ultra-subtle organic micro-ripple glints (low-contrast broken filaments, NOT zebra stripes!)
+  const glints = clamp(Math.round(h / 7.5), 3, 9);
+  for (let i = 0; i < glints; i++) {
+    const f = (i + 0.5) / glints;
+    const env = Math.sin(f * Math.PI);
+    const wave = reduced ? 0.8 : (0.68 + 0.32 * Math.sin(t * 2.2 + i * 2.1 + seed));
+    const sway = reduced ? 0 : Math.sin(t * 1.7 + i * 1.6 + seed) * w * 0.14;
+    const gw = Math.max(1.4, w * (0.28 + 0.32 * ((i * 7 + seed) % 5) / 4));
+    const gy = topY + f * h;
+    ctx.fillStyle = rgba(coreCol, a * env * wave * 0.24);
+    ctx.fillRect(x + sway - gw * 0.5, gy - 0.55, gw, 1.05);
+  }
+
+  ctx.restore();
+}
+
 function drawWetRainPuddles(ctx, lighting, profile, time, reduced, muzzleFlash) {
   const density = profile.puddleDensity ?? 1.0;
-  const shown = Math.max(2, Math.round(ROAD_PUDDLES.length * Math.min(1, density)));
+  const shown = Math.max(3, Math.round(ROAD_PUDDLES.length * Math.min(1, density)));
   const isToxic = profile.roadStyle === 'toxic_wet';
   const isLava = profile.roadStyle === 'lava_cracks';
 
+  const reflA = isToxic ? '#76f254' : isLava ? '#ff8828' : lighting.neonPrimary;
+  const reflB = isToxic ? '#c4f248' : isLava ? '#ff4418' : lighting.neonSecondary;
+  const reflSky = isToxic ? '#3cc83e' : isLava ? '#e85a1c' : lighting.puddleSky;
+
+  // 1. Narrow vertically-stretched neon mirror columns hugging wet road gutters beneath canyon blade-signs!
+  for (const [wx, wyStart, wLen, col, alpha, sd] of [
+    [22,  104, 124, reflA, 0.44, 3],
+    [30,  240, 146, reflB, 0.40, 7],
+    [338, 118, 130, reflB, 0.44, 11],
+    [330, 260, 148, reflA, 0.40, 17],
+    // Subtle distant horizon gantry reflection down the wet center line
+    [180, 118, 118, reflSky, 0.28, 23],
+  ]) {
+    const p0 = projectPoint(wx, wyStart);
+    const p1 = projectPoint(wx, Math.min(494, wyStart + wLen));
+    const h = Math.max(18, p1.sy - p0.sy);
+    const midX = (p0.sx + p1.sx) * 0.5;
+    const colW = Math.max(4, 9.5 * p1.scale);
+    drawMirrorReflectionColumn(ctx, midX, p0.sy, colW, h, col, alpha * (1 - p0.fog * 0.55), time, reduced, sd);
+    // Subtle crisp center wet-grain shimmer filament (`drawWetStreak` narrow & gentle!)
+    drawWetStreak(ctx, midX, p0.sy + h * 0.08, Math.max(2.5, colW * 0.44), h * 0.78, col, alpha * 0.34 * (1 - p0.fog * 0.55), time, reduced);
+  }
+
+  // 2. Dark Glossy Organic Wet-Asphalt Rain Puddles (deep midnight mirror, ZERO milky grey ovals!)
   for (let i = 0; i < shown; i++) {
     const pd = ROAD_PUDDLES[i];
-    const sp = projectSpan(pd.wx, pd.wy, pd.rx * 1.25, pd.ry * 1.12);
-    const fade = 1 - sp.fog * 0.72;
+    const sp = projectSpan(pd.wx, pd.wy, pd.rx, pd.ry);
+    const fade = 1 - sp.fog * 0.68;
     if (fade <= 0.1) continue;
 
     ctx.save();
-    // 1. Softly feathered dark wet-asphalt mirror stain (multi-lobe radial gradients, zero hard border!)
-    const lobes = [
-      [0, 0, 1.0, 0.85],
-      [0.42, 0.16, 0.62, 0.56],
-      [-0.44, -0.10, 0.58, 0.50],
-    ];
-    for (let l = 0; l < lobes.length; l++) {
-      const [ox, oy, sx, sy] = lobes[l];
-      const lx = sp.sx + sp.rx * ox;
-      const ly = sp.sy + sp.ry * oy;
-      const lrx = Math.max(2, sp.rx * sx);
-      const lry = Math.max(1.5, sp.ry * sy);
-      const darkG = ctx.createRadialGradient(lx, ly, lrx * 0.08, lx, ly, lrx);
-      if (isToxic) {
-        darkG.addColorStop(0, rgba('#15361a', 0.56 * fade));
-        darkG.addColorStop(0.65, rgba('#0c2210', 0.28 * fade));
-        darkG.addColorStop(1, rgba('#0c2210', 0));
-      } else if (isLava) {
-        darkG.addColorStop(0, rgba('#30100a', 0.54 * fade));
-        darkG.addColorStop(0.65, rgba('#1c0806', 0.26 * fade));
-        darkG.addColorStop(1, rgba('#1c0806', 0));
-      } else {
-        darkG.addColorStop(0, rgba(lighting.ambientDark, 0.58 * fade));
-        darkG.addColorStop(0.60, rgba(lighting.ambientDark, 0.28 * fade));
-        darkG.addColorStop(1, rgba(lighting.ambientDark, 0));
-      }
-      ctx.fillStyle = darkG;
-      drawEllipsePath(ctx, lx, ly, lrx, lry);
-      ctx.fill();
-    }
 
-    // 2. Soft ray-traced neon sky & building specular reflection smears melting into the puddle!
-    const shimmer = reduced ? 0 : Math.sin(time * 3.6 + pd.seed) * 1.4;
-    const reflColA = isToxic ? '#86ff5c' : isLava ? '#ffa438' : lighting.neonPrimary;
-    const reflColB = isToxic ? '#e6ff5c' : isLava ? '#ff4418' : lighting.neonSecondary;
-    const reflSky = isToxic ? '#4ee048' : isLava ? '#ff6c20' : lighting.puddleSky;
+    // 2a. Feathered dark wet-tarmac puddle pool (darker & glossier than surrounding damp asphalt — blends organically!)
+    const darkBase = isToxic ? '#06160a' : isLava ? '#120504' : lerpColor(lighting.ambientDark, lighting.skyTop, 0.35);
+    const deepTint = isToxic ? '#0f2c14' : isLava ? '#280a06' : lerpColor(lighting.skyTop, lighting.skyMid, 0.28);
 
-    // Reflected sky horizon gleam across puddle core
-    const skyG = ctx.createRadialGradient(sp.sx, sp.sy, 1, sp.sx, sp.sy, Math.max(3, sp.rx * 0.92));
-    skyG.addColorStop(0, rgba(reflSky, (0.28 + muzzleFlash * 0.14) * fade));
-    skyG.addColorStop(0.55, rgba(reflColA, 0.14 * fade));
-    skyG.addColorStop(1, rgba(reflSky, 0));
-    ctx.fillStyle = skyG;
-    drawEllipsePath(ctx, sp.sx, sp.sy, sp.rx * 0.92, sp.ry * 0.64);
+    // Soft outer wet feather blending seamlessly into road aggregate
+    const featherG = ctx.createRadialGradient(sp.sx, sp.sy, sp.rx * 0.14, sp.sx, sp.sy, Math.max(4, sp.rx * 1.30));
+    featherG.addColorStop(0.00, rgba(darkBase, 0.36 * fade));
+    featherG.addColorStop(0.55, rgba(darkBase, 0.18 * fade));
+    featherG.addColorStop(1.00, rgba(darkBase, 0));
+    ctx.fillStyle = featherG;
+    drawEllipsePath(ctx, sp.sx, sp.sy, sp.rx * 1.30, sp.ry * 1.24);
     ctx.fill();
 
-    // Softly tapered vertical neon specular columns inside puddle
-    for (const [ox, rxF, ryF, col, a] of [
-      [-0.36, 0.24, 0.72, reflColA, 0.34],
-      [0.04,  0.18, 0.60, lighting.keyLight, 0.24],
-      [0.34,  0.24, 0.68, reflColB, 0.32],
-    ]) {
-      const bx = sp.sx + sp.rx * ox + shimmer * (ox < 0 ? 0.5 : -0.5);
-      const brx = Math.max(1.5, sp.rx * rxF);
-      const bry = Math.max(1.2, sp.ry * ryF);
-      const bg = ctx.createRadialGradient(bx, sp.sy, 0.5, bx, sp.sy, Math.max(brx, bry));
-      bg.addColorStop(0, rgba(col, (a + muzzleFlash * 0.20) * fade));
-      bg.addColorStop(0.55, rgba(col, (a * 0.45 + muzzleFlash * 0.10) * fade));
-      bg.addColorStop(1, rgba(col, 0));
-      ctx.fillStyle = bg;
-      drawEllipsePath(ctx, bx, sp.sy, brx, bry);
+    // Organic standing-water dark mirror core (soft radial fade at edges so ZERO hard edge!)
+    ctx.save();
+    traceOrganicPuddle(ctx, sp.sx, sp.sy, sp.rx * 0.96, sp.ry * 0.92, pd.seed);
+    const clipped = safeClip(ctx);
+    const mirrorG = ctx.createRadialGradient(sp.sx, sp.sy, sp.rx * 0.08, sp.sx, sp.sy, Math.max(4, sp.rx * 1.05));
+    mirrorG.addColorStop(0.00, rgba(deepTint, 0.30 * fade));
+    mirrorG.addColorStop(0.62, rgba(darkBase, 0.20 * fade));
+    mirrorG.addColorStop(1.00, rgba(darkBase, 0));
+    ctx.fillStyle = mirrorG;
+    if (clipped) {
+      ctx.fillRect(sp.sx - sp.rx * 1.4, sp.sy - sp.ry * 1.4, sp.rx * 2.8, sp.ry * 2.8);
+    } else {
       ctx.fill();
     }
+    ctx.restore();
 
-    // Dynamic gunfire specular bounce flash on near/mid wet puddles!
-    if (muzzleFlash > 0.02 && sp.depth > 0.30) {
-      const fg = ctx.createRadialGradient(sp.sx, sp.sy, 1, sp.sx, sp.sy, Math.max(3, sp.rx * 0.85));
-      fg.addColorStop(0, rgba('#ffe8ad', Math.min(0.42, muzzleFlash * 0.40 * sp.depth)));
-      fg.addColorStop(1, rgba('#ffe8ad', 0));
-      ctx.fillStyle = fg;
-      drawEllipsePath(ctx, sp.sx, sp.sy, sp.rx * 0.85, sp.ry * 0.62);
-      ctx.fill();
+    // 2b. Narrow vertically-stretched luminous neon mirror columns fading smoothly into wet tarmac (ZERO hard clip cut!)
+    const colH = Math.max(24, sp.ry * 2.85);
+    const colTop = sp.sy - colH * 0.48;
+    const narrowW = clamp(sp.rx * 0.26, 3.6, 10.5);
+
+    if (pd.side < 0) {
+      // Left-flank puddle mirrors left neon blade-sign + left streetlamp vertically!
+      drawMirrorReflectionColumn(ctx, sp.sx - sp.rx * 0.22, colTop, narrowW * 1.05, colH, reflA, 0.56 * fade, time, reduced, pd.seed);
+      drawMirrorReflectionColumn(ctx, sp.sx + sp.rx * 0.16, colTop + colH * 0.08, narrowW * 0.78, colH * 0.84, lighting.keyLight, 0.38 * fade, time, reduced, pd.seed + 5);
+      drawWetStreak(ctx, sp.sx - sp.rx * 0.22, colTop + colH * 0.16, narrowW * 0.40, colH * 0.66, reflA, 0.20 * fade, time + pd.seed * 0.1, reduced);
+    } else if (pd.side > 0) {
+      // Right-flank puddle mirrors right neon blade-sign + right streetlamp vertically!
+      drawMirrorReflectionColumn(ctx, sp.sx + sp.rx * 0.22, colTop, narrowW * 1.05, colH, reflB, 0.56 * fade, time, reduced, pd.seed);
+      drawMirrorReflectionColumn(ctx, sp.sx - sp.rx * 0.16, colTop + colH * 0.08, narrowW * 0.78, colH * 0.84, lighting.keyLight, 0.38 * fade, time, reduced, pd.seed + 5);
+      drawWetStreak(ctx, sp.sx + sp.rx * 0.22, colTop + colH * 0.16, narrowW * 0.40, colH * 0.66, reflB, 0.20 * fade, time + pd.seed * 0.1, reduced);
+    } else {
+      // Center-lane puddle mirrors narrow horizon neon gantry & twin city glow spires!
+      drawMirrorReflectionColumn(ctx, sp.sx - sp.rx * 0.18, colTop, narrowW * 0.84, colH, reflA, 0.42 * fade, time, reduced, pd.seed);
+      drawMirrorReflectionColumn(ctx, sp.sx + sp.rx * 0.18, colTop, narrowW * 0.84, colH, reflB, 0.42 * fade, time, reduced, pd.seed + 3);
+      drawMirrorReflectionColumn(ctx, sp.sx, colTop + colH * 0.06, narrowW * 0.86, colH * 0.88, reflSky, 0.32 * fade, time, reduced, pd.seed + 7);
     }
 
-    // Subtle raindrop expanding ripple ring in wet biomes
+    // 2c. Dynamic Hero Muzzle-Flash narrow vertical glint in near puddles
+    if (muzzleFlash > 0.04 && sp.depth > 0.32) {
+      drawMirrorReflectionColumn(
+        ctx,
+        sp.sx,
+        colTop,
+        narrowW * 1.10,
+        colH,
+        '#ffd988',
+        Math.min(0.32, muzzleFlash * 0.30 * sp.depth),
+        time * 1.2,
+        reduced,
+        pd.seed + 19
+      );
+    }
+
+    // 2d. Delicate raindrop micro-glint arc in rain/storm biomes
     if (!reduced && (lighting.weather === 'rain' || lighting.weather === 'storm')) {
-      const cyc = (time * 0.95 + pd.seed * 0.13) % 1;
-      ctx.strokeStyle = rgba('#e4f8ff', (1 - cyc) * 0.30 * fade);
-      ctx.lineWidth = 0.75;
-      drawEllipsePath(ctx, sp.sx + (pd.seed % 9 - 4), sp.sy, sp.rx * 0.08 + cyc * sp.rx * 0.38, sp.ry * 0.08 + cyc * sp.ry * 0.38);
+      const cyc = (time * 1.05 + pd.seed * 0.13) % 1;
+      const rxR = Math.max(1.2, sp.rx * (0.05 + cyc * 0.20));
+      const ryR = Math.max(0.6, sp.ry * (0.05 + cyc * 0.16));
+      const rpx = sp.sx + ((pd.seed % 11) - 5) * sp.scale;
+      const rpy = sp.sy + ((pd.seed % 7) - 3) * 0.5 * sp.scale;
+      ctx.strokeStyle = rgba('#d4f2ff', (1 - cyc) * 0.18 * fade);
+      ctx.lineWidth = 0.55;
+      drawEllipsePath(ctx, rpx, rpy, rxR, ryR, 0, 0.2, Math.PI * 0.8);
       ctx.stroke();
     }
+
     ctx.restore();
   }
 }
 
 function drawStreetlampCones(ctx, lighting, profile, time, reduced) {
+  // Live animated amber hazard blinkers on abandoned cyber-sedans
+  if (!reduced) {
+    const hazardOn = Math.sin(time * 5.2) > 0.1;
+    if (hazardOn) {
+      for (let i = 0; i < ABANDONED_CARS.length; i++) {
+        const car = ABANDONED_CARS[i];
+        const e = roadEdgesAtWorldY(car.wy);
+        const bx = car.side < 0 ? e.left + 8 * e.scale : e.right - 8 * e.scale;
+        const hx = bx - car.side * 8 * e.scale;
+        const hy = e.sy - 4.2 * e.scale;
+        drawGlowSprite(ctx, hx, hy, 7.5 * e.scale, '#ff9a24', 0.52 * (1 - e.fog * 0.5), 'lighter');
+      }
+    }
+  }
+
   if (!profile.streetLamps) return;
   ctx.save();
   for (let i = 0; i < STREET_LAMP_WYS.length; i++) {
     const wy = STREET_LAMP_WYS[i];
     const e = roadEdgesAtWorldY(wy);
-    const fade = 1 - e.fog * 0.65;
+    const fade = 1 - e.fog * 0.62;
     for (const side of [-1, 1]) {
-      const baseX = (side < 0 ? e.left - 2 * e.scale : e.right + 2 * e.scale);
+      const baseX = side < 0 ? e.left - 2 * e.scale : e.right + 2 * e.scale;
       if (baseX < -22 || baseX > W + 22) continue;
-      const poleH = 48 * e.scale;
-      const armLen = 22 * e.scale;
+      const poleH = 49 * e.scale;
+      const armLen = 23 * e.scale;
       const headX = baseX - side * armLen;
       const headY = e.sy - poleH;
       const lampCol = i % 2 === 0 ? lighting.keyLight : lighting.neonPrimary;
-      const flicker = reduced ? 1 : (i === 1 && side === 1 ? (0.86 + 0.14 * Math.sin(time * 19)) : 1);
+      const flicker = reduced ? 1 : (i === 1 && side === 1 ? (0.84 + 0.16 * Math.sin(time * 21)) : 1);
 
-      // Volumetric downward light cone onto wet asphalt
-      const coneW = 28 * e.scale;
-      const coneG = ctx.createLinearGradient(headX, headY, headX, e.sy + 10 * e.scale);
-      coneG.addColorStop(0, rgba(lampCol, 0.30 * fade * flicker));
-      coneG.addColorStop(0.55, rgba(lampCol, 0.10 * fade * flicker));
-      coneG.addColorStop(1, rgba(lampCol, 0));
+      // 1. Volumetric rain-catching downward light cone
+      const coneW = 29 * e.scale;
+      const coneG = ctx.createLinearGradient(headX, headY, headX, e.sy + 12 * e.scale);
+      coneG.addColorStop(0.00, rgba(lampCol, 0.32 * fade * flicker));
+      coneG.addColorStop(0.50, rgba(lampCol, 0.10 * fade * flicker));
+      coneG.addColorStop(1.00, rgba(lampCol, 0));
       ctx.fillStyle = coneG;
-      ctx.beginPath();
-      ctx.moveTo(headX - 2.6 * e.scale, headY);
-      ctx.lineTo(headX + 2.6 * e.scale, headY);
-      ctx.lineTo(headX + coneW, e.sy + 10 * e.scale);
-      ctx.lineTo(headX - coneW, e.sy + 10 * e.scale);
-      ctx.closePath();
+      drawPerspectiveQuad(
+        ctx,
+        headX - 3.0 * e.scale, headY,
+        headX + 3.0 * e.scale, headY,
+        headX + coneW, e.sy + 12 * e.scale,
+        headX - coneW, e.sy + 12 * e.scale
+      );
       ctx.fill();
 
-      // Glowing specular asphalt pool + smeared vertical wet streak beneath streetlamp
-      const poolG = ctx.createRadialGradient(headX, e.sy + 2 * e.scale, 1, headX, e.sy + 2 * e.scale, coneW * 1.05);
-      poolG.addColorStop(0, rgba(lampCol, 0.30 * fade * flicker));
+      // Fine glowing diagonal rain/mist motes sparkling inside the lamp's volumetric cone
+      if (!reduced && (lighting.weather === 'rain' || lighting.weather === 'storm' || lighting.weather === 'neon_mist')) {
+        ctx.strokeStyle = rgba('#eaf8ff', 0.24 * fade * flicker);
+        ctx.lineWidth = 0.7;
+        for (let m = 0; m < 3; m++) {
+          const frac = ((time * (2.4 + m * 0.5) + i * 0.31 + m * 0.37) % 1);
+          const my = headY + 4 * e.scale + frac * (poleH * 0.78);
+          const spread = (frac * coneW * 0.65) * (m === 1 ? 0 : m === 0 ? -0.55 : 0.55);
+          ctx.beginPath();
+          ctx.moveTo(headX + spread, my);
+          ctx.lineTo(headX + spread - 1.4, my + 4.5 * e.scale);
+          ctx.stroke();
+        }
+      }
+
+      // 2. Ground specular light pool + long narrow vertically-stretched wet mirror column!
+      const poolG = ctx.createRadialGradient(headX, e.sy + 2 * e.scale, 1, headX, e.sy + 2 * e.scale, coneW * 1.04);
+      poolG.addColorStop(0, rgba(lampCol, 0.24 * fade * flicker));
       poolG.addColorStop(1, rgba(lampCol, 0));
       ctx.fillStyle = poolG;
-      drawEllipsePath(ctx, headX, e.sy + 2 * e.scale, coneW * 1.05, 9 * e.scale);
+      drawEllipsePath(ctx, headX, e.sy + 2 * e.scale, coneW * 1.04, 8 * e.scale);
       ctx.fill();
 
-      const streakG = ctx.createLinearGradient(headX, e.sy, headX, e.sy + 24 * e.scale);
-      streakG.addColorStop(0, rgba(lampCol, 0.32 * fade * flicker));
-      streakG.addColorStop(1, rgba(lampCol, 0));
-      ctx.fillStyle = streakG;
-      ctx.fillRect(headX - 3.5 * e.scale, e.sy, 7 * e.scale, 24 * e.scale);
+      drawMirrorReflectionColumn(
+        ctx,
+        headX,
+        e.sy - 2 * e.scale,
+        8.5 * e.scale,
+        46 * e.scale,
+        lampCol,
+        0.58 * fade * flicker,
+        time + i * 0.7,
+        reduced,
+        i * 13 + (side > 0 ? 5 : 1)
+      );
+      drawWetStreak(
+        ctx,
+        headX,
+        e.sy,
+        4.2 * e.scale,
+        36 * e.scale,
+        lampCol,
+        0.24 * fade * flicker,
+        time + i * 0.7,
+        reduced
+      );
 
-      // Bright LED fixture bar + crisp lens flare halo
-      const bulbG = ctx.createRadialGradient(headX, headY, 0.6, headX, headY, 11 * e.scale);
-      bulbG.addColorStop(0, rgba('#ffffff', 0.98 * flicker));
-      bulbG.addColorStop(0.32, rgba(lampCol, 0.80 * flicker));
-      bulbG.addColorStop(1, rgba(lampCol, 0));
-      ctx.fillStyle = bulbG;
-      ctx.beginPath();
-      ctx.arc(headX, headY, 11 * e.scale, 0, Math.PI * 2);
-      ctx.fill();
+      // 3. Bright LED fixture optical bloom (`drawGlowSprite`)
+      drawGlowSprite(ctx, headX, headY + 1 * e.scale, 13 * e.scale, lampCol, 0.78 * fade * flicker, 'lighter');
+      ctx.fillStyle = rgba('#ffffff', 0.95 * flicker);
+      ctx.fillRect(headX - 2.2 * e.scale, headY + 0.4 * e.scale, 4.4 * e.scale, 1.5 * e.scale);
     }
   }
   ctx.restore();
 }
 
 function drawWallSearchlights(ctx, lighting, time, reduced, hasBoss) {
-  // Twin sweeping volumetric searchlight cones mounted high on the fortress wall
-  // illuminating the kill-zone below (drawn in drawWorld so beams wash under/around zombies)
-  const sweep = reduced ? 0 : Math.sin(time * 0.85) * 34;
+  // Long-range sweeping fortress searchlight beams washing across the boulevard kill-zone
+  const sweep = reduced ? 0 : Math.sin(time * 0.85) * 36;
   const originY = FENCE_BASE_Y + 6;
-  const targetY = FIELD_TOP_Y + 84;
+  const targetY = FIELD_TOP_Y + 80;
   const beamCol = hasBoss ? '#ff7a64' : lighting.searchlight;
 
   ctx.save();
-  for (const [lx, dir] of [[78, -1], [282, 1]]) {
+  if ('globalCompositeOperation' in ctx) ctx.globalCompositeOperation = 'screen';
+  for (const [lx, dir] of [[76, -1], [284, 1]]) {
     const tipX = lx + sweep * dir + dir * 18;
     const beamGrad = ctx.createLinearGradient(lx, originY, tipX, targetY);
-    beamGrad.addColorStop(0, rgba(beamCol, hasBoss ? 0.26 : 0.20));
-    beamGrad.addColorStop(0.38, rgba(beamCol, hasBoss ? 0.11 : 0.08));
+    beamGrad.addColorStop(0.00, rgba(beamCol, hasBoss ? 0.28 : 0.22));
+    beamGrad.addColorStop(0.38, rgba(beamCol, hasBoss ? 0.12 : 0.085));
     beamGrad.addColorStop(0.78, rgba(beamCol, 0.025));
-    beamGrad.addColorStop(1, rgba(beamCol, 0));
+    beamGrad.addColorStop(1.00, rgba(beamCol, 0));
     ctx.fillStyle = beamGrad;
-    ctx.beginPath();
-    ctx.moveTo(lx - 8, originY);
-    ctx.lineTo(lx + 8, originY);
-    ctx.lineTo(tipX + 68, targetY);
-    ctx.lineTo(tipX - 68, targetY);
-    ctx.closePath();
+    drawPerspectiveQuad(ctx, lx - 8, originY, lx + 8, originY, tipX + 70, targetY, tipX - 70, targetY);
     ctx.fill();
   }
   ctx.restore();
@@ -2213,10 +3377,10 @@ function drawBackdropWeather(ctx, lighting, profile, time, reduced, hasBoss) {
   const w = lighting.weather;
 
   if (w === 'rain' || w === 'storm') {
-    const count = w === 'storm' ? 30 : 18;
+    const count = w === 'storm' ? 28 : 18;
     ctx.save();
-    ctx.strokeStyle = rgba(lerpColor('#c6e6ff', lighting.neonPrimary, 0.25), w === 'storm' ? 0.30 : 0.20);
-    ctx.lineWidth = 0.9;
+    ctx.strokeStyle = rgba(lerpColor('#c6e6ff', lighting.neonPrimary, 0.25), w === 'storm' ? 0.28 : 0.19);
+    ctx.lineWidth = 0.85;
     for (let i = 0; i < count; i++) {
       const rx = ((i * 59 + time * (55 + (i % 3) * 18)) % (W + 24)) - 12;
       const ry = HORIZON_Y + ((i * 83 + time * (260 + (i % 4) * 45)) % (FENCE_BASE_Y - HORIZON_Y));
@@ -2252,11 +3416,10 @@ function drawBackdropWeather(ctx, lighting, profile, time, reduced, hasBoss) {
     ctx.restore();
   }
 
-  // Harbor shimmering water ripples on flanks
   if (profile.flank === 'harbor_dock') {
     ctx.save();
     ctx.strokeStyle = rgba(lighting.neonPrimary, 0.28);
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = 1.0;
     const shift = (time * 16) % 28;
     for (let wy = 70; wy <= 390; wy += 48) {
       const e = roadEdgesAtWorldY(wy);
@@ -2277,7 +3440,6 @@ function drawBackdropWeather(ctx, lighting, profile, time, reduced, hasBoss) {
     ctx.restore();
   }
 
-  // Boss crimson tension haze wash over street
   if (hasBoss) {
     const pulse = 0.08 + 0.04 * Math.sin(time * 2.4);
     const wash = ctx.createLinearGradient(0, HORIZON_Y, 0, FENCE_BASE_Y);
@@ -2289,36 +3451,35 @@ function drawBackdropWeather(ctx, lighting, profile, time, reduced, hasBoss) {
 }
 
 // =========================================================================
-// ELEVATED RAMPART FOREGROUND (DRAWN AFTER ENEMIES, BEFORE HERO!)
+// ELEVATED RAMPART FOREGROUND (PBR CONCRETE WALL, BUTTRESSES, WING-BASTIONS)
 // =========================================================================
 function drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced) {
-  // Street-level reinforced steel & plasma/electric perimeter fence at sy = FENCE_BASE_Y (478)
-  // Drawn AFTER ground enemies so lower boots/feet tuck behind the barricade rail!
-  const baseY = FENCE_BASE_Y;
-  const railTopY = baseY - 12;
+  // Street-level reinforced steel & plasma/electric perimeter fence at sy = 466..482
+  // Drawn AFTER ground enemies so feet/boots tuck realistically behind street barricade!
+  const baseY = FENCE_BASE_Y; // 478
+  const railTopY = baseY - 12; // 466
   const critical = ratio <= 0.35;
   const damaged = ratio <= 0.65;
   const hasElecFence = wallSkills.has('electric_fence');
 
   ctx.save();
-  // Ground contact shadow right under street barricade
-  const baseSh = ctx.createLinearGradient(0, baseY - 4, 0, baseY + 6);
+  // Deep street-trench contact shadow beneath perimeter barricade
+  const baseSh = ctx.createLinearGradient(0, baseY - 6, 0, baseY + 6);
   baseSh.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  baseSh.addColorStop(0.55, 'rgba(2, 4, 8, 0.64)');
-  baseSh.addColorStop(1, 'rgba(2, 4, 8, 0.82)');
+  baseSh.addColorStop(0.55, 'rgba(2, 4, 8, 0.68)');
+  baseSh.addColorStop(1, 'rgba(2, 4, 8, 0.88)');
   ctx.fillStyle = baseSh;
-  ctx.fillRect(0, baseY - 4, W, 10);
+  ctx.fillRect(0, baseY - 6, W, 12);
 
-  // Horizontal glowing plasma / high-voltage laser-wire strands between stanchions
+  // Glowing horizontal plasma / high-voltage laser-wire strands between stanchions
   const wireCol = hasElecFence
     ? '#6cf4ff'
     : critical ? '#ff4c36' : lighting.neonPrimary;
-  const flicker = reduced ? 0.85 : (critical ? (0.35 + 0.65 * Math.abs(Math.sin(time * 18))) : (0.72 + 0.28 * Math.sin(time * 6)));
+  const flicker = reduced ? 0.85 : (critical ? (0.35 + 0.65 * Math.abs(Math.sin(time * 18))) : (0.76 + 0.24 * Math.sin(time * 6)));
 
   for (const wy of [railTopY + 2, railTopY + 7]) {
-    // Soft neon plasma wire glow
-    ctx.strokeStyle = rgba(wireCol, 0.32 * flicker);
-    ctx.lineWidth = hasElecFence ? 5.2 : 3.4;
+    ctx.strokeStyle = rgba(wireCol, 0.34 * flicker);
+    ctx.lineWidth = hasElecFence ? 5.2 : 3.6;
     ctx.beginPath();
     ctx.moveTo(0, wy);
     if (hasElecFence && !reduced) {
@@ -2330,146 +3491,791 @@ function drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced
     }
     ctx.stroke();
 
-    // Crisp bright laser core
-    ctx.strokeStyle = rgba(hasElecFence ? '#fff4b0' : '#e4fcff', 0.86 * flicker);
-    ctx.lineWidth = hasElecFence ? 1.3 : 0.9;
+    ctx.strokeStyle = rgba(hasElecFence ? '#fff4b0' : '#e8fcff', 0.88 * flicker);
+    ctx.lineWidth = hasElecFence ? 1.3 : 0.95;
     ctx.stroke();
   }
 
   // Armored angled steel barricade stanchion posts across street width
   for (let px = 14; px < W; px += 36) {
-    // Stanchion body
-    const pg = ctx.createLinearGradient(px - 4, railTopY - 2, px + 4, baseY + 3);
-    pg.addColorStop(0, critical ? '#765650' : '#7a8f9e');
+    const pg = ctx.createLinearGradient(px - 4, railTopY - 2, px + 4, baseY + 2);
+    pg.addColorStop(0, critical ? '#7c5a52' : '#8096a6');
     pg.addColorStop(0.5, critical ? '#483430' : '#3a4a56');
-    pg.addColorStop(1, '#121820');
+    pg.addColorStop(1, '#10161e');
     ctx.fillStyle = pg;
     ctx.beginPath();
-    ctx.moveTo(px - 3.5, railTopY - 2);
-    ctx.lineTo(px + 3.5, railTopY - 2);
-    ctx.lineTo(px + 5.2, baseY + 3);
-    ctx.lineTo(px - 5.2, baseY + 3);
+    ctx.moveTo(px - 3.4, railTopY - 2);
+    ctx.lineTo(px + 3.4, railTopY - 2);
+    ctx.lineTo(px + 5.0, baseY + 2);
+    ctx.lineTo(px - 5.0, baseY + 2);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = '#090d12';
-    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = '#080c12';
+    ctx.lineWidth = 1.0;
     ctx.stroke();
 
-    // Stanchion cap LED emitter
-    ctx.fillStyle = hasElecFence ? '#8ef6ff' : (critical ? '#ff4a36' : lighting.neonPrimary);
+    const emitterCol = hasElecFence ? '#8ef6ff' : (critical ? '#ff4a36' : lighting.neonPrimary);
+    drawGlowSprite(ctx, px, railTopY - 1.5, hasElecFence ? 6.5 : 4.8, emitterCol, 0.72 * flicker, 'lighter');
+    ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(px, railTopY - 1.5, hasElecFence ? 2.4 : 1.7, 0, Math.PI * 2);
+    ctx.arc(px, railTopY - 1.5, 1.2, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Low armored blast-curb skirt right at street foot (sy = 476..484)
-  const skirtG = ctx.createLinearGradient(0, baseY - 2, 0, baseY + 6);
+  // Low armored street blast-curb skirt at trench foot
+  const skirtG = ctx.createLinearGradient(0, baseY - 2, 0, baseY + 5);
   skirtG.addColorStop(0, critical ? '#6a4840' : '#4a5c6c');
-  skirtG.addColorStop(1, '#141c24');
+  skirtG.addColorStop(1, '#10161e');
   ctx.fillStyle = skirtG;
-  ctx.fillRect(0, baseY - 2, W, 8);
-  ctx.fillStyle = rgba(damaged ? '#ff8a4c' : lighting.rimColor, 0.42);
-  ctx.fillRect(0, baseY - 2, W, 1.2);
+  ctx.fillRect(0, baseY - 2, W, 7);
+  ctx.fillStyle = rgba(damaged ? '#ff8a4c' : lighting.rimColor, 0.44);
+  ctx.fillRect(0, baseY - 2, W, 1.1);
   ctx.restore();
 }
 
-function drawSteepFortressCliffFace(ctx, ratio, wallSkills, lighting, time, reduced) {
-  // Steep foreshortened brutalist concrete & titanium lower wall face (sy = 482 .. 506)
-  // rising up to the elevated overhanging rampart parapet!
-  const topY = FENCE_BASE_Y + 4;   // 482
-  const botY = PARAPET_TOP_Y + 2;  // 506
-  const h = botY - topY;
-  const critical = ratio <= 0.35;
-  const damaged = ratio <= 0.65;
-  const hasArmor = wallSkills.has('reinforced_armor');
-  const hasDeflector = wallSkills.has('deflect_ranged');
+/**
+ * Renders the STATIC brutalist concrete fortress cliff face, tapering downward
+ * armored buttresses, beveled parapet with recessed Wall HP bezel, brushed
+ * titanium gunmetal command deck, and foreground flanking rampart wing-bastions!
+ * Baked into a 2× Retina offscreen cache per (biome, damageTier, armor, boss).
+ */
+function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss) {
+  const biomeSeed = seedFromString(lighting.biome);
+  const concreteTex = getConcreteTexture(biomeSeed + 101);
+  const metalTex = getMetalDeckTexture(biomeSeed + 202);
+  const critical = damageTier === 2;
+  const damaged = damageTier >= 1;
+
+  // -------------------------------------------------------------------------
+  // A. STEEP BRUTALIST FORTRESS CLIFF WALL & DEEP PERSPECTIVE BUTTRESSES (sy = 474..506)
+  // -------------------------------------------------------------------------
+  const wallTopY = FENCE_BASE_Y - 2; // 476 (deep trench foot far below)
+  const wallBotY = PARAPET_TOP_Y + 2; // 506 (under overhanging high parapet)
+  const wallH = wallBotY - wallTopY;
 
   ctx.save();
-  // Massive shadowed wall vertical face gradient (darkest right beneath overhanging parapet!)
-  const wallG = ctx.createLinearGradient(0, topY, 0, botY);
+  // Base recessed brutalist wall vertical drop gradient
+  const wallG = ctx.createLinearGradient(0, wallTopY, 0, wallBotY);
   if (critical) {
-    wallG.addColorStop(0, '#3a2826');
-    wallG.addColorStop(0.5, '#261a18');
-    wallG.addColorStop(1, '#120b0a');
+    wallG.addColorStop(0.00, '#2a1d1c');
+    wallG.addColorStop(0.42, '#3d2a28');
+    wallG.addColorStop(0.80, '#221616');
+    wallG.addColorStop(1.00, '#0d0808');
   } else if (damaged) {
-    wallG.addColorStop(0, '#3e4a56');
-    wallG.addColorStop(0.5, '#28323c');
-    wallG.addColorStop(1, '#121820');
+    wallG.addColorStop(0.00, '#2b3640');
+    wallG.addColorStop(0.42, '#42505e');
+    wallG.addColorStop(0.80, '#242e38');
+    wallG.addColorStop(1.00, '#0c1118');
   } else {
-    wallG.addColorStop(0, hasArmor ? '#4c6072' : '#445564');
-    wallG.addColorStop(0.55, '#27333e');
-    wallG.addColorStop(1, '#10161e');
+    wallG.addColorStop(0.00, hasArmor ? '#30404e' : '#2a3744');
+    wallG.addColorStop(0.42, hasArmor ? '#4f6478' : '#455768');
+    wallG.addColorStop(0.80, '#24303c');
+    wallG.addColorStop(1.00, '#0c121a');
   }
   ctx.fillStyle = wallG;
-  ctx.fillRect(0, topY, W, h);
+  ctx.fillRect(0, wallTopY, W, wallH);
 
-  // Subtle recessed armored panel grooves & rain streaks down the wall face
-  for (let x = 0; x < W; x += 30) {
-    ctx.fillStyle = 'rgba(4, 7, 12, 0.55)';
-    ctx.fillRect(x, topY, 1.8, h);
-    ctx.fillStyle = 'rgba(180, 214, 240, 0.08)';
-    ctx.fillRect(x + 2, topY, 1, h);
+  // Apply pixel-level poured concrete texture (`getConcreteTexture`) with vertical rain grime!
+  if (concreteTex) {
+    fillTextureTiled(ctx, concreteTex, 0, wallTopY, W, wallH, 0.34, 0.72, 0.72, 'source-over', 8, 12);
+    fillTextureTiled(ctx, concreteTex, 0, wallTopY, W, wallH, 0.44, 0.72, 0.72, 'overlay', 8, 12);
   }
 
-  // Heavy angled vertical armored concrete buttresses & machicolation piers
-  const buttresses = [16, 78, 134, 226, 282, 344];
-  for (const bx of buttresses) {
-    const bw = bx === 78 || bx === 282 ? 22 : 16;
-    const bg = ctx.createLinearGradient(bx - bw * 0.5, topY, bx + bw * 0.5, topY);
-    bg.addColorStop(0, '#161e26');
-    bg.addColorStop(0.45, critical ? '#6a4c46' : (hasArmor ? '#748da0' : '#5e7282'));
-    bg.addColorStop(1, '#121820');
-    ctx.fillStyle = bg;
-    ctx.beginPath();
-    ctx.moveTo(bx - bw * 0.42, topY);
-    ctx.lineTo(bx + bw * 0.42, topY);
-    ctx.lineTo(bx + bw * 0.56, botY);
-    ctx.lineTo(bx - bw * 0.56, botY);
-    ctx.closePath();
+  // Deep dark ambient occlusion shadow recessed down in the street trench foot (sy = 476..483)
+  const trenchAO = ctx.createLinearGradient(0, wallTopY, 0, wallTopY + 9);
+  trenchAO.addColorStop(0, 'rgba(3, 5, 10, 0.76)');
+  trenchAO.addColorStop(1, 'rgba(3, 5, 10, 0)');
+  ctx.fillStyle = trenchAO;
+  ctx.fillRect(0, wallTopY, W, 9);
+
+  // Recessed armored wall bays, concrete expansion seams & tiny maintenance ladder rungs (height scale cue!)
+  for (let x = 0; x < W; x += 28) {
+    ctx.fillStyle = 'rgba(4, 7, 12, 0.60)';
+    ctx.fillRect(x, wallTopY, 1.6, wallH);
+    ctx.fillStyle = 'rgba(186, 220, 246, 0.10)';
+    ctx.fillRect(x + 1.8, wallTopY, 0.9, wallH);
+  }
+  // Tiny industrial inspection ladders descending the shadowed bays at x = 108 and x = 252
+  for (const lx of [106, 250]) {
+    ctx.fillStyle = 'rgba(8, 12, 18, 0.75)';
+    ctx.fillRect(lx, wallTopY + 2, 1.0, wallH - 4);
+    ctx.fillRect(lx + 4.5, wallTopY + 2, 1.0, wallH - 4);
+    ctx.fillStyle = 'rgba(140, 174, 200, 0.26)';
+    for (let ry = wallTopY + 4; ry < wallBotY - 4; ry += 3.6) {
+      ctx.fillRect(lx + 0.8, ry, 3.8, 0.8);
+    }
+  }
+  // Recessed drainage sluice grates along deep wall face
+  for (const vx of [46, 176, 308]) {
+    ctx.fillStyle = '#070b11';
+    ctx.fillRect(vx, wallTopY + 10, 8, 5);
+    ctx.fillStyle = 'rgba(150, 186, 212, 0.18)';
+    ctx.fillRect(vx, wallTopY + 15, 8, 0.9);
+  }
+
+  // 6 MASSIVE PERSPECTIVE ARMORED BUTTRESS PILLARS plunging sharply downward into the street trench!
+  // Wider at high parapet overhang (wallBotY = 506, closer to viewer), sharply narrower at street trench
+  // (wallTopY = 472, far below) — creates unmistakable 40-foot fortress vertical elevation!
+  const buttresses = [
+    { x: 18,  wTop: 11, wBot: 22, pod: false },
+    { x: 76,  wTop: 15, wBot: 28, pod: true },
+    { x: 134, wTop: 10, wBot: 19, pod: false },
+    { x: 226, wTop: 10, wBot: 19, pod: false },
+    { x: 284, wTop: 15, wBot: 28, pod: true },
+    { x: 342, wTop: 11, wBot: 22, pod: false },
+  ];
+  for (let i = 0; i < buttresses.length; i++) {
+    const b = buttresses[i];
+    const bTopY = FENCE_BASE_Y - 6; // plunges right down to sy = 472 behind perimeter rail
+    const bBotY = PARAPET_TOP_Y + 2; // meets overhanging parapet lip at sy = 506
+    const dir = b.x < VANISH_X ? -1 : 1;
+    // Perspective horizontal splay away from center vanishX as buttress rises toward camera
+    const topX = b.x - dir * 3.0;
+    const botX = b.x + dir * 2.5;
+
+    // Deep cast flank shadow on shadowed concrete bay beside buttress
+    ctx.fillStyle = 'rgba(2, 4, 8, 0.62)';
+    drawPerspectiveQuad(
+      ctx,
+      topX - b.wTop * 0.56, bTopY + 3,
+      topX + b.wTop * 0.56, bTopY + 3,
+      botX + b.wBot * 0.64, bBotY,
+      botX - b.wBot * 0.64, bBotY
+    );
     ctx.fill();
-    ctx.strokeStyle = '#090d12';
-    ctx.lineWidth = 1.2;
+
+    // Main beveled concrete/steel buttress pier with 3-facet shading
+    ctx.save();
+    drawPerspectiveQuad(
+      ctx,
+      topX - b.wTop * 0.5, bTopY,
+      topX + b.wTop * 0.5, bTopY,
+      botX + b.wBot * 0.5, bBotY,
+      botX - b.wBot * 0.5, bBotY
+    );
+    const bg = ctx.createLinearGradient(botX - b.wBot * 0.5, bBotY, botX + b.wBot * 0.5, bBotY);
+    bg.addColorStop(0.00, '#131a22');
+    bg.addColorStop(0.28, critical ? '#6a4b44' : (hasArmor ? '#7a94a8' : '#64798a'));
+    bg.addColorStop(0.55, critical ? '#503732' : (hasArmor ? '#5b7285' : '#4a5d6c'));
+    bg.addColorStop(1.00, '#0f151d');
+    ctx.fillStyle = bg;
+    ctx.fill();
+    if (concreteTex && safeClip(ctx)) {
+      fillTextureTiled(ctx, concreteTex, botX - b.wBot, bTopY, b.wBot * 2, bBotY - bTopY, 0.38, 0.6, 0.6, 'overlay', i * 17, 0);
+    }
+    ctx.restore();
+
+    // Crisp vertical buttress edge bevels catching top neon/sky rim light
+    ctx.strokeStyle = '#070b10';
+    ctx.lineWidth = 1.1;
+    drawPerspectiveQuad(
+      ctx,
+      topX - b.wTop * 0.5, bTopY,
+      topX + b.wTop * 0.5, bTopY,
+      botX + b.wBot * 0.5, bBotY,
+      botX - b.wBot * 0.5, bBotY
+    );
     ctx.stroke();
 
-    // Twin searchlight / deflector emitter pods at x = 78 & 282
-    if (bx === 78 || bx === 282) {
-      const blink = critical ? (0.4 + 0.6 * Math.sin(time * 10)) : 1;
-      const lensCol = critical ? '#ff4634' : (hasDeflector ? '#6ef6ff' : lighting.searchlight);
-      ctx.save();
-      ctx.globalAlpha = blink;
-      const lg = ctx.createRadialGradient(bx, topY + 6, 1, bx, topY + 6, 11);
-      lg.addColorStop(0, '#ffffff');
-      lg.addColorStop(0.4, rgba(lensCol, 0.85));
-      lg.addColorStop(1, rgba(lensCol, 0));
-      ctx.fillStyle = lg;
-      ctx.beginPath();
-      ctx.arc(bx, topY + 6, 11, 0, Math.PI * 2);
+    // Highlight spine running vertically down buttress ridge (reinforces plunging verticality!)
+    ctx.strokeStyle = rgba(critical ? '#d08874' : lighting.rimColor, 0.34);
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(topX - dir * b.wTop * 0.22, bTopY + 1);
+    ctx.lineTo(botX - dir * b.wBot * 0.22, bBotY - 1);
+    ctx.stroke();
+
+    // Armored horizontal tie-straps across buttress shaft
+    ctx.fillStyle = 'rgba(10, 15, 22, 0.68)';
+    const midY = (bTopY + bBotY) * 0.5;
+    const midW = (b.wTop + b.wBot) * 0.5;
+    const midX = (topX + botX) * 0.5;
+    ctx.fillRect(midX - midW * 0.48, midY - 1, midW * 0.96, 2.2);
+
+    // Searchlight armored emitter housing pod on main buttresses (x = 76 & 284)
+    if (b.pod) {
+      rRect(ctx, midX - 6.5, bTopY + 4, 13, 8, 2);
+      ctx.fillStyle = '#18222c';
       ctx.fill();
-      ctx.restore();
+      ctx.strokeStyle = '#090d12';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
     }
   }
 
-  // Deep Drop Shadow cast downward by the overhanging high rampart parapet!
-  // Visually cements the towering vertical elevation gap above the street trench.
-  const overhangShadow = ctx.createLinearGradient(0, PARAPET_TOP_Y - 14, 0, PARAPET_TOP_Y + 2);
-  overhangShadow.addColorStop(0, 'rgba(2, 4, 8, 0)');
-  overhangShadow.addColorStop(0.45, 'rgba(2, 4, 8, 0.68)');
-  overhangShadow.addColorStop(1, 'rgba(2, 4, 8, 0.94)');
+  // HEAVY AMBIENT OCCLUSION OVERHANG SHADOW directly beneath the projecting high rampart parapet!
+  const overhangShadow = ctx.createLinearGradient(0, PARAPET_TOP_Y - 16, 0, PARAPET_TOP_Y + 3);
+  overhangShadow.addColorStop(0.00, 'rgba(2, 4, 8, 0)');
+  overhangShadow.addColorStop(0.40, 'rgba(2, 4, 8, 0.64)');
+  overhangShadow.addColorStop(0.78, 'rgba(2, 4, 8, 0.88)');
+  overhangShadow.addColorStop(1.00, 'rgba(2, 4, 8, 0.98)');
   ctx.fillStyle = overhangShadow;
-  ctx.fillRect(0, PARAPET_TOP_Y - 14, W, 16);
+  ctx.fillRect(0, PARAPET_TOP_Y - 16, W, 19);
 
-  // Heavy cantilevered machicolation support brackets jutting out beneath the high parapet
-  for (let mx = 34; mx < W; mx += 48) {
-    ctx.fillStyle = '#0c1118';
+  // Heavy cantilevered machicolation corbel brackets supporting the high overhanging battlement lip!
+  for (let mx = 34; mx < W; mx += 44) {
+    ctx.fillStyle = '#0b1017';
     ctx.beginPath();
-    ctx.moveTo(mx - 6, PARAPET_TOP_Y + 1);
-    ctx.lineTo(mx + 6, PARAPET_TOP_Y + 1);
-    ctx.lineTo(mx + 3.5, PARAPET_TOP_Y - 10);
-    ctx.lineTo(mx - 3.5, PARAPET_TOP_Y - 10);
+    ctx.moveTo(mx - 6.5, PARAPET_TOP_Y + 1);
+    ctx.lineTo(mx + 6.5, PARAPET_TOP_Y + 1);
+    ctx.lineTo(mx + 3.8, PARAPET_TOP_Y - 11);
+    ctx.lineTo(mx - 3.8, PARAPET_TOP_Y - 11);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = rgba(lighting.rimColor, 0.24);
-    ctx.fillRect(mx - 2.5, PARAPET_TOP_Y - 9, 5, 1.5);
+    ctx.fillStyle = '#2c3946';
+    ctx.fillRect(mx - 3.2, PARAPET_TOP_Y - 10, 6.4, 2.0);
+    ctx.fillStyle = rgba(lighting.rimColor, 0.30);
+    ctx.fillRect(mx - 3.0, PARAPET_TOP_Y - 10, 6.0, 0.9);
+  }
+  ctx.restore();
+
+  // -------------------------------------------------------------------------
+  // B. HIGH ELEVATED POURED-CONCRETE & TITANIUM PARAPET (sy = 498..535)
+  // -------------------------------------------------------------------------
+  const topY = PARAPET_TOP_Y; // 504
+  const botY = PARAPET_BOT_Y; // 534
+
+  ctx.save();
+  // 1. Main 3D Beveled Brutalist Concrete & Titanium Parapet Cap (sy = 504..521)
+  const topSlabG = ctx.createLinearGradient(0, topY, 0, topY + 18);
+  if (critical) {
+    topSlabG.addColorStop(0.00, '#8e6a60');
+    topSlabG.addColorStop(0.28, '#58403c');
+    topSlabG.addColorStop(1.00, '#2e201e');
+  } else if (damaged) {
+    topSlabG.addColorStop(0.00, '#96a6b2');
+    topSlabG.addColorStop(0.28, '#5c6c7a');
+    topSlabG.addColorStop(1.00, '#303c46');
+  } else {
+    topSlabG.addColorStop(0.00, hasArmor ? '#c8dae6' : '#aebfce');
+    topSlabG.addColorStop(0.26, hasArmor ? '#7890a4' : '#667a8a');
+    topSlabG.addColorStop(1.00, '#303e4c');
+  }
+  ctx.fillStyle = topSlabG;
+  ctx.fillRect(0, topY, W, 18);
+
+  // Apply rain-slicked concrete texture across the parapet cap!
+  if (concreteTex) {
+    fillTextureTiled(ctx, concreteTex, 0, topY, W, 18, 0.30, 0.65, 0.65, 'source-over', 16, 4);
+    fillTextureTiled(ctx, concreteTex, 0, topY, W, 18, 0.42, 0.65, 0.65, 'overlay', 16, 4);
+  }
+
+  // Crisp sky-lit wet rim bevel along outer parapet crest (sy = 504)
+  ctx.fillStyle = critical ? '#d49a8a' : lerpColor('#eaf6ff', lighting.keyLight, 0.24);
+  ctx.fillRect(0, topY, W, hasArmor ? 2.6 : 2.0);
+
+  // Raised Armored Concrete Battlement Merlon Shoulders flanking the Wall HP bar & central embrasure!
+  // Kept strictly at y = 497..506 so the Wall HP bar slot (`x = 22..338, y = 509..515`) stays 100% clean!
+  const merlons = [
+    [0, 34], [46, 68], [246, 68], [326, 34],
+  ];
+  for (let i = 0; i < merlons.length; i++) {
+    const [mx, mw] = merlons[i];
+    ctx.save();
+    rRect(ctx, mx + 0.5, topY - 6, mw - 1, 11.5, 2.2);
+    const mg = ctx.createLinearGradient(mx, topY - 6, mx, topY + 6);
+    mg.addColorStop(0.00, critical ? '#9e7a70' : (hasArmor ? '#d4e6f2' : '#b8cad6'));
+    mg.addColorStop(0.45, critical ? '#5e4540' : '#667b8c');
+    mg.addColorStop(1.00, '#24303a');
+    ctx.fillStyle = mg;
+    ctx.fill();
+    if (concreteTex && safeClip(ctx)) {
+      fillTextureTiled(ctx, concreteTex, mx, topY - 6, mw, 12, 0.36, 0.55, 0.55, 'overlay', i * 23, 0);
+    }
+    ctx.restore();
+
+    rRect(ctx, mx + 0.5, topY - 6, mw - 1, 11.5, 2.2);
+    ctx.strokeStyle = '#0b1117';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Recessed glowing Cyberpunk tactical strip embedded on merlon crest
+    const ledCol = critical ? '#ff4636' : lighting.neonPrimary;
+    ctx.fillStyle = rgba(ledCol, 0.84);
+    ctx.fillRect(mx + 6, topY - 3.6, Math.max(8, mw - 12), 1.7);
+    // Steel corner bolts
+    ctx.fillStyle = '#151f27';
+    ctx.fillRect(mx + 3, topY + 1.5, 2.0, 2.0);
+    ctx.fillRect(mx + mw - 5, topY + 1.5, 2.0, 2.0);
+  }
+
+  // Central Hero Firing Embrasure Notch (x = 122..238) framing the line of fire
+  ctx.fillStyle = '#18222c';
+  ctx.fillRect(122, topY - 1, 116, 7);
+  ctx.strokeStyle = rgba(lighting.keyLight, 0.68);
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(124, topY + 0.5);
+  ctx.lineTo(236, topY + 0.5);
+  ctx.stroke();
+  ctx.fillStyle = rgba(lighting.neonPrimary, 0.72);
+  for (let tx = 132; tx <= 228; tx += 12) {
+    const tall = tx === 180 ? 3.8 : 2.0;
+    ctx.fillRect(tx - 0.6, topY + 1.5, 1.2, tall);
+  }
+
+  // CLEANLY RECESSED ARMORED TELEMETRY BEZEL HOUSING FOR THE WALL HP BAR!
+  // Matches `renderer.js` `drawFence` (`x = 22..338, y = 509..515, barH = 6.0`) seamlessly!
+  rRect(ctx, 18, topY + 2.5, W - 36, 11.5, 3.0);
+  ctx.fillStyle = '#0c121a';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(130, 178, 206, 0.34)';
+  ctx.lineWidth = 1.0;
+  ctx.stroke();
+  // Corner mounting rivets flanking the Wall HP telemetry bezel
+  ctx.fillStyle = '#5c7284';
+  ctx.fillRect(19.5, topY + 4, 1.6, 1.6);
+  ctx.fillRect(W - 21.1, topY + 4, 1.6, 1.6);
+  ctx.fillRect(19.5, topY + 10.6, 1.6, 1.6);
+  ctx.fillRect(W - 21.1, topY + 10.6, 1.6, 1.6);
+
+  // 2. Weathered Tactical Caution Chevron Trim Strip (sy = 520..526.5)
+  const bandY = topY + 16;
+  const bandH = 6.5;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, bandY, W, bandH);
+  const bandClipped = safeClip(ctx);
+  ctx.fillStyle = '#12181f';
+  ctx.fillRect(0, bandY, W, bandH);
+  ctx.fillStyle = critical ? '#d85032' : damaged ? '#cf9438' : '#e6b83e';
+  const startX = bandClipped ? -10 : 0;
+  const endX = bandClipped ? W + 16 : W - 12;
+  for (let sx = startX; sx < endX; sx += 18) {
+    ctx.beginPath();
+    ctx.moveTo(sx, bandY + bandH);
+    ctx.lineTo(sx + 8, bandY + bandH);
+    ctx.lineTo(sx + 13, bandY);
+    ctx.lineTo(sx + 5, bandY);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Subtle concrete/grime scuff overlay weathering the painted caution stripes
+  if (concreteTex) {
+    fillTextureTiled(ctx, concreteTex, 0, bandY, W, bandH, 0.36, 0.5, 0.5, 'multiply', 4, 9);
+  }
+  ctx.restore();
+
+  // 3. Inner Shadowed Vertical Parapet Step Down to Command Deck (sy = 526.5..535)
+  const innerG = ctx.createLinearGradient(0, bandY + bandH, 0, botY + 2);
+  innerG.addColorStop(0, '#2a3742');
+  innerG.addColorStop(0.55, '#172028');
+  innerG.addColorStop(1, '#090e14');
+  ctx.fillStyle = innerG;
+  ctx.fillRect(0, bandY + bandH, W, botY + 2 - (bandY + bandH));
+
+  // Inner parapet recessed neon LED strip washing onto deck step
+  ctx.fillStyle = rgba(critical ? '#ff4636' : lighting.neonPrimary, 0.48);
+  ctx.fillRect(34, botY - 1.6, W - 68, 1.6);
+
+  // 4. Static Battle Damage Concrete Fractures & Spall Marks (strictly clear of Wall HP bezel y=506..518!)
+  if (damaged) {
+    const cracks = [
+      // Upper merlon concrete fractures
+      [[62, topY - 5.5], [66, topY - 2], [63, topY + 2]],
+      [[294, topY - 5.5], [290, topY - 1.8], [294, topY + 2]],
+      // Lower caution strip & inner step fractures
+      [[96, bandY + 0.5], [100, bandY + 5], [96, botY - 1]],
+      [[260, bandY + 0.5], [255, bandY + 5.5], [259, botY - 1]],
+    ];
+    const shown = critical ? cracks.length : 2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let i = 0; i < shown; i++) {
+      const pts = cracks[i];
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+      ctx.strokeStyle = '#090605';
+      ctx.lineWidth = critical ? 2.1 : 1.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0] + 0.7, pts[0][1] - 0.5);
+      for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0] + 0.7, pts[j][1] - 0.5);
+      ctx.strokeStyle = 'rgba(210, 224, 236, 0.24)';
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+      if (critical) {
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+        ctx.strokeStyle = '#ff6a28';
+        ctx.lineWidth = 0.85;
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.restore();
+
+  // -------------------------------------------------------------------------
+  // C. HIGH-ALTITUDE BRUSHED TITANIUM & DIAMOND-PLATE COMMAND DECK (sy = 534..640)
+  // -------------------------------------------------------------------------
+  const deckTop = PARAPET_BOT_Y;
+  const deckH = H - deckTop;
+
+  ctx.save();
+  // Base dark wet gunmetal floor gradient
+  const deckG = ctx.createLinearGradient(0, deckTop, 0, H);
+  deckG.addColorStop(0.00, '#141e28');
+  deckG.addColorStop(0.32, '#1b2733');
+  deckG.addColorStop(0.72, '#121a23');
+  deckG.addColorStop(1.00, '#090e14');
+  ctx.fillStyle = deckG;
+  ctx.fillRect(0, deckTop, W, deckH);
+
+  // TRUE PIXEL-TEXTURED BRUSHED GUNMETAL / DIAMOND-PLATE STEEL (`getMetalDeckTexture`)!
+  if (metalTex) {
+    fillTextureTiled(ctx, metalTex, 0, deckTop, W, deckH, 0.54, 0.82, 0.62, 'source-over', 0, 0);
+    fillTextureTiled(ctx, metalTex, 0, deckTop, W, deckH, 0.38, 0.82, 0.62, 'overlay', 0, 0);
+  }
+
+  // Deep shadow cast by parapet step onto front edge of deck
+  const stepSh = ctx.createLinearGradient(0, deckTop, 0, deckTop + 14);
+  stepSh.addColorStop(0, 'rgba(2, 4, 8, 0.72)');
+  stepSh.addColorStop(1, 'rgba(2, 4, 8, 0)');
+  ctx.fillStyle = stepSh;
+  ctx.fillRect(0, deckTop, W, 14);
+
+  // Perspective Steel Floor Plating Seams diverging cleanly from vanishX
+  ctx.strokeStyle = 'rgba(6, 10, 16, 0.58)';
+  ctx.lineWidth = 1.4;
+  for (const y of [deckTop + 20, deckTop + 44, deckTop + 72, deckTop + 98]) {
+    ctx.beginPath();
+    ctx.moveTo(28, y);
+    ctx.lineTo(W - 28, y);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(144, 198, 228, 0.14)';
+  ctx.lineWidth = 0.85;
+  for (const y of [deckTop + 21, deckTop + 45, deckTop + 73, deckTop + 99]) {
+    ctx.beginPath();
+    ctx.moveTo(28, y);
+    ctx.lineTo(W - 28, y);
+    ctx.stroke();
+  }
+  for (const topX of [52, 116, 180, 244, 308]) {
+    const spread = (topX - VANISH_X) * 1.26;
+    ctx.strokeStyle = 'rgba(6, 10, 16, 0.52)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(topX, deckTop);
+    ctx.lineTo(VANISH_X + spread, H);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(144, 198, 228, 0.12)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(topX + 1.2, deckTop);
+    ctx.lineTo(VANISH_X + spread + 1.4, H);
+    ctx.stroke();
+  }
+
+  // Subtle wet rainwater surface sheen puddles on the brushed-steel deck
+  for (const [dx, dy, drx, dry, col] of [
+    [118, 562, 30, 11, lighting.neonPrimary],
+    [244, 564, 32, 11, lighting.neonSecondary],
+    [180, 622, 54, 12, lighting.puddleSky],
+  ]) {
+    const wg = ctx.createRadialGradient(dx, dy, 1, dx, dy, drx);
+    wg.addColorStop(0, rgba(col, 0.13));
+    wg.addColorStop(0.6, rgba(col, 0.04));
+    wg.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle = wg;
+    drawEllipsePath(ctx, dx, dy, drx, dry);
+    ctx.fill();
+  }
+
+  // Recessed tactical deck ventilation grates near front parapet step
+  for (const gx of [46, 282]) {
+    ctx.fillStyle = '#090e14';
+    ctx.fillRect(gx, deckTop + 8, 32, 11);
+    ctx.fillStyle = '#253340';
+    for (let sx = gx + 3; sx < gx + 30; sx += 5) {
+      ctx.fillRect(sx, deckTop + 10, 2.2, 7);
+    }
+    ctx.strokeStyle = 'rgba(140, 192, 222, 0.22)';
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(gx, deckTop + 8, 32, 11);
+  }
+
+  // Static Flanking Defense Hardpoint Bay housings (x = 72, 288, y = 592)
+  for (const px of [72, 288]) {
+    const py = 592;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.54)';
+    drawEllipsePath(ctx, px, py + 7, 25, 11);
+    ctx.fill();
+
+    const padG = ctx.createLinearGradient(px - 20, py - 11, px + 20, py + 11);
+    padG.addColorStop(0, '#4c6172');
+    padG.addColorStop(0.5, '#2b3946');
+    padG.addColorStop(1, '#141d26');
+    rRect(ctx, px - 21, py - 11, 42, 22, 6);
+    ctx.fillStyle = padG;
+    ctx.fill();
+    ctx.strokeStyle = '#090e14';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    rRect(ctx, px - 14, py - 6.5, 28, 13, 3.5);
+    ctx.fillStyle = '#0e151d';
+    ctx.fill();
+  }
+
+  // Static Recessed Central Commander Firing Pad Bevel Housing (aligned to Hero anchorY = 592!)
+  const cx = VANISH_X;
+  const cy = DECK_HERO_Y + 16; // 590 — frames Hero combat boots cleanly at anchorY = 592!
+  const platRx = 54;
+  const platRy = 22;
+
+  ctx.fillStyle = '#06090e';
+  drawEllipsePath(ctx, cx, cy + 4.5, platRx + 3, platRy + 3);
+  ctx.fill();
+
+  const outerG = ctx.createLinearGradient(cx, cy - platRy, cx, cy + platRy);
+  outerG.addColorStop(0.00, '#7c94a6');
+  outerG.addColorStop(0.42, '#3d4f5f');
+  outerG.addColorStop(1.00, '#18222c');
+  ctx.fillStyle = outerG;
+  drawEllipsePath(ctx, cx, cy, platRx, platRy);
+  ctx.fill();
+  ctx.strokeStyle = '#080c12';
+  ctx.lineWidth = 2.0;
+  ctx.stroke();
+
+  const innerPadG = ctx.createRadialGradient(cx, cy - 4, 4, cx, cy, platRx - 6);
+  innerPadG.addColorStop(0, '#273645');
+  innerPadG.addColorStop(1, '#101720');
+  ctx.fillStyle = innerPadG;
+  drawEllipsePath(ctx, cx, cy, platRx - 8, platRy - 4.5);
+  ctx.fill();
+
+  // -------------------------------------------------------------------------
+  // D. FOREGROUND FLANKING RAMPART WING-BASTIONS & GUARDRAILS (`x < 34`, `x > 326`)
+  // -------------------------------------------------------------------------
+  // Frames both far edges of the high deck like a massive elevated fortress watch-balcony,
+  // cementing the Hero's high-altitude vantage point while staying 100% clear of all slots!
+  for (const side of [-1, 1]) {
+    const outerX = side < 0 ? 0 : W;
+    const innerTopX = side < 0 ? 17 : W - 17; // sits 100% flush beside Wall HP bezel (18..342)!
+    const innerBotX = side < 0 ? 32 : W - 32; // widens smoothly toward foreground camera!
+    const bastTopY = PARAPET_TOP_Y + 2; // 506
+    const bastBotY = H;
+
+    // 1. Cast drop shadow from tall wing-bastion wall onto adjacent steel command deck
+    const shG = ctx.createLinearGradient(innerBotX, 0, innerBotX - side * 14, 0);
+    shG.addColorStop(0, 'rgba(2, 4, 8, 0.72)');
+    shG.addColorStop(1, 'rgba(2, 4, 8, 0)');
+    ctx.fillStyle = shG;
+    drawPerspectiveQuad(
+      ctx,
+      innerTopX, bastTopY + 24,
+      innerTopX - side * 10, bastTopY + 24,
+      innerBotX - side * 14, bastBotY,
+      innerBotX, bastBotY
+    );
+    ctx.fill();
+
+    // 2. Massive Poured-Concrete Wing-Bastion Parapet Wall (`x = 0..32` / `328..360`)
+    ctx.save();
+    drawPerspectiveQuad(ctx, outerX, bastTopY, innerTopX, bastTopY, innerBotX, bastBotY, outerX, bastBotY);
+    const wG = ctx.createLinearGradient(outerX, bastTopY, innerBotX, bastBotY);
+    wG.addColorStop(0.00, critical ? '#523c38' : '#4c5f70');
+    wG.addColorStop(0.55, critical ? '#362724' : '#2d3a46');
+    wG.addColorStop(1.00, '#131b23');
+    ctx.fillStyle = wG;
+    ctx.fill();
+    if (concreteTex && safeClip(ctx)) {
+      fillTextureTiled(ctx, concreteTex, side < 0 ? 0 : W - 36, bastTopY, 36, bastBotY - bastTopY, 0.48, 0.62, 0.62, 'overlay', side < 0 ? 0 : 32, 0);
+    }
+    ctx.restore();
+
+    // Inner beveled concrete & titanium wing-wall lip + steel safety guardrail bar
+    ctx.strokeStyle = '#080c12';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(innerTopX, bastTopY);
+    ctx.lineTo(innerBotX, bastBotY);
+    ctx.stroke();
+
+    // Sky-lit metallic guardrail bar mounted atop the wing-bastion edge!
+    const railTopX = innerTopX + side * 3.5;
+    const railBotX = innerBotX + side * 4.5;
+    ctx.strokeStyle = '#6f879a';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(railTopX, bastTopY + 6);
+    ctx.lineTo(railBotX, bastBotY - 6);
+    ctx.stroke();
+    ctx.strokeStyle = rgba(lighting.rimColor, 0.56);
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(railTopX - side * 0.8, bastTopY + 6);
+    ctx.lineTo(railBotX - side * 0.8, bastBotY - 6);
+    ctx.stroke();
+
+    // Guardrail stanchion posts along wing-bastion
+    for (const frac of [0.16, 0.44, 0.72, 0.92]) {
+      const sx = railTopX + (railBotX - railTopX) * frac;
+      const sy = bastTopY + 6 + (bastBotY - bastTopY - 12) * frac;
+      ctx.fillStyle = '#18222c';
+      ctx.fillRect(sx - 2.2, sy - 2.2, 4.4, 4.4);
+      ctx.fillStyle = '#92adc0';
+      ctx.fillRect(sx - 1.0, sy - 1.0, 2.0, 2.0);
+    }
+
+    // 3. Heavy Braided Power Cables snaking out from wing-bastion junction into deck edge
+    ctx.strokeStyle = '#080b10';
+    ctx.lineWidth = 3.8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(innerTopX + side * 5, 554);
+    ctx.quadraticCurveTo(innerBotX - side * 12, 566, innerBotX - side * 24, 588);
+    ctx.stroke();
+    ctx.strokeStyle = '#2c3944';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.strokeStyle = rgba(lighting.neonPrimary, 0.34);
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(innerTopX + side * 4, 560);
+    ctx.quadraticCurveTo(innerBotX - side * 10, 574, innerBotX - side * 22, 592);
+    ctx.stroke();
+
+    // 4. Tactical Armored Militech Ammo Case & Creased Burlap Sandbags tucked along bastion alcove!
+    const baseCaseX = side < 0 ? 4 : W - 28;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.54)';
+    ctx.fillRect(baseCaseX + 1.5, 582, 24, 15);
+    rRect(ctx, baseCaseX, 579, 24, 15, 2.2);
+    const cg = ctx.createLinearGradient(baseCaseX, 579, baseCaseX, 594);
+    cg.addColorStop(0, '#44564b');
+    cg.addColorStop(1, '#1c2621');
+    ctx.fillStyle = cg;
+    ctx.fill();
+    ctx.strokeStyle = '#090f0c';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = '#687f70';
+    ctx.fillRect(baseCaseX + 2, 581, 20, 2.6);
+    ctx.fillStyle = lighting.keyLight;
+    ctx.fillRect(baseCaseX + 8, 586.5, 8, 2.2);
+
+    // Sculpted creased rectangular-pillowed tactical sandbags (with stitched side seams & cloth folds)
+    const bagBaseX = side < 0 ? 3 : W - 27;
+    for (const [bx, by, bw, bh, shade] of [
+      [bagBaseX + 1, 616, 23, 8.5, '#3b3b34'],
+      [bagBaseX,     608, 22, 8.2, '#4b4940'],
+      [bagBaseX + (side < 0 ? 2 : 0), 600, 20, 7.6, '#58554a'],
+    ]) {
+      ctx.fillStyle = 'rgba(2, 4, 8, 0.56)';
+      rRect(ctx, bx + 1, by + 2.2, bw, bh, 3.6);
+      ctx.fill();
+      const sbG = ctx.createLinearGradient(bx, by, bx, by + bh);
+      sbG.addColorStop(0.0, lerpColor(shade, '#a6a08c', 0.24));
+      sbG.addColorStop(0.5, shade);
+      sbG.addColorStop(1.0, lerpColor(shade, '#141410', 0.48));
+      rRect(ctx, bx, by, bw, bh, 3.6);
+      ctx.fillStyle = sbG;
+      ctx.fill();
+      ctx.strokeStyle = '#141410';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      // Subtle cloth sag crease & stitched end-ear seam
+      ctx.strokeStyle = 'rgba(14, 14, 10, 0.45)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(bx + bw * 0.46, by + 1.2);
+      ctx.quadraticCurveTo(bx + bw * 0.52, by + bh * 0.55, bx + bw * 0.48, by + bh - 1.2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(220, 214, 192, 0.14)';
+      ctx.fillRect(bx + 3, by + 1.2, bw - 6, 1.2);
+    }
+
+    // Corner Strobe Bollard Housing at (x = 12 / 348, y = 540)
+    const stX = side < 0 ? 12 : W - 12;
+    const stY = 540;
+    ctx.fillStyle = '#141d26';
+    rRect(ctx, stX - 4.5, stY - 4.5, 9, 9, 2.2);
+    ctx.fill();
+    ctx.strokeStyle = '#080c12';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function getCachedRampart(damageTier, hasArmor, lighting, hasBoss) {
+  const key = `${lighting.biome}|${damageTier}|${hasArmor ? 1 : 0}|${hasBoss ? 1 : 0}`;
+  const hit = RAMPART_CACHE.get(key);
+  if (hit) {
+    RAMPART_CACHE.delete(key);
+    RAMPART_CACHE.set(key, hit);
+    return hit;
+  }
+  const cacheH = H - RAMPART_CACHE_TOP;
+  const surface = createOffscreenSurface(W * CACHE_SCALE, cacheH * CACHE_SCALE);
+  if (!surface) return null;
+  surface.ctx.save();
+  if (typeof surface.ctx.scale === 'function') {
+    surface.ctx.scale(CACHE_SCALE, CACHE_SCALE);
+  }
+  surface.ctx.translate(0, -RAMPART_CACHE_TOP);
+  renderStaticRampartSurface(surface.ctx, damageTier, hasArmor, lighting, hasBoss);
+  surface.ctx.restore();
+
+  if (RAMPART_CACHE.size >= MAX_RAMPART_CACHE) {
+    const oldestKey = RAMPART_CACHE.keys().next().value;
+    if (oldestKey !== undefined) RAMPART_CACHE.delete(oldestKey);
+  }
+  RAMPART_CACHE.set(key, surface.canvas);
+  return surface.canvas;
+}
+
+/**
+ * Dynamic volumetric searchlight cones + drifting dust/rain motes sweeping
+ * downward from the towering fortress wall pods over the lower perimeter fence!
+ */
+function drawRampartSearchlightPods(ctx, ratio, wallSkills, lighting, time, reduced) {
+  const critical = ratio <= 0.35;
+  const hasDeflector = wallSkills.has('deflect_ranged');
+  const lensCol = critical ? '#ff4834' : (hasDeflector ? '#6ef6ff' : lighting.searchlight);
+  const sweep = reduced ? 0 : Math.sin(time * 0.85) * 28;
+  const blink = critical && !reduced ? (0.42 + 0.58 * Math.sin(time * 10)) : 1;
+
+  ctx.save();
+  for (const [bx, dir] of [[76, -1], [284, 1]]) {
+    const podY = FENCE_BASE_Y + 2; // 480 — mounted high on main buttress pier
+    const tipX = bx + sweep * dir + dir * 16;
+    const tipY = FENCE_BASE_Y - 58; // sweeps out over the lower laser fence
+
+    // Volumetric beam emerging from buttress pod down/out over street trench
+    if ('globalCompositeOperation' in ctx) ctx.globalCompositeOperation = 'screen';
+    const bGrad = ctx.createLinearGradient(bx, podY, tipX, tipY);
+    bGrad.addColorStop(0.00, rgba(lensCol, 0.38 * blink));
+    bGrad.addColorStop(0.45, rgba(lensCol, 0.14 * blink));
+    bGrad.addColorStop(1.00, rgba(lensCol, 0));
+    ctx.fillStyle = bGrad;
+    drawPerspectiveQuad(ctx, bx - 4.5, podY, bx + 4.5, podY, tipX + 34, tipY, tipX - 34, tipY);
+    ctx.fill();
+
+    // Drifting dust / rain motes illuminated inside the high wall searchlight cone!
+    if (!reduced) {
+      ctx.fillStyle = rgba('#f0fbff', 0.44 * blink);
+      for (let m = 0; m < 5; m++) {
+        const f = ((time * (0.45 + m * 0.11) + m * 0.23 + (dir > 0 ? 0.4 : 0)) % 1);
+        const mx = bx + (tipX - bx) * f + Math.sin(time * 2.2 + m * 1.9) * (6 + f * 14);
+        const my = podY + (tipY - podY) * f;
+        ctx.beginPath();
+        ctx.arc(mx, my, 0.8 + (m % 2) * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Crisp optical searchlight lens bloom on the armored buttress emitter pod
+    drawGlowSprite(ctx, bx, podY, 12.5, lensCol, 0.85 * blink, 'lighter');
+    ctx.fillStyle = rgba('#ffffff', 0.94 * blink);
+    ctx.beginPath();
+    ctx.arc(bx, podY, 2.0, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.restore();
 }
@@ -2481,7 +4287,6 @@ function drawAegisWallShield(ctx, count, shieldTimer, lighting, time, reduced) {
   const y = FENCE_BASE_Y - 6;
 
   ctx.save();
-  // Translucent curved cyberpunk Fresnel plasma shield curtain
   const shieldG = ctx.createLinearGradient(0, y - 22, 0, y + 14);
   shieldG.addColorStop(0, 'rgba(62, 232, 255, 0)');
   shieldG.addColorStop(0.45, `rgba(74, 238, 255, ${(0.30 * pulse).toFixed(3)})`);
@@ -2489,7 +4294,6 @@ function drawAegisWallShield(ctx, count, shieldTimer, lighting, time, reduced) {
   ctx.fillStyle = shieldG;
   ctx.fillRect(0, y - 22, W, 36);
 
-  // Subtle holographic hex-segment shimmer lines
   ctx.strokeStyle = `rgba(128, 246, 255, ${(0.22 * pulse).toFixed(3)})`;
   ctx.lineWidth = 0.9;
   for (let hx = 12; hx < W; hx += 24) {
@@ -2501,7 +4305,6 @@ function drawAegisWallShield(ctx, count, shieldTimer, lighting, time, reduced) {
     ctx.stroke();
   }
 
-  // Glowing upper plasma arc crest
   ctx.strokeStyle = `rgba(138, 246, 255, ${(0.92 * pulse).toFixed(3)})`;
   ctx.lineWidth = 2.6;
   ctx.beginPath();
@@ -2516,7 +4319,6 @@ function drawAegisWallShield(ctx, count, shieldTimer, lighting, time, reduced) {
   ctx.quadraticCurveTo(W * 0.5, y - 13, W - 14, y);
   ctx.stroke();
 
-  // Holographic Shield Stack Pips + Badge
   if (count > 0) {
     const shown = Math.min(8, Math.floor(count));
     const spacing = 12;
@@ -2561,216 +4363,63 @@ function drawAegisWallShield(ctx, count, shieldTimer, lighting, time, reduced) {
   ctx.restore();
 }
 
-function drawElevatedParapet(ctx, ratio, wallSkills, lighting, time, reduced, muzzleFlash) {
-  // High Elevated Rampart Parapet & Battlement Lip (sy = 504 .. 534)
-  const topY = PARAPET_TOP_Y;    // 504
-  const botY = PARAPET_BOT_Y;    // 534
-  const h = botY - topY;         // 30
+/**
+ * Dynamic live elements on top of the cached concrete/steel rampart & command deck:
+ * - Gunfire muzzle-flash reflection on parapet embrasure, wet deck & wing-bastions
+ * - Animated skill-tinted power conduits & flanking hardpoint LEDs
+ * - Central Commander Firing Pad glowing holographic rings & firing chevrons
+ * - Pulsing wing-bastion corner warning strobes + wet deck reflection glints
+ * - Critical wall-damage rising smoke & electrical sparks
+ */
+function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, muzzleFlash) {
   const critical = ratio <= 0.35;
-  const damaged = ratio <= 0.65;
-  const hasArmor = wallSkills.has('reinforced_armor');
-
-  ctx.save();
-  // 1. Main 3D Beveled Concrete & Brushed-Titanium Parapet Top Ledge (504..521)
-  const topSlabG = ctx.createLinearGradient(0, topY, 0, topY + 18);
-  if (critical) {
-    topSlabG.addColorStop(0, '#8e6b62');
-    topSlabG.addColorStop(0.28, '#5a423e');
-    topSlabG.addColorStop(1, '#322422');
-  } else if (damaged) {
-    topSlabG.addColorStop(0, '#99a8b4');
-    topSlabG.addColorStop(0.28, '#60707e');
-    topSlabG.addColorStop(1, '#34404a');
-  } else {
-    topSlabG.addColorStop(0, hasArmor ? '#cbdce8' : '#b2c4d2');
-    topSlabG.addColorStop(0.25, hasArmor ? '#7c94a8' : '#6c8090');
-    topSlabG.addColorStop(1, '#354452');
-  }
-  ctx.fillStyle = topSlabG;
-  ctx.fillRect(0, topY, W, 18);
-
-  // Crisp top sky-lit rim bevel along outer parapet crest (sy = 504)
-  ctx.fillStyle = critical ? '#d49a8a' : lerpColor('#e8f6ff', lighting.keyLight, 0.25);
-  ctx.fillRect(0, topY, W, hasArmor ? 3.0 : 2.2);
-
-  // Dynamic Muzzle-Flash Bounce Reflection across the center firing embrasure!
-  if (muzzleFlash > 0.02) {
-    const mg = ctx.createRadialGradient(VANISH_X, topY + 6, 4, VANISH_X, topY + 6, 94);
-    mg.addColorStop(0, rgba('#ffe8a8', Math.min(0.68, muzzleFlash * 0.65)));
-    mg.addColorStop(0.5, rgba(lighting.keyLight, Math.min(0.32, muzzleFlash * 0.32)));
-    mg.addColorStop(1, rgba(lighting.keyLight, 0));
-    ctx.fillStyle = mg;
-    ctx.fillRect(VANISH_X - 96, topY - 2, 192, 22);
-  }
-
-  // Raised Armored Battlement Merlons (flanking the central Hero firing embrasure x = 128..232!)
-  const merlons = [
-    [0, 56], [68, 56], [236, 56], [304, 56],
-  ];
-  for (const [mx, mw] of merlons) {
-    const mg = ctx.createLinearGradient(mx, topY - 6, mx, topY + 14);
-    mg.addColorStop(0, critical ? '#9e7c72' : (hasArmor ? '#d4e6f2' : '#bcced8'));
-    mg.addColorStop(0.35, critical ? '#624842' : '#6d8292');
-    mg.addColorStop(1, '#26323c');
-    rRect(ctx, mx + 1, topY - 5, mw - 2, 18, 2.5);
-    ctx.fillStyle = mg;
-    ctx.fill();
-    ctx.strokeStyle = '#0c1218';
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-
-    // Glowing Cyberpunk tactical LED strip embedded on merlon top
-    const ledCol = critical ? '#ff4636' : lighting.neonPrimary;
-    ctx.fillStyle = rgba(ledCol, 0.85);
-    ctx.fillRect(mx + 8, topY - 2.5, mw - 16, 2.0);
-    // Corner hex bolts
-    ctx.fillStyle = '#18222a';
-    ctx.fillRect(mx + 4, topY + 5, 2.2, 2.2);
-    ctx.fillRect(mx + mw - 6.2, topY + 5, 2.2, 2.2);
-  }
-
-  // Central Hero Blast-Shield Embrasure Notch (x = 126..234) — recessed armored firing lip
-  ctx.fillStyle = '#1c2630';
-  ctx.fillRect(126, topY + 1, 108, 13);
-  ctx.strokeStyle = rgba(lighting.keyLight, 0.72);
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.moveTo(128, topY + 2.5);
-  ctx.lineTo(232, topY + 2.5);
-  ctx.stroke();
-  // Tactical aim degree ticks along the embrasure lip
-  ctx.fillStyle = rgba(lighting.neonPrimary, 0.68);
-  for (let tx = 136; tx <= 224; tx += 11) {
-    const tall = tx === 180 ? 5 : 2.5;
-    ctx.fillRect(tx - 0.6, topY + 5, 1.2, tall);
-  }
-
-  // 2. Tactical Caution Chevron Trim Strip (sy = 520..526)
-  const bandY = topY + 16;
-  const bandH = 6.5;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, bandY, W, bandH);
-  const bandClipped = safeClip(ctx);
-  ctx.fillStyle = '#141a20';
-  ctx.fillRect(0, bandY, W, bandH);
-  ctx.fillStyle = critical ? '#e25634' : damaged ? '#d89e3c' : '#f2c444';
-  const startX = bandClipped ? -10 : 0;
-  const endX = bandClipped ? W + 16 : W - 12;
-  for (let sx = startX; sx < endX; sx += 18) {
-    ctx.beginPath();
-    ctx.moveTo(sx, bandY + bandH);
-    ctx.lineTo(sx + 8, bandY + bandH);
-    ctx.lineTo(sx + 13, bandY);
-    ctx.lineTo(sx + 5, bandY);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.restore();
-
-  // 3. Inner Shadowed Vertical Parapet Step Down to Command Deck (sy = 526..535)
-  const innerG = ctx.createLinearGradient(0, bandY + bandH, 0, botY + 2);
-  innerG.addColorStop(0, '#2a3742');
-  innerG.addColorStop(0.55, '#19222a');
-  innerG.addColorStop(1, '#0b1016');
-  ctx.fillStyle = innerG;
-  ctx.fillRect(0, bandY + bandH, W, botY + 2 - (bandY + bandH));
-
-  // Inner parapet neon under-strip lighting the deck floor edge
-  ctx.fillStyle = rgba(critical ? '#ff4636' : lighting.neonPrimary, 0.42);
-  ctx.fillRect(0, botY - 1.5, W, 1.5);
-
-  // 4. Progressive Damage Cracks, Glowing Embers & Rising Smoke on Damaged Parapet
-  if (damaged) {
-    const cracks = [
-      [[42, topY - 2], [48, topY + 7], [43, topY + 15]],
-      [[148, topY + 2], [142, topY + 10], [150, topY + 18]],
-      [[218, topY + 1], [225, topY + 9], [219, topY + 17]],
-      [[314, topY - 2], [308, topY + 8], [316, topY + 16]],
-    ];
-    const shown = critical ? cracks.length : 2;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (let i = 0; i < shown; i++) {
-      const pts = cracks[i];
-      ctx.beginPath();
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
-      ctx.strokeStyle = '#0d0908';
-      ctx.lineWidth = critical ? 2.4 : 1.8;
-      ctx.stroke();
-      if (critical) {
-        ctx.strokeStyle = '#ff6a28';
-        ctx.lineWidth = 1.0;
-        ctx.stroke();
-      }
-    }
-  }
-
-  if (critical && !reduced) {
-    for (let i = 0; i < 3; i++) {
-      const sx = 58 + i * 122;
-      const cyc = (time * 0.85 + i * 0.34) % 1;
-      const sy = topY + 2 - cyc * 26;
-      ctx.save();
-      ctx.globalAlpha = (1 - cyc) * 0.38;
-      ctx.fillStyle = '#1d1616';
-      ctx.beginPath();
-      ctx.arc(sx + Math.sin(time * 3.2 + i) * 5, sy, 4 + cyc * 8, 0, Math.PI * 2);
-      ctx.fill();
-      // Tiny flying electrical spark
-      if (cyc < 0.45) {
-        ctx.globalAlpha = (0.45 - cyc) * 1.8;
-        ctx.fillStyle = '#ffaa44';
-        ctx.fillRect(sx + Math.cos(time * 9 + i) * 7, sy + 6, 2, 2);
-      }
-      ctx.restore();
-    }
-  }
-  ctx.restore();
-}
-
-function drawElevatedCommandDeck(ctx, state, lighting, time, reduced, muzzleFlash) {
-  // High Elevated Rampart Command Deck (sy = PARAPET_BOT_Y 534 .. 640)
+  const topY = PARAPET_TOP_Y;
   const deckTop = PARAPET_BOT_Y;
   const deckH = H - deckTop;
+  const cx = VANISH_X;
+  const cy = DECK_HERO_Y + 16; // 590 — centered cleanly beneath Hero anchorY = 592!
+  const platRx = 54;
+  const platRy = 22;
 
   ctx.save();
-  // Wet-sheened dark gunmetal steel floor gradient
-  const deckG = ctx.createLinearGradient(0, deckTop, 0, H);
-  deckG.addColorStop(0, '#16202a');
-  deckG.addColorStop(0.28, '#1b2632');
-  deckG.addColorStop(0.68, '#131b24');
-  deckG.addColorStop(1, '#0b1016');
-  ctx.fillStyle = deckG;
-  ctx.fillRect(0, deckTop, W, deckH);
 
-  // Subtle rim-light reflections from neon city & gunfire spilling onto the wet deck!
-  const deckGlow = ctx.createRadialGradient(VANISH_X, deckTop + 6, 10, VANISH_X, deckTop + 12, 195);
-  deckGlow.addColorStop(0, rgba(muzzleFlash > 0.05 ? '#ffd480' : lighting.neonPrimary, 0.14 + muzzleFlash * 0.22));
-  deckGlow.addColorStop(0.55, rgba(lighting.neonSecondary, 0.06));
-  deckGlow.addColorStop(1, rgba(lighting.ambientDark, 0));
-  ctx.fillStyle = deckGlow;
-  ctx.fillRect(0, deckTop, W, deckH);
-
-  // Perspective Steel Floor Plating Grid (diverging cleanly from vanishX!)
-  ctx.strokeStyle = 'rgba(130, 184, 212, 0.11)';
-  ctx.lineWidth = 1;
-  for (const y of [deckTop + 18, deckTop + 42, deckTop + 70, deckTop + 98]) {
+  // 1. Subtle Dynamic Muzzle-Flash Bounce Lighting across upper embrasure lip & wet steel deck
+  // (strictly kept off Wall HP bezel y=506..518 so Hero silhouette & HP bar stay razor-crisp!)
+  if (muzzleFlash > 0.02) {
+    ctx.save();
     ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(W, y);
-    ctx.stroke();
-  }
-  for (const topX of [48, 114, 180, 246, 312]) {
-    const spread = (topX - VANISH_X) * 1.28;
+    ctx.rect(116, topY - 10, 128, 12.5);
+    safeClip(ctx);
+    drawGlowSprite(ctx, VANISH_X, topY - 1, 44, '#ffd984', Math.min(0.26, muzzleFlash * 0.24), 'screen');
+    ctx.restore();
+
+    const deckBounce = ctx.createRadialGradient(VANISH_X, deckTop + 18, 6, VANISH_X, deckTop + 26, 155);
+    deckBounce.addColorStop(0, rgba('#ffe294', Math.min(0.18, muzzleFlash * 0.17)));
+    deckBounce.addColorStop(0.55, rgba(lighting.keyLight, Math.min(0.08, muzzleFlash * 0.08)));
+    deckBounce.addColorStop(1, rgba(lighting.keyLight, 0));
+    ctx.fillStyle = deckBounce;
+    ctx.fillRect(28, deckTop, W - 56, deckH);
+
+    // Subtle specular reflection catching the sloped inner lips of left & right wing-bastions
+    ctx.strokeStyle = rgba('#ffe4a0', Math.min(0.30, muzzleFlash * 0.28));
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(topX, deckTop);
-    ctx.lineTo(VANISH_X + spread, H);
+    ctx.moveTo(20.2, deckTop + 2);
+    ctx.lineTo(28.8, deckTop + deckH * 0.72);
+    ctx.moveTo(W - 20.2, deckTop + 2);
+    ctx.lineTo(W - 28.8, deckTop + deckH * 0.72);
     ctx.stroke();
+  } else {
+    // Ambient neon city wash gliding subtly across wet steel command deck
+    const deckGlow = ctx.createRadialGradient(VANISH_X, deckTop + 6, 10, VANISH_X, deckTop + 14, 185);
+    deckGlow.addColorStop(0, rgba(lighting.neonPrimary, 0.13));
+    deckGlow.addColorStop(0.55, rgba(lighting.neonSecondary, 0.05));
+    deckGlow.addColorStop(1, rgba(lighting.ambientDark, 0));
+    ctx.fillStyle = deckGlow;
+    ctx.fillRect(24, deckTop, W - 48, deckH);
   }
 
-  // Inspect unlocked skills/upgrades to color deck power conduits dynamically
+  // 2. Dynamic Skill-Tinted Power Conduits connecting Flanking Defense Bays -> Central Firing Pad
   const upg = heroUpgrades(state);
   const learned = Array.isArray(state?.learnedSkills) ? state.learnedSkills : [];
   const hasFire = (upg.napalm || 0) > 0 || (upg.shrapnel || 0) > 0 || learned.includes('thermobaric') || learned.includes('fuel_bomb');
@@ -2779,27 +4428,10 @@ function drawElevatedCommandDeck(ctx, state, lighting, time, reduced, muzzleFlas
   const hasCar = (upg.armored_car || 0) > 0 || learned.includes('armored_car') || learned.includes('airstrike') || learned.includes('drone');
   const hasWind = learned.includes('cyclone') || learned.includes('air_blade');
 
-  const cx = VANISH_X;
-  const cy = DECK_HERO_Y + 14; // 588 — centers cleanly beneath Hero boots (anchorY = 592)
-
-  // Recessed tactical deck ventilation grates near front parapet step
-  for (const gx of [46, 282]) {
-    ctx.fillStyle = '#0c1219';
-    ctx.fillRect(gx, deckTop + 8, 32, 11);
-    ctx.fillStyle = '#222f3c';
-    for (let sx = gx + 3; sx < gx + 30; sx += 5) {
-      ctx.fillRect(sx, deckTop + 10, 2.2, 7);
-    }
-    ctx.strokeStyle = 'rgba(130, 184, 212, 0.16)';
-    ctx.lineWidth = 0.8;
-    ctx.strokeRect(gx, deckTop + 8, 32, 11);
-  }
-
-  // Armored Recessed Power Conduits connecting Flanking Defense Bays -> Central Firing Pad
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = '#090e14';
-  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#080c12';
+  ctx.lineWidth = 7.6;
   ctx.beginPath();
   ctx.moveTo(72, 592);
   ctx.lineTo(126, 592);
@@ -2809,7 +4441,7 @@ function drawElevatedCommandDeck(ctx, state, lighting, time, reduced, muzzleFlas
   ctx.stroke();
 
   ctx.strokeStyle = '#2d3f4e';
-  ctx.lineWidth = 3.6;
+  ctx.lineWidth = 3.4;
   ctx.stroke();
 
   const conduitActive = hasFire || hasFrost || hasTech || hasCar || hasWind;
@@ -2819,72 +4451,30 @@ function drawElevatedCommandDeck(ctx, state, lighting, time, reduced, muzzleFlas
     : hasFrost ? '#82ecff'
     : hasWind ? '#5ceea4'
     : lighting.neonPrimary;
-  ctx.strokeStyle = rgba(conduitCol, conduitActive ? conduitPulse : 0.25);
+  ctx.strokeStyle = rgba(conduitCol, conduitActive ? conduitPulse : 0.28);
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  // Flanking Cyberpunk Defense Hardpoint Bays (x = 72, x = 288, y = 592)
+  // 3. Flanking Hardpoint Bay Optical Core LEDs (x = 72, 288, y = 592)
   for (const [px, accent, lit] of [
-    [72, hasFire ? '#ff7c32' : hasCar ? '#f4c64e' : lighting.neonPrimary, hasFire || hasCar],
+    [72,  hasFire ? '#ff7c32' : hasCar ? '#f4c64e' : lighting.neonPrimary, hasFire || hasCar],
     [288, hasFrost ? '#78f0ff' : hasWind ? '#60e8a4' : lighting.neonSecondary, hasFrost || hasTech || hasWind],
   ]) {
     const py = 592;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
-    drawEllipsePath(ctx, px, py + 7, 25, 11);
-    ctx.fill();
-
-    // Chamfered octagonal steel bay plate
-    const padG = ctx.createLinearGradient(px - 20, py - 11, px + 20, py + 11);
-    padG.addColorStop(0, '#465a6a');
-    padG.addColorStop(0.5, '#2b3844');
-    padG.addColorStop(1, '#161f28');
-    rRect(ctx, px - 21, py - 11, 42, 22, 6);
-    ctx.fillStyle = padG;
-    ctx.fill();
-    ctx.strokeStyle = '#0a1016';
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
-
-    // Inner recessed socket + glowing core LED
-    rRect(ctx, px - 14, py - 6.5, 28, 13, 3.5);
-    ctx.fillStyle = '#111820';
-    ctx.fill();
-
     const pulse = reduced ? 0.82 : 0.52 + 0.48 * Math.sin(time * 3.6 + px);
-    ctx.fillStyle = rgba(lit ? accent : lighting.neonPrimary, lit ? pulse : 0.34);
+    const col = lit ? accent : lighting.neonPrimary;
+    drawGlowSprite(ctx, px, py, lit ? 14 : 9, col, (lit ? 0.42 : 0.20) * pulse, 'lighter');
+    ctx.fillStyle = rgba(col, lit ? pulse : 0.36);
     ctx.beginPath();
-    ctx.arc(px, py, 4.6, 0, Math.PI * 2);
+    ctx.arc(px, py, 4.4, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = rgba('#ffffff', lit ? 0.65 * pulse : 0.2);
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = rgba('#ffffff', lit ? 0.68 * pulse : 0.22);
+    ctx.lineWidth = 0.9;
     ctx.stroke();
   }
 
-  // Tactical Cyber Ammo Crates & Battery Packs tucked on outer deck corners
-  for (const [bx, by] of [[12, 580], [322, 580]]) {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-    ctx.fillRect(bx + 2, by + 3, 26, 16);
-    rRect(ctx, bx, by, 26, 16, 2.5);
-    const cg = ctx.createLinearGradient(bx, by, bx, by + 16);
-    cg.addColorStop(0, '#3e4e44');
-    cg.addColorStop(1, '#1c2622');
-    ctx.fillStyle = cg;
-    ctx.fill();
-    ctx.strokeStyle = '#0a100e';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-    ctx.fillStyle = '#607668';
-    ctx.fillRect(bx + 2, by + 2, 22, 3.2);
-    ctx.fillStyle = lighting.keyLight;
-    ctx.fillRect(bx + 9, by + 8, 8, 2.5);
-  }
-
-  // CENTRAL COMMANDER ELEVATED FIRING PAD (cx = 180, cy = 588)
-  const platRx = 54;
-  const platRy = 22;
-
-  // Ambient deck glow beneath firing pad
-  const padHalo = ctx.createRadialGradient(cx, cy, 10, cx, cy, 66);
+  // 4. Central Commander Firing Pad Holographic Tactical Rings & Chevrons (cx = 180, cy = 590)
+  const padHalo = ctx.createRadialGradient(cx, cy, 8, cx, cy, 66);
   padHalo.addColorStop(0, rgba(lighting.neonPrimary, 0.22 + muzzleFlash * 0.28));
   padHalo.addColorStop(0.55, rgba(lighting.keyLight, 0.12 + muzzleFlash * 0.16));
   padHalo.addColorStop(1, rgba(lighting.neonPrimary, 0));
@@ -2892,47 +4482,20 @@ function drawElevatedCommandDeck(ctx, state, lighting, time, reduced, muzzleFlas
   drawEllipsePath(ctx, cx, cy, 66, 32);
   ctx.fill();
 
-  // Ground drop shadow
-  ctx.fillStyle = '#070b10';
-  drawEllipsePath(ctx, cx, cy + 4.5, platRx + 2.5, platRy + 2.5);
-  ctx.fill();
-
-  // Outer beveled titanium ring
-  const outerG = ctx.createLinearGradient(cx, cy - platRy, cx, cy + platRy);
-  outerG.addColorStop(0, '#728a9c');
-  outerG.addColorStop(0.45, '#3b4d5c');
-  outerG.addColorStop(1, '#1b2630');
-  ctx.fillStyle = outerG;
-  drawEllipsePath(ctx, cx, cy, platRx, platRy);
-  ctx.fill();
-  ctx.strokeStyle = '#090e14';
-  ctx.lineWidth = 2.0;
-  ctx.stroke();
-
-  // Inner carbon-steel pad floor
-  const innerPadG = ctx.createRadialGradient(cx, cy - 4, 4, cx, cy, platRx - 6);
-  innerPadG.addColorStop(0, '#263442');
-  innerPadG.addColorStop(1, '#121a22');
-  ctx.fillStyle = innerPadG;
-  drawEllipsePath(ctx, cx, cy, platRx - 8, platRy - 4.5);
-  ctx.fill();
-
-  // Glowing Cyberpunk Holographic Tactical Ring on pad
   const ringPulse = reduced ? 0.78 : 0.56 + 0.34 * Math.sin(time * 2.8);
   ctx.strokeStyle = rgba(lighting.neonPrimary, ringPulse);
-  ctx.lineWidth = 2.0;
+  ctx.lineWidth = 1.9;
   drawEllipsePath(ctx, cx, cy, platRx - 7.5, platRy - 4.0);
   ctx.stroke();
 
-  // Inner gold commander tactical ring
-  ctx.strokeStyle = rgba(lighting.keyLight, ringPulse * 0.72);
-  ctx.lineWidth = 1.1;
+  ctx.strokeStyle = rgba(lighting.keyLight, ringPulse * 0.74);
+  ctx.lineWidth = 1.05;
   drawEllipsePath(ctx, cx, cy, platRx - 16, platRy - 8.5);
   ctx.stroke();
 
-  // Forward firing chevrons on pad pointing over the parapet toward the zombies!
-  ctx.strokeStyle = rgba(lighting.keyLight, 0.52 + muzzleFlash * 0.38);
-  ctx.lineWidth = 1.6;
+  // Forward firing alignment chevrons pointing over parapet toward battlefield
+  ctx.strokeStyle = rgba(lighting.keyLight, 0.54 + muzzleFlash * 0.38);
+  ctx.lineWidth = 1.5;
   for (const dy of [-10, -15]) {
     ctx.beginPath();
     ctx.moveTo(cx - 8, cy + dy + 3);
@@ -2945,8 +4508,50 @@ function drawElevatedCommandDeck(ctx, state, lighting, time, reduced, muzzleFlas
   ctx.fillStyle = lighting.keyLight;
   for (const [tx, ty] of [[cx, cy - platRy + 2.5], [cx, cy + platRy - 2.5], [cx - platRx + 5.5, cy], [cx + platRx - 5.5, cy]]) {
     ctx.beginPath();
-    ctx.arc(tx, ty, 2.0, 0, Math.PI * 2);
+    ctx.arc(tx, ty, 1.9, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  // 5. Pulsing Wing-Bastion Tactical Warning Strobes (`x = 12`, `x = 348`, `y = 540`) + Wet Deck Glints!
+  for (const [stX, ph] of [[12, 0], [W - 12, Math.PI]]) {
+    const stY = 540;
+    const strobeCol = critical ? '#ff3c34' : lighting.keyLight;
+    const stPulse = reduced
+      ? 0.75
+      : critical
+        ? (0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(time * 8.5 + ph), 2))
+        : (0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(time * 3.0 + ph), 3));
+
+    drawGlowSprite(ctx, stX, stY, 13, strobeCol, 0.68 * stPulse, 'lighter');
+    ctx.fillStyle = rgba('#fff4d8', 0.92 * stPulse);
+    ctx.beginPath();
+    ctx.arc(stX, stY, 2.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle colored reflection glint cast onto nearby wet steel deck
+    const reflX = stX < VANISH_X ? stX + 20 : stX - 20;
+    drawGlowSprite(ctx, reflX, stY + 12, 16, strobeCol, 0.16 * stPulse, 'screen');
+  }
+
+  // 6. Critical Parapet Damage Rising Smoke & Electrical Sparks
+  if (critical && !reduced) {
+    for (let i = 0; i < 3; i++) {
+      const sx = 58 + i * 122;
+      const cyc = (time * 0.85 + i * 0.34) % 1;
+      const sy = topY + 2 - cyc * 26;
+      ctx.save();
+      ctx.globalAlpha = (1 - cyc) * 0.38;
+      ctx.fillStyle = '#1b1515';
+      ctx.beginPath();
+      ctx.arc(sx + Math.sin(time * 3.2 + i) * 5, sy, 4 + cyc * 8, 0, Math.PI * 2);
+      ctx.fill();
+      if (cyc < 0.45) {
+        ctx.globalAlpha = (0.45 - cyc) * 1.8;
+        ctx.fillStyle = '#ffaa44';
+        ctx.fillRect(sx + Math.cos(time * 9 + i) * 7, sy + 6, 2, 2);
+      }
+      ctx.restore();
+    }
   }
 
   ctx.restore();
@@ -2991,7 +4596,8 @@ export function drawWorld(ctx, state, options) {
 
   ctx.save();
   try {
-    // 1. Blit 2× Retina cached static backdrop (or render directly if offscreen/drawImage unavailable)
+    // 1. Blit 2× Retina cached static backdrop (painterly fBm sky, 3-tier skyline,
+    //    mip-foreshortened asphalt texture, shaded cracks, 3D street canyon!)
     const cached = typeof ctx.drawImage === 'function' ? getCachedBackdrop(lighting, profile, hasBoss) : null;
     if (cached) {
       ctx.drawImage(cached, 0, 0, W, H);
@@ -2999,16 +4605,16 @@ export function drawWorld(ctx, state, options) {
       renderStaticBackdrop(ctx, lighting, profile, hasBoss);
     }
 
-    // 2. Dynamic animated sky (stars, aurora, beacons, flying AVs, sky-beams, lightning)
+    // 2. Dynamic animated sky (aurora, stars, sweeping sky searchlights, beacons, holo scanlines, bokeh AV streams)
     drawLiveSkyAnimation(ctx, lighting, profile, time, reduced, hasBoss);
 
-    // 3. Dynamic wet rain puddles with neon reflections + muzzle flash bounce
+    // 3. Irregular organic rain puddles with rippled `drawWetStreak` neon & muzzle-flash reflections
     drawWetRainPuddles(ctx, lighting, profile, time, reduced, muzzleFlash);
 
-    // 4. Volumetric cyberpunk streetlamp cones & asphalt pools
+    // 4. Volumetric streetlamp cones, asphalt reflection streaks & car hazard blinkers
     drawStreetlampCones(ctx, lighting, profile, time, reduced);
 
-    // 5. Twin sweeping wall-mounted searchlight cones across kill-zone
+    // 5. Long-range wall-mounted sweeping searchlights washing across boulevard kill-zone
     drawWallSearchlights(ctx, lighting, time, reduced, hasBoss);
 
     // 6. Ambient biome street weather & boss crimson tension wash
@@ -3021,7 +4627,7 @@ export function drawWorld(ctx, state, options) {
 /**
  * Elevated Rampart Foreground Layer — called by `renderer.js` AFTER ground/air
  * zombies and BEFORE the Hero & rampart defenders, establishing unmistakable 3D
- * vertical height above the street perimeter fence!
+ * concrete & titanium fortress elevation above the street perimeter fence!
  */
 export function drawRampartForeground(ctx, state, options) {
   if (!ctx || typeof ctx.fillRect !== 'function') return;
@@ -3044,22 +4650,34 @@ export function drawRampartForeground(ctx, state, options) {
     return;
   }
 
+  const damageTier = ratio <= 0.35 ? 2 : ratio <= 0.65 ? 1 : 0;
+  const hasArmor = wallSkills.has('reinforced_armor');
+
   ctx.save();
   try {
-    // 1. Street-level reinforced steel & plasma/electric perimeter fence rails
+    // 1. Street-level reinforced barricade & glowing plasma/electric perimeter fence
     drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced);
 
-    // 2. Steep foreshortened brutalist wall drop-off + deep overhanging parapet shadow
-    drawSteepFortressCliffFace(ctx, ratio, wallSkills, lighting, time, reduced);
+    // 2. Blit 2× Retina cached brutalist concrete fortress cliff face, 6 downward-tapering
+    //    buttresses, overhang AO shadow, parapet w/ Wall HP bezel, gunmetal command deck,
+    //    and foreground flanking rampart wing-bastions (`x < 34`, `x > 326`)!
+    const cachedRampart = typeof ctx.drawImage === 'function'
+      ? getCachedRampart(damageTier, hasArmor, lighting, hasBoss)
+      : null;
+    if (cachedRampart) {
+      ctx.drawImage(cachedRampart, 0, RAMPART_CACHE_TOP, W, H - RAMPART_CACHE_TOP);
+    } else {
+      renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss);
+    }
 
-    // 3. Glowing hexagonal Aegis Wall Immunity energy barrier + stack pips
+    // 3. Angled volumetric wall searchlight cones + drifting dust/rain motes over lower fence
+    drawRampartSearchlightPods(ctx, ratio, wallSkills, lighting, time, reduced);
+
+    // 4. Glowing hexagonal Aegis Wall Immunity barrier & stack pips
     drawAegisWallShield(ctx, immunity, shieldTimer, lighting, time, reduced);
 
-    // 4. Elevated beveled rampart parapet, firing embrasure & battle damage cracks
-    drawElevatedParapet(ctx, ratio, wallSkills, lighting, time, reduced, muzzleFlash);
-
-    // 5. High command deck, perspective steel plating, power conduits & Hero firing pad
-    drawElevatedCommandDeck(ctx, state, lighting, time, reduced, muzzleFlash);
+    // 5. Dynamic muzzle bounce, conduits, firing pad holo-rings, bastion strobes & damage smoke
+    drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, muzzleFlash);
   } finally {
     ctx.restore();
   }

@@ -23,10 +23,17 @@ import {
   roadEdgesAtWorldY,
   rgba,
 } from './camera3d.js';
+import {
+  valueNoise2D,
+  fbm2D,
+  drawGlowSprite,
+  drawWetStreak,
+} from './textures.js';
 
 const MAX_PARTICLES = 360;
 const MAX_FLOATERS = 64;
 const MAX_RINGS = 40;
+const MAX_DECALS = 48;
 const SCAN_LIMIT = 400;
 const INK = '#0a0f16';
 
@@ -397,22 +404,129 @@ function withAdditive(ctx, fn) {
   }
 }
 
-function drawWetSheen(ctx, sx, sy, rx, ry, colorA, colorB, alpha) {
+function drawWetSheen(ctx, sx, sy, rx, ry, colorA, colorB, alpha, time = 0, reduced = false) {
   if (!(alpha > 0.01)) return;
   const rX = safeR(rx, 2);
   const rY = safeR(ry, 1.5);
+  const reflH = Math.max(8, rY * 2.45);
+  // Vertically stretched, rain-rippled specular street streak (Cyberpunk 2077 wet asphalt)
+  drawWetStreak(ctx, sx, sy - rY * 0.12, rX * 1.15, reflH, colorA, alpha * 0.72, time, reduced);
   withAdditive(ctx, () => {
-    // Stretched vertical specular reflection shimmer along the wet asphalt road
-    const reflH = rY * 2.15;
-    const g = ctx.createLinearGradient(sx, sy - rY * 0.4, sx, sy + reflH);
-    g.addColorStop(0, rgba(colorA, alpha * 0.55));
-    g.addColorStop(0.45, rgba(colorB, alpha * 0.34));
+    const g = ctx.createLinearGradient(sx, sy - rY * 0.35, sx, sy + reflH * 0.95);
+    g.addColorStop(0, rgba(colorA, alpha * 0.34));
+    g.addColorStop(0.5, rgba(colorB, alpha * 0.22));
     g.addColorStop(1, rgba(colorB, 0));
     ctx.fillStyle = g;
     ctx.beginPath();
-    drawEllipse(ctx, sx, sy + reflH * 0.32, rX * 0.86, reflH * 0.72);
+    drawEllipse(ctx, sx, sy + reflH * 0.28, rX * 0.88, reflH * 0.56);
     ctx.fill();
   });
+}
+
+function drawAnamorphicFlare(ctx, sx, sy, halfLen, halfH, color, alpha, tintShift = '#64f4ff') {
+  if (!(alpha > 0.01) || !(halfLen > 2)) return;
+  const len = safeR(halfLen, 4);
+  const hh = safeR(halfH, 1.2);
+  withAdditive(ctx, () => {
+    // Wide subtle chromatic horizontal anamorphic streak
+    const outer = ctx.createLinearGradient(sx - len, sy, sx + len, sy);
+    outer.addColorStop(0, rgba(tintShift, 0));
+    outer.addColorStop(0.22, rgba(tintShift, alpha * 0.28));
+    outer.addColorStop(0.45, rgba(color, alpha * 0.68));
+    outer.addColorStop(0.5, rgba('#ffffff', alpha * 0.96));
+    outer.addColorStop(0.55, rgba(color, alpha * 0.68));
+    outer.addColorStop(0.78, rgba(tintShift, alpha * 0.28));
+    outer.addColorStop(1, rgba(tintShift, 0));
+    ctx.fillStyle = outer;
+    ctx.beginPath();
+    ctx.moveTo(sx - len, sy);
+    ctx.quadraticCurveTo(sx, sy - hh * 1.45, sx + len, sy);
+    ctx.quadraticCurveTo(sx, sy + hh * 1.45, sx - len, sy);
+    ctx.closePath();
+    ctx.fill();
+
+    // Tight razor-hot white optical filament core
+    const coreLen = len * 0.62;
+    const core = ctx.createLinearGradient(sx - coreLen, sy, sx + coreLen, sy);
+    core.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    core.addColorStop(0.35, rgba('#fff7dc', alpha * 0.72));
+    core.addColorStop(0.5, rgba('#ffffff', alpha));
+    core.addColorStop(0.65, rgba('#fff7dc', alpha * 0.72));
+    core.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.moveTo(sx - coreLen, sy);
+    ctx.quadraticCurveTo(sx, sy - hh * 0.45, sx + coreLen, sy);
+    ctx.quadraticCurveTo(sx, sy + hh * 0.45, sx - coreLen, sy);
+    ctx.closePath();
+    ctx.fill();
+  });
+}
+
+/**
+ * Draws an organic turbulent volumetric smoke plume with 100% feathered atmospheric
+ * edges (ZERO hard scalloped bubble outlines): dark brooding charcoal top + warm
+ * fire-backlit lower underside.
+ */
+function drawBacklitSmokePuff(ctx, sx, sy, rx, ry, smokeAlpha, litColor, litAlpha, seed = 1) {
+  if (!(smokeAlpha > 0.015)) return;
+  const rX = safeR(rx, 2.5);
+  const rY = safeR(ry, 2.0);
+  const aS = clamp(smokeAlpha, 0, 0.78);
+
+  // 3 asymmetric overlapping feathered sub-billows so smoke dissolves naturally into air
+  for (let i = 0; i < 3; i++) {
+    const ox = (rand01(seed + i * 19) - 0.5) * rX * 0.72;
+    const oy = (rand01(seed + i * 37) - 0.5) * rY * 0.55 - i * rY * 0.10;
+    const scale = i === 0 ? 1.0 : (0.68 + rand01(seed + i * 53) * 0.28);
+    const pr = safeR(Math.max(rX, rY) * scale, 2.5);
+    const px = sx + ox;
+    const py = sy + oy;
+    const subA = aS * (i === 0 ? 0.58 : 0.36);
+
+    const sg = ctx.createRadialGradient(px, py - pr * 0.12, pr * 0.05, px, py, pr);
+    sg.addColorStop(0.00, `rgba(18, 13, 20, ${subA.toFixed(3)})`);
+    sg.addColorStop(0.42, `rgba(14, 11, 18, ${(subA * 0.68).toFixed(3)})`);
+    sg.addColorStop(0.75, `rgba(12, 10, 16, ${(subA * 0.24).toFixed(3)})`);
+    sg.addColorStop(1.00, 'rgba(10, 9, 15, 0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    drawEllipse(ctx, px, py, rX * scale, rY * scale);
+    ctx.fill();
+  }
+
+  // Soft warm lower-belly fire backlighting (scattered upward through smoke base)
+  if (litAlpha > 0.02 && litColor) {
+    const la = clamp(litAlpha * 0.58, 0, 0.62);
+    const bx = sx + (rand01(seed + 71) - 0.5) * rX * 0.3;
+    const by = sy + rY * 0.32;
+    const lr = safeR(Math.max(rX * 0.85, rY * 0.75), 2);
+    const lg = ctx.createRadialGradient(bx, by, lr * 0.05, bx, by, lr);
+    lg.addColorStop(0.00, rgba(litColor, la));
+    lg.addColorStop(0.45, rgba(litColor, la * 0.42));
+    lg.addColorStop(1.00, rgba(litColor, 0));
+    ctx.fillStyle = lg;
+    ctx.beginPath();
+    drawEllipse(ctx, bx, by, rX * 0.86, rY * 0.58);
+    ctx.fill();
+  }
+}
+
+function traceNoiseEllipse(ctx, sx, sy, rx, ry, segments, amp, seed, phase = 0) {
+  const segs = Math.max(8, segments | 0);
+  const rX = safeR(rx, 1.5);
+  const rY = safeR(ry, 1);
+  ctx.beginPath();
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    const n = fbm2D(Math.cos(a) * 1.7 + phase, Math.sin(a) * 1.7 + (seed % 97) * 0.1, 2, seed);
+    const mod = 1 + (n - 0.5) * 2 * amp;
+    const px = sx + Math.cos(a) * rX * mod;
+    const py = sy + Math.sin(a) * rY * mod;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
 }
 
 function readTags(event) {
@@ -891,45 +1005,213 @@ function hazardRatio(h) {
   return m > 0 ? clamp(t / m, 0, 1) : 1;
 }
 
-function drawVolumetricFlame(ctx, sx, sy, w, h, sway, alpha, evolved) {
-  const fw = safeR(w, 1.2);
-  const fh = safeR(h, 3);
-  // Subtle dark smoke tip above flame
-  ctx.fillStyle = `rgba(18, 12, 20, ${(0.28 * alpha).toFixed(3)})`;
-  ctx.beginPath();
-  ctx.arc(sx + sway * 1.15, sy - fh * 1.08, fw * 0.65, 0, Math.PI * 2);
-  ctx.fill();
+/**
+ * Slender, jagged, wind-whipped asymmetric flame wisp (ZERO dome/candy-corn blobs, ZERO hard base edge!).
+ * Feathers cleanly from alpha 0 at its root through twisting S-curve mid-body to a razor-whipped tip.
+ */
+function drawOrganicFlameRibbon(ctx, sx, sy, w, h, time, reduced, evolved, alpha, seed) {
+  const fw = safeR(w * 0.62, 1.4);
+  const fh = safeR(h, 6);
+  const t = reduced ? 0 : time;
+  const phase = (seed % 997) * 0.17;
+  const wind = Math.sin(t * 7.8 + phase) * fw * 1.4 + (rand01(seed + 11) - 0.5) * fw * 2.2;
+  const curl = Math.cos(t * 11.4 + phase * 1.6) * fw * 1.8 - wind * 0.45;
+  const tipX = sx + wind * 0.95 + curl * 0.65;
+  const tipY = sy - fh;
+  const midX = sx + wind * 0.52;
+  const midY = sy - fh * 0.48;
+  const waist = fw * (0.48 + 0.14 * Math.sin(t * 15 + phase));
 
-  // Outer volumetric flame plume
-  const fg = ctx.createLinearGradient(sx, sy + 2, sx + sway, sy - fh);
+  // Feathered translucent S-ribbon (starts at alpha 0 at base so NO hard flat base seam!)
+  const fg = ctx.createLinearGradient(sx, sy + 2, tipX, tipY);
   if (evolved) {
-    fg.addColorStop(0, `rgba(255, 220, 110, ${(0.92 * alpha).toFixed(3)})`);
-    fg.addColorStop(0.42, `rgba(255, 84, 34, ${(0.88 * alpha).toFixed(3)})`);
-    fg.addColorStop(0.8, `rgba(224, 36, 152, ${(0.72 * alpha).toFixed(3)})`);
-    fg.addColorStop(1, 'rgba(138, 18, 92, 0)');
+    fg.addColorStop(0.00, 'rgba(255, 118, 42, 0)');
+    fg.addColorStop(0.18, `rgba(255, 152, 64, ${(0.68 * alpha).toFixed(3)})`);
+    fg.addColorStop(0.48, `rgba(232, 34, 128, ${(0.62 * alpha).toFixed(3)})`);
+    fg.addColorStop(0.80, `rgba(148, 14, 88, ${(0.34 * alpha).toFixed(3)})`);
+    fg.addColorStop(1.00, 'rgba(72, 6, 46, 0)');
   } else {
-    fg.addColorStop(0, `rgba(255, 240, 140, ${(0.94 * alpha).toFixed(3)})`);
-    fg.addColorStop(0.42, `rgba(255, 108, 28, ${(0.88 * alpha).toFixed(3)})`);
-    fg.addColorStop(0.82, `rgba(218, 34, 16, ${(0.68 * alpha).toFixed(3)})`);
-    fg.addColorStop(1, 'rgba(140, 16, 10, 0)');
+    fg.addColorStop(0.00, 'rgba(255, 134, 32, 0)');
+    fg.addColorStop(0.18, `rgba(255, 168, 48, ${(0.70 * alpha).toFixed(3)})`);
+    fg.addColorStop(0.50, `rgba(234, 62, 14, ${(0.64 * alpha).toFixed(3)})`);
+    fg.addColorStop(0.82, `rgba(152, 16, 8, ${(0.32 * alpha).toFixed(3)})`);
+    fg.addColorStop(1.00, 'rgba(64, 6, 6, 0)');
   }
-  ctx.fillStyle = fg;
-  ctx.beginPath();
-  ctx.moveTo(sx - fw, sy);
-  ctx.quadraticCurveTo(sx - fw * 1.05, sy - fh * 0.56, sx + sway, sy - fh);
-  ctx.quadraticCurveTo(sx + fw * 1.05, sy - fh * 0.56, sx + fw, sy);
-  ctx.quadraticCurveTo(sx, sy + fw * 0.4, sx - fw, sy);
-  ctx.closePath();
-  ctx.fill();
+  withAdditive(ctx, () => {
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.moveTo(sx - fw * 0.85, sy + 1);
+    ctx.bezierCurveTo(
+      sx - fw * 1.15 + wind * 0.25, sy - fh * 0.24,
+      midX - waist * 1.15, midY - fh * 0.12,
+      tipX, tipY,
+    );
+    ctx.bezierCurveTo(
+      midX + waist * 0.85 + curl * 0.25, midY + fh * 0.04,
+      sx + fw * 0.92 + wind * 0.15, sy - fh * 0.20,
+      sx + fw * 0.78, sy + 1,
+    );
+    ctx.closePath();
+    ctx.fill();
 
-  // Incandescent white-gold core
-  ctx.fillStyle = `rgba(255, 250, 210, ${(0.88 * alpha).toFixed(3)})`;
-  ctx.beginPath();
-  ctx.moveTo(sx - fw * 0.42, sy - 0.5);
-  ctx.quadraticCurveTo(sx - fw * 0.35, sy - fh * 0.38, sx + sway * 0.55, sy - fh * 0.58);
-  ctx.quadraticCurveTo(sx + fw * 0.35, sy - fh * 0.38, sx + fw * 0.42, sy - 0.5);
-  ctx.closePath();
-  ctx.fill();
+    // Fine asymmetric white-amber filament spine inside the lower-mid lick
+    const cg = ctx.createLinearGradient(sx, sy, midX + curl * 0.25, sy - fh * 0.62);
+    cg.addColorStop(0.00, 'rgba(255, 224, 128, 0)');
+    cg.addColorStop(0.28, `rgba(255, 236, 152, ${(0.46 * alpha).toFixed(3)})`);
+    cg.addColorStop(0.68, evolved
+      ? `rgba(255, 96, 132, ${(0.24 * alpha).toFixed(3)})`
+      : `rgba(255, 128, 32, ${(0.26 * alpha).toFixed(3)})`);
+    cg.addColorStop(1.00, 'rgba(255, 86, 18, 0)');
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.moveTo(sx - fw * 0.38, sy);
+    ctx.quadraticCurveTo(midX - waist * 0.35, midY, midX + curl * 0.28, sy - fh * 0.62);
+    ctx.quadraticCurveTo(midX + waist * 0.32, midY + fh * 0.06, sx + fw * 0.34, sy);
+    ctx.closePath();
+    ctx.fill();
+  });
+}
+
+/**
+ * Jagged, wind-whipped continuous turbulent flame sheet across `[x0 .. x1]`.
+ * - Bottom fades cleanly to alpha 0 (ZERO solid opaque butter-yellow bar!)
+ * - Sharp jagged wind-sheared crests plunging into deep dark valleys (ZERO smooth domes!)
+ */
+function drawTurbulentFlameCurtain(ctx, x0, x1, baseSy, baseDrop, maxH, sc, time, reduced, evolved, alpha, seed, layer) {
+  const span = x1 - x0;
+  if (!(span > 4) || !(alpha > 0.01)) return;
+  const t = reduced ? 0 : time;
+  const segs = clamp(Math.round(span / (3.4 * Math.max(0.65, sc))), 36, 78);
+  const peaks = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs;
+    const edgeEnv = Math.sin(clamp(u, 0, 1) * Math.PI);
+    const env = Math.pow(edgeEnv, 0.42);
+
+    // High-contrast ridged flame noise: deep valleys (0.04) -> fluid leaping crests (1.42)!
+    const nx = u * (8.5 + layer * 3.0) + layer * 4.7;
+    const ny = -t * (3.2 + layer * 0.9) + seed * 0.019;
+    const rawFbm = fbm2D(nx, ny, 3, seed + layer * 131);
+    const ridged = 1 - Math.abs(rawFbm * 2 - 1);
+    const fbmPeak = Math.pow(clamp((ridged - 0.34) / 0.64, 0, 1), 1.45);
+    const lick1 = Math.pow(Math.max(0, Math.sin(u * 27.0 + t * 8.6 + layer * 2.3 + (seed % 19))), 2.2);
+    const lick2 = Math.pow(Math.max(0, Math.sin(u * 49.0 - t * 14.2 + layer * 3.9 + (seed % 31))), 2.6);
+    const cluster = 0.44 + 0.56 * (0.5 + 0.5 * Math.sin(u * 10.5 - t * 3.8 + layer * 1.7));
+    const energy = clamp((fbmPeak * 0.62 + lick1 * 0.46 + lick2 * 0.34) * cluster, 0.03, 1.38);
+
+    const h = maxH * (0.04 + energy * 1.08) * env;
+    const windShear = (
+      (2.4 + energy * 6.8) * Math.sin(t * 5.4 + u * 9.5 + layer * 1.8)
+      + (valueNoise2D(u * 12.0, -t * 4.2 + layer, seed + 59) - 0.42) * 11.0 * energy
+    ) * sc;
+
+    const bx = x0 + span * u;
+    const by = baseSy + Math.sin(u * Math.PI) * baseDrop * 0.25 + (valueNoise2D(u * 9, layer, seed + 17) - 0.5) * 3.0 * sc;
+    peaks.push({ bx, by, tx: bx + windShear, ty: by - h, h, energy, env });
+  }
+
+  const paintCurtain = () => {
+    const grad = ctx.createLinearGradient(0, baseSy + baseDrop * 0.6, 0, baseSy - maxH * 1.38);
+    if (layer === 0) {
+      if (evolved) {
+        grad.addColorStop(0.00, 'rgba(136, 14, 68, 0)');
+        grad.addColorStop(0.14, `rgba(218, 36, 114, ${(0.72 * alpha).toFixed(3)})`);
+        grad.addColorStop(0.44, `rgba(244, 62, 42, ${(0.64 * alpha).toFixed(3)})`);
+        grad.addColorStop(0.76, `rgba(156, 16, 88, ${(0.34 * alpha).toFixed(3)})`);
+        grad.addColorStop(1.00, 'rgba(64, 6, 38, 0)');
+      } else {
+        grad.addColorStop(0.00, 'rgba(128, 16, 8, 0)');
+        grad.addColorStop(0.14, `rgba(222, 54, 14, ${(0.74 * alpha).toFixed(3)})`);
+        grad.addColorStop(0.46, `rgba(248, 92, 18, ${(0.64 * alpha).toFixed(3)})`);
+        grad.addColorStop(0.78, `rgba(148, 18, 8, ${(0.32 * alpha).toFixed(3)})`);
+        grad.addColorStop(1.00, 'rgba(54, 6, 6, 0)');
+      }
+    } else if (layer === 1) {
+      if (evolved) {
+        grad.addColorStop(0.00, 'rgba(255, 86, 42, 0)');
+        grad.addColorStop(0.18, `rgba(255, 144, 68, ${(0.56 * alpha).toFixed(3)})`);
+        grad.addColorStop(0.48, `rgba(255, 68, 134, ${(0.44 * alpha).toFixed(3)})`);
+        grad.addColorStop(0.80, `rgba(196, 22, 118, ${(0.18 * alpha).toFixed(3)})`);
+        grad.addColorStop(1.00, 'rgba(130, 12, 76, 0)');
+      } else {
+        grad.addColorStop(0.00, 'rgba(255, 96, 18, 0)');
+        grad.addColorStop(0.18, `rgba(255, 168, 44, ${(0.56 * alpha).toFixed(3)})`);
+        grad.addColorStop(0.48, `rgba(255, 98, 20, ${(0.42 * alpha).toFixed(3)})`);
+        grad.addColorStop(0.80, `rgba(198, 28, 10, ${(0.18 * alpha).toFixed(3)})`);
+        grad.addColorStop(1.00, 'rgba(120, 12, 6, 0)');
+      }
+    } else {
+      grad.addColorStop(0.00, 'rgba(255, 198, 72, 0)');
+      grad.addColorStop(0.24, `rgba(255, 242, 164, ${(0.52 * alpha).toFixed(3)})`);
+      grad.addColorStop(0.58, `rgba(255, 162, 46, ${(0.28 * alpha).toFixed(3)})`);
+      grad.addColorStop(1.00, 'rgba(255, 86, 18, 0)');
+    }
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(peaks[0].bx, peaks[0].by + baseDrop * 0.35);
+    ctx.lineTo(peaks[0].tx, peaks[0].ty);
+    // Fine high-density midpoint spline preserves jagged flame tips while smoothing straight mountain facets!
+    for (let i = 1; i < peaks.length - 1; i++) {
+      const mx = (peaks[i].tx + peaks[i + 1].tx) * 0.5;
+      const my = (peaks[i].ty + peaks[i + 1].ty) * 0.5;
+      ctx.quadraticCurveTo(peaks[i].tx, peaks[i].ty, mx, my);
+    }
+    const last = peaks[peaks.length - 1];
+    ctx.lineTo(last.tx, last.ty);
+    ctx.lineTo(last.bx, last.by + baseDrop * 0.35);
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  if (layer >= 1) {
+    withAdditive(ctx, paintCurtain);
+  } else {
+    paintCurtain();
+  }
+  return peaks;
+}
+
+/**
+ * Glowing fractured magma cracks embedded in charred asphalt.
+ */
+function drawMagmaCracks(ctx, cx, cy, rx, ry, count, sc, atten, evolved, seed, flicker) {
+  withAdditive(ctx, () => {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let c = 0; c < count; c++) {
+      const h = mix(seed + c * 83);
+      const a0 = ((h & 255) / 255) * Math.PI * 2;
+      const startD = (((h >>> 8) & 127) / 127) * 0.25;
+      const endD = 0.56 + (((h >>> 16) & 127) / 127) * 0.38;
+      const steps = 6;
+      const pts = [];
+      for (let s = 0; s <= steps; s++) {
+        const f = s / steps;
+        const d = startD + (endD - startD) * f;
+        const bend = (rand01(seed + c * 31 + s * 17) - 0.5) * 0.52 * f;
+        pts.push({
+          x: cx + Math.cos(a0 + bend) * rx * d,
+          y: cy + Math.sin(a0 + bend) * ry * d,
+        });
+      }
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let s = 1; s < pts.length; s++) ctx.lineTo(pts[s].x, pts[s].y);
+      ctx.strokeStyle = evolved
+        ? `rgba(232, 42, 134, ${(0.46 * atten * flicker).toFixed(3)})`
+        : `rgba(242, 72, 16, ${(0.52 * atten * flicker).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.5, 2.8 * sc);
+      ctx.stroke();
+
+      ctx.strokeStyle = evolved
+        ? `rgba(255, 198, 224, ${(0.54 * atten * flicker).toFixed(3)})`
+        : `rgba(255, 212, 114, ${(0.58 * atten * flicker).toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.6, 0.9 * sc);
+      ctx.stroke();
+    }
+  });
 }
 
 function drawFirePool3D(ctx, wx, wy, r, fadeAmt, evolved, time, reduced, seed) {
@@ -937,99 +1219,124 @@ function drawFirePool3D(ctx, wx, wy, r, fadeAmt, evolved, time, reduced, seed) {
   const rx = safeR(sp.rx, 4);
   const ry = safeR(sp.ry, 2.2);
   const sc = sp.scale;
-  const atten = fadeAmt * (1 - sp.fog * 0.25);
-  const flicker = reduced ? 0.92 : (0.84 + 0.16 * Math.sin(time * 14 + seed));
+  const atten = fadeAmt * (1 - sp.fog * 0.22);
+  const t = reduced ? 0 : time;
+  const flicker = reduced ? 0.92 : (0.84 + 0.16 * Math.sin(t * 15 + seed));
 
-  // 1. Charred asphalt soot footprint
-  ctx.fillStyle = `rgba(8, 5, 10, ${(0.56 * atten).toFixed(3)})`;
-  ctx.beginPath();
-  drawEllipse(ctx, sp.sx, sp.sy + 1.5 * sc, rx * 1.12, ry * 1.12);
+  // 1. Irregular noise-warped charred asphalt crater & dark soot bed (kept visible!)
+  traceNoiseEllipse(ctx, sp.sx, sp.sy + 1.2 * sc, rx * 1.18, ry * 1.18, 18, 0.20, seed + 5);
+  const soot = ctx.createRadialGradient(sp.sx, sp.sy, rx * 0.10, sp.sx, sp.sy, rx * 1.22);
+  soot.addColorStop(0.00, `rgba(8, 4, 6, ${(0.86 * atten).toFixed(3)})`);
+  soot.addColorStop(0.68, `rgba(12, 7, 10, ${(0.62 * atten).toFixed(3)})`);
+  soot.addColorStop(1.00, 'rgba(8, 5, 10, 0)');
+  ctx.fillStyle = soot;
   ctx.fill();
 
-  // 2. Wet-asphalt specular heat reflection streaking down the boulevard
-  drawWetSheen(
-    ctx,
-    sp.sx,
-    sp.sy,
-    rx * 1.08,
-    ry * 1.05,
-    evolved ? '#ff52b8' : '#ff8a2b',
-    evolved ? '#b82078' : '#d63210',
-    0.52 * atten * flicker,
-  );
+  // 2. Wet-asphalt vertical fire reflection streaks spilling down the wet street
+  const streakCol = evolved ? '#ff46a6' : '#ff7c24';
+  drawWetStreak(ctx, sp.sx, sp.sy - ry * 0.1, rx * 1.08, ry * 2.7, streakCol, 0.48 * atten * flicker, t, reduced);
+  drawWetStreak(ctx, sp.sx - rx * 0.42, sp.sy + ry * 0.05, rx * 0.48, ry * 2.1, '#ffb642', 0.28 * atten * flicker, t + 0.7, reduced);
+  drawWetStreak(ctx, sp.sx + rx * 0.44, sp.sy + ry * 0.05, rx * 0.48, ry * 2.1, streakCol, 0.28 * atten * flicker, t + 1.4, reduced);
 
-  // 3. Perspective-projected glowing magma/fuel pool
+  // 3. Controlled molten bed glow + crisp glowing magma fractures (charred asphalt breathes!)
   withAdditive(ctx, () => {
-    const pool = ctx.createRadialGradient(sp.sx, sp.sy, rx * 0.06, sp.sx, sp.sy, rx);
+    const pool = ctx.createRadialGradient(sp.sx, sp.sy, rx * 0.04, sp.sx, sp.sy, rx * 0.96);
     if (evolved) {
-      pool.addColorStop(0, `rgba(255, 248, 175, ${(0.68 * atten * flicker).toFixed(3)})`);
-      pool.addColorStop(0.38, `rgba(255, 108, 38, ${(0.52 * atten * flicker).toFixed(3)})`);
-      pool.addColorStop(0.74, `rgba(218, 42, 148, ${(0.36 * atten).toFixed(3)})`);
-      pool.addColorStop(1, 'rgba(140, 14, 62, 0)');
+      pool.addColorStop(0.00, `rgba(255, 224, 134, ${(0.44 * atten * flicker).toFixed(3)})`);
+      pool.addColorStop(0.42, `rgba(255, 86, 36, ${(0.34 * atten * flicker).toFixed(3)})`);
+      pool.addColorStop(0.78, `rgba(218, 34, 144, ${(0.22 * atten).toFixed(3)})`);
+      pool.addColorStop(1.00, 'rgba(120, 12, 62, 0)');
     } else {
-      pool.addColorStop(0, `rgba(255, 236, 128, ${(0.62 * atten * flicker).toFixed(3)})`);
-      pool.addColorStop(0.45, `rgba(255, 98, 24, ${(0.48 * atten * flicker).toFixed(3)})`);
-      pool.addColorStop(0.82, `rgba(204, 34, 14, ${(0.28 * atten).toFixed(3)})`);
-      pool.addColorStop(1, 'rgba(160, 18, 8, 0)');
+      pool.addColorStop(0.00, `rgba(255, 214, 108, ${(0.42 * atten * flicker).toFixed(3)})`);
+      pool.addColorStop(0.45, `rgba(248, 86, 20, ${(0.32 * atten * flicker).toFixed(3)})`);
+      pool.addColorStop(0.82, `rgba(186, 26, 10, ${(0.18 * atten).toFixed(3)})`);
+      pool.addColorStop(1.00, 'rgba(120, 12, 8, 0)');
     }
     ctx.fillStyle = pool;
-    ctx.beginPath();
-    drawEllipse(ctx, sp.sx, sp.sy, rx, ry);
+    traceNoiseEllipse(ctx, sp.sx, sp.sy, rx * 0.96, ry * 0.96, 16, 0.16, seed + 19);
     ctx.fill();
   });
+  drawMagmaCracks(ctx, sp.sx, sp.sy, rx * 0.92, ry * 0.92, 7, sc, atten, evolved, seed + 37, flicker);
 
-  // Glowing tactical ember perimeter + molten cracks
-  ctx.strokeStyle = evolved
-    ? `rgba(255, 168, 224, ${(0.76 * atten).toFixed(3)})`
-    : `rgba(255, 178, 72, ${(0.70 * atten).toFixed(3)})`;
-  ctx.lineWidth = Math.max(0.9, 1.5 * sc);
-  ctx.setLineDash?.([5 * sc, 3.5 * sc]);
-  ctx.beginPath();
-  drawEllipse(ctx, sp.sx, sp.sy, rx * 0.96, ry * 0.96);
-  ctx.stroke();
-  ctx.setLineDash?.([]);
-
-  // 4. Volumetric 3D vertical flames anchored across the projected ellipse
-  const flameCount = Math.min(14, Math.max(6, Math.round(r / 5.5)));
-  const tongues = [];
-  for (let k = 0; k < flameCount; k++) {
-    const h = mix(seed + k * 41);
-    const ang = ((h & 255) / 255) * Math.PI * 2;
-    const dist = Math.sqrt((((h >>> 8) & 255) / 255)) * 0.78;
-    const fx = sp.sx + Math.cos(ang) * rx * dist;
-    const fy = sp.sy + Math.sin(ang) * ry * dist;
-    tongues.push({ fx, fy, h, k });
-  }
-  // Sort back-to-front in screen Y so closer flames overlap farther ones
-  tongues.sort((a, b) => a.fy - b.fy);
-
-  for (let i = 0; i < tongues.length; i++) {
-    const { fx, fy, h, k } = tongues[i];
-    const sway = reduced ? 0 : Math.sin(time * 13 + k * 1.9 + seed) * 3.0 * sc;
-    const fh = (12 + (h % 9)) * sc * (reduced ? 0.9 : 0.78 + 0.30 * Math.sin(time * 16 + k * 2.5));
-    const fw = (4.2 + (h % 3) * 1.2) * sc;
-    drawVolumetricFlame(ctx, fx, fy, fw, fh, sway, atten, evolved);
+  // 4. Rich billowing backlit dark-charcoal smoke plumes rising behind & above the pool
+  const smokeCount = Math.min(8, Math.max(5, Math.round(r / 10)));
+  for (let k = 0; k < smokeCount; k++) {
+    const h = mix(seed + k * 79);
+    const phase = reduced ? (k / smokeCount) : ((t * (0.44 + (h % 4) * 0.11) + (h & 255) / 255) % 1);
+    const ox = ((rand01(seed + k * 23) - 0.5) * 1.35 * rx) + Math.sin(t * 2.5 + k * 1.7) * 6 * sc;
+    const oy = ((rand01(seed + k * 41) - 0.5) * 0.85 * ry) - (12 + phase * 38) * sc;
+    const sr = (9 + (h % 5) * 2.8 + phase * 11) * sc;
+    const sa = Math.sin(phase * Math.PI) * 0.68 * atten;
+    drawBacklitSmokePuff(ctx, sp.sx + ox, sp.sy + oy, sr * 1.24, sr * 0.90, sa, evolved ? '#ff4a98' : '#ff7e24', sa * 0.54 * (1 - phase * 0.55), seed + k * 17);
   }
 
-  // 5. Buoyant rising molten embers
+  // 5. Slender jagged wind-whipped turbulent flame sheets + asymmetric twisting S-wisps
+  drawTurbulentFlameCurtain(
+    ctx,
+    sp.sx - rx * 0.82,
+    sp.sx + rx * 0.82,
+    sp.sy - ry * 0.08,
+    ry * 0.24,
+    (22 + r * 0.24) * sc,
+    sc,
+    t,
+    reduced,
+    evolved,
+    atten * 0.92,
+    seed + 101,
+    0,
+  );
+  drawTurbulentFlameCurtain(
+    ctx,
+    sp.sx - rx * 0.70,
+    sp.sx + rx * 0.70,
+    sp.sy + ry * 0.12,
+    ry * 0.20,
+    (18 + r * 0.20) * sc,
+    sc,
+    t + 0.35,
+    reduced,
+    evolved,
+    atten * 0.86,
+    seed + 211,
+    1,
+  );
+
+  // Slender twisting S-curve flame wisps whipping upward from burning fractures
+  const ribCount = Math.min(9, Math.max(5, Math.round(r / 9)));
+  for (let k = 0; k < ribCount; k++) {
+    const h = mix(seed + k * 61);
+    const fx = sp.sx + (rand01(seed + k * 31) - 0.5) * rx * 1.24;
+    const fy = sp.sy + (rand01(seed + k * 47) - 0.5) * ry * 0.78;
+    const fh = (14 + (h % 18)) * sc * (reduced ? 0.92 : 0.72 + 0.36 * Math.sin(t * 14 + k * 2.3 + seed));
+    const fw = (3.6 + (h % 3) * 1.1) * sc;
+    drawOrganicFlameRibbon(ctx, fx, fy, fw, fh, t, reduced, evolved, atten * 0.84, seed + k * 97);
+  }
+
+  // 6. Subtle optical bloom over hot core + drifting glowing embers
+  drawGlowSprite(ctx, sp.sx, sp.sy - 6 * sc, rx * 0.82, evolved ? '#ff44a2' : '#ff721c', 0.26 * atten * flicker);
+
   if (!reduced) {
-    withAdditive(ctx, () => {
-      for (let k = 0; k < 6; k++) {
-        const h = mix(seed + k * 97);
-        const phase = ((time * (0.9 + (h % 5) * 0.22) + (h & 255) / 255) % 1);
-        const ang = (((h >>> 8) & 255) / 255) * Math.PI * 2;
-        const dist = (((h >>> 16) & 255) / 255) * 0.75;
-        const ex = sp.sx + Math.cos(ang) * rx * dist + Math.sin(time * 7 + k) * 3 * sc;
-        const ey = sp.sy + Math.sin(ang) * ry * dist - phase * 34 * sc;
-        const ea = Math.sin(phase * Math.PI) * atten;
-        ctx.fillStyle = evolved && k % 2 === 0
-          ? `rgba(255, 130, 232, ${ea.toFixed(3)})`
-          : `rgba(255, 224, 118, ${ea.toFixed(3)})`;
+    const embers = Math.min(12, Math.max(6, Math.round(r / 6.5)));
+    for (let k = 0; k < embers; k++) {
+      const h = mix(seed + k * 103);
+      const phase = ((t * (0.78 + (h % 5) * 0.2) + (h & 255) / 255) % 1);
+      const ang = (((h >>> 8) & 255) / 255) * Math.PI * 2;
+      const dist = (((h >>> 16) & 255) / 255) * 0.82;
+      const swirl = Math.sin(t * 6.5 + k * 1.9 + phase * 6) * (4.5 + phase * 5) * sc;
+      const ex = sp.sx + Math.cos(ang) * rx * dist + swirl;
+      const ey = sp.sy + Math.sin(ang) * ry * dist - phase * 44 * sc;
+      const ea = Math.sin(phase * Math.PI) * atten;
+      if (ea <= 0.04) continue;
+      const col = evolved && k % 3 === 0 ? '#ff64cc' : (k % 2 === 0 ? '#ffcf54' : '#ff7c28');
+      drawGlowSprite(ctx, ex, ey, Math.max(2.4, 4.8 * sc * (1 - phase * 0.35)), col, ea * 0.85);
+      withAdditive(ctx, () => {
+        ctx.fillStyle = `rgba(255, 252, 224, ${ea.toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(ex, ey, Math.max(0.8, 1.8 * sc * (1 - phase * 0.45)), 0, Math.PI * 2);
+        ctx.arc(ex, ey, Math.max(0.7, 1.3 * sc * (1 - phase * 0.4)), 0, Math.PI * 2);
         ctx.fill();
-      }
-    });
+      });
+    }
   }
 }
 
@@ -1040,58 +1347,233 @@ function drawWallFireMoat3D(ctx, h, fadeAmt, time, reduced) {
   const wyBot = clamp(my + mh * 0.45, wyTop + 8, ARENA.fenceY);
   const topEdge = roadEdgesAtWorldY(wyTop);
   const botEdge = roadEdgesAtWorldY(wyBot);
-  const flick = reduced ? 0.92 : (0.82 + 0.18 * Math.sin(time * 16));
-  const padTop = topEdge.width * 0.04;
-  const padBot = botEdge.width * 0.04;
+  const sc = (topEdge.scale + botEdge.scale) * 0.5;
+  const evolved = h.evolved === true;
+  const seed = hashString(String(h.id || 'wall_fire_moat'));
+  const t = reduced ? 0 : time;
+  const flick = reduced ? 0.92 : (0.84 + 0.16 * Math.sin(t * 16.5));
+  const padTop = topEdge.width * 0.032;
+  const padBot = botEdge.width * 0.028;
 
-  const trap = [
-    { sx: topEdge.left + padTop, sy: topEdge.sy },
-    { sx: topEdge.right - padTop, sy: topEdge.sy },
-    { sx: botEdge.right - padBot, sy: botEdge.sy },
-    { sx: botEdge.left + padBot, sy: botEdge.sy },
-  ];
+  const topL = topEdge.left + padTop;
+  const topR = topEdge.right - padTop;
+  const botL = botEdge.left + padBot;
+  const botR = botEdge.right - padBot;
+  const midSy = (topEdge.sy + botEdge.sy) * 0.5;
+  const trenchH = Math.max(8, botEdge.sy - topEdge.sy);
 
-  // Scorched trench base in perspective
-  ctx.fillStyle = `rgba(14, 6, 8, ${(0.62 * fadeAmt).toFixed(3)})`;
-  polyPath(ctx, trap);
+  // 1. Wet-road vertical fire reflection streaks illuminating the wet street AHEAD of the fire moat!
+  const streakCount = 12;
+  for (let k = 0; k < streakCount; k++) {
+    const u = (k + 0.35 + (rand01(seed + k * 37) - 0.5) * 0.35) / streakCount;
+    const sxAhead = topL + (topR - topL) * u;
+    const sw = (14 + (k % 3) * 7) * sc;
+    const sh = (34 + (k % 4) * 9) * sc;
+    const col = evolved && k % 3 === 0 ? '#ff3c9c' : (k % 2 === 0 ? '#ff7c22' : '#ffad36');
+    drawWetStreak(ctx, sxAhead, topEdge.sy - sh * 0.85, sw, sh, col, (0.34 + (k % 2) * 0.10) * fadeAmt * flick, t + k * 0.31, reduced);
+    const sxBot = botL + (botR - botL) * u;
+    drawWetStreak(ctx, sxBot, botEdge.sy - 4 * sc, sw * 0.85, 16 * sc, col, 0.30 * fadeAmt * flick, t + k * 0.23, reduced);
+  }
+
+  // 2. Deep dark charred asphalt & scorched soot trench bed (clearly visible under flames!)
+  const edgePts = 24;
+  ctx.beginPath();
+  for (let i = 0; i <= edgePts; i++) {
+    const u = i / edgePts;
+    const x = topL + (topR - topL) * u;
+    const j = (valueNoise2D(u * 10.5, 1.3, seed + 11) - 0.5) * 11.0 * sc;
+    if (i === 0) ctx.moveTo(x - 4 * sc, topEdge.sy + j);
+    else ctx.lineTo(x, topEdge.sy + j);
+  }
+  for (let i = edgePts; i >= 0; i--) {
+    const u = i / edgePts;
+    const x = botL + (botR - botL) * u;
+    const j = (valueNoise2D(u * 10.5, 4.7, seed + 29) - 0.5) * 8.5 * sc;
+    ctx.lineTo(x, botEdge.sy + 3 * sc + j);
+  }
+  ctx.closePath();
+  const bedGrad = ctx.createLinearGradient(0, topEdge.sy - 6, 0, botEdge.sy + 8);
+  bedGrad.addColorStop(0.00, `rgba(9, 4, 6, ${(0.24 * fadeAmt).toFixed(3)})`);
+  bedGrad.addColorStop(0.22, `rgba(11, 5, 7, ${(0.90 * fadeAmt).toFixed(3)})`);
+  bedGrad.addColorStop(0.78, `rgba(10, 4, 7, ${(0.92 * fadeAmt).toFixed(3)})`);
+  bedGrad.addColorStop(1.00, `rgba(7, 4, 6, ${(0.38 * fadeAmt).toFixed(3)})`);
+  ctx.fillStyle = bedGrad;
   ctx.fill();
 
-  // Additive blazing magma channel across road width
+  // 3. Breathing glowing magma veins & localized hot pockets inside the dark charred trench (ZERO solid butter-yellow bar!)
   withAdditive(ctx, () => {
-    const grad = ctx.createLinearGradient(0, topEdge.sy - 8, 0, botEdge.sy + 6);
-    grad.addColorStop(0, 'rgba(255, 78, 22, 0)');
-    grad.addColorStop(0.28, `rgba(255, 92, 24, ${(0.62 * fadeAmt * flick).toFixed(3)})`);
-    grad.addColorStop(0.68, `rgba(255, 198, 66, ${(0.82 * fadeAmt * flick).toFixed(3)})`);
-    grad.addColorStop(1, `rgba(255, 106, 26, ${(0.45 * fadeAmt * flick).toFixed(3)})`);
-    ctx.fillStyle = grad;
-    polyPath(ctx, trap);
+    // Restrained ember-red underglow so dark charred asphalt crust stays legible!
+    const magma = ctx.createLinearGradient(0, topEdge.sy - 4, 0, botEdge.sy + 4);
+    magma.addColorStop(0.00, 'rgba(150, 18, 8, 0)');
+    magma.addColorStop(0.28, evolved
+      ? `rgba(186, 22, 108, ${(0.28 * fadeAmt * flick).toFixed(3)})`
+      : `rgba(196, 42, 10, ${(0.30 * fadeAmt * flick).toFixed(3)})`);
+    magma.addColorStop(0.58, evolved
+      ? `rgba(232, 62, 118, ${(0.34 * fadeAmt * flick).toFixed(3)})`
+      : `rgba(238, 96, 18, ${(0.36 * fadeAmt * flick).toFixed(3)})`);
+    magma.addColorStop(0.86, `rgba(164, 28, 10, ${(0.20 * fadeAmt * flick).toFixed(3)})`);
+    magma.addColorStop(1.00, 'rgba(120, 14, 6, 0)');
+    ctx.fillStyle = magma;
     ctx.fill();
 
-    // Glowing heat rim along both edges of the trench
-    ctx.strokeStyle = `rgba(255, 224, 118, ${(0.86 * fadeAmt * flick).toFixed(3)})`;
-    ctx.lineWidth = 2.0;
-    ctx.beginPath();
-    ctx.moveTo(trap[0].sx, trap[0].sy);
-    ctx.lineTo(trap[1].sx, trap[1].sy);
-    ctx.moveTo(trap[3].sx, trap[3].sy);
-    ctx.lineTo(trap[2].sx, trap[2].sy);
-    ctx.stroke();
+    // Irregular localized glowing magma vents & multi-segment organic basalt fissures across the charred floor!
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let c = 0; c < 11; c++) {
+      const u0 = (c + 0.08 + rand01(seed + c * 31) * 0.20) / 11;
+      const uEnd = Math.min(0.97, u0 + 0.07 + rand01(seed + c * 53) * 0.08);
+      const xStart = botL + (botR - botL) * u0;
+      const xEnd = botL + (botR - botL) * uEnd;
+      const yBase = topEdge.sy + trenchH * (0.28 + rand01(seed + c * 71) * 0.46);
+      const midX = (xStart + xEnd) * 0.5;
+
+      // Soft localized vent ember glow pool
+      const ventR = safeR((12 + (c % 3) * 5.5) * sc, 6);
+      const vg = ctx.createRadialGradient(midX, yBase, 1, midX, yBase, ventR);
+      vg.addColorStop(0.00, evolved ? `rgba(255, 168, 128, ${(0.42 * fadeAmt * flick).toFixed(3)})` : `rgba(255, 188, 76, ${(0.44 * fadeAmt * flick).toFixed(3)})`);
+      vg.addColorStop(0.45, evolved ? `rgba(218, 32, 118, ${(0.24 * fadeAmt).toFixed(3)})` : `rgba(232, 64, 14, ${(0.26 * fadeAmt).toFixed(3)})`);
+      vg.addColorStop(1.00, 'rgba(150, 18, 8, 0)');
+      ctx.fillStyle = vg;
+      ctx.beginPath();
+      drawEllipse(ctx, midX, yBase, ventR * 1.2, ventR * 0.46);
+      ctx.fill();
+
+      // Organic 5-segment jagged volcanic basalt crack
+      ctx.beginPath();
+      const segN = 5;
+      for (let s = 0; s <= segN; s++) {
+        const f = s / segN;
+        const jx = (s === 0 || s === segN) ? 0 : (rand01(seed + c * 41 + s * 19) - 0.5) * 6.5 * sc;
+        const jy = (rand01(seed + c * 67 + s * 29) - 0.5) * trenchH * 0.36;
+        const px = xStart + (xEnd - xStart) * f + jx;
+        const py = clamp(yBase + jy, topEdge.sy + 3 * sc, botEdge.sy - 2 * sc);
+        if (s === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = evolved
+        ? `rgba(232, 42, 132, ${(0.52 * fadeAmt * flick).toFixed(3)})`
+        : `rgba(238, 72, 16, ${(0.56 * fadeAmt * flick).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.6, 3.0 * sc);
+      ctx.stroke();
+
+      ctx.strokeStyle = evolved
+        ? `rgba(255, 188, 218, ${(0.54 * fadeAmt * flick).toFixed(3)})`
+        : `rgba(255, 208, 104, ${(0.58 * fadeAmt * flick).toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.6, 0.9 * sc);
+      ctx.stroke();
+    }
   });
 
-  // Twin staggered rows of 3D volumetric flames across the full rampart moat
-  const midY = (wyTop + wyBot) * 0.5;
-  for (let row = 0; row < 2; row++) {
-    const wy = row === 0 ? wyTop + (wyBot - wyTop) * 0.3 : midY + (wyBot - wyTop) * 0.25;
-    const count = row === 0 ? 14 : 16;
-    for (let i = 0; i < count; i++) {
-      const frac = (i + 0.5) / count;
-      const wx = 18 + frac * (ARENA.width - 36);
-      const p = projectPoint(wx, wy, 0);
-      const sway = reduced ? 0 : Math.sin(time * 14 + i * 1.4 + row * 3) * 3.2 * p.scale;
-      const fh = (14 + ((i * 7 + row * 5) % 8)) * p.scale * (reduced ? 0.9 : 0.8 + 0.26 * Math.sin(time * 18 + i * 2.1));
-      const fw = (5.2 + (i % 3) * 0.9) * p.scale;
-      drawVolumetricFlame(ctx, p.sx, p.sy, fw, fh, sway, fadeAmt * 0.95, h.evolved === true);
-    }
+  // 4. Heavy billowing dark backlit charcoal smoke plumes rising thickly above the flames!
+  const smokePlumes = 16;
+  for (let k = 0; k < smokePlumes; k++) {
+    const hVal = mix(seed + k * 113);
+    const phase = reduced ? ((k * 0.27) % 1) : ((t * (0.36 + (hVal % 4) * 0.09) + (hVal & 255) / 255) % 1);
+    const u = ((k + 0.5) / smokePlumes) + (rand01(seed + k * 41) - 0.5) * 0.09;
+    const baseX = topL + (topR - topL) * clamp(u, 0.04, 0.96);
+    const driftX = Math.sin(t * 2.0 + k * 1.4) * (8 + phase * 10) * sc;
+    const sy = topEdge.sy + trenchH * 0.14 - (12 + phase * 48) * sc;
+    const sr = (16 + (hVal % 6) * 3.2 + phase * 14) * sc;
+    const sa = Math.sin(phase * Math.PI) * 0.72 * fadeAmt;
+    drawBacklitSmokePuff(
+      ctx,
+      baseX + driftX,
+      sy,
+      sr * 1.38,
+      sr * 0.92,
+      sa,
+      evolved ? '#ff469c' : '#ff7e22',
+      sa * 0.58 * (1 - phase * 0.56),
+      seed + k * 23,
+    );
+  }
+
+  // 5. Slender Jagged Wind-Whipped Flame Sheets (bottom-feathered so charred bed & fissures show through!)
+  drawTurbulentFlameCurtain(
+    ctx,
+    topL - 3 * sc,
+    topR + 3 * sc,
+    topEdge.sy + trenchH * 0.36,
+    trenchH * 0.30,
+    38 * sc,
+    sc,
+    t,
+    reduced,
+    evolved,
+    fadeAmt * 0.94,
+    seed + 401,
+    0,
+  );
+  drawTurbulentFlameCurtain(
+    ctx,
+    (topL + botL) * 0.5 - 2 * sc,
+    (topR + botR) * 0.5 + 2 * sc,
+    midSy + trenchH * 0.14,
+    trenchH * 0.26,
+    30 * sc,
+    sc,
+    t + 0.42,
+    reduced,
+    evolved,
+    fadeAmt * 0.90,
+    seed + 613,
+    1,
+  );
+  drawTurbulentFlameCurtain(
+    ctx,
+    botL + 4 * sc,
+    botR - 4 * sc,
+    botEdge.sy - trenchH * 0.20,
+    trenchH * 0.18,
+    17 * sc,
+    sc,
+    t + 0.88,
+    reduced,
+    evolved,
+    fadeAmt * 0.82,
+    seed + 827,
+    2,
+  );
+
+  // Slender asymmetric wind-whipped S-curve flame wisps breaking into the smoke!
+  for (let k = 0; k < 16; k++) {
+    const u = clamp((k + 0.2 + rand01(seed + k * 59) * 0.65) / 16, 0.04, 0.96);
+    const fx = botL + (botR - botL) * u;
+    const fy = topEdge.sy + trenchH * (0.24 + rand01(seed + k * 43) * 0.58);
+    const hRoll = rand01(seed + k * 19);
+    const tongueH = (16 + hRoll * 30) * sc * (reduced ? 0.92 : 0.70 + 0.38 * Math.sin(t * (11 + (k % 5)) + k * 2.7));
+    const tongueW = (3.6 + (k % 3) * 1.4) * sc;
+    drawOrganicFlameRibbon(ctx, fx, fy, tongueW, tongueH, t + k * 0.23, reduced, evolved, fadeAmt * 0.86, seed + k * 149);
+  }
+
+  // 6. Soft atmospheric glow bed + swirling optical-bloom drifting embers
+  for (let b = 0; b < 5; b++) {
+    const bu = (b + 0.5) / 5;
+    const bx = botL + (botR - botL) * bu;
+    drawGlowSprite(ctx, bx, midSy - 8 * sc, 42 * sc, evolved ? '#ff3c9c' : '#ff6c18', 0.22 * fadeAmt * flick);
+  }
+
+  const emberCount = reduced ? 12 : 28;
+  for (let k = 0; k < emberCount; k++) {
+    const hVal = mix(seed + k * 137);
+    const phase = reduced
+      ? ((k * 0.37) % 1)
+      : ((t * (0.62 + (hVal % 6) * 0.16) + (hVal & 255) / 255) % 1);
+    const u = ((hVal >>> 8) & 255) / 255;
+    const baseX = botL + (botR - botL) * (0.04 + u * 0.92);
+    const swirlX = Math.sin(t * (4.2 + (k % 4)) + k * 2.1 + phase * 7.0) * (7 + phase * 11) * sc;
+    const ex = baseX + swirlX;
+    const ey = botEdge.sy - trenchH * (0.2 + (((hVal >>> 16) & 63) / 63) * 0.6) - phase * 62 * sc;
+    const ea = Math.sin(phase * Math.PI) * fadeAmt;
+    if (ea <= 0.04) continue;
+    const eCol = evolved && k % 3 === 0 ? '#ff64cc' : (k % 2 === 0 ? '#ffd862' : '#ff7420');
+    drawGlowSprite(ctx, ex, ey, Math.max(2.6, (5.6 - phase * 2.2) * sc), eCol, ea * 0.92);
+    withAdditive(ctx, () => {
+      ctx.fillStyle = `rgba(255, 250, 214, ${(ea * 0.94).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(ex, ey, Math.max(0.7, 1.4 * sc * (1 - phase * 0.4)), 0, Math.PI * 2);
+      ctx.fill();
+    });
   }
 }
 
@@ -1101,97 +1583,176 @@ function drawIceStormZone3D(ctx, wx, wy, r, fadeAmt, evolved, time, reduced, see
   const ry = safeR(sp.ry, 2.2);
   const sc = sp.scale;
   const atten = fadeAmt * (1 - sp.fog * 0.22);
-  const spin = reduced ? 0 : time * 2.6;
+  const t = reduced ? 0 : time;
+  const spin = t * 2.2;
 
-  // 1. Frozen wet-asphalt reflection & glacial sheen
-  drawWetSheen(ctx, sp.sx, sp.sy, rx * 1.05, ry * 1.05, '#8af4ff', '#2694e0', 0.44 * atten);
+  // 1. Cold specular wet-asphalt sheen & rippled glacial reflections
+  drawWetSheen(ctx, sp.sx, sp.sy, rx * 1.08, ry * 1.06, '#7cf4ff', '#228ce0', 0.46 * atten, t, reduced);
 
-  const bg = ctx.createRadialGradient(sp.sx, sp.sy, rx * 0.08, sp.sx, sp.sy, rx);
-  bg.addColorStop(0, `rgba(218, 252, 255, ${(0.52 * atten).toFixed(3)})`);
-  bg.addColorStop(0.52, `rgba(68, 198, 255, ${(0.34 * atten).toFixed(3)})`);
-  bg.addColorStop(0.85, `rgba(28, 118, 212, ${(0.18 * atten).toFixed(3)})`);
-  bg.addColorStop(1, 'rgba(20, 92, 180, 0)');
-  ctx.fillStyle = bg;
+  // 2. Jagged translucent crystalline ground rime crust (organic serrated frost perimeter!)
+  const rimPts = 20;
   ctx.beginPath();
-  drawEllipse(ctx, sp.sx, sp.sy, rx, ry);
-  ctx.fill();
-
-  // 2. Geometric frost hex fracture lines projected onto ground plane
-  ctx.strokeStyle = `rgba(202, 248, 255, ${(0.54 * atten).toFixed(3)})`;
-  ctx.lineWidth = Math.max(0.8, 1.2 * sc);
-  for (let k = 0; k < 6; k++) {
-    const a = (k * Math.PI) / 3 + spin * 0.15;
-    const tx = sp.sx + Math.cos(a) * rx * 0.92;
-    const ty = sp.sy + Math.sin(a) * ry * 0.92;
-    ctx.beginPath();
-    ctx.moveTo(sp.sx, sp.sy);
-    ctx.lineTo(tx, ty);
-    ctx.stroke();
+  for (let i = 0; i <= rimPts; i++) {
+    const a = (i / rimPts) * Math.PI * 2;
+    const jag = (i % 2 === 0 ? 1.06 : 0.84) + (valueNoise2D(Math.cos(a) * 2.4, Math.sin(a) * 2.4, seed + 13) - 0.5) * 0.24;
+    const px = sp.sx + Math.cos(a) * rx * jag;
+    const py = sp.sy + Math.sin(a) * ry * jag;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
   }
+  ctx.closePath();
+  const bg = ctx.createRadialGradient(sp.sx, sp.sy, rx * 0.06, sp.sx, sp.sy, rx * 1.12);
+  bg.addColorStop(0.00, `rgba(226, 253, 255, ${(0.52 * atten).toFixed(3)})`);
+  bg.addColorStop(0.45, `rgba(82, 214, 255, ${(0.34 * atten).toFixed(3)})`);
+  bg.addColorStop(0.82, `rgba(24, 114, 206, ${(0.22 * atten).toFixed(3)})`);
+  bg.addColorStop(1.00, 'rgba(18, 86, 172, 0)');
+  ctx.fillStyle = bg;
+  ctx.fill();
+  ctx.strokeStyle = `rgba(210, 250, 255, ${(0.62 * atten).toFixed(3)})`;
+  ctx.lineWidth = Math.max(0.8, 1.25 * sc);
+  ctx.stroke();
 
-  // Spinning frosted cryo rings
+  // 3. Bifurcating crystalline rime fracture web etched into the frozen asphalt
   withAdditive(ctx, () => {
-    ctx.strokeStyle = `rgba(148, 244, 255, ${(0.86 * atten).toFixed(3)})`;
-    ctx.lineWidth = Math.max(1.1, (evolved ? 2.4 : 1.7) * sc);
-    ctx.beginPath();
-    drawEllipse(ctx, sp.sx, sp.sy, rx * 0.96, ry * 0.96, 0, spin, spin + Math.PI * 1.45);
-    ctx.stroke();
-
-    ctx.strokeStyle = `rgba(232, 253, 255, ${(0.72 * atten).toFixed(3)})`;
-    ctx.lineWidth = Math.max(0.8, 1.3 * sc);
-    for (let k = 0; k < 3; k++) {
-      const a = -spin * 1.3 + (k * Math.PI * 2) / 3;
-      const frac = 0.38 + k * 0.22;
+    ctx.lineCap = 'round';
+    for (let k = 0; k < 7; k++) {
+      const a = (k / 7) * Math.PI * 2 + (rand01(seed + k * 19) - 0.5) * 0.3;
+      const midD = 0.44 + rand01(seed + k * 29) * 0.16;
+      const mx = sp.sx + Math.cos(a) * rx * midD;
+      const my = sp.sy + Math.sin(a) * ry * midD;
+      const ex = sp.sx + Math.cos(a + 0.12) * rx * 0.94;
+      const ey = sp.sy + Math.sin(a + 0.12) * ry * 0.94;
+      ctx.strokeStyle = `rgba(186, 248, 255, ${(0.56 * atten).toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.75, 1.15 * sc);
       ctx.beginPath();
-      drawEllipse(ctx, sp.sx, sp.sy, rx * frac, ry * frac, 0, a, a + 1.3);
+      ctx.moveTo(sp.sx, sp.sy);
+      ctx.lineTo(mx, my);
+      ctx.lineTo(ex, ey);
+      // Secondary jagged frost spur
+      const ba = a - 0.48;
+      ctx.moveTo(mx, my);
+      ctx.lineTo(mx + Math.cos(ba) * rx * 0.34, my + Math.sin(ba) * ry * 0.34);
+      ctx.stroke();
+    }
+
+    // Subtle swirling cryo-wind arcs
+    ctx.strokeStyle = `rgba(148, 244, 255, ${(0.64 * atten).toFixed(3)})`;
+    ctx.lineWidth = Math.max(0.9, (evolved ? 2.0 : 1.4) * sc);
+    for (let k = 0; k < 3; k++) {
+      const a = spin * (k % 2 === 0 ? 1 : -1.25) + (k * Math.PI * 2) / 3;
+      const frac = 0.44 + k * 0.24;
+      ctx.beginPath();
+      drawEllipse(ctx, sp.sx, sp.sy, rx * frac, ry * frac, 0, a, a + 1.15);
       ctx.stroke();
     }
   });
 
-  // 3. 3D Faceted Ice Crystal Spikes jutting vertically from the frozen asphalt!
-  const spikeCount = evolved ? 7 : 5;
-  for (let k = 0; k < spikeCount; k++) {
-    const h = mix(seed + k * 53);
-    const a = (k / spikeCount) * Math.PI * 2 + ((h & 31) / 31) * 0.4;
-    const dist = 0.42 + (((h >>> 8) & 127) / 127) * 0.42;
-    const bx = sp.sx + Math.cos(a) * rx * dist;
-    const by = sp.sy + Math.sin(a) * ry * dist;
-    const sh = (11 + (h % 8)) * sc;
-    const sw = (3.4 + (h % 3) * 0.9) * sc;
-    const tilt = Math.cos(a) * sw * 0.65;
-
-    // Dark ice base facet
-    ctx.fillStyle = `rgba(38, 152, 218, ${(0.78 * atten).toFixed(3)})`;
+  // 4. Swirling sub-zero cold mist clouds hugging the street
+  const mistCount = 6;
+  for (let k = 0; k < mistCount; k++) {
+    const a = (k / mistCount) * Math.PI * 2 + spin * 0.42;
+    const dist = 0.34 + (k % 3) * 0.22;
+    const mx = sp.sx + Math.cos(a) * rx * dist;
+    const my = sp.sy + Math.sin(a) * ry * dist - (2.5 + (k % 2) * 3.5) * sc;
+    const mr = safeR(rx * (0.30 + (k % 3) * 0.08), 6);
+    const mg = ctx.createRadialGradient(mx, my, mr * 0.1, mx, my, mr);
+    mg.addColorStop(0, `rgba(210, 248, 255, ${(0.26 * atten).toFixed(3)})`);
+    mg.addColorStop(0.55, `rgba(116, 224, 255, ${(0.14 * atten).toFixed(3)})`);
+    mg.addColorStop(1, 'rgba(72, 186, 255, 0)');
+    ctx.fillStyle = mg;
     ctx.beginPath();
-    ctx.moveTo(bx - sw, by);
-    ctx.lineTo(bx + tilt, by - sh);
-    ctx.lineTo(bx + sw, by);
-    ctx.closePath();
-    ctx.fill();
-
-    // Bright specular lit left facet
-    ctx.fillStyle = `rgba(222, 252, 255, ${(0.88 * atten).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.moveTo(bx - sw, by);
-    ctx.lineTo(bx + tilt, by - sh);
-    ctx.lineTo(bx, by + sw * 0.28);
-    ctx.closePath();
+    drawEllipse(ctx, mx, my, mr, mr * 0.52);
     ctx.fill();
   }
 
-  // 4. Elevated swirling diamond-dust snowflakes
+  // 5. Sparkling 3D Multi-Faceted Ice Shards catching rim light (sorted back-to-front!)
+  const spikeCount = evolved ? 9 : 7;
+  const shards = [];
+  for (let k = 0; k < spikeCount; k++) {
+    const h = mix(seed + k * 53);
+    const a = (k / spikeCount) * Math.PI * 2 + ((h & 31) / 31) * 0.45;
+    const dist = 0.36 + (((h >>> 8) & 127) / 127) * 0.48;
+    shards.push({
+      bx: sp.sx + Math.cos(a) * rx * dist,
+      by: sp.sy + Math.sin(a) * ry * dist,
+      a,
+      h,
+      k,
+    });
+  }
+  shards.sort((a, b) => a.by - b.by);
+
+  for (let i = 0; i < shards.length; i++) {
+    const { bx, by, a, h, k } = shards[i];
+    const sh = (12 + (h % 10)) * sc;
+    const sw = (3.0 + (h % 3) * 1.0) * sc;
+    const tilt = Math.cos(a) * sw * 0.85;
+    const tipX = bx + tilt;
+    const tipY = by - sh;
+
+    // Grounded cold shadow
+    ctx.fillStyle = `rgba(6, 24, 48, ${(0.42 * atten).toFixed(3)})`;
+    ctx.beginPath();
+    drawEllipse(ctx, bx + 1.5 * sc, by + 1 * sc, sw * 1.15, sw * 0.48);
+    ctx.fill();
+
+    // Deep refractive sapphire shadow facet (right side)
+    ctx.fillStyle = `rgba(22, 108, 186, ${(0.84 * atten).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.moveTo(bx, by + sw * 0.32);
+    ctx.lineTo(tipX, tipY);
+    ctx.lineTo(bx + sw, by - sw * 0.12);
+    ctx.closePath();
+    ctx.fill();
+
+    // Translucent glacier-cyan lit facet (left side)
+    const cg = ctx.createLinearGradient(bx - sw, by, tipX, tipY);
+    cg.addColorStop(0, `rgba(92, 224, 255, ${(0.82 * atten).toFixed(3)})`);
+    cg.addColorStop(0.65, `rgba(218, 252, 255, ${(0.92 * atten).toFixed(3)})`);
+    cg.addColorStop(1, `rgba(255, 255, 255, ${(0.98 * atten).toFixed(3)})`);
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.moveTo(bx - sw, by - sw * 0.1);
+    ctx.lineTo(tipX, tipY);
+    ctx.lineTo(bx, by + sw * 0.32);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp specular white rim glint along leading edge + optical sparkle at tip
+    withAdditive(ctx, () => {
+      ctx.strokeStyle = `rgba(244, 254, 255, ${(0.94 * atten).toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.7, 1.1 * sc);
+      ctx.beginPath();
+      ctx.moveTo(bx - sw * 0.92, by - sw * 0.1);
+      ctx.lineTo(tipX, tipY);
+      ctx.stroke();
+    });
+    const twinkle = reduced ? 0.55 : Math.pow(0.5 + 0.5 * Math.sin(t * 7.5 + k * 2.4 + seed), 4);
+    if (twinkle > 0.25) {
+      drawGlowSprite(ctx, tipX, tipY, Math.max(3.2, 6.2 * sc), '#b8f8ff', twinkle * 0.85 * atten);
+    }
+  }
+
+  // 6. Elevated swirling crystal dust & rim-lit ice splinters
+  const flakes = Math.min(18, Math.max(8, Math.round(r / 4.2)));
   withAdditive(ctx, () => {
-    const flakes = Math.min(16, Math.max(7, Math.round(r / 4.5)));
     for (let k = 0; k < flakes; k++) {
       const h = mix(seed + k * 29);
-      const a = ((h & 255) / 255) * Math.PI * 2 + spin * (k % 2 === 0 ? 1.15 : -0.75);
-      const d = 0.18 + (((h >>> 8) & 255) / 255) * 0.78;
-      const lift = (4 + ((h >>> 16) % 24)) * sc;
+      const a = ((h & 255) / 255) * Math.PI * 2 + spin * (k % 2 === 0 ? 1.2 : -0.8);
+      const d = 0.16 + (((h >>> 8) & 255) / 255) * 0.82;
+      const lift = (4 + ((h >>> 16) % 28)) * sc;
       const fx = sp.sx + Math.cos(a) * rx * d;
       const fy = sp.sy + Math.sin(a) * ry * d - lift;
-      ctx.fillStyle = `rgba(235, 253, 255, ${(0.92 * atten).toFixed(3)})`;
+      const sz = Math.max(0.9, (1.6 + (h % 3) * 0.65) * sc);
+      ctx.fillStyle = k % 3 === 0
+        ? `rgba(255, 255, 255, ${(0.95 * atten).toFixed(3)})`
+        : `rgba(176, 248, 255, ${(0.84 * atten).toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(fx, fy, Math.max(0.8, (1.5 + (h % 2) * 0.7) * sc), 0, Math.PI * 2);
+      ctx.moveTo(fx, fy - sz);
+      ctx.lineTo(fx + sz * 0.65, fy);
+      ctx.lineTo(fx, fy + sz);
+      ctx.lineTo(fx - sz * 0.65, fy);
+      ctx.closePath();
       ctx.fill();
     }
   });
@@ -1203,15 +1764,17 @@ function drawElectroField3D(ctx, wx, wy, r, fadeAmt, time, reduced, seed) {
   const ry = safeR(sp.ry, 2.2);
   const sc = sp.scale;
   const atten = fadeAmt * (1 - sp.fog * 0.2);
-  const pulse = reduced ? 0.88 : (0.68 + 0.32 * Math.sin(time * 24 + seed));
+  const t = reduced ? 0 : time;
+  const pulse = reduced ? 0.88 : (0.68 + 0.32 * Math.sin(t * 24 + seed));
 
-  // Wet-street electric neon reflection
-  drawWetSheen(ctx, sp.sx, sp.sy, rx * 1.1, ry * 1.05, '#4ef2ff', '#ffe85c', 0.48 * atten * pulse);
+  // Wet-street electric neon reflection streaks
+  drawWetSheen(ctx, sp.sx, sp.sy, rx * 1.12, ry * 1.05, '#4ef2ff', '#ffe85c', 0.52 * atten * pulse, t, reduced);
+  drawGlowSprite(ctx, sp.sx, sp.sy, rx * 0.9, '#48e8ff', 0.28 * atten * pulse);
 
   // Ionized ground pool
   withAdditive(ctx, () => {
     const bg = ctx.createRadialGradient(sp.sx, sp.sy, rx * 0.08, sp.sx, sp.sy, rx);
-    bg.addColorStop(0, `rgba(255, 246, 152, ${(0.44 * atten * pulse).toFixed(3)})`);
+    bg.addColorStop(0, `rgba(255, 248, 172, ${(0.46 * atten * pulse).toFixed(3)})`);
     bg.addColorStop(0.5, `rgba(56, 232, 255, ${(0.34 * atten).toFixed(3)})`);
     bg.addColorStop(1, 'rgba(42, 112, 255, 0)');
     ctx.fillStyle = bg;
@@ -1221,7 +1784,7 @@ function drawElectroField3D(ctx, wx, wy, r, fadeAmt, time, reduced, seed) {
 
     // High-voltage holographic perimeter ring + inner tech ring
     ctx.strokeStyle = `rgba(255, 236, 92, ${(0.88 * atten * pulse).toFixed(3)})`;
-    ctx.lineWidth = Math.max(1.0, 1.8 * sc);
+    ctx.lineWidth = Math.max(1.0, 1.7 * sc);
     ctx.beginPath();
     drawEllipse(ctx, sp.sx, sp.sy, rx * 0.96, ry * 0.96);
     ctx.stroke();
@@ -1236,15 +1799,15 @@ function drawElectroField3D(ctx, wx, wy, r, fadeAmt, time, reduced, seed) {
 
     // 3D snapping Jacob's-ladder lightning arcs lifting above the asphalt!
     for (let k = 0; k < 4; k++) {
-      const a1 = (reduced ? 0 : time * 4.5) + k * 1.6 + seed;
+      const a1 = t * 4.5 + k * 1.6 + seed;
       const a2 = a1 + 2.25;
       const x1 = sp.sx + Math.cos(a1) * rx * 0.82;
       const y1 = sp.sy + Math.sin(a1) * ry * 0.82;
       const x2 = sp.sx + Math.cos(a2) * rx * 0.82;
       const y2 = sp.sy + Math.sin(a2) * ry * 0.82;
       const lift = (10 + (k % 2) * 8) * sc;
-      const mx = (x1 + x2) * 0.5 + (reduced ? 0 : Math.sin(time * 36 + k * 3) * 8 * sc);
-      const my = (y1 + y2) * 0.5 - lift + (reduced ? 0 : Math.cos(time * 28 + k) * 4 * sc);
+      const mx = (x1 + x2) * 0.5 + (reduced ? 0 : Math.sin(t * 36 + k * 3) * 8 * sc);
+      const my = (y1 + y2) * 0.5 - lift + (reduced ? 0 : Math.cos(t * 28 + k) * 4 * sc);
 
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -1294,8 +1857,8 @@ function drawFragMine3D(ctx, wx, wy, trigR, time, reduced, seed) {
 
   // 3D beveled metallic mine lower housing
   ctx.fillStyle = '#25313c';
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = Math.max(1, 1.4 * sc);
+  ctx.strokeStyle = 'rgba(8, 12, 18, 0.78)';
+  ctx.lineWidth = Math.max(0.8, 1.1 * sc);
   ctx.beginPath();
   drawEllipse(ctx, sp.sx, sp.sy, 8.2 * sc, 4.8 * sc);
   ctx.fill();
@@ -1303,7 +1866,7 @@ function drawFragMine3D(ctx, wx, wy, trigR, time, reduced, seed) {
 
   // Raised upper armored cap
   const capGrad = ctx.createLinearGradient(sp.sx - 6 * sc, sp.sy - 4 * sc, sp.sx + 6 * sc, sp.sy + 2 * sc);
-  capGrad.addColorStop(0, '#6a7f8e');
+  capGrad.addColorStop(0, '#728898');
   capGrad.addColorStop(0.5, '#3b4c58');
   capGrad.addColorStop(1, '#1d2730');
   ctx.fillStyle = capGrad;
@@ -1312,18 +1875,11 @@ function drawFragMine3D(ctx, wx, wy, trigR, time, reduced, seed) {
   ctx.fill();
   ctx.stroke();
 
-  // Blinking crimson proximity LED + vertical hologram spire
+  // Blinking crimson proximity LED + optical bloom + wet-street reflection
   if (blink > 0.5) {
+    drawWetStreak(ctx, sp.sx, sp.sy + 1 * sc, 7 * sc, 12 * sc, '#ff3a28', 0.34, time, reduced);
+    drawGlowSprite(ctx, sp.sx, sp.sy - 2.6 * sc, 11 * sc, '#ff3a28', 0.85);
     withAdditive(ctx, () => {
-      const glow = ctx.createRadialGradient(sp.sx, sp.sy - 2.6 * sc, 0.5, sp.sx, sp.sy - 2.6 * sc, 9 * sc);
-      glow.addColorStop(0, 'rgba(255, 86, 68, 0.88)');
-      glow.addColorStop(1, 'rgba(255, 42, 32, 0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(sp.sx, sp.sy - 2.6 * sc, 9 * sc, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Subtle vertical laser warning pin
       const pin = ctx.createLinearGradient(sp.sx, sp.sy - 2.6 * sc, sp.sx, sp.sy - 22 * sc);
       pin.addColorStop(0, 'rgba(255, 68, 52, 0.65)');
       pin.addColorStop(1, 'rgba(255, 68, 52, 0)');
@@ -1335,9 +1891,9 @@ function drawFragMine3D(ctx, wx, wy, trigR, time, reduced, seed) {
       ctx.stroke();
     });
   }
-  ctx.fillStyle = blink > 0.5 ? '#ff3a28' : '#5c1412';
+  ctx.fillStyle = blink > 0.5 ? '#ff503c' : '#5c1412';
   ctx.beginPath();
-  ctx.arc(sp.sx, sp.sy - 2.4 * sc, Math.max(1.2, 2.3 * sc), 0, Math.PI * 2);
+  ctx.arc(sp.sx, sp.sy - 2.4 * sc, Math.max(1.2, 2.2 * sc), 0, Math.PI * 2);
   ctx.fill();
 }
 
@@ -1353,10 +1909,14 @@ function drawElectricFence3D(ctx, h, fadeAmt, time, reduced) {
   const pR = projectPoint(wxR, ey, 0);
   const sc = (pL.scale + pR.scale) * 0.5;
 
-  // Wet-asphalt blue-gold glare along the shock band
+  // Wet-asphalt blue-gold glare + rippled reflections along the shock band
+  for (let s = 0; s < 5; s++) {
+    const sx = pL.sx + ((pR.sx - pL.sx) * (s + 0.5)) / 5;
+    drawWetStreak(ctx, sx, pL.sy, 22 * sc, 20 * sc, s % 2 ? '#ffe85c' : '#46f0ff', 0.36 * fadeAmt * spark, time + s * 0.4, reduced);
+  }
   withAdditive(ctx, () => {
     const g = ctx.createLinearGradient(pL.sx, pL.sy - 4, pL.sx, pL.sy + 18 * sc);
-    g.addColorStop(0, `rgba(68, 240, 255, ${(0.52 * fadeAmt * spark).toFixed(3)})`);
+    g.addColorStop(0, `rgba(68, 240, 255, ${(0.42 * fadeAmt * spark).toFixed(3)})`);
     g.addColorStop(1, 'rgba(56, 180, 255, 0)');
     ctx.fillStyle = g;
     ctx.fillRect(pL.sx, pL.sy - 3 * sc, Math.max(4, pR.sx - pL.sx), 20 * sc);
@@ -1373,15 +1933,16 @@ function drawElectricFence3D(ctx, h, fadeAmt, time, reduced) {
     ctx.lineTo(t.sx, t.sy);
     ctx.stroke();
 
-    ctx.fillStyle = '#78f4ff';
+    drawGlowSprite(ctx, t.sx, t.sy, 9 * b.scale, '#68f4ff', 0.72 * fadeAmt * spark);
+    ctx.fillStyle = '#e8feff';
     ctx.beginPath();
-    ctx.arc(t.sx, t.sy, Math.max(1.6, 2.8 * b.scale), 0, Math.PI * 2);
+    ctx.arc(t.sx, t.sy, Math.max(1.5, 2.5 * b.scale), 0, Math.PI * 2);
     ctx.fill();
   }
 
   // 3 stacked high-voltage crackling plasma wires (wz = 8, 17, 26)
   withAdditive(ctx, () => {
-    const segs = 12;
+    const segs = 14;
     for (let strand = 0; strand < 3; strand++) {
       const wz = 8 + strand * 9;
       ctx.beginPath();
@@ -1395,13 +1956,13 @@ function drawElectricFence3D(ctx, h, fadeAmt, time, reduced) {
         if (s === 0) ctx.moveTo(pt.sx, pt.sy);
         else ctx.lineTo(pt.sx, pt.sy);
       }
-      ctx.strokeStyle = `rgba(64, 232, 255, ${(0.62 * fadeAmt * spark).toFixed(3)})`;
-      ctx.lineWidth = Math.max(2.4, 4.8 * sc);
+      ctx.strokeStyle = `rgba(64, 232, 255, ${(0.58 * fadeAmt * spark).toFixed(3)})`;
+      ctx.lineWidth = Math.max(2.2, 4.4 * sc);
       ctx.stroke();
       ctx.strokeStyle = strand === 1
         ? `rgba(255, 242, 118, ${(0.95 * fadeAmt * spark).toFixed(3)})`
         : `rgba(235, 253, 255, ${(0.92 * fadeAmt * spark).toFixed(3)})`;
-      ctx.lineWidth = Math.max(0.9, 1.5 * sc);
+      ctx.lineWidth = Math.max(0.85, 1.4 * sc);
       ctx.stroke();
     }
   });
@@ -1418,6 +1979,9 @@ function drawAirstrikeMarker3D(ctx, wx, wy, r, ratio, evolved, time, reduced) {
   const mainCol = evolved ? '#ff244e' : '#ff462c';
   const hiCol = evolved ? '#fff288' : '#ffe45c';
 
+  // Wet-street danger beacon streak
+  drawWetStreak(ctx, sp.sx, sp.sy, rx * 0.72, ry * 2.4, mainCol, (0.34 + urgency * 0.25) * pulse, time, reduced);
+
   // 1. Holographic crimson danger wash on wet asphalt
   withAdditive(ctx, () => {
     const wash = ctx.createRadialGradient(sp.sx, sp.sy, rx * 0.08, sp.sx, sp.sy, rx);
@@ -1431,7 +1995,7 @@ function drawAirstrikeMarker3D(ctx, wx, wy, r, ratio, evolved, time, reduced) {
 
     // Outer dashed tactical perimeter ring
     ctx.strokeStyle = rgba(mainCol, 0.92 * pulse);
-    ctx.lineWidth = Math.max(1.2, 2.2 * sc);
+    ctx.lineWidth = Math.max(1.1, 2.0 * sc);
     ctx.setLineDash?.([7 * sc, 4 * sc]);
     ctx.beginPath();
     drawEllipse(ctx, sp.sx, sp.sy, rx, ry);
@@ -1440,7 +2004,7 @@ function drawAirstrikeMarker3D(ctx, wx, wy, r, ratio, evolved, time, reduced) {
 
     // Rotating 4-quadrant Militech HUD lock brackets on street plane
     ctx.strokeStyle = rgba(hiCol, 0.92);
-    ctx.lineWidth = Math.max(1.2, 2.0 * sc);
+    ctx.lineWidth = Math.max(1.1, 1.9 * sc);
     for (let k = 0; k < 4; k++) {
       const a = spin + (k * Math.PI) / 2;
       ctx.beginPath();
@@ -1451,14 +2015,14 @@ function drawAirstrikeMarker3D(ctx, wx, wy, r, ratio, evolved, time, reduced) {
     // Shrinking countdown detonation ring!
     const innerFrac = clamp(ratio, 0.08, 1);
     ctx.strokeStyle = urgency > 0.72 ? '#ffffff' : hiCol;
-    ctx.lineWidth = Math.max(1.3, (2.2 + urgency * 1.4) * sc);
+    ctx.lineWidth = Math.max(1.2, (2.0 + urgency * 1.4) * sc);
     ctx.beginPath();
     drawEllipse(ctx, sp.sx, sp.sy, rx * innerFrac, ry * innerFrac);
     ctx.stroke();
 
     // Crosshair ground ticks
     ctx.strokeStyle = rgba(mainCol, 0.85);
-    ctx.lineWidth = Math.max(0.9, 1.3 * sc);
+    ctx.lineWidth = Math.max(0.85, 1.2 * sc);
     ctx.beginPath();
     ctx.moveTo(sp.sx - rx * 0.32, sp.sy);
     ctx.lineTo(sp.sx + rx * 0.32, sp.sy);
@@ -1467,21 +2031,19 @@ function drawAirstrikeMarker3D(ctx, wx, wy, r, ratio, evolved, time, reduced) {
     ctx.stroke();
 
     // Vertical holographic orbital laser-designator column descending from sky
-    const colH = (120 + urgency * 80) * sc;
-    const beamW = Math.max(1.4, (2.4 + urgency * 2.8) * sc);
+    const colH = (128 + urgency * 84) * sc;
+    const beamW = Math.max(1.4, (2.2 + urgency * 2.8) * sc);
     const beamGrad = ctx.createLinearGradient(sp.sx, sp.sy - colH, sp.sx, sp.sy);
     beamGrad.addColorStop(0, rgba(mainCol, 0));
     beamGrad.addColorStop(0.55, rgba(mainCol, 0.45 * pulse));
-    beamGrad.addColorStop(1, rgba(hiCol, 0.92));
+    beamGrad.addColorStop(1, rgba(hiCol, 0.94));
     ctx.fillStyle = beamGrad;
     ctx.fillRect(sp.sx - beamW * 0.5, sp.sy - colH, beamW, colH);
-
-    // Center designator flare
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    drawEllipse(ctx, sp.sx, sp.sy, 4.2 * sc, 2.2 * sc);
-    ctx.fill();
   });
+
+  // Optical designator focal flare
+  drawGlowSprite(ctx, sp.sx, sp.sy, (10 + urgency * 8) * sc, hiCol, 0.85 * pulse);
+  drawAnamorphicFlare(ctx, sp.sx, sp.sy, (14 + urgency * 14) * sc, 1.6 * sc, mainCol, 0.62 * pulse, hiCol);
 }
 
 // -------------------------------------------------------------------------
@@ -1490,76 +2052,114 @@ function drawAirstrikeMarker3D(ctx, wx, wy, r, ratio, evolved, time, reduced) {
 // -------------------------------------------------------------------------
 
 function draw3DBoxPart(ctx, cx, cy, hw, hl, zBot, zTop, colors, opts = {}) {
+  const taperW = opts.topTaperW ?? 1.0;
+  const taperL = opts.topTaperL ?? 1.0;
+  const topHw = hw * taperW;
+  const topHl = hl * taperL;
   const rbL = projectStreet(cx - hw, cy + hl, zBot);
   const rbR = projectStreet(cx + hw, cy + hl, zBot);
   const fbL = projectStreet(cx - hw, cy - hl, zBot);
   const fbR = projectStreet(cx + hw, cy - hl, zBot);
-  const rtL = projectStreet(cx - hw, cy + hl, zTop);
-  const rtR = projectStreet(cx + hw, cy + hl, zTop);
-  const ftL = projectStreet(cx - hw, cy - hl, zTop);
-  const ftR = projectStreet(cx + hw, cy - hl, zTop);
+  const rtL = projectStreet(cx - topHw, cy + topHl, zTop);
+  const rtR = projectStreet(cx + topHw, cy + topHl, zTop);
+  const ftL = projectStreet(cx - topHw, cy - topHl, zTop);
+  const ftR = projectStreet(cx + topHw, cy - topHl, zTop);
   const sc = (rbL.scale + rbR.scale) * 0.5;
-  const strokeW = Math.max(0.9, (opts.strokeW ?? 1.5) * sc);
+  const seamInk = colors.ink || 'rgba(6, 10, 16, 0.72)';
+  const strokeW = Math.max(0.65, (opts.strokeW ?? 0.95) * sc);
 
-  // Exposed left flank (pinhole backface test: front-left shifts left of rear-left)
-  if (fbL.sx < rbL.sx - 0.35) {
+  // Exposed left flank (pinhole backface test + sloped bevel shading)
+  const showLeft = fbL.sx < rbL.sx - 0.35 || taperW < 0.96;
+  if (showLeft) {
+    const flankG = ctx.createLinearGradient(ftL.sx, ftL.sy, rbL.sx, rbL.sy);
+    flankG.addColorStop(0, colors.sideTop || colors.side);
+    flankG.addColorStop(1, colors.sideBot || colors.side);
     polyPath(ctx, [fbL, rbL, rtL, ftL]);
-    ctx.fillStyle = colors.side;
+    ctx.fillStyle = flankG;
     ctx.fill();
-    if (colors.ink) {
-      ctx.strokeStyle = colors.ink;
-      ctx.lineWidth = strokeW;
-      ctx.stroke();
-    }
-    if (opts.onLeftFlank) opts.onLeftFlank(fbL, rbL, rtL, ftL, sc);
+    ctx.strokeStyle = seamInk;
+    ctx.lineWidth = strokeW;
+    ctx.stroke();
+    // Only decorate flank details when flank spans real visible screen width (prevents edge spillover!)
+    if (opts.onLeftFlank && fbL.sx < rbL.sx - 1.4) opts.onLeftFlank(fbL, rbL, rtL, ftL, sc);
   }
 
-  // Exposed right flank (pinhole backface test: front-right shifts right of rear-right)
-  if (fbR.sx > rbR.sx + 0.35) {
+  // Exposed right flank (pinhole backface test + sloped bevel shading)
+  const showRight = fbR.sx > rbR.sx + 0.35 || taperW < 0.96;
+  if (showRight) {
+    const flankG = ctx.createLinearGradient(ftR.sx, ftR.sy, rbR.sx, rbR.sy);
+    flankG.addColorStop(0, colors.sideTop || colors.side);
+    flankG.addColorStop(1, colors.sideBot || colors.side);
     polyPath(ctx, [rbR, fbR, ftR, rtR]);
-    ctx.fillStyle = colors.side;
+    ctx.fillStyle = flankG;
     ctx.fill();
-    if (colors.ink) {
-      ctx.strokeStyle = colors.ink;
-      ctx.lineWidth = strokeW;
-      ctx.stroke();
-    }
-    if (opts.onRightFlank) opts.onRightFlank(rbR, fbR, ftR, rtR, sc);
+    ctx.strokeStyle = seamInk;
+    ctx.lineWidth = strokeW;
+    ctx.stroke();
+    if (opts.onRightFlank && fbR.sx > rbR.sx + 1.4) opts.onRightFlank(rbR, fbR, ftR, rtR, sc);
   }
 
-  // Roof / Top deck face
+  // Roof / Top deck face with metallic directional gradient
   const topGrad = ctx.createLinearGradient(ftL.sx, ftL.sy, rtR.sx, rtR.sy);
   topGrad.addColorStop(0, colors.topFront || colors.top);
+  topGrad.addColorStop(0.52, colors.topMid || colors.topFront || colors.top);
   topGrad.addColorStop(1, colors.topRear || colors.top);
   polyPath(ctx, [ftL, ftR, rtR, rtL]);
   ctx.fillStyle = topGrad;
   ctx.fill();
-  if (colors.ink) {
-    ctx.strokeStyle = colors.ink;
-    ctx.lineWidth = strokeW;
-    ctx.stroke();
+
+  // Diagonal wet-gunmetal specular roof sheen band!
+  if (colors.sheen !== false) {
+    const shA = {
+      sx: ftL.sx + (ftR.sx - ftL.sx) * 0.16,
+      sy: ftL.sy + (ftR.sy - ftL.sy) * 0.16,
+    };
+    const shB = {
+      sx: ftL.sx + (ftR.sx - ftL.sx) * 0.52,
+      sy: ftL.sy + (ftR.sy - ftL.sy) * 0.52,
+    };
+    const shC = {
+      sx: rtL.sx + (rtR.sx - rtL.sx) * 0.78,
+      sy: rtL.sy + (rtR.sy - rtL.sy) * 0.78,
+    };
+    const shD = {
+      sx: rtL.sx + (rtR.sx - rtL.sx) * 0.44,
+      sy: rtL.sy + (rtR.sy - rtL.sy) * 0.44,
+    };
+    const sg = ctx.createLinearGradient(shA.sx, shA.sy, shC.sx, shC.sy);
+    sg.addColorStop(0, 'rgba(218, 242, 255, 0.22)');
+    sg.addColorStop(0.5, 'rgba(255, 255, 255, 0.10)');
+    sg.addColorStop(1, 'rgba(180, 224, 255, 0)');
+    polyPath(ctx, [shA, shB, shC, shD]);
+    ctx.fillStyle = sg;
+    ctx.fill();
   }
 
-  // Rear vertical face (facing camera!)
+  polyPath(ctx, [ftL, ftR, rtR, rtL]);
+  ctx.strokeStyle = seamInk;
+  ctx.lineWidth = strokeW;
+  ctx.stroke();
+
+  // Rear vertical / sloped face (facing camera!)
   const rearGrad = ctx.createLinearGradient(rtL.sx, rtL.sy, rbL.sx, rbL.sy);
   rearGrad.addColorStop(0, colors.rearTop || colors.rear);
   rearGrad.addColorStop(1, colors.rearBot || colors.rear);
   polyPath(ctx, [rtL, rtR, rbR, rbL]);
   ctx.fillStyle = rearGrad;
   ctx.fill();
-  if (colors.ink) {
-    ctx.strokeStyle = colors.ink;
-    ctx.lineWidth = strokeW;
-    ctx.stroke();
-  }
+  ctx.strokeStyle = seamInk;
+  ctx.lineWidth = strokeW;
+  ctx.stroke();
 
-  // Specular neon/metallic top lip highlight along rear-roof ridge
+  // Crisp metallic bevel catchlight along top-rear & side-roof ridges
   if (colors.edgeHi) {
     ctx.strokeStyle = colors.edgeHi;
-    ctx.lineWidth = Math.max(0.8, 1.2 * sc);
+    ctx.lineWidth = Math.max(0.7, 1.05 * sc);
     ctx.beginPath();
-    ctx.moveTo(rtL.sx, rtL.sy);
+    ctx.moveTo(ftL.sx, ftL.sy);
+    ctx.lineTo(rtL.sx, rtL.sy);
     ctx.lineTo(rtR.sx, rtR.sy);
+    ctx.lineTo(ftR.sx, ftR.sy);
     ctx.stroke();
   }
 
@@ -1572,118 +2172,263 @@ function drawVehicleHazard3D(ctx, h, time, reduced) {
   const kind = h.kind;
   const isTrain = kind === 'scorched_train';
   const isTank = kind === 'heavy_tank';
+  const seed = hashString(String(h.id || kind));
+  const t = reduced ? 0 : time;
 
   const hw = clamp((finite(h.width) || (isTank ? 58 : isTrain ? 54 : 46)) * 0.48, 19, 34);
   const hl = isTrain ? 34 : isTank ? 26 : 22;
   const baseP = projectStreet(cx, cy, 0);
   const sc = baseP.scale;
-  const fogFade = 1 - baseP.fog * 0.25;
-  const treadPhase = reduced ? 0 : ((time * 9) % 1);
+  const fogFade = 1 - baseP.fog * 0.24;
+  const treadPhase = reduced ? 0 : ((t * 10.5) % 1);
+  const strobe = reduced ? 0 : Math.floor(t * 11) % 2;
 
-  // 1. Twin Volumetric Xenon / Amber Headlight Cones cutting ahead onto the wet asphalt!
-  const beamEndY = Math.max(CAMERA_3D.worldMinY + 2, cy - hl - (isTrain ? 128 : 108));
+  // 1. Twin Wet Tire / Heat-Seared Tread Tracks & Wet Road Spray Mist behind vehicle!
+  const trackBotY = Math.min(ARENA.fenceY + 46, cy + hl + (isTrain ? 102 : 76));
+  if (trackBotY > cy + hl + 4) {
+    const treadOff = hw * 0.74;
+    const trackHalfW = isTank ? hw * 0.21 : isTrain ? hw * 0.19 : hw * 0.16;
+    for (const side of [-1, 1]) {
+      const tx = cx + side * treadOff;
+      const nL = projectStreet(tx - trackHalfW, cy + hl - 2, 0);
+      const nR = projectStreet(tx + trackHalfW, cy + hl - 2, 0);
+      const fL = projectStreet(tx - trackHalfW * 0.85, trackBotY, 0);
+      const fR = projectStreet(tx + trackHalfW * 0.85, trackBotY, 0);
+
+      // Dark displaced wet-asphalt track channel
+      const trkG = ctx.createLinearGradient(0, nL.sy, 0, fL.sy);
+      trkG.addColorStop(0, 'rgba(4, 7, 12, 0.62)');
+      trkG.addColorStop(0.55, 'rgba(6, 10, 16, 0.34)');
+      trkG.addColorStop(1, 'rgba(6, 10, 16, 0)');
+      ctx.fillStyle = trkG;
+      polyPath(ctx, [nL, nR, fR, fL]);
+      ctx.fill();
+
+      // Glowing heat / wet specular track edges!
+      withAdditive(ctx, () => {
+        const glowCol = isTrain ? '#ff7c24' : h.evolved ? '#ff963c' : isTank ? '#78b896' : '#4ceeff';
+        const eg = ctx.createLinearGradient(0, nL.sy, 0, fL.sy);
+        eg.addColorStop(0, rgba(glowCol, (isTrain ? 0.66 : 0.34) * fogFade));
+        eg.addColorStop(0.45, rgba(glowCol, (isTrain ? 0.36 : 0.14) * fogFade));
+        eg.addColorStop(1, rgba(glowCol, 0));
+        ctx.strokeStyle = eg;
+        ctx.lineWidth = Math.max(0.8, (isTrain ? 2.1 : 1.2) * sc);
+        ctx.beginPath();
+        ctx.moveTo(nL.sx, nL.sy); ctx.lineTo(fL.sx, fL.sy);
+        ctx.moveTo(nR.sx, nR.sy); ctx.lineTo(fR.sx, fR.sy);
+        ctx.stroke();
+      });
+
+      // Kicked-up wet road spray mist plumes behind rear tires/tracks!
+      if (!reduced) {
+        for (let m = 0; m < 3; m++) {
+          const ph = ((t * (2.2 + m * 0.35) + m * 0.33 + (side > 0 ? 0.5 : 0)) % 1);
+          const my = cy + hl + 4 + ph * 26;
+          if (my > ARENA.fenceY + 12) continue;
+          const mp = projectStreet(tx + side * (ph * 6), my, 3 + ph * 11);
+          const mr = safeR((4.5 + ph * 7.5) * mp.scale, 2);
+          const ma = Math.sin(ph * Math.PI) * (isTrain ? 0.36 : 0.28) * fogFade;
+          const mg = ctx.createRadialGradient(mp.sx, mp.sy, mr * 0.1, mp.sx, mp.sy, mr);
+          if (isTrain) {
+            mg.addColorStop(0, `rgba(255, 162, 66, ${(ma * 0.9).toFixed(3)})`);
+            mg.addColorStop(0.55, `rgba(92, 42, 34, ${(ma * 0.6).toFixed(3)})`);
+            mg.addColorStop(1, 'rgba(32, 18, 22, 0)');
+          } else {
+            mg.addColorStop(0, `rgba(176, 224, 248, ${ma.toFixed(3)})`);
+            mg.addColorStop(0.55, `rgba(98, 152, 188, ${(ma * 0.45).toFixed(3)})`);
+            mg.addColorStop(1, 'rgba(48, 92, 130, 0)');
+          }
+          ctx.fillStyle = mg;
+          ctx.beginPath();
+          drawEllipse(ctx, mp.sx, mp.sy, mr * 1.15, mr * 0.78);
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  // 2. Twin Volumetric Xenon / Amber Headlight Cones cutting through rain with dust scatter!
+  const beamEndY = Math.max(CAMERA_3D.worldMinY + 2, cy - hl - (isTrain ? 138 : 118));
   if (beamEndY < cy - hl - 6) {
-    withAdditive(ctx, () => {
-      for (const side of [-1, 1]) {
-        const lampX = cx + side * (hw * 0.58);
-        const pOrigin = projectStreet(lampX, cy - hl, 10);
-        const pGroundNear = projectStreet(lampX, cy - hl - 2, 0);
-        const pFarL = projectStreet(lampX - hw * 0.62, beamEndY, 0);
-        const pFarR = projectStreet(lampX + hw * 0.62, beamEndY, 0);
-        const pNearL = projectStreet(lampX - hw * 0.14, cy - hl - 1, 0);
-        const pNearR = projectStreet(lampX + hw * 0.14, cy - hl - 1, 0);
+    const headCol = isTrain ? '#ff9632' : isTank ? '#ffe278' : '#7ef4ff';
+    const coreCol = isTrain ? '#fff2bc' : '#ffffff';
+    for (const side of [-1, 1]) {
+      const lampX = cx + side * (hw * 0.56);
+      const pOrigin = projectStreet(lampX, cy - hl + 1, 8.5);
+      const pGroundNear = projectStreet(lampX, cy - hl - 2, 0);
+      const pFarL = projectStreet(lampX - hw * 0.68, beamEndY, 0);
+      const pFarR = projectStreet(lampX + hw * 0.68, beamEndY, 0);
+      const pNearL = projectStreet(lampX - hw * 0.13, cy - hl - 1, 0);
+      const pNearR = projectStreet(lampX + hw * 0.13, cy - hl - 1, 0);
 
-        const headCol = isTrain ? '#ff9c3c' : isTank ? '#ffe278' : '#7ef4ff';
-        const coreCol = isTrain ? '#fff0b2' : '#ffffff';
+      // Wet-road rippled specular reflection ahead of each headlamp
+      const farMidX = (pFarL.sx + pFarR.sx) * 0.5;
+      const farMidY = (pFarL.sy + pFarR.sy) * 0.5;
+      drawWetStreak(ctx, (pGroundNear.sx + farMidX) * 0.5, farMidY, hw * 0.58 * sc, Math.max(12, pGroundNear.sy - farMidY), headCol, 0.30 * fogFade, t + side, reduced);
 
-        // Ground wet-asphalt light wash cone
-        const gCone = ctx.createLinearGradient(pGroundNear.sx, pGroundNear.sy, (pFarL.sx + pFarR.sx) * 0.5, (pFarL.sy + pFarR.sy) * 0.5);
-        gCone.addColorStop(0, rgba(coreCol, 0.58 * fogFade));
-        gCone.addColorStop(0.28, rgba(headCol, 0.36 * fogFade));
-        gCone.addColorStop(1, rgba(headCol, 0));
+      withAdditive(ctx, () => {
+        // Ground asphalt specular cone
+        const gCone = ctx.createLinearGradient(pGroundNear.sx, pGroundNear.sy, farMidX, farMidY);
+        gCone.addColorStop(0.00, rgba(coreCol, 0.62 * fogFade));
+        gCone.addColorStop(0.24, rgba(headCol, 0.36 * fogFade));
+        gCone.addColorStop(0.68, rgba(headCol, 0.12 * fogFade));
+        gCone.addColorStop(1.00, rgba(headCol, 0));
         ctx.fillStyle = gCone;
         polyPath(ctx, [pNearL, pFarL, pFarR, pNearR]);
         ctx.fill();
 
-        // Elevated volumetric atmospheric haze beam
-        const pFarMid = projectStreet(lampX, beamEndY, 4);
-        const vCone = ctx.createLinearGradient(pOrigin.sx, pOrigin.sy, pFarMid.sx, pFarMid.sy);
-        vCone.addColorStop(0, rgba(coreCol, 0.44 * fogFade));
-        vCone.addColorStop(0.45, rgba(headCol, 0.22 * fogFade));
-        vCone.addColorStop(1, rgba(headCol, 0));
+        // Elevated atmospheric volumetric shaft cutting through rain
+        const pFarMidAir = projectStreet(lampX, beamEndY, 8);
+        const vCone = ctx.createLinearGradient(pOrigin.sx, pOrigin.sy, pFarMidAir.sx, pFarMidAir.sy);
+        vCone.addColorStop(0.00, rgba(coreCol, 0.48 * fogFade));
+        vCone.addColorStop(0.38, rgba(headCol, 0.22 * fogFade));
+        vCone.addColorStop(1.00, rgba(headCol, 0));
         ctx.fillStyle = vCone;
         polyPath(ctx, [pOrigin, pFarL, pFarR]);
+        ctx.fill();
+
+        // Rain / atmospheric dust motes sparkling inside the volumetric light cone!
+        if (!reduced) {
+          for (let d = 0; d < 5; d++) {
+            const frac = 0.15 + ((d * 0.19 + (t * 0.55)) % 0.78);
+            const wy = (cy - hl - 2) + (beamEndY - (cy - hl - 2)) * frac;
+            const spread = hw * (0.12 + frac * 0.48);
+            const wx = lampX + Math.sin(t * 7 + d * 2.9 + side * 4) * spread;
+            const dp = projectStreet(wx, wy, 2 + (d % 3) * 3.5);
+            const da = (1 - frac) * 0.55 * fogFade;
+            ctx.strokeStyle = rgba(coreCol, da);
+            ctx.lineWidth = Math.max(0.65, 0.9 * dp.scale);
+            ctx.beginPath();
+            ctx.moveTo(dp.sx, dp.sy - 2.5 * dp.scale);
+            ctx.lineTo(dp.sx - 1.2 * dp.scale, dp.sy + 2.5 * dp.scale);
+            ctx.stroke();
+          }
+        }
+      });
+
+      // Crisp headlamp optical glare right at bumper lens
+      drawGlowSprite(ctx, pOrigin.sx, pOrigin.sy, 7.5 * pOrigin.scale, headCol, 0.75 * fogFade);
+    }
+  }
+
+  // 3. Flashing Volumetric Red/Blue NCPD Lightbar Reflections bouncing onto the wet street beside armored_car!
+  if (!isTank && !isTrain) {
+    const leftCol = strobe === 0 ? '#ff2452' : '#2eeeff';
+    const rightCol = strobe === 0 ? '#2eeeff' : '#ff2452';
+    const pStreetL = projectStreet(cx - hw * 1.56, cy + 1, 0);
+    const pStreetR = projectStreet(cx + hw * 1.56, cy + 1, 0);
+    drawWetStreak(ctx, pStreetL.sx, pStreetL.sy - 8 * sc, hw * 1.15 * sc, 36 * sc, leftCol, 0.72 * fogFade, t, reduced);
+    drawWetStreak(ctx, pStreetR.sx, pStreetR.sy - 8 * sc, hw * 1.15 * sc, 36 * sc, rightCol, 0.72 * fogFade, t + 0.5, reduced);
+    withAdditive(ctx, () => {
+      for (const [pt, col] of [[pStreetL, leftCol], [pStreetR, rightCol]]) {
+        const r = safeR(hw * 1.32 * sc, 8);
+        const lg = ctx.createRadialGradient(pt.sx, pt.sy, 1, pt.sx, pt.sy, r);
+        lg.addColorStop(0, rgba(col, 0.56 * fogFade));
+        lg.addColorStop(0.48, rgba(col, 0.24 * fogFade));
+        lg.addColorStop(1, rgba(col, 0));
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        drawEllipse(ctx, pt.sx, pt.sy, r, r * 0.50);
         ctx.fill();
       }
     });
   }
 
-  // 2. Molten Fiery Wake behind Scorched Train (or evolved afterburner scorch)
+  // 4. Molten Fiery Wake & Backlit Smoke behind Scorched Train (or evolved afterburner scorch)
   if (isTrain || h.evolved) {
-    const wakeBotY = Math.min(ARENA.fenceY + 42, cy + hl + (isTrain ? 92 : 52));
-    const wNearL = projectStreet(cx - hw * 0.85, cy + hl, 0);
-    const wNearR = projectStreet(cx + hw * 0.85, cy + hl, 0);
-    const wFarL = projectStreet(cx - hw * 0.65, wakeBotY, 0);
-    const wFarR = projectStreet(cx + hw * 0.65, wakeBotY, 0);
+    const wakeBotY = Math.min(ARENA.fenceY + 42, cy + hl + (isTrain ? 96 : 54));
+    const wNearL = projectStreet(cx - hw * 0.88, cy + hl, 0);
+    const wNearR = projectStreet(cx + hw * 0.88, cy + hl, 0);
+    const wFarL = projectStreet(cx - hw * 0.64, wakeBotY, 0);
+    const wFarR = projectStreet(cx + hw * 0.64, wakeBotY, 0);
     withAdditive(ctx, () => {
       const wg = ctx.createLinearGradient(cx, wNearL.sy, cx, wFarL.sy);
-      wg.addColorStop(0, isTrain ? 'rgba(255, 192, 72, 0.72)' : 'rgba(255, 134, 42, 0.48)');
-      wg.addColorStop(0.45, 'rgba(255, 76, 22, 0.36)');
-      wg.addColorStop(1, 'rgba(180, 22, 10, 0)');
+      wg.addColorStop(0.00, isTrain ? 'rgba(255, 196, 78, 0.72)' : 'rgba(255, 134, 42, 0.44)');
+      wg.addColorStop(0.45, 'rgba(255, 76, 22, 0.34)');
+      wg.addColorStop(1.00, 'rgba(180, 22, 10, 0)');
       ctx.fillStyle = wg;
       polyPath(ctx, [wNearL, wNearR, wFarR, wFarL]);
       ctx.fill();
     });
     if (isTrain) {
-      for (let k = 0; k < 4; k++) {
-        const wy = cy + hl + 10 + k * 16;
-        if (wy > ARENA.fenceY) break;
-        const fp = projectStreet(cx + Math.sin(time * 12 + k * 2) * hw * 0.45, wy, 0);
-        drawVolumetricFlame(ctx, fp.sx, fp.sy, 5.5 * fp.scale, (12 - k * 1.6) * fp.scale, 0, 0.85 - k * 0.16, false);
+      // Continuous molten wet-road glare + billowing backlit wake smoke + turbulent embers (ZERO floating orange cones!)
+      drawWetStreak(ctx, baseP.sx, wNearL.sy, hw * 1.48 * sc, Math.max(18, wFarL.sy - wNearL.sy), '#ff7820', 0.56 * fogFade, t, reduced);
+      const smokeN = reduced ? 3 : 6;
+      for (let k = 0; k < smokeN; k++) {
+        const ph = reduced ? (k / smokeN) : ((t * (1.1 + (k % 3) * 0.18) + k / smokeN) % 1);
+        const wy = cy + hl + 6 + ph * 68;
+        if (wy > ARENA.fenceY + 8) continue;
+        const ox = Math.sin(t * 4.5 + k * 2.1) * hw * (0.28 + ph * 0.35);
+        const sp = projectStreet(cx + ox, wy, 4 + ph * 16);
+        const sr = (8 + ph * 13) * sp.scale;
+        const sa = Math.sin(ph * Math.PI) * 0.58 * fogFade;
+        drawBacklitSmokePuff(ctx, sp.sx, sp.sy, sr * 1.2, sr * 0.85, sa, '#ff7e24', sa * 0.65 * (1 - ph * 0.55), seed + k * 37);
+      }
+      const emberN = reduced ? 7 : 16;
+      for (let k = 0; k < emberN; k++) {
+        const hVal = mix(seed + k * 91);
+        const ph = reduced ? ((k * 0.31) % 1) : ((t * (1.25 + (hVal % 5) * 0.22) + (hVal & 255) / 255) % 1);
+        const wy = cy + hl + 4 + ph * 76;
+        if (wy > ARENA.fenceY + 6) continue;
+        const ox = ((rand01(seed + k * 29) - 0.5) * hw * (1.35 + ph * 0.7)) + Math.sin(t * 7 + k) * 4;
+        const ep = projectStreet(cx + ox, wy, 2 + ph * 22);
+        const ea = Math.sin(ph * Math.PI) * fogFade;
+        if (ea <= 0.04) continue;
+        drawGlowSprite(ctx, ep.sx, ep.sy, Math.max(2.2, (5.2 - ph * 2.0) * ep.scale), k % 2 === 0 ? '#ffd258' : '#ff6c1e', ea * 0.88);
+        withAdditive(ctx, () => {
+          ctx.fillStyle = `rgba(255, 248, 206, ${(ea * 0.92).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(ep.sx, ep.sy, Math.max(0.65, 1.3 * ep.scale), 0, Math.PI * 2);
+          ctx.fill();
+        });
       }
     }
   }
 
-  // 3. Ground Contact Shadow under vehicle chassis
-  const shSpan = projectSpan(cx, Math.min(CAMERA_3D.worldFenceY, cy + 2), hw * 1.18, hl * 1.16, 0);
-  ctx.fillStyle = 'rgba(4, 6, 12, 0.66)';
+  // 5. Soft Multi-Layer Ground Contact AO Shadow under vehicle chassis
+  const shSpan = projectSpan(cx, Math.min(CAMERA_3D.worldFenceY, cy + 2), hw * 1.24, hl * 1.18, 0);
+  const shGrad = ctx.createRadialGradient(shSpan.sx, shSpan.sy, shSpan.rx * 0.25, shSpan.sx, shSpan.sy, shSpan.rx * 1.05);
+  shGrad.addColorStop(0, 'rgba(3, 5, 10, 0.84)');
+  shGrad.addColorStop(0.68, 'rgba(4, 6, 12, 0.56)');
+  shGrad.addColorStop(1, 'rgba(4, 6, 12, 0)');
+  ctx.fillStyle = shGrad;
   ctx.beginPath();
-  drawEllipse(ctx, shSpan.sx, shSpan.sy, shSpan.rx, shSpan.ry);
+  drawEllipse(ctx, shSpan.sx, shSpan.sy, shSpan.rx * 1.05, shSpan.ry * 1.05);
   ctx.fill();
 
-  // 4. Front Heavy Angled V-Ram Plow / Molten Cowcatcher (ahead of hull, drawn before body so hull overlaps base)
-  const plowTip = projectStreet(cx, cy - hl - (isTrain ? 16 : 12), 2);
-  const plowTipTop = projectStreet(cx, cy - hl - (isTrain ? 12 : 9), isTrain ? 14 : 11);
+  // 6. Front Heavy Angled V-Ram Plow / Molten Cowcatcher
+  const plowTip = projectStreet(cx, cy - hl - (isTrain ? 17 : 12), 2);
+  const plowTipTop = projectStreet(cx, cy - hl - (isTrain ? 13 : 9), isTrain ? 15 : 10.5);
   const plowL = projectStreet(cx - hw * 1.12, cy - hl + 2, 1);
   const plowR = projectStreet(cx + hw * 1.12, cy - hl + 2, 1);
-  const plowLT = projectStreet(cx - hw * 1.06, cy - hl + 4, isTrain ? 14 : 11);
-  const plowRT = projectStreet(cx + hw * 1.06, cy - hl + 4, isTrain ? 14 : 11);
+  const plowLT = projectStreet(cx - hw * 1.04, cy - hl + 4, isTrain ? 15 : 10.5);
+  const plowRT = projectStreet(cx + hw * 1.04, cy - hl + 4, isTrain ? 15 : 10.5);
 
   const plowGrad = ctx.createLinearGradient(plowL.sx, plowTipTop.sy, plowR.sx, plowTip.sy);
   if (isTrain) {
-    plowGrad.addColorStop(0, '#ff6818');
-    plowGrad.addColorStop(0.5, '#ffdc70');
-    plowGrad.addColorStop(1, '#d83814');
+    plowGrad.addColorStop(0, '#ff6a18');
+    plowGrad.addColorStop(0.5, '#ffe47c');
+    plowGrad.addColorStop(1, '#c83210');
   } else if (isTank) {
-    plowGrad.addColorStop(0, '#5a6b54');
-    plowGrad.addColorStop(0.5, '#9cb094');
-    plowGrad.addColorStop(1, '#364432');
+    plowGrad.addColorStop(0, '#4f5e48');
+    plowGrad.addColorStop(0.5, '#96ab8e');
+    plowGrad.addColorStop(1, '#2c3828');
   } else {
-    plowGrad.addColorStop(0, '#4c6274');
-    plowGrad.addColorStop(0.5, '#bce0f4');
-    plowGrad.addColorStop(1, '#2a3c4a');
+    plowGrad.addColorStop(0, '#3e5264');
+    plowGrad.addColorStop(0.5, '#b6d8ec');
+    plowGrad.addColorStop(1, '#202e3a');
   }
   polyPath(ctx, [plowL, plowTip, plowR, plowRT, plowTipTop, plowLT]);
   ctx.fillStyle = plowGrad;
   ctx.fill();
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = Math.max(1.0, 1.6 * sc);
+  ctx.strokeStyle = 'rgba(8, 12, 18, 0.78)';
+  ctx.lineWidth = Math.max(0.75, 1.1 * sc);
   ctx.stroke();
 
-  // Glowing kinetic edge along ram tip
+  // Glowing kinetic/molten edge along ram tip
   withAdditive(ctx, () => {
-    ctx.strokeStyle = isTrain ? 'rgba(255, 232, 118, 0.92)' : 'rgba(98, 244, 255, 0.78)';
-    ctx.lineWidth = Math.max(1.0, 1.8 * sc);
+    ctx.strokeStyle = isTrain ? 'rgba(255, 240, 148, 0.96)' : 'rgba(104, 244, 255, 0.72)';
+    ctx.lineWidth = Math.max(0.9, 1.5 * sc);
     ctx.beginPath();
     ctx.moveTo(plowLT.sx, plowLT.sy);
     ctx.lineTo(plowTipTop.sx, plowTipTop.sy);
@@ -1691,265 +2436,378 @@ function drawVehicleHazard3D(ctx, h, time, reduced) {
     ctx.stroke();
   });
 
-  // 5. Left & Right 3D Armored Tread Sponsons / Glowing Wheel Arches
+  // 7. Left & Right 3D Armored Tread Sponsons / Flush Dark Wheel-Wells & ERA Skirts
   const treadW = hw * 0.24;
   const treadOff = hw - treadW;
   const treadOrder = cx < CAMERA_3D.vanishX ? [-1, 1] : [1, -1];
   const drawTreadSide = (side) => {
     const tx = cx + side * treadOff;
     const tColors = {
-      top: isTrain ? '#481b18' : isTank ? '#344030' : '#263440',
-      topFront: isTrain ? '#6a281e' : isTank ? '#485842' : '#3a4e5e',
-      topRear: isTrain ? '#2b1010' : isTank ? '#20281e' : '#18222a',
-      rear: '#141a20',
+      topFront: isTrain ? '#5c241b' : isTank ? '#4d5d46' : '#3d5264',
+      topMid: isTrain ? '#3d1614' : isTank ? '#374432' : '#2a3a48',
+      topRear: isTrain ? '#220c0c' : isTank ? '#20291e' : '#16202a',
       rearTop: '#242e38',
-      rearBot: '#0c1016',
-      side: '#12181f',
-      ink: INK,
-      edgeHi: isTrain ? '#ff8234' : '#4ad8ff',
+      rearBot: '#0b1016',
+      sideTop: isTrain ? '#2c1212' : isTank ? '#242e22' : '#1a2530',
+      sideBot: '#0a0f16',
+      ink: 'rgba(6, 10, 16, 0.78)',
+      edgeHi: isTrain ? 'rgba(255, 148, 66, 0.75)' : isTank ? 'rgba(156, 186, 144, 0.55)' : 'rgba(112, 232, 255, 0.62)',
+      sheen: true,
     };
-    const drawFlankWheels = (pFrontB, pRearB, pRearT, pFrontT, flSc) => {
-      // Animated glowing wheel rims or tank bogie cleats along the visible flank
+    // Recessed dark rubber tires / armored bogies tucked strictly INSIDE the outer flank!
+    const drawFlankWheels = (pA, pB, pC, pD, flSc) => {
+      // pA..pB = bottom edge, pD..pC = top edge
+      const spanX = Math.abs(pB.sx - pA.sx);
+      const spanY = Math.abs(pB.sy - pA.sy);
+      const flankLen = Math.hypot(spanX, spanY);
+      const flankH = Math.max(2, (Math.abs(pA.sy - pD.sy) + Math.abs(pB.sy - pC.sy)) * 0.5);
+      if (flankLen < 5 || flankH < 2.5) return;
+
       const wheels = isTrain ? 4 : isTank ? 4 : 2;
       for (let w = 0; w < wheels; w++) {
-        const frac = (w + 0.5) / wheels;
-        const wx = pFrontB.sx + (pRearB.sx - pFrontB.sx) * frac;
-        const wy = (pFrontB.sy + pFrontT.sy) * 0.5 + ((pRearB.sy + pRearT.sy) * 0.5 - (pFrontB.sy + pFrontT.sy) * 0.5) * frac;
-        ctx.fillStyle = '#080c12';
+        const frac = 0.18 + (w / Math.max(1, wheels - 1)) * 0.64;
+        const bx = pA.sx + (pB.sx - pA.sx) * frac;
+        const by = pA.sy + (pB.sy - pA.sy) * frac;
+        const txP = pD.sx + (pC.sx - pD.sx) * frac;
+        const tyP = pD.sy + (pC.sy - pD.sy) * frac;
+        const wx = bx * 0.66 + txP * 0.34;
+        const wy = by * 0.66 + tyP * 0.34;
+        // Strictly bounded inside flank dimensions (ZERO spillover outside or below bumpers!)
+        const rh = clamp(flankH * 0.30, 1.0, 2.3 * flSc);
+        const rw = clamp(spanX / (wheels * 2.6), 0.75, Math.min(rh * 0.85, 1.8 * flSc));
+        ctx.fillStyle = '#06090e';
         ctx.beginPath();
-        drawEllipse(ctx, wx, wy + 1 * flSc, 3.2 * flSc, 4.2 * flSc);
+        drawEllipse(ctx, wx, wy, rw, rh);
         ctx.fill();
-        ctx.strokeStyle = isTrain ? '#ff7c2c' : isTank ? '#78926a' : '#38f2ff';
-        ctx.lineWidth = Math.max(0.8, 1.3 * flSc);
-        ctx.stroke();
+        ctx.fillStyle = isTrain ? 'rgba(196, 108, 62, 0.65)' : isTank ? 'rgba(112, 132, 102, 0.62)' : 'rgba(116, 152, 174, 0.68)';
+        ctx.beginPath();
+        drawEllipse(ctx, wx, wy, rw * 0.44, rh * 0.44);
+        ctx.fill();
+      }
+      // Tank ERA side-skirt armor blocks tucked cleanly along upper sponson lip
+      if (isTank) {
+        for (let b = 0; b < 4; b++) {
+          const f0 = 0.14 + b * 0.22;
+          const bx = pD.sx + (pC.sx - pD.sx) * f0;
+          const by = pD.sy + (pC.sy - pD.sy) * f0;
+          ctx.fillStyle = 'rgba(138, 162, 126, 0.38)';
+          ctx.fillRect(bx - 1.2 * flSc, by + 0.4 * flSc, 2.4 * flSc, Math.min(2.0 * flSc, flankH * 0.34));
+        }
       }
     };
     const box = draw3DBoxPart(ctx, tx, cy, treadW, hl * 0.96, 1, isTank ? 13 : 11, tColors, {
-      strokeW: 1.3,
-      onLeftFlank: drawFlankWheels,
-      onRightFlank: drawFlankWheels,
+      strokeW: 0.9,
+      topTaperW: 0.94,
+      // Outer flank ONLY: never render wheels on the hidden chassis-facing inner flank!
+      onLeftFlank: side < 0 ? drawFlankWheels : null,
+      onRightFlank: side > 0 ? drawFlankWheels : null,
     });
-    // Animated rolling tread cleats across the rear face
-    ctx.fillStyle = isTrain ? '#ff8636' : isTank ? '#687a62' : '#4a6272';
-    for (let c = 0; c < 3; c++) {
-      const cf = ((c / 3) + treadPhase) % 1;
+    // Animated rolling dark-armored tread cleats strictly clipped inside the rear tread rectangle
+    for (let c = 0; c < 4; c++) {
+      const cf = 0.10 + (((c / 4) + treadPhase) % 1) * 0.80;
       const ly = box.rtL.sy + (box.rbL.sy - box.rtL.sy) * cf;
       const ry = box.rtR.sy + (box.rbR.sy - box.rtR.sy) * cf;
       ctx.beginPath();
-      ctx.moveTo(box.rtL.sx + 1, ly);
-      ctx.lineTo(box.rtR.sx - 1, ry);
-      ctx.strokeStyle = isTrain ? '#ff8a38' : '#586c78';
-      ctx.lineWidth = Math.max(0.9, 1.6 * sc);
+      ctx.moveTo(box.rtL.sx + 0.8, ly);
+      ctx.lineTo(box.rtR.sx - 0.8, ry);
+      ctx.strokeStyle = isTrain ? 'rgba(218, 118, 52, 0.72)' : isTank ? 'rgba(104, 122, 96, 0.68)' : 'rgba(78, 102, 118, 0.68)';
+      ctx.lineWidth = Math.max(0.75, 1.25 * sc);
       ctx.stroke();
     }
   };
 
-  // Draw the far tread first, then main hull, then near tread if needed (hull sits between treads)
   drawTreadSide(treadOrder[0]);
 
-  // 6. Main 3D Armored Chassis Hull
+  // 8. Main Multi-Facet Beveled 3D Armored Chassis Hull
   const bodyHw = hw * 0.78;
   const bodyZTop = isTrain ? 24 : isTank ? 18 : 16;
   const hullColors = isTrain
     ? {
-      topFront: '#d84e26',
-      topRear: '#6a1e18',
-      rearTop: '#7a241c',
-      rearBot: '#240b0d',
-      side: '#461514',
-      ink: INK,
-      edgeHi: '#ffa84a',
+      topFront: '#5a221c',
+      topMid: '#3a1615',
+      topRear: '#1f0b0d',
+      rearTop: '#4c1b18',
+      rearBot: '#18080a',
+      sideTop: '#361313',
+      sideBot: '#140608',
+      ink: 'rgba(6, 6, 10, 0.82)',
+      edgeHi: 'rgba(255, 168, 72, 0.78)',
     }
     : isTank
       ? {
-        topFront: '#7d9270',
-        topRear: '#43543c',
-        rearTop: '#4c5e44',
-        rearBot: '#1c2618',
-        side: '#2d3a28',
-        ink: INK,
-        edgeHi: '#a6c496',
+        topFront: '#7d9272',
+        topMid: '#56694e',
+        topRear: '#354330',
+        rearTop: '#475940',
+        rearBot: '#182115',
+        sideTop: '#364630',
+        sideBot: '#161f14',
+        ink: 'rgba(8, 12, 10, 0.76)',
+        edgeHi: 'rgba(184, 214, 168, 0.65)',
       }
       : {
-        topFront: '#587488',
-        topRear: '#2d404e',
-        rearTop: '#364b5a',
-        rearBot: '#141e26',
-        side: '#22313c',
-        ink: INK,
-        edgeHi: '#62e8ff',
+        topFront: '#5e7c92',
+        topMid: '#3c5264',
+        topRear: '#233240',
+        rearTop: '#354a5a',
+        rearBot: '#111a22',
+        sideTop: '#2a3c4a',
+        sideBot: '#101820',
+        ink: 'rgba(6, 10, 16, 0.76)',
+        edgeHi: 'rgba(124, 238, 255, 0.72)',
       };
 
+  const drawTrainFireboxFlank = (pA, pB, pC, pD, fSc) => {
+    // Roaring glowing firebox furnace louvers along locomotive flank!
+    withAdditive(ctx, () => {
+      for (let v = 0; v < 4; v++) {
+        const frac = 0.16 + v * 0.22;
+        const vx = pA.sx + (pB.sx - pA.sx) * frac;
+        const vy = (pA.sy + pD.sy) * 0.5 + ((pB.sy + pC.sy) * 0.5 - (pA.sy + pD.sy) * 0.5) * frac;
+        ctx.fillStyle = '#ff6a18';
+        ctx.fillRect(vx - 1.6 * fSc, vy - 3.2 * fSc, 3.2 * fSc, 6.4 * fSc);
+        ctx.fillStyle = '#fff0a4';
+        ctx.fillRect(vx - 0.8 * fSc, vy - 2.0 * fSc, 1.6 * fSc, 4.0 * fSc);
+      }
+    });
+  };
+
   const hull = draw3DBoxPart(ctx, cx, cy, bodyHw, hl * 0.94, 3, bodyZTop, hullColors, {
-    strokeW: 1.7,
-    onLeftFlank: isTrain ? (fbL, rbL, rtL, ftL, fSc) => {
-      // Glowing molten radiator vents along train side
-      for (let v = 0; v < 3; v++) {
-        const t = 0.22 + v * 0.26;
-        const vx = fbL.sx + (rbL.sx - fbL.sx) * t;
-        const vy = (fbL.sy + ftL.sy) * 0.5 + ((rbL.sy + rtL.sy) * 0.5 - (fbL.sy + ftL.sy) * 0.5) * t;
-        ctx.fillStyle = '#ff9832';
-        ctx.fillRect(vx - 1.2 * fSc, vy - 2.6 * fSc, 2.4 * fSc, 5.2 * fSc);
-      }
-    } : null,
-    onRightFlank: isTrain ? (rbR, fbR, ftR, rtR, fSc) => {
-      for (let v = 0; v < 3; v++) {
-        const t = 0.22 + v * 0.26;
-        const vx = rbR.sx + (fbR.sx - rbR.sx) * t;
-        const vy = (rbR.sy + rtR.sy) * 0.5 + ((fbR.sy + ftR.sy) * 0.5 - (rbR.sy + rtR.sy) * 0.5) * t;
-        ctx.fillStyle = '#ff9832';
-        ctx.fillRect(vx - 1.2 * fSc, vy - 2.6 * fSc, 2.4 * fSc, 5.2 * fSc);
-      }
-    } : null,
+    strokeW: 1.0,
+    topTaperW: isTrain ? 0.94 : 0.89,
+    topTaperL: 0.96,
+    onLeftFlank: isTrain ? drawTrainFireboxFlank : null,
+    onRightFlank: isTrain ? drawTrainFireboxFlank : null,
   });
 
   // Draw closer tread sponson cleanly
   drawTreadSide(treadOrder[1]);
 
-  // 7. Rear Cyberpunk LED Taillights + Twin Nitro Exhaust Thruster Flames!
-  withAdditive(ctx, () => {
-    for (const side of [-1, 1]) {
-      const tx = cx + side * (bodyHw * 0.62);
-      const tailP = projectStreet(tx, cy + hl * 0.96, bodyZTop - 3.5);
+  // 9. Rear LED Taillights, Armored Exhaust Grilles & Afterburner Plumes
+  for (const side of [-1, 1]) {
+    const tx = cx + side * (bodyHw * 0.60);
+    const tailP = projectStreet(tx, cy + hl * 0.94, bodyZTop - 3.2);
+    drawGlowSprite(ctx, tailP.sx, tailP.sy, 8.5 * tailP.scale, '#ff2644', 0.64 * fogFade);
+    withAdditive(ctx, () => {
       ctx.fillStyle = '#ff2846';
-      ctx.fillRect(tailP.sx - 4.2 * tailP.scale, tailP.sy - 1.6 * tailP.scale, 8.4 * tailP.scale, 3.2 * tailP.scale);
-      ctx.fillStyle = '#ffb8c4';
-      ctx.fillRect(tailP.sx - 2.5 * tailP.scale, tailP.sy - 0.8 * tailP.scale, 5.0 * tailP.scale, 1.6 * tailP.scale);
+      ctx.fillRect(tailP.sx - 4.0 * tailP.scale, tailP.sy - 1.3 * tailP.scale, 8.0 * tailP.scale, 2.6 * tailP.scale);
+      ctx.fillStyle = '#ffd2dc';
+      ctx.fillRect(tailP.sx - 2.4 * tailP.scale, tailP.sy - 0.65 * tailP.scale, 4.8 * tailP.scale, 1.3 * tailP.scale);
 
-      // Exhaust booster plume
-      const exOrigin = projectStreet(cx + side * (bodyHw * 0.34), cy + hl * 0.96, 6);
-      const exLen = (isTrain ? 18 : 11) * (reduced ? 0.9 : (0.75 + 0.35 * Math.sin(time * 38 + side)));
-      const exTip = projectStreet(cx + side * (bodyHw * 0.34), cy + hl * 0.96 + exLen, 5);
+      // Twin exhaust / turbine plasma vents
+      const exOrigin = projectStreet(cx + side * (bodyHw * 0.30), cy + hl * 0.94, 6.5);
+      const exLen = (isTrain ? 20 : isTank ? 12 : 13) * (reduced ? 0.9 : (0.76 + 0.34 * Math.sin(t * 36 + side * 2)));
+      const exTip = projectStreet(cx + side * (bodyHw * 0.30), cy + hl * 0.94 + exLen, 5.2);
       const eg = ctx.createLinearGradient(exOrigin.sx, exOrigin.sy, exTip.sx, exTip.sy);
       eg.addColorStop(0, '#ffffff');
-      eg.addColorStop(0.35, isTrain ? '#ff9632' : '#44efff');
-      eg.addColorStop(1, isTrain ? 'rgba(255, 62, 16, 0)' : 'rgba(42, 152, 255, 0)');
+      eg.addColorStop(0.32, isTrain ? '#ff9632' : isTank ? '#ffaa44' : '#44efff');
+      eg.addColorStop(1, isTrain || isTank ? 'rgba(255, 62, 16, 0)' : 'rgba(42, 152, 255, 0)');
       ctx.fillStyle = eg;
       ctx.beginPath();
-      ctx.moveTo(exOrigin.sx - 2.8 * sc, exOrigin.sy);
+      ctx.moveTo(exOrigin.sx - 2.6 * sc, exOrigin.sy);
       ctx.lineTo(exTip.sx, exTip.sy);
-      ctx.lineTo(exOrigin.sx + 2.8 * sc, exOrigin.sy);
+      ctx.lineTo(exOrigin.sx + 2.6 * sc, exOrigin.sy);
       ctx.closePath();
       ctx.fill();
-    }
-  });
+    });
+  }
 
-  // 8. Upper 3D Superstructure (Turret / Cabin / Furnace Boiler)
+  // 10. Upper 3D Superstructure (Main Battle Tank Turret / Hellfire Boiler / Militech Riot Cabin)
   if (isTank) {
-    // Heavy Main Battle Tank — Raised 3D Armored Turret + Long Electromagnetic Rail-Cannon!
-    const turHw = bodyHw * 0.62;
-    const turHl = hl * 0.44;
-    const turret = draw3DBoxPart(ctx, cx, cy + 2, turHw, turHl, bodyZTop, bodyZTop + 14, {
-      topFront: '#8ba47e',
-      topRear: '#4e6146',
+    // Multi-facet sloped armored turret with reactive armor blocks & specular sheen
+    const turHw = bodyHw * 0.64;
+    const turHl = hl * 0.48;
+    draw3DBoxPart(ctx, cx, cy + 2, turHw, turHl, bodyZTop, bodyZTop + 14.5, {
+      topFront: '#92ad86',
+      topMid: '#687e5e',
+      topRear: '#43543c',
       rearTop: '#566b4e',
-      rearBot: '#253220',
-      side: '#34442e',
-      ink: INK,
-      edgeHi: '#c4e0b4',
-    }, { strokeW: 1.5 });
+      rearBot: '#212d1d',
+      sideTop: '#41533a',
+      sideBot: '#1d2719',
+      ink: 'rgba(8, 12, 10, 0.78)',
+      edgeHi: 'rgba(206, 232, 192, 0.72)',
+    }, { strokeW: 0.95, topTaperW: 0.78, topTaperL: 0.84 });
 
-    // Glowing cyan optic rangefinder strip on rear/top turret
-    const optP = projectStreet(cx, cy + 2, bodyZTop + 15);
-    ctx.fillStyle = '#38f2ff';
+    // Commander's circular cupola hatch + glowing cyan optic rangefinder
+    const cupP = projectStreet(cx - turHw * 0.22, cy + 2, bodyZTop + 15.2);
+    ctx.fillStyle = '#364532';
+    ctx.strokeStyle = 'rgba(184, 214, 170, 0.55)';
+    ctx.lineWidth = Math.max(0.7, 1.0 * sc);
     ctx.beginPath();
-    drawEllipse(ctx, optP.sx, optP.sy, 4.5 * sc, 2.2 * sc);
+    drawEllipse(ctx, cupP.sx, cupP.sy, 4.4 * sc, 2.4 * sc);
     ctx.fill();
-
-    // Long forward-pointing 3D Rail-Cannon Barrel
-    const bRearL = projectStreet(cx - 3.6, cy - turHl * 0.5, bodyZTop + 8);
-    const bRearR = projectStreet(cx + 3.6, cy - turHl * 0.5, bodyZTop + 8);
-    const bTipL = projectStreet(cx - 2.6, Math.max(CAMERA_3D.worldMinY + 2, cy - hl * 1.72), bodyZTop + 10);
-    const bTipR = projectStreet(cx + 2.6, Math.max(CAMERA_3D.worldMinY + 2, cy - hl * 1.72), bodyZTop + 10);
-    polyPath(ctx, [bRearL, bTipL, bTipR, bRearR]);
-    ctx.fillStyle = '#687a62';
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = Math.max(0.9, 1.4 * sc);
     ctx.stroke();
 
-    // Glowing railgun accelerator stripe along barrel center
+    const optP = projectStreet(cx + turHw * 0.28, cy - 1, bodyZTop + 15.4);
+    drawGlowSprite(ctx, optP.sx, optP.sy, 6.5 * sc, '#38f2ff', 0.75 * fogFade);
+    ctx.fillStyle = '#b4fbff';
+    ctx.beginPath();
+    drawEllipse(ctx, optP.sx, optP.sy, 2.8 * sc, 1.4 * sc);
+    ctx.fill();
+
+    // Heavy Tapered 3D Electromagnetic Rail-Cannon Barrel + Slotted Muzzle Brake!
+    const blastCycle = reduced ? 0.15 : ((t * 1.45 + (seed % 7) * 0.13) % 1);
+    const firingPulse = blastCycle < 0.22 ? Math.pow(1 - blastCycle / 0.22, 1.8) : 0;
+    const recoil = firingPulse * 4.5;
+    const muzzleY = Math.max(CAMERA_3D.worldMinY + 2, cy - hl * 1.78 + recoil);
+    const bRearL = projectStreet(cx - 4.2, cy - turHl * 0.4 + recoil, bodyZTop + 8);
+    const bRearR = projectStreet(cx + 4.2, cy - turHl * 0.4 + recoil, bodyZTop + 8);
+    const bTipL = projectStreet(cx - 2.4, muzzleY, bodyZTop + 10.5);
+    const bTipR = projectStreet(cx + 2.4, muzzleY, bodyZTop + 10.5);
+    const barrelG = ctx.createLinearGradient(bRearL.sx, bRearL.sy, bRearR.sx, bRearR.sy);
+    barrelG.addColorStop(0, '#364432');
+    barrelG.addColorStop(0.45, '#9ab290');
+    barrelG.addColorStop(1, '#2a3626');
+    polyPath(ctx, [bRearL, bTipL, bTipR, bRearR]);
+    ctx.fillStyle = barrelG;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(8, 12, 10, 0.78)';
+    ctx.lineWidth = Math.max(0.7, 1.0 * sc);
+    ctx.stroke();
+
+    // Slotted heavy muzzle brake collar
+    const mbP = projectStreet(cx, muzzleY, bodyZTop + 10.5);
+    ctx.fillStyle = '#2d3a2a';
+    ctx.fillRect(mbP.sx - 3.6 * mbP.scale, mbP.sy - 1.8 * mbP.scale, 7.2 * mbP.scale, 3.6 * mbP.scale);
+
+    // Glowing railgun accelerator coils + dramatic Turret Blast Flash!
     withAdditive(ctx, () => {
-      const bMidRear = projectStreet(cx, cy - turHl * 0.5, bodyZTop + 9);
-      const bMidTip = projectStreet(cx, Math.max(CAMERA_3D.worldMinY + 2, cy - hl * 1.72), bodyZTop + 11);
-      ctx.strokeStyle = '#7ef4ff';
-      ctx.lineWidth = Math.max(0.9, 1.5 * sc);
+      const bMidRear = projectStreet(cx, cy - turHl * 0.4 + recoil, bodyZTop + 9.2);
+      const bMidTip = projectStreet(cx, muzzleY, bodyZTop + 11.2);
+      ctx.strokeStyle = firingPulse > 0.2 ? '#fff4b4' : '#7ef4ff';
+      ctx.lineWidth = Math.max(0.9, (1.4 + firingPulse * 1.4) * sc);
       ctx.beginPath();
       ctx.moveTo(bMidRear.sx, bMidRear.sy);
       ctx.lineTo(bMidTip.sx, bMidTip.sy);
       ctx.stroke();
     });
-    void turret;
-  } else if (isTrain) {
-    // Scorched Hellfire Train — Armored Reactor Boiler + Twin Flame Exhaust Stacks!
-    draw3DBoxPart(ctx, cx, cy - 2, bodyHw * 0.68, hl * 0.64, bodyZTop, bodyZTop + 13, {
-      topFront: '#ff7c32',
-      topRear: '#7e2218',
-      rearTop: '#96281c',
-      rearBot: '#340d10',
-      side: '#581916',
-      ink: INK,
-      edgeHi: '#ffe278',
-    }, { strokeW: 1.5 });
 
-    // Glowing furnace core grating on roof
-    withAdditive(ctx, () => {
-      for (let g = 0; g < 3; g++) {
-        const gp = projectStreet(cx, cy - hl * 0.35 + g * 12, bodyZTop + 13.5);
-        ctx.fillStyle = 'rgba(255, 224, 96, 0.88)';
+    if (firingPulse > 0.06) {
+      // Incandescent turret muzzle blast flash + anamorphic flare + shockwave ring!
+      const fSc = mbP.scale;
+      drawGlowSprite(ctx, mbP.sx, mbP.sy, (24 + firingPulse * 16) * fSc, '#ffae38', firingPulse * 0.92 * fogFade);
+      drawGlowSprite(ctx, mbP.sx, mbP.sy, (11 + firingPulse * 8) * fSc, '#ffffff', firingPulse * 0.95 * fogFade);
+      drawAnamorphicFlare(ctx, mbP.sx, mbP.sy, (32 * firingPulse + 8) * fSc, 2.6 * fSc, '#ffba48', firingPulse * 0.85, '#7cf4ff');
+      withAdditive(ctx, () => {
+        ctx.strokeStyle = `rgba(255, 240, 176, ${(firingPulse * 0.82).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.0, 2.0 * fSc);
         ctx.beginPath();
-        drawEllipse(ctx, gp.sx, gp.sy, 6.8 * gp.scale, 2.4 * gp.scale);
-        ctx.fill();
-      }
-    });
+        drawEllipse(ctx, mbP.sx, mbP.sy, (10 + (1 - firingPulse) * 14) * fSc, (5 + (1 - firingPulse) * 7) * fSc);
+        ctx.stroke();
+      });
+    }
+  } else if (isTrain) {
+    // Roaring Hellfire Armored Locomotive Boiler + Glowing Firebox + Heavy Smoke Plumes!
+    draw3DBoxPart(ctx, cx, cy - 2, bodyHw * 0.72, hl * 0.68, bodyZTop, bodyZTop + 14.5, {
+      topFront: '#882e1e',
+      topMid: '#4c1814',
+      topRear: '#260b0c',
+      rearTop: '#641e18',
+      rearBot: '#1d080a',
+      sideTop: '#461514',
+      sideBot: '#1a0709',
+      ink: 'rgba(8, 6, 8, 0.84)',
+      edgeHi: 'rgba(255, 198, 92, 0.82)',
+    }, { strokeW: 1.0, topTaperW: 0.82, topTaperL: 0.90 });
 
-    // Twin flaming side exhaust chimneys
+    // Glowing incandescent furnace reactor core vents across roof boiler
+    for (let g = 0; g < 3; g++) {
+      const gp = projectStreet(cx, cy - hl * 0.34 + g * 12.5, bodyZTop + 15);
+      drawGlowSprite(ctx, gp.sx, gp.sy, 13 * gp.scale, '#ff7e22', 0.64 * fogFade);
+      withAdditive(ctx, () => {
+        ctx.fillStyle = 'rgba(255, 238, 132, 0.94)';
+        ctx.beginPath();
+        drawEllipse(ctx, gp.sx, gp.sy, 6.4 * gp.scale, 2.2 * gp.scale);
+        ctx.fill();
+      });
+    }
+
+    // Twin armored exhaust stacks belching roaring backlit pyroclastic smoke plumes + organic flames!
     for (const side of [-1, 1]) {
-      const sp = projectStreet(cx + side * (bodyHw * 0.56), cy + hl * 0.1, bodyZTop + 15);
-      drawVolumetricFlame(ctx, sp.sx, sp.sy, 3.6 * sp.scale, 13 * sp.scale, side * 3 * sp.scale, 0.92, false);
+      const stackBase = projectStreet(cx + side * (bodyHw * 0.54), cy + hl * 0.08, bodyZTop + 13);
+      const stackTop = projectStreet(cx + side * (bodyHw * 0.54), cy + hl * 0.08, bodyZTop + 19);
+      ctx.strokeStyle = '#1e1214';
+      ctx.lineWidth = Math.max(2.6, 5.2 * sc);
+      ctx.beginPath();
+      ctx.moveTo(stackBase.sx, stackBase.sy);
+      ctx.lineTo(stackTop.sx, stackTop.sy);
+      ctx.stroke();
+
+      // Billowing fire-lit locomotive smoke trailing backward along travel path
+      for (let s = 0; s < 4; s++) {
+        const ph = reduced ? (s * 0.25) : ((t * (1.2 + s * 0.12) + s * 0.25 + (side > 0 ? 0.4 : 0)) % 1);
+        const sp = projectStreet(cx + side * (bodyHw * 0.54 + ph * 8), cy + hl * 0.08 + ph * 34, bodyZTop + 21 + ph * 26);
+        const sr = (6.5 + ph * 11) * sp.scale;
+        const sa = Math.sin(ph * Math.PI) * 0.72 * fogFade;
+        drawBacklitSmokePuff(ctx, sp.sx, sp.sy, sr * 1.15, sr * 0.85, sa, '#ff862c', sa * 0.75 * (1 - ph * 0.65), seed + s * 29 + side * 7);
+      }
+
+      // Roaring asymmetric flame jet erupting from chimney mouth
+      drawOrganicFlameRibbon(ctx, stackTop.sx, stackTop.sy, 3.8 * stackTop.scale, 15 * stackTop.scale, t + side, reduced, false, 0.92 * fogFade, seed + (side > 0 ? 71 : 37));
+      drawGlowSprite(ctx, stackTop.sx, stackTop.sy - 3 * sc, 11 * sc, '#ff7e20', 0.65 * fogFade);
     }
   } else {
-    // Militech / NCPD Cyberpunk Armored Riot APC — Sloped Cabin + Strobing Police Lightbar!
-    const cabHw = bodyHw * 0.76;
-    const cabHl = hl * 0.52;
-    draw3DBoxPart(ctx, cx, cy + 2, cabHw, cabHl, bodyZTop, bodyZTop + 11, {
-      topFront: '#7394aa',
-      topRear: '#384e5e',
-      rearTop: '#425b6c',
-      rearBot: '#1d2b36',
-      side: '#2a3c4a',
-      ink: INK,
-      edgeHi: '#88f2ff',
-    }, { strokeW: 1.4 });
+    // Militech / NCPD Cyberpunk Armored Riot APC — Sloped Beveled Cabin + Reflective Armored Windshield + Strobing Lightbar!
+    const cabHw = bodyHw * 0.78;
+    const cabHl = hl * 0.54;
+    const cab = draw3DBoxPart(ctx, cx, cy + 2, cabHw, cabHl, bodyZTop, bodyZTop + 11.5, {
+      topFront: '#7d9fb6',
+      topMid: '#4c677b',
+      topRear: '#2b3e4c',
+      rearTop: '#3e5668',
+      rearBot: '#18242e',
+      sideTop: '#304454',
+      sideBot: '#141f28',
+      ink: 'rgba(6, 10, 16, 0.76)',
+      edgeHi: 'rgba(138, 240, 255, 0.78)',
+    }, { strokeW: 0.9, topTaperW: 0.76, topTaperL: 0.82 });
 
-    // Glowing cyber-cyan armored rear/front visor strip
-    const visL = projectStreet(cx - cabHw * 0.78, cy + 2 + cabHl, bodyZTop + 7.5);
-    const visR = projectStreet(cx + cabHw * 0.78, cy + 2 + cabHl, bodyZTop + 7.5);
-    ctx.strokeStyle = '#6cf4ff';
-    ctx.lineWidth = Math.max(1.4, 2.4 * sc);
-    ctx.beginPath();
-    ctx.moveTo(visL.sx, visL.sy);
-    ctx.lineTo(visR.sx, visR.sy);
+    // Armored ballistic rear/top windshield glass with sky/neon reflection glint!
+    const winTL = projectStreet(cx - cabHw * 0.62, cy + 2 + cabHl * 0.84, bodyZTop + 10.0);
+    const winTR = projectStreet(cx + cabHw * 0.62, cy + 2 + cabHl * 0.84, bodyZTop + 10.0);
+    const winBR = projectStreet(cx + cabHw * 0.74, cy + 2 + cabHl * 0.96, bodyZTop + 3.8);
+    const winBL = projectStreet(cx - cabHw * 0.74, cy + 2 + cabHl * 0.96, bodyZTop + 3.8);
+    const glassG = ctx.createLinearGradient(winTL.sx, winTL.sy, winBR.sx, winBR.sy);
+    glassG.addColorStop(0.00, '#102436');
+    glassG.addColorStop(0.42, '#2d6888');
+    glassG.addColorStop(0.55, '#86ecff');
+    glassG.addColorStop(0.68, '#1a3850');
+    glassG.addColorStop(1.00, '#0a1420');
+    polyPath(ctx, [winTL, winTR, winBR, winBL]);
+    ctx.fillStyle = glassG;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(130, 238, 255, 0.55)';
+    ctx.lineWidth = Math.max(0.7, 1.0 * sc);
     ctx.stroke();
 
-    // Strobing NCPD red/cyan tactical roof lightbar!
-    const strobe = reduced ? 0 : Math.floor(time * 12) % 2;
-    const barL = projectStreet(cx - cabHw * 0.45, cy - 2, bodyZTop + 13);
-    const barR = projectStreet(cx + cabHw * 0.45, cy - 2, bodyZTop + 13);
-    withAdditive(ctx, () => {
-      const leftCol = strobe === 0 ? '#ff2a58' : '#38f2ff';
-      const rightCol = strobe === 0 ? '#38f2ff' : '#ff2a58';
-      for (const [pt, col] of [[barL, leftCol], [barR, rightCol]]) {
-        const lg = ctx.createRadialGradient(pt.sx, pt.sy, 0.5, pt.sx, pt.sy, 11 * sc);
-        lg.addColorStop(0, '#ffffff');
-        lg.addColorStop(0.35, rgba(col, 0.85));
-        lg.addColorStop(1, rgba(col, 0));
-        ctx.fillStyle = lg;
-        ctx.beginPath();
-        ctx.arc(pt.sx, pt.sy, 11 * sc, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    });
+    // Forward windshield specular reflection strip peeking across roof brow
+    const fWinL = projectStreet(cx - cabHw * 0.56, cy + 2 - cabHl * 0.84, bodyZTop + 10.8);
+    const fWinR = projectStreet(cx + cabHw * 0.56, cy + 2 - cabHl * 0.84, bodyZTop + 10.8);
+    ctx.strokeStyle = 'rgba(182, 246, 255, 0.62)';
+    ctx.lineWidth = Math.max(0.9, 1.6 * sc);
+    ctx.beginPath();
+    ctx.moveTo(fWinL.sx, fWinL.sy);
+    ctx.lineTo(fWinR.sx, fWinR.sy);
+    ctx.stroke();
+
+    // Tactical roof lightbar housing + high-intensity volumetric NCPD red/blue strobes!
+    const barL = projectStreet(cx - cabHw * 0.44, cy - 1, bodyZTop + 12.6);
+    const barR = projectStreet(cx + cabHw * 0.44, cy - 1, bodyZTop + 12.6);
+    ctx.strokeStyle = '#121a24';
+    ctx.lineWidth = Math.max(2.0, 3.4 * sc);
+    ctx.beginPath();
+    ctx.moveTo(barL.sx, barL.sy);
+    ctx.lineTo(barR.sx, barR.sy);
+    ctx.stroke();
+
+    const leftCol = strobe === 0 ? '#ff2452' : '#2eeeff';
+    const rightCol = strobe === 0 ? '#2eeeff' : '#ff2452';
+    drawGlowSprite(ctx, barL.sx, barL.sy, 14 * sc, leftCol, 0.92 * fogFade);
+    drawGlowSprite(ctx, barR.sx, barR.sy, 14 * sc, rightCol, 0.92 * fogFade);
+    drawAnamorphicFlare(ctx, barL.sx, barL.sy, 16 * sc, 1.6 * sc, leftCol, 0.72 * fogFade, leftCol);
+    drawAnamorphicFlare(ctx, barR.sx, barR.sy, 16 * sc, 1.6 * sc, rightCol, 0.72 * fogFade, rightCol);
+    void cab;
   }
 
   void hull;
@@ -2050,8 +2908,10 @@ function drawHighEnergyRay3D(ctx, h, fadeAmt, time, reduced, idx) {
   const x = finite(h.x) ?? (ARENA.width * 0.5);
   const isWave = h.kind === 'high_energy_wave' || h.evolved === true;
   const rawW = clamp(finite(h.width) || (isWave ? 120 : 28), 16, ARENA.width);
-  const pulse = reduced ? 1 : (0.86 + 0.14 * Math.sin(time * 44 + idx));
+  const t = reduced ? 0 : time;
+  const pulse = reduced ? 1 : (0.88 + 0.12 * Math.sin(t * 44 + idx));
   const halfW = rawW * 0.5 * (0.62 + 0.38 * fadeAmt) * pulse;
+  const seed = hashString(String(h.id || idx)) + 31;
 
   const yA = finite(h.y);
   const yB = finite(h.ty);
@@ -2069,7 +2929,7 @@ function drawHighEnergyRay3D(ctx, h, fadeAmt, time, reduced, idx) {
   const wxC = (wxL + wxR) * 0.5;
   const effHalf = (wxR - wxL) * 0.5;
 
-  // Perspective corners on the street plane & elevated plasma beam ceiling
+  // Perspective corners on the street plane & elevated plasma corridor
   const gFarL = projectPoint(wxL, farY, 0);
   const gFarR = projectPoint(wxR, farY, 0);
   const gNearL = projectPoint(wxL, nearY, 0);
@@ -2080,89 +2940,187 @@ function drawHighEnergyRay3D(ctx, h, fadeAmt, time, reduced, idx) {
   const bNearL = projectPoint(wxL, nearY, 24);
   const bNearR = projectPoint(wxR, nearY, 24);
 
-  const coreFarL = projectPoint(wxC - effHalf * 0.24, farY, 14);
-  const coreFarR = projectPoint(wxC + effHalf * 0.24, farY, 14);
-  const coreNearL = projectPoint(wxC - effHalf * 0.24, nearY, 18);
-  const coreNearR = projectPoint(wxC + effHalf * 0.24, nearY, 18);
+  const coreFarL = projectPoint(wxC - effHalf * 0.22, farY, 14);
+  const coreFarR = projectPoint(wxC + effHalf * 0.22, farY, 14);
+  const coreNearL = projectPoint(wxC - effHalf * 0.22, nearY, 18);
+  const coreNearR = projectPoint(wxC + effHalf * 0.22, nearY, 18);
 
-  const outerTint = isWave ? 'rgba(134, 86, 255,' : 'rgba(42, 236, 214,';
-  const midTint = isWave ? 'rgba(92, 236, 255,' : 'rgba(104, 255, 224,';
+  const outerHex = isWave ? '#8856ff' : '#28ecd8';
+  const midHex = isWave ? '#5ceeff' : '#6effe2';
+
+  // 1. Feathered Ground-Burn Asphalt Trail stopping cleanly ahead of emitter origin (ZERO protruding dark box!)
+  const scorchNearY = Math.max(farY + 8, nearY - 24);
+  const scorchFarL = projectPoint(wxC - effHalf * 0.62, farY, 0);
+  const scorchFarR = projectPoint(wxC + effHalf * 0.62, farY, 0);
+  const scorchNearL = projectPoint(wxC - effHalf * 0.62, scorchNearY, 0);
+  const scorchNearR = projectPoint(wxC + effHalf * 0.62, scorchNearY, 0);
+  const scorchG = ctx.createLinearGradient(0, scorchFarL.sy, 0, scorchNearL.sy);
+  scorchG.addColorStop(0.00, 'rgba(6, 5, 10, 0)');
+  scorchG.addColorStop(0.14, `rgba(6, 5, 10, ${(0.44 * fadeAmt).toFixed(3)})`);
+  scorchG.addColorStop(0.76, `rgba(6, 5, 10, ${(0.42 * fadeAmt).toFixed(3)})`);
+  scorchG.addColorStop(1.00, 'rgba(6, 5, 10, 0)');
+  ctx.fillStyle = scorchG;
+  polyPath(ctx, [scorchFarL, scorchFarR, scorchNearR, scorchNearL]);
+  ctx.fill();
+
+  // Wet-asphalt rippled reflections bleeding down the road beneath the plasma channel
+  const midBurnP = projectPoint(wxC, (farY + scorchNearY) * 0.5, 0);
+  drawWetStreak(ctx, midBurnP.sx, gFarL.sy, Math.max(14, (gNearR.sx - gNearL.sx) * 0.85), Math.max(24, scorchNearL.sy - gFarL.sy), midHex, 0.42 * fadeAmt, t, reduced);
+
+  // 2. Rising Translucent Steam Boiling Off the Wet Asphalt along the scorched corridor!
+  const steamCount = reduced ? 4 : 8;
+  for (let s = 0; s < steamCount; s++) {
+    const ph = reduced ? (s / steamCount) : ((t * (1.1 + (s % 3) * 0.25) + s * 0.17) % 1);
+    const wy = farY + (scorchNearY - farY) * ((s + 0.5) / steamCount);
+    const side = s % 2 === 0 ? -1 : 1;
+    const sp = projectPoint(wxC + side * effHalf * (0.42 + ph * 0.32), wy, 2 + ph * 26);
+    const sr = safeR((6 + ph * 11) * sp.scale, 3);
+    const sa = Math.sin(ph * Math.PI) * 0.26 * fadeAmt;
+    const sg = ctx.createRadialGradient(sp.sx, sp.sy, sr * 0.1, sp.sx, sp.sy, sr);
+    sg.addColorStop(0, `rgba(218, 248, 255, ${sa.toFixed(3)})`);
+    sg.addColorStop(0.55, rgba(midHex, sa * 0.48));
+    sg.addColorStop(1, 'rgba(120, 224, 255, 0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    drawEllipse(ctx, sp.sx, sp.sy, sr * 1.25, sr * 0.78);
+    ctx.fill();
+  }
+
+  const nearFlare = projectPoint(wxC, nearY, 18);
+  const farFlare = projectPoint(wxC, farY, 12);
 
   withAdditive(ctx, () => {
-    // 1. Chromatic street plasma bloom projected onto the wet boulevard
-    const gGrad = ctx.createLinearGradient(gNearL.sx, gNearL.sy, gNearR.sx, gNearR.sy);
-    gGrad.addColorStop(0, `${outerTint} 0)`);
-    gGrad.addColorStop(0.18, `${outerTint} ${(0.42 * fadeAmt).toFixed(3)})`);
-    gGrad.addColorStop(0.5, `${midTint} ${(0.68 * fadeAmt).toFixed(3)})`);
-    gGrad.addColorStop(0.82, `${outerTint} ${(0.42 * fadeAmt).toFixed(3)})`);
-    gGrad.addColorStop(1, `${outerTint} 0)`);
-    ctx.fillStyle = gGrad;
-    polyPath(ctx, [gFarL, gFarR, gNearR, gNearL]);
+    // Feathered molten ground-burn seam fading smoothly before emitter origin
+    const scarFar = projectPoint(wxC, farY, 0);
+    const scarNear = projectPoint(wxC, scorchNearY, 0);
+    const scarG = ctx.createLinearGradient(scarFar.sx, scarFar.sy, scarNear.sx, scarNear.sy);
+    scarG.addColorStop(0.00, 'rgba(255, 168, 72, 0)');
+    scarG.addColorStop(0.18, `rgba(255, 168, 72, ${(0.48 * fadeAmt).toFixed(3)})`);
+    scarG.addColorStop(0.78, `rgba(255, 168, 72, ${(0.42 * fadeAmt).toFixed(3)})`);
+    scarG.addColorStop(1.00, 'rgba(255, 168, 72, 0)');
+    ctx.strokeStyle = scarG;
+    ctx.lineWidth = Math.max(2.0, Math.min(8, effHalf * 0.24) * scarNear.scale);
+    ctx.beginPath();
+    ctx.moveTo(scarFar.sx, scarFar.sy);
+    ctx.lineTo(scarNear.sx, scarNear.sy);
+    ctx.stroke();
+
+    // 3. Optical Chromatic Edge-Fringing (subtle cyan left-shift + magenta right-shift outer bloom!)
+    const shift = Math.max(2.2, Math.min(8, effHalf * 0.14));
+    const cFarL = projectPoint(wxL - shift, farY, 16);
+    const cFarR = projectPoint(wxC + effHalf * 0.3, farY, 16);
+    const cNearL = projectPoint(wxL - shift, nearY, 22);
+    const cNearR = projectPoint(wxC + effHalf * 0.3, nearY, 22);
+    const cyanFringe = ctx.createLinearGradient(cNearL.sx, cNearL.sy, cNearR.sx, cNearR.sy);
+    cyanFringe.addColorStop(0, 'rgba(42, 242, 255, 0)');
+    cyanFringe.addColorStop(0.35, `rgba(42, 242, 255, ${(0.44 * fadeAmt).toFixed(3)})`);
+    cyanFringe.addColorStop(1, 'rgba(42, 242, 255, 0)');
+    ctx.fillStyle = cyanFringe;
+    polyPath(ctx, [cFarL, cFarR, cNearR, nearFlare, cNearL]);
     ctx.fill();
 
-    // 2. Elevated volumetric plasma corridor with chromatic edges
+    const mFarL = projectPoint(wxC - effHalf * 0.3, farY, 16);
+    const mFarR = projectPoint(wxR + shift, farY, 16);
+    const mNearL = projectPoint(wxC - effHalf * 0.3, nearY, 22);
+    const mNearR = projectPoint(wxR + shift, nearY, 22);
+    const magFringe = ctx.createLinearGradient(mNearL.sx, mNearL.sy, mNearR.sx, mNearR.sy);
+    magFringe.addColorStop(0, 'rgba(255, 58, 224, 0)');
+    magFringe.addColorStop(0.65, `rgba(255, 58, 224, ${(0.40 * fadeAmt).toFixed(3)})`);
+    magFringe.addColorStop(1, 'rgba(255, 58, 224, 0)');
+    ctx.fillStyle = magFringe;
+    polyPath(ctx, [mFarL, mFarR, mNearR, nearFlare, mNearL]);
+    ctx.fill();
+
+    // 4. Primary Volumetric Plasma Corridor + Searing White-Hot Core tapering smoothly into emitter apex!
     const bGrad = ctx.createLinearGradient(bNearL.sx, bNearL.sy, bNearR.sx, bNearR.sy);
-    bGrad.addColorStop(0, `${outerTint} 0)`);
-    bGrad.addColorStop(0.22, `${outerTint} ${(0.56 * fadeAmt).toFixed(3)})`);
-    bGrad.addColorStop(0.42, `${midTint} ${(0.86 * fadeAmt).toFixed(3)})`);
-    bGrad.addColorStop(0.5, `rgba(255, 255, 255, ${(0.96 * fadeAmt).toFixed(3)})`);
-    bGrad.addColorStop(0.58, `${midTint} ${(0.86 * fadeAmt).toFixed(3)})`);
-    bGrad.addColorStop(0.78, `${outerTint} ${(0.56 * fadeAmt).toFixed(3)})`);
-    bGrad.addColorStop(1, `${outerTint} 0)`);
+    bGrad.addColorStop(0.00, rgba(outerHex, 0));
+    bGrad.addColorStop(0.20, rgba(outerHex, 0.56 * fadeAmt));
+    bGrad.addColorStop(0.42, rgba(midHex, 0.88 * fadeAmt));
+    bGrad.addColorStop(0.50, `rgba(255, 255, 255, ${(0.98 * fadeAmt).toFixed(3)})`);
+    bGrad.addColorStop(0.58, rgba(midHex, 0.88 * fadeAmt));
+    bGrad.addColorStop(0.80, rgba(outerHex, 0.56 * fadeAmt));
+    bGrad.addColorStop(1.00, rgba(outerHex, 0));
     ctx.fillStyle = bGrad;
-    polyPath(ctx, [bFarL, bFarR, bNearR, bNearL]);
+    ctx.beginPath();
+    ctx.moveTo(bFarL.sx, bFarL.sy);
+    ctx.lineTo(bFarR.sx, bFarR.sy);
+    ctx.lineTo(bNearR.sx, bNearR.sy);
+    ctx.quadraticCurveTo(nearFlare.sx, nearFlare.sy + 9 * nearFlare.scale, bNearL.sx, bNearL.sy);
+    ctx.closePath();
     ctx.fill();
 
-    // 3. Searing white-hot inner plasma core converging to horizon
-    ctx.fillStyle = `rgba(255, 255, 255, ${(0.92 * fadeAmt).toFixed(3)})`;
-    polyPath(ctx, [coreFarL, coreFarR, coreNearR, coreNearL]);
+    ctx.fillStyle = `rgba(255, 255, 255, ${(0.95 * fadeAmt).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.moveTo(coreFarL.sx, coreFarL.sy);
+    ctx.lineTo(coreFarR.sx, coreFarR.sy);
+    ctx.lineTo(coreNearR.sx, coreNearR.sy);
+    ctx.quadraticCurveTo(nearFlare.sx, nearFlare.sy + 6 * nearFlare.scale, coreNearL.sx, coreNearL.sy);
+    ctx.closePath();
     ctx.fill();
 
-    // 4. Traveling perspective shock-rings surging down the plasma corridor
+    // 5. Traveling Plasma Shock-Rings & Dancing Ionization Sparks along Beam Edges!
     if (!reduced) {
       const count = 5;
       for (let k = 0; k < count; k++) {
-        const phase = ((time * 2.2 + k / count + idx * 0.17) % 1);
+        const phase = ((t * 2.4 + k / count + idx * 0.17) % 1);
         const wy = nearY - phase * (nearY - farY);
         const sp = projectSpan(wxC, wy, effHalf * 0.88, effHalf * 0.34, 16);
-        ctx.strokeStyle = `rgba(220, 255, 252, ${(Math.sin(phase * Math.PI) * 0.85 * fadeAmt).toFixed(3)})`;
-        ctx.lineWidth = Math.max(1.0, 2.2 * sp.scale);
+        ctx.strokeStyle = `rgba(220, 255, 252, ${(Math.sin(phase * Math.PI) * 0.84 * fadeAmt).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.0, 2.0 * sp.scale);
         ctx.beginPath();
         drawEllipse(ctx, sp.sx, sp.sy, sp.rx, sp.ry);
         ctx.stroke();
       }
+
+      // Snapping ionization lightning tendrils hugging the plasma corridor
+      ctx.lineCap = 'round';
+      for (let k = 0; k < 6; k++) {
+        const ph = ((t * 3.2 + k * 0.167) % 1);
+        const wy = nearY - ph * (nearY - farY);
+        const side = k % 2 === 0 ? -1 : 1;
+        const p0 = projectPoint(wxC + side * effHalf * 0.45, wy, 14);
+        const p1 = projectPoint(wxC + side * effHalf * (0.85 + rand01(seed + k * 19 + Math.floor(t * 20)) * 0.55), wy - 14, 18 + (k % 3) * 5);
+        const p2 = projectPoint(wxC + side * effHalf * 0.95, wy - 28, 8);
+        const ea = Math.sin(ph * Math.PI) * 0.88 * fadeAmt;
+        ctx.strokeStyle = k % 2 === 0 ? `rgba(116, 250, 255, ${ea.toFixed(3)})` : `rgba(255, 134, 246, ${ea.toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.85, 1.45 * p0.scale);
+        ctx.beginPath();
+        ctx.moveTo(p0.sx, p0.sy);
+        ctx.lineTo(p1.sx, p1.sy);
+        ctx.lineTo(p2.sx, p2.sy);
+        ctx.stroke();
+      }
     }
 
-    // 5. Emitter muzzle flare at near end + molten impact flare at far end
-    const nearFlare = projectPoint(wxC, nearY, 16);
-    const nfR = safeR(Math.min(120, effHalf * 1.15 * nearFlare.scale), 10);
-    const nfg = ctx.createRadialGradient(nearFlare.sx, nearFlare.sy, 2, nearFlare.sx, nearFlare.sy, nfR);
-    nfg.addColorStop(0, `rgba(255, 255, 255, ${(0.95 * fadeAmt).toFixed(3)})`);
-    nfg.addColorStop(0.45, `${midTint} ${(0.68 * fadeAmt).toFixed(3)})`);
-    nfg.addColorStop(1, `${outerTint} 0)`);
-    ctx.fillStyle = nfg;
+    // 6. Smooth Radial Plasma Discharge Bloom capping the emitter origin (ZERO hard square cutoff!)
+    const capR = safeR(Math.max(18, effHalf * 1.45) * nearFlare.scale, 14);
+    const capG = ctx.createRadialGradient(nearFlare.sx, nearFlare.sy, 1, nearFlare.sx, nearFlare.sy, capR);
+    capG.addColorStop(0.00, `rgba(255, 255, 255, ${(0.98 * fadeAmt).toFixed(3)})`);
+    capG.addColorStop(0.28, rgba(midHex, 0.84 * fadeAmt));
+    capG.addColorStop(0.62, rgba(outerHex, 0.36 * fadeAmt));
+    capG.addColorStop(1.00, rgba(outerHex, 0));
+    ctx.fillStyle = capG;
     ctx.beginPath();
-    drawEllipse(ctx, nearFlare.sx, nearFlare.sy, nfR, nfR * 0.42);
-    ctx.fill();
-
-    const farFlare = projectPoint(wxC, farY, 10);
-    const ffR = safeR(Math.min(72, effHalf * 1.1 * farFlare.scale), 6);
-    const ffg = ctx.createRadialGradient(farFlare.sx, farFlare.sy, 1, farFlare.sx, farFlare.sy, ffR);
-    ffg.addColorStop(0, `rgba(255, 255, 255, ${(0.92 * fadeAmt).toFixed(3)})`);
-    ffg.addColorStop(0.5, `${midTint} ${(0.55 * fadeAmt).toFixed(3)})`);
-    ffg.addColorStop(1, `${outerTint} 0)`);
-    ctx.fillStyle = ffg;
-    ctx.beginPath();
-    drawEllipse(ctx, farFlare.sx, farFlare.sy, ffR, ffR * 0.45);
+    drawEllipse(ctx, nearFlare.sx, nearFlare.sy, capR * 1.15, capR * 0.78);
     ctx.fill();
   });
+
+  // Optical Emitter & Far Impact Flares with Anamorphic Streaks
+  const nfR = safeR(Math.min(88, Math.max(20, effHalf * 1.35) * nearFlare.scale), 16);
+  drawGlowSprite(ctx, nearFlare.sx, nearFlare.sy, nfR, midHex, 0.86 * fadeAmt);
+  drawAnamorphicFlare(ctx, nearFlare.sx, nearFlare.sy, nfR * 1.55, Math.max(2.0, 3.0 * nearFlare.scale), midHex, 0.82 * fadeAmt, '#ff54e0');
+
+  const ffR = safeR(Math.min(64, effHalf * 1.05 * farFlare.scale), 10);
+  drawGlowSprite(ctx, farFlare.sx, farFlare.sy, ffR, midHex, 0.76 * fadeAmt);
+  drawAnamorphicFlare(ctx, farFlare.sx, farFlare.sy, ffR * 1.35, Math.max(1.6, 2.2 * farFlare.scale), '#ffffff', 0.68 * fadeAmt, outerHex);
 }
 
 function drawGuidedLaser3D(ctx, h, fadeAmt, time, reduced, idx) {
   const tx = finite(h.tx) ?? finite(h.x) ?? (ARENA.width * 0.5);
   const ty = finite(h.ty) ?? finite(h.y) ?? 220;
   const r = clamp(finite(h.radius) || 24, 14, 52);
-  const pulse = reduced ? 1 : (0.85 + 0.15 * Math.sin(time * 34 + idx));
+  const t = reduced ? 0 : time;
+  const pulse = reduced ? 1 : (0.86 + 0.14 * Math.sin(t * 34 + idx));
   const evolved = h.evolved === true;
 
   const gp = projectPoint(tx, ty, 0);
@@ -2170,35 +3128,58 @@ function drawGuidedLaser3D(ctx, h, fadeAmt, time, reduced, idx) {
   const sc = gp.scale;
   const skyX = gp.sx + (gp.sx - CAMERA_3D.vanishX) * 0.12;
   const skyY = -20;
-  const beamW = (evolved ? 17 : 11.5) * sc * pulse;
+  const beamW = (evolved ? 16 : 11) * sc * pulse;
 
-  // 1. Wet-asphalt violet-magenta burn glow & reflection
-  drawWetSheen(ctx, gp.sx, gp.sy, sp.rx * 1.35, sp.ry * 1.3, '#ff68f8', '#9030ff', 0.62 * fadeAmt);
+  // 1. Charred Asphalt Ground-Burn Crater + Wet-Asphalt Rippled Specular Reflection
+  traceNoiseEllipse(ctx, gp.sx, gp.sy + 1 * sc, sp.rx * 0.92, sp.ry * 0.92, 14, 0.14, idx * 37 + 9);
+  ctx.fillStyle = `rgba(8, 4, 12, ${(0.64 * fadeAmt).toFixed(3)})`;
+  ctx.fill();
+  drawWetSheen(ctx, gp.sx, gp.sy, sp.rx * 1.38, sp.ry * 1.34, '#ff68f8', '#58e8ff', 0.64 * fadeAmt, t, reduced);
+
+  // 2. Rising Boiling Wet-Asphalt Steam Plumes around focal burn point!
+  const steamN = reduced ? 3 : 6;
+  for (let s = 0; s < steamN; s++) {
+    const ph = reduced ? (s / steamN) : ((t * (1.25 + (s % 3) * 0.25) + s * 0.21 + idx * 0.1) % 1);
+    const a = s * 1.08 + idx;
+    const dist = (0.35 + ph * 0.85) * sp.rx;
+    const sx = gp.sx + Math.cos(a) * dist;
+    const sy = gp.sy + Math.sin(a) * dist * 0.45 - ph * 28 * sc;
+    const sr = safeR((5.5 + ph * 9.5) * sc, 2.5);
+    const sa = Math.sin(ph * Math.PI) * 0.28 * fadeAmt;
+    const sg = ctx.createRadialGradient(sx, sy, sr * 0.1, sx, sy, sr);
+    sg.addColorStop(0, `rgba(242, 232, 255, ${sa.toFixed(3)})`);
+    sg.addColorStop(0.6, `rgba(148, 224, 255, ${(sa * 0.45).toFixed(3)})`);
+    sg.addColorStop(1, 'rgba(148, 96, 255, 0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    drawEllipse(ctx, sx, sy, sr * 1.2, sr * 0.78);
+    ctx.fill();
+  }
 
   withAdditive(ctx, () => {
-    // 2. Ground scorch pool + concentric impact ripples flattened on street plane
-    const burn = ctx.createRadialGradient(gp.sx, gp.sy, 1, gp.sx, gp.sy, safeR(sp.rx * 1.3, 6));
-    burn.addColorStop(0, `rgba(255, 255, 255, ${(0.96 * fadeAmt).toFixed(3)})`);
-    burn.addColorStop(0.35, `rgba(246, 122, 255, ${(0.76 * fadeAmt).toFixed(3)})`);
-    burn.addColorStop(0.75, `rgba(148, 42, 255, ${(0.42 * fadeAmt).toFixed(3)})`);
-    burn.addColorStop(1, 'rgba(104, 16, 220, 0)');
+    // 3. Incandescent Ground Burn Pool + Molten Impact Ripples
+    const burn = ctx.createRadialGradient(gp.sx, gp.sy, 1, gp.sx, gp.sy, safeR(sp.rx * 1.32, 6));
+    burn.addColorStop(0.00, `rgba(255, 255, 255, ${(0.98 * fadeAmt).toFixed(3)})`);
+    burn.addColorStop(0.28, `rgba(255, 168, 255, ${(0.80 * fadeAmt).toFixed(3)})`);
+    burn.addColorStop(0.62, `rgba(176, 52, 255, ${(0.44 * fadeAmt).toFixed(3)})`);
+    burn.addColorStop(1.00, 'rgba(96, 16, 220, 0)');
     ctx.fillStyle = burn;
     ctx.beginPath();
-    drawEllipse(ctx, gp.sx, gp.sy, sp.rx * 1.3, sp.ry * 1.3);
+    drawEllipse(ctx, gp.sx, gp.sy, sp.rx * 1.32, sp.ry * 1.32);
     ctx.fill();
 
     // Expanding ground shock rings
-    const ringPhase = reduced ? 0.5 : ((time * 2.8 + idx * 0.3) % 1);
+    const ringPhase = reduced ? 0.5 : ((t * 2.8 + idx * 0.3) % 1);
     ctx.strokeStyle = `rgba(244, 172, 255, ${((1 - ringPhase) * 0.85 * fadeAmt).toFixed(3)})`;
-    ctx.lineWidth = Math.max(1.0, 2.0 * sc);
+    ctx.lineWidth = Math.max(1.0, 1.9 * sc);
     ctx.beginPath();
     drawEllipse(ctx, gp.sx, gp.sy, sp.rx * (0.4 + ringPhase * 1.25), sp.ry * (0.4 + ringPhase * 1.25));
     ctx.stroke();
 
     // Counter-rotating Cyberpunk orbital lock-on reticle flat on street plane
-    const spin = reduced ? 0 : time * 4.2;
-    ctx.strokeStyle = `rgba(255, 134, 248, ${(0.92 * fadeAmt).toFixed(3)})`;
-    ctx.lineWidth = Math.max(1.2, 2.0 * sc);
+    const spin = t * 4.2;
+    ctx.strokeStyle = `rgba(255, 134, 248, ${(0.90 * fadeAmt).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1.1, 1.8 * sc);
     for (let k = 0; k < 4; k++) {
       const a = spin + (k * Math.PI) / 2;
       ctx.beginPath();
@@ -2206,7 +3187,7 @@ function drawGuidedLaser3D(ctx, h, fadeAmt, time, reduced, idx) {
       ctx.stroke();
     }
     ctx.strokeStyle = `rgba(98, 246, 255, ${(0.72 * fadeAmt).toFixed(3)})`;
-    ctx.lineWidth = Math.max(0.9, 1.3 * sc);
+    ctx.lineWidth = Math.max(0.85, 1.25 * sc);
     for (let k = 0; k < 3; k++) {
       const a = -spin * 1.4 + (k * Math.PI * 2) / 3;
       ctx.beginPath();
@@ -2214,39 +3195,42 @@ function drawGuidedLaser3D(ctx, h, fadeAmt, time, reduced, idx) {
       ctx.stroke();
     }
 
-    // 3. Orbital sky-to-ground volumetric plasma beam (3-pass chromatic bloom)
+    // 4. Orbital Sky-to-Ground Beam with Optical Chromatic Edge-Fringing (Cyan/Magenta split!)
     const dx = gp.sx - skyX;
     const dy = gp.sy - skyY;
     const len = Math.hypot(dx, dy) || 1;
     const nx = -dy / len;
     const ny = dx / len;
 
-    const drawBeamLayer = (halfWidth, color) => {
+    const drawBeamLayer = (halfWidth, offset, color) => {
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.moveTo(skyX + nx * halfWidth * 0.75, skyY + ny * halfWidth * 0.75);
-      ctx.lineTo(gp.sx + nx * halfWidth, gp.sy + ny * halfWidth);
-      ctx.lineTo(gp.sx - nx * halfWidth, gp.sy - ny * halfWidth);
-      ctx.lineTo(skyX - nx * halfWidth * 0.75, skyY - ny * halfWidth * 0.75);
+      ctx.moveTo(skyX + nx * (offset + halfWidth * 0.72), skyY + ny * (offset + halfWidth * 0.72));
+      ctx.lineTo(gp.sx + nx * (offset + halfWidth), gp.sy + ny * (offset + halfWidth));
+      ctx.lineTo(gp.sx + nx * (offset - halfWidth), gp.sy + ny * (offset - halfWidth));
+      ctx.lineTo(skyX + nx * (offset - halfWidth * 0.72), skyY + ny * (offset - halfWidth * 0.72));
       ctx.closePath();
       ctx.fill();
     };
 
-    drawBeamLayer(beamW * 1.45, `rgba(176, 48, 255, ${(0.32 * fadeAmt).toFixed(3)})`);
-    drawBeamLayer(beamW * 0.88, `rgba(240, 118, 255, ${(0.68 * fadeAmt).toFixed(3)})`);
-    drawBeamLayer(beamW * 0.34, `rgba(255, 252, 255, ${(0.98 * fadeAmt).toFixed(3)})`);
+    // Subtle left-cyan & right-magenta chromatic aberration optical fringes
+    drawBeamLayer(beamW * 0.92, -beamW * 0.62, `rgba(48, 240, 255, ${(0.28 * fadeAmt).toFixed(3)})`);
+    drawBeamLayer(beamW * 0.92, beamW * 0.62, `rgba(255, 48, 198, ${(0.28 * fadeAmt).toFixed(3)})`);
+    drawBeamLayer(beamW * 1.45, 0, `rgba(176, 48, 255, ${(0.34 * fadeAmt).toFixed(3)})`);
+    drawBeamLayer(beamW * 0.84, 0, `rgba(242, 124, 255, ${(0.72 * fadeAmt).toFixed(3)})`);
+    drawBeamLayer(beamW * 0.30, 0, `rgba(255, 253, 255, ${(0.99 * fadeAmt).toFixed(3)})`);
 
-    // Helical plasma ribbon spiraling down the orbital beam
+    // Helical ionization ribbon + dancing sparks spraying & bouncing off the wet street!
     if (!reduced) {
-      ctx.strokeStyle = `rgba(128, 244, 255, ${(0.78 * fadeAmt).toFixed(3)})`;
-      ctx.lineWidth = Math.max(1.0, 1.8 * sc);
+      ctx.strokeStyle = `rgba(116, 246, 255, ${(0.80 * fadeAmt).toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.95, 1.6 * sc);
       ctx.beginPath();
-      const steps = 16;
+      const steps = 18;
       for (let s = 0; s <= steps; s++) {
         const frac = s / steps;
         const bx = skyX + dx * frac;
         const by = skyY + dy * frac;
-        const wave = Math.sin(frac * 18 - time * 24 + idx) * beamW * 0.95;
+        const wave = Math.sin(frac * 20 - t * 26 + idx) * beamW * 0.98;
         const px = bx + nx * wave;
         const py = by + ny * wave;
         if (s === 0) ctx.moveTo(px, py);
@@ -2254,23 +3238,33 @@ function drawGuidedLaser3D(ctx, h, fadeAmt, time, reduced, idx) {
       }
       ctx.stroke();
 
-      // Flying molten sparks spraying from focal point!
-      for (let k = 0; k < 7; k++) {
-        const ph = ((time * 2.6 + k * 0.143 + idx * 0.2) % 1);
-        const a = k * 0.94 + Math.sin(idx + k) * 0.5;
-        const dist = ph * (24 + (k % 3) * 10) * sc;
-        const lift = Math.sin(ph * Math.PI) * 24 * sc;
+      // Dancing ionization sparks with velocity streaks + wet-road glints
+      ctx.lineCap = 'round';
+      for (let k = 0; k < 10; k++) {
+        const ph = ((t * (2.4 + (k % 3) * 0.4) + k * 0.13 + idx * 0.2) % 1);
+        const a = k * 0.72 + Math.sin(idx + k * 1.7) * 0.6;
+        const dist = ph * (28 + (k % 4) * 11) * sc;
+        const lift = Math.sin(ph * Math.PI) * (20 + (k % 3) * 10) * sc;
         const px = gp.sx + Math.cos(a) * dist;
         const py = gp.sy + Math.sin(a) * dist * 0.48 - lift;
-        ctx.fillStyle = k % 2 === 0
-          ? `rgba(255, 255, 255, ${((1 - ph) * fadeAmt).toFixed(3)})`
-          : `rgba(255, 132, 255, ${((1 - ph) * fadeAmt).toFixed(3)})`;
+        const prevDist = Math.max(0, dist - 5.5 * sc);
+        const prevLift = Math.sin(Math.max(0, ph - 0.08) * Math.PI) * (20 + (k % 3) * 10) * sc;
+        const ppx = gp.sx + Math.cos(a) * prevDist;
+        const ppy = gp.sy + Math.sin(a) * prevDist * 0.48 - prevLift;
+        const sa = (1 - ph) * fadeAmt;
+        ctx.strokeStyle = k % 3 === 0 ? `rgba(110, 246, 255, ${sa.toFixed(3)})` : `rgba(255, 184, 255, ${sa.toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.8, 1.5 * sc * (1 - ph * 0.4));
         ctx.beginPath();
-        ctx.arc(px, py, Math.max(0.8, 1.9 * sc * (1 - ph * 0.5)), 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(ppx, ppy);
+        ctx.lineTo(px, py);
+        ctx.stroke();
       }
     }
   });
+
+  // 5. Blinding Anamorphic Focal Flare + Optical Bloom
+  drawGlowSprite(ctx, gp.sx, gp.sy, sp.rx * 1.15, '#e86aff', 0.74 * fadeAmt);
+  drawAnamorphicFlare(ctx, gp.sx, gp.sy, sp.rx * 1.85, Math.max(1.8, 2.8 * sc), '#ff7eff', 0.82 * fadeAmt, '#58f2ff');
 }
 
 function drawCyclone3D(ctx, h, fadeAmt, time, reduced, idx) {
@@ -2280,84 +3274,182 @@ function drawCyclone3D(ctx, h, fadeAmt, time, reduced, idx) {
   const isFire = h.kind === 'fire_cyclone' || h.isFireTornado === true;
   const isFrost = h.kind === 'frost_cyclone' || h.frostCyclone === true;
   const isThunder = h.thunderCyclone === true;
-  const spin = reduced ? 0 : time * 8.4;
+  const t = reduced ? 0 : time;
+  const spin = t * 8.4;
+  const seed = hashString(String(h.id || idx)) + 71;
 
   const sp = projectSpan(x, y, r, r, 0);
   const sc = sp.scale;
   const atten = fadeAmt * (1 - sp.fog * 0.18);
 
-  const mainHex = isFire ? '#ff7228' : isFrost ? '#6eeeff' : '#4ef2b8';
-  const hiHex = isFire ? '#fff098' : isFrost ? '#f0feff' : '#d8ffef';
-  const dimHex = isFire ? '#a8220e' : isFrost ? '#1a6ea8' : '#125c46';
+  const mainHex = isFire ? '#ff7228' : isFrost ? '#64ecff' : '#44eeb4';
+  const hiHex = isFire ? '#fff09c' : isFrost ? '#f0feff' : '#d6ffef';
+  const dimHex = isFire ? '#9c200e' : isFrost ? '#165e9c' : '#105442';
+  const darkCore = isFire ? '#240b0e' : isFrost ? '#0b1c2e' : '#0b181f';
 
-  // 1. Dark swirling suction shadow + glowing street wash
-  ctx.fillStyle = `rgba(6, 10, 16, ${(0.42 * atten).toFixed(3)})`;
+  // 1. Ground Dust & Wet-Spray Vortex Swirling on the Street!
+  ctx.fillStyle = `rgba(6, 10, 16, ${(0.56 * atten).toFixed(3)})`;
   ctx.beginPath();
-  drawEllipse(ctx, sp.sx, sp.sy + 2 * sc, sp.rx * 0.85, sp.ry * 0.85);
+  drawEllipse(ctx, sp.sx, sp.sy + 2 * sc, sp.rx * 0.92, sp.ry * 0.92);
   ctx.fill();
+  drawWetSheen(ctx, sp.sx, sp.sy, sp.rx * 0.95, sp.ry * 0.95, mainHex, dimHex, 0.42 * atten, t, reduced);
 
-  drawWetSheen(ctx, sp.sx, sp.sy, sp.rx * 0.9, sp.ry * 0.9, mainHex, dimHex, 0.36 * atten);
+  // Churning ground dust collar puffs
+  for (let d = 0; d < 6; d++) {
+    const a = (d / 6) * Math.PI * 2 + spin * 0.55;
+    const dx = Math.cos(a) * sp.rx * 0.52;
+    const dy = Math.sin(a) * sp.ry * 0.52;
+    const dr = safeR(sp.rx * 0.28, 4);
+    drawBacklitSmokePuff(ctx, sp.sx + dx, sp.sy + dy - 3 * sc, dr * 1.2, dr * 0.62, 0.54 * atten, mainHex, 0.32 * atten, seed + d * 19);
+  }
 
-  // 2. Volumetric translucent tornado core column (narrow at street base, wide high in air!)
-  const topZ = 104;
-  const pTop = projectPoint(x, y, topZ);
-  const swayTop = reduced ? 0 : Math.sin(time * 5.2 + idx) * 9 * sc;
-  const baseHalf = Math.max(4, sp.rx * 0.24);
-  const topHalf = Math.max(12, sp.rx * 1.12);
+  // 2. Back-half of 3D Orbiting Debris Chunks (drawn BEHIND the dark turbulent funnel!)
+  const topZ = 108;
+  const debris = [];
+  const debrisCount = 16;
+  for (let k = 0; k < debrisCount; k++) {
+    const hFrac = reduced ? (k / debrisCount) : ((k / debrisCount + t * (0.38 + (k % 3) * 0.08)) % 1);
+    const wz = 4 + hFrac * (topZ + 6);
+    const tp = projectPoint(x, y, wz);
+    const sway = reduced ? 0 : Math.sin(t * 4.8 + hFrac * 3.5 + idx) * (2.5 + hFrac * 8.5) * sc;
+    const a = spin * (1.15 + (k % 3) * 0.22) + k * 1.37;
+    const rad = sp.rx * (0.26 + Math.pow(hFrac, 0.85) * 0.94);
+    const px = tp.sx + sway + Math.cos(a) * rad;
+    const py = tp.sy + Math.sin(a) * rad * 0.34;
+    const front = Math.sin(a) >= 0;
+    debris.push({ px, py, front, k, hFrac, rot: a * 1.5, sz: (2.2 + (k % 3) * 1.0) * sc });
+  }
 
-  const colGrad = ctx.createLinearGradient(sp.sx, sp.sy, pTop.sx + swayTop, pTop.sy);
-  colGrad.addColorStop(0, rgba(mainHex, 0.42 * atten));
-  colGrad.addColorStop(0.55, rgba(mainHex, 0.24 * atten));
-  colGrad.addColorStop(1, rgba(dimHex, 0.06 * atten));
-  ctx.fillStyle = colGrad;
-  ctx.beginPath();
-  ctx.moveTo(sp.sx - baseHalf, sp.sy);
-  ctx.quadraticCurveTo(sp.sx - topHalf * 0.42, (sp.sy + pTop.sy) * 0.5, pTop.sx + swayTop - topHalf, pTop.sy);
-  ctx.lineTo(pTop.sx + swayTop + topHalf, pTop.sy);
-  ctx.quadraticCurveTo(sp.sx + topHalf * 0.42, (sp.sy + pTop.sy) * 0.5, sp.sx + baseHalf, sp.sy);
-  ctx.closePath();
-  ctx.fill();
+  const paintDebrisChunk = (d) => {
+    const da = (d.front ? 0.92 : 0.42) * atten;
+    if (d.k % 3 === 0) {
+      // Angular dark asphalt / concrete debris shard catching elemental rim light!
+      ctx.save();
+      ctx.translate(d.px, d.py);
+      ctx.rotate(d.rot);
+      ctx.fillStyle = d.front ? `rgba(26, 32, 42, ${da.toFixed(3)})` : `rgba(14, 18, 26, ${da.toFixed(3)})`;
+      ctx.strokeStyle = rgba(mainHex, da * 0.88);
+      ctx.lineWidth = Math.max(0.65, 0.95 * sc);
+      ctx.beginPath();
+      ctx.moveTo(-d.sz, -d.sz * 0.45);
+      ctx.lineTo(d.sz * 0.85, -d.sz * 0.65);
+      ctx.lineTo(d.sz * 1.05, d.sz * 0.4);
+      ctx.lineTo(-d.sz * 0.55, d.sz * 0.72);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      withAdditive(ctx, () => {
+        ctx.fillStyle = d.k % 2 === 0 ? rgba(hiHex, da) : rgba(mainHex, da * 0.88);
+        ctx.beginPath();
+        if (isFrost) {
+          ctx.moveTo(d.px, d.py - d.sz);
+          ctx.lineTo(d.px + d.sz * 0.62, d.py);
+          ctx.lineTo(d.px, d.py + d.sz);
+          ctx.lineTo(d.px - d.sz * 0.62, d.py);
+          ctx.closePath();
+        } else {
+          ctx.arc(d.px, d.py, Math.max(0.9, d.sz * 0.65), 0, Math.PI * 2);
+        }
+        ctx.fill();
+      });
+    }
+  };
 
-  // 3. 9 Stacked 3D Swirling Funnel Vortex Rings rising from street to sky!
-  const tiers = 9;
-  for (let tier = 0; tier < tiers; tier++) {
-    const frac = tier / (tiers - 1);
+  for (let i = 0; i < debris.length; i++) {
+    if (!debris[i].front) paintDebrisChunk(debris[i]);
+  }
+
+  // 3. Realistic Dark Turbulent Storm-Cloud Funnel Wall with Backlit Elemental Rim Glow!
+  const wallSteps = 14;
+  const leftEdge = [];
+  const rightEdge = [];
+  for (let s = 0; s <= wallSteps; s++) {
+    const frac = s / wallSteps;
     const wz = 2 + frac * topZ;
     const tp = projectPoint(x, y, wz);
-    const wobble = reduced ? 0 : Math.sin(spin * 0.7 + tier * 0.85 + idx) * (2.5 + frac * 6.5) * sc;
-    const rxT = Math.max(3, sp.rx * (0.24 + Math.pow(frac, 0.82) * 0.92));
-    const ryT = Math.max(1.5, rxT * (0.30 + frac * 0.08));
-    const a = spin * (tier % 2 === 0 ? 1.0 : -0.82) + tier * 1.15;
+    const sway = reduced ? 0 : Math.sin(t * 4.8 + frac * 3.5 + idx) * (2.5 + frac * 8.5) * sc;
+    const turbL = (valueNoise2D(frac * 5.2, -t * 3.6 + idx, seed + 13) - 0.5) * 7.5 * sc * (0.4 + frac);
+    const turbR = (valueNoise2D(frac * 5.2 + 4.1, -t * 3.6 + idx, seed + 47) - 0.5) * 7.5 * sc * (0.4 + frac);
+    const half = Math.max(3.5, sp.rx * (0.20 + Math.pow(frac, 0.86) * 0.88));
+    leftEdge.push({ sx: tp.sx + sway - half + turbL, sy: tp.sy, cx: tp.sx + sway, half });
+    rightEdge.push({ sx: tp.sx + sway + half + turbR, sy: tp.sy, cx: tp.sx + sway, half });
+  }
 
-    // Back translucent half-ring
-    ctx.strokeStyle = rgba(dimHex, (0.46 - frac * 0.14) * atten);
-    ctx.lineWidth = Math.max(1.0, (2.4 - frac * 0.8) * sc);
-    ctx.beginPath();
-    drawEllipse(ctx, tp.sx + wobble, tp.sy, rxT, ryT, 0, Math.PI, Math.PI * 2);
-    ctx.stroke();
+  // Soft volumetric backlit rim halo wrapping behind the dark funnel core
+  ctx.beginPath();
+  ctx.moveTo(leftEdge[0].sx, leftEdge[0].sy);
+  for (let s = 1; s <= wallSteps; s++) ctx.lineTo(leftEdge[s].sx, leftEdge[s].sy);
+  for (let s = wallSteps; s >= 0; s--) ctx.lineTo(rightEdge[s].sx, rightEdge[s].sy);
+  ctx.closePath();
+  const topLeft = leftEdge[wallSteps];
+  const topRight = rightEdge[wallSteps];
+  const wallGrad = ctx.createLinearGradient(topLeft.sx, topLeft.sy, topRight.sx, topRight.sy);
+  wallGrad.addColorStop(0.00, rgba(mainHex, 0.04 * atten));
+  wallGrad.addColorStop(0.10, rgba(mainHex, 0.42 * atten));
+  wallGrad.addColorStop(0.24, rgba(darkCore, 0.84 * atten));
+  wallGrad.addColorStop(0.50, rgba(darkCore, 0.92 * atten));
+  wallGrad.addColorStop(0.76, rgba(darkCore, 0.82 * atten));
+  wallGrad.addColorStop(0.90, rgba(mainHex, 0.44 * atten));
+  wallGrad.addColorStop(1.00, rgba(mainHex, 0.04 * atten));
+  ctx.fillStyle = wallGrad;
+  ctx.fill();
 
-    // Bright additive front sweeping wind/plasma ribbon
+  // 4. Churning Stacked Volumetric Storm-Cloud Bands + Backlit Elemental Wind-Shear Ribbons!
+  const tiers = 10;
+  for (let tier = 0; tier < tiers; tier++) {
+    const frac = tier / (tiers - 1);
+    const wz = 4 + frac * (topZ - 2);
+    const tp = projectPoint(x, y, wz);
+    const sway = reduced ? 0 : Math.sin(t * 4.8 + frac * 3.5 + idx) * (2.5 + frac * 8.5) * sc;
+    const rxT = Math.max(4, sp.rx * (0.24 + Math.pow(frac, 0.84) * 0.90));
+    const ryT = Math.max(1.8, rxT * (0.32 + frac * 0.08));
+    const a = spin * (tier % 2 === 0 ? 1.0 : -0.78) + tier * 1.25;
+
+    // Dense brooding backlit storm-cloud torus layers forming the turbulent funnel body
+    drawBacklitSmokePuff(
+      ctx,
+      tp.sx + sway + Math.cos(a) * rxT * 0.16,
+      tp.sy,
+      rxT * 0.96,
+      ryT * 1.45,
+      (0.46 + (1 - frac) * 0.18) * atten,
+      mainHex,
+      (0.32 + frac * 0.12) * atten,
+      seed + tier * 31,
+    );
+
+    // Sweeping backlit elemental wind-shear streaks hugging the outside of the dark vortex
     withAdditive(ctx, () => {
+      ctx.lineCap = 'round';
       ctx.strokeStyle = tier % 2 === 0
-        ? rgba(mainHex, (0.86 - frac * 0.24) * atten)
-        : rgba(hiHex, (0.78 - frac * 0.22) * atten);
-      ctx.lineWidth = Math.max(1.1, (3.0 - frac * 0.9) * sc);
+        ? rgba(mainHex, (0.68 - frac * 0.16) * atten)
+        : rgba(hiHex, (0.62 - frac * 0.18) * atten);
+      ctx.lineWidth = Math.max(0.9, (2.2 - frac * 0.6) * sc);
       ctx.beginPath();
-      drawEllipse(ctx, tp.sx + wobble, tp.sy, rxT, ryT, 0, a, a + Math.PI * 1.25);
+      drawEllipse(ctx, tp.sx + sway, tp.sy, rxT * 1.02, ryT, 0, a, a + Math.PI * 0.78);
+      ctx.stroke();
+
+      // Secondary counter-sweeping faint mist filament
+      ctx.strokeStyle = rgba(hiHex, (0.34 - frac * 0.10) * atten);
+      ctx.lineWidth = Math.max(0.7, 1.1 * sc);
+      ctx.beginPath();
+      drawEllipse(ctx, tp.sx + sway, tp.sy, rxT * 0.84, ryT * 0.85, 0, a + Math.PI * 1.05, a + Math.PI * 1.68);
       ctx.stroke();
     });
   }
 
-  // 4. Optional Thunder-Cyclone internal lightning arcs!
+  // 5. Internal Thunder-Cyclone Lightning Core
   if (isThunder && !reduced) {
     withAdditive(ctx, () => {
-      ctx.strokeStyle = `rgba(255, 244, 128, ${(0.88 * atten).toFixed(3)})`;
-      ctx.lineWidth = Math.max(1.1, 1.8 * sc);
+      ctx.strokeStyle = `rgba(255, 246, 138, ${(0.92 * atten).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.1, 1.9 * sc);
       ctx.beginPath();
-      for (let s = 0; s <= 5; s++) {
-        const f = s / 5;
+      for (let s = 0; s <= 6; s++) {
+        const f = s / 6;
         const tp = projectPoint(x, y, 8 + f * (topZ - 14));
-        const jx = Math.sin(time * 38 + s * 4 + idx) * sp.rx * 0.35;
+        const jx = Math.sin(t * 38 + s * 4 + idx) * sp.rx * 0.35;
         if (s === 0) ctx.moveTo(tp.sx + jx, tp.sy);
         else ctx.lineTo(tp.sx + jx, tp.sy);
       }
@@ -2365,167 +3457,183 @@ function drawCyclone3D(ctx, h, fadeAmt, time, reduced, idx) {
     });
   }
 
-  // 5. 3D Orbiting Glowing Debris, Embers & Wind Ribbons spiraling upward
-  withAdditive(ctx, () => {
-    const debrisCount = 10;
-    for (let k = 0; k < debrisCount; k++) {
-      const hFrac = reduced ? (k / debrisCount) : ((k / debrisCount + time * 0.42) % 1);
-      const wz = 4 + hFrac * (topZ + 6);
-      const tp = projectPoint(x, y, wz);
-      const a = spin * (1.2 + (k % 3) * 0.22) + k * 1.3;
-      const rad = sp.rx * (0.28 + hFrac * 0.85);
-      const px = tp.sx + Math.cos(a) * rad;
-      const py = tp.sy + Math.sin(a) * rad * 0.34;
-      const front = Math.sin(a) >= 0;
-      ctx.fillStyle = k % 2 === 0
-        ? rgba(hiHex, (front ? 0.94 : 0.42) * atten)
-        : rgba(mainHex, (front ? 0.86 : 0.36) * atten);
-      ctx.beginPath();
-      if (isFrost) {
-        // Sharp ice shard diamond
-        const sz = (2.6 + (k % 2) * 1.1) * sc;
-        ctx.moveTo(px, py - sz);
-        ctx.lineTo(px + sz * 0.7, py);
-        ctx.lineTo(px, py + sz);
-        ctx.lineTo(px - sz * 0.7, py);
-        ctx.closePath();
-      } else {
-        ctx.arc(px, py, Math.max(0.9, (isFire ? 2.6 : 2.0) * sc), 0, Math.PI * 2);
-      }
-      ctx.fill();
-    }
-  });
+  // 6. Front-half of 3D Orbiting Debris Chunks (in front of funnel wall!)
+  for (let i = 0; i < debris.length; i++) {
+    if (debris[i].front) paintDebrisChunk(debris[i]);
+  }
+  drawGlowSprite(ctx, sp.sx, sp.sy - 6 * sc, sp.rx * 0.65, mainHex, 0.28 * atten);
 }
 
 function drawCinematicBlast3D(ctx, wx, wy, maxR, ratio, isNuke, time, reduced, seed) {
   const expand = 1 - ratio;
-  const curR = maxR * (0.36 + expand * 0.78);
+  const curR = maxR * (0.34 + expand * 0.80);
   const sp = projectSpan(wx, wy, curR, curR, 0);
   const sc = sp.scale;
   const fadeAmt = clamp(ratio * 1.9, 0, 1);
+  const t = reduced ? 0 : time;
 
-  // 1. Ground scorch crater on the street plane
-  ctx.fillStyle = `rgba(10, 6, 8, ${(0.52 * fadeAmt).toFixed(3)})`;
-  ctx.beginPath();
-  drawEllipse(ctx, sp.sx, sp.sy, sp.rx * 0.82, sp.ry * 0.82);
+  // 1. Irregular Scorched Blast Crater + Wet-Asphalt Specular Flash Reflection!
+  traceNoiseEllipse(ctx, sp.sx, sp.sy, sp.rx * 0.88, sp.ry * 0.88, 16, 0.16, seed + 11);
+  ctx.fillStyle = `rgba(8, 5, 8, ${(0.64 * fadeAmt).toFixed(3)})`;
   ctx.fill();
+  drawWetStreak(ctx, sp.sx, sp.sy - sp.ry * 0.1, sp.rx * 1.15, sp.ry * 2.8, isNuke ? '#ffdc64' : '#ff8428', 0.58 * fadeAmt, t, reduced);
 
-  // 2. Expanding Perspective Mach Ground Shockwave Rings
+  // 2. Ground-Hugging Mach Shockwave Condensation Ring (thermal inner + vapor outer!)
   withAdditive(ctx, () => {
-    const swR = sp.rx * (0.72 + expand * 0.65);
-    const swRY = sp.ry * (0.72 + expand * 0.65);
+    const swR = sp.rx * (0.74 + expand * 0.72);
+    const swRY = sp.ry * (0.74 + expand * 0.72);
+
+    // Translucent atmospheric Mach condensation ring
+    ctx.strokeStyle = `rgba(210, 238, 255, ${(0.52 * fadeAmt).toFixed(3)})`;
+    ctx.lineWidth = Math.max(2.0, (isNuke ? 7.5 : 4.8) * sc * ratio + 1.2);
+    ctx.beginPath();
+    drawEllipse(ctx, sp.sx, sp.sy, swR * 1.08, swRY * 1.08);
+    ctx.stroke();
+
+    // Hot thermal leading pressure edge
     ctx.strokeStyle = isNuke
-      ? `rgba(255, 240, 148, ${(0.95 * fadeAmt).toFixed(3)})`
-      : `rgba(255, 198, 92, ${(0.88 * fadeAmt).toFixed(3)})`;
-    ctx.lineWidth = Math.max(1.6, (isNuke ? 4.8 : 3.2) * sc * ratio + 1.0);
+      ? `rgba(255, 246, 174, ${(0.96 * fadeAmt).toFixed(3)})`
+      : `rgba(255, 204, 98, ${(0.90 * fadeAmt).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1.4, (isNuke ? 4.2 : 2.8) * sc * ratio + 0.9);
     ctx.beginPath();
     drawEllipse(ctx, sp.sx, sp.sy, swR, swRY);
     ctx.stroke();
 
-    // Inner secondary pressure ring
-    ctx.strokeStyle = `rgba(255, 128, 48, ${(0.62 * fadeAmt).toFixed(3)})`;
-    ctx.lineWidth = Math.max(1.0, 2.0 * sc);
+    // Inner secondary incendiary wave
+    ctx.strokeStyle = `rgba(255, 114, 38, ${(0.62 * fadeAmt).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1.0, 1.8 * sc);
     ctx.beginPath();
-    drawEllipse(ctx, sp.sx, sp.sy, swR * 0.76, swRY * 0.76);
+    drawEllipse(ctx, sp.sx, sp.sy, swR * 0.74, swRY * 0.74);
     ctx.stroke();
   });
 
-  // 3. Blinding Stage-1 Thermal Flash Bloom (strongest at detonation)
-  if (ratio > 0.42) {
-    const flashStr = clamp((ratio - 0.42) / 0.58, 0, 1);
-    withAdditive(ctx, () => {
-      const fr = safeR(sp.rx * (isNuke ? 1.85 : 1.35), 14);
-      const fl = ctx.createRadialGradient(sp.sx, sp.sy - 12 * sc, 2, sp.sx, sp.sy - 12 * sc, fr);
-      fl.addColorStop(0, `rgba(255, 255, 244, ${(0.95 * flashStr).toFixed(3)})`);
-      fl.addColorStop(0.32, `rgba(255, 212, 102, ${(0.68 * flashStr).toFixed(3)})`);
-      fl.addColorStop(0.7, `rgba(255, 92, 28, ${(0.32 * flashStr).toFixed(3)})`);
-      fl.addColorStop(1, 'rgba(200, 28, 12, 0)');
-      ctx.fillStyle = fl;
-      ctx.beginPath();
-      ctx.arc(sp.sx, sp.sy - 12 * sc, fr, 0, Math.PI * 2);
-      ctx.fill();
-    });
-  }
-
-  // 4. 3D Rising Backlit Volumetric Fireball / Mushroom Cloud!
-  const stemH = (isNuke ? 78 : 38) * (0.35 + expand * 0.85) * sc;
+  // 3. Multi-Phase Pyroclastic Column & Dark Rolling Smoke Backlit From Inside!
+  const stemH = (isNuke ? 82 : 40) * (0.32 + expand * 0.88) * sc;
   const capY = sp.sy - stemH;
-  const capRX = safeR((isNuke ? sp.rx * 0.86 : sp.rx * 0.62), 10);
+  const capRX = safeR((isNuke ? sp.rx * 0.90 : sp.rx * 0.66), 10);
   const capRY = safeR(capRX * (isNuke ? 0.56 : 0.72), 8);
 
-  // Rising glowing plasma stem (nuke / big blasts)
+  // Rising plasma stem & Wilson vapor condensation collar (nuke / big blasts)
   if (isNuke || maxR >= 60) {
     const stemW = Math.max(4, capRX * 0.34);
     const stemG = ctx.createLinearGradient(sp.sx - stemW, capY, sp.sx + stemW, sp.sy);
-    stemG.addColorStop(0, `rgba(42, 18, 20, ${(0.72 * fadeAmt).toFixed(3)})`);
-    stemG.addColorStop(0.35, `rgba(255, 118, 36, ${(0.84 * fadeAmt).toFixed(3)})`);
-    stemG.addColorStop(0.55, `rgba(255, 232, 126, ${(0.92 * fadeAmt).toFixed(3)})`);
-    stemG.addColorStop(1, `rgba(38, 14, 16, ${(0.68 * fadeAmt).toFixed(3)})`);
+    stemG.addColorStop(0.00, `rgba(24, 12, 16, ${(0.82 * fadeAmt).toFixed(3)})`);
+    stemG.addColorStop(0.32, `rgba(255, 108, 28, ${(0.86 * fadeAmt).toFixed(3)})`);
+    stemG.addColorStop(0.54, `rgba(255, 238, 140, ${(0.94 * fadeAmt).toFixed(3)})`);
+    stemG.addColorStop(1.00, `rgba(22, 10, 14, ${(0.80 * fadeAmt).toFixed(3)})`);
     ctx.fillStyle = stemG;
     ctx.beginPath();
-    ctx.moveTo(sp.sx - stemW * 1.25, sp.sy);
-    ctx.quadraticCurveTo(sp.sx - stemW * 0.65, (sp.sy + capY) * 0.5, sp.sx - stemW * 0.9, capY + capRY * 0.3);
-    ctx.lineTo(sp.sx + stemW * 0.9, capY + capRY * 0.3);
-    ctx.quadraticCurveTo(sp.sx + stemW * 0.65, (sp.sy + capY) * 0.5, sp.sx + stemW * 1.25, sp.sy);
+    ctx.moveTo(sp.sx - stemW * 1.28, sp.sy);
+    ctx.quadraticCurveTo(sp.sx - stemW * 0.62, (sp.sy + capY) * 0.5, sp.sx - stemW * 0.92, capY + capRY * 0.3);
+    ctx.lineTo(sp.sx + stemW * 0.92, capY + capRY * 0.3);
+    ctx.quadraticCurveTo(sp.sx + stemW * 0.62, (sp.sy + capY) * 0.5, sp.sx + stemW * 1.28, sp.sy);
     ctx.closePath();
     ctx.fill();
 
-    // Wilson condensation vapor collar ring halfway up the nuke stem
     if (isNuke) {
       const collarY = sp.sy - stemH * 0.48;
-      ctx.strokeStyle = `rgba(255, 240, 218, ${(0.72 * fadeAmt).toFixed(3)})`;
-      ctx.lineWidth = Math.max(1.8, 3.8 * sc);
+      ctx.strokeStyle = `rgba(232, 244, 255, ${(0.72 * fadeAmt).toFixed(3)})`;
+      ctx.lineWidth = Math.max(2.0, 4.2 * sc);
       ctx.beginPath();
-      drawEllipse(ctx, sp.sx, collarY, capRX * 0.78, capRX * 0.22);
+      drawEllipse(ctx, sp.sx, collarY, capRX * 0.84, capRX * 0.24);
       ctx.stroke();
     }
   }
 
-  // Dark billowing outer smoke lobes (backlit silhouette!)
-  const lobes = isNuke ? 7 : 5;
+  // Rolling dark pyroclastic smoke plumes (organic noise-sculpted clouds backlit by orange core!)
+  const lobes = isNuke ? 9 : 7;
+  const smokeHeat = clamp(ratio * 1.4, 0.22, 1);
   for (let k = 0; k < lobes; k++) {
     const h = mix(seed + k * 37);
-    const a = (k / lobes) * Math.PI * 2 + (reduced ? 0 : expand * 0.4);
-    const lx = sp.sx + Math.cos(a) * capRX * 0.52;
-    const ly = capY + Math.sin(a) * capRY * 0.44;
-    const lr = safeR(capRX * (0.34 + (h % 3) * 0.08), 5);
-    ctx.fillStyle = `rgba(28, 16, 22, ${(0.72 * fadeAmt).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.arc(lx, ly - 3 * sc, lr, 0, Math.PI * 2);
-    ctx.fill();
+    const a = (k / lobes) * Math.PI * 2 + (reduced ? 0 : expand * 0.45);
+    const lx = sp.sx + Math.cos(a) * capRX * (0.46 + (h % 3) * 0.12);
+    const ly = capY + Math.sin(a) * capRY * 0.48 - 3 * sc;
+    const lr = safeR(capRX * (0.34 + (h % 4) * 0.08), 5);
+    drawBacklitSmokePuff(
+      ctx,
+      lx,
+      ly,
+      lr * 1.12,
+      lr * 0.94,
+      0.86 * fadeAmt,
+      '#ff8e28',
+      0.84 * fadeAmt * smokeHeat,
+      seed + k * 23,
+    );
   }
 
-  // Incandescent backlit volumetric fireball cap interior
+  // Incandescent volumetric core shining through the crevices of the rolling smoke!
+  drawGlowSprite(ctx, sp.sx, capY + capRY * 0.08, capRX * 1.18, isNuke ? '#ffce48' : '#ff8624', 0.86 * fadeAmt * smokeHeat);
   withAdditive(ctx, () => {
-    const fg = ctx.createRadialGradient(sp.sx, capY + capRY * 0.15, 2, sp.sx, capY, safeR(capRX * 1.05, 8));
-    fg.addColorStop(0, `rgba(255, 255, 232, ${(0.96 * fadeAmt).toFixed(3)})`);
-    fg.addColorStop(0.36, isNuke ? `rgba(255, 218, 86, ${(0.88 * fadeAmt).toFixed(3)})` : `rgba(255, 160, 48, ${(0.84 * fadeAmt).toFixed(3)})`);
-    fg.addColorStop(0.72, `rgba(248, 66, 22, ${(0.56 * fadeAmt).toFixed(3)})`);
-    fg.addColorStop(1, 'rgba(180, 18, 10, 0)');
+    const fg = ctx.createRadialGradient(sp.sx, capY + capRY * 0.14, 1.5, sp.sx, capY, safeR(capRX * 0.82, 6));
+    fg.addColorStop(0.00, `rgba(255, 255, 236, ${(0.96 * fadeAmt * smokeHeat).toFixed(3)})`);
+    fg.addColorStop(0.38, isNuke ? `rgba(255, 214, 86, ${(0.84 * fadeAmt).toFixed(3)})` : `rgba(255, 148, 38, ${(0.80 * fadeAmt).toFixed(3)})`);
+    fg.addColorStop(0.78, `rgba(232, 54, 16, ${(0.44 * fadeAmt).toFixed(3)})`);
+    fg.addColorStop(1.00, 'rgba(156, 16, 10, 0)');
     ctx.fillStyle = fg;
     ctx.beginPath();
-    drawEllipse(ctx, sp.sx, capY, capRX * 1.05, capRY * 0.96);
+    drawEllipse(ctx, sp.sx, capY, capRX * 0.88, capRY * 0.80);
     ctx.fill();
   });
 
-  // 5. Cascading Ballistic Embers flying outward!
+  // 4. Phase-1 Blinding Thermal Flash + Wide Cinematic Anamorphic Horizontal Lens Flare!
+  if (ratio > 0.34) {
+    const flashStr = Math.pow(clamp((ratio - 0.34) / 0.66, 0, 1), 1.3);
+    const fy = sp.sy - Math.min(18 * sc, stemH * 0.45);
+    drawGlowSprite(ctx, sp.sx, fy, safeR(sp.rx * (isNuke ? 1.95 : 1.45), 16), '#ffe494', 0.94 * flashStr);
+    drawAnamorphicFlare(
+      ctx,
+      sp.sx,
+      fy,
+      safeR(sp.rx * (isNuke ? 2.8 : 2.1), 24),
+      Math.max(2.2, (isNuke ? 5.2 : 3.6) * sc),
+      '#ffbe54',
+      0.95 * flashStr,
+      '#68eaff',
+    );
+  }
+
+  // 5. Cascading Ballistic Embers bouncing off the wet street with reflection dots!
   if (!reduced) {
+    const count = isNuke ? 18 : 11;
     withAdditive(ctx, () => {
-      const count = isNuke ? 14 : 8;
+      ctx.lineCap = 'round';
       for (let k = 0; k < count; k++) {
         const h = mix(seed + k * 67);
         const a = ((h & 255) / 255) * Math.PI * 2;
-        const speed = 0.55 + (((h >>> 8) & 255) / 255) * 0.95;
-        const dist = sp.rx * (0.4 + expand * 1.15 * speed);
-        const arcLift = Math.sin(expand * Math.PI) * (32 + (h % 28)) * sc;
-        const ex = sp.sx + Math.cos(a) * dist;
-        const ey = sp.sy + Math.sin(a) * dist * 0.45 - arcLift;
-        ctx.fillStyle = k % 2 === 0
-          ? `rgba(255, 242, 152, ${(0.92 * fadeAmt).toFixed(3)})`
-          : `rgba(255, 118, 38, ${(0.84 * fadeAmt).toFixed(3)})`;
+        const speed = 0.55 + (((h >>> 8) & 255) / 255) * 0.98;
+        const dist = sp.rx * (0.34 + expand * 1.24 * speed);
+        // True two-bounce ballistic parabola on z >= 0!
+        const peakH = (26 + (h % 30)) * sc;
+        const lift = expand < 0.68
+          ? Math.sin((expand / 0.68) * Math.PI) * peakH
+          : Math.sin(((expand - 0.68) / 0.32) * Math.PI) * peakH * 0.36;
+        const gx = sp.sx + Math.cos(a) * dist;
+        const gy = sp.sy + Math.sin(a) * dist * 0.46;
+        const ex = gx;
+        const ey = gy - lift;
+        const prevDist = Math.max(0, dist - 5.2 * sc);
+        const px = sp.sx + Math.cos(a) * prevDist;
+        const py = sp.sy + Math.sin(a) * prevDist * 0.46 - lift * 0.86;
+
+        // Hot velocity streak
+        ctx.strokeStyle = k % 2 === 0
+          ? `rgba(255, 246, 174, ${(0.94 * fadeAmt).toFixed(3)})`
+          : `rgba(255, 124, 34, ${(0.88 * fadeAmt).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.85, 1.9 * sc * ratio);
         ctx.beginPath();
-        ctx.arc(ex, ey, Math.max(0.9, 2.2 * sc * ratio), 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(px, py);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        // Wet-asphalt reflection dot directly underneath the bouncing ember!
+        if (lift < 16 * sc) {
+          const reflA = (1 - lift / (16 * sc)) * 0.55 * fadeAmt;
+          ctx.fillStyle = `rgba(255, 168, 56, ${reflA.toFixed(3)})`;
+          ctx.beginPath();
+          drawEllipse(ctx, gx, gy + 1.5 * sc, Math.max(1.2, 2.2 * sc), Math.max(0.6, 0.9 * sc));
+          ctx.fill();
+        }
       }
     });
   }
@@ -2537,8 +3645,9 @@ function drawDrone3D(ctx, h, time, reduced, idx) {
   const isRepair = h.kind === 'repair_drone';
   const isFlame = !isRepair && (h.flameDrone === true || h.evolved === true);
   const isBlade = !isRepair && h.bladeDrone === true;
-  const bob = reduced ? 0 : Math.sin(time * 8.5 + idx * 2.1) * 4.2;
-  const hoverZ = (isRepair ? 42 : 54) + bob;
+  const t = reduced ? 0 : time;
+  const bob = reduced ? 0 : Math.sin(t * 8.5 + idx * 2.1) * 4.0;
+  const hoverZ = (isRepair ? 42 : 56) + bob;
 
   const gnd = projectPoint(x, y, 0);
   const air = projectPoint(x, y, hoverZ);
@@ -2548,168 +3657,206 @@ function drawDrone3D(ctx, h, time, reduced, idx) {
   const accent = isRepair ? '#58ffa2' : isFlame ? '#ff7828' : '#38f2ff';
   const accent2 = isRepair ? '#c8ffe0' : isFlame ? '#ffe468' : '#c678ff';
 
-  // 1. Projected Ground Shadow on wet street
-  ctx.fillStyle = 'rgba(4, 8, 14, 0.44)';
+  // Sweeping optical spotlight aim offset on the wet street
+  const sweepX = reduced ? 0 : Math.sin(t * 2.3 + idx * 1.9) * 16 * gSc;
+  const sweepY = reduced ? 0 : Math.cos(t * 1.8 + idx * 1.3) * 6 * gSc;
+  const spotX = gnd.sx + sweepX;
+  const spotY = gnd.sy + sweepY;
+
+  // 1. Crisp Soft Ground Contact Shadow directly beneath drone
+  const shG = ctx.createRadialGradient(gnd.sx, gnd.sy, 1, gnd.sx, gnd.sy, 15.5 * gSc);
+  shG.addColorStop(0, 'rgba(3, 6, 12, 0.58)');
+  shG.addColorStop(0.62, 'rgba(4, 8, 14, 0.34)');
+  shG.addColorStop(1, 'rgba(4, 8, 14, 0)');
+  ctx.fillStyle = shG;
   ctx.beginPath();
-  drawEllipse(ctx, gnd.sx, gnd.sy, 14 * gSc, 6.2 * gSc);
+  drawEllipse(ctx, gnd.sx, gnd.sy, 15.5 * gSc, 6.8 * gSc);
   ctx.fill();
 
-  // 2. Holographic Scanning / Incinerator / Repair Welding Laser Cone!
+  // 2. Bright Optical Spotlight Cone sweeping the wet asphalt + wet-street reflection!
+  drawWetStreak(ctx, spotX, spotY - 2 * gSc, 22 * gSc, 22 * gSc, accent, 0.42, t, reduced);
   withAdditive(ctx, () => {
-    const beamGrad = ctx.createLinearGradient(air.sx, air.sy + 3 * sc, gnd.sx, gnd.sy);
-    beamGrad.addColorStop(0, rgba(accent, 0.72));
-    beamGrad.addColorStop(0.65, rgba(accent2, 0.28));
-    beamGrad.addColorStop(1, rgba(accent, 0.06));
+    const beamGrad = ctx.createLinearGradient(air.sx, air.sy + 3 * sc, spotX, spotY);
+    beamGrad.addColorStop(0.00, rgba('#ffffff', 0.72));
+    beamGrad.addColorStop(0.24, rgba(accent, 0.44));
+    beamGrad.addColorStop(0.72, rgba(accent2, 0.16));
+    beamGrad.addColorStop(1.00, rgba(accent, 0.04));
     ctx.fillStyle = beamGrad;
     ctx.beginPath();
-    ctx.moveTo(air.sx - 2.6 * sc, air.sy + 3 * sc);
-    ctx.lineTo(air.sx + 2.6 * sc, air.sy + 3 * sc);
-    ctx.lineTo(gnd.sx + 18 * gSc, gnd.sy);
-    ctx.lineTo(gnd.sx - 18 * gSc, gnd.sy);
+    ctx.moveTo(air.sx - 2.2 * sc, air.sy + 3.2 * sc);
+    ctx.lineTo(air.sx + 2.2 * sc, air.sy + 3.2 * sc);
+    ctx.lineTo(spotX + 19 * gSc, spotY);
+    ctx.lineTo(spotX - 19 * gSc, spotY);
     ctx.closePath();
     ctx.fill();
 
-    // Illuminated holographic target ring projected on street below drone
-    ctx.strokeStyle = rgba(accent, 0.78);
-    ctx.lineWidth = Math.max(0.9, 1.4 * gSc);
+    // Illuminated wet-asphalt spotlight pool + sleek tactical scanner ring
+    const pool = ctx.createRadialGradient(spotX, spotY, 1, spotX, spotY, 19 * gSc);
+    pool.addColorStop(0, rgba('#ffffff', 0.42));
+    pool.addColorStop(0.45, rgba(accent, 0.34));
+    pool.addColorStop(1, rgba(accent, 0));
+    ctx.fillStyle = pool;
     ctx.beginPath();
-    drawEllipse(ctx, gnd.sx, gnd.sy, 17 * gSc, 7.6 * gSc);
+    drawEllipse(ctx, spotX, spotY, 19 * gSc, 8.2 * gSc);
+    ctx.fill();
+
+    ctx.strokeStyle = rgba(accent, 0.72);
+    ctx.lineWidth = Math.max(0.8, 1.2 * gSc);
+    ctx.beginPath();
+    drawEllipse(ctx, spotX, spotY, 17.5 * gSc, 7.6 * gSc);
     ctx.stroke();
 
     // Repair drone glowing nanite weld sparks
     if (isRepair && !reduced) {
-      for (let k = 0; k < 4; k++) {
-        const ph = ((time * 2.2 + k * 0.25) % 1);
-        const px = gnd.sx + Math.sin(time * 9 + k * 2) * 9 * gSc;
-        const py = gnd.sy - ph * 26 * gSc;
-        ctx.fillStyle = rgba('#9effc4', (1 - ph) * 0.9);
-        ctx.fillRect(px - 1, py - 1, 2.2 * gSc, 2.2 * gSc);
+      for (let k = 0; k < 5; k++) {
+        const ph = ((t * 2.2 + k * 0.2) % 1);
+        const px = spotX + Math.sin(t * 9 + k * 2) * 9 * gSc;
+        const py = spotY - ph * 28 * gSc;
+        ctx.fillStyle = rgba('#a4ffc8', (1 - ph) * 0.92);
+        ctx.fillRect(px - 1, py - 1, 2.0 * gSc, 2.0 * gSc);
       }
     }
 
     // Blade drone spinning plasma-saw ring!
     if (isBlade) {
-      const bSpin = reduced ? 0 : time * 14;
-      ctx.strokeStyle = 'rgba(116, 248, 255, 0.85)';
-      ctx.lineWidth = Math.max(1.2, 2.0 * sc);
+      const bSpin = t * 14;
+      ctx.strokeStyle = 'rgba(116, 248, 255, 0.88)';
+      ctx.lineWidth = Math.max(1.1, 1.9 * sc);
       ctx.beginPath();
-      drawEllipse(ctx, air.sx, air.sy + 1 * sc, 21 * sc, 9.5 * sc, 0, bSpin, bSpin + Math.PI * 1.4);
+      drawEllipse(ctx, air.sx, air.sy + 1 * sc, 21.5 * sc, 9.5 * sc, 0, bSpin, bSpin + Math.PI * 1.4);
       ctx.stroke();
     }
   });
 
-  // 3. 3D Cyberpunk Stealth Quad-Rotor Frame & Ducted Thrusters
+  // 3. Sleek Stealth Carbon-Fiber VTOL Swept Booms & Blurred Rotor Rings
   const armOffsets = [
-    [-12.5, -5.2],
-    [12.5, -5.2],
-    [-13.5, 4.8],
-    [13.5, 4.8],
+    [-13.2, -5.0],
+    [13.2, -5.0],
+    [-14.2, 4.6],
+    [14.2, 4.6],
   ];
 
-  // Carbon X-frame booms
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = Math.max(1.6, 3.2 * sc);
+  // Swept angular carbon-fiber airframe struts
+  ctx.strokeStyle = '#0c121a';
+  ctx.lineWidth = Math.max(1.5, 3.0 * sc);
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(air.sx - 12.5 * sc, air.sy - 5.2 * sc);
-  ctx.lineTo(air.sx + 13.5 * sc, air.sy + 4.8 * sc);
-  ctx.moveTo(air.sx + 12.5 * sc, air.sy - 5.2 * sc);
-  ctx.lineTo(air.sx - 13.5 * sc, air.sy + 4.8 * sc);
+  ctx.moveTo(air.sx - 13.2 * sc, air.sy - 5.0 * sc);
+  ctx.lineTo(air.sx, air.sy - 1.5 * sc);
+  ctx.lineTo(air.sx + 13.2 * sc, air.sy - 5.0 * sc);
+  ctx.moveTo(air.sx - 14.2 * sc, air.sy + 4.6 * sc);
+  ctx.lineTo(air.sx, air.sy + 1.5 * sc);
+  ctx.lineTo(air.sx + 14.2 * sc, air.sy + 4.6 * sc);
   ctx.stroke();
 
-  ctx.strokeStyle = '#62788a';
-  ctx.lineWidth = Math.max(0.8, 1.3 * sc);
+  ctx.strokeStyle = '#5c7284';
+  ctx.lineWidth = Math.max(0.7, 1.15 * sc);
   ctx.stroke();
 
-  // 4 Ducted VTOL Rotors with glowing thruster downwash jets
+  // 4 Ducted Stealth VTOL Rotors with blurred motion rings & tip vortices!
+  const rotSpin = t * 28;
   for (let rIdx = 0; rIdx < armOffsets.length; rIdx++) {
     const rx = air.sx + armOffsets[rIdx][0] * sc;
     const ry = air.sy + armOffsets[rIdx][1] * sc;
 
-    // Thruster downwash glow beneath rotor
+    // Subtle glowing thruster downwash jet beneath shroud
     withAdditive(ctx, () => {
-      const jet = ctx.createLinearGradient(rx, ry, rx, ry + 10 * sc);
-      jet.addColorStop(0, rgba(accent, 0.56));
+      const jet = ctx.createLinearGradient(rx, ry, rx, ry + 11 * sc);
+      jet.addColorStop(0, rgba(accent, 0.50));
       jet.addColorStop(1, rgba(accent, 0));
       ctx.fillStyle = jet;
       ctx.beginPath();
-      ctx.moveTo(rx - 3.2 * sc, ry);
-      ctx.lineTo(rx + 3.2 * sc, ry);
-      ctx.lineTo(rx + 1.5 * sc, ry + 10 * sc);
-      ctx.lineTo(rx - 1.5 * sc, ry + 10 * sc);
+      ctx.moveTo(rx - 3.0 * sc, ry);
+      ctx.lineTo(rx + 3.0 * sc, ry);
+      ctx.lineTo(rx + 1.4 * sc, ry + 11 * sc);
+      ctx.lineTo(rx - 1.4 * sc, ry + 11 * sc);
       ctx.closePath();
       ctx.fill();
     });
 
-    // Ducted shroud ring
-    ctx.fillStyle = 'rgba(20, 32, 42, 0.85)';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = Math.max(0.9, 1.4 * sc);
+    // Matte-carbon ducted shroud ring
+    ctx.fillStyle = 'rgba(14, 22, 30, 0.88)';
+    ctx.strokeStyle = 'rgba(104, 134, 158, 0.65)';
+    ctx.lineWidth = Math.max(0.8, 1.15 * sc);
     ctx.beginPath();
-    drawEllipse(ctx, rx, ry, 6.2 * sc, 2.8 * sc);
+    drawEllipse(ctx, rx, ry, 6.4 * sc, 2.7 * sc);
     ctx.fill();
     ctx.stroke();
 
-    // High-speed spinning rotor blur disc
-    ctx.fillStyle = rgba(accent2, 0.45);
+    // High-RPM blurred translucent rotor disc + bright spinning tip-vortex arcs!
+    const discG = ctx.createRadialGradient(rx, ry - 0.5 * sc, 0.5, rx, ry - 0.5 * sc, 5.6 * sc);
+    discG.addColorStop(0, rgba(accent2, 0.56));
+    discG.addColorStop(0.72, rgba(accent, 0.24));
+    discG.addColorStop(1, rgba(accent, 0));
+    ctx.fillStyle = discG;
     ctx.beginPath();
-    drawEllipse(ctx, rx, ry - 0.5 * sc, 5.2 * sc, 2.0 * sc);
+    drawEllipse(ctx, rx, ry - 0.5 * sc, 5.6 * sc, 2.2 * sc);
     ctx.fill();
+
+    withAdditive(ctx, () => {
+      const a0 = rotSpin + rIdx * 1.7;
+      ctx.strokeStyle = rgba('#ffffff', 0.58);
+      ctx.lineWidth = Math.max(0.65, 1.0 * sc);
+      ctx.beginPath();
+      drawEllipse(ctx, rx, ry - 0.5 * sc, 5.2 * sc, 1.9 * sc, 0, a0, a0 + 1.15);
+      ctx.stroke();
+      ctx.beginPath();
+      drawEllipse(ctx, rx, ry - 0.5 * sc, 5.2 * sc, 1.9 * sc, 0, a0 + Math.PI, a0 + Math.PI + 1.15);
+      ctx.stroke();
+    });
   }
 
-  // 4. 3D-Shaded Angular Stealth Fuselage Hull
-  // Dark underside belly
-  ctx.fillStyle = '#121a24';
+  // 4. Faceted Stealth Carbon-Fiber Fuselage Hull (sharp predatory Militech silhouette!)
+  ctx.fillStyle = '#0d141d';
   ctx.beginPath();
-  ctx.moveTo(air.sx - 9 * sc, air.sy);
-  ctx.lineTo(air.sx, air.sy + 5.8 * sc);
-  ctx.lineTo(air.sx + 9 * sc, air.sy);
-  ctx.lineTo(air.sx, air.sy - 2 * sc);
+  ctx.moveTo(air.sx - 10.5 * sc, air.sy - 0.4 * sc);
+  ctx.lineTo(air.sx, air.sy + 6.2 * sc);
+  ctx.lineTo(air.sx + 10.5 * sc, air.sy - 0.4 * sc);
+  ctx.lineTo(air.sx, air.sy - 3.2 * sc);
   ctx.closePath();
   ctx.fill();
 
-  // Upper beveled metallic armor shell
-  const hullGrad = ctx.createLinearGradient(air.sx - 8 * sc, air.sy - 6 * sc, air.sx + 8 * sc, air.sy + 4 * sc);
+  const hullGrad = ctx.createLinearGradient(air.sx - 9 * sc, air.sy - 6.5 * sc, air.sx + 9 * sc, air.sy + 4 * sc);
   if (isRepair) {
-    hullGrad.addColorStop(0, '#62e89c');
-    hullGrad.addColorStop(0.5, '#268e5a');
-    hullGrad.addColorStop(1, '#123e2a');
+    hullGrad.addColorStop(0, '#72f0ab');
+    hullGrad.addColorStop(0.45, '#257c52');
+    hullGrad.addColorStop(1, '#0e3222');
   } else if (isFlame) {
-    hullGrad.addColorStop(0, '#ff8e3c');
-    hullGrad.addColorStop(0.5, '#c43e18');
-    hullGrad.addColorStop(1, '#4e160c');
+    hullGrad.addColorStop(0, '#ff9844');
+    hullGrad.addColorStop(0.45, '#ad3616');
+    hullGrad.addColorStop(1, '#3b120a');
   } else {
-    hullGrad.addColorStop(0, '#7292aa');
-    hullGrad.addColorStop(0.5, '#32485c');
-    hullGrad.addColorStop(1, '#16222e');
+    hullGrad.addColorStop(0, '#6a869c');
+    hullGrad.addColorStop(0.45, '#2a3c4e');
+    hullGrad.addColorStop(1, '#101822');
   }
   ctx.fillStyle = hullGrad;
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = Math.max(1.0, 1.6 * sc);
+  ctx.strokeStyle = 'rgba(8, 12, 18, 0.82)';
+  ctx.lineWidth = Math.max(0.75, 1.1 * sc);
   ctx.beginPath();
-  ctx.moveTo(air.sx, air.sy - 6.2 * sc);
-  ctx.lineTo(air.sx + 9.2 * sc, air.sy - 0.6 * sc);
-  ctx.lineTo(air.sx + 6.2 * sc, air.sy + 3.8 * sc);
-  ctx.lineTo(air.sx - 6.2 * sc, air.sy + 3.8 * sc);
-  ctx.lineTo(air.sx - 9.2 * sc, air.sy - 0.6 * sc);
+  ctx.moveTo(air.sx, air.sy - 6.8 * sc);
+  ctx.lineTo(air.sx + 10.4 * sc, air.sy - 1.2 * sc);
+  ctx.lineTo(air.sx + 6.0 * sc, air.sy + 3.8 * sc);
+  ctx.lineTo(air.sx - 6.0 * sc, air.sy + 3.8 * sc);
+  ctx.lineTo(air.sx - 10.4 * sc, air.sy - 1.2 * sc);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
 
-  // Glowing neon trim & cyber-optic scanner eye
-  withAdditive(ctx, () => {
-    const eyeGlow = ctx.createRadialGradient(air.sx, air.sy + 0.5 * sc, 0.5, air.sx, air.sy + 0.5 * sc, 6.5 * sc);
-    eyeGlow.addColorStop(0, '#ffffff');
-    eyeGlow.addColorStop(0.45, rgba(accent, 0.85));
-    eyeGlow.addColorStop(1, rgba(accent, 0));
-    ctx.fillStyle = eyeGlow;
-    ctx.beginPath();
-    ctx.arc(air.sx, air.sy + 0.5 * sc, 6.5 * sc, 0, Math.PI * 2);
-    ctx.fill();
-  });
+  // Crisp metallic stealth canopy specular ridge
+  ctx.strokeStyle = rgba(accent2, 0.72);
+  ctx.lineWidth = Math.max(0.65, 1.0 * sc);
+  ctx.beginPath();
+  ctx.moveTo(air.sx - 6.8 * sc, air.sy - 2.2 * sc);
+  ctx.lineTo(air.sx, air.sy - 5.6 * sc);
+  ctx.lineTo(air.sx + 6.8 * sc, air.sy - 2.2 * sc);
+  ctx.stroke();
+
+  // Optical spotlight lens & cyber-optic scanner eye flare!
+  drawGlowSprite(ctx, air.sx, air.sy + 0.8 * sc, 9.5 * sc, accent, 0.88);
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.arc(air.sx, air.sy + 0.5 * sc, Math.max(1.2, 2.2 * sc), 0, Math.PI * 2);
+  ctx.arc(air.sx, air.sy + 0.8 * sc, Math.max(1.1, 2.0 * sc), 0, Math.PI * 2);
   ctx.fill();
 }
 
@@ -2793,7 +3940,7 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
         const r = clamp(finite(ef.radius) || (isNuke ? 98 : isMega ? 68 : 42), 16, 160);
         drawCinematicBlast3D(ctx, x, y, r, ratio, isNuke, time, reduced, seed);
       } else if (ef.kind === 'electro_bolt') {
-        // 3D Sky-to-Street Orbital Lightning Strike with Secondary Branches!
+        // 3D Sky-to-Street Orbital Lightning Strike with Secondary Branches, Anamorphic Flash & Wet-Road Glare!
         const endX = finite(ef.tx) ?? x;
         const hasTargetY = finite(ef.ty) != null && ef.ty > 0;
         const endY = hasTargetY ? ef.ty : y;
@@ -2804,11 +3951,11 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
           : gp.sx + ((seed % 19) - 9) * 2.4;
         const skyY = -14;
 
-        const segs = 8;
+        const segs = 9;
         const nodes = [{ sx: skyX, sy: skyY }];
         for (let s = 1; s < segs; s++) {
           const frac = s / segs;
-          const jx = (rand01(seed + s * 17) - 0.5) * 30 * (0.6 + sc * 0.5);
+          const jx = (rand01(seed + s * 17) - 0.5) * 32 * (0.6 + sc * 0.5);
           nodes.push({
             sx: skyX + (gp.sx - skyX) * frac + jx,
             sy: skyY + (gp.sy - skyY) * frac,
@@ -2816,31 +3963,25 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
         }
         nodes.push({ sx: gp.sx, sy: gp.sy });
 
-        withAdditive(ctx, () => {
-          // Wet-asphalt impact flash
-          const fl = ctx.createRadialGradient(gp.sx, gp.sy, 1, gp.sx, gp.sy, 32 * sc);
-          fl.addColorStop(0, `rgba(255, 255, 255, ${(0.95 * ratio).toFixed(3)})`);
-          fl.addColorStop(0.45, `rgba(88, 224, 255, ${(0.62 * ratio).toFixed(3)})`);
-          fl.addColorStop(1, 'rgba(42, 120, 255, 0)');
-          ctx.fillStyle = fl;
-          ctx.beginPath();
-          drawEllipse(ctx, gp.sx, gp.sy, 32 * sc, 15 * sc);
-          ctx.fill();
+        drawWetStreak(ctx, gp.sx, gp.sy - 2 * sc, 28 * sc, 36 * sc, '#58e4ff', 0.62 * ratio, time, reduced);
+        drawGlowSprite(ctx, gp.sx, gp.sy, 38 * sc, '#64e8ff', 0.85 * ratio);
+        drawAnamorphicFlare(ctx, gp.sx, gp.sy, 44 * sc, 2.2 * sc, '#ffe868', 0.85 * ratio, '#58e8ff');
 
+        withAdditive(ctx, () => {
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
           ctx.beginPath();
           ctx.moveTo(nodes[0].sx, nodes[0].sy);
           for (let s = 1; s < nodes.length; s++) ctx.lineTo(nodes[s].sx, nodes[s].sy);
 
-          ctx.strokeStyle = `rgba(64, 206, 255, ${(0.58 * ratio).toFixed(3)})`;
-          ctx.lineWidth = Math.max(4.5, 9.0 * sc);
+          ctx.strokeStyle = `rgba(64, 206, 255, ${(0.56 * ratio).toFixed(3)})`;
+          ctx.lineWidth = Math.max(4.5, 9.2 * sc);
           ctx.stroke();
           ctx.strokeStyle = `rgba(255, 238, 86, ${(0.96 * ratio).toFixed(3)})`;
-          ctx.lineWidth = Math.max(2.0, 3.6 * sc);
+          ctx.lineWidth = Math.max(1.9, 3.4 * sc);
           ctx.stroke();
           ctx.strokeStyle = `rgba(255, 255, 255, ${ratio.toFixed(3)})`;
-          ctx.lineWidth = Math.max(1.0, 1.6 * sc);
+          ctx.lineWidth = Math.max(0.95, 1.5 * sc);
           ctx.stroke();
 
           // Secondary branching lightning forks
@@ -2851,15 +3992,15 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
             ctx.moveTo(origin.sx, origin.sy);
             ctx.lineTo(origin.sx + dir * 14 * sc, origin.sy + 14 * sc);
             ctx.lineTo(origin.sx + dir * 24 * sc, origin.sy + 32 * sc);
-            ctx.strokeStyle = `rgba(118, 234, 255, ${(0.65 * ratio).toFixed(3)})`;
-            ctx.lineWidth = Math.max(1.0, 1.8 * sc);
+            ctx.strokeStyle = `rgba(118, 234, 255, ${(0.68 * ratio).toFixed(3)})`;
+            ctx.lineWidth = Math.max(0.95, 1.6 * sc);
             ctx.stroke();
           }
 
           // Perspective ground shock ring
-          const sp = projectSpan(endX, endY, 12 + progress * 34, 12 + progress * 34, 0);
-          ctx.strokeStyle = `rgba(255, 242, 124, ${(0.9 * ratio).toFixed(3)})`;
-          ctx.lineWidth = Math.max(1.2, 2.2 * sc);
+          const sp = projectSpan(endX, endY, 12 + progress * 38, 12 + progress * 38, 0);
+          ctx.strokeStyle = `rgba(255, 244, 138, ${(0.92 * ratio).toFixed(3)})`;
+          ctx.lineWidth = Math.max(1.1, 2.0 * sc);
           ctx.beginPath();
           drawEllipse(ctx, sp.sx, sp.sy, sp.rx, sp.ry);
           ctx.stroke();
@@ -2886,70 +4027,116 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
               ctx.lineTo(b.sx, b.sy);
             }
             ctx.strokeStyle = `rgba(116, 152, 255, ${(0.56 * ratio).toFixed(3)})`;
-            ctx.lineWidth = 6.2;
+            ctx.lineWidth = 6.0;
             ctx.stroke();
             ctx.strokeStyle = `rgba(144, 242, 255, ${(0.95 * ratio).toFixed(3)})`;
-            ctx.lineWidth = 2.6;
+            ctx.lineWidth = 2.5;
             ctx.stroke();
             ctx.strokeStyle = `rgba(255, 255, 255, ${ratio.toFixed(3)})`;
-            ctx.lineWidth = 1.1;
+            ctx.lineWidth = 1.05;
             ctx.stroke();
-
-            // Contact sparks at each hop node
-            for (let k = 0; k < projPts.length; k++) {
-              const p = projPts[k];
-              ctx.fillStyle = `rgba(255, 255, 255, ${(0.92 * ratio).toFixed(3)})`;
-              ctx.beginPath();
-              ctx.arc(p.sx, p.sy, Math.max(1.6, 3.2 * p.scale), 0, Math.PI * 2);
-              ctx.fill();
-            }
           });
+          // Optical contact bloom at each hop node
+          for (let k = 0; k < projPts.length; k++) {
+            const p = projPts[k];
+            drawGlowSprite(ctx, p.sx, p.sy, Math.max(5, 9 * p.scale), '#7ef4ff', 0.84 * ratio);
+          }
         }
       } else if (ef.kind === 'freeze_nova') {
-        // 3D Perspective Crystalline Frost Nova + Radial Ice Spears!
-        const rad = clamp(finite(ef.radius) || 54, 18, 124) * (0.28 + progress * 0.88);
+        // 3D Jagged Translucent Crystalline Ground Rime + Swirling Cold Mist + Sparkling 3D Ice Shards!
+        const rad = clamp(finite(ef.radius) || 54, 18, 124) * (0.28 + progress * 0.90);
         const sp = projectSpan(x, y, rad, rad, 0);
         const sc = sp.scale;
+
+        drawWetSheen(ctx, sp.sx, sp.sy, sp.rx * 0.95, sp.ry * 0.95, '#7ef4ff', '#288ae0', 0.48 * ratio, time, reduced);
+
+        // Jagged crystalline frost rime ground sheet
+        const pts = 18;
+        ctx.beginPath();
+        for (let k = 0; k <= pts; k++) {
+          const a = (k / pts) * Math.PI * 2;
+          const jag = (k % 2 === 0 ? 1.08 : 0.80) + (valueNoise2D(Math.cos(a) * 2.1, Math.sin(a) * 2.1, seed + 5) - 0.5) * 0.22;
+          const px = sp.sx + Math.cos(a) * sp.rx * jag;
+          const py = sp.sy + Math.sin(a) * sp.ry * jag;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        const rimeG = ctx.createRadialGradient(sp.sx, sp.sy, sp.rx * 0.08, sp.sx, sp.sy, safeR(sp.rx * 1.1, 6));
+        rimeG.addColorStop(0.00, `rgba(226, 253, 255, ${(0.44 * ratio).toFixed(3)})`);
+        rimeG.addColorStop(0.55, `rgba(92, 224, 255, ${(0.28 * ratio).toFixed(3)})`);
+        rimeG.addColorStop(1.00, 'rgba(32, 134, 224, 0)');
+        ctx.fillStyle = rimeG;
+        ctx.fill();
+
+        // Swirling cold vapor mist ring expanding outward
+        for (let m = 0; m < 6; m++) {
+          const a = (m / 6) * Math.PI * 2 + progress * 1.1;
+          const mx = sp.sx + Math.cos(a) * sp.rx * 0.68;
+          const my = sp.sy + Math.sin(a) * sp.ry * 0.68 - 3 * sc;
+          const mr = safeR(sp.rx * 0.34, 5);
+          const mg = ctx.createRadialGradient(mx, my, 1, mx, my, mr);
+          mg.addColorStop(0, `rgba(218, 250, 255, ${(0.32 * ratio).toFixed(3)})`);
+          mg.addColorStop(1, 'rgba(92, 208, 255, 0)');
+          ctx.fillStyle = mg;
+          ctx.beginPath();
+          drawEllipse(ctx, mx, my, mr, mr * 0.56);
+          ctx.fill();
+        }
+
+        // Sharp expanding crystalline shock perimeter + 8 rim-lit 3D ice spears!
         withAdditive(ctx, () => {
-          ctx.fillStyle = `rgba(136, 244, 255, ${(0.28 * ratio).toFixed(3)})`;
+          ctx.strokeStyle = `rgba(142, 246, 255, ${(0.92 * ratio).toFixed(3)})`;
+          ctx.lineWidth = Math.max(1.2, 2.4 * sc);
           ctx.beginPath();
           drawEllipse(ctx, sp.sx, sp.sy, sp.rx, sp.ry);
-          ctx.fill();
-
-          ctx.strokeStyle = `rgba(128, 244, 255, ${(0.95 * ratio).toFixed(3)})`;
-          ctx.lineWidth = Math.max(1.4, 2.8 * sc);
           ctx.stroke();
 
-          // 6 Faceted frost spears shooting outward across the road plane
-          ctx.strokeStyle = `rgba(255, 255, 255, ${(0.92 * ratio).toFixed(3)})`;
-          ctx.lineWidth = Math.max(1.0, 2.0 * sc);
-          for (let k = 0; k < 6; k++) {
-            const a = (k * Math.PI) / 3 + 0.2;
+          for (let k = 0; k < 8; k++) {
+            const a = (k / 8) * Math.PI * 2 + 0.22;
+            const bx = sp.sx + Math.cos(a) * sp.rx * 0.42;
+            const by = sp.sy + Math.sin(a) * sp.ry * 0.42;
+            const tx = sp.sx + Math.cos(a) * sp.rx * 1.18;
+            const ty = sp.sy + Math.sin(a) * sp.ry * 1.18 - 7 * sc;
+            const px = -Math.sin(a) * 2.8 * sc;
+            const py = Math.cos(a) * 1.4 * sc;
+
+            ctx.fillStyle = `rgba(56, 178, 240, ${(0.76 * ratio).toFixed(3)})`;
             ctx.beginPath();
-            ctx.moveTo(sp.sx + Math.cos(a) * sp.rx * 0.3, sp.sy + Math.sin(a) * sp.ry * 0.3);
-            ctx.lineTo(sp.sx + Math.cos(a) * sp.rx * 1.18, sp.sy + Math.sin(a) * sp.ry * 1.18 - 4 * sc);
+            ctx.moveTo(bx - px, by - py);
+            ctx.lineTo(tx, ty);
+            ctx.lineTo(bx + px, by + py);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.strokeStyle = `rgba(246, 254, 255, ${(0.96 * ratio).toFixed(3)})`;
+            ctx.lineWidth = Math.max(0.8, 1.3 * sc);
+            ctx.beginPath();
+            ctx.moveTo(bx, by);
+            ctx.lineTo(tx, ty);
             ctx.stroke();
           }
         });
+        drawGlowSprite(ctx, sp.sx, sp.sy - 2 * sc, sp.rx * 0.72, '#88f4ff', 0.46 * ratio);
       } else if (ef.kind === 'shockwave') {
         // Massive 3D Perspective Kinetic Wave surging up the boulevard from the wall!
         const rad = clamp(finite(ef.radius) || 120, 32, 230) * (0.24 + progress * 0.92);
         const sp = projectSpan(x, y, rad, rad, 0);
         const sc = sp.scale;
+        drawWetStreak(ctx, sp.sx, sp.sy - sp.ry * 0.65, sp.rx * 0.85, sp.ry * 1.2, '#48f2ff', 0.34 * ratio, time, reduced);
         withAdditive(ctx, () => {
           ctx.strokeStyle = `rgba(68, 242, 255, ${(0.92 * ratio).toFixed(3)})`;
-          ctx.lineWidth = Math.max(2.0, (5.2 * ratio + 1.6) * sc);
+          ctx.lineWidth = Math.max(2.0, (5.0 * ratio + 1.5) * sc);
           ctx.beginPath();
           drawEllipse(ctx, sp.sx, sp.sy, sp.rx, sp.ry, 0, Math.PI * 1.06, Math.PI * 1.94);
           ctx.stroke();
 
-          ctx.strokeStyle = `rgba(255, 244, 178, ${(0.95 * ratio).toFixed(3)})`;
-          ctx.lineWidth = Math.max(1.0, 2.0 * sc);
+          ctx.strokeStyle = `rgba(255, 248, 198, ${(0.96 * ratio).toFixed(3)})`;
+          ctx.lineWidth = Math.max(1.0, 1.8 * sc);
           ctx.stroke();
 
-          // Trailing echo wave
           ctx.strokeStyle = `rgba(88, 224, 255, ${(0.52 * ratio).toFixed(3)})`;
-          ctx.lineWidth = Math.max(1.0, 2.2 * sc);
+          ctx.lineWidth = Math.max(1.0, 2.0 * sc);
           ctx.beginPath();
           drawEllipse(ctx, sp.sx, sp.sy, sp.rx * 0.78, sp.ry * 0.78, 0, Math.PI * 1.08, Math.PI * 1.92);
           ctx.stroke();
@@ -2962,14 +4149,14 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
         const sc = ap.scale;
         const spin = reduced ? 0 : time * 8.5;
 
-        // Wet-street magenta reflection below the standing rift
-        drawWetSheen(ctx, gp.sx, gp.sy, baseR * 0.9 * sc, baseR * 0.42 * sc, '#e86aff', '#6818e0', 0.65 * ratio);
+        drawWetSheen(ctx, gp.sx, gp.sy, baseR * 0.9 * sc, baseR * 0.42 * sc, '#e86aff', '#6818e0', 0.65 * ratio, time, reduced);
+        drawGlowSprite(ctx, ap.sx, ap.sy, baseR * 1.15 * sc, '#d662ff', 0.65 * ratio);
 
         withAdditive(ctx, () => {
           const rx = safeR(baseR * 0.62 * sc, 4);
           const ry = safeR(baseR * 1.04 * sc, 6);
           const g = ctx.createRadialGradient(ap.sx, ap.sy, 1, ap.sx, ap.sy, ry);
-          g.addColorStop(0, `rgba(255, 240, 255, ${(0.95 * ratio).toFixed(3)})`);
+          g.addColorStop(0, `rgba(255, 242, 255, ${(0.95 * ratio).toFixed(3)})`);
           g.addColorStop(0.42, `rgba(196, 78, 255, ${(0.76 * ratio).toFixed(3)})`);
           g.addColorStop(1, 'rgba(92, 16, 180, 0)');
           ctx.fillStyle = g;
@@ -2978,7 +4165,7 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
           ctx.fill();
 
           ctx.strokeStyle = `rgba(232, 160, 255, ${(0.96 * ratio).toFixed(3)})`;
-          ctx.lineWidth = Math.max(1.2, 2.4 * sc);
+          ctx.lineWidth = Math.max(1.2, 2.2 * sc);
           ctx.beginPath();
           drawEllipse(ctx, ap.sx, ap.sy, rx * 0.92, ry * 0.92, 0, spin, spin + Math.PI * 1.45);
           ctx.stroke();
@@ -2990,43 +4177,42 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
           ctx.stroke();
         });
       } else if (ef.kind === 'instakill_slash') {
-        // Blazing Cyberpunk Neon-Crimson Katana X-Cleave!
+        // Blazing Cyberpunk Neon-Crimson Katana X-Cleave with Anamorphic Flash!
         const ap = projectPoint(x, y, 18);
         const sc = ap.scale;
         const len = clamp(finite(ef.radius) || 30, 18, 56) * (0.85 + progress * 0.4) * sc;
+
+        drawGlowSprite(ctx, ap.sx, ap.sy, len * 0.95, '#ff2858', 0.72 * ratio);
+        drawAnamorphicFlare(ctx, ap.sx, ap.sy, len * 1.45, 2.2 * sc, '#ff3864', 0.85 * ratio, '#48f2ff');
 
         ctx.translate(ap.sx, ap.sy);
         ctx.globalAlpha = ratio;
         ctx.lineCap = 'round';
         withAdditive(ctx, () => {
           for (const [ax, ay, bx, by] of [[-len, -len * 0.85, len, len * 0.85], [len, -len * 0.85, -len, len * 0.85]]) {
-            // Subtle cyan chromatic glitch echo
-            ctx.strokeStyle = 'rgba(56, 242, 255, 0.55)';
-            ctx.lineWidth = Math.max(2.2, 4.2 * sc);
+            ctx.strokeStyle = 'rgba(56, 242, 255, 0.58)';
+            ctx.lineWidth = Math.max(2.0, 3.8 * sc);
             ctx.beginPath();
-            ctx.moveTo(ax + 2.5 * sc, ay);
-            ctx.lineTo(bx + 2.5 * sc, by);
+            ctx.moveTo(ax + 2.4 * sc, ay);
+            ctx.lineTo(bx + 2.4 * sc, by);
             ctx.stroke();
 
-            // Outer crimson neon bloom
-            ctx.strokeStyle = 'rgba(255, 24, 72, 0.72)';
-            ctx.lineWidth = Math.max(4.5, 9.0 * sc);
+            ctx.strokeStyle = 'rgba(255, 24, 72, 0.76)';
+            ctx.lineWidth = Math.max(4.0, 8.2 * sc);
             ctx.beginPath();
             ctx.moveTo(ax, ay);
             ctx.lineTo(bx, by);
             ctx.stroke();
 
-            // Hot razor core
             ctx.strokeStyle = '#ff3860';
-            ctx.lineWidth = Math.max(2.4, 4.4 * sc);
+            ctx.lineWidth = Math.max(2.2, 4.0 * sc);
             ctx.stroke();
 
-            // White-hot plasma edge
             ctx.strokeStyle = '#fff8d4';
-            ctx.lineWidth = Math.max(1.0, 1.8 * sc);
+            ctx.lineWidth = Math.max(0.95, 1.6 * sc);
             ctx.beginPath();
-            ctx.moveTo(ax * 0.86, ay * 0.86);
-            ctx.lineTo(bx * 0.86, by * 0.86);
+            ctx.moveTo(ax * 0.88, ay * 0.88);
+            ctx.lineTo(bx * 0.88, by * 0.88);
             ctx.stroke();
           }
         });
@@ -3038,7 +4224,9 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
         const cp = projectPoint(x + sway, y, dropZ);
         const sc = cp.scale;
 
-        // Ground holographic landing pad & golden sky beacon
+        drawWetStreak(ctx, gp.sx, gp.sy, 22 * gp.scale, 28 * gp.scale, '#ffd858', 0.44 * ratio, time, reduced);
+        drawGlowSprite(ctx, gp.sx, gp.sy, 22 * gp.scale, '#ffe268', 0.48 * ratio);
+
         withAdditive(ctx, () => {
           const beacon = ctx.createLinearGradient(gp.sx, gp.sy - 130 * gp.scale, gp.sx, gp.sy);
           beacon.addColorStop(0, 'rgba(255, 224, 96, 0)');
@@ -3048,23 +4236,21 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
           ctx.fillRect(gp.sx - 14 * gp.scale, gp.sy - 130 * gp.scale, 28 * gp.scale, 130 * gp.scale);
 
           ctx.strokeStyle = `rgba(255, 224, 96, ${(0.85 * ratio).toFixed(3)})`;
-          ctx.lineWidth = Math.max(1.0, 1.8 * gp.scale);
+          ctx.lineWidth = Math.max(1.0, 1.7 * gp.scale);
           ctx.beginPath();
           drawEllipse(ctx, gp.sx, gp.sy, 18 * gp.scale, 8 * gp.scale);
           ctx.stroke();
         });
 
-        // Contact shadow scaling up as crate descends
         ctx.fillStyle = `rgba(6, 10, 16, ${(0.45 * (1 - ratio * 0.6)).toFixed(3)})`;
         ctx.beginPath();
         drawEllipse(ctx, gp.sx, gp.sy, (12 - ratio * 5) * gp.scale, (5.5 - ratio * 2) * gp.scale);
         ctx.fill();
 
-        // Parachute cords & illuminated canopy
         ctx.translate(cp.sx, cp.sy);
         ctx.scale(sc, sc);
         ctx.strokeStyle = '#e8dec4';
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.moveTo(-13, -20); ctx.lineTo(-5, -5);
         ctx.moveTo(13, -20); ctx.lineTo(5, -5);
@@ -3076,14 +4262,13 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
         chGrad.addColorStop(1, '#e8a832');
         ctx.fillStyle = chGrad;
         ctx.strokeStyle = '#985c10';
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.arc(0, -19, 14, Math.PI, Math.PI * 2);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
 
-        // 3D-beveled golden Militech supply crate
         rRect(ctx, -9.5, -5.5, 19, 14, 3);
         const cg = ctx.createLinearGradient(-9.5, -5.5, 9.5, 8.5);
         cg.addColorStop(0, '#ffef96');
@@ -3091,11 +4276,10 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
         cg.addColorStop(1, '#844b0c');
         ctx.fillStyle = cg;
         ctx.fill();
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = 'rgba(8, 12, 18, 0.85)';
+        ctx.lineWidth = 1.3;
         ctx.stroke();
 
-        // Glowing cyan-white supply cross & corner latch lights
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(-2, -3, 4, 9.5);
         ctx.fillRect(-6.5, 0.2, 13, 3);
@@ -3107,8 +4291,8 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
         const wy = clamp(finite(ef.y) ?? (ARENA.fenceY - 6), 24, ARENA.fenceY);
         const edge = roadEdgesAtWorldY(wy);
         const sc = edge.scale;
+        drawWetStreak(ctx, edge.center, edge.sy - 4 * sc, edge.width * 0.45, 26 * sc, '#58f2ff', 0.36 * ratio, time, reduced);
         withAdditive(ctx, () => {
-          // Volumetric holographic barrier ribbon
           const g = ctx.createLinearGradient(0, edge.sy - 26 * sc, 0, edge.sy + 6 * sc);
           g.addColorStop(0, 'rgba(84, 242, 255, 0)');
           g.addColorStop(0.5, `rgba(116, 246, 255, ${(0.56 * ratio).toFixed(3)})`);
@@ -3122,9 +4306,8 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
           ctx.closePath();
           ctx.fill();
 
-          // Sharp energy crest arc
           ctx.strokeStyle = `rgba(218, 254, 255, ${(0.96 * ratio).toFixed(3)})`;
-          ctx.lineWidth = Math.max(1.8, (4.4 * ratio + 1.4) * sc);
+          ctx.lineWidth = Math.max(1.8, (4.2 * ratio + 1.3) * sc);
           ctx.beginPath();
           ctx.moveTo(edge.left, edge.sy);
           ctx.quadraticCurveTo(edge.center, edge.sy - 26 * sc, edge.right, edge.sy);
@@ -3146,6 +4329,7 @@ export function createEffects() {
   const particles = [];
   const floaters = [];
   const rings = [];
+  const decals = [];
   let salt = 1;
   let currentLang = 'en';
 
@@ -3165,6 +4349,33 @@ export function createEffects() {
     if (particle.x != null && !Number.isFinite(particle.x)) return;
     if (particle.y != null && !Number.isFinite(particle.y)) return;
     particles.push(particle);
+  }
+
+  // Persistent fading asphalt impact decals (strictly richOnly: skipped completely on stub ctx!)
+  function spawnDecal(x, y, subKind, radius, life, seed) {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || y > ARENA.fenceY + 4 || y < CAMERA_3D.worldMinY) return;
+    const rad = clamp(Number.isFinite(radius) ? radius : 16, 6, 56);
+    const dur = clamp(Number.isFinite(life) ? life : 2.2, 0.8, 3.6);
+    // Merge nearby decals of the same kind so intense boss focus-fire stays crisp and bounded
+    for (let i = decals.length - 1; i >= 0; i--) {
+      const d = decals[i];
+      if (d.subKind === subKind && Math.hypot(d.x - x, d.y - y) <= 13) {
+        d.radius = Math.min(54, Math.max(d.radius, rad));
+        d.life = Math.max(d.life, dur);
+        d.maxLife = Math.max(d.maxLife, dur);
+        return;
+      }
+    }
+    decals.push({
+      x,
+      y,
+      subKind,
+      radius: rad,
+      life: dur,
+      maxLife: dur,
+      seed: (seed >>> 0) || 1,
+      richOnly: true,
+    });
   }
 
   function pushRing(x, y, radius, grow, color, life, weight, veil) {
@@ -3592,14 +4803,17 @@ export function createEffects() {
       pushArc(target.x + ((seed & 7) - 3) * 4, 4, target.x, target.y, '#ffffff', 0.28, 16, seed);
       pushRing(target.x, target.y, 12, 48, '#ffe85c', 0.34, 2);
       pushFlash(target.x, target.y, 0.24);
+      spawnDecal(target.x, target.y, 'plasma', 16, 2.0, seed + 19);
     } else if (sk === 'thermobaric' || sk === 'fuel_bomb') {
       pushRing(point.x, point.y, 14, 52, PALETTES.fire.hot, 0.34, 2);
       burst(point.x, point.y, 8, 72, -26, true, PALETTES.fire.hot, 0.34, seed, 2);
       spawnSmokeWisp(point.x, point.y, 3, seed + 29, '#24181c', 0.56);
+      spawnDecal(point.x, point.y, 'scorch', 22, 2.6, seed + 31);
     } else if (sk === 'dry_ice' || sk === 'ice_storm') {
       pushRing(point.x, point.y, 14, 54, PALETTES.ice.hot, 0.34, 2);
       burst(point.x, point.y, 8, 68, -16, true, PALETTES.ice.hot, 0.32, seed, 2);
       spawnFrostShards(point.x, point.y, 5, seed + 37);
+      spawnDecal(point.x, point.y, 'frost', 22, 2.4, seed + 41);
     } else if (sk === 'cyclone' || sk === 'air_blade') {
       pushRing(point.x, point.y, 16, 60, PALETTES.wind.hot, 0.36, 2);
       burst(point.x, point.y, 6, 64, 0, false, PALETTES.wind.hot, 0.3, seed, 2);
@@ -3607,11 +4821,13 @@ export function createEffects() {
       const target = desc.target || point;
       pushRing(target.x, target.y, 14, 56, PALETTES.energy.hot, 0.36, 2);
       pushFlash(target.x, target.y, 0.26);
+      spawnDecal(target.x, target.y, 'plasma', 20, 2.2, seed + 43);
     } else if (sk === 'airstrike') {
       const target = desc.target || point;
       pushRing(target.x, target.y, 18, 74, '#ff7834', 0.42, 2);
       burst(target.x, target.y, 10, 86, 16, false, '#ff9a3c', 0.38, seed, 2);
       spawnSmokeWisp(target.x, target.y, 4, seed + 47, '#22181c', 0.64);
+      spawnDecal(target.x, target.y, 'scorch', 32, 3.0, seed + 53);
     } else {
       pushRing(point.x, point.y, 12, 46, palette.hot, 0.32, 2);
       burst(point.x, point.y, 6, 60, 0, false, palette.hot, 0.28, seed, 2);
@@ -3710,7 +4926,7 @@ export function createEffects() {
       pushFlash(point.x, point.y, 0.36);
       pushRing(point.x, point.y, 13, 34, '#ffe56a', 0.34, 2);
     }
-    // Rich-only elemental impact micro-sparks (strictly skipped on stub ctx so unit tests remain exact!)
+    // Rich-only elemental impact micro-sparks & persistent fading asphalt decals (strictly skipped on stub ctx!)
     const hitSparkCol = desc.crit ? '#ffe44d' : palette.hot;
     for (let s = 0; s < (desc.crit ? 5 : 2); s++) {
       const ang = rand01(seed + 101 + s * 23) * Math.PI * 2;
@@ -3725,10 +4941,16 @@ export function createEffects() {
     }
     if (desc.behavior === 'ice' || desc.behavior === 'frost') {
       spawnFrostShards(point.x, point.y, desc.crit ? 4 : 2, seed + 151);
+      if (desc.crit || desc.splash > 0) spawnDecal(point.x, point.y, 'frost', desc.splash > 0 ? Math.min(28, desc.splash * 0.7) : 14, 2.0, seed + 157);
     } else if (desc.behavior === 'fire') {
       spawnSmokeWisp(point.x, point.y, 1, seed + 163, '#26181c', 0.42);
+      if (desc.crit || desc.splash > 0) spawnDecal(point.x, point.y, 'scorch', desc.splash > 0 ? Math.min(30, desc.splash * 0.72) : 14, 2.2, seed + 167);
+    } else if (desc.behavior === 'poison') {
+      if (desc.crit || desc.splash > 0) spawnDecal(point.x, point.y, 'acid', desc.splash > 0 ? Math.min(26, desc.splash * 0.65) : 13, 2.1, seed + 171);
+    } else if (desc.behavior === 'electric' || desc.behavior === 'lightning' || desc.behavior === 'energy') {
+      if (desc.crit) spawnDecal(point.x, point.y, 'plasma', 14, 1.8, seed + 175);
     } else if (desc.crit) {
-      spawnSplatter(point.x, point.y, 2, desc.behavior === 'poison' ? '#2c5a18' : '#3a101a', seed + 173);
+      spawnSplatter(point.x, point.y, 2, '#3a101a', seed + 173);
     }
 
     if (desc.reaction === 'steam') {
@@ -3754,6 +4976,7 @@ export function createEffects() {
       burst(point.x, point.y, 18, 110, 20, false, '#ffe45c', 0.52, seed, 2);
       spawnSmokeWisp(point.x, point.y, 5, seed + 211, '#261420', 0.72);
       spawnSplatter(point.x, point.y, 6, '#3c0e1c', seed + 223);
+      spawnDecal(point.x, point.y, 'scorch', 34, 3.2, seed + 225);
       return;
     }
     if (desc.isElite) {
@@ -3762,6 +4985,7 @@ export function createEffects() {
       burst(point.x, point.y, 12, 82, 26, false, '#ffe45c', 0.4, seed, 2);
       spawnSmokeWisp(point.x, point.y, 3, seed + 227, '#1e1c28', 0.58);
       spawnSplatter(point.x, point.y, 4, '#36101c', seed + 229);
+      spawnDecal(point.x, point.y, 'scorch', 22, 2.5, seed + 231);
       return;
     }
     pushRing(point.x, point.y, 8, 40, PALETTES.kill.hot, 0.32);
@@ -3770,6 +4994,9 @@ export function createEffects() {
     burst(point.x, point.y, 3, 70, 0, true, palette.hot, 0.24, seed + 5, 2);
     spawnSplatter(point.x, point.y, 3, desc.behavior === 'poison' ? '#244e16' : '#2e1018', seed + 233);
     spawnSmokeWisp(point.x, point.y, 2, seed + 239, '#1b202a', 0.46);
+    if (desc.behavior === 'fire') spawnDecal(point.x, point.y, 'scorch', 14, 2.0, seed + 241);
+    else if (desc.behavior === 'ice' || desc.behavior === 'frost') spawnDecal(point.x, point.y, 'frost', 14, 2.0, seed + 243);
+    else if (desc.behavior === 'poison') spawnDecal(point.x, point.y, 'acid', 14, 2.1, seed + 245);
   }
 
   function spawnFence(desc, seed) {
@@ -3946,13 +5173,15 @@ export function createEffects() {
     burst(point.x, point.y, 10, 82, 30, false, PALETTES.fire.mid, 0.36, seed, 2);
     spawnSmokeWisp(point.x, point.y, 3, seed + 251, '#261818', 0.56);
     spawnSplatter(point.x, point.y, 5, '#345218', seed + 257);
+    spawnDecal(point.x, point.y, 'acid', r * 0.62, 2.5, seed + 259);
   }
 
-  function spawnCloudSpawn(desc) {
+  function spawnCloudSpawn(desc, seed = 1) {
     const point = visualPoint(desc);
     if (!point) return;
     const r = Math.max(12, Math.min(54, desc.radius || 32));
     pushRing(point.x, point.y, Math.round(r * 0.55), r * 0.7, PALETTES.poison.hot, 0.34, 1, 0.5);
+    spawnDecal(point.x, point.y, 'acid', r * 0.65, 2.2, seed + 13);
   }
 
   function spawnKnockback(desc) {
@@ -3970,6 +5199,7 @@ export function createEffects() {
     pushFlash(point.x, point.y, 0.32);
     burst(point.x, point.y, 12, 92, -32, true, PALETTES.napalm.hot, 0.42, seed, 2);
     spawnSmokeWisp(point.x, point.y, 4, seed + 263, '#261414', 0.65);
+    spawnDecal(point.x, point.y, 'scorch', r * 0.74, 3.0, seed + 265);
   }
 
   function spawnArmoredCar(desc, seed) {
@@ -3985,6 +5215,7 @@ export function createEffects() {
     pushPlus(point.x, point.y, 5, PALETTES.frost.core, '#ffffff', 0.22);
     burst(point.x, point.y, 8, 74, -20, true, PALETTES.frost.hot, 0.34, seed, 2);
     spawnFrostShards(point.x, point.y, 6, seed + 269);
+    spawnDecal(point.x, point.y, 'frost', 24, 2.4, seed + 271);
   }
 
   function spawnOrbitalBeam(desc, seed) {
@@ -3994,6 +5225,7 @@ export function createEffects() {
     pushRing(x, ARENA.fenceY - 10, 14, 58, PALETTES.orbital.core, 0.38, 2);
     pushFlash(x, y, 0.3);
     burst(x, y, 10, 88, 0, false, PALETTES.orbital.hot, 0.38, seed, 2);
+    spawnDecal(x, y, 'plasma', 24, 2.5, seed + 273);
   }
 
   function spawnEmStrike(desc, seed) {
@@ -4004,6 +5236,7 @@ export function createEffects() {
     pushArc(first.x + ((seed & 7) - 3) * 4 + 2, 4, first.x, first.y, PALETTES.orbital.hot, 0.24, 14, seed + 5);
     pushRing(first.x, first.y, 12, 48, PALETTES.orbital.hot, 0.34, 2);
     pushFlash(first.x, first.y, 0.26);
+    spawnDecal(first.x, first.y, 'plasma', 18, 2.1, seed + 17);
     for (let i = 1; i < points.length; i++) {
       const a = points[i - 1];
       const b = points[i];
@@ -4037,6 +5270,7 @@ export function createEffects() {
     pushPlus(point.x, point.y, 4, PALETTES.frost.core, '#ffffff', 0.22);
     burst(point.x, point.y, 8, 72, 16, false, PALETTES.frost.hot, 0.32, seed, 2);
     spawnFrostShards(point.x, point.y, 6, seed + 277);
+    spawnDecal(point.x, point.y, 'frost', r * 0.68, 2.4, seed + 281);
   }
 
   function spawn(desc, index) {
@@ -4063,7 +5297,7 @@ export function createEffects() {
       case 'phase': spawnPhase(desc); break;
       case 'fence_surge': spawnFenceSurge(desc, seed); break;
       case 'corpse_explode': spawnCorpseExplode(desc, seed); break;
-      case 'cloud_spawn': spawnCloudSpawn(desc); break;
+      case 'cloud_spawn': spawnCloudSpawn(desc, seed); break;
       case 'knockback': spawnKnockback(desc); break;
       case 'napalm_blast': spawnNapalmBlast(desc, seed); break;
       case 'armored_car': spawnArmoredCar(desc, seed); break;
@@ -4081,6 +5315,7 @@ export function createEffects() {
     if (particles.length > MAX_PARTICLES) particles.splice(0, particles.length - MAX_PARTICLES);
     if (floaters.length > MAX_FLOATERS) floaters.splice(0, floaters.length - MAX_FLOATERS);
     if (rings.length > MAX_RINGS) rings.splice(0, rings.length - MAX_RINGS);
+    if (decals.length > MAX_DECALS) decals.splice(0, decals.length - MAX_DECALS);
   }
 
   function ingest(events) {
@@ -4178,11 +5413,15 @@ export function createEffects() {
       }
       ring.r = Math.min(ring.r0 + 52, ring.r + ring.vr * dt);
     }
+    for (let i = decals.length - 1; i >= 0; i--) {
+      decals[i].life -= dt;
+      if (decals[i].life <= 0) decals.splice(i, 1);
+    }
   }
 
   function update(dt) {
     if (!Number.isFinite(dt) || dt <= 0) return;
-    if (particles.length + floaters.length + rings.length === 0) return;
+    if (particles.length + floaters.length + rings.length + decals.length === 0) return;
     if (dt >= 1.25) {
       clear();
       return;
@@ -4443,33 +5682,24 @@ export function createEffects() {
       const p = projectPoint(particle.x, particle.y, particle.z ?? 16);
       const sc = p.scale;
       ctx.save();
+      drawGlowSprite(ctx, p.sx, p.sy, 19 * sc, '#ffe066', 0.86 * alpha);
+      drawAnamorphicFlare(ctx, p.sx, p.sy, 24 * sc, 1.8 * sc, '#ffe56a', 0.78 * alpha, '#6ef2ff');
       ctx.translate(p.sx, p.sy);
       withAdditive(ctx, () => {
-        // Additive lens flare bloom
-        const fl = ctx.createRadialGradient(0, 0, 1, 0, 0, 18 * sc);
-        fl.addColorStop(0, `rgba(255, 255, 232, ${(0.95 * alpha).toFixed(3)})`);
-        fl.addColorStop(0.4, `rgba(255, 224, 96, ${(0.62 * alpha).toFixed(3)})`);
-        fl.addColorStop(1, 'rgba(255, 168, 42, 0)');
-        ctx.fillStyle = fl;
-        ctx.beginPath();
-        ctx.arc(0, 0, 18 * sc, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Sharp 8-point cyber-starburst
-        ctx.globalAlpha = alpha;
+        ctx.globalAlpha = alpha * 0.92;
         ctx.beginPath();
         for (let i = 0; i < 8; i++) {
-          const r = (i % 2 === 0 ? (i % 4 === 0 ? 15 : 11) : 3.6) * sc;
+          const r = (i % 2 === 0 ? (i % 4 === 0 ? 12.5 : 8.5) : 2.6) * sc;
           const a = (i * Math.PI) / 4;
           if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
           else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
         }
         ctx.closePath();
-        ctx.fillStyle = '#ffe56a';
+        ctx.fillStyle = '#ffef96';
         ctx.fill();
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.arc(0, 0, Math.max(1.5, 3.6 * sc), 0, Math.PI * 2);
+        ctx.arc(0, 0, Math.max(1.2, 3.0 * sc), 0, Math.PI * 2);
         ctx.fill();
       });
       ctx.restore();
@@ -4495,6 +5725,7 @@ export function createEffects() {
       const outer = (arm + 3.2) * sc;
       const inner = Math.max(1.8, outer * 0.36);
       ctx.save();
+      drawGlowSprite(ctx, p.sx, p.sy, outer * 1.45, short && particle.crit ? '#ffe56a' : particle.color, 0.56 * alpha);
       ctx.translate(p.sx, p.sy);
       withAdditive(ctx, () => {
         ctx.globalAlpha = alpha;
@@ -4510,7 +5741,7 @@ export function createEffects() {
         ctx.fill();
         ctx.fillStyle = particle.core || '#ffffff';
         ctx.beginPath();
-        ctx.arc(0, 0, Math.max(1.2, inner * 0.68), 0, Math.PI * 2);
+        ctx.arc(0, 0, Math.max(1.0, inner * 0.65), 0, Math.PI * 2);
         ctx.fill();
       });
       ctx.restore();
@@ -4535,18 +5766,8 @@ export function createEffects() {
       const p = projectPoint(particle.x, particle.y, particle.z ?? 10);
       const sc = p.scale;
       ctx.save();
-      withAdditive(ctx, () => {
-        ctx.globalAlpha = alpha;
-        const r = (particle.heavy ? 9.5 : 6.5) * sc;
-        const g = ctx.createRadialGradient(p.sx, p.sy, 1, p.sx, p.sy, r * 1.6);
-        g.addColorStop(0, '#fff2dd');
-        g.addColorStop(0.45, '#ff4834');
-        g.addColorStop(1, 'rgba(255, 48, 32, 0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p.sx, p.sy, r * 1.6, 0, Math.PI * 2);
-        ctx.fill();
-      });
+      const r = (particle.heavy ? 9.5 : 6.5) * sc;
+      drawGlowSprite(ctx, p.sx, p.sy, r * 1.75, '#ff4834', 0.88 * alpha);
       ctx.restore();
       return;
     }
@@ -4566,7 +5787,7 @@ export function createEffects() {
       withAdditive(ctx, () => {
         ctx.globalAlpha = alpha;
         ctx.strokeStyle = color;
-        ctx.lineWidth = Math.max(1.2, 2.2 * p.scale);
+        ctx.lineWidth = Math.max(1.1, 2.0 * p.scale);
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(p.sx - a, p.sy); ctx.lineTo(p.sx + a, p.sy);
@@ -4574,7 +5795,7 @@ export function createEffects() {
         ctx.stroke();
         ctx.fillStyle = core || '#ffffff';
         ctx.beginPath();
-        ctx.arc(p.sx, p.sy, Math.max(1.0, 1.6 * p.scale), 0, Math.PI * 2);
+        ctx.arc(p.sx, p.sy, Math.max(0.9, 1.5 * p.scale), 0, Math.PI * 2);
         ctx.fill();
       });
       ctx.restore();
@@ -4597,40 +5818,68 @@ export function createEffects() {
       const p = projectPoint(particle.x, particle.y, z);
       const sc = p.scale;
       ctx.save();
+
+      // Optical glow halo on larger/hot sparks & motes
+      if (size >= 1.6 && alpha > 0.2) {
+        drawGlowSprite(ctx, p.sx, p.sy, Math.max(2.6, size * 2.4 * sc), particle.color, alpha * 0.52);
+      }
+
       withAdditive(ctx, () => {
-        // Velocity-stretched glowing spark trail for 3D bouncing sparks!
-        if (particle.kind === 'spark' && Number.isFinite(particle.px) && Number.isFinite(particle.py)) {
-          const prev = projectPoint(particle.px, particle.py, particle.pz ?? z);
-          const dx = p.sx - prev.sx;
-          const dy = p.sy - prev.sy;
-          if (dx * dx + dy * dy > 1.2) {
-            ctx.globalAlpha = alpha * 0.78;
-            ctx.strokeStyle = particle.color;
-            ctx.lineCap = 'round';
-            ctx.lineWidth = Math.max(1.0, size * 0.78 * sc);
-            ctx.beginPath();
-            ctx.moveTo(prev.sx - dx * 0.85, prev.sy - dy * 0.85);
-            ctx.lineTo(p.sx, p.sy);
-            ctx.stroke();
-          }
-          // Subtle wet-asphalt reflection glint when bouncing close to the street!
-          if (z < 12) {
+        if (particle.kind === 'spark') {
+          // Wet-asphalt reflection dot directly underneath EVERY bouncing spark!
+          if (z < 26 && particle.y <= ARENA.fenceY + 4) {
             const gnd = projectPoint(particle.x, particle.y, 0);
-            ctx.globalAlpha = alpha * (1 - z / 12) * 0.42;
+            const prox = 1 - z / 26;
+            ctx.globalAlpha = alpha * prox * prox * 0.58;
             ctx.fillStyle = particle.color;
             ctx.beginPath();
-            drawEllipse(ctx, gnd.sx, gnd.sy + 1.5 * sc, Math.max(1.2, size * 1.1 * sc), Math.max(0.6, size * 0.45 * sc));
+            drawEllipse(ctx, gnd.sx, gnd.sy + 1.4 * sc, Math.max(1.1, size * (0.9 + prox * 0.7) * sc), Math.max(0.55, size * 0.42 * sc));
             ctx.fill();
+            // Bright tiny specular point right under bounce impact
+            if (z < 7) {
+              ctx.globalAlpha = alpha * (1 - z / 7) * 0.72;
+              ctx.fillStyle = '#ffffff';
+              ctx.beginPath();
+              ctx.arc(gnd.sx, gnd.sy + 1.2 * sc, Math.max(0.55, 0.95 * sc), 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          // Velocity-stretched hot spark streak (color tail -> incandescent white tip)
+          if (Number.isFinite(particle.px) && Number.isFinite(particle.py)) {
+            const prev = projectPoint(particle.px, particle.py, particle.pz ?? z);
+            const dx = p.sx - prev.sx;
+            const dy = p.sy - prev.sy;
+            if (dx * dx + dy * dy > 0.7) {
+              const tailX = prev.sx - dx * 1.15;
+              const tailY = prev.sy - dy * 1.15;
+              ctx.lineCap = 'round';
+              ctx.globalAlpha = alpha * 0.65;
+              ctx.strokeStyle = particle.color;
+              ctx.lineWidth = Math.max(1.0, size * 0.95 * sc);
+              ctx.beginPath();
+              ctx.moveTo(tailX, tailY);
+              ctx.lineTo(p.sx, p.sy);
+              ctx.stroke();
+
+              ctx.globalAlpha = alpha * 0.96;
+              ctx.strokeStyle = '#fff9de';
+              ctx.lineWidth = Math.max(0.6, size * 0.42 * sc);
+              ctx.beginPath();
+              ctx.moveTo(prev.sx, prev.sy);
+              ctx.lineTo(p.sx, p.sy);
+              ctx.stroke();
+            }
           }
         }
         ctx.globalAlpha = alpha;
         ctx.fillStyle = particle.color;
         ctx.beginPath();
-        ctx.arc(p.sx, p.sy, Math.max(0.9, size * 0.72 * sc), 0, Math.PI * 2);
+        ctx.arc(p.sx, p.sy, Math.max(0.85, size * 0.68 * sc), 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.arc(p.sx, p.sy, Math.max(0.5, size * 0.34 * sc), 0, Math.PI * 2);
+        ctx.arc(p.sx, p.sy, Math.max(0.45, size * 0.34 * sc), 0, Math.PI * 2);
         ctx.fill();
       });
       ctx.restore();
@@ -4647,13 +5896,29 @@ export function createEffects() {
     const p = projectPoint(particle.x, particle.y, particle.z ?? 12);
     const r = safeR(particle.radius * p.scale, 2);
     ctx.save();
-    const g = ctx.createRadialGradient(p.sx, p.sy, r * 0.15, p.sx, p.sy, r);
-    g.addColorStop(0, rgba(particle.color, alpha * 0.36));
-    g.addColorStop(1, rgba(particle.color, 0));
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
-    ctx.fill();
+    const isSteam = particle.color === '#c4e8f8';
+    if (isSteam) {
+      const g = ctx.createRadialGradient(p.sx, p.sy, r * 0.12, p.sx, p.sy, r);
+      g.addColorStop(0, `rgba(222, 248, 255, ${(alpha * 0.38).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(176, 224, 248, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      drawEllipse(ctx, p.sx, p.sy, r * 1.15, r * 0.85);
+      ctx.fill();
+    } else {
+      const warmLit = particle.color === '#261414' || particle.color === '#26181c' || particle.color === '#24181c';
+      drawBacklitSmokePuff(
+        ctx,
+        p.sx,
+        p.sy,
+        r * 1.12,
+        r * 0.9,
+        alpha * 0.62,
+        warmLit ? '#ff7c2c' : null,
+        warmLit ? alpha * 0.36 : 0,
+        Math.round(particle.x * 7 + particle.y * 13),
+      );
+    }
     ctx.restore();
   }
 
@@ -4676,24 +5941,128 @@ export function createEffects() {
     ctx.save();
     ctx.translate(p.sx, p.sy);
     ctx.rotate(particle.angle);
+    // Deep refractive sapphire shadow half
+    ctx.globalAlpha = alpha * 0.84;
+    ctx.fillStyle = '#1b6eb8';
+    ctx.beginPath();
+    ctx.moveTo(0, -sz);
+    ctx.lineTo(sz * 0.56, 0);
+    ctx.lineTo(0, sz);
+    ctx.closePath();
+    ctx.fill();
+    // Bright lit cyan crystal facet + additive specular glint
     withAdditive(ctx, () => {
-      ctx.globalAlpha = alpha * 0.92;
+      ctx.globalAlpha = alpha * 0.94;
       ctx.fillStyle = particle.color;
       ctx.beginPath();
       ctx.moveTo(0, -sz);
-      ctx.lineTo(sz * 0.55, 0);
       ctx.lineTo(0, sz);
-      ctx.lineTo(-sz * 0.55, 0);
+      ctx.lineTo(-sz * 0.56, 0);
       ctx.closePath();
       ctx.fill();
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.moveTo(0, -sz * 0.65);
-      ctx.lineTo(sz * 0.25, 0);
-      ctx.lineTo(0, sz * 0.35);
+      ctx.moveTo(0, -sz * 0.82);
+      ctx.lineTo(sz * 0.22, -sz * 0.1);
+      ctx.lineTo(-sz * 0.24, sz * 0.22);
       ctx.closePath();
       ctx.fill();
     });
+    ctx.restore();
+  }
+
+  function drawDecal(ctx, decal) {
+    const ratio = decal.maxLife > 0 ? clamp(decal.life / decal.maxLife, 0, 1) : 0;
+    if (ratio < 0.02) return;
+    const sp = projectSpan(decal.x, decal.y, decal.radius, decal.radius, 0);
+    const rx = safeR(sp.rx, 3);
+    const ry = safeR(sp.ry, 1.8);
+    const sc = sp.scale;
+    const atten = Math.min(1, ratio * 1.65) * (1 - sp.fog * 0.35);
+    if (atten < 0.02) return;
+
+    ctx.save();
+    if (decal.subKind === 'scorch') {
+      // Charred irregular soot mark + cooling glowing magma hairline cracks!
+      traceNoiseEllipse(ctx, sp.sx, sp.sy, rx * 1.05, ry * 1.05, 14, 0.22, decal.seed);
+      const sg = ctx.createRadialGradient(sp.sx, sp.sy, rx * 0.08, sp.sx, sp.sy, rx * 1.15);
+      sg.addColorStop(0.00, `rgba(6, 4, 7, ${(0.72 * atten).toFixed(3)})`);
+      sg.addColorStop(0.62, `rgba(12, 7, 10, ${(0.44 * atten).toFixed(3)})`);
+      sg.addColorStop(1.00, 'rgba(8, 5, 9, 0)');
+      ctx.fillStyle = sg;
+      ctx.fill();
+
+      const heat = Math.pow(ratio, 1.8);
+      if (heat > 0.08) {
+        withAdditive(ctx, () => {
+          ctx.lineCap = 'round';
+          for (let c = 0; c < 4; c++) {
+            const a = ((mix(decal.seed + c * 31) & 255) / 255) * Math.PI * 2;
+            const len = 0.45 + rand01(decal.seed + c * 47) * 0.42;
+            const mx = sp.sx + Math.cos(a) * rx * len * 0.5;
+            const my = sp.sy + Math.sin(a) * ry * len * 0.5;
+            const ex = sp.sx + Math.cos(a + 0.24) * rx * len;
+            const ey = sp.sy + Math.sin(a + 0.24) * ry * len;
+            ctx.strokeStyle = `rgba(255, 112, 32, ${(0.62 * heat).toFixed(3)})`;
+            ctx.lineWidth = Math.max(0.8, 1.6 * sc);
+            ctx.beginPath();
+            ctx.moveTo(sp.sx, sp.sy);
+            ctx.lineTo(mx, my);
+            ctx.lineTo(ex, ey);
+            ctx.stroke();
+          }
+        });
+      }
+    } else if (decal.subKind === 'frost') {
+      // Jagged crystalline frost rime crust clinging to the wet asphalt!
+      const pts = 12;
+      ctx.beginPath();
+      for (let i = 0; i <= pts; i++) {
+        const a = (i / pts) * Math.PI * 2;
+        const jag = (i % 2 === 0 ? 1.06 : 0.68) + (rand01(decal.seed + i * 19) - 0.5) * 0.22;
+        const px = sp.sx + Math.cos(a) * rx * jag;
+        const py = sp.sy + Math.sin(a) * ry * jag;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      const fg = ctx.createRadialGradient(sp.sx, sp.sy, rx * 0.06, sp.sx, sp.sy, rx * 1.1);
+      fg.addColorStop(0.00, `rgba(210, 250, 255, ${(0.40 * atten).toFixed(3)})`);
+      fg.addColorStop(0.55, `rgba(74, 206, 255, ${(0.24 * atten).toFixed(3)})`);
+      fg.addColorStop(1.00, 'rgba(36, 134, 218, 0)');
+      ctx.fillStyle = fg;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(202, 248, 255, ${(0.48 * atten).toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.65, 0.95 * sc);
+      ctx.stroke();
+    } else if (decal.subKind === 'acid') {
+      // Corroded toxic acid burn stain with glowing green etched rim!
+      traceNoiseEllipse(ctx, sp.sx, sp.sy, rx * 0.98, ry * 0.98, 14, 0.20, decal.seed + 7);
+      const ag = ctx.createRadialGradient(sp.sx, sp.sy, rx * 0.08, sp.sx, sp.sy, rx * 1.05);
+      ag.addColorStop(0.00, `rgba(18, 42, 10, ${(0.64 * atten).toFixed(3)})`);
+      ag.addColorStop(0.65, `rgba(48, 118, 22, ${(0.36 * atten).toFixed(3)})`);
+      ag.addColorStop(1.00, 'rgba(42, 92, 18, 0)');
+      ctx.fillStyle = ag;
+      ctx.fill();
+      withAdditive(ctx, () => {
+        ctx.strokeStyle = `rgba(156, 246, 68, ${(0.44 * atten).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.7, 1.1 * sc);
+        ctx.stroke();
+      });
+    } else {
+      // Plasma / Electric radial scorch star
+      traceNoiseEllipse(ctx, sp.sx, sp.sy, rx * 0.92, ry * 0.92, 12, 0.24, decal.seed + 13);
+      ctx.fillStyle = `rgba(8, 8, 16, ${(0.56 * atten).toFixed(3)})`;
+      ctx.fill();
+      const glow = Math.pow(ratio, 1.6);
+      if (glow > 0.08) {
+        withAdditive(ctx, () => {
+          ctx.strokeStyle = `rgba(116, 232, 255, ${(0.48 * glow).toFixed(3)})`;
+          ctx.lineWidth = Math.max(0.65, 1.1 * sc);
+          ctx.stroke();
+        });
+      }
+    }
     ctx.restore();
   }
 
@@ -4715,11 +6084,11 @@ export function createEffects() {
         }
         ctx.globalAlpha = alpha * 0.52;
         ctx.strokeStyle = particle.color;
-        ctx.lineWidth = 5.4;
+        ctx.lineWidth = 5.2;
         ctx.stroke();
         ctx.globalAlpha = alpha;
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = 1.6;
         ctx.stroke();
       });
       ctx.restore();
@@ -4843,75 +6212,83 @@ export function createEffects() {
     const popupStyle = isPopup ? POPUP_STYLES[floater.popupTag] : null;
     const hasBadge = Boolean(popupStyle && popupStyle.badge);
 
+    // Restrained, razor-sharp AAA Cyberpunk tactical typography sizing
     const basePx = isPopup
-      ? (scale >= 2.8 ? 14 : scale >= 2.3 ? 12 : 10.5)
-      : (scale >= 2.8 ? 14.5 : scale >= 2.3 ? 12 : scale <= 1.7 ? 9 : 10.5);
-    const fontSize = Math.max(8, Math.round(basePx * pop * clamp(0.78 + 0.30 * depthScale, 0.78, 1.16)));
+      ? (scale >= 2.8 ? 12.5 : scale >= 2.3 ? 11 : 9.5)
+      : (scale >= 2.8 ? 13.0 : scale >= 2.3 ? 11.2 : scale <= 1.7 ? 8.5 : 10.0);
+    const fontSize = Math.max(8, Math.round(basePx * pop * clamp(0.80 + 0.26 * depthScale, 0.80, 1.12)));
 
     ctx.save();
     ctx.globalAlpha = alpha;
+    const weight = (isCritNum || isPopup || floater.isPercentHp) ? 800 : 700;
     const slant = (isCritNum || isPopup) ? 'italic ' : '';
-    ctx.font = `${slant}900 ${fontSize}px "Orbitron", "Rajdhani", -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif`;
+    ctx.font = `${slant}${weight} ${fontSize}px "Orbitron", "Rajdhani", -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
+    const tw = typeof ctx.measureText === 'function' ? ctx.measureText(text).width : text.length * fontSize * 0.62;
 
-    // High-priority Cyberpunk HUD chamfered pill badge behind major callouts (INSTAKILL!, BREAK!, ENRAGE!, BLOCK!)
+    // Sleek obsidian glass micro-badge for major callouts (INSTAKILL!, BREAK!, ENRAGE!, BLOCK!)
     if (hasBadge) {
-      const tw = typeof ctx.measureText === 'function' ? ctx.measureText(text).width : text.length * fontSize * 0.65;
-      const padX = 8;
+      const padX = 7;
       const bw = tw + padX * 2;
-      const bh = fontSize + 7;
-      chamferRect(ctx, sx - bw * 0.5, sy - bh * 0.5, bw, bh, 4);
-      ctx.fillStyle = 'rgba(7, 11, 18, 0.82)';
+      const bh = fontSize + 5.5;
+      const bx = sx - bw * 0.5;
+      const by = sy - bh * 0.5;
+      chamferRect(ctx, bx, by, bw, bh, 3);
+      ctx.fillStyle = 'rgba(5, 9, 16, 0.82)';
       ctx.fill();
-      ctx.strokeStyle = rgba(color, 0.9);
-      ctx.lineWidth = 1.3;
+      ctx.strokeStyle = rgba(color, 0.72);
+      ctx.lineWidth = 0.85;
       ctx.stroke();
+
+      // Razor-thin glowing left accent bar (Cyberpunk 2077 HUD signature)
+      ctx.fillStyle = color;
+      ctx.fillRect(bx + 1.5, by + 2.2, 2.0, bh - 4.4);
     }
 
-    // Subtle additive neon bloom underlay (fast — zero shadowBlur cost!)
+    // Soft tight optical bloom behind CRIT / %HP / major callouts
     if (isCritNum || isPopup || floater.isPercentHp) {
-      withAdditive(ctx, () => {
-        ctx.globalAlpha = alpha * 0.42;
-        ctx.lineWidth = scale >= 2.5 ? 6.0 : 4.2;
-        ctx.strokeStyle = color;
-        ctx.strokeText(text, sx, sy);
-      });
-      ctx.globalAlpha = alpha;
+      drawGlowSprite(ctx, sx, sy, Math.max(12, tw * 0.55), color, alpha * 0.28);
     }
 
-    // Sharp beveled dark drop-offset for 3D legibility over explosions
-    ctx.lineWidth = scale >= 2.5 ? 3.8 : 2.8;
-    ctx.strokeStyle = '#070b12';
-    ctx.strokeText(text, sx + 0.7, sy + 1.2);
+    // Subtle dark optical shadow for razor contrast over bright blasts (zero chunky cartoon outlines!)
+    ctx.lineWidth = isCritNum || hasBadge ? 2.1 : 1.65;
+    ctx.strokeStyle = 'rgba(5, 8, 14, 0.88)';
+    ctx.strokeText(text, sx + 0.6, sy + 1.0);
 
-    // Crisp outer ink outline
-    ctx.strokeStyle = '#0d131c';
+    // Crisp hairline dark backing edge
+    ctx.lineWidth = isCritNum ? 1.55 : 1.25;
+    ctx.strokeStyle = 'rgba(10, 15, 24, 0.92)';
     ctx.strokeText(text, sx, sy);
 
-    // Primary neon-beveled fill
+    // Clean luminous geometric fill
     ctx.fillStyle = color;
     ctx.fillText(text, sx, sy);
 
-    // Subtle white specular top glint on CRIT / %HP / big popups
+    // Subtle specular crisp top sheen on CRIT / %HP / badges
     if (isCritNum || floater.isPercentHp || hasBadge) {
-      ctx.globalAlpha = alpha * 0.38;
+      ctx.globalAlpha = alpha * 0.34;
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(text, sx, sy - 0.6);
+      ctx.fillText(text, sx, sy - 0.45);
     }
 
-    // CRIT angled cyber-brackets flanking the number
+    // Minimalist hairline tactical corner ticks for CRIT numbers (replaces chunky cartoon brackets)
     if (isCritNum && !isPopup) {
-      const tw = typeof ctx.measureText === 'function' ? ctx.measureText(text).width : text.length * fontSize * 0.62;
-      const bx = tw * 0.5 + 4;
-      const bh = fontSize * 0.42;
-      ctx.globalAlpha = alpha * 0.88;
-      ctx.strokeStyle = '#fff4a8';
-      ctx.lineWidth = 1.4;
+      const bx = tw * 0.5 + 3.2;
+      const bh = fontSize * 0.38;
+      ctx.globalAlpha = alpha * 0.82;
+      ctx.strokeStyle = '#fff3ad';
+      ctx.lineWidth = 1.05;
       ctx.beginPath();
-      ctx.moveTo(sx - bx + 2, sy - bh); ctx.lineTo(sx - bx - 1.5, sy); ctx.lineTo(sx - bx + 2, sy + bh);
-      ctx.moveTo(sx + bx - 2, sy - bh); ctx.lineTo(sx + bx + 1.5, sy); ctx.lineTo(sx + bx - 2, sy + bh);
+      ctx.moveTo(sx - bx + 2.0, sy - bh);
+      ctx.lineTo(sx - bx, sy - bh);
+      ctx.lineTo(sx - bx, sy + bh);
+      ctx.lineTo(sx - bx + 2.0, sy + bh);
+      ctx.moveTo(sx + bx - 2.0, sy - bh);
+      ctx.lineTo(sx + bx, sy - bh);
+      ctx.lineTo(sx + bx, sy + bh);
+      ctx.lineTo(sx + bx - 2.0, sy + bh);
       ctx.stroke();
     }
 
@@ -4962,27 +6339,27 @@ export function createEffects() {
       const sx = clamp(p.sx, 20, ARENA.width - 20);
       const sy = clamp(p.sy, 18, ARENA.height - 16);
       const age = floater.maxLife > 0 ? 1 - floater.life / floater.maxLife : 1;
-      const pop = reduced ? 1 : (age < 0.16 ? 1 + (1 - age / 0.16) * (floater.crit || floater.isPopup ? 0.42 : 0.30) : 1);
+      const pop = reduced ? 1 : (age < 0.14 ? 1 + (1 - age / 0.14) * (floater.crit || floater.isPopup ? 0.30 : 0.22) : 1);
 
       drawCyberText(ctx, text, sx, sy, floater.color, floater.scale, alpha, pop, floater, p.scale);
 
       if (floater.execute === true) {
-        // Sleek glowing crimson holographic execute diamond/chevron marker above number!
+        // Sleek glowing crimson holographic execute diamond marker above number!
         ctx.save();
         ctx.globalAlpha = alpha;
         withAdditive(ctx, () => {
-          const exY = sy - 11;
+          const exY = sy - 10;
           ctx.fillStyle = '#ff3a32';
           ctx.beginPath();
-          ctx.moveTo(sx, exY - 4);
-          ctx.lineTo(sx + 4.5, exY);
-          ctx.lineTo(sx, exY + 3.5);
-          ctx.lineTo(sx - 4.5, exY);
+          ctx.moveTo(sx, exY - 3.6);
+          ctx.lineTo(sx + 4.0, exY);
+          ctx.lineTo(sx, exY + 3.2);
+          ctx.lineTo(sx - 4.0, exY);
           ctx.closePath();
           ctx.fill();
           ctx.fillStyle = '#fff0d4';
           ctx.beginPath();
-          ctx.arc(sx, exY, 1.3, 0, Math.PI * 2);
+          ctx.arc(sx, exY, 1.2, 0, Math.PI * 2);
           ctx.fill();
         });
         ctx.restore();
@@ -5079,6 +6456,10 @@ export function createEffects() {
     ctx.save();
     try {
       try { ctx.imageSmoothingEnabled = true; } catch { /* partial mock contexts */ }
+      // Persistent fading asphalt impact decals drawn first on street plane (richOnly!)
+      if (rich && decals.length > 0) {
+        for (let i = 0; i < decals.length; i++) drawDecal(ctx, decals[i]);
+      }
       for (let i = 0; i < rings.length; i++) {
         const ring = rings[i];
         const veil = Number.isFinite(ring.veil) ? ring.veil : 0.95;
@@ -5095,6 +6476,7 @@ export function createEffects() {
     particles.length = 0;
     floaters.length = 0;
     rings.length = 0;
+    decals.length = 0;
   }
 
   return { ingest, update, draw, clear, setLanguage };

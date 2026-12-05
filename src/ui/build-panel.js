@@ -178,7 +178,7 @@ function renderDraft(state, lang, tr) {
         : (isTier3 ? 'MAX' : 'Lv.1');
 
     const cardBtn = btn({
-      class: `ff-choice is-tier-${info.tier} ${tInfo.cls}${isTier3 ? ' is-tier3-glow' : ''}`,
+      class: `ff-choice is-tier-${info.tier} ${tInfo.cls} is-el-${info.skill.damageType || 'physical'}${isTier3 ? ' is-tier3-glow' : ''}`,
       style: `--choice-accent:${info.skill.color || '#f2c864'};--card-delay:${index * 75}ms`,
       'data-action': 'chooseDraft',
       'data-index': String(index),

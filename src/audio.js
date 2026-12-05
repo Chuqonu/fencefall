@@ -1,34 +1,49 @@
 /**
- * Fencefall Studio Web Audio Engine (SFX + Adaptive Procedural BGM).
+ * Fencefall v2 Cyberpunk 2077 × Vice-Noir Web Audio Engine (SFX + Adaptive Dark-Synthwave BGM).
  *
  * createAudio(options?) -> {
  *   unlock(),
  *   setEnabled(boolean),
+ *   setMuted(boolean),
+ *   setVolume(masterOrLevels),
+ *   setSfxVolume(number),
+ *   setBgmVolume(number),
+ *   getVolumes(),
  *   setMusicMode('silent' | 'menu' | 'battle' | 'boss' | 'draft'),
+ *   updateBgm(mode),
  *   getMusicMode(),
  *   playEvents(events, hint?),
+ *   consumeEvents(events, hint?),
+ *   playUiClick(),
+ *   playUpgrade(),
+ *   playGemSynth(),
+ *   playRouletteTick(),
+ *   playRouletteJackpot(rolls?),
  *   destroy()
  * }
  *
- * Pure Web Audio API synthesis — zero external audio files or CDN requests.
+ * Pure Web Audio API procedural synthesis — zero external audio files or CDN requests.
  * - Sound starts muted (`enabled = false`, `musicMode = 'silent'`) until explicitly
  *   enabled and unlocked inside a user gesture (pointer or key).
- * - Master GainNode is always the first GainNode created on the AudioContext so
- *   mute ramps silence every SFX and BGM bus simultaneously.
- * - All SFX use warm filtered envelopes, layered transients, subtle room slapback,
- *   and musical D-minor/F-major pentatonic harmony so rapid combat sounds crisp,
- *   punchy, and never piercing.
- * - Adaptive 8-bar procedural BGM shifts smoothly across Menu (106 BPM cozy groove),
- *   Battle (126 BPM heroic defense), Boss (140 BPM urgent showdown), and Draft
- *   (warm low-pass ducked bed).
+ * - Strict AudioNode graph order for deterministic mastering & test telemetry:
+ *     gains[0] = master, gains[1] = sfxBus, gains[2] = bgmBus
+ *     filters[0] = sfxTone, filters[1] = bgmFilter
+ * - Dual-tap neon canyon delay reverb + optional soft-clipping analog warmth drive,
+ *   all routed strictly into `master` so muting silences dry & wet buses simultaneously.
+ * - Adaptive Cyberpunk 2077 × Vice-Noir procedural BGM across:
+ *     Menu   (98 BPM atmospheric Vice-Noir neon night pulse & sweeping Juno pads)
+ *     Battle (122 BPM driving dark-synthwave rolling 16th bass, gated snare & neon lead)
+ *     Boss   (136 BPM industrial D-Phrygian Reese bass, aggressive lead arps & power stabs)
+ *     Draft  (warm low-pass underwater club-lounge focus bed)
  */
 import { collectFeedback } from './render/effects.js';
 
 const MASTER = 1;
-const MAX_SFX_VOICES = 20;
+const MAX_SFX_VOICES = 24;
+const MAX_BGM_VOICES = 56;
 const SHOT_BED = 1;
 const SHOT_REPEAT_WINDOW = 1.35;
-const SHOT_REPEAT_STEPS = Object.freeze([1, 0.66, 0.5]);
+const SHOT_REPEAT_STEPS = Object.freeze([1, 0.7, 0.54]);
 const REDUCED_GAIN = 0.52;
 const REDUCED_TIME = 0.58;
 const REDUCED_FLOOR = 0.016;
@@ -151,135 +166,221 @@ const PITCH = Object.freeze({
   neutral: 392,
 });
 
-// Musical note table (Hz, A4 = 440) for D-minor / F-major soundtrack & chimes
+// Musical note table (Hz, A4 = 440) covering D-minor / D-Phrygian dark-synthwave palette
 const N = Object.freeze({
-  D2: 73.42, E2: 82.41, F2: 87.31, G2: 98.00, A2: 110.00, Bb2: 116.54, C3: 130.81, Cs3: 138.59,
-  D3: 146.83, E3: 164.81, F3: 174.61, G3: 196.00, A3: 220.00, Bb3: 233.08, C4: 261.63, Cs4: 277.18,
-  D4: 293.66, E4: 329.63, F4: 349.23, Fs4: 369.99, G4: 392.00, A4: 440.00, Bb4: 466.16, C5: 523.25, Cs5: 554.37,
-  D5: 587.33, E5: 659.25, F5: 698.46, Fs5: 739.99, G5: 783.99, A5: 880.00, Bb5: 932.33, C6: 1046.50,
-  D6: 1174.66, E6: 1318.51, F6: 1396.91, G6: 1567.98, A6: 1760.00,
+  D1: 36.71, Eb1: 38.89, F1: 43.65, G1: 49.00, A1: 55.00, Bb1: 58.27, C2: 65.41, Cs2: 69.30,
+  D2: 73.42, Eb2: 77.78, E2: 82.41, F2: 87.31, G2: 98.00, A2: 110.00, Bb2: 116.54, C3: 130.81, Cs3: 138.59,
+  D3: 146.83, Eb3: 155.56, E3: 164.81, F3: 174.61, G3: 196.00, A3: 220.00, Bb3: 233.08, C4: 261.63, Cs4: 277.18,
+  D4: 293.66, Eb4: 311.13, E4: 329.63, F4: 349.23, Fs4: 369.99, G4: 392.00, A4: 440.00, Bb4: 466.16, C5: 523.25, Cs5: 554.37,
+  D5: 587.33, Eb5: 622.25, E5: 659.25, F5: 698.46, Fs5: 739.99, G5: 783.99, A5: 880.00, Bb5: 932.33, C6: 1046.50, Cs6: 1108.73,
+  D6: 1174.66, Eb6: 1244.51, E6: 1318.51, F6: 1396.91, Fs6: 1479.98, G6: 1567.98, A6: 1760.00,
 });
 
-// Pentatonic XP sparkle cascade (harmonizes cleanly with D-minor BGM)
+// Cycling neon pentatonic XP sparkle cascade (harmonizes cleanly with D-minor soundtrack)
 const KILL_SPARKLE = Object.freeze([N.D5, N.F5, N.G5, N.A5, N.C6, N.D6, N.C6, N.A5]);
 
 // ---------------------------------------------------------------------------
-// 8-Bar Adaptive Musical Scores (128 16th-note steps, 16 steps/bar)
-// Progression: Dm | Bb | C | A7 | Dm | F | Gm | A7
+// 8-Bar Adaptive Cyberpunk 2077 × Vice-Noir Musical Scores (128 16th steps)
+// Progression: Dm | Bbmaj7 | C | A | Dm | Fmaj7 | Gm | A7
 // ---------------------------------------------------------------------------
 
+// Wide open-voiced Vice-Noir analog pad chords (spacious synthwave voicings)
 const BAR_CHORDS = Object.freeze([
-  [N.D4, N.F4, N.A4],       // Bar 0: Dm
-  [N.Bb3, N.D4, N.F4],      // Bar 1: Bb
-  [N.C4, N.E4, N.G4],       // Bar 2: C
-  [N.A3, N.Cs4, N.E4],      // Bar 3: A
-  [N.D4, N.F4, N.A4],       // Bar 4: Dm
-  [N.F4, N.A4, N.C5],       // Bar 5: F
-  [N.G3, N.Bb3, N.D4],      // Bar 6: Gm
-  [N.A3, N.Cs4, N.E4],      // Bar 7: A7
+  [N.D3, N.A3, N.F4],       // Bar 0: Dm
+  [N.Bb2, N.F3, N.D4],      // Bar 1: Bb
+  [N.C3, N.G3, N.E4],       // Bar 2: C
+  [N.A2, N.E3, N.Cs4],      // Bar 3: A
+  [N.D3, N.A3, N.F4],       // Bar 4: Dm
+  [N.F3, N.C4, N.A4],       // Bar 5: F
+  [N.G3, N.D4, N.Bb4],      // Bar 6: Gm
+  [N.A2, N.E3, N.Cs4],      // Bar 7: A7
 ]);
 
-// Bouncy PvZ-inspired octave bassline (8 bars × 16 steps = 128)
-const BATTLE_BASS = Object.freeze([
+// Atmospheric Vice-Noir midnight bassline for Lobby (98 BPM neon night pulse)
+const MENU_BASS = Object.freeze([
   // Bar 0: Dm
-  N.D2, 0, 0, N.D3, 0, 0, N.A2, 0, N.D2, 0, N.F2, 0, N.A2, 0, N.C3, 0,
+  N.D2, 0, 0, N.D2, 0, 0, N.A2, 0, N.D2, 0, 0, N.F2, 0, 0, N.C3, 0,
   // Bar 1: Bb
-  N.Bb2, 0, 0, N.D3, 0, 0, N.F2, 0, N.Bb2, 0, N.Bb2, 0, N.F2, 0, N.A2, 0,
+  N.Bb1, 0, 0, N.Bb2, 0, 0, N.F2, 0, N.Bb1, 0, 0, N.D2, 0, 0, N.F2, 0,
   // Bar 2: C
-  N.C3, 0, 0, N.C3, 0, 0, N.G2, 0, N.C3, 0, N.E2, 0, N.G2, 0, N.Bb2, 0,
-  // Bar 3: A7
-  N.A2, 0, 0, N.A2, 0, 0, N.E2, 0, N.A2, 0, N.Cs3, 0, N.E3, 0, N.C3, 0,
+  N.C2, 0, 0, N.C3, 0, 0, N.G2, 0, N.C2, 0, 0, N.E2, 0, 0, N.G2, 0,
+  // Bar 3: A
+  N.A1, 0, 0, N.A2, 0, 0, N.E2, 0, N.A1, 0, 0, N.Cs2, 0, 0, N.E2, 0,
   // Bar 4: Dm
-  N.D2, 0, 0, N.D3, 0, 0, N.A2, 0, N.D2, 0, N.F2, 0, N.A2, 0, N.D3, 0,
+  N.D2, 0, 0, N.D3, 0, 0, N.A2, 0, N.D2, 0, 0, N.F2, 0, 0, N.A2, 0,
   // Bar 5: F
-  N.F2, 0, 0, N.C3, 0, 0, N.A2, 0, N.F2, 0, N.A2, 0, N.C3, 0, N.A2, 0,
+  N.F1, 0, 0, N.F2, 0, 0, N.C2, 0, N.F1, 0, 0, N.A1, 0, 0, N.C2, 0,
   // Bar 6: Gm
-  N.G2, 0, 0, N.D3, 0, 0, N.Bb2, 0, N.G2, 0, N.Bb2, 0, N.D3, 0, N.Bb2, 0,
+  N.G1, 0, 0, N.G2, 0, 0, N.D2, 0, N.G1, 0, 0, N.Bb1, 0, 0, N.D2, 0,
   // Bar 7: A7 turnaround
-  N.A2, 0, 0, N.E3, 0, 0, N.Cs3, 0, N.A2, 0, N.G2, 0, N.F2, 0, N.E2, 0,
+  N.A1, 0, 0, N.A2, 0, 0, N.E2, 0, N.A1, 0, N.G1, 0, N.F1, 0, N.E2, 0,
 ]);
 
-// Catchy heroic marimba/pizzicato A+B melody (128 steps; [freq, durSteps, vel])
-const BATTLE_MELODY = Object.freeze([
-  // Bar 0 (Dm): playful upbeat hook
-  [N.D5, 2, 0.9], 0, [N.F5, 2, 0.85], 0, [N.A5, 3, 1.0], 0, 0, [N.G5, 1, 0.78],
-  [N.F5, 2, 0.88], 0, [N.E5, 2, 0.8], [N.D5, 2, 0.85], 0, [N.C5, 2, 0.72], 0, 0,
-  // Bar 1 (Bb): bouncy answer
-  [N.Bb4, 2, 0.88], 0, [N.D5, 2, 0.86], 0, [N.F5, 3, 0.96], 0, 0, [N.G5, 1, 0.82],
-  [N.F5, 2, 0.9], 0, [N.D5, 3, 0.82], 0, 0, [N.F5, 2, 0.76], 0, 0,
-  // Bar 2 (C): bright lift
-  [N.E5, 2, 0.9], 0, [N.G5, 2, 0.9], 0, [N.C6, 3, 1.0], 0, 0, [N.Bb5, 1, 0.8],
-  [N.A5, 2, 0.9], 0, [N.G5, 2, 0.86], [N.E5, 2, 0.82], 0, [N.G5, 2, 0.78], 0, 0,
-  // Bar 3 (A7): crisp rhythmic turnaround
-  [N.A5, 3, 0.95], 0, 0, [N.G5, 1, 0.78], [N.F5, 2, 0.84], 0, [N.E5, 2, 0.84], 0,
-  [N.Cs5, 2, 0.82], 0, [N.E5, 2, 0.86], 0, [N.A5, 3, 0.9], 0, 0, 0,
-  // Bar 4 (Dm - B section soaring chorus!)
-  [N.D6, 3, 1.0], 0, 0, [N.C6, 1, 0.82], [N.A5, 2, 0.92], 0, [N.F5, 2, 0.85], 0,
-  [N.G5, 2, 0.88], 0, [N.A5, 2, 0.94], 0, [N.F5, 3, 0.84], 0, 0, 0,
-  // Bar 5 (F - bright major lift!)
-  [N.C6, 3, 1.0], 0, 0, [N.A5, 1, 0.8], [N.F5, 2, 0.88], 0, [N.A5, 2, 0.9], 0,
-  [N.C6, 2, 0.96], 0, [N.D6, 2, 1.0], 0, [N.C6, 3, 0.88], 0, 0, 0,
-  // Bar 6 (Gm - heroic tension)
-  [N.Bb5, 3, 0.96], 0, 0, [N.A5, 1, 0.82], [N.G5, 2, 0.9], 0, [N.D5, 2, 0.82], 0,
-  [N.F5, 2, 0.86], 0, [N.G5, 2, 0.92], 0, [N.Bb5, 3, 0.94], 0, 0, 0,
-  // Bar 7 (A7 - dramatic cadence home)
-  [N.A5, 2, 0.96], 0, [N.G5, 2, 0.88], 0, [N.F5, 2, 0.86], 0, [N.E5, 2, 0.88], 0,
-  [N.A5, 2, 0.94], 0, [N.G5, 2, 0.84], 0, [N.E5, 3, 0.86], 0, 0, 0,
+// Hypnotic nocturnal neon arpeggio for Lobby (128 steps)
+const MENU_ARP = Object.freeze([
+  // Bar 0: Dm9 shimmer
+  N.D4, 0, N.A4, 0, N.F5, 0, N.A4, 0, N.E5, 0, N.A4, 0, N.F5, 0, N.D5, 0,
+  // Bar 1: Bbmaj7
+  N.Bb3, 0, N.F4, 0, N.D5, 0, N.F4, 0, N.A4, 0, N.F4, 0, N.D5, 0, N.C5, 0,
+  // Bar 2: Cadd9
+  N.C4, 0, N.G4, 0, N.E5, 0, N.G4, 0, N.D5, 0, N.G4, 0, N.E5, 0, N.C5, 0,
+  // Bar 3: A7sus -> A
+  N.A3, 0, N.E4, 0, N.Cs5, 0, N.E4, 0, N.D5, 0, N.Cs5, 0, N.A4, 0, N.E4, 0,
+  // Bar 4: Dm9
+  N.D4, 0, N.A4, 0, N.F5, 0, N.E5, 0, N.D5, 0, N.A4, 0, N.F5, 0, N.A5, 0,
+  // Bar 5: Fmaj7
+  N.F4, 0, N.C5, 0, N.A5, 0, N.G5, 0, N.F5, 0, N.C5, 0, N.E5, 0, N.C5, 0,
+  // Bar 6: Gm9
+  N.G4, 0, N.D5, 0, N.Bb5, 0, N.A5, 0, N.G5, 0, N.D5, 0, N.F5, 0, N.D5, 0,
+  // Bar 7: A7
+  N.A4, 0, N.E5, 0, N.G5, 0, N.F5, 0, N.E5, 0, N.Cs5, 0, N.E5, 0, N.A4, 0,
 ]);
 
-// Cozy, welcoming lobby melody (128 steps, airy phrasing with breathing room)
+// Moody Vice-Noir midnight neon lead phrases for Lobby (128 steps; [freq, durSteps, vel])
 const MENU_MELODY = Object.freeze([
   // Bar 0 (Dm)
-  [N.D5, 2, 0.78], 0, 0, [N.F5, 2, 0.75], 0, [N.A5, 3, 0.85], 0, 0,
-  0, 0, [N.G5, 2, 0.72], 0, [N.F5, 3, 0.76], 0, 0, 0,
+  [N.A5, 4, 0.72], 0, 0, 0, 0, 0, [N.F5, 2, 0.68], 0,
+  [N.E5, 3, 0.7], 0, 0, 0, [N.D5, 4, 0.66], 0, 0, 0,
   // Bar 1 (Bb)
-  [N.D5, 2, 0.76], 0, 0, [N.F5, 2, 0.78], 0, [N.D5, 3, 0.74], 0, 0,
-  0, 0, [N.C5, 2, 0.68], 0, [N.D5, 3, 0.75], 0, 0, 0,
+  0, 0, [N.D5, 2, 0.68], 0, [N.F5, 4, 0.74], 0, 0, 0,
+  0, 0, [N.A5, 3, 0.72], 0, 0, [N.G5, 3, 0.65], 0, 0,
   // Bar 2 (C)
-  [N.E5, 2, 0.78], 0, 0, [N.G5, 2, 0.82], 0, [N.C6, 3, 0.88], 0, 0,
-  0, 0, [N.A5, 2, 0.76], 0, [N.G5, 3, 0.78], 0, 0, 0,
-  // Bar 3 (A7)
-  [N.E5, 3, 0.78], 0, 0, 0, [N.F5, 2, 0.74], 0, [N.E5, 2, 0.74], 0,
-  [N.Cs5, 3, 0.72], 0, 0, 0, [N.E5, 3, 0.74], 0, 0, 0,
+  [N.E5, 4, 0.74], 0, 0, 0, 0, 0, [N.G5, 2, 0.72], 0,
+  [N.C6, 4, 0.78], 0, 0, 0, [N.G5, 3, 0.68], 0, 0, 0,
+  // Bar 3 (A)
+  [N.A5, 4, 0.74], 0, 0, 0, [N.G5, 2, 0.66], 0, [N.E5, 4, 0.7], 0,
+  0, 0, [N.Cs5, 4, 0.68], 0, 0, 0, 0, 0,
   // Bar 4 (Dm)
-  [N.A5, 3, 0.84], 0, 0, [N.G5, 1, 0.7], [N.F5, 2, 0.78], 0, [N.D5, 2, 0.72], 0,
-  0, 0, [N.F5, 2, 0.76], 0, [N.A5, 3, 0.82], 0, 0, 0,
+  [N.D6, 4, 0.78], 0, 0, 0, [N.C6, 2, 0.7], 0, [N.A5, 4, 0.76], 0,
+  0, 0, [N.F5, 3, 0.72], 0, 0, [N.A5, 3, 0.74], 0, 0,
   // Bar 5 (F)
-  [N.C6, 3, 0.88], 0, 0, [N.A5, 1, 0.74], [N.F5, 2, 0.78], 0, [N.A5, 3, 0.8], 0,
-  0, 0, [N.G5, 2, 0.72], 0, [N.F5, 3, 0.76], 0, 0, 0,
+  [N.C6, 4, 0.8], 0, 0, 0, [N.A5, 2, 0.7], 0, [N.F5, 4, 0.72], 0,
+  0, 0, [N.G5, 3, 0.68], 0, 0, [N.A5, 3, 0.72], 0, 0,
   // Bar 6 (Gm)
-  [N.Bb5, 3, 0.84], 0, 0, [N.A5, 1, 0.74], [N.G5, 2, 0.8], 0, [N.D5, 3, 0.74], 0,
-  0, 0, [N.F5, 2, 0.74], 0, [N.G5, 3, 0.78], 0, 0, 0,
+  [N.Bb5, 4, 0.78], 0, 0, 0, [N.A5, 2, 0.7], 0, [N.G5, 4, 0.74], 0,
+  0, 0, [N.D5, 3, 0.68], 0, 0, [N.G5, 3, 0.72], 0, 0,
   // Bar 7 (A7)
-  [N.A5, 3, 0.84], 0, 0, 0, [N.G5, 2, 0.74], 0, [N.E5, 2, 0.74], 0,
-  [N.A4, 3, 0.72], 0, 0, 0, [N.Cs5, 3, 0.74], 0, 0, 0,
+  [N.A5, 4, 0.76], 0, 0, 0, [N.G5, 2, 0.68], 0, [N.E5, 3, 0.7], 0,
+  0, [N.Cs5, 4, 0.68], 0, 0, 0, 0, 0, 0,
 ]);
 
-// High-energy 4-bar (64-step) Boss motif — urgent pulsing bass & dramatic brass lead
-const BOSS_BASS = Object.freeze([
-  // Bar 0: Dm driving 8ths
-  N.D2, 0, N.D3, 0, N.D2, 0, N.F2, 0, N.D2, 0, N.A2, 0, N.D3, 0, N.C3, 0,
+// Driving Outrun / Dark-Synthwave rolling 16th-note saw/sub bassline (128 steps)
+const BATTLE_BASS = Object.freeze([
+  // Bar 0: Dm
+  N.D2, N.D2, N.D3, N.D2, N.D2, N.D2, N.A2, N.D2, N.D2, N.D2, N.F2, N.D2, N.A2, N.D2, N.C3, N.A2,
   // Bar 1: Bb
-  N.Bb2, 0, N.Bb2, 0, N.F2, 0, N.Bb2, 0, N.Bb2, 0, N.D3, 0, N.C3, 0, N.Bb2, 0,
-  // Bar 2: Gm
-  N.G2, 0, N.G2, 0, N.Bb2, 0, N.D3, 0, N.G2, 0, N.Bb2, 0, N.D3, 0, N.Bb2, 0,
-  // Bar 3: A7 urgency
-  N.A2, 0, N.A2, 0, N.Cs3, 0, N.E3, 0, N.A2, 0, N.G2, 0, N.F2, 0, N.E2, 0,
+  N.Bb1, N.Bb1, N.Bb2, N.Bb1, N.Bb1, N.Bb1, N.F2, N.Bb1, N.Bb1, N.Bb1, N.D2, N.Bb1, N.F2, N.Bb1, N.A2, N.F2,
+  // Bar 2: C
+  N.C2, N.C2, N.C3, N.C2, N.C2, N.C2, N.G2, N.C2, N.C2, N.C2, N.E2, N.C2, N.G2, N.C2, N.Bb2, N.G2,
+  // Bar 3: A7
+  N.A1, N.A1, N.A2, N.A1, N.A1, N.A1, N.E2, N.A1, N.A1, N.A1, N.Cs2, N.A1, N.E2, N.A1, N.C3, N.A2,
+  // Bar 4: Dm
+  N.D2, N.D2, N.D3, N.D2, N.D2, N.D2, N.A2, N.D2, N.D2, N.D2, N.F2, N.D2, N.A2, N.D2, N.D3, N.C3,
+  // Bar 5: F
+  N.F1, N.F1, N.F2, N.F1, N.F1, N.F1, N.C2, N.F1, N.F1, N.F1, N.A1, N.F1, N.C2, N.F1, N.A2, N.F2,
+  // Bar 6: Gm
+  N.G1, N.G1, N.G2, N.G1, N.G1, N.G1, N.D2, N.G1, N.G1, N.G1, N.Bb1, N.G1, N.D2, N.G1, N.Bb2, N.G2,
+  // Bar 7: A7 turnaround
+  N.A1, N.A1, N.A2, N.A1, N.A1, N.A1, N.E2, N.A1, N.A1, N.G1, N.F1, N.E2, N.A1, N.Cs2, N.E2, N.G2,
 ]);
 
+// Shimmering 16th-note dark-synthwave arpeggio layer for Battle (128 steps)
+const BATTLE_ARP = Object.freeze([
+  // Bar 0: Dm
+  N.D5, 0, N.F5, 0, N.A5, 0, N.F5, 0, N.D5, 0, N.A5, 0, N.C6, 0, N.A5, 0,
+  // Bar 1: Bb
+  N.Bb4, 0, N.D5, 0, N.F5, 0, N.D5, 0, N.Bb4, 0, N.F5, 0, N.A5, 0, N.F5, 0,
+  // Bar 2: C
+  N.C5, 0, N.E5, 0, N.G5, 0, N.E5, 0, N.C5, 0, N.G5, 0, N.Bb5, 0, N.G5, 0,
+  // Bar 3: A7
+  N.A4, 0, N.Cs5, 0, N.E5, 0, N.Cs5, 0, N.A4, 0, N.E5, 0, N.G5, 0, N.E5, 0,
+  // Bar 4: Dm (B-section double-time energy!)
+  N.D5, N.F5, N.A5, N.D6, N.A5, N.F5, N.D5, N.A5, N.D5, N.F5, N.A5, N.C6, N.A5, N.F5, N.E5, N.D5,
+  // Bar 5: F
+  N.F5, N.A5, N.C6, N.F6, N.C6, N.A5, N.F5, N.C6, N.F5, N.A5, N.C6, N.D6, N.C6, N.A5, N.G5, N.F5,
+  // Bar 6: Gm
+  N.G5, N.Bb5, N.D6, N.G6, N.D6, N.Bb5, N.G5, N.D6, N.G5, N.Bb5, N.D6, N.C6, N.Bb5, N.A5, N.G5, N.F5,
+  // Bar 7: A7
+  N.A5, N.E5, N.Cs5, N.A5, N.G5, N.E5, N.Cs5, N.G5, N.F5, N.E5, N.Cs5, N.E5, N.A5, N.G5, N.F5, N.E5,
+]);
+
+// Soaring Dark-Synthwave analog lead melody (128 steps; 8 + 8 per bar; [freq, durSteps, vel])
+const BATTLE_MELODY = Object.freeze([
+  // Bar 0 (Dm): brooding Cyberpunk street tension
+  [N.D5, 3, 0.92], 0, 0, [N.F5, 1, 0.78], [N.A5, 4, 1.0], 0, 0, 0,
+  [N.G5, 2, 0.86], 0, [N.F5, 2, 0.84], 0, [N.E5, 2, 0.82], 0, [N.D5, 2, 0.8], 0,
+  // Bar 1 (Bb): neon twilight descent
+  [N.Bb4, 3, 0.88], 0, 0, [N.D5, 1, 0.8], [N.F5, 4, 0.96], 0, 0, 0,
+  [N.G5, 2, 0.88], 0, [N.F5, 2, 0.86], 0, [N.D5, 3, 0.82], 0, 0, 0,
+  // Bar 2 (C): overdrive lift
+  [N.E5, 3, 0.9], 0, 0, [N.G5, 1, 0.82], [N.C6, 4, 1.0], 0, 0, 0,
+  [N.Bb5, 2, 0.9], 0, [N.A5, 2, 0.88], 0, [N.G5, 2, 0.84], 0, [N.E5, 2, 0.82], 0,
+  // Bar 3 (A7): blade-runner tension cadence
+  [N.A5, 4, 0.96], 0, 0, 0, [N.G5, 2, 0.86], 0, [N.F5, 2, 0.84], 0,
+  [N.E5, 3, 0.88], 0, 0, [N.Cs5, 2, 0.84], 0, [N.E5, 3, 0.9], 0, 0,
+  // Bar 4 (Dm - B section soaring synthwave anthem!)
+  [N.D6, 4, 1.0], 0, 0, 0, [N.C6, 2, 0.88], 0, [N.A5, 2, 0.92], 0,
+  [N.F5, 2, 0.86], 0, [N.G5, 2, 0.9], 0, [N.A5, 4, 0.96], 0, 0, 0,
+  // Bar 5 (F - wide cinematic skyline chorus)
+  [N.C6, 4, 1.0], 0, 0, 0, [N.A5, 2, 0.88], 0, [N.F5, 2, 0.86], 0,
+  [N.A5, 2, 0.9], 0, [N.C6, 2, 0.96], 0, [N.D6, 4, 1.0], 0, 0, 0,
+  // Bar 6 (Gm - dramatic minor swell)
+  [N.Bb5, 4, 0.98], 0, 0, 0, [N.A5, 2, 0.88], 0, [N.G5, 2, 0.9], 0,
+  [N.D5, 2, 0.84], 0, [N.F5, 2, 0.88], 0, [N.G5, 4, 0.94], 0, 0, 0,
+  // Bar 7 (A7 - electric climax turnaround)
+  [N.A5, 2, 0.98], 0, [N.G5, 2, 0.9], 0, [N.F5, 2, 0.88], 0, [N.E5, 2, 0.9], 0,
+  [N.A5, 2, 0.96], 0, [N.G5, 2, 0.88], 0, [N.E5, 2, 0.88], 0, [N.Cs5, 2, 0.86], 0,
+]);
+
+// ---------------------------------------------------------------------------
+// 4-Bar Heavy Industrial Cyberpunk Boss Theme (64 steps, D Phrygian: Dm | Eb | Gm | A7b9)
+// ---------------------------------------------------------------------------
+
+const BOSS_CHORDS = Object.freeze([
+  [N.D3, N.A3, N.F4],       // Bar 0: Dm
+  [N.Eb3, N.Bb3, N.G4],     // Bar 1: Eb (dark Phrygian menace!)
+  [N.G3, N.D4, N.Bb4],      // Bar 2: Gm
+  [N.A3, N.E4, N.Cs5],      // Bar 3: A7
+]);
+
+// Heavy industrial Cyberpunk Reese/acid bassline (64 steps)
+const BOSS_BASS = Object.freeze([
+  // Bar 0: Dm pounding 16ths with octave slam
+  N.D2, N.D2, N.D3, N.D2, N.D2, N.F2, N.D2, N.D2, N.D2, N.D2, N.A2, N.D2, N.D3, N.C3, N.Bb2, N.A2,
+  // Bar 1: Eb Phrygian industrial grind
+  N.Eb2, N.Eb2, N.Eb3, N.Eb2, N.Eb2, N.G2, N.Eb2, N.Eb2, N.Eb2, N.Eb2, N.Bb2, N.Eb2, N.Eb3, N.D3, N.C3, N.Bb2,
+  // Bar 2: Gm relentless drive
+  N.G1, N.G1, N.G2, N.G1, N.G1, N.Bb1, N.G1, N.G1, N.G1, N.G1, N.D2, N.G1, N.G2, N.F2, N.Eb2, N.D2,
+  // Bar 3: A7b9 Phrygian urgency
+  N.A1, N.A1, N.A2, N.A1, N.Cs2, N.E2, N.A2, N.E2, N.A1, N.G1, N.F1, N.Eb2, N.D2, N.Cs2, N.E2, N.A1,
+]);
+
+// Urgent 16th-note Cyberpunk Boss lead arpeggio (64 steps)
+const BOSS_ARP = Object.freeze([
+  // Bar 0: Dm Phrygian razor arp
+  N.D5, N.F5, N.A5, N.D6, N.Eb6, N.D6, N.A5, N.F5, N.D5, N.A5, N.Bb5, N.A5, N.G5, N.F5, N.Eb5, N.D5,
+  // Bar 1: Eb Phrygian cyberpsycho arp
+  N.Eb5, N.G5, N.Bb5, N.Eb6, N.D6, N.Bb5, N.G5, N.Eb5, N.Eb5, N.Bb5, N.D6, N.C6, N.Bb5, N.A5, N.G5, N.F5,
+  // Bar 2: Gm climb
+  N.G5, N.Bb5, N.D6, N.G6, N.F6, N.D6, N.Bb5, N.G5, N.G5, N.D6, N.Eb6, N.D6, N.C6, N.Bb5, N.A5, N.G5,
+  // Bar 3: A7b9 frantic sprint
+  N.A5, N.Cs6, N.E6, N.A5, N.Bb5, N.A5, N.G5, N.E5, N.A5, N.G5, N.F5, N.E5, N.Eb5, N.D5, N.Cs5, N.E5,
+]);
+
+// Aggressive Cyberpunk Boss brass/synth motif (64 steps; 8 + 8 per bar)
 const BOSS_MELODY = Object.freeze([
   // Bar 0 (Dm)
-  [N.D5, 2, 1.0], 0, [N.D5, 1, 0.82], 0, [N.F5, 2, 0.96], 0, [N.A5, 2, 1.0], 0,
-  [N.Bb5, 2, 1.0], 0, [N.A5, 2, 0.92], 0, [N.G5, 2, 0.9], [N.F5, 2, 0.88],
-  // Bar 1 (Bb)
-  [N.D6, 3, 1.0], 0, 0, [N.C6, 1, 0.85], [N.Bb5, 2, 0.96], 0, [N.A5, 2, 0.92], 0,
-  [N.F5, 2, 0.9], 0, [N.Bb5, 2, 0.96], 0, [N.A5, 3, 0.9], 0, 0, 0,
+  [N.D5, 2, 1.0], 0, [N.D5, 1, 0.85], 0, [N.Eb5, 2, 1.0], 0, [N.D5, 2, 0.94], 0,
+  [N.A5, 3, 1.0], 0, 0, [N.G5, 1, 0.88], [N.F5, 2, 0.92], 0, [N.Eb5, 2, 0.9], 0,
+  // Bar 1 (Eb)
+  [N.Eb5, 3, 1.0], 0, 0, [N.G5, 1, 0.88], [N.Bb5, 3, 1.0], 0, 0, [N.A5, 1, 0.88],
+  [N.G5, 2, 0.94], 0, [N.Bb5, 2, 0.96], 0, [N.D6, 3, 1.0], 0, 0, 0,
   // Bar 2 (Gm)
-  [N.G5, 2, 0.96], 0, [N.Bb5, 2, 0.96], 0, [N.D6, 3, 1.0], 0, 0, [N.C6, 1, 0.85],
-  [N.Bb5, 2, 0.95], 0, [N.G5, 2, 0.9], 0, [N.D5, 2, 0.88], 0, [N.G5, 2, 0.92],
-  // Bar 3 (A7)
-  [N.A5, 2, 1.0], 0, [N.E5, 2, 0.88], 0, [N.G5, 2, 0.92], 0, [N.F5, 2, 0.9], 0,
-  [N.E5, 2, 0.92], 0, [N.Cs5, 2, 0.9], 0, [N.E5, 2, 0.94], 0, [N.A5, 2, 0.98],
+  [N.G5, 2, 0.96], 0, [N.Bb5, 2, 0.98], 0, [N.D6, 3, 1.0], 0, 0, [N.C6, 1, 0.88],
+  [N.Bb5, 2, 0.96], 0, [N.G5, 2, 0.92], 0, [N.F5, 2, 0.9], 0, [N.G5, 2, 0.94], 0,
+  // Bar 3 (A7b9)
+  [N.A5, 2, 1.0], 0, [N.Bb5, 2, 0.96], 0, [N.A5, 2, 0.96], 0, [N.G5, 2, 0.92], 0,
+  [N.F5, 2, 0.92], 0, [N.E5, 2, 0.92], 0, [N.Cs5, 2, 0.92], 0, [N.A5, 2, 1.0], 0,
 ]);
 
 function mix(n) {
@@ -306,14 +407,24 @@ function pitchFor(desc) {
   return PITCH[desc.behavior] || PITCH.neutral;
 }
 
-function wobble(freq, time) {
+function wobble(freq, time, amount = 0.068) {
   const n = mix((Math.round((time || 0) * 1000) ^ Math.round(freq) ^ 0x9e37) >>> 0) / 4294967296;
-  return freq * (1 + (n - 0.5) * 0.065);
+  return freq * (1 + (n - 0.5) * amount);
 }
 
 function clampFreq(value) {
   if (!Number.isFinite(value)) return 440;
-  return Math.max(36, Math.min(4800, value));
+  return Math.max(28, Math.min(4800, value));
+}
+
+function clamp01(value, fallback = 1) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(1, n));
+}
+
+function detuneFreq(freq, cents) {
+  return clampFreq(freq * Math.pow(2, cents / 1200));
 }
 
 function reducedFlag(value, depth = 0) {
@@ -343,9 +454,20 @@ function listSaysReduced(list) {
   return reducedFlag(list) === true;
 }
 
+function makeAnalogDriveCurve() {
+  const samples = 256;
+  const curve = new Float32Array(samples);
+  for (let i = 0; i < samples; i++) {
+    const x = (i * 2) / (samples - 1) - 1;
+    // Warm asymmetric tape/tube saturation
+    curve[i] = Math.tanh(x * 2.1 + 0.08 * x * x);
+  }
+  return curve;
+}
+
 function makeNoiseBuffers(context) {
   const rate = context.sampleRate || 44100;
-  const length = Math.max(1, Math.floor(rate * 0.35));
+  const length = Math.max(1, Math.floor(rate * 0.42));
 
   const white = context.createBuffer(1, length, rate);
   const wData = white.getChannelData(0);
@@ -355,7 +477,7 @@ function makeNoiseBuffers(context) {
     wData[i] = ((seed >>> 8) / 16777215) * 2 - 1;
   }
 
-  // Paul Kellet pink noise (warm 1/f spectrum — much smoother for explosions & wind)
+  // Paul Kellet pink noise (warm 1/f spectrum — smooth explosions, wind & mechanical snaps)
   const pink = context.createBuffer(1, length, rate);
   const pData = pink.getChannelData(0);
   let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
@@ -371,16 +493,37 @@ function makeNoiseBuffers(context) {
     b6 = w * 0.115926;
   }
 
-  // Sparse bright crackle impulses for sparks, embers, and ice shatter
+  // Deep brown/red noise (1/f^2 sub-rumble for nuke shockwaves, orbital strikes & concrete blasts)
+  const brown = context.createBuffer(1, length, rate);
+  const brData = brown.getChannelData(0);
+  let lastBr = 0;
+  for (let i = 0; i < length; i++) {
+    lastBr = (lastBr + 0.042 * wData[i]) / 1.042;
+    brData[i] = Math.max(-1, Math.min(1, lastBr * 3.1));
+  }
+
+  // Sparse high-voltage crackle impulses for plasma arcs, embers, debris tails & ice shatter
   const crackle = context.createBuffer(1, length, rate);
   const cData = crackle.getChannelData(0);
   for (let i = 0; i < length; i++) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     const r = (seed >>> 8) / 16777215;
-    cData[i] = r > 0.94 ? ((r - 0.94) / 0.06) * (i % 2 === 0 ? 1 : -1) : wData[i] * 0.12;
+    cData[i] = r > 0.935 ? ((r - 0.935) / 0.065) * (i % 2 === 0 ? 1 : -1) : wData[i] * 0.11;
   }
 
-  return { white, pink, crackle };
+  // 80s Cyberpunk gated-reverb noise burst (dense room wash with sharp gate cutoff)
+  const gateLen = Math.max(1, Math.floor(rate * 0.24));
+  const gated = context.createBuffer(1, gateLen, rate);
+  const gData = gated.getChannelData(0);
+  const gateEdge = Math.floor(gateLen * 0.56);
+  for (let i = 0; i < gateLen; i++) {
+    const env = i < gateEdge
+      ? 0.92 - 0.18 * (i / Math.max(1, gateEdge))
+      : Math.pow(Math.max(0, 1 - (i - gateEdge) / Math.max(1, gateLen - gateEdge)), 3.2) * 0.74;
+    gData[i] = (wData[i % length] * 0.58 + pData[i % length] * 0.52) * env;
+  }
+
+  return { white, pink, brown, crackle, gated };
 }
 
 export function createAudio(options) {
@@ -392,9 +535,15 @@ export function createAudio(options) {
   let bgmBus = null;
   let bgmFilter = null;
   let reverbSend = null;
+  let driveSend = null;
   let noiseBuffers = null;
 
+  let masterVol = 1;
+  let sfxVol = 1;
+  let bgmVol = 1;
+
   const voices = [];
+  const bgmVoices = [];
   const lastAt = new Map();
   let shotStamp = -1;
   let shotRun = 0;
@@ -412,8 +561,16 @@ export function createAudio(options) {
   const initialReduced = reducedFlag(options);
   if (initialReduced != null) profileReduced = initialReduced;
 
+  if (options && typeof options === 'object') {
+    const src = options.settings && typeof options.settings === 'object' ? options.settings : options;
+    if (src.volume != null) masterVol = clamp01(src.volume, 1);
+    if (src.masterVolume != null) masterVol = clamp01(src.masterVolume, 1);
+    if (src.sfxVolume != null) sfxVol = clamp01(src.sfxVolume, 1);
+    if (src.bgmVolume != null) bgmVol = clamp01(src.bgmVolume, 1);
+  }
+
   function desiredGain() {
-    return enabled && context && context.state === 'running' ? MASTER : 0;
+    return enabled && context && context.state === 'running' ? MASTER * masterVol : 0;
   }
 
   function rampParam(param, target, duration = 0.03) {
@@ -435,33 +592,40 @@ export function createAudio(options) {
   function applyGain() {
     if (!master || !context) return;
     rampParam(master.gain, desiredGain(), 0.03);
+    if (sfxBus && sfxBus.gain) {
+      rampParam(sfxBus.gain, 0.96 * sfxVol, 0.04);
+    }
     applyBgmMix();
   }
 
   function applyBgmMix() {
     if (!bgmBus || !context) return;
     const active = enabled && context.state === 'running' && musicMode !== 'silent';
-    const reduceMul = profileReduced ? 0.72 : 1;
+    const reduceMul = (profileReduced ? 0.72 : 1) * bgmVol;
     let targetGain = 0;
-    let targetCutoff = 5400;
+    let targetCutoff = 5600;
     if (active) {
       if (musicMode === 'menu') {
+        // Atmospheric Vice-Noir neon night pulse
         targetGain = 0.56 * reduceMul;
-        targetCutoff = 4400;
+        targetCutoff = 4200;
       } else if (musicMode === 'battle') {
+        // Driving dark-synthwave combat energy (open filter >= 4000 Hz)
         targetGain = 0.62 * reduceMul;
-        targetCutoff = 5600;
+        targetCutoff = 5800;
       } else if (musicMode === 'boss') {
-        targetGain = 0.68 * reduceMul;
-        targetCutoff = 6200;
+        // Heavy industrial Cyberpunk showdown (energy >= battle)
+        targetGain = 0.70 * reduceMul;
+        targetCutoff = 6800;
       } else if (musicMode === 'draft') {
-        targetGain = 0.26 * reduceMul;
-        targetCutoff = 840;
+        // Smooth underwater club-lounge focus duck (< 0.65× battle, < 1200 Hz)
+        targetGain = 0.25 * reduceMul;
+        targetCutoff = 780;
       }
     }
     rampParam(bgmBus.gain, targetGain, active ? 0.18 : 0.06);
     if (bgmFilter && bgmFilter.frequency) {
-      rampParam(bgmFilter.frequency, targetCutoff, 0.2);
+      rampParam(bgmFilter.frequency, targetCutoff, 0.22);
     }
   }
 
@@ -478,44 +642,46 @@ export function createAudio(options) {
       return null;
     }
     try {
-      // CRITICAL: master MUST be the very first GainNode (context.gains[0])!
+      // CRITICAL NODE ORDER:
+      // gains[0] = master, gains[1] = sfxBus, gains[2] = bgmBus
+      // filters[0] = sfxTone, filters[1] = bgmFilter
       master = context.createGain();
       master.gain.value = 0;
       try {
         const compressor = context.createDynamicsCompressor();
-        compressor.threshold.value = -13;
-        compressor.knee.value = 16;
-        compressor.ratio.value = 3.5;
-        compressor.attack.value = 0.004;
-        compressor.release.value = 0.14;
+        compressor.threshold.value = -12;
+        compressor.knee.value = 14;
+        compressor.ratio.value = 4.0;
+        compressor.attack.value = 0.003;
+        compressor.release.value = 0.12;
         master.connect(compressor);
         compressor.connect(context.destination);
       } catch {
         master.connect(context.destination);
       }
 
-      // SFX bus with gentle high-end warmth rolloff
+      // SFX bus (gains[1]) with crisp upper-band sheen rolloff (filters[0])
       sfxBus = context.createGain();
-      sfxBus.gain.value = 0.96;
+      sfxBus.gain.value = 0.96 * sfxVol;
       try {
         const sfxTone = context.createBiquadFilter();
         sfxTone.type = 'lowpass';
-        sfxTone.frequency.value = 9800;
-        sfxTone.Q.value = 0.5;
+        sfxTone.frequency.value = 11200;
+        sfxTone.Q.value = 0.55;
         sfxBus.connect(sfxTone);
         sfxTone.connect(master);
       } catch {
         sfxBus.connect(master);
       }
 
-      // BGM bus with adaptive lowpass filter (ducks smoothly in Draft)
+      // BGM bus (gains[2]) with adaptive resonant synthwave lowpass filter (filters[1])
       bgmBus = context.createGain();
       bgmBus.gain.value = 0;
       try {
         bgmFilter = context.createBiquadFilter();
         bgmFilter.type = 'lowpass';
-        bgmFilter.frequency.value = 5400;
-        bgmFilter.Q.value = 0.65;
+        bgmFilter.frequency.value = 5600;
+        bgmFilter.Q.value = 0.9;
         bgmBus.connect(bgmFilter);
         bgmFilter.connect(master);
       } catch {
@@ -523,35 +689,70 @@ export function createAudio(options) {
         bgmBus.connect(master);
       }
 
-      // Subtle studio slapback room ambience (safely guarded for minimal mock contexts)
+      // Neon Cyberpunk multi-tap canyon delay & space reverb (>= 2 DelayNodes when supported)
       reverbSend = null;
       if (typeof context.createDelay === 'function') {
         try {
           const send = context.createGain();
-          send.gain.value = 0.18;
+          send.gain.value = 0.22;
           const d1 = context.createDelay(0.5);
-          d1.delayTime.value = 0.072;
+          d1.delayTime.value = 0.086;
           const d2 = context.createDelay(0.5);
-          d2.delayTime.value = 0.128;
+          d2.delayTime.value = 0.162;
+          const d3 = context.createDelay(0.5);
+          d3.delayTime.value = 0.236;
           const fb = context.createGain();
-          fb.gain.value = 0.24;
+          fb.gain.value = 0.28;
+          const hp = context.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.value = 210;
           const damp = context.createBiquadFilter();
           damp.type = 'lowpass';
-          damp.frequency.value = 2300;
+          damp.frequency.value = 2850;
           const wetReturn = context.createGain();
-          wetReturn.gain.value = 0.55;
+          wetReturn.gain.value = 0.54;
 
-          send.connect(d1);
+          send.connect(hp);
+          hp.connect(d1);
           d1.connect(damp);
           damp.connect(d2);
-          d2.connect(fb);
+          d2.connect(d3);
+          d3.connect(fb);
           fb.connect(d1);
+
           damp.connect(wetReturn);
           d2.connect(wetReturn);
+          d3.connect(wetReturn);
           wetReturn.connect(master);
           reverbSend = send;
         } catch {
           reverbSend = null;
+        }
+      }
+
+      // Optional warm analog saturation parallel send (feature-detected, routes strictly into master)
+      driveSend = null;
+      if (typeof context.createWaveShaper === 'function') {
+        try {
+          const send = context.createGain();
+          send.gain.value = 0.42;
+          const shaper = context.createWaveShaper();
+          shaper.curve = makeAnalogDriveCurve();
+          shaper.oversample = 'none';
+          const warm = context.createBiquadFilter();
+          warm.type = 'lowpass';
+          warm.frequency.value = 1850;
+          warm.Q.value = 0.7;
+          const ret = context.createGain();
+          ret.gain.value = 0.24;
+
+          send.connect(shaper);
+          shaper.connect(warm);
+          warm.connect(ret);
+          ret.connect(master);
+          driveSend = send;
+        } catch {
+          driveSend = null;
         }
       }
 
@@ -564,6 +765,7 @@ export function createAudio(options) {
       bgmBus = null;
       bgmFilter = null;
       reverbSend = null;
+      driveSend = null;
       noiseBuffers = null;
       return null;
     }
@@ -615,6 +817,34 @@ export function createAudio(options) {
     syncBgmScheduler();
   }
 
+  function setVolume(value) {
+    if (!alive) return;
+    if (value && typeof value === 'object') {
+      if (value.master != null) masterVol = clamp01(value.master, masterVol);
+      if (value.sfx != null) sfxVol = clamp01(value.sfx, sfxVol);
+      if (value.bgm != null) bgmVol = clamp01(value.bgm, bgmVol);
+    } else {
+      masterVol = clamp01(value, masterVol);
+    }
+    applyGain();
+  }
+
+  function setSfxVolume(value) {
+    if (!alive) return;
+    sfxVol = clamp01(value, sfxVol);
+    applyGain();
+  }
+
+  function setBgmVolume(value) {
+    if (!alive) return;
+    bgmVol = clamp01(value, bgmVol);
+    applyBgmMix();
+  }
+
+  function getVolumes() {
+    return { master: masterVol, sfx: sfxVol, bgm: bgmVol };
+  }
+
   function setMusicMode(mode) {
     if (!alive) return;
     const next = BGM_MODES.has(mode) ? mode : 'silent';
@@ -635,21 +865,34 @@ export function createAudio(options) {
   }
 
   // -------------------------------------------------------------------------
-  // SFX Voice Primitives (warm, filtered, never piercing)
+  // Polyphony-Capped Voice Primitives (warm analog, zero harsh square waves)
   // -------------------------------------------------------------------------
 
-  function reap(now) {
+  function reapList(list, now) {
     let write = 0;
-    for (let i = 0; i < voices.length; i++) {
-      if (voices[i] > now) voices[write++] = voices[i];
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] > now) list[write++] = list[i];
     }
-    voices.length = write;
+    list.length = write;
+  }
+
+  function reap(now) {
+    reapList(voices, now);
+    reapList(bgmVoices, now);
   }
 
   function takeVoice(start, duration) {
-    reap(context.currentTime);
+    reapList(voices, context.currentTime);
     if (voices.length >= MAX_SFX_VOICES) return false;
     voices.push(start + duration + 0.04);
+    return true;
+  }
+
+  function takeBgmVoice(start, duration, count = 1) {
+    reapList(bgmVoices, context.currentTime);
+    if (bgmVoices.length + count > MAX_BGM_VOICES) return false;
+    const end = start + duration + 0.04;
+    for (let i = 0; i < count; i++) bgmVoices.push(end);
     return true;
   }
 
@@ -662,7 +905,7 @@ export function createAudio(options) {
   }
 
   function cueLength(dur, cap) {
-    if (!soften) return Math.max(0.025, Math.min(cap, dur));
+    if (!soften) return Math.max(0.022, Math.min(cap, dur));
     return Math.max(REDUCED_FLOOR, Math.min(cap * REDUCED_TIME, dur * REDUCED_TIME));
   }
 
@@ -670,15 +913,24 @@ export function createAudio(options) {
     return Math.max(0.0001, soften ? gain * REDUCED_GAIN : gain);
   }
 
-  function connectOut(node, targetBus, wet = 0, cleanup) {
+  function connectOut(node, targetBus, wet = 0, cleanup, drive = 0) {
     node.connect(targetBus);
     if (wet > 0 && reverbSend && context) {
       try {
         const sendGain = context.createGain();
-        sendGain.gain.value = Math.min(0.8, wet);
+        sendGain.gain.value = Math.min(0.85, wet);
         node.connect(sendGain);
         sendGain.connect(reverbSend);
         cleanup.push(sendGain);
+      } catch { /* ignore on minimal mock */ }
+    }
+    if (drive > 0 && driveSend && context) {
+      try {
+        const drvGain = context.createGain();
+        drvGain.gain.value = Math.min(0.9, drive);
+        node.connect(drvGain);
+        drvGain.connect(driveSend);
+        cleanup.push(drvGain);
       } catch { /* ignore on minimal mock */ }
     }
   }
@@ -693,11 +945,13 @@ export function createAudio(options) {
     attack = 0.004,
     lpf = 0,
     lpfEnd = 0,
+    q = 0.9,
     wet = 0,
+    drive = 0,
   }) {
     if (!enabled || !context || !master) return false;
     const bus = sfxBus || master;
-    const length = cueLength(dur, 0.72);
+    const length = cueLength(dur, 0.8);
     const wait = Math.max(0, Math.min(0.65, delay));
     const start = context.currentTime + wait;
     const frequency = clampFreq(freq);
@@ -707,7 +961,8 @@ export function createAudio(options) {
     const amp = context.createGain();
     const cleanup = [osc, amp];
 
-    osc.type = type;
+    // Never emit harsh square oscillators in SFX
+    osc.type = type === 'square' ? 'sawtooth' : type;
     osc.frequency.setValueAtTime(frequency, start);
     const destination = clampFreq(frequency + slide);
     if (Math.abs(destination - frequency) > 1) {
@@ -720,23 +975,23 @@ export function createAudio(options) {
     amp.gain.exponentialRampToValueAtTime(peak, start + atk);
     amp.gain.exponentialRampToValueAtTime(0.0001, start + length);
 
-    // IMPORTANT: connect osc -> amp FIRST so mock audio probes always inspect amp.gain directly.
+    // CRITICAL: connect osc -> amp FIRST so mock audio probes always inspect amp.gain directly.
     osc.connect(amp);
 
     if (lpf > 0) {
       const filter = context.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.Q.value = 0.8;
-      const fStart = Math.max(120, Math.min(12000, lpf));
+      filter.Q.value = Math.max(0.4, q);
+      const fStart = Math.max(110, Math.min(12000, lpf));
       filter.frequency.setValueAtTime(fStart, start);
       if (lpfEnd > 0 && Math.abs(lpfEnd - fStart) > 20) {
-        filter.frequency.exponentialRampToValueAtTime(Math.max(120, Math.min(12000, lpfEnd)), start + length);
+        filter.frequency.exponentialRampToValueAtTime(Math.max(110, Math.min(12000, lpfEnd)), start + length);
       }
       amp.connect(filter);
-      connectOut(filter, bus, wet, cleanup);
+      connectOut(filter, bus, wet, cleanup, drive);
       cleanup.push(filter);
     } else {
-      connectOut(amp, bus, wet, cleanup);
+      connectOut(amp, bus, wet, cleanup, drive);
     }
 
     osc.start(start);
@@ -756,10 +1011,11 @@ export function createAudio(options) {
     kind = 'white',
     attack = 0.003,
     wet = 0,
+    drive = 0,
   }) {
     if (!enabled || !context || !master || !noiseBuffers) return false;
     const bus = sfxBus || master;
-    const length = cueLength(dur, 0.55);
+    const length = cueLength(dur, 0.65);
     const wait = Math.max(0, Math.min(0.6, delay));
     const start = context.currentTime + wait;
     if (!Number.isFinite(start) || !takeVoice(start, length)) return false;
@@ -770,10 +1026,10 @@ export function createAudio(options) {
 
     const filter = context.createBiquadFilter();
     filter.type = filterType;
-    const fStart = Math.max(80, Math.min(8000, band));
+    const fStart = Math.max(70, Math.min(8600, band));
     filter.frequency.setValueAtTime(fStart, start);
     if (bandEnd > 0 && Math.abs(bandEnd - fStart) > 20) {
-      filter.frequency.exponentialRampToValueAtTime(Math.max(80, Math.min(8000, bandEnd)), start + length);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(70, Math.min(8600, bandEnd)), start + length);
     }
     filter.Q.value = Math.max(0.25, q);
 
@@ -787,7 +1043,7 @@ export function createAudio(options) {
     const cleanup = [source, filter, amp];
     source.connect(filter);
     filter.connect(amp);
-    connectOut(amp, bus, wet, cleanup);
+    connectOut(amp, bus, wet, cleanup, drive);
 
     source.start(start);
     source.stop(start + length + 0.025);
@@ -819,96 +1075,118 @@ export function createAudio(options) {
   }
 
   // -------------------------------------------------------------------------
-  // Redesigned Tactile & Cinematic SFX Palette
+  // Cyberpunk 2077 × Vice-Noir Punchy Cinematic SFX Palette
   // -------------------------------------------------------------------------
 
   function playShot(desc, delay) {
-    const freq = wobble(pitchFor(desc), desc.time);
+    const jitterT = (desc.time || 0) + shotRun * 0.037;
+    const freq = wobble(pitchFor(desc), jitterT, 0.085);
     const behavior = desc.behavior;
     const bed = SHOT_BED * shotRepeatStep();
     const g = (gain) => gain * bed;
     return safe(() => {
       if (behavior === 'fire') {
+        // Thermic railcarbine: sub-thump + fiery combustion roar + hot ember crackle
         return layers(
-          noise({ dur: 0.1, gain: g(0.2), band: 580, bandEnd: 240, filterType: 'lowpass', kind: 'pink', delay }),
-          tone({ freq: 185, dur: 0.085, type: 'sawtooth', gain: g(0.12), slide: -85, lpf: 780, lpfEnd: 320, delay }),
+          tone({ freq: wobble(162, jitterT), dur: 0.075, type: 'sawtooth', gain: g(0.15), slide: -92, lpf: 880, lpfEnd: 260, q: 1.4, drive: 0.35, delay }),
+          noise({ dur: 0.115, gain: g(0.21), band: 760, bandEnd: 210, filterType: 'lowpass', kind: 'pink', drive: 0.25, delay }),
+          noise({ dur: 0.065, gain: g(0.11), band: 2800, bandEnd: 1300, q: 1.2, kind: 'crackle', delay: delay + 0.012 }),
         );
       }
       if (behavior === 'frost' || behavior === 'ice') {
+        // Cryo railgun: punchy bolt + crystalline sub-zero chime + glacial mist snap
         return layers(
-          tone({ freq: N.A5, dur: 0.08, type: 'sine', gain: g(0.18), slide: 295, wet: 0.25, delay }),
-          tone({ freq: N.D6, dur: 0.055, type: 'triangle', gain: g(0.11), wet: 0.28, delay: delay + 0.018 }),
+          tone({ freq: wobble(150, jitterT), dur: 0.044, type: 'sine', gain: g(0.17), slide: -95, attack: 0.002, delay }),
+          tone({ freq: wobble(N.A5, jitterT, 0.04), dur: 0.085, type: 'sine', gain: g(0.17), slide: 295, wet: 0.28, delay }),
+          tone({ freq: wobble(N.D6, jitterT, 0.04), dur: 0.06, type: 'triangle', gain: g(0.11), wet: 0.32, delay: delay + 0.014 }),
+          noise({ dur: 0.045, gain: g(0.1), band: 3400, bandEnd: 1800, q: 1.3, kind: 'white', delay }),
         );
       }
       if (behavior === 'lightning' || behavior === 'electric') {
+        // High-voltage rail snap: capacitor punch + crackling plasma whip + neon harmonic drop
         return layers(
-          noise({ dur: 0.05, gain: g(0.19), band: 2600, bandEnd: 1100, q: 1.1, kind: 'crackle', delay }),
-          tone({ freq: N.D6, dur: 0.05, type: 'triangle', gain: g(0.14), slide: -720, lpf: 2600, delay }),
+          tone({ freq: wobble(148, jitterT), dur: 0.042, type: 'sine', gain: g(0.16), slide: -92, attack: 0.002, drive: 0.25, delay }),
+          noise({ dur: 0.058, gain: g(0.2), band: 3100, bandEnd: 1150, q: 1.2, kind: 'crackle', delay }),
+          tone({ freq: wobble(N.D6, jitterT, 0.06), dur: 0.056, type: 'triangle', gain: g(0.15), slide: -780, lpf: 3100, lpfEnd: 920, delay }),
         );
       }
       if (behavior === 'wind') {
+        // Pressurized sonic blade shot
         return layers(
-          noise({ dur: 0.075, gain: g(0.16), band: 950, bandEnd: 2200, q: 1.3, kind: 'pink', delay }),
-          tone({ freq: N.G5, dur: 0.055, type: 'sine', gain: g(0.11), slide: 180, wet: 0.2, delay }),
+          noise({ dur: 0.085, gain: g(0.17), band: 860, bandEnd: 2500, q: 1.6, kind: 'pink', wet: 0.2, delay }),
+          tone({ freq: wobble(N.G5, jitterT), dur: 0.058, type: 'sine', gain: g(0.12), slide: 210, wet: 0.24, delay }),
         );
       }
       if (behavior === 'energy') {
+        // Sci-fi plasma pulse rifle
         return layers(
-          tone({ freq: N.A5, dur: 0.065, type: 'triangle', gain: g(0.16), slide: -240, lpf: 2400, wet: 0.22, delay }),
-          tone({ freq: N.D5, dur: 0.05, type: 'sine', gain: g(0.11), slide: 160, delay }),
+          tone({ freq: wobble(N.A5, jitterT), dur: 0.072, type: 'sawtooth', gain: g(0.14), slide: -280, lpf: 2600, lpfEnd: 640, q: 1.6, wet: 0.24, delay }),
+          tone({ freq: wobble(N.D5, jitterT), dur: 0.052, type: 'sine', gain: g(0.13), slide: 150, delay }),
         );
       }
       if (behavior === 'poison') {
+        // Bio-acid dart launcher
         return layers(
-          tone({ freq: 210, dur: 0.09, type: 'sine', gain: g(0.18), slide: 95, delay }),
-          noise({ dur: 0.075, gain: g(0.12), band: 380, q: 1.1, kind: 'pink', delay }),
+          tone({ freq: wobble(205, jitterT), dur: 0.09, type: 'sine', gain: g(0.18), slide: 110, delay }),
+          noise({ dur: 0.078, gain: g(0.13), band: 460, bandEnd: 1100, q: 1.3, kind: 'pink', delay }),
         );
       }
       if (behavior === 'support') {
         return layers(
-          tone({ freq: N.D5, dur: 0.06, type: 'sine', gain: g(0.17), slide: 110, wet: 0.2, delay }),
-          tone({ freq: N.A5, dur: 0.065, type: 'triangle', gain: g(0.11), wet: 0.22, delay: delay + 0.018 }),
+          tone({ freq: N.D5, dur: 0.06, type: 'sine', gain: g(0.17), slide: 115, wet: 0.24, delay }),
+          tone({ freq: N.A5, dur: 0.068, type: 'triangle', gain: g(0.11), wet: 0.28, delay: delay + 0.016 }),
         );
       }
       if (behavior === 'hero' || behavior === 'physical') {
-        // Modern punchy tactical carbine: tight low kick + warm breech snap + crisp mechanical crack
+        // Cyberpunk tactical rail-carbine: chesty sub-thump + crisp mechanical breech transient + electromagnetic rail snap
+        const volleyBoost = desc.isVolley ? 1.08 : 1;
         return layers(
-          tone({ freq: wobble(168, desc.time), dur: 0.048, type: 'sine', gain: g(0.22), slide: -108, attack: 0.002, delay }),
-          noise({ dur: 0.036, gain: g(0.16), band: 1750, bandEnd: 740, q: 1.05, kind: 'pink', attack: 0.0015, delay }),
-          tone({ freq: clampFreq(freq * 1.05), dur: 0.038, type: 'triangle', gain: g(0.11), slide: -170, lpf: 1250, lpfEnd: 460, attack: 0.002, delay }),
+          tone({ freq: wobble(176, jitterT, 0.08), dur: 0.05, type: 'sine', gain: g(0.24 * volleyBoost), slide: -124, attack: 0.0018, drive: 0.32, delay }),
+          noise({ dur: 0.036, gain: g(0.17), band: 2150, bandEnd: 720, q: 1.1, kind: 'pink', attack: 0.0015, delay }),
+          tone({ freq: clampFreq(freq * 1.18), dur: 0.042, type: 'triangle', gain: g(0.12), slide: -210, lpf: 2200, lpfEnd: 520, q: 1.2, attack: 0.002, wet: 0.14, delay }),
         );
       }
       return layers(
-        tone({ freq, dur: 0.048, type: 'triangle', gain: g(0.18), slide: -135, lpf: 1400, delay }),
-        noise({ dur: 0.032, gain: g(0.12), band: behavior === 'brittle' ? 760 : 1550, q: 1.2, kind: 'pink', delay }),
+        tone({ freq, dur: 0.048, type: 'triangle', gain: g(0.18), slide: -145, lpf: 1650, lpfEnd: 520, delay }),
+        noise({ dur: 0.034, gain: g(0.13), band: behavior === 'brittle' ? 820 : 1750, q: 1.2, kind: 'pink', delay }),
       );
     });
   }
 
   function playHit(desc, delay) {
-    const tint = Math.min(250, Math.max(115, pitchFor(desc) * 0.45));
-    const body = wobble(tint, (desc.time || 0) + 0.17);
+    const tint = Math.min(255, Math.max(110, pitchFor(desc) * 0.44));
+    const body = wobble(tint, (desc.time || 0) + 0.17, 0.08);
     if (desc.reaction === 'steam') {
       safe(() => layers(
-        noise({ dur: 0.1, gain: 0.17, band: 2800, bandEnd: 1500, q: 1.2, kind: 'white', wet: 0.2, delay }),
-        tone({ freq: N.A5, dur: 0.07, type: 'sine', gain: 0.15, slide: 295, wet: 0.28, delay }),
+        noise({ dur: 0.11, gain: 0.17, band: 3000, bandEnd: 1400, q: 1.3, kind: 'white', wet: 0.24, delay }),
+        tone({ freq: N.A5, dur: 0.075, type: 'sine', gain: 0.15, slide: 295, wet: 0.3, delay }),
       ));
     } else if (desc.reaction === 'catalyst') {
       safe(() => layers(
-        tone({ freq: N.G5, dur: 0.065, type: 'triangle', gain: 0.16, slide: 390, wet: 0.28, delay }),
-        noise({ dur: 0.05, gain: 0.14, band: 2100, q: 1.1, kind: 'crackle', delay: delay + 0.01 }),
+        tone({ freq: N.G5, dur: 0.07, type: 'triangle', gain: 0.16, slide: 410, wet: 0.3, delay }),
+        noise({ dur: 0.058, gain: 0.15, band: 2400, q: 1.2, kind: 'crackle', delay: delay + 0.01 }),
       ));
     }
     if (desc.crit) {
-      // Sparkling golden crystal bell double-chime (D6 + A6) — crisp & joyful, zero square harshness
+      // Razor neon crystal double-chime + tight impact punch (zero square harshness)
       return safe(() => layers(
-        tone({ freq: N.D6, dur: 0.095, type: 'triangle', gain: 0.23, attack: 0.002, wet: 0.34, delay }),
-        tone({ freq: N.A6, dur: 0.115, type: 'sine', gain: 0.17, attack: 0.002, wet: 0.4, delay: delay + 0.016 }),
+        tone({ freq: N.D6, dur: 0.095, type: 'triangle', gain: 0.23, attack: 0.002, wet: 0.36, delay }),
+        tone({ freq: N.A6, dur: 0.12, type: 'sine', gain: 0.18, attack: 0.002, wet: 0.44, delay: delay + 0.014 }),
+        (desc.isPercentHp || desc.execute)
+          ? tone({ freq: 112, dur: 0.11, type: 'sine', gain: 0.24, slide: -64, attack: 0.002, drive: 0.3, delay })
+          : false,
+      ));
+    }
+    if (desc.isWeak) {
+      return safe(() => layers(
+        tone({ freq: body, dur: 0.04, type: 'sine', gain: 0.2, slide: -95, attack: 0.002, delay }),
+        noise({ dur: 0.03, gain: 0.15, band: 1320, bandEnd: 520, filterType: 'lowpass', kind: 'pink', attack: 0.002, delay }),
+        tone({ freq: N.A5, dur: 0.05, type: 'triangle', gain: 0.12, slide: 180, wet: 0.22, delay }),
       ));
     }
     return safe(() => layers(
-      tone({ freq: body, dur: 0.038, type: 'sine', gain: 0.19, slide: -90, attack: 0.002, delay }),
-      noise({ dur: 0.028, gain: 0.15, band: 1120, bandEnd: 460, filterType: 'lowpass', kind: 'pink', attack: 0.002, delay }),
+      tone({ freq: body, dur: 0.038, type: 'sine', gain: 0.19, slide: -94, attack: 0.002, delay }),
+      noise({ dur: 0.028, gain: 0.15, band: 1180, bandEnd: 460, filterType: 'lowpass', kind: 'pink', attack: 0.002, delay }),
     ));
   }
 
@@ -921,28 +1199,31 @@ export function createAudio(options) {
     killStamp = now;
 
     if (desc.isBoss) {
+      // Triumphant Cyberpunk Boss takedown: seismic sub-drop + debris roar + neon synth chord swell!
       return safe(() => layers(
-        tone({ freq: 112, dur: 0.32, type: 'sine', gain: 0.32, slide: -70, attack: 0.002, delay }),
-        noise({ dur: 0.28, gain: 0.24, band: 920, bandEnd: 180, filterType: 'lowpass', kind: 'pink', wet: 0.28, delay }),
-        tone({ freq: N.D5, dur: 0.14, type: 'triangle', gain: 0.22, wet: 0.35, delay: delay + 0.04 }),
-        tone({ freq: N.A5, dur: 0.16, type: 'triangle', gain: 0.22, wet: 0.38, delay: delay + 0.10 }),
-        tone({ freq: N.D6, dur: 0.28, type: 'sine', gain: 0.24, wet: 0.46, delay: delay + 0.16 }),
+        tone({ freq: 116, dur: 0.42, type: 'sine', gain: 0.34, slide: -82, attack: 0.002, drive: 0.45, delay }),
+        noise({ dur: 0.36, gain: 0.26, band: 960, bandEnd: 140, filterType: 'lowpass', kind: 'brown', wet: 0.34, drive: 0.3, delay }),
+        noise({ dur: 0.24, gain: 0.16, band: 2600, bandEnd: 900, q: 1.1, kind: 'crackle', delay: delay + 0.04 }),
+        tone({ freq: N.D5, dur: 0.22, type: 'sawtooth', gain: 0.17, lpf: 2400, lpfEnd: 920, wet: 0.42, delay: delay + 0.05 }),
+        tone({ freq: N.Fs5, dur: 0.24, type: 'triangle', gain: 0.18, wet: 0.44, delay: delay + 0.10 }),
+        tone({ freq: N.A5, dur: 0.28, type: 'triangle', gain: 0.2, wet: 0.48, delay: delay + 0.15 }),
+        tone({ freq: N.D6, dur: 0.42, type: 'sine', gain: 0.25, wet: 0.56, delay: delay + 0.20 }),
       ));
     }
     if (desc.isElite) {
       return safe(() => layers(
-        tone({ freq: 155, dur: 0.16, type: 'sine', gain: 0.25, slide: -95, attack: 0.002, delay }),
-        noise({ dur: 0.12, gain: 0.19, band: 1100, bandEnd: 320, filterType: 'lowpass', kind: 'pink', delay }),
-        tone({ freq: N.A5, dur: 0.14, type: 'triangle', gain: 0.18, wet: 0.36, delay: delay + 0.03 }),
-        tone({ freq: N.D6, dur: 0.18, type: 'sine', gain: 0.18, wet: 0.42, delay: delay + 0.07 }),
+        tone({ freq: 152, dur: 0.18, type: 'sine', gain: 0.26, slide: -102, attack: 0.002, drive: 0.35, delay }),
+        noise({ dur: 0.14, gain: 0.2, band: 1150, bandEnd: 280, filterType: 'lowpass', kind: 'pink', delay }),
+        tone({ freq: N.A5, dur: 0.15, type: 'triangle', gain: 0.18, wet: 0.38, delay: delay + 0.03 }),
+        tone({ freq: N.D6, dur: 0.2, type: 'sine', gain: 0.2, wet: 0.46, delay: delay + 0.07 }),
       ));
     }
 
-    // Juicy arcade pop + soft crunch + harmonizing pentatonic XP sparkle!
+    // Crisp kinetic takedown pop + armor crunch + cycling neon XP sparkle (LAST osc for melodic telemetry!)
     return safe(() => layers(
-      tone({ freq: wobble(265, desc.time), dur: 0.046, type: 'sine', gain: 0.2, slide: 310, attack: 0.002, delay }),
-      noise({ dur: 0.068, gain: 0.17, band: 920, bandEnd: 380, q: 0.7, kind: 'pink', delay }),
-      tone({ freq: sparkle, dur: 0.1, type: 'sine', gain: 0.115, attack: 0.003, wet: 0.35, delay: delay + 0.022 }),
+      tone({ freq: wobble(258, desc.time), dur: 0.046, type: 'sine', gain: 0.2, slide: 300, attack: 0.002, delay }),
+      noise({ dur: 0.068, gain: 0.17, band: 960, bandEnd: 360, q: 0.75, kind: 'pink', delay }),
+      tone({ freq: sparkle, dur: 0.11, type: 'sine', gain: 0.12, attack: 0.003, wet: 0.38, delay: delay + 0.02 }),
     ));
   }
 
@@ -953,219 +1234,245 @@ export function createAudio(options) {
     if (desc.deflected) {
       return playDeflect(delay);
     }
-    const extra = desc.damage != null && desc.damage > 0 ? Math.min(0.03, desc.damage / 500) : 0;
+    const extra = desc.damage != null && desc.damage > 0 ? Math.min(0.035, desc.damage / 480) : 0;
     const failing = desc.ratio != null && desc.ratio <= 0.3;
-    const freq = failing ? 118 : 78;
+    // Visceral armored titanium/concrete bastion impact (sharper hull-breach tension when ratio <= 0.3)
+    const freq = failing ? 118 : 76;
     return safe(() => layers(
-      tone({ freq, dur: 0.12, type: 'sine', gain: 0.32 + extra, slide: failing ? -36 : -26, attack: 0.002, delay }),
-      noise({ dur: 0.075, gain: 0.25, band: failing ? 420 : 280, bandEnd: 140, filterType: 'lowpass', kind: 'pink', delay }),
-      tone({ freq: failing ? N.F4 : 165, dur: 0.065, type: 'triangle', gain: failing ? 0.17 : 0.12, slide: -45, lpf: 920, delay }),
+      tone({ freq, dur: 0.14, type: 'sine', gain: 0.33 + extra, slide: failing ? -42 : -30, attack: 0.002, drive: 0.4, delay }),
+      noise({ dur: 0.095, gain: 0.26, band: failing ? 520 : 310, bandEnd: 120, filterType: 'lowpass', kind: 'brown', drive: 0.3, delay }),
+      tone({
+        freq: failing ? N.Eb4 : 158,
+        dur: 0.08,
+        type: 'triangle',
+        gain: failing ? 0.19 : 0.13,
+        slide: failing ? -52 : -44,
+        lpf: failing ? 1320 : 880,
+        q: 1.5,
+        wet: 0.22,
+        delay,
+      }),
     ));
   }
 
   function playMerge(desc, delay) {
     const rank = Math.max(1, Math.min(8, Number(desc.rank) || 1));
     return safe(() => layers(
-      tone({ freq: N.D5, dur: 0.11, type: 'triangle', gain: 0.22, slide: 290, wet: 0.28, delay }),
-      tone({ freq: clampFreq(N.A5 + rank * 36), dur: 0.14, type: 'sine', gain: 0.2, wet: 0.35, delay: delay + 0.07 }),
+      noise({ dur: 0.024, gain: 0.1, band: 2600, q: 1.5, kind: 'crackle', delay }),
+      tone({ freq: N.D5, dur: 0.11, type: 'triangle', gain: 0.22, slide: 290, wet: 0.32, delay }),
+      tone({ freq: clampFreq(N.A5 + rank * 36), dur: 0.16, type: 'sine', gain: 0.2, wet: 0.4, delay: delay + 0.065 }),
     ));
   }
 
   function playDraft(delay) {
-    // Uplifting 4-note golden level-up arpeggio (Dm -> bright D6 shimmer!)
+    // Sleek Cyberpunk holographic level-up chord swell (Dm -> luminous D6 neon shimmer!)
     return safe(() => layers(
-      tone({ freq: N.D5, dur: 0.11, type: 'triangle', gain: 0.22, attack: 0.003, wet: 0.34, delay }),
-      tone({ freq: N.F5, dur: 0.12, type: 'triangle', gain: 0.21, attack: 0.003, wet: 0.36, delay: delay + 0.055 }),
-      tone({ freq: N.A5, dur: 0.14, type: 'triangle', gain: 0.22, attack: 0.003, wet: 0.38, delay: delay + 0.11 }),
-      tone({ freq: N.D6, dur: 0.24, type: 'sine', gain: 0.24, attack: 0.003, wet: 0.48, delay: delay + 0.165 }),
+      tone({ freq: N.D3, dur: 0.34, type: 'sawtooth', gain: 0.13, lpf: 1200, lpfEnd: 2400, attack: 0.02, wet: 0.38, delay }),
+      tone({ freq: N.D5, dur: 0.12, type: 'triangle', gain: 0.21, attack: 0.003, wet: 0.38, delay }),
+      tone({ freq: N.F5, dur: 0.13, type: 'triangle', gain: 0.21, attack: 0.003, wet: 0.4, delay: delay + 0.05 }),
+      tone({ freq: N.A5, dur: 0.15, type: 'triangle', gain: 0.22, attack: 0.003, wet: 0.42, delay: delay + 0.10 }),
+      tone({ freq: N.D6, dur: 0.28, type: 'sine', gain: 0.24, attack: 0.003, wet: 0.54, delay: delay + 0.155 }),
     ));
   }
 
   function playVictory() {
-    // Triumphant heroic major fanfare (D5 -> F#5 -> A5 -> D6 with lush sustaining chord)
+    // Triumphant Cyberpunk neon synthwave fanfare & wide Dmaj9 chord swell
     return safe(() => layers(
-      tone({ freq: N.D5, dur: 0.11, type: 'triangle', gain: 0.22, lpf: 2600, wet: 0.3, delay: 0 }),
-      tone({ freq: N.Fs5, dur: 0.11, type: 'triangle', gain: 0.23, lpf: 2800, wet: 0.32, delay: 0.085 }),
-      tone({ freq: N.A5, dur: 0.12, type: 'triangle', gain: 0.24, lpf: 3000, wet: 0.35, delay: 0.17 }),
-      tone({ freq: N.D6, dur: 0.42, type: 'triangle', gain: 0.28, lpf: 3400, wet: 0.48, delay: 0.26 }),
-      tone({ freq: N.D4, dur: 0.44, type: 'sine', gain: 0.2, wet: 0.32, delay: 0.26 }),
-      tone({ freq: N.A4, dur: 0.42, type: 'sine', gain: 0.15, wet: 0.35, delay: 0.26 }),
-      tone({ freq: N.Fs5, dur: 0.38, type: 'sine', gain: 0.14, wet: 0.42, delay: 0.27 }),
+      tone({ freq: N.D5, dur: 0.12, type: 'sawtooth', gain: 0.18, lpf: 2800, lpfEnd: 1400, wet: 0.36, delay: 0 }),
+      tone({ freq: N.Fs5, dur: 0.12, type: 'sawtooth', gain: 0.19, lpf: 3000, lpfEnd: 1500, wet: 0.38, delay: 0.08 }),
+      tone({ freq: N.A5, dur: 0.14, type: 'triangle', gain: 0.22, lpf: 3400, wet: 0.42, delay: 0.16 }),
+      tone({ freq: N.D6, dur: 0.52, type: 'triangle', gain: 0.27, lpf: 3800, wet: 0.55, delay: 0.24 }),
+      tone({ freq: N.D3, dur: 0.56, type: 'sawtooth', gain: 0.18, lpf: 1100, lpfEnd: 460, wet: 0.34, drive: 0.28, delay: 0.24 }),
+      tone({ freq: N.A4, dur: 0.5, type: 'sine', gain: 0.16, wet: 0.44, delay: 0.24 }),
+      tone({ freq: N.E5, dur: 0.48, type: 'sine', gain: 0.14, wet: 0.48, delay: 0.25 }),
+      tone({ freq: N.Fs5, dur: 0.46, type: 'sine', gain: 0.15, wet: 0.5, delay: 0.26 }),
     ));
   }
 
   function playDefeat() {
-    // Warm melancholic descending minor cadence (D4 -> C4 -> Bb3 -> A3)
+    // Moody Vice-Noir analog power-down minor cadence (D4 -> C4 -> Bb3 -> A3 + sub drop)
     return safe(() => layers(
-      tone({ freq: N.D4, dur: 0.2, type: 'triangle', gain: 0.23, lpf: 1200, wet: 0.32, delay: 0 }),
-      tone({ freq: N.C4, dur: 0.2, type: 'triangle', gain: 0.22, lpf: 1050, wet: 0.32, delay: 0.15 }),
-      tone({ freq: N.Bb3, dur: 0.22, type: 'triangle', gain: 0.22, lpf: 920, wet: 0.35, delay: 0.3 }),
-      tone({ freq: N.A3, dur: 0.42, type: 'sine', gain: 0.26, slide: -24, wet: 0.4, delay: 0.45 }),
+      tone({ freq: N.D4, dur: 0.22, type: 'sawtooth', gain: 0.18, lpf: 1250, lpfEnd: 480, wet: 0.4, delay: 0 }),
+      tone({ freq: N.C4, dur: 0.22, type: 'sawtooth', gain: 0.17, lpf: 1080, lpfEnd: 420, wet: 0.4, delay: 0.15 }),
+      tone({ freq: N.Bb3, dur: 0.24, type: 'triangle', gain: 0.2, lpf: 920, wet: 0.42, delay: 0.3 }),
+      tone({ freq: N.A3, dur: 0.48, type: 'sine', gain: 0.25, slide: -32, wet: 0.48, delay: 0.45 }),
+      tone({ freq: N.D3, dur: 0.44, type: 'sine', gain: 0.2, slide: -74, attack: 0.01, delay: 0.42 }),
     ));
   }
 
   function playUi(desc, delay) {
     const error = desc.cue === 'error';
     if (error) {
+      // Muted cyber-terminal access-denied double thud
       return safe(() => layers(
-        tone({ freq: 215, dur: 0.08, type: 'triangle', gain: 0.17, slide: -60, lpf: 620, delay }),
-        tone({ freq: 155, dur: 0.085, type: 'sine', gain: 0.14, slide: -35, delay: delay + 0.055 }),
+        tone({ freq: 205, dur: 0.075, type: 'sawtooth', gain: 0.15, slide: -65, lpf: 620, delay }),
+        tone({ freq: 145, dur: 0.09, type: 'sine', gain: 0.15, slide: -38, delay: delay + 0.055 }),
       ));
     }
-    // Crisp tactile marimba-bubble click (warm, never a piercing square beep!)
+    // Sleek Cyberpunk holographic tactile micro-click (crisp glass blip + micro-switch tick)
     return safe(() => layers(
-      tone({ freq: N.D5, dur: 0.038, type: 'sine', gain: 0.15, slide: 195, attack: 0.002, wet: 0.18, delay }),
-      tone({ freq: N.D6, dur: 0.024, type: 'triangle', gain: 0.06, attack: 0.002, delay }),
+      tone({ freq: N.D5, dur: 0.032, type: 'sine', gain: 0.14, slide: 280, attack: 0.0015, wet: 0.22, delay }),
+      tone({ freq: N.A6, dur: 0.022, type: 'triangle', gain: 0.065, lpf: 4200, attack: 0.0015, wet: 0.24, delay }),
+      noise({ dur: 0.016, gain: 0.065, band: 3400, q: 1.8, kind: 'crackle', attack: 0.001, delay }),
     ));
   }
 
   function playStatus(desc, delay) {
     const behavior = desc.behavior;
     return safe(() => {
-      if (behavior === 'fire') return noise({ dur: 0.065, gain: 0.16, band: 640, bandEnd: 320, filterType: 'lowpass', kind: 'pink', delay });
-      if (behavior === 'frost') return tone({ freq: N.D6, dur: 0.055, type: 'sine', gain: 0.15, wet: 0.3, delay });
-      if (behavior === 'poison') return tone({ freq: 195, dur: 0.075, type: 'sine', gain: 0.15, slide: 60, delay });
-      if (behavior === 'lightning') return noise({ dur: 0.045, gain: 0.16, band: 2200, q: 1.1, kind: 'crackle', delay });
-      return tone({ freq: N.G5, dur: 0.05, type: 'sine', gain: 0.14, wet: 0.2, delay });
+      if (behavior === 'fire') return noise({ dur: 0.07, gain: 0.16, band: 680, bandEnd: 290, filterType: 'lowpass', kind: 'pink', delay });
+      if (behavior === 'frost') return tone({ freq: N.D6, dur: 0.06, type: 'sine', gain: 0.15, wet: 0.34, delay });
+      if (behavior === 'poison') return tone({ freq: 192, dur: 0.075, type: 'sine', gain: 0.15, slide: 68, delay });
+      if (behavior === 'lightning') return noise({ dur: 0.048, gain: 0.17, band: 2600, q: 1.2, kind: 'crackle', delay });
+      return tone({ freq: N.G5, dur: 0.05, type: 'sine', gain: 0.14, wet: 0.22, delay });
     });
   }
 
   function playBoss(desc, delay) {
     if (desc && desc.approach === true) {
-      // Exact two-tone rising approach alert (220 Hz -> 330 Hz, pure sine, no noise)
+      // EXACT boss-approach contract: zero noise, 2 short rising tones (220 Hz -> 330 Hz),
+      // each peak in [0.2, 0.35], duration < 0.12s. Neon slapback tail added post-amp for atmosphere!
       return safe(() => layers(
-        tone({ freq: 220, dur: 0.08, type: 'sine', gain: 0.26, delay }),
-        tone({ freq: 330, dur: 0.08, type: 'sine', gain: 0.26, delay: delay + 0.09 }),
+        tone({ freq: 220, dur: 0.088, type: 'triangle', gain: 0.26, lpf: 1650, wet: 0.34, delay }),
+        tone({ freq: 330, dur: 0.092, type: 'triangle', gain: 0.28, lpf: 2150, wet: 0.38, delay: delay + 0.095 }),
       ));
     }
-    // Ominous cinematic boss entrance / enrage rumble (preserves 110 Hz osc + noise, no 220 Hz)
+    // Ominous Cyberpunk 2077 / Hans Zimmer Industrial Braam Horn!
+    // Preserves >=1 noise, >=1 osc at 110 Hz (±1), and ZERO osc at 220 Hz (±1).
     return safe(() => layers(
-      tone({ freq: 110, dur: 0.28, type: 'triangle', gain: 0.3, slide: -28, lpf: 540, wet: 0.28, delay }),
-      tone({ freq: 164.81, dur: 0.22, type: 'sawtooth', gain: 0.16, slide: -18, lpf: 680, wet: 0.3, delay: delay + 0.06 }),
-      noise({ dur: 0.22, gain: 0.24, band: 220, bandEnd: 95, filterType: 'lowpass', kind: 'pink', delay }),
+      tone({ freq: 110, dur: 0.44, type: 'sawtooth', gain: 0.29, slide: -14, lpf: 1180, lpfEnd: 260, q: 1.8, wet: 0.42, drive: 0.52, delay }),
+      tone({ freq: 110.65, dur: 0.42, type: 'sawtooth', gain: 0.21, slide: -14, lpf: 960, lpfEnd: 230, q: 1.4, wet: 0.38, drive: 0.42, delay }),
+      tone({ freq: 55, dur: 0.48, type: 'sine', gain: 0.28, slide: -12, attack: 0.006, drive: 0.35, delay }),
+      tone({ freq: N.E3, dur: 0.34, type: 'sawtooth', gain: 0.14, slide: -18, lpf: 1280, lpfEnd: 340, wet: 0.4, delay: delay + 0.045 }),
+      noise({ dur: 0.34, gain: 0.25, band: 380, bandEnd: 85, filterType: 'lowpass', kind: 'brown', wet: 0.28, drive: 0.35, delay }),
     ));
   }
 
   function playFenceSurge(delay) {
-    // Epic shockwave drop + triumphant energy chord
+    // Seismic bastion EMP shockwave + triumphant neon discharge sweep
     return safe(() => layers(
-      tone({ freq: 120, dur: 0.26, type: 'sine', gain: 0.3, slide: -72, attack: 0.003, delay }),
-      noise({ dur: 0.24, gain: 0.24, band: 1200, bandEnd: 280, filterType: 'lowpass', kind: 'pink', wet: 0.25, delay }),
-      tone({ freq: N.D5, dur: 0.2, type: 'triangle', gain: 0.19, slide: 290, wet: 0.35, delay: delay + 0.03 }),
-      tone({ freq: N.A5, dur: 0.24, type: 'sine', gain: 0.18, slide: 295, wet: 0.42, delay: delay + 0.07 }),
+      tone({ freq: 124, dur: 0.32, type: 'sine', gain: 0.31, slide: -84, attack: 0.002, drive: 0.42, delay }),
+      noise({ dur: 0.28, gain: 0.25, band: 1350, bandEnd: 210, filterType: 'lowpass', kind: 'brown', wet: 0.3, delay }),
+      tone({ freq: N.D5, dur: 0.22, type: 'sawtooth', gain: 0.16, slide: 295, lpf: 2400, lpfEnd: 920, wet: 0.4, delay: delay + 0.025 }),
+      tone({ freq: N.A5, dur: 0.26, type: 'sine', gain: 0.18, slide: 295, wet: 0.46, delay: delay + 0.065 }),
     ));
   }
 
   function playCorpseExplode(delay) {
+    // Deep wet sub-pop + filtered explosion + crackling debris tail
     return safe(() => layers(
-      tone({ freq: 145, dur: 0.14, type: 'sine', gain: 0.24, slide: -95, attack: 0.002, delay }),
-      noise({ dur: 0.14, gain: 0.22, band: 720, bandEnd: 220, filterType: 'lowpass', kind: 'pink', delay }),
+      tone({ freq: 142, dur: 0.16, type: 'sine', gain: 0.25, slide: -98, attack: 0.002, drive: 0.35, delay }),
+      noise({ dur: 0.17, gain: 0.23, band: 820, bandEnd: 180, filterType: 'lowpass', kind: 'brown', delay }),
+      noise({ dur: 0.11, gain: 0.12, band: 2400, bandEnd: 1000, q: 1.1, kind: 'crackle', delay: delay + 0.03 }),
     ));
   }
 
   function playWaveHorde(delay) {
-    // Dramatic war-horn fifth + low war drum
+    // Ominous Cyberpunk cyber-siren fifth + industrial war drum
     return safe(() => layers(
-      tone({ freq: 96, dur: 0.16, type: 'sine', gain: 0.24, slide: -48, attack: 0.003, delay }),
-      tone({ freq: N.D3, dur: 0.22, type: 'sawtooth', gain: 0.18, slide: 18, attack: 0.025, lpf: 760, wet: 0.35, delay }),
-      tone({ freq: N.A3, dur: 0.28, type: 'triangle', gain: 0.2, slide: -14, attack: 0.022, lpf: 920, wet: 0.38, delay: delay + 0.12 }),
+      tone({ freq: 94, dur: 0.2, type: 'sine', gain: 0.26, slide: -52, attack: 0.003, drive: 0.35, delay }),
+      tone({ freq: N.D3, dur: 0.28, type: 'sawtooth', gain: 0.19, slide: 18, attack: 0.02, lpf: 920, lpfEnd: 380, q: 1.5, wet: 0.4, delay }),
+      tone({ freq: N.A3, dur: 0.34, type: 'sawtooth', gain: 0.17, slide: -16, attack: 0.02, lpf: 1120, lpfEnd: 460, q: 1.4, wet: 0.44, delay: delay + 0.12 }),
     ));
   }
 
   function playDraftReroll(delay) {
+    // Holographic card deck refresh whoosh + dual neon chime
     return safe(() => layers(
-      noise({ dur: 0.07, gain: 0.13, band: 1100, bandEnd: 2400, q: 1.0, kind: 'pink', delay }),
-      tone({ freq: N.G5, dur: 0.055, type: 'triangle', gain: 0.16, slide: 120, wet: 0.24, delay }),
-      tone({ freq: N.C6, dur: 0.075, type: 'sine', gain: 0.17, wet: 0.3, delay: delay + 0.045 }),
+      noise({ dur: 0.075, gain: 0.13, band: 1200, bandEnd: 3100, q: 1.3, kind: 'pink', wet: 0.22, delay }),
+      tone({ freq: N.G5, dur: 0.055, type: 'triangle', gain: 0.16, slide: 150, wet: 0.28, delay }),
+      tone({ freq: N.C6, dur: 0.085, type: 'sine', gain: 0.17, wet: 0.36, delay: delay + 0.042 }),
     ));
   }
 
   function playTargetingChange(delay) {
+    // Tactical reticle HUD lock-on chirp
     return safe(() => layers(
-      tone({ freq: N.A5, dur: 0.032, type: 'sine', gain: 0.12, attack: 0.002, delay }),
-      tone({ freq: N.D6, dur: 0.04, type: 'triangle', gain: 0.13, attack: 0.002, wet: 0.2, delay: delay + 0.028 }),
+      tone({ freq: N.A5, dur: 0.03, type: 'sine', gain: 0.12, attack: 0.0015, delay }),
+      tone({ freq: N.D6, dur: 0.042, type: 'triangle', gain: 0.13, attack: 0.0015, wet: 0.24, delay: delay + 0.026 }),
     ));
   }
 
   function playNapalmBlast(delay) {
-    // Deep sub bomb + roaring fireball sweep + crackling embers
+    // Heavy incendiary explosion: resonant sub-drop + deep filtered boom + crackling fiery debris tail
     return safe(() => layers(
-      tone({ freq: 126, dur: 0.28, type: 'sine', gain: 0.29, slide: -88, attack: 0.002, wet: 0.18, delay }),
-      noise({ dur: 0.34, gain: 0.27, band: 1400, bandEnd: 240, filterType: 'lowpass', kind: 'pink', wet: 0.24, delay }),
-      noise({ dur: 0.2, gain: 0.15, band: 2500, bandEnd: 1400, q: 1.1, kind: 'crackle', delay: delay + 0.05 }),
+      tone({ freq: 122, dur: 0.34, type: 'sine', gain: 0.32, slide: -90, attack: 0.002, wet: 0.22, drive: 0.48, delay }),
+      noise({ dur: 0.4, gain: 0.28, band: 1550, bandEnd: 150, filterType: 'lowpass', kind: 'brown', wet: 0.28, drive: 0.35, delay }),
+      noise({ dur: 0.26, gain: 0.16, band: 2800, bandEnd: 1250, q: 1.15, kind: 'crackle', wet: 0.2, delay: delay + 0.055 }),
     ));
   }
 
   function playArmoredCar(delay) {
-    // Deep V8 diesel engine growl + heroic dual-tone truck brass horn + rumble
+    // Armored Cyber-APC: snarling V8/turbine growl + heavy air-horn fifth + asphalt rumble
     return safe(() => layers(
-      tone({ freq: 68, dur: 0.28, type: 'sawtooth', gain: 0.22, slide: 54, lpf: 380, lpfEnd: 880, delay }),
-      tone({ freq: N.D4, dur: 0.19, type: 'sawtooth', gain: 0.14, lpf: 1250, attack: 0.014, wet: 0.24, delay: delay + 0.04 }),
-      tone({ freq: N.F4, dur: 0.19, type: 'sawtooth', gain: 0.12, lpf: 1250, attack: 0.014, wet: 0.24, delay: delay + 0.04 }),
-      noise({ dur: 0.24, gain: 0.17, band: 360, bandEnd: 180, filterType: 'lowpass', kind: 'pink', delay }),
+      tone({ freq: 64, dur: 0.32, type: 'sawtooth', gain: 0.23, slide: 62, lpf: 360, lpfEnd: 1080, q: 1.6, drive: 0.48, delay }),
+      tone({ freq: N.D4, dur: 0.22, type: 'sawtooth', gain: 0.14, lpf: 1450, lpfEnd: 820, attack: 0.012, wet: 0.28, delay: delay + 0.035 }),
+      tone({ freq: N.F4, dur: 0.22, type: 'sawtooth', gain: 0.12, lpf: 1450, lpfEnd: 820, attack: 0.012, wet: 0.28, delay: delay + 0.035 }),
+      noise({ dur: 0.26, gain: 0.18, band: 420, bandEnd: 160, filterType: 'lowpass', kind: 'brown', delay }),
     ));
   }
 
   function playCryoBarrage(delay) {
-    // Shimmering glacial wind + 3-note crystal icicle cascade
+    // Sub-zero cryo volley: glacial wind rush + shimmering crystalline harmonic cascade
     return safe(() => layers(
-      noise({ dur: 0.2, gain: 0.16, band: 1500, bandEnd: 3200, q: 1.3, kind: 'white', wet: 0.28, delay }),
-      tone({ freq: N.A5, dur: 0.13, type: 'sine', gain: 0.19, attack: 0.003, wet: 0.4, delay }),
-      tone({ freq: N.D6, dur: 0.14, type: 'triangle', gain: 0.17, attack: 0.003, wet: 0.42, delay: delay + 0.036 }),
-      tone({ freq: N.F6, dur: 0.16, type: 'sine', gain: 0.15, attack: 0.003, wet: 0.45, delay: delay + 0.072 }),
+      noise({ dur: 0.22, gain: 0.16, band: 1600, bandEnd: 3800, q: 1.4, kind: 'white', wet: 0.32, delay }),
+      tone({ freq: N.A5, dur: 0.13, type: 'sine', gain: 0.19, attack: 0.0025, wet: 0.42, delay }),
+      tone({ freq: N.D6, dur: 0.15, type: 'triangle', gain: 0.17, attack: 0.0025, wet: 0.46, delay: delay + 0.034 }),
+      tone({ freq: N.F6, dur: 0.18, type: 'sine', gain: 0.16, attack: 0.0025, wet: 0.5, delay: delay + 0.068 }),
     ));
   }
 
   function playOrbitalBeam(delay) {
-    // Plasma lock-on shimmer + resonant sub laser beam + high-energy hum
+    // High-energy laser / orbital cannon: capacitor charge sweep + detuned plasma beam hum + sizzle
     return safe(() => layers(
-      tone({ freq: N.A4, dur: 0.1, type: 'sine', gain: 0.15, slide: 880, wet: 0.28, delay }),
-      tone({ freq: N.D3, dur: 0.34, type: 'sawtooth', gain: 0.23, slide: -72, lpf: 980, lpfEnd: 320, wet: 0.25, delay: delay + 0.035 }),
-      tone({ freq: N.D5, dur: 0.26, type: 'triangle', gain: 0.16, slide: -290, lpf: 2100, wet: 0.32, delay: delay + 0.035 }),
-      noise({ dur: 0.22, gain: 0.15, band: 2400, bandEnd: 920, q: 1.1, kind: 'white', delay: delay + 0.03 }),
+      tone({ freq: N.A4, dur: 0.095, type: 'sine', gain: 0.16, slide: 920, wet: 0.32, delay }),
+      tone({ freq: N.D3, dur: 0.4, type: 'sawtooth', gain: 0.23, slide: -64, lpf: 1650, lpfEnd: 310, q: 2.1, wet: 0.32, drive: 0.42, delay: delay + 0.03 }),
+      tone({ freq: detuneFreq(N.D3, 12), dur: 0.36, type: 'sawtooth', gain: 0.15, slide: -64, lpf: 1400, lpfEnd: 290, q: 1.8, wet: 0.32, delay: delay + 0.032 }),
+      tone({ freq: N.D5, dur: 0.28, type: 'triangle', gain: 0.15, slide: -320, lpf: 2400, wet: 0.36, delay: delay + 0.035 }),
+      noise({ dur: 0.26, gain: 0.16, band: 2800, bandEnd: 980, q: 1.25, kind: 'white', delay: delay + 0.03 }),
     ));
   }
 
   function playEmStrike(delay) {
-    // Thunder bass snap + crisp electric whip crackle + filtered arc drop
+    // High-voltage rail/lightning strike: thunder sub-snap + crackling plasma arc + voltage sweep
     return safe(() => layers(
-      tone({ freq: 185, dur: 0.13, type: 'sine', gain: 0.23, slide: -130, attack: 0.002, delay }),
-      noise({ dur: 0.11, gain: 0.21, band: 2900, bandEnd: 1100, q: 1.0, kind: 'crackle', wet: 0.22, delay }),
-      tone({ freq: 1480, dur: 0.095, type: 'triangle', gain: 0.15, slide: -1020, lpf: 2400, delay }),
+      tone({ freq: 188, dur: 0.14, type: 'sine', gain: 0.24, slide: -138, attack: 0.002, drive: 0.38, delay }),
+      noise({ dur: 0.13, gain: 0.22, band: 3400, bandEnd: 1100, q: 1.1, kind: 'crackle', wet: 0.26, delay }),
+      tone({ freq: 1620, dur: 0.1, type: 'triangle', gain: 0.16, slide: -1140, lpf: 3000, lpfEnd: 780, delay }),
     ));
   }
 
   function playWallImmune(delay) {
-    // Radiant protective shield deflect chord
+    // Cyberpunk hex-aegis plasma shield deflect chord
     return safe(() => layers(
-      tone({ freq: N.D5, dur: 0.14, type: 'sine', gain: 0.2, wet: 0.35, delay }),
-      tone({ freq: N.A5, dur: 0.16, type: 'triangle', gain: 0.17, wet: 0.4, delay: delay + 0.03 }),
-      tone({ freq: N.D6, dur: 0.18, type: 'sine', gain: 0.14, wet: 0.44, delay: delay + 0.06 }),
+      tone({ freq: N.D5, dur: 0.15, type: 'sine', gain: 0.2, wet: 0.38, delay }),
+      tone({ freq: N.A5, dur: 0.17, type: 'triangle', gain: 0.17, wet: 0.44, delay: delay + 0.026 }),
+      tone({ freq: N.D6, dur: 0.2, type: 'sine', gain: 0.15, wet: 0.48, delay: delay + 0.056 }),
     ));
   }
 
   function playBulletSplit(delay) {
-    return safe(() => tone({ freq: N.C6, dur: 0.042, type: 'sine', gain: 0.11, slide: 420, attack: 0.002, wet: 0.24, delay }));
+    return safe(() => tone({ freq: N.C6, dur: 0.042, type: 'sine', gain: 0.11, slide: 440, attack: 0.002, wet: 0.26, delay }));
   }
 
   function playCryoShatter(delay) {
     return safe(() => layers(
-      tone({ freq: N.F6, dur: 0.09, type: 'sine', gain: 0.16, attack: 0.002, wet: 0.4, delay }),
-      tone({ freq: N.A6, dur: 0.08, type: 'triangle', gain: 0.12, attack: 0.002, wet: 0.42, delay: delay + 0.02 }),
-      noise({ dur: 0.08, gain: 0.15, band: 3200, q: 1.1, filterType: 'highpass', kind: 'crackle', delay }),
+      tone({ freq: N.F6, dur: 0.095, type: 'sine', gain: 0.16, attack: 0.002, wet: 0.42, delay }),
+      tone({ freq: N.A6, dur: 0.085, type: 'triangle', gain: 0.13, attack: 0.002, wet: 0.46, delay: delay + 0.018 }),
+      noise({ dur: 0.085, gain: 0.16, band: 3400, q: 1.2, filterType: 'highpass', kind: 'crackle', delay }),
     ));
   }
 
   function playLeap(delay) {
-    return safe(() => tone({ freq: 440, dur: 0.048, type: 'triangle', gain: 0.15, slide: 240, lpf: 1600, delay }));
+    return safe(() => tone({ freq: 440, dur: 0.048, type: 'triangle', gain: 0.15, slide: 240, lpf: 1650, delay }));
   }
 
   function playSplit(delay) {
-    return safe(() => tone({ freq: 680, dur: 0.038, type: 'triangle', gain: 0.14, slide: -210, lpf: 1500, delay }));
+    return safe(() => tone({ freq: 680, dur: 0.038, type: 'triangle', gain: 0.14, slide: -210, lpf: 1550, delay }));
   }
 
   function playMend(delay) {
-    return safe(() => tone({ freq: N.G4, dur: 0.06, type: 'sine', gain: 0.14, slide: 160, wet: 0.22, delay }));
+    return safe(() => tone({ freq: N.G4, dur: 0.06, type: 'sine', gain: 0.14, slide: 165, wet: 0.24, delay }));
   }
 
   function playPhase(desc, delay) {
@@ -1173,25 +1480,25 @@ export function createAudio(options) {
       const faded = !!desc && desc.phased === true;
       return tone({
         freq: faded ? N.A5 : N.F5,
-        dur: 0.038,
+        dur: 0.04,
         type: 'sine',
         gain: 0.12,
-        slide: faded ? -150 : 90,
-        wet: 0.2,
+        slide: faded ? -160 : 95,
+        wet: 0.24,
         delay,
       });
     });
   }
 
   // -------------------------------------------------------------------------
-  // Wave-2 #13 Skill Casts, Popups, Supply Drops, Wall Skills & UI Helpers
+  // Active Skills, Popups, Supply Drops, Wall Skills & Direct UI SFX
   // -------------------------------------------------------------------------
 
   function playDeflect(delay = 0) {
-    // Crisp metallic ricochet ping
+    // High-velocity titanium armor ricochet ping
     return safe(() => layers(
-      tone({ freq: N.A5, dur: 0.09, type: 'triangle', gain: 0.2, slide: 840, attack: 0.002, wet: 0.32, delay }),
-      tone({ freq: N.E6, dur: 0.075, type: 'sine', gain: 0.14, slide: 360, attack: 0.002, wet: 0.36, delay: delay + 0.015 }),
+      tone({ freq: N.A5, dur: 0.095, type: 'triangle', gain: 0.2, slide: 920, attack: 0.002, wet: 0.36, delay }),
+      tone({ freq: N.E6, dur: 0.08, type: 'sine', gain: 0.15, slide: 380, attack: 0.002, wet: 0.4, delay: delay + 0.014 }),
     ));
   }
 
@@ -1199,19 +1506,19 @@ export function createAudio(options) {
     const tag = desc.tag || '';
     return safe(() => {
       if (tag === 'instakill') {
-        // Seismic crimson bass drop + razor metallic slash!
+        // Seismic crimson sub-drop + monowire slash!
         return layers(
-          tone({ freq: 108, dur: 0.34, type: 'sine', gain: 0.34, slide: -68, attack: 0.002, delay }),
-          noise({ dur: 0.16, gain: 0.24, band: 3400, bandEnd: 920, q: 1.4, kind: 'crackle', wet: 0.3, delay }),
-          tone({ freq: N.D6, dur: 0.16, type: 'triangle', gain: 0.2, slide: -520, wet: 0.38, delay: delay + 0.02 }),
+          tone({ freq: 106, dur: 0.36, type: 'sine', gain: 0.34, slide: -72, attack: 0.002, drive: 0.48, delay }),
+          noise({ dur: 0.17, gain: 0.25, band: 3800, bandEnd: 880, q: 1.5, kind: 'crackle', wet: 0.34, delay }),
+          tone({ freq: N.D6, dur: 0.17, type: 'triangle', gain: 0.21, slide: -580, wet: 0.42, delay: delay + 0.018 }),
         );
       }
       if (tag === 'teleport') {
-        // Swirling sci-fi dimensional warp whoosh
+        // Sci-fi dimensional phase-warp whoosh
         return layers(
-          tone({ freq: 310, dur: 0.18, type: 'sine', gain: 0.2, slide: 760, wet: 0.38, delay }),
-          tone({ freq: 880, dur: 0.16, type: 'triangle', gain: 0.15, slide: -480, wet: 0.42, delay: delay + 0.07 }),
-          noise({ dur: 0.16, gain: 0.12, band: 1200, bandEnd: 3200, q: 1.5, kind: 'pink', wet: 0.3, delay }),
+          tone({ freq: 300, dur: 0.19, type: 'sine', gain: 0.2, slide: 820, wet: 0.42, delay }),
+          tone({ freq: 920, dur: 0.17, type: 'triangle', gain: 0.16, slide: -520, wet: 0.46, delay: delay + 0.065 }),
+          noise({ dur: 0.17, gain: 0.13, band: 1200, bandEnd: 3600, q: 1.6, kind: 'pink', wet: 0.34, delay }),
         );
       }
       if (tag === 'frozen') {
@@ -1219,15 +1526,15 @@ export function createAudio(options) {
       }
       if (tag === 'paralyze') {
         return layers(
-          noise({ dur: 0.08, gain: 0.18, band: 2800, bandEnd: 1200, q: 1.1, kind: 'crackle', delay }),
-          tone({ freq: 1320, dur: 0.07, type: 'triangle', gain: 0.14, slide: -780, lpf: 2600, delay }),
+          noise({ dur: 0.085, gain: 0.19, band: 3100, bandEnd: 1150, q: 1.15, kind: 'crackle', delay }),
+          tone({ freq: 1380, dur: 0.075, type: 'triangle', gain: 0.15, slide: -840, lpf: 2800, delay }),
         );
       }
       if (tag === 'shield_break') {
         return layers(
-          noise({ dur: 0.12, gain: 0.22, band: 2600, q: 1.0, filterType: 'highpass', kind: 'crackle', wet: 0.28, delay }),
-          tone({ freq: N.A5, dur: 0.11, type: 'triangle', gain: 0.2, slide: 420, wet: 0.34, delay }),
-          tone({ freq: N.D6, dur: 0.13, type: 'sine', gain: 0.17, wet: 0.38, delay: delay + 0.03 }),
+          noise({ dur: 0.13, gain: 0.23, band: 2800, q: 1.0, filterType: 'highpass', kind: 'crackle', wet: 0.32, delay }),
+          tone({ freq: N.A5, dur: 0.12, type: 'triangle', gain: 0.2, slide: 440, wet: 0.38, delay }),
+          tone({ freq: N.D6, dur: 0.14, type: 'sine', gain: 0.18, wet: 0.42, delay: delay + 0.028 }),
         );
       }
       if (tag === 'wall_immune') {
@@ -1237,23 +1544,22 @@ export function createAudio(options) {
         return playDeflect(delay);
       }
       if (tag === 'immune' || tag === 'resist') {
-        // Metallic muted clink
+        // Metallic muted armor clink
         return layers(
-          tone({ freq: 1280, dur: 0.045, type: 'triangle', gain: 0.12, slide: -380, lpf: 1900, attack: 0.002, delay }),
+          tone({ freq: 1320, dur: 0.045, type: 'triangle', gain: 0.12, slide: -400, lpf: 2100, attack: 0.002, delay }),
           tone({ freq: 520, dur: 0.04, type: 'sine', gain: 0.09, slide: -120, delay }),
         );
       }
       if (tag === 'enrage') {
         return layers(
-          tone({ freq: 120, dur: 0.22, type: 'sawtooth', gain: 0.2, slide: -36, lpf: 620, wet: 0.25, delay }),
-          noise({ dur: 0.18, gain: 0.18, band: 420, bandEnd: 140, filterType: 'lowpass', kind: 'pink', delay }),
+          tone({ freq: 118, dur: 0.24, type: 'sawtooth', gain: 0.21, slide: -38, lpf: 720, lpfEnd: 240, wet: 0.3, drive: 0.35, delay }),
+          noise({ dur: 0.19, gain: 0.19, band: 460, bandEnd: 130, filterType: 'lowpass', kind: 'brown', delay }),
         );
       }
       if (tag === 'heal') {
-        return tone({ freq: N.G5, dur: 0.09, type: 'sine', gain: 0.14, slide: 210, wet: 0.28, delay });
+        return tone({ freq: N.G5, dur: 0.095, type: 'sine', gain: 0.14, slide: 220, wet: 0.32, delay });
       }
-      // weak or fallback
-      return tone({ freq: N.E6, dur: 0.055, type: 'triangle', gain: 0.13, attack: 0.002, wet: 0.22, delay });
+      return tone({ freq: N.E6, dur: 0.055, type: 'triangle', gain: 0.13, attack: 0.002, wet: 0.26, delay });
     });
   }
 
@@ -1263,9 +1569,11 @@ export function createAudio(options) {
     return safe(() => {
       switch (sk) {
         case 'thermobaric':
+          // Thermobaric rocket launch + concussive fireball blast + ember crackle
           return layers(
-            tone({ freq: 145, dur: 0.18, type: 'sine', gain: 0.24, slide: -85, attack: 0.002, delay }),
-            noise({ dur: 0.2, gain: 0.22, band: 960, bandEnd: 260, filterType: 'lowpass', kind: 'pink', wet: 0.22, delay }),
+            tone({ freq: 148, dur: 0.22, type: 'sine', gain: 0.26, slide: -96, attack: 0.002, drive: 0.42, delay }),
+            noise({ dur: 0.24, gain: 0.24, band: 1150, bandEnd: 200, filterType: 'lowpass', kind: 'brown', wet: 0.26, delay }),
+            noise({ dur: 0.14, gain: 0.13, band: 2800, bandEnd: 1200, q: 1.2, kind: 'crackle', delay: delay + 0.04 }),
           );
         case 'dry_ice':
           return playCryoBarrage(delay);
@@ -1279,60 +1587,65 @@ export function createAudio(options) {
         case 'fuel_bomb':
           return playNapalmBlast(delay);
         case 'cyclone':
-          // Swirling filtered wind vortex whoosh!
+          // Swirling resonant vortex wind filter + Doppler harmonic sweep
           return layers(
-            noise({ dur: 0.34, gain: 0.22, band: 420, bandEnd: 1750, q: 1.6, kind: 'pink', wet: 0.34, delay }),
-            tone({ freq: 240, dur: 0.28, type: 'sine', gain: 0.14, slide: 360, wet: 0.32, delay }),
+            noise({ dur: 0.38, gain: 0.23, band: 360, bandEnd: 2150, q: 2.3, kind: 'pink', wet: 0.38, delay }),
+            tone({ freq: 230, dur: 0.32, type: 'sine', gain: 0.15, slide: 410, wet: 0.36, delay }),
+            noise({ dur: 0.24, gain: 0.12, band: 1900, bandEnd: 680, q: 1.8, kind: 'white', delay: delay + 0.08 }),
           );
         case 'ice_storm':
-          // Howling blizzard wind + crystal shatter chimes
+          // Howling arctic blizzard sweep + sparkling ice crystal chimes
           return layers(
-            noise({ dur: 0.32, gain: 0.2, band: 1200, bandEnd: 3400, q: 1.4, kind: 'white', wet: 0.35, delay }),
-            tone({ freq: N.D6, dur: 0.16, type: 'sine', gain: 0.17, wet: 0.42, delay }),
-            tone({ freq: N.A6, dur: 0.18, type: 'triangle', gain: 0.14, wet: 0.44, delay: delay + 0.05 }),
+            noise({ dur: 0.36, gain: 0.21, band: 1250, bandEnd: 3800, q: 1.6, kind: 'white', wet: 0.38, delay }),
+            tone({ freq: N.D6, dur: 0.17, type: 'sine', gain: 0.17, wet: 0.46, delay }),
+            tone({ freq: N.A6, dur: 0.2, type: 'triangle', gain: 0.15, wet: 0.48, delay: delay + 0.045 }),
           );
         case 'arc_electron':
-          // Multi-spark bouncing electric arc cascade
+          // Bouncing high-voltage plasma arc cascade
           return layers(
-            noise({ dur: 0.12, gain: 0.19, band: 3100, bandEnd: 1400, q: 1.1, kind: 'crackle', wet: 0.24, delay }),
-            tone({ freq: N.A5, dur: 0.07, type: 'triangle', gain: 0.15, slide: 420, delay }),
-            tone({ freq: N.E6, dur: 0.08, type: 'sine', gain: 0.13, slide: -380, delay: delay + 0.045 }),
+            noise({ dur: 0.14, gain: 0.2, band: 3400, bandEnd: 1350, q: 1.2, kind: 'crackle', wet: 0.28, delay }),
+            tone({ freq: N.A5, dur: 0.075, type: 'triangle', gain: 0.16, slide: 460, delay }),
+            tone({ freq: N.E6, dur: 0.09, type: 'sine', gain: 0.14, slide: -420, wet: 0.3, delay: delay + 0.04 }),
           );
         case 'air_blade':
-          // Razor-sharp sweeping wind crescent swoosh
+          // Razor-sharp pressurized wind crescent swoosh
           return layers(
-            noise({ dur: 0.18, gain: 0.21, band: 2200, bandEnd: 680, q: 1.5, kind: 'white', wet: 0.26, delay }),
-            tone({ freq: N.G5, dur: 0.14, type: 'triangle', gain: 0.15, slide: -340, lpf: 2400, wet: 0.24, delay }),
+            noise({ dur: 0.2, gain: 0.22, band: 2600, bandEnd: 620, q: 1.8, kind: 'white', wet: 0.3, delay }),
+            tone({ freq: N.G5, dur: 0.15, type: 'triangle', gain: 0.16, slide: -380, lpf: 2600, wet: 0.28, delay }),
           );
         case 'airstrike':
-          // Descending bomb siren whistle + thunderous carpet/nuke boom!
+          // Descending ordnance whistle + seismic nuke/carpet sub-drop + roaring debris tail!
           return layers(
-            tone({ freq: 920, dur: 0.22, type: 'sine', gain: 0.16, slide: -580, wet: 0.3, delay }),
-            tone({ freq: evolved ? 82 : 112, dur: evolved ? 0.42 : 0.3, type: 'sine', gain: evolved ? 0.34 : 0.28, slide: -64, attack: 0.002, delay: delay + 0.14 }),
-            noise({ dur: evolved ? 0.42 : 0.32, gain: evolved ? 0.28 : 0.24, band: 920, bandEnd: 160, filterType: 'lowpass', kind: 'pink', wet: 0.3, delay: delay + 0.14 }),
+            tone({ freq: 960, dur: 0.22, type: 'sine', gain: 0.16, slide: -620, wet: 0.34, delay }),
+            tone({ freq: evolved ? 76 : 108, dur: evolved ? 0.5 : 0.36, type: 'sine', gain: evolved ? 0.36 : 0.3, slide: -62, attack: 0.002, drive: 0.54, delay: delay + 0.13 }),
+            noise({ dur: evolved ? 0.48 : 0.36, gain: evolved ? 0.3 : 0.25, band: 1100, bandEnd: 130, filterType: 'lowpass', kind: 'brown', wet: 0.34, drive: 0.38, delay: delay + 0.13 }),
+            noise({ dur: 0.28, gain: 0.16, band: 2600, bandEnd: 880, q: 1.1, kind: 'crackle', delay: delay + 0.2 }),
           );
         case 'drone':
-          // Agile quad-rotor electric whirr + target-lock chirp
+          // Quad-rotor cyber-drone turbine hum + tactical target-lock dual chirp
           return layers(
-            tone({ freq: 290, dur: 0.22, type: 'triangle', gain: 0.14, slide: 140, lpf: 1200, delay }),
-            tone({ freq: N.D6, dur: 0.055, type: 'sine', gain: 0.14, attack: 0.002, wet: 0.25, delay: delay + 0.04 }),
-            tone({ freq: N.A6, dur: 0.065, type: 'sine', gain: 0.12, attack: 0.002, wet: 0.28, delay: delay + 0.09 }),
+            tone({ freq: 270, dur: 0.24, type: 'sawtooth', gain: 0.12, slide: 170, lpf: 1350, lpfEnd: 2100, q: 1.4, delay }),
+            tone({ freq: N.D6, dur: 0.052, type: 'sine', gain: 0.14, attack: 0.002, wet: 0.28, delay: delay + 0.036 }),
+            tone({ freq: N.A6, dur: 0.068, type: 'sine', gain: 0.13, attack: 0.002, wet: 0.32, delay: delay + 0.082 }),
           );
         default:
-          return tone({ freq: N.A5, dur: 0.1, type: 'triangle', gain: 0.16, slide: 180, wet: 0.26, delay });
+          return layers(
+            tone({ freq: N.A5, dur: 0.1, type: 'triangle', gain: 0.16, slide: 180, wet: 0.28, delay }),
+            noise({ dur: 0.06, gain: 0.11, band: 1800, bandEnd: 820, q: 1.2, kind: 'pink', delay }),
+          );
       }
     });
   }
 
   function playEliteDrop(desc, delay = 0) {
-    // Celebratory Golden Supply Crate Fanfare!
+    // Celebratory Cyberpunk Supply Drop Hologram Fanfare!
     const rolls = Number(desc?.rolls) || 1;
     return safe(() => layers(
-      tone({ freq: N.D5, dur: 0.11, type: 'triangle', gain: 0.21, wet: 0.34, delay }),
-      tone({ freq: N.Fs5, dur: 0.11, type: 'triangle', gain: 0.22, wet: 0.36, delay: delay + 0.06 }),
-      tone({ freq: N.A5, dur: 0.13, type: 'triangle', gain: 0.23, wet: 0.38, delay: delay + 0.12 }),
-      tone({ freq: N.D6, dur: rolls >= 3 ? 0.26 : 0.2, type: 'sine', gain: 0.24, wet: 0.46, delay: delay + 0.18 }),
-      rolls >= 5 ? tone({ freq: N.Fs6 || 1479.98, dur: 0.28, type: 'sine', gain: 0.2, wet: 0.48, delay: delay + 0.24 }) : false,
+      tone({ freq: N.D5, dur: 0.11, type: 'triangle', gain: 0.21, wet: 0.36, delay }),
+      tone({ freq: N.Fs5, dur: 0.11, type: 'triangle', gain: 0.22, wet: 0.38, delay: delay + 0.055 }),
+      tone({ freq: N.A5, dur: 0.14, type: 'triangle', gain: 0.23, wet: 0.42, delay: delay + 0.11 }),
+      tone({ freq: N.D6, dur: rolls >= 3 ? 0.28 : 0.22, type: 'sine', gain: 0.25, wet: 0.5, delay: delay + 0.165 }),
+      rolls >= 5 ? tone({ freq: N.Fs6, dur: 0.32, type: 'sine', gain: 0.21, wet: 0.54, delay: delay + 0.225 }) : false,
     ));
   }
 
@@ -1342,10 +1655,25 @@ export function createAudio(options) {
     if (id === 'fire_moat') return playNapalmBlast(delay);
     if (id === 'electric_fence') return playEmStrike(delay);
     if (id === 'warp_counter') return playPopup({ tag: 'teleport' }, delay);
+    if (id === 'deflect_ranged') return playDeflect(delay);
+    if (id === 'frag_mines') {
+      return safe(() => layers(
+        noise({ dur: 0.03, gain: 0.12, band: 3200, q: 1.5, kind: 'crackle', delay }),
+        tone({ freq: 132, dur: 0.22, type: 'sine', gain: 0.26, slide: -88, attack: 0.002, drive: 0.38, delay: delay + 0.025 }),
+        noise({ dur: 0.2, gain: 0.22, band: 1200, bandEnd: 240, filterType: 'lowpass', kind: 'pink', delay: delay + 0.025 }),
+      ));
+    }
+    if (id === 'interceptor_missile') {
+      return safe(() => layers(
+        tone({ freq: N.D6, dur: 0.045, type: 'sine', gain: 0.13, slide: 260, wet: 0.24, delay }),
+        noise({ dur: 0.18, gain: 0.19, band: 1800, bandEnd: 520, q: 1.1, kind: 'pink', wet: 0.24, delay: delay + 0.02 }),
+        tone({ freq: 190, dur: 0.15, type: 'sawtooth', gain: 0.14, slide: 140, lpf: 1200, delay: delay + 0.02 }),
+      ));
+    }
     if (id === 'repair_drone') {
       return safe(() => layers(
-        tone({ freq: N.D5, dur: 0.12, type: 'sine', gain: 0.16, slide: 180, wet: 0.32, delay }),
-        tone({ freq: N.A5, dur: 0.16, type: 'triangle', gain: 0.15, wet: 0.36, delay: delay + 0.06 }),
+        tone({ freq: N.D5, dur: 0.13, type: 'sine', gain: 0.17, slide: 190, wet: 0.36, delay }),
+        tone({ freq: N.A5, dur: 0.18, type: 'triangle', gain: 0.16, wet: 0.4, delay: delay + 0.055 }),
       ));
     }
     return playWallImmune(delay);
@@ -1354,7 +1682,10 @@ export function createAudio(options) {
   function playWaveStart(desc, delay = 0) {
     if (desc.isBossWave) return playBoss({ approach: true }, delay);
     if (desc.isEliteWave) return playWaveHorde(delay);
-    return safe(() => tone({ freq: N.A4, dur: 0.1, type: 'triangle', gain: 0.12, slide: 110, wet: 0.24, delay }));
+    return safe(() => layers(
+      tone({ freq: N.D4, dur: 0.12, type: 'triangle', gain: 0.12, slide: 75, lpf: 1600, wet: 0.28, delay }),
+      tone({ freq: N.A4, dur: 0.11, type: 'sine', gain: 0.11, slide: 110, wet: 0.3, delay: delay + 0.03 }),
+    ));
   }
 
   // Direct UI SFX Helper Methods (safe when muted or before unlock)
@@ -1369,198 +1700,217 @@ export function createAudio(options) {
 
   function playUpgrade() {
     if (!canDirectSfx()) return false;
+    // Metallic cyberware equip clank + uplifting neon triad
     return safe(() => layers(
-      tone({ freq: N.D5, dur: 0.09, type: 'triangle', gain: 0.2, attack: 0.002, wet: 0.3, delay: 0 }),
-      tone({ freq: N.A5, dur: 0.11, type: 'triangle', gain: 0.21, attack: 0.002, wet: 0.34, delay: 0.055 }),
-      tone({ freq: N.D6, dur: 0.18, type: 'sine', gain: 0.22, attack: 0.002, wet: 0.42, delay: 0.11 }),
+      noise({ dur: 0.028, gain: 0.13, band: 2900, bandEnd: 1100, q: 1.6, kind: 'crackle', attack: 0.001, delay: 0 }),
+      tone({ freq: 165, dur: 0.055, type: 'sine', gain: 0.18, slide: -75, attack: 0.0015, delay: 0 }),
+      tone({ freq: N.D5, dur: 0.095, type: 'triangle', gain: 0.2, attack: 0.002, wet: 0.34, delay: 0.015 }),
+      tone({ freq: N.A5, dur: 0.12, type: 'triangle', gain: 0.21, attack: 0.002, wet: 0.38, delay: 0.068 }),
+      tone({ freq: N.D6, dur: 0.2, type: 'sine', gain: 0.23, attack: 0.002, wet: 0.48, delay: 0.12 }),
     ));
   }
 
   function playGemSynth() {
     if (!canDirectSfx()) return false;
-    // Shimmering crystalline 5-to-1 gem fusion arpeggio
+    // Shimmering crystalline 5-to-1 cyber-core gem fusion arpeggio
     return safe(() => layers(
-      tone({ freq: N.F5, dur: 0.1, type: 'sine', gain: 0.18, wet: 0.38, delay: 0 }),
-      tone({ freq: N.A5, dur: 0.11, type: 'sine', gain: 0.19, wet: 0.4, delay: 0.05 }),
-      tone({ freq: N.C6, dur: 0.12, type: 'triangle', gain: 0.2, wet: 0.42, delay: 0.1 }),
-      tone({ freq: N.F6, dur: 0.24, type: 'sine', gain: 0.22, wet: 0.5, delay: 0.15 }),
-      tone({ freq: N.A6, dur: 0.22, type: 'sine', gain: 0.16, wet: 0.52, delay: 0.2 }),
+      tone({ freq: N.F5, dur: 0.11, type: 'sine', gain: 0.18, wet: 0.42, delay: 0 }),
+      tone({ freq: N.A5, dur: 0.12, type: 'sine', gain: 0.19, wet: 0.44, delay: 0.048 }),
+      tone({ freq: N.C6, dur: 0.13, type: 'triangle', gain: 0.2, wet: 0.46, delay: 0.096 }),
+      tone({ freq: N.F6, dur: 0.26, type: 'sine', gain: 0.23, wet: 0.54, delay: 0.145 }),
+      tone({ freq: N.A6, dur: 0.24, type: 'sine', gain: 0.17, wet: 0.56, delay: 0.195 }),
     ));
   }
 
   function playRouletteTick() {
     if (!canDirectSfx()) return false;
     return safe(() => layers(
-      tone({ freq: N.A5, dur: 0.028, type: 'triangle', gain: 0.14, slide: 140, attack: 0.0015, delay: 0 }),
-      noise({ dur: 0.018, gain: 0.09, band: 2600, q: 1.4, kind: 'crackle', delay: 0 }),
+      tone({ freq: N.A5, dur: 0.026, type: 'triangle', gain: 0.14, slide: 160, attack: 0.0015, delay: 0 }),
+      noise({ dur: 0.016, gain: 0.095, band: 3100, q: 1.6, kind: 'crackle', delay: 0 }),
     ));
   }
 
   function playRouletteJackpot(rolls = 5) {
     if (!canDirectSfx()) return false;
     return safe(() => layers(
-      tone({ freq: N.D5, dur: 0.1, type: 'triangle', gain: 0.22, wet: 0.32, delay: 0 }),
-      tone({ freq: N.Fs5, dur: 0.1, type: 'triangle', gain: 0.23, wet: 0.34, delay: 0.065 }),
-      tone({ freq: N.A5, dur: 0.11, type: 'triangle', gain: 0.24, wet: 0.36, delay: 0.13 }),
-      tone({ freq: N.D6, dur: 0.3, type: 'sine', gain: 0.26, wet: 0.48, delay: 0.195 }),
-      rolls >= 3 ? tone({ freq: N.A6, dur: 0.32, type: 'sine', gain: 0.2, wet: 0.5, delay: 0.26 }) : false,
-      rolls >= 5 ? tone({ freq: N.D4, dur: 0.36, type: 'sine', gain: 0.18, wet: 0.34, delay: 0.195 }) : false,
+      tone({ freq: N.D5, dur: 0.11, type: 'sawtooth', gain: 0.17, lpf: 2600, wet: 0.36, delay: 0 }),
+      tone({ freq: N.Fs5, dur: 0.11, type: 'triangle', gain: 0.22, wet: 0.38, delay: 0.06 }),
+      tone({ freq: N.A5, dur: 0.12, type: 'triangle', gain: 0.24, wet: 0.42, delay: 0.12 }),
+      tone({ freq: N.D6, dur: 0.34, type: 'sine', gain: 0.27, wet: 0.52, delay: 0.185 }),
+      rolls >= 3 ? tone({ freq: N.A6, dur: 0.36, type: 'sine', gain: 0.2, wet: 0.56, delay: 0.245 }) : false,
+      rolls >= 5 ? tone({ freq: N.D3, dur: 0.4, type: 'sawtooth', gain: 0.17, lpf: 980, wet: 0.36, delay: 0.185 }) : false,
     ));
   }
 
   // -------------------------------------------------------------------------
-  // Adaptive Procedural BGM Synthesizer & Lookahead Scheduler
+  // Adaptive Dark-Synthwave / Cyberpunk 2077 Procedural BGM Synthesizer
   // -------------------------------------------------------------------------
 
-  function bgmMarimba(freq, when, dur, vel = 0.8, bright = 1) {
-    if (!context || !bgmBus) return;
-    const osc = context.createOscillator();
-    const click = context.createOscillator();
+  // Detuned analog sawtooth/sub synthwave bass (Moog / Prophet punch)
+  function bgmSynthBass(freq, when, dur, vel = 0.85, punchy = true, cutoffPeak = 920) {
+    if (!context || !bgmBus || !takeBgmVoice(when, dur, 2)) return;
+    const sub = context.createOscillator();
+    const saw = context.createOscillator();
+    const sawGain = context.createGain();
     const amp = context.createGain();
-    const clickAmp = context.createGain();
     const filt = context.createBiquadFilter();
 
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq, when);
-    click.type = 'sine';
-    click.frequency.setValueAtTime(Math.min(4800, freq * 3), when);
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(freq, when);
+    saw.type = 'sawtooth';
+    saw.frequency.setValueAtTime(detuneFreq(freq, punchy ? 6 : 3), when);
 
     filt.type = 'lowpass';
-    filt.frequency.setValueAtTime(Math.min(4200, freq * (2.8 * bright)), when);
-    filt.frequency.exponentialRampToValueAtTime(Math.max(480, freq * 1.35), when + dur);
-    filt.Q.value = 0.7;
+    filt.Q.value = punchy ? 2.1 : 1.0;
+    filt.frequency.setValueAtTime(punchy ? cutoffPeak : 420, when);
+    filt.frequency.exponentialRampToValueAtTime(punchy ? 165 : 140, when + dur);
 
-    const peak = Math.max(0.001, 0.22 * vel);
+    const peak = Math.max(0.001, (punchy ? 0.28 : 0.24) * vel);
     amp.gain.setValueAtTime(0.0001, when);
-    amp.gain.exponentialRampToValueAtTime(peak, when + 0.006);
+    amp.gain.exponentialRampToValueAtTime(peak, when + 0.005);
     amp.gain.exponentialRampToValueAtTime(0.0001, when + dur);
 
-    clickAmp.gain.setValueAtTime(0.0001, when);
-    clickAmp.gain.exponentialRampToValueAtTime(peak * 0.28, when + 0.002);
-    clickAmp.gain.exponentialRampToValueAtTime(0.0001, when + 0.022);
+    sawGain.gain.value = punchy ? 0.48 : 0.26;
 
-    const cleanup = [osc, click, amp, clickAmp, filt];
-    osc.connect(amp);
-    click.connect(clickAmp);
+    const cleanup = [sub, saw, sawGain, amp, filt];
+    sub.connect(amp);
+    saw.connect(sawGain);
+    sawGain.connect(amp);
     amp.connect(filt);
-    clickAmp.connect(filt);
-    connectOut(filt, bgmBus, 0.26, cleanup);
+    connectOut(filt, bgmBus, 0, cleanup, punchy ? 0.28 : 0.08);
 
-    osc.start(when);
-    click.start(when);
-    osc.stop(when + dur + 0.025);
-    click.stop(when + 0.03);
-    osc.onended = release(cleanup);
+    sub.start(when);
+    saw.start(when);
+    sub.stop(when + dur + 0.025);
+    saw.stop(when + dur + 0.025);
+    sub.onended = release(cleanup);
   }
 
-  function bgmBrassLead(freq, when, dur, vel = 0.85) {
-    if (!context || !bgmBus) return;
+  // Heavy detuned Cyberpunk 2077 industrial Reese / acid bassline for Boss fights
+  function bgmIndustrialBass(freq, when, dur, vel = 0.92, filterPeak = 1650) {
+    if (!context || !bgmBus || !takeBgmVoice(when, dur, 3)) return;
+    const sub = context.createOscillator();
+    const sawA = context.createOscillator();
+    const sawB = context.createOscillator();
+    const sawMix = context.createGain();
+    const amp = context.createGain();
+    const filt = context.createBiquadFilter();
+
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(freq, when);
+    sawA.type = 'sawtooth';
+    sawA.frequency.setValueAtTime(detuneFreq(freq, -11), when);
+    sawB.type = 'sawtooth';
+    sawB.frequency.setValueAtTime(detuneFreq(freq, 11), when);
+
+    filt.type = 'lowpass';
+    filt.Q.value = 3.2;
+    filt.frequency.setValueAtTime(filterPeak, when);
+    filt.frequency.exponentialRampToValueAtTime(200, when + dur);
+
+    sawMix.gain.value = 0.42;
+    const peak = Math.max(0.001, 0.29 * vel);
+    amp.gain.setValueAtTime(0.0001, when);
+    amp.gain.exponentialRampToValueAtTime(peak, when + 0.004);
+    amp.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+
+    const cleanup = [sub, sawA, sawB, sawMix, amp, filt];
+    sub.connect(amp);
+    sawA.connect(sawMix);
+    sawB.connect(sawMix);
+    sawMix.connect(amp);
+    amp.connect(filt);
+    connectOut(filt, bgmBus, 0.06, cleanup, 0.48);
+
+    sub.start(when);
+    sawA.start(when);
+    sawB.start(when);
+    sub.stop(when + dur + 0.025);
+    sawA.stop(when + dur + 0.025);
+    sawB.stop(when + dur + 0.025);
+    sub.onended = release(cleanup);
+  }
+
+  // Sparkling neon synthwave arpeggio pluck (Prophet / Juno glass-saw pluck)
+  function bgmNeonArp(freq, when, dur, vel = 0.72, bright = 1) {
+    if (!context || !bgmBus || !takeBgmVoice(when, dur, 1)) return;
     const osc = context.createOscillator();
     const amp = context.createGain();
     const filt = context.createBiquadFilter();
 
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(freq, when);
-    filt.type = 'lowpass';
-    filt.Q.value = 1.3;
-    filt.frequency.setValueAtTime(Math.min(2800, freq * 3.2), when);
-    filt.frequency.exponentialRampToValueAtTime(Math.max(460, freq * 1.4), when + dur);
 
-    const peak = Math.max(0.001, 0.14 * vel);
+    filt.type = 'lowpass';
+    filt.Q.value = 1.9;
+    filt.frequency.setValueAtTime(Math.min(4600, freq * (3.1 * bright)), when);
+    filt.frequency.exponentialRampToValueAtTime(Math.max(420, freq * 1.15), when + dur);
+
+    const peak = Math.max(0.001, 0.125 * vel);
     amp.gain.setValueAtTime(0.0001, when);
-    amp.gain.exponentialRampToValueAtTime(peak, when + 0.012);
+    amp.gain.exponentialRampToValueAtTime(peak, when + 0.005);
     amp.gain.exponentialRampToValueAtTime(0.0001, when + dur);
 
     const cleanup = [osc, amp, filt];
     osc.connect(amp);
     amp.connect(filt);
-    connectOut(filt, bgmBus, 0.22, cleanup);
+    connectOut(filt, bgmBus, 0.36, cleanup);
 
     osc.start(when);
     osc.stop(when + dur + 0.025);
     osc.onended = release(cleanup);
   }
 
-  function bgmBassNote(freq, when, dur, vel = 0.85, punchy = true) {
-    if (!context || !bgmBus) return;
-    const sub = context.createOscillator();
-    const grit = context.createOscillator();
+  // Detuned dual-sawtooth Cyberpunk lead synth (soaring Outrun / Rebel Path voice)
+  function bgmCyberLead(freq, when, dur, vel = 0.85, grit = 1) {
+    if (!context || !bgmBus || !takeBgmVoice(when, dur, 2)) return;
+    const oscA = context.createOscillator();
+    const oscB = context.createOscillator();
     const amp = context.createGain();
     const filt = context.createBiquadFilter();
 
-    sub.type = 'triangle';
-    sub.frequency.setValueAtTime(freq, when);
-    grit.type = 'sawtooth';
-    grit.frequency.setValueAtTime(freq, when);
+    oscA.type = 'sawtooth';
+    oscA.frequency.setValueAtTime(detuneFreq(freq, -7), when);
+    oscB.type = grit > 1 ? 'sawtooth' : 'triangle';
+    oscB.frequency.setValueAtTime(detuneFreq(freq, 7), when);
 
     filt.type = 'lowpass';
-    filt.Q.value = punchy ? 1.4 : 0.7;
-    filt.frequency.setValueAtTime(punchy ? 560 : 380, when);
-    filt.frequency.exponentialRampToValueAtTime(175, when + dur);
+    filt.Q.value = grit > 1 ? 2.2 : 1.3;
+    filt.frequency.setValueAtTime(Math.min(4200, freq * (2.6 * grit)), when);
+    filt.frequency.exponentialRampToValueAtTime(Math.max(520, freq * 1.35), when + dur);
 
-    const peak = Math.max(0.001, 0.27 * vel);
+    const peak = Math.max(0.001, 0.135 * vel);
     amp.gain.setValueAtTime(0.0001, when);
-    amp.gain.exponentialRampToValueAtTime(peak, when + 0.007);
+    amp.gain.exponentialRampToValueAtTime(peak, when + 0.012);
     amp.gain.exponentialRampToValueAtTime(0.0001, when + dur);
 
-    const gritGain = context.createGain();
-    gritGain.gain.value = punchy ? 0.34 : 0.18;
-
-    const cleanup = [sub, grit, gritGain, amp, filt];
-    sub.connect(amp);
-    grit.connect(gritGain);
-    gritGain.connect(amp);
+    const cleanup = [oscA, oscB, amp, filt];
+    oscA.connect(amp);
+    oscB.connect(amp);
     amp.connect(filt);
-    filt.connect(bgmBus);
+    connectOut(filt, bgmBus, 0.32, cleanup, grit > 1 ? 0.24 : 0.08);
 
-    sub.start(when);
-    grit.start(when);
-    sub.stop(when + dur + 0.025);
-    grit.stop(when + dur + 0.025);
-    sub.onended = release(cleanup);
+    oscA.start(when);
+    oscB.start(when);
+    oscA.stop(when + dur + 0.03);
+    oscB.stop(when + dur + 0.03);
+    oscA.onended = release(cleanup);
   }
 
-  function bgmChordStab(notes, when, dur, vel = 0.5) {
-    if (!context || !bgmBus || !notes) return;
+  // Moody Vice-Noir analog synth pad chord with slow lowpass filter sweep
+  function bgmNeonPad(notes, when, dur, vel = 0.65, sweepStart = 420, sweepPeak = 1480) {
+    if (!context || !bgmBus || !notes || !takeBgmVoice(when, dur, notes.length)) return;
     const filt = context.createBiquadFilter();
     filt.type = 'lowpass';
-    filt.frequency.setValueAtTime(1600, when);
-    filt.frequency.exponentialRampToValueAtTime(720, when + dur);
-    filt.Q.value = 0.6;
+    filt.Q.value = 1.6;
+    const mid = when + dur * 0.45;
+    filt.frequency.setValueAtTime(sweepStart, when);
+    filt.frequency.exponentialRampToValueAtTime(sweepPeak, mid);
+    filt.frequency.exponentialRampToValueAtTime(Math.max(320, sweepStart * 0.9), when + dur);
 
     const amp = context.createGain();
-    const peak = Math.max(0.001, 0.095 * vel);
-    amp.gain.setValueAtTime(0.0001, when);
-    amp.gain.exponentialRampToValueAtTime(peak, when + 0.015);
-    amp.gain.exponentialRampToValueAtTime(0.0001, when + dur);
-
-    const cleanup = [amp, filt];
-    let lastOsc = null;
-    for (let i = 0; i < notes.length; i++) {
-      const osc = context.createOscillator();
-      osc.type = i === 0 ? 'triangle' : 'sine';
-      osc.frequency.setValueAtTime(notes[i], when);
-      osc.connect(amp);
-      osc.start(when);
-      osc.stop(when + dur + 0.03);
-      cleanup.push(osc);
-      lastOsc = osc;
-    }
-    amp.connect(filt);
-    connectOut(filt, bgmBus, 0.34, cleanup);
-    if (lastOsc) lastOsc.onended = release(cleanup);
-  }
-
-  function bgmWarmPad(notes, when, dur, vel = 0.5) {
-    if (!context || !bgmBus || !notes) return;
-    const filt = context.createBiquadFilter();
-    filt.type = 'lowpass';
-    filt.frequency.setValueAtTime(920, when);
-    filt.Q.value = 0.5;
-
-    const amp = context.createGain();
-    const peak = Math.max(0.001, 0.052 * vel);
-    const atk = Math.min(0.18, dur * 0.25);
+    const peak = Math.max(0.001, 0.056 * vel);
+    const atk = Math.min(0.24, dur * 0.28);
     amp.gain.setValueAtTime(0.0001, when);
     amp.gain.exponentialRampToValueAtTime(peak, when + atk);
     amp.gain.exponentialRampToValueAtTime(0.0001, when + dur);
@@ -1569,8 +1919,8 @@ export function createAudio(options) {
     let lastOsc = null;
     for (let i = 0; i < notes.length; i++) {
       const osc = context.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(notes[i], when);
+      osc.type = i === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(detuneFreq(notes[i], (i - 1) * 5.5), when);
       osc.connect(amp);
       osc.start(when);
       osc.stop(when + dur + 0.04);
@@ -1578,93 +1928,135 @@ export function createAudio(options) {
       lastOsc = osc;
     }
     amp.connect(filt);
-    connectOut(filt, bgmBus, 0.38, cleanup);
+    connectOut(filt, bgmBus, 0.46, cleanup);
     if (lastOsc) lastOsc.onended = release(cleanup);
   }
 
-  function bgmKick(when, vel = 0.85) {
-    if (!context || !bgmBus) return;
+  // Punchy synth-brass chord stab (Vice-Noir offbeats & Boss industrial hits)
+  function bgmPowerStab(notes, when, dur, vel = 0.6, aggressive = false) {
+    if (!context || !bgmBus || !notes || !takeBgmVoice(when, dur, notes.length)) return;
+    const filt = context.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.Q.value = aggressive ? 2.4 : 1.2;
+    filt.frequency.setValueAtTime(aggressive ? 2400 : 1650, when);
+    filt.frequency.exponentialRampToValueAtTime(aggressive ? 520 : 620, when + dur);
+
+    const amp = context.createGain();
+    const peak = Math.max(0.001, (aggressive ? 0.088 : 0.078) * vel);
+    amp.gain.setValueAtTime(0.0001, when);
+    amp.gain.exponentialRampToValueAtTime(peak, when + 0.01);
+    amp.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+
+    const cleanup = [amp, filt];
+    let lastOsc = null;
+    for (let i = 0; i < notes.length; i++) {
+      const osc = context.createOscillator();
+      osc.type = aggressive ? 'sawtooth' : (i === 0 ? 'sawtooth' : 'triangle');
+      osc.frequency.setValueAtTime(detuneFreq(notes[i], (i - 1) * 6), when);
+      osc.connect(amp);
+      osc.start(when);
+      osc.stop(when + dur + 0.03);
+      cleanup.push(osc);
+      lastOsc = osc;
+    }
+    amp.connect(filt);
+    connectOut(filt, bgmBus, 0.34, cleanup, aggressive ? 0.25 : 0);
+    if (lastOsc) lastOsc.onended = release(cleanup);
+  }
+
+  // Punchy Cyberpunk synthwave kick drum (deep sub-drop + transient click)
+  function bgmCyberKick(when, vel = 0.88, heavy = false) {
+    if (!context || !bgmBus || !takeBgmVoice(when, 0.17, 1)) return;
     const osc = context.createOscillator();
     const amp = context.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(132, when);
-    osc.frequency.exponentialRampToValueAtTime(46, when + 0.095);
-    const peak = Math.max(0.001, 0.34 * vel);
+    osc.frequency.setValueAtTime(heavy ? 158 : 138, when);
+    osc.frequency.exponentialRampToValueAtTime(heavy ? 40 : 45, when + 0.095);
+
+    const peak = Math.max(0.001, (heavy ? 0.37 : 0.32) * vel);
     amp.gain.setValueAtTime(0.0001, when);
-    amp.gain.exponentialRampToValueAtTime(peak, when + 0.004);
-    amp.gain.exponentialRampToValueAtTime(0.0001, when + 0.14);
+    amp.gain.exponentialRampToValueAtTime(peak, when + 0.003);
+    amp.gain.exponentialRampToValueAtTime(0.0001, when + 0.155);
+
+    const cleanup = [osc, amp];
     osc.connect(amp);
-    amp.connect(bgmBus);
+    connectOut(amp, bgmBus, 0, cleanup, heavy ? 0.35 : 0.15);
     osc.start(when);
-    osc.stop(when + 0.16);
-    osc.onended = release([osc, amp]);
+    osc.stop(when + 0.175);
+    osc.onended = release(cleanup);
   }
 
-  function bgmSnare(when, vel = 0.7, cozy = false) {
-    if (!context || !bgmBus || !noiseBuffers) return;
-    if (cozy) {
-      // Warm woody rimshot click for Menu groove
+  // Iconic 80s Synthwave / Cyberpunk gated-reverb snare
+  function bgmGatedSnare(when, vel = 0.78, noirRim = false, heavy = false) {
+    if (!context || !bgmBus || !noiseBuffers || !takeBgmVoice(when, 0.2, noirRim ? 1 : 2)) return;
+    if (noirRim) {
+      // Sleek Vice-Noir nocturnal rimshot + subtle gated room ghost
       const osc = context.createOscillator();
       const amp = context.createGain();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(640, when);
-      osc.frequency.exponentialRampToValueAtTime(340, when + 0.025);
+      osc.frequency.setValueAtTime(690, when);
+      osc.frequency.exponentialRampToValueAtTime(320, when + 0.024);
       amp.gain.setValueAtTime(0.0001, when);
       amp.gain.exponentialRampToValueAtTime(0.11 * vel, when + 0.002);
-      amp.gain.exponentialRampToValueAtTime(0.0001, when + 0.036);
+      amp.gain.exponentialRampToValueAtTime(0.0001, when + 0.04);
+      const cleanup = [osc, amp];
       osc.connect(amp);
-      amp.connect(bgmBus);
+      connectOut(amp, bgmBus, 0.36, cleanup);
       osc.start(when);
-      osc.stop(when + 0.05);
-      osc.onended = release([osc, amp]);
+      osc.stop(when + 0.055);
+      osc.onended = release(cleanup);
       return;
     }
-    // Crisp layered snare: tuned body + bandpassed wire snap
+
+    // Gated-reverb snare burst (pre-shaped 80s gated buffer + resonant bandpass)
     const src = context.createBufferSource();
-    src.buffer = noiseBuffers.white;
-    src.loop = true;
+    src.buffer = noiseBuffers.gated || noiseBuffers.white;
+    src.loop = false;
     const filt = context.createBiquadFilter();
     filt.type = 'bandpass';
-    filt.frequency.setValueAtTime(2150, when);
-    filt.Q.value = 0.9;
+    filt.frequency.setValueAtTime(heavy ? 1850 : 2100, when);
+    filt.Q.value = 0.75;
     const nAmp = context.createGain();
     nAmp.gain.setValueAtTime(0.0001, when);
-    nAmp.gain.exponentialRampToValueAtTime(0.17 * vel, when + 0.003);
-    nAmp.gain.exponentialRampToValueAtTime(0.0001, when + 0.095);
+    nAmp.gain.exponentialRampToValueAtTime((heavy ? 0.25 : 0.2) * vel, when + 0.003);
+    nAmp.gain.exponentialRampToValueAtTime(0.0001, when + 0.195);
+    const nCleanup = [src, filt, nAmp];
     src.connect(filt);
     filt.connect(nAmp);
-    nAmp.connect(bgmBus);
+    connectOut(nAmp, bgmBus, 0.32, nCleanup, heavy ? 0.24 : 0.1);
     src.start(when);
-    src.stop(when + 0.11);
-    src.onended = release([src, filt, nAmp]);
+    src.stop(when + 0.22);
+    src.onended = release(nCleanup);
 
+    // Punchy tuned snare drum body
     const body = context.createOscillator();
     const bAmp = context.createGain();
     body.type = 'triangle';
-    body.frequency.setValueAtTime(205, when);
-    body.frequency.exponentialRampToValueAtTime(112, when + 0.055);
+    body.frequency.setValueAtTime(heavy ? 215 : 198, when);
+    body.frequency.exponentialRampToValueAtTime(104, when + 0.06);
     bAmp.gain.setValueAtTime(0.0001, when);
-    bAmp.gain.exponentialRampToValueAtTime(0.15 * vel, when + 0.003);
-    bAmp.gain.exponentialRampToValueAtTime(0.0001, when + 0.07);
+    bAmp.gain.exponentialRampToValueAtTime((heavy ? 0.19 : 0.16) * vel, when + 0.003);
+    bAmp.gain.exponentialRampToValueAtTime(0.0001, when + 0.085);
+    const bCleanup = [body, bAmp];
     body.connect(bAmp);
-    bAmp.connect(bgmBus);
+    connectOut(bAmp, bgmBus, 0.12, bCleanup);
     body.start(when);
-    body.stop(when + 0.085);
-    body.onended = release([body, bAmp]);
+    body.stop(when + 0.1);
+    body.onended = release(bCleanup);
   }
 
   function bgmHat(when, vel = 0.5, open = false) {
-    if (!context || !bgmBus || !noiseBuffers) return;
+    if (!context || !bgmBus || !noiseBuffers || !takeBgmVoice(when, open ? 0.1 : 0.032, 1)) return;
     const src = context.createBufferSource();
     src.buffer = noiseBuffers.white;
     src.loop = true;
     const filt = context.createBiquadFilter();
     filt.type = 'highpass';
-    filt.frequency.setValueAtTime(6600, when);
+    filt.frequency.setValueAtTime(open ? 6200 : 7200, when);
     const amp = context.createGain();
-    const dur = open ? 0.095 : 0.028;
+    const dur = open ? 0.1 : 0.026;
     amp.gain.setValueAtTime(0.0001, when);
-    amp.gain.exponentialRampToValueAtTime(0.085 * vel, when + 0.002);
+    amp.gain.exponentialRampToValueAtTime(0.082 * vel, when + 0.002);
     amp.gain.exponentialRampToValueAtTime(0.0001, when + dur);
     src.connect(filt);
     filt.connect(amp);
@@ -1675,9 +2067,9 @@ export function createAudio(options) {
   }
 
   function bgmTempoFor(mode) {
-    if (mode === 'menu') return 106;
-    if (mode === 'boss') return 140;
-    return 126; // battle & draft
+    if (mode === 'menu') return 98;    // Atmospheric Vice-Noir neon night pulse
+    if (mode === 'boss') return 136;   // Heavy industrial Cyberpunk showdown
+    return 122;                        // Driving dark-synthwave combat & draft
   }
 
   function scheduleBgmStep(stepIndex, when, stepDur) {
@@ -1686,100 +2078,133 @@ export function createAudio(options) {
     const mode = musicMode;
     const inBar = stepIndex % 16;
 
+    // -----------------------------------------------------------------------
+    // TIER 3: BOSS FIGHT — Heavy Industrial Cyberpunk 2077 Showdown (136 BPM)
+    // -----------------------------------------------------------------------
     if (mode === 'boss') {
       const idx = stepIndex % 64;
       const bar = Math.floor(idx / 16);
+      const chord = BOSS_CHORDS[bar];
+      const phraseWave = 0.88 + 0.24 * Math.sin((bar / 4) * Math.PI * 2);
+
       const bass = BOSS_BASS[idx];
-      if (bass) bgmBassNote(bass, when, stepDur * 1.75, 0.92, true);
+      if (bass) {
+        const accent = inBar % 4 === 0 || inBar === 12;
+        bgmIndustrialBass(bass, when, stepDur * (accent ? 1.35 : 0.95), accent ? 0.96 : 0.78, (accent ? 1900 : 1250) * phraseWave);
+      }
+
+      const arp = BOSS_ARP[idx];
+      if (arp && (!reduced || inBar % 2 === 0)) {
+        bgmNeonArp(arp, when, stepDur * 1.15, inBar % 4 === 0 ? 0.72 : 0.56, 1.25 * phraseWave);
+      }
 
       const mel = BOSS_MELODY[idx];
       if (mel) {
         const [f, len, v] = mel;
-        bgmBrassLead(f, when, stepDur * len * 0.92, v * 0.9);
-        bgmMarimba(f, when, stepDur * len * 0.85, v * 0.55, 1.15);
+        bgmCyberLead(f, when, stepDur * len * 0.94, v * 0.94, 1.35);
       }
 
       if (inBar === 0) {
-        const chordBar = bar === 0 ? 0 : bar === 1 ? 1 : bar === 2 ? 6 : 7;
-        bgmWarmPad(BAR_CHORDS[chordBar], when, stepDur * 14, 0.72);
+        bgmNeonPad(chord, when, stepDur * 15, 0.72, 460, 1750 * phraseWave);
       }
       if (inBar === 0 || inBar === 6 || inBar === 12) {
-        const chordBar = bar === 0 ? 0 : bar === 1 ? 1 : bar === 2 ? 6 : 7;
-        bgmChordStab(BAR_CHORDS[chordBar], when, stepDur * 2.2, 0.76);
+        bgmPowerStab(chord, when, stepDur * 2.1, 0.8, true);
       }
 
       if (!reduced) {
-        if (inBar === 0 || inBar === 4 || inBar === 8 || inBar === 10 || inBar === 12) bgmKick(when, inBar === 10 ? 0.65 : 0.92);
-        if (inBar === 4 || inBar === 12 || (bar === 3 && inBar === 14)) bgmSnare(when, 0.85, false);
-        if (inBar % 2 === 0) bgmHat(when, inBar % 4 === 2 ? 0.65 : 0.36, inBar === 14);
+        if (inBar === 0 || inBar === 4 || inBar === 8 || inBar === 10 || inBar === 12 || (bar === 3 && inBar === 14)) {
+          bgmCyberKick(when, inBar % 4 === 0 ? 0.96 : 0.72, true);
+        }
+        if (inBar === 4 || inBar === 12 || (bar === 3 && inBar === 15)) {
+          bgmGatedSnare(when, 0.9, false, true);
+        }
+        if (inBar % 2 === 0) bgmHat(when, inBar % 4 === 2 ? 0.66 : 0.38, inBar === 14);
+        else if (bar >= 2 && (inBar === 7 || inBar === 15)) bgmHat(when, 0.32, false);
       } else if (inBar === 0 || inBar === 8) {
-        bgmKick(when, 0.55);
+        bgmCyberKick(when, 0.58, false);
       }
       return;
     }
 
-    // 8-bar (128-step) Form for Menu, Battle & Draft
+    // -----------------------------------------------------------------------
+    // 8-Bar (128-step) Form for Vice-Noir Menu, Battle & Draft
+    // -----------------------------------------------------------------------
     const idx = stepIndex % 128;
     const bar = Math.floor(idx / 16);
     const chord = BAR_CHORDS[bar];
+    const sweepWave = 0.84 + 0.28 * Math.sin((bar / 8) * Math.PI * 2);
 
+    // -----------------------------------------------------------------------
+    // TIER 1: LOBBY ('menu') — Atmospheric Vice-Noir Neon Night Pulse (98 BPM)
+    // -----------------------------------------------------------------------
     if (mode === 'menu') {
-      const bass = BATTLE_BASS[idx];
-      if (bass && (inBar === 0 || inBar === 6 || inBar === 8 || inBar === 12)) {
-        bgmBassNote(bass, when, stepDur * 2.8, 0.78, false);
+      const bass = MENU_BASS[idx];
+      if (bass) {
+        bgmSynthBass(bass, when, stepDur * 2.5, inBar === 0 || inBar === 8 ? 0.82 : 0.66, false, 480 * sweepWave);
       }
+
+      const arp = MENU_ARP[idx];
+      if (arp) {
+        bgmNeonArp(arp, when, stepDur * 2.1, 0.54, 0.88 * sweepWave);
+      }
+
       const mel = MENU_MELODY[idx];
       if (mel) {
         const [f, len, v] = mel;
-        bgmMarimba(f, when, stepDur * (len + 0.65), v * 0.96, 0.98);
+        bgmCyberLead(f, when, stepDur * (len + 0.5), v * 0.72, 0.82);
       }
+
       if (inBar === 0) {
-        bgmWarmPad(chord, when, stepDur * 15, 0.85);
-        bgmChordStab(chord, when, stepDur * 6.5, 0.72);
+        bgmNeonPad(chord, when, stepDur * 15.5, 0.92, 340, 1420 * sweepWave);
       } else if (inBar === 8) {
-        bgmChordStab(chord, when, stepDur * 4.5, 0.58);
+        bgmPowerStab(chord, when, stepDur * 4.5, 0.5, false);
       }
 
       if (!reduced) {
-        if (inBar === 0 || inBar === 10) bgmKick(when, 0.62);
-        if (inBar === 4 || inBar === 12) bgmSnare(when, 0.75, true);
-        if (inBar % 2 === 0) bgmHat(when, inBar % 4 === 2 ? 0.36 : 0.2, false);
+        if (inBar === 0 || inBar === 10) bgmCyberKick(when, 0.64, false);
+        if (inBar === 4 || inBar === 12) bgmGatedSnare(when, 0.72, true, false);
+        if (inBar % 4 === 2) bgmHat(when, 0.34, false);
       }
       return;
     }
 
-    // Battle & Draft (Draft automatically gets smooth warm lowpass + lower bus gain!)
+    // -----------------------------------------------------------------------
+    // TIER 2: BATTLE & DRAFT — Driving Dark-Synthwave Tension (122 BPM)
+    // (Draft automatically applies warm <1200 Hz lowpass + ducked bus gain)
+    // -----------------------------------------------------------------------
     const bass = BATTLE_BASS[idx];
-    if (bass) bgmBassNote(bass, when, stepDur * 1.85, 0.9, true);
+    if (bass) {
+      const strong = inBar % 4 === 0 || inBar === 2 || inBar === 6 || inBar === 10 || inBar === 14;
+      bgmSynthBass(bass, when, stepDur * (strong ? 1.25 : 0.92), strong ? 0.92 : 0.74, true, (strong ? 1180 : 760) * sweepWave);
+    }
+
+    const arp = BATTLE_ARP[idx];
+    if (arp && (!reduced || inBar % 4 === 0)) {
+      bgmNeonArp(arp, when, stepDur * (bar >= 4 ? 1.1 : 1.75), bar >= 4 ? 0.62 : 0.48, (bar >= 4 ? 1.15 : 0.95) * sweepWave);
+    }
 
     const mel = BATTLE_MELODY[idx];
     if (mel) {
       const [f, len, v] = mel;
-      bgmMarimba(f, when, stepDur * (len + 0.35), v * 0.96, 1.08);
-      // B-section (bars 4-7) adds warm octave/harmonic sparkle on strong accents!
-      if (bar >= 4 && inBar === 0) {
-        bgmBrassLead(f * 0.5, when, stepDur * 3.2, 0.56);
-      }
+      bgmCyberLead(f, when, stepDur * (len + 0.25), v * 0.9, bar >= 4 ? 1.18 : 0.98);
     }
 
     if (inBar === 0) {
-      bgmWarmPad(chord, when, stepDur * 14, 0.65);
+      bgmNeonPad(chord, when, stepDur * 14.5, 0.76, 420, 1620 * sweepWave);
     }
-
-    // Bouncy offbeat chords
     if (inBar === 2 || inBar === 6 || inBar === 10 || inBar === 14) {
-      bgmChordStab(chord, when, stepDur * 1.8, inBar === 2 || inBar === 10 ? 0.74 : 0.58);
+      bgmPowerStab(chord, when, stepDur * 1.7, inBar === 2 || inBar === 10 ? 0.72 : 0.56, false);
     }
 
     if (!reduced) {
-      if (inBar === 0 || inBar === 6 || inBar === 8 || (bar % 2 === 1 && inBar === 14)) {
-        bgmKick(when, inBar === 0 || inBar === 8 ? 0.9 : 0.65);
+      if (inBar === 0 || inBar === 4 || inBar === 8 || inBar === 12 || (bar % 2 === 1 && inBar === 14)) {
+        bgmCyberKick(when, inBar % 4 === 0 ? 0.9 : 0.66, bar >= 4);
       }
-      if (inBar === 4 || inBar === 12) bgmSnare(when, 0.78, false);
-      if (inBar % 2 === 0) bgmHat(when, inBar % 4 === 2 ? 0.56 : 0.32, inBar === 14 && bar % 2 === 1);
-      else if (inBar === 7 || inBar === 15) bgmHat(when, 0.22, false);
+      if (inBar === 4 || inBar === 12) bgmGatedSnare(when, 0.82, false, bar >= 4);
+      if (inBar % 2 === 0) bgmHat(when, inBar % 4 === 2 ? 0.58 : 0.34, inBar === 14 && bar % 2 === 1);
+      else if (inBar === 7 || inBar === 15) bgmHat(when, 0.24, false);
     } else if (inBar === 0 || inBar === 8) {
-      bgmKick(when, 0.5);
+      bgmCyberKick(when, 0.52, false);
     }
   }
 
@@ -1799,7 +2224,7 @@ export function createAudio(options) {
       bgmNextTime = now + 0.03;
     }
     let guard = 0;
-    while (bgmNextTime < now + BGM_LOOKAHEAD_SEC && guard < 12) {
+    while (bgmNextTime < now + BGM_LOOKAHEAD_SEC && guard < 10) {
       try { scheduleBgmStep(bgmStep, bgmNextTime, stepDur); } catch { /* stay resilient */ }
       bgmNextTime += stepDur;
       bgmStep = (bgmStep + 1) % 128;
@@ -1969,6 +2394,7 @@ export function createAudio(options) {
     musicMode = 'silent';
     stopBgmTimer();
     voices.length = 0;
+    bgmVoices.length = 0;
     lastAt.clear();
     shotStamp = -1;
     shotRun = 0;
@@ -1981,6 +2407,7 @@ export function createAudio(options) {
     bgmBus = null;
     bgmFilter = null;
     reverbSend = null;
+    driveSend = null;
     noiseBuffers = null;
     if (ctx && typeof ctx.close === 'function') {
       try {
@@ -1994,6 +2421,10 @@ export function createAudio(options) {
     unlock,
     setEnabled,
     setMuted,
+    setVolume,
+    setSfxVolume,
+    setBgmVolume,
+    getVolumes,
     setMusicMode,
     updateBgm: setMusicMode,
     getMusicMode,
@@ -2013,4 +2444,3 @@ export class AudioEngine {
     Object.assign(this, createAudio(options));
   }
 }
-

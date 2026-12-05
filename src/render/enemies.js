@@ -1,26 +1,30 @@
 /**
- * Fencefall — 2.5D Painterly Cyberpunk 2077 × GTA 6 Bio-Horror Zombies & Bosses.
+ * Fencefall — v2 Gritty AAA Bio-Horror 2.5D Zombies & Colossus Bosses
+ * (Cyberpunk 2077 × GTA 6 Vice-Noir Visual Overhaul).
  *
- * Complete 3D-shaded overhaul of all 30 canonical archetypes (18 regular zombies,
- * `mini_rusher`, 11 towering bosses) plus legacy compatibility aliases:
+ * Complete anatomical, material, optical-bloom, and atmospheric overhaul of all
+ * 30 canonical archetypes (18 regular zombies, `mini_rusher`, 11 towering bosses)
+ * plus 13 legacy compatibility aliases:
+ * - Naturalistic menacing undead proportions (~1:4.5 head-to-body ratio for
+ *   humanoids, ~1:6 colossus proportions for bosses — ZERO chibi rounded pills).
  * - Elevated 3/4 forward-facing perspective (seen from the hero's high rampart
- *   looking down the wet neon boulevard as hordes surge toward the lower fence).
- * - Sculpted gritty bio-horror anatomy (gaunt angular skulls, broad hunched
- *   traps/shoulders, tattered cyber-techwear coats, exposed prosthetics, glowing
- *   sub-dermal bio-veins & pinpoint infected optics — zero cartoon outlines).
- * - Multi-layered 3D material lighting: overhead streetlight key-light crown
- *   highlights, deep ambient occlusion recesses, directional core shadows, and
- *   crisp Cyberpunk neon rim light (`opts.rimColor` / archetype emissive).
- * - Grounded 3D contact shadows + subtle wet-asphalt neon reflections on street.
- * - Physical atmospheric aerial perspective (`opts.fog`, `opts.fogColor`) so
- *   distant silhouettes emerge through the neon horizon haze while glowing
- *   bio-optics & armor strobes cut cleanly through the mist.
- * - Upgraded 3D diegetic status overlays (`drawEnemyStatusOverlays`) scaling
- *   cleanly with `opts.scale`, plus strict pixel-bounds-safe minimal fallback
- *   when `!isRichCtx(ctx)`.
+ *   looking down the rain-slicked neon boulevard toward approaching hordes).
+ * - Gritty material storytelling: wet torn cyber-streetwear with specular cloth
+ *   folds, exposed chrome prosthetics & frayed sparking cables, cracked tactical
+ *   visors, dried blood/ichor grime, recessed dark eye sockets with piercing
+ *   optical-bloom eyes (`drawGlowSprite`), and top-key + Cyberpunk neon rim light.
+ * - Multi-layer elliptical contact AO + physically streaked vertical wet-asphalt
+ *   reflections (`drawWetStreak`) under every ground unit and boss.
+ * - Physical aerial perspective fog (`opts.fog`, `opts.fogColor`) so distant
+ *   silhouettes loom eerily out of neon mist while near-fence zombies display
+ *   razor-sharp weathered textures and glowing rim highlights.
+ * - Visceral 3D diegetic status overlays (`drawEnemyStatusOverlays`), exact
+ *   bounds-safe `!isRichCtx` fallback (`drawMinimalFallback`), and full safety
+ *   under partial mock contexts lacking `drawImage`/`clip`/`roundRect`.
  */
 
 import { lerpColor, rgba } from './camera3d.js';
+import { drawGlowSprite, drawWetStreak } from './textures.js';
 
 export const AIR_ALTITUDE = 24;
 
@@ -169,43 +173,49 @@ export function getEnemyStatusStacks(enemy, key) {
 }
 
 // =========================================================================
-// 3D PAINTERLY LIGHTING, MATERIAL SHADING & ATMOSPHERIC PERSPECTIVE ENGINE
+// v2 PAINTERLY 3D LIGHTING, OPTICAL BLOOM & ATMOSPHERIC PERSPECTIVE ENGINE
 // =========================================================================
 
-function createLightRig(opts = {}) {
+function createLightRig(opts = {}, time = 0) {
   const fog = clamp01(opts.fog ?? 0);
   const depth = Number.isFinite(opts.depth) ? clamp01(opts.depth) : 1 - fog;
-  const fogColor = typeof opts.fogColor === 'string' && opts.fogColor ? opts.fogColor : '#182038';
+  const fogColor = typeof opts.fogColor === 'string' && opts.fogColor ? opts.fogColor : '#161c34';
   const rimColor = typeof opts.rimColor === 'string' && opts.rimColor ? opts.rimColor : '#38e8ff';
-  const keyLight = typeof opts.keyLight === 'string' && opts.keyLight ? opts.keyLight : '#ffe2be';
+  const keyLight = typeof opts.keyLight === 'string' && opts.keyLight ? opts.keyLight : '#ffe0ba';
   const scale = Number.isFinite(opts.scale) && opts.scale > 0 ? opts.scale : 1;
   const reduced = Boolean(opts.reducedMotion);
-  return { fog, depth, fogColor, rimColor, keyLight, scale, reduced };
+  return { fog, depth, fogColor, rimColor, keyLight, scale, reduced, time };
 }
 
-/** Applies atmospheric aerial perspective blend toward horizon neon mist. */
-function atmo(hex, L, strength = 0.46) {
+/** Atmospheric aerial perspective blend — stronger near horizon so far zombies silhouette eerily. */
+function atmo(hex, L, strength = 0.56) {
   if (!L || L.fog <= 0.01) return hex;
-  return lerpColor(hex, L.fogColor, L.fog * strength);
+  const f = clamp01(L.fog * strength);
+  return lerpColor(hex, L.fogColor, f);
 }
 
-/** Mixes a surface highlight subtly toward the overhead streetlamp key light. */
-function keyTint(hex, L, amount = 0.16) {
-  return atmo(lerpColor(hex, L.keyLight, amount), L, 0.40);
+/** Overhead streetlight key-light tint fading gently into mist with distance. */
+function keyTint(hex, L, amount = 0.18) {
+  const k = amount * (1 - (L?.fog ?? 0) * 0.45);
+  return atmo(lerpColor(hex, L.keyLight, k), L, 0.48);
 }
 
-/** Emissive colors punch through distant neon mist much better than diffuse materials. */
+/** Emissive bio-optics & reactor cores pierce distant mist cleanly. */
 function emissive(hex, L) {
   if (!L || L.fog <= 0.01) return hex;
-  return lerpColor(hex, L.fogColor, L.fog * 0.14);
+  return lerpColor(hex, L.fogColor, L.fog * 0.12);
 }
 
-/** Draws a soft glowing bloom spot (radial gradient — zero shadowBlur cost). */
-function drawGlow(ctx, x, y, r, color, alpha = 0.55) {
-  if (!(r > 0.4) || !(alpha > 0.01)) return;
+/** Cached optical bloom spot via `drawGlowSprite` (graceful fallback on mock contexts). */
+function drawGlow(ctx, x, y, r, color, alpha = 0.55, additive = true) {
+  if (!(r > 0.3) || !(alpha > 0.008)) return;
+  if (additive) {
+    drawGlowSprite(ctx, x, y, r, color, clamp01(alpha), 'lighter');
+    return;
+  }
   const g = ctx.createRadialGradient(x, y, 0, x, y, r);
   g.addColorStop(0, rgba(color, alpha));
-  g.addColorStop(0.45, rgba(color, alpha * 0.42));
+  g.addColorStop(0.45, rgba(color, alpha * 0.38));
   g.addColorStop(1, rgba(color, 0));
   ctx.fillStyle = g;
   ctx.beginPath();
@@ -214,156 +224,166 @@ function drawGlow(ctx, x, y, r, color, alpha = 0.55) {
 }
 
 /**
- * Grounded 3D Contact Shadow + Wet-Asphalt Neon Reflection!
- * Renders directly under the enemy's feet anchor (0, 0) on the wet street plane.
+ * Grounded 3D Multi-Layer Contact AO + Physically Streaked Wet-Asphalt Reflections!
+ * Draws directly under the unit's feet anchor (0, 0) on the rain-slicked street plane.
  */
 function drawGroundBase(ctx, rx, ry, L, opts = {}) {
   const {
     lift = 0,
     reflectColor = null,
-    reflectH = ry * 2.1,
+    eyeReflectColor = null,
+    reflectH = ry * 2.8,
     footOffsetL = 0,
     footOffsetR = 0,
     feetSpan = 0,
   } = opts;
-  const fogFade = 1 - L.fog * 0.42;
-  const effRx = Math.max(3.5, rx - lift * 0.18);
-  const effRy = Math.max(1.8, ry - lift * 0.07);
 
-  // 1. Subtle wet-asphalt reflection directly below feet (+Y direction on road)
-  if (!L.reduced && L.fog < 0.85) {
-    const reflAlpha = (0.21 - L.fog * 0.13) * (lift > 0 ? Math.max(0.3, 1 - lift * 0.06) : 1);
-    if (reflAlpha > 0.02) {
-      const reflGrad = ctx.createLinearGradient(0, 0, 0, reflectH);
-      reflGrad.addColorStop(0, rgba('#090d18', reflAlpha * 1.15));
-      reflGrad.addColorStop(0.55, rgba(reflectColor || L.rimColor, reflAlpha * 0.55));
-      reflGrad.addColorStop(1, rgba(reflectColor || L.rimColor, 0));
-      ctx.fillStyle = reflGrad;
+  const fogFade = 1 - L.fog * 0.48;
+  const effRx = Math.max(3.2, rx - lift * 0.16);
+  const effRy = Math.max(1.6, ry - lift * 0.06);
+  const liftAtten = lift > 0 ? Math.max(0.28, 1 - lift * 0.055) : 1;
+
+  // 1. Dark Silhouette Reflection + Physically Streaked Wet-Asphalt Neon Reflections (+Y downward on street)
+  if (L.fog < 0.88) {
+    const reflAlpha = (0.46 - L.fog * 0.28) * liftAtten;
+    if (reflAlpha > 0.025) {
+      // Dark inverted silhouette reflection pool anchoring body onto wet tarmac
+      const darkRefl = ctx.createLinearGradient(0, 0, 0, reflectH * 1.05);
+      darkRefl.addColorStop(0, rgba('#03060d', reflAlpha * 1.3));
+      darkRefl.addColorStop(0.55, rgba('#050914', reflAlpha * 0.52));
+      darkRefl.addColorStop(1, 'rgba(3, 6, 13, 0)');
+      ctx.fillStyle = darkRefl;
       ctx.beginPath();
-      ctx.ellipse(0, reflectH * 0.42, effRx * 0.82, Math.max(2.2, reflectH * 0.55), 0, 0, Math.PI * 2);
+      ctx.ellipse(0, reflectH * 0.44, effRx * 0.88, Math.max(2.4, reflectH * 0.50), 0, 0, Math.PI * 2);
       ctx.fill();
 
-      if (reflectColor) {
-        const em = emissive(reflectColor, L);
-        ctx.fillStyle = rgba(em, reflAlpha * 0.85);
-        ctx.beginPath();
-        ctx.ellipse(0, reflectH * 0.28, effRx * 0.48, Math.max(1.0, effRy * 0.28), 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = rgba(em, reflAlpha * 0.42);
-        ctx.beginPath();
-        ctx.ellipse(0, reflectH * 0.58, effRx * 0.32, Math.max(0.8, effRy * 0.18), 0, 0, Math.PI * 2);
-        ctx.fill();
+      // Primary rim/core vertically-streaked rippled wet-asphalt specular reflection
+      const primaryRefl = emissive(reflectColor || L.rimColor, L);
+      drawWetStreak(
+        ctx,
+        0,
+        0.4,
+        Math.max(5.2, effRx * 1.24),
+        Math.max(6.5, reflectH * 1.12),
+        primaryRefl,
+        reflAlpha * 0.82,
+        L.time,
+        L.reduced
+      );
+
+      // Secondary intense core/optic reflection ribbon shimmering farther down the puddle
+      if (eyeReflectColor) {
+        drawWetStreak(
+          ctx,
+          0,
+          1.2,
+          Math.max(2.8, effRx * 0.56),
+          Math.max(7.5, reflectH * 1.32),
+          emissive(eyeReflectColor, L),
+          reflAlpha * 0.90,
+          L.time + 1.3,
+          L.reduced
+        );
       }
     }
   }
 
-  // 2. Soft perspective-flattened ambient occlusion contact shadow
-  const shGrad = ctx.createRadialGradient(0, -1, effRx * 0.12, 0, -1, effRx * 1.18);
-  shGrad.addColorStop(0, rgba('#04070e', 0.66 * fogFade));
-  shGrad.addColorStop(0.58, rgba('#060b16', 0.36 * fogFade));
-  shGrad.addColorStop(1, 'rgba(4, 7, 14, 0)');
-  ctx.fillStyle = shGrad;
+  // 2. Multi-Layer Perspective Contact Ambient Occlusion (soft penumbra + dense umbra)
+  const penGrad = ctx.createRadialGradient(0, -0.8, effRx * 0.14, 0, -0.8, effRx * 1.28);
+  penGrad.addColorStop(0, rgba('#02040a', 0.74 * fogFade * liftAtten));
+  penGrad.addColorStop(0.48, rgba('#040812', 0.46 * fogFade * liftAtten));
+  penGrad.addColorStop(0.82, rgba('#050914', 0.16 * fogFade * liftAtten));
+  penGrad.addColorStop(1, 'rgba(3, 6, 12, 0)');
+  ctx.fillStyle = penGrad;
   ctx.beginPath();
-  ctx.ellipse(0, -1, effRx * 1.16, effRy * 1.15, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, -0.8, effRx * 1.28, effRy * 1.22, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // 3. Tight dark foot-contact occlusion pools (anchors striding boots firmly to asphalt!)
-  if (feetSpan > 0 && lift < 2) {
-    ctx.fillStyle = rgba('#02040a', 0.56 * fogFade);
+  // Inner dark contact core directly under mass center
+  ctx.fillStyle = rgba('#010308', 0.58 * fogFade * liftAtten);
+  ctx.beginPath();
+  ctx.ellipse(0, -1.0, effRx * 0.68, effRy * 0.62, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 3. Sharp Grounded Foot-Contact Occlusion Anchors
+  if (feetSpan > 0 && lift < 2.2) {
+    ctx.fillStyle = rgba('#010206', 0.72 * fogFade);
     ctx.beginPath();
-    ctx.ellipse(-feetSpan, -1.2 + footOffsetL * 0.35, Math.max(2.2, effRx * 0.28), Math.max(1.1, effRy * 0.34), 0, 0, Math.PI * 2);
-    ctx.ellipse(feetSpan, -1.2 + footOffsetR * 0.35, Math.max(2.2, effRx * 0.28), Math.max(1.1, effRy * 0.34), 0, 0, Math.PI * 2);
+    ctx.ellipse(-feetSpan, -0.8 + footOffsetL * 0.36, Math.max(2.0, effRx * 0.25), Math.max(1.0, effRy * 0.32), 0, 0, Math.PI * 2);
+    ctx.ellipse(feetSpan, -0.8 + footOffsetR * 0.36, Math.max(2.0, effRx * 0.25), Math.max(1.0, effRy * 0.32), 0, 0, Math.PI * 2);
     ctx.fill();
   }
 }
 
 /**
- * Draws a 3D-shaded ellipsoid volume with offset overhead key-light specular,
- * core shadow terminator, warm/cool ambient depth, and crisp Cyberpunk neon rim light.
+ * Painterly 3D shaded volume with offset overhead key-light, deep core shadow,
+ * subtle wet specular sheen, and crisp Cyberpunk neon rim light.
  */
-function shadeOrb(ctx, x, y, rx, ry, rot, hi, mid, dark, L, rimCol = null, rimStrength = 0.62) {
+function shadeOrb(ctx, x, y, rx, ry, rot, hi, mid, dark, L, rimCol = null, rimStrength = 0.58) {
+  const arx = Math.max(0.4, rx);
+  const ary = Math.max(0.4, ry);
   const g = ctx.createRadialGradient(
-    x - rx * 0.32, y - ry * 0.38, Math.max(0.6, Math.min(rx, ry) * 0.1),
-    x + rx * 0.12, y + ry * 0.14, Math.max(rx, ry) * 1.18
+    x - arx * 0.34, y - ary * 0.40, Math.max(0.4, Math.min(arx, ary) * 0.08),
+    x + arx * 0.14, y + ary * 0.18, Math.max(arx, ary) * 1.22
   );
-  g.addColorStop(0, keyTint(hi, L, 0.18));
-  g.addColorStop(0.52, atmo(mid, L, 0.45));
-  g.addColorStop(1, atmo(dark, L, 0.50));
+  g.addColorStop(0, keyTint(hi, L, 0.22));
+  g.addColorStop(0.46, atmo(mid, L, 0.50));
+  g.addColorStop(1, atmo(dark, L, 0.56));
 
   ctx.fillStyle = g;
   ctx.beginPath();
-  ctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+  ctx.ellipse(x, y, arx, ary, rot, 0, Math.PI * 2);
   ctx.fill();
 
-  // Painterly subtle depth edge (not cartoon black outline)
-  ctx.strokeStyle = rgba(atmo('#060912', L, 0.45), 0.44);
-  ctx.lineWidth = 0.7;
+  ctx.strokeStyle = rgba(atmo('#04070e', L, 0.45), 0.48);
+  ctx.lineWidth = 0.65;
   ctx.stroke();
 
   if (rimStrength > 0.02) {
     const rc = emissive(rimCol || L.rimColor, L);
-    ctx.strokeStyle = rgba(rc, rimStrength * (1 - L.fog * 0.3));
-    ctx.lineWidth = Math.max(0.8, Math.min(1.6, rx * 0.09));
+    ctx.strokeStyle = rgba(rc, rimStrength * (1 - L.fog * 0.26));
+    ctx.lineWidth = Math.max(0.7, Math.min(1.45, arx * 0.085));
     ctx.beginPath();
-    ctx.ellipse(x, y, Math.max(0.5, rx - 0.35), Math.max(0.5, ry - 0.35), rot, -Math.PI * 0.78, Math.PI * 0.08);
+    ctx.ellipse(x, y, Math.max(0.3, arx - 0.3), Math.max(0.3, ary - 0.3), rot, -Math.PI * 0.80, Math.PI * 0.10);
     ctx.stroke();
   }
 }
 
 /**
- * Draws an angular, gaunt 3D bio-horror cranium (broad upper brow/temples tapering into a
- * sunken jawline instead of a cute spherical ball head!) with overhead crown sheen & neon rim.
+ * Gritty Weathered Metallic / Ceramic / Obsidian Armor Plate with directional
+ * specular bevel, recessed panel edge, subtle surface battle-scratches, and directional rim.
  */
-function shadeSkull(ctx, x, y, r, lean, hi, mid, dark, L, rimCol = null) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(lean * 0.045);
+function shadePlate(ctx, pathFn, x0, y0, x1, y1, hi, mid, dark, L, rimCol = null, opts = {}) {
+  const g = ctx.createLinearGradient(x0, y0, x1, y1);
+  g.addColorStop(0, keyTint(hi, L, 0.24));
+  g.addColorStop(0.38, atmo(mid, L, 0.46));
+  g.addColorStop(0.84, atmo(dark, L, 0.54));
+  g.addColorStop(1, atmo(lerpColor(dark, '#03050a', 0.45), L, 0.56));
 
-  const g = ctx.createRadialGradient(-r * 0.32, -r * 0.44, r * 0.12, r * 0.1, r * 0.15, r * 1.25);
-  g.addColorStop(0, keyTint(hi, L, 0.22));
-  g.addColorStop(0.52, atmo(mid, L, 0.45));
-  g.addColorStop(1, atmo(dark, L, 0.52));
-
-  // Gaunt anatomical skull silhouette: rounded cranium top -> prominent cheekbones -> tapered jaw!
+  pathFn();
   ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.moveTo(0, -r * 1.04);
-  ctx.bezierCurveTo(r * 0.88, -r * 1.0, r * 1.02, -r * 0.28, r * 0.90, r * 0.24);
-  ctx.lineTo(r * 0.58, r * 0.84);
-  ctx.quadraticCurveTo(0, r * 1.12, -r * 0.58, r * 0.84);
-  ctx.lineTo(-r * 0.90, r * 0.24);
-  ctx.bezierCurveTo(-r * 1.02, -r * 0.28, -r * 0.88, -r * 1.0, 0, -r * 1.04);
-  ctx.closePath();
   ctx.fill();
 
-  // Sunken hollow cheek shadows for gritty undead gauntness
-  ctx.fillStyle = rgba(atmo('#08060e', L, 0.42), 0.38);
-  ctx.beginPath();
-  ctx.ellipse(-r * 0.52, r * 0.44, r * 0.24, r * 0.28, 0.25, 0, Math.PI * 2);
-  ctx.ellipse(r * 0.52, r * 0.44, r * 0.24, r * 0.28, -0.25, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Overhead streetlight sheen across upper cranium crown
-  ctx.fillStyle = rgba(keyTint('#ffffff', L, 0.35), 0.22 * (1 - L.fog * 0.4));
-  ctx.beginPath();
-  ctx.ellipse(-r * 0.22, -r * 0.56, r * 0.44, r * 0.22, -0.28, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Crisp neon rim catching right temple & cheekbone
-  const rc = emissive(rimCol || L.rimColor, L);
-  ctx.strokeStyle = rgba(rc, 0.72 * (1 - L.fog * 0.28));
-  ctx.lineWidth = Math.max(0.85, r * 0.13);
-  ctx.beginPath();
-  ctx.moveTo(-r * 0.15, -r * 1.0);
-  ctx.bezierCurveTo(r * 0.82, -r * 0.94, r * 0.96, -r * 0.24, r * 0.85, r * 0.25);
-  ctx.lineTo(r * 0.58, r * 0.72);
+  ctx.strokeStyle = rgba(atmo('#04070d', L, 0.45), 0.66);
+  ctx.lineWidth = opts.lineWidth || 0.78;
   ctx.stroke();
 
-  ctx.restore();
+  if (rimCol) {
+    const rimGrad = ctx.createLinearGradient(x0, y0, x1, y1);
+    const rc = emissive(rimCol, L);
+    const ra = (opts.rimAlpha ?? 0.58) * (1 - L.fog * 0.24);
+    rimGrad.addColorStop(0, rgba(rc, ra * 0.18));
+    rimGrad.addColorStop(0.45, rgba(rc, ra * 0.92));
+    rimGrad.addColorStop(1, rgba(rc, ra * 0.26));
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = opts.rimWidth || 0.85;
+    ctx.stroke();
+  }
 }
 
 /**
- * Draws a tapered 3D cylindrical limb segment with top specular highlight and lower AO edge.
+ * Articulated tapered 3D limb / muscle / chrome strut with directional cross-lighting,
+ * solid core shading, and crisp subtle neon rim edge (zero hollow wireframe artifact).
  */
 function shadeLimb(ctx, x1, y1, x2, y2, r1, r2, hi, dark, L, rimCol = null) {
   const dx = x2 - x1;
@@ -371,244 +391,329 @@ function shadeLimb(ctx, x1, y1, x2, y2, r1, r2, hi, dark, L, rimCol = null) {
   const len = Math.hypot(dx, dy) || 1;
   const nx = -dy / len;
   const ny = dx / len;
+  const ar1 = Math.max(0.4, r1);
+  const ar2 = Math.max(0.35, r2);
 
+  // Gradient across limb thickness so front-lit cylinder pops solidly off dark tarmac
   const grad = ctx.createLinearGradient(
-    x1 - nx * r1, y1 - ny * r1,
-    x1 + nx * r1, y1 + ny * r1
+    x1 - nx * ar1, y1 - ny * ar1,
+    x1 + nx * ar1, y1 + ny * ar1
   );
-  grad.addColorStop(0, keyTint(hi, L, 0.16));
-  grad.addColorStop(0.55, atmo(lerpColor(hi, dark, 0.48), L, 0.46));
-  grad.addColorStop(1, atmo(dark, L, 0.52));
+  grad.addColorStop(0, keyTint(hi, L, 0.26));
+  grad.addColorStop(0.48, atmo(lerpColor(hi, dark, 0.38), L, 0.46));
+  grad.addColorStop(1, atmo(dark, L, 0.54));
 
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.moveTo(x1 - nx * r1, y1 - ny * r1);
-  ctx.lineTo(x2 - nx * r2, y2 - ny * r2);
-  ctx.arc(x2, y2, r2, Math.atan2(-ny, -nx), Math.atan2(ny, nx), false);
-  ctx.lineTo(x1 + nx * r1, y1 + ny * r1);
-  ctx.arc(x1, y1, r1, Math.atan2(ny, nx), Math.atan2(-ny, -nx), false);
+  ctx.moveTo(x1 - nx * ar1, y1 - ny * ar1);
+  ctx.lineTo(x2 - nx * ar2, y2 - ny * ar2);
+  ctx.arc(x2, y2, ar2, Math.atan2(-ny, -nx), Math.atan2(ny, nx), false);
+  ctx.lineTo(x1 + nx * ar1, y1 + ny * ar1);
+  ctx.arc(x1, y1, ar1, Math.atan2(ny, nx), Math.atan2(-ny, -nx), false);
   ctx.closePath();
   ctx.fill();
 
+  // Subtle dark contact seam on shadow edge
+  ctx.strokeStyle = rgba(atmo('#04070d', L, 0.45), 0.40);
+  ctx.lineWidth = 0.55;
+  ctx.beginPath();
+  ctx.moveTo(x1 + nx * ar1 * 0.9, y1 + ny * ar1 * 0.9);
+  ctx.lineTo(x2 + nx * ar2 * 0.9, y2 + ny * ar2 * 0.9);
+  ctx.stroke();
+
   if (rimCol) {
-    ctx.strokeStyle = rgba(emissive(rimCol, L), 0.44 * (1 - L.fog * 0.3));
-    ctx.lineWidth = 0.78;
+    ctx.strokeStyle = rgba(emissive(rimCol, L), 0.34 * (1 - L.fog * 0.25));
+    ctx.lineWidth = 0.65;
     ctx.beginPath();
-    ctx.moveTo(x1 - nx * r1 * 0.85, y1 - ny * r1 * 0.85);
-    ctx.lineTo(x2 - nx * r2 * 0.85, y2 - ny * r2 * 0.85);
+    ctx.moveTo(x1 - nx * ar1 * 0.88, y1 - ny * ar1 * 0.88);
+    ctx.lineTo(x2 - nx * ar2 * 0.88, y2 - ny * ar2 * 0.88);
     ctx.stroke();
   }
 }
 
 /**
- * Draws a beveled 3D metallic/ceramic armor plate with linear sheen, recessed crease & neon rim.
+ * Gritty Anatomical Gaunt Undead Skull (REALISTIC proportions — narrow temples,
+ * sharp zygomatic cheekbones, hollowed cheeks, hinged skeletal mandible — ZERO cute balls!).
  */
-function shadePlate(ctx, pathFn, x0, y0, x1, y1, hi, mid, dark, L, rimCol = null) {
-  const g = ctx.createLinearGradient(x0, y0, x1, y1);
-  g.addColorStop(0, keyTint(hi, L, 0.22));
-  g.addColorStop(0.46, atmo(mid, L, 0.44));
-  g.addColorStop(1, atmo(dark, L, 0.50));
-  pathFn();
+function shadeSkull3D(ctx, x, y, rx, ry, tilt, hi, mid, dark, L, rimCol = null) {
+  const arx = Math.max(1.5, rx);
+  const ary = Math.max(1.8, ry);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(tilt);
+
+  const g = ctx.createRadialGradient(-arx * 0.32, -ary * 0.42, arx * 0.10, arx * 0.14, ary * 0.18, Math.max(arx, ary) * 1.32);
+  g.addColorStop(0, keyTint(hi, L, 0.24));
+  g.addColorStop(0.46, atmo(mid, L, 0.48));
+  g.addColorStop(0.86, atmo(dark, L, 0.55));
+  g.addColorStop(1, atmo(lerpColor(dark, '#05060c', 0.5), L, 0.58));
+
+  // Sculpted gaunt cranium -> angular brow ridge -> sharp cheekbones -> narrow hinged jaw!
   ctx.fillStyle = g;
-  ctx.fill();
-
-  ctx.strokeStyle = rgba(atmo('#060a14', L, 0.45), 0.54);
-  ctx.lineWidth = 0.8;
-  ctx.stroke();
-
-  if (rimCol) {
-    ctx.strokeStyle = rgba(emissive(rimCol, L), 0.54 * (1 - L.fog * 0.28));
-    ctx.lineWidth = 0.92;
-    ctx.stroke();
-  }
-}
-
-/**
- * Ground-projected elliptical shadow drawn far beneath flying enemies (`layer === 'air'`).
- * Drawn on the ground layer before flying bodies so ground skills visibly pass under them!
- */
-export function drawAirShadow(ctx, enemy, x, y, options = {}) {
-  if (!ctx || !enemy || !isAirEnemy(enemy)) return;
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-  const sc = Number.isFinite(options.scale) && options.scale > 0 ? options.scale : 1;
-  const sz = enemySize(enemy);
-  const rx = Math.max(7, sz.width * 0.36) * sc;
-  const ry = Math.max(3.0, sz.width * 0.13) * sc;
-  const time = Number.isFinite(options.time) ? options.time : 0;
-  const pulse = options.reducedMotion ? 1 : (0.91 + 0.09 * Math.sin(time * 4.5 + seedFrom(enemy)));
-  const fog = clamp01(options.fog ?? 0);
-
-  if (!isRichCtx(ctx)) {
-    ctx.fillStyle = 'rgba(8, 12, 16, 0.45)';
-    ctx.fillRect?.(Math.round(x - rx), Math.round(y - ry), Math.round(rx * 2), Math.round(ry * 2));
-    return;
-  }
-
-  const fade = 1 - fog * 0.45;
-  const rimCol = options.rimColor || '#5ae8ff';
-  ctx.save();
-  const sg = ctx.createRadialGradient(x, y - 1, rx * 0.15, x, y - 1, rx * 1.25 * pulse);
-  sg.addColorStop(0, rgba('#040812', 0.58 * fade));
-  sg.addColorStop(0.65, rgba('#050a16', 0.28 * fade));
-  sg.addColorStop(1, 'rgba(4, 8, 18, 0)');
-  ctx.fillStyle = sg;
   ctx.beginPath();
-  ctx.ellipse(x, y - 1, rx * 1.25 * pulse, ry * 1.25 * pulse, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = rgba(rimCol, 0.36 * fade);
-  ctx.lineWidth = Math.max(0.75, 1.0 * sc);
-  ctx.setLineDash?.([3 * sc, 2.6 * sc]);
-  ctx.beginPath();
-  ctx.ellipse(x, y - 1, rx * pulse, ry * pulse, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash?.([]);
-  ctx.restore();
-}
-
-/** Crisp cyberpunk holo-telemetry airborne badge positioned cleanly off the wingtip. */
-function drawAirWingBadge(ctx, cx, cy, L) {
-  ctx.save();
-  ctx.translate(cx, cy);
-  drawGlow(ctx, 0, 0, 7.2, '#3ce8ff', 0.35 * (1 - L.fog * 0.3));
-  ctx.fillStyle = 'rgba(7, 18, 32, 0.86)';
-  ctx.beginPath();
-  ctx.arc(0, 0, 4.6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = rgba('#5cf0ff', 0.85);
-  ctx.lineWidth = 0.9;
-  ctx.stroke();
-
-  ctx.fillStyle = '#d6fbff';
-  ctx.beginPath();
-  ctx.moveTo(-2.9, 1.4);
-  ctx.quadraticCurveTo(-0.9, -2.8, 3.0, -1.8);
-  ctx.quadraticCurveTo(0.9, 0.2, 1.9, 1.6);
-  ctx.quadraticCurveTo(-0.5, 0.7, -2.9, 1.4);
+  ctx.moveTo(0, -ary * 1.04);
+  ctx.bezierCurveTo(arx * 0.90, -ary * 1.00, arx * 1.05, -ary * 0.42, arx * 0.96, -ary * 0.04);
+  ctx.lineTo(arx * 1.02, ary * 0.16);  // Prominent right cheekbone
+  ctx.lineTo(arx * 0.68, ary * 0.58);  // Hollow sunken cheek taper
+  ctx.lineTo(arx * 0.46, ary * 0.96);  // Angular jawline corner
+  ctx.quadraticCurveTo(0, ary * 1.12, -arx * 0.46, ary * 0.96);
+  ctx.lineTo(-arx * 0.68, ary * 0.58);
+  ctx.lineTo(-arx * 1.02, ary * 0.16); // Prominent left cheekbone
+  ctx.lineTo(-arx * 0.96, -ary * 0.04);
+  ctx.bezierCurveTo(-arx * 1.05, -ary * 0.42, -arx * 0.90, -ary * 1.00, 0, -ary * 1.04);
   ctx.closePath();
   ctx.fill();
+
+  // Heavy furrowed supraorbital brow ridge shadow
+  ctx.fillStyle = rgba(atmo('#05040a', L, 0.42), 0.52);
+  ctx.beginPath();
+  ctx.moveTo(-arx * 0.88, -ary * 0.12);
+  ctx.quadraticCurveTo(0, ary * 0.08, arx * 0.88, -ary * 0.12);
+  ctx.quadraticCurveTo(0, -ary * 0.26, -arx * 0.88, -ary * 0.12);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sunken malnourished cheek hollows + temple indentation
+  ctx.fillStyle = rgba(atmo('#06040b', L, 0.44), 0.48);
+  ctx.beginPath();
+  ctx.ellipse(-arx * 0.58, ary * 0.46, arx * 0.24, ary * 0.28, 0.30, 0, Math.PI * 2);
+  ctx.ellipse(arx * 0.58, ary * 0.46, arx * 0.24, ary * 0.28, -0.30, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Specular wet-skin / bone highlight along brow & left crown
+  ctx.fillStyle = rgba(keyTint('#ffffff', L, 0.35), 0.24 * (1 - L.fog * 0.4));
+  ctx.beginPath();
+  ctx.ellipse(-arx * 0.26, -ary * 0.60, arx * 0.38, ary * 0.18, -0.32, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp neon rim catching right cranium temple & cheekbone edge
+  const rc = emissive(rimCol || L.rimColor, L);
+  ctx.strokeStyle = rgba(rc, 0.78 * (1 - L.fog * 0.24));
+  ctx.lineWidth = Math.max(0.75, arx * 0.16);
+  ctx.beginPath();
+  ctx.moveTo(-arx * 0.08, -ary * 1.00);
+  ctx.bezierCurveTo(arx * 0.86, -ary * 0.94, arx * 1.00, -ary * 0.36, arx * 0.96, ary * 0.14);
+  ctx.lineTo(arx * 0.62, ary * 0.62);
+  ctx.stroke();
+
   ctx.restore();
 }
 
 /**
- * Gritty 3D Bio-Horror Face viewed from the elevated 3/4 rampart angle:
- * - Heavy furrowed brow shadow + sunken eye sockets (NO cartoon white circles!)
- * - Piercing glowing infected pinpoint bio-optics / damaged cyber-eye implant
- * - Recessed snarling shadowed jaw with sharp specular fangs
+ * Gritty Bio-Horror Undead Visage:
+ * - Deep shadowed orbital cavities (NO cartoon white eyeballs!)
+ * - Piercing pinpoint optical-bloom infected eyes (`drawGlowSprite`)
+ * - Shadowed skeletal nasal slit & subtle gritted/snarling dark jaw (NO big cartoon pumpkin mouths!)
  */
-function drawBioFace3D(ctx, hx, hy, r, opts, L) {
-  const eyeColor = emissive(opts.eyeColor || '#ffdf6b', L);
+function drawBioFaceV2(ctx, hx, hy, rx, ry, opts, L) {
+  const eyeColor = emissive(opts.eyeColor || '#ffe258', L);
   const eyeAlt = opts.cyberEye ? emissive(opts.cyberEye, L) : eyeColor;
   const angry = opts.angry !== false;
   const biting = opts.biting === true;
-  const eyeSpread = r * 0.42;
-  const ey = hy + r * 0.10;
+  const eyeSpread = rx * 0.42;
+  const ey = hy + ry * 0.04;
 
-  // Heavy furrowed brow & deep sunken orbital cavities
-  ctx.fillStyle = rgba(atmo('#07050c', L, 0.4), 0.78);
+  // Deep recessed skeletal eye sockets
+  ctx.fillStyle = rgba(atmo('#040308', L, 0.38), 0.88);
   ctx.beginPath();
-  ctx.ellipse(hx - eyeSpread, ey, r * 0.30, r * 0.19, angry ? 0.30 : 0, 0, Math.PI * 2);
-  ctx.ellipse(hx + eyeSpread, ey, r * 0.30, r * 0.19, angry ? -0.30 : 0, 0, Math.PI * 2);
+  ctx.ellipse(hx - eyeSpread, ey, rx * 0.32, ry * 0.18, angry ? 0.26 : 0.06, 0, Math.PI * 2);
+  ctx.ellipse(hx + eyeSpread, ey, rx * 0.32, ry * 0.18, angry ? -0.26 : -0.06, 0, Math.PI * 2);
   ctx.fill();
 
-  // Piercing glowing infected bio-optics
+  // Piercing optical-bloom infected bio-optics
   for (const [side, col] of [[-1, eyeColor], [1, eyeAlt]]) {
     const ex = hx + side * eyeSpread;
-    drawGlow(ctx, ex, ey, r * 0.38, col, 0.68);
+    drawGlow(ctx, ex, ey, Math.max(2.2, rx * 0.62), col, 0.72);
     ctx.fillStyle = col;
     ctx.beginPath();
-    ctx.ellipse(ex, ey, r * 0.19, r * 0.11, side * (angry ? -0.26 : 0), 0, Math.PI * 2);
+    ctx.ellipse(ex, ey, Math.max(0.65, rx * 0.16), Math.max(0.45, ry * 0.095), side * (angry ? -0.24 : 0), 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(ex - side * 0.2, ey - 0.18, Math.max(0.55, r * 0.07), 0, Math.PI * 2);
+    ctx.arc(ex, ey - 0.12, Math.max(0.38, rx * 0.075), 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Hollow nasal cavity shadow
-  ctx.fillStyle = rgba(atmo('#0d0810', L, 0.4), 0.52);
+  // Sharp shadowed skeletal nasal bridge / cavity
+  ctx.fillStyle = rgba(atmo('#09050c', L, 0.38), 0.70);
   ctx.beginPath();
-  ctx.moveTo(hx - r * 0.12, ey + r * 0.22);
-  ctx.lineTo(hx + r * 0.12, ey + r * 0.22);
-  ctx.lineTo(hx, ey + r * 0.40);
+  ctx.moveTo(hx - rx * 0.11, ey + ry * 0.24);
+  ctx.lineTo(hx + rx * 0.11, ey + ry * 0.24);
+  ctx.lineTo(hx, ey + ry * 0.44);
   ctx.closePath();
   ctx.fill();
 
-  // Recessed snarling jaw & sharp jagged teeth
+  // Gritty shadowed snarling mandible (recessed blood-stained slit & tiny jagged bone-teeth, NOT toy triangles!)
   if (opts.noMouth !== true) {
-    const my = hy + r * 0.58;
-    const mw = r * (biting ? 0.66 : 0.48);
-    const mh = r * (biting ? 0.34 : 0.18);
-    const mg = ctx.createRadialGradient(hx, my, 0.4, hx, my, mw);
-    mg.addColorStop(0, '#120308');
-    mg.addColorStop(0.7, '#340b14');
-    mg.addColorStop(1, '#1a050b');
-    ctx.fillStyle = mg;
+    const my = hy + ry * 0.64;
+    const mw = rx * (biting ? 0.56 : 0.40);
+    const mh = ry * (biting ? 0.26 : 0.12);
+    ctx.fillStyle = '#140308';
     ctx.beginPath();
-    ctx.ellipse(hx, my, mw, mh, 0, 0, Math.PI * 2);
+    ctx.moveTo(hx - mw, my - mh * 0.25);
+    ctx.quadraticCurveTo(hx, my - mh * 1.05, hx + mw, my - mh * 0.25);
+    ctx.quadraticCurveTo(hx, my + mh * 1.15, hx - mw, my - mh * 0.25);
+    ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = atmo('#ece2c6', L, 0.35);
-    const teeth = biting ? 4 : 3;
-    for (let i = 0; i < teeth; i++) {
-      const tx = hx - mw * 0.62 + (mw * 1.24 * i) / Math.max(1, teeth - 1);
+    // Subtle dried blood / dark ichor stain under lower lip
+    if (L.fog < 0.65) {
+      ctx.fillStyle = rgba('#3e0812', 0.64 * (1 - L.fog * 0.5));
       ctx.beginPath();
-      ctx.moveTo(tx - 0.8, my - mh * 0.8);
-      ctx.lineTo(tx + 0.8, my - mh * 0.8);
-      ctx.lineTo(tx, my - mh * 0.8 + Math.max(1.4, mh * 1.1));
-      ctx.closePath();
+      ctx.ellipse(hx, my + mh * 0.75, mw * 0.55, Math.max(0.5, mh * 0.55), 0, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Fine serrated bone-ivory teeth glints
+    ctx.fillStyle = atmo('#d8ceb2', L, 0.35);
+    const count = biting ? 4 : 3;
+    for (let i = 0; i < count; i++) {
+      const u = count === 1 ? 0 : -0.64 + (1.28 * i) / (count - 1);
+      const tx = hx + u * mw;
+      ctx.fillRect(tx - 0.38, my - mh * 0.62, 0.72, Math.max(0.75, mh * 0.92));
     }
   }
 
+  // Sub-dermal glowing bio-veins or cyber-scar lines
   if (opts.veinColor) {
-    ctx.strokeStyle = rgba(emissive(opts.veinColor, L), 0.68);
-    ctx.lineWidth = 0.78;
+    ctx.strokeStyle = rgba(emissive(opts.veinColor, L), 0.70);
+    ctx.lineWidth = 0.62;
     ctx.beginPath();
-    ctx.moveTo(hx - r * 0.72, hy - r * 0.22); ctx.lineTo(hx - r * 0.50, hy + r * 0.08);
-    ctx.moveTo(hx + r * 0.72, hy - r * 0.18); ctx.lineTo(hx + r * 0.52, hy + r * 0.12);
+    ctx.moveTo(hx - rx * 0.76, hy - ry * 0.24);
+    ctx.lineTo(hx - rx * 0.52, hy + ry * 0.08);
+    ctx.moveTo(hx + rx * 0.76, hy - ry * 0.18);
+    ctx.lineTo(hx + rx * 0.54, hy + ry * 0.14);
     ctx.stroke();
   }
 }
 
+/** Draws splayed gaunt skeletal / cyber-clawed fingers at the end of a forearm (NO round ball hands!). */
+function drawClawHand(ctx, hx, hy, side, len, col, isCyber, L, rimCol) {
+  ctx.strokeStyle = isCyber ? keyTint('#c4d8e8', L, 0.25) : atmo(col, L, 0.45);
+  ctx.lineWidth = 0.92;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (let f = -1; f <= 1; f++) {
+    const spread = (f * 0.46 + side * 0.14) * len;
+    const tipY = hy + len * (f === 0 ? 1.15 : 0.92);
+    ctx.moveTo(hx + f * 0.55, hy);
+    ctx.quadraticCurveTo(hx + spread * 0.55, hy + len * 0.55, hx + spread, tipY);
+  }
+  ctx.stroke();
+
+  if (isCyber && rimCol) {
+    ctx.fillStyle = emissive(rimCol, L);
+    ctx.beginPath();
+    ctx.arc(hx, hy, 0.85, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 /**
- * Gritty Articulated 3/4-Elevated 3D Humanoid Rig.
- * Proportioned for menacing Cyberpunk bio-horror silhouettes: broad hunched traps &
- * shoulders, tattered angular jackets/vests, striding armored legs, reaching skeletal/cyber
- * claw arms, gaunt angular skull (`shadeSkull`), neon rim light, and wet-asphalt reflection.
+ * Draws realistic tattered cloth fold highlights, dried blood/ichor grime streaks,
+ * or exposed ribcage shadows across a humanoid torso.
  */
-function drawHumanoid3D(ctx, cfg, L) {
+function drawTorsoDetailV2(ctx, topW, botW, ty, torsoH, opts, L) {
+  if (L.fog > 0.72) return;
+  const detAlpha = 1 - L.fog * 0.75;
+
+  // Exposed skeletal sternum / collarbone V-shadow
+  if (opts.exposedRibs) {
+    ctx.fillStyle = rgba(atmo('#180a10', L, 0.4), 0.75 * detAlpha);
+    ctx.beginPath();
+    ctx.moveTo(-topW * 0.34, ty + 1.2);
+    ctx.lineTo(topW * 0.34, ty + 1.2);
+    ctx.lineTo(botW * 0.22, ty + torsoH * 0.68);
+    ctx.lineTo(-botW * 0.22, ty + torsoH * 0.68);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = rgba(atmo('#c8bda0', L, 0.42), 0.68 * detAlpha);
+    ctx.lineWidth = 0.85;
+    for (let k = 0; k < 3; k++) {
+      const ry = ty + 3.0 + k * 2.1;
+      const rw = topW * (0.28 - k * 0.04);
+      ctx.beginPath();
+      ctx.moveTo(-rw, ry);
+      ctx.quadraticCurveTo(0, ry + 0.85, rw, ry);
+      ctx.stroke();
+    }
+  }
+
+  // Wet jacket specular cloth fold ridges catching overhead streetlamp
+  ctx.strokeStyle = rgba(keyTint('#ffffff', L, 0.4), 0.16 * detAlpha);
+  ctx.lineWidth = 0.75;
+  ctx.beginPath();
+  ctx.moveTo(-topW * 0.62, ty + 2.2);
+  ctx.quadraticCurveTo(-topW * 0.42, ty + torsoH * 0.48, -botW * 0.58, ty + torsoH * 0.86);
+  ctx.moveTo(topW * 0.52, ty + 2.0);
+  ctx.quadraticCurveTo(topW * 0.34, ty + torsoH * 0.45, botW * 0.46, ty + torsoH * 0.84);
+  ctx.stroke();
+
+  // Dried dark blood / bio-ichor chest grime
+  if (opts.bloodStain !== false) {
+    ctx.fillStyle = rgba('#3a0810', 0.56 * detAlpha);
+    ctx.beginPath();
+    ctx.moveTo(-botW * 0.35, ty + torsoH * 0.34);
+    ctx.lineTo(botW * 0.18, ty + torsoH * 0.44);
+    ctx.lineTo(botW * 0.06, ty + torsoH * 0.88);
+    ctx.lineTo(-botW * 0.48, ty + torsoH * 0.72);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+/**
+ * Gritty v2 Articulated 3/4-Elevated Bio-Horror Humanoid Rig.
+ * Realistic ~1:4.5 adult undead proportions:
+ * - Long striding articulated legs with knees, tattered trousers & heavy boots
+ * - Broad hunched V-tapered shoulders & prominent traps behind neck
+ * - Asymmetrical reaching/clawing articulated arms with exposed chrome cyberware
+ * - Small gaunt anatomical skull (`shadeSkull3D`) + optical-bloom eye sockets
+ * - Wet-asphalt vertical neon reflection streaks (`drawWetStreak`)
+ */
+function drawHumanoidV2(ctx, cfg, L) {
   const {
     stride, bob, lean, attacking,
     skinHi, skinMid, skinDark,
     coatHi, coatMid, coatDark,
     pantsHi, pantsDark,
-    bootColor = '#161b26',
+    bootColor = '#141822',
     tieColor = null,
     vestAccent = null,
     rimColor = null,
     reflectColor = null,
     cyberArmSide = 0,
+    cyberLegSide = 0,
     cyberEye = null,
     veinColor = null,
-    headR = 6.0, torsoW = 14.2, torsoH = 12.2, armLen = 11.0, legH = 9.2,
-    eyeColor = '#ffe46c', angry = true,
+    exposedRibs = false,
+    bloodStain = true,
+    // Realistic adult undead proportions (~1:4.5 head-to-body ratio!)
+    headRx = 3.5, headRy = 4.2,
+    shoulderW = 13.6, waistW = 7.4, torsoH = 12.2,
+    armLen = 12.4, legH = 12.4,
+    hunchY = 1.6,
+    eyeColor = '#ffe258', angry = true,
     hatFn = null, propBackFn = null, propFrontFn = null,
     headOffsetY = 0, skipShadow = false, noMouth = false,
+    hideHead = false,
   } = cfg;
 
   const rim = rimColor || L.rimColor;
   const strideSin = Math.sin(stride);
-  const footL = strideSin * 3.2;
-  const footR = -strideSin * 3.2;
-  const lunge = attacking ? Math.abs(Math.sin(stride * 2.1)) : 0;
-  const biteSwing = attacking ? Math.sin(stride * 2.1) * 4.0 : 0;
+  const strideCos = Math.cos(stride);
+  const footL = strideSin * 3.8;
+  const footR = -strideSin * 3.8;
+  const lunge = attacking ? Math.abs(Math.sin(stride * 2.2)) : 0;
+  const slashSwing = attacking ? Math.sin(stride * 2.2) * 4.2 : 0;
 
   if (!skipShadow) {
-    drawGroundBase(ctx, torsoW * 0.76, 4.4, L, {
+    drawGroundBase(ctx, shoulderW * 0.68, 4.0, L, {
       reflectColor: reflectColor || rim,
-      reflectH: 10.5,
-      feetSpan: torsoW * 0.27,
+      eyeReflectColor: eyeColor,
+      reflectH: 13.0,
+      feetSpan: waistW * 0.44,
       footOffsetL: footL,
       footOffsetR: footR,
     });
@@ -616,735 +721,1120 @@ function drawHumanoid3D(ctx, cfg, L) {
 
   if (propBackFn) propBackFn();
 
-  // 1. Foreshortened 3D Striding Legs (draw trailing leg behind advancing leg!)
+  // 1. Long Articulated Striding Legs (trailing leg occluded behind advancing leg!)
   const legOrder = footL < footR
     ? [[-1, footL], [1, footR]]
     : [[1, footR], [-1, footL]];
 
   for (const [side, fy] of legOrder) {
-    const hipX = side * (torsoW * 0.24);
-    const hipY = -legH - 1.5;
-    const kneeX = hipX + side * 0.7 + lean * 0.14;
-    const kneeY = -legH * 0.52 + fy * 0.22;
-    const footX = hipX + side * 1.0 + lean * 0.24;
-    const footY = -1.6 + fy * 0.45;
     const isBack = fy < 0;
-    const lHi = isBack ? lerpColor(pantsHi, '#070a12', 0.34) : pantsHi;
-    const lDark = isBack ? lerpColor(pantsDark, '#04060c', 0.36) : pantsDark;
+    const isCyberLeg = cyberLegSide === side;
+    const hipX = side * (waistW * 0.36);
+    const hipY = -legH - 0.8;
+    // Pronounced zombie shambling knee bend!
+    const kneeLift = Math.max(0, -fy * 0.25);
+    const kneeX = hipX + side * 1.15 + lean * 0.20 + (isBack ? -side * 0.3 : side * 0.4);
+    const kneeY = -legH * 0.54 + fy * 0.18 - kneeLift;
+    const ankleX = hipX + side * 1.25 + lean * 0.26;
+    const ankleY = -2.2 + fy * 0.46;
 
-    shadeLimb(ctx, hipX, hipY, kneeX, kneeY, 2.7, 2.25, lHi, lDark, L, isBack ? null : rim);
-    shadeLimb(ctx, kneeX, kneeY, footX, footY - 1.4, 2.2, 1.85, lHi, lDark, L, isBack ? null : rim);
+    // Guarantee legible 3D volume contrast even on dark urban tactical pants
+    const litPantsHi = lerpColor(pantsHi, '#5e6f88', 0.22);
+    const litPantsDark = lerpColor(pantsDark, '#1a2232', 0.26);
+    const lHi = isCyberLeg
+      ? (isBack ? '#72869a' : '#c4d8e8')
+      : (isBack ? lerpColor(litPantsHi, '#0d121e', 0.28) : litPantsHi);
+    const lDark = isCyberLeg
+      ? '#202a38'
+      : (isBack ? lerpColor(litPantsDark, '#080c14', 0.30) : litPantsDark);
 
-    // Tactical knee-pad gleam on advancing leg
+    // Sculpted Thigh -> Knee -> Shin
+    shadeLimb(ctx, hipX, hipY, kneeX, kneeY, 2.55, 2.0, lHi, lDark, L, isBack ? null : rim);
+    shadeLimb(ctx, kneeX, kneeY, ankleX, ankleY, 1.9, 1.48, lHi, lDark, L, isBack ? null : rim);
+
+    // Knee pad / torn pant specular highlight or chrome piston knee
     if (!isBack) {
-      ctx.fillStyle = rgba(keyTint(lHi, L, 0.35), 0.72);
-      ctx.beginPath(); ctx.ellipse(kneeX, kneeY, 1.8, 1.2, 0, 0, Math.PI * 2); ctx.fill();
+      if (isCyberLeg) {
+        ctx.fillStyle = emissive(rim, L);
+        ctx.beginPath(); ctx.arc(kneeX, kneeY, 1.05, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = rgba(keyTint(lHi, L, 0.42), 0.78);
+        ctx.beginPath(); ctx.ellipse(kneeX, kneeY, 1.55, 1.0, side * 0.18, 0, Math.PI * 2); ctx.fill();
+      }
     }
 
-    // Heavy street/combat boot with top toe highlight
-    shadeOrb(ctx, footX + side * 0.5, footY, 3.1, 1.85, side * 0.16,
-      lerpColor(bootColor, '#5e6f88', 0.4), bootColor, '#080b12', L, isBack ? null : rim, isBack ? 0 : 0.38);
+    // Solid beveled combat boot with distinct toe cap highlight (NO full-box neon wireframe!)
+    const bx = ankleX + side * 0.45;
+    const by = ankleY + 1.05;
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(bx - 1.8, by - 1.3);
+      ctx.lineTo(bx + 1.8, by - 1.3);
+      ctx.lineTo(bx + 2.4 + side * 0.5, by + 0.9);
+      ctx.lineTo(bx - 2.2 + side * 0.2, by + 1.15);
+      ctx.closePath();
+    }, bx - 2, by - 1.3, bx + 2.5, by + 1.2,
+      lerpColor(bootColor, '#6e829c', isBack ? 0.28 : 0.56),
+      lerpColor(bootColor, '#2e3848', isBack ? 0.24 : 0.42),
+      '#0b0f18', L, null);
+
+    // Subtle top toe-cap wet streetlamp glint on advancing boot
+    if (!isBack) {
+      ctx.strokeStyle = rgba(keyTint('#c8dcf0', L, 0.3), 0.42 * (1 - L.fog * 0.35));
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.moveTo(bx - 1.2, by - 0.6); ctx.lineTo(bx + 1.5 + side * 0.3, by - 0.3);
+      ctx.stroke();
+    }
   }
 
-  // 2. Forward-Leaning Hunched Torso, Broad Traps, Reaching Arms & Sculpted Skull
+  // 2. Forward-Leaning Predatory Torso, Hunched Traps, Asymmetrical Claw Arms & Gaunt Skull
   ctx.save();
-  ctx.translate(lean, bob + lunge * 1.5);
+  ctx.translate(lean, bob + lunge * 1.8);
 
-  const ty = -legH - torsoH + 1.4;
-  const topW = torsoW * 0.58;
-  const botW = torsoW * 0.39;
+  const ty = -legH - torsoH + 0.6;
+  const topW = shoulderW * 0.50;
+  const botW = waistW * 0.50;
 
-  // Waist / belt ambient occlusion
-  ctx.fillStyle = rgba(atmo('#050810', L, 0.4), 0.68);
+  // Pelvis / tattered belt ambient occlusion
+  ctx.fillStyle = rgba(atmo('#04060c', L, 0.42), 0.78);
   ctx.beginPath();
-  ctx.ellipse(0, ty + torsoH - 0.5, botW * 1.1, 2.4, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, ty + torsoH - 0.3, botW * 1.18, 2.0, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Broad hunched upper-back/traps mound visible behind skull (sells elevated 3/4 view!)
-  shadeOrb(ctx, 0, ty + 1.4, topW * 0.96, 4.4, 0, coatHi, coatMid, coatDark, L, rim, 0.52);
+  // Trailing arm drawn behind torso for 3D depth separation when striding asymmetrically
+  const drawArticulatedArm = (side) => {
+    const isCyber = cyberArmSide === side;
+    const shX = side * (topW + 0.2);
+    const shY = ty + 2.0;
+    const asym = side < 0 ? 0.88 : 1.08;
+    const reachY = attacking
+      ? armLen * 0.95 + slashSwing * side * 0.55
+      : armLen * 0.76 * asym + Math.sin(stride + side * 1.45) * 2.4;
+    // Predatory inward-reaching clawing elbows & forearms
+    const elbowX = shX + side * (attacking ? 2.4 : 2.1) + strideCos * side * 0.4;
+    const elbowY = shY + reachY * 0.46;
+    const wristX = shX + side * (attacking ? 0.5 : 1.5);
+    const wristY = shY + reachY;
 
-  // Tapered angular street/tactical torso coat with ragged asymmetric hem
+    // Armpit ambient occlusion
+    ctx.fillStyle = rgba('#03050a', 0.56);
+    ctx.beginPath(); ctx.arc(shX - side * 0.7, shY + 1.1, 2.0, 0, Math.PI * 2); ctx.fill();
+
+    // Deltoid shoulder + Upper Arm
+    shadeLimb(ctx, shX, shY, elbowX, elbowY, 2.05, 1.45,
+      isCyber ? '#9bb2c4' : coatHi, isCyber ? '#1d2634' : coatDark, L, side > 0 ? rim : null);
+
+    // Forearm (exposed bare necrotic arm or gleaming chrome cyber-strut!)
+    shadeLimb(ctx, elbowX, elbowY, wristX, wristY, 1.40, 1.02,
+      isCyber ? '#d0e2f0' : skinHi, isCyber ? '#253244' : skinDark, L, isCyber || side > 0 ? rim : null);
+
+    if (isCyber) {
+      // Glowing cyberware actuator joint + frayed sparking wire loop
+      drawGlow(ctx, elbowX, elbowY, 2.8, rim, 0.55);
+      ctx.fillStyle = emissive(rim, L);
+      ctx.beginPath(); ctx.arc(elbowX, elbowY, 0.92, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = rgba(emissive('#ff6448', L), 0.72);
+      ctx.lineWidth = 0.65;
+      ctx.beginPath();
+      ctx.moveTo(elbowX, elbowY);
+      ctx.quadraticCurveTo(elbowX + side * 2.2, elbowY + 2.4, wristX + side * 0.6, wristY - 1.2);
+      ctx.stroke();
+    }
+
+    // Splayed skeletal / cyber claw fingers reaching forward
+    drawClawHand(ctx, wristX, wristY, side, attacking ? 3.4 : 2.5,
+      isCyber ? '#d8eefc' : skinHi, isCyber, L, rim);
+  };
+
+  // Draw left arm slightly behind shoulder, torso in middle, right reaching arm forward
+  drawArticulatedArm(-1);
+
+  // Broad hunched upper-back/traps mound curving ominously behind the neck
+  shadeOrb(ctx, 0, ty + 0.6 - hunchY * 0.35, topW * 0.94, 3.6 + hunchY * 0.3, 0,
+    coatHi, coatMid, coatDark, L, rim, 0.56);
+
+  // Tapered V-shaped ragged cyber-streetwear torso jacket with jagged asymmetric torn hem!
   const torsoGrad = ctx.createLinearGradient(-topW, ty - 2, topW, ty + torsoH);
-  torsoGrad.addColorStop(0, keyTint(coatHi, L, 0.22));
-  torsoGrad.addColorStop(0.48, atmo(coatMid, L, 0.45));
-  torsoGrad.addColorStop(1, atmo(coatDark, L, 0.52));
+  torsoGrad.addColorStop(0, keyTint(coatHi, L, 0.24));
+  torsoGrad.addColorStop(0.46, atmo(coatMid, L, 0.48));
+  torsoGrad.addColorStop(1, atmo(coatDark, L, 0.56));
 
   ctx.fillStyle = torsoGrad;
   ctx.beginPath();
-  ctx.moveTo(-topW, ty + 1.8);
-  ctx.lineTo(-topW * 0.5, ty - 1.6);
-  ctx.lineTo(topW * 0.5, ty - 1.6);
-  ctx.lineTo(topW, ty + 1.8);
-  ctx.lineTo(botW + 0.6, ty + torsoH - 0.8);
-  ctx.lineTo(botW * 0.35, ty + torsoH + 1.2);
-  ctx.lineTo(-botW * 0.25, ty + torsoH - 0.5);
-  ctx.lineTo(-botW - 0.5, ty + torsoH + 0.8);
+  ctx.moveTo(-topW, ty + 1.6);
+  ctx.lineTo(-topW * 0.52, ty - 1.4);
+  ctx.lineTo(topW * 0.52, ty - 1.4);
+  ctx.lineTo(topW, ty + 1.6);
+  ctx.lineTo(botW + 1.2, ty + torsoH - 0.6);
+  // Ragged shredded coat hem points
+  ctx.lineTo(botW * 0.45, ty + torsoH + 2.0);
+  ctx.lineTo(0.4, ty + torsoH - 0.4);
+  ctx.lineTo(-botW * 0.42, ty + torsoH + 1.6);
+  ctx.lineTo(-botW - 1.1, ty + torsoH - 0.2);
   ctx.closePath();
   ctx.fill();
 
-  // High collar lapels & jacket fold shading
-  ctx.strokeStyle = rgba(atmo('#050810', L, 0.4), 0.48);
-  ctx.lineWidth = 0.9;
+  // Coat lapels, cloth fold shading, dried blood grime & optional exposed ribcage
+  ctx.strokeStyle = rgba(atmo('#04060c', L, 0.42), 0.60);
+  ctx.lineWidth = 0.85;
   ctx.beginPath();
-  ctx.moveTo(-topW * 0.55, ty + 1.2); ctx.lineTo(-botW * 0.32, ty + torsoH - 0.8);
-  ctx.moveTo(topW * 0.55, ty + 1.2); ctx.lineTo(botW * 0.32, ty + torsoH - 0.8);
+  ctx.moveTo(-topW * 0.48, ty + 0.4); ctx.lineTo(-botW * 0.28, ty + torsoH - 0.8);
+  ctx.moveTo(topW * 0.48, ty + 0.4); ctx.lineTo(botW * 0.28, ty + torsoH - 0.8);
   ctx.stroke();
 
-  // Crisp Cyberpunk neon rim along upper right shoulder & coat flank
-  ctx.strokeStyle = rgba(emissive(rim, L), 0.68 * (1 - L.fog * 0.28));
-  ctx.lineWidth = 1.1;
+  drawTorsoDetailV2(ctx, topW, botW, ty, torsoH, { exposedRibs, bloodStain }, L);
+
+  // Razor Cyberpunk neon rim tracing right collar, shoulder & coat edge
+  ctx.strokeStyle = rgba(emissive(rim, L), 0.74 * (1 - L.fog * 0.24));
+  ctx.lineWidth = 1.05;
   ctx.beginPath();
-  ctx.moveTo(-topW * 0.2, ty - 1.4);
-  ctx.lineTo(topW * 0.5, ty - 1.4);
-  ctx.lineTo(topW, ty + 2.0);
-  ctx.lineTo(botW + 0.5, ty + torsoH * 0.74);
+  ctx.moveTo(-topW * 0.15, ty - 1.3);
+  ctx.lineTo(topW * 0.52, ty - 1.3);
+  ctx.lineTo(topW, ty + 1.7);
+  ctx.lineTo(botW + 1.1, ty + torsoH * 0.78);
   ctx.stroke();
 
   if (vestAccent) {
-    ctx.strokeStyle = rgba(emissive(vestAccent, L), 0.82);
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = rgba(emissive(vestAccent, L), 0.88);
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.moveTo(-topW * 0.54, ty + 3.2); ctx.lineTo(topW * 0.54, ty + 3.2);
     ctx.stroke();
   }
   if (tieColor) {
-    ctx.fillStyle = atmo('#d0cdc0', L, 0.45);
+    ctx.fillStyle = atmo('#bab6a6', L, 0.45);
     ctx.beginPath();
-    ctx.moveTo(-2.4, ty + 1.6); ctx.lineTo(2.4, ty + 1.6); ctx.lineTo(0, ty + 5.8); ctx.closePath();
+    ctx.moveTo(-2.1, ty + 1.2); ctx.lineTo(2.1, ty + 1.2); ctx.lineTo(0, ty + 5.0); ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = atmo(tieColor, L, 0.4);
+    ctx.fillStyle = atmo(tieColor, L, 0.42);
     ctx.beginPath();
-    ctx.moveTo(-1.0, ty + 2.2); ctx.lineTo(1.0, ty + 2.2);
-    ctx.lineTo(1.4, ty + 8.8); ctx.lineTo(0, ty + 10.6); ctx.lineTo(-1.4, ty + 8.8);
+    ctx.moveTo(-0.85, ty + 1.8); ctx.lineTo(0.85, ty + 1.8);
+    ctx.lineTo(1.25, ty + 8.6); ctx.lineTo(0, ty + 10.6); ctx.lineTo(-1.1, ty + 8.4);
     ctx.closePath();
     ctx.fill();
   }
 
-  // 3. Articulated Reaching / Clawing Arms
-  for (const side of [-1, 1]) {
-    const shX = side * (topW + 0.5);
-    const shY = ty + 2.4;
-    const reachY = attacking
-      ? armLen * 0.94 + biteSwing * side * 0.65
-      : armLen * 0.78 + Math.sin(stride + side * 1.3) * 2.3;
-    const elbowX = shX + side * (attacking ? 2.5 : 1.8);
-    const elbowY = shY + reachY * 0.46;
-    const handX = shX + side * (attacking ? 0.4 : 2.1);
-    const handY = shY + reachY;
-    const isCyber = cyberArmSide === side;
+  drawArticulatedArm(1);
 
-    ctx.fillStyle = rgba('#04060c', 0.48);
-    ctx.beginPath(); ctx.arc(shX - side * 0.8, shY + 1.2, 2.4, 0, Math.PI * 2); ctx.fill();
-
-    shadeLimb(ctx, shX, shY, elbowX, elbowY, 2.35, 1.85,
-      isCyber ? '#9bb2c2' : coatHi, isCyber ? '#283342' : coatDark, L, side > 0 ? rim : null);
-
-    shadeLimb(ctx, elbowX, elbowY, handX, handY, 1.8, 1.4,
-      isCyber ? '#c8dae8' : skinHi, isCyber ? '#2e3c4e' : skinDark, L, isCyber ? rim : null);
-
-    if (isCyber) {
-      ctx.fillStyle = emissive(rim, L);
-      ctx.beginPath(); ctx.arc(elbowX, elbowY, 1.15, 0, Math.PI * 2); ctx.fill();
-    }
-
-    shadeOrb(ctx, handX, handY + 0.8, 2.1, 1.9, side * 0.2,
-      isCyber ? '#e2eef6' : skinHi, isCyber ? '#768c9e' : skinMid, isCyber ? '#222d3a' : skinDark, L, rim, 0.38);
-
-    if (attacking) {
-      ctx.strokeStyle = rgba(isCyber ? '#d8f8ff' : '#e8e0c8', 0.82);
-      ctx.lineWidth = 0.85;
-      ctx.beginPath();
-      ctx.moveTo(handX - 1.2, handY + 1.9); ctx.lineTo(handX - 1.7, handY + 4.6);
-      ctx.moveTo(handX + 0.2, handY + 2.1); ctx.lineTo(handX + 0.2, handY + 5.0);
-      ctx.moveTo(handX + 1.4, handY + 1.9); ctx.lineTo(handX + 1.9, handY + 4.4);
-      ctx.stroke();
-    }
-  }
-
-  // 4. Deep Ambient Occlusion Cast by Chin onto Upper Chest
-  const hy = ty - headR * 0.50 + headOffsetY + lunge * 1.4;
-  ctx.fillStyle = rgba(atmo('#04070e', L, 0.4), 0.62);
+  // 3. Sinewy Neck Tendons + Chin Ambient Occlusion Cast onto Upper Chest
+  const hy = ty - headRy * 0.72 + headOffsetY + lunge * 1.3;
+  ctx.fillStyle = rgba(atmo('#03050a', L, 0.42), 0.72);
   ctx.beginPath();
-  ctx.ellipse(0, hy + headR * 0.92, headR * 0.82, headR * 0.36, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, hy + headRy * 0.94, headRx * 0.92, headRy * 0.34, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // 5. Elevated 3/4 Gaunt Sculpted Bio-Horror Skull
-  shadeSkull(ctx, 0, hy, headR, lean, skinHi, skinMid, skinDark, L, rim);
+  // Exposed dark neck/collarbone tendons connecting hunched traps to jaw
+  shadeLimb(ctx, -1.2, ty + 1.6, -0.7, hy + headRy * 0.62, 1.0, 0.75, skinMid, skinDark, L);
+  shadeLimb(ctx, 1.2, ty + 1.6, 0.7, hy + headRy * 0.62, 1.0, 0.75, skinMid, skinDark, L);
 
-  drawBioFace3D(ctx, 0, hy, headR, {
-    eyeColor, cyberEye, angry, biting: attacking, veinColor, noMouth,
-  }, L);
+  // 4. Gaunt Sculpted Realistic Bio-Horror Skull (small ~1:4.5 head ratio!)
+  if (!hideHead) {
+    shadeSkull3D(ctx, 0, hy, headRx, headRy, lean * 0.06, skinHi, skinMid, skinDark, L, rim);
+    drawBioFaceV2(ctx, 0, hy, headRx, headRy, {
+      eyeColor, cyberEye, angry, biting: attacking, veinColor, noMouth,
+    }, L);
+  }
 
-  if (hatFn) hatFn(0, hy, headR);
-  if (propFrontFn) propFrontFn(ty, hy, headR);
+  if (hatFn) hatFn(0, hy, headRx, headRy);
+  if (propFrontFn) propFrontFn(ty, hy, headRx, headRy);
 
   ctx.restore();
 }
 
 // =========================================================================
-// 18 ICONIC REGULAR ZOMBIES + mini_rusher (CYBERPUNK 2077 × GTA 6 3D ART)
+// 18 ICONIC REGULAR ZOMBIES + mini_rusher (v2 GRITTY BIO-HORROR REALISM)
 // =========================================================================
 
-// 1. Walker (Night-City Street Drifter — torn corporate jacket, red tie, chrome forearm)
+// 1. Walker (Night-City Corporate Drifter Corpse — gaunt skull, exposed ribs, shredded suit, chrome forearm)
 function drawWalker(ctx, t, attacking, _enemy, L) {
-  const stride = t * 5.2;
-  drawHumanoid3D(ctx, {
-    stride, bob: Math.abs(Math.sin(stride)) * -1.7, lean: Math.sin(stride) * 1.2, attacking,
-    skinHi: '#9ac07e', skinMid: '#648b52', skinDark: '#2a3e28',
-    coatHi: '#625654', coatMid: '#3a3338', coatDark: '#19161e',
-    pantsHi: '#3d4c64', pantsDark: '#161e2c',
-    tieColor: '#d8303b', cyberArmSide: 1, eyeColor: '#ffe36e', cyberEye: '#46f0ff',
-    veinColor: '#58c47a', reflectColor: L.rimColor,
-    headR: 6.1, torsoW: 13.8, torsoH: 11.8, armLen: 10.6, legH: 8.8,
-    hatFn: (hx, hy, r) => {
-      ctx.strokeStyle = atmo('#1a1720', L, 0.45);
-      ctx.lineWidth = 1.5;
-      ctx.lineCap = 'round';
+  const stride = t * 5.0;
+  drawHumanoidV2(ctx, {
+    stride, bob: Math.abs(Math.sin(stride)) * -1.4, lean: Math.sin(stride) * 1.15, attacking,
+    skinHi: '#8fb478', skinMid: '#55744a', skinDark: '#202e20',
+    coatHi: '#564c50', coatMid: '#302a32', coatDark: '#121018',
+    pantsHi: '#344056', pantsDark: '#111622',
+    tieColor: '#b82230', cyberArmSide: 1, exposedRibs: true,
+    eyeColor: '#ffe052', cyberEye: '#46f2ff', veinColor: '#52c474',
+    reflectColor: L.rimColor,
+    headRx: 3.5, headRy: 4.1, shoulderW: 13.8, waistW: 7.2, torsoH: 12.2, armLen: 12.4, legH: 12.6,
+    hatFn: (hx, hy, rx, ry) => {
+      // Matted ragged hair tufts & exposed temple neural socket with cyan glint
+      ctx.strokeStyle = atmo('#141218', L, 0.45);
+      ctx.lineWidth = 1.15;
       ctx.beginPath();
-      ctx.moveTo(hx - 2.8, hy - r * 0.82); ctx.quadraticCurveTo(hx - 4.2, hy - r - 2.4, hx - 1.4, hy - r - 1.6);
-      ctx.moveTo(hx + 0.6, hy - r * 0.88); ctx.quadraticCurveTo(hx + 3.0, hy - r - 3.0, hx + 4.2, hy - r - 1.0);
+      ctx.moveTo(hx - rx * 0.65, hy - ry * 0.82); ctx.lineTo(hx - rx * 1.05, hy - ry * 1.18);
+      ctx.moveTo(hx + rx * 0.15, hy - ry * 0.94); ctx.lineTo(hx + rx * 0.72, hy - ry * 1.24);
       ctx.stroke();
-      ctx.strokeStyle = rgba(emissive('#48e8ff', L), 0.62);
-      ctx.lineWidth = 0.85;
-      ctx.beginPath();
-      ctx.moveTo(hx + r * 0.32, hy - r * 0.60); ctx.lineTo(hx + r * 0.68, hy - r * 0.14);
-      ctx.stroke();
+      ctx.fillStyle = atmo('#8ea2b4', L, 0.42);
+      ctx.fillRect(hx + rx * 0.65, hy - ry * 0.32, 1.3, 1.8);
+      ctx.fillStyle = emissive('#46f2ff', L);
+      ctx.fillRect(hx + rx * 0.72, hy - ry * 0.24, 0.85, 0.85);
     },
   }, L);
 }
 
-// 2. Swift Hyena (Cyber-Feral Razor Hound — chrome spine ribs, snarling elongated muzzle!)
+// 2. Swift Hyena (Gaunt Cyber-Feral Razor Hound — muscular predator spine, digitigrade legs, elongated snarling muzzle!)
 function drawHyena(ctx, t, attacking, _enemy, L) {
-  const gallop = t * 12.2;
-  const bounce = Math.abs(Math.sin(gallop)) * -2.8;
-  const rim = lerpColor(L.rimColor, '#ff9c38', 0.5);
+  const gallop = t * 12.6;
+  const bounce = Math.abs(Math.sin(gallop)) * -2.6;
+  const rim = lerpColor(L.rimColor, '#ff9836', 0.52);
 
-  drawGroundBase(ctx, 12.0, 4.0, L, { lift: -bounce, reflectColor: '#ff9632', reflectH: 9 });
+  drawGroundBase(ctx, 11.4, 3.8, L, {
+    lift: -bounce, reflectColor: '#ff8e2c', eyeReflectColor: '#ffea48', reflectH: 10.5,
+  });
+
   ctx.save();
   ctx.translate(0, bounce);
 
-  // Scrawny cyber-augmented sprinting legs
-  for (const [lx, hy0, ph, back] of [[-7.2, -9.8, 0, true], [7.2, -9.8, 3.1, true], [-4.5, -8.0, 1.5, false], [4.5, -8.0, 4.6, false]]) {
-    const sy = Math.sin(gallop + ph) * 3.4;
-    shadeLimb(ctx, lx, hy0, lx * 1.1, -1.5 + sy * 0.48, 1.9, 1.15,
-      back ? '#584034' : '#a87d56', back ? '#201612' : '#362218', L, back ? null : rim);
+  // Articulated gaunt digitigrade predator legs (back haunches + lunging forelimbs with cyber-struts!)
+  const legs = [
+    [-6.6, -11.6, -8.2, -6.2, -7.2, -1.2, 0.0, true],
+    [6.6, -11.6, 8.2, -6.2, 7.2, -1.2, 3.1, true],
+    [-4.6, -9.2, -6.2, -4.6, -4.8, -0.8, 1.5, false],
+    [4.6, -9.2, 6.2, -4.6, 4.8, -0.8, 4.6, false],
+  ];
+  for (const [hx, hy0, kx, ky, fx, fy0, ph, back] of legs) {
+    const sw = Math.sin(gallop + ph) * 3.2;
+    const lHi = back ? '#523b2e' : '#a87b54';
+    const lDk = back ? '#1b110d' : '#2e1b13';
+    shadeLimb(ctx, hx, hy0, kx, ky + sw * 0.28, 1.7, 1.2, lHi, lDk, L, back ? null : rim);
+    shadeLimb(ctx, kx, ky + sw * 0.28, fx, fy0 + sw * 0.45, 1.15, 0.8, back ? '#768694' : '#b8cad8', '#1c242e', L, back ? null : rim);
+    // Razor claws digging into wet asphalt
+    ctx.strokeStyle = atmo('#dfd5bc', L, 0.4);
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(fx - 0.8, fy0 + sw * 0.45); ctx.lineTo(fx - 1.2, fy0 + 1.4 + sw * 0.45);
+    ctx.moveTo(fx + 0.8, fy0 + sw * 0.45); ctx.lineTo(fx + 1.2, fy0 + 1.4 + sw * 0.45);
+    ctx.stroke();
   }
 
-  // Hunched gaunt predator body
-  shadeOrb(ctx, 0, -10.8, 11.0, 6.4, 0.06, '#c29062', '#744c34', '#261612', L, rim, 0.70);
+  // Hunched gaunt muscular predator ribcage & sloped hyena back (angular silhouette, NOT a fuzzy ball!)
+  const bodyGrad = ctx.createLinearGradient(-9, -18, 9, -7);
+  bodyGrad.addColorStop(0, keyTint('#b88458', L, 0.20));
+  bodyGrad.addColorStop(0.5, atmo('#6e462f', L, 0.48));
+  bodyGrad.addColorStop(1, atmo('#24140e', L, 0.56));
+  ctx.fillStyle = bodyGrad;
+  ctx.beginPath();
+  ctx.moveTo(0, -18.2);
+  ctx.lineTo(6.8, -15.4);
+  ctx.lineTo(9.4, -10.8);
+  ctx.lineTo(5.6, -6.8);
+  ctx.lineTo(-5.6, -6.8);
+  ctx.lineTo(-9.4, -10.8);
+  ctx.lineTo(-6.8, -15.4);
+  ctx.closePath();
+  ctx.fill();
 
-  // Dark hyena spots + armored chrome dorsal spine vertebrae & amber nodes
-  ctx.fillStyle = rgba(atmo('#22120c', L, 0.4), 0.74);
-  for (const [sx, sy, sr] of [[-5.2, -11.5, 1.6], [4.2, -12.2, 1.5], [6.2, -9.0, 1.4], [-2.2, -8.5, 1.3]]) {
-    ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
-  }
-  for (const sy of [-15.8, -13.4, -11.0]) {
+  // Exposed rib contours & dark mottled hyena pelt stripes
+  ctx.strokeStyle = rgba(atmo('#1e0e08', L, 0.42), 0.72);
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.moveTo(-7.2, -12.6); ctx.lineTo(-3.4, -10.2);
+  ctx.moveTo(7.2, -12.6); ctx.lineTo(3.4, -10.2);
+  ctx.moveTo(-6.4, -9.8); ctx.lineTo(-3.0, -8.0);
+  ctx.moveTo(6.4, -9.8); ctx.lineTo(3.0, -8.0);
+  ctx.stroke();
+
+  // Jagged chrome spinal dorsal blades & pulsing adrenaline nodes!
+  for (const [sy, h] of [[-17.5, 3.6], [-14.8, 3.2], [-12.2, 2.6]]) {
     shadePlate(ctx, () => {
       ctx.beginPath();
-      ctx.moveTo(-2.4, sy + 1.2); ctx.lineTo(0, sy - 2.4); ctx.lineTo(2.4, sy + 1.2); ctx.closePath();
-    }, -2.4, sy - 2.4, 2.4, sy + 1.2, '#c8dae6', '#607080', '#1e2632', L);
+      ctx.moveTo(-1.6, sy + 1.0); ctx.lineTo(0, sy - h); ctx.lineTo(1.6, sy + 1.0); ctx.closePath();
+    }, -1.6, sy - h, 1.6, sy + 1, '#dceaf4', '#687a8c', '#1c2430', L, rim);
   }
-  ctx.fillStyle = emissive('#ffaa38', L);
-  ctx.beginPath(); ctx.arc(0, -14.6, 1.15, 0, Math.PI * 2); ctx.arc(0, -11.8, 1.0, 0, Math.PI * 2); ctx.fill();
+  drawGlow(ctx, 0, -15.6, 3.2, '#ff9c32', 0.58);
 
-  // Snarling angular feral wolf-hyena head thrust forward
-  const hy = -10.4 + (attacking ? 2.8 : 0);
+  // Low forward-thrust elongated canine predator skull + jagged torn ears!
+  const hy = -9.6 + (attacking ? 2.6 : 0);
   for (const s of [-1, 1]) {
     shadePlate(ctx, () => {
       ctx.beginPath();
-      ctx.moveTo(s * 3.2, hy - 3.4);
-      ctx.lineTo(s * 7.6, hy - 10.6);
-      ctx.lineTo(s * 0.8, hy - 5.2);
+      ctx.moveTo(s * 2.4, hy - 3.0);
+      ctx.lineTo(s * 6.4, hy - 8.6);
+      ctx.lineTo(s * 4.6, hy - 3.8);
+      ctx.lineTo(s * 0.8, hy - 4.2);
       ctx.closePath();
-    }, s * 1, hy - 10.6, s * 7.6, hy - 3.4, '#c08e60', '#744c32', '#261812', L, s > 0 ? rim : null);
+    }, s * 1, hy - 8.6, s * 6.4, hy - 3.0, '#b88456', '#6c442c', '#22130e', L, s > 0 ? rim : null);
   }
 
-  // Tapered predatory snout skull
-  shadeSkull(ctx, 0, hy, 6.2, 0, '#c6986a', '#82563a', '#301d14', L, rim);
-  ctx.strokeStyle = atmo('#728496', L, 0.45);
-  ctx.lineWidth = 1.6;
-  ctx.beginPath(); ctx.arc(0, hy + 2.6, 4.8, Math.PI * 0.2, Math.PI * 0.8); ctx.stroke();
+  // Elongated wolf-hyena cranium & tapered steel-jawed snout
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(0, hy - 5.2);
+    ctx.lineTo(4.6, hy - 2.4);
+    ctx.lineTo(3.4, hy + 2.4);
+    ctx.lineTo(1.8, hy + 5.6);
+    ctx.lineTo(-1.8, hy + 5.6);
+    ctx.lineTo(-3.4, hy + 2.4);
+    ctx.lineTo(-4.6, hy - 2.4);
+    ctx.closePath();
+  }, -4.6, hy - 5.2, 4.6, hy + 5.6, '#c49266', '#7a4e34', '#26160e', L, rim);
 
-  drawBioFace3D(ctx, 0, hy - 0.3, 5.6, { eyeColor: '#ffea4c', cyberEye: '#ff3438', angry: true, biting: attacking }, L);
+  // Steel cyber-jaw muzzle clamp & glistening fangs
+  ctx.strokeStyle = atmo('#9ab0c2', L, 0.42);
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(-2.8, hy + 2.2); ctx.lineTo(2.8, hy + 2.2);
+  ctx.stroke();
+
+  drawBioFaceV2(ctx, 0, hy - 0.6, 4.2, 4.6, {
+    eyeColor: '#ffea4c', cyberEye: '#ff2e38', angry: true, biting: attacking,
+  }, L);
   ctx.restore();
 }
 
-// 3. Heavy Zombie (Hydraulic Exo-Harness Wrecking Bruiser — knockback immune!)
+// 3. Heavy Zombie (Hulking Hydraulic Exo-Harness Juggernaut — muscular hunched titan, bolted steel pauldron & pistons!)
 function drawHeavy(ctx, t, attacking, _enemy, L) {
-  const stride = t * 3.5;
+  const stride = t * 3.4;
   const stomp = Math.abs(Math.sin(stride)) * -2.2;
-  const slam = attacking ? Math.sin(t * 7.5) * 6.5 : 0;
-  const rim = lerpColor(L.rimColor, '#ffaa44', 0.38);
+  const slam = attacking ? Math.sin(t * 7.6) * 6.8 : 0;
+  const rim = lerpColor(L.rimColor, '#ffa23c', 0.42);
 
-  drawGroundBase(ctx, 16.5, 6.2, L, {
-    reflectColor: '#ff9632', reflectH: 13, feetSpan: 7.0,
-    footOffsetL: Math.sin(stride) * 2.5, footOffsetR: -Math.sin(stride) * 2.5,
+  drawGroundBase(ctx, 16.4, 5.8, L, {
+    reflectColor: '#ff902e', eyeReflectColor: '#ffdf5c', reflectH: 15.5, feetSpan: 6.8,
+    footOffsetL: Math.sin(stride) * 2.8, footOffsetR: -Math.sin(stride) * 2.8,
   });
 
-  // Heavy hydraulic armored legs
+  // Articulated heavy hydraulic armored legs with sculpted knee-guards & heavy combat stompers
   for (const s of [-1, 1]) {
-    const sy = s * Math.sin(stride) * 2.4;
+    const fy = s * Math.sin(stride) * 2.8;
+    const isBack = fy < 0;
+    const hipX = s * 5.8;
+    const kneeX = s * 6.8;
+    const kneeY = -9.4 + fy * 0.25;
+    const ankleX = s * 7.2;
+    const ankleY = -2.4 + fy * 0.42;
+
+    shadeLimb(ctx, hipX, -16.2, kneeX, kneeY, 3.6, 2.9, isBack ? '#485464' : '#6c7e92', '#171e28', L, isBack ? null : rim);
+    shadeLimb(ctx, kneeX, kneeY, ankleX, ankleY, 2.8, 2.3, isBack ? '#3e4a58' : '#647688', '#141a22', L, isBack ? null : rim);
+
+    // Beveled hexagonal bolted steel knee-guard plate
     shadePlate(ctx, () => {
-      rRect(ctx, s * 6.8 - 4.4, -12.8 + Math.min(0, sy), 8.8, 11.4, 2.8);
-    }, s * 6.8 - 4.4, -12.8, s * 6.8 + 4.4, -1, '#6c7e90', '#36424e', '#141a24', L, s > 0 ? rim : null);
-    ctx.fillStyle = atmo('#c2d4e0', L, 0.4);
-    ctx.fillRect(s * 6.8 - 2.0, -7.8 + Math.min(0, sy), 4.0, 2.0);
+      ctx.beginPath();
+      ctx.moveTo(kneeX - 2.8, kneeY - 2.2); ctx.lineTo(kneeX + 2.8, kneeY - 2.2);
+      ctx.lineTo(kneeX + 3.4, kneeY + 1.2); ctx.lineTo(kneeX, kneeY + 2.6); ctx.lineTo(kneeX - 3.4, kneeY + 1.2);
+      ctx.closePath();
+    }, kneeX - 3.4, kneeY - 2.2, kneeX + 3.4, kneeY + 2.6,
+      isBack ? '#5c6c7c' : '#a8bccd', isBack ? '#2c3642' : '#4a5a68', '#121820', L, isBack ? null : rim);
+
+    // Hydraulic piston strut running along outer calf
+    ctx.strokeStyle = atmo('#d2e4f0', L, 0.38);
+    ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.moveTo(kneeX + s * 2.6, kneeY + 0.5); ctx.lineTo(ankleX + s * 2.8, ankleY - 0.5); ctx.stroke();
+
+    // Grounded steel-toed demolition combat boot
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(ankleX - 2.8, ankleY - 0.8); ctx.lineTo(ankleX + 2.8, ankleY - 0.8);
+      ctx.lineTo(ankleX + 3.8 + s * 0.8, ankleY + 2.2); ctx.lineTo(ankleX - 3.4 + s * 0.4, ankleY + 2.4);
+      ctx.closePath();
+    }, ankleX - 3.8, ankleY - 0.8, ankleX + 4.4, ankleY + 2.4,
+      isBack ? '#4c5866' : '#7e90a2', '#26303c', '#0b0f16', L, null);
   }
 
   ctx.save();
   ctx.translate(Math.sin(stride) * 1.1, stomp);
 
-  // Colossal hunched mutated chest & armored shoulder rig
-  shadeOrb(ctx, 0, -22.0, 15.6, 13.6, 0, '#96b482', '#506948', '#1b281e', L, rim, 0.65);
+  // Tattered industrial waist belt & pelvic armor flap
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(-9.6, -15.2); ctx.lineTo(9.6, -15.2);
+    ctx.lineTo(8.2, -11.6); ctx.lineTo(0, -10.2); ctx.lineTo(-8.2, -11.6);
+    ctx.closePath();
+  }, -9.6, -15.2, 9.6, -10.2, '#4c5866', '#262e3a', '#0c1018', L);
 
-  ctx.strokeStyle = rgba(atmo('#202e20', L, 0.45), 0.58);
-  ctx.lineWidth = 1.4;
+  // Massive hunched angular mutated upper back & chest (organic muscular contour, NOT a smooth trapezoid!)
+  const torsoGrad = ctx.createRadialGradient(-5, -31, 3, 2, -23, 22);
+  torsoGrad.addColorStop(0, keyTint('#94b27c', L, 0.22));
+  torsoGrad.addColorStop(0.46, atmo('#4a6242', L, 0.46));
+  torsoGrad.addColorStop(1, atmo('#162218', L, 0.56));
+  ctx.fillStyle = torsoGrad;
   ctx.beginPath();
-  ctx.moveTo(-7.5, -23); ctx.quadraticCurveTo(0, -18.5, 7.5, -23);
-  ctx.moveTo(-6, -18); ctx.quadraticCurveTo(0, -14.5, 6, -18);
+  ctx.moveTo(-14.6, -34.8);
+  ctx.quadraticCurveTo(-9.0, -40.2, 0, -40.0);
+  ctx.quadraticCurveTo(9.0, -40.2, 14.6, -34.8);
+  ctx.lineTo(13.6, -23.5);
+  ctx.lineTo(9.4, -14.2);
+  ctx.lineTo(-9.4, -14.2);
+  ctx.lineTo(-13.6, -23.5);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sculpted pectoral muscle volume highlights + deep scarred chest striations & dried blood grime
+  ctx.fillStyle = rgba(keyTint('#b6d496', L, 0.2), 0.24);
+  ctx.beginPath();
+  ctx.ellipse(-5.4, -29.2, 4.6, 2.8, 0.16, 0, Math.PI * 2);
+  ctx.ellipse(5.4, -29.2, 4.6, 2.8, -0.16, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = rgba(atmo('#111a14', L, 0.44), 0.78);
+  ctx.lineWidth = 1.45;
+  ctx.beginPath();
+  ctx.moveTo(-10.2, -26.5); ctx.quadraticCurveTo(-4.8, -23.4, 0, -26.0);
+  ctx.quadraticCurveTo(4.8, -23.4, 10.2, -26.5);
+  ctx.moveTo(0, -26.0); ctx.lineTo(0, -15.2);
+  ctx.moveTo(-6.5, -20.5); ctx.lineTo(6.5, -20.5);
   ctx.stroke();
 
-  // Heavy industrial demolition chain across torso
-  ctx.strokeStyle = atmo('#8ea0b0', L, 0.45);
-  ctx.lineWidth = 2.6;
-  ctx.setLineDash?.([3.2, 2.0]);
-  ctx.beginPath(); ctx.moveTo(-11, -30.5); ctx.lineTo(11, -12); ctx.stroke();
+  // Dried blood grime across left ribs + glowing orange bio-overload veins
+  ctx.fillStyle = rgba('#3a0810', 0.48);
+  ctx.beginPath(); ctx.ellipse(-4.5, -19.5, 4.4, 3.2, 0.2, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = rgba(emissive('#ff7c32', L), 0.72);
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(4.5, -31.5); ctx.lineTo(8.5, -26.5); ctx.lineTo(6.2, -19.5);
+  ctx.stroke();
+
+  // Heavy industrial demolition chain + rusted steel gorget harness
+  ctx.strokeStyle = atmo('#92a4b4', L, 0.42);
+  ctx.lineWidth = 2.4;
+  ctx.setLineDash?.([3.0, 1.8]);
+  ctx.beginPath(); ctx.moveTo(-12.5, -34.2); ctx.lineTo(10.2, -14.8); ctx.stroke();
   ctx.setLineDash?.([]);
 
-  // Massive bolted steel shoulder pauldron + caution stripe + amber beacon
+  // Colossal bolted steel left demolition pauldron + hazard chevron + strobing amber beacon!
   shadePlate(ctx, () => {
-    rRect(ctx, -16.8, -33.0, 12.2, 9.4, 3.0);
-  }, -16.8, -33, -4.6, -23.5, '#9eb2be', '#4c5c6a', '#1b232c', L, rim);
-  ctx.fillStyle = atmo('#f2b638', L, 0.4);
-  ctx.fillRect(-15.2, -26.8, 9.2, 2.2);
-  drawGlow(ctx, -12.6, -33.0, 5.2, '#ffae38', 0.70);
-  ctx.fillStyle = emissive('#ffd86b', L);
-  ctx.beginPath(); ctx.arc(-12.6, -33.0, 1.7, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-17.8, -36.2); ctx.lineTo(-5.8, -39.5); ctx.lineTo(-4.8, -28.0);
+    ctx.lineTo(-16.2, -26.2); ctx.closePath();
+  }, -18, -39.5, -5, -26, '#a4b8c6', '#4a5a68', '#171f28', L, rim);
+  ctx.fillStyle = atmo('#eeb434', L, 0.40);
+  ctx.fillRect(-16.0, -30.5, 9.6, 2.2);
+  ctx.fillStyle = '#141820';
+  for (let k = 0; k < 3; k++) ctx.fillRect(-14.8 + k * 3.1, -30.5, 1.3, 2.2);
+  drawGlow(ctx, -12.6, -37.8, 6.2, '#ffae38', 0.78);
+  ctx.fillStyle = '#fff0a4';
+  ctx.beginPath(); ctx.arc(-12.6, -37.8, 1.5, 0, Math.PI * 2); ctx.fill();
 
-  // Hydraulic piston wrecking gauntlets
+  // Articulated massive mutant arms + angular hydraulic knuckle-gauntlets!
   for (const s of [-1, 1]) {
-    const fy = -16.5 + (s < 0 ? slam : -slam * 0.45);
-    shadeLimb(ctx, s * 12.8, -25.5, s * 15.8, fy, 4.4, 4.8, '#829c72', '#263624', L, s > 0 ? rim : null);
-    shadeOrb(ctx, s * 16.2, fy + 1.5, 5.0, 5.6, s * 0.14, '#a6b8c6', '#526270', '#1a222a', L, rim, 0.52);
+    const fy = -16.8 + (s < 0 ? slam : -slam * 0.45);
+    const elX = s * 15.2;
+    const elY = -26.2 + (s < 0 ? slam * 0.35 : 0);
+    shadeLimb(ctx, s * 12.2, -32.8, elX, elY, 4.0, 3.4, '#7a9468', '#202e1e', L, s > 0 ? rim : null);
+    shadeLimb(ctx, elX, elY, s * 16.4, fy, 3.4, 3.0, '#6a825a', '#1b281a', L, s > 0 ? rim : null);
+
+    // Angular steel pneumatic demolition fist (NOT a smooth oval!)
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 16.4 - 3.6, fy - 2.6);
+      ctx.lineTo(s * 16.4 + 3.6, fy - 2.6);
+      ctx.lineTo(s * 16.4 + 4.4, fy + 4.4);
+      ctx.lineTo(s * 16.4, fy + 5.8);
+      ctx.lineTo(s * 16.4 - 4.4, fy + 4.4);
+      ctx.closePath();
+    }, s * 16.4 - 4.4, fy - 2.6, s * 16.4 + 4.4, fy + 5.8, '#b4c6d4', '#50606e', '#161e26', L, rim);
+    ctx.strokeStyle = rgba(emissive('#ff9632', L), 0.72);
+    ctx.lineWidth = 0.9;
+    ctx.beginPath(); ctx.moveTo(s * 16.4 - 2.6, fy + 1.4); ctx.lineTo(s * 16.4 + 2.6, fy + 1.4); ctx.stroke();
   }
 
-  // Deep-set scarred heavy jaw & angular skull recessed in massive traps
-  const hy = -32.2;
-  ctx.fillStyle = rgba('#04070c', 0.56);
-  ctx.beginPath(); ctx.ellipse(0, hy + 6.4, 7.6, 3.2, 0, 0, Math.PI * 2); ctx.fill();
-  shadeSkull(ctx, 0, hy, 6.8, 0, '#9ec286', '#5a7a4c', '#223420', L, rim);
-  drawBioFace3D(ctx, 0, hy, 6.6, { eyeColor: '#ffdf5c', angry: true, biting: attacking, veinColor: '#ff7838' }, L);
+  // Small furious scarred skull recessed deep between massive hunched traps (~1:4.6 ratio!)
+  const hy = -37.2;
+  ctx.fillStyle = rgba('#03050a', 0.72);
+  ctx.beginPath(); ctx.ellipse(0, hy + 5.2, 6.2, 2.6, 0, 0, Math.PI * 2); ctx.fill();
+  shadeSkull3D(ctx, 0, hy, 4.4, 5.0, 0, '#96b87e', '#527044', '#1d2d1b', L, rim);
+  drawBioFaceV2(ctx, 0, hy, 4.2, 4.8, {
+    eyeColor: '#ffe052', angry: true, biting: attacking, veinColor: '#ff7832',
+  }, L);
   ctx.restore();
 }
 
-// 4. Twin-Head Zombie (Ripperdoc Bio-Chimera Mauler — twin angular snapping skulls + neural link)
+// 4. Twin-Head Zombie (Grotesque Ripperdoc Bio-Chimera — twin gaunt skulls on sinewy necks + neural arc!)
 function drawTwoHead(ctx, t, attacking, _enemy, L) {
   const stride = t * 5.6;
-  const bob = Math.abs(Math.sin(stride)) * -1.8;
-  const rim = lerpColor(L.rimColor, '#ff4c82', 0.45);
+  const bob = Math.abs(Math.sin(stride)) * -1.6;
+  const rim = lerpColor(L.rimColor, '#ff467e', 0.48);
 
-  drawGroundBase(ctx, 13.0, 4.6, L, {
-    reflectColor: '#ff4478', reflectH: 10, feetSpan: 4.5,
-    footOffsetL: Math.sin(stride) * 2.8, footOffsetR: -Math.sin(stride) * 2.8,
+  drawGroundBase(ctx, 12.6, 4.4, L, {
+    reflectColor: '#ff3e74', eyeReflectColor: '#46f2ff', reflectH: 13.0, feetSpan: 4.2,
+    footOffsetL: Math.sin(stride) * 3.4, footOffsetR: -Math.sin(stride) * 3.4,
   });
 
-  for (const [s, fy] of [[-1, Math.sin(stride) * 2.8], [1, -Math.sin(stride) * 2.8]]) {
-    shadeLimb(ctx, s * 4.5, -9.5, s * 4.8, -1.6 + fy * 0.42, 2.7, 2.1, '#4a4262', '#1a1628', L, s > 0 ? rim : null);
-    shadeOrb(ctx, s * 5.0, -1.4 + fy * 0.4, 3.0, 1.8, 0, '#363a48', '#1a1e28', '#080a10', L);
+  // Long articulated striding legs
+  for (const [s, fy] of [[-1, Math.sin(stride) * 3.4], [1, -Math.sin(stride) * 3.4]]) {
+    const isBack = fy < 0;
+    const kx = s * 4.6;
+    const ky = -6.8 + fy * 0.22;
+    shadeLimb(ctx, s * 3.8, -12.6, kx, ky, 2.3, 1.8, isBack ? '#342c44' : '#524468', '#14101e', L, isBack ? null : rim);
+    shadeLimb(ctx, kx, ky, s * 4.8, -1.8 + fy * 0.44, 1.75, 1.35, isBack ? '#2e283c' : '#4a3e5e', '#100c18', L, isBack ? null : rim);
+    shadePlate(ctx, () => {
+      rRect(ctx, s * 4.8 - 2.2, -2.0 + fy * 0.44, 4.4, 2.2, 0.8);
+    }, s * 4.8 - 2, -2, s * 4.8 + 2, 0.5, '#3c4050', '#1a1e28', '#07090e', L);
   }
 
   ctx.save();
-  ctx.translate(Math.sin(stride) * 1.0, bob);
+  ctx.translate(Math.sin(stride) * 1.1, bob);
 
-  // Broad stitched crimson-burgundy bio-coat with ragged hem
+  // Broad stitched burgundy surgical butcher coat split down the center sternum
   shadePlate(ctx, () => {
     ctx.beginPath();
-    ctx.moveTo(-10.4, -20.5); ctx.lineTo(10.4, -20.5);
-    ctx.lineTo(8.2, -7.8); ctx.lineTo(2.0, -9.4); ctx.lineTo(-2.5, -7.5); ctx.lineTo(-8.4, -8.5);
+    ctx.moveTo(-10.2, -25.2); ctx.lineTo(10.2, -25.2);
+    ctx.lineTo(7.4, -11.4); ctx.lineTo(2.4, -13.2); ctx.lineTo(-1.2, -10.8); ctx.lineTo(-7.6, -12.0);
     ctx.closePath();
-  }, -10.5, -21, 10.5, -8, '#904c62', '#522436', '#200c18', L, rim);
+  }, -10.2, -25.2, 10.2, -11, '#844256', '#4a1e30', '#1a0914', L, rim);
 
-  // Glowing surgical suture seam splitting chest
-  ctx.strokeStyle = rgba(emissive('#ff6488', L), 0.78);
-  ctx.lineWidth = 1.2;
-  ctx.beginPath(); ctx.moveTo(0, -19.5); ctx.lineTo(0, -9.5); ctx.stroke();
-
-  // Rapid slashing outstretched arms
-  for (const s of [-1, 1]) {
-    const sw = Math.sin(t * 9.5 + s * 1.6) * 3.0;
-    shadeLimb(ctx, s * 9.6, -18.5, s * 12.2, -10.2 + sw, 2.5, 1.9, '#96cc72', '#36582a', L, s > 0 ? rim : null);
-    shadeOrb(ctx, s * 12.4, -9.5 + sw, 2.4, 2.2, s * 0.25, '#a6da7e', '#609046', '#263e1c', L, rim, 0.42);
+  // Glowing crimson surgical chest suture with steel staples
+  ctx.strokeStyle = rgba(emissive('#ff547c', L), 0.85);
+  ctx.lineWidth = 1.25;
+  ctx.beginPath(); ctx.moveTo(0, -24.5); ctx.lineTo(0, -12.4); ctx.stroke();
+  ctx.strokeStyle = atmo('#c2d0dc', L, 0.4);
+  ctx.lineWidth = 0.75;
+  for (let sy = -22.5; sy <= -14.5; sy += 2.6) {
+    ctx.beginPath(); ctx.moveTo(-1.6, sy); ctx.lineTo(1.6, sy); ctx.stroke();
   }
 
-  // Neural bridge power conduit linking the twin skulls!
-  const hyL = -25.8 + Math.sin(t * 7.2) * 1.3;
-  const hyR = -25.8 + Math.sin(t * 7.2 + 1.9) * 1.3;
-  ctx.strokeStyle = emissive('#46f0ff', L);
-  ctx.lineWidth = 1.35;
+  // Asymmetrical thrashing clawed arms
+  for (const s of [-1, 1]) {
+    const sw = Math.sin(t * 9.8 + s * 1.6) * 3.4;
+    const ex = s * 11.4;
+    const ey = -18.5 + sw * 0.45;
+    const wx = s * 12.6;
+    const wy = -10.6 + sw;
+    shadeLimb(ctx, s * 9.4, -23.6, ex, ey, 2.2, 1.6, '#7a3c4e', '#260e18', L, s > 0 ? rim : null);
+    shadeLimb(ctx, ex, ey, wx, wy, 1.55, 1.1, '#92c46c', '#2c4a22', L, s > 0 ? rim : null);
+    drawClawHand(ctx, wx, wy, s, attacking ? 3.5 : 2.6, '#98cc72', false, L, rim);
+  }
+
+  // Sinewy twin crooked necks + crackling neural-bridge power arc
+  const hyL = -30.2 + Math.sin(t * 7.4) * 1.1;
+  const hyR = -29.6 + Math.sin(t * 7.4 + 2.0) * 1.1;
+  shadeLimb(ctx, -3.4, -24.5, -5.0, hyL + 3.0, 1.8, 1.3, '#6e9c4e', '#243a1a', L);
+  shadeLimb(ctx, 3.4, -24.5, 5.2, hyR + 3.0, 1.8, 1.3, '#608c44', '#203216', L);
+
+  drawGlow(ctx, 0, Math.min(hyL, hyR) - 4.2, 4.8, '#46f2ff', 0.48);
+  ctx.strokeStyle = emissive('#4ef4ff', L);
+  ctx.lineWidth = 1.15;
   ctx.beginPath();
-  ctx.moveTo(-4.4, hyL - 2.2);
-  ctx.quadraticCurveTo(0, Math.min(hyL, hyR) - 6.8, 4.4, hyR - 2.2);
+  ctx.moveTo(-4.0, hyL - 1.8);
+  ctx.quadraticCurveTo(0, Math.min(hyL, hyR) - 6.2, 4.0, hyR - 1.8);
   ctx.stroke();
 
-  // Twin distinct sculpted gaunt mutant skulls!
-  for (const [side, hy, phase] of [[-1, hyL, 0], [1, hyR, 1.9]]) {
-    const hx = side * 6.2;
-    ctx.fillStyle = rgba('#06080f', 0.52);
-    ctx.beginPath(); ctx.ellipse(hx, hy + 5.0, 5.0, 2.2, 0, 0, Math.PI * 2); ctx.fill();
-    shadeSkull(ctx, hx, hy, 5.4, side * 1.8,
-      side < 0 ? '#a8d87e' : '#94c474',
-      side < 0 ? '#669446' : '#56803c',
-      '#263e1a', L, rim);
-    drawBioFace3D(ctx, hx, hy, 5.1, {
-      eyeColor: side < 0 ? '#ffea68' : '#ff6c54',
-      cyberEye: side < 0 ? '#46f0ff' : '#ffea68',
+  // Twin distinct gaunt anatomical skulls (smaller, fierce, asymmetrical tilts!)
+  for (const [side, hy, phase] of [[-1, hyL, 0], [1, hyR, 2.0]]) {
+    const hx = side * 5.2;
+    shadeSkull3D(ctx, hx, hy, 3.1, 3.8, side * 0.14,
+      side < 0 ? '#9ed076' : '#8ab86a',
+      side < 0 ? '#5c8a40' : '#4d7636',
+      '#1e3216', L, rim);
+    drawBioFaceV2(ctx, hx, hy, 3.0, 3.6, {
+      eyeColor: side < 0 ? '#ffea58' : '#ff5a44',
+      cyberEye: side < 0 ? '#46f2ff' : '#ffea58',
       angry: true,
-      biting: attacking || Math.sin(t * 8 + phase) > 0.25,
+      biting: attacking || Math.sin(t * 8.2 + phase) > 0.2,
     }, L);
   }
   ctx.restore();
 }
 
-// 5. Carrion Crow (Bio-Mechanical Night-City Raven — AIRBORNE!)
+// 5. Carrion Crow (Sleek Serrated Carbon-Feather Cyber-Raven — AIRBORNE!)
 function drawCrow(ctx, t, attacking, _enemy, L) {
-  const flap = Math.sin(t * 15.5);
-  const wingLift = flap * 8.8;
-  const rim = lerpColor(L.rimColor, '#b064ff', 0.42);
+  const flap = Math.sin(t * 16.0);
+  const wingLift = flap * 9.4;
+  const rim = lerpColor(L.rimColor, '#b868ff', 0.48);
 
   ctx.save();
   ctx.translate(0, -10);
 
-  // Swept razor-edged cyber-feathered wings with mechanical flight vanes
+  // Subtle translucent motion-blur wingbeat ghost trail
+  if (!L.reduced) {
+    const prevLift = Math.sin(t * 16.0 - 0.55) * 9.4;
+    ctx.fillStyle = rgba(emissive(rim, L), 0.16 * (1 - L.fog * 0.35));
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(s * 3.0, -2.0);
+      ctx.quadraticCurveTo(s * 12.5, -8.5 + prevLift * 0.6, s * 20.5, -2.5 + prevLift);
+      ctx.lineTo(s * 14.0, 2.5 + prevLift * 0.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // Swept multi-segmented serrated carbon-fiber/organic predator wings!
   for (const s of [-1, 1]) {
-    const tipX = s * 18.8;
-    const tipY = -3.0 + wingLift;
-    const wg = ctx.createLinearGradient(0, -5, tipX, tipY);
-    wg.addColorStop(0, keyTint('#625684', L, 0.2));
-    wg.addColorStop(0.55, atmo('#2c2442', L, 0.45));
-    wg.addColorStop(1, atmo('#110d1e', L, 0.5));
+    const elbowX = s * 9.8;
+    const elbowY = -5.6 + wingLift * 0.48;
+    const tipX = s * 21.4;
+    const tipY = -3.4 + wingLift;
+
+    const wg = ctx.createLinearGradient(0, -6, tipX, tipY);
+    wg.addColorStop(0, keyTint('#5c507e', L, 0.22));
+    wg.addColorStop(0.45, atmo('#28203c', L, 0.48));
+    wg.addColorStop(1, atmo('#0d0a18', L, 0.54));
+
     ctx.fillStyle = wg;
     ctx.beginPath();
-    ctx.moveTo(s * 2.8, -2.5);
-    ctx.quadraticCurveTo(s * 12.0, -8.6 + wingLift * 0.55, tipX, tipY);
-    ctx.lineTo(s * 14.6, 2.4 + wingLift * 0.72);
-    ctx.lineTo(s * 11.2, 0.8 + wingLift * 0.45);
-    ctx.lineTo(s * 8.4, 3.6 + wingLift * 0.3);
-    ctx.lineTo(s * 3.8, 4.4);
+    ctx.moveTo(s * 2.4, -3.2);
+    ctx.lineTo(elbowX, elbowY);
+    ctx.lineTo(tipX, tipY);
+    // Razor serrated primary flight feathers
+    ctx.lineTo(s * 17.4, 1.4 + wingLift * 0.78);
+    ctx.lineTo(s * 15.2, -0.4 + wingLift * 0.60);
+    ctx.lineTo(s * 13.0, 3.0 + wingLift * 0.54);
+    ctx.lineTo(s * 10.6, 1.0 + wingLift * 0.38);
+    ctx.lineTo(s * 8.2, 4.2 + wingLift * 0.25);
+    ctx.lineTo(s * 3.0, 3.8);
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = rgba(emissive(rim, L), 0.76 * (1 - L.fog * 0.25));
-    ctx.lineWidth = 1.15;
+    // Glowing neon airfoil leading-edge & carbon wing spars
+    ctx.strokeStyle = rgba(emissive(rim, L), 0.86 * (1 - L.fog * 0.25));
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.moveTo(s * 3.0, -2.5);
-    ctx.quadraticCurveTo(s * 11.8, -8.2 + wingLift * 0.55, tipX, tipY);
+    ctx.moveTo(s * 2.6, -3.2); ctx.lineTo(elbowX, elbowY); ctx.lineTo(tipX, tipY);
     ctx.stroke();
 
-    // Micro wing-root thruster glow
-    drawGlow(ctx, s * 5.8, -1.8 + wingLift * 0.16, 3.8, '#48e8ff', 0.54);
+    // Wing-root micro-thruster optical bloom
+    drawGlow(ctx, s * 6.2, -2.4 + wingLift * 0.2, 4.4, '#46ecff', 0.58);
   }
 
-  // Tail stabilizer fins
+  // Forked razor tail stabilizer blades
   shadePlate(ctx, () => {
     ctx.beginPath();
-    ctx.moveTo(-4.4, -5.0); ctx.lineTo(4.4, -5.0); ctx.lineTo(2.4, -12.4); ctx.lineTo(-2.4, -12.4); ctx.closePath();
-  }, -4.4, -12.4, 4.4, -5.0, '#4a4066', '#241e38', '#100c1a', L, rim);
+    ctx.moveTo(-4.0, -4.6); ctx.lineTo(4.0, -4.6);
+    ctx.lineTo(5.2, -13.2); ctx.lineTo(0, -9.8); ctx.lineTo(-5.2, -13.2);
+    ctx.closePath();
+  }, -5.2, -13.2, 5.2, -4.6, '#50446e', '#221b34', '#0b0816', L, rim);
 
-  // Sleek iridescent raven chassis
-  shadeOrb(ctx, 0, -0.5, 6.2, 7.8, 0, '#6c5e8e', '#322848', '#141022', L, rim, 0.74);
-
-  // Razor-sharp hooked titanium-ivory beak pointing downward toward fence
+  // Sleek angular obsidian-carbon avian torso (pointed sternum, NOT a plump teardrop!)
   shadePlate(ctx, () => {
     ctx.beginPath();
-    ctx.moveTo(-2.8, 4.8); ctx.lineTo(2.8, 4.8); ctx.lineTo(0, 12.0 + (attacking ? 2.2 : 0)); ctx.closePath();
-  }, -2.8, 4.8, 2.8, 12.2, '#f6e8ba', '#b49c68', '#4c3e26', L, '#fff2c8');
+    ctx.moveTo(0, -8.8);
+    ctx.lineTo(5.0, -2.6);
+    ctx.lineTo(3.8, 5.0);
+    ctx.lineTo(0, 7.2);
+    ctx.lineTo(-3.8, 5.0);
+    ctx.lineTo(-5.0, -2.6);
+    ctx.closePath();
+  }, -5, -8.8, 5, 7.2, '#6c5d8e', '#2c2242', '#0f0c1c', L, rim);
 
-  // Piercing crimson scanner eyes
+  // Tucked razor steel talons flanking chest
+  ctx.strokeStyle = atmo('#b6c8d8', L, 0.42);
+  ctx.lineWidth = 0.9;
   for (const s of [-1, 1]) {
-    drawGlow(ctx, s * 2.5, 1.8, 4.0, '#ff3442', 0.80);
-    ctx.fillStyle = emissive('#ff4248', L);
-    ctx.beginPath(); ctx.ellipse(s * 2.5, 1.8, 1.8, 1.15, s * -0.25, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(s * 3.0, 3.6); ctx.lineTo(s * 4.4, 6.8);
+    ctx.moveTo(s * 2.2, 4.2); ctx.lineTo(s * 3.0, 7.4);
+    ctx.stroke();
+  }
+
+  // Sleek hooked titanium-obsidian raven beak slicing downward
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(-1.9, 5.0); ctx.lineTo(1.9, 5.0);
+    ctx.lineTo(0, 12.6 + (attacking ? 2.4 : 0));
+    ctx.closePath();
+  }, -2, 5.0, 2, 13.0, '#d8e4ee', '#748292', '#1d242e', L, '#88f4ff');
+
+  // Piercing optical-bloom crimson hunter scanner slits
+  for (const s of [-1, 1]) {
+    drawGlow(ctx, s * 2.2, 2.2, 4.6, '#ff2c3c', 0.85);
+    ctx.fillStyle = emissive('#ff3846', L);
+    ctx.beginPath();
+    ctx.moveTo(s * 0.8, 2.8); ctx.lineTo(s * 3.6, 1.4); ctx.lineTo(s * 2.8, 3.2);
+    ctx.closePath();
+    ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(s * 2.5, 1.6, 0.6, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(s * 2.1, 2.2, 0.55, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
 }
 
-// 6. Mutant Wasp (Bio-Drone Venom Hornet — AIRBORNE + RANGED)
+// 6. Mutant Wasp (Razor Segmented Cyber-Hornet Bio-Drone — AIRBORNE + RANGED)
 function drawWasp(ctx, t, attacking, _enemy, L) {
-  const buzz = Math.sin(t * 34);
-  const venomCol = attacking ? '#ccff38' : '#8ef036';
+  const buzz = Math.sin(t * 36);
+  const venomCol = attacking ? '#d4ff38' : '#8ef034';
+  const rim = '#ffe052';
 
   ctx.save();
   ctx.translate(0, -11);
 
+  // Dual pairs of sleek angular serrated translucent wings with high-speed motion blur!
   for (const s of [-1, 1]) {
-    ctx.save();
-    ctx.rotate(s * (0.26 + buzz * 0.24));
-    const wg = ctx.createLinearGradient(0, -4, s * 17, -2);
-    wg.addColorStop(0, rgba('#c8fbff', 0.74));
-    wg.addColorStop(0.55, rgba('#52dcf4', 0.34));
-    wg.addColorStop(1, rgba('#a872ff', 0.18));
-    ctx.fillStyle = wg;
-    ctx.beginPath();
-    ctx.ellipse(s * 11.0, -3.5, 8.4, 3.7, s * -0.24, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = rgba(emissive('#98f6ff', L), 0.78);
-    ctx.lineWidth = 0.95;
-    ctx.stroke();
-    ctx.restore();
+    for (const [wy, scaleW, angOff] of [[-4.2, 1.0, 0.18], [-1.2, 0.72, 0.52]]) {
+      ctx.save();
+      ctx.rotate(s * (angOff + buzz * 0.24));
+      const wg = ctx.createLinearGradient(0, wy, s * 19 * scaleW, wy - 3);
+      wg.addColorStop(0, rgba('#d6fbff', 0.68));
+      wg.addColorStop(0.5, rgba('#4cd8f4', 0.28));
+      wg.addColorStop(1, rgba('#a46cff', 0.12));
+      ctx.fillStyle = wg;
+      ctx.beginPath();
+      ctx.moveTo(s * 2.0, wy);
+      ctx.lineTo(s * 14.5 * scaleW, wy - 4.6 * scaleW);
+      ctx.lineTo(s * 19.6 * scaleW, wy - 1.2 * scaleW);
+      ctx.lineTo(s * 13.5 * scaleW, wy + 2.8 * scaleW);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = rgba(emissive('#9ef8ff', L), 0.80);
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
-  shadeOrb(ctx, 0, -2.2, 6.5, 8.6, 0, '#ffe858', '#d48d18', '#482806', L, '#ffe878', 0.74);
-
-  ctx.strokeStyle = atmo('#141216', L, 0.45);
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.moveTo(-5.8, -6.2); ctx.quadraticCurveTo(0, -4.4, 5.8, -6.2);
-  ctx.moveTo(-6.2, -1.6); ctx.quadraticCurveTo(0, 0.4, 6.2, -1.6);
-  ctx.stroke();
-
-  drawGlow(ctx, 0, 9.6, attacking ? 7.8 : 4.8, venomCol, attacking ? 0.85 : 0.48);
+  // Segmented tapered hornet abdomen (narrow petiole waist -> armored hazard plates -> glowing stinger!)
   shadePlate(ctx, () => {
     ctx.beginPath();
-    ctx.moveTo(-2.6, 5.2); ctx.lineTo(2.6, 5.2); ctx.lineTo(0, 12.4 + (attacking ? 1.5 : 0)); ctx.closePath();
-  }, -2.6, 5.2, 2.6, 12.4, '#e2ff7c', venomCol, '#265c14', L, venomCol);
+    ctx.moveTo(0, -11.5);
+    ctx.lineTo(4.2, -8.2);
+    ctx.lineTo(4.8, -3.2);
+    ctx.lineTo(2.4, -0.4);
+    ctx.lineTo(-2.4, -0.4);
+    ctx.lineTo(-4.8, -3.2);
+    ctx.lineTo(-4.2, -8.2);
+    ctx.closePath();
+  }, -5, -11.5, 5, 0, '#ffe44c', '#c88014', '#2e1804', L, rim);
 
+  // Sharp matte-black carbon carapace chevrons across abdomen
+  ctx.fillStyle = atmo('#111218', L, 0.45);
+  ctx.beginPath();
+  ctx.moveTo(-4.4, -7.8); ctx.lineTo(0, -6.2); ctx.lineTo(4.4, -7.8);
+  ctx.lineTo(4.6, -5.8); ctx.lineTo(0, -4.2); ctx.lineTo(-4.6, -5.8);
+  ctx.closePath();
+  ctx.fill();
+
+  // Narrow armored cyber-thorax & spiked insect legs
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(-3.4, -0.8); ctx.lineTo(3.4, -0.8);
+    ctx.lineTo(4.4, 4.2); ctx.lineTo(0, 6.4); ctx.lineTo(-4.4, 4.2);
+    ctx.closePath();
+  }, -4.4, -0.8, 4.4, 6.4, '#545e6c', '#222832', '#0b0d14', L, rim);
+
+  // Glowing biomechanical acid syringe stinger projecting beneath thorax
+  drawGlow(ctx, 0, 10.6, attacking ? 9.0 : 5.2, venomCol, attacking ? 0.90 : 0.54);
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(-1.8, 5.2); ctx.lineTo(1.8, 5.2);
+    ctx.lineTo(0, 13.6 + (attacking ? 2.0 : 0));
+    ctx.closePath();
+  }, -2, 5.2, 2, 14, '#ecff88', venomCol, '#1c4a0c', L, venomCol);
+
+  // Angular predatory compound crimson visor-eyes + sharp mandibles
   for (const s of [-1, 1]) {
-    drawGlow(ctx, s * 3.2, 2.2, 4.2, '#ff3444', 0.65);
-    shadeOrb(ctx, s * 3.2, 2.2, 2.3, 2.7, s * 0.2, '#ff7878', '#e62432', '#520810', L, '#ff9898', 0.55);
+    drawGlow(ctx, s * 2.8, 3.0, 4.5, '#ff2c3c', 0.72);
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 1.1, 1.8); ctx.lineTo(s * 4.5, 1.0);
+      ctx.lineTo(s * 4.2, 4.4); ctx.lineTo(s * 1.5, 4.6);
+      ctx.closePath();
+    }, s * 1, 1, s * 4.5, 4.6, '#ff8080', '#e01c2c', '#4a060e', L, '#ff9c9c');
   }
   ctx.restore();
 }
 
-// 7. Basketball Zombie (Neon Streetball Cyber-Hoopster — RANGED)
+// 7. Basketball Zombie (Lanky Cyber-Streetball Undead — tall lean build, #23 mesh jersey, burning ball)
 function drawBasketball(ctx, t, attacking, _enemy, L) {
   const stride = t * 5.4;
-  drawHumanoid3D(ctx, {
-    stride, bob: Math.abs(Math.sin(stride)) * -1.8, lean: Math.sin(stride) * 1.1, attacking,
-    skinHi: '#9ac87a', skinMid: '#62904a', skinDark: '#2a4224',
-    coatHi: '#ec443c', coatMid: '#ab1d20', coatDark: '#480b12',
-    pantsHi: '#2a3040', pantsDark: '#12151e',
-    rimColor: '#ff9642', reflectColor: '#ff7028', cyberArmSide: -1,
-    headR: 6.0, torsoW: 13.8, torsoH: 12.0, armLen: 10.6, legH: 8.8, eyeColor: '#ffea68', angry: true,
-    hatFn: (hx, hy, r) => {
+  drawHumanoidV2(ctx, {
+    stride, bob: Math.abs(Math.sin(stride)) * -1.6, lean: Math.sin(stride) * 1.15, attacking,
+    skinHi: '#90bc74', skinMid: '#568044', skinDark: '#20361e',
+    coatHi: '#da3434', coatMid: '#8e161c', coatDark: '#36080e',
+    pantsHi: '#242a38', pantsDark: '#0e111a',
+    rimColor: '#ff8e3c', reflectColor: '#ff6420', cyberArmSide: -1, cyberLegSide: 1,
+    headRx: 3.4, headRy: 4.1, shoulderW: 13.6, waistW: 7.0, torsoH: 12.6, armLen: 13.0, legH: 13.4,
+    eyeColor: '#ffea58', angry: true,
+    hatFn: (hx, hy, rx, ry) => {
+      // Gritty sweat-stained neon-trim cyber headband
       shadePlate(ctx, () => {
-        rRect(ctx, hx - r * 0.96, hy - r * 0.58, r * 1.92, 2.6, 1.1);
-      }, hx - r, hy - r * 0.6, hx + r, hy - r * 0.2, '#ffffff', '#d8dee8', '#788496', L, '#ff5c48');
-      ctx.fillStyle = emissive('#ff4838', L);
-      ctx.fillRect(hx - r * 0.72, hy - r * 0.48, r * 1.44, 0.9);
+        rRect(ctx, hx - rx * 1.04, hy - ry * 0.56, rx * 2.08, 1.9, 0.7);
+      }, hx - rx, hy - ry * 0.6, hx + rx, hy - ry * 0.2, '#e8eef6', '#9aa6b6', '#4a5464', L, '#ff5040');
+      ctx.fillStyle = emissive('#ff4232', L);
+      ctx.fillRect(hx - rx * 0.72, hy - ry * 0.46, rx * 1.44, 0.65);
     },
     propFrontFn: (ty, hy) => {
-      ctx.fillStyle = atmo('#f8f2e0', L, 0.4);
-      ctx.fillRect(-2.6, ty + 3.4, 5.2, 4.4);
-      ctx.fillStyle = atmo('#b01c22', L, 0.4);
-      ctx.fillRect(-1.2, ty + 4.4, 2.4, 2.4);
+      // Torn jersey chest numeral stencil
+      ctx.fillStyle = rgba(atmo('#f2ece0', L, 0.4), 0.85);
+      ctx.fillRect(-2.1, ty + 3.6, 1.5, 4.0);
+      ctx.fillRect(0.6, ty + 3.6, 1.5, 4.0);
+      ctx.fillRect(-2.1, ty + 5.2, 4.2, 1.0);
 
-      const bx = attacking ? 0 : 10.0;
-      const by = attacking ? hy - 10.8 : ty + 4.6 + Math.abs(Math.sin(t * 7.0)) * 3.8;
-      if (attacking) drawGlow(ctx, bx, by, 9.2, '#ff8828', 0.68);
-      shadeOrb(ctx, bx, by, 5.3, 5.3, 0, '#ffc258', '#eb6218', '#681e06', L, '#ffd278', 0.76);
-      ctx.strokeStyle = rgba('#240d06', 0.78);
-      ctx.lineWidth = 1.05;
+      // Scuffed kinetic-heated street basketball lobbed aggressively!
+      const bx = attacking ? 0.8 : 9.4;
+      const by = attacking ? hy - 8.6 : ty + 5.4 + Math.abs(Math.sin(t * 7.2)) * 3.6;
+      if (attacking) drawGlow(ctx, bx, by, 10.2, '#ff7820', 0.78);
+      shadeOrb(ctx, bx, by, 4.6, 4.6, 0, '#ffbe54', '#e05814', '#581806', L, '#ffd070', 0.78);
+      ctx.strokeStyle = rgba('#1c0804', 0.84);
+      ctx.lineWidth = 0.9;
       ctx.beginPath();
-      ctx.moveTo(bx - 5.0, by); ctx.quadraticCurveTo(bx, by + 1.6, bx + 5.0, by);
-      ctx.moveTo(bx, by - 5.0); ctx.quadraticCurveTo(bx - 1.6, by, bx, by + 5.0);
+      ctx.moveTo(bx - 4.4, by); ctx.quadraticCurveTo(bx, by + 1.5, bx + 4.4, by);
+      ctx.moveTo(bx, by - 4.4); ctx.quadraticCurveTo(bx - 1.5, by, bx, by + 4.4);
       ctx.stroke();
     },
   }, L);
 }
 
-// 8. Tennis Zombie (Holo-Court Cyber-Ace — ANTI-GUN -50% BALLISTIC)
+// 8. Tennis Zombie (Wiry Holo-Court Cyber-Ace — ANTI-GUN -50% BALLISTIC)
 function drawTennis(ctx, t, attacking, _enemy, L) {
-  const stride = t * 6.0;
-  drawHumanoid3D(ctx, {
-    stride, bob: Math.abs(Math.sin(stride)) * -1.8, lean: Math.sin(stride) * 1.0, attacking,
-    skinHi: '#9cd082', skinMid: '#629650', skinDark: '#2a4626',
-    coatHi: '#f4f8fc', coatMid: '#b6c8d6', coatDark: '#4c6072',
-    pantsHi: '#24664e', pantsDark: '#0f3024',
-    vestAccent: '#44f08e', rimColor: '#58ff9c', reflectColor: '#48f088',
-    headR: 5.9, torsoW: 13.4, torsoH: 11.6, armLen: 10.4, legH: 8.8, eyeColor: '#d8ff58', angry: true,
-    hatFn: (hx, hy, r) => {
-      drawGlow(ctx, hx, hy - r * 0.24, 7.5, '#38f288', 0.44);
+  const stride = t * 6.2;
+  drawHumanoidV2(ctx, {
+    stride, bob: Math.abs(Math.sin(stride)) * -1.6, lean: Math.sin(stride) * 1.05, attacking,
+    skinHi: '#94c67c', skinMid: '#568648', skinDark: '#20381e',
+    coatHi: '#dce6ee', coatMid: '#8fa4b4', coatDark: '#364858',
+    pantsHi: '#1c5642', pantsDark: '#0b261c',
+    vestAccent: '#42f28e', rimColor: '#56ff9a', reflectColor: '#40f082',
+    headRx: 3.4, headRy: 4.0, shoulderW: 13.0, waistW: 6.8, torsoH: 12.0, armLen: 12.2, legH: 12.8,
+    eyeColor: '#d8ff4c', angry: true,
+    hatFn: (hx, hy, rx, ry) => {
+      // Sleek cracked translucent emerald holo-visor wrapping brow
+      drawGlow(ctx, hx, hy - ry * 0.20, 6.8, '#38f488', 0.52);
       shadePlate(ctx, () => {
         ctx.beginPath();
-        ctx.ellipse(hx, hy - r * 0.34, r * 1.22, 3.0, 0, Math.PI * 0.92, Math.PI * 2.08);
+        ctx.moveTo(hx - rx * 1.12, hy - ry * 0.36);
+        ctx.lineTo(hx + rx * 1.12, hy - ry * 0.36);
+        ctx.lineTo(hx + rx * 0.92, hy + ry * 0.04);
+        ctx.lineTo(hx - rx * 0.92, hy + ry * 0.04);
         ctx.closePath();
-      }, hx - r, hy - r, hx + r, hy, '#86ffba', '#28c46a', '#0c522c', L, '#9effc8');
+      }, hx - rx, hy - ry * 0.4, hx + rx, hy + 1, '#98ffc6', '#24ba64', '#0a4826', L, '#a4ffd0');
     },
     propFrontFn: (ty) => {
-      const swing = attacking ? Math.sin(t * 16) * 0.72 : 0.24;
+      const swing = attacking ? Math.sin(t * 16.5) * 0.78 : 0.28;
       ctx.save();
-      ctx.translate(9.6, ty + 4.4);
+      ctx.translate(9.4, ty + 4.8);
       ctx.rotate(swing);
-      shadeLimb(ctx, 0, 4.5, 0, -5.8, 1.3, 1.1, '#9ab0c0', '#24303a', L);
-      drawGlow(ctx, 0, -11.2, 7.8, '#8eff4c', attacking ? 0.58 : 0.30);
-      ctx.fillStyle = rgba('#b2ff58', 0.28);
-      ctx.strokeStyle = emissive('#34e880', L);
-      ctx.lineWidth = 1.8;
-      ctx.beginPath(); ctx.ellipse(0, -11.2, 5.0, 6.4, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.strokeStyle = rgba('#d8ff98', 0.46);
-      ctx.lineWidth = 0.65;
+      shadeLimb(ctx, 0, 4.2, 0, -5.2, 1.15, 0.95, '#9cb2c2', '#202b34', L);
+      // Angular carbon-fiber plasma racket head
+      drawGlow(ctx, 0, -10.8, 8.2, '#86ff48', attacking ? 0.66 : 0.36);
+      ctx.fillStyle = rgba('#a4ff54', 0.24);
+      ctx.strokeStyle = emissive('#32eb7e', L);
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(-4, -11.2); ctx.lineTo(4, -11.2);
+      ctx.moveTo(0, -17.4); ctx.lineTo(4.6, -13.2); ctx.lineTo(4.2, -7.8);
+      ctx.lineTo(0, -5.0); ctx.lineTo(-4.2, -7.8); ctx.lineTo(-4.6, -13.2);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = rgba('#dcff98', 0.52);
+      ctx.lineWidth = 0.6;
+      ctx.beginPath();
+      ctx.moveTo(-3.8, -11.2); ctx.lineTo(3.8, -11.2);
       ctx.moveTo(0, -16.8); ctx.lineTo(0, -5.6);
       ctx.stroke();
-      drawGlow(ctx, -5.4, -10.4, 4.8, '#eaff44', 0.68);
-      shadeOrb(ctx, -5.4, -10.4, 2.4, 2.4, 0, '#ffff96', '#dff02c', '#6e8010', L, '#ffffff', 0.62);
+      // Charged electric serve orb
+      drawGlow(ctx, -5.2, -10.2, 5.2, '#eaff3c', 0.74);
+      shadeOrb(ctx, -5.2, -10.2, 2.1, 2.1, 0, '#ffff9e', '#dcf024', '#64760c', L, '#ffffff', 0.64);
       ctx.restore();
     },
   }, L);
 }
 
-// 9. Antenna Zombie (High-Voltage Relay Conduit — LONG-RANGE ELECTRIC)
+// 9. Antenna Zombie (High-Voltage Cyber-Conduit Corpse — bolted cranial Tesla spire + plasma arcs!)
 function drawAntenna(ctx, t, attacking, _enemy, L) {
   const stride = t * 4.8;
-  const elecPulse = 0.65 + 0.35 * Math.sin(t * 20);
-  drawHumanoid3D(ctx, {
-    stride, bob: Math.abs(Math.sin(stride)) * -1.4, lean: Math.sin(stride) * 0.8, attacking,
-    skinHi: '#8ac4a4', skinMid: '#4c846c', skinDark: '#1c3a32',
-    coatHi: '#566884', coatMid: '#2e3a50', coatDark: '#131926',
-    pantsHi: '#263044', pantsDark: '#101622',
-    vestAccent: '#5cf2ff', rimColor: '#58f2ff', reflectColor: '#48e8ff',
-    cyberArmSide: 1, headR: 6.1, torsoW: 13.8, torsoH: 12.0, armLen: 10.6, legH: 8.8, eyeColor: '#76f8ff', angry: true,
-    hatFn: (hx, hy, r) => {
-      shadeOrb(ctx, hx, hy - r * 0.84, 4.2, 1.9, 0, '#9cb0c4', '#4a5a6c', '#1c2430', L);
-      shadeLimb(ctx, hx, hy - r * 0.9, hx, hy - r - 13.0, 1.45, 0.95, '#d0e2f0', '#384654', L, '#78f4ff');
-      for (const [ryOff, hw] of [[5.0, 5.5], [8.8, 3.8]]) {
-        ctx.strokeStyle = emissive('#ffd84c', L);
-        ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.ellipse(hx, hy - r - ryOff, hw, 1.5, 0, 0, Math.PI * 2); ctx.stroke();
+  const elecPulse = 0.65 + 0.35 * Math.sin(t * 21);
+  drawHumanoidV2(ctx, {
+    stride, bob: Math.abs(Math.sin(stride)) * -1.3, lean: Math.sin(stride) * 0.85, attacking,
+    skinHi: '#80ba9c', skinMid: '#447862', skinDark: '#16302a',
+    coatHi: '#4e607c', coatMid: '#263246', coatDark: '#0f1522',
+    pantsHi: '#222c40', pantsDark: '#0d121e',
+    vestAccent: '#58f2ff', rimColor: '#54f2ff', reflectColor: '#42e8ff',
+    cyberArmSide: 1, exposedRibs: true,
+    headRx: 3.5, headRy: 4.1, shoulderW: 13.6, waistW: 7.2, torsoH: 12.2, armLen: 12.2, legH: 12.4,
+    eyeColor: '#76f8ff', angry: true,
+    hatFn: (hx, hy, rx, ry) => {
+      // Bolted cranial steel clamp + tall industrial Tesla coil mast
+      shadePlate(ctx, () => {
+        rRect(ctx, hx - rx * 0.92, hy - ry * 1.12, rx * 1.84, 2.2, 0.7);
+      }, hx - rx, hy - ry * 1.15, hx + rx, hy - ry * 0.7, '#9eb2c6', '#465668', '#18202c', L, '#6ef2ff');
+      shadeLimb(ctx, hx, hy - ry * 1.0, hx, hy - ry - 12.6, 1.3, 0.8, '#d4e6f4', '#303e4c', L, '#78f4ff');
+      for (const [ryOff, hw] of [[4.4, 4.8], [8.0, 3.2]]) {
+        ctx.strokeStyle = emissive('#ffd848', L);
+        ctx.lineWidth = 1.3;
+        ctx.beginPath(); ctx.ellipse(hx, hy - ry - ryOff, hw, 1.25, 0, 0, Math.PI * 2); ctx.stroke();
       }
-      const orbY = hy - r - 13.4;
-      const orbR = 2.8 + (attacking ? 1.8 : 0.7) * elecPulse;
-      drawGlow(ctx, hx, orbY, orbR * 3.0, '#4ef2ff', attacking ? 0.86 : 0.56);
-      shadeOrb(ctx, hx, orbY, orbR, orbR, 0, '#ffffff', '#72f6ff', '#1688b8', L, '#fff278', 0.86);
-      if (attacking || Math.floor(t * 14) % 2 === 0) {
-        ctx.strokeStyle = emissive('#fff078', L);
-        ctx.lineWidth = 1.05;
+      const orbY = hy - ry - 13.0;
+      const orbR = 2.4 + (attacking ? 1.5 : 0.55) * elecPulse;
+      drawGlow(ctx, hx, orbY, orbR * 3.8, '#46f2ff', attacking ? 0.92 : 0.62);
+      shadeOrb(ctx, hx, orbY, orbR, orbR, 0, '#ffffff', '#6ef6ff', '#127ea8', L, '#fff274', 0.88);
+      if (attacking || Math.floor(t * 15) % 2 === 0) {
+        ctx.strokeStyle = emissive('#fff278', L);
+        ctx.lineWidth = 1.0;
         ctx.beginPath();
-        ctx.moveTo(hx - orbR, orbY); ctx.lineTo(hx - orbR - 3.6, orbY - 2.2 + Math.sin(t * 36) * 2.5);
-        ctx.moveTo(hx + orbR, orbY); ctx.lineTo(hx + orbR + 3.6, orbY + 1.8 - Math.sin(t * 32) * 2.5);
+        ctx.moveTo(hx - orbR, orbY); ctx.lineTo(hx - orbR - 3.8, orbY - 2.4 + Math.sin(t * 36) * 2.4);
+        ctx.moveTo(hx + orbR, orbY); ctx.lineTo(hx + orbR + 3.8, orbY + 1.8 - Math.sin(t * 32) * 2.4);
         ctx.stroke();
       }
     },
   }, L);
 }
 
-// 10. Riot Shield Zombie (NCPD Cyber-Riot Enforcer — curved titanium shield + police strobe!)
+// 10. Riot Shield Zombie (NCPD Cyber-Riot Enforcer — battle-scarred curved titanium shield + strobe!)
 function drawShieldZombie(ctx, t, attacking, _enemy, L) {
   const stride = t * 4.2;
-  const strobeRed = Math.floor(t * 7.5) % 2 === 0;
-  const strobeCol = strobeRed ? '#ff3458' : '#32c8ff';
-  drawHumanoid3D(ctx, {
-    stride, bob: Math.abs(Math.sin(stride)) * -1.3, lean: Math.sin(stride) * 0.6, attacking,
-    skinHi: '#8eb67e', skinMid: '#567c4e', skinDark: '#243824',
-    coatHi: '#3d526c', coatMid: '#223042', coatDark: '#0e1620',
-    pantsHi: '#243040', pantsDark: '#0e141e',
+  const strobeRed = Math.floor(t * 7.8) % 2 === 0;
+  const strobeCol = strobeRed ? '#ff2c52' : '#2ec8ff';
+  drawHumanoidV2(ctx, {
+    stride, bob: Math.abs(Math.sin(stride)) * -1.2, lean: Math.sin(stride) * 0.55, attacking,
+    skinHi: '#86ae76', skinMid: '#4e7246', skinDark: '#1e301e',
+    coatHi: '#384c66', coatMid: '#1e2c3e', coatDark: '#0c131d',
+    pantsHi: '#202c3c', pantsDark: '#0b111b',
     rimColor: strobeCol, reflectColor: strobeCol,
-    headR: 6.4, torsoW: 14.4, torsoH: 12.2, eyeColor: '#72f0ff', angry: true,
-    hatFn: (hx, hy, r) => {
+    headRx: 3.7, headRy: 4.2, shoulderW: 14.6, waistW: 7.8, torsoH: 12.6, armLen: 12.0, legH: 12.4,
+    eyeColor: '#70f2ff', angry: true, noMouth: true,
+    hatFn: (hx, hy, rx, ry) => {
+      // Angular NCPD tactical riot helmet with cracked dark visor + flashing police strobe!
       shadePlate(ctx, () => {
         ctx.beginPath();
-        ctx.arc(hx, hy - 1.0, r * 1.15, Math.PI * 0.96, Math.PI * 2.04);
-        ctx.quadraticCurveTo(hx, hy + 0.5, hx - r * 1.15, hy - 1.0);
+        ctx.moveTo(hx - rx * 1.15, hy - ry * 0.15);
+        ctx.lineTo(hx - rx * 0.96, hy - ry * 1.12);
+        ctx.lineTo(hx + rx * 0.96, hy - ry * 1.12);
+        ctx.lineTo(hx + rx * 1.15, hy - ry * 0.15);
+        ctx.lineTo(hx + rx * 0.84, hy + ry * 0.72);
+        ctx.lineTo(hx - rx * 0.84, hy + ry * 0.72);
         ctx.closePath();
-      }, hx - r, hy - r * 1.2, hx + r, hy + 1, '#586c82', '#283646', '#101822', L, strobeCol);
-      drawGlow(ctx, hx, hy - r * 1.04, 6.5, strobeCol, 0.74);
+      }, hx - rx, hy - ry * 1.15, hx + rx, hy + ry, '#566b82', '#243244', '#0d1520', L, strobeCol);
+      // Cracked polycarbonate riot faceplate
+      ctx.fillStyle = '#08121c';
+      ctx.fillRect(hx - rx * 0.78, hy - ry * 0.25, rx * 1.56, ry * 0.56);
+      ctx.fillStyle = emissive('#68f0ff', L);
+      ctx.fillRect(hx - rx * 0.55, hy - ry * 0.05, rx * 1.10, 0.95);
+      // Strobe beacon on crown
+      drawGlow(ctx, hx, hy - ry * 1.12, 7.2, strobeCol, 0.82);
       ctx.fillStyle = emissive(strobeCol, L);
-      rRect(ctx, hx - 3.2, hy - r * 1.16, 6.4, 2.0, 0.8);
-      ctx.fill();
+      ctx.fillRect(hx - 2.6, hy - ry * 1.24, 5.2, 1.6);
     },
     propFrontFn: (ty) => {
-      const sx = -13.4;
-      const sy = ty - 2.4;
-      const sw = 26.8;
-      const sh = 19.0;
+      // Battle-scarred beveled ballistic titanium riot shield (angled hexagonal combat profile, NOT a toaster!)
+      const sx = -12.6;
+      const sy = ty - 1.2;
+      const sw = 25.2;
+      const sh = 21.4;
       const shieldGrad = ctx.createLinearGradient(sx, sy, sx + sw, sy + sh);
-      shieldGrad.addColorStop(0, keyTint('#dce8f4', L, 0.22));
-      shieldGrad.addColorStop(0.32, atmo('#8ea4b8', L, 0.42));
-      shieldGrad.addColorStop(0.68, atmo('#4c6074', L, 0.48));
-      shieldGrad.addColorStop(1, atmo('#1e2a36', L, 0.52));
+      shieldGrad.addColorStop(0, keyTint('#cfdce8', L, 0.24));
+      shieldGrad.addColorStop(0.28, atmo('#748a9e', L, 0.44));
+      shieldGrad.addColorStop(0.68, atmo('#3a4c5e', L, 0.50));
+      shieldGrad.addColorStop(1, atmo('#16202a', L, 0.56));
 
-      rRect(ctx, sx, sy, sw, sh, 4.0);
+      ctx.beginPath();
+      ctx.moveTo(sx + 3.2, sy);
+      ctx.lineTo(sx + sw - 3.2, sy);
+      ctx.lineTo(sx + sw, sy + 3.5);
+      ctx.lineTo(sx + sw - 1.4, sy + sh - 3.2);
+      ctx.lineTo(sx + sw * 0.5, sy + sh + 1.4);
+      ctx.lineTo(sx + 1.4, sy + sh - 3.2);
+      ctx.lineTo(sx, sy + 3.5);
+      ctx.closePath();
       ctx.fillStyle = shieldGrad;
       ctx.fill();
 
-      rRect(ctx, sx + 1.8, sy + 1.8, sw - 3.6, sh - 3.6, 2.6);
-      ctx.strokeStyle = rgba('#eaf6ff', 0.34);
-      ctx.lineWidth = 0.9;
-      ctx.stroke();
-
+      // Diagonal wet metallic specular reflection & bullet scar marks
       ctx.fillStyle = rgba('#ffffff', 0.14);
       ctx.beginPath();
-      ctx.moveTo(sx + 2, sy + 9); ctx.lineTo(sx + 10, sy + 1);
-      ctx.lineTo(sx + 15, sy + 1); ctx.lineTo(sx + 2, sy + 14);
+      ctx.moveTo(sx + 1.5, sy + 8.5); ctx.lineTo(sx + 9.5, sy + 0.5);
+      ctx.lineTo(sx + 14.0, sy + 0.5); ctx.lineTo(sx + 1.5, sy + 13.0);
       ctx.closePath();
       ctx.fill();
 
-      rRect(ctx, sx + 4.8, sy + 3.4, sw - 9.6, 4.4, 1.4);
-      ctx.fillStyle = '#0c1824';
-      ctx.fill();
-      const vpGrad = ctx.createLinearGradient(sx + 5, sy + 3.4, sx + sw - 5, sy + 7.8);
-      vpGrad.addColorStop(0, rgba('#6ef0ff', 0.85));
-      vpGrad.addColorStop(0.5, rgba('#1c7496', 0.65));
-      vpGrad.addColorStop(1, rgba('#a2fbff', 0.92));
+      // Recessed armored polycarbonate viewport slit with spiderweb crack
+      ctx.fillStyle = '#07121c';
+      ctx.fillRect(sx + 4.4, sy + 3.4, sw - 8.8, 4.0);
+      const vpGrad = ctx.createLinearGradient(sx + 5, sy + 3.4, sx + sw - 5, sy + 7.4);
+      vpGrad.addColorStop(0, rgba('#68f2ff', 0.88));
+      vpGrad.addColorStop(0.5, rgba('#146484', 0.72));
+      vpGrad.addColorStop(1, rgba('#a2fbff', 0.94));
       ctx.fillStyle = vpGrad;
-      ctx.fillRect(sx + 6.0, sy + 4.4, sw - 12.0, 2.4);
+      ctx.fillRect(sx + 5.4, sy + 4.3, sw - 10.8, 2.2);
+      // Viewport bullet-crack lines
+      ctx.strokeStyle = rgba('#ffffff', 0.78);
+      ctx.lineWidth = 0.55;
+      ctx.beginPath();
+      ctx.moveTo(sx + 15.2, sy + 4.4); ctx.lineTo(sx + 17.0, sy + 6.4);
+      ctx.moveTo(sx + 15.2, sy + 5.2); ctx.lineTo(sx + 13.6, sy + 6.4);
+      ctx.stroke();
 
-      ctx.fillStyle = atmo('#f2bc3c', L, 0.38);
-      ctx.fillRect(sx + 3.6, sy + sh - 5.2, sw - 7.2, 2.3);
-      ctx.fillStyle = rgba('#121820', 0.65);
-      for (let k = 0; k < 4; k++) ctx.fillRect(sx + 5.2 + k * 4.6, sy + sh - 5.2, 1.8, 2.3);
+      // Bullet pockmarks & heavy vertical center armor rib
+      ctx.strokeStyle = rgba('#0c141d', 0.55);
+      ctx.lineWidth = 1.0;
+      ctx.beginPath(); ctx.moveTo(0, sy + 8.2); ctx.lineTo(0, sy + sh); ctx.stroke();
 
-      ctx.strokeStyle = rgba(emissive('#5cf0ff', L), 0.72 * (1 - L.fog * 0.25));
-      ctx.lineWidth = 1.15;
-      rRect(ctx, sx, sy, sw, sh, 4.0);
+      // Weathered riot hazard stripes at bottom
+      ctx.fillStyle = atmo('#e6b234', L, 0.40);
+      ctx.fillRect(sx + 3.6, sy + sh - 5.4, sw - 7.2, 2.2);
+      ctx.fillStyle = rgba('#10151c', 0.72);
+      for (let k = 0; k < 4; k++) ctx.fillRect(sx + 4.8 + k * 4.5, sy + sh - 5.4, 1.8, 2.2);
+
+      // Strobe-tinted metallic edge rim
+      ctx.strokeStyle = rgba(emissive(strobeCol, L), 0.76 * (1 - L.fog * 0.24));
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(sx + 3.2, sy); ctx.lineTo(sx + sw - 3.2, sy);
+      ctx.lineTo(sx + sw, sy + 3.5); ctx.lineTo(sx + sw - 1.4, sy + sh - 3.2);
       ctx.stroke();
     },
   }, L);
 }
 
-// 11. Armored Zombie (Militech Exo-Trooper Vanguard — angular juggernaut helm + cyan core)
+// 11. Armored Zombie (Militech Exo-Trooper Vanguard — angular faceted composite exosuit, ZERO bubble dome!)
 function drawArmored(ctx, t, attacking, _enemy, L) {
   const stride = t * 4.4;
-  drawHumanoid3D(ctx, {
-    stride, bob: Math.abs(Math.sin(stride)) * -1.4, lean: Math.sin(stride) * 0.8, attacking,
-    skinHi: '#8eb678', skinMid: '#567a48', skinDark: '#243820',
-    coatHi: '#96aabe', coatMid: '#526476', coatDark: '#1e2834',
-    pantsHi: '#425262', pantsDark: '#18202a',
-    vestAccent: '#56e8ff', rimColor: '#5cf0ff', reflectColor: '#48dcff',
-    headR: 7.4, torsoW: 15.6, torsoH: 12.6, armLen: 10.6, legH: 8.6,
-    eyeColor: '#7cf4ff', angry: true, noMouth: true,
-    hatFn: (hx, hy, r) => {
+  const eyeC = attacking ? '#ffe858' : '#5ef4ff';
+  drawHumanoidV2(ctx, {
+    stride, bob: Math.abs(Math.sin(stride)) * -1.3, lean: Math.sin(stride) * 0.7, attacking,
+    skinHi: '#88b074', skinMid: '#507244', skinDark: '#1e301c',
+    coatHi: '#8fa4b8', coatMid: '#46586a', coatDark: '#18212c',
+    pantsHi: '#3a4a5c', pantsDark: '#131a24',
+    vestAccent: '#52ecff', rimColor: '#5cf0ff', reflectColor: '#44dcff',
+    cyberArmSide: 1, cyberLegSide: -1, bloodStain: false,
+    headRx: 4.1, headRy: 4.6, shoulderW: 15.8, waistW: 8.2, torsoH: 13.0, armLen: 12.2, legH: 12.6,
+    eyeColor: eyeC, angry: true, noMouth: true, hideHead: true,
+    hatFn: (hx, hy, rx, ry) => {
+      // Angular faceted Militech tactical juggernaut combat helmet (sharp stealth bevels!)
       shadePlate(ctx, () => {
         ctx.beginPath();
-        ctx.moveTo(hx - r * 0.88, hy - r * 1.12);
-        ctx.lineTo(hx + r * 0.88, hy - r * 1.12);
-        ctx.lineTo(hx + r * 1.12, hy + r * 0.34);
-        ctx.lineTo(hx + r * 0.62, hy + r * 0.82);
-        ctx.lineTo(hx - r * 0.62, hy + r * 0.82);
-        ctx.lineTo(hx - r * 1.12, hy + r * 0.34);
+        ctx.moveTo(hx, hy - ry * 1.16);
+        ctx.lineTo(hx + rx * 0.94, hy - ry * 0.72);
+        ctx.lineTo(hx + rx * 1.08, hy + ry * 0.28);
+        ctx.lineTo(hx + rx * 0.56, hy + ry * 0.94);
+        ctx.lineTo(hx - rx * 0.56, hy + ry * 0.94);
+        ctx.lineTo(hx - rx * 1.08, hy + ry * 0.28);
+        ctx.lineTo(hx - rx * 0.94, hy - ry * 0.72);
         ctx.closePath();
-      }, hx - r, hy - r * 1.15, hx + r, hy + r * 0.8, '#e2eef8', '#8ea4b6', '#2e3c4c', L, '#6cf2ff');
+      }, hx - rx, hy - ry * 1.15, hx + rx, hy + ry, '#d8e6f4', '#748a9e', '#202c38', L, '#6cf2ff');
 
-      shadeOrb(ctx, hx, hy - r * 1.05, r * 0.86, 2.4, 0, '#f2f9ff', '#b4c8d8', '#5c7082', L, '#8cf4ff', 0.45);
-
-      rRect(ctx, hx - 5.4, hy - 2.0, 10.8, 3.6, 1.3);
-      ctx.fillStyle = '#09111a';
+      // Central armored helmet ridge crest
+      ctx.fillStyle = rgba('#ffffff', 0.28);
+      ctx.beginPath();
+      ctx.moveTo(hx - 1.1, hy - ry * 1.10); ctx.lineTo(hx + 1.1, hy - ry * 1.10);
+      ctx.lineTo(hx + 0.7, hy - ry * 0.16); ctx.lineTo(hx - 0.7, hy - ry * 0.16);
+      ctx.closePath();
       ctx.fill();
-      const eyeC = attacking ? '#ffe868' : '#6cf4ff';
-      drawGlow(ctx, hx, hy - 0.2, 6.2, eyeC, 0.58);
-      ctx.fillStyle = emissive(eyeC, L);
-      ctx.fillRect(hx - 3.8, hy - 0.9, 2.9, 1.5);
-      ctx.fillRect(hx + 0.9, hy - 0.9, 2.9, 1.5);
+
+      // Predatory angular V-slit optical visor
+      ctx.fillStyle = '#070f18';
+      ctx.beginPath();
+      ctx.moveTo(hx - rx * 0.84, hy - ry * 0.24);
+      ctx.lineTo(hx, hy + ry * 0.04);
+      ctx.lineTo(hx + rx * 0.84, hy - ry * 0.24);
+      ctx.lineTo(hx + rx * 0.68, hy + ry * 0.34);
+      ctx.lineTo(hx, hy + ry * 0.46);
+      ctx.lineTo(hx - rx * 0.68, hy + ry * 0.34);
+      ctx.closePath();
+      ctx.fill();
+
+      drawGlow(ctx, hx, hy + ry * 0.12, 6.4, eyeC, 0.72);
+      ctx.strokeStyle = emissive(eyeC, L);
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(hx - rx * 0.68, hy - ry * 0.06);
+      ctx.lineTo(hx, hy + ry * 0.18);
+      ctx.lineTo(hx + rx * 0.68, hy - ry * 0.06);
+      ctx.stroke();
     },
     propFrontFn: (ty) => {
+      // Sharp layered tactical shoulder pauldrons & armored chest cuirass reactor
       for (const s of [-1, 1]) {
-        shadeOrb(ctx, s * 9.0, ty + 2.6, 4.4, 5.0, s * 0.2, '#dcebf6', '#7e94a8', '#2a3846', L, '#6ef2ff', 0.62);
+        shadePlate(ctx, () => {
+          ctx.beginPath();
+          ctx.moveTo(s * 5.2, ty - 1.0);
+          ctx.lineTo(s * 10.2, ty + 0.8);
+          ctx.lineTo(s * 9.6, ty + 6.4);
+          ctx.lineTo(s * 5.6, ty + 4.8);
+          ctx.closePath();
+        }, s * 5, ty - 1, s * 10.2, ty + 6.4, '#d8e8f6', '#6e8498', '#202c38', L, '#6ef2ff');
       }
-      drawGlow(ctx, 0, ty + 5.8, 5.4, '#58ecff', 0.54);
-      ctx.fillStyle = emissive('#98f8ff', L);
+      drawGlow(ctx, 0, ty + 5.8, 5.8, '#54ecff', 0.68);
+      ctx.fillStyle = emissive('#a6faff', L);
       ctx.beginPath();
       ctx.moveTo(0, ty + 3.4); ctx.lineTo(2.4, ty + 5.8); ctx.lineTo(0, ty + 8.2); ctx.lineTo(-2.4, ty + 5.8);
       ctx.closePath();
@@ -1353,993 +1843,1619 @@ function drawArmored(ctx, t, attacking, _enemy, L) {
   }, L);
 }
 
-// 12. Bandage Medic (Trauma-Tech Bio-Medic — sterile gauze + glowing emerald nanite cross!)
+// 12. Bandage Medic (Trauma-Tech Bio-Medic — blood-stained fluttering gauze + emerald nanite halo!)
 function drawBandage(ctx, t, attacking, _enemy, L) {
   const stride = t * 4.6;
   const pulse = 0.55 + 0.45 * Math.sin(t * 5.2);
 
+  // Pulsing holographic emerald street heal aura
   ctx.save();
-  drawGlow(ctx, 0, -2, 16 + pulse * 4, '#36f08c', 0.22 * pulse * (1 - L.fog * 0.35));
-  ctx.strokeStyle = rgba(emissive('#58ff9e', L), 0.58 * pulse * (1 - L.fog * 0.3));
-  ctx.lineWidth = 1.6;
+  drawGlow(ctx, 0, -2, 16 + pulse * 4, '#32f088', 0.24 * pulse * (1 - L.fog * 0.35));
+  ctx.strokeStyle = rgba(emissive('#52ff9c', L), 0.64 * pulse * (1 - L.fog * 0.3));
+  ctx.lineWidth = 1.45;
   ctx.beginPath();
-  ctx.ellipse(0, -1.8, 14 + pulse * 3.8, 5.2 + pulse * 1.4, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, -1.6, 13.5 + pulse * 3.4, 4.8 + pulse * 1.2, 0, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
 
-  drawHumanoid3D(ctx, {
-    stride, bob: Math.abs(Math.sin(stride)) * -1.4, lean: Math.sin(stride) * 0.8, attacking,
-    skinHi: '#dce6cf', skinMid: '#9eb094', skinDark: '#4a5a48',
-    coatHi: '#f0eee4', coatMid: '#bdb9ab', coatDark: '#64625a',
-    pantsHi: '#908e84', pantsDark: '#464642',
-    rimColor: '#56ff9c', reflectColor: '#3ef086',
-    headR: 6.1, torsoW: 13.8, torsoH: 12.0, armLen: 10.6, legH: 8.8, eyeColor: '#76ffaa',
-    hatFn: (hx, hy, r) => {
-      ctx.strokeStyle = rgba(atmo('#5c5b52', L, 0.45), 0.68);
-      ctx.lineWidth = 1.05;
+  drawHumanoidV2(ctx, {
+    stride, bob: Math.abs(Math.sin(stride)) * -1.4, lean: Math.sin(stride) * 0.85, attacking,
+    skinHi: '#d2dcc4', skinMid: '#90a288', skinDark: '#3c4c3c',
+    coatHi: '#e4e2d6', coatMid: '#aba799', coatDark: '#525049',
+    pantsHi: '#7e7c74', pantsDark: '#383834',
+    rimColor: '#52ff9a', reflectColor: '#3af084',
+    headRx: 3.5, headRy: 4.1, shoulderW: 13.4, waistW: 7.2, torsoH: 12.2, armLen: 12.0, legH: 12.4,
+    eyeColor: '#76ffa8',
+    hatFn: (hx, hy, rx, ry) => {
+      // Cross-wrapped blood-flecked surgical gauze strips + trailing windblown bandage tail!
+      ctx.strokeStyle = rgba(atmo('#4e4d46', L, 0.45), 0.72);
+      ctx.lineWidth = 0.9;
       ctx.beginPath();
-      ctx.moveTo(hx - r * 0.88, hy - 3.2); ctx.quadraticCurveTo(hx, hy - 1.8, hx + r * 0.88, hy - 1.4);
-      ctx.moveTo(hx - r * 0.72, hy - 5.4); ctx.quadraticCurveTo(hx, hy - 4.2, hx + r * 0.72, hy - 4.0);
+      ctx.moveTo(hx - rx * 0.92, hy - ry * 0.55); ctx.lineTo(hx + rx * 0.92, hy - ry * 0.28);
+      ctx.moveTo(hx - rx * 0.84, hy - ry * 0.85); ctx.lineTo(hx + rx * 0.84, hy - ry * 0.68);
       ctx.stroke();
-      const wave = Math.sin(t * 7.8) * 3.0;
-      ctx.strokeStyle = atmo('#eeeae0', L, 0.42);
-      ctx.lineWidth = 2.1;
+
+      const wave = Math.sin(t * 7.8) * 2.8;
+      ctx.strokeStyle = atmo('#e4dfd2', L, 0.42);
+      ctx.lineWidth = 1.75;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(hx + r * 0.78, hy - 1.6);
-      ctx.quadraticCurveTo(hx + r + 5.2, hy - 1.0 + wave, hx + r + 8.6, hy + 4.0 + wave);
+      ctx.moveTo(hx + rx * 0.85, hy - ry * 0.35);
+      ctx.quadraticCurveTo(hx + rx + 4.8, hy - 1.2 + wave, hx + rx + 8.4, hy + 3.4 + wave);
       ctx.stroke();
     },
     propFrontFn: (ty, hy) => {
-      drawGlow(ctx, 0, ty + 5.8, 6.2, '#34f288', 0.56);
-      ctx.fillStyle = emissive('#4cff96', L);
-      ctx.fillRect(-1.4, ty + 2.6, 2.8, 6.6);
-      ctx.fillRect(-3.3, ty + 4.5, 6.6, 2.8);
+      // Glowing nanite chest cross + shoulder bio-vial + crisp hovering medical cross
+      drawGlow(ctx, 0, ty + 5.6, 6.2, '#34f288', 0.62);
+      ctx.fillStyle = emissive('#52ff98', L);
+      ctx.fillRect(-1.1, ty + 2.6, 2.2, 5.8);
+      ctx.fillRect(-2.9, ty + 4.4, 5.8, 2.2);
 
-      const fy = hy - 12.8 - pulse * 2.4;
-      drawGlow(ctx, 0, fy, 7.2, '#56ff9e', 0.48 * pulse);
-      ctx.fillStyle = rgba(emissive('#90ffbe', L), 0.74 + 0.26 * pulse);
-      ctx.fillRect(-1.4, fy - 4.0, 2.8, 8.0);
-      ctx.fillRect(-4.0, fy - 1.4, 8.0, 2.8);
+      const fy = hy - 9.8 - pulse * 2.2;
+      drawGlow(ctx, 0, fy, 6.8, '#54ff9e', 0.52 * pulse);
+      ctx.fillStyle = rgba(emissive('#98ffc2', L), 0.78 + 0.22 * pulse);
+      ctx.fillRect(-1.1, fy - 3.2, 2.2, 6.4);
+      ctx.fillRect(-3.2, fy - 1.1, 6.4, 2.2);
     },
   }, L);
 }
 
-// 13. Flame Zombie (Pyro-Furnace Incinerator — molten slag ribs + roaring 3D flame crown!)
+// 13. Flame Zombie (Charred Pyro-Incinerator — magma-cracked ribs + turbulent volumetric flame crown!)
 function drawFlameZombie(ctx, t, attacking, _enemy, L) {
   const stride = t * 5.6;
-  const flick = Math.sin(t * 18) * 1.9;
-  drawHumanoid3D(ctx, {
-    stride, bob: Math.abs(Math.sin(stride)) * -1.7, lean: Math.sin(stride) * 1.1, attacking,
-    skinHi: '#ff9648', skinMid: '#b83c18', skinDark: '#3c100a',
-    coatHi: '#5a2b24', coatMid: '#2e1414', coatDark: '#12080a',
-    pantsHi: '#2a1a1c', pantsDark: '#100a0c',
-    rimColor: '#ff7828', reflectColor: '#ff5618',
-    headR: 6.2, torsoW: 14.0, torsoH: 12.0, armLen: 10.6, legH: 8.8,
-    eyeColor: '#fff886', veinColor: '#ff8a28', angry: true,
-    hatFn: (hx, hy, r) => {
-      drawGlow(ctx, hx, hy - r - 3.5, 14.0, '#ff5c18', 0.60);
-      const outer = ctx.createLinearGradient(hx, hy - r - 13.5, hx, hy - r * 0.2);
-      outer.addColorStop(0, '#ff3410');
-      outer.addColorStop(0.55, '#ff7a1c');
-      outer.addColorStop(1, '#ffe458');
-      ctx.fillStyle = outer;
-      ctx.beginPath();
-      ctx.moveTo(hx - r * 0.94, hy - r * 0.25);
-      ctx.quadraticCurveTo(hx - 6.8, hy - r - 7.5, hx - 3.2 + flick * 0.45, hy - r - 10.0);
-      ctx.quadraticCurveTo(hx - 0.5, hy - r - 3.5, hx + flick * 0.65, hy - r - 13.6);
-      ctx.quadraticCurveTo(hx + 3.2, hy - r - 4.5, hx + 5.2 - flick * 0.45, hy - r - 8.8);
-      ctx.quadraticCurveTo(hx + r, hy - r * 0.5, hx + r * 0.94, hy - r * 0.25);
-      ctx.closePath();
-      ctx.fill();
+  drawHumanoidV2(ctx, {
+    stride, bob: Math.abs(Math.sin(stride)) * -1.6, lean: Math.sin(stride) * 1.15, attacking,
+    skinHi: '#e87c3c', skinMid: '#8e2812', skinDark: '#260808',
+    coatHi: '#4a201c', coatMid: '#240f10', coatDark: '#0e0507',
+    pantsHi: '#241618', pantsDark: '#0c070a',
+    rimColor: '#ff7020', reflectColor: '#ff4e14', exposedRibs: true, bloodStain: false,
+    headRx: 3.6, headRy: 4.2, shoulderW: 14.0, waistW: 7.4, torsoH: 12.2, armLen: 12.4, legH: 12.4,
+    eyeColor: '#fff884', veinColor: '#ff8220', angry: true,
+    hatFn: (hx, hy, rx, ry) => {
+      // Organic multi-ribbon turbulent flame crown (NOT a smooth triangle flame hat!)
+      drawGlow(ctx, hx, hy - ry - 3.6, 14.5, '#ff5414', 0.68);
+      for (let k = -2; k <= 2; k++) {
+        const bx = hx + k * rx * 0.42;
+        const wave1 = Math.sin(t * 19 + k * 2.3) * 1.8;
+        const wave2 = Math.cos(t * 14 + k * 1.7) * 1.4;
+        const fh = (k === 0 ? 11.8 : Math.abs(k) === 1 ? 8.6 : 5.8) + Math.sin(t * 23 + k) * 1.6;
 
-      ctx.fillStyle = '#fff6a6';
-      ctx.beginPath();
-      ctx.moveTo(hx - 3.6, hy - r * 0.42);
-      ctx.quadraticCurveTo(hx, hy - r - 8.8, hx + flick * 0.35, hy - r - 8.0);
-      ctx.quadraticCurveTo(hx + 2.4, hy - r - 2.5, hx + 3.6, hy - r * 0.42);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = '#ffec84';
-      for (let k = 0; k < 2; k++) {
-        const ey = hy - r - 9 - ((t * 18 + k * 5) % 8);
-        const ex = hx + (k === 0 ? -4 : 4) + Math.sin(t * 10 + k) * 2.2;
-        ctx.beginPath(); ctx.arc(ex, ey, 1.0, 0, Math.PI * 2); ctx.fill();
+        const fg = ctx.createLinearGradient(bx, hy - ry - fh, bx, hy - ry * 0.2);
+        fg.addColorStop(0, rgba('#ff2e0c', 0.15));
+        fg.addColorStop(0.35, '#ff5210');
+        fg.addColorStop(0.76, '#ffae2c');
+        fg.addColorStop(1, '#fff6a4');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.moveTo(bx - 1.9, hy - ry * 0.35);
+        ctx.bezierCurveTo(bx - 2.4 + wave1, hy - ry - fh * 0.45, bx + wave2, hy - ry - fh * 0.78, bx + wave1 * 0.7, hy - ry - fh);
+        ctx.bezierCurveTo(bx + 1.6 + wave2, hy - ry - fh * 0.62, bx + 2.2 - wave1 * 0.4, hy - ry - fh * 0.25, bx + 1.9, hy - ry * 0.35);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Rising luminous sparks
+      ctx.fillStyle = '#ffef86';
+      for (let e = 0; e < 3; e++) {
+        const ey = hy - ry - 6 - ((t * 22 + e * 4.5) % 10);
+        const ex = hx + (e - 1) * 3.6 + Math.sin(t * 12 + e * 2) * 2.0;
+        ctx.beginPath(); ctx.arc(ex, ey, 0.85, 0, Math.PI * 2); ctx.fill();
       }
     },
     propFrontFn: (ty) => {
-      drawGlow(ctx, 0, ty + 5.8, 8.5, '#ff6818', 0.74);
-      const cg = ctx.createRadialGradient(0, ty + 5.8, 0.5, 0, ty + 5.8, 4.4);
+      // Cracked incandescent furnace vent burning inside ribcage
+      drawGlow(ctx, 0, ty + 5.8, 9.2, '#ff6014', 0.80);
+      const cg = ctx.createRadialGradient(0, ty + 5.8, 0.4, 0, ty + 5.8, 3.8);
       cg.addColorStop(0, '#ffffff');
-      cg.addColorStop(0.45, '#ffe858');
-      cg.addColorStop(1, '#ff4810');
+      cg.addColorStop(0.42, '#ffe854');
+      cg.addColorStop(1, '#ff400c');
       ctx.fillStyle = cg;
-      ctx.beginPath(); ctx.ellipse(0, ty + 5.8, 3.3, 4.4, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(0, ty + 2.2); ctx.lineTo(2.8, ty + 5.8); ctx.lineTo(0, ty + 9.4); ctx.lineTo(-2.8, ty + 5.8);
+      ctx.closePath();
+      ctx.fill();
     },
   }, L);
 }
 
-// 14. Thunder Lizard (Volt-Stalker Cyber-Raptor — electric cobalt scales + gold capacitor crest!)
+// 14. Thunder Lizard (Articulated Crouched Biomechanical Cyber-Raptor — snout/jaws, dorsal armor & scythe talons!)
 function drawLizard(ctx, t, attacking, _enemy, L) {
-  const dash = t * 11.2;
-  const bob = Math.abs(Math.sin(dash)) * -2.2;
+  const dash = t * 11.8;
+  const bob = Math.abs(Math.sin(dash)) * -2.0;
+  const lean = Math.sin(dash) * 1.1;
   const rim = '#5cf4ff';
 
-  drawGroundBase(ctx, 12.2, 4.2, L, { lift: -bob, reflectColor: '#4eeeff', reflectH: 10 });
+  drawGroundBase(ctx, 12.6, 4.2, L, {
+    lift: -bob, reflectColor: '#42e8ff', eyeReflectColor: '#fff048', reflectH: 12.0,
+    feetSpan: 6.4, footOffsetL: Math.sin(dash) * 2.8, footOffsetR: -Math.sin(dash) * 2.8,
+  });
+
   ctx.save();
-  ctx.translate(0, bob);
+  ctx.translate(lean * 0.6, bob);
 
-  // Whipping segmented cyber-tail trailing electric sparks
-  const tailSway = Math.sin(t * 14) * 4.6;
-  ctx.strokeStyle = atmo('#1a5476', L, 0.45);
-  ctx.lineWidth = 4.0;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(0, -14); ctx.quadraticCurveTo(tailSway, -21, -tailSway * 0.85, -25.8);
-  ctx.stroke();
-  ctx.strokeStyle = rgba(emissive('#78f6ff', L), 0.78);
-  ctx.lineWidth = 1.25;
-  ctx.stroke();
+  // Segmented coiled whip-tail arching behind haunches with glowing capacitor rings
+  const tailSway = Math.sin(t * 13.5) * 4.8;
+  const t1x = tailSway * 0.45, t1y = -21.2;
+  const t2x = -tailSway * 0.35, t2y = -26.4;
+  const t3x = -tailSway * 0.95, t3y = -29.2;
+  shadeLimb(ctx, 0, -16.0, t1x, t1y, 2.2, 1.5, '#327ca0', '#0b2034', L, rim);
+  shadeLimb(ctx, t1x, t1y, t2x, t2y, 1.45, 0.95, '#4298be', '#0d263c', L, rim);
+  shadeLimb(ctx, t2x, t2y, t3x, t3y, 0.9, 0.45, '#78e8ff', '#164666', L, '#fff272');
+  drawGlow(ctx, t3x, t3y, 3.6, '#ffe848', 0.62);
 
-  // Glowing golden dorsal capacitor fin spikes
-  for (const sy of [-18.8, -14.8, -10.8]) {
-    drawGlow(ctx, 0, sy - 2.6, 4.4, '#ffe852', 0.44);
-    shadePlate(ctx, () => {
-      ctx.beginPath();
-      ctx.moveTo(-2.2, sy); ctx.lineTo(2.2, sy); ctx.lineTo(0, sy - 5.4); ctx.closePath();
-    }, -2, sy - 5.4, 2, sy, '#fff8a6', '#ffde3c', '#986c0e', L, '#ffffff');
-  }
-
-  // Muscular crouched hind legs
+  // Muscular crouched digitigrade raptor hind-legs (thick thigh -> bent hock -> 3-toed sickle-claw feet!)
   for (const s of [-1, 1]) {
-    const sy = Math.sin(dash + s * 1.5) * 2.6;
-    shadeLimb(ctx, s * 6.4, -10.5, s * 7.8, -2.0 + sy * 0.4, 2.5, 1.7, '#4cb8de', '#12304c', L, s > 0 ? rim : null);
-  }
-
-  // Sleek crouched electro-cobalt reptilian torso
-  shadeOrb(ctx, 0, -11.0, 9.2, 7.2, 0, '#62d4f4', '#246b96', '#0d2640', L, rim, 0.76);
-
-  // Rapid slashing monomolecular charged claws
-  for (const s of [-1, 1]) {
-    const slash = attacking ? Math.sin(t * 25 + s * 2) * 3.8 : 0;
-    shadeLimb(ctx, s * 7.4, -11, s * 10.6, -6.0 + slash, 2.3, 1.8, '#80ecff', '#1c4d6e', L, rim);
-    ctx.strokeStyle = emissive('#d8fcff', L);
-    ctx.lineWidth = 1.15;
+    const sy = Math.sin(dash + s * 1.6) * 3.0;
+    const isBack = sy < 0;
+    const hipX = s * 5.2, hipY = -14.0;
+    const kneeX = s * 8.6, kneeY = -9.6 + sy * 0.22;
+    const hockX = s * 6.8, hockY = -5.2 + sy * 0.34;
+    const footX = s * 7.6, footY = -1.2 + sy * 0.44;
+    const lHi = isBack ? '#245878' : '#429ec4';
+    const lDk = isBack ? '#091a2c' : '#0f2a44';
+    shadeLimb(ctx, hipX, hipY, kneeX, kneeY, 2.9, 2.1, lHi, lDk, L, isBack ? null : rim);
+    shadeLimb(ctx, kneeX, kneeY, hockX, hockY, 1.9, 1.35, lHi, lDk, L, isBack ? null : rim);
+    shadeLimb(ctx, hockX, hockY, footX, footY, 1.3, 0.95, '#768c9e', '#182430', L, isBack ? null : rim);
+    // Razor sickle raptor talons gripping asphalt
+    ctx.strokeStyle = atmo('#d8ecfa', L, 0.38);
+    ctx.lineWidth = 0.85;
     ctx.beginPath();
-    ctx.moveTo(s * 9.8, -5.0 + slash); ctx.lineTo(s * 11.8, -1.6 + slash);
-    ctx.moveTo(s * 11.2, -5.8 + slash); ctx.lineTo(s * 13.4, -2.4 + slash);
+    ctx.moveTo(footX - 1.2, footY); ctx.lineTo(footX - 2.0, footY + 1.8);
+    ctx.moveTo(footX + 0.2, footY); ctx.lineTo(footX + 0.4, footY + 2.2);
+    ctx.moveTo(footX + 1.4, footY); ctx.lineTo(footX + 2.2, footY + 1.7);
     ctx.stroke();
   }
 
-  // Angular snouted cyber-raptor skull
-  shadeSkull(ctx, 0, -13.0, 6.2, 0, '#62d6f8', '#287ca8', '#0e2d48', L, rim);
-  drawBioFace3D(ctx, 0, -13.2, 5.6, { eyeColor: '#fff04c', angry: true, biting: attacking, veinColor: '#88f8ff' }, L);
+  // Arched crouched muscular raptor torso & ribcage (organic beast volume, NOT a flat blue triangle!)
+  const torsoG = ctx.createRadialGradient(-2.5, -16.5, 1.8, 0.5, -12.5, 10.5);
+  torsoG.addColorStop(0, keyTint('#52b4dc', L, 0.22));
+  torsoG.addColorStop(0.50, atmo('#1c567a', L, 0.46));
+  torsoG.addColorStop(1, atmo('#081a2e', L, 0.56));
+  ctx.fillStyle = torsoG;
+  ctx.beginPath();
+  ctx.moveTo(-4.8, -19.2);
+  ctx.quadraticCurveTo(0, -21.2, 4.8, -19.2);
+  ctx.bezierCurveTo(7.8, -16.2, 7.6, -9.8, 4.4, -6.6);
+  ctx.quadraticCurveTo(0, -5.2, -4.4, -6.6);
+  ctx.bezierCurveTo(-7.6, -9.8, -7.8, -16.2, -4.8, -19.2);
+  ctx.closePath();
+  ctx.fill();
 
-  if (attacking || Math.floor(t * 15) % 2 === 0) {
-    ctx.strokeStyle = emissive('#fff272', L);
-    ctx.lineWidth = 1.2;
+  // Overlapping armored steel-cobalt dorsal scale plates & glowing golden capacitor spine vents!
+  for (const [sy, sw, fh] of [[-19.8, 4.6, 4.0], [-16.6, 5.2, 3.6], [-13.6, 4.4, 3.0]]) {
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(-sw, sy + 1.4); ctx.lineTo(0, sy - 1.4); ctx.lineTo(sw, sy + 1.4);
+      ctx.lineTo(sw * 0.72, sy + 3.0); ctx.lineTo(0, sy + 0.8); ctx.lineTo(-sw * 0.72, sy + 3.0);
+      ctx.closePath();
+    }, -sw, sy - 1.4, sw, sy + 3.0, '#78c8e6', '#266488', '#0a2034', L, rim);
+    drawGlow(ctx, 0, sy - fh * 0.35, 3.4, '#ffe844', 0.44);
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(-1.2, sy + 0.2); ctx.lineTo(0, sy - fh); ctx.lineTo(1.2, sy + 0.2); ctx.closePath();
+    }, -1.2, sy - fh, 1.2, sy + 0.2, '#fff8a8', '#f2cc26', '#78500a', L, '#ffffff');
+  }
+
+  // Articulated slashing forelimbs (muscular shoulder -> bent elbow -> curved monomolecular scythe talons!)
+  for (const s of [-1, 1]) {
+    const slash = attacking ? Math.sin(t * 26 + s * 2.1) * 4.4 : Math.sin(dash + s) * 1.4;
+    const elX = s * 9.8, elY = -10.8 + slash * 0.35;
+    const wrX = s * 11.4, wrY = -6.2 + slash;
+    shadeLimb(ctx, s * 5.6, -13.2, elX, elY, 2.0, 1.45, '#52bae0', '#102e48', L, s > 0 ? rim : null);
+    shadeLimb(ctx, elX, elY, wrX, wrY, 1.4, 1.05, '#72d8f6', '#163c5a', L, rim);
+    // Curved glowing energy-edged scythe talons (3 curved blades, NOT thin sticks!)
+    for (let c = -1; c <= 1; c++) {
+      const cx = wrX + c * 1.2;
+      const tipX = cx + s * (1.8 + Math.abs(c) * 0.4);
+      const tipY = wrY + 4.4 - Math.abs(c) * 0.7;
+      ctx.strokeStyle = c === 0 ? emissive('#e2feff', L) : atmo('#94dcf4', L, 0.38);
+      ctx.lineWidth = c === 0 ? 1.35 : 0.95;
+      ctx.beginPath();
+      ctx.moveTo(cx, wrY);
+      ctx.quadraticCurveTo(cx + s * 2.2, wrY + 1.8, tipX, tipY);
+      ctx.stroke();
+    }
+  }
+
+  // Elongated Sculpted Reptilian Predator Skull thrust forward with armored brow & snarling open jaw!
+  const hy = -12.6 + (attacking ? 2.2 : 0);
+  // Shadowed lower hinged reptilian jaw
+  shadePlate(ctx, () => {
     ctx.beginPath();
-    ctx.moveTo(-8.8, -14.5); ctx.lineTo(-5.4, -18.2); ctx.lineTo(-2.4, -15.6);
-    ctx.moveTo(8.8, -13.5); ctx.lineTo(5.6, -16.8); ctx.lineTo(2.8, -14.8);
+    ctx.moveTo(-3.4, hy + 1.8); ctx.lineTo(3.4, hy + 1.8);
+    ctx.lineTo(2.0, hy + 6.4 + (attacking ? 1.4 : 0)); ctx.lineTo(-2.0, hy + 6.4 + (attacking ? 1.4 : 0));
+    ctx.closePath();
+  }, -3.5, hy + 1.8, 3.5, hy + 7.5, '#2b6a8e', '#102d46', '#05101c', L);
+  // Dark blood-red open snarling gullet & razor fangs
+  ctx.fillStyle = '#18050b';
+  ctx.beginPath();
+  ctx.ellipse(0, hy + 3.6 + (attacking ? 0.6 : 0), 2.5, attacking ? 2.2 : 1.3, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = atmo('#eee6cc', L, 0.32);
+  for (const fx of [-1.7, -0.6, 0.6, 1.7]) {
+    ctx.beginPath();
+    ctx.moveTo(fx - 0.45, hy + 2.2); ctx.lineTo(fx + 0.45, hy + 2.2); ctx.lineTo(fx, hy + 3.9);
+    ctx.closePath(); ctx.fill();
+  }
+  // Upper armored cyber-raptor snout & swept cranial crests
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(0, hy - 5.2);
+    ctx.lineTo(4.6, hy - 2.8);
+    ctx.lineTo(4.0, hy + 1.2);
+    ctx.lineTo(2.2, hy + 3.8);
+    ctx.lineTo(-2.2, hy + 3.8);
+    ctx.lineTo(-4.0, hy + 1.2);
+    ctx.lineTo(-4.6, hy - 2.8);
+    ctx.closePath();
+  }, -4.6, hy - 5.2, 4.6, hy + 3.8, '#66cef2', '#206892', '#09223a', L, rim);
+  // Fierce slit amber-gold predator optics tucked under brow ridges
+  for (const s of [-1, 1]) {
+    const ex = s * 2.4, ey = hy - 0.8;
+    drawGlow(ctx, ex, ey, 3.6, '#ffe844', 0.80);
+    ctx.fillStyle = '#fff468';
+    ctx.beginPath(); ctx.ellipse(ex, ey, 1.25, 0.65, s * -0.32, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#080a0e';
+    ctx.fillRect(ex - 0.2, ey - 0.55, 0.4, 1.1);
+  }
+
+  // Crackling high-voltage arcs jumping across shoulder capacitors & claws
+  if (attacking || Math.floor(t * 16) % 2 === 0) {
+    ctx.strokeStyle = emissive('#fff26e', L);
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.moveTo(-8.8, -13.5); ctx.lineTo(-5.2, -17.6); ctx.lineTo(-2.0, -15.4);
+    ctx.moveTo(8.8, -12.6); ctx.lineTo(5.4, -16.8); ctx.lineTo(2.2, -14.6);
     ctx.stroke();
   }
   ctx.restore();
 }
 
-// 15. Frost Beast (Cryo-Carapace Glacier Behemoth — faceted 3D ice shell, blocks pierce!)
+// 15. Frost Beast (Jagged Crystalline Glacier Behemoth — internal ice refraction & armored draconic head!)
 function drawFrostBeast(ctx, t, attacking, _enemy, L) {
-  const stride = t * 3.0;
+  const stride = t * 2.9;
   const stomp = Math.abs(Math.sin(stride)) * -1.4;
-  const rim = '#a8f8ff';
+  const rim = '#aaf8ff';
 
-  drawGroundBase(ctx, 19.0, 7.4, L, {
-    reflectColor: '#66e4ff', reflectH: 13, feetSpan: 11.2,
-    footOffsetL: Math.sin(stride) * 2.0, footOffsetR: -Math.sin(stride) * 2.0,
+  drawGroundBase(ctx, 19.2, 7.0, L, {
+    reflectColor: '#58e4ff', eyeReflectColor: '#d8feff', reflectH: 14.5, feetSpan: 11.4,
+    footOffsetL: Math.sin(stride) * 2.2, footOffsetR: -Math.sin(stride) * 2.2,
   });
 
+  // Heavy frosted obsidian-and-ice armored pillar legs with jagged ice knee spurs
   for (const s of [-1, 1]) {
-    const sy = s * Math.sin(stride) * 2.0;
+    const sy = s * Math.sin(stride) * 2.2;
     shadePlate(ctx, () => {
-      rRect(ctx, s * 11.2 - 4.4, -9.5 + Math.min(0, sy), 8.8, 8.6, 3.0);
-    }, s * 11.2 - 4.4, -9.5, s * 11.2 + 4.4, -1, '#78c4e0', '#38769c', '#142e48', L, rim);
+      ctx.beginPath();
+      ctx.moveTo(s * 11.4 - 4.4, -10.8 + Math.min(0, sy));
+      ctx.lineTo(s * 11.4 + 4.4, -10.8 + Math.min(0, sy));
+      ctx.lineTo(s * 11.4 + 5.2, -1.0 + Math.min(0, sy));
+      ctx.lineTo(s * 11.4 - 5.2, -1.0 + Math.min(0, sy));
+      ctx.closePath();
+    }, s * 11.4 - 5, -11, s * 11.4 + 5, -1, '#7ccce8', '#2f6a90', '#0e243c', L, rim);
   }
 
   ctx.save();
   ctx.translate(0, stomp);
 
-  const sg = ctx.createRadialGradient(-5.5, -24, 2.5, 0, -17.5, 20);
-  sg.addColorStop(0, '#f4ffff');
-  sg.addColorStop(0.38, atmo('#82e2fc', L, 0.32));
-  sg.addColorStop(0.78, atmo('#2c7eb0', L, 0.42));
-  sg.addColorStop(1, atmo('#102f50', L, 0.48));
+  // Multi-faceted jagged crystalline glacier carapace (angular overlapping prisms, ZERO smooth oval turtle!)
+  const sg = ctx.createLinearGradient(-16, -32, 16, -8);
+  sg.addColorStop(0, '#f2ffff');
+  sg.addColorStop(0.32, atmo('#74dcfc', L, 0.30));
+  sg.addColorStop(0.72, atmo('#226ea0', L, 0.42));
+  sg.addColorStop(1, atmo('#0c2442', L, 0.50));
   ctx.fillStyle = sg;
   ctx.beginPath();
-  ctx.ellipse(0, -17.8, 18.2, 13.8, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = rgba('#ffffff', 0.28);
-  ctx.beginPath();
-  ctx.moveTo(-8, -23.5); ctx.lineTo(0, -28.4); ctx.lineTo(8, -23.5); ctx.lineTo(0, -18.5);
+  ctx.moveTo(0, -33.2);
+  ctx.lineTo(11.5, -28.8);
+  ctx.lineTo(19.2, -20.2);
+  ctx.lineTo(17.0, -10.8);
+  ctx.lineTo(8.5, -7.2);
+  ctx.lineTo(-8.5, -7.2);
+  ctx.lineTo(-17.0, -10.8);
+  ctx.lineTo(-19.2, -20.2);
+  ctx.lineTo(-11.5, -28.8);
   ctx.closePath();
   ctx.fill();
 
-  ctx.strokeStyle = rgba('#e4fcff', 0.74);
-  ctx.lineWidth = 1.15;
+  // Internal crystal refraction planes catching overhead light
+  ctx.fillStyle = rgba('#ffffff', 0.34);
   ctx.beginPath();
-  ctx.moveTo(-7.5, -23.5); ctx.lineTo(0, -28.0); ctx.lineTo(7.5, -23.5);
-  ctx.lineTo(7.5, -14.2); ctx.lineTo(0, -10.2); ctx.lineTo(-7.5, -14.2);
+  ctx.moveTo(-9.5, -26.5); ctx.lineTo(0, -32.2); ctx.lineTo(7.2, -23.4); ctx.lineTo(-2.4, -18.5);
   ctx.closePath();
-  ctx.moveTo(-7.5, -23.5); ctx.lineTo(-16.5, -20.0);
-  ctx.moveTo(7.5, -23.5); ctx.lineTo(16.5, -20.0);
+  ctx.fill();
+
+  ctx.fillStyle = rgba('#0a2848', 0.44);
+  ctx.beginPath();
+  ctx.moveTo(7.2, -23.4); ctx.lineTo(18.2, -19.8); ctx.lineTo(16.2, -11.4); ctx.lineTo(6.5, -13.5);
+  ctx.closePath();
+  ctx.fill();
+
+  // Crisp glowing crystalline refraction facet seams
+  ctx.strokeStyle = rgba('#e4feff', 0.84);
+  ctx.lineWidth = 1.05;
+  ctx.beginPath();
+  ctx.moveTo(-9.5, -26.5); ctx.lineTo(0, -32.2); ctx.lineTo(9.5, -26.5);
+  ctx.lineTo(7.2, -14.2); ctx.lineTo(0, -10.2); ctx.lineTo(-7.2, -14.2); ctx.closePath();
+  ctx.moveTo(-9.5, -26.5); ctx.lineTo(-18.6, -20.0);
+  ctx.moveTo(9.5, -26.5); ctx.lineTo(18.6, -20.0);
+  ctx.moveTo(0, -32.2); ctx.lineTo(0, -18.5);
   ctx.stroke();
 
-  for (const [sx, sy, ang, h] of [[-12.5, -24.5, -0.58, 7.4], [0, -30.5, 0, 8.8], [12.5, -24.5, 0.58, 7.4]]) {
+  // Jagged asymmetrical glacier crystal stalagmite cluster crowning carapace!
+  for (const [sx, sy, ang, h, w] of [
+    [-13.5, -24.0, -0.62, 8.6, 3.2],
+    [-5.8, -29.8, -0.22, 9.8, 3.4],
+    [1.6, -31.6, 0.10, 11.4, 3.8],
+    [11.8, -24.8, 0.56, 8.8, 3.2],
+  ]) {
     ctx.save();
     ctx.translate(sx, sy);
     ctx.rotate(ang);
     shadePlate(ctx, () => {
       ctx.beginPath();
-      ctx.moveTo(-3.4, 3.0); ctx.lineTo(0, -h); ctx.lineTo(3.4, 3.0); ctx.closePath();
-    }, -3, -h, 3, 3, '#ffffff', '#94ecff', '#226c98', L, '#ffffff');
+      ctx.moveTo(-w, 2.5); ctx.lineTo(-w * 0.35, -h * 0.65); ctx.lineTo(0, -h);
+      ctx.lineTo(w * 0.45, -h * 0.55); ctx.lineTo(w, 2.5);
+      ctx.closePath();
+    }, -w, -h, w, 2.5, '#ffffff', '#88ebff', '#1c5e8a', L, '#ffffff');
     ctx.restore();
   }
 
-  ctx.fillStyle = rgba('#061828', 0.62);
-  ctx.beginPath(); ctx.ellipse(0, -8.5, 11.0, 4.0, 0, 0, Math.PI * 2); ctx.fill();
+  // Deep shadowed armored cowl & fierce angular frost-drake skull thrusting forward!
+  ctx.fillStyle = rgba('#041220', 0.78);
+  ctx.beginPath(); ctx.ellipse(0, -8.8, 10.6, 3.6, 0, 0, Math.PI * 2); ctx.fill();
 
-  const hy = -6.4 + (attacking ? 2.5 : 0);
-  shadeSkull(ctx, 0, hy, 7.0, 0, '#8ad2ec', '#428ab0', '#163854', L, rim);
-  drawBioFace3D(ctx, 0, hy - 0.3, 6.2, { eyeColor: '#d2feff', angry: true, biting: attacking }, L);
+  const hy = -6.8 + (attacking ? 2.6 : 0);
+  shadeSkull3D(ctx, 0, hy, 5.4, 5.2, 0, '#88d2ec', '#3a7ea4', '#12304c', L, rim);
+  drawBioFaceV2(ctx, 0, hy, 5.0, 4.8, {
+    eyeColor: '#dcfeff', angry: true, biting: attacking, veinColor: '#8cf4ff',
+  }, L);
   ctx.restore();
 }
 
-// 16. Chainsaw Berserker (Cyber-Psycho Ripper — thermal chainsaw + blistering crimson overclock!)
+// 16. Chainsaw Berserker (Cyber-Psycho Ripper — cracked ballistic mask, toothed thermal chainsaw & crimson overclock!)
 function drawBerserker(ctx, t, attacking, enemy, L) {
   const raging = Boolean(enemy?.enraged || (enemy?.invulnTimer > 0));
-  const stride = t * (raging ? 11.4 : 6.2);
+  const stride = t * (raging ? 11.8 : 6.2);
 
+  // Blistering Sandevistan crimson-orange overclock aura + motion afterimage lines when raging
   if (raging) {
-    const pulse = 0.72 + 0.28 * Math.sin(t * 18);
+    const pulse = 0.72 + 0.28 * Math.sin(t * 20);
     ctx.save();
-    drawGlow(ctx, 0, -18, 25, '#ff2c24', 0.56 * pulse);
-    ctx.strokeStyle = rgba('#ff8654', 0.88 * pulse);
-    ctx.lineWidth = 2.0;
+    drawGlow(ctx, 0, -19, 26, '#ff261c', 0.64 * pulse);
+    ctx.strokeStyle = rgba('#ff864c', 0.88 * pulse);
+    ctx.lineWidth = 1.65;
     ctx.beginPath();
-    ctx.ellipse(0, -18, 17.5, 20.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -19, 16.5, 20.0, 0, 0, Math.PI * 2);
     ctx.stroke();
-
-    ctx.strokeStyle = rgba('#ffd272', 0.80);
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = rgba('#ffd268', 0.82);
+    ctx.lineWidth = 1.25;
     for (const lx of [-13.5, 0, 13.5]) {
       ctx.beginPath(); ctx.moveTo(lx, -34); ctx.lineTo(lx, -45); ctx.stroke();
     }
     ctx.restore();
   }
 
-  drawHumanoid3D(ctx, {
-    stride, bob: Math.abs(Math.sin(stride)) * -2.2, lean: Math.sin(stride) * 1.45,
+  drawHumanoidV2(ctx, {
+    stride, bob: Math.abs(Math.sin(stride)) * -2.0, lean: Math.sin(stride) * 1.5,
     attacking: attacking || raging,
-    skinHi: raging ? '#f48066' : '#a6c67c', skinMid: raging ? '#c23a2c' : '#648644', skinDark: raging ? '#4c1012' : '#283a1c',
-    coatHi: '#d43634', coatMid: '#7c181a', coatDark: '#2e080c',
-    pantsHi: '#323846', pantsDark: '#12151e',
-    cyberArmSide: -1, rimColor: raging ? '#ff5830' : '#ff4c58', reflectColor: raging ? '#ff2a1c' : '#d83238',
-    headR: 6.3, torsoW: 15.0, torsoH: 12.6, armLen: 11.2, legH: 9.0,
-    eyeColor: raging ? '#ffffff' : '#ffea54', cyberEye: '#ff3038', angry: true,
-    hatFn: (hx, hy, r) => {
-      // Scarred ballistic cyber-psycho mask plate
+    skinHi: raging ? '#f2785e' : '#9cbe76', skinMid: raging ? '#b83224' : '#58783c', skinDark: raging ? '#440c0e' : '#203018',
+    coatHi: '#c82e2e', coatMid: '#721418', coatDark: '#26060a',
+    pantsHi: '#2c3240', pantsDark: '#0f121a',
+    cyberArmSide: -1, rimColor: raging ? '#ff5428' : '#ff4654', reflectColor: raging ? '#ff2418' : '#d22a32',
+    headRx: 3.6, headRy: 4.3, shoulderW: 15.0, waistW: 7.8, torsoH: 12.8, armLen: 12.8, legH: 12.8,
+    eyeColor: raging ? '#ffffff' : '#ffea4c', cyberEye: '#ff2832', angry: true,
+    hatFn: (hx, hy, rx, ry) => {
+      // Fractured bone-white ballistic cyber-psycho mask plate strapped over upper skull
       shadePlate(ctx, () => {
         ctx.beginPath();
-        ctx.arc(hx, hy - 0.5, r * 0.94, Math.PI * 1.04, Math.PI * 1.96);
+        ctx.moveTo(hx - rx * 0.96, hy - ry * 0.96);
+        ctx.lineTo(hx + rx * 0.96, hy - ry * 0.96);
+        ctx.lineTo(hx + rx * 0.84, hy + ry * 0.24);
+        ctx.lineTo(hx, hy + ry * 0.42);
+        ctx.lineTo(hx - rx * 0.84, hy + ry * 0.24);
         ctx.closePath();
-      }, hx - r, hy - r, hx + r, hy, '#f2eae0', '#b4a99c', '#58504c', L, raging ? '#ff7440' : '#ff4c58');
+      }, hx - rx, hy - ry, hx + rx, hy + ry * 0.4, '#eae0d4', '#a89c8e', '#4c4440', L, raging ? '#ff7238' : '#ff4854');
+      // Dark eye slits + red cyber-psycho streak
+      ctx.fillStyle = '#070408';
+      ctx.fillRect(hx - rx * 0.68, hy - ry * 0.14, rx * 0.52, ry * 0.22);
+      ctx.fillRect(hx + rx * 0.16, hy - ry * 0.14, rx * 0.52, ry * 0.22);
+      drawGlow(ctx, hx - rx * 0.42, hy - ry * 0.04, 3.0, '#ffea4c', 0.82);
+      drawGlow(ctx, hx + rx * 0.42, hy - ry * 0.04, 3.2, '#ff2832', 0.88);
     },
     propFrontFn: (ty) => {
-      const vib = Math.sin(t * 44) * 1.15;
+      // Industrial revving thermal chainsaw with angled motor casing & heated saw-teeth!
+      const vib = Math.sin(t * 46) * 1.1;
       ctx.save();
-      ctx.translate(8.0 + vib * 0.5, ty + 4.8 + vib);
+      ctx.translate(8.4 + vib * 0.5, ty + 5.2 + vib);
+      ctx.rotate(attacking || raging ? 0.14 : -0.06);
       shadePlate(ctx, () => {
-        rRect(ctx, -4.4, -4.4, 9.6, 7.6, 2.2);
-      }, -4.4, -4.4, 5.2, 3.2, '#ff5c42', '#cc241c', '#4e0c0c', L, '#ffaa64');
-      ctx.fillStyle = '#181c24';
-      ctx.fillRect(-3.0, -2.6, 3.2, 2.4);
+        ctx.beginPath();
+        ctx.moveTo(-4.2, -4.6); ctx.lineTo(4.6, -4.6); ctx.lineTo(5.2, 2.8); ctx.lineTo(-4.6, 2.8);
+        ctx.closePath();
+      }, -4.6, -4.6, 5.2, 2.8, '#ff563c', '#be1e18', '#44080a', L, '#ffa25c');
+      ctx.fillStyle = '#12161e';
+      ctx.fillRect(-3.0, -2.8, 3.2, 2.2);
+      // Long serrated steel chainsaw bar
       shadePlate(ctx, () => {
-        rRect(ctx, -1.6, 2.2, 5.4, 14.0, 2.2);
-      }, -1.6, 2.2, 3.8, 16.2, '#eef6fc', '#90a4b4', '#34404c', L, raging ? '#ffaa38' : '#b8d4e8');
-      const shift = (t * 32) % 3;
-      ctx.fillStyle = raging ? '#fff068' : '#262e36';
-      for (let cy = 3.0 + shift; cy < 14.4; cy += 3.0) {
-        ctx.fillRect(-2.7, cy, 1.4, 1.6);
-        ctx.fillRect(3.6, cy, 1.4, 1.6);
+        rRect(ctx, -1.4, 2.2, 4.8, 15.2, 1.8);
+      }, -1.4, 2.2, 3.4, 17.4, '#eaf4fc', '#8498aa', '#2a3642', L, raging ? '#ffaa34' : '#b2d0e6');
+      const shift = (t * 34) % 2.8;
+      ctx.fillStyle = raging ? '#fff264' : '#1e262e';
+      for (let cy = 2.8 + shift; cy < 15.6; cy += 2.8) {
+        ctx.fillRect(-2.5, cy, 1.2, 1.4);
+        ctx.fillRect(3.3, cy, 1.2, 1.4);
       }
-      if (raging || attacking) drawGlow(ctx, 1.0, 14.8, 6.0, '#ff9838', 0.68);
+      if (raging || attacking) drawGlow(ctx, 1.0, 16.0, 6.8, '#ff9432', 0.78);
       ctx.restore();
     },
   }, L);
 }
 
-// 17. Parasite Splitter (Bio-Spliced Brood Carrier — 3 translucent pulsing bio-pods!)
+// 17. Parasite Splitter (Gritty Ruptured Brood-Carapace — torn chitin ribs, sunken glowing pustules & splayed legs!)
 function drawSplitter(ctx, t, attacking, _enemy, L) {
-  const wobble = Math.sin(t * 5.8) * 1.3;
-  const pulse = 1 + Math.sin(t * 7.2) * 0.055;
-  const rim = '#9eff4c';
+  const stride = t * 6.4;
+  const wobble = Math.sin(stride) * 1.1;
+  const pulse = 1 + Math.sin(t * 7.8) * 0.045;
+  const rim = '#98f842';
 
-  drawGroundBase(ctx, 13.2, 4.8, L, { reflectColor: '#7ef038', reflectH: 11 });
+  drawGroundBase(ctx, 14.0, 4.8, L, {
+    reflectColor: '#76ec30', eyeReflectColor: '#c4ff58', reflectH: 12.5,
+  });
+
   ctx.save();
-  ctx.translate(wobble, -Math.abs(Math.sin(t * 5.8)) * 1.4);
+  ctx.translate(wobble, -Math.abs(Math.sin(stride)) * 1.2);
   ctx.scale(pulse, 2 - pulse);
 
-  // Bloated necrotic plum-violet host mass + stubby claw feet
+  // 4 Articulated 2-segment splayed insectoid-flesh legs gripping wet asphalt
+  const legs = [
+    [-1, -13.0, -13.8, -11.6, -15.4, -2.0, 0.0],
+    [1, -13.0, 13.8, -11.6, 15.4, -2.0, 3.1],
+    [-1, -8.5, -10.4, -6.5, -9.2, -0.8, 1.6],
+    [1, -8.5, 10.4, -6.5, 9.2, -0.8, 4.7],
+  ];
+  for (const [s, hy0, kx, ky, fx, fy, ph] of legs) {
+    const sw = Math.sin(stride + ph) * 1.8;
+    shadeLimb(ctx, s * 6.5, hy0, kx, ky + sw * 0.4, 2.2, 1.4, '#62486c', '#180c20', L, s > 0 ? rim : null);
+    shadeLimb(ctx, kx, ky + sw * 0.4, fx, fy + sw * 0.5, 1.35, 0.8, '#543c5e', '#100716', L, s > 0 ? rim : null);
+  }
+
+  // Ruptured dark necrotic brood-carapace (irregular hunched biological silhouette, ZERO round purple blob!)
+  const bg = ctx.createRadialGradient(-4, -19, 2, 1, -13, 16);
+  bg.addColorStop(0, keyTint('#7c5c88', L, 0.16));
+  bg.addColorStop(0.45, atmo('#3a2448', L, 0.48));
+  bg.addColorStop(1, atmo('#110818', L, 0.58));
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.moveTo(-2.5, -24.8);
+  ctx.lineTo(5.5, -23.5);
+  ctx.lineTo(12.2, -18.2);
+  ctx.lineTo(13.8, -11.5);
+  ctx.lineTo(9.4, -6.2);
+  ctx.lineTo(2.4, -4.4);
+  ctx.lineTo(-4.0, -5.0);
+  ctx.lineTo(-10.8, -7.2);
+  ctx.lineTo(-13.6, -13.2);
+  ctx.lineTo(-10.2, -20.6);
+  ctx.closePath();
+  ctx.fill();
+
+  // Jagged torn dorsal chitin carapace plates & bone-spines parting around a raw ruptured spine!
   for (const s of [-1, 1]) {
-    shadeLimb(ctx, s * 6.5, -6, s * 8.2, -1.4, 2.4, 1.7, '#6f3b8c', '#200c2e', L);
-  }
-  shadeOrb(ctx, 0, -13.4, 13.4, 11.4, 0, '#c486e2', '#6f3b8c', '#261036', L, rim, 0.68);
-
-  // Cracked containment harness straps
-  ctx.strokeStyle = rgba(atmo('#222834', L, 0.45), 0.78);
-  ctx.lineWidth = 2.0;
-  ctx.beginPath();
-  ctx.moveTo(-10.5, -17.5); ctx.quadraticCurveTo(0, -14.5, 10.5, -17.5);
-  ctx.moveTo(-11.0, -9.2); ctx.quadraticCurveTo(0, -6.5, 11.0, -9.2);
-  ctx.stroke();
-
-  // 3 Glowing translucent 3D acid-green brood pods ready to hatch!
-  const podPulse = 0.86 + 0.14 * Math.sin(t * 10);
-  for (const [px, py, pr] of [[-9.8, -18.2, 4.1], [9.8, -18.2, 4.1], [0, -24.0, 4.6]]) {
-    drawGlow(ctx, px, py, pr * 2.2, '#8ef83c', 0.50);
-    shadeOrb(ctx, px, py, pr * podPulse, pr * podPulse, 0, '#e2ff8a', '#7ce62e', '#1e4a0c', L, '#d8ff82', 0.74);
-    ctx.fillStyle = rgba('#18360a', 0.56);
-    ctx.beginPath(); ctx.arc(px + 0.4, py + 0.4, pr * 0.42, 0, Math.PI * 1.4); ctx.fill();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.74)';
-    ctx.beginPath(); ctx.ellipse(px - pr * 0.3, py - pr * 0.32, pr * 0.28, pr * 0.16, -0.5, 0, Math.PI * 2); ctx.fill();
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 2.5, -23.6); ctx.lineTo(s * 11.4, -19.2);
+      ctx.lineTo(s * 13.2, -12.4); ctx.lineTo(s * 7.6, -9.2);
+      ctx.lineTo(s * 6.4, -14.8); ctx.lineTo(s * 2.8, -17.5);
+      ctx.closePath();
+    }, s * 2.5, -23.6, s * 13.2, -9.2, '#786284', '#342240', '#100816', L, s > 0 ? rim : null);
   }
 
-  drawGlow(ctx, 0, -13, 6.5, '#a2ff48', 0.40);
-  ctx.strokeStyle = emissive(attacking ? '#fff078' : '#b8ff58', L);
-  ctx.lineWidth = 1.75;
+  // Raw bruised flesh crater splitting open down the spine + rusted iron containment clamps
+  ctx.fillStyle = '#240914';
   ctx.beginPath();
-  ctx.moveTo(0, -22); ctx.lineTo(-2.4, -15.8); ctx.lineTo(2.4, -10.4); ctx.lineTo(-0.8, -3.6);
+  ctx.ellipse(0, -16.2, 7.8, 6.4, 0.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 5 Uneven sunken translucent glowing acid pustules nested INSIDE torn fleshy craters (NO cute polka balls!)
+  const podPulse = 0.88 + 0.12 * Math.sin(t * 10.5);
+  const pustules = [
+    [-5.2, -18.2, 2.9, 2.3, 0.25],
+    [4.8, -17.5, 3.1, 2.4, -0.20],
+    [0.2, -21.2, 3.4, 2.6, 0.08],
+    [-2.4, -13.6, 2.2, 1.8, -0.3],
+    [3.0, -12.8, 2.0, 1.7, 0.3],
+  ];
+  for (const [px, py, rx, ry, rot] of pustules) {
+    drawGlow(ctx, px, py, rx * 2.4, '#88f432', 0.46);
+    shadeOrb(ctx, px, py, rx * podPulse, ry * podPulse, rot, '#dcff78', '#68d420', '#163808', L, '#c8ff6e', 0.65);
+    ctx.fillStyle = rgba('#122808', 0.62);
+    ctx.beginPath(); ctx.ellipse(px + 0.4, py + 0.3, rx * 0.36, ry * 0.28, rot, 0, Math.PI * 1.5); ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
+    ctx.beginPath(); ctx.ellipse(px - rx * 0.28, py - ry * 0.28, rx * 0.20, ry * 0.12, -0.4, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Rusted bolted surgical steel harness bands clamping the split carapace
+  ctx.strokeStyle = atmo('#586472', L, 0.44);
+  ctx.lineWidth = 1.65;
+  ctx.beginPath();
+  ctx.moveTo(-11.8, -14.8); ctx.quadraticCurveTo(0, -11.8, 11.8, -14.8);
+  ctx.moveTo(-9.6, -8.2); ctx.quadraticCurveTo(0, -6.2, 9.6, -8.2);
   ctx.stroke();
 
-  drawBioFace3D(ctx, -5.2, -12.6, 3.8, { eyeColor: '#e8ff78', biting: attacking }, L);
-  drawBioFace3D(ctx, 5.2, -12.6, 3.8, { eyeColor: '#e8ff78', biting: attacking }, L);
+  // Splitting glowing toxic acid fissure + low dark split-mandible parasite maw (NO googly eyes!)
+  drawGlow(ctx, 0, -10.5, 6.2, '#9cf838', 0.44);
+  ctx.strokeStyle = emissive(attacking ? '#fff068' : '#b4ff4c', L);
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(0.2, -19.0); ctx.lineTo(-1.8, -14.2); ctx.lineTo(1.6, -9.8); ctx.lineTo(-0.4, -5.2);
+  ctx.stroke();
+
+  // Low predatory split mandible jaws + tiny recessed bio-sensor slits
+  ctx.fillStyle = '#120308';
+  ctx.beginPath();
+  ctx.moveTo(-4.4, -7.8); ctx.lineTo(4.4, -7.8); ctx.lineTo(2.4, -3.6); ctx.lineTo(-2.4, -3.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = atmo('#d4cbb0', L, 0.4);
+  ctx.lineWidth = 0.8;
+  for (const s of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(s * 4.4, -7.5); ctx.quadraticCurveTo(s * 5.8, -5.0, s * 2.2, -3.8);
+    ctx.stroke();
+    drawGlow(ctx, s * 4.8, -10.4, 2.6, '#d8ff58', 0.72);
+    ctx.fillStyle = '#eeff88';
+    ctx.beginPath(); ctx.ellipse(s * 4.8, -10.4, 1.0, 0.55, s * -0.3, 0, Math.PI * 2); ctx.fill();
+  }
   ctx.restore();
 }
 
-// 18. Tunnel Burrower (Asphalt-Heaving Subterranean Auger-Mole)
+// 18. Tunnel Burrower (Asphalt-Heaving Subterranean Excavator Horror — tungsten auger claws & halogen lamp!)
 function drawBurrower(ctx, t, attacking, enemy, L) {
   const burrowed = enemy?.burrowed === true;
   if (burrowed) {
-    const rumble = Math.sin(t * 24) * 1.4;
+    const rumble = Math.sin(t * 25) * 1.4;
     ctx.save();
     ctx.translate(rumble, 0);
 
-    const ringExp = (t * 14) % 5.5;
-    ctx.strokeStyle = rgba(emissive('#ff9e48', L), Math.max(0.1, 0.64 - ringExp * 0.09));
-    ctx.lineWidth = 1.4;
+    const ringExp = (t * 14) % 5.8;
+    ctx.strokeStyle = rgba(emissive('#ff9a42', L), Math.max(0.1, 0.68 - ringExp * 0.095));
+    ctx.lineWidth = 1.35;
     ctx.beginPath();
-    ctx.ellipse(0, -2.5, 12.5 + ringExp, 4.8 + ringExp * 0.36, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -2.4, 12.6 + ringExp, 4.6 + ringExp * 0.34, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    drawGroundBase(ctx, 13.5, 4.6, L, { reflectColor: '#ff8a38', reflectH: 6 });
+    drawGroundBase(ctx, 13.6, 4.6, L, { reflectColor: '#ff8832', reflectH: 7.5 });
 
-    const dg = ctx.createRadialGradient(-3, -10, 1.5, 0, -5, 14);
-    dg.addColorStop(0, keyTint('#9e7a56', L, 0.16));
-    dg.addColorStop(0.55, atmo('#58402e', L, 0.45));
-    dg.addColorStop(1, atmo('#1e1818', L, 0.52));
+    // Jagged upheaved wet asphalt rubble ridge & broken concrete slabs
+    const dg = ctx.createRadialGradient(-3, -10, 1.2, 0, -5, 14);
+    dg.addColorStop(0, keyTint('#8e6c4c', L, 0.18));
+    dg.addColorStop(0.55, atmo('#4a3526', L, 0.48));
+    dg.addColorStop(1, atmo('#181416', L, 0.56));
     ctx.fillStyle = dg;
     ctx.beginPath();
-    ctx.moveTo(-13.0, -1.0);
-    ctx.quadraticCurveTo(-8.5, -13.2, 0, -14.2 + Math.sin(t * 16) * 1.2);
-    ctx.quadraticCurveTo(8.5, -13.2, 13.0, -1.0);
+    ctx.moveTo(-13.4, -1.0);
+    ctx.lineTo(-9.2, -9.8);
+    ctx.lineTo(-4.4, -13.2);
+    ctx.lineTo(0, -14.6 + Math.sin(t * 17) * 1.2);
+    ctx.lineTo(5.4, -12.4);
+    ctx.lineTo(9.8, -8.8);
+    ctx.lineTo(13.4, -1.0);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = atmo('#2c323e', L, 0.46);
+    ctx.fillStyle = atmo('#282e3a', L, 0.46);
     ctx.beginPath();
-    ctx.moveTo(-9, -4); ctx.lineTo(-4, -10); ctx.lineTo(-1, -5); ctx.closePath();
-    ctx.moveTo(9, -3); ctx.lineTo(5, -11); ctx.lineTo(1, -5); ctx.closePath();
+    ctx.moveTo(-9.2, -3.5); ctx.lineTo(-4.5, -10.5); ctx.lineTo(-0.8, -4.8); ctx.closePath();
+    ctx.moveTo(9.4, -3.0); ctx.lineTo(5.2, -11.2); ctx.lineTo(1.2, -4.6); ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = rgba(emissive('#ff9438', L), 0.78);
+    // Glowing underground excavation heat fissure
+    drawGlow(ctx, 0, -6.2, 7.5, '#ff8628', 0.48);
+    ctx.strokeStyle = rgba(emissive('#ff9c38', L), 0.85);
     ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.moveTo(-5, -5); ctx.lineTo(0, -9); ctx.lineTo(4, -4); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-5.2, -4.6); ctx.lineTo(0, -9.2); ctx.lineTo(4.4, -3.8); ctx.stroke();
 
-    ctx.fillStyle = atmo('#b48c62', L, 0.42);
+    // Ejected asphalt debris chunks
+    ctx.fillStyle = atmo('#9c7a56', L, 0.42);
     for (let k = 0; k < 3; k++) {
       const cyc = (t * 3.8 + k * 0.33) % 1;
-      const px = (k - 1) * 7.2 + Math.sin(t * 8 + k) * 2.0;
-      const py = -8.5 - Math.sin(cyc * Math.PI) * 9.5;
-      ctx.beginPath(); ctx.arc(px, py, 1.8, 0, Math.PI * 2); ctx.fill();
+      const px = (k - 1) * 7.4 + Math.sin(t * 8 + k) * 2.0;
+      const py = -8.5 - Math.sin(cyc * Math.PI) * 9.8;
+      ctx.fillRect(px - 1.4, py - 1.2, 2.8, 2.2);
     }
     ctx.restore();
     return;
   }
 
-  // Surfaced Burrower: Armored cyber-excavator mole-mutant with mining headlamp & giant titanium claws!
-  const stride = t * 7.8;
-  const rim = lerpColor(L.rimColor, '#ffbe4c', 0.5);
-  drawGroundBase(ctx, 12.6, 4.6, L, { reflectColor: '#ffa842', reflectH: 9 });
+  // Surfaced Burrower: Hunched subterranean cyber-excavator mutant rising from torn asphalt crater!
+  const stride = t * 7.6;
+  const rim = lerpColor(L.rimColor, '#ffba46', 0.52);
+  drawGroundBase(ctx, 13.6, 4.6, L, { reflectColor: '#ffa23c', eyeReflectColor: '#fff078', reflectH: 12.0 });
+
   ctx.save();
-  ctx.translate(Math.sin(stride) * 1.0, Math.abs(Math.sin(stride)) * -1.5);
+  ctx.translate(Math.sin(stride) * 0.9, Math.abs(Math.sin(stride)) * -1.4);
 
-  // Fractured asphalt emergence crater collar
-  shadeOrb(ctx, 0, -2.5, 11.6, 3.8, 0, '#785a3e', '#4c3624', '#1e1612', L);
-
-  // Armored excavator shoulder rig + scarred mole-mutant torso
-  shadeOrb(ctx, 0, -11.4, 9.6, 9.6, 0, '#b48e66', '#684a32', '#241812', L, rim, 0.65);
-  shadePlate(ctx, () => {
-    rRect(ctx, -8.5, -15.5, 17.0, 5.2, 2.0);
-  }, -8.5, -15.5, 8.5, -10.3, '#8ea2b4', '#465464', '#1a222c', L, rim);
-
-  // Twin massive curved hydraulic steel excavator claws with ribbed blades!
-  for (const s of [-1, 1]) {
-    const dig = attacking ? Math.sin(t * 16) * 3.4 : 0;
-    shadePlate(ctx, () => {
-      ctx.beginPath();
-      ctx.moveTo(s * 7.6, -15.4 + dig);
-      ctx.lineTo(s * 15.8, -9.2 + dig);
-      ctx.lineTo(s * 12.0, -1.8 + dig);
-      ctx.lineTo(s * 6.8, -7.8 + dig);
-      ctx.closePath();
-    }, s * 7, -15.5 + dig, s * 16, -2 + dig, '#f2f8fc', '#98aec0', '#344250', L, rim);
-  }
-
-  // Sculpted mole-mutant head + bolted mining hard-hat + glowing headlamp visor!
-  shadeSkull(ctx, 0, -16.8, 5.8, 0, '#b8946c', '#6e5038', '#2a1c14', L, rim);
+  // Jagged fractured wet-asphalt emergence crater slabs + dirt mound
   shadePlate(ctx, () => {
     ctx.beginPath();
-    ctx.arc(0, -18.4, 6.2, Math.PI, Math.PI * 2);
+    ctx.moveTo(-13.5, -1.2); ctx.lineTo(-10.0, -6.8); ctx.lineTo(-4.2, -4.2);
+    ctx.lineTo(0, -6.4); ctx.lineTo(5.2, -4.0); ctx.lineTo(10.5, -6.6);
+    ctx.lineTo(13.5, -1.2); ctx.lineTo(8.2, 1.0); ctx.lineTo(-8.2, 1.0);
     ctx.closePath();
-  }, -6.2, -24.6, 6.2, -18.4, '#ffdc62', '#d28e1c', '#5a3608', L, '#fff29c');
-  drawGlow(ctx, 0, -21.2, 5.5, '#fff078', 0.78);
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.arc(0, -21.2, 1.5, 0, Math.PI * 2); ctx.fill();
+  }, -13.5, -6.8, 13.5, 1.0, '#5a483a', '#2c231e', '#100c0e', L);
 
-  drawBioFace3D(ctx, 0, -16.4, 5.6, { eyeColor: '#ffdc58', angry: true, biting: attacking }, L);
+  // Articulated knee-bent subterranean miner legs bracing in crater
+  for (const s of [-1, 1]) {
+    const sy = s * Math.sin(stride) * 2.0;
+    shadeLimb(ctx, s * 4.2, -10.5, s * 5.6, -2.5 + sy * 0.35, 2.5, 1.9, '#625244', '#1c1512', L, s > 0 ? rim : null);
+  }
+
+  // Broad hunched mud-caked industrial exo-vest & rugged mining shoulder harness!
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(-10.6, -22.2); ctx.lineTo(-5.0, -25.2); ctx.lineTo(5.0, -25.2); ctx.lineTo(10.6, -22.2);
+    ctx.lineTo(8.0, -10.0); ctx.lineTo(-8.0, -10.0);
+    ctx.closePath();
+  }, -10.6, -25.2, 10.6, -10.0, '#8e6e50', '#4c3626', '#1a110c', L, rim);
+
+  // Bolted steel chest stabilizer & dual respirator hoses curving to neck
+  shadePlate(ctx, () => {
+    rRect(ctx, -8.2, -20.5, 16.4, 5.2, 1.4);
+  }, -8.2, -20.5, 8.2, -15.3, '#98acbe', '#445464', '#161e28', L, rim);
+  ctx.strokeStyle = atmo('#282e36', L, 0.45);
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-5.5, -18.5); ctx.quadraticCurveTo(-7.5, -24.0, -2.4, -24.5);
+  ctx.moveTo(5.5, -18.5); ctx.quadraticCurveTo(7.5, -24.0, 2.4, -24.5);
+  ctx.stroke();
+
+  // Articulated hydraulic bore-arms + colossal 3-pronged serrated tungsten digging claws!
+  for (const s of [-1, 1]) {
+    const dig = attacking ? Math.sin(t * 17) * 3.8 : Math.sin(stride + s * 1.4) * 1.6;
+    const ex = s * 12.2;
+    const ey = -16.2 + dig * 0.45;
+    shadeLimb(ctx, s * 8.6, -21.0, ex, ey, 2.6, 2.1, '#8498aa', '#202a36', L, s > 0 ? rim : null);
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(ex - s * 1.6, ey - 1.8);
+      ctx.lineTo(ex + s * 5.2, ey + 2.8);
+      ctx.lineTo(ex + s * 4.2, ey + 11.4 + dig * 0.4);
+      ctx.lineTo(ex + s * 1.6, ey + 7.6 + dig * 0.3);
+      ctx.lineTo(ex + s * 0.6, ey + 12.2 + dig * 0.4);
+      ctx.lineTo(ex - s * 1.8, ey + 6.8);
+      ctx.closePath();
+    }, ex - 5, ey - 2, ex + 5, ey + 12, '#eef6fc', '#8aa0b4', '#263240', L, rim);
+  }
+
+  // Gaunt scarred miner skull + angular battered steel hard-hat + blazing volumetric halogen headlamp!
+  const hy = -26.4;
+  shadeSkull3D(ctx, 0, hy, 3.6, 4.2, 0, '#a6825e', '#5c402a', '#20140e', L, rim);
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(-5.0, hy - 1.2); ctx.lineTo(-4.0, hy - 5.2); ctx.lineTo(4.0, hy - 5.2); ctx.lineTo(5.0, hy - 1.2);
+    ctx.closePath();
+  }, -5.0, hy - 5.2, 5.0, hy - 1.2, '#ffd652', '#c27c14', '#462604', L, '#fff08c');
+  drawGlow(ctx, 0, hy - 3.4, 7.6, '#fff27a', 0.90);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(0, hy - 3.4, 1.35, 0, Math.PI * 2); ctx.fill();
+
+  drawBioFaceV2(ctx, 0, hy + 0.3, 3.4, 3.8, { eyeColor: '#ffda48', angry: true, biting: attacking }, L);
   ctx.restore();
 }
 
-// 19. Mini Rusher (Parasitic Bio-Skitterer — swarm imp)
+// 19. Mini Rusher (Ferocious 4-Legged Bio-Parasite Spider-Hound — serrated chitin & needle legs!)
 function drawMiniRusher(ctx, t, attacking, _enemy, L) {
-  const hop = Math.abs(Math.sin(t * 11.5)) * 3.2;
-  const rim = '#a4ff48';
-  drawGroundBase(ctx, 6.4, 2.6, L, { lift: hop, reflectColor: '#88f038', reflectH: 6 });
+  const hop = Math.abs(Math.sin(t * 12.6)) * 3.0;
+  const rim = '#9eff40';
+  drawGroundBase(ctx, 7.4, 2.6, L, { lift: hop, reflectColor: '#80f030', reflectH: 7.0 });
+
   ctx.save();
   ctx.translate(0, -hop);
 
-  for (const s of [-1, 1]) {
-    shadePlate(ctx, () => {
-      ctx.beginPath();
-      ctx.moveTo(s * 4.8, -9.5); ctx.lineTo(s * 8.8, -12.8); ctx.lineTo(s * 5.6, -6.0); ctx.closePath();
-    }, s * 4.8, -12.8, s * 8.8, -6.0, '#b8f064', '#5c982e', '#1c3810', L, rim);
+  // 4 Articulated bent spider-skitterer legs digging sharply downward
+  const skitterLegs = [
+    [-1, -9.8, -8.8, -11.6, -10.8, -3.2, 0],
+    [1, -9.8, 8.8, -11.6, 10.8, -3.2, 2.8],
+    [-1, -6.8, -7.8, -7.2, -9.0, -0.8, 1.6],
+    [1, -6.8, 7.8, -7.2, 9.0, -0.8, 4.4],
+  ];
+  for (const [s, hy0, kx, ky, fx, fy, ph] of skitterLegs) {
+    const sw = Math.sin(t * 19 + ph) * 2.0;
+    shadeLimb(ctx, s * 3.2, hy0, kx, ky + sw * 0.4, 1.15, 0.75, '#78c43a', '#162c0b', L, s > 0 ? rim : null);
+    shadeLimb(ctx, kx, ky + sw * 0.4, fx, fy + sw * 0.5, 0.75, 0.45, '#9ce84c', '#122408', L, rim);
   }
 
-  shadeOrb(ctx, 0, -8.2, 6.3, 5.8, 0, '#c8f66e', '#6aa834', '#224012', L, rim, 0.74);
-  drawBioFace3D(ctx, 0, -8.4, 5.0, { eyeColor: '#fff678', angry: true, biting: attacking }, L);
+  // Hunched jagged dark-chitin parasite thorax with ribbed dorsal spine
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(0, -14.2);
+    ctx.lineTo(5.2, -10.2);
+    ctx.lineTo(4.0, -4.4);
+    ctx.lineTo(0, -2.6);
+    ctx.lineTo(-4.0, -4.4);
+    ctx.lineTo(-5.2, -10.2);
+    ctx.closePath();
+  }, -5.2, -14.2, 5.2, -2.6, '#b4ee58', '#488222', '#13280a', L, rim);
+
+  // Twin curved razor mandible pincers + piercing optical-bloom eyes
+  ctx.strokeStyle = atmo('#d8f4a2', L, 0.4);
+  ctx.lineWidth = 0.9;
+  for (const s of [-1, 1]) {
+    ctx.beginPath(); ctx.moveTo(s * 2.2, -4.2); ctx.quadraticCurveTo(s * 3.8, -1.6, s * 1.4, -0.6); ctx.stroke();
+  }
+  drawBioFaceV2(ctx, 0, -8.2, 3.8, 4.0, { eyeColor: '#fff664', angry: true, biting: attacking, noMouth: true }, L);
   ctx.restore();
 }
 
 // =========================================================================
-// 11 TOWERING 3D COLOSSUS BOSSES (CYBERPUNK 2077 × GTA 6 SHOWPIECES)
+// 11 TOWERING AAA RAID BOSS COLOSSI (CYBERPUNK 2077 × GTA 6 BIO-HORROR)
 // =========================================================================
 
 function drawBossDominanceBase(ctx, t, color, enraged, radius, L) {
-  const threatCol = enraged ? '#ff3a24' : color;
-  drawGroundBase(ctx, radius * 1.04, radius * 0.37, L, {
+  const threatCol = enraged ? '#ff341e' : color;
+  drawGroundBase(ctx, radius * 1.06, radius * 0.36, L, {
     reflectColor: threatCol,
-    reflectH: radius * 0.68,
+    eyeReflectColor: enraged ? '#ffae38' : threatCol,
+    reflectH: radius * 0.92,
   });
 
   ctx.save();
-  const pulse = 0.62 + 0.38 * Math.sin(t * (enraged ? 11 : 4.5));
+  const pulse = 0.62 + 0.38 * Math.sin(t * (enraged ? 11.5 : 4.6));
   const fade = 1 - L.fog * 0.32;
   const em = emissive(threatCol, L);
 
-  drawGlow(ctx, 0, -2, radius * 1.08, em, (enraged ? 0.32 : 0.16) * pulse * fade);
+  drawGlow(ctx, 0, -2, radius * 1.15, em, (enraged ? 0.36 : 0.18) * pulse * fade);
 
-  ctx.strokeStyle = rgba(em, (enraged ? 0.88 : 0.64) * pulse * fade);
-  ctx.lineWidth = enraged ? 2.6 : 1.8;
-  const rot = t * (enraged ? 2.4 : 0.9);
+  // Segmented holographic boss threat ring projected on wet tarmac
+  ctx.strokeStyle = rgba(em, (enraged ? 0.90 : 0.66) * pulse * fade);
+  ctx.lineWidth = enraged ? 2.4 : 1.7;
+  const rot = t * (enraged ? 2.5 : 0.95);
   for (let i = 0; i < 4; i++) {
     const a0 = rot + (i * Math.PI) / 2;
     ctx.beginPath();
-    ctx.ellipse(0, -2, radius * 1.04, radius * 0.39, 0, a0, a0 + Math.PI * 0.32);
+    ctx.ellipse(0, -2, radius * 1.04, radius * 0.38, 0, a0, a0 + Math.PI * 0.34);
     ctx.stroke();
   }
 
+  // Enraged thermal overload backlight & rising cinder streaks
   if (enraged) {
-    drawGlow(ctx, 0, -radius * 1.15, radius * 1.38, '#ff3418', 0.28 * pulse * fade);
+    drawGlow(ctx, 0, -radius * 1.15, radius * 1.48, '#ff2e14', 0.34 * pulse * fade);
+    if (!L.reduced) {
+      ctx.fillStyle = rgba('#ffdf68', 0.85 * fade);
+      for (let k = 0; k < 5; k++) {
+        const ey = -10 - ((t * 26 + k * 14) % (radius * 1.9));
+        const ex = Math.sin(t * 5 + k * 1.9) * radius * 0.72;
+        ctx.beginPath(); ctx.arc(ex, ey, 1.1, 0, Math.PI * 2); ctx.fill();
+      }
+    }
   }
   ctx.restore();
 }
 
-// Boss 1: Corpse Ball Overlord (Amalgamated rolling colossus of bio-corpses, reaching arms & rebar!)
+// Boss 1: Corpse Ball Overlord (Amalgamated Bio-Mass Colossus — twisted I-beams, gaunt skulls & clawing arms!)
 function drawBossCorpseBall(ctx, t, attacking, enemy, L) {
   const enraged = enemy?.enraged === true;
-  const roll = t * (enraged ? 4.5 : 2.6);
-  const rim = enraged ? '#ff5828' : '#e27c54';
-  drawBossDominanceBase(ctx, t, '#d8684c', enraged, 27, L);
+  const roll = t * (enraged ? 4.4 : 2.5);
+  const rim = enraged ? '#ff4e22' : '#e0724c';
+  drawBossDominanceBase(ctx, t, '#d46044', enraged, 28, L);
 
   ctx.save();
-  ctx.translate(0, -28 + Math.abs(Math.sin(roll * 2)) * -2.8 + (attacking ? Math.sin(t * 10) * 4.2 : 0));
+  ctx.translate(0, -29 + Math.abs(Math.sin(roll * 2)) * -2.6 + (attacking ? Math.sin(t * 10) * 4.2 : 0));
 
   ctx.save();
   ctx.rotate(roll);
-  shadeOrb(ctx, 0, 0, 26.2, 26.2, 0,
-    enraged ? '#d86248' : '#a4ba82',
-    enraged ? '#7a2622' : '#586a44',
-    '#1c1c1c', L, rim, 0.78);
 
-  // Amalgamated protruding zombie skulls, grasping corpse-arms & rusted rebar girders!
+  // Jagged asymmetrical fused necrotic bio-mass core (layered sinew & bone, NOT a smooth sea-urchin sphere!)
+  const coreG = ctx.createRadialGradient(-8, -10, 3, 2, 4, 29);
+  coreG.addColorStop(0, keyTint(enraged ? '#d8543c' : '#8ea670', L, 0.20));
+  coreG.addColorStop(0.5, atmo(enraged ? '#6c1e1a' : '#4a5a3a', L, 0.48));
+  coreG.addColorStop(1, atmo('#141418', L, 0.56));
+  ctx.fillStyle = coreG;
+  ctx.beginPath();
+  for (let i = 0; i < 16; i++) {
+    const a = (i * Math.PI * 2) / 16;
+    const rad = 24.5 + (i % 3 === 0 ? 3.2 : i % 2 === 0 ? -1.4 : 1.4);
+    const px = Math.cos(a) * rad;
+    const py = Math.sin(a) * rad;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // Twisted rusted steel I-beam girders, protruding skeletal rib-arcs, clutching corpse-arms & gaunt fused skulls!
   for (let i = 0; i < 6; i++) {
     const a = (i * Math.PI * 2) / 6;
+    const ra = a + 0.48;
+    // Protruding bent steel rebar / I-beam shard
+    shadeLimb(ctx, Math.cos(ra) * 16, Math.sin(ra) * 16, Math.cos(ra) * 31.8, Math.sin(ra) * 31.8,
+      2.2, 1.1, '#9aa8b4', '#2c343e', L, rim);
+
+    // Reaching articulated skeletal corpse-arm claw bursting from flesh mass
+    const ca = a + 0.22;
+    const ex = Math.cos(ca) * 23.5;
+    const ey = Math.sin(ca) * 23.5;
+    const wx = Math.cos(ca + 0.14) * 30.8;
+    const wy = Math.sin(ca + 0.14) * 30.8;
+    shadeLimb(ctx, Math.cos(ca) * 17, Math.sin(ca) * 17, ex, ey, 2.3, 1.6,
+      enraged ? '#c84c38' : '#8aa868', '#202a1a', L);
+    shadeLimb(ctx, ex, ey, wx, wy, 1.5, 1.0,
+      enraged ? '#d8664c' : '#a0be7c', '#1a2216', L, rim);
+
+    // Sculpted gaunt fused skull embedded in perimeter!
     const sx = Math.cos(a) * 18.8;
     const sy = Math.sin(a) * 18.8;
-    const ra = a + 0.52;
-    // Rusted steel rebar beam
-    shadeLimb(ctx, Math.cos(ra) * 18, Math.sin(ra) * 18, Math.cos(ra) * 30.2, Math.sin(ra) * 30.2,
-      1.9, 1.15, '#9caab4', '#38424c', L, rim);
-    // Protruding reaching corpse-arm claw on alternating spokes
-    if (i % 2 === 0) {
-      const ca = a + 0.26;
-      shadeLimb(ctx, Math.cos(ca) * 20, Math.sin(ca) * 20, Math.cos(ca) * 28.5, Math.sin(ca) * 28.5,
-        2.4, 1.6, enraged ? '#cc5844' : '#96b672', '#26301e', L);
-    }
-    // Amalgamated protruding skull
-    shadeOrb(ctx, sx, sy, 6.4, 6.0, a,
-      i % 2 === 0 ? '#a8cc7c' : '#dfd7c4',
-      i % 2 === 0 ? '#628246' : '#8a8272',
-      '#242a1e', L, rim, 0.45);
-    ctx.fillStyle = enraged ? '#ff4c28' : '#18141a';
+    shadeSkull3D(ctx, sx, sy, 4.4, 5.2, a + Math.PI * 0.5,
+      i % 2 === 0 ? '#9cc074' : '#d6ceb8',
+      i % 2 === 0 ? '#56743c' : '#7e7666',
+      '#1c2218', L, rim);
+    ctx.fillStyle = enraged ? '#ff4420' : '#100c14';
     ctx.beginPath();
-    ctx.arc(sx - 1.8, sy - 0.5, 1.1, 0, Math.PI * 2);
-    ctx.arc(sx + 1.8, sy - 0.5, 1.1, 0, Math.PI * 2);
+    ctx.arc(sx - 1.4, sy - 0.4, 1.0, 0, Math.PI * 2);
+    ctx.arc(sx + 1.4, sy - 0.4, 1.0, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
 
-  // Persistent overhead 3D spherical key-light & under-shadow shading
-  const ov = ctx.createRadialGradient(-9, -11, 3, 0, 4, 28);
+  // Persistent overhead directional key-light & lower core shadow sphere shading
+  const ov = ctx.createRadialGradient(-10, -12, 3, 0, 5, 29);
   ov.addColorStop(0, rgba(L.keyLight, 0.24));
-  ov.addColorStop(0.55, 'rgba(0, 0, 0, 0)');
-  ov.addColorStop(1, 'rgba(4, 6, 12, 0.50)');
+  ov.addColorStop(0.5, 'rgba(0, 0, 0, 0)');
+  ov.addColorStop(1, 'rgba(3, 5, 12, 0.62)');
   ctx.fillStyle = ov;
-  ctx.beginPath(); ctx.arc(0, 0, 26.2, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(0, 0, 27.5, 0, Math.PI * 2); ctx.fill();
 
-  // Stitched bio-flesh seams (glowing magma fissures when enraged!)
-  ctx.strokeStyle = enraged ? rgba(emissive('#ff6428', L), 0.88) : rgba('#1c1414', 0.65);
-  ctx.lineWidth = enraged ? 1.7 : 1.3;
+  // Deep blood-crusted flesh seams — erupt into blazing magma fissures when enraged!
+  ctx.strokeStyle = enraged ? rgba(emissive('#ff6420', L), 0.92) : rgba('#2c080c', 0.78);
+  ctx.lineWidth = enraged ? 1.85 : 1.35;
   ctx.beginPath();
-  ctx.moveTo(-14, -10); ctx.lineTo(-4, -3); ctx.lineTo(10, -12);
-  ctx.moveTo(-11, 10); ctx.lineTo(3, 6); ctx.lineTo(14, 12);
+  ctx.moveTo(-16, -12); ctx.lineTo(-5, -3); ctx.lineTo(12, -13);
+  ctx.moveTo(-13, 11); ctx.lineTo(2, 6); ctx.lineTo(15, 13);
   ctx.stroke();
 
-  drawBioFace3D(ctx, 0, 0.5, 11.8, {
-    eyeColor: enraged ? '#fff048' : '#ffe878',
-    cyberEye: enraged ? '#ff3c24' : '#ff9c38',
-    angry: true, biting: true,
+  // Dominant central fractured Alpha-Skull glaring outward from the rolling horror
+  shadeSkull3D(ctx, 0, 0.5, 8.2, 9.6, 0, enraged ? '#b64638' : '#96b472', enraged ? '#5e1a18' : '#4a6036', '#161a14', L, rim);
+  drawBioFaceV2(ctx, 0, 0.5, 7.6, 8.8, {
+    eyeColor: enraged ? '#fff042' : '#ffe668',
+    cyberEye: enraged ? '#ff341c' : '#ff9432',
+    angry: true, biting: true, veinColor: enraged ? '#ff6420' : '#c84438',
   }, L);
   ctx.restore();
 }
 
-// Boss 2: The Glutton (Towering bio-horror titan — shackles, muscle folds & glowing toothed BELLY MAW!)
+// Boss 2: The Glutton (Grotesque Surgical Bio-Horror Titan — torn necrotic rib-maw, chained shoulders & meat-hook!)
 function drawBossGlutton(ctx, t, attacking, enemy, L) {
   const enraged = enemy?.enraged === true;
-  const stride = t * 3.0;
+  const stride = t * 2.9;
   const stomp = Math.abs(Math.sin(stride)) * -2.6;
-  const rim = enraged ? '#ff5896' : '#c074f0';
-  drawBossDominanceBase(ctx, t, '#a864d8', enraged, 29, L);
+  const rim = enraged ? '#ff467e' : '#b264e8';
+  drawBossDominanceBase(ctx, t, '#9c54cc', enraged, 30, L);
 
+  // Heavy chained articulated legs with bolted iron shin-shackles & scarred iron-toed boots
   for (const s of [-1, 1]) {
-    const sy = s * Math.sin(stride) * 3.0;
+    const sy = s * Math.sin(stride) * 3.2;
+    const isBack = sy < 0;
+    const kx = s * 11.4, ky = -10.8 + sy * 0.25;
+    const ax = s * 12.4, ay = -2.2 + sy * 0.42;
+    shadeLimb(ctx, s * 10.2, -18.0, kx, ky, 5.6, 4.5,
+      isBack ? '#402c3e' : '#6c4d5e', '#140a14', L, isBack ? null : rim);
+    shadeLimb(ctx, kx, ky, ax, ay, 4.5, 3.6,
+      isBack ? '#362436' : '#5e4252', '#100710', L, isBack ? null : rim);
+    // Bolted rusted iron shackle ring
     shadePlate(ctx, () => {
-      rRect(ctx, s * 11.5 - 6.6, -15 + Math.min(0, sy), 13.2, 13.5, 4.2);
-    }, s * 11.5 - 6.6, -15, s * 11.5 + 6.6, -1, '#705078', '#422c4a', '#180e1e', L, s > 0 ? rim : null);
+      rRect(ctx, ax - 4.8, ay - 5.4, 9.6, 3.2, 0.8);
+    }, ax - 5, ay - 5.4, ax + 5, ay - 2.2, '#8ea0ae', '#3e4a56', '#121820', L);
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(ax - 4.2, ay - 1.0); ctx.lineTo(ax + 4.2, ay - 1.0);
+      ctx.lineTo(ax + 5.2 + s * 0.8, ay + 2.2); ctx.lineTo(ax - 4.8, ay + 2.4);
+      ctx.closePath();
+    }, ax - 4.8, ay - 1, ax + 5.6, ay + 2.4, '#4c4450', '#1e1822', '#09070e', L, null);
   }
 
   ctx.save();
-  ctx.translate(Math.sin(stride) * 1.4, stomp);
+  ctx.translate(Math.sin(stride) * 1.3, stomp);
 
-  // Massive hunched bloated bio-horror torso + bolted iron shoulder shackles
-  shadeOrb(ctx, 0, -28.5, 25.4, 21.4, 0, '#d2a482', '#7e4e6c', '#2a1228', L, rim, 0.72);
-  for (const s of [-1, 1]) {
-    shadePlate(ctx, () => {
-      rRect(ctx, s * 16 - 5, -44, 10, 7.5, 2.2);
-    }, s * 16 - 5, -44, s * 16 + 5, -36.5, '#9eb0be', '#4e5c6a', '#1a2028', L, rim);
-  }
-  ctx.strokeStyle = atmo('#8294a4', L, 0.45);
-  ctx.lineWidth = 2.6;
-  ctx.setLineDash?.([3.6, 2.2]);
-  ctx.beginPath();
-  ctx.moveTo(-18, -38); ctx.quadraticCurveTo(-13, -30, -17, -18);
-  ctx.moveTo(18, -38); ctx.quadraticCurveTo(13, -30, 17, -18);
-  ctx.stroke();
-  ctx.setLineDash?.([]);
-
-  // Giant gaping 3D cavernous BELLY MAW ringed with surgical cyber-staples & glowing acid gullet!
-  const mawOpen = 7.8 + (attacking ? Math.abs(Math.sin(t * 10)) * 5.2 : Math.sin(t * 4) * 1.5);
-  shadeOrb(ctx, 0, -22.2, 16.4, mawOpen + 2.5, 0, '#8a4458', '#4a1828', '#1c0610', L);
-  const mg = ctx.createRadialGradient(0, -22.2, 1.5, 0, -22.2, 14.5);
-  mg.addColorStop(0, '#c8ff48');
-  mg.addColorStop(0.35, '#4c1428');
-  mg.addColorStop(1, '#12040a');
-  ctx.fillStyle = mg;
-  ctx.beginPath(); ctx.ellipse(0, -22.2, 14.4, mawOpen, 0, 0, Math.PI * 2); ctx.fill();
-
-  // Upper & lower jagged ivory fangs
-  ctx.fillStyle = atmo('#fff4d4', L, 0.32);
-  for (let i = -3; i <= 3; i++) {
-    const fx = i * 3.7;
+  // Torn blood-stained leather butcher apron hanging beneath sagging belly
+  shadePlate(ctx, () => {
     ctx.beginPath();
-    ctx.moveTo(fx - 1.6, -22.2 - mawOpen + 0.8);
-    ctx.lineTo(fx + 1.6, -22.2 - mawOpen + 0.8);
-    ctx.lineTo(fx, -22.2 - mawOpen + 5.8);
+    ctx.moveTo(-16.5, -16.5); ctx.lineTo(16.5, -16.5);
+    ctx.lineTo(14.0, -7.2); ctx.lineTo(6.5, -10.5); ctx.lineTo(-1.0, -6.4);
+    ctx.lineTo(-8.5, -11.0); ctx.lineTo(-15.5, -7.8);
     ctx.closePath();
-    ctx.fill();
-    if (Math.abs(i) <= 2) {
-      ctx.beginPath();
-      ctx.moveTo(fx - 1.4, -22.2 + mawOpen - 0.8);
-      ctx.lineTo(fx + 1.4, -22.2 + mawOpen - 0.8);
-      ctx.lineTo(fx, -22.2 + mawOpen - 4.6);
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
+  }, -16.5, -16.5, 16.5, -6.4, '#4a2626', '#281116', '#0e0508', L);
 
-  // Heavy cleaver-swinging arms with iron wrist cuffs
-  for (const s of [-1, 1]) {
-    const sw = attacking ? Math.sin(t * 9 + s) * 6.5 : 0;
-    shadeLimb(ctx, s * 19, -36, s * 25.8, -23.5 + sw, 5.8, 6.2, '#b28286', '#3c1e28', L, s > 0 ? rim : null);
-    shadePlate(ctx, () => {
-      rRect(ctx, s * 25.5 - 4.2, -25.5 + sw, 8.4, 4.2, 1.6);
-    }, s * 25.5 - 4, -25.5 + sw, s * 25.5 + 4, -21 + sw, '#9eb0be', '#4a5866', '#182028', L);
-  }
-
-  // Small furious gaunt cyber-implanted cranium nestled above giant traps
-  ctx.fillStyle = rgba('#06040c', 0.58);
-  ctx.beginPath(); ctx.ellipse(0, -41.5, 10.2, 3.8, 0, 0, Math.PI * 2); ctx.fill();
-  shadeSkull(ctx, 0, -48.5, 9.4, 0, '#c49880', '#7e5456', '#301620', L, rim);
-  drawBioFace3D(ctx, 0, -48.2, 8.8, { eyeColor: '#d4ff68', cyberEye: '#ff52b8', angry: true, biting: attacking }, L);
-  ctx.restore();
-}
-
-// Boss 3: Abyssal Leviathan (Armored Deep-Sea Bio-Mech Kraken — carapace fins, gill vents & 4 tentacles!)
-function drawBossAbyssal(ctx, t, attacking, enemy, L) {
-  const enraged = enemy?.enraged === true;
-  const rim = enraged ? '#ff5888' : '#38f4ff';
-  drawBossDominanceBase(ctx, t, '#32d8f0', enraged, 30, L);
-
-  ctx.save();
-  ctx.translate(0, Math.sin(t * 3.6) * 2.2);
-
-  // 4 thick 3D undulating armored tentacles with bioluminescent suction nodes & barbed tips!
-  for (const [side, idx] of [[-1, 0], [-1, 1], [1, 2], [1, 3]]) {
-    const wave = Math.sin(t * 5.2 + idx * 1.45) * 6.8;
-    const baseY = -19 - (idx % 2) * 13;
-    const midX = side * 24.5;
-    const midY = baseY + wave;
-    const tipX = side * 30.5;
-    const tipY = baseY + 15.0 - wave * 0.5;
-
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = atmo('#0a3248', L, 0.48);
-    ctx.lineWidth = 7.8;
-    ctx.beginPath(); ctx.moveTo(side * 12, baseY); ctx.quadraticCurveTo(midX, midY, tipX, tipY); ctx.stroke();
-
-    ctx.strokeStyle = atmo('#32b6d2', L, 0.4);
-    ctx.lineWidth = 3.8;
-    ctx.beginPath(); ctx.moveTo(side * 12, baseY - 0.8); ctx.quadraticCurveTo(midX, midY - 1.0, tipX, tipY - 0.6); ctx.stroke();
-
-    ctx.fillStyle = emissive('#98fff8', L);
-    ctx.beginPath();
-    ctx.arc(side * 19.5, baseY + wave * 0.45 + 1.5, 1.6, 0, Math.PI * 2);
-    ctx.arc(side * 26.0, baseY + 8.8 + wave * 0.1, 1.4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Swept jagged abyssal dorsal fin crests flanking mantle!
-  for (const s of [-1, 1]) {
-    shadePlate(ctx, () => {
-      ctx.beginPath();
-      ctx.moveTo(s * 12, -52);
-      ctx.lineTo(s * 26, -59);
-      ctx.lineTo(s * 22, -40);
-      ctx.lineTo(s * 16, -34);
-      ctx.closePath();
-    }, s * 12, -59, s * 26, -34, '#7cf4f8', '#1c7894', '#08243a', L, rim);
-  }
-
-  // Sculpted angular biomechanical Kraken carapace mantle
-  const bg = ctx.createRadialGradient(-6, -40, 4, 0, -30, 30);
-  bg.addColorStop(0, keyTint('#76f2f6', L, 0.16));
-  bg.addColorStop(0.45, atmo('#1a7694', L, 0.42));
-  bg.addColorStop(0.84, atmo('#0a324e', L, 0.48));
-  bg.addColorStop(1, atmo('#051424', L, 0.52));
+  // Asymmetrical hunched necrotic torso (sickly pale corpse-putty / bruised plum — ZERO smooth pink barrel!)
+  const bg = ctx.createRadialGradient(-9, -40, 4, 2, -26, 32);
+  bg.addColorStop(0, keyTint(enraged ? '#be6c68' : '#a48a82', L, 0.18));
+  bg.addColorStop(0.42, atmo(enraged ? '#682032' : '#563648', L, 0.48));
+  bg.addColorStop(0.84, atmo('#281422', L, 0.54));
+  bg.addColorStop(1, atmo('#120710', L, 0.58));
   ctx.fillStyle = bg;
   ctx.beginPath();
-  ctx.moveTo(0, -62.5);
-  ctx.lineTo(14, -52);
-  ctx.bezierCurveTo(24.5, -40, 24.5, -20, 16.5, -7.5);
-  ctx.quadraticCurveTo(0, -2.5, -16.5, -7.5);
-  ctx.bezierCurveTo(-24.5, -20, -24.5, -40, -14, -52);
+  ctx.moveTo(-24.5, -41.5);
+  ctx.bezierCurveTo(-22.0, -52.5, -9.5, -54.5, -1.5, -50.8); // Higher hunched left mutant hump!
+  ctx.bezierCurveTo(7.5, -52.5, 18.0, -49.0, 23.0, -41.0);
+  ctx.bezierCurveTo(27.5, -31.0, 25.5, -18.5, 19.5, -11.8);
+  ctx.bezierCurveTo(8.5, -7.5, -9.5, -7.2, -19.8, -12.2);
+  ctx.bezierCurveTo(-26.5, -20.0, -27.2, -32.0, -24.5, -41.5);
   ctx.closePath();
   ctx.fill();
 
-  // Layered chitin-steel carapace plate ribs & glowing bioluminescent gill vents
-  ctx.strokeStyle = rgba('#041220', 0.65);
-  ctx.lineWidth = 1.6;
+  // Layered sagging necrotic flesh rolls, bruised mottling & surgical chest sutures
+  ctx.fillStyle = rgba('#2a0812', 0.58);
   ctx.beginPath();
-  ctx.moveTo(-16, -39); ctx.quadraticCurveTo(0, -34, 16, -39);
-  ctx.moveTo(-19, -24); ctx.quadraticCurveTo(0, -18.5, 19, -24);
+  ctx.ellipse(-12.5, -38.5, 7.2, 4.4, 0.32, 0, Math.PI * 2);
+  ctx.ellipse(13.5, -34.0, 6.0, 3.8, -0.25, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = rgba('#18060e', 0.78);
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-21.5, -34.5); ctx.quadraticCurveTo(-8.0, -39.5, 2.0, -36.5);
+  ctx.moveTo(-18.0, -13.0); ctx.quadraticCurveTo(0, -9.0, 18.0, -13.0);
+  ctx.moveTo(-1.0, -49.0); ctx.lineTo(-0.5, -35.5);
   ctx.stroke();
 
-  // Razor neon rim along mantle edge
-  ctx.strokeStyle = rgba(emissive(rim, L), 0.80 * (1 - L.fog * 0.25));
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(0, -62.0); ctx.lineTo(14, -51.5);
-  ctx.bezierCurveTo(23.5, -39.5, 23.5, -20, 16.0, -8.0);
-  ctx.stroke();
-
-  // Bioluminescent coral-tech vents + flanking glowing gill slits
-  for (const [ox, oy, r] of [[-9.5, -46, 2.5], [0, -52.5, 3.2], [9.5, -46, 2.5]]) {
-    drawGlow(ctx, ox, oy, r * 2.8, '#66fff4', 0.68);
-    ctx.fillStyle = '#d4fffc';
-    ctx.beginPath(); ctx.arc(ox, oy, r, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.strokeStyle = emissive('#72fff6', L);
-  ctx.lineWidth = 1.6;
-  for (const s of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(s * 14, -33); ctx.lineTo(s * 19, -35);
-    ctx.moveTo(s * 15, -28); ctx.lineTo(s * 20, -30);
-    ctx.stroke();
-  }
-
-  // Triple ranged plasma-hydro orbs charging during attack!
-  if (attacking) {
-    for (const sx of [-13, 0, 13]) {
-      const rr = 4.4 + Math.sin(t * 14 + sx) * 1.1;
-      drawGlow(ctx, sx, -11.5, rr * 2.6, '#58fff0', 0.80);
-      shadeOrb(ctx, sx, -11.5, rr, rr, 0, '#ffffff', '#72fff2', '#0c6878', L, '#ffffff', 0.8);
+  // Heavy bolted rusted-iron restraint yokes & linked iron chains biting into hunched shoulders
+  for (const [s, yOff] of [[-1, -2.5], [1, 0]]) {
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 8.5, -49.5 + yOff); ctx.lineTo(s * 24.5, -45.0 + yOff);
+      ctx.lineTo(s * 23.2, -35.8 + yOff); ctx.lineTo(s * 8.2, -39.8 + yOff);
+      ctx.closePath();
+    }, s * 8, -50, s * 24.5, -35, '#8ea0ae', '#3e4a56', '#121820', L, rim);
+    // Individual thick rusted iron chain links draped over chest flanks
+    for (let k = 0; k < 5; k++) {
+      const cx = s * (19.5 - Math.sin(k * 0.7) * 2.5);
+      const cy = -36.5 + yOff + k * 4.8;
+      ctx.strokeStyle = k % 2 === 0 ? atmo('#9aaab8', L, 0.42) : atmo('#505c68', L, 0.45);
+      ctx.lineWidth = 1.65;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 2.2, 3.1, s * 0.18, 0, Math.PI * 2);
+      ctx.stroke();
     }
   }
 
-  // Heavy armored brow overhang + menacing predator visage
-  shadePlate(ctx, () => {
+  // HORRIFIC RUPTURED SPLIT-RIBCAGE BELLY MAW (NO cartoon jack-o-lantern teeth!)
+  const mawOpen = 7.2 + (attacking ? Math.abs(Math.sin(t * 10.5)) * 4.6 : Math.sin(t * 4.2) * 1.2);
+  // Torn bruised necrotic flesh flaps peeled open around ruptured gut
+  ctx.fillStyle = '#360a16';
+  ctx.beginPath();
+  ctx.moveTo(-17.8, -23.5);
+  ctx.lineTo(-12.5, -23.5 - mawOpen * 1.28);
+  ctx.lineTo(-4.0, -23.5 - mawOpen * 1.05);
+  ctx.lineTo(5.2, -23.5 - mawOpen * 1.32);
+  ctx.lineTo(15.2, -23.5 - mawOpen * 0.92);
+  ctx.lineTo(18.0, -23.5 + 1.2);
+  ctx.lineTo(12.2, -23.5 + mawOpen * 1.22);
+  ctx.lineTo(1.5, -23.5 + mawOpen * 1.08);
+  ctx.lineTo(-9.4, -23.5 + mawOpen * 1.32);
+  ctx.closePath();
+  ctx.fill();
+
+  // Deep cavernous dark visceral throat with eerie recessed radioactive bile glow
+  const mg = ctx.createRadialGradient(0.5, -23.0, 1.2, 0, -23.5, 15.2);
+  mg.addColorStop(0.00, '#c8ff42');
+  mg.addColorStop(0.28, '#365812');
+  mg.addColorStop(0.62, '#22060e');
+  mg.addColorStop(1.00, '#090206');
+  ctx.fillStyle = mg;
+  ctx.beginPath();
+  ctx.ellipse(0, -23.5, 14.8, mawOpen * 0.96, 0.04, 0, Math.PI * 2);
+  ctx.fill();
+  drawGlow(ctx, 0, -23.0, 14.0, '#96f832', enraged ? 0.44 : 0.24);
+
+  // Curved exposed yellowed bone-ribs jutting inward asynchronously from left & right ribcage!
+  for (const s of [-1, 1]) {
+    for (let r = 0; r < 3; r++) {
+      const ry = -23.5 - mawOpen * 0.62 + r * (mawOpen * 0.58);
+      const rx0 = s * 16.5;
+      const rx1 = s * (8.5 - r * 1.1);
+      ctx.strokeStyle = atmo('#d8ceb0', L, 0.36);
+      ctx.lineWidth = 2.2 - r * 0.25;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(rx0, ry - 1.2);
+      ctx.quadraticCurveTo(s * 12.5, ry + (r - 1) * 1.6, rx1, ry + 1.4);
+      ctx.stroke();
+      // Blood-stained fractured bone tip
+      ctx.fillStyle = '#5c0c16';
+      ctx.beginPath(); ctx.arc(rx1, ry + 1.4, 0.95, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // Irregular crooked broken bone-fangs along torn upper & lower gut lip (varied angle/width/length!)
+  const upperFangs = [[-9.2, 3.6, 0.2], [-4.4, 5.2, -0.1], [-0.5, 3.0, 0.15], [3.8, 5.6, -0.2], [8.6, 3.8, 0.25]];
+  ctx.fillStyle = atmo('#ddd2b4', L, 0.36);
+  for (const [fx, flen, tilt] of upperFangs) {
     ctx.beginPath();
-    ctx.moveTo(-12, -36); ctx.lineTo(0, -32.5); ctx.lineTo(12, -36);
-    ctx.lineTo(9, -39); ctx.lineTo(-9, -39); ctx.closePath();
-  }, -12, -39, 12, -32.5, '#66dce4', '#165a74', '#061a2c', L, rim);
-  drawBioFace3D(ctx, 0, -29.0, 11.4, { eyeColor: '#ffea58', angry: true, biting: attacking, veinColor: '#66fff4' }, L);
+    ctx.moveTo(fx - 1.1, -23.5 - mawOpen * 0.92);
+    ctx.lineTo(fx + 1.2, -23.5 - mawOpen * 0.92);
+    ctx.lineTo(fx + tilt * 3.5, -23.5 - mawOpen * 0.92 + flen);
+    ctx.closePath(); ctx.fill();
+  }
+  const lowerFangs = [[-7.0, 4.2, -0.2], [-1.8, 4.8, 0.15], [4.2, 3.6, -0.1], [8.2, 4.5, 0.2]];
+  for (const [fx, flen, tilt] of lowerFangs) {
+    ctx.beginPath();
+    ctx.moveTo(fx - 1.0, -23.5 + mawOpen * 0.90);
+    ctx.lineTo(fx + 1.1, -23.5 + mawOpen * 0.90);
+    ctx.lineTo(fx + tilt * 3.0, -23.5 + mawOpen * 0.90 - flen);
+    ctx.closePath(); ctx.fill();
+  }
+
+  // Dripping glowing caustic bile strands stretching across open maw
+  ctx.strokeStyle = rgba('#b4ff44', 0.68);
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.moveTo(-3.2, -23.5 - mawOpen * 0.7); ctx.lineTo(-2.8, -23.5 + mawOpen * 0.65);
+  ctx.moveTo(4.6, -23.5 - mawOpen * 0.6); ctx.lineTo(4.2, -23.5 + mawOpen * 0.72);
+  ctx.stroke();
+
+  // Massive hunched muscular clawed arms (bulging deltoids -> scarred forearms -> iron cuffs -> meat hook!)
+  for (const s of [-1, 1]) {
+    const sw = attacking ? Math.sin(t * 9.2 + s) * 6.8 : Math.sin(stride + s * 1.4) * 2.2;
+    const shX = s * 20.5, shY = -39.5 + (s < 0 ? -2.0 : 0);
+    const ex = s * 26.8, ey = -28.5 + sw * 0.42;
+    const hx = s * 26.2, hy0 = -16.5 + sw;
+    // Bulging scarred deltoid orb
+    shadeOrb(ctx, shX, shY, 6.2, 5.6, s * 0.2, '#9a7e78', '#523444', '#1a0c16', L, s > 0 ? rim : null, 0.45);
+    shadeLimb(ctx, shX, shY + 1.5, ex, ey, 5.2, 4.2, '#8c6d6c', '#28121c', L, s > 0 ? rim : null);
+    shadeLimb(ctx, ex, ey, hx, hy0, 4.4, 3.6, '#7e5e60', '#200d16', L, s > 0 ? rim : null);
+    // Heavy spiked iron manacle cuff
+    shadePlate(ctx, () => {
+      rRect(ctx, hx - 4.4, hy0 - 3.2, 8.8, 3.8, 1.0);
+    }, hx - 4.5, hy0 - 3.2, hx + 4.5, hy0 + 0.8, '#9eb0be', '#404e5c', '#121820', L);
+    // Huge gnarled splayed bloodied bone-claws
+    drawClawHand(ctx, hx, hy0 + 1.4, s, 6.4, '#b89c94', false, L, rim);
+    // Rusted butcher meat-hook chained to right wrist!
+    if (s > 0) {
+      ctx.strokeStyle = atmo('#b0c0cc', L, 0.4);
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(hx + 2.5, hy0 + 1.0);
+      ctx.lineTo(hx + 4.2, hy0 + 9.5);
+      ctx.quadraticCurveTo(hx + 4.5, hy0 + 14.5, hx - 1.5, hy0 + 12.2);
+      ctx.stroke();
+    }
+  }
+
+  // Small furious scarred skull clamped inside heavy bolted iron surgical collar!
+  const hy = -51.8;
+  shadePlate(ctx, () => {
+    rRect(ctx, -8.5, hy + 2.2, 17.0, 4.4, 1.4);
+  }, -8.5, hy + 2.2, 8.5, hy + 6.6, '#8ea0ae', '#3c4854', '#121820', L, rim);
+  shadeSkull3D(ctx, 0, hy - 0.5, 5.4, 6.2, -0.06, '#a88c82', '#64444a', '#220e16', L, rim);
+  drawBioFaceV2(ctx, 0, hy - 0.5, 5.0, 5.8, {
+    eyeColor: '#d0ff54', cyberEye: '#ff44a8', angry: true, biting: attacking, veinColor: '#ff487c',
+  }, L);
   ctx.restore();
 }
 
-// Boss 4: Regenerating Troll (Scarred Bio-Regen Behemoth — spiked pauldrons, emerald veins & Bone Club!)
+// Boss 3: Abyssal Leviathan (Lovecraftian Deep-Sea Bio-Mech Kraken — organic cranium, rayed fins & 6 tapered tentacles!)
+function drawBossAbyssal(ctx, t, attacking, enemy, L) {
+  const enraged = enemy?.enraged === true;
+  const rim = enraged ? '#ff447a' : '#2cf0ff';
+  drawBossDominanceBase(ctx, t, '#26cce8', enraged, 31, L);
+
+  ctx.save();
+  ctx.translate(0, Math.sin(t * 3.4) * 2.2);
+
+  // 6 Organic Multi-Segment Tapered Kraken Tentacles (thick muscular bases -> writhing curled whip tips + suction pods!)
+  const tentacleSpecs = [
+    [-1, 0, -28, 1.04, 1.0], [-1, 1, -18, 0.96, 1.2], [-1, 2, -38, 0.80, 0.7],
+    [1, 3, -28, 1.04, 1.0], [1, 4, -18, 0.96, 1.2], [1, 5, -38, 0.80, 0.7],
+  ];
+  for (const [side, idx, baseY, scW, drop] of tentacleSpecs) {
+    const w1 = Math.sin(t * 4.8 + idx * 1.45) * 5.2;
+    const w2 = Math.cos(t * 5.4 + idx * 1.15) * 6.4;
+    const x0 = side * 12.0, y0 = baseY;
+    const x1 = side * (21.5 * scW), y1 = baseY + 3.0 * drop + w1 * 0.55;
+    const x2 = side * (29.5 * scW), y2 = baseY + 10.5 * drop - w1 * 0.35;
+    const x3 = side * (34.0 * scW) + side * (w2 * 0.28), y3 = baseY + 17.5 * drop + w2 * 0.45;
+
+    shadeLimb(ctx, x0, y0, x1, y1, 4.4 * scW, 3.2 * scW, '#1e6e8a', '#061a2c', L, side > 0 ? rim : null);
+    shadeLimb(ctx, x1, y1, x2, y2, 3.1 * scW, 2.0 * scW, '#24829e', '#051626', L, rim);
+    shadeLimb(ctx, x2, y2, x3, y3, 1.9 * scW, 0.75 * scW, '#44b8cc', '#061a2c', L, rim);
+
+    // Rusted deep-sea restraint steel cuff around mid-tentacle + bioluminescent suction bulbs
+    ctx.strokeStyle = atmo('#546878', L, 0.45);
+    ctx.lineWidth = 2.0;
+    ctx.beginPath(); ctx.moveTo(x1 - side * 1.2, y1 - 2.2); ctx.lineTo(x1 + side * 1.2, y1 + 2.2); ctx.stroke();
+
+    drawGlow(ctx, (x1 + x2) * 0.5, (y1 + y2) * 0.5 + 1.5, 3.8, rim, 0.56);
+    ctx.fillStyle = emissive('#9efff8', L);
+    ctx.beginPath();
+    ctx.arc((x1 + x2) * 0.5, (y1 + y2) * 0.5 + 1.5, 1.25, 0, Math.PI * 2);
+    ctx.arc((x2 + x3) * 0.5, (y2 + y3) * 0.5 + 1.0, 0.95, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Sweeping translucent deep-sea angler/kraken fin membranes with curved bony fin-rays (ZERO cat-ear triangles!)
+  for (const s of [-1, 1]) {
+    const finFlutter = Math.sin(t * 4.2 + s) * 2.2;
+    const fg = ctx.createLinearGradient(s * 10, -54, s * 32, -32);
+    fg.addColorStop(0, rgba('#124a62', 0.86));
+    fg.addColorStop(0.6, rgba('#1a7c96', 0.52));
+    fg.addColorStop(1, rgba('#52f4ff', 0.22));
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.moveTo(s * 11.5, -53.5);
+    ctx.bezierCurveTo(s * 22.0, -61.5 + finFlutter, s * 31.5, -52.5 + finFlutter, s * 31.0, -40.0 + finFlutter);
+    ctx.quadraticCurveTo(s * 25.0, -34.5, s * 28.5, -28.5);
+    ctx.quadraticCurveTo(s * 20.5, -31.0, s * 15.0, -28.0);
+    ctx.closePath();
+    ctx.fill();
+    // Curved bony abyssal fin rays supporting membrane
+    ctx.strokeStyle = rgba(emissive('#78f4f8', L), 0.72);
+    ctx.lineWidth = 1.05;
+    for (const [tx, ty] of [[29.5, -50.5], [30.5, -40.5], [27.5, -29.5]]) {
+      ctx.beginPath();
+      ctx.moveTo(s * 12.5, -46.5);
+      ctx.quadraticCurveTo(s * 21.5, ty - 2.0 + finFlutter * 0.5, s * tx, ty + finFlutter * 0.8);
+      ctx.stroke();
+    }
+  }
+
+  // Organic bulbous deep-sea cephalopod mantle & dark wet ribbed trench-chitin carapace!
+  const bg = ctx.createRadialGradient(-7, -46, 4, 2, -30, 34);
+  bg.addColorStop(0, keyTint('#3aa4b8', L, 0.18));
+  bg.addColorStop(0.38, atmo('#124a64', L, 0.44));
+  bg.addColorStop(0.78, atmo('#072034', L, 0.52));
+  bg.addColorStop(1, atmo('#030c18', L, 0.58));
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.moveTo(0, -65.0);
+  ctx.bezierCurveTo(13.0, -64.0, 21.5, -53.0, 22.5, -39.5);
+  ctx.bezierCurveTo(23.5, -25.0, 17.5, -13.5, 9.5, -7.5);
+  ctx.quadraticCurveTo(0, -4.0, -9.5, -7.5);
+  ctx.bezierCurveTo(-17.5, -13.5, -23.5, -25.0, -22.5, -39.5);
+  ctx.bezierCurveTo(-21.5, -53.0, -13.0, -64.0, 0, -65.0);
+  ctx.closePath();
+  ctx.fill();
+
+  // Layered curved overlapping dark-chitin carapace segments & slimy specular highlights
+  for (const [ry, rw] of [[-52.0, 14.5], [-43.0, 19.5], [-34.0, 21.2]]) {
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(-rw, ry);
+      ctx.quadraticCurveTo(0, ry - 7.5, rw, ry);
+      ctx.quadraticCurveTo(0, ry - 1.5, -rw, ry);
+      ctx.closePath();
+    }, -rw, ry - 7.5, rw, ry, '#4ac0d4', '#10445e', '#041220', L, rim, { rimAlpha: 0.42 });
+  }
+
+  // Bioluminescent breathing gill slits & wet dorsal vein filaments
+  for (const s of [-1, 1]) {
+    ctx.strokeStyle = emissive('#58fff4', L);
+    ctx.lineWidth = 1.35;
+    for (let k = 0; k < 3; k++) {
+      const gy = -34.5 + k * 4.8;
+      ctx.beginPath();
+      ctx.moveTo(s * (13.5 + k * 0.5), gy);
+      ctx.quadraticCurveTo(s * 17.5, gy - 1.8, s * 19.8, gy - 0.8);
+      ctx.stroke();
+    }
+  }
+
+  // Bioluminescent abyssal angler-lure node nestled inside armored cranial ridge
+  drawGlow(ctx, 0, -54.5, 9.2, '#4ef8ff', 0.68);
+  ctx.fillStyle = '#dcfffc';
+  ctx.beginPath(); ctx.ellipse(0, -54.5, 2.6, 3.8, 0, 0, Math.PI * 2); ctx.fill();
+
+  // Triple plasma-hydro orbs swirling during attack
+  if (attacking) {
+    for (const sx of [-14, 0, 14]) {
+      const rr = 4.0 + Math.sin(t * 14 + sx) * 0.9;
+      drawGlow(ctx, sx, -10.5, rr * 3.0, '#4efff0', 0.85);
+      shadeOrb(ctx, sx, -10.5, rr, rr, 0, '#ffffff', '#68fff2', '#085668', L, '#ffffff', 0.80);
+    }
+  }
+
+  // Heavy overhanging organic-chitin cranial brow shadowing 6 eerie deep-sea hunter eyes!
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(-15.5, -35.5);
+    ctx.quadraticCurveTo(-7.5, -39.5, 0, -34.5);
+    ctx.quadraticCurveTo(7.5, -39.5, 15.5, -35.5);
+    ctx.quadraticCurveTo(7.0, -29.5, 0, -30.5);
+    ctx.quadraticCurveTo(-7.0, -29.5, -15.5, -35.5);
+    ctx.closePath();
+  }, -15.5, -39.5, 15.5, -29.5, '#46b2c6', '#0e3c54', '#041220', L, rim);
+
+  // Recessed shadowed orbital cavity & 6 asymmetric bioluminescent deep-sea predator eyes
+  ctx.fillStyle = rgba('#020810', 0.86);
+  ctx.beginPath(); ctx.ellipse(0, -27.5, 13.5, 5.2, 0, 0, Math.PI * 2); ctx.fill();
+  const ec = enraged ? '#ff404e' : '#ffe84c';
+  const abyssalEyes = [
+    [-5.2, -28.0, 2.0], [5.2, -28.0, 2.0],
+    [-9.2, -29.6, 1.3], [9.2, -29.6, 1.3],
+    [-2.4, -25.4, 1.0], [2.4, -25.4, 1.0],
+  ];
+  for (const [ex, ey, er] of abyssalEyes) {
+    drawGlow(ctx, ex, ey, er * 3.2, ec, 0.80);
+    ctx.fillStyle = ec;
+    ctx.beginPath(); ctx.ellipse(ex, ey, er * 1.15, er * 0.65, ex < 0 ? 0.25 : -0.25, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(ex, ey, er * 0.36, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Curved serrated ivory-chitin Kraken beak mandibles parting around glowing hydro-gullet!
+  drawGlow(ctx, 0, -18.2, 7.2, '#42f6ff', 0.42);
+  ctx.fillStyle = '#071420';
+  ctx.beginPath(); ctx.ellipse(0, -18.5, 7.2, 4.8, 0, 0, Math.PI * 2); ctx.fill();
+  for (const s of [-1, 1]) {
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 9.5, -23.5);
+      ctx.quadraticCurveTo(s * 12.8, -16.5, s * 4.0, -12.5);
+      ctx.quadraticCurveTo(s * 6.4, -18.2, s * 4.6, -22.2);
+      ctx.closePath();
+    }, s * 4, -23.5, s * 13, -12.5, '#d2e8ec', '#4a7a88', '#0c2432', L, rim);
+  }
+  ctx.restore();
+}
+
+// Boss 4: Regenerating Troll (Asymmetrical Hunched Olive-Moss Bio-Behemoth — sculpted muscle, bone spurs & maul!)
 function drawBossTroll(ctx, t, attacking, enemy, L) {
   const enraged = enemy?.enraged === true;
   const stride = t * 3.4;
-  const rim = enraged ? '#ff6438' : '#58ff92';
-  drawBossDominanceBase(ctx, t, '#4ef07c', enraged, 29, L);
+  const rim = enraged ? '#ff542c' : '#58f288';
+  drawBossDominanceBase(ctx, t, '#42d870', enraged, 29, L);
 
+  // Heavy articulated olive-moss legs with strapped scrap-steel shin guards & clawed war-boots
   for (const s of [-1, 1]) {
-    const sy = s * Math.sin(stride) * 3.2;
+    const sy = s * Math.sin(stride) * 3.4;
+    const isBack = sy < 0;
+    const kx = s * 10.2, ky = -11.0 + sy * 0.25;
+    const ax = s * 10.8, ay = -2.4 + sy * 0.42;
+    shadeLimb(ctx, s * 8.8, -18.8, kx, ky, 4.8, 3.9, isBack ? '#2d4628' : '#567444', '#0d190e', L, isBack ? null : rim);
+    shadeLimb(ctx, kx, ky, ax, ay, 3.8, 2.9, isBack ? '#323c46' : '#647482', '#10161e', L, isBack ? null : rim);
+    // Bolted jagged knee plate
     shadePlate(ctx, () => {
-      rRect(ctx, s * 10.5 - 6.0, -16 + Math.min(0, sy), 12.0, 14.2, 4.0);
-    }, s * 10.5 - 6.0, -16, s * 10.5 + 6.0, -1, '#3d7c4a', '#20482b', '#0d2014', L, s > 0 ? rim : null);
+      ctx.beginPath();
+      ctx.moveTo(kx - 3.6, ky - 2.6); ctx.lineTo(kx + 3.6, ky - 2.6);
+      ctx.lineTo(kx + 4.2, ky + 1.8); ctx.lineTo(kx, ky + 3.6); ctx.lineTo(kx - 4.2, ky + 1.8);
+      ctx.closePath();
+    }, kx - 4.2, ky - 2.6, kx + 4.2, ky + 3.6, isBack ? '#5c6c78' : '#96a8b6', '#323e4a', '#0e141c', L, isBack ? null : rim);
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(ax - 3.6, ay - 1.0); ctx.lineTo(ax + 3.6, ay - 1.0);
+      ctx.lineTo(ax + 4.8 + s * 1.0, ay + 2.4); ctx.lineTo(ax - 4.2, ay + 2.6);
+      ctx.closePath();
+    }, ax - 4.2, ay - 1, ax + 5.6, ay + 2.6, '#505e6c', '#202832', '#090d14', L, null);
   }
 
   ctx.save();
   ctx.translate(Math.sin(stride) * 1.4, Math.abs(Math.sin(stride)) * -2.6);
 
-  // Broad hunched mossy-emerald musculature with scarred rib topography
-  shadeOrb(ctx, 0, -29.8, 22.4, 18.4, 0, '#78e884', '#2c8446', '#0d2c1a', L, rim, 0.72);
-  ctx.strokeStyle = rgba('#092012', 0.62);
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.moveTo(-12, -26); ctx.quadraticCurveTo(-5, -22, 0, -25); ctx.quadraticCurveTo(5, -22, 12, -26);
-  ctx.moveTo(-10, -20); ctx.quadraticCurveTo(0, -17, 10, -20);
-  ctx.stroke();
-
-  // Bolted spiked scrap-iron left shoulder pauldron!
+  // Ragged layered hide & chain war-loincloth over pelvic harness
   shadePlate(ctx, () => {
-    rRect(ctx, -23, -43, 14, 11.5, 3.8);
-  }, -23, -43, -9, -31.5, '#96a8b4', '#465460', '#182028', L, rim);
-  for (const [sx, sy, ang] of [[-21, -42, -0.5], [-15, -44, -0.15]]) {
-    ctx.save(); ctx.translate(sx, sy); ctx.rotate(ang);
+    ctx.beginPath();
+    ctx.moveTo(-13.8, -18.5); ctx.lineTo(13.8, -18.5);
+    ctx.lineTo(12.2, -10.8); ctx.lineTo(5.0, -13.8); ctx.lineTo(0.8, -7.2);
+    ctx.lineTo(-4.8, -13.2); ctx.lineTo(-12.5, -10.4);
+    ctx.closePath();
+  }, -13.8, -18.5, 13.8, -7.2, '#624634', '#322018', '#120a08', L);
+
+  // Towering hunched dorsal trapezius ridge rising ominously BEHIND head (asymmetrical gorilla-kaiju silhouette!)
+  shadeOrb(ctx, -2.5, -45.5, 18.5, 10.5, -0.08, '#668452', '#304c2c', '#0c180e', L, rim, 0.42);
+  // Calcified bone spurs erupting through mossy dorsal hump!
+  for (const [bx, by, ang, bh] of [[8.5, -51.0, 0.35, 7.5], [14.5, -46.8, 0.68, 6.2], [2.5, -53.5, 0.08, 6.0]]) {
+    ctx.save(); ctx.translate(bx, by); ctx.rotate(ang);
     shadePlate(ctx, () => {
-      ctx.beginPath(); ctx.moveTo(-2.5, 1); ctx.lineTo(0, -7); ctx.lineTo(2.5, 1); ctx.closePath();
-    }, -2.5, -7, 2.5, 1, '#eef6fc', '#8698a6', '#2a343e', L);
+      ctx.beginPath(); ctx.moveTo(-2.0, 2.0); ctx.lineTo(0, -bh); ctx.lineTo(2.2, 2.0); ctx.closePath();
+    }, -2, -bh, 2.2, 2, '#e8dfc4', '#9e9278', '#383024', L);
     ctx.restore();
   }
 
-  // Pulsing emerald nanite regeneration veins across chest!
-  const glow = 0.58 + 0.42 * Math.sin(t * 7);
-  drawGlow(ctx, 0, -29.5, 18, '#46ff88', 0.25 * glow);
-  ctx.strokeStyle = rgba(emissive('#a4ffb8', L), 0.90 * glow);
-  ctx.lineWidth = 2.1;
+  // Sculpted organic olive-moss torso base (desaturated gritty bio-flesh, ZERO bright green flat rectangle!)
+  const bg = ctx.createRadialGradient(-7, -37, 3, 2, -26, 26);
+  bg.addColorStop(0, keyTint('#6e9058', L, 0.20));
+  bg.addColorStop(0.46, atmo('#345230', L, 0.46));
+  bg.addColorStop(1, atmo('#0d1a0f', L, 0.56));
+  ctx.fillStyle = bg;
   ctx.beginPath();
-  ctx.moveTo(-11, -35); ctx.lineTo(-4, -26); ctx.lineTo(5.5, -34.5); ctx.lineTo(13.5, -24.5);
-  ctx.moveTo(-4, -26); ctx.lineTo(-1, -16);
+  ctx.moveTo(-21.5, -41.0);
+  ctx.bezierCurveTo(-18.0, -49.5, 16.5, -48.5, 22.0, -39.5);
+  ctx.bezierCurveTo(23.0, -30.5, 18.5, -21.0, 12.2, -16.0);
+  ctx.lineTo(-12.2, -16.0);
+  ctx.bezierCurveTo(-18.5, -21.0, -23.0, -30.5, -21.5, -41.0);
+  ctx.closePath();
+  ctx.fill();
+
+  // Individually shaded bulging anatomical muscle slabs (pectorals, obliques, sunken scarred ribs — NO black marker abs!)
+  shadeOrb(ctx, -7.8, -35.8, 7.6, 5.4, 0.16, '#769a60', '#385834', '#102012', L, null, 0);
+  shadeOrb(ctx, 8.2, -35.0, 7.4, 5.2, -0.18, '#6e9058', '#32502e', '#0e1c10', L, rim, 0.34);
+  shadeOrb(ctx, -5.5, -24.5, 5.2, 4.4, 0.12, '#62824c', '#2c4628', '#0c180e', L, null, 0);
+  shadeOrb(ctx, 5.8, -24.2, 5.2, 4.4, -0.12, '#5c7c48', '#284024', '#0b160d', L, null, 0);
+
+  // Rusted iron rebar & torn leather diagonal bandolier + bloodied chest scars
+  ctx.strokeStyle = atmo('#443026', L, 0.45);
+  ctx.lineWidth = 3.2;
+  ctx.beginPath(); ctx.moveTo(-16.5, -43.0); ctx.lineTo(12.5, -17.0); ctx.stroke();
+  ctx.fillStyle = rgba('#36080e', 0.56);
+  ctx.beginPath(); ctx.ellipse(7.5, -28.5, 5.2, 3.2, -0.25, 0, Math.PI * 2); ctx.fill();
+
+  // Bolted spiked scrap-steel & rebar left shoulder pauldron biting into flesh!
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(-25.8, -44.8); ctx.lineTo(-9.5, -49.5); ctx.lineTo(-8.2, -34.0); ctx.lineTo(-23.5, -31.8);
+    ctx.closePath();
+  }, -26, -49.5, -8, -31.8, '#96a8b4', '#404e5a', '#121820', L, rim);
+  for (const [sx, sy, ang] of [[-23.5, -44.5, -0.60], [-16.5, -47.5, -0.20]]) {
+    ctx.save(); ctx.translate(sx, sy); ctx.rotate(ang);
+    shadePlate(ctx, () => {
+      ctx.beginPath(); ctx.moveTo(-2.3, 1.4); ctx.lineTo(0, -9.2); ctx.lineTo(2.3, 1.4); ctx.closePath();
+    }, -2.3, -9.2, 2.3, 1.4, '#e8f2f8', '#788a98', '#202832', L, '#ffffff');
+    ctx.restore();
+  }
+
+  // Vivid pulsing emerald nanite regeneration capillary web glowing ONLY through deep chest wounds!
+  const glow = 0.58 + 0.42 * Math.sin(t * 7.2);
+  drawGlow(ctx, 1.0, -31.0, 18, '#3aff80', 0.30 * glow);
+  ctx.strokeStyle = rgba(emissive('#9effb4', L), 0.90 * glow);
+  ctx.lineWidth = 1.65;
+  ctx.beginPath();
+  ctx.moveTo(-11.0, -37.5); ctx.lineTo(-3.8, -29.2); ctx.lineTo(6.2, -36.5); ctx.lineTo(13.8, -26.8);
+  ctx.moveTo(-3.8, -29.2); ctx.lineTo(-1.0, -18.5);
+  ctx.moveTo(6.2, -36.5); ctx.lineTo(8.5, -24.5);
   ctx.stroke();
 
-  // Left heavy mutant arm
-  shadeLimb(ctx, -18.5, -35, -24.0, -19 + Math.sin(stride) * 3, 5.4, 5.8, '#6ad278', '#1b482a', L);
+  // Articulated massive left mutant arm with bulging deltoid, bone elbow spur & gnarled claws
+  const lSw = Math.sin(stride) * 3.5;
+  shadeOrb(ctx, -20.5, -36.5, 5.4, 5.0, 0.2, '#6c8c54', '#304c2c', '#0e1b0f', L, null, 0);
+  shadeLimb(ctx, -20.5, -35.0, -25.8, -25.5 + lSw * 0.4, 5.2, 4.2, '#5e8048', '#142c18', L);
+  shadeLimb(ctx, -25.8, -25.5 + lSw * 0.4, -26.2, -14.0 + lSw, 4.2, 3.4, '#547440', '#102414', L);
+  drawClawHand(ctx, -26.2, -13.0 + lSw, -1, 5.8, '#72945a', false, L, rim);
 
-  // Right arm swinging colossal steel-banded bone demolition club!
+  // Right arm swinging colossal fractured rebar-reinforced concrete demolition maul!
   ctx.save();
-  ctx.translate(22, -26);
-  ctx.rotate(attacking ? Math.sin(t * 11) * 0.68 : 0.24);
-  shadeLimb(ctx, -4, -10, 0, 0, 5.2, 4.6, '#6ad278', '#1b482a', L, rim);
+  ctx.translate(22.5, -27.5);
+  ctx.rotate(attacking ? Math.sin(t * 11.2) * 0.72 : 0.26);
+  shadeOrb(ctx, -3.5, -10.5, 5.4, 5.0, -0.2, '#6e9058', '#304c2c', '#0e1b0f', L, rim, 0.42);
+  shadeLimb(ctx, -4.0, -10.5, 0, 0, 4.8, 4.0, '#5e8048', '#142c18', L, rim);
+  // Twisted steel girder handle
+  shadeLimb(ctx, 0, -5, 0, 12, 2.0, 2.0, '#8ca0ae', '#202a34', L);
+  // Irregular fractured jagged concrete pillar chunk with chipped corners & dried blood!
   shadePlate(ctx, () => {
-    rRect(ctx, -4.8, -3, 9.6, 28, 4.2);
-  }, -5, -3, 5, 25, '#9e744c', '#64442a', '#28180e', L, '#d2b48c');
-  ctx.fillStyle = atmo('#8294a2', L, 0.45);
-  ctx.fillRect(-4.8, 10, 9.6, 2.5);
-  ctx.fillRect(-4.8, 18, 9.6, 2.5);
-  ctx.fillStyle = atmo('#f2f6ee', L, 0.35);
-  ctx.beginPath(); ctx.moveTo(-4.6, 15.5); ctx.lineTo(-10.4, 18); ctx.lineTo(-4.6, 20.5); ctx.closePath(); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(4.6, 11.5); ctx.lineTo(10.4, 14); ctx.lineTo(4.6, 16.5); ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-5.8, 10.5); ctx.lineTo(6.8, 9.2); ctx.lineTo(8.4, 20.5);
+    ctx.lineTo(6.4, 29.8); ctx.lineTo(-1.0, 32.8); ctx.lineTo(-7.8, 28.2); ctx.lineTo(-6.8, 17.5);
+    ctx.closePath();
+  }, -8, 9, 8.5, 33, '#989086', '#544e48', '#1c1918', L, '#d2cac0');
+  // Fracture cracks + dried crimson splatter + bolted iron strap & bent rebar spikes!
+  ctx.strokeStyle = rgba('#181414', 0.75);
+  ctx.lineWidth = 1.0;
+  ctx.beginPath(); ctx.moveTo(-4.5, 14); ctx.lineTo(1.5, 20); ctx.lineTo(-2.5, 27); ctx.stroke();
+  ctx.fillStyle = rgba('#540a10', 0.65);
+  ctx.beginPath(); ctx.ellipse(2.0, 26.0, 4.2, 3.0, 0.3, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = atmo('#7c8e9c', L, 0.44);
+  ctx.fillRect(-6.8, 15.2, 14.0, 2.2);
+  ctx.fillStyle = atmo('#dce6ee', L, 0.38);
+  ctx.beginPath(); ctx.moveTo(-6.8, 18.5); ctx.lineTo(-13.8, 21.4); ctx.lineTo(-6.8, 23.0); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(7.4, 12.2); ctx.lineTo(14.0, 14.8); ctx.lineTo(7.2, 16.8); ctx.closePath(); ctx.fill();
   ctx.restore();
 
-  // Gaunt brutal troll skull + bolted neck restraint + upturned gleaming tusks
-  ctx.fillStyle = rgba('#040c08', 0.56);
-  ctx.beginPath(); ctx.ellipse(0, -40.8, 11.2, 4.0, 0, 0, Math.PI * 2); ctx.fill();
-  shadeSkull(ctx, 0, -47.6, 10.6, 0, '#6ce07a', '#308448', '#12341e', L, rim);
-  drawBioFace3D(ctx, 0, -47.5, 9.6, { eyeColor: '#fff678', angry: true, biting: attacking }, L);
+  // Fierce low-slung scarred gaunt troll cranium with upturned yellowed tusks!
+  const hy = -47.8;
+  ctx.fillStyle = rgba('#040c08', 0.76);
+  ctx.beginPath(); ctx.ellipse(0, hy + 6.2, 8.8, 3.2, 0, 0, Math.PI * 2); ctx.fill();
+  shadeSkull3D(ctx, 0, hy, 5.8, 6.6, 0.04, '#6e9058', '#325230', '#0e1d10', L, rim);
+  drawBioFaceV2(ctx, 0, hy, 5.4, 6.2, { eyeColor: '#fff66e', angry: true, biting: attacking, veinColor: '#88ffa4' }, L);
   for (const s of [-1, 1]) {
     shadePlate(ctx, () => {
       ctx.beginPath();
-      ctx.moveTo(s * 5.8, -40.0); ctx.lineTo(s * 10.6, -48.6); ctx.lineTo(s * 3.2, -41.8); ctx.closePath();
-    }, s * 3, -48.6, s * 10.6, -40, '#fffbf0', '#d8cdb4', '#7a705c', L);
+      ctx.moveTo(s * 3.6, hy + 5.0); ctx.lineTo(s * 8.4, hy - 2.4); ctx.lineTo(s * 1.8, hy + 3.4); ctx.closePath();
+    }, s * 1.8, hy - 2.4, s * 8.4, hy + 5.0, '#fffbf0', '#d0c4a8', '#665c48', L);
   }
   ctx.restore();
 }
 
-// Boss 5: Harvester Drill (100% PHYSICAL IMMUNE — Industrial Yellow-Steel Mech + Spinning Auger!)
+// Boss 5: Harvester Drill (100% PHYSICAL IMMUNE — Sloped Militech Siege Excavation War-Mech + Spinning Auger!)
 function drawBossHarvester(ctx, t, attacking, enemy, L) {
   const enraged = enemy?.enraged === true;
-  const rim = enraged ? '#ff5424' : '#ffda52';
-  drawBossDominanceBase(ctx, t, '#f6c442', enraged, 30, L);
+  const rim = enraged ? '#ff4c1e' : '#ffd84c';
+  drawBossDominanceBase(ctx, t, '#f4be3a', enraged, 31, L);
 
   ctx.save();
-  ctx.translate(0, Math.sin(t * 15) * 0.8);
+  ctx.translate(0, Math.sin(t * 16) * 0.75);
 
-  // Heavy articulated caterpillar treads
+  // Heavy angled armored caterpillar tracks with drive sprockets & mud-guards
   for (const s of [-1, 1]) {
     shadePlate(ctx, () => {
-      rRect(ctx, s * 22.5 - 5.4, -37.5, 10.8, 34, 3.2);
-    }, s * 22.5 - 5.4, -37.5, s * 22.5 + 5.4, -3.5, '#525e6a', '#242c34', '#0c1016', L, s > 0 ? rim : null);
-    ctx.fillStyle = atmo('#8292a0', L, 0.42);
-    const shift = (t * 36) % 6;
-    for (let ty = -35 + shift; ty < -5; ty += 6) ctx.fillRect(s * 22.5 - 4.0, ty, 8.0, 2.2);
+      ctx.beginPath();
+      ctx.moveTo(s * 18.5, -42.5); ctx.lineTo(s * 28.8, -38.5);
+      ctx.lineTo(s * 28.8, -5.0); ctx.lineTo(s * 18.5, -2.5);
+      ctx.closePath();
+    }, s * 18.5, -42.5, s * 29, -2.5, '#586674', '#242c36', '#0a0e14', L, s > 0 ? rim : null);
+    ctx.fillStyle = atmo('#8294a4', L, 0.42);
+    const shift = (t * 38) % 5.8;
+    for (let ty = -38 + shift; ty < -5; ty += 5.8) ctx.fillRect(s * 23.6 - 4.0, ty, 8.0, 2.0);
   }
 
-  // Twin rear heavy industrial smokestacks + heat glow
+  // Twin soot-blackened industrial diesel exhaust stacks venting glowing embers & heat haze!
   for (const s of [-1, 1]) {
     shadePlate(ctx, () => {
-      rRect(ctx, s * 14.5 - 3.2, -64.5, 6.4, 14.5, 2.0);
-    }, s * 14.5 - 3.2, -64.5, s * 14.5 + 3.2, -50, '#8ca0b0', '#485664', '#1a222a', L, rim);
-    drawGlow(ctx, s * 14.5, -64.8, 6.0, '#ff7828', 0.50);
+      ctx.beginPath();
+      ctx.moveTo(s * 14.5 - 3.2, -66.5); ctx.lineTo(s * 14.5 + 3.2, -66.5);
+      ctx.lineTo(s * 14.5 + 4.0, -50.0); ctx.lineTo(s * 14.5 - 4.0, -50.0);
+      ctx.closePath();
+    }, s * 14.5 - 4, -66.5, s * 14.5 + 4, -50, '#8ea2b2', '#404e5c', '#141c24', L, rim);
+    drawGlow(ctx, s * 14.5, -67.0, 7.2, enraged ? '#ff3a18' : '#ff7420', enraged ? 0.85 : 0.58);
   }
 
-  // Beveled Militech hazard-yellow armored chassis!
+  // Multi-faceted sloped Militech hazard-yellow & dark-gunmetal siege hull (angular armor, NOT a flat box!)
   shadePlate(ctx, () => {
-    rRect(ctx, -19.8, -53.5, 39.6, 35.5, 6.5);
-  }, -20, -54, 20, -18, '#ffea7a', '#d8921e', '#4c2e0a', L, rim);
-
-  shadePlate(ctx, () => {
-    rRect(ctx, -14.5, -51.0, 29.0, 8.5, 3.0);
-  }, -14.5, -51, 14.5, -42.5, '#fff4a6', '#e0a428', '#7a5210', L);
-
-  // Hazard chevron bumper strip
-  ctx.fillStyle = '#181a20';
-  ctx.fillRect(-17.5, -24.5, 35.0, 4.2);
-  ctx.fillStyle = atmo('#ffd84c', L, 0.38);
-  for (let kx = -16; kx <= 12; kx += 7) {
     ctx.beginPath();
-    ctx.moveTo(kx, -24.5); ctx.lineTo(kx + 3.5, -24.5); ctx.lineTo(kx + 1.5, -20.3); ctx.lineTo(kx - 2.0, -20.3);
+    ctx.moveTo(-17.5, -56.5); ctx.lineTo(17.5, -56.5);
+    ctx.lineTo(22.2, -45.5); ctx.lineTo(20.5, -20.5);
+    ctx.lineTo(15.5, -16.5); ctx.lineTo(-15.5, -16.5);
+    ctx.lineTo(-20.5, -20.5); ctx.lineTo(-22.2, -45.5);
+    ctx.closePath();
+  }, -22, -57, 22, -16, '#ffe670', '#ce8618', '#422608', L, rim);
+
+  // Dark gunmetal upper glacis turret plate + armored rivets
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(-14.5, -54.5); ctx.lineTo(14.5, -54.5);
+    ctx.lineTo(17.5, -45.0); ctx.lineTo(-17.5, -45.0);
+    ctx.closePath();
+  }, -17.5, -54.5, 17.5, -45.0, '#728292', '#323e4a', '#10161e', L);
+
+  // Side hydraulic excavation ram pistons flanking hull
+  for (const s of [-1, 1]) {
+    shadeLimb(ctx, s * 20.5, -40, s * 16.5, -20, 2.4, 2.0, '#d2e2ee', '#364452', L, rim);
+  }
+
+  // Scarred black-and-yellow hazard chevron dozer bumper
+  ctx.fillStyle = '#14161c';
+  ctx.fillRect(-18.2, -24.5, 36.4, 4.4);
+  ctx.fillStyle = atmo('#ffd848', L, 0.38);
+  for (let kx = -16.5; kx <= 13; kx += 7) {
+    ctx.beginPath();
+    ctx.moveTo(kx, -24.5); ctx.lineTo(kx + 3.4, -24.5); ctx.lineTo(kx + 1.4, -20.1); ctx.lineTo(kx - 2.0, -20.1);
     ctx.closePath();
     ctx.fill();
   }
 
-  // Recessed crimson scanning Cylon mech-visor slit!
-  rRect(ctx, -12.0, -40.5, 24.0, 7.6, 3.0);
-  ctx.fillStyle = '#0c1218';
+  // Deeply recessed armored LIDAR cockpit slit with sweeping crimson Cylon scanner!
+  ctx.fillStyle = '#080e14';
+  ctx.beginPath();
+  ctx.moveTo(-13.8, -42.2); ctx.lineTo(13.8, -42.2);
+  ctx.lineTo(11.4, -33.2); ctx.lineTo(-11.4, -33.2);
+  ctx.closePath();
   ctx.fill();
-  const scanX = Math.sin(t * 5.2) * 5.2;
-  drawGlow(ctx, scanX, -36.7, 9.5, '#ff3428', 0.85);
-  ctx.fillStyle = '#ff4430';
-  ctx.fillRect(-9.2, -38.2, 18.4, 3.0);
-  ctx.fillStyle = '#fff2c4';
-  ctx.fillRect(scanX - 2.8, -38.2, 5.6, 3.0);
+  const scanX = Math.sin(t * 5.6) * 5.6;
+  drawGlow(ctx, scanX, -37.6, 10.5, '#ff2e22', 0.90);
+  ctx.fillStyle = '#ff3828';
+  ctx.fillRect(-10.2, -39.0, 20.4, 2.8);
+  ctx.fillStyle = '#fff6cc';
+  ctx.fillRect(scanX - 2.6, -39.0, 5.2, 2.8);
 
-  // MASSIVE SPINNING CONICAL TITANIUM AUGER DRILL!
-  const drillY = -18.5 + (attacking ? Math.sin(t * 24) * 3.2 : 0);
+  // COLOSSAL SPINNING MULTI-FLUTED TITANIUM TUNNEL-BORING AUGER DRILL with tungsten teeth & sparks!
+  const drillY = -18.0 + (attacking ? Math.sin(t * 26) * 3.2 : 0);
   shadePlate(ctx, () => {
     ctx.beginPath();
-    ctx.moveTo(-16.8, drillY); ctx.lineTo(16.8, drillY); ctx.lineTo(0, drillY + 26.2); ctx.closePath();
-  }, -16.8, drillY, 16.8, drillY + 26.2, '#f6fbff', '#92a8ba', '#303e4a', L, '#d6f4ff');
+    ctx.moveTo(-17.8, drillY); ctx.lineTo(17.8, drillY);
+    ctx.lineTo(12.2, drillY + 10.0); ctx.lineTo(0, drillY + 27.5); ctx.lineTo(-12.2, drillY + 10.0);
+    ctx.closePath();
+  }, -17.8, drillY, 17.8, drillY + 27.5, '#f6fbff', '#8ea4b8', '#26323e', L, '#d6f4ff');
 
-  const fluteShift = (t * 32) % 6;
-  ctx.strokeStyle = rgba('#18222c', 0.78);
+  const fluteShift = (t * 36) % 5.6;
+  ctx.strokeStyle = rgba('#121a22', 0.84);
   ctx.lineWidth = 2.0;
-  for (let fy = 3 + fluteShift; fy < 22; fy += 6) {
-    const hw = 15.8 * (1 - fy / 26.2);
-    ctx.beginPath(); ctx.moveTo(-hw, drillY + fy); ctx.lineTo(hw, drillY + fy - 2.8); ctx.stroke();
+  for (let fy = 2.5 + fluteShift; fy < 23; fy += 5.6) {
+    const hw = 16.8 * (1 - fy / 27.5);
+    ctx.beginPath(); ctx.moveTo(-hw, drillY + fy); ctx.lineTo(hw, drillY + fy - 3.0); ctx.stroke();
   }
-  if (attacking || enraged) drawGlow(ctx, 0, drillY + 25.5, 8.8, '#ffba48', 0.78);
+  if (attacking || enraged) {
+    drawGlow(ctx, 0, drillY + 26.8, 10.8, '#ffba42', 0.88);
+    ctx.strokeStyle = '#fff29c';
+    ctx.lineWidth = 1.0;
+    for (let k = -1; k <= 1; k += 2) {
+      ctx.beginPath();
+      ctx.moveTo(0, drillY + 26.0);
+      ctx.lineTo(k * (5.5 + Math.sin(t * 30 + k) * 3), drillY + 22.0 + Math.cos(t * 25) * 2.5);
+      ctx.stroke();
+    }
+  }
   ctx.restore();
 }
 
-// Boss 6: Element Breaker (100% ELEMENTAL IMMUNE — Obsidian-Chrome Apex Sentinel + Gyro Rings!)
+// Boss 6: Element Breaker (100% ELEMENTAL IMMUNE — Multi-Layered Obsidian-Chrome Nullifier Sentinel + Gyro Rings!)
 function drawBossElemBreaker(ctx, t, attacking, enemy, L) {
   const enraged = enemy?.enraged === true;
-  const rim = '#e2eeff';
-  drawBossDominanceBase(ctx, t, '#d6e4ff', enraged, 29, L);
+  const rim = enraged ? '#ff80d8' : '#dff0ff';
+  drawBossDominanceBase(ctx, t, '#cfe2ff', enraged, 30, L);
 
   ctx.save();
   ctx.translate(0, Math.sin(t * 4.2) * 2.6);
 
-  // BACK half of counter-rotating 3D anti-element gyro rings
+  // BACK half of dual counter-rotating 3D perspective nullifier gyro rings
   for (const [tilt, col, rx, ry] of [
-    [0.32, 'rgba(218, 236, 255, 0.72)', 30, 9.5],
-    [-0.42, 'rgba(186, 146, 255, 0.72)', 28, 8.8],
+    [0.34, 'rgba(214, 236, 255, 0.72)', 32, 9.5],
+    [-0.44, 'rgba(184, 138, 255, 0.72)', 29.5, 8.8],
   ]) {
     ctx.save();
-    ctx.translate(0, -32);
+    ctx.translate(0, -33);
     ctx.rotate(tilt);
     ctx.strokeStyle = col;
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.1;
     ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, Math.PI, Math.PI * 2); ctx.stroke();
     ctx.restore();
   }
 
-  // Faceted obsidian-and-liquid-chrome sentinel chassis
+  // Floating articulated obsidian-chrome wing-pylons flanking sentinel torso (dramatic layered silhouette!)
+  const pylonFloat = Math.sin(t * 5.2) * 2.2;
+  for (const s of [-1, 1]) {
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 17.5, -49.0 + pylonFloat);
+      ctx.lineTo(s * 27.5, -55.0 + pylonFloat);
+      ctx.lineTo(s * 24.5, -26.0 + pylonFloat);
+      ctx.lineTo(s * 16.5, -32.0 + pylonFloat);
+      ctx.closePath();
+    }, s * 16.5, -55, s * 27.5, -26, '#e6f2ff', '#48546e', '#0c0e1a', L, rim);
+  }
+
+  // Sculpted angular obsidian-and-liquid-chrome monolith torso
   shadePlate(ctx, () => {
     ctx.beginPath();
-    ctx.moveTo(0, -60); ctx.lineTo(19.5, -43); ctx.lineTo(14.5, -10);
-    ctx.lineTo(0, -3.5); ctx.lineTo(-14.5, -10); ctx.lineTo(-19.5, -43);
+    ctx.moveTo(0, -64.5);
+    ctx.lineTo(14.5, -53.0);
+    ctx.lineTo(19.5, -38.5);
+    ctx.lineTo(14.0, -14.5);
+    ctx.lineTo(0, -4.5);
+    ctx.lineTo(-14.0, -14.5);
+    ctx.lineTo(-19.5, -38.5);
+    ctx.lineTo(-14.5, -53.0);
     ctx.closePath();
-  }, -20, -60, 20, -4, '#edf4ff', '#48526a', '#0e101c', L, rim);
+  }, -20, -64.5, 20, -4.5, '#f0f7ff', '#46526c', '#0b0e1a', L, rim);
 
+  // Liquid-chrome specular facet reflections
   ctx.fillStyle = rgba('#ffffff', 0.22);
-  ctx.beginPath(); ctx.moveTo(0, -58.5); ctx.lineTo(-17.5, -42.5); ctx.lineTo(0, -35); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(0, -63.0); ctx.lineTo(-13.5, -52.5); ctx.lineTo(-17.8, -38.5); ctx.lineTo(0, -34.0); ctx.closePath(); ctx.fill();
 
-  const coreCols = ['#ff5a3c', '#5cf2ff', '#ffe84c', '#5cf2a4', '#d86eff'];
-  const coreCol = coreCols[Math.floor(t * 5) % coreCols.length];
-  drawGlow(ctx, 0, -28.5, 14.5, coreCol, 0.74);
+  // Recessed armored aperture housing shifting prismatic anti-elemental singularity core!
+  const coreCols = ['#ff4e32', '#52f2ff', '#ffe844', '#52f29c', '#d866ff'];
+  const coreCol = coreCols[Math.floor(t * 5.5) % coreCols.length];
+  ctx.fillStyle = '#060812';
+  ctx.beginPath();
+  ctx.moveTo(0, -42.5); ctx.lineTo(10.5, -30.5); ctx.lineTo(0, -18.5); ctx.lineTo(-10.5, -30.5); ctx.closePath();
+  ctx.fill();
+  drawGlow(ctx, 0, -30.5, 16.5, coreCol, 0.82);
   shadePlate(ctx, () => {
     ctx.beginPath();
-    ctx.moveTo(0, -39.5); ctx.lineTo(8.8, -28.5); ctx.lineTo(0, -17.5); ctx.lineTo(-8.8, -28.5); ctx.closePath();
-  }, -9, -40, 9, -18, '#ffffff', coreCol, '#1c1832', L, '#ffffff');
+    ctx.moveTo(0, -39.5); ctx.lineTo(7.4, -30.5); ctx.lineTo(0, -21.5); ctx.lineTo(-7.4, -30.5); ctx.closePath();
+  }, -7.5, -40, 7.5, -21, '#ffffff', coreCol, '#18142e', L, '#ffffff');
 
-  const eyeC = attacking ? '#ffffff' : '#b8f4ff';
-  drawGlow(ctx, -5.5, -44, 5.5, eyeC, 0.62);
-  drawGlow(ctx, 5.5, -44, 5.5, eyeC, 0.62);
-  ctx.fillStyle = eyeC;
-  ctx.beginPath();
-  ctx.moveTo(-10, -47); ctx.lineTo(-2, -43.5); ctx.lineTo(-7.5, -41.5); ctx.closePath();
-  ctx.moveTo(10, -47); ctx.lineTo(2, -43.5); ctx.lineTo(7.5, -41.5); ctx.closePath();
-  ctx.fill();
+  // Predatory faceted cyber-mask headcrest with razor optical slits
+  const eyeC = attacking ? '#ffffff' : '#aef6ff';
+  for (const s of [-1, 1]) {
+    drawGlow(ctx, s * 5.2, -48.2, 6.2, eyeC, 0.72);
+    ctx.fillStyle = eyeC;
+    ctx.beginPath();
+    ctx.moveTo(s * 10.2, -51.5); ctx.lineTo(s * 1.8, -47.6); ctx.lineTo(s * 7.8, -45.6);
+    ctx.closePath();
+    ctx.fill();
+  }
 
-  // FRONT half of counter-rotating 3D gyro rings sweeping IN FRONT of torso!
+  // FRONT half of dual counter-rotating 3D gyro rings + orbiting glowing plasma nodes!
   for (const [tilt, speed, col, rx, ry] of [
-    [0.32, 1.8, 'rgba(232, 246, 255, 0.90)', 30, 9.5],
-    [-0.42, -2.5, 'rgba(202, 168, 255, 0.88)', 28, 8.8],
+    [0.34, 1.9, 'rgba(232, 248, 255, 0.92)', 32, 9.5],
+    [-0.44, -2.6, 'rgba(204, 166, 255, 0.90)', 29.5, 8.8],
   ]) {
     ctx.save();
-    ctx.translate(0, -32);
+    ctx.translate(0, -33);
     ctx.rotate(tilt);
     ctx.strokeStyle = col;
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.4;
     ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI); ctx.stroke();
     const a = t * speed;
     if (Math.sin(a) >= -0.15) {
       const nx = Math.cos(a) * rx;
       const ny = Math.sin(a) * ry;
-      drawGlow(ctx, nx, ny, 5.5, '#ffffff', 0.74);
+      drawGlow(ctx, nx, ny, 6.8, '#ffffff', 0.84);
       ctx.fillStyle = '#ffffff';
       ctx.beginPath(); ctx.arc(nx, ny, 2.2, 0, Math.PI * 2); ctx.fill();
     }
@@ -2348,485 +3464,980 @@ function drawBossElemBreaker(ctx, t, attacking, enemy, L) {
   ctx.restore();
 }
 
-// Boss 7: Flame Overlord ("火爹" — 100% FIRE & ICE IMMUNE Volcanic Magma Cyber-Warlord!)
+// Boss 7: Flame Overlord ("火爹" — Cracked Obsidian Basalt Armor, Grated Solar Furnace Core & Ridged Demon Horns!)
 function drawBossFlameOverlord(ctx, t, attacking, _enemy, L) {
   const stride = t * 3.8;
   const stomp = Math.abs(Math.sin(stride)) * -3.0;
-  const slam = attacking ? Math.sin(t * 9) * 8.5 : 0;
-  const pulse = 0.72 + 0.28 * Math.sin(t * 9);
-  drawBossDominanceBase(ctx, t, '#ff4818', true, 32, L);
+  const slam = attacking ? Math.sin(t * 9.2) * 8.5 : 0;
+  const pulse = 0.72 + 0.28 * Math.sin(t * 9.5);
+  drawBossDominanceBase(ctx, t, '#ff4414', true, 33, L);
 
-  drawGlow(ctx, 0, -37, 42, '#ff5614', 0.44 * pulse);
-  drawGlow(ctx, 0, -36, 24, '#ffda58', 0.34 * pulse);
+  // Subtle ambient heat glow behind charred volcanic silhouette
+  drawGlow(ctx, 0, -36, 40, '#ff420c', 0.36 * pulse);
 
+  // Tattered scorched cinder-edged war-cape billowing behind warlord!
+  const capeSway = Math.sin(t * 5.2) * 3.6;
+  const capeG = ctx.createLinearGradient(0, -52, 0, -4);
+  capeG.addColorStop(0.0, '#140508');
+  capeG.addColorStop(0.65, '#2c0a0c');
+  capeG.addColorStop(0.92, '#7c1a10');
+  capeG.addColorStop(1.0, '#ff681c');
+  ctx.fillStyle = capeG;
+  ctx.beginPath();
+  ctx.moveTo(-21, -48); ctx.lineTo(21, -48);
+  ctx.lineTo(26 + capeSway, -8); ctx.lineTo(14 + capeSway * 0.6, -15);
+  ctx.lineTo(5 + capeSway * 0.3, -5); ctx.lineTo(-4 + capeSway * 0.3, -13);
+  ctx.lineTo(-14 + capeSway * 0.6, -6); ctx.lineTo(-26 + capeSway, -9);
+  ctx.closePath();
+  ctx.fill();
+
+  // Articulated volcanic-obsidian armored leg greaves with jagged knee guards & magma joints
   for (const s of [-1, 1]) {
-    const sy = s * Math.sin(stride) * 3.5;
+    const sy = s * Math.sin(stride) * 3.6;
+    const isBack = sy < 0;
+    const kx = s * 10.6, ky = -11.8 + sy * 0.25;
+    const ax = s * 11.2, ay = -2.4 + sy * 0.42;
+    shadeLimb(ctx, s * 9.2, -19.0, kx, ky, 4.6, 3.8, isBack ? '#2c1418' : '#4a2426', '#0b0406', L, isBack ? null : '#ff7020');
+    shadeLimb(ctx, kx, ky, ax, ay, 3.8, 3.0, isBack ? '#241014' : '#3e1c20', '#090305', L, isBack ? null : '#ff7020');
+    // Jagged volcanic basalt knee-guard plate
     shadePlate(ctx, () => {
-      rRect(ctx, s * 11 - 6.2, -16.5 + Math.min(0, sy), 12.4, 14.8, 4.0);
-    }, s * 11 - 6.2, -16.5, s * 11 + 6.2, -1.5, '#542022', '#260e12', '#0e0408', L, '#ff7828');
-    ctx.fillStyle = '#ff8828';
-    ctx.fillRect(s * 11 - 3.2, -11.5 + Math.min(0, sy), 6.4, 2.6);
+      ctx.beginPath();
+      ctx.moveTo(kx - 4.0, ky - 3.2); ctx.lineTo(kx + 4.0, ky - 3.2);
+      ctx.lineTo(kx + 4.6, ky + 1.4); ctx.lineTo(kx, ky + 4.2); ctx.lineTo(kx - 4.6, ky + 1.4);
+      ctx.closePath();
+    }, kx - 4.6, ky - 3.2, kx + 4.6, ky + 4.2, '#5a2e2c', '#200d10', '#080305', L, '#ff7c24');
+    ctx.fillStyle = '#ff9c30';
+    ctx.fillRect(kx - 2.4, ky - 0.8, 4.8, 1.5);
+    // Heavy spiked basalt sabaton boot
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(ax - 3.8, ay - 1.0); ctx.lineTo(ax + 3.8, ay - 1.0);
+      ctx.lineTo(ax + 5.2 + s * 1.2, ay + 2.4); ctx.lineTo(ax - 4.4, ay + 2.6);
+      ctx.closePath();
+    }, ax - 4.5, ay - 1, ax + 5.6, ay + 2.6, '#482424', '#1a0a0c', '#070204', L, null);
   }
 
   ctx.save();
-  ctx.translate(Math.sin(stride) * 1.4, stomp);
+  ctx.translate(Math.sin(stride) * 1.3, stomp);
 
-  // Colossal volcanic obsidian armored torso with jagged shoulder plates
-  const bg = ctx.createRadialGradient(-5, -36, 4, 0, -30, 30);
-  bg.addColorStop(0, '#ff8e30');
-  bg.addColorStop(0.42, atmo('#921e18', L, 0.35));
-  bg.addColorStop(0.82, atmo('#320c10', L, 0.45));
-  bg.addColorStop(1, atmo('#140408', L, 0.48));
-  ctx.fillStyle = bg;
+  // Underlying incandescent magma core body visible ONLY through cracks between dark obsidian armor plates!
+  const magmaUnder = ctx.createRadialGradient(0, -32, 3, 0, -32, 24);
+  magmaUnder.addColorStop(0.0, '#fff498');
+  magmaUnder.addColorStop(0.42, '#ff6814');
+  magmaUnder.addColorStop(0.82, '#8a140a');
+  magmaUnder.addColorStop(1.0, '#1c0406');
+  ctx.fillStyle = magmaUnder;
   ctx.beginPath();
-  ctx.moveTo(-24.5, -43.5); ctx.lineTo(-14, -50); ctx.lineTo(14, -50); ctx.lineTo(24.5, -43.5);
-  ctx.lineTo(18.5, -13.5); ctx.quadraticCurveTo(0, -8.5, -18.5, -13.5);
+  ctx.moveTo(-22.5, -45.0); ctx.lineTo(-13.5, -52.0); ctx.lineTo(13.5, -52.0); ctx.lineTo(22.5, -45.0);
+  ctx.lineTo(17.5, -18.5); ctx.lineTo(10.5, -12.5); ctx.lineTo(-10.5, -12.5); ctx.lineTo(-17.5, -18.5);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = rgba('#ff8c30', 0.85);
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
 
-  // Jagged molten magma fissures cracking obsidian chest plates
-  ctx.strokeStyle = '#ffdc58';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(-18, -40); ctx.lineTo(-10, -33); ctx.lineTo(-14, -22);
-  ctx.moveTo(18, -40); ctx.lineTo(10, -33); ctx.lineTo(14, -22);
-  ctx.stroke();
-
-  // Incandescent solar furnace reactor core in chest!
-  drawGlow(ctx, 0, -28.5, 16.8, '#ff7418', 0.84);
-  const cg = ctx.createRadialGradient(0, -28.5, 1.0, 0, -28.5, 10.5);
-  cg.addColorStop(0, '#ffffff');
-  cg.addColorStop(0.45, '#fff064');
-  cg.addColorStop(0.82, '#ff4c14');
-  cg.addColorStop(1, '#7c120c');
-  ctx.fillStyle = cg;
-  ctx.beginPath(); ctx.ellipse(0, -28.5, 8.8, 10.4, 0, 0, Math.PI * 2); ctx.fill();
-
-  // Lava-dripping obsidian gauntlet fists!
+  // 6 SEPARATE INTERLOCKING CRACKED CHARRED-OBSIDIAN ARMOR PLATES (revealing glowing magma rivers in seams!)
   for (const s of [-1, 1]) {
-    const fy = -24 + (s < 0 ? slam : -slam * 0.5);
-    drawGlow(ctx, s * 24.5, fy + 2, 12.0, '#ff5c18', 0.64);
-    shadeOrb(ctx, s * 24.5, fy, 8.4, 10.4, s * 0.2, '#ff9838', '#c82c14', '#380a0c', L, '#ffe268', 0.84);
-    ctx.fillStyle = '#fff496';
-    ctx.beginPath(); ctx.arc(s * 24.5, fy + 2.2, 3.4, 0, Math.PI * 2); ctx.fill();
+    // Upper jagged pectoral basalt plate
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 2.5, -50.8); ctx.lineTo(s * 14.5, -52.2);
+      ctx.lineTo(s * 22.8, -44.2); ctx.lineTo(s * 18.8, -32.2);
+      ctx.lineTo(s * 8.6, -34.2); ctx.lineTo(s * 5.8, -41.5);
+      ctx.closePath();
+    }, s * 2, -52.5, s * 23, -32, '#4a3234', '#221216', '#0a0406', L, '#ff7a24');
+
+    // Lower lateral jagged rib basalt plate
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 9.5, -31.0); ctx.lineTo(s * 20.0, -30.2);
+      ctx.lineTo(s * 17.5, -18.0); ctx.lineTo(s * 10.5, -13.5);
+      ctx.lineTo(s * 6.5, -22.0);
+      ctx.closePath();
+    }, s * 6, -31, s * 20, -13.5, '#422a2c', '#1c0e12', '#090305', L, '#ff6c1e');
+
+    // Towering multi-tiered jagged volcanic basalt shoulder stacks venting flames!
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 12.5, -52.8); ctx.lineTo(s * 26.5, -56.5);
+      ctx.lineTo(s * 30.2, -46.0); ctx.lineTo(s * 24.5, -35.8); ctx.lineTo(s * 13.8, -40.5);
+      ctx.closePath();
+    }, s * 12, -56.5, s * 30.5, -35.8, '#583838', '#261316', '#0a0406', L, '#ff8a28');
+    // Second spiked lower basalt shoulder lip
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 16.5, -43.5); ctx.lineTo(s * 29.0, -42.5);
+      ctx.lineTo(s * 25.5, -33.5); ctx.lineTo(s * 16.0, -35.8);
+      ctx.closePath();
+    }, s * 16, -43.5, s * 29, -33.5, '#4c2e30', '#1e0e12', '#080305', L, '#ff7420');
+    // Small flickering flame plume venting from shoulder chimney
+    const fl = Math.sin(t * 17 + s * 2) * 1.8;
+    drawGlow(ctx, s * 22.5, -55.5, 8.5, '#ff5c14', 0.60);
+    ctx.fillStyle = '#ff9228';
+    ctx.beginPath();
+    ctx.moveTo(s * 19.5, -52.5);
+    ctx.quadraticCurveTo(s * 22.0 + fl, -63.0, s * 24.0 + fl * 0.6, -65.5);
+    ctx.quadraticCurveTo(s * 26.0, -57.0, s * 25.2, -52.5);
+    ctx.closePath(); ctx.fill();
   }
 
-  // Twin sweeping flaming obsidian horns + sculpted angular warlord skull!
-  const hy = -49;
+  // Dark segmented obsidian abdominal girdle below furnace cavity
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(-7.8, -21.5); ctx.lineTo(7.8, -21.5);
+    ctx.lineTo(9.8, -12.5); ctx.lineTo(0, -10.2); ctx.lineTo(-9.8, -12.5);
+    ctx.closePath();
+  }, -10, -21.5, 10, -10.2, '#482e30', '#1f1014', '#090305', L, '#ff701e');
+
+  // RECESSED IRON-GRATED SOLAR FURNACE CORE (incandescent chamber burning BEHIND dark charred rib-bars!)
+  drawGlow(ctx, 0, -32.2, 17.5, '#ff5c10', 0.85 * pulse);
+  ctx.fillStyle = '#180506';
+  ctx.beginPath();
+  ctx.moveTo(-7.8, -39.5); ctx.lineTo(7.8, -39.5);
+  ctx.lineTo(9.0, -31.5); ctx.lineTo(5.8, -23.0);
+  ctx.lineTo(-5.8, -23.0); ctx.lineTo(-9.0, -31.5);
+  ctx.closePath();
+  ctx.fill();
+  const fg = ctx.createRadialGradient(0, -31.8, 0.8, 0, -31.8, 8.6);
+  fg.addColorStop(0.0, '#ffffff');
+  fg.addColorStop(0.38, '#fff274');
+  fg.addColorStop(0.76, '#ff4c10');
+  fg.addColorStop(1.0, '#620a08');
+  ctx.fillStyle = fg;
+  ctx.beginPath(); ctx.ellipse(0, -31.8, 7.2, 7.6, 0, 0, Math.PI * 2); ctx.fill();
+  // Dark forged-iron furnace cage ribs bolted across the incandescent chamber!
+  ctx.strokeStyle = atmo('#1a0c10', L, 0.45);
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.moveTo(-7.5, -35.8); ctx.quadraticCurveTo(0, -33.2, 7.5, -35.8);
+  ctx.moveTo(-8.2, -31.2); ctx.quadraticCurveTo(0, -28.8, 8.2, -31.2);
+  ctx.moveTo(-6.2, -26.6); ctx.quadraticCurveTo(0, -24.8, 6.2, -26.6);
+  ctx.moveTo(0, -39.5); ctx.lineTo(0, -23.2);
+  ctx.stroke();
+
+  // Articulated volcanic-steel armored arms + sculpted magma-clawed gauntlets!
+  for (const s of [-1, 1]) {
+    const fy = -20.5 + (s < 0 ? slam : -slam * 0.5);
+    const elX = s * 25.5, elY = -33.0 + (s < 0 ? slam * 0.35 : 0);
+    shadeLimb(ctx, s * 21.0, -40.5, elX, elY, 4.6, 3.8, '#4e2826', '#110407', L, '#ff7420');
+    shadeLimb(ctx, elX, elY, s * 26.8, fy, 4.0, 3.5, '#5e2c22', '#140508', L, '#ff8e2c');
+    drawGlow(ctx, s * 26.8, fy + 2.5, 11.5, '#ff4e10', 0.65);
+    // Layered dark obsidian forearm vambrace with glowing magma knuckles
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 26.8 - 4.4, fy - 4.5); ctx.lineTo(s * 26.8 + 4.4, fy - 4.5);
+      ctx.lineTo(s * 26.8 + 4.8, fy + 3.2); ctx.lineTo(s * 26.8 - 4.8, fy + 3.2);
+      ctx.closePath();
+    }, s * 26.8 - 4.8, fy - 4.5, s * 26.8 + 4.8, fy + 3.2, '#5a302c', '#220c10', '#0a0305', L, '#ff9830');
+    // 3 Sculpted incandescent magma-edged razor claws!
+    for (let c = -1; c <= 1; c++) {
+      const cx = s * 26.8 + c * 2.8;
+      shadePlate(ctx, () => {
+        ctx.beginPath();
+        ctx.moveTo(cx - 1.1, fy + 2.5); ctx.lineTo(cx + 1.1, fy + 2.5);
+        ctx.lineTo(cx + c * 1.2, fy + 9.2 - Math.abs(c) * 1.4);
+        ctx.closePath();
+      }, cx - 1.2, fy + 2.5, cx + 1.2, fy + 9.2, '#fff080', '#ff5410', '#2a0608', L, '#ffea70');
+    }
+  }
+
+  // Sculpted Segmented Ridged Obsidian Demon Horns (charred dark basalt + glowing ember cracks!)
+  const hy = -54.5;
   for (const s of [-1, 1]) {
     shadePlate(ctx, () => {
       ctx.beginPath();
-      ctx.moveTo(s * 8.5, hy - 3);
-      ctx.quadraticCurveTo(s * 27.5, hy - 10, s * 23.5, hy - 26);
-      ctx.quadraticCurveTo(s * 14.5, hy - 15, s * 5.8, hy - 10.5);
+      ctx.moveTo(s * 5.2, hy - 2.0);
+      ctx.bezierCurveTo(s * 16.5, hy - 3.5, s * 24.5, hy - 13.0, s * 22.0, hy - 28.5);
+      ctx.lineTo(s * 18.8, hy - 24.5);
+      ctx.bezierCurveTo(s * 17.5, hy - 14.5, s * 12.2, hy - 11.5, s * 4.2, hy - 8.5);
       ctx.closePath();
-    }, s * 6, hy - 26, s * 27, hy - 3, '#ffdc64', '#ff5c14', '#3a0a0c', L, '#fff088');
+    }, s * 4, hy - 28.5, s * 24.5, hy - 2, '#5e3c3c', '#241114', '#090305', L, '#ff8024');
+    // Ridged bone/basalt horn rings + molten underside fissure glow
+    ctx.strokeStyle = rgba('#ff9a2e', 0.82);
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.moveTo(s * 7.5, hy - 3.2);
+    ctx.quadraticCurveTo(s * 16.8, hy - 7.5, s * 20.6, hy - 21.5);
+    ctx.stroke();
+    ctx.strokeStyle = rgba('#0b0406', 0.85);
+    ctx.lineWidth = 1.1;
+    for (const [rx, ry] of [[10.5, -5.8], [14.8, -9.8], [18.5, -15.5]]) {
+      ctx.beginPath(); ctx.moveTo(s * (rx - 1.8), hy + ry - 1.8); ctx.lineTo(s * (rx + 1.8), hy + ry + 1.4); ctx.stroke();
+    }
   }
-  shadeSkull(ctx, 0, hy, 11.4, 0, '#84241e', '#3c0e12', '#120408', L, '#ff9638');
-  drawBioFace3D(ctx, 0, hy + 0.4, 10.2, { eyeColor: '#fffc96', angry: true, biting: true, veinColor: '#ff7820' }, L);
+
+  // Terrifying gaunt charred-obsidian Demon-Warlord Skull & blazing furnace eyes
+  shadeSkull3D(ctx, 0, hy, 6.8, 8.0, 0, '#5a2826', '#240c10', '#0a0305', L, '#ff8828');
+  drawBioFaceV2(ctx, 0, hy, 6.4, 7.4, {
+    eyeColor: '#fffc96', angry: true, biting: true, veinColor: '#ff701c',
+  }, L);
   ctx.restore();
 }
 
-// Boss 8: Storm Vanguard (100% ELECTRIC & ENERGY IMMUNE — Angular Cyber-Valkyrie Cyclone Knight!)
+// Boss 8: Storm Vanguard (Layered Cyber-Valkyrie Tempest Exo-Knight — curved plasma wings & twin-rail storm lance!)
 function drawBossStormVanguard(ctx, t, attacking, enemy, L) {
   const enraged = enemy?.enraged === true;
-  const rim = enraged ? '#ffe858' : '#72ffca';
-  drawBossDominanceBase(ctx, t, '#63e2a0', enraged, 28, L);
+  const rim = enraged ? '#ffe84c' : '#64ffc6';
+  drawBossDominanceBase(ctx, t, '#52dc98', enraged, 29, L);
 
-  // Back half of 3D swirling cyclone wind vortex
+  // Back swirling dark-emerald tempest funnel ribbons + tumbling debris specks
   ctx.save();
-  ctx.strokeStyle = rgba(emissive('#78ffd0', L), 0.56);
-  ctx.lineWidth = 2.2;
-  for (let k = 0; k < 2; k++) {
-    const rot = t * 5.4 + k * Math.PI;
-    ctx.beginPath(); ctx.ellipse(0, -15 - k * 15, 25 - k * 3, 6.8, 0, Math.PI, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.ellipse(0, -15 - k * 15, 25 - k * 3, 6.8, 0, rot, rot + Math.PI * 0.9); ctx.stroke();
+  ctx.strokeStyle = rgba(emissive('#58f8c4', L), 0.48);
+  ctx.lineWidth = 1.8;
+  for (let k = 0; k < 3; k++) {
+    const rot = t * (5.2 + k) + k * Math.PI * 0.7;
+    ctx.beginPath(); ctx.ellipse(0, -10 - k * 13, 25 - k * 3.5, 5.8, 0, Math.PI, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0, -10 - k * 13, 25 - k * 3.5, 5.8, 0, rot, rot + Math.PI * 0.8); ctx.stroke();
   }
   ctx.restore();
 
   ctx.save();
-  ctx.translate(0, Math.sin(t * 6) * 2.6);
+  ctx.translate(0, Math.sin(t * 5.8) * 2.4);
 
-  // Swept aerodynamic turbine shoulder wings
+  // Curved Multi-Blade Mechanical Jet-Turbine Cyber-Wings (dark carbon spar + 4 curved plasma vanes per side!)
   for (const s of [-1, 1]) {
-    shadePlate(ctx, () => {
+    const wingFlex = Math.sin(t * 7.5 + s) * 1.6;
+    // Heavy swept articulated gunmetal wing-spar frame
+    shadeLimb(ctx, s * 9.5, -43.5, s * 22.0, -53.5 + wingFlex, 2.8, 1.8, '#8ea4b4', '#182430', L, rim);
+    shadeLimb(ctx, s * 22.0, -53.5 + wingFlex, s * 33.5, -56.0 + wingFlex, 1.8, 1.0, '#b4ccd8', '#1c2a38', L, rim);
+    // 4 Overlapping curved translucent plasma-feather airfoil blades fanning downward!
+    const blades = [
+      [28.5, -53.5, 35.5, -46.5, 22.5, -43.0],
+      [24.0, -49.0, 32.0, -39.5, 19.5, -38.0],
+      [19.5, -44.0, 27.5, -33.5, 16.5, -33.5],
+      [15.0, -39.5, 22.5, -28.0, 12.5, -29.0],
+    ];
+    for (const [x1, y1, tx, ty, x2, y2] of blades) {
+      const bg = ctx.createLinearGradient(s * 10, y1, s * tx, ty);
+      bg.addColorStop(0.0, rgba('#123a4a', 0.88));
+      bg.addColorStop(0.5, rgba('#30b4aa', 0.72));
+      bg.addColorStop(1.0, rgba('#9effe2', 0.35));
+      ctx.fillStyle = bg;
       ctx.beginPath();
-      ctx.moveTo(s * 12, -41); ctx.lineTo(s * 29, -51); ctx.lineTo(s * 24, -34); ctx.lineTo(s * 11, -31);
+      ctx.moveTo(s * x1, y1 + wingFlex * 0.7);
+      ctx.quadraticCurveTo(s * (tx + 2.0), ty - 3.5 + wingFlex, s * tx, ty + wingFlex);
+      ctx.quadraticCurveTo(s * ((tx + x2) * 0.5), ty + 2.5 + wingFlex * 0.5, s * x2, y2);
       ctx.closePath();
-    }, s * 11, -51, s * 29, -31, '#b8ffee', '#2c8a92', '#103044', L, rim);
+      ctx.fill();
+      ctx.strokeStyle = rgba(emissive(rim, L), 0.72);
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
+    }
+    drawGlow(ctx, s * 20.0, -48.5 + wingFlex, 6.5, '#64ffc6', 0.52);
   }
 
-  // Sculpted emerald-titanium aerodynamic storm armor + beveled shoulder pauldrons
-  shadePlate(ctx, () => {
-    ctx.beginPath();
-    ctx.moveTo(-18.5, -43); ctx.lineTo(18.5, -43); ctx.lineTo(13, -10); ctx.lineTo(0, -3.5); ctx.lineTo(-13, -10);
-    ctx.closePath();
-  }, -18.5, -43, 18.5, -4, '#9cf8e0', '#2a7e88', '#0e283c', L, rim);
-  for (const s of [-1, 1]) {
-    shadePlate(ctx, () => {
-      ctx.beginPath();
-      ctx.moveTo(s * 11, -44); ctx.lineTo(s * 21.5, -40); ctx.lineTo(s * 17.5, -31); ctx.lineTo(s * 10, -34);
-      ctx.closePath();
-    }, s * 10, -44, s * 22, -31, '#c8fff2', '#3a9ca6', '#12384c', L, rim);
-  }
-
-  // Chest turbine plasma core
-  drawGlow(ctx, 0, -29, 9.8, '#72ffca', 0.68);
-  ctx.fillStyle = '#e2fff6';
-  ctx.beginPath(); ctx.arc(0, -29, 3.6, 0, Math.PI * 2); ctx.fill();
-
-  // Elongated High-Voltage Storm Plasma Lance thrusting downward!
-  ctx.save();
-  ctx.translate(18.8, -26 + (attacking ? 6.5 : 0));
-  shadeLimb(ctx, 0, -25, 0, 21, 1.8, 1.5, '#e6fbff', '#3a6278', L, '#ffffff');
-  drawGlow(ctx, 0, 23, 9.8, '#ffe852', attacking ? 0.88 : 0.58);
-  shadePlate(ctx, () => {
-    ctx.beginPath(); ctx.moveTo(-5.2, 15.5); ctx.lineTo(5.2, 15.5); ctx.lineTo(0, 29.8); ctx.closePath();
-  }, -5.2, 15.5, 5.2, 29.8, '#ffffff', '#ffea58', '#98640e', L, '#ffffff');
-  ctx.restore();
-
-  // Angular Winged Cyber-Valkyrie Storm Helmet with glowing V-visor!
-  const hy = -48.5;
-  for (const s of [-1, 1]) {
-    shadePlate(ctx, () => {
-      ctx.beginPath();
-      ctx.moveTo(s * 8, hy - 2); ctx.lineTo(s * 22, hy - 16); ctx.lineTo(s * 14.5, hy + 2.5); ctx.closePath();
-    }, s * 8, hy - 16, s * 22, hy + 2.5, '#fff6a4', '#f2c838', '#7c540c', L, '#ffffff');
-  }
-  shadePlate(ctx, () => {
-    ctx.beginPath();
-    ctx.moveTo(0, hy - 11.5); ctx.lineTo(10.4, hy - 5.0); ctx.lineTo(8.4, hy + 6.5);
-    ctx.lineTo(0, hy + 10.5); ctx.lineTo(-8.4, hy + 6.5); ctx.lineTo(-10.4, hy - 5.0);
-    ctx.closePath();
-  }, -10.5, hy - 11.5, 10.5, hy + 10.5, '#9cf4f4', '#2c8496', '#0e2c40', L, rim);
-  // Glowing golden tactical V-visor slit
-  drawGlow(ctx, 0, hy - 0.5, 7.5, '#fff478', 0.72);
-  ctx.fillStyle = '#0c1824';
+  // Wind-whipped tattered dark storm-cloak trailing asymmetrically behind floating legs
+  const sway = Math.sin(t * 8.4) * 3.8;
+  ctx.fillStyle = atmo('#0f2a38', L, 0.46);
   ctx.beginPath();
-  ctx.moveTo(-7.8, hy - 3.2); ctx.lineTo(0, hy - 0.6); ctx.lineTo(7.8, hy - 3.2);
-  ctx.lineTo(6.2, hy + 2.2); ctx.lineTo(0, hy + 4.0); ctx.lineTo(-6.2, hy + 2.2);
+  ctx.moveTo(-12.0, -35.0); ctx.lineTo(12.0, -35.0);
+  ctx.lineTo(16.5 + sway, -5.0); ctx.lineTo(6.5 + sway * 0.6, -12.5);
+  ctx.lineTo(-1.0 + sway * 0.3, -4.0); ctx.lineTo(-15.5 + sway, -7.0);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = '#fff886';
-  ctx.lineWidth = 1.9;
+
+  // Articulated floating dark-titanium armored Valkyrie legs tucked in combat hover stance
+  for (const s of [-1, 1]) {
+    const legLift = s < 0 ? -3.0 : 0;
+    shadeLimb(ctx, s * 5.2, -22.0, s * 6.8, -13.5 + legLift, 3.0, 2.3, '#4c7686', '#0d1c2a', L, s > 0 ? rim : null);
+    shadeLimb(ctx, s * 6.8, -13.5 + legLift, s * 5.4, -5.0 + legLift, 2.3, 1.6, '#7098a8', '#0e1e2e', L, rim);
+  }
+
+  // Multi-Segmented Contoured Dark-Titanium & Teal Valkyrie Exo-Armor Torso (ZERO flat trapezoid!)
+  // Segmented articulated dark waist/abdominal plates
+  for (let r = 0; r < 3; r++) {
+    const wy = -29.0 + r * 3.8;
+    const hw = 9.5 - r * 1.1;
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(-hw, wy); ctx.lineTo(hw, wy);
+      ctx.lineTo(hw - 1.2, wy + 3.2); ctx.lineTo(0, wy + 4.4); ctx.lineTo(-hw + 1.2, wy + 3.2);
+      ctx.closePath();
+    }, -hw, wy, hw, wy + 4.4, '#608c9a', '#1d4a5c', '#091826', L, rim, { rimAlpha: 0.42 });
+  }
+
+  // Sculpted beveled Valkyrie chest cuirass & layered vented shoulder pauldrons
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(-14.5, -45.5); ctx.lineTo(-6.5, -48.2); ctx.lineTo(6.5, -48.2); ctx.lineTo(14.5, -45.5);
+    ctx.lineTo(12.2, -31.5); ctx.lineTo(0, -27.5); ctx.lineTo(-12.2, -31.5);
+    ctx.closePath();
+  }, -14.5, -48.2, 14.5, -27.5, '#8ce8d8', '#226474', '#0a1e30', L, rim);
+
+  // Recessed armored chest turbine intake ring + glowing plasma core
+  ctx.fillStyle = '#071420';
+  ctx.beginPath(); ctx.arc(0, -37.2, 5.2, 0, Math.PI * 2); ctx.fill();
+  drawGlow(ctx, 0, -37.2, 10.5, '#64ffc6', 0.78);
+  ctx.fillStyle = '#e6fff8';
+  ctx.beginPath(); ctx.arc(0, -37.2, 2.8, 0, Math.PI * 2); ctx.fill();
+
+  for (const s of [-1, 1]) {
+    // Layered angled exo-shoulder pauldrons with intake louvers
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 9.5, -47.5); ctx.lineTo(s * 20.5, -44.0);
+      ctx.lineTo(s * 18.2, -34.5); ctx.lineTo(s * 10.2, -37.0);
+      ctx.closePath();
+    }, s * 9.5, -47.5, s * 20.5, -34.5, '#b6f6e8', '#2a7886', '#0c2436', L, rim);
+    // Articulated armored Valkyrie arms
+    const armY = s > 0 ? (-26.5 + (attacking ? 6.8 : 0)) : -25.5;
+    shadeLimb(ctx, s * 14.5, -39.0, s * 18.2, -32.0, 2.8, 2.1, '#7ab0be', '#12283a', L, s > 0 ? rim : null);
+    shadeLimb(ctx, s * 18.2, -32.0, s * 18.5, armY, 2.1, 1.7, '#9ad4dc', '#143044', L, rim);
+  }
+
+  // HIGH-TECH TWIN-RAIL IONIZED STORM HALBERD / LANCE (parallel magnetic rails framing plasma arc blade!)
+  ctx.save();
+  ctx.translate(18.5, -26.5 + (attacking ? 6.8 : 0));
+  // Carbon-titanium lance haft + emitter crossguard
+  shadeLimb(ctx, 0, -29.0, 0, 12.5, 1.55, 1.35, '#d6eaf4', '#263e50', L, '#ffffff');
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(-6.2, 9.5); ctx.lineTo(6.2, 9.5); ctx.lineTo(4.2, 14.5); ctx.lineTo(-4.2, 14.5);
+    ctx.closePath();
+  }, -6.2, 9.5, 6.2, 14.5, '#9ef6e4', '#266c7a', '#0c2030', L, rim);
+  // Twin parallel dark magnetic accelerator rails
+  for (const rs of [-1, 1]) {
+    shadeLimb(ctx, rs * 3.0, 13.5, rs * 2.2, 26.5, 1.0, 0.65, '#c4dce8', '#1e2c3a', L, '#88fff0');
+  }
+  // Crackling golden-cyan ionized plasma energy blade suspended between the rails!
+  drawGlow(ctx, 0, 24.0, 12.5, '#ffe848', attacking ? 0.96 : 0.68);
+  const blG = ctx.createLinearGradient(0, 13.5, 0, 34.0);
+  blG.addColorStop(0.0, '#ffffff');
+  blG.addColorStop(0.45, '#fff068');
+  blG.addColorStop(1.0, '#58ffc8');
+  ctx.fillStyle = blG;
   ctx.beginPath();
-  ctx.moveTo(-6.4, hy - 1.2); ctx.lineTo(0, hy + 1.2); ctx.lineTo(6.4, hy - 1.2);
-  ctx.stroke();
+  ctx.moveTo(0, 13.0); ctx.lineTo(2.4, 21.5); ctx.lineTo(0, 34.2); ctx.lineTo(-2.4, 21.5);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 
-  // Front sweeping cyclone wind ribbon across lower body
-  ctx.strokeStyle = rgba(emissive('#a8ffe2', L), 0.78);
-  ctx.lineWidth = 2.0;
-  ctx.beginPath(); ctx.ellipse(0, -14, 24.5, 6.2, 0, 0.15, Math.PI - 0.15); ctx.stroke();
+  // Sleek Dark-Titanium Valkyrie Flight Helm with low-profile swept brushed-gold temple fins (NO bunny ears!)
+  const hy = -54.0;
+  for (const s of [-1, 1]) {
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 6.0, hy - 1.5);
+      ctx.lineTo(s * 13.8, hy - 10.2);
+      ctx.lineTo(s * 11.4, hy - 3.0);
+      ctx.lineTo(s * 14.2, hy - 5.2);
+      ctx.lineTo(s * 8.2, hy + 2.4);
+      ctx.closePath();
+    }, s * 6, hy - 10.2, s * 14.2, hy + 2.4, '#f8e690', '#c49222', '#4a3008', L, '#fff8c0');
+  }
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(0, hy - 8.8); ctx.lineTo(6.6, hy - 4.2); ctx.lineTo(5.6, hy + 4.4);
+    ctx.lineTo(0, hy + 7.6); ctx.lineTo(-5.6, hy + 4.4); ctx.lineTo(-6.6, hy - 4.2);
+    ctx.closePath();
+  }, -6.8, hy - 8.8, 6.8, hy + 7.6, '#76b4c4', '#22586c', '#0a1c2c', L, rim);
+  // Recessed dark tactical visor bay with razor golden-white optical V-slit
+  drawGlow(ctx, 0, hy - 0.2, 7.2, '#fff470', 0.80);
+  ctx.fillStyle = '#071018';
+  ctx.beginPath();
+  ctx.moveTo(-5.4, hy - 2.4); ctx.lineTo(0, hy - 0.4); ctx.lineTo(5.4, hy - 2.4);
+  ctx.lineTo(4.2, hy + 2.0); ctx.lineTo(0, hy + 3.2); ctx.lineTo(-4.2, hy + 2.0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#fff884';
+  ctx.lineWidth = 1.55;
+  ctx.beginPath(); ctx.moveTo(-4.4, hy - 0.8); ctx.lineTo(0, hy + 1.0); ctx.lineTo(4.4, hy - 0.8); ctx.stroke();
+  ctx.restore();
+
+  // Front sweeping turbulent cyclone wind ribbons across lower body
+  ctx.strokeStyle = rgba(emissive('#9effde', L), 0.78);
+  ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.ellipse(0, -12, 24.5, 5.8, 0, 0.14, Math.PI - 0.14); ctx.stroke();
 }
 
-// Boss 9: Iron Warden (-90% BALLISTIC DMG — Walking Fortress + Twin Interlocking Tower Shields!)
+// Boss 9: Iron Warden (-90% BALLISTIC DMG — Walking Siege Fortress + Twin Angled Composite Tower Shields!)
 function drawBossWarden(ctx, t, attacking, enemy, L) {
   const enraged = enemy?.enraged === true;
   const stride = t * 2.6;
-  const rim = enraged ? '#ff8248' : '#72dcff';
-  drawBossDominanceBase(ctx, t, '#8ab4d8', enraged, 30, L);
+  const rim = enraged ? '#ff7a42' : '#6cdcff';
+  drawBossDominanceBase(ctx, t, '#84b0d6', enraged, 31, L);
+
+  // Heavy dreadnought hydraulic legs stomping beneath fortress shields
+  for (const s of [-1, 1]) {
+    const sy = s * Math.sin(stride) * 2.2;
+    shadePlate(ctx, () => {
+      rRect(ctx, s * 11.5 - 5.5, -11.5 + Math.min(0, sy), 11.0, 10.5, 2.0);
+    }, s * 11.5 - 5.5, -11.5, s * 11.5 + 5.5, -1, '#7c90a4', '#384654', '#121822', L);
+  }
 
   ctx.save();
   ctx.translate(0, Math.abs(Math.sin(stride)) * -1.8);
 
-  // Heavy fortress citadel chassis + twin shoulder turret pods
+  // Heavy weathered gunmetal fortress citadel torso
   shadePlate(ctx, () => {
-    rRect(ctx, -23.5, -54, 47, 44, 6.0);
-  }, -24, -54, 24, -10, '#cedee8', '#5a7288', '#1c2632', L, rim);
+    ctx.beginPath();
+    ctx.moveTo(-21.5, -56.0); ctx.lineTo(21.5, -56.0);
+    ctx.lineTo(25.5, -45.0); ctx.lineTo(22.5, -12.0);
+    ctx.lineTo(-22.5, -12.0); ctx.lineTo(-25.5, -45.0);
+    ctx.closePath();
+  }, -25.5, -56, 25.5, -12, '#c8d8e6', '#50687e', '#18222e', L, rim);
 
+  // Twin automated shoulder autocannon / missile pods with twin dark barrels & laser emitters!
   for (const s of [-1, 1]) {
     shadePlate(ctx, () => {
-      rRect(ctx, s * 18.5 - 4.2, -59.5, 8.4, 7.5, 2.0);
-    }, s * 18.5 - 4, -60, s * 18.5 + 4, -52, '#9eb2c2', '#4a5c6e', '#1a242e', L, rim);
-    drawGlow(ctx, s * 18.5, -55.5, 5.5, enraged ? '#ff4430' : '#ffba38', 0.70);
-    ctx.fillStyle = emissive(enraged ? '#ff5840' : '#ffd452', L);
-    ctx.beginPath(); ctx.arc(s * 18.5, -55.5, 2.0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(s * 14.0, -62.5); ctx.lineTo(s * 24.5, -62.5);
+      ctx.lineTo(s * 25.2, -51.5); ctx.lineTo(s * 13.5, -51.5);
+      ctx.closePath();
+    }, s * 13.5, -62.5, s * 25.2, -51.5, '#a2b6c6', '#46586a', '#16202a', L, rim);
+    ctx.fillStyle = '#0c121a';
+    ctx.fillRect(s * 17.5 - 2.6, -59.5, 2.0, 4.2);
+    ctx.fillRect(s * 17.5 + 0.8, -59.5, 2.0, 4.2);
+    const lCol = enraged ? '#ff3828' : '#ffb834';
+    drawGlow(ctx, s * 19.2, -54.0, 5.8, lCol, 0.78);
+    ctx.fillStyle = emissive(lCol, L);
+    ctx.beginPath(); ctx.arc(s * 19.2, -54.0, 1.5, 0, Math.PI * 2); ctx.fill();
   }
 
-  // TWIN MASSIVE interlocking 3D beveled fortress tower shields!
-  const spread = attacking ? 4.5 : 0;
+  // TWIN GIGANTIC ANGLED COMPOSITE-TITANIUM SIEGE TOWER SHIELDS with battle scars & reactive hex grid!
+  const spread = attacking ? 4.8 : 0;
   for (const s of [-1, 1]) {
-    const sx = s < 0 ? -29 - spread : 4 + spread;
+    const innerX = s < 0 ? -1.8 - spread : 1.8 + spread;
+    const outerX = s < 0 ? -29.2 - spread : 29.2 + spread;
+    const minX = Math.min(innerX, outerX);
+    const maxX = Math.max(innerX, outerX);
     shadePlate(ctx, () => {
-      rRect(ctx, sx, -43.5, 25, 39.5, 4.2);
-    }, sx, -43.5, sx + 25, -4, '#edf6fc', '#7e96ac', '#243442', L, rim);
+      ctx.beginPath();
+      ctx.moveTo(innerX, -46.5);
+      ctx.lineTo(outerX + (s < 0 ? 3.5 : -3.5), -44.0);
+      ctx.lineTo(outerX, -37.5);
+      ctx.lineTo(outerX + (s < 0 ? 1.8 : -1.8), -8.5);
+      ctx.lineTo(innerX + (s < 0 ? -5.0 : 5.0), -3.2);
+      ctx.lineTo(innerX, -5.5);
+      ctx.closePath();
+    }, minX, -46.5, maxX, -3.2, '#e2eef8', '#688096', '#182432', L, rim);
 
-    rRect(ctx, sx + 2.2, -41.2, 20.6, 35.0, 2.6);
-    ctx.strokeStyle = rgba('#ffffff', 0.28);
-    ctx.lineWidth = 1.0;
+    // Recessed armored blast rib bevels + reactive-armor cyan energy vents + bullet impact craters
+    const cx = (innerX + outerX) * 0.5;
+    ctx.strokeStyle = rgba('#0a121c', 0.68);
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(cx, -43.0); ctx.lineTo(cx, -6.5);
+    ctx.moveTo(minX + 3.5, -35.0); ctx.lineTo(maxX - 3.5, -35.0);
+    ctx.moveTo(minX + 3.5, -15.5); ctx.lineTo(maxX - 3.5, -15.5);
     ctx.stroke();
 
-    ctx.fillStyle = atmo('#f4c84c', L, 0.36);
-    ctx.fillRect(sx + 3.8, -26.5, 17.4, 4.4);
-    ctx.fillStyle = '#182028';
-    for (let k = 0; k < 3; k++) ctx.fillRect(sx + 5.6 + k * 5.2, -26.5, 2.2, 4.4);
+    // Subtle bullet scar craters catching specular rim
+    ctx.fillStyle = rgba('#091018', 0.72);
+    ctx.beginPath();
+    ctx.arc(cx + s * 4.0, -31.0, 1.5, 0, Math.PI * 2);
+    ctx.arc(cx - s * 3.2, -19.5, 1.2, 0, Math.PI * 2);
+    ctx.fill();
 
-    const innerX = s < 0 ? sx + 24.0 : sx + 1.0;
+    // Weathered hazard chevron blast strip
+    ctx.fillStyle = atmo('#ebb838', L, 0.38);
+    ctx.fillRect(minX + 4.0, -27.5, maxX - minX - 8.0, 4.0);
+    ctx.fillStyle = '#141c24';
+    for (let k = 0; k < 3; k++) ctx.fillRect(minX + 5.6 + k * 5.2, -27.5, 2.0, 4.0);
+
+    // Reactive-armor glowing cyan energy lock seam down inner shield edges!
+    drawGlow(ctx, innerX, -25.0, 6.2, rim, 0.44);
     ctx.strokeStyle = emissive(rim, L);
-    ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.moveTo(innerX, -40); ctx.lineTo(innerX, -7); ctx.stroke();
+    ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(innerX, -43.5); ctx.lineTo(innerX, -7.5); ctx.stroke();
   }
 
-  // Armored fortress bunker helmet peering over shields
+  // Deeply recessed angular fortress bunker-helmet glaring over shield battlements
   shadePlate(ctx, () => {
-    rRect(ctx, -11.5, -60.5, 23, 16.5, 4.8);
-  }, -11.5, -60.5, 11.5, -44, '#b8ccd8', '#5e7488', '#1e2a36', L, rim);
-  ctx.fillStyle = '#0c141c';
-  ctx.fillRect(-8.5, -54.0, 17.0, 4.8);
-  const opticC = enraged ? '#ff5438' : '#72f4ff';
-  drawGlow(ctx, 0, -51.6, 9.5, opticC, 0.65);
+    ctx.beginPath();
+    ctx.moveTo(-8.5, -63.0); ctx.lineTo(8.5, -63.0);
+    ctx.lineTo(11.2, -55.0); ctx.lineTo(9.2, -46.0);
+    ctx.lineTo(-9.2, -46.0); ctx.lineTo(-11.2, -55.0);
+    ctx.closePath();
+  }, -11.2, -63, 11.2, -46, '#c2d6e4', '#586e82', '#1a2632', L, rim);
+  ctx.fillStyle = '#081018';
+  ctx.fillRect(-7.8, -55.8, 15.6, 4.2);
+  const opticC = enraged ? '#ff442c' : '#6ef4ff';
+  drawGlow(ctx, 0, -53.8, 10.5, opticC, 0.78);
   ctx.fillStyle = emissive(opticC, L);
-  ctx.fillRect(-6.4, -52.8, 4.8, 2.4);
-  ctx.fillRect(1.6, -52.8, 4.8, 2.4);
+  ctx.fillRect(-6.0, -54.8, 4.5, 2.0);
+  ctx.fillRect(1.5, -54.8, 4.5, 2.0);
   ctx.restore();
 }
 
-// Boss 10: Chaos Maker (Apex S+ Warlord — Cosmic Void Mantle, Gold Imperial Crown & 4 Orbiting Runes!)
+// Boss 10: Chaos Maker (Apex S+ Eldritch Cyberpunk Sovereign — dark cosmic battle-shroud, relic halo & void-claws!)
 function drawBossChaosMaker(ctx, t, attacking, _enemy, L) {
   const pulse = 0.72 + 0.28 * Math.sin(t * 6.5);
-  const rim = '#e276ff';
-  drawBossDominanceBase(ctx, t, '#d25cff', true, 33, L);
+  const rim = '#d668ff';
+  drawBossDominanceBase(ctx, t, '#b84cf2', true, 34, L);
 
-  drawGlow(ctx, 0, -37, 42, '#a834ff', 0.44 * pulse);
-  drawGlow(ctx, 0, -37, 22, '#ffd858', 0.32 * pulse);
+  drawGlow(ctx, 0, -39, 44, '#8c24eb', 0.42 * pulse);
+  drawGlow(ctx, 0, -49, 22, '#e6b842', 0.28 * pulse);
 
   ctx.save();
-  ctx.translate(0, Math.sin(t * 3.4) * 3.0);
+  ctx.translate(0, Math.sin(t * 3.4) * 2.8);
 
-  // Back orbiting Chaos Runes
+  // Back orbiting 3D Chaos Obelisk Runes
   for (let i = 0; i < 4; i++) {
-    const a = t * 2.4 + (i * Math.PI) / 2;
+    const a = t * 2.3 + (i * Math.PI) / 2;
     if (Math.sin(a) < 0) {
-      const rx = Math.cos(a) * 29.5;
-      const ry = -32.5 + Math.sin(a) * 11.5;
-      const col = i % 2 === 0 ? '#ffd854' : '#e072ff';
-      drawGlow(ctx, rx, ry, 7.5, col, 0.45);
+      const rx = Math.cos(a) * 32.0;
+      const ry = -33.0 + Math.sin(a) * 11.0;
+      const col = i % 2 === 0 ? '#f0c444' : '#d262ff';
+      drawGlow(ctx, rx, ry, 7.8, col, 0.48);
       ctx.fillStyle = col;
       ctx.beginPath();
-      ctx.moveTo(rx, ry - 4.2); ctx.lineTo(rx + 3.6, ry); ctx.lineTo(rx, ry + 4.2); ctx.lineTo(rx - 3.6, ry);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(rx, ry - 5.2); ctx.lineTo(rx + 2.8, ry); ctx.lineTo(rx, ry + 5.2); ctx.lineTo(rx - 2.8, ry);
+      ctx.closePath(); ctx.fill();
     }
   }
 
-  // Layered obsidian-violet eldritch cyber-mantle & burnished gold pauldrons
-  const bg = ctx.createRadialGradient(-4, -38, 3, 0, -28, 30);
-  bg.addColorStop(0, '#b85cf2');
-  bg.addColorStop(0.5, atmo('#4a1878', L, 0.35));
-  bg.addColorStop(1, atmo('#120422', L, 0.46));
-  ctx.fillStyle = bg;
+  // LEVITATING FRACTURED OBSIDIAN & ANTIQUE-GOLD RELIC HALO BEHIND HEAD (NO cartoon paper-crown zigzag!)
+  const haloLift = Math.sin(t * 4.5) * 1.2;
+  ctx.save();
+  ctx.translate(0, -52.5 + haloLift);
+  // Broken outer dark-steel & gold sacred eclipse ring
+  ctx.strokeStyle = rgba('#221034', 0.92);
+  ctx.lineWidth = 4.2;
+  ctx.beginPath(); ctx.arc(0, 0, 17.5, Math.PI * 0.96, Math.PI * 2.04); ctx.stroke();
+  ctx.strokeStyle = emissive('#dfb038', L);
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.moveTo(-23.5, -47); ctx.quadraticCurveTo(0, -56, 23.5, -47);
-  ctx.lineTo(19, -8); ctx.lineTo(8.5, -14.5); ctx.lineTo(0, -3.5); ctx.lineTo(-8.5, -14.5); ctx.lineTo(-19, -8);
+  ctx.arc(0, 0, 17.5, Math.PI * 1.00, Math.PI * 1.40);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, 17.5, Math.PI * 1.60, Math.PI * 2.00);
+  ctx.stroke();
+  // Asymmetric gothic blackened-obsidian & tarnished-gold relic thorns radiating off halo ring
+  const thorns = [
+    [-1.48, 12.0, 2.2], [-0.95, 10.5, 1.9], [-0.46, 13.5, 2.1],
+    [0.0, 17.0, 2.6],
+    [0.46, 13.5, 2.1], [0.95, 10.5, 1.9], [1.48, 12.0, 2.2],
+  ];
+  for (const [ang, len, hw] of thorns) {
+    ctx.save();
+    ctx.rotate(ang);
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(-hw, -15.2); ctx.lineTo(0, -15.2 - len); ctx.lineTo(hw, -15.2);
+      ctx.lineTo(0, -12.6);
+      ctx.closePath();
+    }, -hw, -15.2 - len, hw, -12.6, '#f6e088', '#8a621c', '#180c24', L, '#f2ca58', { rimAlpha: 0.45 });
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // Layered Tattered Dark Cosmic Battle-Shroud (deep midnight obsidian-indigo rags, NOT bright purple dress!)
+  const sway = Math.sin(t * 4.4) * 3.0;
+  // Back trailing shredded shadow-cloth hem
+  const backShroud = ctx.createLinearGradient(0, -54, 0, -4);
+  backShroud.addColorStop(0.0, '#140822');
+  backShroud.addColorStop(0.65, '#1e0c36');
+  backShroud.addColorStop(1.0, rgba('#4e187c', 0.25));
+  ctx.fillStyle = backShroud;
+  ctx.beginPath();
+  ctx.moveTo(-21.0, -46.0); ctx.lineTo(21.0, -46.0);
+  ctx.lineTo(24.0 + sway * 0.8, -8.5); ctx.lineTo(15.5 + sway * 0.5, -17.5);
+  ctx.lineTo(9.5 + sway * 0.4, -4.5); ctx.lineTo(1.5, -15.0);
+  ctx.lineTo(-7.5 + sway * 0.4, -3.8); ctx.lineTo(-15.0 + sway * 0.5, -16.5);
+  ctx.lineTo(-23.5 + sway * 0.8, -9.5);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = rgba(emissive(rim, L), 0.78);
-  ctx.lineWidth = 1.3;
-  ctx.stroke();
 
-  // Burnished gold cathedral-armor shoulder crests
+  // Sculpted Dark Obsidian-Ribbed Sovereign Battle Cuirass visible inside parted shroud!
+  shadePlate(ctx, () => {
+    ctx.beginPath();
+    ctx.moveTo(-14.5, -47.0); ctx.lineTo(14.5, -47.0);
+    ctx.lineTo(11.2, -22.5); ctx.lineTo(0, -14.5); ctx.lineTo(-11.2, -22.5);
+    ctx.closePath();
+  }, -14.5, -47, 14.5, -14.5, '#462866', '#180b28', '#06020d', L, rim, { rimAlpha: 0.48 });
+
+  // Tarnished antique-gold skeletal ribcage filigree curving across obsidian breastplate
+  ctx.strokeStyle = atmo('#c69630', L, 0.36);
+  ctx.lineWidth = 1.25;
+  for (const ry of [-40.5, -34.5, -28.5]) {
+    ctx.beginPath();
+    ctx.moveTo(-10.5, ry); ctx.quadraticCurveTo(-5.5, ry + 2.6, -2.5, ry + 1.0);
+    ctx.moveTo(10.5, ry); ctx.quadraticCurveTo(5.5, ry + 2.6, 2.5, ry + 1.0);
+    ctx.stroke();
+  }
+
+  // Parted draped outer midnight-velvet shroud lapels with frayed violet-gold trim
   for (const s of [-1, 1]) {
     shadePlate(ctx, () => {
       ctx.beginPath();
-      ctx.moveTo(s * 12, -48); ctx.lineTo(s * 26.0, -47.5); ctx.lineTo(s * 21.5, -35.5); ctx.lineTo(s * 11, -39); ctx.closePath();
-    }, s * 11, -48, s * 26, -35.5, '#fff29c', '#e6a828', '#5e3808', L, '#fff6b2');
+      ctx.moveTo(s * 7.5, -49.5); ctx.lineTo(s * 18.5, -46.5);
+      ctx.lineTo(s * 20.5 + sway * 0.4, -12.5);
+      ctx.lineTo(s * 13.0 + sway * 0.3, -18.5);
+      ctx.lineTo(s * 9.5 + sway * 0.2, -9.5);
+      ctx.lineTo(s * 7.5, -28.0);
+      ctx.closePath();
+    }, s * 7, -49.5, s * 21, -9.5, '#341654', '#160828', '#06020e', L, rim, { rimAlpha: 0.42 });
   }
-  drawGlow(ctx, 0, -29, 10.5, '#ffd858', 0.64);
-  ctx.strokeStyle = '#ffe878';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(0, -36); ctx.lineTo(6.5, -29); ctx.lineTo(0, -22); ctx.lineTo(-6.5, -29); ctx.closePath();
-  ctx.stroke();
 
-  // Floating jagged gold-and-obsidian imperial cyber-crown
+  // Blazing golden-violet sternum void-singularity aperture
+  drawGlow(ctx, 0, -33.5, 13.5, '#f4c842', 0.68);
+  ctx.fillStyle = '#080212';
+  ctx.beginPath();
+  ctx.moveTo(0, -40.5); ctx.lineTo(6.0, -33.5); ctx.lineTo(0, -26.5); ctx.lineTo(-6.0, -33.5); ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#ffdf64';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(0, -33.5, 2.0, 0, Math.PI * 2); ctx.fill();
+
+  // Curved Layered Obsidian & Tarnished-Gold Cathedral Shoulder Mantle + Gauntleted Void-Claw Arms!
+  for (const s of [-1, 1]) {
+    // Articulated gauntleted arms extending from beneath curved mantle
+    const castY = -20.0 + (attacking ? Math.sin(t * 10 + s) * 5.0 : Math.sin(t * 3.8 + s) * 2.2);
+    const elX = s * 23.0, elY = -33.5 + (attacking ? Math.sin(t * 10 + s) * 2.0 : 0);
+    const wrX = s * 25.5, wrY = castY;
+    shadeLimb(ctx, s * 15.5, -42.0, elX, elY, 3.6, 2.6, '#3c1e58', '#0c0416', L, rim);
+    shadeLimb(ctx, elX, elY, wrX, wrY, 2.6, 2.0, '#c69838', '#2a1608', L, '#f6d468');
+    // Armored gauntleted wrist plate + elongated obsidian/gold conjuring void-claws!
+    drawGlow(ctx, wrX, wrY + 2.5, 9.0, '#d258ff', 0.64);
+    for (let c = -1; c <= 1; c++) {
+      ctx.strokeStyle = c === 0 ? '#fff098' : '#d6a43c';
+      ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      ctx.moveTo(wrX + c * 1.4, wrY);
+      ctx.quadraticCurveTo(wrX + s * 1.8 + c * 2.0, wrY + 4.2, wrX + c * 2.6, wrY + 7.4 - Math.abs(c) * 1.2);
+      ctx.stroke();
+    }
+
+    // Curved multi-layered dark-obsidian pauldron with antique gold filigree rim (NO flat yellow triangles!)
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 8.5, -49.5);
+      ctx.quadraticCurveTo(s * 19.5, -54.5, s * 26.8, -46.5);
+      ctx.lineTo(s * 24.5, -36.0);
+      ctx.quadraticCurveTo(s * 17.5, -38.5, s * 10.5, -40.5);
+      ctx.closePath();
+    }, s * 8.5, -54.5, s * 27, -36, '#522878', '#1c0b30', '#070210', L, '#e8ba44', { rimAlpha: 0.72 });
+    // Second lower overlapping antique-gold trim lamellar scale
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 13.5, -42.5); ctx.quadraticCurveTo(s * 21.5, -44.5, s * 25.8, -39.0);
+      ctx.lineTo(s * 23.2, -33.5); ctx.quadraticCurveTo(s * 17.8, -36.5, s * 12.8, -37.2);
+      ctx.closePath();
+    }, s * 12.8, -44.5, s * 26, -33.5, '#f2d068', '#986a1c', '#2a1806', L, '#fff29c', { rimAlpha: 0.55 });
+  }
+
+  // Deep Shadowed Tattered Cosmic Hood housing a gaunt blackened Void-Skull + 5 pinpoint occult eyes!
+  const hy = -51.0;
   shadePlate(ctx, () => {
     ctx.beginPath();
-    ctx.moveTo(-13.5, -56); ctx.lineTo(-16, -67.5); ctx.lineTo(-6.2, -60);
-    ctx.lineTo(0, -72); ctx.lineTo(6.2, -60); ctx.lineTo(16, -67.5); ctx.lineTo(13.5, -56);
+    ctx.moveTo(0, hy - 13.0);
+    ctx.bezierCurveTo(10.5, hy - 11.5, 13.5, hy - 1.5, 10.5, hy + 8.5);
+    ctx.lineTo(0, hy + 10.2);
+    ctx.lineTo(-10.5, hy + 8.5);
+    ctx.bezierCurveTo(-13.5, hy - 1.5, -10.5, hy - 11.5, 0, hy - 13.0);
     ctx.closePath();
-  }, -16, -72, 16, -56, '#fff8a8', '#f0b82c', '#684208', L, '#ffffff');
-
-  // Sculpted angular cosmic void skull visage (5 glowing golden-white eyes!)
-  shadeSkull(ctx, 0, -47.5, 11.4, 0, '#582086', '#220a3a', '#090212', L, rim);
-  for (const [ex, ey, er] of [[-5.0, -48, 2.4], [5.0, -48, 2.4], [0, -52.5, 2.0], [-3.4, -43.2, 1.65], [3.4, -43.2, 1.65]]) {
-    const ec = attacking ? '#ffffff' : '#ffe85c';
-    drawGlow(ctx, ex, ey, er * 2.8, ec, 0.74);
+  }, -13.5, hy - 13, 13.5, hy + 10.2, '#3a1a5c', '#140624', '#05010c', L, rim, { rimAlpha: 0.62 });
+  ctx.fillStyle = '#04010a';
+  ctx.beginPath(); ctx.ellipse(0, hy, 7.6, 8.8, 0, 0, Math.PI * 2); ctx.fill();
+  shadeSkull3D(ctx, 0, hy + 0.5, 6.0, 7.2, 0, '#441a66', '#160726', '#05010c', L, rim);
+  for (const [ex, ey, er] of [
+    [-3.0, hy - 0.4, 1.55], [3.0, hy - 0.4, 1.55],
+    [0, hy - 3.6, 1.3],
+    [-2.0, hy + 2.8, 1.05], [2.0, hy + 2.8, 1.05],
+  ]) {
+    const ec = attacking ? '#ffffff' : '#ffea58';
+    drawGlow(ctx, ex, ey, er * 3.4, ec, 0.85);
     ctx.fillStyle = ec;
     ctx.beginPath(); ctx.arc(ex, ey, er, 0, Math.PI * 2); ctx.fill();
   }
 
-  // Front orbiting Chaos Runes sweeping IN FRONT of mantle!
+  // Front orbiting 3D Chaos Obelisk Runes sweeping IN FRONT of battle-shroud!
   for (let i = 0; i < 4; i++) {
-    const a = t * 2.4 + (i * Math.PI) / 2;
+    const a = t * 2.3 + (i * Math.PI) / 2;
     if (Math.sin(a) >= 0) {
-      const rx = Math.cos(a) * 29.5;
-      const ry = -32.5 + Math.sin(a) * 11.5;
-      const col = i % 2 === 0 ? '#ffe058' : '#e478ff';
-      drawGlow(ctx, rx, ry, 9.5, col, 0.74);
+      const rx = Math.cos(a) * 32.0;
+      const ry = -33.0 + Math.sin(a) * 11.0;
+      const col = i % 2 === 0 ? '#f6cc44' : '#de6eff';
+      drawGlow(ctx, rx, ry, 10.2, col, 0.78);
       shadePlate(ctx, () => {
         ctx.beginPath();
-        ctx.moveTo(rx, ry - 5.2); ctx.lineTo(rx + 4.4, ry); ctx.lineTo(rx, ry + 5.2); ctx.lineTo(rx - 4.4, ry);
+        ctx.moveTo(rx, ry - 6.4); ctx.lineTo(rx + 3.6, ry); ctx.lineTo(rx, ry + 6.4); ctx.lineTo(rx - 3.6, ry);
         ctx.closePath();
-      }, rx - 4.5, ry - 5.2, rx + 4.5, ry + 5.2, '#ffffff', col, '#3a105c', L, '#ffffff');
+      }, rx - 3.6, ry - 6.4, rx + 3.6, ry + 6.4, '#ffffff', col, '#280a44', L, '#ffffff');
     }
   }
   ctx.restore();
 }
 
-// Boss 11: Mutant Wasp Queen (AIRBORNE + RANGED Empress — 4 beating iridescent wings & twin stingers!)
+// Boss 11: Mutant Wasp Queen (AIRBORNE Biomechanical Cyber-Hornet Empress — curved veined wings & organic segmented carapace!)
 function drawBossWaspQueen(ctx, t, attacking, enemy, L) {
   const enraged = enemy?.enraged === true;
-  const rim = enraged ? '#ff5248' : '#ffe864';
-  const venomCol = attacking ? '#d4ff3c' : '#8ef036';
+  const rim = enraged ? '#ff443c' : '#f2c842';
+  const venomCol = attacking ? '#d8ff38' : '#8cf032';
 
   ctx.save();
   ctx.translate(0, -24);
 
+  // 4 GRACEFUL CURVED ORGANIC VEINED IRIDESCENT HORNET WINGS (curved bezier contour + wing cells — ZERO triangles!)
   for (const s of [-1, 1]) {
-    for (const [wy, scaleW, phase] of [[-12.5, 1.04, 0], [-2.0, 0.80, 0.62]]) {
+    for (const [wy, scaleW, phase, angBase] of [[-12.0, 1.06, 0, 0.14], [-1.0, 0.78, 0.65, 0.42]]) {
       ctx.save();
-      ctx.rotate(s * (0.24 + Math.sin(t * 28 + phase) * 0.22));
-      const wg = ctx.createLinearGradient(0, wy, s * 38 * scaleW, wy);
-      wg.addColorStop(0, rgba('#e0fcff', 0.72));
-      wg.addColorStop(0.5, rgba('#5ae2fa', 0.36));
-      wg.addColorStop(1, rgba('#c278ff', 0.20));
+      ctx.rotate(s * (angBase + Math.sin(t * 28 + phase) * 0.22));
+      const wg = ctx.createLinearGradient(0, wy, s * 44 * scaleW, wy - 5);
+      wg.addColorStop(0.0, rgba('#d8fbff', 0.62));
+      wg.addColorStop(0.35, rgba('#4ad4f4', 0.28));
+      wg.addColorStop(0.72, rgba('#b86eff', 0.22));
+      wg.addColorStop(1.0, rgba('#6ef8e4', 0.12));
       ctx.fillStyle = wg;
       ctx.beginPath();
-      ctx.ellipse(s * 24.5 * scaleW, wy, 17.8 * scaleW, 7.8 * scaleW, s * -0.22, 0, Math.PI * 2);
+      ctx.moveTo(s * 5.0, wy);
+      ctx.bezierCurveTo(s * 18.0 * scaleW, wy - 12.5 * scaleW, s * 36.0 * scaleW, wy - 11.5 * scaleW, s * 43.0 * scaleW, wy - 2.5 * scaleW);
+      ctx.bezierCurveTo(s * 41.0 * scaleW, wy + 5.8 * scaleW, s * 25.0 * scaleW, wy + 8.5 * scaleW, s * 14.0 * scaleW, wy + 4.8 * scaleW);
+      ctx.quadraticCurveTo(s * 8.5 * scaleW, wy + 3.2 * scaleW, s * 5.0, wy);
+      ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = rgba(emissive('#a8f8ff', L), 0.78);
-      ctx.lineWidth = 1.25;
+      // Leading costal chitin spar + glowing iridescent membrane edge
+      ctx.strokeStyle = rgba(emissive('#9ef6ff', L), 0.78);
+      ctx.lineWidth = 1.1;
       ctx.stroke();
-      ctx.strokeStyle = rgba('#ffffff', 0.35);
-      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = rgba('#222e3c', 0.65);
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.moveTo(s * 9 * scaleW, wy + 1); ctx.lineTo(s * 34 * scaleW, wy - 3 * scaleW);
+      ctx.moveTo(s * 5.2, wy);
+      ctx.quadraticCurveTo(s * 22.0 * scaleW, wy - 10.2 * scaleW, s * 38.0 * scaleW, wy - 6.2 * scaleW);
+      ctx.stroke();
+      // Delicate organic branching insect wing-vein cells!
+      ctx.strokeStyle = rgba('#ccf8ff', 0.44);
+      ctx.lineWidth = 0.68;
+      ctx.beginPath();
+      ctx.moveTo(s * 8.0 * scaleW, wy + 0.5);
+      ctx.quadraticCurveTo(s * 22.0 * scaleW, wy - 2.5 * scaleW, s * 38.0 * scaleW, wy - 1.5 * scaleW);
+      ctx.moveTo(s * 17.5 * scaleW, wy - 1.5 * scaleW); ctx.lineTo(s * 26.5 * scaleW, wy - 7.8 * scaleW);
+      ctx.moveTo(s * 22.0 * scaleW, wy - 1.5 * scaleW); ctx.lineTo(s * 32.5 * scaleW, wy + 4.5 * scaleW);
+      ctx.moveTo(s * 13.5 * scaleW, wy + 1.0 * scaleW); ctx.lineTo(s * 23.0 * scaleW, wy + 5.8 * scaleW);
       ctx.stroke();
       ctx.restore();
     }
   }
 
-  shadeOrb(ctx, 0, -4, 16.0, 20.6, 0, '#ffec64', '#d88c14', '#4a2206', L, rim, 0.82);
-
-  ctx.strokeStyle = atmo('#141218', L, 0.42);
-  ctx.lineWidth = 4.2;
-  ctx.beginPath();
-  ctx.moveTo(-14.2, -13.5); ctx.quadraticCurveTo(0, -10.5, 14.2, -13.5);
-  ctx.moveTo(-15.2, -3.5); ctx.quadraticCurveTo(0, -0.2, 15.2, -3.5);
-  ctx.moveTo(-12.5, 6.5); ctx.quadraticCurveTo(0, 9.2, 12.5, 6.5);
-  ctx.stroke();
-
+  // 4 Tucked Barbed Biomechanical Hornet Legs flanking thorax
   for (const s of [-1, 1]) {
-    drawGlow(ctx, s * 9.5, -8, 4.5, venomCol, 0.56);
-    ctx.fillStyle = emissive(venomCol, L);
-    ctx.beginPath(); ctx.arc(s * 9.5, -8, 1.6, 0, Math.PI * 2); ctx.fill();
+    shadeLimb(ctx, s * 9.0, 2.0, s * 17.5, 7.0, 1.7, 1.1, '#586270', '#0e1118', L, rim);
+    shadeLimb(ctx, s * 17.5, 7.0, s * 14.5, 16.5, 1.05, 0.55, '#8694a4', '#0e1118', L, rim);
   }
 
-  for (const s of [-1, 1]) {
-    drawGlow(ctx, s * 10, 20.5, attacking ? 9.2 : 5.5, venomCol, attacking ? 0.86 : 0.48);
+  // ORGANIC CURVED SEGMENTED HORNET GASTER / ABDOMEN (overlapping curved 3D tergite bands, ZERO flat hexagon!)
+  const abdG = ctx.createRadialGradient(-4.5, -16.0, 2.5, 1.5, -10.5, 20);
+  abdG.addColorStop(0.0, keyTint('#f2c844', L, 0.22));
+  abdG.addColorStop(0.45, atmo('#9c5c10', L, 0.45));
+  abdG.addColorStop(0.86, atmo('#281406', L, 0.54));
+  abdG.addColorStop(1.0, atmo('#0c0708', L, 0.58));
+  ctx.fillStyle = abdG;
+  ctx.beginPath();
+  ctx.moveTo(0, -28.0);
+  ctx.bezierCurveTo(10.5, -26.5, 16.5, -17.0, 15.2, -5.5);
+  ctx.bezierCurveTo(14.0, 1.0, 8.5, 4.2, 0, 4.5);
+  ctx.bezierCurveTo(-8.5, 4.2, -14.0, 1.0, -15.2, -5.5);
+  ctx.bezierCurveTo(-16.5, -17.0, -10.5, -26.5, 0, -28.0);
+  ctx.closePath();
+  ctx.fill();
+
+  // Overlapping glossy blackened carbon-chitin tergite armor bands wrapping organically in 3D!
+  for (const [cy, rw, h] of [[-21.2, 10.6, 3.6], [-13.5, 14.4, 4.2], [-5.2, 13.8, 3.8]]) {
     shadePlate(ctx, () => {
       ctx.beginPath();
-      ctx.moveTo(s * 10 - 3.4, 11.5); ctx.lineTo(s * 10 + 3.4, 11.5);
-      ctx.lineTo(s * 10, 24.5 + (attacking ? 3.5 : 0));
+      ctx.moveTo(-rw, cy);
+      ctx.quadraticCurveTo(0, cy + 4.8, rw, cy);
+      ctx.lineTo(rw * 0.96, cy + h);
+      ctx.quadraticCurveTo(0, cy + h + 4.8, -rw * 0.96, cy + h);
       ctx.closePath();
-    }, s * 10 - 3.4, 11.5, s * 10 + 3.4, 25, '#e8ff86', venomCol, '#1c4c10', L, venomCol);
+    }, -rw, cy, rw, cy + h + 4, '#3a4250', '#141820', '#06080d', L, rim, { rimAlpha: 0.36 });
   }
 
-  // Royal Crimson Spiked Crown Crest + Angular Mandible Visor
+  // Pulsing glowing acid-venom sacs nested between segmented abdominal tergites!
+  for (const s of [-1, 1]) {
+    drawGlow(ctx, s * 10.2, -8.5, 5.4, venomCol, 0.66);
+    ctx.fillStyle = emissive(venomCol, L);
+    ctx.beginPath(); ctx.ellipse(s * 10.2, -8.5, 2.0, 1.4, s * 0.35, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Organic Jagged Crimson Empress Carapace Crest + Swept Curved Segmented Antennae (NO 3 flat paper-crown triangles!)
+  for (const s of [-1, 1]) {
+    // Sweeping segmented cyber-antennae arching outward
+    ctx.strokeStyle = atmo('#485464', L, 0.44);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(s * 4.2, -23.0);
+    ctx.quadraticCurveTo(s * 12.5, -35.5, s * 18.5, -31.5);
+    ctx.stroke();
+    ctx.fillStyle = emissive('#ff464e', L);
+    ctx.beginPath(); ctx.arc(s * 18.5, -31.5, 1.2, 0, Math.PI * 2); ctx.fill();
+
+    // Swept curved organic bio-chitin crimson crest horn integrated into rear dorsal carapace
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 3.0, -24.5);
+      ctx.quadraticCurveTo(s * 9.5, -28.0, s * 13.5, -35.5);
+      ctx.quadraticCurveTo(s * 12.5, -24.5, s * 7.8, -20.5);
+      ctx.closePath();
+    }, s * 3, -35.5, s * 13.5, -20.5, '#ff7272', enraged ? '#ea1c24' : '#a81426', '#30050c', L, '#ff9898');
+  }
   shadePlate(ctx, () => {
     ctx.beginPath();
-    ctx.moveTo(-10.5, -22.5); ctx.lineTo(-13.0, -32.5); ctx.lineTo(-4.2, -25.8);
-    ctx.lineTo(0, -36.0); ctx.lineTo(4.2, -25.8); ctx.lineTo(13.0, -32.5); ctx.lineTo(10.5, -22.5);
+    ctx.moveTo(-3.2, -24.5);
+    ctx.quadraticCurveTo(0, -37.0, 0, -37.5);
+    ctx.quadraticCurveTo(0, -37.0, 3.2, -24.5);
+    ctx.quadraticCurveTo(0, -21.5, -3.2, -24.5);
     ctx.closePath();
-  }, -13, -36, 13, -22, '#ff7878', enraged ? '#ff2424' : '#d41c30', '#4a0612', L, '#ff9898');
+  }, -3.2, -37.5, 3.2, -21.5, '#ff8e8e', enraged ? '#f02028' : '#b8182c', '#38050e', L, '#ffb0b0');
+
+  // Muscular hunched dark-carbon thorax + Twin articulated under-slung venom-injector stinger lances!
+  shadeOrb(ctx, 0, 7.2, 11.2, 8.2, 0, '#5a6474', '#222834', '#090c14', L, rim, 0.56);
 
   for (const s of [-1, 1]) {
-    drawGlow(ctx, s * 6.8, -1.0, 8.2, '#ff2c38', 0.74);
-    shadeOrb(ctx, s * 6.8, -1.0, 4.8, 6.0, s * 0.2, '#ff8686', '#e61c2c', '#4a0610', L, '#ffaaaa', 0.65);
+    const recoil = attacking ? 3.5 : 0;
+    drawGlow(ctx, s * 9.8, 22.0 + recoil, attacking ? 10.5 : 5.8, venomCol, attacking ? 0.90 : 0.52);
+    // Dark armored syringe housing + razor translucent glowing venom needle
+    shadePlate(ctx, () => {
+      rRect(ctx, s * 9.8 - 2.6, 8.5, 5.2, 7.5, 1.4);
+    }, s * 9.8 - 2.6, 8.5, s * 9.8 + 2.6, 16, '#8494a4', '#343e4c', '#10141c', L, rim);
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 9.8 - 2.0, 15.5); ctx.lineTo(s * 9.8 + 2.0, 15.5);
+      ctx.lineTo(s * 9.8, 27.2 + recoil);
+      ctx.closePath();
+    }, s * 9.8 - 2, 15.5, s * 9.8 + 2, 27.5 + recoil, '#eeff8c', venomCol, '#143c0a', L, venomCol);
+  }
+
+  // Glossy curved multifaceted crimson compound predator eyes + curved serrated chitin mandibles!
+  for (const s of [-1, 1]) {
+    drawGlow(ctx, s * 6.4, 5.8, 8.2, '#ff2432', 0.76);
+    shadeOrb(ctx, s * 6.4, 5.8, 4.4, 5.4, s * 0.28, '#ff7e80', '#c81626', '#38040b', L, '#ffa4a4', 0.62);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.beginPath(); ctx.ellipse(s * 6.4 - 1.2, 3.6, 1.4, 2.2, s * 0.3, 0, Math.PI * 2); ctx.fill();
+    // Curved serrated chitin fang-mandibles snapping below head
+    shadePlate(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(s * 5.0, 11.5);
+      ctx.quadraticCurveTo(s * 7.8, 16.5, s * 2.2, 19.2);
+      ctx.quadraticCurveTo(s * 3.8, 15.0, s * 2.0, 12.2);
+      ctx.closePath();
+    }, s * 2, 11.5, s * 8, 19.2, '#dde6f0', '#5a6a7a', '#141a24', L);
   }
   ctx.restore();
 }
 
 // =========================================================================
-// LEGACY SPECIES PAINTERS (UPGRADED TO FULL 3D CYBERPUNK QUALITY)
+// LEGACY SPECIES PAINTERS (v2 GRITTY BIO-HORROR REALISM)
 // =========================================================================
 
 function drawRunner(ctx, t, attacking, _enemy, L) {
-  const stride = t * 11.8;
+  const stride = t * 12.2;
   if (!L.reduced) {
-    ctx.strokeStyle = rgba(emissive('#ff8a32', L), 0.36 * (1 - L.fog * 0.3));
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = rgba(emissive('#ff882c', L), 0.38 * (1 - L.fog * 0.3));
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
-    ctx.moveTo(-6, -24); ctx.lineTo(-6, -32);
-    ctx.moveTo(6, -22); ctx.lineTo(6, -30);
+    ctx.moveTo(-5.5, -22); ctx.lineTo(-5.5, -30);
+    ctx.moveTo(5.5, -20); ctx.lineTo(5.5, -28);
     ctx.stroke();
   }
-  drawHumanoid3D(ctx, {
-    stride, bob: Math.abs(Math.sin(stride)) * -2.6, lean: Math.sin(stride) * 1.9, attacking,
-    skinHi: '#b4dc7c', skinMid: '#709c42', skinDark: '#2c461c',
-    coatHi: '#f88632', coatMid: '#b84214', coatDark: '#48180a',
-    pantsHi: '#2c3442', pantsDark: '#12161e',
-    vestAccent: '#ffdc64', rimColor: '#ff9638', reflectColor: '#ff7424',
-    cyberArmSide: 1, headR: 5.4, torsoW: 11.2, torsoH: 9.6, armLen: 9.2, legH: 7.6,
-    eyeColor: '#fff682', angry: true,
+  drawHumanoidV2(ctx, {
+    stride, bob: Math.abs(Math.sin(stride)) * -2.2, lean: Math.sin(stride) * 1.9, attacking,
+    skinHi: '#a4cc74', skinMid: '#628e3c', skinDark: '#243a18',
+    coatHi: '#ec7c2c', coatMid: '#a63812', coatDark: '#3e1408',
+    pantsHi: '#424c60', pantsDark: '#1a202e',
+    vestAccent: '#ffda5c', rimColor: '#ff9032', reflectColor: '#ff6c20',
+    cyberArmSide: 1, cyberLegSide: -1,
+    headRx: 3.0, headRy: 3.5, shoulderW: 11.4, waistW: 6.0, torsoH: 10.2, armLen: 10.8, legH: 10.8,
+    eyeColor: '#fff478', angry: true,
   }, L);
 }
 
 function drawSpitter(ctx, t, attacking, _enemy, L) {
   const stride = t * 5.0;
-  drawHumanoid3D(ctx, {
-    stride, bob: Math.abs(Math.sin(stride)) * -1.6, lean: Math.sin(stride) * 1.0, attacking,
-    skinHi: '#86d268', skinMid: '#44883c', skinDark: '#1a3c1c',
-    coatHi: '#42684c', coatMid: '#223e2c', coatDark: '#0e1c16',
-    pantsHi: '#28362e', pantsDark: '#101814',
-    rimColor: '#9cf848', reflectColor: '#82f038', veinColor: '#b4ff52',
-    headR: 6.1, torsoW: 14.4, torsoH: 11.6, armLen: 10.4, legH: 8.6, eyeColor: '#dcff5c', angry: true,
+  drawHumanoidV2(ctx, {
+    stride, bob: Math.abs(Math.sin(stride)) * -1.4, lean: Math.sin(stride) * 1.0, attacking,
+    skinHi: '#7ec660', skinMid: '#3d7c36', skinDark: '#163218',
+    coatHi: '#3c6046', coatMid: '#1e3626', coatDark: '#0b1812',
+    pantsHi: '#3a4a42', pantsDark: '#16201c',
+    rimColor: '#98f844', reflectColor: '#7cf032', veinColor: '#b4ff4e',
+    headRx: 3.5, headRy: 4.1, shoulderW: 14.2, waistW: 7.6, torsoH: 12.2, armLen: 12.2, legH: 12.2,
+    eyeColor: '#dcff54', angry: true,
     propFrontFn: (ty) => {
-      const glow = 0.8 + 0.2 * Math.sin(t * 9);
-      drawGlow(ctx, 0, ty + 6.0, 8.2, '#9cf838', 0.56 * glow);
-      shadeOrb(ctx, 0, ty + 6.0, 4.6 * glow, 4.0 * glow, 0, '#e6ff84', '#86e82e', '#224c0e', L, '#d8ff72', 0.72);
+      // Ruptured translucent corrosive acid pustule sac dripping toxic droplets!
+      const glow = 0.84 + 0.16 * Math.sin(t * 9.5);
+      drawGlow(ctx, 0, ty + 5.8, 9.0, '#96f832', 0.62 * glow);
+      shadeOrb(ctx, 0, ty + 5.8, 4.4 * glow, 3.8 * glow, 0.12, '#e8ff86', '#82e628', '#1c440c', L, '#d8ff70', 0.78);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
+      ctx.beginPath(); ctx.ellipse(-1.4, ty + 4.4, 1.1, 0.6, -0.4, 0, Math.PI * 2); ctx.fill();
     },
   }, L);
 }
 
 function drawShade(ctx, t, attacking, _enemy, L) {
-  const floatY = Math.sin(t * 4.8) * 3.0;
-  drawGroundBase(ctx, 8.0, 3.2, L, { lift: 4 + floatY, reflectColor: '#58f0ff', reflectH: 9 });
-  ctx.save();
-  ctx.translate(Math.cos(t * 3.6) * 2.0, -4 + floatY);
+  const floatY = Math.sin(t * 4.8) * 2.8;
+  const glitchX = L.reduced ? 0 : Math.sin(t * 24) * 0.9;
+  drawGroundBase(ctx, 9.2, 3.4, L, {
+    lift: 3 + floatY, reflectColor: '#48f0ff', eyeReflectColor: '#ff52d8', reflectH: 13.0,
+  });
 
-  drawGlow(ctx, 0, -14, 15, '#52e8ff', 0.34);
-  const g = ctx.createLinearGradient(0, -27, 0, 2);
-  g.addColorStop(0, rgba('#b8fbff', 0.90));
-  g.addColorStop(0.5, rgba('#3e84b8', 0.72));
-  g.addColorStop(1, rgba('#182a4c', 0.14));
+  ctx.save();
+  ctx.translate(Math.cos(t * 3.6) * 1.8, -3 + floatY);
+  drawGlow(ctx, 0, -18, 17, '#42e8ff', 0.36);
+
+  // Chromatic magenta glitch ghost offset behind tattered Netrunner wraith shroud!
+  if (!L.reduced) {
+    ctx.fillStyle = rgba('#ff40c8', 0.24);
+    ctx.beginPath();
+    ctx.moveTo(glitchX * 2.2, -33.5);
+    ctx.lineTo(8.5 + glitchX * 2.2, -24.0);
+    ctx.lineTo(10.2 + glitchX * 2.2, -6.0);
+    ctx.lineTo(0 + glitchX * 2.2, -11.0);
+    ctx.lineTo(-10.2 + glitchX * 2.2, -6.0);
+    ctx.lineTo(-8.5 + glitchX * 2.2, -24.0);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Tall tattered hooded holographic cyber-wraith cloak shredding into vertical data-ribbons!
+  const g = ctx.createLinearGradient(0, -34, 0, 2);
+  g.addColorStop(0, rgba('#c8fcff', 0.92));
+  g.addColorStop(0.42, rgba('#2a72a8', 0.78));
+  g.addColorStop(0.82, rgba('#122446', 0.38));
+  g.addColorStop(1, rgba('#0c1834', 0.04));
   ctx.fillStyle = g;
   ctx.beginPath();
-  ctx.moveTo(0, -27);
-  ctx.bezierCurveTo(10.5, -24.5, 11.5, -10, 9.2, -1);
-  ctx.lineTo(0, 1.5);
-  ctx.lineTo(-9.2, -1);
-  ctx.bezierCurveTo(-11.5, -10, -10.5, -24.5, 0, -27);
+  ctx.moveTo(0, -34.0);
+  ctx.lineTo(5.8, -29.2);
+  ctx.lineTo(9.4, -22.0);
+  ctx.lineTo(10.6, -9.0);
+  ctx.lineTo(7.4, 0.5);
+  ctx.lineTo(4.2, -7.8);
+  ctx.lineTo(1.2, 1.5);
+  ctx.lineTo(-1.8, -8.5);
+  ctx.lineTo(-5.8, 0.8);
+  ctx.lineTo(-10.2, -9.5);
+  ctx.lineTo(-9.4, -22.0);
+  ctx.lineTo(-5.8, -29.2);
   ctx.closePath();
   ctx.fill();
 
-  ctx.strokeStyle = rgba('#98f8ff', 0.45);
-  ctx.lineWidth = 0.85;
-  for (const gy of [-20, -13, -7]) {
-    const gx = Math.sin(t * 14 + gy) * 1.5;
-    ctx.beginPath(); ctx.moveTo(-7 + gx, gy); ctx.lineTo(7 + gx, gy); ctx.stroke();
+  // Outstretched glitching skeletal hologram claw-arms reaching menacingly forward
+  for (const s of [-1, 1]) {
+    const sw = Math.sin(t * 7.2 + s * 1.5) * 2.4;
+    shadeLimb(ctx, s * 7.8, -22.0, s * 11.8, -13.5 + sw, 1.6, 0.9, '#88f4ff', '#163658', L, '#9cf8ff');
+    drawClawHand(ctx, s * 11.8, -13.0 + sw, s, attacking ? 4.2 : 3.0, '#c8fcff', true, L, '#58f2ff');
   }
 
-  const ec = attacking ? '#ffffff' : '#c8ffff';
-  for (const s of [-1, 1]) {
-    drawGlow(ctx, s * 3.3, -16, 4.2, ec, 0.75);
-    ctx.fillStyle = ec;
-    ctx.beginPath(); ctx.ellipse(s * 3.3, -16, 2.0, 2.6, 0, 0, Math.PI * 2); ctx.fill();
+  // Horizontal holographic glitch scanlines & data sparks
+  ctx.strokeStyle = rgba('#a4faff', 0.56);
+  ctx.lineWidth = 0.8;
+  for (const gy of [-24, -17, -10]) {
+    const gx = Math.sin(t * 17 + gy) * 2.4;
+    ctx.beginPath(); ctx.moveTo(-8.0 + gx, gy); ctx.lineTo(8.0 + gx, gy); ctx.stroke();
   }
+
+  // Deep shadowed pointed cyber-cowl housing a gaunt flickering holographic skull!
+  ctx.fillStyle = rgba('#040814', 0.86);
+  ctx.beginPath();
+  ctx.moveTo(0, -32.2); ctx.lineTo(4.8, -26.4); ctx.lineTo(3.6, -19.2);
+  ctx.lineTo(0, -17.4); ctx.lineTo(-3.6, -19.2); ctx.lineTo(-4.8, -26.4);
+  ctx.closePath();
+  ctx.fill();
+  shadeSkull3D(ctx, 0, -24.5, 3.2, 3.9, 0, '#72e4ff', '#286c98', '#0a182c', L, '#a6fbff');
+  drawBioFaceV2(ctx, 0, -24.5, 3.0, 3.6, {
+    eyeColor: attacking ? '#ffffff' : '#9efaff', cyberEye: '#ff52d8', angry: true, biting: attacking,
+  }, L);
   ctx.restore();
 }
 
@@ -2882,8 +4493,81 @@ const PAINTERS = {
 };
 
 // =========================================================================
-// ELITE CYBER-CROWN, HIT-SHIELD HEX BARRIER & 3D DIEGETIC STATUS OVERLAYS
+// AIR SHADOWS, AIRBORNE BADGE, ELITE CROWN, HIT-SHIELD & STATUS OVERLAYS
 // =========================================================================
+
+/**
+ * Ground-projected elliptical shadow + wet reflection drawn far beneath flying enemies.
+ * Drawn on the ground plane before flying bodies so ground skills visibly pass underneath!
+ */
+export function drawAirShadow(ctx, enemy, x, y, options = {}) {
+  if (!ctx || !enemy || !isAirEnemy(enemy)) return;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  const sc = Number.isFinite(options.scale) && options.scale > 0 ? options.scale : 1;
+  const sz = enemySize(enemy);
+  const rx = Math.max(7, sz.width * 0.36) * sc;
+  const ry = Math.max(3.0, sz.width * 0.13) * sc;
+  const time = Number.isFinite(options.time) ? options.time : 0;
+  const pulse = options.reducedMotion ? 1 : (0.91 + 0.09 * Math.sin(time * 4.5 + seedFrom(enemy)));
+  const fog = clamp01(options.fog ?? 0);
+
+  if (!isRichCtx(ctx)) {
+    ctx.fillStyle = 'rgba(8, 12, 16, 0.45)';
+    ctx.fillRect?.(Math.round(x - rx), Math.round(y - ry), Math.round(rx * 2), Math.round(ry * 2));
+    return;
+  }
+
+  const fade = 1 - fog * 0.45;
+  const rimCol = options.rimColor || '#58e8ff';
+  ctx.save();
+
+  // Faint wet-asphalt reflection glint underneath hovering air unit
+  if (!options.reducedMotion && fog < 0.82) {
+    drawWetStreak(ctx, x, y, rx * 0.95, ry * 2.6, rimCol, 0.20 * fade, time, false);
+  }
+
+  const sg = ctx.createRadialGradient(x, y - 1, rx * 0.15, x, y - 1, rx * 1.25 * pulse);
+  sg.addColorStop(0, rgba('#03060f', 0.62 * fade));
+  sg.addColorStop(0.62, rgba('#040914', 0.30 * fade));
+  sg.addColorStop(1, 'rgba(3, 6, 15, 0)');
+  ctx.fillStyle = sg;
+  ctx.beginPath();
+  ctx.ellipse(x, y - 1, rx * 1.25 * pulse, ry * 1.25 * pulse, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = rgba(rimCol, 0.40 * fade);
+  ctx.lineWidth = Math.max(0.75, 1.0 * sc);
+  ctx.setLineDash?.([3 * sc, 2.6 * sc]);
+  ctx.beginPath();
+  ctx.ellipse(x, y - 1, rx * pulse, ry * pulse, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash?.([]);
+  ctx.restore();
+}
+
+/** Sleek cyberpunk holo-telemetry airborne wing badge positioned cleanly off the wingtip. */
+function drawAirWingBadge(ctx, cx, cy, L) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  drawGlow(ctx, 0, 0, 7.6, '#38e8ff', 0.40 * (1 - L.fog * 0.3));
+  ctx.fillStyle = 'rgba(6, 16, 28, 0.88)';
+  ctx.beginPath();
+  ctx.arc(0, 0, 4.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = rgba('#5cf2ff', 0.88);
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+
+  ctx.fillStyle = '#dcfbff';
+  ctx.beginPath();
+  ctx.moveTo(-2.8, 1.4);
+  ctx.quadraticCurveTo(-0.8, -2.6, 2.9, -1.7);
+  ctx.quadraticCurveTo(0.8, 0.2, 1.8, 1.5);
+  ctx.quadraticCurveTo(-0.5, 0.7, -2.8, 1.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
 
 function drawEliteCrownAndAura(ctx, enemy, sz, t, L) {
   if (!enemy?.isElite || enemy?.isBoss) return;
@@ -2891,30 +4575,31 @@ function drawEliteCrownAndAura(ctx, enemy, sz, t, L) {
   const fade = 1 - L.fog * 0.3;
 
   ctx.save();
-  drawGlow(ctx, 0, -2, sz.width * 0.68, '#ffce44', 0.22 * pulse * fade);
-  ctx.strokeStyle = rgba('#ffd84c', 0.85 * pulse * fade);
-  ctx.lineWidth = 1.9;
-  const rot = t * 1.6;
+  drawGlow(ctx, 0, -2, sz.width * 0.72, '#ffce40', 0.24 * pulse * fade);
+  ctx.strokeStyle = rgba('#ffd848', 0.86 * pulse * fade);
+  ctx.lineWidth = 1.75;
+  const rot = t * 1.65;
   for (let i = 0; i < 3; i++) {
     const a0 = rot + (i * Math.PI * 2) / 3;
     ctx.beginPath();
-    ctx.ellipse(0, -2, sz.width * 0.60, 6.2, 0, a0, a0 + Math.PI * 0.48);
+    ctx.ellipse(0, -2, sz.width * 0.62, 6.0, 0, a0, a0 + Math.PI * 0.48);
     ctx.stroke();
   }
 
-  const cy = -sz.height - 6 + Math.sin(t * 4.5) * 1.5;
-  drawGlow(ctx, 0, cy - 2, 8.5, '#ffd84c', 0.45 * fade);
+  // Sharp floating metallic gold cyber-crown chevron above elite cranium
+  const cy = -sz.height - 6.5 + Math.sin(t * 4.5) * 1.4;
+  drawGlow(ctx, 0, cy - 2, 9.0, '#ffd848', 0.50 * fade);
   shadePlate(ctx, () => {
     ctx.beginPath();
-    ctx.moveTo(-6.2, cy + 2.2);
-    ctx.lineTo(-7.2, cy - 4.8);
-    ctx.lineTo(-2.6, cy - 1.2);
-    ctx.lineTo(0, cy - 6.4);
-    ctx.lineTo(2.6, cy - 1.2);
-    ctx.lineTo(7.2, cy - 4.8);
-    ctx.lineTo(6.2, cy + 2.2);
+    ctx.moveTo(-6.0, cy + 2.0);
+    ctx.lineTo(-7.0, cy - 4.6);
+    ctx.lineTo(-2.5, cy - 1.2);
+    ctx.lineTo(0, cy - 6.6);
+    ctx.lineTo(2.5, cy - 1.2);
+    ctx.lineTo(7.0, cy - 4.6);
+    ctx.lineTo(6.0, cy + 2.0);
     ctx.closePath();
-  }, -7.2, cy - 6.4, 7.2, cy + 2.2, '#fff8a8', '#f6c234', '#7a520c', L, '#ffffff');
+  }, -7.0, cy - 6.6, 7.0, cy + 2.0, '#fff8a4', '#f4be2e', '#6e480a', L, '#ffffff');
   ctx.restore();
 }
 
@@ -2923,22 +4608,30 @@ function drawHitShieldPips(ctx, enemy, sz, t, L) {
   if (!(hits > 0)) return;
   const maxHits = Math.max(hits, Number.isFinite(enemy?.maxHitShield) ? Math.floor(enemy.maxHitShield) : 6);
   const cx = 0;
-  const cy = -sz.height * 0.52;
-  const rx = sz.width * 0.62;
-  const ry = sz.height * 0.52;
+  const cy = -sz.height * 0.54;
+  const rx = sz.width * 0.64;
+  const ry = sz.height * 0.54;
   const fade = 1 - L.fog * 0.3;
 
   ctx.save();
+  // Faceted hexagonal holographic energy barrier
   const shellGrad = ctx.createRadialGradient(cx - rx * 0.3, cy - ry * 0.3, 2, cx, cy, Math.max(rx, ry));
-  shellGrad.addColorStop(0, rgba('#d2fbff', 0.24 * fade));
-  shellGrad.addColorStop(0.65, rgba('#44c8ff', 0.14 * fade));
-  shellGrad.addColorStop(1, rgba('#5ef2ff', 0.34 * fade));
+  shellGrad.addColorStop(0, rgba('#d4fbff', 0.22 * fade));
+  shellGrad.addColorStop(0.65, rgba('#3ec8ff', 0.14 * fade));
+  shellGrad.addColorStop(1, rgba('#58f2ff', 0.36 * fade));
   ctx.fillStyle = shellGrad;
   ctx.beginPath();
-  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3 - Math.PI / 6;
+    const vx = cx + Math.cos(a) * rx;
+    const vy = cy + Math.sin(a) * ry;
+    if (i === 0) ctx.moveTo(vx, vy);
+    else ctx.lineTo(vx, vy);
+  }
+  ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = rgba('#7ef6ff', 0.78 * fade);
-  ctx.lineWidth = 1.45;
+  ctx.strokeStyle = rgba('#7ef6ff', 0.82 * fade);
+  ctx.lineWidth = 1.35;
   ctx.stroke();
 
   const shown = Math.min(10, hits);
@@ -2946,28 +4639,28 @@ function drawHitShieldPips(ctx, enemy, sz, t, L) {
   for (let i = 0; i < shown; i++) {
     const a = t * 2.6 + (i * Math.PI * 2) / denom;
     const px = cx + Math.cos(a) * (rx + 2.4);
-    const py = cy + Math.sin(a) * (ry * 0.62);
+    const py = cy + Math.sin(a) * (ry * 0.60);
     const front = Math.sin(a) >= 0;
-    const pr = front ? 3.2 : 2.3;
-    drawGlow(ctx, px, py, pr * 2.2, '#5cf2ff', (front ? 0.65 : 0.32) * fade);
-    ctx.fillStyle = front ? '#82f6ff' : '#3298c4';
+    const pr = front ? 3.0 : 2.1;
+    drawGlow(ctx, px, py, pr * 2.5, '#58f2ff', (front ? 0.72 : 0.35) * fade);
+    ctx.fillStyle = front ? '#88f6ff' : '#2e94c0';
     ctx.beginPath();
     ctx.moveTo(px, py - pr); ctx.lineTo(px + pr * 0.85, py); ctx.lineTo(px, py + pr); ctx.lineTo(px - pr * 0.85, py);
     ctx.closePath();
     ctx.fill();
     if (front) {
       ctx.fillStyle = '#ffffff';
-      ctx.beginPath(); ctx.arc(px, py - 0.5, 1.0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(px, py - 0.4, 0.9, 0, Math.PI * 2); ctx.fill();
     }
   }
   ctx.restore();
 }
 
 /**
- * Draws 3D diegetic status overlays on top of an enemy at its rendered body anchor (x, y).
- * Scales cleanly with `options.scale`, respects `altitudeApplied`/`skipAltitude`, and
- * blends subtly with `options.fog`.
- * Supports both `#13` object-map statuses and legacy array statuses.
+ * Visceral v2 3D Diegetic Status Overlays rendered on top of enemies at anchor (x, y).
+ * Organic turbulent flames on `burn`, jagged specular translucent ice shards on
+ * `freeze`/`frostbite`, crackling multi-branch arcs on `paralyze`, dripping toxic
+ * vapor on `poison`, sleek holographic weakpoint reticle on `vulnerable`/`brittle`.
  */
 export function drawEnemyStatusOverlays(ctx, enemy, x, y, options = {}) {
   if (!ctx || !enemy || enemy.dead || !isRichCtx(ctx)) return;
@@ -2994,242 +4687,279 @@ export function drawEnemyStatusOverlays(ctx, enemy, x, y, options = {}) {
   const lift = altApplied ? 0 : enemyAltitude(enemy) * sc;
   const baseY = y - lift;
 
-  const cy = -sz.height * 0.48;
+  const cy = -sz.height * 0.50;
   const rx = sz.width * 0.56;
-  const ry = sz.height * 0.50;
+  const ry = sz.height * 0.52;
 
   ctx.save();
   ctx.translate(x, baseY);
   ctx.scale(sc, sc);
 
-  // 1. Slow — perspective-foreshortened cryogenic frost ring at feet
+  // 1. Slow — perspective-foreshortened cryo rime ring + frosted ice needles at feet
   if (isSlow && !isFreeze) {
-    drawGlow(ctx, 0, -2, rx * 1.1, '#68e8ff', 0.25 * fade);
-    ctx.fillStyle = rgba('#78eeff', 0.20 * fade);
+    drawGlow(ctx, 0, -2, rx * 1.12, '#5ce8ff', 0.28 * fade);
+    ctx.fillStyle = rgba('#70eeff', 0.20 * fade);
     ctx.beginPath();
-    ctx.ellipse(0, -2, rx * 0.98, 5.4, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -2, rx * 0.98, 5.2, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = rgba('#caf9ff', 0.80 * fade);
-    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = rgba('#d4fbff', 0.84 * fade);
+    ctx.lineWidth = 1.15;
     ctx.stroke();
   }
 
-  // 2. Frostbite — jagged frosted crystal rim shards & sub-zero mist
+  // 2. Frostbite — razor jagged protruding translucent crystal shards & sub-zero rime aura
   if (isFrostbite) {
-    ctx.strokeStyle = rgba('#8ef4ff', 0.84 * fade);
-    ctx.lineWidth = 1.65;
-    ctx.setLineDash?.([4, 3]);
-    ctx.beginPath();
-    ctx.ellipse(0, cy, rx * 0.96, ry * 0.96, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash?.([]);
-    ctx.fillStyle = rgba('#e4fcff', 0.82 * fade);
-    for (const s of [-1, 1]) {
+    drawGlow(ctx, 0, cy, rx * 1.05, '#72f0ff', 0.24 * fade);
+    for (const [sx, sy, ang, h] of [
+      [-rx * 0.78, cy - ry * 0.25, -0.7, 6.2],
+      [rx * 0.78, cy - ry * 0.25, 0.7, 6.2],
+      [-rx * 0.55, cy + ry * 0.22, -1.1, 4.8],
+      [rx * 0.55, cy + ry * 0.22, 1.1, 4.8],
+    ]) {
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(ang);
+      ctx.fillStyle = rgba('#cefaff', 0.86 * fade);
       ctx.beginPath();
-      ctx.moveTo(s * rx * 0.72, cy - ry * 0.35);
-      ctx.lineTo(s * (rx * 0.72 + 4.2), cy - ry * 0.55);
-      ctx.lineTo(s * rx * 0.58, cy - ry * 0.15);
+      ctx.moveTo(-1.8, 1.5); ctx.lineTo(0, -h); ctx.lineTo(1.8, 1.5);
       ctx.closePath();
       ctx.fill();
+      ctx.strokeStyle = rgba('#ffffff', 0.90 * fade);
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+      ctx.restore();
     }
   }
 
-  // 3. Freeze — 3D FACETED TRANSLUCENT ICE CRYSTAL ENCASEMENT!
+  // 3. Freeze — Jagged Specular Translucent 3D Glacier Crystal Encasement!
   if (isFreeze) {
-    const cw = sz.width * 1.02;
-    const ch = sz.height * 1.02;
+    const cw = sz.width * 1.06;
+    const ch = sz.height * 1.08;
     const left = -cw / 2;
     const top = -ch;
-    const cham = Math.min(5.5, cw * 0.2);
 
-    drawGlow(ctx, 0, cy, Math.max(cw, ch) * 0.72, '#62e4ff', 0.30 * fade);
+    drawGlow(ctx, 0, cy, Math.max(cw, ch) * 0.78, '#58e4ff', 0.36 * fade);
 
-    const iceGrad = ctx.createLinearGradient(left, top, left + cw, top + ch);
-    iceGrad.addColorStop(0, rgba('#e8feff', 0.62 * fade));
-    iceGrad.addColorStop(0.42, rgba('#78e2ff', 0.44 * fade));
-    iceGrad.addColorStop(0.82, rgba('#2a94d0', 0.50 * fade));
-    iceGrad.addColorStop(1, rgba('#164c82', 0.58 * fade));
+    const iceGrad = ctx.createLinearGradient(left, top, left + cw, 0);
+    iceGrad.addColorStop(0, rgba('#ecffff', 0.68 * fade));
+    iceGrad.addColorStop(0.38, rgba('#74e0ff', 0.46 * fade));
+    iceGrad.addColorStop(0.78, rgba('#2488c8', 0.52 * fade));
+    iceGrad.addColorStop(1, rgba('#104076', 0.62 * fade));
 
+    // Jagged asymmetric crystal prism silhouette (NOT a smooth rounded rectangle!)
     ctx.beginPath();
-    ctx.moveTo(left + cham, top);
-    ctx.lineTo(left + cw - cham, top);
-    ctx.lineTo(left + cw, top + cham * 1.1);
-    ctx.lineTo(left + cw - 1.2, 0);
-    ctx.lineTo(left + 1.2, 0);
-    ctx.lineTo(left, top + cham * 1.1);
+    ctx.moveTo(-cw * 0.22, top - 2.5);
+    ctx.lineTo(cw * 0.16, top + 1.5);
+    ctx.lineTo(cw * 0.48, top + ch * 0.16);
+    ctx.lineTo(cw * 0.52, -ch * 0.24);
+    ctx.lineTo(cw * 0.42, 0.5);
+    ctx.lineTo(-cw * 0.44, 0.5);
+    ctx.lineTo(-cw * 0.52, -ch * 0.32);
+    ctx.lineTo(-cw * 0.46, top + ch * 0.18);
     ctx.closePath();
     ctx.fillStyle = iceGrad;
     ctx.fill();
 
-    ctx.fillStyle = rgba('#ffffff', 0.42 * fade);
-    ctx.beginPath();
-    ctx.moveTo(left + cham, top);
-    ctx.lineTo(left + cw - cham, top);
-    ctx.lineTo(left + cw - cham * 0.6, top + cham * 1.1);
-    ctx.lineTo(left + cham * 0.6, top + cham * 1.1);
-    ctx.closePath();
-    ctx.fill();
-
+    // Diagonal bright specular refraction facet
     ctx.fillStyle = rgba('#ffffff', 0.48 * fade);
     ctx.beginPath();
-    ctx.moveTo(left + 3, top + cham);
-    ctx.lineTo(left + cw * 0.52, top + 1.5);
-    ctx.lineTo(left + cw * 0.22, top + ch * 0.55);
-    ctx.lineTo(left + 2, top + ch * 0.42);
+    ctx.moveTo(-cw * 0.42, top + ch * 0.20);
+    ctx.lineTo(-cw * 0.20, top - 1.5);
+    ctx.lineTo(cw * 0.14, top + ch * 0.38);
+    ctx.lineTo(-cw * 0.36, top + ch * 0.52);
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = rgba('#dcfeff', 0.86 * fade);
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(left + cham, top);
-    ctx.lineTo(left + cw - cham, top);
-    ctx.lineTo(left + cw, top + cham * 1.1);
-    ctx.lineTo(left + cw - 1.2, 0);
-    ctx.lineTo(left + 1.2, 0);
-    ctx.lineTo(left, top + cham * 1.1);
-    ctx.closePath();
+    // Sharp glistening glacier prism outline & internal fracture network
+    ctx.strokeStyle = rgba('#e4feff', 0.90 * fade);
+    ctx.lineWidth = 1.25;
     ctx.stroke();
 
-    ctx.strokeStyle = rgba('#ffffff', 0.62 * fade);
-    ctx.lineWidth = 0.9;
+    ctx.strokeStyle = rgba('#ffffff', 0.72 * fade);
+    ctx.lineWidth = 0.85;
     ctx.beginPath();
-    ctx.moveTo(left + cw * 0.68, top + ch * 0.28);
-    ctx.lineTo(left + cw * 0.45, top + ch * 0.52);
-    ctx.lineTo(left + cw * 0.62, top + ch * 0.72);
+    ctx.moveTo(cw * 0.32, top + ch * 0.22);
+    ctx.lineTo(cw * 0.04, top + ch * 0.48);
+    ctx.lineTo(cw * 0.24, top + ch * 0.72);
+    ctx.moveTo(cw * 0.04, top + ch * 0.48);
+    ctx.lineTo(-cw * 0.26, top + ch * 0.64);
     ctx.stroke();
   }
 
-  // 4. Burn — volumetric flickering 3D flames + warm body light + rising embers!
+  // 4. Burn — Dramatic Organic Turbulent Volumetric Flame Ribbons + Smoke Wisps + Rising Optical Embers!
   if (isBurn) {
-    const pulse = reduced ? 0.85 : 0.72 + 0.28 * Math.sin(time * 16 + x);
-    drawGlow(ctx, 0, cy + 2, Math.max(rx, ry) * 1.22, '#ff6818', 0.38 * pulse * fade);
+    const pulse = reduced ? 0.86 : 0.76 + 0.24 * Math.sin(time * 18 + x);
+    drawGlow(ctx, 0, cy + 1, Math.max(rx, ry) * 1.38, '#ff5410', 0.50 * pulse * fade);
 
-    for (let k = 0; k < 4; k++) {
-      const fx = (k - 1.5) * rx * 0.42;
-      const phase = time * 26 + k * 4.7 + x * 0.3;
-      const rise = reduced ? 4 : (phase % 13);
-      const sway = reduced ? 0 : Math.sin(time * 18 + k * 2.1) * 1.8;
-      const fAlpha = Math.max(0.18, 1 - rise / 14) * fade;
+    // Subtle dark backlit smoke wisps curling upward above scorching shoulders
+    if (!reduced) {
+      ctx.fillStyle = rgba('#120c12', 0.34 * fade);
+      for (let s = 0; s < 3; s++) {
+        const sy = cy - ry * 0.65 - ((time * 18 + s * 7.5) % 16);
+        const sx = (s - 1) * rx * 0.45 + Math.sin(time * 7 + s * 2.1) * 2.8;
+        ctx.beginPath(); ctx.arc(sx, sy, Math.max(2.6, rx * 0.22), 0, Math.PI * 2); ctx.fill();
+      }
+    }
 
-      ctx.fillStyle = rgba('#ff5e18', 0.88 * fAlpha);
+    // 5 Staggered multi-frequency turbulent asymmetrical flame ribbons licking up torso & shoulders!
+    const tongues = [
+      [-0.62, 0.28, 0.72],
+      [-0.28, -0.05, 0.94],
+      [0.04, 0.14, 1.06],
+      [0.34, -0.10, 0.88],
+      [0.64, 0.24, 0.70],
+    ];
+    for (let k = 0; k < tongues.length; k++) {
+      const [uX, uY, hMul] = tongues[k];
+      const fx = uX * rx;
+      const sway1 = reduced ? (k % 2 === 0 ? 1.2 : -1.2) : Math.sin(time * 20 + k * 2.3 + x * 0.1) * 2.8;
+      const sway2 = reduced ? (k % 2 === 0 ? -0.9 : 0.9) : Math.cos(time * 15 + k * 1.7) * 2.2;
+      const fh = Math.max(10.5, ry * 0.76 * hMul) * (reduced ? 1 : (0.86 + 0.20 * Math.sin(time * 24 + k * 1.9)));
+      const fw = Math.max(2.6, rx * 0.24 * hMul);
+      const baseFy = cy + uY * ry + 4.0;
+
+      const fg = ctx.createLinearGradient(fx, baseFy - fh, fx, baseFy + 1.5);
+      fg.addColorStop(0.00, rgba('#c81408', 0.18 * fade));
+      fg.addColorStop(0.32, rgba('#ff420c', 0.92 * fade));
+      fg.addColorStop(0.72, rgba('#ffaa24', 0.96 * fade));
+      fg.addColorStop(1.00, rgba('#fff8a8', 0.98 * fade));
+
+      ctx.fillStyle = fg;
       ctx.beginPath();
-      ctx.moveTo(fx - 3.0, cy + 7 - rise);
-      ctx.quadraticCurveTo(fx + sway, cy - 3.5 - rise, fx + 3.0, cy + 7 - rise);
-      ctx.quadraticCurveTo(fx, cy + 9.2 - rise, fx - 3.0, cy + 7 - rise);
+      ctx.moveTo(fx - fw, baseFy);
+      ctx.bezierCurveTo(fx - fw * 1.15 + sway1, baseFy - fh * 0.44, fx + sway2, baseFy - fh * 0.80, fx + sway1 * 0.85, baseFy - fh);
+      ctx.bezierCurveTo(fx + fw * 0.9 + sway2, baseFy - fh * 0.56, fx + fw * 1.05 - sway1 * 0.35, baseFy - fh * 0.20, fx + fw, baseFy);
       ctx.closePath();
       ctx.fill();
 
-      ctx.fillStyle = rgba('#fff286', 0.92 * fAlpha);
+      // White-hot inner flame core tongue
+      ctx.fillStyle = rgba('#fff7b4', 0.82 * fade);
       ctx.beginPath();
-      ctx.ellipse(fx + sway * 0.35, cy + 4.8 - rise, 1.4, 2.2, 0, 0, Math.PI * 2);
+      ctx.moveTo(fx - fw * 0.45, baseFy - 0.5);
+      ctx.quadraticCurveTo(fx + sway1 * 0.4, baseFy - fh * 0.58, fx + sway1 * 0.35, baseFy - fh * 0.52);
+      ctx.quadraticCurveTo(fx + fw * 0.45, baseFy - fh * 0.2, fx + fw * 0.45, baseFy - 0.5);
+      ctx.closePath();
       ctx.fill();
 
-      const emberY = cy - 4 - ((phase * 1.35) % 16);
-      ctx.fillStyle = rgba('#ffe472', 0.85 * fade);
-      ctx.beginPath(); ctx.arc(fx + sway * 1.4, emberY, 0.95, 0, Math.PI * 2); ctx.fill();
+      // Drifting hot optical-bloom ember sparks
+      const phase = time * 26 + k * 4.9 + x * 0.2;
+      const emberY = cy - ry * 0.25 - (reduced ? 6 + k * 2 : (phase % (ry * 1.25 + 10)));
+      const emberX = fx + sway1 * 1.3;
+      drawGlow(ctx, emberX, emberY, 3.0, '#ffbe34', 0.78 * fade);
+      ctx.fillStyle = rgba('#fff8b8', 0.95 * fade);
+      ctx.beginPath(); ctx.arc(emberX, emberY, 0.9, 0, Math.PI * 2); ctx.fill();
     }
   }
 
-  // 5. Paralyze — crackling neon cyan-gold high-voltage lightning arcs!
+  // 5. Paralyze — Multi-Branching Jagged High-Voltage Electric Arcs + Spark Nodes!
   if (isParalyze) {
-    const jag = reduced ? 0 : Math.sin(time * 42 + x) * 3.8;
-    const jag2 = reduced ? 0 : Math.cos(time * 36 + y) * 3.0;
-    drawGlow(ctx, 0, cy, rx * 1.15, '#58ecff', 0.28 * fade);
+    const jag = reduced ? 0 : Math.sin(time * 44 + x) * 4.0;
+    const jag2 = reduced ? 0 : Math.cos(time * 38 + y) * 3.2;
+    drawGlow(ctx, 0, cy, rx * 1.20, '#4eeaff', 0.34 * fade);
 
-    for (const [lw, col] of [[3.2, rgba('#ffe040', 0.42 * fade)], [1.35, rgba('#fff8a8', 0.95 * fade)]]) {
+    for (const [lw, col] of [[3.0, rgba('#ffde38', 0.46 * fade)], [1.25, rgba('#fff9b0', 0.96 * fade)]]) {
       ctx.strokeStyle = col;
       ctx.lineWidth = lw;
       ctx.beginPath();
-      ctx.moveTo(-rx * 0.85, cy - ry * 0.52);
-      ctx.lineTo(-rx * 0.18, cy - ry * 0.08 + jag);
-      ctx.lineTo(rx * 0.26, cy - ry * 0.42 - jag);
-      ctx.lineTo(rx * 0.85, cy + ry * 0.18);
+      ctx.moveTo(-rx * 0.88, cy - ry * 0.52);
+      ctx.lineTo(-rx * 0.22, cy - ry * 0.08 + jag);
+      ctx.lineTo(rx * 0.24, cy - ry * 0.44 - jag);
+      ctx.lineTo(rx * 0.88, cy + ry * 0.16);
+      ctx.moveTo(-rx * 0.22, cy - ry * 0.08 + jag);
+      ctx.lineTo(rx * 0.05, cy + ry * 0.36);
       ctx.stroke();
     }
-
-    for (const [lw, col] of [[2.8, rgba('#3ee8ff', 0.44 * fade)], [1.15, rgba('#d8fbff', 0.95 * fade)]]) {
+    for (const [lw, col] of [[2.6, rgba('#34e8ff', 0.46 * fade)], [1.1, rgba('#dcfcff', 0.96 * fade)]]) {
       ctx.strokeStyle = col;
       ctx.lineWidth = lw;
       ctx.beginPath();
-      ctx.moveTo(-rx * 0.72, cy + ry * 0.36);
-      ctx.lineTo(-rx * 0.10, cy + jag2);
-      ctx.lineTo(rx * 0.30, cy + ry * 0.30 - jag2);
-      ctx.lineTo(rx * 0.72, cy + ry * 0.06);
+      ctx.moveTo(-rx * 0.74, cy + ry * 0.36);
+      ctx.lineTo(-rx * 0.12, cy + jag2);
+      ctx.lineTo(rx * 0.30, cy + ry * 0.28 - jag2);
+      ctx.lineTo(rx * 0.74, cy + ry * 0.04);
       ctx.stroke();
     }
+    drawGlow(ctx, -rx * 0.22, cy - ry * 0.08 + jag, 4.2, '#ffffff', 0.75 * fade);
   }
 
-  // 6. Vulnerable / Brittle — holographic Cyberpunk cyber-fracture target reticle!
+  // 6. Vulnerable / Brittle — Sleek Holographic Cyberpunk Weakpoint Lock-On Reticle!
   if (isVuln) {
-    const vr = Math.max(8.5, sz.width * 0.36);
-    const pulse = reduced ? 1 : 0.92 + 0.08 * Math.sin(time * 9);
-    const rot = reduced ? 0 : time * 1.4;
-    drawGlow(ctx, 0, cy, vr * 1.35, '#df5cff', 0.28 * fade);
+    const vr = Math.max(8.2, sz.width * 0.36);
+    const pulse = reduced ? 1 : 0.92 + 0.08 * Math.sin(time * 9.5);
+    const rot = reduced ? 0 : time * 1.45;
+    drawGlow(ctx, 0, cy, vr * 1.42, '#df54ff', 0.32 * fade);
 
-    ctx.strokeStyle = rgba('#e474ff', 0.90 * fade);
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = rgba('#ea7cff', 0.92 * fade);
+    ctx.lineWidth = 1.4;
     for (let i = 0; i < 4; i++) {
-      const a0 = rot + (i * Math.PI) / 2 + 0.18;
+      const a0 = rot + (i * Math.PI) / 2 + 0.22;
       ctx.beginPath();
-      ctx.arc(0, cy, vr * pulse, a0, a0 + Math.PI * 0.32);
+      ctx.arc(0, cy, vr * pulse, a0, a0 + Math.PI * 0.28);
       ctx.stroke();
     }
 
+    // Precision corner bracket hairlines
+    const b = vr + 2.4;
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.moveTo(-vr - 3.2, cy); ctx.lineTo(-vr + 2.8, cy);
-    ctx.moveTo(vr - 2.8, cy); ctx.lineTo(vr + 3.2, cy);
-    ctx.moveTo(0, cy - vr - 3.2); ctx.lineTo(0, cy - vr + 2.8);
-    ctx.moveTo(0, cy + vr - 2.8); ctx.lineTo(0, cy + vr + 3.2);
+    ctx.moveTo(-b, cy); ctx.lineTo(-vr + 3.0, cy);
+    ctx.moveTo(vr - 3.0, cy); ctx.lineTo(b, cy);
+    ctx.moveTo(0, cy - b); ctx.lineTo(0, cy - vr + 3.0);
+    ctx.moveTo(0, cy + vr - 3.0); ctx.lineTo(0, cy + b);
     ctx.stroke();
 
-    ctx.strokeStyle = rgba('#ffd6ff', 0.95 * fade);
-    ctx.lineWidth = 1.25;
+    // Glowing fracture weakpoint crack inside reticle
+    ctx.strokeStyle = rgba('#ffe0ff', 0.96 * fade);
+    ctx.lineWidth = 1.15;
     ctx.beginPath();
-    ctx.moveTo(-4.4, cy - 4.4); ctx.lineTo(1.2, cy - 0.4); ctx.lineTo(-2.0, cy + 2.0); ctx.lineTo(4.4, cy + 5.2);
+    ctx.moveTo(-4.2, cy - 4.2); ctx.lineTo(1.2, cy - 0.5); ctx.lineTo(-1.8, cy + 2.0); ctx.lineTo(4.2, cy + 4.8);
     ctx.stroke();
   }
 
-  // 7. Poison — glowing toxic vapor miasma & rising bubbling acid sheen!
+  // 7. Poison — Swirling Corrosive Toxic Vapor Tendrils & Dripping Acid Droplets!
   if (isPoison) {
-    drawGlow(ctx, 0, cy + 2, rx * 1.15, '#78f038', 0.28 * fade);
+    drawGlow(ctx, 0, cy + 2, rx * 1.18, '#72f032', 0.32 * fade);
     for (let k = 0; k < 3; k++) {
       const px = (k - 1) * rx * 0.44;
-      const rise = reduced ? 3 : ((time * 18 + k * 4.5 + y * 0.2) % 11);
-      const br = 2.0 + (k === 1 ? 0.6 : 0);
-      const bAlpha = Math.max(0.2, 1 - rise / 12) * fade;
-      ctx.fillStyle = rgba('#8ef448', 0.85 * bAlpha);
+      const rise = reduced ? 3 : ((time * 18 + k * 4.5 + y * 0.2) % 12);
+      const drip = reduced ? 2 : ((time * 14 + k * 3.1) % 9);
+      const br = 1.8 + (k === 1 ? 0.5 : 0);
+      const bAlpha = Math.max(0.22, 1 - rise / 13) * fade;
+
+      // Rising corrosive vapor bubble
+      ctx.fillStyle = rgba('#8cf642', 0.86 * bAlpha);
       ctx.beginPath(); ctx.arc(px, cy + 4 - rise, br, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = rgba('#f0ffc8', 0.92 * bAlpha);
-      ctx.beginPath(); ctx.arc(px - br * 0.3, cy + 3.4 - rise, br * 0.34, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = rgba('#f2ffc8', 0.92 * bAlpha);
+      ctx.beginPath(); ctx.arc(px - br * 0.3, cy + 3.5 - rise, br * 0.32, 0, Math.PI * 2); ctx.fill();
+
+      // Dripping caustic toxin streak falling down torso
+      ctx.strokeStyle = rgba('#9eff48', 0.65 * fade);
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(px + 2.0, cy + drip * 0.5);
+      ctx.lineTo(px + 2.0, cy + drip * 0.5 + 3.2);
+      ctx.stroke();
     }
   }
 
-  // 8. Stun — tilted 3D holographic gold disorientation orbit above cranium!
+  // 8. Stun — Sleek Tilted 3D Holographic Disorientation Chevrons Orbiting Cranium!
   if (isStun) {
-    const headY = -sz.height - 2.5;
-    const orbitRx = Math.max(8.5, sz.width * 0.38);
-    const orbitRy = 3.2;
-    ctx.strokeStyle = rgba('#ffe468', 0.56 * fade);
-    ctx.lineWidth = 1.0;
+    const headY = -sz.height - 3.0;
+    const orbitRx = Math.max(8.2, sz.width * 0.38);
+    const orbitRy = 3.0;
+    ctx.strokeStyle = rgba('#ffe460', 0.58 * fade);
+    ctx.lineWidth = 0.95;
     ctx.beginPath(); ctx.ellipse(0, headY, orbitRx, orbitRy, 0, 0, Math.PI * 2); ctx.stroke();
     for (let k = 0; k < 3; k++) {
-      const ang = (reduced ? 0 : time * 5.2) + (k * Math.PI * 2) / 3;
+      const ang = (reduced ? 0 : time * 5.4) + (k * Math.PI * 2) / 3;
       const sx = Math.cos(ang) * orbitRx;
       const sy = headY + Math.sin(ang) * orbitRy;
       const front = Math.sin(ang) >= 0;
-      const rr = front ? 3.2 : 2.3;
-      drawGlow(ctx, sx, sy, rr * 2.0, '#ffe858', 0.52 * fade);
-      ctx.fillStyle = front ? '#fff496' : '#d8a832';
+      const rr = front ? 2.9 : 2.1;
+      drawGlow(ctx, sx, sy, rr * 2.2, '#ffe84c', 0.58 * fade);
+      ctx.fillStyle = front ? '#fff698' : '#d6a42e';
       ctx.beginPath();
-      for (let p = 0; p < 8; p++) {
-        const rad = p % 2 === 0 ? rr : rr * 0.42;
-        const a = (p * Math.PI) / 4;
-        const vx = sx + Math.cos(a) * rad;
-        const vy = sy + Math.sin(a) * rad;
-        if (p === 0) ctx.moveTo(vx, vy);
-        else ctx.lineTo(vx, vy);
-      }
+      ctx.moveTo(sx, sy - rr); ctx.lineTo(sx + rr * 0.72, sy); ctx.lineTo(sx, sy + rr); ctx.lineTo(sx - rr * 0.72, sy);
       ctx.closePath();
       ctx.fill();
     }
@@ -3281,7 +5011,7 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
   const altitude = altApplied ? 0 : enemyAltitude(enemy);
   const hoverBob = air && !opts.reducedMotion && !frozen ? Math.sin(t * 4.5) * 3.0 : 0;
   const sz = enemySize(enemy);
-  const L = createLightRig(opts);
+  const L = createLightRig(opts, time);
 
   if (air && opts.skipShadow !== true) {
     drawAirShadow(ctx, enemy, x, y, opts);
@@ -3307,27 +5037,23 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
       drawAirWingBadge(ctx, sz.width * 0.56, -sz.height * 0.92, L);
     }
 
-    if (L.fog > 0.14 && !air) {
-      const mistR = Math.max(sz.width * 0.65, 14);
-      const mist = ctx.createRadialGradient(0, -sz.height * 0.2, 2, 0, -sz.height * 0.2, mistR);
-      mist.addColorStop(0, rgba(L.fogColor, L.fog * 0.24));
+    // Physical atmospheric aerial-perspective haze veil: distant silhouettes emerge eerily from neon mist!
+    if (L.fog > 0.12 && !air) {
+      const mistR = Math.max(sz.width * 0.72, 15);
+      const mist = ctx.createRadialGradient(0, -sz.height * 0.24, 2, 0, -sz.height * 0.24, mistR);
+      mist.addColorStop(0, rgba(L.fogColor, L.fog * 0.30));
+      mist.addColorStop(0.6, rgba(L.fogColor, L.fog * 0.14));
       mist.addColorStop(1, rgba(L.fogColor, 0));
       ctx.fillStyle = mist;
       ctx.beginPath();
-      ctx.ellipse(0, -sz.height * 0.18, mistR, sz.height * 0.42, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -sz.height * 0.20, mistR, sz.height * 0.50, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
+    // Crisp kinetic hit-impact flash bloom
     if (fl > 0.05) {
-      const rad = Math.max(sz.width, sz.height) * 0.58;
-      const gleam = ctx.createRadialGradient(0, -sz.height * 0.50, 1, 0, -sz.height * 0.50, rad);
-      gleam.addColorStop(0, `rgba(255, 255, 255, ${(fl * 0.54).toFixed(3)})`);
-      gleam.addColorStop(0.58, `rgba(182, 244, 255, ${(fl * 0.22).toFixed(3)})`);
-      gleam.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.fillStyle = gleam;
-      ctx.beginPath();
-      ctx.arc(0, -sz.height * 0.50, rad, 0, Math.PI * 2);
-      ctx.fill();
+      const rad = Math.max(sz.width, sz.height) * 0.62;
+      drawGlow(ctx, 0, -sz.height * 0.50, rad, '#b8f4ff', fl * 0.56);
     }
   } finally {
     ctx.restore();

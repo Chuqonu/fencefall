@@ -293,6 +293,35 @@ export function projectVelocityAngle(wx, wy, vx, vy, wz = 0, vz = 0) {
   return Math.atan2(dy, dx);
 }
 
+/**
+ * Computes subtle cinematic aim-follow micro-parallax offsets for the elevated
+ * rampart deck, foreground weather, and distant skyline based on Hero screen aim.
+ * Returns `{ x, y, rampartX, rampartY, skyX, skyY }` — strictly `{ 0, 0 }` when
+ * aiming dead-center (`-Math.PI / 2`).
+ */
+export function cameraParallaxOffset(aimAngle = -Math.PI / 2, strength = 1) {
+  if (!Number.isFinite(aimAngle)) {
+    return { x: 0, y: 0, rampartX: 0, rampartY: 0, skyX: 0, skyY: 0 };
+  }
+  const k = clamp(Number.isFinite(strength) ? strength : 1, 0, 2);
+  const lateral = clamp(Math.cos(aimAngle), -1, 1);
+  // Subtle S-curve weighting keeps dead-center rock-steady while sweeping smoothly on flanks
+  const easedLat = lateral * (0.72 + 0.28 * Math.abs(lateral));
+  const pitchDown = clamp(Math.sin(aimAngle) + 1, 0, 1);
+  const rampartX = -easedLat * 2.8 * k;
+  const rampartY = pitchDown * 1.2 * k;
+  const skyX = easedLat * 1.6 * k;
+  const skyY = -pitchDown * 0.55 * k;
+  return {
+    x: rampartX,
+    y: rampartY,
+    rampartX,
+    rampartY,
+    skyX,
+    skyY,
+  };
+}
+
 // =========================================================================
 // COLOR UTILITIES (`lerpColor`, `rgba`)
 // =========================================================================
@@ -364,138 +393,162 @@ export function rgba(color, alpha = 1) {
 // GTA 6 VICE-NOIR × CYBERPUNK 2077 BIOME LIGHTING RIG (ALL 20 CHAPTERS)
 // =========================================================================
 function makeRig(chapter, biome, cfg) {
+  const bloomTint = cfg.bloomTint || lerpColor(cfg.neonPrimary, cfg.keyLight, 0.35);
   return Object.freeze({
     chapter,
     biome,
     ...cfg,
+    bloomTint,
+    fogDensity: Number.isFinite(cfg.fogDensity) ? cfg.fogDensity : 1.0,
     fogRgb: Object.freeze(parseRgb(cfg.fogColor)),
     neonPrimaryRgb: Object.freeze(parseRgb(cfg.neonPrimary)),
     neonSecondaryRgb: Object.freeze(parseRgb(cfg.neonSecondary)),
     keyLightRgb: Object.freeze(parseRgb(cfg.keyLight)),
     rimRgb: Object.freeze(parseRgb(cfg.rimColor)),
+    bloomTintRgb: Object.freeze(parseRgb(bloomTint)),
   });
 }
 
 export const BIOME_LIGHTING = Object.freeze({
   wasteland: makeRig(1, 'wasteland', {
-    skyTop: '#080c1a', skyMid: '#1a1f36', skyHorizon: '#522938',
-    fogColor: '#3a2636', keyLight: '#ffb85c', neonPrimary: '#38f2ff', neonSecondary: '#ff4f7a',
-    rimColor: '#56e8ff', ambientDark: '#070a12', roadTint: '#1a202c', puddleSky: '#ff6d88',
-    searchlight: '#ffda9e', weather: 'rain', vignetteColor: '#05060d', exposure: 1.04,
+    skyTop: '#050816', skyMid: '#151934', skyHorizon: '#62283e',
+    fogColor: '#40243a', keyLight: '#ffbe62', neonPrimary: '#36f4ff', neonSecondary: '#ff3f7c',
+    rimColor: '#48f0ff', ambientDark: '#04060d', roadTint: '#141926', puddleSky: '#ff5c86',
+    searchlight: '#ffde9c', weather: 'rain', vignetteColor: '#03040a', exposure: 1.06,
+    bloomTint: '#ff6488', fogDensity: 1.06,
   }),
   harbor: makeRig(2, 'harbor', {
-    skyTop: '#050d1c', skyMid: '#0c2238', skyHorizon: '#1c4d66',
-    fogColor: '#173d54', keyLight: '#82e4ff', neonPrimary: '#34f2ff', neonSecondary: '#ff9638',
-    rimColor: '#48f0ff', ambientDark: '#050a14', roadTint: '#14202c', puddleSky: '#3ee8ff',
-    searchlight: '#b4f2ff', weather: 'rain', vignetteColor: '#040810', exposure: 1.02,
+    skyTop: '#030a18', skyMid: '#091e36', skyHorizon: '#1c5472',
+    fogColor: '#163f5a', keyLight: '#7ce8ff', neonPrimary: '#2ef5ff', neonSecondary: '#ff8e36',
+    rimColor: '#46f4ff', ambientDark: '#030710', roadTint: '#101b27', puddleSky: '#38ecff',
+    searchlight: '#baf4ff', weather: 'rain', vignetteColor: '#02050c', exposure: 1.04,
+    bloomTint: '#36eeff', fogDensity: 1.08,
   }),
   tundra: makeRig(3, 'tundra', {
-    skyTop: '#061124', skyMid: '#102846', skyHorizon: '#285a7c',
-    fogColor: '#204868', keyLight: '#bceeff', neonPrimary: '#78f4ff', neonSecondary: '#b26eff',
-    rimColor: '#8cf6ff', ambientDark: '#060c18', roadTint: '#182838', puddleSky: '#86e8ff',
-    searchlight: '#d0f8ff', weather: 'snow', vignetteColor: '#040a16', exposure: 1.06,
+    skyTop: '#040d20', skyMid: '#0d2342', skyHorizon: '#2a6288',
+    fogColor: '#1e4b6e', keyLight: '#c4f2ff', neonPrimary: '#70f6ff', neonSecondary: '#bc6aff',
+    rimColor: '#88f8ff', ambientDark: '#040914', roadTint: '#142232', puddleSky: '#80ecff',
+    searchlight: '#d8faff', weather: 'snow', vignetteColor: '#030712', exposure: 1.07,
+    bloomTint: '#78f2ff', fogDensity: 1.12,
   }),
   industrial: makeRig(4, 'industrial', {
-    skyTop: '#100a0d', skyMid: '#261718', skyHorizon: '#58291c',
-    fogColor: '#3f211b', keyLight: '#ff9442', neonPrimary: '#ff8a34', neonSecondary: '#38e2ff',
-    rimColor: '#ffa64c', ambientDark: '#0c0708', roadTint: '#201b1c', puddleSky: '#ff8838',
-    searchlight: '#ffd28e', weather: 'embers', vignetteColor: '#0a0506', exposure: 1.05,
+    skyTop: '#0b060a', skyMid: '#221216', skyHorizon: '#682a1a',
+    fogColor: '#451f18', keyLight: '#ff9840', neonPrimary: '#ff822c', neonSecondary: '#30e8ff',
+    rimColor: '#ffaa4a', ambientDark: '#080406', roadTint: '#1a1518', puddleSky: '#ff7e30',
+    searchlight: '#ffd890', weather: 'embers', vignetteColor: '#070305', exposure: 1.07,
+    bloomTint: '#ff8834', fogDensity: 1.08,
   }),
   canyon: makeRig(5, 'canyon', {
-    skyTop: '#140910', skyMid: '#341622', skyHorizon: '#6e2e24',
-    fogColor: '#502522', keyLight: '#ff784c', neonPrimary: '#ff5e42', neonSecondary: '#2ef2e0',
-    rimColor: '#ff8858', ambientDark: '#10070a', roadTint: '#261a1c', puddleSky: '#ff6c52',
-    searchlight: '#ffcca0', weather: 'neon_mist', vignetteColor: '#0c0508', exposure: 1.05,
+    skyTop: '#0e060d', skyMid: '#2f1222', skyHorizon: '#7c2e22',
+    fogColor: '#562422', keyLight: '#ff7e4a', neonPrimary: '#ff543c', neonSecondary: '#26f6e4',
+    rimColor: '#ff8c56', ambientDark: '#0a0408', roadTint: '#201518', puddleSky: '#ff644c',
+    searchlight: '#ffd2a2', weather: 'neon_mist', vignetteColor: '#080306', exposure: 1.06,
+    bloomTint: '#ff6446', fogDensity: 1.05,
   }),
   shadow_factory: makeRig(6, 'shadow_factory', {
-    skyTop: '#080516', skyMid: '#180f32', skyHorizon: '#3c1e60',
-    fogColor: '#2c184a', keyLight: '#c88aff', neonPrimary: '#bd6eff', neonSecondary: '#34f6ff',
-    rimColor: '#cc82ff', ambientDark: '#070410', roadTint: '#1a1529', puddleSky: '#c074ff',
-    searchlight: '#e2ccff', weather: 'rain', vignetteColor: '#06030e', exposure: 1.05,
+    skyTop: '#050312', skyMid: '#150b30', skyHorizon: '#441c6e',
+    fogColor: '#301654', keyLight: '#ce8cff', neonPrimary: '#c268ff', neonSecondary: '#2ef8ff',
+    rimColor: '#d284ff', ambientDark: '#04020c', roadTint: '#151024', puddleSky: '#c66eff',
+    searchlight: '#e8d2ff', weather: 'rain', vignetteColor: '#04020a', exposure: 1.07,
+    bloomTint: '#c872ff', fogDensity: 1.10,
   }),
   scorched: makeRig(7, 'scorched', {
-    skyTop: '#140506', skyMid: '#38100d', skyHorizon: '#762214',
-    fogColor: '#521912', keyLight: '#ff6832', neonPrimary: '#ff4e24', neonSecondary: '#ffd44c',
-    rimColor: '#ff743c', ambientDark: '#100404', roadTint: '#241412', puddleSky: '#ff5a28',
-    searchlight: '#ffb878', weather: 'embers', vignetteColor: '#0e0303', exposure: 1.08,
+    skyTop: '#0e0305', skyMid: '#340b0b', skyHorizon: '#882212',
+    fogColor: '#5a1810', keyLight: '#ff6c2e', neonPrimary: '#ff481e', neonSecondary: '#ffdc48',
+    rimColor: '#ff7a3a', ambientDark: '#0b0203', roadTint: '#1e100e', puddleSky: '#ff5624',
+    searchlight: '#ffc07a', weather: 'embers', vignetteColor: '#090202', exposure: 1.10,
+    bloomTint: '#ff5c26', fogDensity: 1.12,
   }),
   storm_tower: makeRig(8, 'storm_tower', {
-    skyTop: '#050b1c', skyMid: '#0e1d3e', skyHorizon: '#223e6a',
-    fogColor: '#1b3256', keyLight: '#ffe85c', neonPrimary: '#ffe44a', neonSecondary: '#44e8ff',
-    rimColor: '#ffe96e', ambientDark: '#040814', roadTint: '#141d2e', puddleSky: '#68dcff',
-    searchlight: '#fff4a8', weather: 'storm', vignetteColor: '#030610', exposure: 1.06,
+    skyTop: '#030818', skyMid: '#0b183a', skyHorizon: '#224476',
+    fogColor: '#1a345e', keyLight: '#ffee58', neonPrimary: '#ffe844', neonSecondary: '#3ceeff',
+    rimColor: '#ffef6e', ambientDark: '#03050f', roadTint: '#101828', puddleSky: '#62e2ff',
+    searchlight: '#fff8b0', weather: 'storm', vignetteColor: '#02040c', exposure: 1.08,
+    bloomTint: '#6ae8ff', fogDensity: 1.14,
   }),
   frost_citadel: makeRig(9, 'frost_citadel', {
-    skyTop: '#050e22', skyMid: '#0e2444', skyHorizon: '#22507a',
-    fogColor: '#1b4166', keyLight: '#7ce8ff', neonPrimary: '#5ce4ff', neonSecondary: '#e462ff',
-    rimColor: '#78eeff', ambientDark: '#040a18', roadTint: '#152436', puddleSky: '#6ee6ff',
-    searchlight: '#ccf6ff', weather: 'snow', vignetteColor: '#040814', exposure: 1.05,
+    skyTop: '#030a1c', skyMid: '#0b2042', skyHorizon: '#225888',
+    fogColor: '#1a446e', keyLight: '#80ecff', neonPrimary: '#54e8ff', neonSecondary: '#ec5cff',
+    rimColor: '#7cf2ff', ambientDark: '#030714', roadTint: '#111e30', puddleSky: '#68ecff',
+    searchlight: '#d4f8ff', weather: 'snow', vignetteColor: '#020610', exposure: 1.06,
+    bloomTint: '#62eaff', fogDensity: 1.10,
   }),
   chaos_front: makeRig(10, 'chaos_front', {
-    skyTop: '#12051e', skyMid: '#2a0d3e', skyHorizon: '#5e1a6e',
-    fogColor: '#441654', keyLight: '#ff5ce8', neonPrimary: '#ff3ce0', neonSecondary: '#36fff0',
-    rimColor: '#ff66ea', ambientDark: '#0d0414', roadTint: '#20112a', puddleSky: '#ff4ce0',
-    searchlight: '#ffc4f8', weather: 'spores', vignetteColor: '#0b0312', exposure: 1.08,
+    skyTop: '#0c0318', skyMid: '#26093c', skyHorizon: '#6e187c',
+    fogColor: '#4c145e', keyLight: '#ff56ee', neonPrimary: '#ff34e2', neonSecondary: '#2efff2',
+    rimColor: '#ff66ee', ambientDark: '#090210', roadTint: '#1a0d24', puddleSky: '#ff44e4',
+    searchlight: '#ffcaff', weather: 'spores', vignetteColor: '#08020d', exposure: 1.10,
+    bloomTint: '#ff48e6', fogDensity: 1.12,
   }),
   polar_zone: makeRig(11, 'polar_zone', {
-    skyTop: '#040c1b', skyMid: '#0a1f38', skyHorizon: '#184860',
-    fogColor: '#153b52', keyLight: '#76ffe0', neonPrimary: '#52ffd8', neonSecondary: '#66dcff',
-    rimColor: '#68ffe2', ambientDark: '#030914', roadTint: '#122232', puddleSky: '#58ffe0',
-    searchlight: '#c2fff4', weather: 'aurora', vignetteColor: '#030812', exposure: 1.06,
+    skyTop: '#020916', skyMid: '#081b36', skyHorizon: '#16526c',
+    fogColor: '#12405a', keyLight: '#76ffe4', neonPrimary: '#4affda', neonSecondary: '#62e0ff',
+    rimColor: '#66ffe4', ambientDark: '#020610', roadTint: '#0e1d2c', puddleSky: '#52ffe2',
+    searchlight: '#c8fff6', weather: 'aurora', vignetteColor: '#02060e', exposure: 1.07,
+    bloomTint: '#50ffe0', fogDensity: 1.08,
   }),
   magma_abyss: makeRig(12, 'magma_abyss', {
-    skyTop: '#180505', skyMid: '#3c0d09', skyHorizon: '#802010',
-    fogColor: '#581910', keyLight: '#ff7e32', neonPrimary: '#ff6220', neonSecondary: '#ffd048',
-    rimColor: '#ff8a3c', ambientDark: '#120404', roadTint: '#241210', puddleSky: '#ff6c24',
-    searchlight: '#ffc476', weather: 'embers', vignetteColor: '#100303', exposure: 1.10,
+    skyTop: '#120304', skyMid: '#3a0908', skyHorizon: '#90200e',
+    fogColor: '#62180e', keyLight: '#ff802e', neonPrimary: '#ff5c1a', neonSecondary: '#ffd844',
+    rimColor: '#ff903a', ambientDark: '#0c0203', roadTint: '#1e0e0c', puddleSky: '#ff6820',
+    searchlight: '#ffca78', weather: 'embers', vignetteColor: '#0a0202', exposure: 1.12,
+    bloomTint: '#ff6824', fogDensity: 1.14,
   }),
   mech_graveyard: makeRig(13, 'mech_graveyard', {
-    skyTop: '#090d14', skyMid: '#171f2c', skyHorizon: '#303e4e',
-    fogColor: '#24313e', keyLight: '#a6e4ff', neonPrimary: '#72e8ff', neonSecondary: '#ffa248',
-    rimColor: '#8eeeff', ambientDark: '#070a10', roadTint: '#1a2028', puddleSky: '#7ce0ff',
-    searchlight: '#d2eefc', weather: 'rain', vignetteColor: '#06080e', exposure: 1.02,
+    skyTop: '#060910', skyMid: '#131b28', skyHorizon: '#324256',
+    fogColor: '#243344', keyLight: '#ace8ff', neonPrimary: '#6cecff', neonSecondary: '#ffa442',
+    rimColor: '#92f2ff', ambientDark: '#05070c', roadTint: '#151b23', puddleSky: '#78e4ff',
+    searchlight: '#d8f2ff', weather: 'rain', vignetteColor: '#04060b', exposure: 1.04,
+    bloomTint: '#78e8ff', fogDensity: 1.06,
   }),
   plague_city: makeRig(14, 'plague_city', {
-    skyTop: '#06110a', skyMid: '#0f2816', skyHorizon: '#234e28',
-    fogColor: '#1b3e22', keyLight: '#96ff64', neonPrimary: '#7cff48', neonSecondary: '#ffe048',
-    rimColor: '#92ff5e', ambientDark: '#050c07', roadTint: '#152218', puddleSky: '#82ff52',
-    searchlight: '#d8ffae', weather: 'spores', vignetteColor: '#040a06', exposure: 1.05,
+    skyTop: '#040c08', skyMid: '#0c2414', skyHorizon: '#24582a',
+    fogColor: '#1a4424', keyLight: '#9aff62', neonPrimary: '#7aff42', neonSecondary: '#ffe444',
+    rimColor: '#94ff5e', ambientDark: '#030805', roadTint: '#111d14', puddleSky: '#80ff4e',
+    searchlight: '#dcffb2', weather: 'spores', vignetteColor: '#030704', exposure: 1.06,
+    bloomTint: '#84ff4e', fogDensity: 1.12,
   }),
   void_rift: makeRig(15, 'void_rift', {
-    skyTop: '#080416', skyMid: '#180a36', skyHorizon: '#40186e',
-    fogColor: '#2d124e', keyLight: '#d67eff', neonPrimary: '#c85cff', neonSecondary: '#ff3468',
-    rimColor: '#d876ff', ambientDark: '#060312', roadTint: '#180f2a', puddleSky: '#cf66ff',
-    searchlight: '#ecc4ff', weather: 'spores', vignetteColor: '#050210', exposure: 1.08,
+    skyTop: '#050212', skyMid: '#150834', skyHorizon: '#48167c',
+    fogColor: '#32105a', keyLight: '#dc7cff', neonPrimary: '#cc54ff', neonSecondary: '#ff2e6a',
+    rimColor: '#de78ff', ambientDark: '#04020d', roadTint: '#140b24', puddleSky: '#d460ff',
+    searchlight: '#f0c8ff', weather: 'spores', vignetteColor: '#03010b', exposure: 1.10,
+    bloomTint: '#d45eff', fogDensity: 1.14,
   }),
   dark_abbey: makeRig(16, 'dark_abbey', {
-    skyTop: '#0e0714', skyMid: '#24112c', skyHorizon: '#4e1f4c',
-    fogColor: '#38183a', keyLight: '#ff84b6', neonPrimary: '#ff5c9c', neonSecondary: '#ffd068',
-    rimColor: '#ff7cb0', ambientDark: '#0a0510', roadTint: '#1e1424', puddleSky: '#ff6aa4',
-    searchlight: '#ffd8ea', weather: 'rain', vignetteColor: '#08040e', exposure: 1.04,
+    skyTop: '#0a0410', skyMid: '#200d2a', skyHorizon: '#581e54',
+    fogColor: '#3e1642', keyLight: '#ff86ba', neonPrimary: '#ff549c', neonSecondary: '#ffd666',
+    rimColor: '#ff7eb4', ambientDark: '#07030c', roadTint: '#181020', puddleSky: '#ff64a6',
+    searchlight: '#ffdcee', weather: 'rain', vignetteColor: '#05020a', exposure: 1.06,
+    bloomTint: '#ff62a4', fogDensity: 1.08,
   }),
   sky_cliff: makeRig(17, 'sky_cliff', {
-    skyTop: '#061228', skyMid: '#122f56', skyHorizon: '#2b6292',
-    fogColor: '#224e78', keyLight: '#98e8ff', neonPrimary: '#62deff', neonSecondary: '#ff9666',
-    rimColor: '#82e6ff', ambientDark: '#050d1c', roadTint: '#18283a', puddleSky: '#74e0ff',
-    searchlight: '#daf6ff', weather: 'neon_mist', vignetteColor: '#040a16', exposure: 1.06,
+    skyTop: '#040d22', skyMid: '#0f2b54', skyHorizon: '#2e6ca0',
+    fogColor: '#225484', keyLight: '#9eecff', neonPrimary: '#5ce2ff', neonSecondary: '#ff9662',
+    rimColor: '#86ecff', ambientDark: '#030916', roadTint: '#142234', puddleSky: '#72e4ff',
+    searchlight: '#e0f8ff', weather: 'neon_mist', vignetteColor: '#020712', exposure: 1.07,
+    bloomTint: '#6ce4ff', fogDensity: 1.06,
   }),
   iron_throne: makeRig(18, 'iron_throne', {
-    skyTop: '#0b0a10', skyMid: '#1c1a28', skyHorizon: '#3e3646',
-    fogColor: '#2e293a', keyLight: '#ffd268', neonPrimary: '#ffc852', neonSecondary: '#74dcff',
-    rimColor: '#ffd470', ambientDark: '#08070c', roadTint: '#1d1b26', puddleSky: '#ffcf64',
-    searchlight: '#ffebb0', weather: 'embers', vignetteColor: '#07060a', exposure: 1.05,
+    skyTop: '#07060c', skyMid: '#181524', skyHorizon: '#44384e',
+    fogColor: '#30293e', keyLight: '#ffd864', neonPrimary: '#ffca4c', neonSecondary: '#6ee0ff',
+    rimColor: '#ffda72', ambientDark: '#050408', roadTint: '#171520', puddleSky: '#ffd25e',
+    searchlight: '#fff0b8', weather: 'embers', vignetteColor: '#040407', exposure: 1.06,
+    bloomTint: '#ffd05c', fogDensity: 1.06,
   }),
   doomsday: makeRig(19, 'doomsday', {
-    skyTop: '#180406', skyMid: '#420a0e', skyHorizon: '#8a1618',
-    fogColor: '#601316', keyLight: '#ff5248', neonPrimary: '#ff3438', neonSecondary: '#ff9e32',
-    rimColor: '#ff5a52', ambientDark: '#120304', roadTint: '#261012', puddleSky: '#ff3e40',
-    searchlight: '#ff9e8a', weather: 'embers', vignetteColor: '#100203', exposure: 1.12,
+    skyTop: '#120204', skyMid: '#3c070c', skyHorizon: '#981418',
+    fogColor: '#681116', keyLight: '#ff5044', neonPrimary: '#ff2e34', neonSecondary: '#ffa22e',
+    rimColor: '#ff5c52', ambientDark: '#0c0203', roadTint: '#200c0e', puddleSky: '#ff3a3e',
+    searchlight: '#ffa48c', weather: 'embers', vignetteColor: '#0a0102', exposure: 1.14,
+    bloomTint: '#ff403c', fogDensity: 1.16,
   }),
   ruined_temple: makeRig(20, 'ruined_temple', {
-    skyTop: '#0e0718', skyMid: '#241038', skyHorizon: '#522662',
-    fogColor: '#3c1e4a', keyLight: '#ffdc68', neonPrimary: '#ffd452', neonSecondary: '#46f6e8',
-    rimColor: '#ffe074', ambientDark: '#0a0512', roadTint: '#20152c', puddleSky: '#ffd862',
-    searchlight: '#fff0b8', weather: 'aurora', vignetteColor: '#080410', exposure: 1.08,
+    skyTop: '#0a0414', skyMid: '#200c36', skyHorizon: '#5e2470',
+    fogColor: '#421c52', keyLight: '#ffe066', neonPrimary: '#ffd64c', neonSecondary: '#3ef8ea',
+    rimColor: '#ffe678', ambientDark: '#07030e', roadTint: '#1a1026', puddleSky: '#ffdc5e',
+    searchlight: '#fff4be', weather: 'aurora', vignetteColor: '#06020c', exposure: 1.09,
+    bloomTint: '#ffda58', fogDensity: 1.08,
   }),
 });
 
@@ -508,15 +561,17 @@ function applyBossShift(rig) {
   if (shifted) return shifted;
   shifted = makeRig(rig.chapter, rig.biome, {
     ...rig,
-    skyTop: lerpColor(rig.skyTop, '#1c040b', 0.62),
-    skyMid: lerpColor(rig.skyMid, '#4a0c1c', 0.58),
-    skyHorizon: lerpColor(rig.skyHorizon, '#921c2a', 0.56),
-    fogColor: lerpColor(rig.fogColor, '#641624', 0.52),
-    keyLight: lerpColor(rig.keyLight, '#ff5c4c', 0.45),
-    rimColor: lerpColor(rig.rimColor, '#ff4868', 0.48),
-    puddleSky: lerpColor(rig.puddleSky, '#ff3e5c', 0.52),
-    searchlight: lerpColor(rig.searchlight, '#ff8e78', 0.45),
-    exposure: Math.min(1.18, rig.exposure + 0.06),
+    skyTop: lerpColor(rig.skyTop, '#180209', 0.64),
+    skyMid: lerpColor(rig.skyMid, '#4a091a', 0.60),
+    skyHorizon: lerpColor(rig.skyHorizon, '#9e1828', 0.58),
+    fogColor: lerpColor(rig.fogColor, '#6c1424', 0.54),
+    keyLight: lerpColor(rig.keyLight, '#ff5848', 0.48),
+    rimColor: lerpColor(rig.rimColor, '#ff4268', 0.50),
+    puddleSky: lerpColor(rig.puddleSky, '#ff3858', 0.54),
+    searchlight: lerpColor(rig.searchlight, '#ff8e78', 0.46),
+    bloomTint: lerpColor(rig.bloomTint, '#ff3a5e', 0.56),
+    fogDensity: Math.min(1.25, (rig.fogDensity || 1) + 0.08),
+    exposure: Math.min(1.20, rig.exposure + 0.06),
   });
   BOSS_CACHE.set(rig.biome, shifted);
   return shifted;

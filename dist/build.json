@@ -17,6 +17,7 @@
     "src/render/effects.js",
     "src/render/enemies.js",
     "src/render/renderer.js",
+    "src/render/textures.js",
     "src/render/world.js",
     "src/shared.js",
     "src/state.js",
@@ -47,8 +48,8 @@
     "css": "dist/static/assets/app.css"
   },
   "bytes": {
-    "standalone": 1805338,
-    "script": 1706257,
-    "css": 98357
+    "standalone": 2191604,
+    "script": 2078956,
+    "css": 111924
   }
 }

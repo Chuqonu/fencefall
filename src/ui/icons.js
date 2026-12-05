@@ -1,109 +1,118 @@
 /**
- * Fencefall — AAA 3D-Shaded Cyberpunk × Vice-Noir Parametric SVG Art Library.
+ * Fencefall v2 — AAA Cyberpunk 2077 × GTA 6 Vice-Noir Parametric SVG Art Library.
  *
- * Covers every catalog asset with layered <defs> gradients, ambient shadows,
- * metallic/glass specular highlights, neon rim lighting, and a provably unique
- * geometry signature:
- * - Hero portrait, Supply Crates (ordinary/radiant), Patrol Car
- * - 14 Skills (gun + 13 active skills)
- * - 6 Gear Slots (helmet, armor, bracer, gloves, pants, boots)
- * - 7 Gem Rarity Cuts (gem_common .. gem_supreme)
- * - 8 Currencies (coins, blueprints, manuals, forgingStones, washSolvent, wallMats, keys, diamonds)
- * - 10 Bastion Wall Skills (shockwave .. warp_counter)
+ * Covers every catalog asset with layered <defs> PBR-inspired gradients, ambient
+ * shadows, razor-sharp realistic-proportioned bio-horror & tactical silhouettes,
+ * metallic/glass specular edge glints, neon rim lighting, and a provably unique
+ * deterministic geometry signature (`data-paths`):
+ * - Realistic hooded/armored Hero portrait, Supply Crates, Patrol Car
+ * - 14 Skills (heavy railgun + 13 active skills)
+ * - 6 Gear Slots (Militech composite-titanium combat armor)
+ * - 7 Gem Rarity Cuts (prismatic multi-faceted cyber crystals)
+ * - 8 Currencies (cyber-luxe resources)
+ * - 10 Bastion Wall Skills (fortress hardware + neon VFX)
  * - 6 Damage Element Badges + Air/Ground layers
- * - 30 Enemies & Bosses (18 regular + mini_rusher + 11 iconic bosses)
- * - Crisp UI navigation/currency glyphs + 3D Vice-Cyber Diorama, Bastion Wall & Settlement Crest SVGs.
+ * - 30 Enemies & Bosses (gritty angular bio-horror skulls/optics & raid colossi)
+ * - Crisp UI navigation/currency glyphs
+ * - 2.5D Vice-Noir Elevated Rampart Lobby Diorama (all 20 chapter biomes + hero!)
+ * - 3D Architectural Cutaway Bastion Megawall (hex aegis, searchlights, laser trench)
+ * - Dramatic Metallic-Glass Holographic Victory / Defeat Settlement Crest
  *
  * Strictly uses createElementNS / setAttribute / appendChild (zero innerHTML)
  * so every helper works seamlessly in both browsers and lightweight test DOM stubs.
  */
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const INK = '#060a14';
+const INK = '#050812';
 const WHITE = '#ffffff';
 
 let gradSeq = 0;
 
 // Cohesive Vice-Noir × Cyberpunk 2077 3D Backdrop Themes
 const THEMES = Object.freeze({
-  fire:      {hi: '#ff7034', top: '#782012', mid: '#2c0b0e', bot: '#09040a', border: '#ff6b35', rim2: '#ffb347', accent: '#ff8a42'},
-  ice:       {hi: '#5ef5ff', top: '#10587a', mid: '#08233a', bot: '#040a16', border: '#38f2ff', rim2: '#7cf6ff', accent: '#38f2ff'},
-  electric:  {hi: '#ffef68', top: '#244684', mid: '#101d42', bot: '#050918', border: '#ffe84d', rim2: '#38f2ff', accent: '#ffe84d'},
-  wind:      {hi: '#54ffb0', top: '#0e5c44', mid: '#072822', bot: '#040c10', border: '#2ef296', rim2: '#38f2ff', accent: '#2ef296'},
-  energy:    {hi: '#e490ff', top: '#4e1a80', mid: '#200b3c', bot: '#080416', border: '#cf6eff', rim2: '#ff3366', accent: '#cf6eff'},
-  physical:  {hi: '#ffe08a', top: '#5a4222', mid: '#251a12', bot: '#0b080a', border: '#f5cd78', rim2: '#ffb347', accent: '#f5cd78'},
-  gold:      {hi: '#ffdf78', top: '#7a4a10', mid: '#321c0c', bot: '#0b0708', border: '#ffb347', rim2: '#ffe49c', accent: '#ffb347'},
-  crimson:   {hi: '#ff5282', top: '#7a1230', mid: '#300818', bot: '#0a040c', border: '#ff3366', rim2: '#ffb347', accent: '#ff3366'},
-  steel:     {hi: '#74e8ff', top: '#284460', mid: '#122034', bot: '#060b16', border: '#5cd8ff', rim2: '#9ec4e0', accent: '#38f2ff'},
-  emerald:   {hi: '#54ffb0', top: '#105c3c', mid: '#08291e', bot: '#040c0e', border: '#2ef296', rim2: '#88ffd0', accent: '#2ef296'},
-  hero:      {hi: '#5ef5ff', top: '#184a74', mid: '#0c223c', bot: '#050a18', border: '#38f2ff', rim2: '#ffb347', accent: '#ffb347'},
-  zombie:    {hi: '#68f098', top: '#1c4430', mid: '#0c201a', bot: '#050b0c', border: '#4ce088', rim2: '#38f2ff', accent: '#54f096'},
-  boss:      {hi: '#ff4274', top: '#740e2c', mid: '#2c0616', bot: '#0a030a', border: '#ff3366', rim2: '#ffb347', accent: '#ff3366'},
-  common:    {hi: '#e2ecf8', top: '#425064', mid: '#1d2534', bot: '#080c14', border: '#cbd5e1', rim2: '#94a3b8', accent: '#cbd5e1'},
-  fine:      {hi: '#6effba', top: '#125c38', mid: '#092a1c', bot: '#040c0c', border: '#2ef296', rim2: '#86efac', accent: '#2ef296'},
-  rare:      {hi: '#70f6ff', top: '#0e4e7c', mid: '#07223e', bot: '#040a18', border: '#38f2ff', rim2: '#7dd3fc', accent: '#38f2ff'},
-  epic:      {hi: '#e096ff', top: '#541a84', mid: '#240b42', bot: '#090416', border: '#c46bff', rim2: '#ff4d94', accent: '#c46bff'},
-  legendary: {hi: '#ffda74', top: '#883e0e', mid: '#3a1808', bot: '#0e0708', border: '#ffb347', rim2: '#ff5c38', accent: '#ffb347'},
-  mythic:    {hi: '#ff6690', top: '#840e32', mid: '#380618', bot: '#0c030a', border: '#ff3366', rim2: '#ff88a8', accent: '#ff3366'},
-  supreme:   {hi: '#fff288', top: '#8a5210', mid: '#481444', bot: '#0a102c', border: '#ffe055', rim2: '#38f2ff', accent: '#ffe055'},
+  fire:      {hi: '#ff7a3c', top: '#782012', mid: '#2a0a0e', bot: '#070309', border: '#ff6b35', rim2: '#ffb347', accent: '#ff8a42'},
+  ice:       {hi: '#6ef7ff', top: '#0e587c', mid: '#07223a', bot: '#030914', border: '#38f2ff', rim2: '#88f8ff', accent: '#38f2ff'},
+  electric:  {hi: '#fff274', top: '#224486', mid: '#0e1b40', bot: '#040816', border: '#ffe84d', rim2: '#38f2ff', accent: '#ffe84d'},
+  wind:      {hi: '#62ffb8', top: '#0c5c44', mid: '#062620', bot: '#030b0f', border: '#2ef296', rim2: '#38f2ff', accent: '#2ef296'},
+  energy:    {hi: '#ea98ff', top: '#4e1884', mid: '#1e0a3c', bot: '#070314', border: '#cf6eff', rim2: '#ff3366', accent: '#cf6eff'},
+  physical:  {hi: '#ffe496', top: '#5a4020', mid: '#231811', bot: '#09070a', border: '#f5cd78', rim2: '#ffb347', accent: '#f5cd78'},
+  gold:      {hi: '#ffe484', top: '#7c4a0e', mid: '#301a0a', bot: '#090608', border: '#ffb347', rim2: '#ffeaac', accent: '#ffb347'},
+  crimson:   {hi: '#ff5c8a', top: '#7c1030', mid: '#2e0717', bot: '#08030a', border: '#ff3366', rim2: '#ffb347', accent: '#ff3366'},
+  steel:     {hi: '#84ecff', top: '#264260', mid: '#101e32', bot: '#050a14', border: '#5cd8ff', rim2: '#a6cce6', accent: '#38f2ff'},
+  emerald:   {hi: '#62ffb8', top: '#0e5c3a', mid: '#07271c', bot: '#030b0d', border: '#2ef296', rim2: '#92ffd6', accent: '#2ef296'},
+  hero:      {hi: '#6cf6ff', top: '#164672', mid: '#0a1f38', bot: '#040916', border: '#38f2ff', rim2: '#ffb347', accent: '#ffb347'},
+  zombie:    {hi: '#74f4a2', top: '#1a422e', mid: '#0b1e18', bot: '#040a0b', border: '#4ce088', rim2: '#38f2ff', accent: '#54f096'},
+  boss:      {hi: '#ff4c7c', top: '#780c2c', mid: '#2a0515', bot: '#080209', border: '#ff3366', rim2: '#ffb347', accent: '#ff3366'},
+  common:    {hi: '#e6effa', top: '#404e64', mid: '#1b2332', bot: '#070b13', border: '#cbd5e1', rim2: '#94a3b8', accent: '#cbd5e1'},
+  fine:      {hi: '#76ffbe', top: '#105c38', mid: '#08281a', bot: '#030b0b', border: '#2ef296', rim2: '#86efac', accent: '#2ef296'},
+  rare:      {hi: '#78f7ff', top: '#0c4e7e', mid: '#06203c', bot: '#030916', border: '#38f2ff', rim2: '#7dd3fc', accent: '#38f2ff'},
+  epic:      {hi: '#e69eff', top: '#541886', mid: '#220a40', bot: '#080314', border: '#c46bff', rim2: '#ff4d94', accent: '#c46bff'},
+  legendary: {hi: '#ffe07c', top: '#8a3e0c', mid: '#381607', bot: '#0c0607', border: '#ffb347', rim2: '#ff5c38', accent: '#ffb347'},
+  mythic:    {hi: '#ff6e98', top: '#860c30', mid: '#360516', bot: '#0a0209', border: '#ff3366', rim2: '#ff8ea8', accent: '#ff3366'},
+  supreme:   {hi: '#fff594', top: '#8c520e', mid: '#461244', bot: '#080e2a', border: '#ffe055', rim2: '#38f2ff', accent: '#ffe055'},
 });
 
 // Shared 3D PBR-inspired SVG material shaders (emitted on demand into each icon's <defs>)
 const SHADERS = Object.freeze({
-  metal:     {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#dcebfa'], [28, '#88a4be'], [68, '#32465e'], [100, '#162234']]},
-  metalDark: {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#5a728c'], [40, '#2a3a50'], [85, '#111a2a'], [100, '#203248']]},
-  chrome:    {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#ffffff'], [32, '#c8dced'], [64, '#546e86'], [100, '#a0c6e2']]},
-  gold:      {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#fff7cc'], [30, '#ffd458'], [68, '#e87e12'], [100, '#6e2806']]},
-  goldDeep:  {type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1, stops: [[0, '#ffcb4c'], [52, '#c45d0e'], [100, '#541e04']]},
-  cyan:      {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#ebfeff'], [28, '#38f2ff'], [68, '#0092be'], [100, '#063454']]},
-  fire:      {type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1, stops: [[0, '#fff7b8'], [30, '#ffa42e'], [68, '#ff3e1a'], [100, '#780e14']]},
-  ice:       {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#f5feff'], [30, '#84f4ff'], [68, '#169ee2'], [100, '#0a3668']]},
-  volt:      {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#ffffff'], [30, '#fff05c'], [68, '#f59c14'], [100, '#7a3400']]},
-  bio:       {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#e0ffef'], [30, '#34f59a'], [68, '#0d8f56'], [100, '#063424']]},
-  energy:    {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#fceaff'], [30, '#d878ff'], [68, '#7e22d4'], [100, '#2a0852']]},
-  crimson:   {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#ffd8e6'], [30, '#ff386b'], [68, '#b20e3c'], [100, '#400418']]},
-  copper:    {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#fad8aa'], [35, '#c2824a'], [75, '#683a1a'], [100, '#2e160a']]},
-  ivory:     {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#ffffff'], [45, '#f2e8cc'], [100, '#a89674']]},
-  fireBloom:   {type: 'radial', cx: 50, cy: 50, r: 50, stops: [[0, '#fff6b8'], [35, '#ff7d28'], [72, 'rgba(255,56,24,0.34)'], [100, 'rgba(255,56,24,0)']]},
-  cyanBloom:   {type: 'radial', cx: 50, cy: 50, r: 50, stops: [[0, '#e6feff'], [38, 'rgba(56,242,255,0.62)'], [75, 'rgba(56,242,255,0.18)'], [100, 'rgba(56,242,255,0)']]},
-  voltBloom:   {type: 'radial', cx: 50, cy: 50, r: 50, stops: [[0, '#fffce0'], [38, 'rgba(255,232,77,0.62)'], [76, 'rgba(255,179,71,0.18)'], [100, 'rgba(255,179,71,0)']]},
-  bioBloom:    {type: 'radial', cx: 50, cy: 50, r: 50, stops: [[0, '#e0fff2'], [38, 'rgba(46,242,150,0.6)'], [76, 'rgba(46,242,150,0.16)'], [100, 'rgba(46,242,150,0)']]},
-  energyBloom: {type: 'radial', cx: 50, cy: 50, r: 50, stops: [[0, '#fceaff'], [38, 'rgba(207,110,255,0.62)'], [76, 'rgba(255,51,102,0.18)'], [100, 'rgba(207,110,255,0)']]},
-  crimsonBloom:{type: 'radial', cx: 50, cy: 50, r: 50, stops: [[0, '#ffd8e6'], [40, 'rgba(255,51,102,0.6)'], [76, 'rgba(255,51,102,0.16)'], [100, 'rgba(255,51,102,0)']]},
-  goldBloom:   {type: 'radial', cx: 50, cy: 50, r: 50, stops: [[0, '#fff8cc'], [40, 'rgba(255,179,71,0.58)'], [76, 'rgba(255,179,71,0.14)'], [100, 'rgba(255,179,71,0)']]},
+  metal:     {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#eaf4ff'], [24, '#92aec8'], [62, '#344962'], [88, '#142032'], [100, '#2a415a']]},
+  metalDark: {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#627c98'], [34, '#293950'], [78, '#0e1726'], [100, '#1e3046']]},
+  titanium:  {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#d6e9fa'], [22, '#7894b0'], [58, '#28394f'], [92, '#0d1524'], [100, '#304964']]},
+  obsidian:  {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#50647e'], [35, '#1d293e'], [78, '#080d18'], [100, '#1b2b44']]},
+  trench:    {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#445c78'], [38, '#1e2c40'], [82, '#0b1220'], [100, '#263a52']]},
+  chrome:    {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#ffffff'], [28, '#cfe2f2'], [60, '#526c86'], [86, '#9ec6e4'], [100, '#dceefb']]},
+  gold:      {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#fff9d6'], [26, '#ffd65c'], [64, '#e67a10'], [100, '#682405']]},
+  goldDeep:  {type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1, stops: [[0, '#ffd054'], [52, '#c0580c'], [100, '#4e1a04']]},
+  cyan:      {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#f0feff'], [26, '#38f2ff'], [66, '#008eba'], [100, '#053050']]},
+  fire:      {type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1, stops: [[0, '#fff9c4'], [28, '#ffa42e'], [66, '#ff3a18'], [100, '#700c12']]},
+  magma:     {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#fff7ba'], [32, '#ff8e24'], [68, '#d41e14'], [100, '#42060a']]},
+  ice:       {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#f8feff'], [28, '#88f6ff'], [66, '#149ce0'], [100, '#083264']]},
+  volt:      {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#ffffff'], [28, '#fff262'], [66, '#f29810'], [100, '#723000']]},
+  bio:       {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#e4fff0'], [28, '#32f498'], [66, '#0c8a52'], [100, '#053020']]},
+  energy:    {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#fdf0ff'], [28, '#da7aff'], [66, '#7c1ed4'], [100, '#26064e']]},
+  crimson:   {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#ffe0ea'], [28, '#ff3468'], [66, '#ae0c3a'], [100, '#3a0416']]},
+  copper:    {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#fce0b4'], [34, '#c28046'], [72, '#643618'], [100, '#281208']]},
+  ivory:     {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#ffffff'], [40, '#eee2c4'], [78, '#9e8c6a'], [100, '#443a28']]},
+  bone:      {type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1, stops: [[0, '#f6efda'], [38, '#beb192'], [76, '#6a5e49'], [100, '#241e16']]},
+  fireBloom:   {type: 'radial', cx: 50, cy: 50, r: 50, stops: [[0, '#fff8c2'], [34, '#ff7d28'], [72, 'rgba(255,56,24,0.36)'], [100, 'rgba(255,56,24,0)']]},
+  cyanBloom:   {type: 'radial', cx: 50, cy: 50, r: 50, stops: [[0, '#ebfeff'], [36, 'rgba(56,242,255,0.66)'], [74, 'rgba(56,242,255,0.18)'], [100, 'rgba(56,242,255,0)']]},
+  voltBloom:   {type: 'radial', cx: 50, cy: 50, r: 50, stops: [[0, '#fffde2'], [36, 'rgba(255,232,77,0.66)'], [74, 'rgba(255,179,71,0.18)'], [100, 'rgba(255,179,71,0)']]},
+  bioBloom:    {type: 'radial', cx: 50, cy: 50, r: 50, stops: [[0, '#e4fff4'], [36, 'rgba(46,242,150,0.64)'], [74, 'rgba(46,242,150,0.16)'], [100, 'rgba(46,242,150,0)']]},
+  energyBloom: {type: 'radial', cx: 50, cy: 50, r: 50, stops: [[0, '#fdeeff'], [36, 'rgba(207,110,255,0.66)'], [74, 'rgba(255,51,102,0.18)'], [100, 'rgba(207,110,255,0)']]},
+  crimsonBloom:{type: 'radial', cx: 50, cy: 50, r: 50, stops: [[0, '#ffe0ea'], [38, 'rgba(255,51,102,0.66)'], [74, 'rgba(255,51,102,0.16)'], [100, 'rgba(255,51,102,0)']]},
+  goldBloom:   {type: 'radial', cx: 50, cy: 50, r: 50, stops: [[0, '#fffad0'], [38, 'rgba(255,179,71,0.62)'], [74, 'rgba(255,179,71,0.14)'], [100, 'rgba(255,179,71,0)']]},
 });
 
 // Concise SVG primitive builders
-const P = (d, fill = 'none', stroke = INK, width = 1.6, extra) => ['path', {
+const P = (d, fill = 'none', stroke = INK, width = 1.5, extra) => ['path', {
   d, fill, stroke,
   'stroke-width': stroke === 'none' ? 0 : width,
   'stroke-linecap': 'round',
   'stroke-linejoin': 'round',
   ...(extra || {}),
 }];
-const C = (cx, cy, r, fill, stroke = INK, width = 1.6, extra) => ['circle', {
+const C = (cx, cy, r, fill, stroke = INK, width = 1.5, extra) => ['circle', {
   cx, cy, r, fill, stroke,
   'stroke-width': stroke === 'none' ? 0 : width,
   ...(extra || {}),
 }];
-const E = (cx, cy, rx, ry, fill, stroke = INK, width = 1.6, tf, extra) => ['ellipse', {
+const E = (cx, cy, rx, ry, fill, stroke = INK, width = 1.5, tf, extra) => ['ellipse', {
   cx, cy, rx, ry, fill, stroke,
   'stroke-width': stroke === 'none' ? 0 : width,
   ...(tf ? {transform: tf} : {}),
   ...(extra || {}),
 }];
-const R = (x, y, w, h, fill, stroke = INK, rx = 2, width = 1.6, tf, extra) => ['rect', {
+const R = (x, y, w, h, fill, stroke = INK, rx = 1.6, width = 1.5, tf, extra) => ['rect', {
   x, y, width: w, height: h, rx, fill, stroke,
   'stroke-width': stroke === 'none' ? 0 : width,
   ...(tf ? {transform: tf} : {}),
   ...(extra || {}),
 }];
-const G = (points, fill, stroke = INK, width = 1.6, extra) => ['polygon', {
+const G = (points, fill, stroke = INK, width = 1.5, extra) => ['polygon', {
   points, fill, stroke,
   'stroke-width': stroke === 'none' ? 0 : width,
   'stroke-linejoin': 'round',
   ...(extra || {}),
 }];
-const L = (x1, y1, x2, y2, stroke, width = 2, extra) => ['line', {
+const L = (x1, y1, x2, y2, stroke, width = 1.8, extra) => ['line', {
   x1, y1, x2, y2, stroke, 'stroke-width': width, 'stroke-linecap': 'round',
   ...(extra || {}),
 }];
@@ -118,503 +127,568 @@ function star4(cx, cy, outer, inner, fill = '#fff9d6', stroke = 'none', width = 
   return G(pts.join(' '), fill, stroke, width);
 }
 
-// 3D-shaded ballistic ordnance / missile helper with specular stripe & plasma rim
-function ordnance3D(cx, cy, deg, len, rad, bodyFill, tipFill, shine = 'rgba(255,255,255,0.78)') {
+// 3D-shaded tactical ballistic ordnance / warhead with metallic bevels & specular glint
+function ordnance3D(cx, cy, deg, len, rad, bodyFill, tipFill, shine = 'rgba(255,255,255,0.82)') {
   const tf = `rotate(${deg} ${cx} ${cy})`;
   const x0 = cx - len * 0.56;
-  const w = len * 0.62;
+  const w = len * 0.6;
   return [['g', {transform: tf}, [
-    R(x0, cy - rad, w, rad * 2, bodyFill, INK, 1.4, 1.5),
-    P(`M${(x0 + w - 0.5).toFixed(1)} ${(cy - rad).toFixed(1)} Q${(cx + len * 0.56).toFixed(1)} ${cy.toFixed(1)} ${(x0 + w - 0.5).toFixed(1)} ${(cy + rad).toFixed(1)} Z`, tipFill, INK, 1.5),
-    R(x0 + 1.8, cy - rad * 0.62, w * 0.72, rad * 0.44, shine, 'none', 0.9),
-    R(x0 + 1.2, cy + rad * 0.3, w * 0.8, rad * 0.38, 'rgba(6,10,20,0.42)', 'none', 0.7),
+    // Stabilizer fins
+    G(`${(x0 - 2.2).toFixed(1)},${(cy - rad * 1.45).toFixed(1)} ${(x0 + 3.5).toFixed(1)},${(cy - rad * 0.85).toFixed(1)} ${(x0 + 3.5).toFixed(1)},${(cy + rad * 0.85).toFixed(1)} ${(x0 - 2.2).toFixed(1)},${(cy + rad * 1.45).toFixed(1)}`, '#24344c', INK, 1.1),
+    // Cylindrical body + sharpened warhead ogive
+    R(x0, cy - rad, w, rad * 2, bodyFill, INK, 1.0, 1.4),
+    P(`M${(x0 + w - 0.5).toFixed(1)} ${(cy - rad).toFixed(1)} L${(cx + len * 0.54).toFixed(1)} ${cy.toFixed(1)} L${(x0 + w - 0.5).toFixed(1)} ${(cy + rad).toFixed(1)} Z`, tipFill, INK, 1.4),
+    // Specular metallic highlight ridge & lower core shadow
+    R(x0 + 1.5, cy - rad * 0.68, w * 0.78, rad * 0.38, shine, 'none', 0.6),
+    R(x0 + 1.0, cy + rad * 0.28, w * 0.84, rad * 0.42, 'rgba(5,8,18,0.48)', 'none', 0.5),
   ]]];
 }
 
-// 3D-shaded volumetric bio-cyber zombie bust with radial sphere lighting, rim glow & brow depth
-function zombieBust3D(sh, {
-  hi = '#b4f89c',
-  skin = '#62b862',
-  shade = '#2b6434',
-  deep = '#122c1a',
+// Realistic Angular Bio-Horror Undead Skull/Bust Sculpt (replaces cute rounded circles!)
+function bioBust3D(sh, {
+  hi = '#a6d892',
+  skin = '#568e56',
+  shade = '#24482c',
+  deep = '#0d1c15',
   rim = '#38f2ff',
-  eye = '#fff27a',
-  eyeGlow = 'rgba(255,242,122,0.45)',
-  pupil = '#0a1214',
-  mouth = '#1e0810',
-  r = 12,
-  cy = 26,
+  eye = '#fff068',
+  eyeGlow = 'rgba(255,240,104,0.52)',
+  jawCol = '#18060c',
+  toothCol = '#eee4c8',
+  collarFill = null,
   cx = 24,
+  cy = 25,
+  sx = 1.0,
+  sy = 1.0,
+  wide = false,
   extras = [],
 }) {
-  const skinGrad = sh.rad('zskin', 34, 28, 72, [[0, hi], [36, skin], [78, shade], [100, deep]]);
-  const rx = (v) => (cx + v).toFixed(1);
-  const ry = (v) => (cy + v).toFixed(1);
+  const skinGrad = sh.lin('bskin', 0.15, 0.05, 0.88, 0.95, [[0, hi], [32, skin], [74, shade], [100, deep]]);
+  const px = (dx) => (cx + dx * sx).toFixed(1);
+  const py = (dy) => (cy + dy * sy).toFixed(1);
+  const browW = wide ? 12.2 : 10.4;
+  const cheekW = wide ? 11.4 : 9.2;
+  const jawW = wide ? 8.0 : 6.0;
+  const craniumD = [
+    `M${px(-browW)} ${py(-3.5)}`,
+    `L${px(-browW * 0.82)} ${py(-10.8)}`,
+    `L${px(-browW * 0.28)} ${py(-13.4)}`,
+    `L${px(browW * 0.28)} ${py(-13.4)}`,
+    `L${px(browW * 0.82)} ${py(-10.8)}`,
+    `L${px(browW)} ${py(-3.5)}`,
+    `L${px(cheekW)} ${py(2.8)}`,
+    `L${px(jawW)} ${py(10.6)}`,
+    `L${px(0)} ${py(12.2)}`,
+    `L${px(-jawW)} ${py(10.6)}`,
+    `L${px(-cheekW)} ${py(2.8)}`,
+    'Z',
+  ].join(' ');
+  const shoulderD = [
+    `M${px(-16.2)} ${py(16.5)}`,
+    `L${px(-12.5)} ${py(9.2)}`,
+    `L${px(-5.6)} ${py(7.6)}`,
+    `L${px(0)} ${py(10.2)}`,
+    `L${px(5.6)} ${py(7.6)}`,
+    `L${px(12.5)} ${py(9.2)}`,
+    `L${px(16.2)} ${py(16.5)}`,
+    'Z',
+  ].join(' ');
+  const col = collarFill || deep;
   return [
-    // Subtle dark neck/shoulders silhouette for 3D bust grounding
-    P(`M${rx(-r * 0.95)} ${ry(r * 1.15)} Q${rx(0)} ${ry(r * 0.65)} ${rx(r * 0.95)} ${ry(r * 1.15)} L${rx(r * 0.8)} ${ry(r * 1.35)} H${rx(-r * 0.8)} Z`, deep, INK, 1.3),
-    // Volumetric 3D cranium sphere
-    C(cx, cy, r, skinGrad, INK, 1.8),
-    // Top-left soft key-light specular
-    E(cx - r * 0.3, cy - r * 0.38, r * 0.34, r * 0.2, 'rgba(255,255,255,0.28)', 'none', 0, `rotate(-25 ${rx(-r * 0.3)} ${ry(-r * 0.38)})`),
-    // Cool Vice-Cyber edge rim highlight on right temple
-    P(`M${rx(r * 0.52)} ${ry(-r * 0.7)} A${(r * 0.9).toFixed(1)} ${(r * 0.9).toFixed(1)} 0 0 1 ${rx(r * 0.72)} ${ry(r * 0.45)}`, 'none', rim, 1.2, {opacity: '0.68'}),
-    // Sunken eye sockets + emissive eye glows
-    C(cx - r * 0.35, cy - r * 0.08, r * 0.34, eyeGlow, 'none'),
-    C(cx + r * 0.35, cy - r * 0.06, r * 0.3, eyeGlow, 'none'),
-    C(cx - r * 0.35, cy - r * 0.08, r * 0.24, eye, INK, 1.2),
-    C(cx + r * 0.35, cy - r * 0.06, r * 0.2, eye, INK, 1.2),
-    C(cx - r * 0.33, cy - r * 0.08, r * 0.09, pupil, 'none'),
-    C(cx + r * 0.33, cy - r * 0.06, r * 0.08, pupil, 'none'),
-    // Scowling brow ridge
-    P(`M${rx(-r * 0.62)} ${ry(-r * 0.32)} L${rx(-r * 0.1)} ${ry(-r * 0.16)} M${rx(r * 0.6)} ${ry(-r * 0.3)} L${rx(r * 0.12)} ${ry(-r * 0.14)}`, 'none', deep, 1.4),
-    // Snarling jaw cavity & ivory teeth
-    R(cx - r * 0.44, cy + r * 0.32, r * 0.88, r * 0.32, mouth, INK, 1.8, 1.2),
-    R(cx - r * 0.26, cy + r * 0.34, r * 0.18, r * 0.18, '#f8f2de', 'none', 0.4),
-    R(cx + r * 0.08, cy + r * 0.34, r * 0.18, r * 0.18, '#f8f2de', 'none', 0.4),
+    // Hunched angular armored/tattered shoulders
+    P(shoulderD, col, INK, 1.4),
+    // Collarbone / torn jacket rim glint
+    P(`M${px(-11.5)} ${py(10.2)} L${px(-4.5)} ${py(9.2)} M${px(11.5)} ${py(10.2)} L${px(4.5)} ${py(9.2)}`, 'none', rim, 0.9, {opacity: '0.45'}),
+    // Sculpted gaunt angular cranium & mandible
+    P(craniumD, skinGrad, INK, 1.7),
+    // Forehead directional key-light bevel plane
+    P(`M${px(-browW * 0.65)} ${py(-10.2)} L${px(-browW * 0.12)} ${py(-12.2)} L${px(browW * 0.32)} ${py(-10.2)} L${px(-browW * 0.25)} ${py(-6.8)} Z`, 'rgba(255,255,255,0.22)', 'none'),
+    // Gaunt sunken cheekbone shadow crevices
+    P(`M${px(-cheekW * 0.85)} ${py(2.2)} L${px(-jawW * 0.85)} ${py(6.5)} L${px(-jawW * 0.55)} ${py(8.5)}`, 'none', deep, 1.3, {opacity: '0.8'}),
+    P(`M${px(cheekW * 0.85)} ${py(2.2)} L${px(jawW * 0.85)} ${py(6.5)} L${px(jawW * 0.55)} ${py(8.5)}`, 'none', deep, 1.3, {opacity: '0.8'}),
+    // Razor-sharp right-side neon Vice-Cyber rim edge light
+    P(`M${px(browW * 0.72)} ${py(-10.2)} L${px(browW * 0.92)} ${py(-3.2)} L${px(cheekW * 0.92)} ${py(2.6)} L${px(jawW * 0.88)} ${py(9.5)}`, 'none', rim, 1.15, {opacity: '0.78'}),
+    // Deep recessed dark orbital sockets
+    G(`${px(-browW * 0.78)},${py(-3.0)} ${px(-1.6)},${py(-1.2)} ${px(-2.4)},${py(1.8)} ${px(-browW * 0.66)},${py(0.8)}`, '#070a10', 'none'),
+    G(`${px(browW * 0.78)},${py(-3.0)} ${px(1.6)},${py(-1.2)} ${px(2.4)},${py(1.8)} ${px(browW * 0.66)},${py(0.8)}`, '#070a10', 'none'),
+    // Optical bloom behind piercing predator/cyber eyes
+    E(cx - 4.4 * sx, cy - 0.8 * sy, 3.6 * sx, 2.2 * sy, eyeGlow, 'none'),
+    E(cx + 4.4 * sx, cy - 0.8 * sy, 3.6 * sx, 2.2 * sy, eyeGlow, 'none'),
+    // Fierce narrow angular glowing optic slits + bright inner core
+    G(`${px(-7.4)},${py(-2.1)} ${px(-2.2)},${py(-0.8)} ${px(-3.2)},${py(1.0)} ${px(-6.8)},${py(0.2)}`, eye, 'none'),
+    G(`${px(7.4)},${py(-2.1)} ${px(2.2)},${py(-0.8)} ${px(3.2)},${py(1.0)} ${px(6.8)},${py(0.2)}`, eye, 'none'),
+    C(cx - 4.5 * sx, cy - 0.7 * sy, 0.85 * Math.min(sx, sy), WHITE, 'none'),
+    C(cx + 4.5 * sx, cy - 0.7 * sy, 0.85 * Math.min(sx, sy), WHITE, 'none'),
+    // Heavy scowling brow ridge & gaunt nasal cavity
+    P(`M${px(-browW * 0.82)} ${py(-4.2)} L${px(-1.2)} ${py(-1.8)} M${px(browW * 0.82)} ${py(-4.2)} L${px(1.2)} ${py(-1.8)}`, 'none', INK, 1.45),
+    G(`${px(0)},${py(0.6)} ${px(1.5)},${py(3.5)} ${px(-1.5)},${py(3.5)}`, '#090c12', 'none'),
+    // Snarling angular jaw maw + jagged skeletal fangs
+    G(`${px(-jawW * 0.82)},${py(5.0)} ${px(jawW * 0.82)},${py(5.0)} ${px(jawW * 0.64)},${py(9.4)} ${px(-jawW * 0.64)},${py(9.4)}`, jawCol, INK, 1.15),
+    G(`${px(-jawW * 0.66)},${py(5.2)} ${px(-jawW * 0.44)},${py(7.6)} ${px(-jawW * 0.22)},${py(5.2)} ${px(0)},${py(7.4)} ${px(jawW * 0.22)},${py(5.2)} ${px(jawW * 0.44)},${py(7.6)} ${px(jawW * 0.66)},${py(5.2)}`, toothCol, 'none'),
     ...extras,
   ];
 }
 
-// 3D Multi-faceted Jewel Cut builder with internal glow, table reflection & rim fire
+// 3D Multi-faceted Jewel Cut builder with internal prismatic fire, table reflection & rim sheen
 function gemCut3D(sh, {
   outer, table, topFacet, leftFacet, rightFacet, botFacet,
   cHi, cMain, cMid, cDark, cRim, glow, extra = [],
 }) {
-  const bodyG = sh.lin('gbody', 0, 0, 1, 1, [[0, cHi], [35, cMain], [75, cMid], [100, cDark]]);
-  const topG = sh.lin('gtop', 0, 0, 0, 1, [[0, WHITE], [45, cHi], [100, cMain]]);
+  const bodyG = sh.lin('gbody', 0, 0, 1, 1, [[0, cHi], [32, cMain], [72, cMid], [100, cDark]]);
+  const topG = sh.lin('gtop', 0, 0, 0, 1, [[0, WHITE], [42, cHi], [100, cMain]]);
   const leftG = sh.lin('gleft', 0, 0, 1, 1, [[0, cRim], [100, cMid]]);
   const rightG = sh.lin('gright', 0, 0, 1, 1, [[0, cMid], [100, cDark]]);
   return [
-    C(24, 24, 17, glow, 'none'),
-    G(outer, bodyG, INK, 1.9),
-    G(topFacet, topG, 'none', 0, {opacity: '0.92'}),
+    C(24, 24, 17.5, glow, 'none'),
+    G(outer, bodyG, INK, 1.8),
+    G(topFacet, topG, 'none', 0, {opacity: '0.94'}),
     G(leftFacet, leftG, 'none', 0, {opacity: '0.88'}),
-    G(rightFacet, rightG, 'none', 0, {opacity: '0.9'}),
-    botFacet ? G(botFacet, cDark, 'none', 0, {opacity: '0.68'}) : null,
-    G(table, 'rgba(255,255,255,0.34)', 'rgba(255,255,255,0.62)', 0.9),
-    G(outer, 'none', INK, 1.8),
-    star4(15.5, 13, 4.0, 1.1, WHITE, 'none'),
+    G(rightFacet, rightG, 'none', 0, {opacity: '0.92'}),
+    botFacet ? G(botFacet, cDark, 'none', 0, {opacity: '0.72'}) : null,
+    G(table, 'rgba(255,255,255,0.38)', 'rgba(255,255,255,0.74)', 0.9),
+    G(outer, 'none', INK, 1.75),
+    star4(15.2, 12.6, 4.2, 1.0, WHITE, 'none'),
     ...extra,
   ].filter(Boolean);
 }
 
 const MARKS = {
   // =========================================================================
-  // HERO PORTRAIT (Cyberpunk Tactical Rampart Commando)
+  // HERO PORTRAIT (v2 Realistic Hooded/Armored Cyberpunk Mercenary + Railgun)
   // =========================================================================
   hero: {
     theme: 'hero',
     draw: (sh) => {
-      const helmetG = sh.rad('hhelm', 34, 26, 70, [[0, '#96c6e4'], [38, '#3f6c92'], [78, '#1a324c'], [100, '#0c1828']]);
-      const visorG = sh.lin('hvis', 0, 0, 1, 1, [[0, '#d6feff'], [32, '#38f2ff'], [74, '#0090be'], [100, '#083a5c']]);
-      const scarfG = sh.lin('hscf', 0, 0, 1, 1, [[0, '#ff5278'], [50, '#d41c46'], [100, '#6c0820']]);
+      const hoodG = sh.lin('hhood', 0, 0, 1, 1, [[0, '#4a6482'], [38, '#203048'], [82, '#0c1524'], [100, '#1e344e']]);
+      const helmG = sh.lin('hhelm', 0.1, 0, 0.9, 1, [[0, '#bcd8ee'], [34, '#4e7698'], [78, '#1a2f46'], [100, '#0b1624']]);
+      const visorG = sh.lin('hvis', 0, 0, 1, 0.8, [[0, '#e6feff'], [30, '#38f2ff'], [72, '#008eb8'], [100, '#083454']]);
+      const scarfG = sh.lin('hscf', 0, 0, 1, 1, [[0, '#ff567e'], [48, '#cc1842'], [100, '#5a071c']]);
       return [
-        // Ambient cyan tactical halo
-        C(24, 22, 17, sh.u('cyanBloom'), 'none', 0, {opacity: '0.52'}),
-        // Flowing Vice-crimson tactical scarf
-        P('M12 31 Q5 36 7 43 L19 39 Z', scarfG, INK, 1.5),
-        // Armored chestplate + glowing arc core
-        P('M11 32 L16 28 H32 L37 32 L35 43 H13 Z', sh.u('metalDark'), INK, 1.7),
-        P('M16 30 H32 L30 41 H18 Z', sh.u('metal'), INK, 1.2),
-        // Sunset-gold beveled pauldrons
-        E(11.5, 34.5, 5.2, 5.6, sh.u('gold'), INK, 1.6),
-        E(36.5, 34.5, 5.2, 5.6, sh.u('gold'), INK, 1.6),
-        C(24, 36.5, 3.6, sh.u('cyan'), INK, 1.2),
-        C(24, 36.5, 1.6, WHITE, 'none'),
-        // 3D Sculpted Commando Helmet + gold crest fin
-        P('M12 22 C12 10.5 17 7 24 7 C31 7 36 10.5 36 22 L33.5 29 H14.5 Z', helmetG, INK, 1.8),
-        P('M21.2 6.5 H26.8 L25.8 16 H22.2 Z', sh.u('gold'), INK, 1.2),
-        // Glowing Cyberpunk Wraparound Visor + diagonal specular glass glint
-        R(14, 15.8, 20, 7.6, visorG, INK, 3.4, 1.6),
-        P('M16.5 17.2 H23.5 L20.5 21.8 H16 Z', 'rgba(255,255,255,0.85)', 'none'),
-        C(30.2, 19.6, 1.2, '#ffb347', 'none'),
-        // Rim light along helmet crown
-        P('M28.5 9.2 A10.5 10.5 0 0 1 34.4 16', 'none', '#80f6ff', 1.1, {opacity: '0.8'}),
+        // Backlit neon rim halo
+        C(24, 21, 17.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.48'}),
+        // Slung heavy cyber-railgun barrel & optic peeking behind right shoulder
+        P('M29 10 L40.5 5.5 L42.5 8.5 L31.5 14 Z', sh.u('titanium'), INK, 1.3),
+        L(31.2, 11.2, 40.5, 7.2, '#38f2ff', 1.2),
+        // Broad athletic armored trenchcoat shoulders & composite pauldrons
+        P('M6.5 43 L9.5 31.5 L16 27.5 H32 L38.5 31.5 L41.5 43 Z', sh.u('trench'), INK, 1.6),
+        // Sculpted titanium chestplate & glowing Sandevistan collar core
+        P('M15 29.5 H33 L30.5 42.5 H17.5 Z', sh.u('metalDark'), INK, 1.3),
+        P('M17.5 30.8 H30.5 L29 36.8 H19 Z', sh.u('titanium'), INK, 1.1),
+        G('24,33 27.2,36.2 24,39.4 20.8,36.2', sh.u('cyan'), INK, 1.0),
+        // Angled beveled amber-titanium shoulder pauldrons
+        P('M7.5 33.5 L15.5 28.5 L16.2 34.8 L9.5 38.2 Z', sh.u('gold'), INK, 1.4),
+        P('M40.5 33.5 L32.5 28.5 L31.8 34.8 L38.5 38.2 Z', sh.u('gold'), INK, 1.4),
+        // High windswept Vice-crimson collar scarf
+        P('M14.5 27.5 Q24 32 33.5 27.5 L34.8 31.2 Q24 35.2 12.2 31.8 L8.5 36.5 L12.5 29 Z', scarfG, INK, 1.3),
+        // Tactical rain-slicked mercenary hood framing the helmet
+        P('M11.5 26.5 L13.2 12.5 L20 6.8 H28 L34.8 12.5 L36.5 26.5 L32 29 H16 Z', hoodG, INK, 1.7),
+        // Angular contoured ballistic face-helmet inside hood (realistic adult proportion!)
+        P('M16.2 13.5 L20.8 9.2 H27.2 L31.8 13.5 L30.8 24.5 L24 28.2 L17.2 24.5 Z', helmG, INK, 1.5),
+        P('M22.2 9.2 H25.8 L25.2 15.5 H22.8 Z', sh.u('gold'), INK, 1.0),
+        // Sharp angular tactical wraparound HUD visor slit + diagonal specular glass glint
+        G('16.6,17.2 24,15.6 31.4,17.2 30.2,21.4 24,22.4 17.8,21.4', visorG, INK, 1.4),
+        P('M18.2 17.8 L22.8 16.9 L20.8 20.8 L18.4 20.4 Z', 'rgba(255,255,255,0.88)', 'none'),
+        C(28.4, 19.2, 1.0, '#ffb347', 'none'),
+        // Dual key-vs-rim edge highlights on hood silhouette
+        P('M13.5 13 L19.8 7.6 M34.2 13.2 L35.6 24.8', 'none', '#6ef6ff', 1.1, {opacity: '0.78'}),
       ];
     },
   },
 
   // =========================================================================
-  // 14 SKILLS (gun + 13 active skills — 3D Shaded Cyberpunk Ordnance)
+  // 14 SKILLS (gun + 13 active skills — Sharp Cyberpunk Tactical Ordnance)
   // =========================================================================
   gun: {
     theme: 'gold',
     draw: (sh) => [
-      C(37, 19, 10, sh.u('fireBloom'), 'none', 0, {opacity: '0.75'}),
-      G('34,11 44,16 37,20 43,24 34,27 36,19', sh.u('fire'), INK, 1.3),
-      // Main Militech pulse carbine receiver
-      P('M7 16.5 H32 L34 21 V26 H7 Z', sh.u('metal'), INK, 1.8),
-      R(9, 18.5, 18, 2.6, sh.u('cyan'), 'none', 1),
-      R(28, 18, 10.5, 4.6, sh.u('chrome'), INK, 1.2, 1.5),
-      // Top gold smart-optic rail
-      R(10, 13.2, 14.5, 3.6, sh.u('gold'), INK, 1, 1.3),
-      // Pistol grip & angled magazine
-      P('M12 26 L9 39.5 L16 39.5 L18 26 Z', sh.u('metalDark'), INK, 1.7),
-      P('M21 26 L23.5 36.5 L28.5 35.5 L26 26 Z', sh.u('goldDeep'), INK, 1.5),
-      // Ejected 3D tracer round
-      ...ordnance3D(35.5, 35, -24, 13, 2.7, sh.u('gold'), sh.u('fire')),
+      C(39, 17, 10, sh.u('fireBloom'), 'none', 0, {opacity: '0.78'}),
+      // Sharp multi-spike ballistic muzzle flash
+      G('35.5,11 45,15 39,18.2 44.5,22 35.5,23.5 37.8,17.5', sh.u('fire'), INK, 1.1),
+      G('37,14.2 42,16.6 37.8,19.4', WHITE, 'none'),
+      // Heavy angular Cyberpunk railgun receiver + twin barrel shroud
+      P('M6 19.5 L9.5 16.5 H31.5 L34 18.8 V23.5 H11 L8 25.5 H6 Z', sh.u('titanium'), INK, 1.6),
+      R(12, 18.2, 18.5, 2.2, sh.u('cyan'), 'none', 0.8),
+      R(30, 16.8, 9.2, 4.2, sh.u('chrome'), INK, 0.8, 1.4),
+      L(31.5, 18.9, 38.2, 18.9, '#38f2ff', 1.1),
+      // Precision gold holo-optic sight on picatinny rail
+      P('M11.5 16.5 L13.5 12.2 H23.5 L25 16.5 Z', sh.u('gold'), INK, 1.3),
+      L(15, 14.3, 22, 14.3, '#38f2ff', 1.1),
+      // Ergonomic tactical grip, foregrip & slanted mag
+      P('M11.5 23.5 L8.8 37.5 L15 37.5 L17 23.5 Z', sh.u('obsidian'), INK, 1.5),
+      P('M20 23.5 L23 34.5 L27.8 33.5 L24.8 23.5 Z', sh.u('goldDeep'), INK, 1.4),
+      R(28.5, 23.5, 3.2, 5.2, sh.u('metalDark'), INK, 0.8, 1.1),
+      // Arcing hot ballistic shell round
+      ...ordnance3D(35.8, 34.8, -26, 13.5, 2.5, sh.u('gold'), sh.u('fire')),
     ],
   },
   thermobaric: {
     theme: 'fire',
     draw: (sh) => [
-      C(24, 24, 18, sh.u('fireBloom'), 'none'),
-      C(24, 24, 14.5, 'rgba(255,100,32,0.22)', '#ffb347', 1.3),
-      G('24,5 28.5,15.5 39.5,13.5 32.5,23 41.5,31.5 30,31.5 27.5,42.5 20.5,33.5 9.5,36.5 15.5,26 6.5,18.5 18,17.5', sh.u('fire'), INK, 1.7),
-      G('24,12 27.2,19.5 34.5,19.5 28.5,25 31,32.5 24,28 17,32.5 19.5,25 13.5,19.5 20.8,19.5', '#fff082', 'none'),
-      ...ordnance3D(24, 24, -40, 19, 4.3, sh.u('crimson'), sh.u('gold')),
-      star4(36, 11, 3.6, 1.1, '#fff8c4', 'none'),
+      C(24, 24, 18.5, sh.u('fireBloom'), 'none'),
+      C(24, 24, 15, 'rgba(255,96,28,0.18)', '#ffb347', 1.2, {'stroke-dasharray': '5 3'}),
+      G('24,4.2 28.2,15 40.5,12.2 32.8,22.8 42.2,32 29.8,31.5 27.2,43.2 20.5,33.5 8.8,36.8 15.2,25.8 5.8,17.8 18,17', sh.u('fire'), INK, 1.6),
+      G('24,11.2 27.2,19.2 35,19 28.6,25 31.2,33 24,28.2 16.8,33 19.4,25 13,19 20.8,19.2', '#fff294', 'none'),
+      ...ordnance3D(24, 24, -40, 20.5, 4.1, sh.u('crimson'), sh.u('gold')),
+      star4(36.8, 10.5, 3.8, 1.0, '#fff8c4', 'none'),
     ],
   },
   dry_ice: {
     theme: 'ice',
     draw: (sh) => {
-      const darkIce = sh.lin('diced', 0, 0, 1, 1, [[0, '#38d8ff'], [100, '#0a3a6c']]);
+      const darkIce = sh.lin('diced', 0, 0, 1, 1, [[0, '#38d8ff'], [100, '#072f5c']]);
       return [
-        C(24, 24, 17, sh.u('cyanBloom'), 'none', 0, {opacity: '0.58'}),
-        G('9,13 17,22 17,36 9,27', sh.u('ice'), INK, 1.6),
-        G('39,13 39,27 31,36 31,22', darkIce, INK, 1.6),
-        G('24,4.5 31.8,20.5 24,42 16.2,20.5', sh.u('ice'), INK, 1.9),
-        // Bright 3D front-left crystal facet & dark back-right facet
-        G('24,6.5 24,39.5 17.8,20.5', 'rgba(255,255,255,0.68)', 'none'),
-        G('24,6.5 30.2,20.5 24,39.5', 'rgba(8,52,102,0.45)', 'none'),
-        star4(24, 16, 4.4, 1.3, WHITE, 'none'),
-        star4(35, 34, 2.8, 0.9, '#b8fbff', 'none'),
+        C(24, 24, 17.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.58'}),
+        G('8.2,12 16.8,20.8 16.8,36.8 8.2,27.5', sh.u('ice'), INK, 1.5),
+        G('39.8,12 39.8,27.5 31.2,36.8 31.2,20.8', darkIce, INK, 1.5),
+        G('24,4 32.4,20.2 24,43 15.6,20.2', sh.u('ice'), INK, 1.8),
+        // Razor 3D crystalline refraction facets
+        G('24,6.2 24,40.2 17.4,20.2', 'rgba(255,255,255,0.74)', 'none'),
+        G('24,6.2 30.6,20.2 24,40.2', 'rgba(6,44,92,0.48)', 'none'),
+        L(24, 6.5, 24, 39.5, WHITE, 0.9, {opacity: '0.82'}),
+        star4(24, 15.5, 4.6, 1.1, WHITE, 'none'),
+        star4(35.5, 34.5, 2.8, 0.8, '#b8fbff', 'none'),
       ];
     },
   },
   electro_pierce: {
     theme: 'electric',
     draw: (sh) => [
-      C(24, 23, 17, sh.u('voltBloom'), 'none', 0, {opacity: '0.68'}),
-      E(24, 39, 15, 4.4, 'rgba(56,242,255,0.22)', '#38f2ff', 1.4),
-      E(24, 39, 9.5, 2.5, 'rgba(255,232,77,0.45)', '#ffe84d', 1.1),
-      G('31.5,4.5 14.5,23 23,23 15.5,41.5 34.5,20.5 25,20.5', sh.u('volt'), INK, 1.9),
-      G('28.5,9.5 18.5,22 24.8,22 19.8,35.5 30.2,21.8 24.2,21.8', WHITE, 'none'),
-      P('M12 13 L16 16 L13 19', 'none', '#38f2ff', 1.5),
-      star4(36.5, 12.5, 4.0, 1.2, '#8cf6ff', 'none'),
+      C(24, 23, 17.5, sh.u('voltBloom'), 'none', 0, {opacity: '0.68'}),
+      E(24, 39.2, 15.5, 4.2, 'rgba(56,242,255,0.24)', '#38f2ff', 1.3),
+      E(24, 39.2, 9.2, 2.3, 'rgba(255,232,77,0.48)', '#ffe84d', 1.0),
+      G('32,4 13.8,23 22.8,23 14.8,42.2 35.2,20 25.2,20', sh.u('volt'), INK, 1.8),
+      G('28.8,9 18.2,22 24.8,22 19.2,36.2 30.6,21.5 24.2,21.5', WHITE, 'none'),
+      P('M10.5 12.5 L15.5 15.8 L12 19.5 M35 28 L39.5 30.5 L36.5 34', 'none', '#38f2ff', 1.4),
+      star4(37, 12, 4.0, 1.0, '#8cf6ff', 'none'),
     ],
   },
   armored_car: {
     theme: 'steel',
     draw: (sh) => [
-      // Twin xenon headlight cones
-      G('14,15 8,5 19,5 18,15', 'rgba(56,242,255,0.28)', 'none'),
-      G('34,15 29,5 40,5 30,15', 'rgba(56,242,255,0.28)', 'none'),
-      // Heavy armored treads
-      R(7.5, 16, 6.2, 24.5, sh.u('metalDark'), INK, 2, 1.7),
-      R(34.3, 16, 6.2, 24.5, sh.u('metalDark'), INK, 2, 1.7),
-      // 3D beveled APC fuselage
-      P('M13 15 H35 L36.5 39 Q36.5 41.5 34 41.5 H14 Q11.5 41.5 11.5 39 Z', sh.u('metal'), INK, 1.9),
-      P('M16 17 H32 L31 21 H17 Z', 'rgba(255,255,255,0.26)', 'none'),
-      // Glowing cyan armored cockpit windshield
-      R(15.5, 22.5, 17, 6.2, sh.u('cyan'), INK, 2, 1.5),
-      P('M17.5 23.6 H24 L21.5 27.6 H17 Z', 'rgba(255,255,255,0.72)', 'none'),
-      // Roof turret cupola with crimson optic
-      C(24, 34, 4.4, sh.u('metalDark'), INK, 1.5),
-      C(24, 34, 2.0, sh.u('crimson'), 'none'),
-      // Chrome spiked ramming plow
-      G('24,6.5 41.5,13 39.5,18.5 24,13.5 8.5,18.5 6.5,13', sh.u('chrome'), INK, 1.8),
+      // Twin volumetric xenon headlight cones
+      G('13.5,14.5 7,4.5 19.5,4.5 18,14.5', 'rgba(56,242,255,0.34)', 'none'),
+      G('34.5,14.5 28.5,4.5 41,4.5 30,14.5', 'rgba(56,242,255,0.34)', 'none'),
+      // Heavy armored twin tracks
+      R(7, 15.5, 6.2, 25.5, sh.u('obsidian'), INK, 1.4, 1.6),
+      R(34.8, 15.5, 6.2, 25.5, sh.u('obsidian'), INK, 1.4, 1.6),
+      // Beveled Militech tactical APC hull
+      P('M12.5 14.5 H35.5 L37.2 39.5 L34.5 42 H13.5 L10.8 39.5 Z', sh.u('titanium'), INK, 1.8),
+      P('M15.2 16.5 H32.8 L31.2 20.5 H16.8 Z', 'rgba(255,255,255,0.28)', 'none'),
+      // Angular armored cyan windshield slit
+      G('15,22 33,22 31.2,27.8 16.8,27.8', sh.u('cyan'), INK, 1.4),
+      P('M17 23 H24 L21.8 26.8 H17.5 Z', 'rgba(255,255,255,0.78)', 'none'),
+      // Tactical NCPD/Militech roof strobe & turret cupola
+      R(17.5, 29.8, 6.5, 2.4, '#ff3366', INK, 0.6, 0.9),
+      R(24, 29.8, 6.5, 2.4, '#38f2ff', INK, 0.6, 0.9),
+      G('24,33.2 28.5,35.8 24,39.5 19.5,35.8', sh.u('metalDark'), INK, 1.3),
+      // Serrated titanium ramming plow
+      G('24,6 42,12.8 40,18.2 24,13.2 8,18.2 6,12.8', sh.u('chrome'), INK, 1.7),
     ],
   },
   high_energy_ray: {
     theme: 'wind',
     draw: (sh) => {
-      const beamG = sh.lin('hbeam', 0, 0, 1, 0, [[0, 'rgba(46,242,150,0.22)'], [25, '#2ef296'], [50, '#ffffff'], [75, '#38f2ff'], [100, 'rgba(56,242,255,0.22)']]);
+      const beamG = sh.lin('hbeam', 0, 0, 1, 0, [[0, 'rgba(46,242,150,0.24)'], [24, '#2ef296'], [50, '#ffffff'], [76, '#38f2ff'], [100, 'rgba(56,242,255,0.24)']]);
       return [
-        C(24, 37, 15, sh.u('bioBloom'), 'none', 0, {opacity: '0.68'}),
-        R(16.5, 4, 15, 39, 'rgba(46,242,150,0.24)', '#2ef296', 4, 1.2),
-        R(19.5, 4, 9, 39, beamG, INK, 2.5, 1.4),
-        R(22.6, 4, 2.8, 39, WHITE, 'none', 1),
-        E(24, 38.5, 15.5, 5.0, 'rgba(46,242,150,0.34)', '#2ef296', 1.6),
-        E(24, 38.5, 8.5, 2.6, '#e2fff2', 'none'),
-        star4(24, 16, 6.2, 1.6, WHITE, '#2ef296', 0.9),
+        C(24, 37.5, 15.5, sh.u('bioBloom'), 'none', 0, {opacity: '0.72'}),
+        R(16, 3.8, 16, 39.4, 'rgba(46,242,150,0.22)', '#2ef296', 3.5, 1.1),
+        R(19.2, 3.8, 9.6, 39.4, beamG, INK, 2.0, 1.4),
+        R(22.5, 3.8, 3.0, 39.4, WHITE, 'none', 0.8),
+        E(24, 38.8, 16, 4.8, 'rgba(46,242,150,0.34)', '#2ef296', 1.5),
+        E(24, 38.8, 8.8, 2.5, '#e8fff5', 'none'),
+        star4(24, 15.5, 6.5, 1.4, WHITE, '#2ef296', 0.9),
       ];
     },
   },
   guided_laser: {
     theme: 'energy',
     draw: (sh) => [
-      C(24, 26, 16, sh.u('energyBloom'), 'none', 0, {opacity: '0.72'}),
-      C(24, 26, 13.5, 'none', '#d878ff', 1.8),
-      C(24, 26, 9.2, 'none', '#38f2ff', 1.1, {'stroke-dasharray': '4 3'}),
-      L(24, 9, 24, 16, '#f6c8ff', 2.0),
-      L(24, 36, 24, 43, '#f6c8ff', 2.0),
-      L(7, 26, 14, 26, '#f6c8ff', 2.0),
-      L(34, 26, 41, 26, '#f6c8ff', 2.0),
-      // Orbital plasma beam shaft
-      P('M18.5 4 L29.5 4 L26.2 26 L21.8 26 Z', sh.u('energy'), INK, 1.6),
-      P('M22.5 4 L25.5 4 L24.8 26 L23.2 26 Z', WHITE, 'none', 0, {opacity: '0.86'}),
-      C(24, 26, 5.4, sh.u('crimson'), INK, 1.6),
-      C(24, 26, 2.3, WHITE, 'none'),
+      C(24, 26.5, 16.5, sh.u('energyBloom'), 'none', 0, {opacity: '0.74'}),
+      // Precision angular cyber lock-on ring
+      C(24, 26.5, 13.8, 'none', '#d878ff', 1.6),
+      C(24, 26.5, 9.4, 'none', '#38f2ff', 1.1, {'stroke-dasharray': '4 3'}),
+      L(24, 9, 24, 16.2, '#f8d0ff', 2.0),
+      L(24, 36.8, 24, 43.5, '#f8d0ff', 2.0),
+      L(6.5, 26.5, 13.8, 26.5, '#f8d0ff', 2.0),
+      L(34.2, 26.5, 41.5, 26.5, '#f8d0ff', 2.0),
+      // Focused orbital plasma beam
+      P('M18 3.8 L30 3.8 L26.2 26.5 L21.8 26.5 Z', sh.u('energy'), INK, 1.5),
+      P('M22.4 3.8 L25.6 3.8 L24.8 26.5 L23.2 26.5 Z', WHITE, 'none', 0, {opacity: '0.9'}),
+      G('24,21 29.5,26.5 24,32 18.5,26.5', sh.u('crimson'), INK, 1.4),
+      C(24, 26.5, 2.2, WHITE, 'none'),
     ],
   },
   cyclone: {
     theme: 'wind',
     draw: (sh) => [
-      C(24, 23, 17, sh.u('bioBloom'), 'none', 0, {opacity: '0.45'}),
-      P('M9.5 11.5 Q24 5.5 38.5 11.5 Q36.5 18 24 18.2 Q11.5 18 9.5 11.5 Z', sh.u('bio'), INK, 1.7),
-      P('M12 11.5 Q24 8 36 11.5', 'none', WHITE, 1.2, {opacity: '0.68'}),
-      P('M12.5 21 Q24 16.5 35.5 21 Q33.5 26.2 24 26.5 Q14.5 26.2 12.5 21 Z', sh.u('bio'), INK, 1.7),
-      P('M16.5 30 Q24 26.8 31.5 30 Q29.5 34.2 24 34.5 Q18.5 34.2 16.5 30 Z', sh.u('cyan'), INK, 1.6),
-      P('M20.5 37.2 Q24 35 27.5 37.2 L24 43.5 Z', sh.u('bio'), INK, 1.5),
-      G('37,22 41,20 39,25', '#88ffd0', 'none'),
-      G('9,28 13,26 11,31', '#38f2ff', 'none'),
+      C(24, 23, 17.5, sh.u('bioBloom'), 'none', 0, {opacity: '0.48'}),
+      P('M8.5 11.2 Q24 5.2 39.5 11.2 L36.2 17.8 Q24 19 11.8 17.8 Z', sh.u('bio'), INK, 1.6),
+      P('M11.5 11.2 Q24 7.8 36.5 11.2', 'none', WHITE, 1.2, {opacity: '0.72'}),
+      P('M12 20.8 Q24 16.2 36 20.8 L33.2 26.4 Q24 27.2 14.8 26.4 Z', sh.u('bio'), INK, 1.6),
+      P('M16 29.8 Q24 26.5 32 29.8 L29.5 34.4 Q24 35 18.5 34.4 Z', sh.u('cyan'), INK, 1.5),
+      G('20.2,37 27.8,37 24,44', sh.u('bio'), INK, 1.4),
+      G('37.2,21.5 42,19 39.5,25', '#88ffd0', 'none'),
+      G('8.5,28 13,25.5 10.5,31.5', '#38f2ff', 'none'),
     ],
   },
   fuel_bomb: {
     theme: 'fire',
     draw: (sh) => [
-      C(24, 30, 17, sh.u('fireBloom'), 'none', 0, {opacity: '0.78'}),
-      E(24, 38.5, 16.5, 4.8, sh.u('crimson'), INK, 1.7),
-      P('M9.5 38 C7.5 28.5 13 22.5 17 26.5 C18 16.5 24 10.5 26.2 18.8 C30.2 12.8 36.2 18.5 34.2 26.8 C39.2 23.5 41.2 30.8 38.2 38 Z', sh.u('fire'), INK, 1.8),
-      P('M15.8 37 C14.8 30.8 18.8 26.8 22 30 C24 23.8 28.2 23.8 29.2 30 C32.2 27.8 34.2 31.8 33.2 37 Z', '#fff288', 'none'),
-      // 3D tilted hazard napalm canister
-      ['g', {transform: 'rotate(-26 22 15.5)'}, [
-        R(14.5, 7.5, 13.5, 14.5, sh.u('crimson'), INK, 3.2, 1.7),
-        R(14.5, 12.6, 13.5, 4.2, sh.u('gold'), INK, 0.6, 1.2),
-        R(16.2, 8.8, 3.2, 11.5, 'rgba(255,255,255,0.34)', 'none', 1.2),
+      C(24, 30, 17.5, sh.u('fireBloom'), 'none', 0, {opacity: '0.8'}),
+      E(24, 39, 17, 4.6, sh.u('crimson'), INK, 1.6),
+      // Jagged turbulent fire ribbons (organic, NOT cute rounded clouds)
+      P('M8.5 38.5 L11.5 24.5 L15.8 28.2 L18.5 16.5 L23.2 23.2 L26.8 11.5 L30.2 22.8 L35.5 17.5 L36.2 27.8 L40.5 25.2 L39.2 38.5 Z', sh.u('fire'), INK, 1.6),
+      P('M14.5 37.5 L17.2 27.5 L21.5 30.8 L25.2 20.8 L28.5 29.5 L33.2 26.5 L33.8 37.5 Z', '#fff494', 'none'),
+      // Tilted tactical incendiary fuel canister
+      ['g', {transform: 'rotate(-28 21.5 14.8)'}, [
+        R(14, 7.2, 13.8, 14.2, sh.u('crimson'), INK, 2.2, 1.6),
+        R(14, 12.2, 13.8, 4.2, sh.u('gold'), INK, 0.5, 1.2),
+        R(15.6, 8.4, 2.8, 11.4, 'rgba(255,255,255,0.42)', 'none', 0.8),
       ]],
     ],
   },
   ice_storm: {
     theme: 'ice',
     draw: (sh) => [
-      C(24, 24, 17, sh.u('cyanBloom'), 'none', 0, {opacity: '0.68'}),
-      C(24, 24, 15.2, 'rgba(56,242,255,0.18)', '#38f2ff', 1.6),
-      C(24, 24, 11.2, 'none', '#a8fbff', 1.1, {'stroke-dasharray': '5 3'}),
-      L(24, 6.5, 24, 41.5, '#b8fcff', 2.8),
-      L(6.5, 24, 41.5, 24, '#b8fcff', 2.8),
-      L(11.5, 11.5, 36.5, 36.5, '#38f2ff', 2.2),
-      L(36.5, 11.5, 11.5, 36.5, '#38f2ff', 2.2),
-      G('24,15 33,24 24,33 15,24', sh.u('ice'), INK, 1.7),
-      G('24,17.5 24,30.5 17.5,24', WHITE, 'none', 0, {opacity: '0.82'}),
+      C(24, 24, 17.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.7'}),
+      C(24, 24, 15.6, 'rgba(56,242,255,0.16)', '#38f2ff', 1.5),
+      C(24, 24, 11.4, 'none', '#b4fcff', 1.0, {'stroke-dasharray': '5 3'}),
+      G('24,5 26.2,17 24,24 21.8,17', '#d0feff', INK, 1.0),
+      G('24,43 26.2,31 24,24 21.8,31', '#78f2ff', INK, 1.0),
+      G('5,24 17,21.8 24,24 17,26.2', '#d0feff', INK, 1.0),
+      G('43,24 31,21.8 24,24 31,26.2', '#78f2ff', INK, 1.0),
+      L(11, 11, 37, 37, '#38f2ff', 2.0),
+      L(37, 11, 11, 37, '#38f2ff', 2.0),
+      G('24,14.5 33.5,24 24,33.5 14.5,24', sh.u('ice'), INK, 1.6),
+      G('24,17.2 24,30.8 17.2,24', WHITE, 'none', 0, {opacity: '0.86'}),
     ],
   },
   arc_electron: {
     theme: 'energy',
     draw: (sh) => {
-      const s1 = sh.rad('ae1', 34, 30, 65, [[0, '#fceeff'], [40, '#c46bff'], [100, '#3a0a6e']]);
-      const s2 = sh.rad('ae2', 34, 30, 65, [[0, '#ebfeff'], [40, '#38f2ff'], [100, '#083a62']]);
-      const s3 = sh.rad('ae3', 34, 30, 65, [[0, '#fffce0'], [40, '#ffe84d'], [100, '#843800']]);
+      const s1 = sh.rad('ae1', 34, 28, 65, [[0, '#fdeeff'], [40, '#c46bff'], [100, '#360868']]);
+      const s2 = sh.rad('ae2', 34, 28, 65, [[0, '#ebfeff'], [40, '#38f2ff'], [100, '#06365e']]);
+      const s3 = sh.rad('ae3', 34, 28, 65, [[0, '#fffce0'], [40, '#ffe84d'], [100, '#7c3400']]);
       return [
-        E(24, 25, 15, 11, 'none', 'rgba(56,242,255,0.34)', 1.2, 'rotate(-18 24 25)'),
-        P('M16 15 L23 11.5 L25 18 L31.5 15.5', 'none', '#fff078', 2.6),
-        P('M34 20 L31 28 L27 27 L26 32.5', 'none', '#38f2ff', 2.6),
-        P('M14 19 L17 28 L21 26 L22 32.5', 'none', '#e094ff', 2.6),
-        C(12, 14, 5.4, s1, INK, 1.6),
-        C(36, 16, 5.4, s2, INK, 1.6),
-        C(24, 37, 6.0, s3, INK, 1.6),
-        C(10.5, 12.4, 1.5, WHITE, 'none', 0, {opacity: '0.78'}),
-        C(34.5, 14.4, 1.5, WHITE, 'none', 0, {opacity: '0.78'}),
-        C(22.2, 35.2, 1.7, WHITE, 'none', 0, {opacity: '0.82'}),
+        E(24, 25, 15.5, 11, 'none', 'rgba(56,242,255,0.38)', 1.2, 'rotate(-18 24 25)'),
+        P('M15.5 14.5 L23 11 L25 18 L32 15.2', 'none', '#fff078', 2.4),
+        P('M34.5 20 L31 28 L27 26.8 L26 33', 'none', '#38f2ff', 2.4),
+        P('M13.5 19 L17 28 L21 26 L22 33', 'none', '#e094ff', 2.4),
+        G('12,8.4 17.2,13.6 12,18.8 6.8,13.6', s1, INK, 1.5),
+        G('36,10.6 41.2,15.8 36,21 30.8,15.8', s2, INK, 1.5),
+        G('24,31 30,37 24,43 18,37', s3, INK, 1.5),
+        C(11.2, 12.6, 1.3, WHITE, 'none'),
+        C(35.2, 14.8, 1.3, WHITE, 'none'),
+        C(23, 35.8, 1.5, WHITE, 'none'),
       ];
     },
   },
   air_blade: {
     theme: 'wind',
     draw: (sh) => [
-      C(24, 24, 17, sh.u('bioBloom'), 'none', 0, {opacity: '0.52'}),
-      P('M8.5 35.5 C11.5 15.5 26 7.5 40.5 11.5 C28 16 22 24 20 38.5 C15.8 37.5 11.8 36.5 8.5 35.5 Z', sh.u('bio'), INK, 1.9),
-      P('M13.2 33.5 C16.5 18.8 27 12.5 36.8 13.8 C27 17.8 22 25 20 34.5 Z', WHITE, 'none', 0, {opacity: '0.82'}),
-      L(27.5, 29.5, 39.5, 23.5, '#38f2ff', 2.2),
-      L(29.5, 36, 40.5, 30.5, '#2ef296', 2.0),
-      star4(37.5, 12.5, 3.6, 1.1, WHITE, 'none'),
+      C(24, 24, 17.5, sh.u('bioBloom'), 'none', 0, {opacity: '0.52'}),
+      P('M7.5 36.2 C10.8 14.8 25.5 6.8 41.2 10.8 C28.2 15.8 22 24 19.5 39.2 L7.5 36.2 Z', sh.u('bio'), INK, 1.8),
+      P('M12.5 33.8 C16 18.2 27 11.8 37.2 13.2 C27 17.5 21.8 24.8 19.8 35.2 Z', WHITE, 'none', 0, {opacity: '0.86'}),
+      L(27, 29.5, 40, 23, '#38f2ff', 2.1),
+      L(29, 36.2, 41, 30.2, '#2ef296', 1.9),
+      star4(38, 11.8, 3.8, 1.0, WHITE, 'none'),
     ],
   },
   airstrike: {
     theme: 'fire',
     draw: (sh) => [
-      C(24, 37, 13, sh.u('fireBloom'), 'none', 0, {opacity: '0.85'}),
-      // Stealth cyber-bomber swept delta fuselage
-      P('M24 6.5 L29.2 16.5 L41.5 20.8 L29.2 24 L27.2 32.5 L24 29.2 L20.8 32.5 L18.8 24 L6.5 20.8 L18.8 16.5 Z', sh.u('metal'), INK, 1.8),
-      P('M24 9 L26.2 16 L24 19 L21.8 16 Z', sh.u('cyan'), 'none'),
-      C(15.8, 36.5, 4.6, sh.u('fire'), INK, 1.4),
-      C(24, 39.2, 5.4, sh.u('gold'), INK, 1.4),
-      C(32.2, 36.5, 4.6, sh.u('fire'), INK, 1.4),
-      C(24, 39, 2.2, WHITE, 'none'),
+      C(24, 37.5, 13.5, sh.u('fireBloom'), 'none', 0, {opacity: '0.86'}),
+      // Angular stealth delta cyber-bomber
+      P('M24 5.8 L29.5 16 L42.2 21 L29.5 24.2 L27.5 32.8 L24 29 L20.5 32.8 L18.5 24.2 L5.8 21 L18.5 16 Z', sh.u('titanium'), INK, 1.7),
+      G('24,8.5 26.4,15.8 24,19.2 21.6,15.8', sh.u('cyan'), INK, 0.9),
+      L(11, 20.5, 17.8, 18.5, '#ffb347', 1.1),
+      L(37, 20.5, 30.2, 18.5, '#ffb347', 1.1),
+      G('15.5,32 19.8,37.2 15.5,41.5 11.2,37.2', sh.u('fire'), INK, 1.2),
+      G('24,33.5 29.5,39.2 24,44 18.5,39.2', sh.u('gold'), INK, 1.3),
+      G('32.5,32 36.8,37.2 32.5,41.5 28.2,37.2', sh.u('fire'), INK, 1.2),
+      C(24, 39, 2.0, WHITE, 'none'),
     ],
   },
   drone: {
     theme: 'steel',
     draw: (sh) => [
-      L(11, 13, 37, 35, sh.u('chrome'), 2.6),
-      L(37, 13, 11, 35, sh.u('chrome'), 2.6),
-      // 4 glowing cyan holographic rotor rings
-      C(11, 13, 5.4, 'rgba(56,242,255,0.28)', '#38f2ff', 1.6),
-      C(37, 13, 5.4, 'rgba(56,242,255,0.28)', '#38f2ff', 1.6),
-      C(11, 35, 5.4, 'rgba(56,242,255,0.28)', '#38f2ff', 1.6),
-      C(37, 35, 5.4, 'rgba(56,242,255,0.28)', '#38f2ff', 1.6),
-      C(11, 13, 1.6, '#e6feff', 'none'),
-      C(37, 13, 1.6, '#e6feff', 'none'),
-      C(11, 35, 1.6, '#e6feff', 'none'),
-      C(37, 35, 1.6, '#e6feff', 'none'),
-      // Chamfered 3D fuselage & crimson sensor eye
-      P('M19 16 H29 L31 20 V28 L29 32 H19 L17 28 V20 Z', sh.u('metal'), INK, 1.8),
-      C(24, 24, 3.6, sh.u('crimson'), INK, 1.2),
-      C(23, 23, 1.1, WHITE, 'none'),
+      L(10.5, 12.5, 37.5, 35.5, sh.u('chrome'), 2.4),
+      L(37.5, 12.5, 10.5, 35.5, sh.u('chrome'), 2.4),
+      // 4 crisp holographic VTOL rotor shrouds
+      C(10.5, 12.5, 5.5, 'rgba(56,242,255,0.24)', '#38f2ff', 1.5),
+      C(37.5, 12.5, 5.5, 'rgba(56,242,255,0.24)', '#38f2ff', 1.5),
+      C(10.5, 35.5, 5.5, 'rgba(56,242,255,0.24)', '#38f2ff', 1.5),
+      C(37.5, 35.5, 5.5, 'rgba(56,242,255,0.24)', '#38f2ff', 1.5),
+      C(10.5, 12.5, 1.5, '#e8feff', 'none'),
+      C(37.5, 12.5, 1.5, '#e8feff', 'none'),
+      C(10.5, 35.5, 1.5, '#e8feff', 'none'),
+      C(37.5, 35.5, 1.5, '#e8feff', 'none'),
+      // Angular stealth fuselage + crimson targeting optic
+      G('24,13.5 31.5,19.5 30,30.5 24,34.5 18,30.5 16.5,19.5', sh.u('titanium'), INK, 1.7),
+      G('24,20.5 27.5,24 24,27.5 20.5,24', sh.u('crimson'), INK, 1.1),
+      C(23.2, 23.2, 1.0, WHITE, 'none'),
     ],
   },
 
   // =========================================================================
-  // 6 GEAR SLOTS (3D Cyber-Tactical Armor Plates)
+  // 6 GEAR SLOTS (Angular Militech Composite-Titanium Tactical Armor)
   // =========================================================================
   helmet: {
     theme: 'steel',
     draw: (sh) => [
-      C(24, 24, 16, sh.u('cyanBloom'), 'none', 0, {opacity: '0.35'}),
-      P('M9.5 27 C9.5 12.5 16.5 7.5 24 7.5 C31.5 7.5 38.5 12.5 38.5 27 L35.2 38 H12.8 Z', sh.u('metal'), INK, 1.9),
-      P('M21 7.8 H27 L26 20.5 H22 Z', sh.u('gold'), INK, 1.4),
-      R(13.8, 21, 20.4, 8.2, sh.u('cyan'), INK, 3.4, 1.7),
-      P('M16.5 22.4 H24 L21 27.4 H16 Z', 'rgba(255,255,255,0.84)', 'none'),
-      L(15, 33.5, 33, 33.5, '#0b1422', 1.4),
+      C(24, 24, 16.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.38'}),
+      // Angular faceted ballistic combat helmet
+      P('M9.5 25 L12.5 11.5 L19.5 7.2 H28.5 L35.5 11.5 L38.5 25 L34.2 38.5 L24 41.2 L13.8 38.5 Z', sh.u('titanium'), INK, 1.8),
+      P('M21.2 7.5 H26.8 L25.8 19 H22.2 Z', sh.u('gold'), INK, 1.3),
+      G('13.2,20.8 24,18.2 34.8,20.8 32.8,28.5 24,30.2 15.2,28.5', sh.u('cyan'), INK, 1.6),
+      P('M15.8 21.8 L23.5 20 L20.8 27.2 L16.4 26.4 Z', 'rgba(255,255,255,0.86)', 'none'),
+      P('M17.5 34.2 H30.5 M19.5 37 H28.5', 'none', '#070e1a', 1.5),
     ],
   },
   armor: {
     theme: 'steel',
     draw: (sh) => [
-      P('M13.5 8.5 L20 12.8 H28 L34.5 8.5 L41.5 16.8 L36.2 24 L34.2 39.5 H13.8 L11.8 24 L6.5 16.8 Z', sh.u('metal'), INK, 1.9),
-      P('M16 15 H32 L30 31 H18 Z', sh.u('metalDark'), INK, 1.3),
-      G('24,16.5 30.5,23 24,31 17.5,23', sh.u('cyan'), INK, 1.5),
-      G('24,19 27.5,23 24,27.5 20.5,23', WHITE, 'none', 0, {opacity: '0.72'}),
-      R(15.5, 33.2, 17, 4.2, sh.u('gold'), INK, 1.1, 1.3),
+      P('M12.5 8 L19.8 12.2 H28.2 L35.5 8 L42 16.5 L36.5 24 L34 40 H14 L11.5 24 L6 16.5 Z', sh.u('titanium'), INK, 1.8),
+      P('M15.8 14.8 H32.2 L30 31.5 H18 Z', sh.u('obsidian'), INK, 1.3),
+      G('24,16 31,23 24,31.2 17,23', sh.u('cyan'), INK, 1.4),
+      G('24,18.8 27.6,23 24,27.6 20.4,23', WHITE, 'none', 0, {opacity: '0.78'}),
+      P('M15.2 33.5 H32.8 L31.6 37.8 H16.4 Z', sh.u('gold'), INK, 1.3),
     ],
   },
   bracer: {
     theme: 'gold',
     draw: (sh) => [
-      P('M13.8 10.5 H34.2 L37.5 37.5 H10.5 Z', sh.u('metal'), INK, 1.9),
-      R(12.8, 14.5, 22.4, 5.2, sh.u('gold'), INK, 1.4, 1.5),
-      R(11.8, 28, 24.4, 5.2, sh.u('gold'), INK, 1.4, 1.5),
-      C(24, 23.8, 3.8, sh.u('cyan'), INK, 1.4),
-      C(23, 22.8, 1.3, WHITE, 'none'),
+      P('M13.5 9.8 H34.5 L38 38.2 H10 Z', sh.u('titanium'), INK, 1.8),
+      P('M12.4 13.8 H35.6 L36.2 19.2 H11.8 Z', sh.u('gold'), INK, 1.4),
+      P('M11.2 28.2 H36.8 L37.4 33.6 H10.6 Z', sh.u('gold'), INK, 1.4),
+      G('24,19.8 28.4,23.8 24,27.8 19.6,23.8', sh.u('cyan'), INK, 1.3),
+      C(23.2, 23, 1.2, WHITE, 'none'),
     ],
   },
   gloves: {
     theme: 'physical',
     draw: (sh) => [
-      R(13, 19, 22, 16, sh.u('copper'), INK, 5, 1.8),
-      R(13.8, 10.5, 5, 11.2, sh.u('gold'), INK, 2.2, 1.6),
-      R(19.8, 8.5, 5, 13.2, sh.u('gold'), INK, 2.2, 1.6),
-      R(25.8, 9.5, 5, 12.2, sh.u('gold'), INK, 2.2, 1.6),
-      R(31.8, 12.5, 5, 10.2, sh.u('gold'), INK, 2.2, 1.6),
-      R(15, 34, 18, 6.2, sh.u('metalDark'), INK, 2, 1.6),
-      R(19, 35.8, 10, 2.4, sh.u('cyan'), 'none', 1),
+      P('M12.5 19.5 H35.5 L34.2 34.8 H13.8 Z', sh.u('copper'), INK, 1.7),
+      G('13.5,10 18.2,10 18.6,21.5 13.2,21.5', sh.u('gold'), INK, 1.4),
+      G('19.6,8 24.4,8 24.6,21.5 19.4,21.5', sh.u('gold'), INK, 1.4),
+      G('25.6,9 30.4,9 30.6,21.5 25.4,21.5', sh.u('gold'), INK, 1.4),
+      G('31.6,12.2 36.2,12.2 36.2,22 31.4,22', sh.u('gold'), INK, 1.4),
+      P('M14.5 34.2 H33.5 L32.5 40.5 H15.5 Z', sh.u('obsidian'), INK, 1.5),
+      R(18.5, 36, 11, 2.4, sh.u('cyan'), 'none', 0.8),
     ],
   },
   pants: {
     theme: 'steel',
     draw: (sh) => [
-      P('M11.8 8.8 H36.2 L38.5 39.5 H27 L24 23 L21 39.5 H9.5 Z', sh.u('metalDark'), INK, 1.9),
-      R(11.8, 8.8, 24.4, 5.2, sh.u('gold'), INK, 1.2, 1.5),
-      R(11.5, 23.5, 8.5, 5.6, sh.u('metal'), INK, 1.5, 1.3),
-      R(28, 23.5, 8.5, 5.6, sh.u('metal'), INK, 1.5, 1.3),
-      L(13.5, 26.2, 18, 26.2, '#38f2ff', 1.3),
-      L(30, 26.2, 34.5, 26.2, '#38f2ff', 1.3),
+      P('M11.5 8.5 H36.5 L39 40 H27.2 L24 22.8 L20.8 40 H9 Z', sh.u('obsidian'), INK, 1.8),
+      R(11.5, 8.5, 25, 5.2, sh.u('gold'), INK, 1.0, 1.4),
+      G('11.2,23 19.8,23 19,29.5 10.6,29.5', sh.u('titanium'), INK, 1.3),
+      G('28.2,23 36.8,23 37.4,29.5 29,29.5', sh.u('titanium'), INK, 1.3),
+      L(12.8, 26.2, 17.8, 26.2, '#38f2ff', 1.4),
+      L(30.2, 26.2, 35.2, 26.2, '#38f2ff', 1.4),
     ],
   },
   boots: {
     theme: 'physical',
     draw: (sh) => [
-      P('M14.8 8.8 H27.2 L28.2 27.8 L39.5 31 C40.5 35 38.2 39.2 34 39.2 H11.8 L12.8 27.8 Z', sh.u('copper'), INK, 1.9),
-      R(13.8, 11.8, 14.4, 4.6, sh.u('gold'), INK, 1.2, 1.4),
-      P('M27 29.5 L37.5 32.2 L36 35 H27 Z', sh.u('metal'), INK, 1.2),
-      R(11.8, 35.2, 26.4, 4.5, sh.u('metalDark'), INK, 1.5, 1.5),
+      P('M14.2 8.2 H27.5 L28.5 27.2 L40 31.2 L38.5 39.2 H11.2 L12.5 27.2 Z', sh.u('copper'), INK, 1.8),
+      R(13.4, 11.4, 14.8, 4.6, sh.u('gold'), INK, 1.0, 1.3),
+      G('27,29.2 38.2,32.2 36.8,35.6 26.8,35.6', sh.u('titanium'), INK, 1.2),
+      R(11.2, 35.4, 27.5, 4.4, sh.u('obsidian'), INK, 1.0, 1.4),
     ],
   },
 
   // =========================================================================
-  // 7 GEM RARITY CUTS (Multi-Faceted 3D Illuminated Cyber Crystals)
+  // 7 GEM RARITY CUTS (Multi-Faceted 3D Prismatic Cyber Crystals)
   // =========================================================================
   gem_common: {
     theme: 'common',
     draw: (sh) => gemCut3D(sh, {
-      outer: '24,7 37.5,24 24,41 10.5,24',
-      table: '24,14 31,24 24,33 17,24',
-      topFacet: '24,7 32,20 24,25 16,20',
-      leftFacet: '10.5,24 16,20 24,41',
-      rightFacet: '37.5,24 32,20 24,41',
+      outer: '24,6.5 38,24 24,41.5 10,24',
+      table: '24,13.5 31.2,24 24,33.5 16.8,24',
+      topFacet: '24,6.5 32.2,20 24,25 15.8,20',
+      leftFacet: '10,24 15.8,20 24,41.5',
+      rightFacet: '38,24 32.2,20 24,41.5',
       cHi: '#f8fafc', cMain: '#cbd5e1', cMid: '#8a99ad', cDark: '#475569', cRim: '#e2e8f0',
-      glow: 'rgba(203,213,225,0.22)',
+      glow: 'rgba(203,213,225,0.24)',
     }),
   },
   gem_fine: {
     theme: 'fine',
     draw: (sh) => gemCut3D(sh, {
-      outer: '15.5,7.5 32.5,7.5 39.5,24 32.5,40.5 15.5,40.5 8.5,24',
-      table: '18.5,14 29.5,14 33,24 29.5,34 18.5,34 15,24',
-      topFacet: '15.5,7.5 32.5,7.5 28.5,18.5 19.5,18.5',
-      leftFacet: '8.5,24 15.5,7.5 19.5,18.5 15.5,40.5',
-      rightFacet: '39.5,24 32.5,7.5 28.5,18.5 32.5,40.5',
-      cHi: '#c8ffe4', cMain: '#2ef296', cMid: '#12a866', cDark: '#064e32', cRim: '#88ffd0',
+      outer: '15.2,7 32.8,7 40,24 32.8,41 15.2,41 8,24',
+      table: '18.2,13.8 29.8,13.8 33.4,24 29.8,34.2 18.2,34.2 14.6,24',
+      topFacet: '15.2,7 32.8,7 28.5,18.5 19.5,18.5',
+      leftFacet: '8,24 15.2,7 19.5,18.5 15.2,41',
+      rightFacet: '40,24 32.8,7 28.5,18.5 32.8,41',
+      cHi: '#ceffe8', cMain: '#2ef296', cMid: '#10a664', cDark: '#054a2e', cRim: '#8cffd2',
       glow: sh.u('bioBloom'),
     }),
   },
   gem_rare: {
     theme: 'rare',
     draw: (sh) => gemCut3D(sh, {
-      outer: '24,5.5 38.5,20 33.2,39.5 14.8,39.5 9.5,20',
-      table: '24,13 32,21 29,32 19,32 16,21',
-      topFacet: '24,5.5 32.5,19 24,24 15.5,19',
-      leftFacet: '9.5,20 15.5,19 14.8,39.5',
-      rightFacet: '38.5,20 32.5,19 33.2,39.5',
-      cHi: '#e2feff', cMain: '#38f2ff', cMid: '#0096cc', cDark: '#053a6e', cRim: '#88f8ff',
+      outer: '24,5 39,20 33.5,40 14.5,40 9,20',
+      table: '24,12.8 32.2,21 29.2,32.5 18.8,32.5 15.8,21',
+      topFacet: '24,5 32.8,19 24,24 15.2,19',
+      leftFacet: '9,20 15.2,19 14.5,40',
+      rightFacet: '39,20 32.8,19 33.5,40',
+      cHi: '#e6feff', cMain: '#38f2ff', cMid: '#0094ca', cDark: '#04386c', cRim: '#90f8ff',
       glow: sh.u('cyanBloom'),
     }),
   },
   gem_epic: {
     theme: 'epic',
     draw: (sh) => gemCut3D(sh, {
-      outer: '14.5,6.5 33.5,6.5 41.5,16.5 41.5,31.5 33.5,41.5 14.5,41.5 6.5,31.5 6.5,16.5',
-      table: '18,14 30,14 34,19 34,29 30,34 18,34 14,29 14,19',
-      topFacet: '14.5,6.5 33.5,6.5 33,18 15,18',
-      leftFacet: '6.5,16.5 15,18 14.5,41.5 6.5,31.5',
-      rightFacet: '41.5,16.5 33,18 33.5,41.5 41.5,31.5',
-      cHi: '#f6e4ff', cMain: '#c46bff', cMid: '#8a22df', cDark: '#3b096e', cRim: '#e2b0ff',
+      outer: '14.2,6 33.8,6 42,16.2 42,31.8 33.8,42 14.2,42 6,31.8 6,16.2',
+      table: '17.8,13.8 30.2,13.8 34.2,19 34.2,29 30.2,34.2 17.8,34.2 13.8,29 13.8,19',
+      topFacet: '14.2,6 33.8,6 33,18 15,18',
+      leftFacet: '6,16.2 15,18 14.2,42 6,31.8',
+      rightFacet: '42,16.2 33,18 33.8,42 42,31.8',
+      cHi: '#f8e6ff', cMain: '#c46bff', cMid: '#8a20df', cDark: '#38086c', cRim: '#e6b6ff',
       glow: sh.u('energyBloom'),
     }),
   },
   gem_legendary: {
     theme: 'legendary',
     draw: (sh) => gemCut3D(sh, {
-      outer: '24,4.5 38.5,15.5 34.5,36.5 24,43.5 13.5,36.5 9.5,15.5',
-      table: '24,12.5 32,18.5 29.5,31.5 24,35.5 18.5,31.5 16,18.5',
-      topFacet: '24,4.5 32.5,16 24,25 15.5,16',
-      leftFacet: '9.5,15.5 15.5,16 24,43.5 13.5,36.5',
-      rightFacet: '38.5,15.5 32.5,16 24,43.5 34.5,36.5',
-      cHi: '#fff3c4', cMain: '#ffb347', cMid: '#e86a14', cDark: '#7c2406', cRim: '#ffda88',
+      outer: '24,4 39,15.2 34.8,36.8 24,44 13.2,36.8 9,15.2',
+      table: '24,12.2 32.2,18.2 29.8,31.8 24,35.8 18.2,31.8 15.8,18.2',
+      topFacet: '24,4 32.8,16 24,25 15.2,16',
+      leftFacet: '9,15.2 15.2,16 24,44 13.2,36.8',
+      rightFacet: '39,15.2 32.8,16 24,44 34.8,36.8',
+      cHi: '#fff5cc', cMain: '#ffb347', cMid: '#e86812', cDark: '#782205', cRim: '#ffde90',
       glow: sh.u('goldBloom'),
-      extra: [star4(34.5, 12.5, 4.0, 1.2, '#fff8cc', 'none')],
+      extra: [star4(34.8, 12.2, 4.2, 1.1, '#fff8cc', 'none')],
     }),
   },
   gem_mythic: {
     theme: 'mythic',
     draw: (sh) => gemCut3D(sh, {
-      outer: '24,5.5 39.5,14 39.5,29.5 24,43.5 8.5,29.5 8.5,14',
-      table: '24,13 33,18 33,27 24,34 15,27 15,18',
-      topFacet: '24,5.5 34.5,15 24,24 13.5,15',
-      leftFacet: '8.5,14 13.5,15 24,43.5 8.5,29.5',
-      rightFacet: '39.5,14 34.5,15 24,43.5 39.5,29.5',
-      cHi: '#ffe0ea', cMain: '#ff3366', cMid: '#c40e42', cDark: '#52041d', cRim: '#ff8ca8',
+      outer: '24,5 40,13.8 40,29.8 24,44 8,29.8 8,13.8',
+      table: '24,12.8 33.2,17.8 33.2,27.2 24,34.2 14.8,27.2 14.8,17.8',
+      topFacet: '24,5 34.8,15 24,24 13.2,15',
+      leftFacet: '8,13.8 13.2,15 24,44 8,29.8',
+      rightFacet: '40,13.8 34.8,15 24,44 40,29.8',
+      cHi: '#ffe4ee', cMain: '#ff3366', cMid: '#c20c40', cDark: '#4e031b', cRim: '#ff90ae',
       glow: sh.u('crimsonBloom'),
-      extra: [star4(24, 24, 5.8, 1.8, '#fff4b8', INK, 0.9)],
+      extra: [star4(24, 24, 6.0, 1.6, '#fff4b8', INK, 0.9)],
     }),
   },
   gem_supreme: {
     theme: 'supreme',
     draw: (sh) => gemCut3D(sh, {
-      outer: '24,3.8 37.5,10.5 42.5,24 37.5,37.5 24,44.2 10.5,37.5 5.5,24 10.5,10.5',
-      table: '24,12.5 32.5,24 24,35.5 15.5,24',
-      topFacet: '24,3.8 33.5,14 24,24 14.5,14',
-      leftFacet: '5.5,24 14.5,14 24,44.2 10.5,37.5',
-      rightFacet: '42.5,24 33.5,14 24,44.2 37.5,37.5',
-      cHi: '#fffad0', cMain: '#ffe055', cMid: '#ff3366', cDark: '#4a0c66', cRim: '#38f2ff',
+      outer: '24,3.5 38,10.2 43,24 38,37.8 24,44.5 10,37.8 5,24 10,10.2',
+      table: '24,12.2 32.8,24 24,35.8 15.2,24',
+      topFacet: '24,3.5 33.8,14 24,24 14.2,14',
+      leftFacet: '5,24 14.2,14 24,44.5 10,37.8',
+      rightFacet: '43,24 33.8,14 24,44.5 38,37.8',
+      cHi: '#fffbd4', cMain: '#ffe055', cMid: '#ff3366', cDark: '#460a64', cRim: '#38f2ff',
       glow: sh.u('goldBloom'),
       extra: [
-        G('24,13 31.8,24 24,35 16.2,24', sh.u('cyan'), INK, 1.3),
-        G('24,17 28,24 24,31 20,24', WHITE, 'none', 0, {opacity: '0.88'}),
-        star4(36.5, 10.5, 4.5, 1.4, '#fff8c4', 'none'),
+        G('24,12.8 32,24 24,35.2 16,24', sh.u('cyan'), INK, 1.3),
+        G('24,16.8 28.2,24 24,31.2 19.8,24', WHITE, 'none', 0, {opacity: '0.9'}),
+        star4(36.8, 10.2, 4.6, 1.2, '#fff8c4', 'none'),
       ],
     }),
   },
@@ -625,95 +699,94 @@ const MARKS = {
   coins: {
     theme: 'gold',
     draw: (sh) => [
-      C(24, 24, 17, sh.u('goldBloom'), 'none', 0, {opacity: '0.52'}),
-      // 3D beveled edge thickness
-      C(25.2, 25.4, 14.8, sh.u('goldDeep'), INK, 1.7),
-      C(23.6, 23.6, 14.8, sh.u('gold'), INK, 1.9),
-      C(23.6, 23.6, 10.6, sh.u('goldDeep'), '#fff4ba', 1.3),
-      R(21.1, 15.6, 5, 16, '#fff4ba', INK, 1.4, 1.3),
-      star4(33, 13, 3.6, 1.1, WHITE, 'none'),
+      C(24, 24, 17.5, sh.u('goldBloom'), 'none', 0, {opacity: '0.54'}),
+      C(25.2, 25.4, 14.8, sh.u('goldDeep'), INK, 1.6),
+      C(23.5, 23.5, 14.8, sh.u('gold'), INK, 1.8),
+      C(23.5, 23.5, 10.5, sh.u('goldDeep'), '#fff4ba', 1.2),
+      G('21,15.2 26,15.2 26,31.8 21,31.8', '#fff6c4', INK, 1.2),
+      star4(33.2, 12.8, 3.8, 1.0, WHITE, 'none'),
     ],
   },
   blueprints: {
     theme: 'rare',
     draw: (sh) => {
-      const bpG = sh.lin('bpg', 0, 0, 1, 1, [[0, '#2a80d8'], [55, '#12468a'], [100, '#09224a']]);
+      const bpG = sh.lin('bpg', 0, 0, 1, 1, [[0, '#2a82dc'], [55, '#104488'], [100, '#082048']]);
       return [
-        R(8.5, 9.5, 31, 29, bpG, INK, 3, 1.9),
-        R(12.5, 13.5, 23, 21, 'none', '#38f2ff', 1.4, 1.2),
-        L(16.5, 19.5, 31.5, 19.5, '#cffcff', 1.5),
-        L(16.5, 25.5, 27.5, 25.5, '#cffcff', 1.5),
-        L(16.5, 30.5, 23, 30.5, '#7cf4ff', 1.3),
-        C(29.5, 28, 3.5, sh.u('gold'), INK, 1.2),
-        C(28.5, 27, 1.1, WHITE, 'none'),
+        R(8, 9.2, 32, 29.6, bpG, INK, 2.2, 1.8),
+        R(12, 13.2, 24, 21.6, 'none', '#38f2ff', 1.0, 1.15),
+        L(16, 19.2, 31.8, 19.2, '#d6feff', 1.5),
+        L(16, 25.2, 27.8, 25.2, '#d6feff', 1.5),
+        L(16, 30.2, 23.2, 30.2, '#7ef4ff', 1.3),
+        G('29.5,24.2 33.2,28 29.5,31.8 25.8,28', sh.u('gold'), INK, 1.1),
+        C(29.2, 27.4, 1.0, WHITE, 'none'),
       ];
     },
   },
   manuals: {
     theme: 'emerald',
     draw: (sh) => [
-      R(10.5, 7.5, 27, 33, sh.u('bio'), INK, 3.4, 1.9),
-      R(10.5, 7.5, 6.5, 33, '#0a482c', INK, 2, 1.6),
-      R(19.5, 13.5, 13.5, 8.2, sh.u('gold'), INK, 1.5, 1.4),
-      L(19.5, 27, 33.2, 27, '#d4ffea', 1.9),
-      L(19.5, 32.2, 30, 32.2, '#8affcb', 1.8),
-      P('M18 9 H35', 'none', 'rgba(255,255,255,0.45)', 1.2),
+      R(10, 7.2, 28, 33.6, sh.u('bio'), INK, 2.6, 1.8),
+      R(10, 7.2, 6.8, 33.6, '#084228', INK, 1.4, 1.5),
+      R(19.5, 13.2, 13.8, 8.2, sh.u('gold'), INK, 1.2, 1.3),
+      L(19.5, 26.8, 33.5, 26.8, '#dcffee', 1.8),
+      L(19.5, 32, 30.2, 32, '#8effce', 1.7),
+      P('M18 9 H35.5', 'none', 'rgba(255,255,255,0.48)', 1.2),
     ],
   },
   forgingStones: {
     theme: 'fire',
     draw: (sh) => [
-      C(24, 24, 16, sh.u('fireBloom'), 'none', 0, {opacity: '0.58'}),
-      G('13.5,12.5 28,7.5 39.5,17.5 35.5,36.5 18,40.5 8.5,28', sh.u('copper'), INK, 1.9),
-      G('17.5,15.5 28.2,11.5 34.5,20 27.2,31.5 15.8,27', sh.u('fire'), INK, 1.4),
-      P('M14 20 L22 23 L29 18 M22 23 L25 32', 'none', '#fff4a8', 1.3),
-      star4(26, 19.5, 4.6, 1.4, WHITE, 'none'),
+      C(24, 24, 16.5, sh.u('fireBloom'), 'none', 0, {opacity: '0.6'}),
+      G('13,12 28.2,7 40,17.2 35.8,37 17.8,41 8,28', sh.u('copper'), INK, 1.8),
+      G('17.2,15.2 28.4,11.2 35,19.8 27.4,32 15.4,27.2', sh.u('fire'), INK, 1.3),
+      P('M13.8 19.8 L22 23 L29.2 17.8 M22 23 L25.2 32.5', 'none', '#fff5b0', 1.3),
+      star4(26, 19.2, 4.8, 1.2, WHITE, 'none'),
     ],
   },
   washSolvent: {
     theme: 'epic',
     draw: (sh) => [
-      C(24, 29, 15, sh.u('energyBloom'), 'none', 0, {opacity: '0.62'}),
-      R(18.5, 6.5, 11, 6.2, sh.u('chrome'), INK, 1.6, 1.6),
-      P('M18.8 12.8 L11.5 29 C9.5 35.2 13.8 40.5 20 40.5 H28 C34.2 40.5 38.5 35.2 36.5 29 L29.2 12.8 Z', sh.u('energy'), INK, 1.9),
-      P('M13.5 30.5 H34.5 C35.5 34.8 32.2 38.2 28 38.2 H20 C15.8 38.2 12.5 34.8 13.5 30.5 Z', '#f4b8ff', 'none', 0, {opacity: '0.82'}),
-      P('M18 16 L14.2 27.5', 'none', 'rgba(255,255,255,0.68)', 1.8),
-      C(21.5, 27, 2.2, WHITE, 'none'),
-      C(27.5, 33, 1.4, '#38f2ff', 'none'),
+      C(24, 29, 15.5, sh.u('energyBloom'), 'none', 0, {opacity: '0.64'}),
+      R(18.2, 6.2, 11.6, 6.2, sh.u('chrome'), INK, 1.2, 1.5),
+      P('M18.5 12.5 L11 29.2 L14.5 40.5 H33.5 L37 29.2 L29.5 12.5 Z', sh.u('energy'), INK, 1.8),
+      P('M13.2 30.2 H34.8 L32.2 38.2 H15.8 Z', '#f6beff', 'none', 0, {opacity: '0.84'}),
+      P('M18 15.8 L14 27.5', 'none', 'rgba(255,255,255,0.72)', 1.8),
+      C(21.5, 27, 2.0, WHITE, 'none'),
+      C(27.8, 33, 1.4, '#38f2ff', 'none'),
     ],
   },
   wallMats: {
     theme: 'steel',
     draw: (sh) => [
-      R(7.5, 27, 15.5, 10.5, sh.u('metal'), INK, 1.6, 1.7),
-      R(25, 27, 15.5, 10.5, sh.u('metalDark'), INK, 1.6, 1.7),
-      R(15.8, 16, 16.4, 10.2, sh.u('chrome'), INK, 1.6, 1.7),
-      R(10.5, 8.5, 27, 6.2, sh.u('gold'), INK, 1.5, 1.6),
-      L(13, 11.6, 35, 11.6, '#fff8cc', 1.1, {opacity: '0.7'}),
+      R(7, 27, 16, 10.6, sh.u('titanium'), INK, 1.2, 1.6),
+      R(25, 27, 16, 10.6, sh.u('obsidian'), INK, 1.2, 1.6),
+      R(15.5, 15.8, 17, 10.4, sh.u('chrome'), INK, 1.2, 1.6),
+      R(10, 8.2, 28, 6.4, sh.u('gold'), INK, 1.2, 1.5),
+      L(12.5, 11.4, 35.5, 11.4, '#fff8cc', 1.1, {opacity: '0.75'}),
     ],
   },
   keys: {
     theme: 'gold',
     draw: (sh) => [
-      C(16, 20, 12, sh.u('goldBloom'), 'none', 0, {opacity: '0.5'}),
-      C(16, 20, 8.2, sh.u('gold'), INK, 1.9),
-      C(16, 20, 3.3, '#221204', '#38f2ff', 1.3),
-      R(23, 17.8, 17.5, 4.6, sh.u('gold'), INK, 1.2, 1.7),
-      R(31, 22, 3.6, 7.2, sh.u('goldDeep'), INK, 1, 1.5),
-      R(36.2, 22, 3.6, 5.6, sh.u('goldDeep'), INK, 1, 1.5),
-      L(24.5, 19.2, 38.5, 19.2, '#fff8d4', 1.1),
+      C(16, 20, 12.5, sh.u('goldBloom'), 'none', 0, {opacity: '0.52'}),
+      G('16,11.2 24.5,20 16,28.8 7.5,20', sh.u('gold'), INK, 1.8),
+      C(16, 20, 3.2, '#1e1004', '#38f2ff', 1.3),
+      R(23.5, 17.6, 17.5, 4.8, sh.u('gold'), INK, 0.9, 1.6),
+      R(31.2, 22, 3.6, 7.4, sh.u('goldDeep'), INK, 0.8, 1.4),
+      R(36.4, 22, 3.6, 5.8, sh.u('goldDeep'), INK, 0.8, 1.4),
+      L(24.8, 19.2, 39, 19.2, '#fff8d4', 1.1),
     ],
   },
   diamonds: {
     theme: 'rare',
     draw: (sh) => [
-      C(24, 24, 17, sh.u('cyanBloom'), 'none', 0, {opacity: '0.62'}),
-      G('13.5,9.5 34.5,9.5 42.5,20 24,40.8 5.5,20', sh.u('cyan'), INK, 1.9),
-      G('13.5,9.5 34.5,9.5 29.2,20 18.8,20', '#ebfeff', 'none', 0, {opacity: '0.92'}),
-      G('5.5,20 18.8,20 24,40.8', '#14a6dc', 'none', 0, {opacity: '0.86'}),
-      G('42.5,20 29.2,20 24,40.8', '#085294', 'none', 0, {opacity: '0.9'}),
-      L(5.5, 20, 42.5, 20, INK, 1.4),
-      star4(17, 13, 3.4, 1.0, WHITE, 'none'),
+      C(24, 24, 17.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.64'}),
+      G('13,9.2 35,9.2 43,20 24,41.2 5,20', sh.u('cyan'), INK, 1.8),
+      G('13,9.2 35,9.2 29.4,20 18.6,20', '#effeff', 'none', 0, {opacity: '0.94'}),
+      G('5,20 18.6,20 24,41.2', '#12a4dc', 'none', 0, {opacity: '0.88'}),
+      G('43,20 29.4,20 24,41.2', '#074e90', 'none', 0, {opacity: '0.92'}),
+      L(5, 20, 43, 20, INK, 1.3),
+      star4(16.8, 12.8, 3.6, 1.0, WHITE, 'none'),
     ],
   },
 
@@ -723,102 +796,103 @@ const MARKS = {
   shockwave: {
     theme: 'gold',
     draw: (sh) => [
-      R(7.5, 34, 33, 7.2, sh.u('metal'), INK, 2, 1.7),
-      R(10, 35.8, 28, 2, sh.u('gold'), 'none', 0.8),
-      P('M12 28.5 Q24 18 36 28.5', 'none', '#ffe866', 3.2),
-      P('M7.5 21 Q24 6.5 40.5 21', 'none', '#ff8c2c', 3.0),
-      P('M15 24 Q24 16.5 33 24', 'none', WHITE, 1.3, {opacity: '0.78'}),
+      R(7, 34, 34, 7.2, sh.u('titanium'), INK, 1.4, 1.6),
+      R(9.5, 35.8, 29, 2, sh.u('gold'), 'none', 0.6),
+      P('M11.5 28.5 Q24 17.5 36.5 28.5', 'none', '#ffe866', 3.0),
+      P('M7 20.5 Q24 6 41 20.5', 'none', '#ff8c2c', 2.8),
+      P('M14.5 23.8 Q24 16 33.5 23.8', 'none', WHITE, 1.3, {opacity: '0.82'}),
     ],
   },
   reinforced_armor: {
     theme: 'steel',
     draw: (sh) => [
-      P('M24 6.5 L38.5 12.8 V25 C38.5 34.2 31.2 39.5 24 42.5 C16.8 39.5 9.5 34.2 9.5 25 V12.8 Z', sh.u('metal'), INK, 1.9),
-      P('M24 11.5 L33.5 15.8 V24.2 C33.5 30.2 29.2 34.2 24 37.2 C18.8 34.2 14.5 30.2 14.5 24.2 V15.8 Z', sh.u('chrome'), INK, 1.4),
-      R(21.5, 16.8, 5, 14.4, sh.u('cyan'), INK, 1, 1.1),
-      R(16.8, 21.5, 14.4, 5, sh.u('cyan'), INK, 1, 1.1),
+      P('M24 6 L39 12.5 V25.2 L32 37.5 L24 42.8 L16 37.5 L9 25.2 V12.5 Z', sh.u('titanium'), INK, 1.8),
+      P('M24 11 L34 15.5 V24.5 L29.2 33.5 L24 37.2 L18.8 33.5 L14 24.5 V15.5 Z', sh.u('chrome'), INK, 1.3),
+      R(21.6, 16.5, 4.8, 14.8, sh.u('cyan'), INK, 0.8, 1.0),
+      R(16.6, 21.5, 14.8, 4.8, sh.u('cyan'), INK, 0.8, 1.0),
     ],
   },
   fire_moat: {
     theme: 'fire',
     draw: (sh) => [
-      C(24, 26, 17, sh.u('fireBloom'), 'none', 0, {opacity: '0.66'}),
-      R(6.8, 33, 34.4, 8.2, sh.u('metalDark'), INK, 2, 1.7),
-      P('M8.8 33 C7.8 22.8 13 17.5 16 22.8 C19 13.5 24 9.5 26.2 19.8 C30.2 13.5 35.2 17.8 34.2 24 C38.2 21.8 40.2 27.8 39.2 33 Z', sh.u('fire'), INK, 1.8),
-      P('M14.8 32 C14.8 25.8 18.8 22.8 22 26.8 C24 20.8 28.2 21.8 30 26.8 C33 24.8 34.2 28.8 33.2 32 Z', '#fff288', 'none'),
+      C(24, 25, 17.5, sh.u('fireBloom'), 'none', 0, {opacity: '0.68'}),
+      R(6.5, 33.2, 35, 8.2, sh.u('obsidian'), INK, 1.4, 1.6),
+      // Jagged turbulent plasma-fire wall
+      P('M8 33.2 L10.8 19.5 L15.2 24.2 L19 13.2 L23.5 20.8 L27.2 9.5 L31.2 20.2 L35.8 15.8 L39.8 33.2 Z', sh.u('fire'), INK, 1.6),
+      P('M14.2 32.5 L17.2 23.5 L21.5 27 L25.2 18.2 L28.8 26.8 L33.8 23.8 L34.2 32.5 Z', '#fff490', 'none'),
     ],
   },
   frag_mines: {
     theme: 'crimson',
     draw: (sh) => [
-      C(24, 15, 11, sh.u('fireBloom'), 'none', 0, {opacity: '0.64'}),
-      E(24, 30.5, 14.5, 8.2, sh.u('metalDark'), INK, 1.9),
-      E(24, 27.2, 11.2, 5.6, sh.u('metal'), INK, 1.5),
-      C(24, 25, 4.0, sh.u('crimson'), INK, 1.3),
-      C(23, 24, 1.3, WHITE, 'none'),
-      star4(24, 11.8, 5.5, 1.7, '#ffe066', INK, 1.0),
+      C(24, 14.5, 11.5, sh.u('fireBloom'), 'none', 0, {opacity: '0.66'}),
+      G('13,24.5 35,24.5 40.2,32.2 35,39 13,39 7.8,32.2', sh.u('obsidian'), INK, 1.8),
+      G('16,23.5 32,23.5 35.5,29.5 32,34.5 16,34.5 12.5,29.5', sh.u('titanium'), INK, 1.4),
+      C(24, 28.5, 3.8, sh.u('crimson'), INK, 1.2),
+      C(23, 27.6, 1.2, WHITE, 'none'),
+      star4(24, 11.2, 5.8, 1.5, '#ffe066', INK, 0.9),
     ],
   },
   interceptor_missile: {
     theme: 'fire',
     draw: (sh) => [
-      C(14, 34, 11, sh.u('fireBloom'), 'none', 0, {opacity: '0.68'}),
-      P('M11 37 Q15.5 32.5 19.5 28.5', 'none', '#ffd258', 3.6),
-      G('9.5,27 16.2,29 14,35.5', sh.u('fire'), INK, 1.3),
-      ...ordnance3D(26.5, 21.5, -45, 26.5, 4.6, sh.u('chrome'), sh.u('crimson')),
+      C(13.5, 34.5, 11.5, sh.u('fireBloom'), 'none', 0, {opacity: '0.7'}),
+      P('M10.5 37.5 L19.5 28.5', 'none', '#ffd258', 3.4),
+      G('9,27 16.4,29 14,36', sh.u('fire'), INK, 1.2),
+      ...ordnance3D(26.8, 21.2, -45, 27, 4.4, sh.u('chrome'), sh.u('crimson')),
     ],
   },
   deflect_ranged: {
     theme: 'ice',
     draw: (sh) => [
-      C(22, 24, 15, sh.u('cyanBloom'), 'none', 0, {opacity: '0.45'}),
-      P('M16.5 8.5 Q31.5 24 16.5 39.5', 'none', '#38f2ff', 4.4),
-      P('M17.2 11 Q29.5 24 17.2 37', 'none', WHITE, 1.5, {opacity: '0.82'}),
-      P('M38.5 13.5 L25 23 L38.5 33.5', 'none', '#ffe858', 2.8),
-      G('40.5,34.5 32,35.5 37,28', sh.u('gold'), INK, 1.3),
+      C(22, 24, 15.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.48'}),
+      P('M16 8 Q32 24 16 40', 'none', '#38f2ff', 4.2),
+      P('M16.8 10.8 Q29.8 24 16.8 37.2', 'none', WHITE, 1.5, {opacity: '0.86'}),
+      P('M39 13 L25 23 L39 33.8', 'none', '#ffe858', 2.6),
+      G('41,34.8 32,35.8 37.2,27.8', sh.u('gold'), INK, 1.2),
     ],
   },
   emergency_shield: {
     theme: 'ice',
     draw: (sh) => [
-      C(24, 24, 17, sh.u('cyanBloom'), 'none', 0, {opacity: '0.62'}),
-      C(24, 24, 15.2, 'rgba(56,242,255,0.22)', '#38f2ff', 2.2),
-      G('24,10.5 35.5,17 35.5,31 24,37.5 12.5,31 12.5,17', 'rgba(180,250,255,0.34)', '#e8feff', 1.6),
-      star4(24, 24, 5.6, 1.8, WHITE, 'none'),
+      C(24, 24, 17.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.64'}),
+      C(24, 24, 15.4, 'rgba(56,242,255,0.2)', '#38f2ff', 2.0),
+      G('24,10 36,16.8 36,31.2 24,38 12,31.2 12,16.8', 'rgba(180,250,255,0.34)', '#ebfeff', 1.6),
+      star4(24, 24, 5.8, 1.6, WHITE, 'none'),
     ],
   },
   repair_drone: {
     theme: 'emerald',
     draw: (sh) => [
-      C(24, 25, 16, sh.u('bioBloom'), 'none', 0, {opacity: '0.5'}),
-      R(12.8, 16, 22.4, 18.2, sh.u('bio'), INK, 5, 1.9),
-      R(21.4, 19.2, 5.2, 11.8, WHITE, 'none', 1.1),
-      R(18.1, 22.5, 11.8, 5.2, WHITE, 'none', 1.1),
-      L(9.5, 11.8, 20.5, 11.8, '#88ffd0', 2.6),
-      L(27.5, 11.8, 38.5, 11.8, '#88ffd0', 2.6),
-      L(15, 12.5, 15, 16, '#c4d8e8', 1.8),
-      L(33, 12.5, 33, 16, '#c4d8e8', 1.8),
+      C(24, 25, 16.5, sh.u('bioBloom'), 'none', 0, {opacity: '0.52'}),
+      G('15,15.5 33,15.5 36.2,24.8 33,34.5 15,34.5 11.8,24.8', sh.u('bio'), INK, 1.8),
+      R(21.5, 19, 5, 12, WHITE, 'none', 0.8),
+      R(18, 22.5, 12, 5, WHITE, 'none', 0.8),
+      L(9, 11.5, 20.5, 11.5, '#88ffd0', 2.5),
+      L(27.5, 11.5, 39, 11.5, '#88ffd0', 2.5),
+      L(15, 12.2, 15, 15.5, '#c4d8e8', 1.8),
+      L(33, 12.2, 33, 15.5, '#c4d8e8', 1.8),
     ],
   },
   electric_fence: {
     theme: 'electric',
     draw: (sh) => [
-      R(8.5, 9.5, 5.4, 30.5, sh.u('metal'), INK, 1.5, 1.7),
-      R(34.1, 9.5, 5.4, 30.5, sh.u('metal'), INK, 1.5, 1.7),
-      C(11.2, 10, 2.4, sh.u('volt'), INK, 1.1),
-      C(36.8, 10, 2.4, sh.u('volt'), INK, 1.1),
-      P('M14 16 L21 12.8 L26 19.2 L34 15', 'none', '#ffe84d', 2.8),
-      P('M14 27.5 L22 24 L27 30.5 L34 26', 'none', '#38f2ff', 2.8),
-      P('M14 16 L21 12.8 L26 19.2 L34 15', 'none', WHITE, 1.0, {opacity: '0.85'}),
+      R(8, 9.2, 5.6, 31, sh.u('titanium'), INK, 1.0, 1.6),
+      R(34.4, 9.2, 5.6, 31, sh.u('titanium'), INK, 1.0, 1.6),
+      G('10.8,6.5 13.8,9.8 10.8,13 7.8,9.8', sh.u('volt'), INK, 1.1),
+      G('37.2,6.5 40.2,9.8 37.2,13 34.2,9.8', sh.u('volt'), INK, 1.1),
+      P('M13.8 15.8 L21 12.5 L26 19.2 L34.2 14.8', 'none', '#ffe84d', 2.6),
+      P('M13.8 27.5 L22 23.8 L27 30.8 L34.2 25.8', 'none', '#38f2ff', 2.6),
+      P('M13.8 15.8 L21 12.5 L26 19.2 L34.2 14.8', 'none', WHITE, 1.0, {opacity: '0.88'}),
     ],
   },
   warp_counter: {
     theme: 'energy',
     draw: (sh) => [
-      C(24, 24, 17, sh.u('energyBloom'), 'none', 0, {opacity: '0.64'}),
-      E(24, 24, 14.5, 16.5, 'rgba(207,110,255,0.28)', '#d878ff', 2.2),
-      E(24, 24, 8.5, 10.5, 'rgba(56,242,255,0.4)', '#38f2ff', 1.8),
-      P('M24 34.5 L24 13.5 M17.5 20 L24 13.5 L30.5 20', 'none', WHITE, 2.5),
+      C(24, 24, 17.5, sh.u('energyBloom'), 'none', 0, {opacity: '0.66'}),
+      E(24, 24, 14.8, 16.8, 'rgba(207,110,255,0.26)', '#d878ff', 2.0),
+      E(24, 24, 8.6, 10.8, 'rgba(56,242,255,0.4)', '#38f2ff', 1.7),
+      P('M24 35 L24 13 M17.2 19.8 L24 13 L30.8 19.8', 'none', WHITE, 2.4),
     ],
   },
 
@@ -828,459 +902,573 @@ const MARKS = {
   physical: {
     theme: 'physical',
     draw: (sh) => [
-      ...ordnance3D(24, 23.5, -45, 25, 4.9, sh.u('gold'), '#fff6cc'),
-      L(9.5, 38.5, 21.5, 38.5, '#ffb347', 2.5),
+      ...ordnance3D(24, 23.2, -45, 25.5, 4.6, sh.u('gold'), '#fff6cc'),
+      L(9, 38.8, 22, 38.8, '#ffb347', 2.4),
     ],
   },
   fire: {
     theme: 'fire',
     draw: (sh) => [
-      C(24, 27, 16, sh.u('fireBloom'), 'none', 0, {opacity: '0.68'}),
-      P('M24 41.5 C13.5 41.5 9.5 31 13.8 22.8 C16.8 26 19 17.8 22 13.8 C23 18 26 8.8 28.2 6.5 C30.2 14.8 34.2 17 36.2 23 C39.2 21 39.2 31 36.2 36.2 C33.2 40.2 29 41.5 24 41.5 Z', sh.u('fire'), INK, 1.9),
-      P('M24 38.2 C18 38.2 17 31 20 26 C22 28 24 21 26.2 19 C28.2 24 31 25 31 31 C31 36 28 38.2 24 38.2 Z', '#fff288', 'none'),
+      C(24, 27, 16.5, sh.u('fireBloom'), 'none', 0, {opacity: '0.7'}),
+      P('M24 41.8 L14.2 38.5 L10.2 27.5 L14.8 19.5 L18.2 23.8 L21.8 11.8 L25 16.5 L28.5 6.2 L32.2 17.5 L36.8 21.5 L38.2 32.5 L33.5 39.2 Z', sh.u('fire'), INK, 1.7),
+      P('M24 38.2 L18.5 35.8 L17.8 27.8 L21.8 24.5 L24.5 18.2 L28.2 25.2 L30.8 31.2 L28.5 37.2 Z', '#fff494', 'none'),
     ],
   },
   ice: {
     theme: 'ice',
     draw: (sh) => [
-      C(24, 24, 16, sh.u('cyanBloom'), 'none', 0, {opacity: '0.58'}),
-      G('24,5.5 34.5,24 24,42.5 13.5,24', sh.u('ice'), INK, 1.9),
-      G('24,8 24,40 16,24', 'rgba(255,255,255,0.74)', 'none'),
-      L(10, 24, 38, 24, WHITE, 2.0),
+      C(24, 24, 16.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.6'}),
+      G('24,5 35,24 24,43 13,24', sh.u('ice'), INK, 1.8),
+      G('24,7.8 24,40.2 15.8,24', 'rgba(255,255,255,0.78)', 'none'),
+      L(9.5, 24, 38.5, 24, WHITE, 1.9),
     ],
   },
   electric: {
     theme: 'electric',
     draw: (sh) => [
-      C(24, 24, 16, sh.u('voltBloom'), 'none', 0, {opacity: '0.64'}),
-      G('29.5,4.5 12.5,25 22,25 16.5,43.5 36.5,21 26,21', sh.u('volt'), INK, 1.9),
-      G('27.2,9.8 17.8,23 24,23 20.8,36.2 31.2,22.8 25,22.8', WHITE, 'none'),
+      C(24, 24, 16.5, sh.u('voltBloom'), 'none', 0, {opacity: '0.66'}),
+      G('30,4 12,25 22,25 16,44 37,20.8 26,20.8', sh.u('volt'), INK, 1.8),
+      G('27.4,9.5 17.5,23 24,23 20.5,36.5 31.5,22.5 25,22.5', WHITE, 'none'),
     ],
   },
   wind: {
     theme: 'wind',
     draw: (sh) => [
-      C(24, 24, 16, sh.u('bioBloom'), 'none', 0, {opacity: '0.45'}),
-      P('M8.5 17.5 H30 C35.5 17.5 35.5 10.5 30 10.5 C26 10.5 25 13.8 26 15', 'none', '#2ef296', 3.2),
-      P('M6.5 25 H36.5 C41.5 25 41.5 32.2 36.5 32.2 C32.5 32.2 31.2 29 32.2 28', 'none', '#a4ffdc', 3.2),
-      P('M12 32.5 H26.5', 'none', '#38f2ff', 2.8),
+      C(24, 24, 16.5, sh.u('bioBloom'), 'none', 0, {opacity: '0.48'}),
+      P('M8 17.2 H30.2 C35.8 17.2 35.8 10.2 30.2 10.2 C26.2 10.2 25 13.5 26 14.8', 'none', '#2ef296', 3.0),
+      P('M6 25 H37 C42 25 42 32.4 37 32.4 C32.8 32.4 31.5 29.2 32.5 28', 'none', '#a8ffde', 3.0),
+      P('M11.5 32.8 H27', 'none', '#38f2ff', 2.6),
     ],
   },
   energy: {
     theme: 'energy',
     draw: (sh) => [
-      C(24, 24, 16, sh.u('energyBloom'), 'none', 0, {opacity: '0.68'}),
-      C(24, 24, 13.2, 'rgba(207,110,255,0.28)', '#e094ff', 1.8),
-      star4(24, 24, 13.4, 4.4, sh.u('energy'), INK, 1.5),
-      C(24, 24, 4.2, WHITE, 'none'),
+      C(24, 24, 16.5, sh.u('energyBloom'), 'none', 0, {opacity: '0.7'}),
+      C(24, 24, 13.4, 'rgba(207,110,255,0.26)', '#e498ff', 1.7),
+      star4(24, 24, 13.8, 4.2, sh.u('energy'), INK, 1.4),
+      C(24, 24, 4.0, WHITE, 'none'),
     ],
   },
   layer_air: {
     theme: 'ice',
     draw: (sh) => [
-      P('M5.8 27 Q16 13.5 24 22 Q32 13.5 42.2 27 Q31 24 24 31.5 Q17 24 5.8 27 Z', sh.u('cyan'), INK, 1.9),
-      P('M11 24.5 Q18 18 24 23.5 Q30 18 37 24.5', 'none', WHITE, 1.2, {opacity: '0.78'}),
+      P('M5.2 26.8 L15.5 15.5 L24 21.8 L32.5 15.5 L42.8 26.8 L31.2 24.5 L24 31.8 L16.8 24.5 Z', sh.u('cyan'), INK, 1.8),
+      P('M10.8 24.2 L17.8 18.8 L24 23.5 L30.2 18.8 L37.2 24.2', 'none', WHITE, 1.2, {opacity: '0.82'}),
     ],
   },
   layer_ground: {
     theme: 'physical',
     draw: (sh) => [
-      R(7.5, 29, 33, 8.2, sh.u('copper'), INK, 2, 1.8),
-      P('M14.5 29 L19 14.5 H29 L33.5 29', sh.u('gold'), INK, 1.7),
-      L(10, 33, 38, 33, '#2b160a', 1.4),
+      R(7, 29, 34, 8.4, sh.u('copper'), INK, 1.4, 1.7),
+      P('M14 29 L18.8 14.2 H29.2 L34 29', sh.u('gold'), INK, 1.6),
+      L(9.5, 33.2, 38.5, 33.2, '#2b160a', 1.4),
     ],
   },
   crate_ordinary: {
     theme: 'rare',
     draw: (sh) => [
-      C(24, 24, 16, sh.u('cyanBloom'), 'none', 0, {opacity: '0.46'}),
-      // 3D beveled cyber supply crate
-      P('M8.5 14.5 H39.5 L38 38.5 H10 Z', sh.u('metal'), INK, 1.9),
-      P('M7.5 13 H40.5 L39.5 22.5 H8.5 Z', sh.u('cyan'), INK, 1.8),
-      R(19.5, 18.5, 9, 9.5, sh.u('gold'), INK, 2, 1.5),
-      C(24, 23.2, 1.8, '#0b1628', 'none'),
-      L(11, 16, 37, 16, 'rgba(255,255,255,0.65)', 1.3),
+      C(24, 24, 16.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.48'}),
+      P('M8 14.2 H40 L38.2 38.8 H9.8 Z', sh.u('titanium'), INK, 1.8),
+      P('M7 12.8 H41 L40 22.5 H8 Z', sh.u('cyan'), INK, 1.7),
+      R(19.2, 18.5, 9.6, 9.6, sh.u('gold'), INK, 1.4, 1.4),
+      G('24,21.2 26,23.2 24,25.2 22,23.2', '#0a1426', 'none'),
+      L(10.5, 15.8, 37.5, 15.8, 'rgba(255,255,255,0.7)', 1.3),
     ],
   },
   crate_radiant: {
     theme: 'legendary',
     draw: (sh) => [
-      C(24, 24, 18, sh.u('goldBloom'), 'none', 0, {opacity: '0.72'}),
-      P('M7.8 13.5 H40.2 L38.5 39.5 H9.5 Z', sh.u('goldDeep'), INK, 1.9),
-      P('M6.8 11.8 H41.2 L40.2 22.5 H7.8 Z', sh.u('gold'), INK, 1.8),
-      G('24,17.5 29.8,24 24,31.5 18.2,24', sh.u('cyan'), INK, 1.5),
-      G('24,20 27,24 24,28 21,24', WHITE, 'none', 0, {opacity: '0.82'}),
-      star4(37.5, 10.5, 4.6, 1.4, '#fff8c4', 'none'),
+      C(24, 24, 18.5, sh.u('goldBloom'), 'none', 0, {opacity: '0.74'}),
+      P('M7.5 13.2 H40.5 L38.8 39.8 H9.2 Z', sh.u('goldDeep'), INK, 1.8),
+      P('M6.5 11.5 H41.5 L40.5 22.5 H7.5 Z', sh.u('gold'), INK, 1.7),
+      G('24,17.2 30.2,24 24,31.8 17.8,24', sh.u('cyan'), INK, 1.4),
+      G('24,19.8 27.2,24 24,28.2 20.8,24', WHITE, 'none', 0, {opacity: '0.86'}),
+      star4(37.8, 10.2, 4.8, 1.2, '#fff8c4', 'none'),
     ],
   },
   patrol_car: {
     theme: 'emerald',
     draw: (sh) => [
-      // Underglow neon strip
-      E(24, 37.5, 16, 2.8, 'rgba(56,242,255,0.34)', 'none'),
-      R(8.5, 19, 31, 14, sh.u('bio'), INK, 4, 1.8),
-      P('M14.5 19 L17.5 11.5 H30.5 L33.5 19 Z', sh.u('cyan'), INK, 1.7),
-      P('M18.5 13 H26 L24 17.5 H17.5 Z', 'rgba(255,255,255,0.62)', 'none'),
-      // Emergency Vice lightbar (red + cyan)
-      R(20, 8.5, 4, 3, '#ff3366', INK, 0.8, 1.1),
-      R(24, 8.5, 4, 3, '#38f2ff', INK, 0.8, 1.1),
-      C(15.8, 34, 4.7, sh.u('metalDark'), '#d8ecf8', 1.6),
-      C(32.2, 34, 4.7, sh.u('metalDark'), '#d8ecf8', 1.6),
-      C(15.8, 34, 1.6, '#38f2ff', 'none'),
-      C(32.2, 34, 1.6, '#38f2ff', 'none'),
+      E(24, 38, 16.8, 2.6, 'rgba(56,242,255,0.38)', 'none'),
+      P('M7.8 20 L11 18.5 H37 L40.2 20 V33 H7.8 Z', sh.u('bio'), INK, 1.7),
+      P('M13.5 18.5 L17.2 11.2 H30.8 L34.5 18.5 Z', sh.u('cyan'), INK, 1.6),
+      P('M18 12.6 H26.2 L24 17.2 H17 Z', 'rgba(255,255,255,0.68)', 'none'),
+      R(19.5, 8.2, 4.5, 3, '#ff3366', INK, 0.6, 1.0),
+      R(24, 8.2, 4.5, 3, '#38f2ff', INK, 0.6, 1.0),
+      C(15.5, 34, 4.8, sh.u('obsidian'), '#d8ecf8', 1.5),
+      C(32.5, 34, 4.8, sh.u('obsidian'), '#d8ecf8', 1.5),
+      C(15.5, 34, 1.6, '#38f2ff', 'none'),
+      C(32.5, 34, 1.6, '#38f2ff', 'none'),
     ],
   },
 
   // =========================================================================
-  // 18 REGULAR ZOMBIES + MINI_RUSHER (3D Bio-Cyber Mutants)
+  // 18 REGULAR ZOMBIES + MINI_RUSHER (v2 Gritty Bio-Horror Realistic Skulls)
   // =========================================================================
   walker: {
     theme: 'zombie',
-    draw: (sh) => zombieBust3D(sh, {
-      hi: '#aef894', skin: '#68b862', shade: '#316a34', deep: '#142e18', rim: '#38f2ff',
+    draw: (sh) => bioBust3D(sh, {
+      hi: '#a6dc8e', skin: '#5a9456', shade: '#284f2c', deep: '#0f2014',
+      rim: '#38f2ff', eye: '#f4ff78', eyeGlow: 'rgba(244,255,120,0.48)',
+      collarFill: sh.u('trench'),
+      extras: [
+        // Cybernetic temple scar & exposed metal bolt
+        P('M16.5 16.5 L19.2 19.8 M30.2 18 L32.2 20.5', 'none', '#14241a', 1.2),
+      ],
     }),
   },
   hyena: {
     theme: 'zombie',
-    draw: (sh) => [
-      G('11.5,18.5 9.5,7.5 20.5,13.8', sh.u('copper'), INK, 1.7),
-      G('36.5,18.5 38.5,7.5 27.5,13.8', sh.u('copper'), INK, 1.7),
-      ...zombieBust3D(sh, {
-        hi: '#e8b684', skin: '#b87c4c', shade: '#6e4224', deep: '#301a0e',
-        rim: '#ffb347', eye: '#ff3852', eyeGlow: 'rgba(255,56,82,0.52)', r: 11.2, cy: 27,
-      }),
-    ],
+    draw: (sh) => {
+      const houndG = sh.lin('hyg', 0, 0, 1, 1, [[0, '#e6b27e'], [42, '#9e6238'], [82, '#4a2816'], [100, '#1e0e08']]);
+      return [
+        // Jagged swept predator ears
+        G('11.5,19.5 8,5.8 20.5,13.2', sh.u('copper'), INK, 1.6),
+        G('36.5,19.5 40,5.8 27.5,13.2', sh.u('copper'), INK, 1.6),
+        // Angular snarling cyber-hound skull & elongated snout
+        P('M12 19.5 L15.5 12.2 H32.5 L36 19.5 L32 30.5 L24 38.5 L16 30.5 Z', houndG, INK, 1.7),
+        // Chrome cyber-jaw hinge plating
+        P('M12.5 23 L16.2 29.8 L14 31.8 L10.8 25 Z M35.5 23 L31.8 29.8 L34 31.8 L37.2 25 Z', sh.u('titanium'), INK, 1.1),
+        // Slanted blazing crimson beast optics
+        E(18.5, 21.5, 3.6, 2.0, 'rgba(255,46,82,0.58)', 'none'),
+        E(29.5, 21.5, 3.6, 2.0, 'rgba(255,46,82,0.58)', 'none'),
+        G('15,19.5 21.8,21.8 19.8,23.6 15.8,21.8', '#ff3458', 'none'),
+        G('33,19.5 26.2,21.8 28.2,23.6 32.2,21.8', '#ff3458', 'none'),
+        // Snarling fangs
+        G('18,30.5 30,30.5 28.2,35.5 19.8,35.5', '#1a060b', INK, 1.2),
+        G('19.2,30.8 21.2,34.8 23,30.8 25,30.8 26.8,34.8 28.8,30.8', sh.u('ivory'), 'none'),
+      ];
+    },
   },
   heavy: {
     theme: 'zombie',
-    draw: (sh) => zombieBust3D(sh, {
-      hi: '#8ec492', skin: '#54825a', shade: '#2a4c30', deep: '#122416',
-      rim: '#ffb347', r: 14.2, cy: 26.5,
+    draw: (sh) => bioBust3D(sh, {
+      hi: '#88bc8c', skin: '#4c7652', shade: '#243f29', deep: '#0e1b12',
+      rim: '#ffb347', eye: '#ffbc42', eyeGlow: 'rgba(255,188,66,0.54)',
+      collarFill: sh.u('metalDark'),
+      wide: true, sx: 1.08, sy: 1.04, cy: 26,
       extras: [
-        R(11.5, 9.5, 25, 5.4, sh.u('metal'), INK, 2, 1.6),
-        R(19, 10.8, 10, 2.2, '#ffb347', 'none', 0.8),
+        // Heavy bolted steel brow plate + hazard amber visor strip
+        P('M10.2 15.5 L14.5 9.2 H33.5 L37.8 15.5 L35.5 19.5 H12.5 Z', sh.u('titanium'), INK, 1.6),
+        R(17.5, 11.8, 13, 2.4, '#ffb347', 'none', 0.6),
       ],
     }),
   },
   twohead: {
     theme: 'zombie',
     draw: (sh) => {
-      const h1 = sh.rad('th1', 35, 28, 70, [[0, '#aef496'], [45, '#68ae5c'], [100, '#224a26']]);
-      const h2 = sh.rad('th2', 35, 28, 70, [[0, '#bcf89e'], [45, '#76bc68'], [100, '#28542c']]);
+      const h1 = sh.lin('th1', 0, 0, 1, 1, [[0, '#a6ea8e'], [48, '#589a50'], [100, '#18361c']]);
+      const h2 = sh.lin('th2', 0, 0, 1, 1, [[0, '#b6f498'], [48, '#66aa5a'], [100, '#1e4222']]);
       return [
-        C(16.8, 25, 9.6, h1, INK, 1.8),
-        C(31.2, 25, 9.6, h2, INK, 1.8),
-        C(14.5, 23, 2.3, '#ffe858', INK, 1.1),
-        C(29, 23, 2.3, '#ffe858', INK, 1.1),
-        C(34.2, 23, 2.3, '#ffe858', INK, 1.1),
-        R(12.5, 29, 8.2, 3.2, '#240c14', INK, 1.1, 1.1),
-        R(27.2, 29, 8.2, 3.2, '#240c14', INK, 1.1, 1.1),
-        P('M34 17.5 A8 8 0 0 1 38 25', 'none', '#38f2ff', 1.1, {opacity: '0.68'}),
+        // Shared hulking mutated torso shoulders
+        P('M6.5 42.5 L11 33 H37 L41.5 42.5 Z', sh.u('obsidian'), INK, 1.5),
+        // Left angular bio-skull
+        P('M7.5 23 L10 14.5 L18 13 L23 18.5 L21.5 29 L15 34.5 L9.5 30.5 Z', h1, INK, 1.6),
+        // Right angular bio-skull
+        P('M25 18.5 L30 13 L38 14.5 L40.5 23 L38.5 30.5 L33 34.5 L26.5 29 Z', h2, INK, 1.6),
+        // Fierce slanted eyes on both skulls
+        G('10.2,21.5 15.2,22.8 14,24.4 10.8,23.4', '#ffe858', 'none'),
+        G('20.2,21.5 16.6,22.8 17.5,24.4 19.8,23.4', '#ffe858', 'none'),
+        G('27.8,21.5 31.4,22.8 30.5,24.4 28.2,23.4', '#38f2ff', 'none'),
+        G('37.8,21.5 32.8,22.8 34,24.4 37.2,23.4', '#38f2ff', 'none'),
+        // Twin snarling jaws
+        G('11,28 19.5,28 18.2,31.8 12.2,31.8', '#1a060c', INK, 1.0),
+        G('28.5,28 37,28 35.8,31.8 29.8,31.8', '#1a060c', INK, 1.0),
       ];
     },
   },
   crow: {
     theme: 'ice',
     draw: (sh) => [
-      P('M5.5 22 Q15 10.5 24 20 Q33 10.5 42.5 22 Q34 26.5 24 24.5 Q14 26.5 5.5 22 Z', sh.u('metalDark'), INK, 1.9),
-      P('M9 21 Q16 14 23 19.5', 'none', '#38f2ff', 1.1, {opacity: '0.65'}),
-      C(24, 23, 7.2, sh.u('metal'), INK, 1.7),
-      G('24,26 28.4,33.5 19.6,33.5', sh.u('gold'), INK, 1.5),
-      C(21.4, 21.5, 1.9, '#ff3366', 'none'),
-      C(26.6, 21.5, 1.9, '#ff3366', 'none'),
+      // Serrated carbon-fiber biomechanical swept wings
+      P('M4.5 21.5 L15.5 10.2 L24 19.2 L32.5 10.2 L43.5 21.5 L37.5 26.8 L30.5 23.5 L24 25.5 L17.5 23.5 L10.5 26.8 Z', sh.u('obsidian'), INK, 1.7),
+      P('M8.5 20.5 L15.8 13.5 L22.5 19.2 M39.5 20.5 L32.2 13.5 L25.5 19.2', 'none', '#38f2ff', 1.1, {opacity: '0.72'}),
+      // Angular skull-bird cranium + hooked gold-steel beak
+      G('24,14.5 30.8,21.2 28.5,29 24,31.5 19.5,29 17.2,21.2', sh.u('titanium'), INK, 1.6),
+      G('24,24.8 28.6,34.5 24,38.2 19.4,34.5', sh.u('gold'), INK, 1.4),
+      G('19.2,20.5 22.8,21.8 21.8,23.2 19.5,22.2', '#ff3366', 'none'),
+      G('28.8,20.5 25.2,21.8 26.2,23.2 28.5,22.2', '#ff3366', 'none'),
     ],
   },
   wasp: {
     theme: 'electric',
     draw: (sh) => [
-      E(13.5, 16.8, 8.5, 4.2, 'rgba(150,248,255,0.52)', '#38f2ff', 1.3, 'rotate(-28 13.5 16.8)'),
-      E(34.5, 16.8, 8.5, 4.2, 'rgba(150,248,255,0.52)', '#38f2ff', 1.3, 'rotate(28 34.5 16.8)'),
-      E(24, 27, 9.2, 12.2, sh.u('volt'), INK, 1.9),
-      R(15.8, 22.8, 16.4, 3.2, '#10141c', 'none', 0.6),
-      R(16.8, 29, 14.4, 3.2, '#10141c', 'none', 0.6),
-      G('20.8,38.2 27.2,38.2 24,44.5', sh.u('bio'), INK, 1.4),
+      // Razor veined translucent cyber-insect wings
+      G('22,19.5 7,8.5 5.8,17.2 16.5,23.2', 'rgba(130,248,255,0.44)', '#38f2ff', 1.3),
+      G('26,19.5 41,8.5 42.2,17.2 31.5,23.2', 'rgba(130,248,255,0.44)', '#38f2ff', 1.3),
+      // Segmented angular wasp carapace + compound optic head
+      G('24,11 32.5,20.5 30.5,34.5 24,41 17.5,34.5 15.5,20.5', sh.u('volt'), INK, 1.7),
+      R(16.2, 22.2, 15.6, 3.0, '#0a0e16', 'none', 0.4),
+      R(17.5, 28.2, 13, 3.0, '#0a0e16', 'none', 0.4),
+      G('18.5,16.5 22.8,18.2 21.2,20 18.2,18.4', '#ff3366', 'none'),
+      G('29.5,16.5 25.2,18.2 26.8,20 29.8,18.4', '#ff3366', 'none'),
+      G('21,38.5 27,38.5 24,45.2', sh.u('bio'), INK, 1.3),
     ],
   },
   basketball: {
     theme: 'fire',
     draw: (sh) => [
-      ...zombieBust3D(sh, {
-        hi: '#a8f28e', skin: '#64ae5c', shade: '#2d6230', deep: '#142e18',
-        rim: '#ffb347', r: 10.4, cy: 21.5,
+      ...bioBust3D(sh, {
+        hi: '#a2e48a', skin: '#589c52', shade: '#26522a', deep: '#0f2214',
+        rim: '#ffb347', eye: '#ff9638', eyeGlow: 'rgba(255,150,56,0.52)',
+        collarFill: sh.u('crimson'),
+        cx: 21, cy: 21.5, sx: 0.88, sy: 0.88,
       }),
-      C(34, 34, 7.8, sh.u('fire'), INK, 1.7),
-      L(26.8, 34, 41.2, 34, INK, 1.2),
-      L(34, 26.8, 34, 41.2, INK, 1.2),
-      C(31.8, 31.6, 2.0, 'rgba(255,255,255,0.42)', 'none'),
+      // Incendiary cyber-basketball orb
+      C(34.5, 34.5, 7.6, sh.u('fire'), INK, 1.6),
+      L(27.2, 34.5, 41.8, 34.5, INK, 1.2),
+      L(34.5, 27.2, 34.5, 41.8, INK, 1.2),
+      P('M29.8 29.2 Q34.5 34.5 29.8 39.8', 'none', INK, 1.1),
+      C(32.2, 31.8, 1.8, 'rgba(255,255,255,0.46)', 'none'),
     ],
   },
   tennis: {
     theme: 'emerald',
     draw: (sh) => [
-      ...zombieBust3D(sh, {
-        hi: '#aaf494', skin: '#68b464', shade: '#306636', deep: '#142e1a',
-        rim: '#2ef296', r: 10.4, cy: 22.5,
+      ...bioBust3D(sh, {
+        hi: '#a4e890', skin: '#5ca45a', shade: '#285830', deep: '#102416',
+        rim: '#2ef296', eye: '#78ffb8', eyeGlow: 'rgba(120,255,184,0.5)',
+        collarFill: sh.u('obsidian'),
+        cx: 21, cy: 22, sx: 0.88, sy: 0.88,
       }),
-      C(34, 33, 6.8, sh.u('bio'), INK, 1.7),
-      P('M29.8 29 Q34 33 29.8 37', 'none', WHITE, 1.4),
-      P('M38.2 29 Q34 33 38.2 37', 'none', WHITE, 1.4),
+      C(34.5, 33.8, 6.8, sh.u('bio'), INK, 1.6),
+      P('M30.2 29.6 Q34.5 33.8 30.2 38', 'none', WHITE, 1.3),
+      P('M38.8 29.6 Q34.5 33.8 38.8 38', 'none', WHITE, 1.3),
     ],
   },
   antenna: {
     theme: 'electric',
     draw: (sh) => [
-      C(24, 7.5, 6.5, sh.u('voltBloom'), 'none', 0, {opacity: '0.78'}),
-      L(24, 6.5, 24, 16.5, sh.u('chrome'), 2.4),
-      C(24, 7, 3.4, sh.u('volt'), INK, 1.3),
-      ...zombieBust3D(sh, {
-        hi: '#9ef2cc', skin: '#589c78', shade: '#265640', deep: '#102820',
-        rim: '#ffe84d', eye: '#38f2ff', eyeGlow: 'rgba(56,242,255,0.52)', r: 11, cy: 28,
+      C(24, 7.5, 6.8, sh.u('voltBloom'), 'none', 0, {opacity: '0.8'}),
+      L(24, 6.5, 24, 15.8, sh.u('chrome'), 2.3),
+      G('24,4 27.8,7.5 24,11 20.2,7.5', sh.u('volt'), INK, 1.2),
+      P('M16 9.5 Q18.5 7.5 16 5.5 M32 9.5 Q29.5 7.5 32 5.5', 'none', '#38f2ff', 1.2),
+      ...bioBust3D(sh, {
+        hi: '#92e8c4', skin: '#4c8e70', shade: '#1f4a38', deep: '#0c201a',
+        rim: '#ffe84d', eye: '#38f2ff', eyeGlow: 'rgba(56,242,255,0.58)',
+        collarFill: sh.u('metalDark'),
+        cy: 27.5, sx: 0.94, sy: 0.92,
       }),
     ],
   },
   shield: {
     theme: 'steel',
     draw: (sh) => [
-      ...zombieBust3D(sh, {
-        hi: '#9ce88c', skin: '#5ca058', shade: '#2a5a2c', deep: '#122a16',
-        rim: '#38f2ff', r: 9.8, cy: 19.5,
+      ...bioBust3D(sh, {
+        hi: '#94dc88', skin: '#508e50', shade: '#244e28', deep: '#0e2012',
+        rim: '#38f2ff', eye: '#ff5278', eyeGlow: 'rgba(255,82,120,0.5)',
+        cy: 19, sx: 0.84, sy: 0.82,
       }),
-      R(11.8, 23, 24.4, 18.2, sh.u('metal'), INK, 3.4, 1.9),
-      R(15.8, 26, 16.4, 5.2, sh.u('cyan'), INK, 1.5, 1.4),
-      P('M17.5 27.2 H24 L22 30 H17 Z', 'rgba(255,255,255,0.72)', 'none'),
+      // Heavy angular ballistic riot shield with glowing viewport
+      P('M10.5 22.8 H37.5 L35.8 41.8 H12.2 Z', sh.u('titanium'), INK, 1.8),
+      G('14.8,26 33.2,26 32,31.2 16,31.2', sh.u('cyan'), INK, 1.3),
+      P('M16.8 27.2 H24 L21.8 30.2 H16.6 Z', 'rgba(255,255,255,0.78)', 'none'),
+      L(14.5, 36.2, 33.5, 36.2, '#ffb347', 1.6),
     ],
   },
   armored: {
     theme: 'steel',
     draw: (sh) => [
-      R(10.8, 9.8, 26.4, 28.4, sh.u('metal'), INK, 7, 1.9),
-      R(15.8, 17.8, 16.4, 6.2, sh.u('fire'), INK, 2, 1.5),
-      R(14.8, 28, 18.4, 5.2, sh.u('chrome'), INK, 1.5, 1.4),
-      L(16, 13.5, 32, 13.5, 'rgba(255,255,255,0.42)', 1.3),
-      star4(36.2, 11.8, 4.2, 1.3, '#38f2ff', 'none'),
+      // Heavy juggernaut bolted titanium war-helm
+      P('M9.5 18.5 L14 9.2 H34 L38.5 18.5 L36.2 38.2 L24 41.5 L11.8 38.2 Z', sh.u('titanium'), INK, 1.8),
+      P('M13.5 12.5 H34.5 L35.8 18 H12.2 Z', sh.u('metalDark'), INK, 1.2),
+      // Cracked burning crimson optic slit
+      G('14.5,19.2 33.5,19.2 31.8,24.8 16.2,24.8', sh.u('fire'), INK, 1.4),
+      P('M21.5 19.5 L23.5 24.5', 'none', '#fff8c4', 1.2),
+      // Heavy respirator grill
+      P('M15 29 H33 L31.2 35.8 H16.8 Z', sh.u('chrome'), INK, 1.3),
+      L(19.5, 29.5, 19.5, 35.4, INK, 1.2),
+      L(24, 29.5, 24, 35.4, INK, 1.2),
+      L(28.5, 29.5, 28.5, 35.4, INK, 1.2),
+      star4(36.5, 11.5, 4.2, 1.1, '#38f2ff', 'none'),
     ],
   },
   bandage: {
     theme: 'emerald',
-    draw: (sh) => zombieBust3D(sh, {
-      hi: '#fffcf0', skin: '#dcd2b8', shade: '#9e9278', deep: '#4c4638',
-      rim: '#2ef296', eye: '#2ef296', eyeGlow: 'rgba(46,242,150,0.52)', r: 12, cy: 26,
+    draw: (sh) => bioBust3D(sh, {
+      hi: '#fcf6e8', skin: '#d2c6aa', shade: '#8e8268', deep: '#3c362a',
+      rim: '#2ef296', eye: '#2ef296', eyeGlow: 'rgba(46,242,150,0.58)',
+      collarFill: '#4a4336',
       extras: [
-        L(12.8, 21, 35.2, 24, '#8c8068', 1.6),
-        R(21.4, 8.8, 5.2, 9.2, sh.u('crimson'), INK, 1, 1.2),
-        R(19.4, 10.8, 9.2, 5.2, sh.u('crimson'), INK, 1, 1.2),
+        // Asymmetric stained medical wraps & glowing crimson bio-cross
+        P('M13.5 19.5 L34.5 22.8 M14.8 28.5 L33.2 26.2', 'none', '#746850', 1.6),
+        R(21.6, 8.8, 4.8, 8.8, sh.u('crimson'), INK, 0.8, 1.1),
+        R(19.6, 10.8, 8.8, 4.8, sh.u('crimson'), INK, 0.8, 1.1),
       ],
     }),
   },
   flame: {
     theme: 'fire',
     draw: (sh) => [
-      C(24, 18, 16, sh.u('fireBloom'), 'none', 0, {opacity: '0.68'}),
-      P('M11.5 22.5 C12.8 10.5 20 6.5 24 12 C28 5.5 35.2 10.5 36.5 22.5 Z', sh.u('fire'), INK, 1.7),
-      ...zombieBust3D(sh, {
-        hi: '#ff8a54', skin: '#c44224', shade: '#6e1c10', deep: '#300a08',
-        rim: '#ffe84d', eye: '#fff066', eyeGlow: 'rgba(255,240,102,0.58)', r: 11, cy: 28,
+      C(24, 17, 16.5, sh.u('fireBloom'), 'none', 0, {opacity: '0.72'}),
+      // Jagged incandescent flame crown
+      P('M11 22.5 L14.5 10.2 L19.2 15.5 L24 5.5 L28.8 15.5 L33.5 10.2 L37 22.5 Z', sh.u('fire'), INK, 1.6),
+      ...bioBust3D(sh, {
+        hi: '#ff8a50', skin: '#b8381e', shade: '#64180e', deep: '#280706',
+        rim: '#ffe84d', eye: '#fff478', eyeGlow: 'rgba(255,244,120,0.62)',
+        collarFill: '#2c0b0a',
+        cy: 27.5, sx: 0.94, sy: 0.92,
       }),
     ],
   },
   lizard: {
     theme: 'electric',
     draw: (sh) => {
-      const lizG = sh.rad('liz', 34, 28, 72, [[0, '#88ffd8'], [45, '#369a82'], [100, '#123e36']]);
+      const lizG = sh.lin('liz', 0, 0, 1, 1, [[0, '#88ffd8'], [42, '#2e8e78'], [82, '#103630'], [100, '#071c1a']]);
       return [
-        G('9.5,20 18,11.8 30,11.8 38.5,20 32.2,36.5 15.8,36.5', lizG, INK, 1.9),
-        C(18, 22.2, 3.0, sh.u('volt'), INK, 1.3),
-        C(30, 22.2, 3.0, sh.u('volt'), INK, 1.3),
-        G('26.2,6.5 19.8,16 25,16 21.8,23.5 29.2,14 24,14', sh.u('volt'), INK, 1.2),
+        // Swept armored bio-reptile head & dorsal spikes
+        G('10.5,14.5 14.5,7.2 19,12.5', sh.u('volt'), INK, 1.2),
+        G('37.5,14.5 33.5,7.2 29,12.5', sh.u('volt'), INK, 1.2),
+        G('8.5,20.5 16.8,11.5 31.2,11.5 39.5,20.5 32.5,37.8 24,41 15.5,37.8', lizG, INK, 1.8),
+        // Fierce vertical-slit volt reptile eyes
+        G('14.2,19.8 21.2,21.5 19.5,24.5 14.8,22.8', sh.u('volt'), INK, 1.1),
+        G('33.8,19.8 26.8,21.5 28.5,24.5 33.2,22.8', sh.u('volt'), INK, 1.1),
+        L(17.8, 20.8, 17.8, 23.6, INK, 1.2),
+        L(30.2, 20.8, 30.2, 23.6, INK, 1.2),
+        // Crackling forehead bio-bolt
+        G('26.4,6 19.6,15.8 25,15.8 21.6,23.8 29.4,13.8 24,13.8', sh.u('volt'), INK, 1.1),
       ];
     },
   },
   frostbeast: {
     theme: 'ice',
     draw: (sh) => [
-      C(24, 24, 16, sh.u('cyanBloom'), 'none', 0, {opacity: '0.52'}),
-      G('9.5,33.5 12.8,14.8 24,7.5 35.2,14.8 38.5,33.5 30,39.5 18,39.5', sh.u('ice'), INK, 1.9),
-      G('15.8,15.8 24,10.8 32.2,15.8 28.2,28.2 19.8,28.2', '#e0fcff', INK, 1.3),
-      C(19, 25, 2.5, '#0a2238', '#38f2ff', 0.9),
-      C(29, 25, 2.5, '#0a2238', '#38f2ff', 0.9),
+      C(24, 24, 16.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.54'}),
+      // Jagged crystalline ice-golem silhouette
+      G('8.2,34.5 11.8,14 24,6.2 36.2,14 39.8,34.5 30.8,41 17.2,41', sh.u('ice'), INK, 1.8),
+      G('15,15.5 24,9.8 33,15.5 28.8,28.5 19.2,28.5', '#e4fdff', INK, 1.2),
+      G('15.8,22.8 21.8,24.4 20.5,26.8 16.4,25.2', '#061a2e', '#38f2ff', 0.9),
+      G('32.2,22.8 26.2,24.4 27.5,26.8 31.6,25.2', '#061a2e', '#38f2ff', 0.9),
+      C(18.8, 24.8, 1.0, '#78f8ff', 'none'),
+      C(29.2, 24.8, 1.0, '#78f8ff', 'none'),
+      L(16.5, 34, 31.5, 34, '#083258', 1.6),
     ],
   },
   berserker: {
     theme: 'crimson',
     draw: (sh) => [
-      ...zombieBust3D(sh, {
-        hi: '#f28a86', skin: '#b44848', shade: '#661c22', deep: '#2c0a10',
-        rim: '#ff3366', eye: '#ff3366', eyeGlow: 'rgba(255,51,102,0.58)', r: 10.8, cy: 21.5,
+      ...bioBust3D(sh, {
+        hi: '#ee8280', skin: '#aa3e42', shade: '#5c1820', deep: '#24070c',
+        rim: '#ff3366', eye: '#ff3868', eyeGlow: 'rgba(255,56,104,0.64)',
+        collarFill: '#2a0810',
+        cy: 20.5, sx: 0.92, sy: 0.86,
       }),
-      R(7.5, 31, 33, 7.2, sh.u('chrome'), INK, 2, 1.7),
-      R(7.5, 31, 10.5, 7.2, sh.u('crimson'), INK, 2, 1.5),
+      // Blood-stained heavy cyber-cleaver blade across foreground
+      P('M6.8 31.2 H36.5 L41.5 34.8 L36.5 38.8 H6.8 Z', sh.u('chrome'), INK, 1.6),
+      R(6.8, 31.2, 10.5, 7.6, sh.u('crimson'), INK, 1.2, 1.4),
+      L(19.5, 33.2, 36, 33.2, WHITE, 1.0, {opacity: '0.72'}),
     ],
   },
   splitter: {
     theme: 'energy',
     draw: (sh) => {
-      const sp1 = sh.rad('sp1', 34, 28, 70, [[0, '#e6b8ff'], [45, '#9658d8'], [100, '#361262']]);
-      const sp2 = sh.rad('sp2', 34, 28, 70, [[0, '#f2ccff'], [45, '#b26ef0'], [100, '#441678']]);
-      const sp3 = sh.rad('sp3', 34, 28, 70, [[0, '#c8ffd0'], [45, '#58d868'], [100, '#185424']]);
+      const sp1 = sh.lin('sp1', 0, 0, 1, 1, [[0, '#e6b8ff'], [48, '#8c4ed0'], [100, '#2e0e56']]);
+      const sp2 = sh.lin('sp2', 0, 0, 1, 1, [[0, '#f4ceff'], [48, '#a864ea'], [100, '#3c126c']]);
+      const sp3 = sh.lin('sp3', 0, 0, 1, 1, [[0, '#c8ffd4'], [48, '#4ec862'], [100, '#144820']]);
       return [
-        C(15.8, 22, 8.6, sp1, INK, 1.8),
-        C(32.2, 26, 8.6, sp2, INK, 1.8),
-        C(22, 34.2, 6.6, sp3, INK, 1.6),
-        C(14.8, 21, 2.1, '#fff478', 'none'),
-        C(32.2, 25, 2.1, '#fff478', 'none'),
+        // 3 angular dividing bio-skulls
+        G('9,21 14,12.5 22,14.5 23.5,24 18,30.5 10.5,28', sp1, INK, 1.6),
+        G('24.5,23.5 31,16.5 39,19.5 40,29 34,35 26,31.5', sp2, INK, 1.6),
+        G('16,33 21.5,27 28,29.5 28.5,37.5 22.5,41.5 16.5,38.5', sp3, INK, 1.5),
+        G('12.5,20 17.5,21.2 16.2,22.8 13,21.8', '#fff478', 'none'),
+        G('29.2,24 34.5,25.2 33.2,26.8 29.8,25.8', '#fff478', 'none'),
+        G('20,33.5 24.5,34.5 23.5,36 20.5,35', '#38f2ff', 'none'),
       ];
     },
   },
   burrower: {
     theme: 'physical',
     draw: (sh) => [
-      E(24, 36.2, 16.4, 5.2, '#4a321e', INK, 1.7),
-      P('M13.5 35.5 C13.5 15.5 18 9.5 24 9.5 C30 9.5 34.5 15.5 34.5 35.5 Z', sh.u('copper'), INK, 1.9),
-      C(24, 21, 5.8, '#260a0e', INK, 1.5),
-      star4(24, 21, 4.5, 1.6, sh.u('ivory'), 'none'),
+      // Fractured asphalt rubble rim
+      G('6,37.5 12.5,32 24,33.5 35.5,32 42,37.5 36.5,41.5 11.5,41.5', '#3a2618', INK, 1.6),
+      // Segmented chitin subterranean maw emerging upward
+      P('M12.5 36 L14.5 16.5 L20 9.5 H28 L33.5 16.5 L35.5 36 Z', sh.u('copper'), INK, 1.8),
+      L(14.5, 29.5, 33.5, 29.5, '#2e160a', 1.4),
+      C(24, 20.8, 6.2, '#1e060a', INK, 1.4),
+      star4(24, 20.8, 5.2, 1.5, sh.u('ivory'), 'none'),
     ],
   },
   mini_rusher: {
     theme: 'zombie',
-    draw: (sh) => zombieBust3D(sh, {
-      hi: '#d4ff96', skin: '#86d658', shade: '#407c28', deep: '#1a3812',
-      rim: '#ff3366', eye: '#ff3858', eyeGlow: 'rgba(255,56,88,0.52)', r: 8.6, cy: 27,
+    draw: (sh) => bioBust3D(sh, {
+      hi: '#ceff90', skin: '#78cc50', shade: '#366e22', deep: '#14300e',
+      rim: '#ff3366', eye: '#ff3458', eyeGlow: 'rgba(255,52,88,0.58)',
+      collarFill: '#182418',
+      cx: 26, cy: 26.5, sx: 0.78, sy: 0.78,
       extras: [
-        L(7, 22, 13, 24, '#38f2ff', 1.4),
-        L(7, 29, 13, 28, '#38f2ff', 1.4),
+        // High-speed neon motion streaks
+        L(6, 20, 14.5, 22.5, '#38f2ff', 1.6),
+        L(5.5, 26.5, 13.5, 27.2, '#ff3366', 1.5),
+        L(7.5, 32.5, 14.5, 31.8, '#38f2ff', 1.4),
       ],
     }),
   },
 
   // =========================================================================
-  // 11 ICONIC BOSSES (3D Threat Portraits with Rim Lighting & Glow Cores)
+  // 11 ICONIC BOSSES (v2 Terrifying AAA Raid Colossi with Angular Threat)
   // =========================================================================
   boss_corpse_ball: {
     theme: 'boss',
     draw: (sh) => {
-      const cb = sh.rad('cb', 34, 28, 72, [[0, '#b4c892'], [48, '#6e8256'], [100, '#26301c']]);
+      const cb = sh.lin('cb', 0, 0, 1, 1, [[0, '#a6be84'], [46, '#50663c'], [100, '#162010']]);
       return [
-        C(24, 25, 17.5, sh.u('crimsonBloom'), 'none', 0, {opacity: '0.48'}),
-        C(24, 25, 15.6, cb, INK, 2.0),
-        C(16.8, 20, 5.4, '#92a872', INK, 1.4),
-        C(31.2, 21, 5.4, '#809662', INK, 1.4),
-        C(24, 30.2, 5.8, '#667a4e', INK, 1.4),
-        C(16.8, 19, 2.2, '#ff3366', 'none'),
-        C(31.2, 20, 2.2, '#ff3366', 'none'),
-        C(24, 29.2, 2.4, '#ffe852', 'none'),
+        C(24, 25, 18.5, sh.u('crimsonBloom'), 'none', 0, {opacity: '0.58'}),
+        // Jagged armored biomechanical bone-steel sphere with protruding iron ribs
+        G('24,6.5 34.5,11 41.5,20.5 39.5,33.5 31,41.5 17,41.5 8.5,33.5 6.5,20.5 13.5,11', cb, INK, 1.9),
+        // Corroded iron rib-bands binding the amalgamated skulls
+        P('M9.5 24 H38.5 M24 8.5 V39.5', 'none', '#1c2632', 2.2),
+        // Three sharp angular snarling skull reliefs
+        G('10.5,18 15.8,12.5 21.8,17.2 19.6,23.8 12.6,23.8', sh.u('bone'), INK, 1.3),
+        G('26.2,17.2 32.2,12.5 37.5,18 35.4,23.8 28.4,23.8', sh.u('bone'), INK, 1.3),
+        G('18,28.5 24,23.5 30,28.5 28.2,37.2 19.8,37.2', sh.u('bone'), INK, 1.3),
+        G('13,18.2 18.8,19.8 17.5,21.5 13.6,20.2', '#ff3366', 'none'),
+        G('35,18.2 29.2,19.8 30.5,21.5 34.4,20.2', '#ff3366', 'none'),
+        G('20.5,29.5 27.5,29.5 26.2,31.8 21.8,31.8', '#ffe852', 'none'),
+        G('21,34 27,34 26,36.2 22,36.2', '#1c050a', 'none'),
       ];
     },
   },
   boss_glutton: {
     theme: 'boss',
     draw: (sh) => {
-      const gl = sh.rad('gl', 35, 28, 70, [[0, '#cc8ca0'], [48, '#8a4c5e'], [100, '#361420']]);
+      const gl = sh.lin('gl', 0, 0, 1, 1, [[0, '#c88098'], [45, '#7e3c52'], [100, '#2a0c18']]);
       return [
-        C(24, 25, 15.4, gl, INK, 2.0),
-        C(17.8, 16.8, 2.8, '#ffe852', INK, 1.2),
-        C(30.2, 16.8, 2.8, '#ffe852', INK, 1.2),
-        P('M11.5 25.8 Q24 41.8 36.5 25.8 Z', '#280610', INK, 1.8),
-        G('14.8,26.8 18,32.5 21,26.8 24,33.5 27,26.8 30,32.5 33.2,26.8', sh.u('ivory'), 'none'),
+        C(24, 25, 17.5, sh.u('crimsonBloom'), 'none', 0, {opacity: '0.46'}),
+        // Hulking scarred bio-horror cranium split by giant fanged maw
+        P('M9 22 L13.5 10.5 H34.5 L39 22 L36.5 37.5 L24 42.5 L11.5 37.5 Z', gl, INK, 1.9),
+        // Deep sunken glowing yellow predator slits
+        G('13.5,15.5 21.2,17.8 19.5,19.8 14.2,18', '#ffe852', INK, 0.9),
+        G('34.5,15.5 26.8,17.8 28.5,19.8 33.8,18', '#ffe852', INK, 0.9),
+        // Enormous gaping maw with double serrated fangs
+        P('M11 24.8 L24 23.2 L37 24.8 L34.2 36.8 L24 40.2 L13.8 36.8 Z', '#1e040c', INK, 1.7),
+        G('13.5,25.2 16.8,31.5 19.8,25.2 24,33 28.2,25.2 31.2,31.5 34.5,25.2', sh.u('ivory'), 'none'),
+        G('16.5,36.2 20,31.5 24,37.8 28,31.5 31.5,36.2', sh.u('bone'), 'none'),
       ];
     },
   },
   boss_abyssal: {
     theme: 'ice',
     draw: (sh) => {
-      const ab = sh.rad('ab', 34, 26, 72, [[0, '#5ef2ff'], [45, '#186c8e'], [100, '#072236']]);
+      const ab = sh.lin('ab', 0, 0, 1, 1, [[0, '#62f2ff'], [42, '#146286'], [100, '#051c30']]);
       return [
-        C(24, 22, 16.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.52'}),
-        P('M9.5 38.5 Q12 28 18 30 M38.5 38.5 Q36 28 30 30 M15.5 40.5 Q24 32 32.5 40.5', 'none', '#28c4dc', 3.4),
-        C(24, 21, 13.2, ab, INK, 2.0),
-        C(17.8, 19, 3.4, '#78ffe4', INK, 1.3),
-        C(30.2, 19, 3.4, '#78ffe4', INK, 1.3),
-        R(17.8, 26, 12.4, 4.2, '#081c2c', INK, 1.5, 1.3),
+        C(24, 22, 17.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.58'}),
+        // Whipping razor abyssal cyber-tentacles
+        P('M6.5 40.5 L11.5 27.5 L17 31 M41.5 40.5 L36.5 27.5 L31 31 M13.5 43 L24 32.5 L34.5 43', 'none', '#28d6f0', 2.8),
+        // Jagged glacial-chitin crown fins
+        G('11.5,18 6.5,10 16.5,12.5', sh.u('ice'), INK, 1.3),
+        G('36.5,18 41.5,10 31.5,12.5', sh.u('ice'), INK, 1.3),
+        // Faceted eldritch kraken-skull mantle
+        P('M10.5 21.5 L14.5 8.5 L24 5.2 L33.5 8.5 L37.5 21.5 L32 32.5 L24 35.8 L16 32.5 Z', ab, INK, 1.9),
+        // Angular bioluminescent triple-slit predator optics
+        G('14.2,17.8 22,20.2 20,23 14.8,20.8', '#8effea', INK, 1.0),
+        G('33.8,17.8 26,20.2 28,23 33.2,20.8', '#8effea', INK, 1.0),
+        G('24,11.5 26.2,15.5 24,18 21.8,15.5', '#e4feff', 'none'),
+        // Serrated vertical abyssal mandible
+        G('17.5,26.5 30.5,26.5 28.2,32.5 19.8,32.5', '#051424', INK, 1.2),
+        G('19.2,26.8 21.4,31 24,26.8 26.6,31 28.8,26.8', '#a8fbff', 'none'),
       ];
     },
   },
   boss_troll: {
     theme: 'emerald',
-    draw: (sh) => zombieBust3D(sh, {
-      hi: '#88f2a2', skin: '#429658', shade: '#1e5832', deep: '#0c2618',
-      rim: '#ffb347', eye: '#ff3366', eyeGlow: 'rgba(255,51,102,0.55)', r: 13.6, cy: 26,
+    draw: (sh) => bioBust3D(sh, {
+      hi: '#84ea9e', skin: '#3c8a52', shade: '#1a4c2a', deep: '#0a1e12',
+      rim: '#ffb347', eye: '#ff3366', eyeGlow: 'rgba(255,51,102,0.62)',
+      collarFill: sh.u('obsidian'),
+      wide: true, sx: 1.08, sy: 1.04, cy: 25.5,
       extras: [
-        G('13.8,32.5 10.5,23.5 18.2,31.2', sh.u('ivory'), INK, 1.4),
-        G('34.2,32.5 37.5,23.5 29.8,31.2', sh.u('ivory'), INK, 1.4),
+        // Massive curved bone war-tusks & iron brow-horns
+        G('13.5,34 8.5,21.5 17.8,31.5', sh.u('ivory'), INK, 1.4),
+        G('34.5,34 39.5,21.5 30.2,31.5', sh.u('ivory'), INK, 1.4),
+        G('12.5,14.5 7.5,7.5 16.5,11.2', sh.u('bone'), INK, 1.3),
+        G('35.5,14.5 40.5,7.5 31.5,11.2', sh.u('bone'), INK, 1.3),
       ],
     }),
   },
   boss_harvester: {
     theme: 'steel',
     draw: (sh) => [
-      R(10.8, 9.8, 26.4, 16.4, sh.u('metal'), INK, 4, 1.9),
-      R(15.8, 14.8, 16.4, 5.2, sh.u('crimson'), INK, 2, 1.4),
-      G('11.8,26 36.2,26 24,42.5', sh.u('chrome'), INK, 1.9),
-      L(15.8, 30.2, 32.2, 30.2, INK, 1.6),
-      L(18.8, 35.2, 29.2, 35.2, INK, 1.6),
+      // Heavy angular cyber-reaper chassis
+      P('M9.5 14 L14.5 8.5 H33.5 L38.5 14 L36.8 26.5 H11.2 Z', sh.u('titanium'), INK, 1.8),
+      // Blazing crimson laser visor slit
+      G('14.2,14.8 33.8,14.8 31.8,20.4 16.2,20.4', sh.u('crimson'), INK, 1.4),
+      L(17.5, 17.5, 30.5, 17.5, '#ffd4e0', 1.1),
+      // Serrated industrial rotary shredder maw
+      G('10.5,26.5 37.5,26.5 32.5,34.5 24,43.5 15.5,34.5', sh.u('chrome'), INK, 1.8),
+      L(14.5, 30.5, 33.5, 30.5, INK, 1.5),
+      L(17.8, 35.5, 30.2, 35.5, INK, 1.5),
+      L(24, 27, 24, 42, '#ff3366', 1.2, {opacity: '0.78'}),
     ],
   },
   boss_elem_breaker: {
     theme: 'energy',
     draw: (sh) => [
-      C(24, 24, 17, sh.u('energyBloom'), 'none', 0, {opacity: '0.6'}),
-      G('24,5.5 40.5,18 34.5,39.5 13.5,39.5 7.5,18', '#2a1444', INK, 2.0),
-      G('24,11.5 34.5,20 30.2,34.5 17.8,34.5 13.5,20', sh.u('energy'), INK, 1.5),
-      C(24, 24, 5.4, WHITE, INK, 1.5),
-      L(12.5, 12.5, 35.5, 35.5, '#ff3366', 2.8),
+      C(24, 24, 17.5, sh.u('energyBloom'), 'none', 0, {opacity: '0.64'}),
+      G('24,4.8 41.2,17.8 34.8,40.2 13.2,40.2 6.8,17.8', '#220e3c', INK, 1.9),
+      G('24,10.8 35.2,19.8 30.6,35 17.4,35 12.8,19.8', sh.u('energy'), INK, 1.4),
+      G('24,18.2 29.8,24 24,29.8 18.2,24', WHITE, INK, 1.4),
+      L(11.5, 11.5, 36.5, 36.5, '#ff3366', 2.8),
     ],
   },
   boss_flame_overlord: {
     theme: 'fire',
     draw: (sh) => {
-      const fl = sh.rad('fl', 36, 28, 72, [[0, '#ff8848'], [45, '#b82414'], [100, '#44080a']]);
+      const fl = sh.lin('fl', 0, 0, 1, 1, [[0, '#ff8844'], [45, '#b22012'], [100, '#3c0608']]);
       return [
-        C(24, 22, 17.5, sh.u('fireBloom'), 'none', 0, {opacity: '0.68'}),
-        G('11.8,18.2 9.5,5.5 19,14 24,4.5 29,14 38.5,5.5 36.2,18.2', sh.u('gold'), INK, 1.8),
-        C(24, 27, 13.8, fl, INK, 2.0),
-        G('15.8,24 22.2,26.2 18,29.5', '#fff478', 'none'),
-        G('32.2,24 25.8,26.2 30,29.5', '#fff478', 'none'),
-        R(16.8, 32, 14.4, 4.6, sh.u('gold'), INK, 1.5, 1.4),
+        C(24, 22, 18, sh.u('fireBloom'), 'none', 0, {opacity: '0.72'}),
+        // Jagged infernal obsidian-gold horned crown
+        G('11.2,18.5 7.8,4.8 18.8,13.5 24,3.8 29.2,13.5 40.2,4.8 36.8,18.5', sh.u('gold'), INK, 1.7),
+        // Angular volcanic demon-mech skull
+        P('M10.5 23 L14.5 15.2 H33.5 L37.5 23 L33.5 36.8 L24 41.5 L14.5 36.8 Z', fl, INK, 1.9),
+        // Glowing magma cracks
+        P('M18 16.5 L20.5 21 M30 16.5 L27.5 21', 'none', '#fff278', 1.2),
+        G('14.8,23.5 22.5,25.8 18,29.5', '#fff478', 'none'),
+        G('33.2,23.5 25.5,25.8 30,29.5', '#fff478', 'none'),
+        G('16.5,32.2 31.5,32.2 29.5,36.8 18.5,36.8', sh.u('gold'), INK, 1.3),
       ];
     },
   },
   boss_storm_vanguard: {
     theme: 'electric',
     draw: (sh) => [
-      C(24, 24, 17, sh.u('voltBloom'), 'none', 0, {opacity: '0.62'}),
-      P('M7.5 13.8 L20 22 L11.8 36.5 L24 30 L36.2 36.5 L28 22 L40.5 13.8 L24 16.8 Z', sh.u('cyan'), INK, 1.9),
-      C(24, 24, 7.6, sh.u('volt'), INK, 1.8),
-      C(24, 24, 3.2, WHITE, 'none'),
+      C(24, 24, 17.5, sh.u('voltBloom'), 'none', 0, {opacity: '0.66'}),
+      // Razor-swept supersonic storm-valkyrie winged crest
+      P('M6.5 13.2 L19.8 21.8 L11 37.2 L24 30.2 L37 37.2 L28.2 21.8 L41.5 13.2 L24 16.2 Z', sh.u('cyan'), INK, 1.8),
+      G('24,15.5 31.8,24 24,32.5 16.2,24', sh.u('volt'), INK, 1.6),
+      G('24,20 27.5,24 24,28 20.5,24', WHITE, 'none'),
     ],
   },
   boss_warden: {
     theme: 'steel',
     draw: (sh) => [
-      R(8.8, 9.8, 30.4, 30.4, sh.u('metalDark'), INK, 5, 2.0),
-      R(13.8, 14.8, 20.4, 20.4, sh.u('metal'), INK, 3, 1.7),
-      R(16.8, 19.8, 14.4, 5.2, sh.u('cyan'), INK, 2, 1.4),
-      R(16.8, 28, 14.4, 4.2, sh.u('gold'), INK, 1.1, 1.3),
+      // Heavy fortress riot-colossus obsidian helm
+      P('M8.5 15 L14 8.5 H34 L39.5 15 L38 38.5 L24 42 L10 38.5 Z', sh.u('obsidian'), INK, 1.9),
+      P('M13.5 14 H34.5 L33.5 34.5 H14.5 Z', sh.u('titanium'), INK, 1.5),
+      G('16.2,19.2 31.8,19.2 30.5,24.8 17.5,24.8', sh.u('cyan'), INK, 1.4),
+      L(18.5, 21.5, 29.5, 21.5, WHITE, 1.0, {opacity: '0.78'}),
+      R(16.5, 28.2, 15, 4.4, sh.u('gold'), INK, 0.9, 1.3),
     ],
   },
   boss_chaos_maker: {
     theme: 'supreme',
     draw: (sh) => [
-      C(24, 24, 17.5, sh.u('energyBloom'), 'none', 0, {opacity: '0.66'}),
-      C(24, 24, 16, '#220a38', '#ff3366', 2.0),
-      G('24,5.5 28.2,14.8 38.5,10.8 33.2,21 42.5,26 32.2,30 35.2,40.5 24,34.2 12.8,40.5 15.8,30 5.5,26 14.8,21 9.5,10.8 19.8,14.8', sh.u('energy'), INK, 1.7),
-      C(24, 24, 6.4, sh.u('gold'), INK, 1.6),
-      C(24, 24, 2.8, '#ff2454', 'none'),
+      C(24, 24, 18, sh.u('energyBloom'), 'none', 0, {opacity: '0.7'}),
+      C(24, 24, 16.2, '#1e0834', '#ff3366', 1.9),
+      G('24,4.8 28.2,14.5 39,10.2 33.4,20.8 43,26 32.4,30 35.5,41 24,34.4 12.5,41 15.6,30 5,26 14.6,20.8 9,10.2 19.8,14.5', sh.u('energy'), INK, 1.6),
+      G('24,17 30.8,24 24,31 17.2,24', sh.u('gold'), INK, 1.5),
+      C(24, 24, 2.8, '#ff2050', 'none'),
     ],
   },
   boss_wasp_queen: {
     theme: 'boss',
     draw: (sh) => [
-      E(11.8, 15.8, 9.2, 4.6, 'rgba(255,204,234,0.58)', '#ff6699', 1.4, 'rotate(-30 11.8 15.8)'),
-      E(36.2, 15.8, 9.2, 4.6, 'rgba(255,204,234,0.58)', '#ff6699', 1.4, 'rotate(30 36.2 15.8)'),
-      G('17.5,12 20.8,5.5 24,10.8 27.2,5.5 30.5,12', sh.u('gold'), INK, 1.4),
-      E(24, 27, 10.6, 13.2, sh.u('crimson'), INK, 1.9),
-      R(14.8, 22.8, 18.4, 3.6, '#140812', 'none', 0.6),
-      R(15.8, 29, 16.4, 3.6, '#140812', 'none', 0.6),
-      G('19.8,39.2 28.2,39.2 24,45.2', sh.u('volt'), INK, 1.5),
+      G('22,19 5.5,7.8 4.8,17.2 16.5,23.5', 'rgba(255,196,232,0.56)', '#ff5c94', 1.4),
+      G('26,19 42.5,7.8 43.2,17.2 31.5,23.5', 'rgba(255,196,232,0.56)', '#ff5c94', 1.4),
+      G('16.8,12 20.5,4.8 24,10.5 27.5,4.8 31.2,12', sh.u('gold'), INK, 1.4),
+      G('24,11.5 34.5,21.5 32.5,35.5 24,42 15.5,35.5 13.5,21.5', sh.u('crimson'), INK, 1.8),
+      R(15, 22.8, 18, 3.4, '#140610', 'none', 0.4),
+      R(16.2, 29, 15.6, 3.4, '#140610', 'none', 0.4),
+      G('19.5,39.2 28.5,39.2 24,45.5', sh.u('volt'), INK, 1.4),
     ],
   },
 };
@@ -1293,8 +1481,8 @@ function fallback(id) {
   return {
     theme: 'gold',
     draw: (sh) => [
-      G(`24,${inset} ${48 - inset},24 24,${48 - inset} ${inset},24`, sh.u('gold'), INK, 1.9),
-      C(24, 24, 3 + (n % 3), WHITE, INK, 1.3),
+      G(`24,${inset} ${48 - inset},24 24,${48 - inset} ${inset},24`, sh.u('gold'), INK, 1.8),
+      C(24, 24, 3 + (n % 3), WHITE, INK, 1.2),
     ],
   };
 }
@@ -1401,20 +1589,20 @@ export function catalogIcon(doc, id, size = 44) {
   const defs = svgElement(doc, 'defs');
   // Core 3D Tactical Frame Gradients (scoped uniquely to this icon ID + instance)
   appendGradientDef(doc, defs, gid('bg'), {
-    type: 'radial', cx: 32, cy: 22, r: 84,
-    stops: [[0, theme.top], [56, theme.mid], [100, theme.bot]],
+    type: 'radial', cx: 30, cy: 20, r: 86,
+    stops: [[0, theme.top], [54, theme.mid], [100, theme.bot]],
   });
   appendGradientDef(doc, defs, gid('rim'), {
     type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, theme.hi], [38, theme.border], [72, '#1d2d46'], [100, theme.rim2]],
+    stops: [[0, theme.hi], [34, theme.border], [68, '#1a2a42'], [100, theme.rim2]],
   });
   appendGradientDef(doc, defs, gid('sheen'), {
-    type: 'linear', x1: 0, y1: 0, x2: 0.4, y2: 1,
-    stops: [[0, 'rgba(255,255,255,0.22)'], [55, 'rgba(56,242,255,0.06)'], [100, 'rgba(255,255,255,0)']],
+    type: 'linear', x1: 0, y1: 0, x2: 0.55, y2: 1,
+    stops: [[0, 'rgba(255,255,255,0.24)'], [44, 'rgba(56,242,255,0.06)'], [100, 'rgba(255,255,255,0)']],
   });
   appendGradientDef(doc, defs, gid('floor'), {
     type: 'radial', cx: 50, cy: 50, r: 50,
-    stops: [[0, 'rgba(3,6,14,0.72)'], [70, 'rgba(3,6,14,0.28)'], [100, 'rgba(3,6,14,0)']],
+    stops: [[0, 'rgba(3,6,14,0.78)'], [68, 'rgba(3,6,14,0.3)'], [100, 'rgba(3,6,14,0)']],
   });
 
   for (const preset of usedPresets) {
@@ -1427,31 +1615,38 @@ export function catalogIcon(doc, id, size = 44) {
 
   // 1. Chamfered Deep Obsidian Outer Housing
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M8.5 1 H39.5 L47 8.5 V39.5 L39.5 47 H8.5 L1 39.5 V8.5 Z',
-    fill: '#040710',
+    d: 'M8.5 0.8 H39.5 L47.2 8.5 V39.5 L39.5 47.2 H8.5 L0.8 39.5 V8.5 Z',
+    fill: '#03060e',
   }));
-  // 2. Recessed 3D-Lit Atmospheric Well + Metallic Bevel Border
+  // 2. Recessed 3D-Lit Atmospheric Chamber + Metallic Bevel Border
   svg.appendChild(svgElement(doc, 'path', {
     d: 'M9.2 2.2 H38.8 L45.8 9.2 V38.8 L38.8 45.8 H9.2 L2.2 38.8 V9.2 Z',
     fill: `url(#${gid('bg')})`,
     stroke: `url(#${gid('rim')})`,
-    'stroke-width': '1.7',
+    'stroke-width': '1.75',
   }));
-  // 3. Subtle Cyber Corner Crosshair Brackets + Top Bevel Glint
+  // 3. Sharp Inner Specular Rim + Cyber Corner Reticles + Diagonal Glass Glint
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M6 12 V8.5 L8.5 6 H12 M36 6 H39.5 L42 8.5 V12 M42 36 V39.5 L39.5 42 H36 M12 42 H8.5 L6 39.5 V36',
+    d: 'M10 3.6 H38 M3.6 10 V18',
+    fill: 'none',
+    stroke: '#ffffff',
+    'stroke-width': '0.75',
+    opacity: '0.32',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M6 12 V8.4 L8.4 6 H12 M36 6 H39.6 L42 8.4 V12 M42 36 V39.6 L39.6 42 H36 M12 42 H8.4 L6 39.6 V36',
     fill: 'none',
     stroke: theme.accent,
-    'stroke-width': '0.9',
-    opacity: '0.42',
+    'stroke-width': '0.95',
+    opacity: '0.48',
   }));
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M9.8 3.2 H38.2 L44.6 9.6 V16 Q24 21.5 3.4 16 V9.6 Z',
+    d: 'M9.8 3.2 H38.2 L44.6 9.6 V15.5 L3.4 20.5 V9.6 Z',
     fill: `url(#${gid('sheen')})`,
   }));
   // 4. Grounded 3D Ambient Occlusion Floor Shadow
   svg.appendChild(svgElement(doc, 'ellipse', {
-    cx: '24', cy: '40.5', rx: '14.5', ry: '3.6',
+    cx: '24', cy: '41', rx: '14.5', ry: '3.4',
     fill: `url(#${gid('floor')})`,
   }));
 
@@ -1533,251 +1728,656 @@ export function currencyIcon(doc, currencyId, size = 15) {
 }
 
 // =========================================================================
-// VICE-NOIR × CYBERPUNK 2077 3D STAGE DIORAMA BANNER
+// v2 VICE-NOIR × CYBERPUNK 2077 2.5D ELEVATED RAMPART LOBBY DIORAMA (20 BIOMES)
 // =========================================================================
-const DIORAMA_BIOMES = [
-  {skyTop: '#0b0a22', skyMid: '#3a1638', skyBot: '#c44a32', sun: '#ffb347', neon: '#38f2ff', neon2: '#ff3366', beam: 'rgba(56, 242, 255, 0.16)', road: '#13192a'},
-  {skyTop: '#07141c', skyMid: '#0e323c', skyBot: '#1c685a', sun: '#54ffb0', neon: '#2ef296', neon2: '#38f2ff', beam: 'rgba(46, 242, 150, 0.16)', road: '#101d22'},
-  {skyTop: '#070f24', skyMid: '#102a52', skyBot: '#1e5888', sun: '#7cf6ff', neon: '#38f2ff', neon2: '#ffb347', beam: 'rgba(56, 242, 255, 0.18)', road: '#111b2e'},
-  {skyTop: '#160618', skyMid: '#4c0d28', skyBot: '#a81c3a', sun: '#ff5278', neon: '#ff3366', neon2: '#ffb347', beam: 'rgba(255, 51, 102, 0.2)', road: '#1d1222'},
-  {skyTop: '#0c0824', skyMid: '#261456', skyBot: '#5e2288', sun: '#e096ff', neon: '#c46bff', neon2: '#38f2ff', beam: 'rgba(196, 107, 255, 0.18)', road: '#15122c'},
-];
+const DIORAMA_BIOMES = Object.freeze([
+  // 1: Wasteland Outpost (Vice Sunset × Cyan)
+  {skyTop: '#070a18', skyMid: '#241838', skyBot: '#943c3c', cloudDark: '#16142c', cloudRim: '#ff9658', sun: '#ffc064', neon: '#38f2ff', neon2: '#ff3b72', road: '#151b2b', fog: '#522638', eye: '#54ff9c'},
+  // 2: Harbor Horde (Wet Cyber Port)
+  {skyTop: '#040b1a', skyMid: '#0b223a', skyBot: '#1d5672', cloudDark: '#0b1c30', cloudRim: '#62e8ff', sun: '#8ef0ff', neon: '#34f2ff', neon2: '#ff9638', road: '#111d2a', fog: '#174058', eye: '#4effb4'},
+  // 3: Frozen Frontline (Glacial Tundra)
+  {skyTop: '#050f22', skyMid: '#102a4a', skyBot: '#2e688c', cloudDark: '#0f223c', cloudRim: '#9cf6ff', sun: '#cef8ff', neon: '#78f4ff', neon2: '#b674ff', road: '#162638', fog: '#224c6e', eye: '#72f6ff'},
+  // 4: Industrial Ruins (Smelter Amber)
+  {skyTop: '#10080c', skyMid: '#2c1718', skyBot: '#7c341e', cloudDark: '#201112', cloudRim: '#ff9a46', sun: '#ffb85c', neon: '#ff8a34', neon2: '#38e2ff', road: '#1e191b', fog: '#48241a', eye: '#ffaa44'},
+  // 5: Rift Fortress (Crimson Canyon)
+  {skyTop: '#140810', skyMid: '#3a1622', skyBot: '#8c3626', cloudDark: '#261018', cloudRim: '#ff7e52', sun: '#ff9e62', neon: '#ff5e42', neon2: '#2ef2e0', road: '#22171b', fog: '#562622', eye: '#ff6c50'},
+  // 6: Shadow Factory (Synthwave Violet)
+  {skyTop: '#080518', skyMid: '#1c0f3c', skyBot: '#4e2278', cloudDark: '#140c2c', cloudRim: '#d08aff', sun: '#de9eff', neon: '#bd6eff', neon2: '#34f6ff', road: '#171228', fog: '#321a54', eye: '#d678ff'},
+  // 7: Scorched Purgatory (Volcanic Ember)
+  {skyTop: '#140406', skyMid: '#3e100c', skyBot: '#942814', cloudDark: '#2a0a0a', cloudRim: '#ff6c34', sun: '#ff9442', neon: '#ff4e24', neon2: '#ffd44c', road: '#221210', fog: '#5a1a12', eye: '#ff6428'},
+  // 8: Storm Spire (High-Voltage Squall)
+  {skyTop: '#040a1a', skyMid: '#0e1e42', skyBot: '#24467a', cloudDark: '#0b1630', cloudRim: '#ffea68', sun: '#fff288', neon: '#ffe44a', neon2: '#44e8ff', road: '#121b2c', fog: '#1c345c', eye: '#ffe852'},
+  // 9: Frost Citadel (Cryo Fortress)
+  {skyTop: '#040d20', skyMid: '#0e2648', skyBot: '#265c8a', cloudDark: '#0c1e3a', cloudRim: '#88eeff', sun: '#a8f4ff', neon: '#5ce4ff', neon2: '#e462ff', road: '#132234', fog: '#1c446c', eye: '#6ef2ff'},
+  // 10: Chaos Frontline (Neon Magenta Anomaly)
+  {skyTop: '#12041e', skyMid: '#300c46', skyBot: '#741e82', cloudDark: '#200a32', cloudRim: '#ff64ea', sun: '#ff8ef0', neon: '#ff3ce0', neon2: '#36fff0', road: '#1d1028', fog: '#4c185e', eye: '#ff52e6'},
+  // 11: Polar Deadzone (Aurora Ice)
+  {skyTop: '#030b1a', skyMid: '#0a223c', skyBot: '#1c566e', cloudDark: '#081b30', cloudRim: '#68ffe4', sun: '#94ffee', neon: '#52ffd8', neon2: '#66dcff', road: '#102030', fog: '#164058', eye: '#58ffe0'},
+  // 12: Magma Abyss (Inferno Trench)
+  {skyTop: '#180405', skyMid: '#440e09', skyBot: '#9c2610', cloudDark: '#2c0a08', cloudRim: '#ff8438', sun: '#ffa84a', neon: '#ff6220', neon2: '#ffd048', road: '#22100e', fog: '#601c10', eye: '#ff7828'},
+  // 13: Mech Graveyard (Rain-Slicked Steel)
+  {skyTop: '#080c14', skyMid: '#182230', skyBot: '#36485a', cloudDark: '#121a24', cloudRim: '#9ee2ff', sun: '#c0ecff', neon: '#72e8ff', neon2: '#ffa248', road: '#181e26', fog: '#283644', eye: '#7ee6ff'},
+  // 14: Plague Metropolis (Biohazard Emerald)
+  {skyTop: '#051009', skyMid: '#0f2c18', skyBot: '#285c2e', cloudDark: '#0c2012', cloudRim: '#92ff66', sun: '#b2ff80', neon: '#7cff48', neon2: '#ffe048', road: '#132016', fog: '#1e4624', eye: '#86ff54'},
+  // 15: Void Rift (Astral Rift)
+  {skyTop: '#080416', skyMid: '#1b0b3c', skyBot: '#4c1c82', cloudDark: '#13082a', cloudRim: '#d87eff', sun: '#e49cff', neon: '#c85cff', neon2: '#ff3468', road: '#160d28', fog: '#321456', eye: '#d874ff'},
+  // 16: Dark Abbey (Gothic Rose Noir)
+  {skyTop: '#0e0614', skyMid: '#281232', skyBot: '#602458', cloudDark: '#1c0c24', cloudRim: '#ff88bc', sun: '#ffa4cc', neon: '#ff5c9c', neon2: '#ffd068', road: '#1c1222', fog: '#401a40', eye: '#ff6ca8'},
+  // 17: Skyward Cliff (High-Altitude Horizon)
+  {skyTop: '#051026', skyMid: '#12325c', skyBot: '#326ea2', cloudDark: '#0e2444', cloudRim: '#9cecff', sun: '#c6f4ff', neon: '#62deff', neon2: '#ff9666', road: '#162638', fog: '#245480', eye: '#78e6ff'},
+  // 18: Iron Throne (Gilded Obsidian Citadel)
+  {skyTop: '#0a0910', skyMid: '#1e1b2c', skyBot: '#483e52', cloudDark: '#161420', cloudRim: '#ffd46e', sun: '#ffe494', neon: '#ffc852', neon2: '#74dcff', road: '#1a1824', fog: '#342e40', eye: '#ffd25c'},
+  // 19: Doomsday Inferno (Apocalyptic Blood Sky)
+  {skyTop: '#180306', skyMid: '#480a0f', skyBot: '#a41a1c', cloudDark: '#2e080a', cloudRim: '#ff5c4e', sun: '#ff7c62', neon: '#ff3438', neon2: '#ff9e32', road: '#240e10', fog: '#681418', eye: '#ff4248'},
+  // 20: Ruined Temple (Imperial Gold Twilight)
+  {skyTop: '#0e0618', skyMid: '#28123e', skyBot: '#622a74', cloudDark: '#1b0d2c', cloudRim: '#ffe06e', sun: '#ffea92', neon: '#ffd452', neon2: '#46f6e8', road: '#1e132a', fog: '#422052', eye: '#ffde62'},
+]);
+
+const BOSS_DIORAMA_OVERRIDE = Object.freeze({
+  skyTop: '#14030c', skyMid: '#460a20', skyBot: '#a41834',
+  cloudDark: '#240714', cloudRim: '#ff5278', sun: '#ff7064',
+  neon: '#ff3366', neon2: '#ffb347', road: '#1a0f1d', fog: '#641226', eye: '#ffe852',
+});
 
 export function stageDioramaSvg(doc, chapterIdx = 0, hasBoss = false) {
   const idx = Math.abs(Math.floor(Number(chapterIdx) || 0)) % DIORAMA_BIOMES.length;
-  const b = hasBoss ? DIORAMA_BIOMES[3] : DIORAMA_BIOMES[idx];
+  const base = DIORAMA_BIOMES[idx];
+  const b = hasBoss ? {...base, ...BOSS_DIORAMA_OVERRIDE, neon2: base.neon} : base;
   const inst = ++gradSeq;
-  const gSky = `g_dio_${inst}_sky`;
-  const gRoad = `g_dio_${inst}_road`;
-  const gSun = `g_dio_${inst}_sun`;
+  const g = (slot) => `g_dio_${inst}_${slot}`;
 
   const svg = svgElement(doc, 'svg', {
     class: 'm-stage-diorama-svg',
-    viewBox: '0 0 360 128',
+    viewBox: '0 0 360 140',
     preserveAspectRatio: 'xMidYMid slice',
     'aria-hidden': 'true',
     focusable: 'false',
   });
 
   const defs = svgElement(doc, 'defs');
-  appendGradientDef(doc, defs, gSky, {
+  appendGradientDef(doc, defs, g('sky'), {
     type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
-    stops: [[0, b.skyTop], [54, b.skyMid], [100, b.skyBot]],
+    stops: [[0, b.skyTop], [42, b.skyMid], [72, b.skyBot], [100, b.road]],
   });
-  appendGradientDef(doc, defs, gRoad, {
-    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
-    stops: [[0, b.road], [100, '#070b16']],
-  });
-  appendGradientDef(doc, defs, gSun, {
+  appendGradientDef(doc, defs, g('sun'), {
     type: 'radial', cx: 50, cy: 50, r: 50,
-    stops: [[0, '#fff7cc'], [42, b.sun], [100, 'rgba(255,179,71,0)']],
+    stops: [[0, '#fff9d8'], [26, b.sun], [62, 'rgba(255,112,96,0.28)'], [100, 'rgba(255,112,96,0)']],
+  });
+  appendGradientDef(doc, defs, g('fog'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, 'rgba(0,0,0,0)'], [55, b.fog], [100, 'rgba(5,9,18,0.86)']],
+  });
+  appendGradientDef(doc, defs, g('road'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, b.fog], [28, b.road], [100, '#050812']],
+  });
+  appendGradientDef(doc, defs, g('beamL'), {
+    type: 'linear', x1: 0, y1: 1, x2: 0, y2: 0,
+    stops: [[0, b.neon], [55, 'rgba(56,242,255,0.08)'], [100, 'rgba(56,242,255,0)']],
+  });
+  appendGradientDef(doc, defs, g('beamR'), {
+    type: 'linear', x1: 0, y1: 1, x2: 0, y2: 0,
+    stops: [[0, b.neon2], [55, 'rgba(255,179,71,0.08)'], [100, 'rgba(255,179,71,0)']],
+  });
+  appendGradientDef(doc, defs, g('wall'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, '#30435e'], [18, '#1a273c'], [65, '#0e1626'], [100, '#050912']],
+  });
+  appendGradientDef(doc, defs, g('coat'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+    stops: [[0, '#3a4e6b'], [40, '#182436'], [100, '#070c16']],
+  });
+  appendGradientDef(doc, defs, g('puddle'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, b.sun], [45, b.neon], [100, 'rgba(5,9,18,0)']],
   });
   svg.appendChild(defs);
 
-  // Vice-Noir twilight sky + neon atmospheric sun/moon glow
-  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '0', width: '360', height: '128', fill: `url(#${gSky})`}));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '286', cy: '36', r: '34', fill: `url(#${gSun})`, opacity: '0.55'}));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '286', cy: '36', r: '14', fill: b.sun, opacity: '0.92'}));
-  for (const [sx, sy] of [[28, 16], [82, 12], [142, 20], [210, 14], [248, 24], [336, 15]]) {
-    svg.appendChild(svgElement(doc, 'circle', {cx: String(sx), cy: String(sy), r: '1.1', fill: '#fff', opacity: '0.68'}));
+  // 1. Deep Vice-Noir Twilight Sky + Backlit Atmospheric Sun/Moon Halo
+  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '0', width: '360', height: '140', fill: `url(#${g('sky')})`}));
+  // Subtle high-altitude stars
+  for (const [sx, sy, sr] of [[24, 12, 0.9], [68, 9, 1.1], [118, 16, 0.8], [164, 10, 1.0], [218, 13, 0.9], [312, 11, 1.1], [344, 18, 0.8]]) {
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(sx), cy: String(sy), r: String(sr), fill: '#ffffff', opacity: '0.62'}));
+  }
+  // Dramatic horizon sun/moon bloom
+  svg.appendChild(svgElement(doc, 'circle', {cx: '256', cy: '44', r: '52', fill: `url(#${g('sun')})`, opacity: '0.68'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '256', cy: '44', r: '16', fill: b.sun, opacity: '0.86'}));
+  // Retro-cyber horizontal horizon diffraction bands across sun
+  for (const sy of [46, 50, 53.5]) {
+    svg.appendChild(svgElement(doc, 'rect', {x: '238', y: String(sy), width: '36', height: '1.3', fill: b.skyMid, opacity: '0.52'}));
   }
 
-  // Night City Megacorp Skyline Silhouette + Neon Window Accents
+  // 2. Sculpted Multi-Layer Backlit Volumetric Clouds (NO flat single ellipses!)
+  const clouds = [
+    {d: 'M-10 38 Q16 26 42 32 Q62 20 88 28 Q112 24 134 36 L146 42 H-10 Z', rim: 'M6 39 Q42 35 88 37 Q114 36 138 40'},
+    {d: 'M152 34 Q182 22 214 28 Q238 18 268 26 Q292 22 318 32 Q342 26 370 36 V44 H146 Z', rim: 'M158 37 Q210 33 266 36 Q312 34 362 39'},
+    {d: 'M72 52 Q104 42 138 48 Q166 38 198 46 Q226 43 248 54 H64 Z', rim: 'M78 52 Q138 49 196 51 Q224 51 244 53'},
+  ];
+  for (const cl of clouds) {
+    svg.appendChild(svgElement(doc, 'path', {d: cl.d, fill: b.cloudDark, opacity: '0.78'}));
+    svg.appendChild(svgElement(doc, 'path', {d: cl.rim, fill: 'none', stroke: b.cloudRim, 'stroke-width': '1.6', opacity: '0.64', 'stroke-linecap': 'round'}));
+  }
+
+  // 3. Far & Mid-Ground Night City Mega-Skyline (3 Depth Tiers!)
+  // Tier 1: Distant hazy mega-arcologies & needle spires
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M0 84 L0 42 L18 42 L22 28 L38 28 L38 52 L54 52 L60 22 L82 26 L82 58 L104 58 L110 38 L128 38 L132 64 L162 64 L170 32 L192 32 L198 58 L228 58 L236 20 L258 24 L262 54 L288 54 L298 34 L324 34 L330 56 L360 56 L360 84 Z',
-    fill: '#080d1a',
-    opacity: '0.88',
+    d: 'M0 84 V48 L14 48 L18 30 L32 30 L36 52 L58 52 L66 18 L70 10 L74 18 L84 22 L88 54 L112 54 L120 34 L138 38 L144 60 L168 60 L176 26 L184 16 L192 26 L198 56 L222 56 L232 22 L252 26 L258 52 L284 52 L294 18 L314 24 L318 46 L340 46 L346 32 L360 32 V84 Z',
+    fill: b.cloudDark,
+    opacity: '0.68',
   }));
-  // Glowing neon skyscraper edge signs
-  for (const [rx, ry, rw, rh, col] of [
-    [64, 30, 14, 2.2, b.neon], [174, 38, 14, 2.2, b.neon2],
-    [240, 28, 14, 2.2, b.neon], [302, 40, 16, 2.2, b.neon2],
-    [25, 35, 10, 2.0, b.neon2], [114, 44, 10, 2.0, b.neon],
+  // Tier 2: Crisp mid-ground dark brutalist skyscrapers
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M0 86 V36 L22 36 L26 24 L42 28 L44 58 L62 58 L66 30 L88 32 L92 64 L126 64 L132 46 L148 48 L152 72 L208 72 L214 44 L232 42 L236 62 L268 62 L274 28 L296 30 L300 56 L322 56 L328 24 L350 28 L360 40 V86 Z',
+    fill: '#070b16',
+    opacity: '0.94',
+  }));
+  // Lit skyscraper glass reflection bands, vertical holo-billboards & red aviation beacons
+  const signs = [
+    [12, 42, 4, 18, b.neon2, 0.85],
+    [30, 32, 8, 2.2, b.neon, 0.9],
+    [70, 36, 13, 2.2, b.neon, 0.88],
+    [76, 42, 3, 14, b.neon2, 0.78],
+    [135, 52, 9, 2, b.neon, 0.75],
+    [218, 48, 10, 2, b.neon2, 0.82],
+    [278, 34, 14, 2.4, b.neon, 0.92],
+    [282, 40, 3.2, 16, b.neon2, 0.85],
+    [332, 32, 12, 2.2, b.neon2, 0.88],
+    [338, 39, 3, 18, b.neon, 0.82],
+  ];
+  for (const [rx, ry, rw, rh, col, op] of signs) {
+    svg.appendChild(svgElement(doc, 'rect', {x: String(rx), y: String(ry), width: String(rw), height: String(rh), fill: col, opacity: String(op)}));
+  }
+  // Micro-window clusters on skyline towers
+  for (const [wx, wy, col] of [
+    [28, 40, b.sun], [33, 40, b.sun], [28, 45, b.neon], [36, 45, b.sun],
+    [68, 48, b.sun], [72, 52, b.neon], [82, 44, b.sun], [82, 50, b.sun],
+    [277, 46, b.sun], [289, 44, b.neon], [289, 50, b.sun], [332, 46, b.sun], [344, 42, b.neon],
   ]) {
-    svg.appendChild(svgElement(doc, 'rect', {x: String(rx), y: String(ry), width: String(rw), height: String(rh), fill: col, opacity: '0.82'}));
+    svg.appendChild(svgElement(doc, 'rect', {x: String(wx), y: String(wy), width: '2.6', height: '1.6', fill: col, opacity: '0.72'}));
+  }
+  // Red rooftop aviation beacons
+  for (const [bx, by] of [[70, 10], [184, 16], [294, 18], [328, 24]]) {
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(bx), cy: String(by), r: '1.3', fill: '#ff3366', opacity: '0.92'}));
   }
 
-  // Sweeping volumetric searchlight cones from rampart towers
-  svg.appendChild(svgElement(doc, 'polygon', {points: '68,104 10,12 66,12', fill: b.beam}));
-  svg.appendChild(svgElement(doc, 'polygon', {points: '292,104 294,12 350,12', fill: b.beam}));
+  // Horizon atmospheric fog band tying skyline to street canyon
+  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '64', width: '360', height: '24', fill: `url(#${g('fog')})`, opacity: '0.72'}));
 
-  // Wet-asphalt perspective boulevard with glowing neon curb reflections
-  svg.appendChild(svgElement(doc, 'polygon', {points: '0,82 360,82 360,128 0,128', fill: '#0b1120'}));
-  svg.appendChild(svgElement(doc, 'polygon', {points: '126,80 234,80 318,128 42,128', fill: `url(#${gRoad})`, stroke: b.neon, 'stroke-width': '1.2', opacity: '0.94'}));
-  svg.appendChild(svgElement(doc, 'path', {d: 'M180 84 L180 92 M180 97 L180 109', stroke: b.neon2, 'stroke-width': '2.4', 'stroke-linecap': 'round', opacity: '0.85'}));
+  // 4. Sweeping Volumetric Rampart Searchlights
+  svg.appendChild(svgElement(doc, 'polygon', {points: '52,112 2,6 68,6', fill: `url(#${g('beamL')})`, opacity: '0.24'}));
+  svg.appendChild(svgElement(doc, 'polygon', {points: '312,112 288,6 356,6', fill: `url(#${g('beamR')})`, opacity: '0.24'}));
 
-  // Approaching Backlit Zombie / Boss Silhouettes
-  const zombies = hasBoss
-    ? [[118, 72, 0.85], [242, 72, 0.85], [142, 76, 0.95], [218, 76, 0.95]]
-    : [[134, 70, 0.82], [166, 66, 0.92], [196, 68, 0.9], [228, 72, 0.84], [180, 74, 1.05]];
-  for (const [zx, zy, sc] of zombies) {
-    const r = 4.6 * sc;
-    svg.appendChild(svgElement(doc, 'circle', {cx: String(zx), cy: String(zy), r: String(r), fill: '#070b14', stroke: b.neon, 'stroke-width': '0.9'}));
+  // 5. Perspective Wet Boulevard + Vertically-Streaked Neon Puddle Reflections
+  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '78', width: '360', height: '62', fill: '#070b16'}));
+  // Flanking dark sidewalk canyon + curb rails
+  svg.appendChild(svgElement(doc, 'polygon', {points: '134,78 226,78 332,126 28,126', fill: `url(#${g('road')})`}));
+  // Glowing neon curb edges
+  svg.appendChild(svgElement(doc, 'line', {x1: '134', y1: '78', x2: '34', y2: '122', stroke: b.neon, 'stroke-width': '1.3', opacity: '0.78'}));
+  svg.appendChild(svgElement(doc, 'line', {x1: '226', y1: '78', x2: '326', y2: '122', stroke: b.neon2, 'stroke-width': '1.3', opacity: '0.78'}));
+  // Perspective center lane markings
+  svg.appendChild(svgElement(doc, 'path', {d: 'M180 80 V85 M180 89 V96 M180 101 V110', stroke: b.sun, 'stroke-width': '1.8', 'stroke-linecap': 'round', opacity: '0.76'}));
+
+  // Physically streaked vertical wet-asphalt neon puddle reflections!
+  for (const [px, py, pw, ph, col, op] of [
+    [146, 86, 18, 22, b.neon, 0.24],
+    [206, 84, 22, 24, b.neon2, 0.26],
+    [172, 82, 16, 26, b.sun, 0.22],
+    [114, 96, 20, 18, b.neon, 0.28],
+    [234, 94, 24, 18, b.neon2, 0.28],
+  ]) {
+    svg.appendChild(svgElement(doc, 'ellipse', {cx: String(px), cy: String(py + ph * 0.45), rx: String(pw * 0.65), ry: String(ph * 0.3), fill: col, opacity: String((op * 0.55).toFixed(2))}));
+    // Rippled horizontal reflection slices simulating wet asphalt shimmer
+    for (let s = 0; s < 4; s++) {
+      const sy = py + s * (ph * 0.24);
+      const sw = pw * (1 - s * 0.14);
+      const sx = px - sw * 0.5 + (s % 2 === 0 ? -1.2 : 1.2);
+      svg.appendChild(svgElement(doc, 'rect', {x: sx.toFixed(1), y: sy.toFixed(1), width: sw.toFixed(1), height: '1.6', rx: '0.8', fill: col, opacity: String((op * (1.25 - s * 0.2)).toFixed(2))}));
+    }
+  }
+
+  // Flanking overhanging cyberpunk streetlamps with volumetric rain-light cones
+  for (const [lx, side, col] of [[116, 1, b.neon], [244, -1, b.neon2], [82, 1, b.neon], [278, -1, b.neon2]]) {
+    const topY = lx === 116 || lx === 244 ? 64 : 56;
+    const baseY = lx === 116 || lx === 244 ? 86 : 98;
+    const armX = lx + side * 12;
     svg.appendChild(svgElement(doc, 'path', {
-      d: `M${zx - 5 * sc} ${zy + 12 * sc} L${zx - 3.5 * sc} ${zy + 4 * sc} L${zx + 3.5 * sc} ${zy + 4 * sc} L${zx + 5 * sc} ${zy + 12 * sc} Z`,
-      fill: '#070b14',
+      d: `M${lx} ${baseY} V${topY} L${armX} ${topY + 2}`,
+      fill: 'none', stroke: '#1c2b42', 'stroke-width': '1.8',
     }));
-    svg.appendChild(svgElement(doc, 'circle', {cx: String(zx - 1.5 * sc), cy: String(zy), r: '1', fill: '#2ef296'}));
-    svg.appendChild(svgElement(doc, 'circle', {cx: String(zx + 1.5 * sc), cy: String(zy), r: '1', fill: '#2ef296'}));
+    svg.appendChild(svgElement(doc, 'polygon', {
+      points: `${armX},${topY + 2} ${armX - 10},${baseY + 8} ${armX + 10},${baseY + 8}`,
+      fill: col, opacity: '0.13',
+    }));
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(armX), cy: String(topY + 2), r: '2.1', fill: col, opacity: '0.92'}));
+  }
+
+  // 6. Approaching Atmospheric Bio-Horror Undead Horde (plus Towering Colossus Boss!)
+  const zombies = hasBoss
+    ? [[132, 86, 0.72, -1], [228, 86, 0.72, 1], [150, 93, 0.88, -1], [212, 94, 0.88, 1], [244, 98, 0.94, 1]]
+    : [[146, 84, 0.64, -1], [176, 82, 0.62, 1], [208, 85, 0.68, 1], [160, 91, 0.82, -1], [194, 92, 0.86, 1], [228, 95, 0.88, 1], [178, 99, 0.96, -1]];
+  for (const [zx, zy, sc, lean] of zombies) {
+    // Organic gaunt hunched undead silhouette (tapered skull, narrow stooping ribs, asymmetric clawing arms, striding legs)
+    const lx = lean * 1.4 * sc;
+    const bodyD = [
+      `M${(zx - 3.6 * sc).toFixed(1)} ${(zy + 12.2 * sc).toFixed(1)}`,
+      `L${(zx - 2.2 * sc).toFixed(1)} ${(zy + 5.8 * sc).toFixed(1)}`,
+      `L${(zx - 3.2 * sc).toFixed(1)} ${(zy + 1.8 * sc).toFixed(1)}`,
+      `L${(zx - 6.2 * sc).toFixed(1)} ${(zy + 5.4 * sc).toFixed(1)}`,
+      `L${(zx - 5.4 * sc).toFixed(1)} ${(zy + 0.6 * sc).toFixed(1)}`,
+      `L${(zx - 2.6 * sc + lx * 0.4).toFixed(1)} ${(zy - 1.8 * sc).toFixed(1)}`,
+      `L${(zx - 1.6 * sc + lx).toFixed(1)} ${(zy - 5.6 * sc).toFixed(1)}`,
+      `L${(zx + 1.6 * sc + lx).toFixed(1)} ${(zy - 5.6 * sc).toFixed(1)}`,
+      `L${(zx + 2.4 * sc + lx * 0.4).toFixed(1)} ${(zy - 1.6 * sc).toFixed(1)}`,
+      `L${(zx + 5.8 * sc).toFixed(1)} ${(zy + 1.6 * sc).toFixed(1)}`,
+      `L${(zx + 4.8 * sc).toFixed(1)} ${(zy + 6.4 * sc).toFixed(1)}`,
+      `L${(zx + 2.4 * sc).toFixed(1)} ${(zy + 2.8 * sc).toFixed(1)}`,
+      `L${(zx + 2.0 * sc).toFixed(1)} ${(zy + 6.0 * sc).toFixed(1)}`,
+      `L${(zx + 3.8 * sc).toFixed(1)} ${(zy + 12.2 * sc).toFixed(1)}`,
+      `L${(zx + 1.4 * sc).toFixed(1)} ${(zy + 12.2 * sc).toFixed(1)}`,
+      `L${(zx).toFixed(1)} ${(zy + 7.4 * sc).toFixed(1)}`,
+      `L${(zx - 1.4 * sc).toFixed(1)} ${(zy + 12.2 * sc).toFixed(1)} Z`,
+    ].join(' ');
+    svg.appendChild(svgElement(doc, 'path', {d: bodyD, fill: '#060912'}));
+    // Subtle horizon rim-backlight along head & upper shoulders only (no cartoon all-around outline!)
+    svg.appendChild(svgElement(doc, 'path', {
+      d: `M${(zx - 4.4 * sc).toFixed(1)} ${(zy + 0.4 * sc).toFixed(1)} L${(zx - 1.6 * sc + lx).toFixed(1)} ${(zy - 5.6 * sc).toFixed(1)} L${(zx + 1.6 * sc + lx).toFixed(1)} ${(zy - 5.6 * sc).toFixed(1)} L${(zx + 4.6 * sc).toFixed(1)} ${(zy + 0.8 * sc).toFixed(1)}`,
+      fill: 'none', stroke: b.sun, 'stroke-width': '0.65', opacity: '0.52',
+    }));
+    // Piercing bio-glow eyes + soft wet-asphalt reflection beneath
+    svg.appendChild(svgElement(doc, 'circle', {cx: (zx - 0.8 * sc + lx).toFixed(1), cy: (zy - 3.6 * sc).toFixed(1), r: (0.8 * sc).toFixed(1), fill: b.eye}));
+    svg.appendChild(svgElement(doc, 'circle', {cx: (zx + 0.8 * sc + lx).toFixed(1), cy: (zy - 3.6 * sc).toFixed(1), r: (0.8 * sc).toFixed(1), fill: b.eye}));
+    svg.appendChild(svgElement(doc, 'rect', {x: (zx - 1.8 * sc).toFixed(1), y: (zy + 12.6 * sc).toFixed(1), width: (3.6 * sc).toFixed(1), height: '1.4', fill: b.eye, opacity: '0.28'}));
   }
   if (hasBoss) {
+    // Towering anatomical horned bio-mech raid colossus looming out of crimson mist
+    svg.appendChild(svgElement(doc, 'ellipse', {cx: '180', cy: '74', rx: '34', ry: '26', fill: '#ff2255', opacity: '0.16'}));
     svg.appendChild(svgElement(doc, 'path', {
-      d: 'M162 84 L166 56 L157 44 L168 48 L174 37 L180 45 L186 37 L192 48 L203 44 L194 56 L198 84 Z',
-      fill: '#10050e',
-      stroke: '#ff3366',
-      'stroke-width': '1.6',
+      d: 'M158 106 L165 82 L152 88 L148 72 L158 58 L167 54 L161 42 L171 48 L175 44 H185 L189 48 L199 42 L193 54 L202 58 L212 72 L208 88 L195 82 L202 106 L187 106 L180 86 L173 106 Z',
+      fill: '#0b040c',
     }));
-    svg.appendChild(svgElement(doc, 'circle', {cx: '175', cy: '56', r: '2.1', fill: '#ffe852'}));
-    svg.appendChild(svgElement(doc, 'circle', {cx: '185', cy: '56', r: '2.1', fill: '#ffe852'}));
+    // Crimson rim backlight across horned crown & massive armored pauldrons
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M149 71 L158 58 L167 54 L161 42 L171 48 L175 44 H185 L189 48 L199 42 L193 54 L202 58 L211 71',
+      fill: 'none', stroke: '#ff3868', 'stroke-width': '1.2', opacity: '0.88',
+    }));
+    // Exposed glowing plasma-magma core ribs & fierce narrow boss eye slits
+    svg.appendChild(svgElement(doc, 'polygon', {points: '180,62 186,69 180,76 174,69', fill: '#ff3366', opacity: '0.92'}));
+    svg.appendChild(svgElement(doc, 'polygon', {points: '180,65 183,69 180,73 177,69', fill: '#fff4a8'}));
+    svg.appendChild(svgElement(doc, 'polygon', {points: '172,51 178,53 176.5,54.8 172.5,53.2', fill: '#ffe852'}));
+    svg.appendChild(svgElement(doc, 'polygon', {points: '188,51 182,53 183.5,54.8 187.5,53.2', fill: '#ffe852'}));
   }
 
-  // Elevated Foreground Armored Cyber-Rampart Parapet
-  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '103', width: '360', height: '25', fill: '#152036', stroke: '#040710', 'stroke-width': '2'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '103', width: '360', height: '4', fill: '#324d72'}));
-  svg.appendChild(svgElement(doc, 'line', {x1: '0', y1: '103.5', x2: '360', y2: '103.5', stroke: b.neon, 'stroke-width': '1.2', opacity: '0.8'}));
-  for (let hx = 10; hx < 350; hx += 28) {
+  // 7. Towering Elevated Brutalist Concrete & Titanium Foreground Rampart
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M0 105 H108 L118 112 H242 L252 105 H360 V140 H0 Z',
+    fill: `url(#${g('wall')})`, stroke: '#03060e', 'stroke-width': '1.8',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M0 105 H108 L118 112 H242 L252 105 H360',
+    fill: 'none', stroke: '#5a789e', 'stroke-width': '2.4',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M0 106.4 H107.5 L117.5 113.4 H242.5 L252.5 106.4 H360',
+    fill: 'none', stroke: b.neon, 'stroke-width': '1.1', opacity: '0.86',
+  }));
+  for (const bx of [24, 96, 264, 336]) {
+    svg.appendChild(svgElement(doc, 'rect', {x: String(bx - 7), y: '101', width: '14', height: '39', rx: '1.5', fill: '#1c2b44', stroke: '#040710', 'stroke-width': '1.4'}));
+    svg.appendChild(svgElement(doc, 'rect', {x: String(bx - 5), y: '103', width: '10', height: '2.5', fill: '#58789e', opacity: '0.75'}));
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(bx), cy: '109', r: '2.1', fill: b.neon}));
+  }
+  for (let hx = 122; hx < 236; hx += 18) {
     svg.appendChild(svgElement(doc, 'polygon', {
-      points: `${hx},128 ${hx + 10},118 ${hx + 18},118 ${hx + 8},128`,
-      fill: '#ffb347',
-      opacity: '0.82',
+      points: `${hx},140 ${hx + 7},131 ${hx + 13},131 ${hx + 6},140`,
+      fill: '#ffb347', opacity: '0.76',
     }));
   }
-  for (const px of [44, 132, 228, 316]) {
-    svg.appendChild(svgElement(doc, 'rect', {x: String(px - 6), y: '97', width: '12', height: '25', rx: '2', fill: '#223350', stroke: '#040710', 'stroke-width': '1.5'}));
-    svg.appendChild(svgElement(doc, 'circle', {cx: String(px), cy: '103', r: '2.5', fill: b.neon}));
+
+  // 8. Realistic Athletic Cyberpunk Mercenary Hero on the Elevated Rampart (matching v2 battle Hero!)
+  const heroGroup = svgElement(doc, 'g', {class: 'diorama-hero'});
+  // Braced armored combat legs & greaves visible between split windswept coattails
+  heroGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M66 112 L62 138 H68.5 L72.5 119 L76.5 138 H83 L79 112 Z',
+    fill: '#142034', stroke: '#040710', 'stroke-width': '1.2',
+  }));
+  // Windswept split tactical trenchcoat flaring asymmetrically with crimson inner lining!
+  heroGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M65 108 L52 134 L63 136 L70 116 L76 116 L84 135 L92 131 L81 108 Z',
+    fill: `url(#${g('coat')})`, stroke: '#040710', 'stroke-width': '1.3',
+  }));
+  heroGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M53.5 133.2 L62.5 135 M84.5 134 L91 130.5',
+    fill: 'none', stroke: '#ff3366', 'stroke-width': '1.2', opacity: '0.85',
+  }));
+  // Athletic V-tapered armored torso (broad shoulders tapering into cinched utility belt!)
+  heroGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M60 94 L66 87.5 H80 L86 94 L80 109.5 H66 Z',
+    fill: '#192840', stroke: '#040710', 'stroke-width': '1.3',
+  }));
+  // Contoured titanium shoulder pauldrons + cinched utility belt
+  heroGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M58.5 94.5 L65.5 88 L67 95 L61 98 Z M87.5 94.5 L80.5 88 L79 95 L85 98 Z',
+    fill: '#334b68', stroke: '#040710', 'stroke-width': '1.1',
+  }));
+  heroGroup.appendChild(svgElement(doc, 'rect', {x: '65.5', y: '107', width: '15', height: '3', rx: '0.8', fill: '#0b1322', stroke: '#ffb347', 'stroke-width': '0.7'}));
+  // Compact realistic adult-proportioned angular stealth helmet + clear upturned Samurai neural collar
+  heroGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M68.5 88 L69.2 78.5 L73 75.5 L76.8 78.5 L77.5 88 Z',
+    fill: '#16243a', stroke: '#040710', 'stroke-width': '1.2',
+  }));
+  heroGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M67.5 88 Q73 90.5 78.5 88', fill: 'none', stroke: '#38f2ff', 'stroke-width': '1.5',
+  }));
+  // Glowing Sandevistan segmented cyber-spine along athletic back
+  for (const ny of [92, 95.5, 99, 102.5]) {
+    heroGroup.appendChild(svgElement(doc, 'rect', {x: '71.8', y: String(ny), width: '2.4', height: '2', rx: '0.4', fill: '#38f2ff', opacity: '0.92'}));
   }
+  // Dramatic dual key-vs-rim light tracing helmet, pauldrons & windswept coat
+  heroGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M76.5 78.5 L86.5 94 L91.5 130', fill: 'none', stroke: b.sun, 'stroke-width': '1.0', opacity: '0.82',
+  }));
+  heroGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M69.2 78.5 L59 94.5 L52.5 133', fill: 'none', stroke: b.neon, 'stroke-width': '0.95', opacity: '0.74',
+  }));
+  // Sleek heavy Cyber-Railgun braced over right shoulder pointing downrange toward the horde!
+  heroGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M78 93 L112 81 L114 84 L80 96.8 Z',
+    fill: '#405a78', stroke: '#040710', 'stroke-width': '1.1',
+  }));
+  heroGroup.appendChild(svgElement(doc, 'rect', {
+    x: '87', y: '86', width: '9', height: '2.4', rx: '0.5',
+    transform: 'rotate(-19 91 87)', fill: '#ffb347', stroke: '#040710', 'stroke-width': '0.7',
+  }));
+  heroGroup.appendChild(svgElement(doc, 'line', {
+    x1: '84', y1: '92.4', x2: '111.5', y2: '82.8', stroke: '#38f2ff', 'stroke-width': '1.1', opacity: '0.92',
+  }));
+  // Subtle collimated tactical laser sight down onto the boulevard
+  heroGroup.appendChild(svgElement(doc, 'line', {
+    x1: '113', y1: '82.2', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '0.85', opacity: '0.44', 'stroke-dasharray': '4 3',
+  }));
+  svg.appendChild(heroGroup);
+
+  // 9. Atmospheric diagonal rain/ember streaks catching searchlight beams
+  for (const [rx1, ry1] of [[34, 18], [52, 42], [96, 22], [142, 30], [232, 24], [296, 34], [326, 16]]) {
+    svg.appendChild(svgElement(doc, 'line', {
+      x1: String(rx1), y1: String(ry1), x2: String(rx1 - 5), y2: String(ry1 + 14),
+      stroke: '#e8faff', 'stroke-width': '0.7', opacity: '0.28',
+    }));
+  }
+
   return svg;
 }
 
 // =========================================================================
-// 3D CYBER-FORTRESS BASTION WALL BANNER
+// v2 ARCHITECTURAL 3D CUTAWAY CYBERPUNK MEGAWALL (BASTION PREVIEW)
 // =========================================================================
 export function bastionWallSvg(doc, level = 1) {
   const lv = Math.max(1, Math.floor(Number(level) || 1));
   const tier = lv >= 60 ? 3 : lv >= 25 ? 2 : lv >= 10 ? 1 : 0;
-  const accent = tier >= 3 ? '#ffb347' : tier === 2 ? '#38f2ff' : tier === 1 ? '#2ef296' : '#94a3b8';
+  const accent = tier >= 3 ? '#ffb347' : tier === 2 ? '#38f2ff' : tier === 1 ? '#2ef296' : '#7dd3fc';
+  const accent2 = tier >= 3 ? '#38f2ff' : '#ffb347';
   const inst = ++gradSeq;
-  const gBg = `g_wall_${inst}_bg`;
-  const gMetal = `g_wall_${inst}_m`;
+  const g = (slot) => `g_wall_${inst}_${slot}`;
 
   const svg = svgElement(doc, 'svg', {
     class: 'm-bastion-wall-svg',
-    viewBox: '0 0 340 86',
+    viewBox: '0 0 340 112',
     preserveAspectRatio: 'xMidYMid slice',
     'aria-hidden': 'true',
     focusable: 'false',
   });
 
   const defs = svgElement(doc, 'defs');
-  appendGradientDef(doc, defs, gBg, {
+  appendGradientDef(doc, defs, g('bg'), {
     type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
-    stops: [[0, '#0d1930'], [100, '#050914']],
+    stops: [[0, '#070d1e'], [52, '#101d36'], [100, '#040710']],
   });
-  appendGradientDef(doc, defs, gMetal, {
+  appendGradientDef(doc, defs, g('concrete'), {
     type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
-    stops: [[0, '#324868'], [45, '#1c2b44'], [100, '#0e1628']],
+    stops: [[0, '#3a5070'], [22, '#24344e'], [68, '#141f34'], [100, '#0a1120']],
+  });
+  appendGradientDef(doc, defs, g('deck'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, '#506c90'], [100, '#1e2e48']],
+  });
+  appendGradientDef(doc, defs, g('aegis'), {
+    type: 'radial', cx: 50, cy: 100, r: 90,
+    stops: [[0, 'rgba(56,242,255,0.22)'], [58, 'rgba(56,242,255,0.08)'], [100, 'rgba(56,242,255,0)']],
+  });
+  appendGradientDef(doc, defs, g('beam'), {
+    type: 'linear', x1: 0, y1: 1, x2: 0, y2: 0,
+    stops: [[0, accent], [55, 'rgba(56,242,255,0.08)'], [100, 'rgba(56,242,255,0)']],
+  });
+  appendGradientDef(doc, defs, g('moat'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, '#050812'], [50, '#2a1216'], [100, '#6e2214']],
   });
   svg.appendChild(defs);
 
-  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '0', width: '340', height: '86', fill: `url(#${gBg})`}));
-  if (tier >= 2) {
-    svg.appendChild(svgElement(doc, 'path', {
-      d: 'M20 46 Q170 -8 320 46',
-      fill: 'none', stroke: accent, 'stroke-width': '2.6',
-      'stroke-dasharray': tier >= 3 ? 'none' : '8 5', opacity: '0.84',
-    }));
-  }
-  svg.appendChild(svgElement(doc, 'rect', {x: '14', y: '34', width: '312', height: '42', rx: '4', fill: `url(#${gMetal})`, stroke: '#040710', 'stroke-width': '2'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '16', y: '36', width: '308', height: '6', fill: '#4a6890', opacity: '0.7'}));
-  svg.appendChild(svgElement(doc, 'line', {x1: '16', y1: '35', x2: '324', y2: '35', stroke: accent, 'stroke-width': '1.2', opacity: '0.75'}));
+  // 1. Night-City Tactical Backdrop + Distant Arcology Silhouette
+  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '0', width: '340', height: '112', fill: `url(#${g('bg')})`}));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M0 52 V24 L20 24 L26 14 L46 14 L50 34 L82 34 L90 18 L114 22 L118 42 L222 42 L228 18 L254 20 L258 36 L292 36 L298 14 L320 16 L326 30 L340 30 V52 Z',
+    fill: '#081022', opacity: '0.8',
+  }));
 
-  svg.appendChild(svgElement(doc, 'rect', {x: '132', y: '23', width: '76', height: '53', rx: '5', fill: `url(#${gMetal})`, stroke: accent, 'stroke-width': '1.8'}));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '170', cy: '50', r: '13.5', fill: '#060c18', stroke: accent, 'stroke-width': '2.2'}));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '170', cy: '50', r: '6.2', fill: accent, opacity: '0.94'}));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '168', cy: '48', r: '2.0', fill: '#ffffff', opacity: '0.8'}));
+  // 2. Dual Sweeping Volumetric Watchtower Searchlights
+  svg.appendChild(svgElement(doc, 'polygon', {points: '54,32 10,0 64,0', fill: `url(#${g('beam')})`, opacity: '0.28'}));
+  svg.appendChild(svgElement(doc, 'polygon', {points: '286,32 276,0 330,0', fill: `url(#${g('beam')})`, opacity: '0.28'}));
 
-  for (const tx of [38, 272]) {
-    svg.appendChild(svgElement(doc, 'rect', {x: String(tx), y: '19', width: '30', height: '57', rx: '4', fill: `url(#${gMetal})`, stroke: '#040710', 'stroke-width': '2'}));
-    svg.appendChild(svgElement(doc, 'rect', {x: String(tx + 6), y: '27', width: '18', height: '6.5', rx: '2', fill: accent, opacity: '0.92'}));
-  }
-  for (let x = 22; x < 314; x += 26) {
+  // 3. Holographic Hex-Aegis Energy Shield Dome arching above the megawall
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M14 58 Q170 -16 326 58 Z',
+    fill: `url(#${g('aegis')})`, opacity: tier >= 2 ? '0.95' : '0.52',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M16 56 Q170 -14 324 56',
+    fill: 'none', stroke: accent, 'stroke-width': tier >= 2 ? '2.2' : '1.4',
+    'stroke-dasharray': tier >= 3 ? 'none' : '7 4', opacity: tier >= 1 ? '0.88' : '0.45',
+  }));
+  // Subtle hexagonal lattice marks along the energy dome
+  for (const [hx, hy] of [[86, 30], [126, 18], [170, 14], [214, 18], [254, 30]]) {
     svg.appendChild(svgElement(doc, 'polygon', {
-      points: `${x},76 ${x + 9},67 ${x + 17},67 ${x + 8},76`,
-      fill: '#ffb347', opacity: '0.85',
+      points: `${hx},${hy - 6} ${hx + 7},${hy - 2.5} ${hx + 7},${hy + 3.5} ${hx},${hy + 7} ${hx - 7},${hy + 3.5} ${hx - 7},${hy - 2.5}`,
+      fill: 'none', stroke: accent, 'stroke-width': '0.9', opacity: tier >= 2 ? '0.52' : '0.24',
     }));
   }
+
+  // 4. 3D Architectural Cutaway — Upper Titanium Command Deck
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: '24,38 316,38 328,48 12,48',
+    fill: `url(#${g('deck')})`, stroke: '#040710', 'stroke-width': '1.6',
+  }));
+  // Recessed command deck guardrails & glowing trim line
+  svg.appendChild(svgElement(doc, 'line', {x1: '24', y1: '38', x2: '316', y2: '38', stroke: accent, 'stroke-width': '1.3', opacity: '0.85'}));
+  svg.appendChild(svgElement(doc, 'line', {x1: '18', y1: '43', x2: '322', y2: '43', stroke: '#84b0d8', 'stroke-width': '0.8', opacity: '0.45'}));
+
+  // 5. Towering Brutalist Poured-Concrete & Titanium Armored Megawall Face
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: '12,48 328,48 322,94 18,94',
+    fill: `url(#${g('concrete')})`, stroke: '#03060e', 'stroke-width': '1.8',
+  }));
+  // Deep ambient shadow under the overhanging parapet lip
+  svg.appendChild(svgElement(doc, 'rect', {x: '14', y: '48', width: '312', height: '5', fill: '#03060e', opacity: '0.62'}));
+  // Architectural panel seams & vertical rain-weathering streaks
+  for (const sx of [86, 128, 212, 254]) {
+    svg.appendChild(svgElement(doc, 'line', {x1: String(sx), y1: '49', x2: String(sx), y2: '92', stroke: '#070c18', 'stroke-width': '1.2', opacity: '0.75'}));
+    svg.appendChild(svgElement(doc, 'line', {x1: String(sx + 1.4), y1: '52', x2: String(sx + 1.4), y2: '88', stroke: '#6c8cb0', 'stroke-width': '0.7', opacity: '0.28'}));
+  }
+  // Protruding 3D trapezoidal armored buttress piers plunging to the trench
+  for (const bx of [28, 98, 242, 312]) {
+    svg.appendChild(svgElement(doc, 'polygon', {
+      points: `${bx - 8},48 ${bx + 8},48 ${bx + 11},96 ${bx - 11},96`,
+      fill: '#1b2a42', stroke: '#040710', 'stroke-width': '1.5',
+    }));
+    svg.appendChild(svgElement(doc, 'line', {x1: String(bx - 6), y1: '50', x2: String(bx - 8), y2: '94', stroke: '#5c7ca4', 'stroke-width': '0.9', opacity: '0.48'}));
+    svg.appendChild(svgElement(doc, 'rect', {x: String(bx - 4), y: '56', width: '8', height: '2.2', fill: accent, opacity: '0.88'}));
+  }
+
+  // Twin Flanking Armored Rail-Turret Watchtowers on Command Deck
+  for (const [tx, dir] of [[42, -1], [272, 1]]) {
+    svg.appendChild(svgElement(doc, 'path', {
+      d: `M${tx} 48 L${tx + 2} 25 H${tx + 24} L${tx + 26} 48 Z`,
+      fill: `url(#${g('concrete')})`, stroke: '#040710', 'stroke-width': '1.6',
+    }));
+    svg.appendChild(svgElement(doc, 'rect', {x: String(tx + 5), y: '31', width: '16', height: '4.5', rx: '1.2', fill: accent, opacity: '0.92'}));
+    // Twin rail-turret barrels
+    const bx0 = tx + 13;
+    svg.appendChild(svgElement(doc, 'line', {x1: String(bx0), y1: '27', x2: String(bx0 + dir * 14), y2: '22', stroke: '#9ab8d4', 'stroke-width': '2.4'}));
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(bx0), cy: '25', r: '1.8', fill: accent2}));
+  }
+
+  // Central Armored Aegis Command Core Cupola (3D Cutaway Centerpiece!)
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M130 94 L134 32 L146 24 H194 L206 32 L210 94 Z',
+    fill: `url(#${g('concrete')})`, stroke: accent, 'stroke-width': '1.6',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M146 26 H194 L201 33 H139 Z',
+    fill: '#506e94', opacity: '0.68',
+  }));
+  // Concentric Aegis Reactor Rings & Optical Core Lens
+  svg.appendChild(svgElement(doc, 'circle', {cx: '170', cy: '60', r: '16.5', fill: '#050a16', stroke: accent, 'stroke-width': '2.0'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '170', cy: '60', r: '11.5', fill: 'none', stroke: accent2, 'stroke-width': '1.1', 'stroke-dasharray': '5 3', opacity: '0.85'}));
+  svg.appendChild(svgElement(doc, 'polygon', {points: '170,50 179,60 170,70 161,60', fill: accent, opacity: '0.92'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '168.2', cy: '58.2', r: '2.4', fill: '#ffffff', opacity: '0.9'}));
+  // Horizontal power conduits radiating from core
+  svg.appendChild(svgElement(doc, 'line', {x1: '36', y1: '70', x2: '132', y2: '70', stroke: accent, 'stroke-width': '1.3', opacity: '0.65'}));
+  svg.appendChild(svgElement(doc, 'line', {x1: '208', y1: '70', x2: '304', y2: '70', stroke: accent, 'stroke-width': '1.3', opacity: '0.65'}));
+
+  // Bold Tactical Hazard Chevron Armored Base Skirt
+  for (let x = 26; x < 308; x += 22) {
+    svg.appendChild(svgElement(doc, 'polygon', {
+      points: `${x},94 ${x + 7},86 ${x + 14},86 ${x + 7},94`,
+      fill: '#ffb347', opacity: '0.82',
+    }));
+  }
+
+  // 6. Lower Perimeter Laser-Fence Trench & Fire-Moat Foreground
+  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '94', width: '340', height: '18', fill: `url(#${g('moat')})`}));
+  // Twin glowing horizontal perimeter laser-fence beams
+  svg.appendChild(svgElement(doc, 'line', {x1: '8', y1: '101', x2: '332', y2: '101', stroke: '#ff3366', 'stroke-width': '1.6', opacity: '0.85'}));
+  svg.appendChild(svgElement(doc, 'line', {x1: '8', y1: '106', x2: '332', y2: '106', stroke: accent, 'stroke-width': '1.3', opacity: '0.78'}));
+  // Laser emitter pylons rooted in the trench
+  for (const px of [18, 86, 170, 254, 322]) {
+    svg.appendChild(svgElement(doc, 'rect', {x: String(px - 3), y: '95', width: '6', height: '15', rx: '1', fill: '#1c2b44', stroke: '#040710', 'stroke-width': '1.1'}));
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(px), cy: '101', r: '1.6', fill: '#ff5278'}));
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(px), cy: '106', r: '1.4', fill: accent}));
+  }
+
   return svg;
 }
 
 // =========================================================================
-// 3D METALLIC VICE-CYBER SETTLEMENT CREST
+// v2 METALLIC-GLASS HOLOGRAPHIC CYBERPUNK SETTLEMENT CREST
 // =========================================================================
 export function settlementCrestSvg(doc, isWin = true) {
   const inst = ++gradSeq;
-  const gWing = `g_crest_${inst}_w`;
-  const gShield = `g_crest_${inst}_s`;
+  const g = (slot) => `g_crest_${inst}_${slot}`;
   const svg = svgElement(doc, 'svg', {
     class: `m-result-crest${isWin ? ' is-win' : ' is-defeat'}`,
-    viewBox: '0 0 180 68',
-    width: '180',
-    height: '68',
+    viewBox: '0 0 200 76',
+    width: '200',
+    height: '76',
     'aria-hidden': 'true',
     focusable: 'false',
   });
 
   const defs = svgElement(doc, 'defs');
-  appendGradientDef(doc, defs, gWing, {
-    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+  appendGradientDef(doc, defs, g('aura'), {
+    type: 'radial', cx: 50, cy: 50, r: 50,
     stops: isWin
-      ? [[0, '#fff2a4'], [45, '#ffb347'], [100, '#b84e0a']]
-      : [[0, '#6e84a2'], [50, '#364964'], [100, '#182234']],
+      ? [[0, 'rgba(255,216,102,0.52)'], [45, 'rgba(56,242,255,0.22)'], [100, 'rgba(56,242,255,0)']]
+      : [[0, 'rgba(255,51,102,0.52)'], [50, 'rgba(130,14,44,0.2)'], [100, 'rgba(130,14,44,0)']],
   });
-  appendGradientDef(doc, defs, gShield, {
+  appendGradientDef(doc, defs, g('wing'), {
     type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
     stops: isWin
-      ? [[0, '#fff6c4'], [40, '#ffb347'], [100, '#d45a0c']]
-      : [[0, '#ff668c'], [45, '#b81440'], [100, '#46081a']],
+      ? [[0, '#fff7c4'], [35, '#ffb347'], [74, '#d9660e'], [100, '#6a2606']]
+      : [[0, '#7c94b2'], [45, '#384c68'], [85, '#162234'], [100, '#2a101e']],
+  });
+  appendGradientDef(doc, defs, g('wingSub'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: isWin
+      ? [[0, '#96f7ff'], [50, '#148cb8'], [100, '#072c48']]
+      : [[0, '#ff5c84'], [50, '#9c1238'], [100, '#340614']],
+  });
+  appendGradientDef(doc, defs, g('shield'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+    stops: isWin
+      ? [[0, '#fffad4'], [32, '#ffd052'], [68, '#d65e0c'], [100, '#5a1e04']]
+      : [[0, '#ff6e94'], [40, '#b8103e'], [80, '#440618'], [100, '#1c040c']],
+  });
+  appendGradientDef(doc, defs, g('glass'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+    stops: [[0, 'rgba(255,255,255,0.34)'], [45, 'rgba(56,242,255,0.08)'], [100, 'rgba(255,255,255,0)']],
   });
   svg.appendChild(defs);
 
+  const trim = isWin ? '#38f2ff' : '#ff3366';
   const coreFill = isWin ? '#fff9d8' : '#ffd2de';
-  const trimStroke = isWin ? '#38f2ff' : '#ff3366';
 
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M62 24 L18 14 L28 28 L12 34 L34 42 L26 50 L66 44 Z',
-    fill: `url(#${gWing})`, stroke: '#040710', 'stroke-width': '2.1', 'stroke-linejoin': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M62 32 L26 28 L38 38 L66 40 Z',
-    fill: 'rgba(4,7,16,0.34)',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M118 24 L162 14 L152 28 L168 34 L146 42 L154 50 L114 44 Z',
-    fill: `url(#${gWing})`, stroke: '#040710', 'stroke-width': '2.1', 'stroke-linejoin': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M118 32 L154 28 L142 38 L114 40 Z',
-    fill: 'rgba(4,7,16,0.34)',
-  }));
+  // 1. Holographic Radial Bloom + Anamorphic Flare Line + Precision HUD Ring
+  svg.appendChild(svgElement(doc, 'ellipse', {cx: '100', cy: '38', rx: '82', ry: '34', fill: `url(#${g('aura')})`}));
+  svg.appendChild(svgElement(doc, 'line', {x1: '8', y1: '38', x2: '192', y2: '38', stroke: trim, 'stroke-width': '1.0', opacity: '0.42'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '100', cy: '38', r: '31', fill: 'none', stroke: trim, 'stroke-width': '1.0', 'stroke-dasharray': '8 5', opacity: '0.52'}));
 
+  // 2. Multi-Layered Articulated Cyber-Wings (Left & Right)
+  // Secondary optical under-blades
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M90 6 L116 15 L112 44 L90 61 L68 44 L64 15 Z',
-    fill: `url(#${gShield})`, stroke: '#040710', 'stroke-width': '2.5', 'stroke-linejoin': 'round',
+    d: 'M72 30 L24 22 L38 35 L18 42 L44 48 L74 44 Z',
+    fill: `url(#${g('wingSub')})`, stroke: '#040710', 'stroke-width': '1.6', 'stroke-linejoin': 'round',
   }));
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M90 11.5 L110 18.5 L106.5 41.5 L90 54.5 L73.5 41.5 L70 18.5 Z',
-    fill: isWin ? '#1a233c' : '#2a0a16', stroke: trimStroke, 'stroke-width': '1.3',
+    d: 'M128 30 L176 22 L162 35 L182 42 L156 48 L126 44 Z',
+    fill: `url(#${g('wingSub')})`, stroke: '#040710', 'stroke-width': '1.6', 'stroke-linejoin': 'round',
+  }));
+  // Primary metallic beveled swept wing blades
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M72 24 L14 11 L30 27 L10 34 L36 42 L26 52 L74 47 Z',
+    fill: `url(#${g('wing')})`, stroke: '#040710', 'stroke-width': '1.9', 'stroke-linejoin': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M128 24 L186 11 L170 27 L190 34 L164 42 L174 52 L126 47 Z',
+    fill: `url(#${g('wing')})`, stroke: '#040710', 'stroke-width': '1.9', 'stroke-linejoin': 'round',
+  }));
+  // Neon fiber-optic wing spine inlays
+  svg.appendChild(svgElement(doc, 'path', {d: 'M24 17 L68 29 M22 35 L68 38', fill: 'none', stroke: trim, 'stroke-width': '1.1', opacity: '0.78'}));
+  svg.appendChild(svgElement(doc, 'path', {d: 'M176 17 L132 29 M178 35 L132 38', fill: 'none', stroke: trim, 'stroke-width': '1.1', opacity: '0.78'}));
+
+  // 3. Sculpted Chamfered Hex-Shield Metallic-Glass Centerpiece
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M100 5 L129 15.5 L124.5 48.5 L100 69 L75.5 48.5 L71 15.5 Z',
+    fill: `url(#${g('shield')})`, stroke: '#040710', 'stroke-width': '2.3', 'stroke-linejoin': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M100 11 L122.5 19 L118.8 45.5 L100 62 L81.2 45.5 L77.5 19 Z',
+    fill: isWin ? '#0e1a32' : '#220612', stroke: trim, 'stroke-width': '1.4',
+  }));
+  // Diagonal glossy glass reflection across inner shield chamber
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M100 12 L121.5 19.5 L119.5 34 L79.5 42 L78.5 19.5 Z',
+    fill: `url(#${g('glass')})`,
   }));
 
   if (isWin) {
+    // Glowing holographic Victory Starburst Emblem
     svg.appendChild(svgElement(doc, 'polygon', {
-      points: '90,19 94.5,28.5 105,30 97.5,37 99.2,47.5 90,42.5 80.8,47.5 82.5,37 75,30 85.5,28.5',
+      points: '100,18 105.2,29.5 117.5,31 108.5,39.5 110.8,51.8 100,45.8 89.2,51.8 91.5,39.5 82.5,31 94.8,29.5',
       fill: coreFill, stroke: '#040710', 'stroke-width': '1.5', 'stroke-linejoin': 'round',
     }));
+    svg.appendChild(svgElement(doc, 'polygon', {
+      points: '100,24 102.8,31.5 110,32.5 104.8,37.5 106,44.5 100,41 94,44.5 95.2,37.5 90,32.5 97.2,31.5',
+      fill: '#38f2ff', opacity: '0.55',
+    }));
   } else {
+    // Fractured Crimson Defeat Chevron & Shatter Crack Emblem
     svg.appendChild(svgElement(doc, 'path', {
-      d: 'M79 29 L90 21 L101 29 L101 37 L90 29 L79 37 Z M79 40 L90 32 L101 40 L101 47 L90 39 L79 47 Z',
+      d: 'M87 30 L100 20 L113 30 L113 38.5 L100 29 L87 38.5 Z M87 42.5 L100 32.5 L113 42.5 L113 50.5 L100 41 L87 50.5 Z',
       fill: coreFill, stroke: '#040710', 'stroke-width': '1.4', 'stroke-linejoin': 'round',
+    }));
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M94 14 L102 28 L97 38 L106 56',
+      fill: 'none', stroke: '#ff3366', 'stroke-width': '1.6', opacity: '0.88',
     }));
   }
   return svg;
