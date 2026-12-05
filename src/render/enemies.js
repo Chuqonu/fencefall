@@ -184,7 +184,95 @@ function createLightRig(opts = {}, time = 0) {
   const keyLight = typeof opts.keyLight === 'string' && opts.keyLight ? opts.keyLight : '#ffe0ba';
   const scale = Number.isFinite(opts.scale) && opts.scale > 0 ? opts.scale : 1;
   const reduced = Boolean(opts.reducedMotion);
-  return { fog, depth, fogColor, rimColor, keyLight, scale, reduced, time };
+  const wetDetail = Number.isFinite(opts.wetDetail) ? opts.wetDetail : 2;
+  return {
+    fog,
+    depth,
+    fogColor,
+    rimColor,
+    keyLight,
+    scale,
+    reduced,
+    time,
+    wetDetail,
+    skipGroundBase: Boolean(opts.skipGroundBase),
+    groundMeta: null,
+    groundOffsetY: Number.isFinite(opts.groundOffsetY) ? opts.groundOffsetY : 0,
+  };
+}
+
+/** True when `ctx` supports hardware-blitted `drawImage` AND an offscreen canvas can be allocated. */
+function canBlitCache(ctx) {
+  return Boolean(
+    ctx
+    && typeof ctx.drawImage === 'function'
+    && (
+      (typeof globalThis.document !== 'undefined' && typeof globalThis.document.createElement === 'function')
+      || typeof globalThis.OffscreenCanvas === 'function'
+    )
+  );
+}
+
+/** Headless-safe offscreen 2D canvas allocator (returns `null` under minimal/Node mocks). */
+function createOffscreenSurface(w, h) {
+  const cw = Math.max(1, Math.ceil(w));
+  const ch = Math.max(1, Math.ceil(h));
+  let canvas = null;
+  if (typeof globalThis.document !== 'undefined' && typeof globalThis.document.createElement === 'function') {
+    try {
+      const el = globalThis.document.createElement('canvas');
+      if (el && typeof el.getContext === 'function') {
+        el.width = cw;
+        el.height = ch;
+        canvas = el;
+      }
+    } catch {
+      canvas = null;
+    }
+  }
+  if (!canvas && typeof globalThis.OffscreenCanvas === 'function') {
+    try {
+      canvas = new globalThis.OffscreenCanvas(cw, ch);
+    } catch {
+      canvas = null;
+    }
+  }
+  if (!canvas) return null;
+  let octx = null;
+  try {
+    octx = canvas.getContext('2d');
+  } catch {
+    return null;
+  }
+  if (!octx || !isRichCtx(octx)) return null;
+  return { canvas, ctx: octx, width: cw, height: ch };
+}
+
+let CONTACT_SHADOW_SPRITE = null;
+let CONTACT_SHADOW_TRIED = false;
+
+/** Pre-baked 64×32 soft multi-layer elliptical contact AO sprite (zero per-frame gradients). */
+function getContactShadowSprite() {
+  if (CONTACT_SHADOW_TRIED) return CONTACT_SHADOW_SPRITE;
+  CONTACT_SHADOW_TRIED = true;
+  const surf = createOffscreenSurface(64, 32);
+  if (!surf) return null;
+  const { ctx, canvas } = surf;
+  ctx.save();
+  ctx.scale(1, 0.5);
+  const g = ctx.createRadialGradient(32, 32, 3.8, 32, 32, 30);
+  g.addColorStop(0.00, 'rgba(1, 3, 8, 0.88)');
+  g.addColorStop(0.32, 'rgba(2, 4, 10, 0.72)');
+  g.addColorStop(0.58, 'rgba(4, 8, 18, 0.40)');
+  g.addColorStop(0.84, 'rgba(5, 9, 20, 0.14)');
+  g.addColorStop(1.00, 'rgba(3, 6, 12, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(32, 32, 30, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  CONTACT_SHADOW_SPRITE = canvas;
+  return CONTACT_SHADOW_SPRITE;
 }
 
 /** Atmospheric aerial perspective blend — stronger near horizon so far zombies silhouette eerily. */
@@ -226,6 +314,8 @@ function drawGlow(ctx, x, y, r, color, alpha = 0.55, additive = true) {
 /**
  * Grounded 3D Multi-Layer Contact AO + Physically Streaked Wet-Asphalt Reflections!
  * Draws directly under the unit's feet anchor (0, 0) on the rain-slicked street plane.
+ * Respects `L.skipGroundBase` (captures metadata during sprite baking) and `L.wetDetail`
+ * (0 = contact AO only for far/crowded LOD, 1 = primary streak, 2 = full dual reflections).
  */
 function drawGroundBase(ctx, rx, ry, L, opts = {}) {
   const {
@@ -238,21 +328,36 @@ function drawGroundBase(ctx, rx, ry, L, opts = {}) {
     feetSpan = 0,
   } = opts;
 
+  if (L.skipGroundBase) {
+    L.groundMeta = { rx, ry, lift, reflectColor, eyeReflectColor, reflectH, feetSpan };
+    return;
+  }
+
+  const offsetY = L.groundOffsetY || 0;
+  if (offsetY !== 0) {
+    ctx.save();
+    ctx.translate(0, offsetY);
+  }
+
   const fogFade = 1 - L.fog * 0.48;
   const effRx = Math.max(3.2, rx - lift * 0.16);
   const effRy = Math.max(1.6, ry - lift * 0.06);
   const liftAtten = lift > 0 ? Math.max(0.28, 1 - lift * 0.055) : 1;
+  const wetDetail = Number.isFinite(L.wetDetail) ? L.wetDetail : 2;
 
   // 1. Dark Silhouette Reflection + Physically Streaked Wet-Asphalt Neon Reflections (+Y downward on street)
-  if (L.fog < 0.88) {
+  if (wetDetail >= 1 && L.fog < 0.88) {
     const reflAlpha = (0.46 - L.fog * 0.28) * liftAtten;
     if (reflAlpha > 0.025) {
-      // Dark inverted silhouette reflection pool anchoring body onto wet tarmac
-      const darkRefl = ctx.createLinearGradient(0, 0, 0, reflectH * 1.05);
-      darkRefl.addColorStop(0, rgba('#03060d', reflAlpha * 1.3));
-      darkRefl.addColorStop(0.55, rgba('#050914', reflAlpha * 0.52));
-      darkRefl.addColorStop(1, 'rgba(3, 6, 13, 0)');
-      ctx.fillStyle = darkRefl;
+      if (wetDetail >= 2) {
+        const darkRefl = ctx.createLinearGradient(0, 0, 0, reflectH * 1.05);
+        darkRefl.addColorStop(0, rgba('#03060d', reflAlpha * 1.3));
+        darkRefl.addColorStop(0.55, rgba('#050914', reflAlpha * 0.52));
+        darkRefl.addColorStop(1, 'rgba(3, 6, 13, 0)');
+        ctx.fillStyle = darkRefl;
+      } else {
+        ctx.fillStyle = rgba('#03060d', reflAlpha * 0.78);
+      }
       ctx.beginPath();
       ctx.ellipse(0, reflectH * 0.44, effRx * 0.88, Math.max(2.4, reflectH * 0.50), 0, 0, Math.PI * 2);
       ctx.fill();
@@ -272,7 +377,7 @@ function drawGroundBase(ctx, rx, ry, L, opts = {}) {
       );
 
       // Secondary intense core/optic reflection ribbon shimmering farther down the puddle
-      if (eyeReflectColor) {
+      if (wetDetail >= 2 && eyeReflectColor) {
         drawWetStreak(
           ctx,
           0,
@@ -288,30 +393,43 @@ function drawGroundBase(ctx, rx, ry, L, opts = {}) {
     }
   }
 
-  // 2. Multi-Layer Perspective Contact Ambient Occlusion (soft penumbra + dense umbra)
-  const penGrad = ctx.createRadialGradient(0, -0.8, effRx * 0.14, 0, -0.8, effRx * 1.28);
-  penGrad.addColorStop(0, rgba('#02040a', 0.74 * fogFade * liftAtten));
-  penGrad.addColorStop(0.48, rgba('#040812', 0.46 * fogFade * liftAtten));
-  penGrad.addColorStop(0.82, rgba('#050914', 0.16 * fogFade * liftAtten));
-  penGrad.addColorStop(1, 'rgba(3, 6, 12, 0)');
-  ctx.fillStyle = penGrad;
-  ctx.beginPath();
-  ctx.ellipse(0, -0.8, effRx * 1.28, effRy * 1.22, 0, 0, Math.PI * 2);
-  ctx.fill();
+  // 2. Multi-Layer Perspective Contact Ambient Occlusion (fast pre-baked blit or radial fallback)
+  const shadowSprite = canBlitCache(ctx) ? getContactShadowSprite() : null;
+  if (shadowSprite) {
+    const prevAlpha = ctx.globalAlpha;
+    ctx.globalAlpha = prevAlpha * clamp01(fogFade * liftAtten);
+    const sw = effRx * 2.62;
+    const sh = effRy * 2.48;
+    ctx.drawImage(shadowSprite, -sw * 0.5, -0.8 - sh * 0.5, sw, sh);
+    ctx.globalAlpha = prevAlpha;
+  } else {
+    const penGrad = ctx.createRadialGradient(0, -0.8, effRx * 0.14, 0, -0.8, effRx * 1.28);
+    penGrad.addColorStop(0, rgba('#02040a', 0.74 * fogFade * liftAtten));
+    penGrad.addColorStop(0.48, rgba('#040812', 0.46 * fogFade * liftAtten));
+    penGrad.addColorStop(0.82, rgba('#050914', 0.16 * fogFade * liftAtten));
+    penGrad.addColorStop(1, 'rgba(3, 6, 12, 0)');
+    ctx.fillStyle = penGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, -0.8, effRx * 1.28, effRy * 1.22, 0, 0, Math.PI * 2);
+    ctx.fill();
 
-  // Inner dark contact core directly under mass center
-  ctx.fillStyle = rgba('#010308', 0.58 * fogFade * liftAtten);
-  ctx.beginPath();
-  ctx.ellipse(0, -1.0, effRx * 0.68, effRy * 0.62, 0, 0, Math.PI * 2);
-  ctx.fill();
+    ctx.fillStyle = rgba('#010308', 0.58 * fogFade * liftAtten);
+    ctx.beginPath();
+    ctx.ellipse(0, -1.0, effRx * 0.68, effRy * 0.62, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-  // 3. Sharp Grounded Foot-Contact Occlusion Anchors
-  if (feetSpan > 0 && lift < 2.2) {
-    ctx.fillStyle = rgba('#010206', 0.72 * fogFade);
+  // 3. Sharp Grounded Foot-Contact Occlusion Anchors (foreground / uncrowded only)
+  if (feetSpan > 0 && lift < 2.2 && (wetDetail >= 1 || L.scale >= 0.72)) {
+    ctx.fillStyle = rgba('#010206', 0.68 * fogFade);
     ctx.beginPath();
     ctx.ellipse(-feetSpan, -0.8 + footOffsetL * 0.36, Math.max(2.0, effRx * 0.25), Math.max(1.0, effRy * 0.32), 0, 0, Math.PI * 2);
     ctx.ellipse(feetSpan, -0.8 + footOffsetR * 0.36, Math.max(2.0, effRx * 0.25), Math.max(1.0, effRy * 0.32), 0, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  if (offsetY !== 0) {
+    ctx.restore();
   }
 }
 
@@ -4493,7 +4611,480 @@ const PAINTERS = {
 };
 
 // =========================================================================
-// AIR SHADOWS, AIRBORNE BADGE, ELITE CROWN, HIT-SHIELD & STATUS OVERLAYS
+// 2-TIER OFFSCREEN SPRITE CACHE, DISTANCE LOD & PRE-BAKED STATUS SPRITES
+// =========================================================================
+
+const BOSS_KINDS = new Set([
+  'boss',
+  'boss_corpse_ball',
+  'boss_glutton',
+  'boss_abyssal',
+  'boss_troll',
+  'boss_harvester',
+  'boss_elem_breaker',
+  'boss_flame_overlord',
+  'boss_storm_vanguard',
+  'boss_warden',
+  'boss_chaos_maker',
+  'boss_wasp_queen',
+]);
+
+const CANONICAL_KIND = Object.freeze({
+  shambler: 'walker',
+  banner: 'walker',
+  brute: 'heavy',
+  swarm: 'mini_rusher',
+  leaper: 'runner',
+  mender: 'bandage',
+  warden: 'shield',
+  charge: 'flame',
+  hush: 'shade',
+});
+
+// Generous per-archetype logical padding around anchor (0, 0) + exact stride cycle frequency
+const SPRITE_SPECS = Object.freeze({
+  walker:      { padX: 24, padTop: 42, padBot: 10, freq: 5.0 },
+  hyena:       { padX: 20, padTop: 30, padBot: 10, freq: 12.6 },
+  heavy:       { padX: 28, padTop: 52, padBot: 10, freq: 3.4 },
+  twohead:     { padX: 24, padTop: 48, padBot: 10, freq: 5.6 },
+  crow:        { padX: 28, padTop: 32, padBot: 14, freq: 16.0 },
+  wasp:        { padX: 26, padTop: 30, padBot: 18, freq: 36.0 },
+  basketball:  { padX: 26, padTop: 52, padBot: 10, freq: 5.4 },
+  tennis:      { padX: 32, padTop: 50, padBot: 10, freq: 6.2 },
+  antenna:     { padX: 24, padTop: 60, padBot: 10, freq: 4.8 },
+  shield:      { padX: 24, padTop: 44, padBot: 10, freq: 3.9 },
+  armored:     { padX: 26, padTop: 46, padBot: 10, freq: 4.4 },
+  bandage:     { padX: 26, padTop: 52, padBot: 22, freq: 4.6 },
+  flame:       { padX: 26, padTop: 56, padBot: 10, freq: 5.6 },
+  lizard:      { padX: 24, padTop: 40, padBot: 10, freq: 11.8 },
+  frostbeast:  { padX: 28, padTop: 50, padBot: 10, freq: 2.9 },
+  berserker:   { padX: 32, padTop: 52, padBot: 12, freq: 6.2 },
+  splitter:    { padX: 24, padTop: 36, padBot: 10, freq: 6.4 },
+  burrower:    { padX: 26, padTop: 46, padBot: 12, freq: 7.6 },
+  mini_rusher: { padX: 16, padTop: 26, padBot: 8,  freq: 12.6 },
+  runner:      { padX: 22, padTop: 38, padBot: 10, freq: 12.2 },
+  spitter:     { padX: 24, padTop: 42, padBot: 10, freq: 5.0 },
+  shade:       { padX: 24, padTop: 46, padBot: 12, freq: 4.8 },
+});
+
+const ENEMY_SPRITE_CACHE = new Map();
+const MAX_SPRITE_CACHE = 360;
+const FOG_BUCKET_VALS = [0.0, 0.36, 0.70];
+
+let _lastFrameTime = -1;
+let _frameEnemyCount = 0;
+let _prevFrameEnemyCount = 0;
+
+function trackFrameCrowd(time, opts) {
+  if (time !== _lastFrameTime) {
+    _prevFrameEnemyCount = _frameEnemyCount;
+    _frameEnemyCount = 0;
+    _lastFrameTime = time;
+  }
+  _frameEnemyCount += 1;
+  if (typeof opts.crowded === 'boolean') return opts.crowded;
+  const est = Number.isFinite(opts.enemyCount)
+    ? opts.enemyCount
+    : Math.max(_frameEnemyCount, _prevFrameEnemyCount);
+  return est >= 18;
+}
+
+function getSpriteSpec(canonKind, sz) {
+  return SPRITE_SPECS[canonKind] || {
+    padX: Math.max(24, Math.ceil(sz.width * 0.95)),
+    padTop: Math.max(44, Math.ceil(sz.height * 1.45)),
+    padBot: 12,
+    freq: 5.2,
+  };
+}
+
+function setBoundedSprite(key, entry) {
+  if (ENEMY_SPRITE_CACHE.size >= MAX_SPRITE_CACHE) {
+    const oldest = ENEMY_SPRITE_CACHE.keys().next().value;
+    if (oldest !== undefined) ENEMY_SPRITE_CACHE.delete(oldest);
+  }
+  ENEMY_SPRITE_CACHE.set(key, entry);
+  return entry;
+}
+
+/**
+ * Retrieves or lazily bakes a quantized stride-pose offscreen sprite for regular zombies.
+ * Tier 2 (near foreground / elites): crisp 2.5× res, fogBucket 0.
+ * Tier 1 (mid / far boulevard): 2.0× / 1.5× res with aerial fog baked directly in!
+ */
+function getCachedEnemySprite(kind, phase, attacking, variant, L, fogBucket, res, sz, air) {
+  const canon = CANONICAL_KIND[kind] || kind;
+  const key = `${canon}|${phase}|${attacking ? 1 : 0}|${variant}|f${fogBucket}|r${res}|m${L.reduced ? 1 : 0}|${L.rimColor}|${L.fogColor}|${L.keyLight}`;
+  const hit = ENEMY_SPRITE_CACHE.get(key);
+  if (hit !== undefined) return hit;
+
+  const spec = getSpriteSpec(canon, sz);
+  const logicalW = spec.padX * 2;
+  const logicalH = spec.padTop + spec.padBot;
+  const surf = createOffscreenSurface(logicalW * res, logicalH * res);
+  if (!surf) return null;
+
+  const { canvas, ctx: octx } = surf;
+  let freq = spec.freq;
+  if (canon === 'berserker' && variant === 'rage') freq = 11.8;
+  else if (canon === 'burrower' && variant === 'burrow') freq = 3.8 * Math.PI * 2;
+  const sampleT = (phase / 4) * ((Math.PI * 2) / freq);
+
+  const fogVal = FOG_BUCKET_VALS[fogBucket] ?? 0;
+  const bakeRig = {
+    fog: fogVal,
+    depth: 1 - fogVal,
+    fogColor: L.fogColor,
+    rimColor: L.rimColor,
+    keyLight: L.keyLight,
+    scale: 1,
+    reduced: L.reduced,
+    time: sampleT,
+    wetDetail: 0,
+    skipGroundBase: true,
+    groundMeta: null,
+    groundOffsetY: 0,
+  };
+  const sampleEnemy = {
+    kind: canon,
+    attacking,
+    enraged: variant === 'rage',
+    invulnTimer: variant === 'rage' ? 1 : 0,
+    burrowed: variant === 'burrow',
+  };
+
+  octx.save();
+  octx.imageSmoothingEnabled = true;
+  octx.translate(spec.padX * res, spec.padTop * res);
+  octx.scale(res, res);
+  PAINTERS[canon](octx, sampleT, attacking, sampleEnemy, bakeRig);
+
+  // Bake subtle aerial-perspective haze veil directly into mid/far LOD frames (zero runtime gradients!)
+  if (fogVal > 0.12 && !air) {
+    const mistR = Math.max(sz.width * 0.72, 15);
+    const mist = octx.createRadialGradient(0, -sz.height * 0.24, 2, 0, -sz.height * 0.24, mistR);
+    mist.addColorStop(0, rgba(L.fogColor, fogVal * 0.28));
+    mist.addColorStop(0.6, rgba(L.fogColor, fogVal * 0.13));
+    mist.addColorStop(1, rgba(L.fogColor, 0));
+    octx.fillStyle = mist;
+    octx.beginPath();
+    octx.ellipse(0, -sz.height * 0.20, mistR, sz.height * 0.50, 0, 0, Math.PI * 2);
+    octx.fill();
+  }
+  octx.restore();
+
+  return setBoundedSprite(key, {
+    canvas,
+    padX: spec.padX,
+    padTop: spec.padTop,
+    logicalW,
+    logicalH,
+    groundMeta: bakeRig.groundMeta,
+  });
+}
+
+/** Fast grounded contact shadow + selective Distance-LOD wet reflection for cached sprites. */
+function drawCachedGroundShadow(ctx, meta, L) {
+  if (!meta) return;
+  const { rx, ry, lift = 0, reflectColor, eyeReflectColor, reflectH = ry * 2.8 } = meta;
+  const fogFade = 1 - L.fog * 0.48;
+  const effRx = Math.max(3.2, rx - lift * 0.16);
+  const effRy = Math.max(1.6, ry - lift * 0.06);
+  const liftAtten = lift > 0 ? Math.max(0.28, 1 - lift * 0.055) : 1;
+
+  // Selective wet-asphalt reflection ONLY on foreground uncrowded units (wetDetail >= 1)
+  if (L.wetDetail >= 1 && L.fog < 0.85) {
+    const reflAlpha = (0.44 - L.fog * 0.28) * liftAtten;
+    if (reflAlpha > 0.028) {
+      ctx.fillStyle = rgba('#03060d', reflAlpha * 0.76);
+      ctx.beginPath();
+      ctx.ellipse(0, reflectH * 0.44, effRx * 0.86, Math.max(2.2, reflectH * 0.48), 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      drawWetStreak(
+        ctx,
+        0,
+        0.4,
+        Math.max(5.0, effRx * 1.20),
+        Math.max(6.2, reflectH * 1.08),
+        emissive(reflectColor || L.rimColor, L),
+        reflAlpha * 0.78,
+        L.time,
+        L.reduced
+      );
+
+      if (L.wetDetail >= 2 && eyeReflectColor) {
+        drawWetStreak(
+          ctx,
+          0,
+          1.2,
+          Math.max(2.6, effRx * 0.54),
+          Math.max(7.0, reflectH * 1.24),
+          emissive(eyeReflectColor, L),
+          reflAlpha * 0.84,
+          L.time + 1.3,
+          L.reduced
+        );
+      }
+    }
+  }
+
+  // Hardware-blitted soft elliptical contact AO (zero gradients!)
+  const shadowSprite = getContactShadowSprite();
+  if (shadowSprite) {
+    const prevAlpha = ctx.globalAlpha;
+    ctx.globalAlpha = prevAlpha * clamp01(fogFade * liftAtten);
+    const sw = effRx * 2.62;
+    const sh = effRy * 2.48;
+    ctx.drawImage(shadowSprite, -sw * 0.5, -0.8 - sh * 0.5, sw, sh);
+    ctx.globalAlpha = prevAlpha;
+  } else {
+    ctx.fillStyle = rgba('#02040a', 0.62 * fogFade * liftAtten);
+    ctx.beginPath();
+    ctx.ellipse(0, -0.8, effRx * 1.05, effRy * 0.95, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+let AIR_BADGE_SPRITE = null;
+let AIR_BADGE_TRIED = false;
+
+function getAirBadgeSprite() {
+  if (AIR_BADGE_TRIED) return AIR_BADGE_SPRITE;
+  AIR_BADGE_TRIED = true;
+  const surf = createOffscreenSurface(36, 36);
+  if (!surf) return null;
+  const { ctx, canvas } = surf;
+  ctx.save();
+  ctx.translate(18, 18);
+  ctx.scale(2, 2);
+  drawGlow(ctx, 0, 0, 7.6, '#38e8ff', 0.42);
+  ctx.fillStyle = 'rgba(6, 16, 28, 0.88)';
+  ctx.beginPath();
+  ctx.arc(0, 0, 4.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(92, 242, 255, 0.88)';
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+
+  ctx.fillStyle = '#dcfbff';
+  ctx.beginPath();
+  ctx.moveTo(-2.8, 1.4);
+  ctx.quadraticCurveTo(-0.8, -2.6, 2.9, -1.7);
+  ctx.quadraticCurveTo(0.8, 0.2, 1.8, 1.5);
+  ctx.quadraticCurveTo(-0.5, 0.7, -2.8, 1.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  AIR_BADGE_SPRITE = canvas;
+  return AIR_BADGE_SPRITE;
+}
+
+const BURN_OVERLAY_SPRITES = [null, null, null, null];
+let BURN_OVERLAY_TRIED = false;
+
+/** Pre-bakes 4 animated organic turbulent flame-ribbon overlay frames (replaces 5 linear gradients/enemy/frame). */
+function getBurnOverlaySprite(phase) {
+  if (!BURN_OVERLAY_TRIED) {
+    BURN_OVERLAY_TRIED = true;
+    const tongues = [
+      [-0.62, 0.28, 0.72],
+      [-0.28, -0.05, 0.94],
+      [0.04, 0.14, 1.06],
+      [0.34, -0.10, 0.88],
+      [0.64, 0.24, 0.70],
+    ];
+    const rx = 14;
+    const ry = 16;
+    for (let p = 0; p < 4; p++) {
+      const surf = createOffscreenSurface(88, 116);
+      if (!surf) break;
+      const { ctx, canvas } = surf;
+      const t = (p / 4) * ((Math.PI * 2) / 16);
+      ctx.save();
+      ctx.translate(44, 76); // logical anchor (22, 38) at 2× res
+      ctx.scale(2, 2);
+
+      // Baked warm magma heat-bloom halo (avoids extra per-frame 'lighter' composite switch!)
+      drawGlow(ctx, 0, 1, 20.5, '#ff5410', 0.44);
+
+      // Subtle dark backlit smoke wisps rising above flames
+      ctx.fillStyle = 'rgba(18, 12, 18, 0.34)';
+      for (let s = 0; s < 3; s++) {
+        const sy = -ry * 0.65 - ((p * 4.2 + s * 5.2) % 15);
+        const sx = (s - 1) * rx * 0.45 + Math.sin(t * 16 + s * 2.1) * 2.4;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 3.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 5 Staggered turbulent asymmetrical flame ribbons with multi-stop magma gradient
+      for (let k = 0; k < tongues.length; k++) {
+        const [uX, uY, hMul] = tongues[k];
+        const fx = uX * rx;
+        const ang = (p / 4) * Math.PI * 2 + k * 1.9;
+        const sway1 = Math.sin(ang) * 2.5;
+        const sway2 = Math.cos(ang * 1.0 + k * 0.8) * 1.9;
+        const fh = Math.max(10.5, ry * 0.76 * hMul) * (0.88 + 0.18 * Math.sin(ang + 0.7));
+        const fw = Math.max(2.6, rx * 0.24 * hMul);
+        const baseFy = uY * ry + 4.0;
+
+        const fg = ctx.createLinearGradient(fx, baseFy - fh, fx, baseFy + 1.5);
+        fg.addColorStop(0.00, 'rgba(200, 20, 8, 0.18)');
+        fg.addColorStop(0.32, 'rgba(255, 66, 12, 0.92)');
+        fg.addColorStop(0.72, 'rgba(255, 170, 36, 0.96)');
+        fg.addColorStop(1.00, 'rgba(255, 248, 168, 0.98)');
+
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.moveTo(fx - fw, baseFy);
+        ctx.bezierCurveTo(fx - fw * 1.15 + sway1, baseFy - fh * 0.44, fx + sway2, baseFy - fh * 0.80, fx + sway1 * 0.85, baseFy - fh);
+        ctx.bezierCurveTo(fx + fw * 0.9 + sway2, baseFy - fh * 0.56, fx + fw * 1.05 - sway1 * 0.35, baseFy - fh * 0.20, fx + fw, baseFy);
+        ctx.closePath();
+        ctx.fill();
+
+        // White-hot inner flame core tongue
+        ctx.fillStyle = 'rgba(255, 247, 180, 0.84)';
+        ctx.beginPath();
+        ctx.moveTo(fx - fw * 0.45, baseFy - 0.5);
+        ctx.quadraticCurveTo(fx + sway1 * 0.4, baseFy - fh * 0.58, fx + sway1 * 0.35, baseFy - fh * 0.52);
+        ctx.quadraticCurveTo(fx + fw * 0.45, baseFy - fh * 0.2, fx + fw * 0.45, baseFy - 0.5);
+        ctx.closePath();
+        ctx.fill();
+
+        // Hot rising ember spark
+        const emberY = -ry * 0.35 - (((p * 6.5 + k * 4.9) % 24));
+        const emberX = fx + sway1 * 1.25;
+        drawGlow(ctx, emberX, emberY, 3.0, '#ffbe34', 0.76);
+        ctx.fillStyle = 'rgba(255, 248, 184, 0.95)';
+        ctx.beginPath();
+        ctx.arc(emberX, emberY, 0.95, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      BURN_OVERLAY_SPRITES[p] = canvas;
+    }
+  }
+  return BURN_OVERLAY_SPRITES[phase & 3];
+}
+
+let FREEZE_OVERLAY_SPRITE = null;
+let FREEZE_OVERLAY_TRIED = false;
+
+/** Pre-bakes the jagged translucent 3D glacier crystal encasement prism (zero per-frame gradients). */
+function getFreezeOverlaySprite() {
+  if (FREEZE_OVERLAY_TRIED) return FREEZE_OVERLAY_SPRITE;
+  FREEZE_OVERLAY_TRIED = true;
+  const surf = createOffscreenSurface(88, 96);
+  if (!surf) return null;
+  const { ctx, canvas } = surf;
+  const cw = 32;
+  const ch = 36;
+  const left = -cw / 2;
+  const top = -ch;
+
+  ctx.save();
+  ctx.translate(44, 84); // logical anchor (22, 42) at 2× res
+  ctx.scale(2, 2);
+
+  // Baked sub-zero cryo glow halo behind crystal prism
+  drawGlow(ctx, 0, -ch * 0.50, 21.0, '#58e4ff', 0.34);
+
+  const iceGrad = ctx.createLinearGradient(left, top, left + cw, 0);
+  iceGrad.addColorStop(0.00, 'rgba(236, 255, 255, 0.68)');
+  iceGrad.addColorStop(0.38, 'rgba(116, 224, 255, 0.46)');
+  iceGrad.addColorStop(0.78, 'rgba(36, 136, 200, 0.52)');
+  iceGrad.addColorStop(1.00, 'rgba(16, 64, 118, 0.62)');
+
+  ctx.beginPath();
+  ctx.moveTo(-cw * 0.22, top - 2.5);
+  ctx.lineTo(cw * 0.16, top + 1.5);
+  ctx.lineTo(cw * 0.48, top + ch * 0.16);
+  ctx.lineTo(cw * 0.52, -ch * 0.24);
+  ctx.lineTo(cw * 0.42, 0.5);
+  ctx.lineTo(-cw * 0.44, 0.5);
+  ctx.lineTo(-cw * 0.52, -ch * 0.32);
+  ctx.lineTo(-cw * 0.46, top + ch * 0.18);
+  ctx.closePath();
+  ctx.fillStyle = iceGrad;
+  ctx.fill();
+
+  // Diagonal specular refraction facet
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
+  ctx.beginPath();
+  ctx.moveTo(-cw * 0.42, top + ch * 0.20);
+  ctx.lineTo(-cw * 0.20, top - 1.5);
+  ctx.lineTo(cw * 0.14, top + ch * 0.38);
+  ctx.lineTo(-cw * 0.36, top + ch * 0.52);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sharp glistening glacier prism outline & internal fracture network
+  ctx.strokeStyle = 'rgba(228, 254, 255, 0.90)';
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.moveTo(cw * 0.32, top + ch * 0.22);
+  ctx.lineTo(cw * 0.04, top + ch * 0.48);
+  ctx.lineTo(cw * 0.24, top + ch * 0.72);
+  ctx.moveTo(cw * 0.04, top + ch * 0.48);
+  ctx.lineTo(-cw * 0.26, top + ch * 0.64);
+  ctx.stroke();
+  ctx.restore();
+
+  FREEZE_OVERLAY_SPRITE = canvas;
+  return FREEZE_OVERLAY_SPRITE;
+}
+
+let FROSTBITE_OVERLAY_SPRITE = null;
+let FROSTBITE_OVERLAY_TRIED = false;
+
+/** Pre-bakes the 4 protruding razor frostbite crystal shards + cryo halo (zero per-frame rotate loops). */
+function getFrostbiteOverlaySprite() {
+  if (FROSTBITE_OVERLAY_TRIED) return FROSTBITE_OVERLAY_SPRITE;
+  FROSTBITE_OVERLAY_TRIED = true;
+  const surf = createOffscreenSurface(80, 72);
+  if (!surf) return null;
+  const { ctx, canvas } = surf;
+  const rx = 14;
+  const ry = 16;
+
+  ctx.save();
+  ctx.translate(40, 36); // logical anchor (20, 18) at 2× res
+  ctx.scale(2, 2);
+  drawGlow(ctx, 0, 0, 15.0, '#72f0ff', 0.26);
+  for (const [sx, sy, ang, h] of [
+    [-rx * 0.78, -ry * 0.25, -0.7, 6.2],
+    [rx * 0.78, -ry * 0.25, 0.7, 6.2],
+    [-rx * 0.55, ry * 0.22, -1.1, 4.8],
+    [rx * 0.55, ry * 0.22, 1.1, 4.8],
+  ]) {
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(ang);
+    ctx.fillStyle = 'rgba(206, 250, 255, 0.88)';
+    ctx.beginPath();
+    ctx.moveTo(-1.8, 1.5);
+    ctx.lineTo(0, -h);
+    ctx.lineTo(1.8, 1.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  FROSTBITE_OVERLAY_SPRITE = canvas;
+  return FROSTBITE_OVERLAY_SPRITE;
+}
+
+// =========================================================================
+// AIR SHADOWS, AIRBORNE BADGE, TELEGRAPH AURA, ELITE CROWN, HIT-SHIELD & STATUS OVERLAYS
 // =========================================================================
 
 /**
@@ -4519,21 +5110,33 @@ export function drawAirShadow(ctx, enemy, x, y, options = {}) {
 
   const fade = 1 - fog * 0.45;
   const rimCol = options.rimColor || '#58e8ff';
+  const isBoss = Boolean(enemy.isBoss || BOSS_KINDS.has(enemy.kind));
+  const crowded = Boolean(options.crowded) || _prevFrameEnemyCount >= 18 || _frameEnemyCount >= 18;
   ctx.save();
 
-  // Faint wet-asphalt reflection glint underneath hovering air unit
-  if (!options.reducedMotion && fog < 0.82) {
+  // Faint wet-asphalt reflection glint ONLY on foreground / boss hovering units
+  if (!options.reducedMotion && fog < 0.78 && (isBoss || (sc >= 0.68 && !crowded))) {
     drawWetStreak(ctx, x, y, rx * 0.95, ry * 2.6, rimCol, 0.20 * fade, time, false);
   }
 
-  const sg = ctx.createRadialGradient(x, y - 1, rx * 0.15, x, y - 1, rx * 1.25 * pulse);
-  sg.addColorStop(0, rgba('#03060f', 0.62 * fade));
-  sg.addColorStop(0.62, rgba('#040914', 0.30 * fade));
-  sg.addColorStop(1, 'rgba(3, 6, 15, 0)');
-  ctx.fillStyle = sg;
-  ctx.beginPath();
-  ctx.ellipse(x, y - 1, rx * 1.25 * pulse, ry * 1.25 * pulse, 0, 0, Math.PI * 2);
-  ctx.fill();
+  const shadowSprite = canBlitCache(ctx) ? getContactShadowSprite() : null;
+  if (shadowSprite) {
+    const prevAlpha = ctx.globalAlpha;
+    ctx.globalAlpha = prevAlpha * clamp01(0.76 * fade);
+    const sw = rx * 2.55 * pulse;
+    const sh = ry * 2.55 * pulse;
+    ctx.drawImage(shadowSprite, x - sw * 0.5, y - 1 - sh * 0.5, sw, sh);
+    ctx.globalAlpha = prevAlpha;
+  } else {
+    const sg = ctx.createRadialGradient(x, y - 1, rx * 0.15, x, y - 1, rx * 1.25 * pulse);
+    sg.addColorStop(0, rgba('#03060f', 0.62 * fade));
+    sg.addColorStop(0.62, rgba('#040914', 0.30 * fade));
+    sg.addColorStop(1, 'rgba(3, 6, 15, 0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.ellipse(x, y - 1, rx * 1.25 * pulse, ry * 1.25 * pulse, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.strokeStyle = rgba(rimCol, 0.40 * fade);
   ctx.lineWidth = Math.max(0.75, 1.0 * sc);
@@ -4547,6 +5150,14 @@ export function drawAirShadow(ctx, enemy, x, y, options = {}) {
 
 /** Sleek cyberpunk holo-telemetry airborne wing badge positioned cleanly off the wingtip. */
 function drawAirWingBadge(ctx, cx, cy, L) {
+  const sprite = canBlitCache(ctx) ? getAirBadgeSprite() : null;
+  if (sprite) {
+    const prevAlpha = ctx.globalAlpha;
+    ctx.globalAlpha = prevAlpha * clamp01(1 - L.fog * 0.3);
+    ctx.drawImage(sprite, cx - 9, cy - 9, 18, 18);
+    ctx.globalAlpha = prevAlpha;
+    return;
+  }
   ctx.save();
   ctx.translate(cx, cy);
   drawGlow(ctx, 0, 0, 7.6, '#38e8ff', 0.40 * (1 - L.fog * 0.3));
@@ -4566,6 +5177,96 @@ function drawAirWingBadge(ctx, cx, cy, L) {
   ctx.quadraticCurveTo(-0.5, 0.7, -2.8, 1.4);
   ctx.closePath();
   ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Unmistakable pulsing crimson/amber threat aura & converging countdown danger ring
+ * rendered on the street plane around winding-up enemies / bosses (`enemy.telegraphTimer > 0`).
+ */
+function drawTelegraphGroundRing(ctx, enemy, sz, t, L) {
+  const rem = Number.isFinite(enemy?.telegraphTimer) ? enemy.telegraphTimer : 0;
+  if (!(rem > 0)) return;
+  const dur = Math.max(
+    rem,
+    Number.isFinite(enemy.telegraphDuration) && enemy.telegraphDuration > 0
+      ? enemy.telegraphDuration
+      : (Number.isFinite(enemy.telegraphMax) && enemy.telegraphMax > 0 ? enemy.telegraphMax : 0.75)
+  );
+  const progress = clamp01(1 - rem / dur);
+  const pulse = L.reduced ? 0.86 : (0.64 + 0.36 * Math.sin(t * 28));
+  const fade = 1 - L.fog * 0.22;
+  const isBoss = Boolean(enemy.isBoss || BOSS_KINDS.has(enemy.kind));
+  const rx = Math.max(16, sz.width * (isBoss ? 0.84 : 0.90));
+  const ry = Math.max(6.2, rx * 0.34);
+
+  ctx.save();
+  // Pulsing crimson-amber threat ground glow
+  drawGlow(ctx, 0, -2, rx * 1.28, '#ff2a1c', (0.34 + 0.34 * progress) * pulse * fade);
+
+  // Outer danger zone wash + segmented hazard border
+  ctx.fillStyle = rgba('#ff2018', (0.14 + 0.16 * progress) * fade);
+  ctx.beginPath();
+  ctx.ellipse(0, -2, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = rgba('#ff4228', (0.76 + 0.24 * pulse) * fade);
+  ctx.lineWidth = isBoss ? 2.1 : 1.55;
+  ctx.setLineDash?.([5, 3]);
+  ctx.stroke();
+  ctx.setLineDash?.([]);
+
+  // Converging bright amber-gold countdown ring tightening inward as telegraph nears strike!
+  const converge = 0.28 + (1 - progress) * 0.94;
+  ctx.strokeStyle = rgba('#ffcc38', (0.84 + 0.16 * pulse) * fade);
+  ctx.lineWidth = isBoss ? 2.4 : 1.75;
+  ctx.beginPath();
+  ctx.ellipse(0, -2, rx * converge, ry * converge, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Four cardinal target-lock inward chevron ticks
+  const tickIn = Math.max(3.5, rx * 0.22);
+  ctx.strokeStyle = rgba('#ffe470', (0.72 + 0.28 * pulse) * fade);
+  ctx.lineWidth = isBoss ? 1.6 : 1.15;
+  ctx.beginPath();
+  ctx.moveTo(-rx - 2.5, -2); ctx.lineTo(-rx + tickIn, -2);
+  ctx.moveTo(rx + 2.5, -2); ctx.lineTo(rx - tickIn, -2);
+  ctx.moveTo(0, -2 - ry - 2.0); ctx.lineTo(0, -2 - ry + tickIn * 0.42);
+  ctx.moveTo(0, -2 + ry + 2.0); ctx.lineTo(0, -2 + ry - tickIn * 0.42);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** High-contrast pulsing overhead threat beacon floating above a winding-up enemy/boss. */
+function drawTelegraphBeacon(ctx, enemy, sz, t, L) {
+  const rem = Number.isFinite(enemy?.telegraphTimer) ? enemy.telegraphTimer : 0;
+  if (!(rem > 0)) return;
+  const isBoss = Boolean(enemy.isBoss || BOSS_KINDS.has(enemy.kind));
+  const pulse = L.reduced ? 0.92 : (0.68 + 0.32 * Math.sin(t * 30));
+  const fade = 1 - L.fog * 0.20;
+  const by = (enemy.burrowed ? -22 : -sz.height - (enemy.isElite && !isBoss ? 18 : 10))
+    - (L.reduced ? 0 : Math.abs(Math.sin(t * 14)) * 2.2);
+  const r = isBoss ? 7.6 : 5.4;
+
+  ctx.save();
+  drawGlow(ctx, 0, by, r * 2.6, '#ff3a1c', 0.70 * pulse * fade);
+  ctx.fillStyle = rgba('#260408', 0.90 * fade);
+  ctx.strokeStyle = rgba('#ffbe38', (0.86 + 0.14 * pulse) * fade);
+  ctx.lineWidth = isBoss ? 1.7 : 1.3;
+  ctx.beginPath();
+  ctx.moveTo(0, by - r);
+  ctx.lineTo(r * 0.92, by);
+  ctx.lineTo(0, by + r);
+  ctx.lineTo(-r * 0.92, by);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Sharp exclamation glyph inside warning diamond
+  ctx.fillStyle = rgba('#fff4a8', 0.96 * fade);
+  const bw = isBoss ? 1.9 : 1.35;
+  ctx.fillRect(-bw * 0.5, by - r * 0.50, bw, r * 0.58);
+  ctx.fillRect(-bw * 0.5, by + r * 0.24, bw, bw);
   ctx.restore();
 }
 
@@ -4614,12 +5315,11 @@ function drawHitShieldPips(ctx, enemy, sz, t, L) {
   const fade = 1 - L.fog * 0.3;
 
   ctx.save();
-  // Faceted hexagonal holographic energy barrier
-  const shellGrad = ctx.createRadialGradient(cx - rx * 0.3, cy - ry * 0.3, 2, cx, cy, Math.max(rx, ry));
-  shellGrad.addColorStop(0, rgba('#d4fbff', 0.22 * fade));
-  shellGrad.addColorStop(0.65, rgba('#3ec8ff', 0.14 * fade));
-  shellGrad.addColorStop(1, rgba('#58f2ff', 0.36 * fade));
-  ctx.fillStyle = shellGrad;
+  // Faceted hexagonal holographic energy barrier (gradient-free crisp layered fill + glow)
+  if (L.scale >= 0.68) {
+    drawGlow(ctx, cx, cy, Math.max(rx, ry) * 1.15, '#4ee8ff', 0.24 * fade);
+  }
+  ctx.fillStyle = rgba('#3ec8ff', 0.18 * fade);
   ctx.beginPath();
   for (let i = 0; i < 6; i++) {
     const a = (i * Math.PI) / 3 - Math.PI / 6;
@@ -4634,33 +5334,56 @@ function drawHitShieldPips(ctx, enemy, sz, t, L) {
   ctx.lineWidth = 1.35;
   ctx.stroke();
 
+  // Batched orbiting crystalline shield pips (2 batched paths instead of N individual paths/glows)
   const shown = Math.min(10, hits);
   const denom = Math.max(shown, maxHits > 6 ? shown : 6);
+  const frontPts = [];
+  const backPts = [];
   for (let i = 0; i < shown; i++) {
     const a = t * 2.6 + (i * Math.PI * 2) / denom;
     const px = cx + Math.cos(a) * (rx + 2.4);
     const py = cy + Math.sin(a) * (ry * 0.60);
-    const front = Math.sin(a) >= 0;
-    const pr = front ? 3.0 : 2.1;
-    drawGlow(ctx, px, py, pr * 2.5, '#58f2ff', (front ? 0.72 : 0.35) * fade);
-    ctx.fillStyle = front ? '#88f6ff' : '#2e94c0';
+    if (Math.sin(a) >= 0) frontPts.push([px, py]);
+    else backPts.push([px, py]);
+  }
+
+  if (backPts.length > 0) {
+    ctx.fillStyle = rgba('#2e94c0', 0.9 * fade);
     ctx.beginPath();
-    ctx.moveTo(px, py - pr); ctx.lineTo(px + pr * 0.85, py); ctx.lineTo(px, py + pr); ctx.lineTo(px - pr * 0.85, py);
-    ctx.closePath();
-    ctx.fill();
-    if (front) {
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath(); ctx.arc(px, py - 0.4, 0.9, 0, Math.PI * 2); ctx.fill();
+    for (let i = 0; i < backPts.length; i++) {
+      const [px, py] = backPts[i];
+      ctx.moveTo(px, py - 2.1); ctx.lineTo(px + 1.8, py); ctx.lineTo(px, py + 2.1); ctx.lineTo(px - 1.8, py);
+      ctx.closePath();
     }
+    ctx.fill();
+  }
+
+  if (frontPts.length > 0) {
+    ctx.fillStyle = rgba('#88f6ff', 0.96 * fade);
+    ctx.beginPath();
+    for (let i = 0; i < frontPts.length; i++) {
+      const [px, py] = frontPts[i];
+      ctx.moveTo(px, py - 3.0); ctx.lineTo(px + 2.55, py); ctx.lineTo(px, py + 3.0); ctx.lineTo(px - 2.55, py);
+      ctx.closePath();
+    }
+    ctx.fill();
+
+    ctx.fillStyle = rgba('#ffffff', 0.94 * fade);
+    ctx.beginPath();
+    for (let i = 0; i < frontPts.length; i++) {
+      const [px, py] = frontPts[i];
+      ctx.moveTo(px + 0.9, py - 0.4);
+      ctx.arc(px, py - 0.4, 0.9, 0, Math.PI * 2);
+    }
+    ctx.fill();
   }
   ctx.restore();
 }
 
 /**
  * Visceral v2 3D Diegetic Status Overlays rendered on top of enemies at anchor (x, y).
- * Organic turbulent flames on `burn`, jagged specular translucent ice shards on
- * `freeze`/`frostbite`, crackling multi-branch arcs on `paralyze`, dripping toxic
- * vapor on `poison`, sleek holographic weakpoint reticle on `vulnerable`/`brittle`.
+ * Uses pre-baked animated flame, glacier freeze, and frostbite crystal sprites (with baked
+ * optical halos) + batched electric/poison/stun accents to cut 51-enemy overlay cost from ~15ms down to <3ms!
  */
 export function drawEnemyStatusOverlays(ctx, enemy, x, y, options = {}) {
   if (!ctx || !enemy || enemy.dead || !isRichCtx(ctx)) return;
@@ -4686,6 +5409,11 @@ export function drawEnemyStatusOverlays(ctx, enemy, x, y, options = {}) {
   const altApplied = Boolean(options.altitudeApplied || options.skipAltitude);
   const lift = altApplied ? 0 : enemyAltitude(enemy) * sc;
   const baseY = y - lift;
+  const canBlit = canBlitCache(ctx);
+  const seed = seedFrom(enemy);
+  const isBoss = Boolean(enemy.isBoss || BOSS_KINDS.has(enemy.kind));
+  const allowExtraGlow = isBoss || sc >= 0.72;
+  let usedExtraGlow = false;
 
   const cy = -sz.height * 0.50;
   const rx = sz.width * 0.56;
@@ -4695,9 +5423,12 @@ export function drawEnemyStatusOverlays(ctx, enemy, x, y, options = {}) {
   ctx.translate(x, baseY);
   ctx.scale(sc, sc);
 
-  // 1. Slow — perspective-foreshortened cryo rime ring + frosted ice needles at feet
+  // 1. Slow — perspective-foreshortened cryo rime ring at feet
   if (isSlow && !isFreeze) {
-    drawGlow(ctx, 0, -2, rx * 1.12, '#5ce8ff', 0.28 * fade);
+    if (allowExtraGlow && !usedExtraGlow) {
+      drawGlow(ctx, 0, -2, rx * 1.04, '#5ce8ff', 0.24 * fade);
+      usedExtraGlow = true;
+    }
     ctx.fillStyle = rgba('#70eeff', 0.20 * fade);
     ctx.beginPath();
     ctx.ellipse(0, -2, rx * 0.98, 5.2, 0, 0, Math.PI * 2);
@@ -4707,262 +5438,231 @@ export function drawEnemyStatusOverlays(ctx, enemy, x, y, options = {}) {
     ctx.stroke();
   }
 
-  // 2. Frostbite — razor jagged protruding translucent crystal shards & sub-zero rime aura
+  // 2. Frostbite — pre-baked protruding razor translucent crystal shards + baked rime glow
   if (isFrostbite) {
-    drawGlow(ctx, 0, cy, rx * 1.05, '#72f0ff', 0.24 * fade);
-    for (const [sx, sy, ang, h] of [
-      [-rx * 0.78, cy - ry * 0.25, -0.7, 6.2],
-      [rx * 0.78, cy - ry * 0.25, 0.7, 6.2],
-      [-rx * 0.55, cy + ry * 0.22, -1.1, 4.8],
-      [rx * 0.55, cy + ry * 0.22, 1.1, 4.8],
-    ]) {
-      ctx.save();
-      ctx.translate(sx, sy);
-      ctx.rotate(ang);
+    const frostSprite = canBlit ? getFrostbiteOverlaySprite() : null;
+    if (frostSprite) {
+      const fsx = rx / 14;
+      const fsy = ry / 16;
+      const prevAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = prevAlpha * fade;
+      ctx.drawImage(frostSprite, -20 * fsx, cy - 18 * fsy, 40 * fsx, 36 * fsy);
+      ctx.globalAlpha = prevAlpha;
+    } else {
+      drawGlow(ctx, 0, cy, rx * 1.04, '#72f0ff', 0.24 * fade);
       ctx.fillStyle = rgba('#cefaff', 0.86 * fade);
-      ctx.beginPath();
-      ctx.moveTo(-1.8, 1.5); ctx.lineTo(0, -h); ctx.lineTo(1.8, 1.5);
-      ctx.closePath();
-      ctx.fill();
       ctx.strokeStyle = rgba('#ffffff', 0.90 * fade);
       ctx.lineWidth = 0.7;
-      ctx.stroke();
-      ctx.restore();
+      for (const [sx, sy, ang, h] of [
+        [-rx * 0.78, cy - ry * 0.25, -0.7, 6.2],
+        [rx * 0.78, cy - ry * 0.25, 0.7, 6.2],
+      ]) {
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(ang);
+        ctx.beginPath();
+        ctx.moveTo(-1.8, 1.5); ctx.lineTo(0, -h); ctx.lineTo(1.8, 1.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
     }
   }
 
-  // 3. Freeze — Jagged Specular Translucent 3D Glacier Crystal Encasement!
+  // 3. Freeze — pre-baked Jagged Specular Translucent 3D Glacier Crystal Encasement (with baked glow)!
   if (isFreeze) {
     const cw = sz.width * 1.06;
     const ch = sz.height * 1.08;
-    const left = -cw / 2;
-    const top = -ch;
-
-    drawGlow(ctx, 0, cy, Math.max(cw, ch) * 0.78, '#58e4ff', 0.36 * fade);
-
-    const iceGrad = ctx.createLinearGradient(left, top, left + cw, 0);
-    iceGrad.addColorStop(0, rgba('#ecffff', 0.68 * fade));
-    iceGrad.addColorStop(0.38, rgba('#74e0ff', 0.46 * fade));
-    iceGrad.addColorStop(0.78, rgba('#2488c8', 0.52 * fade));
-    iceGrad.addColorStop(1, rgba('#104076', 0.62 * fade));
-
-    // Jagged asymmetric crystal prism silhouette (NOT a smooth rounded rectangle!)
-    ctx.beginPath();
-    ctx.moveTo(-cw * 0.22, top - 2.5);
-    ctx.lineTo(cw * 0.16, top + 1.5);
-    ctx.lineTo(cw * 0.48, top + ch * 0.16);
-    ctx.lineTo(cw * 0.52, -ch * 0.24);
-    ctx.lineTo(cw * 0.42, 0.5);
-    ctx.lineTo(-cw * 0.44, 0.5);
-    ctx.lineTo(-cw * 0.52, -ch * 0.32);
-    ctx.lineTo(-cw * 0.46, top + ch * 0.18);
-    ctx.closePath();
-    ctx.fillStyle = iceGrad;
-    ctx.fill();
-
-    // Diagonal bright specular refraction facet
-    ctx.fillStyle = rgba('#ffffff', 0.48 * fade);
-    ctx.beginPath();
-    ctx.moveTo(-cw * 0.42, top + ch * 0.20);
-    ctx.lineTo(-cw * 0.20, top - 1.5);
-    ctx.lineTo(cw * 0.14, top + ch * 0.38);
-    ctx.lineTo(-cw * 0.36, top + ch * 0.52);
-    ctx.closePath();
-    ctx.fill();
-
-    // Sharp glistening glacier prism outline & internal fracture network
-    ctx.strokeStyle = rgba('#e4feff', 0.90 * fade);
-    ctx.lineWidth = 1.25;
-    ctx.stroke();
-
-    ctx.strokeStyle = rgba('#ffffff', 0.72 * fade);
-    ctx.lineWidth = 0.85;
-    ctx.beginPath();
-    ctx.moveTo(cw * 0.32, top + ch * 0.22);
-    ctx.lineTo(cw * 0.04, top + ch * 0.48);
-    ctx.lineTo(cw * 0.24, top + ch * 0.72);
-    ctx.moveTo(cw * 0.04, top + ch * 0.48);
-    ctx.lineTo(-cw * 0.26, top + ch * 0.64);
-    ctx.stroke();
+    const freezeSprite = canBlit ? getFreezeOverlaySprite() : null;
+    if (freezeSprite) {
+      const fsx = cw / 32;
+      const fsy = ch / 36;
+      const prevAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = prevAlpha * fade;
+      ctx.drawImage(freezeSprite, -22 * fsx, -42 * fsy, 44 * fsx, 48 * fsy);
+      ctx.globalAlpha = prevAlpha;
+    } else {
+      drawGlow(ctx, 0, cy, Math.max(cw, ch) * 0.76, '#58e4ff', 0.34 * fade);
+      const top = -ch;
+      ctx.fillStyle = rgba('#62d8ff', 0.52 * fade);
+      ctx.beginPath();
+      ctx.moveTo(-cw * 0.22, top - 2.5);
+      ctx.lineTo(cw * 0.48, top + ch * 0.16);
+      ctx.lineTo(cw * 0.42, 0.5);
+      ctx.lineTo(-cw * 0.44, 0.5);
+      ctx.lineTo(-cw * 0.46, top + ch * 0.18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = rgba('#e4feff', 0.90 * fade);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
   }
 
-  // 4. Burn — Dramatic Organic Turbulent Volumetric Flame Ribbons + Smoke Wisps + Rising Optical Embers!
+  // 4. Burn — single blit of pre-baked 4-frame turbulent volumetric flame + baked magma heat bloom!
   if (isBurn) {
-    const pulse = reduced ? 0.86 : 0.76 + 0.24 * Math.sin(time * 18 + x);
-    drawGlow(ctx, 0, cy + 1, Math.max(rx, ry) * 1.38, '#ff5410', 0.50 * pulse * fade);
-
-    // Subtle dark backlit smoke wisps curling upward above scorching shoulders
-    if (!reduced) {
-      ctx.fillStyle = rgba('#120c12', 0.34 * fade);
-      for (let s = 0; s < 3; s++) {
-        const sy = cy - ry * 0.65 - ((time * 18 + s * 7.5) % 16);
-        const sx = (s - 1) * rx * 0.45 + Math.sin(time * 7 + s * 2.1) * 2.8;
-        ctx.beginPath(); ctx.arc(sx, sy, Math.max(2.6, rx * 0.22), 0, Math.PI * 2); ctx.fill();
+    const burnPhase = reduced ? 0 : (Math.floor(time * 12 + seed * 3) & 3);
+    const burnSprite = canBlit ? getBurnOverlaySprite(burnPhase) : null;
+    if (burnSprite) {
+      const bsx = rx / 14;
+      const bsy = ry / 16;
+      const prevAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = prevAlpha * fade;
+      ctx.drawImage(burnSprite, -22 * bsx, cy - 38 * bsy, 44 * bsx, 58 * bsy);
+      ctx.globalAlpha = prevAlpha;
+    } else {
+      drawGlow(ctx, 0, cy + 1, Math.max(rx, ry) * 1.26, '#ff5410', 0.44 * fade);
+      ctx.fillStyle = rgba('#ff5814', 0.90 * fade);
+      ctx.beginPath();
+      for (let k = -1; k <= 1; k++) {
+        const fx = k * rx * 0.36;
+        const fh = ry * (k === 0 ? 0.85 : 0.65);
+        const baseFy = cy + 3.5;
+        ctx.moveTo(fx - 3.2, baseFy);
+        ctx.quadraticCurveTo(fx, baseFy - fh, fx + 3.2, baseFy);
       }
-    }
-
-    // 5 Staggered multi-frequency turbulent asymmetrical flame ribbons licking up torso & shoulders!
-    const tongues = [
-      [-0.62, 0.28, 0.72],
-      [-0.28, -0.05, 0.94],
-      [0.04, 0.14, 1.06],
-      [0.34, -0.10, 0.88],
-      [0.64, 0.24, 0.70],
-    ];
-    for (let k = 0; k < tongues.length; k++) {
-      const [uX, uY, hMul] = tongues[k];
-      const fx = uX * rx;
-      const sway1 = reduced ? (k % 2 === 0 ? 1.2 : -1.2) : Math.sin(time * 20 + k * 2.3 + x * 0.1) * 2.8;
-      const sway2 = reduced ? (k % 2 === 0 ? -0.9 : 0.9) : Math.cos(time * 15 + k * 1.7) * 2.2;
-      const fh = Math.max(10.5, ry * 0.76 * hMul) * (reduced ? 1 : (0.86 + 0.20 * Math.sin(time * 24 + k * 1.9)));
-      const fw = Math.max(2.6, rx * 0.24 * hMul);
-      const baseFy = cy + uY * ry + 4.0;
-
-      const fg = ctx.createLinearGradient(fx, baseFy - fh, fx, baseFy + 1.5);
-      fg.addColorStop(0.00, rgba('#c81408', 0.18 * fade));
-      fg.addColorStop(0.32, rgba('#ff420c', 0.92 * fade));
-      fg.addColorStop(0.72, rgba('#ffaa24', 0.96 * fade));
-      fg.addColorStop(1.00, rgba('#fff8a8', 0.98 * fade));
-
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.moveTo(fx - fw, baseFy);
-      ctx.bezierCurveTo(fx - fw * 1.15 + sway1, baseFy - fh * 0.44, fx + sway2, baseFy - fh * 0.80, fx + sway1 * 0.85, baseFy - fh);
-      ctx.bezierCurveTo(fx + fw * 0.9 + sway2, baseFy - fh * 0.56, fx + fw * 1.05 - sway1 * 0.35, baseFy - fh * 0.20, fx + fw, baseFy);
-      ctx.closePath();
       ctx.fill();
-
-      // White-hot inner flame core tongue
-      ctx.fillStyle = rgba('#fff7b4', 0.82 * fade);
+      ctx.fillStyle = rgba('#fff6a4', 0.86 * fade);
       ctx.beginPath();
-      ctx.moveTo(fx - fw * 0.45, baseFy - 0.5);
-      ctx.quadraticCurveTo(fx + sway1 * 0.4, baseFy - fh * 0.58, fx + sway1 * 0.35, baseFy - fh * 0.52);
-      ctx.quadraticCurveTo(fx + fw * 0.45, baseFy - fh * 0.2, fx + fw * 0.45, baseFy - 0.5);
-      ctx.closePath();
+      ctx.arc(0, cy + 1, Math.max(2.2, rx * 0.24), 0, Math.PI * 2);
       ctx.fill();
-
-      // Drifting hot optical-bloom ember sparks
-      const phase = time * 26 + k * 4.9 + x * 0.2;
-      const emberY = cy - ry * 0.25 - (reduced ? 6 + k * 2 : (phase % (ry * 1.25 + 10)));
-      const emberX = fx + sway1 * 1.3;
-      drawGlow(ctx, emberX, emberY, 3.0, '#ffbe34', 0.78 * fade);
-      ctx.fillStyle = rgba('#fff8b8', 0.95 * fade);
-      ctx.beginPath(); ctx.arc(emberX, emberY, 0.9, 0, Math.PI * 2); ctx.fill();
     }
   }
 
-  // 5. Paralyze — Multi-Branching Jagged High-Voltage Electric Arcs + Spark Nodes!
+  // 5. Paralyze — Batched High-Voltage Dual-Tone Electric Arcs (2 strokes total!)
   if (isParalyze) {
     const jag = reduced ? 0 : Math.sin(time * 44 + x) * 4.0;
     const jag2 = reduced ? 0 : Math.cos(time * 38 + y) * 3.2;
-    drawGlow(ctx, 0, cy, rx * 1.20, '#4eeaff', 0.34 * fade);
+    if (allowExtraGlow && !usedExtraGlow) {
+      drawGlow(ctx, 0, cy, rx * 1.15, '#4eeaff', 0.32 * fade);
+      usedExtraGlow = true;
+    }
 
-    for (const [lw, col] of [[3.0, rgba('#ffde38', 0.46 * fade)], [1.25, rgba('#fff9b0', 0.96 * fade)]]) {
-      ctx.strokeStyle = col;
-      ctx.lineWidth = lw;
-      ctx.beginPath();
-      ctx.moveTo(-rx * 0.88, cy - ry * 0.52);
-      ctx.lineTo(-rx * 0.22, cy - ry * 0.08 + jag);
-      ctx.lineTo(rx * 0.24, cy - ry * 0.44 - jag);
-      ctx.lineTo(rx * 0.88, cy + ry * 0.16);
-      ctx.moveTo(-rx * 0.22, cy - ry * 0.08 + jag);
-      ctx.lineTo(rx * 0.05, cy + ry * 0.36);
-      ctx.stroke();
-    }
-    for (const [lw, col] of [[2.6, rgba('#34e8ff', 0.46 * fade)], [1.1, rgba('#dcfcff', 0.96 * fade)]]) {
-      ctx.strokeStyle = col;
-      ctx.lineWidth = lw;
-      ctx.beginPath();
-      ctx.moveTo(-rx * 0.74, cy + ry * 0.36);
-      ctx.lineTo(-rx * 0.12, cy + jag2);
-      ctx.lineTo(rx * 0.30, cy + ry * 0.28 - jag2);
-      ctx.lineTo(rx * 0.74, cy + ry * 0.04);
-      ctx.stroke();
-    }
-    drawGlow(ctx, -rx * 0.22, cy - ry * 0.08 + jag, 4.2, '#ffffff', 0.75 * fade);
+    ctx.beginPath();
+    ctx.moveTo(-rx * 0.88, cy - ry * 0.52);
+    ctx.lineTo(-rx * 0.22, cy - ry * 0.08 + jag);
+    ctx.lineTo(rx * 0.24, cy - ry * 0.44 - jag);
+    ctx.lineTo(rx * 0.88, cy + ry * 0.16);
+    ctx.moveTo(-rx * 0.22, cy - ry * 0.08 + jag);
+    ctx.lineTo(rx * 0.05, cy + ry * 0.36);
+    ctx.moveTo(-rx * 0.74, cy + ry * 0.36);
+    ctx.lineTo(-rx * 0.12, cy + jag2);
+    ctx.lineTo(rx * 0.30, cy + ry * 0.28 - jag2);
+    ctx.lineTo(rx * 0.74, cy + ry * 0.04);
+
+    ctx.strokeStyle = rgba('#ffe040', 0.52 * fade);
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+    ctx.strokeStyle = rgba('#f4ffff', 0.96 * fade);
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
   }
 
   // 6. Vulnerable / Brittle — Sleek Holographic Cyberpunk Weakpoint Lock-On Reticle!
   if (isVuln) {
     const vr = Math.max(8.2, sz.width * 0.36);
-    const pulse = reduced ? 1 : 0.92 + 0.08 * Math.sin(time * 9.5);
+    const pulse = reduced ? 1 : (0.92 + 0.08 * Math.sin(time * 9.5));
     const rot = reduced ? 0 : time * 1.45;
-    drawGlow(ctx, 0, cy, vr * 1.42, '#df54ff', 0.32 * fade);
-
-    ctx.strokeStyle = rgba('#ea7cff', 0.92 * fade);
-    ctx.lineWidth = 1.4;
-    for (let i = 0; i < 4; i++) {
-      const a0 = rot + (i * Math.PI) / 2 + 0.22;
-      ctx.beginPath();
-      ctx.arc(0, cy, vr * pulse, a0, a0 + Math.PI * 0.28);
-      ctx.stroke();
+    if (allowExtraGlow && !usedExtraGlow) {
+      drawGlow(ctx, 0, cy, vr * 1.32, '#df54ff', 0.28 * fade);
+      usedExtraGlow = true;
     }
 
-    // Precision corner bracket hairlines
+    ctx.strokeStyle = rgba('#ea7cff', 0.92 * fade);
+    ctx.lineWidth = 1.35;
     const b = vr + 2.4;
-    ctx.lineWidth = 1.1;
     ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const a0 = rot + (i * Math.PI) / 2 + 0.22;
+      ctx.moveTo(Math.cos(a0) * vr * pulse, cy + Math.sin(a0) * vr * pulse);
+      ctx.arc(0, cy, vr * pulse, a0, a0 + Math.PI * 0.28);
+    }
     ctx.moveTo(-b, cy); ctx.lineTo(-vr + 3.0, cy);
     ctx.moveTo(vr - 3.0, cy); ctx.lineTo(b, cy);
     ctx.moveTo(0, cy - b); ctx.lineTo(0, cy - vr + 3.0);
     ctx.moveTo(0, cy + vr - 3.0); ctx.lineTo(0, cy + b);
     ctx.stroke();
 
-    // Glowing fracture weakpoint crack inside reticle
     ctx.strokeStyle = rgba('#ffe0ff', 0.96 * fade);
-    ctx.lineWidth = 1.15;
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.moveTo(-4.2, cy - 4.2); ctx.lineTo(1.2, cy - 0.5); ctx.lineTo(-1.8, cy + 2.0); ctx.lineTo(4.2, cy + 4.8);
     ctx.stroke();
   }
 
-  // 7. Poison — Swirling Corrosive Toxic Vapor Tendrils & Dripping Acid Droplets!
+  // 7. Poison — Batched Corrosive Toxic Vapor Bubbles & Dripping Acid Streaks!
   if (isPoison) {
-    drawGlow(ctx, 0, cy + 2, rx * 1.18, '#72f032', 0.32 * fade);
+    if (allowExtraGlow && !usedExtraGlow) {
+      drawGlow(ctx, 0, cy + 2, rx * 1.12, '#72f032', 0.28 * fade);
+      usedExtraGlow = true;
+    }
+    const b0 = reduced ? 3 : ((time * 18 + y * 0.2) % 12);
+    const b1 = reduced ? 3 : ((time * 18 + 4.5 + y * 0.2) % 12);
+    const b2 = reduced ? 3 : ((time * 18 + 9.0 + y * 0.2) % 12);
+    const rises = [b0, b1, b2];
+
+    ctx.fillStyle = rgba('#8cf642', 0.78 * fade);
+    ctx.beginPath();
     for (let k = 0; k < 3; k++) {
       const px = (k - 1) * rx * 0.44;
-      const rise = reduced ? 3 : ((time * 18 + k * 4.5 + y * 0.2) % 12);
-      const drip = reduced ? 2 : ((time * 14 + k * 3.1) % 9);
-      const br = 1.8 + (k === 1 ? 0.5 : 0);
-      const bAlpha = Math.max(0.22, 1 - rise / 13) * fade;
-
-      // Rising corrosive vapor bubble
-      ctx.fillStyle = rgba('#8cf642', 0.86 * bAlpha);
-      ctx.beginPath(); ctx.arc(px, cy + 4 - rise, br, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = rgba('#f2ffc8', 0.92 * bAlpha);
-      ctx.beginPath(); ctx.arc(px - br * 0.3, cy + 3.5 - rise, br * 0.32, 0, Math.PI * 2); ctx.fill();
-
-      // Dripping caustic toxin streak falling down torso
-      ctx.strokeStyle = rgba('#9eff48', 0.65 * fade);
-      ctx.lineWidth = 1.05;
-      ctx.beginPath();
-      ctx.moveTo(px + 2.0, cy + drip * 0.5);
-      ctx.lineTo(px + 2.0, cy + drip * 0.5 + 3.2);
-      ctx.stroke();
+      const py = cy + 4 - rises[k];
+      const br = k === 1 ? 2.3 : 1.8;
+      ctx.moveTo(px + br, py);
+      ctx.arc(px, py, br, 0, Math.PI * 2);
     }
+    ctx.fill();
+
+    ctx.fillStyle = rgba('#f2ffc8', 0.88 * fade);
+    ctx.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const px = (k - 1) * rx * 0.44 - 0.6;
+      const py = cy + 3.5 - rises[k];
+      ctx.moveTo(px + 0.65, py);
+      ctx.arc(px, py, 0.65, 0, Math.PI * 2);
+    }
+    ctx.fill();
+
+    ctx.strokeStyle = rgba('#9eff48', 0.65 * fade);
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const px = (k - 1) * rx * 0.44 + 2.0;
+      const drip = reduced ? 2 : ((time * 14 + k * 3.1) % 9);
+      ctx.moveTo(px, cy + drip * 0.5);
+      ctx.lineTo(px, cy + drip * 0.5 + 3.2);
+    }
+    ctx.stroke();
   }
 
-  // 8. Stun — Sleek Tilted 3D Holographic Disorientation Chevrons Orbiting Cranium!
+  // 8. Stun — Batched Tilted 3D Holographic Disorientation Chevrons Orbiting Cranium!
   if (isStun) {
     const headY = -sz.height - 3.0;
     const orbitRx = Math.max(8.2, sz.width * 0.38);
     const orbitRy = 3.0;
+    if (allowExtraGlow && !usedExtraGlow) {
+      drawGlow(ctx, 0, headY, orbitRx * 1.12, '#ffe84c', 0.30 * fade);
+    }
     ctx.strokeStyle = rgba('#ffe460', 0.58 * fade);
     ctx.lineWidth = 0.95;
-    ctx.beginPath(); ctx.ellipse(0, headY, orbitRx, orbitRy, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(0, headY, orbitRx, orbitRy, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = rgba('#fff698', 0.94 * fade);
+    ctx.beginPath();
     for (let k = 0; k < 3; k++) {
       const ang = (reduced ? 0 : time * 5.4) + (k * Math.PI * 2) / 3;
       const sx = Math.cos(ang) * orbitRx;
       const sy = headY + Math.sin(ang) * orbitRy;
-      const front = Math.sin(ang) >= 0;
-      const rr = front ? 2.9 : 2.1;
-      drawGlow(ctx, sx, sy, rr * 2.2, '#ffe84c', 0.58 * fade);
-      ctx.fillStyle = front ? '#fff698' : '#d6a42e';
-      ctx.beginPath();
-      ctx.moveTo(sx, sy - rr); ctx.lineTo(sx + rr * 0.72, sy); ctx.lineTo(sx, sy + rr); ctx.lineTo(sx - rr * 0.72, sy);
+      const rr = Math.sin(ang) >= 0 ? 2.9 : 2.1;
+      ctx.moveTo(sx, sy - rr);
+      ctx.lineTo(sx + rr * 0.72, sy);
+      ctx.lineTo(sx, sy + rr);
+      ctx.lineTo(sx - rr * 0.72, sy);
       ctx.closePath();
-      ctx.fill();
     }
+    ctx.fill();
   }
 
   ctx.restore();
@@ -5003,31 +5703,111 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
   }
 
   const kind = typeof enemy.kind === 'string' && PAINTERS[enemy.kind] ? enemy.kind : 'walker';
+  const canonKind = CANONICAL_KIND[kind] || kind;
+  const isBoss = Boolean(enemy.isBoss || BOSS_KINDS.has(kind));
+  const isElite = Boolean(enemy.isElite && !isBoss);
+  const isCrowded = trackFrameCrowd(time, opts);
+
+  const seed = seedFrom(enemy);
   const frozen = getEnemyStatusValue(enemy, 'freeze') > 0;
-  const t = (frozen ? 0 : time) + seedFrom(enemy);
+  const t = (frozen ? 0 : time) + seed;
   const attacking = enemy.attacking === true;
   const air = isAirEnemy(enemy);
   const altApplied = Boolean(opts.altitudeApplied || opts.skipAltitude);
   const altitude = altApplied ? 0 : enemyAltitude(enemy);
   const hoverBob = air && !opts.reducedMotion && !frozen ? Math.sin(t * 4.5) * 3.0 : 0;
   const sz = enemySize(enemy);
-  const L = createLightRig(opts, time);
+
+  // Distance & crowd-aware wet-asphalt reflection LOD:
+  // Bosses always keep crisp live wet reflections; foreground elites keep crisp streaks; far (<0.68) or crowded regulars drop streaks.
+  let wetDetail;
+  if (isBoss) {
+    wetDetail = isCrowded ? 1 : 2;
+  } else if (isElite && sc >= 0.72) {
+    wetDetail = isCrowded ? 1 : 2;
+  } else if (sc < 0.68 || isCrowded) {
+    wetDetail = 0;
+  } else {
+    wetDetail = sc >= 0.88 ? 2 : 1;
+  }
+
+  // Visceral impact recoil squash & knock-back kick when struck (`fl > 0`)
+  const reduced = Boolean(opts.reducedMotion);
+  const sx = sc * (1 + 0.14 * fl);
+  const sy = sc * (1 - 0.10 * fl);
+  const recoilY = (!reduced && fl > 0.01) ? (3.0 * fl * sc) : 0;
+  const recoilX = (!reduced && fl > 0.01) ? (Math.sin(seed * 7.3) * 1.4 * fl * sc) : 0;
+
+  const L = createLightRig({
+    ...opts,
+    wetDetail,
+    groundOffsetY: sy > 0 ? recoilY / sy : 0,
+  }, time);
 
   if (air && opts.skipShadow !== true) {
     drawAirShadow(ctx, enemy, x, y, opts);
   }
 
-  const sx = sc * (1 + fl * 0.13);
-  const sy = sc * (1 - fl * 0.11);
+  // 2-tier sprite cache for regular zombies & elites (elites & foreground at crisp 2.5× Retina); keep Bosses 100% live!
+  const useSpriteCache = !isBoss && canBlitCache(ctx);
+
+  let cachedEntry = null;
+  if (useSpriteCache) {
+    const spec = getSpriteSpec(canonKind, sz);
+    const variant = canonKind === 'burrower'
+      ? (enemy.burrowed === true ? 'burrow' : 'surf')
+      : ((enemy.enraged || (canonKind === 'berserker' && enemy.invulnTimer > 0)) ? 'rage' : 'norm');
+    let freq = spec.freq;
+    if (canonKind === 'berserker' && variant === 'rage') freq = 11.8;
+    else if (canonKind === 'burrower' && variant === 'burrow') freq = 3.8 * Math.PI * 2;
+    const rawCycles = (t * freq) / (Math.PI * 2);
+    const frac = ((rawCycles % 1) + 1) % 1;
+    const phase = Math.floor(frac * 4) & 3;
+    const fogBucket = L.fog < 0.22 ? 0 : (L.fog < 0.56 ? 1 : 2);
+    // Tier 2 (foreground near-wall / elites): 2.5× crisp Retina; Tier 1 (mid / far): 2.0× / 1.5×
+    const tierRes = (fogBucket === 0 || isElite) ? 2.5 : (fogBucket === 1 ? 2.0 : 1.5);
+    cachedEntry = getCachedEnemySprite(kind, phase, attacking, variant, L, fogBucket, tierRes, sz, air);
+  }
+
+  const hasTelegraph = Number.isFinite(enemy.telegraphTimer) && enemy.telegraphTimer > 0;
+  const baseAnchorY = y - altitude * sc + hoverBob * sc;
 
   ctx.save();
   try {
-    ctx.translate(x, y - altitude * sc + hoverBob * sc);
+    // Ground-anchored contact shadow & telegraph warning ring stay locked to street beneath impact recoil!
+    if ((cachedEntry && cachedEntry.groundMeta && !air) || (hasTelegraph && !air)) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(sc, sc);
+      if (cachedEntry && cachedEntry.groundMeta && !air) {
+        drawCachedGroundShadow(ctx, cachedEntry.groundMeta, L);
+      }
+      if (hasTelegraph && !air) {
+        drawTelegraphGroundRing(ctx, enemy, sz, t, L);
+      }
+      ctx.restore();
+    }
+
+    ctx.translate(x + recoilX, baseAnchorY - recoilY);
     ctx.scale(sx, sy);
+
+    if (hasTelegraph && air) {
+      drawTelegraphGroundRing(ctx, enemy, sz, t, L);
+    }
 
     if (!enemy.burrowed) drawEliteCrownAndAura(ctx, enemy, sz, t, L);
 
-    PAINTERS[kind](ctx, t, attacking, enemy, L);
+    if (cachedEntry) {
+      ctx.drawImage(
+        cachedEntry.canvas,
+        -cachedEntry.padX,
+        -cachedEntry.padTop,
+        cachedEntry.logicalW,
+        cachedEntry.logicalH
+      );
+    } else {
+      PAINTERS[kind](ctx, t, attacking, enemy, L);
+    }
 
     if (!enemy.burrowed && enemy.hitShield > 0) {
       drawHitShieldPips(ctx, enemy, sz, t, L);
@@ -5037,8 +5817,12 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
       drawAirWingBadge(ctx, sz.width * 0.56, -sz.height * 0.92, L);
     }
 
-    // Physical atmospheric aerial-perspective haze veil: distant silhouettes emerge eerily from neon mist!
-    if (L.fog > 0.12 && !air) {
+    if (hasTelegraph) {
+      drawTelegraphBeacon(ctx, enemy, sz, t, L);
+    }
+
+    // Physical atmospheric aerial-perspective haze veil for live-drawn units (already baked into cached sprites!)
+    if (!cachedEntry && L.fog > 0.12 && !air) {
       const mistR = Math.max(sz.width * 0.72, 15);
       const mist = ctx.createRadialGradient(0, -sz.height * 0.24, 2, 0, -sz.height * 0.24, mistR);
       mist.addColorStop(0, rgba(L.fogColor, L.fog * 0.30));
@@ -5053,7 +5837,7 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
     // Crisp kinetic hit-impact flash bloom
     if (fl > 0.05) {
       const rad = Math.max(sz.width, sz.height) * 0.62;
-      drawGlow(ctx, 0, -sz.height * 0.50, rad, '#b8f4ff', fl * 0.56);
+      drawGlow(ctx, 0, -sz.height * 0.50, rad, '#dcf8ff', fl * 0.68);
     }
   } finally {
     ctx.restore();

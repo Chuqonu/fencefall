@@ -1164,6 +1164,79 @@ export const STARTER_PACK = freezeDeep({
   },
 });
 
+// 8 Day-1 guided Rookie Operations dynamically tracked from existing profile fields.
+export const ROOKIE_MISSIONS = freezeDeep([
+  {
+    id: 'op_starter',
+    title: { en: 'Claim Welcome Supply Pack', zh: '领取新人开荒补给包' },
+    desc: { en: 'Claim the free Day-1 Welcome Gift on the Lobby.', zh: '在大厅免费领取新人开荒补给包。' },
+    targetScreen: 'menu',
+    target: 1,
+    rewards: { coins: 150, keys: 1 },
+  },
+  {
+    id: 'op_clear_s1',
+    title: { en: 'Clear Stage 1', zh: '通关第 1 关' },
+    desc: { en: 'Defend the wall through all 20 waves of Stage 1.', zh: '成功守卫第 1 关全部 20 波尸潮。' },
+    targetScreen: 'menu',
+    target: 1,
+    rewards: { coins: 200, manuals: 2, keys: 1 },
+  },
+  {
+    id: 'op_reinforce',
+    title: { en: 'Reinforce Any Gear Slot to Lv.2+', zh: '任意装备部位强化至 Lv.2+' },
+    desc: { en: 'Upgrade any of your 6 gear slots to Lv.2 in Armory.', zh: '在装备页将任意部位强化至 Lv.2 及以上。' },
+    targetScreen: 'armory',
+    target: 2,
+    rewards: { coins: 120, blueprints: 4 },
+  },
+  {
+    id: 'op_socket_gem',
+    title: { en: 'Socket 2+ Gems on Gear', zh: '镶嵌 2 颗及以上宝石' },
+    desc: { en: 'Equip at least 2 gems across your 6 gear slots.', zh: '在装备宝石槽中累计镶嵌至少 2 颗宝石。' },
+    targetScreen: 'armory',
+    target: 2,
+    rewards: { coins: 150, diamonds: 30 },
+  },
+  {
+    id: 'op_open_crate',
+    title: { en: 'Open 1+ Supply Crate', zh: '开启 1 次补给宝箱' },
+    desc: { en: 'Open an Ordinary or Radiant Supply Crate in Armory.', zh: '前往「装备 → 补给宝箱」开启任意 1 次补给箱。' },
+    targetScreen: 'armory',
+    targetSubTab: 'crates',
+    target: 1,
+    rewards: { coins: 180, manuals: 3 },
+  },
+  {
+    id: 'op_skill_lv2',
+    title: { en: 'Upgrade Any Skill to Lv.2+', zh: '任意技能升级至 Lv.2+' },
+    desc: { en: 'Upgrade your Gun or any Active Skill to Lv.2+ (+2% Crit DMG).', zh: '在技能页将任意枪械或主动技能升至 Lv.2+（享全局暴伤）。' },
+    targetScreen: 'skills',
+    target: 2,
+    rewards: { coins: 200, wallMats: 4 },
+  },
+  {
+    id: 'op_bastion_lv2',
+    title: { en: 'Upgrade Bastion Wall to Lv.2+', zh: '升级防线城墙至 Lv.2+' },
+    desc: { en: 'Fortify the Bastion Defense Line to Lv.2 or higher.', zh: '在防线页将城墙等级提升至 Lv.2 及以上。' },
+    targetScreen: 'bastion',
+    target: 2,
+    rewards: { coins: 250, keys: 1 },
+  },
+  {
+    id: 'op_clear_s5',
+    title: { en: 'Clear Stage 5 (First Boss)', zh: '通关第 5 关（首个首领里程碑）' },
+    desc: { en: 'Defeat the Stage 5 Wave 20 Boss to clear the first milestone.', zh: '击败第 5 关第 20 波首领，攻克首个战役里程碑。' },
+    targetScreen: 'menu',
+    target: 5,
+    rewards: { coins: 500, diamonds: 60, keys: 2 },
+  },
+]);
+
+export const ROOKIE_MISSION_MAP = freezeDeep(
+  Object.fromEntries(ROOKIE_MISSIONS.map((m) => [m.id, m]))
+);
+
 export function getStageDropRarityWeights(stageNum) {
   const s = clamp(Math.floor(Number(stageNum) || 1), 1, TOTAL_STAGES);
   if (s <= 10) {

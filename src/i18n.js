@@ -19,6 +19,7 @@ import {
   GEAR_SUB_AFFIX_MAP,
   GEM_AFFIXES,
   RARITY_INFO,
+  ROOKIE_MISSION_MAP,
   SUPPLY_CRATES,
   WALL_SKILL_MAP,
 } from './data/meta-catalog.js';
@@ -255,6 +256,10 @@ const ROWS = [
   ['bastionSkillsTitle', '10 Defense Line Skills', '十大防线城墙技能'],
   ['unlockAtBastion', 'Wall Lv.{lv}', '城墙 Lv.{lv} 解锁'],
   ['bastionUpgraded', 'Bastion fortified to Lv.{lv}!', '防线城墙升级至 Lv.{lv}！'],
+  ['bastionUpgradeGain', 'Upgrade (+{hp} HP · +{dr} DR)', '升级 (+{hp} 血量 · +{dr} 减伤)'],
+  ['wallHpShort', 'HP', '血量'],
+  ['wallDrShort', 'DR', '减伤'],
+  ['wallImmunity', 'Immunity', '防线免疫'],
 
   // In-Battle HUD
   ['pause', 'Pause', '暂停'],
@@ -350,13 +355,78 @@ const ROWS = [
   ['exportHint', 'Save exported below — tap Copy to keep a backup.', '存档已生成，点击「复制存档」保存。'],
   ['copyUnavailable', 'Clipboard unavailable; copy manually from the box.', '剪贴板不可用，请手动全选复制。'],
   ['howtoLead', 'Master 《向僵尸开炮》 combat & growth in 5 rules:', '5 步玩转《向僵尸开炮》防线构筑与养成：'],
-  ['helpOverview', '1. Hold & drag on the battlefield to manually aim your gun at ranged zombies, healers, or bosses!', '1. 战斗中按住屏幕拖动即可「手动控枪」，优先点杀远程篮球/网球僵尸与医疗僵尸保三星！'],
-  ['helpDraft', '2. Stack Gun mods (Burst, Volley, Split, Explosive) + 4 Active Skills to trigger Tier-3 Evolutions & Combos.', '2. 局内叠加枪械连发/齐射/分裂/爆炸，搭配 4 个自动技能解锁金色三阶进阶与连携！'],
-  ['helpRange', '3. Defeat Wave 5/10/15 Elites for 1/3/5-draw Supply Crate Roulettes.', '3. 击杀第 5/10/15 波精英掉落转盘补给箱，抽取 1 连/3 连/5 连大满贯局内强化！'],
-  ['helpFence', '4. Check Stage Intel before deploying: Flying mobs ignore Ground skills; swap elements against Immune bosses!', '4. 战前必看「关卡情报」：空中怪免地，抗性/免疫首领需切换对应弱点元素！'],
-  ['helpPlacement', '5. Reinforce 6 Gear Slots, 5-to-1 Synthesize & Wash Gems, upgrade Skills (+2% Crit DMG/lv) & Bastion Lv.1–120.', '5. 局外强化六部位装备、宝石 5 合 1 与洗练、技能升级（每级+2%暴伤）及城墙技能！'],
+  ['helpOverview', 'Hold & drag on the battlefield to manually aim your gun at ranged zombies, healers, or bosses!', '战斗中按住屏幕拖动即可「手动控枪」，优先点杀远程篮球/网球僵尸与医疗僵尸保三星！'],
+  ['helpDraft', 'Stack Gun mods (Burst, Volley, Split, Explosive) + 4 Active Skills to trigger Tier-3 Evolutions & Combos.', '局内叠加枪械连发/齐射/分裂/爆炸，搭配 4 个自动技能解锁金色三阶进阶与连携！'],
+  ['helpRange', 'Defeat Wave 5/10/15 Elites for 1/3/5-draw Supply Crate Roulettes.', '击杀第 5/10/15 波精英掉落转盘补给箱，抽取 1 连/3 连/5 连大满贯局内强化！'],
+  ['helpFence', 'Check Stage Intel before deploying: Flying mobs ignore Ground skills; swap elements against Immune bosses!', '战前必看「关卡情报」：空中怪免地，抗性/免疫首领需切换对应弱点元素！'],
+  ['helpPlacement', 'Reinforce 6 Gear Slots, 5-to-1 Synthesize & Wash Gems, upgrade Skills (+2% Crit DMG/lv) & Bastion Lv.1–120.', '局外强化六部位装备、宝石 5 合 1 与洗练、技能升级（每级+2%暴伤）及城墙技能！'],
+
+  // Rookie Ops & Milestone Bounties
+  ['rookieOpsTitle', 'Rookie Ops · Day-1 Bounties', '新人行动 · 开荒赏金'],
+  ['claimBtn', 'Claim', '领取奖励'],
+  ['claimedTag', 'Claimed', '已领取'],
+  ['goDoBtn', 'Go →', '前往 →'],
+  ['allOpsDone', 'All Rookie Ops Complete!', '全部新人行动已达成！'],
+  ['missionClaimed', 'Mission bounty claimed!', '行动赏金已领取！'],
+
+  // Draft Synergy / Counter / Exclusion Tags
+  ['tagSynergy', 'Synergy', '连携'],
+  ['tagUnlocks', 'Unlocks {name}', '解锁 {name}'],
+  ['tagCounters', 'Counters Stage', '克制本关'],
+  ['tagAirCapable', 'Hits Air', '可对空'],
+  ['tagExcludesElem', 'Excludes Elem Bullets', '互斥元素弹'],
+  ['tagBuildPath', 'Build Path', '构筑路线'],
+
+  // Overdrive Fever & Kill Streaks
+  ['overdriveReady', 'OVERDRIVE READY!', '超载就绪！'],
+  ['overdriveActive', 'OVERDRIVE · {sec}s', '超载狂热 · {sec}s'],
+  ['overdriveHint', 'Tap or press E: +45% Fire Rate, Instant Reload & Wall Pushback!', '点击或按 E：射速 +45%、瞬间满弹并震退城墙尸潮！'],
+  ['multiDouble', 'DOUBLE KILL!', '双杀！'],
+  ['multiTriple', 'TRIPLE KILL!', '三杀！'],
+  ['multiMega', 'MEGA KILL!', '狂暴连杀！'],
+  ['multiUltra', 'UNSTOPPABLE!', '势不可挡！'],
+  ['comboLabel', '{n}× COMBO', '{n} 连击'],
+
+  // In-Battle FTUE Micro-Coach
+  ['ftueAimSpeedHint', 'Hold & drag battlefield to Manual Aim (+15% Crit) · Tap 1× for 2×/3× Speed!', '按住战场拖动可手动控枪（暴击+15%）· 点击倍速切换 2×/3× 疾速清场！'],
+  ['ftueDismiss', 'Got it', '知道了'],
+
+  // Settlement Funnel & Highlights
+  ['newSkillUnlocked', 'NEW SKILL UNLOCKED!', '解锁全新技能！'],
+  ['nextStarChest', 'Ch.{ch} Star Chest: {cur}/{target}★', '第 {ch} 章星级宝箱：{cur}/{target}★'],
+  ['nextStageKey', 'Stage Key Milestone: S{cur}/S{target}', '关卡钥匙里程碑：第 {cur}/{target} 关'],
+  ['dpsUnit', '{val}/s', '{val}/秒'],
+  ['equipNow', 'Equip Now', '立即穿戴'],
+  ['equippedTag', 'Equipped', '已穿戴'],
+  ['goArmoryQuick', 'Armory ({n})', '去强化 ({n})'],
+  ['combatHighlights', 'Combat Highlights', '战斗高光'],
+  ['maxComboStat', 'Max Combo', '最高连击'],
+  ['reactionsStat', 'Reactions', '元素反应'],
+  ['overdriveStat', 'Overdrives', '超载次数'],
+
+  // Supply Crate Ceremony
+  ['crateOpenBurst', 'SUPPLY DROP!', '补给空投开启！'],
+  ['crateBonusLoot', 'Bonus Materials', '附赠材料'],
+  ['pityRemaining', '{n} pull(s) to Guaranteed {rarity}', '再抽 {n} 次必出{rarity}'],
+
+  // 1-Tap Auto-Equip
+  ['autoEquipBtn', 'Auto-Equip Best', '一键最优穿戴'],
+  ['autoEquipDone', 'Equipped {gear} gear & {gems} gem(s)!', '已一键穿戴 {gear} 件装备与 {gems} 颗宝石！'],
+  ['autoEquipAlready', 'Best gear & gems are already equipped!', '当前已是最高战力穿戴方案！'],
+
+  // Desktop Side Panel Hotkeys
+  ['hotkeysTitle', 'Tactical Hotkeys', '桌面快捷键'],
+  ['hotkeyPause', 'Space · Pause / Resume', 'Space · 暂停 / 继续'],
+  ['hotkeySpeed', '1 / 2 / 3 · Battle Speed', '1 / 2 / 3 · 切换倍速'],
+  ['hotkeyAim', 'Hold & Drag · Manual Aim (+15% Crit)', '按住拖动 · 手动控枪（暴击+15%）'],
+  ['hotkeyOverdrive', 'E · Trigger Overdrive', 'E · 释放超载狂热'],
 
   // Action Toast & Error Reason Codes
+  ['unknownMission', 'Mission not found.', '未找到该行动任务。'],
+  ['missionNotCompleted', 'Complete the mission objective first.', '尚未达成行动目标。'],
+  ['already_optimal', 'Best gear & gems are already equipped!', '当前已是最高战力穿戴方案！'],
+  ['not_ready', 'Overdrive is still charging — eliminate zombies to fill 100%!', '超载能量尚未充满，继续击杀僵尸充能！'],
+  ['already_active', 'Overdrive is already active!', '超载狂热正在生效中！'],
   ['duplicateAffixInSlot', 'Duplicate affix cannot be socketed on the same gear slot!', '同一装备部位不可镶嵌两条相同词条的宝石！'],
   ['commanderLevelCap', 'Slot level cannot exceed Commander Level. Gain EXP in stages!', '强化等级不可超过指挥官等级，请先通关升级指挥官！'],
   ['insufficientCoins', 'Not enough Coins.', '金币不足。'],
@@ -584,6 +654,11 @@ function catalogLookup(lang, key) {
     const m = ELITE_MODIFIERS[id];
     if (field === 'desc' || field === 'description') return localize(m.desc, lang);
     return localize(m.name, lang);
+  }
+  if (ns === 'mission' && ROOKIE_MISSION_MAP[id]) {
+    const m = ROOKIE_MISSION_MAP[id];
+    if (field === 'desc' || field === 'description') return localize(m.desc, lang);
+    return localize(m.title, lang);
   }
   return null;
 }

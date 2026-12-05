@@ -1706,6 +1706,7 @@ function onWallDamagedByEnemy(state, attacker, ctx) {
           damageType: 'physical',
           hitsAir: false,
           skillId: 'wall',
+          tags: ['heavy'],
         });
         applyKnockback(enemy, spec.knockback);
       }
@@ -1913,6 +1914,7 @@ function updateHazards(state, dt) {
           isBallistic: false,
           hitsAir: false,
           skillId: 'armored_car',
+          tags: ['heavy'],
         });
         if (dealt > 0 && isLivingEnemy(enemy)) {
           applyKnockback(enemy, h.knockback || 38);
@@ -2235,6 +2237,7 @@ function updateHazards(state, dt) {
             h.kind = 'fire_cyclone';
             h.radius = Math.round((h.baseRadius || radius) * 1.50);
             h.inRunAmp = (h.inRunAmp || 0) + 0.80;
+            emit(state, 'fire_tornado', { x: h.x, y: h.y, radius: h.radius });
           }
         }
       }
@@ -2441,6 +2444,7 @@ function updateHazards(state, dt) {
           isBallistic: false,
           hitsAir: true,
           skillId: 'airstrike',
+          tags: ['explosive', 'heavy'],
         });
         if (dealt > 0 && isLivingEnemy(enemy)) {
           applyStatus(state, enemy, { type: 'stun', duration: h.stunDuration || 1.5, skillId: 'airstrike' });
@@ -2566,6 +2570,7 @@ function updateHazards(state, dt) {
               damageType: 'physical',
               hitsAir: false,
               skillId: 'wall',
+              tags: ['explosive'],
             });
           }
         }
@@ -2604,6 +2609,7 @@ function onSkillProjectileHit(state, proj, enemy, hx, hy) {
       isBallistic: false,
       hitsAir: true,
       skillId: 'wall',
+      tags: ['explosive'],
     });
   }
 }
@@ -2621,10 +2627,11 @@ function onEnemyKilledSkillHook(state, enemy, _sourceSkillId, wasBurning) {
       maxTimer: 0.3,
       damageType: 'fire',
     });
+    let totalDamage = 0;
     for (const near of [...(state.enemies || [])]) {
       if (!isTargetableEnemy(near, true) || near.id === enemy.id) continue;
       if (Math.hypot(near.x - enemy.x, near.y - enemy.y) <= radius + (near.radius || 12)) {
-        damageEnemy(state, near, 1.8, {
+        totalDamage += damageEnemy(state, near, 1.8, {
           usePipeline: true,
           coeff: 1.8,
           inRunAmp: 0.60 * rank(state, 'fuel_dmg'),
@@ -2635,6 +2642,12 @@ function onEnemyKilledSkillHook(state, enemy, _sourceSkillId, wasBurning) {
         });
       }
     }
+    emit(state, 'corpse_explode', {
+      x: enemy.x,
+      y: enemy.y,
+      radius,
+      damage: Math.round(totalDamage),
+    });
   }
 }
 
@@ -2656,12 +2669,13 @@ export function updateSkills(state, dt) {
 
   if (!state.skillCooldowns || typeof state.skillCooldowns !== 'object') state.skillCooldowns = {};
   const learned = Array.isArray(state.learnedSkills) ? state.learnedSkills : [];
+  const cdStep = (state.overdrive?.activeTimer || 0) > 0 ? dt * 1.25 : dt;
 
   // 1. Tick cooldowns & cast ready learned active skills
   for (const skillId of learned) {
     if (skillId === 'gun' || !SKILL_CASTERS[skillId]) continue;
     const prev = Number(state.skillCooldowns[skillId]);
-    const cd = Number.isFinite(prev) ? Math.max(0, prev - dt) : 0;
+    const cd = Number.isFinite(prev) ? Math.max(0, prev - cdStep) : 0;
     state.skillCooldowns[skillId] = cd;
 
     if (cd <= 0) {

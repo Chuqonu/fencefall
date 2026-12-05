@@ -728,7 +728,7 @@ export const DRAFT_CARDS = [
   // =========================================================================
   learnCard('thermobaric'),
   makeCard({
-    id: 'thermo_burst', skillId: 'thermobaric', tier: 2, kind: 'upgrade', maxRank: 2, minMetaLevel: 2,
+    id: 'thermo_burst', skillId: 'thermobaric', tier: 2, kind: 'upgrade', maxRank: 2, minMetaLevel: 1,
     requiresSkills: ['thermobaric'],
     effects: { shotsAdd: 1 },
     en: 'Thermo Burst +1', zh: '温压弹连发+',
@@ -785,7 +785,7 @@ export const DRAFT_CARDS = [
   // =========================================================================
   learnCard('dry_ice'),
   makeCard({
-    id: 'dry_ice_burst', skillId: 'dry_ice', tier: 2, kind: 'upgrade', maxRank: 2, minMetaLevel: 2,
+    id: 'dry_ice_burst', skillId: 'dry_ice', tier: 2, kind: 'upgrade', maxRank: 2, minMetaLevel: 1,
     requiresSkills: ['dry_ice'],
     effects: { shotsAdd: 1 },
     en: 'Dry Ice Burst +1', zh: '干冰弹连发+',
@@ -856,7 +856,7 @@ export const DRAFT_CARDS = [
     descZh: '电磁穿刺伤害 +80%。',
   }),
   makeCard({
-    id: 'elec_split', skillId: 'electro_pierce', tier: 2, kind: 'upgrade', maxRank: 2, minMetaLevel: 2,
+    id: 'elec_split', skillId: 'electro_pierce', tier: 2, kind: 'upgrade', maxRank: 2, minMetaLevel: 1,
     requiresSkills: ['electro_pierce'],
     effects: { boltsAdd: 1 },
     en: 'Electro Split', zh: '电磁分流',
@@ -913,7 +913,7 @@ export const DRAFT_CARDS = [
   // =========================================================================
   learnCard('armored_car'),
   makeCard({
-    id: 'car_repeat', skillId: 'armored_car', tier: 2, kind: 'upgrade', maxRank: 2, minMetaLevel: 2,
+    id: 'car_repeat', skillId: 'armored_car', tier: 2, kind: 'upgrade', maxRank: 2, minMetaLevel: 1,
     requiresSkills: ['armored_car'],
     effects: { carsAdd: 1 },
     en: 'Consecutive Charge +1', zh: '连续出击+',
@@ -984,7 +984,7 @@ export const DRAFT_CARDS = [
     descZh: '高能射线伤害 +60%。',
   }),
   makeCard({
-    id: 'ray_widen', skillId: 'high_energy_ray', tier: 2, kind: 'upgrade', maxRank: 2, minMetaLevel: 2,
+    id: 'ray_widen', skillId: 'high_energy_ray', tier: 2, kind: 'upgrade', maxRank: 2, minMetaLevel: 1,
     requiresSkills: ['high_energy_ray'],
     effects: { widthPct: 1.50 },
     en: 'Ray Diffusion', zh: '射线扩散',
@@ -1168,7 +1168,7 @@ export const DRAFT_CARDS = [
   // =========================================================================
   learnCard('fuel_bomb'),
   makeCard({
-    id: 'fuel_repeat', skillId: 'fuel_bomb', tier: 2, kind: 'upgrade', maxRank: 2, minMetaLevel: 2,
+    id: 'fuel_repeat', skillId: 'fuel_bomb', tier: 2, kind: 'upgrade', maxRank: 2, minMetaLevel: 1,
     requiresSkills: ['fuel_bomb'],
     effects: { castsAdd: 1 },
     en: 'Fuel Burst +1', zh: '燃油弹连发+',

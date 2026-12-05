@@ -30,9 +30,12 @@ import {
   PATROL_MAX_HOURS,
   RARITY_INDEX,
   RARITY_INFO,
+  ROOKIE_MISSIONS,
+  ROOKIE_MISSION_MAP,
   STAGE_KEY_MILESTONE_STEP,
   STARTER_PACK,
   SUPPLY_CRATES,
+  SYNTHESIS_COUNT,
   WALL_SKILLS,
   getBastionStats,
   getBastionUpgradeCost,
@@ -254,6 +257,9 @@ function ensureProfileMeta(profile) {
   }
   if (!isPlainObject(profile.cratePity)) {
     profile.cratePity = { ordinary: 0, radiant: 0, radiantMythic: 0 };
+  }
+  if (!isPlainObject(profile.claimedMissions)) {
+    profile.claimedMissions = {};
   }
 }
 
@@ -1427,6 +1433,67 @@ function rememberSettlement(profile, settlement) {
   }
 }
 
+function extractCombatStats(runState) {
+  return {
+    maxCombo: Math.max(
+      Math.floor(cleanNonNeg(runState?.stats?.maxCombo)),
+      Math.floor(cleanNonNeg(runState?.combo?.best))
+    ),
+    reactions: Math.floor(cleanNonNeg(runState?.stats?.reactions)),
+    overdriveUses: Math.max(
+      Math.floor(cleanNonNeg(runState?.stats?.overdriveUses)),
+      Math.floor(cleanNonNeg(runState?.overdrive?.uses))
+    ),
+    crits: Math.floor(cleanNonNeg(runState?.stats?.crits)),
+    instakills: Math.floor(cleanNonNeg(runState?.stats?.instakills)),
+  };
+}
+
+function computeNextMilestone(profile, stageNum = 1) {
+  if (!isPlainObject(profile)) return { starChest: null, stageKey: null };
+  const totalChapters = TOTAL_STAGES / STAGES_PER_CHAPTER;
+  const startCh = clamp(Math.floor((stageNum - 1) / STAGES_PER_CHAPTER), 0, totalChapters - 1);
+  const claimedChests = isPlainObject(profile.campaign?.claimedChapterChests)
+    ? profile.campaign.claimedChapterChests
+    : {};
+
+  let starChest = null;
+  for (let offset = 0; offset < totalChapters && !starChest; offset += 1) {
+    const chIdx = (startCh + offset) % totalChapters;
+    const stars = getChapterStars(profile, chIdx);
+    for (const targetStars of CHAPTER_CHEST_MILESTONES) {
+      if (!claimedChests[`${chIdx}_${targetStars}`]) {
+        starChest = {
+          chapter: chIdx + 1,
+          chapterIdx: chIdx,
+          stars,
+          targetStars,
+          claimable: stars >= targetStars,
+        };
+        break;
+      }
+    }
+  }
+
+  const highest = clamp(Math.floor(Number(profile.campaign?.highestCleared) || 0), 0, TOTAL_STAGES);
+  const claimedKeys = isPlainObject(profile.campaign?.claimedStageKeys)
+    ? profile.campaign.claimedStageKeys
+    : {};
+  let stageKey = null;
+  for (let targetStage = STAGE_KEY_MILESTONE_STEP; targetStage <= TOTAL_STAGES; targetStage += STAGE_KEY_MILESTONE_STEP) {
+    if (!claimedKeys[String(targetStage)]) {
+      stageKey = {
+        stageNum: highest,
+        targetStage,
+        claimable: highest >= targetStage,
+      };
+      break;
+    }
+  }
+
+  return { starChest, stageKey };
+}
+
 export function settleRun(profile, runState) {
   if (!isPlainObject(runState)) {
     return {
@@ -1445,6 +1512,9 @@ export function settleRun(profile, runState) {
       coins: 0,
       exp: 0,
       levelsGained: 0,
+      newlyUnlockedSkills: [],
+      nextMilestone: null,
+      combatStats: { maxCombo: 0, reactions: 0, overdriveUses: 0, crits: 0, instakills: 0 },
       blueprints: 0,
       manuals: 0,
       wallMats: 0,
@@ -1475,10 +1545,11 @@ export function settleRun(profile, runState) {
       return saved;
     }
     if (profile.settledRuns.includes(runId)) {
+      const restoredStage = parseStageNumber(runState.stageNumber ?? runState.stageId ?? runState.expedition);
       const restored = Object.freeze({
         runId,
-        stageId: `stage_${parseStageNumber(runState.stageNumber ?? runState.stageId ?? runState.expedition)}`,
-        stageNumber: parseStageNumber(runState.stageNumber ?? runState.stageId ?? runState.expedition),
+        stageId: `stage_${restoredStage}`,
+        stageNumber: restoredStage,
         difficulty: readDifficulty(runState),
         result: resolveResult(runState),
         stars: 0,
@@ -1491,6 +1562,9 @@ export function settleRun(profile, runState) {
         coins: 0,
         exp: 0,
         levelsGained: 0,
+        newlyUnlockedSkills: [],
+        nextMilestone: computeNextMilestone(profile, restoredStage),
+        combatStats: extractCombatStats(runState),
         blueprints: 0,
         manuals: 0,
         wallMats: 0,
@@ -1629,6 +1703,7 @@ export function settleRun(profile, runState) {
   }
 
   let levelsGained = 0;
+  let newlyUnlockedSkills = [];
   let coinsAdded = coins;
 
   if (hasProfile) {
@@ -1642,6 +1717,9 @@ export function settleRun(profile, runState) {
 
     const expRes = addCommanderExp(profile, exp);
     levelsGained = expRes.ok ? expRes.levelsGained : 0;
+    newlyUnlockedSkills = expRes.ok && Array.isArray(expRes.newlyUnlockedSkills)
+      ? [...expRes.newlyUnlockedSkills]
+      : [];
 
     profile.totalRuns = (Number(profile.totalRuns) || 0) + 1;
     profile.totalKills = (Number(profile.totalKills) || 0) + kills;
@@ -1675,6 +1753,9 @@ export function settleRun(profile, runState) {
     };
   }
 
+  const nextMilestone = hasProfile ? computeNextMilestone(profile, stageNum) : null;
+  const combatStats = extractCombatStats(runState);
+
   const settlement = Object.freeze({
     runId,
     stageId: stageKey,
@@ -1691,6 +1772,9 @@ export function settleRun(profile, runState) {
     coins: coinsAdded,
     exp,
     levelsGained,
+    newlyUnlockedSkills,
+    nextMilestone,
+    combatStats,
     blueprints,
     manuals,
     wallMats,
@@ -2009,3 +2093,469 @@ export function claimStarterPack(profile) {
     gem,
   };
 }
+
+// =============================================================================
+// 7. Rookie Ops Missions, Global Actionable Badge Engine & 1-Tap Auto-Equip
+// =============================================================================
+function computeMissionProgress(profile, missionId) {
+  if (!isPlainObject(profile)) return 0;
+  switch (missionId) {
+    case 'op_starter':
+      return profile.starterClaimed === true ? 1 : 0;
+    case 'op_clear_s1':
+    case 'op_clear_s5':
+      return Math.max(0, Math.floor(Number(profile.campaign?.highestCleared) || 0));
+    case 'op_reinforce': {
+      let maxLv = 0;
+      const slotLevels = isPlainObject(profile.gear?.slotLevels) ? profile.gear.slotLevels : {};
+      for (const slot of GEAR_SLOTS) {
+        const lv = Math.max(0, Math.floor(Number(slotLevels[slot]) || 0));
+        if (lv > maxLv) maxLv = lv;
+      }
+      return maxLv;
+    }
+    case 'op_socket_gem': {
+      const sockets = isPlainObject(profile.gems?.sockets) ? profile.gems.sockets : {};
+      const seen = new Set();
+      for (const slot of GEAR_SLOTS) {
+        const arr = Array.isArray(sockets[slot]) ? sockets[slot] : [];
+        for (let i = 0; i < Math.min(arr.length, GEM_SOCKETS_PER_SLOT); i += 1) {
+          const id = arr[i];
+          if (typeof id === 'string' && id.length > 0) seen.add(id);
+        }
+      }
+      return seen.size;
+    }
+    case 'op_open_crate': {
+      const ord = Math.max(0, Math.floor(Number(profile.cratePity?.ordinary) || 0));
+      const rad = Math.max(0, Math.floor(Number(profile.cratePity?.radiant) || 0));
+      const radM = Math.max(0, Math.floor(Number(profile.cratePity?.radiantMythic) || 0));
+      const gemCount = Array.isArray(profile.gems?.bag) ? profile.gems.bag.length : 0;
+      return (ord + rad + radM >= 1 || gemCount >= 2) ? 1 : 0;
+    }
+    case 'op_skill_lv2': {
+      let maxSkillLv = 1;
+      const skills = isPlainObject(profile.skills) ? profile.skills : {};
+      for (const id of SKILL_IDS) {
+        const lv = Math.max(1, Math.floor(Number(skills[id]) || 1));
+        if (lv > maxSkillLv) maxSkillLv = lv;
+      }
+      return maxSkillLv;
+    }
+    case 'op_bastion_lv2':
+      return Math.max(1, Math.floor(Number(profile.bastion?.level) || 1));
+    default:
+      return 0;
+  }
+}
+
+export function getMissionStates(profile) {
+  const claimedMap = isPlainObject(profile?.claimedMissions) ? profile.claimedMissions : {};
+  return ROOKIE_MISSIONS.map((m) => {
+    const rawProgress = isPlainObject(profile) ? computeMissionProgress(profile, m.id) : 0;
+    const progress = clamp(rawProgress, 0, m.target);
+    const completed = rawProgress >= m.target;
+    const claimed = claimedMap[m.id] === true;
+    const claimable = completed && !claimed;
+    return {
+      id: m.id,
+      title: m.title,
+      desc: m.desc,
+      targetScreen: m.targetScreen,
+      targetSubTab: m.targetSubTab || null,
+      progress,
+      target: m.target,
+      completed,
+      claimed,
+      claimable,
+      rewards: { ...m.rewards },
+    };
+  });
+}
+
+export function claimMission(profile, missionId) {
+  if (!isPlainObject(profile)) return fail('invalidProfile');
+  if (typeof missionId !== 'string' || !ROOKIE_MISSION_MAP[missionId]) return fail('unknownMission');
+  ensureProfileMeta(profile);
+  if (profile.claimedMissions[missionId] === true) return fail('alreadyClaimed');
+
+  const mission = ROOKIE_MISSION_MAP[missionId];
+  const progress = computeMissionProgress(profile, missionId);
+  if (progress < mission.target) return fail('missionNotCompleted');
+
+  profile.claimedMissions[missionId] = true;
+  const granted = {};
+  for (const [key, amount] of Object.entries(mission.rewards)) {
+    granted[key] = addCurrency(profile, key, amount);
+  }
+  return {
+    ok: true,
+    missionId,
+    rewards: granted,
+  };
+}
+
+function gemAutoScore(gem) {
+  const rIdx = RARITY_INDEX[gem?.rarity] ?? 0;
+  const val = getGemAffixValue(gem?.affixId, gem?.rarity);
+  const num = Number.isFinite(Number(val)) ? Math.abs(Number(val)) : 0;
+  return rIdx * 10000 + Math.min(9999, num * 100);
+}
+
+export function getActionableBadges(profile, nowMs = Date.now()) {
+  const slots = {
+    helmet: 0,
+    armor: 0,
+    bracer: 0,
+    gloves: 0,
+    pants: 0,
+    boots: 0,
+  };
+  if (!isPlainObject(profile)) {
+    return {
+      menu: 0,
+      armory: 0,
+      armoryGems: 0,
+      armoryGear: 0,
+      armoryCrates: 0,
+      skills: 0,
+      bastion: 0,
+      missions: 0,
+      chests: 0,
+      patrol: 0,
+      total: 0,
+      slots,
+    };
+  }
+
+  const cur = isPlainObject(profile.currencies) ? profile.currencies : {};
+  const coins = Math.max(0, Number(cur.coins ?? profile.currency) || 0);
+  const blueprints = Math.max(0, Number(cur.blueprints) || 0);
+  const manuals = Math.max(0, Number(cur.manuals) || 0);
+  const forgingStones = Math.max(0, Number(cur.forgingStones) || 0);
+  const wallMats = Math.max(0, Number(cur.wallMats) || 0);
+  const keys = Math.max(0, Number(cur.keys) || 0);
+  const unlimitedDia = hasUnlimitedDiamonds(profile);
+  const diamonds = unlimitedDia ? UNLIMITED_DIAMONDS : Math.max(0, Number(cur.diamonds) || 0);
+  const cmdLv = clamp(Math.floor(Number(profile.commander?.level) || 1), 1, COMMANDER_MAX_LEVEL);
+
+  // 1. Lobby / Campaign / Patrol / Rookie Ops
+  const starterCount = profile.starterClaimed === true ? 0 : 1;
+  const missions = getMissionStates(profile).filter((m) => m.claimable).length;
+
+  let chests = 0;
+  const totalChapters = TOTAL_STAGES / STAGES_PER_CHAPTER;
+  const claimedChests = isPlainObject(profile.campaign?.claimedChapterChests)
+    ? profile.campaign.claimedChapterChests
+    : {};
+  for (let ch = 0; ch < totalChapters; ch += 1) {
+    const chStars = getChapterStars(profile, ch);
+    if (chStars < CHAPTER_CHEST_MILESTONES[0]) continue;
+    for (const ms of CHAPTER_CHEST_MILESTONES) {
+      if (chStars >= ms && !claimedChests[`${ch}_${ms}`]) chests += 1;
+    }
+  }
+  const highestCleared = clamp(Math.floor(Number(profile.campaign?.highestCleared) || 0), 0, TOTAL_STAGES);
+  const claimedKeys = isPlainObject(profile.campaign?.claimedStageKeys)
+    ? profile.campaign.claimedStageKeys
+    : {};
+  for (let st = STAGE_KEY_MILESTONE_STEP; st <= highestCleared; st += STAGE_KEY_MILESTONE_STEP) {
+    if (!claimedKeys[String(st)]) chests += 1;
+  }
+
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const lastClaimMs = Number.isFinite(profile.patrol?.lastClaimMs) ? profile.patrol.lastClaimMs : now;
+  const elapsedHours = clamp(now - lastClaimMs, 0, PATROL_MAX_HOURS * 3600_000) / 3600_000;
+  const patrolReady = elapsedHours >= 1 ? 1 : 0;
+  const day = todayKey(now);
+  const sweepsUsed = profile.patrol?.lastSweepDay === day
+    ? Math.max(0, Math.floor(Number(profile.patrol?.sweepsToday) || 0))
+    : 0;
+  const sweepsLeft = highestCleared >= 1 ? Math.max(0, MAX_SWEEPS_PER_DAY - sweepsUsed) : 0;
+  const patrol = patrolReady + sweepsLeft;
+  const menu = starterCount + missions + chests + patrol;
+
+  // 2. Armory — Crates
+  const keyPulls = Math.floor(keys / SUPPLY_CRATES.ordinary.costKeys);
+  const diaPulls = unlimitedDia ? 1 : Math.floor(diamonds / SUPPLY_CRATES.ordinary.costDiamonds);
+  const armoryCrates = Math.min(99, keyPulls + diaPulls);
+
+  // 3. Armory — Gear (Better unequipped gear + Affordable Slot Reinforce + Affordable Forge)
+  const gearBag = Array.isArray(profile.gear?.bag) ? profile.gear.bag : [];
+  const equippedGear = isPlainObject(profile.gear?.equipped) ? profile.gear.equipped : {};
+  const slotLevels = isPlainObject(profile.gear?.slotLevels) ? profile.gear.slotLevels : {};
+  const gearById = new Map();
+  for (const item of gearBag) {
+    if (isPlainObject(item) && typeof item.id === 'string') gearById.set(item.id, item);
+  }
+
+  let armoryGear = 0;
+  for (const slot of GEAR_SLOTS) {
+    const eqId = equippedGear[slot];
+    const eqItem = typeof eqId === 'string' ? gearById.get(eqId) : null;
+    const validEq = eqItem && eqItem.slot === slot ? eqItem : null;
+    const eqScore = validEq ? getGearItemScore(validEq) : -1;
+
+    let hasBetterGear = false;
+    for (const item of gearBag) {
+      if (!isPlainObject(item) || item.slot !== slot) continue;
+      if (validEq && item.id === validEq.id) continue;
+      if (getGearItemScore(item) > eqScore) {
+        hasBetterGear = true;
+        break;
+      }
+    }
+    if (hasBetterGear) {
+      armoryGear += 1;
+      slots[slot] += 1;
+    }
+
+    const curLv = clamp(Math.floor(Number(slotLevels[slot]) || 0), 0, GEAR_SLOT_MAX_LEVEL);
+    if (curLv < GEAR_SLOT_MAX_LEVEL && curLv < cmdLv) {
+      const rCost = getSlotReinforceCost(curLv);
+      if (coins >= rCost.coins && blueprints >= rCost.blueprints) {
+        armoryGear += 1;
+        slots[slot] += 1;
+      }
+    }
+
+    if (validEq && NEXT_RARITY[validEq.rarity]) {
+      const fCost = getGearForgeCost(validEq.tier, validEq.rarity);
+      if (fCost && coins >= fCost.coins && forgingStones >= fCost.forgingStones) {
+        armoryGear += 1;
+        slots[slot] += 1;
+      }
+    }
+  }
+
+  // 4. Armory — Gems (Empty sockets fillable + Higher-rarity same-affix upgrades + 5-to-1 Synth ready)
+  const gemBag = Array.isArray(profile.gems?.bag) ? profile.gems.bag : [];
+  const gemSockets = isPlainObject(profile.gems?.sockets) ? profile.gems.sockets : {};
+  const gemById = new Map();
+  for (const gem of gemBag) {
+    if (isPlainObject(gem) && typeof gem.id === 'string') gemById.set(gem.id, gem);
+  }
+  const equippedGemIds = new Set();
+  for (const slot of GEAR_SLOTS) {
+    const arr = Array.isArray(gemSockets[slot]) ? gemSockets[slot] : [];
+    for (let i = 0; i < Math.min(arr.length, GEM_SOCKETS_PER_SLOT); i += 1) {
+      if (typeof arr[i] === 'string' && gemById.has(arr[i])) equippedGemIds.add(arr[i]);
+    }
+  }
+
+  let armoryGems = 0;
+  for (const slot of GEAR_SLOTS) {
+    const arr = Array.isArray(gemSockets[slot]) ? gemSockets[slot] : [];
+    const socketedAffixes = new Map(); // affixId -> rarityIndex
+    let emptySockets = 0;
+    for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
+      const gid = arr[i];
+      const gem = typeof gid === 'string' ? gemById.get(gid) : null;
+      if (gem && gem.slot === slot) {
+        socketedAffixes.set(gem.affixId, RARITY_INDEX[gem.rarity] ?? 0);
+      } else {
+        emptySockets += 1;
+      }
+    }
+
+    const unequippedSlotGems = gemBag.filter(
+      (g) => isPlainObject(g)
+        && g.slot === slot
+        && !equippedGemIds.has(g.id)
+        && GEM_AFFIXES[g.affixId]?.eligibleSlots.includes(slot)
+        && getGemAffixValue(g.affixId, g.rarity) !== null
+    );
+
+    if (emptySockets > 0) {
+      const newAffixes = new Set();
+      for (const g of unequippedSlotGems) {
+        if (!socketedAffixes.has(g.affixId)) newAffixes.add(g.affixId);
+      }
+      const fillable = Math.min(emptySockets, newAffixes.size);
+      if (fillable > 0) {
+        armoryGems += fillable;
+        slots[slot] += fillable;
+      }
+    }
+
+    const upgradedAffixes = new Set();
+    for (const g of unequippedSlotGems) {
+      if (socketedAffixes.has(g.affixId) && (RARITY_INDEX[g.rarity] ?? 0) > socketedAffixes.get(g.affixId)) {
+        upgradedAffixes.add(g.affixId);
+      }
+    }
+    if (upgradedAffixes.size > 0) {
+      armoryGems += upgradedAffixes.size;
+      slots[slot] += upgradedAffixes.size;
+    }
+
+    // 5-to-1 synthesis ready (unlocked, unequipped, rarity < supreme)
+    const synthCounts = Object.create(null);
+    for (const g of gemBag) {
+      if (!isPlainObject(g) || g.slot !== slot || g.locked || equippedGemIds.has(g.id)) continue;
+      if (!NEXT_RARITY[g.rarity]) continue;
+      synthCounts[g.rarity] = (synthCounts[g.rarity] || 0) + 1;
+    }
+    for (const count of Object.values(synthCounts)) {
+      const batches = Math.floor(count / SYNTHESIS_COUNT);
+      if (batches > 0) {
+        armoryGems += batches;
+        slots[slot] += batches;
+      }
+    }
+  }
+
+  const armory = armoryGems + armoryGear + armoryCrates;
+
+  // 5. Skills (affordable upgrades on Commander-unlocked skills)
+  let skills = 0;
+  const skillLevels = isPlainObject(profile.skills) ? profile.skills : {};
+  for (const sid of SKILL_IDS) {
+    const reqCmd = sid === 'gun' ? 1 : (ACTIVE_SKILL_UNLOCK_LEVELS[sid] ?? 1);
+    if (cmdLv < reqCmd) continue;
+    const maxLv = getSkillMaxMetaLevel(sid);
+    const lv = clamp(Math.floor(Number(skillLevels[sid]) || 1), 1, maxLv);
+    if (lv >= maxLv) continue;
+    const sCost = getSkillUpgradeCost(sid, lv);
+    if (coins >= sCost.coins && manuals >= sCost.manuals) skills += 1;
+  }
+
+  // 6. Bastion Wall upgrade
+  const bLv = clamp(Math.floor(Number(profile.bastion?.level) || 1), 1, BASTION_MAX_LEVEL);
+  let bastion = 0;
+  if (bLv < BASTION_MAX_LEVEL) {
+    const bCost = getBastionUpgradeCost(bLv);
+    if (coins >= bCost.coins && wallMats >= bCost.wallMats) bastion = 1;
+  }
+
+  const total = menu + armory + skills + bastion;
+
+  return {
+    menu,
+    armory,
+    armoryGems,
+    armoryGear,
+    armoryCrates,
+    skills,
+    bastion,
+    missions,
+    chests,
+    patrol,
+    total,
+    slots,
+  };
+}
+
+export function autoEquipBest(profile) {
+  if (!isPlainObject(profile)) return fail('invalidProfile');
+  ensureProfileMeta(profile);
+
+  let gearChanged = 0;
+  let gemsChanged = 0;
+
+  // 1. Equip strictly highest-score gear item per slot
+  const gearById = new Map(profile.gear.bag.map((g) => [g.id, g]));
+  for (const slot of GEAR_SLOTS) {
+    const curId = profile.gear.equipped[slot];
+    const curItem = typeof curId === 'string' ? gearById.get(curId) : null;
+    const validCur = curItem && curItem.slot === slot ? curItem : null;
+    const curScore = validCur ? getGearItemScore(validCur) : -1;
+
+    let best = validCur;
+    let bestScore = curScore;
+    for (const item of profile.gear.bag) {
+      if (!isPlainObject(item) || item.slot !== slot) continue;
+      const score = getGearItemScore(item);
+      if (score > bestScore) {
+        best = item;
+        bestScore = score;
+      }
+    }
+    if (best && (!validCur || best.id !== validCur.id)) {
+      profile.gear.equipped[slot] = best.id;
+      gearChanged += 1;
+    }
+  }
+
+  // 2. Upgrade strictly higher-rarity same-affix gems, then fill empty sockets
+  //    with highest-rarity available gems while strictly respecting anti-duplicate affix rules.
+  const gemById = new Map(profile.gems.bag.map((g) => [g.id, g]));
+  const equippedGemIds = new Set();
+  for (const slot of GEAR_SLOTS) {
+    for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
+      const gid = profile.gems.sockets[slot][i];
+      if (typeof gid === 'string' && gemById.has(gid)) equippedGemIds.add(gid);
+    }
+  }
+
+  for (const slot of GEAR_SLOTS) {
+    const sockets = profile.gems.sockets[slot];
+
+    // Pass A: Upgrade socketed gems if a strictly higher-rarity gem with the same affix exists
+    for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
+      const curId = sockets[i];
+      const curGem = typeof curId === 'string' ? gemById.get(curId) : null;
+      if (!curGem || curGem.slot !== slot) continue;
+      let bestUpgrade = null;
+      let bestRIdx = RARITY_INDEX[curGem.rarity] ?? 0;
+      for (const cand of profile.gems.bag) {
+        if (!isPlainObject(cand) || cand.slot !== slot || equippedGemIds.has(cand.id)) continue;
+        if (cand.affixId !== curGem.affixId) continue;
+        const cRIdx = RARITY_INDEX[cand.rarity] ?? 0;
+        if (cRIdx > bestRIdx && getGemAffixValue(cand.affixId, cand.rarity) !== null) {
+          bestUpgrade = cand;
+          bestRIdx = cRIdx;
+        }
+      }
+      if (bestUpgrade) {
+        const res = equipGem(profile, slot, i, bestUpgrade.id);
+        if (res.ok) {
+          equippedGemIds.delete(curId);
+          equippedGemIds.add(bestUpgrade.id);
+          gemsChanged += 1;
+        }
+      }
+    }
+
+    // Pass B: Fill empty sockets with highest-rarity non-duplicate-affix gems
+    const usedAffixes = new Set();
+    for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
+      const gid = sockets[i];
+      const gem = typeof gid === 'string' ? gemById.get(gid) : null;
+      if (gem && gem.slot === slot) usedAffixes.add(gem.affixId);
+    }
+
+    const candidates = profile.gems.bag
+      .filter(
+        (g) => isPlainObject(g)
+          && g.slot === slot
+          && !equippedGemIds.has(g.id)
+          && GEM_AFFIXES[g.affixId]?.eligibleSlots.includes(slot)
+          && getGemAffixValue(g.affixId, g.rarity) !== null
+      )
+      .sort((a, b) => gemAutoScore(b) - gemAutoScore(a) || String(a.id).localeCompare(String(b.id)));
+
+    for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
+      const curId = sockets[i];
+      const curGem = typeof curId === 'string' ? gemById.get(curId) : null;
+      if (curGem && curGem.slot === slot) continue;
+
+      const pick = candidates.find((g) => !equippedGemIds.has(g.id) && !usedAffixes.has(g.affixId));
+      if (!pick) break;
+      const res = equipGem(profile, slot, i, pick.id);
+      if (res.ok) {
+        equippedGemIds.add(pick.id);
+        usedAffixes.add(pick.affixId);
+        gemsChanged += 1;
+      }
+    }
+  }
+
+  if (gearChanged === 0 && gemsChanged === 0) return fail('already_optimal');
+  return {
+    ok: true,
+    gearChanged,
+    gemsChanged,
+  };
+}
+

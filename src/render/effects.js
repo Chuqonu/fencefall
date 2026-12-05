@@ -7,7 +7,7 @@
  *   - describeFeedback(event)
  *   - collectFeedback(events, limits)
  *   - formatDamageNumber(value, lang)
- *   - createEffects() -> { ingest(events), update(dt), draw(ctx, options), clear(), setLanguage(lang) }
+ *   - createEffects() -> { ingest(events), update(dt), draw(ctx, options), drawGroundDecals(ctx, options), clear(), setLanguage(lang) }
  *   - drawHazardsGround(ctx, hazards, time, reduced)
  *   - drawHazardsOverhead(ctx, hazards, time, reduced)
  *   - drawRunEffects(ctx, runEffects, time, reduced)
@@ -34,6 +34,11 @@ const MAX_PARTICLES = 360;
 const MAX_FLOATERS = 64;
 const MAX_RINGS = 40;
 const MAX_DECALS = 48;
+const MAX_XP_MOTES = 64;
+const MAX_XP_FLASHES = 12;
+const MAX_TELEGRAPHS = 16;
+const XP_BAR_TARGET_X = 44;
+const XP_BAR_TARGET_Y = 46;
 const SCAN_LIMIT = 400;
 const INK = '#0a0f16';
 
@@ -80,6 +85,15 @@ const LIMITS = Object.freeze({
   wall_immune: 4,
   bullet_split: 8,
   cryo_shatter: 6,
+  reaction: 6,
+  overdrive_start: 1,
+  overdrive_ready: 1,
+  telegraph: 6,
+  combo_milestone: 2,
+  fire_tornado: 2,
+  evolution: 2,
+  reload_start: 2,
+  reload_done: 2,
 });
 
 const PALETTES = Object.freeze({
@@ -169,7 +183,7 @@ const ELEMENT_BEHAVIOR = Object.freeze({
   split_shot: 'hero',
 });
 
-// Bilingual Text Popup table for `event.type === 'popup'`
+// Bilingual Text Popup table for `event.type === 'popup'` and Wave-1 dramatic callouts
 const POPUP_STYLES = Object.freeze({
   immune: { en: 'IMMUNE', zh: '免疫', color: '#d0dce6', scale: 2.0, life: 0.72 },
   instakill: { en: 'INSTAKILL!', zh: '秒杀!', color: '#ff2e52', scale: 3.1, life: 0.92, crit: true, badge: true },
@@ -183,6 +197,13 @@ const POPUP_STYLES = Object.freeze({
   wall_immune: { en: 'BLOCK', zh: '防线免疫', color: '#84f4ff', scale: 2.4, life: 0.78, badge: true },
   deflect: { en: 'DEFLECT!', zh: '偏折!', color: '#ffd45c', scale: 2.4, life: 0.76, badge: true },
   enrage: { en: 'ENRAGE!', zh: '狂暴!', color: '#ff4232', scale: 2.7, life: 0.86, crit: true, badge: true },
+  reaction_steam: { en: 'THERMAL SHOCK!', zh: '热冲击!', color: '#7cf4ff', scale: 2.8, life: 0.92, crit: true, badge: true },
+  reaction_catalyst: { en: 'OVERLOAD!', zh: '超载!', color: '#ffe84d', scale: 2.85, life: 0.92, crit: true, badge: true },
+  reaction_shatter: { en: 'SHATTER!', zh: '碎冰!', color: '#98f6ff', scale: 2.85, life: 0.92, crit: true, badge: true },
+  overdrive_start: { en: 'OVERDRIVE!', zh: '超载狂热!', color: '#5cf4ff', scale: 3.3, life: 1.15, crit: true, badge: true },
+  overdrive_ready: { en: 'OVERDRIVE READY', zh: '超载就绪', color: '#ffe45c', scale: 2.35, life: 0.85, badge: true },
+  fire_tornado: { en: 'FIRE TORNADO!', zh: '火焰龙卷!', color: '#ff8028', scale: 3.0, life: 1.05, crit: true, badge: true },
+  evolution: { en: 'AWAKENED!', zh: '觉醒!', color: '#ffe44d', scale: 3.35, life: 1.22, crit: true, badge: true },
 });
 
 const FEEDBACK = new Set([
@@ -193,13 +214,16 @@ const FEEDBACK = new Set([
   'wave_horde', 'draft_reroll', 'targeting_change',
   'napalm_blast', 'armored_car', 'cryo_barrage', 'orbital_beam',
   'em_strike', 'wall_immune', 'bullet_split', 'cryo_shatter',
+  'reaction', 'overdrive_start', 'overdrive_ready', 'telegraph',
+  'combo_milestone', 'fire_tornado', 'evolution',
+  'reload_start', 'reload_done', 'mission_claim', 'crate_open', 'equip',
 ]);
 
 const TELLS = new Set(['leap', 'split', 'mend', 'phase']);
 
 const LEAP_INK = Object.freeze({ core: '#fff1d0', hot: '#e2a23a', mid: '#e2a23a', dim: '#6e5424' });
 const SPLIT_CHIPS = Object.freeze(['#efe6d2', '#d7c4a4', '#8c8374']);
-const REDUCED_TRAILS = new Set(['spark', 'mote', 'orbit', 'arc', 'streak', 'needle', 'jump', 'burst', 'smoke', 'ember', 'shard', 'splatter']);
+const REDUCED_TRAILS = new Set(['spark', 'mote', 'orbit', 'arc', 'streak', 'needle', 'jump', 'burst', 'smoke', 'ember', 'shard', 'splatter', 'gib', 'sweepwave']);
 
 const ALIAS = Object.freeze({
   fencehit: 'fence_hit',
@@ -423,6 +447,153 @@ function drawWetSheen(ctx, sx, sy, rx, ry, colorA, colorB, alpha, time = 0, redu
   });
 }
 
+// =========================================================================
+// PERFORMANCE CACHES: FONT STRINGS, VOLUMETRIC SMOKE SPRITE & DECAL SPRITES
+// =========================================================================
+
+const FONT_CACHE = Object.create(null);
+const FONT_STACK = 'Orbitron, Rajdhani, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+
+function getCachedFont(slant, weight, size) {
+  const s = Math.max(8, size | 0);
+  const key = (slant ? 1 : 0) | ((weight >= 800 ? 1 : 0) << 1) | (s << 2);
+  let cached = FONT_CACHE[key];
+  if (!cached) {
+    cached = `${slant ? 'italic ' : ''}${weight} ${s}px ${FONT_STACK}`;
+    FONT_CACHE[key] = cached;
+  }
+  return cached;
+}
+
+function createSpriteCanvas(size) {
+  const sz = Math.max(8, size | 0);
+  let canvas = null;
+  if (typeof globalThis.document !== 'undefined' && typeof globalThis.document.createElement === 'function') {
+    try {
+      const el = globalThis.document.createElement('canvas');
+      if (el && typeof el.getContext === 'function') {
+        el.width = sz;
+        el.height = sz;
+        canvas = el;
+      }
+    } catch {
+      canvas = null;
+    }
+  }
+  if (!canvas && typeof globalThis.OffscreenCanvas === 'function') {
+    try {
+      canvas = new globalThis.OffscreenCanvas(sz, sz);
+    } catch {
+      canvas = null;
+    }
+  }
+  if (!canvas) return null;
+  let ctx = null;
+  try {
+    ctx = canvas.getContext('2d');
+  } catch {
+    return null;
+  }
+  if (!ctx || typeof ctx.createRadialGradient !== 'function') return null;
+  return { canvas, ctx, size: sz };
+}
+
+let SMOKE_PUFF_SPRITE = undefined;
+
+function getSmokePuffSprite() {
+  if (SMOKE_PUFF_SPRITE !== undefined) return SMOKE_PUFF_SPRITE;
+  const surf = createSpriteCanvas(64);
+  if (!surf) {
+    SMOKE_PUFF_SPRITE = null;
+    return null;
+  }
+  const { ctx, canvas, size } = surf;
+  const half = size * 0.5;
+  const sg = ctx.createRadialGradient(half, half * 0.92, size * 0.03, half, half, half);
+  sg.addColorStop(0.00, 'rgba(18, 13, 22, 1.00)');
+  sg.addColorStop(0.40, 'rgba(14, 11, 19, 0.72)');
+  sg.addColorStop(0.74, 'rgba(12, 10, 17, 0.25)');
+  sg.addColorStop(1.00, 'rgba(10, 9, 15, 0.00)');
+  ctx.fillStyle = sg;
+  ctx.fillRect(0, 0, size, size);
+  SMOKE_PUFF_SPRITE = canvas;
+  return canvas;
+}
+
+const DECAL_SPRITE_CACHE = new Map();
+
+function getDecalSprite(subKind, variant) {
+  const v = ((variant | 0) % 3 + 3) % 3;
+  const key = `${subKind}|${v}`;
+  if (DECAL_SPRITE_CACHE.has(key)) return DECAL_SPRITE_CACHE.get(key);
+  const surf = createSpriteCanvas(96);
+  if (!surf) {
+    DECAL_SPRITE_CACHE.set(key, null);
+    return null;
+  }
+  const { ctx, canvas, size } = surf;
+  const half = size * 0.5;
+  const r = size * 0.41;
+  const seed = hashString(key) ^ 0x517cc1b7;
+
+  if (subKind === 'scorch') {
+    traceNoiseEllipse(ctx, half, half, r * 1.02, r * 1.02, 14, 0.21, seed);
+    const sg = ctx.createRadialGradient(half, half, r * 0.08, half, half, r * 1.12);
+    sg.addColorStop(0.00, 'rgba(6, 4, 7, 0.78)');
+    sg.addColorStop(0.58, 'rgba(12, 7, 10, 0.48)');
+    sg.addColorStop(1.00, 'rgba(8, 5, 9, 0)');
+    ctx.fillStyle = sg;
+    ctx.fill();
+  } else if (subKind === 'frost') {
+    const pts = 12;
+    ctx.beginPath();
+    for (let i = 0; i <= pts; i++) {
+      const a = (i / pts) * Math.PI * 2;
+      const jag = (i % 2 === 0 ? 1.06 : 0.68) + (rand01(seed + i * 19) - 0.5) * 0.22;
+      const px = half + Math.cos(a) * r * jag;
+      const py = half + Math.sin(a) * r * jag;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    const fg = ctx.createRadialGradient(half, half, r * 0.06, half, half, r * 1.08);
+    fg.addColorStop(0.00, 'rgba(216, 252, 255, 0.48)');
+    fg.addColorStop(0.55, 'rgba(74, 206, 255, 0.28)');
+    fg.addColorStop(1.00, 'rgba(36, 134, 218, 0)');
+    ctx.fillStyle = fg;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(202, 248, 255, 0.56)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  } else if (subKind === 'acid') {
+    traceNoiseEllipse(ctx, half, half, r * 0.96, r * 0.96, 14, 0.20, seed + 7);
+    const ag = ctx.createRadialGradient(half, half, r * 0.08, half, half, r * 1.05);
+    ag.addColorStop(0.00, 'rgba(18, 44, 10, 0.68)');
+    ag.addColorStop(0.65, 'rgba(48, 122, 22, 0.40)');
+    ag.addColorStop(1.00, 'rgba(42, 92, 18, 0)');
+    ctx.fillStyle = ag;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(156, 246, 68, 0.52)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  } else {
+    // Plasma / Electric radial scorch star
+    traceNoiseEllipse(ctx, half, half, r * 0.92, r * 0.92, 12, 0.24, seed + 13);
+    const pg = ctx.createRadialGradient(half, half, r * 0.05, half, half, r * 1.02);
+    pg.addColorStop(0.00, 'rgba(6, 8, 18, 0.70)');
+    pg.addColorStop(0.62, 'rgba(12, 18, 34, 0.42)');
+    pg.addColorStop(1.00, 'rgba(8, 12, 24, 0)');
+    ctx.fillStyle = pg;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(116, 232, 255, 0.46)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+
+  DECAL_SPRITE_CACHE.set(key, canvas);
+  return canvas;
+}
+
 function drawAnamorphicFlare(ctx, sx, sy, halfLen, halfH, color, alpha, tintShift = '#64f4ff') {
   if (!(alpha > 0.01) || !(halfLen > 2)) return;
   const len = safeR(halfLen, 4);
@@ -445,70 +616,63 @@ function drawAnamorphicFlare(ctx, sx, sy, halfLen, halfH, color, alpha, tintShif
     ctx.closePath();
     ctx.fill();
 
-    // Tight razor-hot white optical filament core
-    const coreLen = len * 0.62;
-    const core = ctx.createLinearGradient(sx - coreLen, sy, sx + coreLen, sy);
-    core.addColorStop(0, 'rgba(255, 255, 255, 0)');
-    core.addColorStop(0.35, rgba('#fff7dc', alpha * 0.72));
-    core.addColorStop(0.5, rgba('#ffffff', alpha));
-    core.addColorStop(0.65, rgba('#fff7dc', alpha * 0.72));
-    core.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.fillStyle = core;
-    ctx.beginPath();
-    ctx.moveTo(sx - coreLen, sy);
-    ctx.quadraticCurveTo(sx, sy - hh * 0.45, sx + coreLen, sy);
-    ctx.quadraticCurveTo(sx, sy + hh * 0.45, sx - coreLen, sy);
-    ctx.closePath();
-    ctx.fill();
+    // Tight razor-hot white optical filament core (only on bright peaks)
+    if (alpha > 0.34) {
+      const coreLen = len * 0.58;
+      ctx.fillStyle = rgba('#fff9e4', alpha * 0.85);
+      ctx.beginPath();
+      ctx.moveTo(sx - coreLen, sy);
+      ctx.quadraticCurveTo(sx, sy - hh * 0.42, sx + coreLen, sy);
+      ctx.quadraticCurveTo(sx, sy + hh * 0.42, sx - coreLen, sy);
+      ctx.closePath();
+      ctx.fill();
+    }
   });
 }
 
 /**
  * Draws an organic turbulent volumetric smoke plume with 100% feathered atmospheric
- * edges (ZERO hard scalloped bubble outlines): dark brooding charcoal top + warm
- * fire-backlit lower underside.
+ * edges using cached smoke & optical glow sprites (ZERO per-frame radial gradients!).
  */
 function drawBacklitSmokePuff(ctx, sx, sy, rx, ry, smokeAlpha, litColor, litAlpha, seed = 1) {
   if (!(smokeAlpha > 0.015)) return;
   const rX = safeR(rx, 2.5);
   const rY = safeR(ry, 2.0);
   const aS = clamp(smokeAlpha, 0, 0.78);
+  const sprite = typeof ctx.drawImage === 'function' ? getSmokePuffSprite() : null;
+  const prevAlpha = Number.isFinite(ctx.globalAlpha) ? ctx.globalAlpha : 1;
 
-  // 3 asymmetric overlapping feathered sub-billows so smoke dissolves naturally into air
-  for (let i = 0; i < 3; i++) {
-    const ox = (rand01(seed + i * 19) - 0.5) * rX * 0.72;
-    const oy = (rand01(seed + i * 37) - 0.5) * rY * 0.55 - i * rY * 0.10;
-    const scale = i === 0 ? 1.0 : (0.68 + rand01(seed + i * 53) * 0.28);
-    const pr = safeR(Math.max(rX, rY) * scale, 2.5);
-    const px = sx + ox;
-    const py = sy + oy;
-    const subA = aS * (i === 0 ? 0.58 : 0.36);
-
-    const sg = ctx.createRadialGradient(px, py - pr * 0.12, pr * 0.05, px, py, pr);
-    sg.addColorStop(0.00, `rgba(18, 13, 20, ${subA.toFixed(3)})`);
-    sg.addColorStop(0.42, `rgba(14, 11, 18, ${(subA * 0.68).toFixed(3)})`);
-    sg.addColorStop(0.75, `rgba(12, 10, 16, ${(subA * 0.24).toFixed(3)})`);
-    sg.addColorStop(1.00, 'rgba(10, 9, 15, 0)');
-    ctx.fillStyle = sg;
+  if (sprite) {
+    // 2-3 asymmetric overlapping feathered sub-billows blitted from cached sprite
+    for (let i = 0; i < 3; i++) {
+      const ox = (rand01(seed + i * 19) - 0.5) * rX * 0.70;
+      const oy = (rand01(seed + i * 37) - 0.5) * rY * 0.52 - i * rY * 0.10;
+      const scale = i === 0 ? 1.0 : (0.68 + rand01(seed + i * 53) * 0.26);
+      const rw = rX * scale;
+      const rh = rY * scale;
+      ctx.globalAlpha = prevAlpha * aS * (i === 0 ? 0.58 : 0.34);
+      ctx.drawImage(sprite, sx + ox - rw, sy + oy - rh, rw * 2, rh * 2);
+    }
+    ctx.globalAlpha = prevAlpha;
+  } else {
+    // Fast gradient-free fallback for headless mock contexts lacking drawImage
+    ctx.fillStyle = `rgba(16, 12, 20, ${(aS * 0.44).toFixed(3)})`;
     ctx.beginPath();
-    drawEllipse(ctx, px, py, rX * scale, rY * scale);
+    drawEllipse(ctx, sx, sy, rX, rY);
+    ctx.fill();
+    ctx.fillStyle = `rgba(14, 11, 18, ${(aS * 0.28).toFixed(3)})`;
+    ctx.beginPath();
+    drawEllipse(ctx, sx + (rand01(seed + 19) - 0.5) * rX * 0.5, sy - rY * 0.14, rX * 0.74, rY * 0.72);
     ctx.fill();
   }
 
-  // Soft warm lower-belly fire backlighting (scattered upward through smoke base)
+  // Soft warm lower-belly fire backlighting via cached optical glow sprite
   if (litAlpha > 0.02 && litColor) {
-    const la = clamp(litAlpha * 0.58, 0, 0.62);
+    const la = clamp(litAlpha * 0.54, 0, 0.56);
     const bx = sx + (rand01(seed + 71) - 0.5) * rX * 0.3;
-    const by = sy + rY * 0.32;
-    const lr = safeR(Math.max(rX * 0.85, rY * 0.75), 2);
-    const lg = ctx.createRadialGradient(bx, by, lr * 0.05, bx, by, lr);
-    lg.addColorStop(0.00, rgba(litColor, la));
-    lg.addColorStop(0.45, rgba(litColor, la * 0.42));
-    lg.addColorStop(1.00, rgba(litColor, 0));
-    ctx.fillStyle = lg;
-    ctx.beginPath();
-    drawEllipse(ctx, bx, by, rX * 0.86, rY * 0.58);
-    ctx.fill();
+    const by = sy + rY * 0.30;
+    const lr = safeR(Math.max(rX * 0.82, rY * 0.72), 2);
+    drawGlowSprite(ctx, bx, by, lr, litColor, la, 'lighter');
   }
 }
 
@@ -870,6 +1034,17 @@ export function describeFeedback(event) {
     source: typeof event.source === 'string' ? normName(event.source) : '',
     amount: finite(event.amount),
     fieldKind: typeof event.kind === 'string' ? normName(event.kind) : '',
+    kind: typeof event.kind === 'string' ? normName(event.kind) : '',
+    xp: finite(event.xp),
+    combo: finite(event.combo) ?? finite(event.count) ?? finite(event.milestone),
+    count: finite(event.count) ?? finite(event.combo) ?? finite(event.milestone),
+    duration: finite(event.duration),
+    cardId: normName(event.cardId || ''),
+    name: typeof event.name === 'string' ? event.name : '',
+    rarity: normName(event.rarity || ''),
+    mag: finite(event.mag),
+    missionId: normName(event.missionId || event.id || ''),
+    slot: typeof event.slot === 'string' ? normName(event.slot) : '',
   };
 }
 
@@ -1427,16 +1602,9 @@ function drawWallFireMoat3D(ctx, h, fadeAmt, time, reduced) {
       const yBase = topEdge.sy + trenchH * (0.28 + rand01(seed + c * 71) * 0.46);
       const midX = (xStart + xEnd) * 0.5;
 
-      // Soft localized vent ember glow pool
+      // Soft localized vent ember glow pool via cached glow sprite
       const ventR = safeR((12 + (c % 3) * 5.5) * sc, 6);
-      const vg = ctx.createRadialGradient(midX, yBase, 1, midX, yBase, ventR);
-      vg.addColorStop(0.00, evolved ? `rgba(255, 168, 128, ${(0.42 * fadeAmt * flick).toFixed(3)})` : `rgba(255, 188, 76, ${(0.44 * fadeAmt * flick).toFixed(3)})`);
-      vg.addColorStop(0.45, evolved ? `rgba(218, 32, 118, ${(0.24 * fadeAmt).toFixed(3)})` : `rgba(232, 64, 14, ${(0.26 * fadeAmt).toFixed(3)})`);
-      vg.addColorStop(1.00, 'rgba(150, 18, 8, 0)');
-      ctx.fillStyle = vg;
-      ctx.beginPath();
-      drawEllipse(ctx, midX, yBase, ventR * 1.2, ventR * 0.46);
-      ctx.fill();
+      drawGlowSprite(ctx, midX, yBase, ventR * 1.1, evolved ? '#ff46a6' : '#ff8c24', 0.36 * fadeAmt * flick, 'lighter');
 
       // Organic 5-segment jagged volcanic basalt crack
       ctx.beginPath();
@@ -4330,6 +4498,10 @@ export function createEffects() {
   const floaters = [];
   const rings = [];
   const decals = [];
+  const xpMotes = [];
+  const xpFlashes = [];
+  const telegraphs = [];
+  let decalsDrawnThisFrame = false;
   let salt = 1;
   let currentLang = 'en';
 
@@ -4378,7 +4550,7 @@ export function createEffects() {
     });
   }
 
-  function pushRing(x, y, radius, grow, color, life, weight, veil) {
+  function pushRing(x, y, radius, grow, color, life, weight, veil, richOnly = false) {
     if (!Number.isFinite(x) || !Number.isFinite(y) || !(radius > 0)) return;
     rings.push({
       x: Math.round(x),
@@ -4391,6 +4563,7 @@ export function createEffects() {
       maxLife: life,
       weight: weight > 1 ? 2 : 1,
       veil: Number.isFinite(veil) ? veil : 0.95,
+      richOnly: Boolean(richOnly),
     });
   }
 
@@ -4635,32 +4808,126 @@ export function createEffects() {
     }
   }
 
-  function spawnFrostShards(x, y, count, seed) {
+  function spawnFrostShards(x, y, count, seed, opts = {}) {
+    const sizeScale = Number.isFinite(opts.sizeScale) ? opts.sizeScale : 1;
+    const lifeBase = Number.isFinite(opts.life) ? opts.life : 0.44;
+    const palette = Array.isArray(opts.colors) && opts.colors.length ? opts.colors : ['#b8f8ff', '#64e2ff'];
+    const shadowColor = opts.shadowColor || '#1b6eb8';
+    const vzBoost = Number.isFinite(opts.vzBoost) ? opts.vzBoost : 0;
     for (let i = 0; i < count; i++) {
       const a = rand01(seed + i * 47) * Math.PI * 2;
-      const spd = 46 + rand01(seed + i * 59) * 58;
+      const spd = (46 + rand01(seed + i * 59) * 62) * (opts.speedScale || 1);
       pushParticle({
         kind: 'shard',
         x,
         y,
         z: 14,
         vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd * 0.7,
-        vz: 55 + rand01(seed + i * 67) * 70,
-        gz: 240,
-        spin: (rand01(seed + i * 79) - 0.5) * 14,
+        vy: Math.sin(a) * spd * 0.72,
+        vz: 58 + vzBoost + rand01(seed + i * 67) * 76,
+        gz: opts.gz ?? 240,
+        spin: (rand01(seed + i * 79) - 0.5) * 16,
         angle: a,
-        size: 3.2 + rand01(seed + i * 83) * 2.4,
-        color: i % 2 === 0 ? '#b8f8ff' : '#64e2ff',
-        life: 0.42,
-        maxLife: 0.42,
+        size: (3.2 + rand01(seed + i * 83) * 2.6) * sizeScale,
+        color: palette[i % palette.length],
+        shadowColor,
+        life: lifeBase + rand01(seed + i * 97) * 0.16,
+        maxLife: lifeBase + 0.16,
         motionOnly: true,
         richOnly: true,
       });
     }
   }
 
-  function pushArc(x0, y0, x1, y1, color, life, jitter, seed) {
+  // Rich-only directional kinetic ichor/debris chunks with wet-asphalt bounce
+  function spawnGibs(x, y, count, color, seed, opts = {}) {
+    const dirY = Number.isFinite(opts.dirY) ? opts.dirY : -1;
+    const highlight = opts.highlight || '#88182e';
+    for (let i = 0; i < count; i++) {
+      const spread = (rand01(seed + i * 41) - 0.5) * 2.1;
+      const baseAngle = dirY < 0 ? (-Math.PI * 0.5 + spread) : (rand01(seed + i * 43) * Math.PI * 2);
+      const spd = 48 + rand01(seed + i * 53) * 78;
+      const life = 0.48 + rand01(seed + i * 61) * 0.24;
+      pushParticle({
+        kind: 'gib',
+        x,
+        y,
+        z: 10 + rand01(seed + i * 29) * 10,
+        vx: Math.cos(baseAngle) * spd,
+        vy: Math.sin(baseAngle) * spd * 0.78,
+        vz: 54 + rand01(seed + i * 71) * 72,
+        gz: 280,
+        bounce: 0.36,
+        angle: baseAngle,
+        spin: (rand01(seed + i * 83) - 0.5) * 14,
+        size: 2.3 + rand01(seed + i * 97) * 2.2,
+        color,
+        highlight,
+        life,
+        maxLife: life,
+        motionOnly: true,
+        richOnly: true,
+      });
+    }
+  }
+
+  // Rich-only flying glowing XP motes that pop outward with mini bounce then magnetically curve into top XP bar (44, 46)
+  function spawnXpMotes(wx, wy, count, isMajor, seed) {
+    if (!(count > 0) || !Number.isFinite(wx) || !Number.isFinite(wy)) return;
+    const p = projectPoint(wx, wy, 14);
+    for (let i = 0; i < count; i++) {
+      const r1 = rand01(seed + i * 31);
+      const r2 = rand01(seed + i * 47);
+      const r3 = rand01(seed + i * 67);
+      const ang = -Math.PI * 0.5 + (r1 - 0.5) * Math.PI * 1.45;
+      const popSpd = (isMajor ? 62 : 42) + r2 * (isMajor ? 74 : 52);
+      const gold = isMajor ? (i % 3 !== 0) : (i % 3 === 0);
+      const life = (isMajor ? 1.15 : 0.96) + r3 * 0.24;
+      xpMotes.push({
+        sx: p.sx,
+        sy: p.sy,
+        px: p.sx,
+        py: p.sy,
+        groundSy: p.sy + 5 + r2 * 7,
+        vx: Math.cos(ang) * popSpd,
+        vy: -36 - r2 * 56,
+        popDur: 0.16 + r3 * 0.12,
+        age: 0,
+        bounced: false,
+        curveSign: (i & 1) === 0 ? 1 : -1,
+        targetX: XP_BAR_TARGET_X + (r1 - 0.5) * 12,
+        targetY: XP_BAR_TARGET_Y + (r2 - 0.5) * 4,
+        color: gold ? '#ffe45c' : '#4cf4ff',
+        core: gold ? '#fff9d6' : '#e6ffff',
+        radius: isMajor ? (3.0 + r3 * 1.1) : (2.2 + r3 * 0.8),
+        life,
+        maxLife: life,
+        richOnly: true,
+      });
+    }
+  }
+
+  function pushXpArrivalFlash(sx, sy, color) {
+    // Coalesce closely timed XP arrivals so the bar pulses cleanly without stacking rings
+    for (let i = xpFlashes.length - 1; i >= 0; i--) {
+      const f = xpFlashes[i];
+      if (f.life > f.maxLife * 0.55) {
+        f.life = f.maxLife;
+        f.radius = Math.min(18, f.radius + 2.2);
+        return;
+      }
+    }
+    xpFlashes.push({
+      sx,
+      sy,
+      radius: 8,
+      color,
+      life: 0.22,
+      maxLife: 0.22,
+    });
+  }
+
+  function pushArc(x0, y0, x1, y1, color, life, jitter, seed, richOnly = false) {
     if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1) || !Number.isFinite(y1)) return;
     if (Math.hypot(x1 - x0, y1 - y0) < 6) return;
     const dist = Math.hypot(x1 - x0, y1 - y0);
@@ -4673,7 +4940,7 @@ export function createEffects() {
       points.push({ x: x0 + (x1 - x0) * t + jx, y: y0 + (y1 - y0) * t + jy });
     }
     points.push({ x: x1, y: y1 });
-    particles.push({ kind: 'arc', points, color, life, maxLife: life, trail: true, motionOnly: false });
+    particles.push({ kind: 'arc', points, color, life, maxLife: life, trail: true, motionOnly: false, richOnly: Boolean(richOnly) });
   }
 
   function pushPlus(x, y, arm, color, core, life) {
@@ -4689,16 +4956,22 @@ export function createEffects() {
     pushParticle({ kind: 'pips', x, y, z: 10, count: Math.max(1, Math.min(4, count)), color, life, maxLife: life, motionOnly: false });
   }
 
-  function findFloater(x, y, channel, crit, color) {
+  function findFloater(x, y, z, channel, crit, color, isPercentHp, execute) {
+    const pNew = projectPoint(x, y, z);
+    const maxDistSq = 28 * 28;
     for (let i = floaters.length - 1; i >= 0; i--) {
       const floater = floaters[i];
-      if (floater.isPopup) continue;
+      if (floater.isPopup || floater.richOnly) continue;
       if (floater.channel !== channel || floater.crit !== crit) continue;
+      if (floater.isPercentHp !== isPercentHp || floater.execute !== execute) continue;
       if (color && floater.color !== color) continue;
-      if (floater.maxLife - floater.life > 0.12) continue;
+      if (floater.maxLife - floater.life > 0.24) continue;
       const ax = floater.anchorX ?? floater.originX;
       const ay = floater.anchorY ?? floater.originY;
-      if (Math.abs(ax - x) <= 14 && Math.abs(ay - y) <= 14) return floater;
+      const pOld = projectPoint(ax, ay, floater.z ?? z);
+      const sdx = pOld.sx - pNew.sx;
+      const sdy = pOld.sy - pNew.sy;
+      if (sdx * sdx + sdy * sdy <= maxDistSq) return floater;
     }
     return null;
   }
@@ -4707,12 +4980,17 @@ export function createEffects() {
     if (!extra.isPopup && !(rawAmount > 0)) return;
     const anchorX = x;
     const anchorY = y - (channel === 'fence' ? 20 : 12);
-    if (!extra.isPopup) {
-      const recent = findFloater(anchorX, anchorY, channel, crit, color);
+    const startZ = extra.isPopup ? 28 : (crit ? 26 : 18);
+    const isPct = Boolean(extra.isPercentHp);
+    const isExec = Boolean(extra.execute);
+    if (!extra.isPopup && !extra.richOnly) {
+      const recent = findFloater(anchorX, anchorY, startZ, channel, Boolean(crit), color, isPct, isExec);
       if (recent) {
         recent.amount = (recent.amount || 0) + rawAmount;
-        recent.life = recent.maxLife;
-        recent.scale = Math.max(recent.scale, scale);
+        recent.life = Math.min(recent.maxLife, Math.max(recent.life, recent.maxLife * 0.90));
+        recent.scale = Math.min(3.4, Math.max(recent.scale, scale) + 0.08);
+        recent.mergePop = 0.14;
+        recent.hits = (recent.hits || 1) + 1;
         return;
       }
     }
@@ -4722,23 +5000,30 @@ export function createEffects() {
     floaters.push({
       x: originX,
       y: originY,
-      z: extra.isPopup ? 28 : (crit ? 26 : 18),
+      z: startZ,
       originX,
       originY,
-      originZ: extra.isPopup ? 28 : (crit ? 26 : 18),
+      originZ: startZ,
       anchorX,
       anchorY,
+      rxDrift: extra.isPopup ? 0 : (rand01(seed + 19) - 0.5) * (crit ? 22 : 16),
       amount: rawAmount || 0,
       popupTag: extra.popupTag || '',
+      customTextEn: extra.customTextEn || '',
+      customTextZh: extra.customTextZh || '',
+      badge: Boolean(extra.badge),
+      richOnly: Boolean(extra.richOnly),
       isPopup: Boolean(extra.isPopup),
-      isPercentHp: Boolean(extra.isPercentHp),
+      isPercentHp: isPct,
       color,
       scale,
       crit: Boolean(crit),
-      execute: Boolean(extra.execute),
+      execute: isExec,
       channel,
       vy: extra.isPopup ? -28 : (crit ? -26 : -22),
       vz: extra.isPopup ? 42 : (crit ? 46 : 34),
+      mergePop: 0,
+      hits: 1,
       life,
       maxLife: life,
     });
@@ -4965,10 +5250,106 @@ export function createEffects() {
     if (desc.stacks >= 2) pushPips(point.x + 8, point.y + 8, Math.min(4, desc.stacks), palette.mid, 0.36);
   }
 
+  function spawnElementalDeath(point, behavior, tier, seed) {
+    const isBoss = tier === 'boss';
+    const isElite = tier === 'elite';
+    if (behavior === 'fire') {
+      // Fire kill: rising ember ash burst + charred scorch decal
+      const emberCount = isBoss ? 14 : isElite ? 8 : 5;
+      for (let i = 0; i < emberCount; i++) {
+        const ang = -Math.PI * 0.5 + (rand01(seed + i * 29) - 0.5) * Math.PI * 1.1;
+        const spd = 28 + rand01(seed + i * 43) * 58;
+        pushSpark(point.x, point.y, ang, spd, i % 2 === 0 ? '#ff7c28' : '#ffd858', 0.52 + rand01(seed + i * 59) * 0.24, isBoss ? 2.8 : 2.1, -55, {
+          z: 12,
+          vz: 82 + rand01(seed + i * 67) * 78,
+          gz: 90,
+          bounce: 0.2,
+          richOnly: true,
+        });
+      }
+      spawnSmokeWisp(point.x, point.y, isBoss ? 4 : isElite ? 2 : 1, seed + 311, '#261414', 0.56);
+      spawnDecal(point.x, point.y, 'scorch', isBoss ? 38 : isElite ? 24 : 16, isBoss ? 3.2 : 2.2, seed + 313);
+    } else if (behavior === 'ice' || behavior === 'frost') {
+      // Ice/Frost kill: faceted flying crystal shatter chunks + frost rime decal
+      spawnFrostShards(point.x, point.y, isBoss ? 14 : isElite ? 9 : 6, seed + 317, {
+        sizeScale: isBoss ? 1.38 : isElite ? 1.16 : 1.04,
+        speedScale: isBoss ? 1.35 : 1.08,
+        life: isBoss ? 0.62 : 0.48,
+        vzBoost: isBoss ? 45 : 14,
+      });
+      spawnSmokeWisp(point.x, point.y, isBoss ? 3 : 1, seed + 331, '#c4e8f8', 0.44);
+      spawnDecal(point.x, point.y, 'frost', isBoss ? 38 : isElite ? 24 : 17, isBoss ? 3.0 : 2.2, seed + 337);
+    } else if (behavior === 'electric' || behavior === 'lightning' || behavior === 'energy') {
+      // Electric/Energy kill: crackling cyan death arcs + plasma scorch
+      const arcCol = behavior === 'energy' ? '#e47eff' : '#6cf4ff';
+      const arcCount = isBoss ? 5 : isElite ? 4 : 2;
+      for (let i = 0; i < arcCount; i++) {
+        const a = ((i + rand01(seed + i * 37) * 0.6) / arcCount) * Math.PI * 2;
+        const reach = (isBoss ? 36 : isElite ? 26 : 18) + rand01(seed + i * 53) * 14;
+        pushArc(point.x, point.y, point.x + Math.cos(a) * reach, point.y + Math.sin(a) * reach * 0.72, arcCol, 0.24, 12, seed + 347 + i * 19, true);
+      }
+      const zapCount = isBoss ? 10 : isElite ? 6 : 4;
+      for (let i = 0; i < zapCount; i++) {
+        const a = rand01(seed + i * 71) * Math.PI * 2;
+        pushSpark(point.x, point.y, a, 72 + rand01(seed + i * 83) * 74, i % 2 === 0 ? arcCol : '#ffe85c', 0.28, 1.9, 0, {
+          z: 14,
+          vz: 48 + rand01(seed + i * 89) * 64,
+          gz: 220,
+          bounce: 0.45,
+          richOnly: true,
+        });
+      }
+      spawnDecal(point.x, point.y, 'plasma', isBoss ? 36 : isElite ? 22 : 16, isBoss ? 3.0 : 2.1, seed + 353);
+    } else if (behavior === 'poison') {
+      spawnSplatter(point.x, point.y, isBoss ? 6 : 4, '#2d6816', seed + 359);
+      const bub = isBoss ? 8 : 4;
+      for (let i = 0; i < bub; i++) {
+        const a = -Math.PI * 0.5 + (rand01(seed + i * 41) - 0.5) * 1.8;
+        pushSpark(point.x, point.y, a, 24 + rand01(seed + i * 47) * 34, '#a8f04a', 0.42, 2.0, -32, {
+          z: 10,
+          vz: 54 + rand01(seed + i * 53) * 44,
+          gz: 100,
+          bounce: 0.2,
+          richOnly: true,
+        });
+      }
+      spawnDecal(point.x, point.y, 'acid', isBoss ? 34 : isElite ? 22 : 16, 2.3, seed + 367);
+    } else if (behavior === 'wind') {
+      const wisps = isBoss ? 10 : 5;
+      for (let i = 0; i < wisps; i++) {
+        const a = rand01(seed + i * 61) * Math.PI * 2;
+        pushSpark(point.x, point.y, a, 58 + rand01(seed + i * 73) * 64, '#64f0b4', 0.36, 1.9, -20, {
+          z: 14,
+          vz: 72 + rand01(seed + i * 79) * 58,
+          gz: 120,
+          bounce: 0.3,
+          richOnly: true,
+        });
+      }
+      spawnGibs(point.x, point.y, isBoss ? 6 : 3, '#2c141c', seed + 373);
+    } else {
+      // Physical / Explosive / Bolt kill: directional dark ichor + kinetic spark knockback spray
+      spawnGibs(point.x, point.y, isBoss ? 10 : isElite ? 6 : 4, '#3a0e1a', seed + 379, { highlight: '#8a182c', dirY: -1 });
+      const spCount = isBoss ? 10 : isElite ? 6 : 4;
+      for (let i = 0; i < spCount; i++) {
+        const a = -Math.PI * 0.5 + (rand01(seed + i * 43) - 0.5) * 1.9;
+        pushSpark(point.x, point.y, a, 62 + rand01(seed + i * 59) * 76, i % 2 === 0 ? '#ffe074' : '#ff8c38', 0.34, 1.9, 18, {
+          z: 12,
+          vz: 64 + rand01(seed + i * 67) * 68,
+          gz: 280,
+          bounce: 0.56,
+          richOnly: true,
+        });
+      }
+    }
+  }
+
   function spawnKill(desc, seed) {
     const point = visualPoint(desc);
     if (!point) return;
     const palette = paletteFor(desc.element, desc.behavior);
+    const killBehavior = desc.damageType ? behaviorFrom(desc.damageType) : desc.behavior;
+
     if (desc.isBoss) {
       pushRing(point.x, point.y, 18, 92, '#ffe45c', 0.56, 2);
       pushRing(point.x, point.y, 10, 62, '#ff5c44', 0.44, 2);
@@ -4977,6 +5358,21 @@ export function createEffects() {
       spawnSmokeWisp(point.x, point.y, 5, seed + 211, '#261420', 0.72);
       spawnSplatter(point.x, point.y, 6, '#3c0e1c', seed + 223);
       spawnDecal(point.x, point.y, 'scorch', 34, 3.2, seed + 225);
+      // Boss dramatic multi-ring radial shockwave + golden confetti/ember fountain (richOnly!)
+      pushRing(point.x, point.y, 26, 138, '#5cf4ff', 0.72, 2, 0.92, true);
+      pushRing(point.x, point.y, 12, 112, '#ffe45c', 0.66, 2, 0.95, true);
+      pushRing(point.x, point.y, 6, 84, '#ff4c70', 0.56, 2, 0.88, true);
+      spawnFrostShards(point.x, point.y, 18, seed + 401, {
+        sizeScale: 1.25,
+        speedScale: 1.4,
+        life: 0.92,
+        vzBoost: 85,
+        gz: 210,
+        colors: ['#ffe85c', '#5cf4ff', '#fff6c8', '#ff8c42'],
+        shadowColor: '#a65c0c',
+      });
+      spawnElementalDeath(point, killBehavior, 'boss', seed + 419);
+      spawnXpMotes(point.x, point.y, 7 + (seed & 1), true, seed + 431);
       return;
     }
     if (desc.isElite) {
@@ -4985,18 +5381,21 @@ export function createEffects() {
       burst(point.x, point.y, 12, 82, 26, false, '#ffe45c', 0.4, seed, 2);
       spawnSmokeWisp(point.x, point.y, 3, seed + 227, '#1e1c28', 0.58);
       spawnSplatter(point.x, point.y, 4, '#36101c', seed + 229);
-      spawnDecal(point.x, point.y, 'scorch', 22, 2.5, seed + 231);
+      if (killBehavior !== 'ice' && killBehavior !== 'frost' && killBehavior !== 'electric' && killBehavior !== 'lightning' && killBehavior !== 'energy' && killBehavior !== 'poison') {
+        spawnDecal(point.x, point.y, 'scorch', 22, 2.5, seed + 231);
+      }
+      spawnElementalDeath(point, killBehavior, 'elite', seed + 433);
+      spawnXpMotes(point.x, point.y, 5 + (seed & 1), true, seed + 439);
       return;
     }
     pushRing(point.x, point.y, 8, 40, PALETTES.kill.hot, 0.32);
     pushPlus(point.x, point.y, 3, PALETTES.kill.core, palette.hot, 0.2);
     burst(point.x, point.y, 8, 58, 40, false, PALETTES.kill.mid, 0.34, seed, 2);
     burst(point.x, point.y, 3, 70, 0, true, palette.hot, 0.24, seed + 5, 2);
-    spawnSplatter(point.x, point.y, 3, desc.behavior === 'poison' ? '#244e16' : '#2e1018', seed + 233);
+    spawnSplatter(point.x, point.y, 3, killBehavior === 'poison' ? '#244e16' : '#2e1018', seed + 233);
     spawnSmokeWisp(point.x, point.y, 2, seed + 239, '#1b202a', 0.46);
-    if (desc.behavior === 'fire') spawnDecal(point.x, point.y, 'scorch', 14, 2.0, seed + 241);
-    else if (desc.behavior === 'ice' || desc.behavior === 'frost') spawnDecal(point.x, point.y, 'frost', 14, 2.0, seed + 243);
-    else if (desc.behavior === 'poison') spawnDecal(point.x, point.y, 'acid', 14, 2.1, seed + 245);
+    spawnElementalDeath(point, killBehavior, 'normal', seed + 443);
+    spawnXpMotes(point.x, point.y, 1 + (seed % 3), false, seed + 449);
   }
 
   function spawnFence(desc, seed) {
@@ -5258,8 +5657,14 @@ export function createEffects() {
   function spawnBulletSplit(desc, seed) {
     const point = visualPoint(desc);
     if (!point) return;
-    pushPlus(point.x, point.y, 3, PALETTES.bolt.hot, '#ffffff', 0.16);
-    burst(point.x, point.y, 4, 54, 0, false, PALETTES.bolt.hot, 0.18, seed, 1);
+    const palette = desc.element ? paletteFor(desc.element, desc.behavior) : PALETTES.bolt;
+    pushPlus(point.x, point.y, 3, palette.hot, '#ffffff', 0.16);
+    burst(point.x, point.y, 4, 54, 0, false, palette.hot, 0.18, seed, 1);
+    pushRing(point.x, point.y, 5, 36, palette.hot, 0.20, 1, 0.85, true);
+    for (let i = 0; i < 2; i++) {
+      const a = -Math.PI * 0.5 + (i === 0 ? -0.58 : 0.58);
+      pushSpark(point.x, point.y, a, 78, palette.hot, 0.20, 1.8, 0, { z: 14, vz: 26, gz: 160, bounce: 0.3, richOnly: true });
+    }
   }
 
   function spawnCryoShatter(desc, seed) {
@@ -5267,10 +5672,257 @@ export function createEffects() {
     if (!point) return;
     const r = Math.max(16, Math.min(54, desc.radius || 40));
     pushRing(point.x, point.y, Math.round(r * 0.45), r * 1.25, PALETTES.frost.hot, 0.34, 2);
+    pushRing(point.x, point.y, Math.round(r * 0.22), r * 1.55, '#ffffff', 0.28, 1, 0.9, true);
     pushPlus(point.x, point.y, 4, PALETTES.frost.core, '#ffffff', 0.22);
     burst(point.x, point.y, 8, 72, 16, false, PALETTES.frost.hot, 0.32, seed, 2);
-    spawnFrostShards(point.x, point.y, 6, seed + 277);
-    spawnDecal(point.x, point.y, 'frost', r * 0.68, 2.4, seed + 281);
+    spawnFrostShards(point.x, point.y, 9, seed + 277, { sizeScale: 1.2, speedScale: 1.18, life: 0.52 });
+    spawnDecal(point.x, point.y, 'frost', r * 0.72, 2.5, seed + 281);
+  }
+
+  // Wave-1 Rich-Only Dramatic Events (`reaction`, `overdrive_start`, `overdrive_ready`, `telegraph`, `combo_milestone`, `fire_tornado`, `evolution`, `reload_start`, `reload_done`)
+  function spawnReaction(desc, seed) {
+    const point = visualPoint(desc) || { x: ARENA.width / 2, y: 240 };
+    const rKind = desc.reaction || desc.fieldKind || 'steam';
+    const tag = rKind === 'catalyst' ? 'reaction_catalyst' : rKind === 'shatter' ? 'reaction_shatter' : 'reaction_steam';
+    const style = POPUP_STYLES[tag] || POPUP_STYLES.reaction_steam;
+    pushFloater(point.x, point.y - 18, 0, style.color, style.scale, true, 'popup', style.life, seed, {
+      isPopup: true,
+      popupTag: tag,
+      badge: true,
+      richOnly: true,
+    });
+    if (rKind === 'catalyst') {
+      pushRing(point.x, point.y, 16, 108, '#ffe84d', 0.46, 2, 0.95, true);
+      pushRing(point.x, point.y, 8, 78, '#70f4ff', 0.36, 2, 0.88, true);
+      for (let i = 0; i < 4; i++) {
+        const a = ((i + rand01(seed + i * 29) * 0.5) / 4) * Math.PI * 2;
+        const reach = 28 + rand01(seed + i * 47) * 20;
+        pushArc(point.x, point.y, point.x + Math.cos(a) * reach, point.y + Math.sin(a) * reach * 0.74, i % 2 ? '#ffe84d' : '#74f4ff', 0.28, 14, seed + 501 + i * 17, true);
+      }
+      for (let i = 0; i < 10; i++) {
+        const a = rand01(seed + i * 61) * Math.PI * 2;
+        pushSpark(point.x, point.y, a, 76 + rand01(seed + i * 71) * 72, i % 2 ? '#ffe84d' : '#b4ff4a', 0.38, 2.2, 0, { z: 16, vz: 66, gz: 240, bounce: 0.5, richOnly: true });
+      }
+      spawnDecal(point.x, point.y, 'plasma', 26, 2.4, seed + 521);
+    } else if (rKind === 'shatter') {
+      pushRing(point.x, point.y, 14, 102, '#8ef6ff', 0.44, 2, 0.96, true);
+      pushRing(point.x, point.y, 7, 72, '#ffffff', 0.34, 2, 0.9, true);
+      spawnFrostShards(point.x, point.y, 10, seed + 531, { sizeScale: 1.28, speedScale: 1.28, life: 0.56, vzBoost: 24 });
+      spawnDecal(point.x, point.y, 'frost', 26, 2.5, seed + 541);
+    } else {
+      // Thermal Shock (`steam`)
+      pushRing(point.x, point.y, 16, 104, '#7cf4ff', 0.46, 2, 0.95, true);
+      pushRing(point.x, point.y, 10, 82, '#ff8e38', 0.38, 2, 0.90, true);
+      spawnSmokeWisp(point.x, point.y, 4, seed + 551, '#c4e8f8', 0.58);
+      for (let i = 0; i < 9; i++) {
+        const a = -Math.PI * 0.5 + (rand01(seed + i * 37) - 0.5) * Math.PI * 1.4;
+        pushSpark(point.x, point.y, a, 58 + rand01(seed + i * 53) * 64, i % 2 ? '#7cf4ff' : '#ff9838', 0.44, 2.2, -38, { z: 14, vz: 80, gz: 140, bounce: 0.35, richOnly: true });
+      }
+    }
+  }
+
+  function spawnOverdriveStart(desc, seed) {
+    const cx = desc.x != null ? desc.x : ARENA.width * 0.5;
+    const fy = desc.y != null ? clamp(desc.y, 120, ARENA.fenceY) : ARENA.fenceY;
+    // Huge cyan/gold shockwave sweeping up from ARENA.fenceY across the full boulevard!
+    pushParticle({
+      kind: 'sweepwave',
+      x: cx,
+      y: fy,
+      vy: -760,
+      color: '#5cf4ff',
+      accent: '#ffe45c',
+      life: 0.62,
+      maxLife: 0.62,
+      motionOnly: true,
+      richOnly: true,
+    });
+    pushParticle({ kind: 'glowline', y: fy - 4, color: '#5cf4ff', broken: false, life: 0.72, maxLife: 0.72, motionOnly: false, richOnly: true });
+    pushParticle({ kind: 'glowline', y: fy - 12, color: '#ffe45c', broken: false, life: 0.58, maxLife: 0.58, motionOnly: false, richOnly: true });
+    for (let i = 0; i < 3; i++) {
+      pushRing(70 + i * 110, fy - 10, 18, 126, i === 1 ? '#ffe45c' : '#5cf4ff', 0.56, 2, 0.94, true);
+    }
+    for (let i = 0; i < 20; i++) {
+      const sx = 24 + rand01(seed + i * 29) * (ARENA.width - 48);
+      pushSpark(sx, fy - 6, -Math.PI * 0.5 + (rand01(seed + i * 41) - 0.5) * 0.65, 110 + rand01(seed + i * 53) * 140, i % 2 === 0 ? '#5cf4ff' : '#ffe45c', 0.56, 2.6, -40, {
+        z: 10,
+        vz: 78 + rand01(seed + i * 67) * 90,
+        gz: 140,
+        bounce: 0.35,
+        richOnly: true,
+      });
+    }
+    const style = POPUP_STYLES.overdrive_start;
+    pushFloater(ARENA.width * 0.5, fy - 72, 0, style.color, style.scale, true, 'popup', style.life, seed, {
+      isPopup: true,
+      popupTag: 'overdrive_start',
+      badge: true,
+      richOnly: true,
+    });
+  }
+
+  function spawnOverdriveReady(desc, seed) {
+    const cx = desc.x != null ? desc.x : ARENA.width * 0.5;
+    const cy = desc.y != null ? desc.y : (ARENA.fenceY - 12);
+    pushRing(cx, cy, 14, 72, '#ffe45c', 0.48, 2, 0.9, true);
+    pushRing(cx, cy, 8, 52, '#5cf4ff', 0.40, 2, 0.85, true);
+    const style = POPUP_STYLES.overdrive_ready;
+    pushFloater(cx, cy - 36, 0, style.color, style.scale, false, 'popup', style.life, seed, {
+      isPopup: true,
+      popupTag: 'overdrive_ready',
+      badge: true,
+      richOnly: true,
+    });
+  }
+
+  function spawnTelegraph(desc, seed) {
+    const x = desc.x != null ? desc.x : ARENA.width * 0.5;
+    const y = desc.y != null ? desc.y : 140;
+    const kind = desc.kind || desc.fieldKind || 'barrage';
+    const tx = desc.target ? desc.target.x : x;
+    const ty = desc.target ? desc.target.y : (kind === 'charge' ? ARENA.fenceY - 12 : y);
+    const radius = clamp(Number.isFinite(desc.radius) ? desc.radius : (kind === 'charge' ? 28 : 34), 14, 88);
+    const dur = clamp(Number.isFinite(desc.duration) ? desc.duration : 0.72, 0.25, 2.2);
+    telegraphs.push({
+      kind,
+      x,
+      y,
+      targetX: tx,
+      targetY: ty,
+      radius,
+      life: dur,
+      maxLife: dur,
+      seed,
+      richOnly: true,
+    });
+  }
+
+  function spawnComboMilestone(desc, seed) {
+    const count = Math.max(10, Math.round(desc.count || desc.combo || 10));
+    const cx = clamp(desc.x != null ? desc.x : ARENA.width * 0.5, 68, ARENA.width - 68);
+    const cy = clamp(desc.y != null ? desc.y : 164, 96, 350);
+    let color = '#5cf4ff';
+    let en = `${count}× COMBO!`;
+    let zh = `${count}连杀!`;
+    let scale = 2.65;
+    if (count >= 100) {
+      color = '#ff3878';
+      en = `${count}× GODLIKE!`;
+      zh = `${count}连杀 · 超神!`;
+      scale = 3.25;
+    } else if (count >= 50) {
+      color = '#ff7434';
+      en = `${count}× UNSTOPPABLE!`;
+      zh = `${count}连杀 · 势不可挡!`;
+      scale = 3.05;
+    } else if (count >= 25) {
+      color = '#ffe44d';
+      en = `${count}× RAMPAGE!`;
+      zh = `${count}连杀 · 狂潮!`;
+      scale = 2.85;
+    }
+    pushFloater(cx, cy, 0, color, scale, true, 'popup', 1.05, seed, {
+      isPopup: true,
+      customTextEn: en,
+      customTextZh: zh,
+      badge: true,
+      richOnly: true,
+    });
+    pushRing(cx, cy + 14, 14, 78, color, 0.46, 2, 0.9, true);
+    for (let i = 0; i < 8; i++) {
+      const a = rand01(seed + i * 37) * Math.PI * 2;
+      pushSpark(cx, cy + 14, a, 58 + rand01(seed + i * 47) * 58, i % 2 ? '#ffffff' : color, 0.42, 2.0, -25, { z: 22, vz: 60, gz: 160, bounce: 0.3, richOnly: true });
+    }
+  }
+
+  function spawnFireTornado(desc, seed) {
+    const point = visualPoint(desc) || { x: ARENA.width * 0.5, y: 240 };
+    pushRing(point.x, point.y, 18, 96, '#ff6a1c', 0.54, 2, 0.94, true);
+    pushRing(point.x, point.y, 10, 68, '#ffe058', 0.44, 2, 0.90, true);
+    spawnSmokeWisp(point.x, point.y, 4, seed + 601, '#261414', 0.68);
+    spawnDecal(point.x, point.y, 'scorch', 30, 3.0, seed + 607);
+    for (let i = 0; i < 14; i++) {
+      const angle = (i / 14) * Math.PI * 2;
+      pushParticle({
+        kind: 'orbit',
+        cx: point.x,
+        cy: point.y,
+        angle,
+        radius: 10 + (i % 4) * 7,
+        spin: 9.5 + (i % 3) * 2.5,
+        radial: 26,
+        x: point.x,
+        y: point.y,
+        z: 6 + i * 3,
+        vz: 68,
+        size: 2.5,
+        color: i % 3 === 0 ? '#ffe45c' : '#ff6820',
+        life: 0.62,
+        maxLife: 0.62,
+        motionOnly: true,
+        richOnly: true,
+      });
+    }
+    const style = POPUP_STYLES.fire_tornado;
+    pushFloater(point.x, point.y - 24, 0, style.color, style.scale, true, 'popup', style.life, seed, {
+      isPopup: true,
+      popupTag: 'fire_tornado',
+      badge: true,
+      richOnly: true,
+    });
+  }
+
+  function spawnEvolution(desc, seed) {
+    const cx = desc.x != null ? desc.x : ARENA.width * 0.5;
+    const cy = desc.y != null ? desc.y : (ARENA.fenceY - 52);
+    // Golden radial awakening burst!
+    pushRing(cx, cy, 18, 134, '#ffe44d', 0.68, 2, 0.96, true);
+    pushRing(cx, cy, 10, 98, '#ffffff', 0.54, 2, 0.94, true);
+    pushRing(cx, cy, 6, 72, '#5cf4ff', 0.46, 2, 0.88, true);
+    spawnFrostShards(cx, cy, 14, seed + 631, {
+      sizeScale: 1.15,
+      speedScale: 1.32,
+      life: 0.78,
+      vzBoost: 68,
+      gz: 190,
+      colors: ['#ffe85c', '#fff7cc', '#5cf4ff'],
+      shadowColor: '#a86410',
+    });
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      pushSpark(cx, cy, a, 78 + rand01(seed + i * 53) * 86, i % 2 === 0 ? '#ffe44d' : '#fff8d4', 0.56, 2.4, -22, { z: 18, vz: 84, gz: 160, bounce: 0.4, richOnly: true });
+    }
+    const style = POPUP_STYLES.evolution;
+    pushFloater(cx, cy - 26, 0, style.color, style.scale, true, 'popup', style.life, seed, {
+      isPopup: true,
+      popupTag: 'evolution',
+      badge: true,
+      richOnly: true,
+    });
+  }
+
+  function spawnReloadStart(desc, seed) {
+    const cx = desc.x != null ? desc.x : ARENA.width * 0.5;
+    const cy = desc.y != null ? desc.y : (ARENA.fenceY + 14);
+    for (let i = 0; i < 3; i++) {
+      pushSpark(cx + 8, cy, -0.35 + (rand01(seed + i * 23) - 0.5) * 0.6, 36 + rand01(seed + i * 31) * 28, '#ffd466', 0.30, 1.6, 80, {
+        z: 18,
+        vz: 48,
+        gz: 280,
+        bounce: 0.5,
+        richOnly: true,
+      });
+    }
+  }
+
+  function spawnReloadDone(desc, seed) {
+    const cx = desc.x != null ? desc.x : ARENA.width * 0.5;
+    const cy = desc.y != null ? desc.y : (ARENA.fenceY + 12);
+    pushRing(cx, cy, 8, 42, '#6cf4ff', 0.28, 1, 0.85, true);
+    for (let i = 0; i < 4; i++) {
+      const a = -Math.PI * 0.5 + (rand01(seed + i * 19) - 0.5) * 1.4;
+      pushSpark(cx, cy, a, 46 + rand01(seed + i * 29) * 32, i % 2 ? '#ffffff' : '#6cf4ff', 0.24, 1.6, 0, { z: 20, vz: 34, gz: 180, bounce: 0.3, richOnly: true });
+    }
   }
 
   function spawn(desc, index) {
@@ -5307,6 +5959,15 @@ export function createEffects() {
       case 'wall_immune': spawnWallImmune(desc, seed); break;
       case 'bullet_split': spawnBulletSplit(desc, seed); break;
       case 'cryo_shatter': spawnCryoShatter(desc, seed); break;
+      case 'reaction': spawnReaction(desc, seed); break;
+      case 'overdrive_start': spawnOverdriveStart(desc, seed); break;
+      case 'overdrive_ready': spawnOverdriveReady(desc, seed); break;
+      case 'telegraph': spawnTelegraph(desc, seed); break;
+      case 'combo_milestone': spawnComboMilestone(desc, seed); break;
+      case 'fire_tornado': spawnFireTornado(desc, seed); break;
+      case 'evolution': spawnEvolution(desc, seed); break;
+      case 'reload_start': spawnReloadStart(desc, seed); break;
+      case 'reload_done': spawnReloadDone(desc, seed); break;
       default: break;
     }
   }
@@ -5316,6 +5977,9 @@ export function createEffects() {
     if (floaters.length > MAX_FLOATERS) floaters.splice(0, floaters.length - MAX_FLOATERS);
     if (rings.length > MAX_RINGS) rings.splice(0, rings.length - MAX_RINGS);
     if (decals.length > MAX_DECALS) decals.splice(0, decals.length - MAX_DECALS);
+    if (xpMotes.length > MAX_XP_MOTES) xpMotes.splice(0, xpMotes.length - MAX_XP_MOTES);
+    if (xpFlashes.length > MAX_XP_FLASHES) xpFlashes.splice(0, xpFlashes.length - MAX_XP_FLASHES);
+    if (telegraphs.length > MAX_TELEGRAPHS) telegraphs.splice(0, telegraphs.length - MAX_TELEGRAPHS);
   }
 
   function ingest(events) {
@@ -5368,16 +6032,38 @@ export function createEffects() {
         particle.vx *= 0.65;
         particle.vy *= 0.65;
       }
+    } else if (particle.kind === 'gib') {
+      particle.x += particle.vx * dt;
+      particle.y += particle.vy * dt;
+      particle.vz -= (particle.gz ?? 280) * dt;
+      particle.z = (particle.z ?? 10) + particle.vz * dt;
+      particle.angle += (particle.spin || 0) * dt;
+      if (particle.z <= 0) {
+        particle.z = 0;
+        if (Math.abs(particle.vz) > 20 && particle.bounce > 0) {
+          particle.vz = -particle.vz * particle.bounce;
+          particle.vx *= 0.62;
+          particle.vy *= 0.62;
+        } else {
+          particle.vz = 0;
+          particle.vx *= 0.75;
+          particle.vy *= 0.75;
+          particle.spin = 0;
+        }
+      }
+    } else if (particle.kind === 'sweepwave') {
+      particle.y = Math.max(12, particle.y + particle.vy * dt);
     } else if (particle.kind === 'orbit') {
       particle.angle += particle.spin * dt;
       particle.radius = Math.max(0, particle.radius + particle.radial * dt);
       particle.x = particle.cx + Math.cos(particle.angle) * particle.radius;
       particle.y = particle.cy + Math.sin(particle.angle) * particle.radius * 0.72;
+      if (particle.vz) particle.z = (particle.z ?? 12) + particle.vz * dt;
     }
   }
 
   function driftedOut(particle) {
-    if (particle.kind !== 'spark' && particle.kind !== 'mote' && particle.kind !== 'orbit' && particle.kind !== 'smoke' && particle.kind !== 'shard') return false;
+    if (particle.kind !== 'spark' && particle.kind !== 'mote' && particle.kind !== 'orbit' && particle.kind !== 'smoke' && particle.kind !== 'shard' && particle.kind !== 'gib') return false;
     return particle.x < -48 || particle.x > ARENA.width + 48 || particle.y < -96 || particle.y > ARENA.height + 48;
   }
 
@@ -5403,6 +6089,7 @@ export function createEffects() {
       }
       floater.y += floater.vy * dt;
       floater.z = (floater.z ?? 18) + (floater.vz ?? 34) * dt;
+      if (floater.mergePop > 0) floater.mergePop = Math.max(0, floater.mergePop - dt);
     }
     for (let i = rings.length - 1; i >= 0; i--) {
       const ring = rings[i];
@@ -5417,11 +6104,67 @@ export function createEffects() {
       decals[i].life -= dt;
       if (decals[i].life <= 0) decals.splice(i, 1);
     }
+    for (let i = telegraphs.length - 1; i >= 0; i--) {
+      telegraphs[i].life -= dt;
+      if (telegraphs[i].life <= 0) telegraphs.splice(i, 1);
+    }
+    for (let i = xpMotes.length - 1; i >= 0; i--) {
+      const m = xpMotes[i];
+      m.life -= dt;
+      m.age += dt;
+      m.px = m.sx;
+      m.py = m.sy;
+      if (m.life <= 0) {
+        pushXpArrivalFlash(m.targetX, m.targetY, m.color);
+        xpMotes.splice(i, 1);
+        continue;
+      }
+      if (m.age < m.popDur) {
+        // Phase 1: Outward pop with snappy ground micro-bounce
+        m.vy += 380 * dt;
+        m.sx += m.vx * dt;
+        m.sy += m.vy * dt;
+        if (!m.bounced && m.sy >= m.groundSy && m.vy > 0) {
+          m.sy = m.groundSy;
+          m.vy = -m.vy * 0.45;
+          m.vx *= 0.78;
+          m.bounced = true;
+        }
+      } else {
+        // Phase 2: Magnetic curved acceleration right into top XP bar (44, 46)
+        const dx = m.targetX - m.sx;
+        const dy = m.targetY - m.sy;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= 13) {
+          pushXpArrivalFlash(m.targetX, m.targetY, m.color);
+          xpMotes.splice(i, 1);
+          continue;
+        }
+        const flyT = m.age - m.popDur;
+        const desiredSpd = Math.min(960, 210 + flyT * 1350);
+        const nx = dx / dist;
+        const ny = dy / dist;
+        // Graceful lateral curve early in homing flight that straightens as it locks on
+        const curveFade = clamp(1 - flyT * 2.4, 0, 1) * 0.42 * m.curveSign;
+        const tx = nx - ny * curveFade;
+        const ty = ny + nx * curveFade;
+        const steer = Math.min(1, dt * (9.5 + flyT * 18));
+        m.vx += (tx * desiredSpd - m.vx) * steer;
+        m.vy += (ty * desiredSpd - m.vy) * steer;
+        m.sx += m.vx * dt;
+        m.sy += m.vy * dt;
+      }
+    }
+    for (let i = xpFlashes.length - 1; i >= 0; i--) {
+      xpFlashes[i].life -= dt;
+      if (xpFlashes[i].life <= 0) xpFlashes.splice(i, 1);
+    }
   }
 
   function update(dt) {
+    decalsDrawnThisFrame = false;
     if (!Number.isFinite(dt) || dt <= 0) return;
-    if (particles.length + floaters.length + rings.length + decals.length === 0) return;
+    if (particles.length + floaters.length + rings.length + decals.length + xpMotes.length + xpFlashes.length + telegraphs.length === 0) return;
     if (dt >= 1.25) {
       clear();
       return;
@@ -5578,25 +6321,18 @@ export function createEffects() {
     if (isRich(ctx)) {
       const p = projectPoint(particle.x, particle.y, particle.z ?? 12);
       const r = safeR(radius * p.scale * 1.35, 3);
-      ctx.save();
-      withAdditive(ctx, () => {
-        const g = ctx.createRadialGradient(p.sx, p.sy, 0.5, p.sx, p.sy, r * 1.45);
-        g.addColorStop(0, rgba(particle.core || '#ffffff', alpha));
-        g.addColorStop(0.48, rgba(particle.color, alpha * 0.75));
-        g.addColorStop(1, rgba(particle.edge || particle.color, 0));
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p.sx, p.sy, r * 1.45, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.globalAlpha = alpha;
-        ctx.strokeStyle = particle.color;
-        ctx.lineWidth = Math.max(1.1, 2.0 * p.scale);
-        ctx.beginPath();
-        ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
-        ctx.stroke();
-      });
-      ctx.restore();
+      drawGlowSprite(ctx, p.sx, p.sy, r * 1.48, particle.color, alpha * 0.86, 'lighter');
+      const prevComp = ctx.globalCompositeOperation;
+      const prevAlpha = ctx.globalAlpha;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = particle.color;
+      ctx.lineWidth = Math.max(1.1, 2.0 * p.scale);
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = prevAlpha;
+      ctx.globalCompositeOperation = prevComp || 'source-over';
       return;
     }
     const cx = Math.round(particle.x);
@@ -5817,54 +6553,46 @@ export function createEffects() {
       const z = particle.z ?? 10;
       const p = projectPoint(particle.x, particle.y, z);
       const sc = p.scale;
-      ctx.save();
+      const crowded = particles.length > 140;
 
-      // Optical glow halo on larger/hot sparks & motes
-      if (size >= 1.6 && alpha > 0.2) {
-        drawGlowSprite(ctx, p.sx, p.sy, Math.max(2.6, size * 2.4 * sc), particle.color, alpha * 0.52);
+      // Optical glow halo on larger/hot sparks & motes (trimmed gracefully under heavy particle saturation)
+      if (size >= (crowded ? 2.0 : 1.7) && alpha > 0.24) {
+        drawGlowSprite(ctx, p.sx, p.sy, Math.max(2.6, size * 2.2 * sc), particle.color, alpha * 0.48, 'lighter');
       }
 
-      withAdditive(ctx, () => {
-        if (particle.kind === 'spark') {
-          // Wet-asphalt reflection dot directly underneath EVERY bouncing spark!
-          if (z < 26 && particle.y <= ARENA.fenceY + 4) {
-            const gnd = projectPoint(particle.x, particle.y, 0);
-            const prox = 1 - z / 26;
-            ctx.globalAlpha = alpha * prox * prox * 0.58;
-            ctx.fillStyle = particle.color;
+      const prevComp = ctx.globalCompositeOperation;
+      ctx.globalCompositeOperation = 'lighter';
+      if (particle.kind === 'spark') {
+        // Wet-asphalt reflection dot directly underneath foreground bouncing sparks
+        if (z < 24 && particle.y <= ARENA.fenceY + 4 && (!crowded || sc >= 0.62)) {
+          const gnd = projectPoint(particle.x, particle.y, 0);
+          const prox = 1 - z / 24;
+          ctx.globalAlpha = alpha * prox * prox * 0.54;
+          ctx.fillStyle = particle.color;
+          ctx.beginPath();
+          drawEllipse(ctx, gnd.sx, gnd.sy + 1.4 * sc, Math.max(1.1, size * (0.9 + prox * 0.65) * sc), Math.max(0.55, size * 0.4 * sc));
+          ctx.fill();
+        }
+
+        // Velocity-stretched hot spark streak
+        if (Number.isFinite(particle.px) && Number.isFinite(particle.py)) {
+          const prev = projectPoint(particle.px, particle.py, particle.pz ?? z);
+          const dx = p.sx - prev.sx;
+          const dy = p.sy - prev.sy;
+          if (dx * dx + dy * dy > 0.7) {
+            ctx.lineCap = 'round';
+            ctx.globalAlpha = alpha * 0.72;
+            ctx.strokeStyle = particle.color;
+            ctx.lineWidth = Math.max(1.0, size * 0.92 * sc);
             ctx.beginPath();
-            drawEllipse(ctx, gnd.sx, gnd.sy + 1.4 * sc, Math.max(1.1, size * (0.9 + prox * 0.7) * sc), Math.max(0.55, size * 0.42 * sc));
-            ctx.fill();
-            // Bright tiny specular point right under bounce impact
-            if (z < 7) {
-              ctx.globalAlpha = alpha * (1 - z / 7) * 0.72;
-              ctx.fillStyle = '#ffffff';
-              ctx.beginPath();
-              ctx.arc(gnd.sx, gnd.sy + 1.2 * sc, Math.max(0.55, 0.95 * sc), 0, Math.PI * 2);
-              ctx.fill();
-            }
-          }
+            ctx.moveTo(prev.sx - dx * 1.05, prev.sy - dy * 1.05);
+            ctx.lineTo(p.sx, p.sy);
+            ctx.stroke();
 
-          // Velocity-stretched hot spark streak (color tail -> incandescent white tip)
-          if (Number.isFinite(particle.px) && Number.isFinite(particle.py)) {
-            const prev = projectPoint(particle.px, particle.py, particle.pz ?? z);
-            const dx = p.sx - prev.sx;
-            const dy = p.sy - prev.sy;
-            if (dx * dx + dy * dy > 0.7) {
-              const tailX = prev.sx - dx * 1.15;
-              const tailY = prev.sy - dy * 1.15;
-              ctx.lineCap = 'round';
-              ctx.globalAlpha = alpha * 0.65;
-              ctx.strokeStyle = particle.color;
-              ctx.lineWidth = Math.max(1.0, size * 0.95 * sc);
-              ctx.beginPath();
-              ctx.moveTo(tailX, tailY);
-              ctx.lineTo(p.sx, p.sy);
-              ctx.stroke();
-
-              ctx.globalAlpha = alpha * 0.96;
+            if (!crowded || size >= 1.8) {
+              ctx.globalAlpha = alpha * 0.94;
               ctx.strokeStyle = '#fff9de';
-              ctx.lineWidth = Math.max(0.6, size * 0.42 * sc);
+              ctx.lineWidth = Math.max(0.6, size * 0.4 * sc);
               ctx.beginPath();
               ctx.moveTo(prev.sx, prev.sy);
               ctx.lineTo(p.sx, p.sy);
@@ -5872,17 +6600,20 @@ export function createEffects() {
             }
           }
         }
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = particle.color;
-        ctx.beginPath();
-        ctx.arc(p.sx, p.sy, Math.max(0.85, size * 0.68 * sc), 0, Math.PI * 2);
-        ctx.fill();
+      }
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = particle.color;
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, Math.max(0.85, size * 0.66 * sc), 0, Math.PI * 2);
+      ctx.fill();
+      if (size >= 1.5) {
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.arc(p.sx, p.sy, Math.max(0.45, size * 0.34 * sc), 0, Math.PI * 2);
+        ctx.arc(p.sx, p.sy, Math.max(0.45, size * 0.32 * sc), 0, Math.PI * 2);
         ctx.fill();
-      });
-      ctx.restore();
+      }
+      ctx.globalCompositeOperation = prevComp || 'source-over';
+      ctx.globalAlpha = 1;
       return;
     }
     const s = Math.max(1, Math.round(size));
@@ -5895,16 +6626,9 @@ export function createEffects() {
     if (alpha < 0.02 || !isRich(ctx)) return;
     const p = projectPoint(particle.x, particle.y, particle.z ?? 12);
     const r = safeR(particle.radius * p.scale, 2);
-    ctx.save();
     const isSteam = particle.color === '#c4e8f8';
     if (isSteam) {
-      const g = ctx.createRadialGradient(p.sx, p.sy, r * 0.12, p.sx, p.sy, r);
-      g.addColorStop(0, `rgba(222, 248, 255, ${(alpha * 0.38).toFixed(3)})`);
-      g.addColorStop(1, 'rgba(176, 224, 248, 0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      drawEllipse(ctx, p.sx, p.sy, r * 1.15, r * 0.85);
-      ctx.fill();
+      drawGlowSprite(ctx, p.sx, p.sy, r * 1.15, '#c4e8f8', alpha * 0.42, 'source-over');
     } else {
       const warmLit = particle.color === '#261414' || particle.color === '#26181c' || particle.color === '#24181c';
       drawBacklitSmokePuff(
@@ -5919,19 +6643,17 @@ export function createEffects() {
         Math.round(particle.x * 7 + particle.y * 13),
       );
     }
-    ctx.restore();
   }
 
   function drawSplatter(ctx, particle, alpha) {
     if (alpha < 0.02 || !isRich(ctx)) return;
     const sp = projectSpan(particle.x, particle.y, particle.radius, particle.radius, 0);
-    ctx.save();
     ctx.globalAlpha = alpha * 0.62;
     ctx.fillStyle = particle.color;
     ctx.beginPath();
     drawEllipse(ctx, sp.sx, sp.sy, sp.rx, sp.ry);
     ctx.fill();
-    ctx.restore();
+    ctx.globalAlpha = 1;
   }
 
   function drawShard(ctx, particle, alpha) {
@@ -5941,34 +6663,108 @@ export function createEffects() {
     ctx.save();
     ctx.translate(p.sx, p.sy);
     ctx.rotate(particle.angle);
-    // Deep refractive sapphire shadow half
-    ctx.globalAlpha = alpha * 0.84;
-    ctx.fillStyle = '#1b6eb8';
+    // Deep refractive shadow facet half
+    ctx.globalAlpha = alpha * 0.86;
+    ctx.fillStyle = particle.shadowColor || '#1b6eb8';
     ctx.beginPath();
     ctx.moveTo(0, -sz);
     ctx.lineTo(sz * 0.56, 0);
     ctx.lineTo(0, sz);
     ctx.closePath();
     ctx.fill();
-    // Bright lit cyan crystal facet + additive specular glint
-    withAdditive(ctx, () => {
-      ctx.globalAlpha = alpha * 0.94;
-      ctx.fillStyle = particle.color;
-      ctx.beginPath();
-      ctx.moveTo(0, -sz);
-      ctx.lineTo(0, sz);
-      ctx.lineTo(-sz * 0.56, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.moveTo(0, -sz * 0.82);
-      ctx.lineTo(sz * 0.22, -sz * 0.1);
-      ctx.lineTo(-sz * 0.24, sz * 0.22);
-      ctx.closePath();
-      ctx.fill();
-    });
+    // Bright lit crystal facet + additive specular glint
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = alpha * 0.94;
+    ctx.fillStyle = particle.color;
+    ctx.beginPath();
+    ctx.moveTo(0, -sz);
+    ctx.lineTo(0, sz);
+    ctx.lineTo(-sz * 0.56, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(0, -sz * 0.82);
+    ctx.lineTo(sz * 0.22, -sz * 0.1);
+    ctx.lineTo(-sz * 0.24, sz * 0.22);
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
+  }
+
+  function drawGib(ctx, particle, alpha) {
+    if (alpha < 0.02 || !isRich(ctx)) return;
+    const p = projectPoint(particle.x, particle.y, particle.z ?? 10);
+    const sz = Math.max(1.4, particle.size * p.scale);
+    // Contact shadow on street when airborne
+    if ((particle.z ?? 0) > 1.5 && particle.y <= ARENA.fenceY + 4) {
+      const gnd = projectPoint(particle.x, particle.y, 0);
+      ctx.globalAlpha = alpha * 0.38;
+      ctx.fillStyle = '#08050a';
+      ctx.beginPath();
+      drawEllipse(ctx, gnd.sx, gnd.sy + 1, sz * 0.9, sz * 0.45);
+      ctx.fill();
+    }
+    ctx.save();
+    ctx.translate(p.sx, p.sy);
+    ctx.rotate(particle.angle || 0);
+    ctx.globalAlpha = alpha * 0.92;
+    ctx.fillStyle = particle.color;
+    ctx.beginPath();
+    ctx.moveTo(-sz, -sz * 0.55);
+    ctx.lineTo(sz * 0.9, -sz * 0.35);
+    ctx.lineTo(sz * 0.65, sz * 0.72);
+    ctx.lineTo(-sz * 0.72, sz * 0.58);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = particle.highlight || '#9a2038';
+    ctx.fillRect(-sz * 0.55, -sz * 0.42, sz * 0.78, sz * 0.35);
+    ctx.restore();
+  }
+
+  function drawSweepWave(ctx, particle, alpha) {
+    if (alpha < 0.02 || !isRich(ctx)) return;
+    const wy = clamp(particle.y, 12, ARENA.fenceY);
+    const edge = roadEdgesAtWorldY(wy);
+    const trailEdge = roadEdgesAtWorldY(Math.min(ARENA.fenceY, wy + 46));
+    const sc = edge.scale;
+    const prevComp = ctx.globalCompositeOperation;
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Trailing energy ribbon filling perspective boulevard behind the wave crest
+    ctx.globalAlpha = alpha * 0.34;
+    ctx.fillStyle = particle.color || '#5cf4ff';
+    ctx.beginPath();
+    ctx.moveTo(edge.left, edge.sy);
+    ctx.quadraticCurveTo(edge.center, edge.sy - 14 * sc, edge.right, edge.sy);
+    ctx.lineTo(trailEdge.right, trailEdge.sy);
+    ctx.quadraticCurveTo(trailEdge.center, trailEdge.sy - 8 * trailEdge.scale, trailEdge.left, trailEdge.sy);
+    ctx.closePath();
+    ctx.fill();
+
+    // Bold electric cyan & golden leading crest arc
+    ctx.lineCap = 'round';
+    ctx.globalAlpha = alpha * 0.68;
+    ctx.strokeStyle = particle.color || '#5cf4ff';
+    ctx.lineWidth = Math.max(4, 9.5 * sc);
+    ctx.beginPath();
+    ctx.moveTo(edge.left, edge.sy);
+    ctx.quadraticCurveTo(edge.center, edge.sy - 16 * sc, edge.right, edge.sy);
+    ctx.stroke();
+
+    ctx.globalAlpha = alpha * 0.95;
+    ctx.strokeStyle = particle.accent || '#ffe45c';
+    ctx.lineWidth = Math.max(2, 4.2 * sc);
+    ctx.stroke();
+
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(1, 1.8 * sc);
+    ctx.stroke();
+
+    ctx.globalCompositeOperation = prevComp || 'source-over';
+    ctx.globalAlpha = 1;
+    drawGlowSprite(ctx, edge.center, edge.sy - 12 * sc, Math.max(22, edge.width * 0.28), particle.color || '#5cf4ff', alpha * 0.45, 'lighter');
   }
 
   function drawDecal(ctx, decal) {
@@ -5981,89 +6777,217 @@ export function createEffects() {
     const atten = Math.min(1, ratio * 1.65) * (1 - sp.fog * 0.35);
     if (atten < 0.02) return;
 
-    ctx.save();
-    if (decal.subKind === 'scorch') {
-      // Charred irregular soot mark + cooling glowing magma hairline cracks!
-      traceNoiseEllipse(ctx, sp.sx, sp.sy, rx * 1.05, ry * 1.05, 14, 0.22, decal.seed);
-      const sg = ctx.createRadialGradient(sp.sx, sp.sy, rx * 0.08, sp.sx, sp.sy, rx * 1.15);
-      sg.addColorStop(0.00, `rgba(6, 4, 7, ${(0.72 * atten).toFixed(3)})`);
-      sg.addColorStop(0.62, `rgba(12, 7, 10, ${(0.44 * atten).toFixed(3)})`);
-      sg.addColorStop(1.00, 'rgba(8, 5, 9, 0)');
-      ctx.fillStyle = sg;
-      ctx.fill();
-
-      const heat = Math.pow(ratio, 1.8);
-      if (heat > 0.08) {
-        withAdditive(ctx, () => {
-          ctx.lineCap = 'round';
-          for (let c = 0; c < 4; c++) {
-            const a = ((mix(decal.seed + c * 31) & 255) / 255) * Math.PI * 2;
-            const len = 0.45 + rand01(decal.seed + c * 47) * 0.42;
-            const mx = sp.sx + Math.cos(a) * rx * len * 0.5;
-            const my = sp.sy + Math.sin(a) * ry * len * 0.5;
-            const ex = sp.sx + Math.cos(a + 0.24) * rx * len;
-            const ey = sp.sy + Math.sin(a + 0.24) * ry * len;
-            ctx.strokeStyle = `rgba(255, 112, 32, ${(0.62 * heat).toFixed(3)})`;
-            ctx.lineWidth = Math.max(0.8, 1.6 * sc);
-            ctx.beginPath();
-            ctx.moveTo(sp.sx, sp.sy);
-            ctx.lineTo(mx, my);
-            ctx.lineTo(ex, ey);
-            ctx.stroke();
-          }
-        });
-      }
-    } else if (decal.subKind === 'frost') {
-      // Jagged crystalline frost rime crust clinging to the wet asphalt!
-      const pts = 12;
-      ctx.beginPath();
-      for (let i = 0; i <= pts; i++) {
-        const a = (i / pts) * Math.PI * 2;
-        const jag = (i % 2 === 0 ? 1.06 : 0.68) + (rand01(decal.seed + i * 19) - 0.5) * 0.22;
-        const px = sp.sx + Math.cos(a) * rx * jag;
-        const py = sp.sy + Math.sin(a) * ry * jag;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      const fg = ctx.createRadialGradient(sp.sx, sp.sy, rx * 0.06, sp.sx, sp.sy, rx * 1.1);
-      fg.addColorStop(0.00, `rgba(210, 250, 255, ${(0.40 * atten).toFixed(3)})`);
-      fg.addColorStop(0.55, `rgba(74, 206, 255, ${(0.24 * atten).toFixed(3)})`);
-      fg.addColorStop(1.00, 'rgba(36, 134, 218, 0)');
-      ctx.fillStyle = fg;
-      ctx.fill();
-      ctx.strokeStyle = `rgba(202, 248, 255, ${(0.48 * atten).toFixed(3)})`;
-      ctx.lineWidth = Math.max(0.65, 0.95 * sc);
-      ctx.stroke();
-    } else if (decal.subKind === 'acid') {
-      // Corroded toxic acid burn stain with glowing green etched rim!
-      traceNoiseEllipse(ctx, sp.sx, sp.sy, rx * 0.98, ry * 0.98, 14, 0.20, decal.seed + 7);
-      const ag = ctx.createRadialGradient(sp.sx, sp.sy, rx * 0.08, sp.sx, sp.sy, rx * 1.05);
-      ag.addColorStop(0.00, `rgba(18, 42, 10, ${(0.64 * atten).toFixed(3)})`);
-      ag.addColorStop(0.65, `rgba(48, 118, 22, ${(0.36 * atten).toFixed(3)})`);
-      ag.addColorStop(1.00, 'rgba(42, 92, 18, 0)');
-      ctx.fillStyle = ag;
-      ctx.fill();
-      withAdditive(ctx, () => {
-        ctx.strokeStyle = `rgba(156, 246, 68, ${(0.44 * atten).toFixed(3)})`;
-        ctx.lineWidth = Math.max(0.7, 1.1 * sc);
-        ctx.stroke();
-      });
+    const sprite = typeof ctx.drawImage === 'function' ? getDecalSprite(decal.subKind, decal.seed) : null;
+    if (sprite) {
+      ctx.globalAlpha = atten;
+      ctx.drawImage(sprite, sp.sx - rx * 1.16, sp.sy - ry * 1.16, rx * 2.32, ry * 2.32);
+      ctx.globalAlpha = 1;
     } else {
-      // Plasma / Electric radial scorch star
-      traceNoiseEllipse(ctx, sp.sx, sp.sy, rx * 0.92, ry * 0.92, 12, 0.24, decal.seed + 13);
-      ctx.fillStyle = `rgba(8, 8, 16, ${(0.56 * atten).toFixed(3)})`;
+      // Lightweight gradient-free fallback for mock contexts lacking drawImage
+      ctx.globalAlpha = atten * 0.62;
+      ctx.fillStyle = decal.subKind === 'frost' ? '#70d8ff'
+        : decal.subKind === 'acid' ? '#2c6816'
+          : decal.subKind === 'plasma' ? '#10182a'
+            : '#0c070a';
+      ctx.beginPath();
+      drawEllipse(ctx, sp.sx, sp.sy, rx, ry);
       ctx.fill();
-      const glow = Math.pow(ratio, 1.6);
-      if (glow > 0.08) {
-        withAdditive(ctx, () => {
-          ctx.strokeStyle = `rgba(116, 232, 255, ${(0.48 * glow).toFixed(3)})`;
-          ctx.lineWidth = Math.max(0.65, 1.1 * sc);
-          ctx.stroke();
-        });
+      ctx.globalAlpha = 1;
+    }
+
+    // Fresh cooling glow accent (batched single path — zero gradients!)
+    if (decal.subKind === 'scorch') {
+      const heat = ratio * ratio;
+      if (heat > 0.12) {
+        const prevComp = ctx.globalCompositeOperation;
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = `rgba(255, 114, 32, ${(0.58 * heat).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.8, 1.5 * sc);
+        ctx.beginPath();
+        for (let c = 0; c < 3; c++) {
+          const a = ((mix(decal.seed + c * 31) & 255) / 255) * Math.PI * 2;
+          const len = 0.45 + rand01(decal.seed + c * 47) * 0.4;
+          ctx.moveTo(sp.sx, sp.sy);
+          ctx.lineTo(sp.sx + Math.cos(a) * rx * len * 0.5, sp.sy + Math.sin(a) * ry * len * 0.5);
+          ctx.lineTo(sp.sx + Math.cos(a + 0.24) * rx * len, sp.sy + Math.sin(a + 0.24) * ry * len);
+        }
+        ctx.stroke();
+        ctx.globalCompositeOperation = prevComp || 'source-over';
+      }
+    } else if (decal.subKind === 'plasma') {
+      const glow = ratio * ratio;
+      if (glow > 0.18) {
+        drawGlowSprite(ctx, sp.sx, sp.sy, Math.max(6, rx * 0.72), '#68e8ff', glow * 0.34, 'lighter');
       }
     }
-    ctx.restore();
+  }
+
+  function drawTelegraph(ctx, tel, reduced) {
+    const progress = tel.maxLife > 0 ? clamp(1 - tel.life / tel.maxLife, 0, 1) : 1;
+    const pulse = reduced ? 0.82 : (0.58 + 0.42 * Math.sin(progress * Math.PI * 10));
+    const fadeOut = tel.life < 0.12 ? clamp(tel.life / 0.12, 0, 1) : 1;
+    const alpha = clamp((0.46 + 0.36 * progress) * pulse * fadeOut, 0, 0.95);
+    if (alpha < 0.02) return;
+
+    const prevComp = ctx.globalCompositeOperation;
+    if (tel.kind === 'charge') {
+      // Pulsing perspective crimson/amber danger lane on the street
+      const y0 = clamp(Math.min(tel.y, tel.targetY), 10, ARENA.fenceY - 8);
+      const y1 = clamp(Math.max(tel.y, tel.targetY), y0 + 24, ARENA.fenceY - 4);
+      const hw = Math.max(14, tel.radius * 0.72);
+      const pFL = projectPoint(tel.x - hw, y0, 0);
+      const pFR = projectPoint(tel.x + hw, y0, 0);
+      const pNL = projectPoint(tel.targetX - hw, y1, 0);
+      const pNR = projectPoint(tel.targetX + hw, y1, 0);
+
+      ctx.globalAlpha = alpha * 0.34;
+      ctx.fillStyle = '#ff2838';
+      ctx.beginPath();
+      ctx.moveTo(pFL.sx, pFL.sy);
+      ctx.lineTo(pFR.sx, pFR.sy);
+      ctx.lineTo(pNR.sx, pNR.sy);
+      ctx.lineTo(pNL.sx, pNL.sy);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.strokeStyle = '#ff5442';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(pFL.sx, pFL.sy); ctx.lineTo(pNL.sx, pNL.sy);
+      ctx.moveTo(pFR.sx, pFR.sy); ctx.lineTo(pNR.sx, pNR.sy);
+      ctx.stroke();
+
+      // Animated sweeping hazard chevrons along the danger lane
+      ctx.strokeStyle = '#ffbf44';
+      ctx.lineWidth = 1.8;
+      for (let c = 0; c < 3; c++) {
+        const f = reduced ? ((c + 0.5) / 3) : ((progress * 2.2 + c / 3) % 1);
+        const cy = y0 + (y1 - y0) * f;
+        const cx = tel.x + (tel.targetX - tel.x) * f;
+        const pL = projectPoint(cx - hw * 0.62, cy - 6, 0);
+        const pM = projectPoint(cx, cy + 8, 0);
+        const pR = projectPoint(cx + hw * 0.62, cy - 6, 0);
+        ctx.globalAlpha = alpha * Math.sin(f * Math.PI);
+        ctx.beginPath();
+        ctx.moveTo(pL.sx, pL.sy);
+        ctx.lineTo(pM.sx, pM.sy);
+        ctx.lineTo(pR.sx, pR.sy);
+        ctx.stroke();
+      }
+    } else {
+      // Pulsing perspective target warning circle (barrage / burrower surface)
+      const tx = tel.targetX ?? tel.x;
+      const ty = clamp(tel.targetY ?? tel.y, 16, ARENA.fenceY - 12);
+      const sp = projectSpan(tx, ty, tel.radius, Math.min(tel.radius, 24), 0);
+      const rx = safeR(sp.rx, 5);
+      const ry = safeR(sp.ry, 2.8);
+      const col = tel.kind === 'surface' ? '#ff942c' : '#ff3248';
+
+      // If barrage originates upstream from a Boss, draw pulsing threat lock-on line to wall impact zone
+      if (tel.kind === 'barrage' && Math.abs(ty - tel.y) > 22) {
+        const orig = projectPoint(tel.x, clamp(tel.y, 10, ARENA.fenceY - 12), 16);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = alpha * 0.55;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = Math.max(1.0, 1.5 * sp.scale);
+        ctx.beginPath();
+        ctx.moveTo(orig.sx, orig.sy);
+        ctx.lineTo(sp.sx, sp.sy);
+        ctx.stroke();
+        ctx.globalCompositeOperation = prevComp || 'source-over';
+      }
+
+      // Outer tinted warning zone + growing inner detonation lock-on fill
+      ctx.globalAlpha = alpha * 0.24;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      drawEllipse(ctx, sp.sx, sp.sy, rx, ry);
+      ctx.fill();
+
+      ctx.globalAlpha = alpha * 0.42;
+      ctx.beginPath();
+      drawEllipse(ctx, sp.sx, sp.sy, Math.max(1.5, rx * progress), Math.max(1, ry * progress));
+      ctx.fill();
+
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = alpha * 0.95;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = Math.max(1.2, 2.0 * sp.scale);
+      ctx.beginPath();
+      drawEllipse(ctx, sp.sx, sp.sy, rx, ry);
+      ctx.stroke();
+
+      // Tactical crosshair ticks
+      ctx.strokeStyle = '#ffd666';
+      ctx.lineWidth = Math.max(0.9, 1.3 * sp.scale);
+      ctx.beginPath();
+      ctx.moveTo(sp.sx - rx * 1.15, sp.sy); ctx.lineTo(sp.sx - rx * 0.72, sp.sy);
+      ctx.moveTo(sp.sx + rx * 0.72, sp.sy); ctx.lineTo(sp.sx + rx * 1.15, sp.sy);
+      ctx.moveTo(sp.sx, sp.sy - ry * 1.2); ctx.lineTo(sp.sx, sp.sy - ry * 0.7);
+      ctx.moveTo(sp.sx, sp.sy + ry * 0.7); ctx.lineTo(sp.sx, sp.sy + ry * 1.2);
+      ctx.stroke();
+    }
+    ctx.globalCompositeOperation = prevComp || 'source-over';
+    ctx.globalAlpha = 1;
+  }
+
+  function drawXpMotes(ctx, reduced) {
+    if (reduced || (xpMotes.length === 0 && xpFlashes.length === 0)) return;
+    const prevComp = ctx.globalCompositeOperation;
+    for (let i = 0; i < xpMotes.length; i++) {
+      const m = xpMotes[i];
+      const a = Math.min(1, m.life * 4);
+      if (a <= 0.02) continue;
+      drawGlowSprite(ctx, m.sx, m.sy, m.radius * 3.1, m.color, a * 0.68, 'lighter');
+    }
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    for (let i = 0; i < xpMotes.length; i++) {
+      const m = xpMotes[i];
+      const a = Math.min(1, m.life * 4);
+      if (a <= 0.02) continue;
+      const dx = m.sx - m.px;
+      const dy = m.sy - m.py;
+      if (dx * dx + dy * dy > 0.5) {
+        ctx.globalAlpha = a * 0.74;
+        ctx.strokeStyle = m.color;
+        ctx.lineWidth = m.radius * 1.15;
+        ctx.beginPath();
+        ctx.moveTo(m.px - dx * 0.9, m.py - dy * 0.9);
+        ctx.lineTo(m.sx, m.sy);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = a;
+      ctx.fillStyle = m.color;
+      ctx.beginPath();
+      ctx.arc(m.sx, m.sy, m.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = m.core;
+      ctx.beginPath();
+      ctx.arc(m.sx, m.sy, m.radius * 0.52, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Tiny XP bar arrival flash bursts at (44, 46)
+    for (let i = 0; i < xpFlashes.length; i++) {
+      const f = xpFlashes[i];
+      const t = f.maxLife > 0 ? clamp(f.life / f.maxLife, 0, 1) : 0;
+      if (t <= 0.02) continue;
+      const rad = f.radius * (1.45 - t * 0.65);
+      ctx.globalCompositeOperation = prevComp || 'source-over';
+      drawGlowSprite(ctx, f.sx, f.sy, rad * 1.7, f.color, t * 0.85, 'lighter');
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = t * 0.92;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(f.sx, f.sy, rad, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalCompositeOperation = prevComp || 'source-over';
+    ctx.globalAlpha = 1;
   }
 
   function drawArc(ctx, particle, alpha) {
@@ -6111,14 +7035,13 @@ export function createEffects() {
       const gap = Math.max(1, 1.4 * sc);
       const total = count * w + Math.max(0, count - 1) * gap;
       let cursor = p.sx - total * 0.5;
-      ctx.save();
       ctx.globalAlpha = alpha;
       ctx.fillStyle = particle.color;
       for (let i = 0; i < count; i++) {
         ctx.fillRect(cursor, p.sy, w, w);
         cursor += w + gap;
       }
-      ctx.restore();
+      ctx.globalAlpha = 1;
       return;
     }
     const total = count * 2 + Math.max(0, count - 1);
@@ -6137,7 +7060,6 @@ export function createEffects() {
     if (isRich(ctx)) {
       const pL = projectPoint(particle.x - particle.length * 0.5, particle.y, 0);
       const pR = projectPoint(particle.x + particle.length * 0.5, particle.y, 0);
-      ctx.save();
       ctx.globalAlpha = alpha;
       ctx.strokeStyle = particle.color;
       ctx.lineWidth = 2.0;
@@ -6149,7 +7071,7 @@ export function createEffects() {
       }
       ctx.lineTo(pR.sx, pR.sy);
       ctx.stroke();
-      ctx.restore();
+      ctx.globalAlpha = 1;
       return;
     }
     const y = Math.round(particle.y);
@@ -6165,22 +7087,22 @@ export function createEffects() {
     if (alpha < 0.02) return;
     if (isRich(ctx)) {
       const edge = roadEdgesAtWorldY(clamp(particle.y, 0, ARENA.fenceY));
-      ctx.save();
-      withAdditive(ctx, () => {
-        ctx.globalAlpha = alpha * 0.48;
-        ctx.strokeStyle = particle.color;
-        ctx.lineWidth = 6.5 * edge.scale;
-        ctx.beginPath();
-        ctx.moveTo(edge.left + 4, edge.sy);
-        ctx.lineTo(edge.right - 4, edge.sy);
-        ctx.stroke();
+      const prevComp = ctx.globalCompositeOperation;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = alpha * 0.48;
+      ctx.strokeStyle = particle.color;
+      ctx.lineWidth = 6.5 * edge.scale;
+      ctx.beginPath();
+      ctx.moveTo(edge.left + 4, edge.sy);
+      ctx.lineTo(edge.right - 4, edge.sy);
+      ctx.stroke();
 
-        ctx.globalAlpha = alpha * 0.95;
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.8 * edge.scale;
-        ctx.stroke();
-      });
-      ctx.restore();
+      ctx.globalAlpha = alpha * 0.95;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.8 * edge.scale;
+      ctx.stroke();
+      ctx.globalCompositeOperation = prevComp || 'source-over';
+      ctx.globalAlpha = 1;
       return;
     }
     ctx.globalAlpha = alpha * 0.9;
@@ -6194,6 +7116,9 @@ export function createEffects() {
 
   function floaterDisplayText(floater, lang) {
     if (floater.isPopup) {
+      if (floater.customTextEn || floater.customTextZh) {
+        return lang === 'zh' ? (floater.customTextZh || floater.customTextEn) : (floater.customTextEn || floater.customTextZh);
+      }
       const style = POPUP_STYLES[floater.popupTag];
       if (!style) return floater.popupTag.toUpperCase();
       return lang === 'zh' ? style.zh : style.en;
@@ -6205,94 +7130,105 @@ export function createEffects() {
     return base;
   }
 
-  function drawCyberText(ctx, text, sx, sy, color, scale, alpha, pop, floater, depthScale) {
+  // Ultra-fast single-stroke + single-fill tactical typography with cached font strings
+  function drawCyberText(ctx, text, sx, sy, color, scale, alpha, pop, floater, depthScale, fontState) {
     if (!text || alpha < 0.02) return;
     const isPopup = Boolean(floater.isPopup);
     const isCritNum = Boolean(floater.crit);
     const popupStyle = isPopup ? POPUP_STYLES[floater.popupTag] : null;
-    const hasBadge = Boolean(popupStyle && popupStyle.badge);
+    const hasBadge = Boolean(floater.badge || (popupStyle && popupStyle.badge));
 
-    // Restrained, razor-sharp AAA Cyberpunk tactical typography sizing
-    const basePx = isPopup
-      ? (scale >= 2.8 ? 12.5 : scale >= 2.3 ? 11 : 9.5)
-      : (scale >= 2.8 ? 13.0 : scale >= 2.3 ? 11.2 : scale <= 1.7 ? 8.5 : 10.0);
-    const fontSize = Math.max(8, Math.round(basePx * pop * clamp(0.80 + 0.26 * depthScale, 0.80, 1.12)));
+    // Crisp legible sizing: 11-12px normal hits, 15-17px bold crit pop, bold dramatic callouts
+    const depthMul = clamp(0.92 + 0.14 * depthScale, 0.92, 1.08);
+    let basePx;
+    if (isPopup) {
+      basePx = scale >= 3.0 ? 15.2 : scale >= 2.5 ? 13.4 : 11.4;
+    } else if (isCritNum) {
+      basePx = 15.2;
+    } else if (floater.isPercentHp) {
+      basePx = 13.4;
+    } else if (scale >= 2.25) {
+      basePx = 12.6;
+    } else if (scale <= 1.7) {
+      basePx = 10.2;
+    } else {
+      basePx = 11.6;
+    }
+    const maxPx = isPopup ? 19 : (isCritNum ? 18 : 15);
+    const minPx = isCritNum ? 14 : (isPopup ? 11 : 10);
+    const fontSize = clamp(Math.round(basePx * pop * depthMul), minPx, maxPx);
 
-    ctx.save();
-    ctx.globalAlpha = alpha;
     const weight = (isCritNum || isPopup || floater.isPercentHp) ? 800 : 700;
-    const slant = (isCritNum || isPopup) ? 'italic ' : '';
-    ctx.font = `${slant}${weight} ${fontSize}px "Orbitron", "Rajdhani", -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
-    const tw = typeof ctx.measureText === 'function' ? ctx.measureText(text).width : text.length * fontSize * 0.62;
+    const slant = isCritNum || isPopup;
+    const fontStr = getCachedFont(slant, weight, fontSize);
+    if (!fontState || fontState.lastFont !== fontStr) {
+      ctx.font = fontStr;
+      if (fontState) fontState.lastFont = fontStr;
+    }
+    if (!fontState) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+    }
 
-    // Sleek obsidian glass micro-badge for major callouts (INSTAKILL!, BREAK!, ENRAGE!, BLOCK!)
+    ctx.globalAlpha = alpha;
+    const estTw = text.length * fontSize * 0.58;
+
+    // Only call ctx.measureText when drawing a chamfered badge box!
     if (hasBadge) {
+      const tw = typeof ctx.measureText === 'function' ? ctx.measureText(text).width : estTw;
       const padX = 7;
       const bw = tw + padX * 2;
-      const bh = fontSize + 5.5;
+      const bh = fontSize + 6;
       const bx = sx - bw * 0.5;
       const by = sy - bh * 0.5;
-      chamferRect(ctx, bx, by, bw, bh, 3);
-      ctx.fillStyle = 'rgba(5, 9, 16, 0.82)';
+      chamferRect(ctx, bx, by, bw, bh, 3.2);
+      ctx.fillStyle = 'rgba(5, 9, 16, 0.84)';
       ctx.fill();
-      ctx.strokeStyle = rgba(color, 0.72);
-      ctx.lineWidth = 0.85;
+      ctx.strokeStyle = rgba(color, 0.78);
+      ctx.lineWidth = 1.0;
       ctx.stroke();
 
       // Razor-thin glowing left accent bar (Cyberpunk 2077 HUD signature)
       ctx.fillStyle = color;
-      ctx.fillRect(bx + 1.5, by + 2.2, 2.0, bh - 4.4);
+      ctx.fillRect(bx + 1.6, by + 2.2, 2.2, bh - 4.4);
+      drawGlowSprite(ctx, sx, sy, Math.max(14, tw * 0.52), color, alpha * 0.28, 'lighter');
+    } else if (isCritNum) {
+      drawGlowSprite(ctx, sx, sy, Math.max(13, estTw * 0.48), color, alpha * 0.24, 'lighter');
     }
 
-    // Soft tight optical bloom behind CRIT / %HP / major callouts
-    if (isCritNum || isPopup || floater.isPercentHp) {
-      drawGlowSprite(ctx, sx, sy, Math.max(12, tw * 0.55), color, alpha * 0.28);
-    }
-
-    // Subtle dark optical shadow for razor contrast over bright blasts (zero chunky cartoon outlines!)
-    ctx.lineWidth = isCritNum || hasBadge ? 2.1 : 1.65;
-    ctx.strokeStyle = 'rgba(5, 8, 14, 0.88)';
-    ctx.strokeText(text, sx + 0.6, sy + 1.0);
-
-    // Crisp hairline dark backing edge
-    ctx.lineWidth = isCritNum ? 1.55 : 1.25;
-    ctx.strokeStyle = 'rgba(10, 15, 24, 0.92)';
+    // 1 crisp dark stroke + 1 crisp luminous fill (replaces 4-pass text rendering!)
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = isCritNum || hasBadge ? 2.6 : 2.1;
+    ctx.strokeStyle = 'rgba(4, 7, 13, 0.94)';
     ctx.strokeText(text, sx, sy);
 
-    // Clean luminous geometric fill
-    ctx.fillStyle = color;
+    ctx.fillStyle = isCritNum && !isPopup ? '#fff176' : color;
     ctx.fillText(text, sx, sy);
 
-    // Subtle specular crisp top sheen on CRIT / %HP / badges
-    if (isCritNum || floater.isPercentHp || hasBadge) {
-      ctx.globalAlpha = alpha * 0.34;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(text, sx, sy - 0.45);
-    }
-
-    // Minimalist hairline tactical corner ticks for CRIT numbers (replaces chunky cartoon brackets)
+    // Crisp subtle 4-point spark glint on CRIT numbers (replaces bulky [ ] brackets!)
     if (isCritNum && !isPopup) {
-      const bx = tw * 0.5 + 3.2;
-      const bh = fontSize * 0.38;
-      ctx.globalAlpha = alpha * 0.82;
-      ctx.strokeStyle = '#fff3ad';
-      ctx.lineWidth = 1.05;
+      const gx = sx + estTw * 0.46 + 2.2;
+      const gy = sy - fontSize * 0.34;
+      const gs = 3.6;
+      const prevComp = ctx.globalCompositeOperation;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = alpha * 0.92;
+      ctx.fillStyle = '#fffce0';
       ctx.beginPath();
-      ctx.moveTo(sx - bx + 2.0, sy - bh);
-      ctx.lineTo(sx - bx, sy - bh);
-      ctx.lineTo(sx - bx, sy + bh);
-      ctx.lineTo(sx - bx + 2.0, sy + bh);
-      ctx.moveTo(sx + bx - 2.0, sy - bh);
-      ctx.lineTo(sx + bx, sy - bh);
-      ctx.lineTo(sx + bx, sy + bh);
-      ctx.lineTo(sx + bx - 2.0, sy + bh);
-      ctx.stroke();
+      ctx.moveTo(gx, gy - gs);
+      ctx.lineTo(gx + gs * 0.28, gy - gs * 0.28);
+      ctx.lineTo(gx + gs, gy);
+      ctx.lineTo(gx + gs * 0.28, gy + gs * 0.28);
+      ctx.lineTo(gx, gy + gs);
+      ctx.lineTo(gx - gs * 0.28, gy + gs * 0.28);
+      ctx.lineTo(gx - gs, gy);
+      ctx.lineTo(gx - gs * 0.28, gy - gs * 0.28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalCompositeOperation = prevComp || 'source-over';
     }
-
-    ctx.restore();
+    ctx.globalAlpha = 1;
   }
 
   function drawPixelText(ctx, text, x, y, color, scale, alpha) {
@@ -6325,44 +7261,60 @@ export function createEffects() {
     blit(0, 0);
   }
 
-  function drawFloater(ctx, floater, reduced, lang) {
+  function drawFloater(ctx, floater, reduced, lang, richText, fontState, placed) {
+    const rich = richText != null ? richText : (isRich(ctx) && typeof ctx.fillText === 'function' && typeof ctx.strokeText === 'function');
+    if (floater.richOnly && !rich) return;
     const alpha = fade(floater);
     const text = floaterDisplayText(floater, lang);
     if (!text || alpha < 0.02) return;
 
-    const rich = isRich(ctx) && typeof ctx.fillText === 'function' && typeof ctx.strokeText === 'function';
     if (rich) {
+      const age = floater.maxLife > 0 ? 1 - floater.life / floater.maxLife : 1;
       const wx = reduced ? floater.originX : floater.x;
       const wy = reduced ? floater.originY : floater.anchorY;
       const wz = reduced ? (floater.originZ ?? 20) : (floater.z ?? 20);
       const p = projectPoint(wx, wy, wz);
-      const sx = clamp(p.sx, 20, ARENA.width - 20);
-      const sy = clamp(p.sy, 18, ARENA.height - 16);
-      const age = floater.maxLife > 0 ? 1 - floater.life / floater.maxLife : 1;
-      const pop = reduced ? 1 : (age < 0.14 ? 1 + (1 - age / 0.14) * (floater.crit || floater.isPopup ? 0.30 : 0.22) : 1);
+      const arcX = reduced ? 0 : (floater.rxDrift || 0) * Math.min(1, age * 1.45);
+      let sx = clamp(p.sx + arcX, 24, ARENA.width - 24);
+      let sy = clamp(p.sy, 22, ARENA.height - 18);
 
-      drawCyberText(ctx, text, sx, sy, floater.color, floater.scale, alpha, pop, floater, p.scale);
+      // Gentle screen-space declutter so distinct-element numbers over a Boss never pile directly atop one another
+      if (placed && !floater.isPopup) {
+        for (let k = placed.length - 1; k >= 0; k--) {
+          const prev = placed[k];
+          if (Math.abs(sx - prev.sx) < 22 && Math.abs(sy - prev.sy) < 12) {
+            sy = Math.max(22, prev.sy - 13);
+          }
+        }
+        placed.push({ sx, sy });
+      }
+
+      const basePop = reduced ? 1 : (age < 0.15 ? 1 + (1 - age / 0.15) * (floater.crit || floater.isPopup ? 0.24 : 0.18) : 1);
+      const mergeBoost = (!reduced && floater.mergePop > 0) ? (1 + (floater.mergePop / 0.14) * 0.18) : 1;
+      const pop = basePop * mergeBoost;
+
+      drawCyberText(ctx, text, sx, sy, floater.color, floater.scale, alpha, pop, floater, p.scale, fontState);
 
       if (floater.execute === true) {
         // Sleek glowing crimson holographic execute diamond marker above number!
-        ctx.save();
+        const prevComp = ctx.globalCompositeOperation;
+        ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = alpha;
-        withAdditive(ctx, () => {
-          const exY = sy - 10;
-          ctx.fillStyle = '#ff3a32';
-          ctx.beginPath();
-          ctx.moveTo(sx, exY - 3.6);
-          ctx.lineTo(sx + 4.0, exY);
-          ctx.lineTo(sx, exY + 3.2);
-          ctx.lineTo(sx - 4.0, exY);
-          ctx.closePath();
-          ctx.fill();
-          ctx.fillStyle = '#fff0d4';
-          ctx.beginPath();
-          ctx.arc(sx, exY, 1.2, 0, Math.PI * 2);
-          ctx.fill();
-        });
-        ctx.restore();
+        const exY = sy - 12;
+        ctx.fillStyle = '#ff3a32';
+        ctx.beginPath();
+        ctx.moveTo(sx, exY - 3.6);
+        ctx.lineTo(sx + 4.0, exY);
+        ctx.lineTo(sx, exY + 3.2);
+        ctx.lineTo(sx - 4.0, exY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#fff0d4';
+        ctx.beginPath();
+        ctx.arc(sx, exY, 1.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalCompositeOperation = prevComp || 'source-over';
+        ctx.globalAlpha = 1;
       }
       return;
     }
@@ -6414,6 +7366,12 @@ export function createEffects() {
       case 'shard':
         drawShard(ctx, particle, alpha);
         break;
+      case 'gib':
+        drawGib(ctx, particle, alpha);
+        break;
+      case 'sweepwave':
+        drawSweepWave(ctx, particle, alpha);
+        break;
       case 'plus':
         drawPlus(ctx, particle.x, particle.y, particle.arm, particle.color, particle.core, alpha, particle.z ?? 14);
         break;
@@ -6447,27 +7405,69 @@ export function createEffects() {
     }
   }
 
+  /**
+   * Street-plane decals & attack telegraphs painted strictly BENEATH ground enemies.
+   * Sets `decalsDrawnThisFrame = true` so `draw()` skips re-drawing decals on top of zombies.
+   */
+  function drawGroundDecals(ctx, options) {
+    if (!ctx || typeof ctx.save !== 'function' || typeof ctx.fillRect !== 'function') return;
+    decalsDrawnThisFrame = true;
+    if (!isRich(ctx) || (decals.length === 0 && telegraphs.length === 0)) return;
+    const reduced = Boolean(options && options.reducedMotion);
+    ctx.save();
+    try {
+      try { ctx.imageSmoothingEnabled = true; } catch { /* partial mock contexts */ }
+      for (let i = 0; i < decals.length; i++) drawDecal(ctx, decals[i]);
+      for (let i = 0; i < telegraphs.length; i++) drawTelegraph(ctx, telegraphs[i], reduced);
+    } finally {
+      ctx.restore();
+    }
+  }
+
   function draw(ctx, options) {
     if (!ctx || typeof ctx.save !== 'function' || typeof ctx.fillRect !== 'function') return;
     const rich = isRich(ctx);
     const reduced = Boolean(options && options.reducedMotion);
     const lang = options?.lang === 'zh' || options?.language === 'zh' ? 'zh'
       : (options?.lang === 'en' || options?.language === 'en' ? 'en' : currentLang);
+    const shouldDrawGround = !decalsDrawnThisFrame;
     ctx.save();
     try {
       try { ctx.imageSmoothingEnabled = true; } catch { /* partial mock contexts */ }
-      // Persistent fading asphalt impact decals drawn first on street plane (richOnly!)
-      if (rich && decals.length > 0) {
+      // Standalone callers that skip drawGroundDecals() still render street decals & telegraphs cleanly!
+      if (rich && shouldDrawGround) {
         for (let i = 0; i < decals.length; i++) drawDecal(ctx, decals[i]);
+        for (let i = 0; i < telegraphs.length; i++) drawTelegraph(ctx, telegraphs[i], reduced);
       }
       for (let i = 0; i < rings.length; i++) {
         const ring = rings[i];
+        if (ring.richOnly && !rich) continue;
         const veil = Number.isFinite(ring.veil) ? ring.veil : 0.95;
         drawPixelRing(ctx, ring.x, ring.y, reduced ? ring.r0 : ring.r, ring.color, fade(ring) * veil, ring.weight);
       }
       for (let i = 0; i < particles.length; i++) drawParticle(ctx, particles[i], reduced, rich);
-      for (let i = 0; i < floaters.length; i++) drawFloater(ctx, floaters[i], reduced, lang);
+      if (rich && !reduced && (xpMotes.length > 0 || xpFlashes.length > 0)) {
+        drawXpMotes(ctx, reduced);
+      }
+      if (floaters.length > 0) {
+        const richText = rich && typeof ctx.fillText === 'function' && typeof ctx.strokeText === 'function';
+        if (richText) {
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.lineJoin = 'round';
+          const fontState = { lastFont: '' };
+          const placed = [];
+          for (let i = 0; i < floaters.length; i++) {
+            drawFloater(ctx, floaters[i], reduced, lang, true, fontState, placed);
+          }
+        } else {
+          for (let i = 0; i < floaters.length; i++) {
+            drawFloater(ctx, floaters[i], reduced, lang, false, null, null);
+          }
+        }
+      }
     } finally {
+      decalsDrawnThisFrame = false;
       ctx.restore();
     }
   }
@@ -6477,7 +7477,11 @@ export function createEffects() {
     floaters.length = 0;
     rings.length = 0;
     decals.length = 0;
+    xpMotes.length = 0;
+    xpFlashes.length = 0;
+    telegraphs.length = 0;
+    decalsDrawnThisFrame = false;
   }
 
-  return { ingest, update, draw, clear, setLanguage };
+  return { ingest, update, draw, drawGroundDecals, clear, setLanguage };
 }

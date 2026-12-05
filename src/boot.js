@@ -28,11 +28,11 @@ const PERMITTED_SPEEDS = [1, 1.5, 2, 3, 10];
 export const ACTIONS = Object.freeze([
   'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion',
   'screen', 'selectStage', 'selectSlot', 'move', 'dragDrop', 'chooseDraft', 'rerollDraft',
-  'claimEliteRoulette', 'manualAim', 'setTargeting',
-  'reinforceSlot', 'equipGear', 'equip', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
+  'claimEliteRoulette', 'manualAim', 'setTargeting', 'triggerOverdrive', 'dismissHint',
+  'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
   'equipGem', 'unequipGem', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'openSupplyCrate',
   'upgradeSkill', 'upgradeBastion',
-  'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack',
+  'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
   'loginCode', 'logoutAccount', 'getSyncLink', 'vipTopUpMats', 'vipUnlockStages', 'vipResetProgress',
   'cloudConnect', 'cloudDisconnect', 'cloudSyncNow', 'cloudForcePush', 'cloudForcePull', 'getCloudPairingLink',
   'exportSave', 'importSave', 'hover', 'endless',
@@ -126,6 +126,8 @@ function profileHash(p) {
     p.cratePity?.radiant ?? 0,
     p.cratePity?.radiantMythic ?? 0,
     p.starterClaimed ? 1 : 0,
+    Object.keys(p.claimedMissions || {}).length,
+    p.hintDismissed ? 1 : 0,
     p.accountCode || '',
     p.unlimitedDiamonds ? 1 : 0,
   ].join('|');
@@ -564,9 +566,25 @@ export async function createController(options = {}) {
       return {ok: true, index: ui.selectedSlot};
     }
 
+    if (action === 'triggerOverdrive') {
+      if (!run) return {ok: false, reason: 'not_ready'};
+      const fn = engine.triggerOverdrive || combat.triggerOverdrive;
+      if (typeof fn !== 'function') return {ok: false, reason: 'not_ready'};
+      const res = resultOf(fn(run), 'not_ready');
+      if (res.ok) saveRun();
+      return res;
+    }
+
+    if (action === 'dismissHint') {
+      profile.hintDismissed = true;
+      saveProfile();
+      return {ok: true};
+    }
+
     // --- Wave-1 Meta Progression Actions ---
     if (action === 'reinforceSlot') return runMeta(progression.reinforceGearSlot, payload.slot);
     if (action === 'equipGear' || action === 'equip') return runMeta(progression.equipGearItem, payload.itemId || payload.id);
+    if (action === 'autoEquipBest') return runMeta(progression.autoEquipBest);
     if (action === 'toggleGearLock') return runMeta(progression.toggleGearLock, payload.itemId || payload.id);
     if (action === 'salvageGear') return runMeta(progression.salvageGearItem, payload.itemId || payload.id);
     if (action === 'salvageAllLowerGear') return runMeta(progression.salvageAllLowerGear);
@@ -599,6 +617,7 @@ export async function createController(options = {}) {
     if (action === 'claimPatrol') return runMeta(progression.claimIdlePatrol);
     if (action === 'quickSweep') return runMeta(progression.performQuickSweep);
     if (action === 'claimStarterPack') return runMeta(progression.claimStarterPack);
+    if (action === 'claimMission') return runMeta(progression.claimMission, payload.id || payload.missionId);
 
     if (action === 'loginCode') return loginWithInput(payload.input ?? payload.code);
     if (action === 'logoutAccount') return logoutToGuest();
@@ -972,7 +991,21 @@ export async function createController(options = {}) {
     'reinforceSlot', 'forgeSlot', 'upgradeSkill', 'upgradeBastion', 'claimStarterPack',
     'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
   ]);
-  const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem', 'openSupplyCrate']);
+  const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem']);
+  const EQUIP_SFX_ACTIONS = new Set(['autoEquipBest', 'equipGear', 'equip', 'equipGem']);
+  const RARITY_RANK = ['common', 'fine', 'rare', 'epic', 'legendary', 'mythic', 'supreme'];
+
+  function bestLootRarity(outcome) {
+    let bestIdx = 0;
+    for (const list of [outcome?.gems, outcome?.gear]) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const idx = RARITY_RANK.indexOf(item?.rarity);
+        if (idx > bestIdx) bestIdx = idx;
+      }
+    }
+    return RARITY_RANK[bestIdx] || 'rare';
+  }
 
   function computeMusicMode() {
     if (globalThis.document?.hidden) return 'silent';
@@ -1014,18 +1047,30 @@ export async function createController(options = {}) {
     if (action !== 'manualAim' && action !== 'hover') {
       if (!outcome.ok) ui.message = outcome.reason || 'error';
       else ui.message = outcome.notice || '';
+      const audioHint = {reducedMotion: profile.settings.reducedMotion === true};
       try {
         if (!outcome.ok) {
-          audio?.playEvents?.([{type: 'ui', cue: 'error', time: 0}], {reducedMotion: profile.settings.reducedMotion === true});
+          audio?.playEvents?.([{type: 'ui', cue: 'error', time: 0}], audioHint);
         } else if (action === 'claimEliteRoulette') {
           audio?.playRouletteJackpot?.();
+        } else if (action === 'claimMission') {
+          if (typeof audio?.playMissionClaim === 'function') audio.playMissionClaim();
+          else audio?.playEvents?.([{type: 'mission_claim', time: 0}], audioHint);
+        } else if (action === 'openSupplyCrate') {
+          const rarity = bestLootRarity(outcome);
+          if (typeof audio?.playCrateOpen === 'function') audio.playCrateOpen(rarity);
+          else audio?.playGemSynth?.();
+        } else if (EQUIP_SFX_ACTIONS.has(action)) {
+          if (typeof audio?.playEquip === 'function') audio.playEquip();
+          else if (typeof audio?.playUiClick === 'function') audio.playUiClick();
+          else audio?.playEvents?.([{type: 'ui', cue: 'equip', time: 0}], audioHint);
         } else if (SYNTH_SFX_ACTIONS.has(action)) {
           audio?.playGemSynth?.();
         } else if (UPGRADE_SFX_ACTIONS.has(action)) {
           audio?.playUpgrade?.();
-        } else if (action !== 'sound') {
+        } else if (action !== 'sound' && action !== 'triggerOverdrive' && action !== 'dismissHint') {
           if (typeof audio?.playUiClick === 'function') audio.playUiClick();
-          else audio?.playEvents?.([{type: 'ui', time: 0}], {reducedMotion: profile.settings.reducedMotion === true});
+          else audio?.playEvents?.([{type: 'ui', time: 0}], audioHint);
         }
       } catch { /* ignore */ }
       syncMusic();
@@ -1215,9 +1260,19 @@ async function mount() {
     void api.syncCloud('auto');
   };
 
+  let lastDrawnScreen = '';
+
   const draw = () => {
-    const state = api.getState();
     const view = api.getUI();
+    if (view.screen !== 'battle') {
+      lastDrawnScreen = view.screen;
+      return;
+    }
+    if (lastDrawnScreen !== 'battle') {
+      lastDrawnScreen = 'battle';
+      try { renderer?.resize?.(); } catch (error) { console.error(error); }
+    }
+    const state = api.getState();
     if (renderer && state) {
       const prof = api.getProfile();
       const language = (prof?.settings?.language || prof?.language) === 'zh' ? 'zh' : 'en';
@@ -1249,6 +1304,9 @@ async function mount() {
     const mark = [
       view.screen,
       view.selectedSlot,
+      view.selectedSlot >= 0 ? (state?.gun?.mag ?? 0) : '',
+      view.selectedSlot >= 0 ? (state?.gun?.reloadTimer > 0 ? 1 : 0) : '',
+      view.selectedSlot >= 0 ? (state?.kills ?? 0) : '',
       view.message,
       view.exportText.length,
       state?.phase || '',
@@ -1326,16 +1384,27 @@ async function mount() {
         api.settleTerminal();
       }
     }
-    try { draw(); } catch (error) { console.error(error); }
     try { shell?.render?.(); } catch (error) { console.error(error); }
+    if (api.getUI().screen === 'battle') {
+      try { draw(); } catch (error) { console.error(error); }
+    } else {
+      lastDrawnScreen = api.getUI().screen;
+    }
     refresh();
     requestAnimationFrame(frame);
   };
 
+  try { shell?.render?.(); } catch (error) { console.error(error); }
   refresh();
   draw();
   requestAnimationFrame(frame);
-  window.addEventListener('resize', () => { try { renderer?.resize?.(); } catch (error) { console.error(error); } });
+  window.addEventListener('resize', () => {
+    if (api.getUI().screen === 'battle') {
+      try { renderer?.resize?.(); } catch (error) { console.error(error); }
+    } else {
+      lastDrawnScreen = '';
+    }
+  });
 }
 
 if (typeof document !== 'undefined' && document.getElementById('app')) mount();

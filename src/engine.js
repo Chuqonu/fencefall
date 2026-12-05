@@ -28,7 +28,7 @@ import { ensureGunState, ensureMetaStats, syncGunState } from './systems/hero.js
 import { updateWaves } from './systems/waves.js';
 import { updateMovement } from './systems/movement.js';
 import { ensureStatuses, updateStatuses } from './systems/status.js';
-import { damageEnemy, healWall, killEnemy, setTargeting, updateCombat } from './systems/combat.js';
+import { damageEnemy, healWall, killEnemy, setTargeting, triggerOverdrive, updateCombat } from './systems/combat.js';
 import { updateSkills } from './systems/skills.js';
 import {
   chooseDraft,
@@ -47,6 +47,7 @@ export {
   rollEliteRoulette,
   claimEliteRoulette,
   setTargeting,
+  triggerOverdrive,
 };
 
 const SPEEDS = Object.freeze([1, 1.5, 2, 3, 10]);
@@ -64,6 +65,17 @@ export function prepare(state) {
         ensureStatuses(enemy);
       }
     }
+  }
+  if (!state.overdrive || typeof state.overdrive !== 'object') {
+    state.overdrive = { charge: 0, maxCharge: 100, activeTimer: 0, duration: 5, uses: 0 };
+  }
+  if (!state.combo || typeof state.combo !== 'object') {
+    state.combo = { count: 0, timer: 0, best: 0 };
+  }
+  if (state.stats && typeof state.stats === 'object') {
+    if (!Number.isFinite(state.stats.maxCombo)) state.stats.maxCombo = 0;
+    if (!Number.isFinite(state.stats.reactions)) state.stats.reactions = 0;
+    if (!Number.isFinite(state.stats.overdriveUses)) state.stats.overdriveUses = 0;
   }
   if (state.initialized) return state;
 

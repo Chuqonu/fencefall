@@ -266,7 +266,15 @@ export function updateWaves(state, dt = 0) {
     if (spawned) {
       state.wave.spawned = (state.wave.spawned || 0) + 1;
       if (spawned.isElite) state.wave.elitesSpawned = (state.wave.elitesSpawned || 0) + 1;
-      if (spawned.isBoss) state.wave.bossSpawned = true;
+      if (spawned.isBoss) {
+        state.wave.bossSpawned = true;
+        emit(state, 'boss_spawn', {
+          bossId: spawned.kind,
+          kind: spawned.kind,
+          x: spawned.x,
+          y: spawned.y,
+        });
+      }
     }
   }
 

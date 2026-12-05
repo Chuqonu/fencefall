@@ -19,6 +19,18 @@
  *   playGemSynth(),
  *   playRouletteTick(),
  *   playRouletteJackpot(rolls?),
+ *   playReloadStart(),
+ *   playReloadDone(),
+ *   playOverdriveReady(),
+ *   playOverdriveStart(),
+ *   playComboMilestone(count?),
+ *   playEvolution(desc?),
+ *   playFireTornado(),
+ *   playReaction(reaction?),
+ *   playTelegraph(kind?),
+ *   playCrateOpen(rarity?),
+ *   playMissionClaim(),
+ *   playEquip(),
  *   destroy()
  * }
  *
@@ -85,6 +97,75 @@ const AUDIO_LIMITS = Object.freeze({
   cryo_shatter: 2,
 });
 
+// Wave-1 hype, tactile reload, overdrive, elemental reaction & meta dopamine cues
+// Extracted directly from raw events so audio stays 100% lossless regardless of VFX feedback filters.
+const HYPE_LIMITS = Object.freeze({
+  reload_start: 1,
+  reload_done: 1,
+  overdrive_ready: 1,
+  overdrive_start: 1,
+  evolution: 1,
+  fire_tornado: 1,
+  combo_milestone: 1,
+  reaction: 2,
+  telegraph: 1,
+  mission_claim: 1,
+  crate_open: 1,
+  equip: 1,
+});
+
+const HYPE_ALIAS = Object.freeze({
+  reload_start: 'reload_start',
+  gun_reload_start: 'reload_start',
+  reload: 'reload_start',
+  reload_done: 'reload_done',
+  gun_reload_done: 'reload_done',
+  reload_complete: 'reload_done',
+  overdrive_ready: 'overdrive_ready',
+  fever_ready: 'overdrive_ready',
+  overdrive_start: 'overdrive_start',
+  overdrive: 'overdrive_start',
+  fever_start: 'overdrive_start',
+  evolution: 'evolution',
+  skill_evolution: 'evolution',
+  awakening: 'evolution',
+  combo_unlock: 'evolution',
+  fire_tornado: 'fire_tornado',
+  fire_vortex: 'fire_tornado',
+  combo_milestone: 'combo_milestone',
+  kill_streak: 'combo_milestone',
+  multikill: 'combo_milestone',
+  reaction: 'reaction',
+  element_reaction: 'reaction',
+  elemental_reaction: 'reaction',
+  telegraph: 'telegraph',
+  boss_telegraph: 'telegraph',
+  attack_telegraph: 'telegraph',
+  mission_claim: 'mission_claim',
+  bounty_claim: 'mission_claim',
+  op_claim: 'mission_claim',
+  crate_open: 'crate_open',
+  supply_crate: 'crate_open',
+  chest_open: 'crate_open',
+  open_supply_crate: 'crate_open',
+  equip: 'equip',
+  equip_gear: 'equip',
+  auto_equip: 'equip',
+  socket_gem: 'equip',
+});
+
+const PROMOTED_UI_CUES = new Set(['mission_claim', 'crate_open', 'equip']);
+
+const RARITY_RANK = Object.freeze({
+  common: 0,
+  fine: 1,
+  rare: 2,
+  epic: 3,
+  legendary: 4,
+  mythic: 5,
+  supreme: 6,
+});
+
 const GAPS = Object.freeze({
   shot: 0.048,
   hit: 0.032,
@@ -115,19 +196,42 @@ const GAPS = Object.freeze({
   wall_immune: 0.12,
   bullet_split: 0.06,
   cryo_shatter: 0.08,
+  reload_start: 0.16,
+  reload_done: 0.16,
+  overdrive_ready: 0.45,
+  overdrive_start: 0.45,
+  evolution: 0.28,
+  fire_tornado: 0.3,
+  combo_milestone: 0.2,
+  reaction: 0.085,
+  telegraph: 0.22,
+  mission_claim: 0.14,
+  crate_open: 0.22,
+  equip: 0.07,
 });
 
 const PRIORITY = Object.freeze({
   victory: 0,
   defeat: 1,
+  overdrive_start: 1,
+  evolution: 2,
+  fire_tornado: 2,
+  overdrive_ready: 2,
+  crate_open: 2,
   elite_drop: 2,
   fence_surge: 2,
   orbital_beam: 2,
+  combo_milestone: 3,
+  reaction: 3,
+  mission_claim: 3,
   skill_cast: 3,
   wall_skill: 3,
   napalm_blast: 3,
   armored_car: 3,
   upgrade_tower: 3,
+  reload_done: 4,
+  telegraph: 4,
+  equip: 4,
   draft: 4,
   cryo_barrage: 4,
   em_strike: 4,
@@ -136,6 +240,7 @@ const PRIORITY = Object.freeze({
   wave_start: 5,
   wave_horde: 5,
   popup: 5,
+  reload_start: 6,
   fence_hit: 6,
   corpse_explode: 7,
   cryo_shatter: 7,
@@ -172,8 +277,8 @@ const N = Object.freeze({
   D2: 73.42, Eb2: 77.78, E2: 82.41, F2: 87.31, G2: 98.00, A2: 110.00, Bb2: 116.54, C3: 130.81, Cs3: 138.59,
   D3: 146.83, Eb3: 155.56, E3: 164.81, F3: 174.61, G3: 196.00, A3: 220.00, Bb3: 233.08, C4: 261.63, Cs4: 277.18,
   D4: 293.66, Eb4: 311.13, E4: 329.63, F4: 349.23, Fs4: 369.99, G4: 392.00, A4: 440.00, Bb4: 466.16, C5: 523.25, Cs5: 554.37,
-  D5: 587.33, Eb5: 622.25, E5: 659.25, F5: 698.46, Fs5: 739.99, G5: 783.99, A5: 880.00, Bb5: 932.33, C6: 1046.50, Cs6: 1108.73,
-  D6: 1174.66, Eb6: 1244.51, E6: 1318.51, F6: 1396.91, Fs6: 1479.98, G6: 1567.98, A6: 1760.00,
+  D5: 587.33, Eb5: 622.25, E5: 659.25, F5: 698.46, Fs5: 739.99, G5: 783.99, A5: 880.00, Bb5: 932.33, B5: 987.77, C6: 1046.50, Cs6: 1108.73,
+  D6: 1174.66, Eb6: 1244.51, E6: 1318.51, F6: 1396.91, Fs6: 1479.98, G6: 1567.98, A6: 1760.00, Bb6: 1864.66, C7: 2093.00, D7: 2349.32,
 });
 
 // Cycling neon pentatonic XP sparkle cascade (harmonizes cleanly with D-minor soundtrack)
@@ -557,6 +662,8 @@ export function createAudio(options) {
   let bgmTimer = null;
   let bgmStep = 0;
   let bgmNextTime = 0;
+  let bgmHypeUntil = 0;
+  let bgmHypeActive = false;
 
   const initialReduced = reducedFlag(options);
   if (initialReduced != null) profileReduced = initialReduced;
@@ -598,10 +705,30 @@ export function createAudio(options) {
     applyBgmMix();
   }
 
+  function boostBgmHype(seconds) {
+    if (!enabled || !context || context.state !== 'running') return;
+    let now = 0;
+    try { now = context.currentTime; } catch { return; }
+    if (!Number.isFinite(now)) return;
+    const until = now + Math.max(0.5, Math.min(8, seconds));
+    if (until > bgmHypeUntil) bgmHypeUntil = until;
+    if (musicMode === 'battle' || musicMode === 'boss') {
+      bgmHypeActive = true;
+      applyBgmMix();
+    }
+  }
+
   function applyBgmMix() {
     if (!bgmBus || !context) return;
     const active = enabled && context.state === 'running' && musicMode !== 'silent';
     const reduceMul = (profileReduced ? 0.72 : 1) * bgmVol;
+    let now = 0;
+    try { now = context.currentTime; } catch { now = 0; }
+    const hype = active
+      && (musicMode === 'battle' || musicMode === 'boss')
+      && Number.isFinite(now)
+      && now < bgmHypeUntil;
+    bgmHypeActive = hype;
     let targetGain = 0;
     let targetCutoff = 5600;
     if (active) {
@@ -611,12 +738,12 @@ export function createAudio(options) {
         targetCutoff = 4200;
       } else if (musicMode === 'battle') {
         // Driving dark-synthwave combat energy (open filter >= 4000 Hz)
-        targetGain = 0.62 * reduceMul;
-        targetCutoff = 5800;
+        targetGain = (hype ? 0.66 : 0.62) * reduceMul;
+        targetCutoff = hype ? 7800 : 5800;
       } else if (musicMode === 'boss') {
         // Heavy industrial Cyberpunk showdown (energy >= battle)
-        targetGain = 0.70 * reduceMul;
-        targetCutoff = 6800;
+        targetGain = (hype ? 0.74 : 0.70) * reduceMul;
+        targetCutoff = hype ? 8600 : 6800;
       } else if (musicMode === 'draft') {
         // Smooth underwater club-lounge focus duck (< 0.65× battle, < 1200 Hz)
         targetGain = 0.25 * reduceMul;
@@ -1153,19 +1280,13 @@ export function createAudio(options) {
     });
   }
 
-  function playHit(desc, delay) {
+  function playHit(desc, delay, armed) {
     const tint = Math.min(255, Math.max(110, pitchFor(desc) * 0.44));
     const body = wobble(tint, (desc.time || 0) + 0.17, 0.08);
-    if (desc.reaction === 'steam') {
-      safe(() => layers(
-        noise({ dur: 0.11, gain: 0.17, band: 3000, bandEnd: 1400, q: 1.3, kind: 'white', wet: 0.24, delay }),
-        tone({ freq: N.A5, dur: 0.075, type: 'sine', gain: 0.15, slide: 295, wet: 0.3, delay }),
-      ));
-    } else if (desc.reaction === 'catalyst') {
-      safe(() => layers(
-        tone({ freq: N.G5, dur: 0.07, type: 'triangle', gain: 0.16, slide: 410, wet: 0.3, delay }),
-        noise({ dur: 0.058, gain: 0.15, band: 2400, q: 1.2, kind: 'crackle', delay: delay + 0.01 }),
-      ));
+    if (desc.reaction && !(armed && armed.has('reaction'))) {
+      if (desc.reaction === 'steam' || desc.reaction === 'catalyst' || desc.reaction === 'shatter') {
+        playReactionCue({ reaction: desc.reaction }, delay);
+      }
     }
     if (desc.crit) {
       // Razor neon crystal double-chime + tight impact punch (zero square harshness)
@@ -1194,7 +1315,8 @@ export function createAudio(options) {
     let now = 0;
     try { if (context && Number.isFinite(context.currentTime)) now = context.currentTime; } catch { now = 0; }
     if (killStamp < 0 || now - killStamp > 1.6) killNoteIdx = 0;
-    const sparkle = KILL_SPARKLE[killNoteIdx % KILL_SPARKLE.length];
+    const streakStep = killNoteIdx;
+    const sparkle = KILL_SPARKLE[streakStep % KILL_SPARKLE.length];
     killNoteIdx += 1;
     killStamp = now;
 
@@ -1219,11 +1341,26 @@ export function createAudio(options) {
       ));
     }
 
+    // Subtle elemental kill texture (crisp shatter for ice, ember for fire, arc for electric)
+    const dt = desc.damageType || desc.behavior || '';
+    const isIce = dt === 'ice' || dt === 'frost';
+    const isElec = dt === 'electric' || dt === 'lightning';
+    const isFire = dt === 'fire';
+    const sparkleGain = Math.min(0.19, 0.13 + Math.min(streakStep, 6) * 0.01);
+
     // Crisp kinetic takedown pop + armor crunch + cycling neon XP sparkle (LAST osc for melodic telemetry!)
     return safe(() => layers(
       tone({ freq: wobble(258, desc.time), dur: 0.046, type: 'sine', gain: 0.2, slide: 300, attack: 0.002, delay }),
-      noise({ dur: 0.068, gain: 0.17, band: 960, bandEnd: 360, q: 0.75, kind: 'pink', delay }),
-      tone({ freq: sparkle, dur: 0.11, type: 'sine', gain: 0.12, attack: 0.003, wet: 0.38, delay: delay + 0.02 }),
+      noise({
+        dur: isIce ? 0.078 : 0.068,
+        gain: 0.17,
+        band: isIce ? 2800 : (isElec ? 3000 : (isFire ? 780 : 960)),
+        bandEnd: isIce ? 1400 : (isElec ? 1100 : (isFire ? 240 : 360)),
+        q: isIce || isElec ? 1.15 : 0.75,
+        kind: isIce || isElec ? 'crackle' : (isFire ? 'brown' : 'pink'),
+        delay,
+      }),
+      tone({ freq: sparkle, dur: 0.115, type: 'sine', gain: sparkleGain, attack: 0.003, wet: 0.4, delay: delay + 0.02 }),
     ));
   }
 
@@ -1688,6 +1825,352 @@ export function createAudio(options) {
     ));
   }
 
+  // -------------------------------------------------------------------------
+  // Wave-1 Hyper-Addictive Tactile Reload, Overdrive, Streak, Reaction & Meta SFX
+  // (100% non-square warm analog synthesis, polyphony-capped & reduced-motion safe)
+  // -------------------------------------------------------------------------
+
+  function rarityRankOf(input) {
+    let raw = input;
+    if (raw && typeof raw === 'object') {
+      raw = raw.rarity ?? raw.bestRarity ?? raw.itemRarity ?? raw.quality ?? raw.tier;
+    }
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      return Math.max(0, Math.min(6, Math.round(raw)));
+    }
+    if (typeof raw === 'string') {
+      const key = raw.trim().toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(RARITY_RANK, key)) return RARITY_RANK[key];
+    }
+    return RARITY_RANK.rare;
+  }
+
+  function playReloadStartCue(desc, delay = 0) {
+    // Tactile cyber-carbine mag release: crisp metallic catch click + subtle downward mechanical slide
+    return safe(() => layers(
+      noise({ dur: 0.022, gain: 0.14, band: 3400, bandEnd: 1800, q: 2.2, kind: 'crackle', attack: 0.001, delay }),
+      tone({ freq: 540, dur: 0.068, type: 'triangle', gain: 0.13, slide: -290, lpf: 1900, lpfEnd: 620, q: 1.4, attack: 0.002, delay: delay + 0.012 }),
+      tone({ freq: 210, dur: 0.052, type: 'sine', gain: 0.11, slide: -85, attack: 0.002, wet: 0.14, delay: delay + 0.022 }),
+    ));
+  }
+
+  function playReloadDoneCue(desc, delay = 0) {
+    // Snappy bolt-rack double-clack + bright ready harmonic ping (zero square waves!)
+    return safe(() => layers(
+      noise({ dur: 0.024, gain: 0.16, band: 2600, bandEnd: 1100, q: 1.8, kind: 'crackle', attack: 0.001, delay }),
+      tone({ freq: 290, dur: 0.036, type: 'triangle', gain: 0.15, slide: -135, lpf: 1450, attack: 0.0015, delay }),
+      noise({ dur: 0.028, gain: 0.19, band: 3100, bandEnd: 1350, q: 2.0, kind: 'crackle', attack: 0.001, drive: 0.22, delay: delay + 0.052 }),
+      tone({ freq: 195, dur: 0.042, type: 'sine', gain: 0.18, slide: -95, attack: 0.0015, drive: 0.25, delay: delay + 0.052 }),
+      tone({ freq: N.A5, dur: 0.11, type: 'sine', gain: 0.16, slide: 295, attack: 0.002, wet: 0.36, delay: delay + 0.078 }),
+    ));
+  }
+
+  function playOverdriveReadyCue(desc, delay = 0) {
+    // Shimmering high-tech capacitor-charged chime signaling Overdrive is primed
+    return safe(() => layers(
+      tone({ freq: N.D5, dur: 0.14, type: 'sine', gain: 0.14, slide: 587, attack: 0.015, wet: 0.34, delay }),
+      noise({ dur: 0.07, gain: 0.1, band: 2600, bandEnd: 5200, q: 1.8, kind: 'white', wet: 0.28, delay: delay + 0.04 }),
+      tone({ freq: N.A5, dur: 0.16, type: 'triangle', gain: 0.19, attack: 0.002, wet: 0.44, delay: delay + 0.075 }),
+      tone({ freq: N.D6, dur: 0.26, type: 'sine', gain: 0.22, attack: 0.002, wet: 0.54, delay: delay + 0.125 }),
+    ));
+  }
+
+  function playOverdriveStartCue(desc, delay = 0) {
+    // Jaw-dropping Cyberpunk sub-bass drop + rising detuned hypersaw swell + shockwave whoosh!
+    boostBgmHype(5.0);
+    return safe(() => layers(
+      tone({ freq: 118, dur: 0.46, type: 'sine', gain: 0.36, slide: -84, attack: 0.002, drive: 0.58, delay }),
+      noise({ dur: 0.38, gain: 0.28, band: 1650, bandEnd: 160, filterType: 'lowpass', kind: 'brown', wet: 0.36, drive: 0.38, delay }),
+      noise({ dur: 0.3, gain: 0.16, band: 900, bandEnd: 4200, q: 1.5, kind: 'pink', wet: 0.34, delay: delay + 0.02 }),
+      tone({ freq: detuneFreq(N.D3, -11), dur: 0.42, type: 'sawtooth', gain: 0.17, slide: N.D3, lpf: 620, lpfEnd: 3800, q: 2.2, attack: 0.025, wet: 0.4, drive: 0.36, delay: delay + 0.02 }),
+      tone({ freq: detuneFreq(N.D3, 11), dur: 0.42, type: 'sawtooth', gain: 0.17, slide: N.D3, lpf: 620, lpfEnd: 3800, q: 2.2, attack: 0.025, wet: 0.4, drive: 0.36, delay: delay + 0.022 }),
+      tone({ freq: N.A4, dur: 0.32, type: 'triangle', gain: 0.18, slide: N.A4, lpf: 3200, attack: 0.015, wet: 0.46, delay: delay + 0.06 }),
+      tone({ freq: N.D6, dur: 0.36, type: 'sine', gain: 0.22, attack: 0.004, wet: 0.56, delay: delay + 0.145 }),
+    ));
+  }
+
+  function playComboMilestoneCue(desc, delay = 0) {
+    // Escalating neon synth harmonic chord ascending in pitch across 10x -> 25x -> 50x -> 100x -> 150x+!
+    const rawCount = Number(desc?.count ?? desc?.combo ?? desc?.milestone ?? desc?.streak ?? 10);
+    const count = Number.isFinite(rawCount) && rawCount > 0 ? rawCount : 10;
+    const tier = count >= 150 ? 4 : (count >= 100 ? 3 : (count >= 50 ? 2 : (count >= 25 ? 1 : 0)));
+    if (tier >= 1) boostBgmHype(tier >= 3 ? 3.5 : 2.4);
+
+    const chords = [
+      [N.D5, N.F5, N.A5],                // 10x: crisp Dm lift
+      [N.F5, N.A5, N.C6],                // 25x: soaring Fmaj shimmer
+      [N.G5, N.B5, N.D6, N.G6],          // 50x: electric G-major rampage
+      [N.A5, N.Cs6, N.E6, N.A6],         // 100x: godlike A-major climax
+      [N.D6, N.Fs6, N.A6, N.D7],         // 150x+: transcendent D-major apex
+    ];
+    const beds = [0, N.F3, N.G3, N.A3, N.D4];
+    const notes = chords[tier];
+    const bed = beds[tier];
+
+    return safe(() => {
+      const results = [];
+      if (tier >= 3) {
+        results.push(tone({ freq: tier >= 4 ? 98 : 114, dur: 0.24, type: 'sine', gain: 0.25, slide: -64, attack: 0.002, drive: 0.4, delay }));
+      }
+      if (bed > 0) {
+        results.push(tone({
+          freq: bed,
+          dur: 0.28 + tier * 0.04,
+          type: 'sawtooth',
+          gain: 0.13 + tier * 0.012,
+          lpf: 1400 + tier * 360,
+          lpfEnd: 680 + tier * 140,
+          q: 1.4,
+          wet: 0.36,
+          drive: tier >= 2 ? 0.28 : 0.14,
+          delay,
+        }));
+      }
+      if (tier >= 2) {
+        results.push(noise({ dur: 0.13, gain: 0.11, band: 2200, bandEnd: 4600, q: 1.5, kind: 'white', wet: 0.32, delay }));
+      }
+      for (let i = 0; i < notes.length; i++) {
+        const isLast = i === notes.length - 1;
+        results.push(tone({
+          freq: notes[i],
+          dur: isLast ? 0.24 + tier * 0.04 : 0.12 + tier * 0.015,
+          type: isLast ? 'sine' : 'triangle',
+          gain: (isLast ? 0.22 : 0.18) + tier * 0.01,
+          attack: 0.0025,
+          wet: 0.36 + i * 0.05,
+          delay: delay + i * 0.044,
+        }));
+      }
+      return layers(...results);
+    });
+  }
+
+  function playEvolutionCue(desc, delay = 0) {
+    // Heroic triumphant Cyberpunk power-chord fanfare for Tier-3 Evolutions & Combo Awakenings
+    return safe(() => layers(
+      tone({ freq: 112, dur: 0.28, type: 'sine', gain: 0.28, slide: -64, attack: 0.002, drive: 0.44, delay }),
+      noise({ dur: 0.19, gain: 0.15, band: 1600, bandEnd: 4600, q: 1.5, kind: 'white', wet: 0.36, delay }),
+      tone({ freq: detuneFreq(N.D4, -8), dur: 0.44, type: 'sawtooth', gain: 0.16, lpf: 2200, lpfEnd: 980, q: 1.6, attack: 0.006, wet: 0.42, drive: 0.34, delay: delay + 0.02 }),
+      tone({ freq: detuneFreq(N.A4, 8), dur: 0.44, type: 'sawtooth', gain: 0.15, lpf: 2600, lpfEnd: 1150, q: 1.5, attack: 0.008, wet: 0.44, drive: 0.3, delay: delay + 0.025 }),
+      tone({ freq: N.Fs5, dur: 0.24, type: 'triangle', gain: 0.21, attack: 0.003, wet: 0.48, delay: delay + 0.065 }),
+      tone({ freq: N.D6, dur: 0.42, type: 'sine', gain: 0.26, attack: 0.003, wet: 0.58, delay: delay + 0.125 }),
+    ));
+  }
+
+  function playFireTornadoCue(desc, delay = 0) {
+    // Triumphant Cyberpunk power-chord fanfare fused with swirling vortex flame ignition roar
+    return safe(() => layers(
+      noise({ dur: 0.44, gain: 0.26, band: 340, bandEnd: 2400, q: 2.2, kind: 'pink', wet: 0.38, drive: 0.36, delay }),
+      noise({ dur: 0.28, gain: 0.16, band: 2600, bandEnd: 1100, q: 1.2, kind: 'crackle', wet: 0.28, delay: delay + 0.045 }),
+      tone({ freq: 128, dur: 0.34, type: 'sine', gain: 0.29, slide: -84, attack: 0.002, drive: 0.48, delay }),
+      tone({ freq: N.D4, dur: 0.4, type: 'sawtooth', gain: 0.17, lpf: 920, lpfEnd: 3100, q: 2.0, attack: 0.01, wet: 0.42, drive: 0.36, delay: delay + 0.03 }),
+      tone({ freq: N.A4, dur: 0.32, type: 'sawtooth', gain: 0.15, lpf: 2400, lpfEnd: 1100, attack: 0.006, wet: 0.44, delay: delay + 0.065 }),
+      tone({ freq: N.D6, dur: 0.34, type: 'triangle', gain: 0.21, attack: 0.004, wet: 0.54, delay: delay + 0.115 }),
+    ));
+  }
+
+  function playReactionCue(desc, delay = 0) {
+    const kind = typeof desc?.reaction === 'string' ? desc.reaction.trim().toLowerCase() : '';
+    return safe(() => {
+      if (kind === 'steam') {
+        // Thermal Shock (Fire + Frost): pressurized steam boiler thump + violent steam hiss + thermal sweep
+        return layers(
+          tone({ freq: 148, dur: 0.14, type: 'sine', gain: 0.25, slide: -92, attack: 0.002, drive: 0.36, delay }),
+          noise({ dur: 0.22, gain: 0.24, band: 3400, bandEnd: 1250, q: 1.4, kind: 'white', wet: 0.32, delay }),
+          tone({ freq: N.A5, dur: 0.11, type: 'sine', gain: 0.16, slide: 340, attack: 0.003, wet: 0.38, delay: delay + 0.015 }),
+        );
+      }
+      if (kind === 'catalyst') {
+        // Overload (Electric + Burn): sub-boom + crackling high-voltage arc zap + plasma whip
+        return layers(
+          tone({ freq: 136, dur: 0.19, type: 'sine', gain: 0.28, slide: -94, attack: 0.002, drive: 0.48, delay }),
+          noise({ dur: 0.14, gain: 0.24, band: 3200, bandEnd: 1100, q: 1.15, kind: 'crackle', wet: 0.28, drive: 0.3, delay }),
+          tone({ freq: N.E6, dur: 0.1, type: 'sawtooth', gain: 0.16, slide: -920, lpf: 3400, lpfEnd: 820, q: 1.6, wet: 0.3, delay }),
+          tone({ freq: N.A5, dur: 0.09, type: 'triangle', gain: 0.15, slide: 460, wet: 0.36, delay: delay + 0.032 }),
+        );
+      }
+      if (kind === 'shatter') {
+        // Cryo Shatter (Heavy/Explosive + Frozen): ice-fracture thud + shard burst + crystalline cascade
+        return layers(
+          tone({ freq: 162, dur: 0.11, type: 'sine', gain: 0.23, slide: -108, attack: 0.002, drive: 0.32, delay }),
+          noise({ dur: 0.16, gain: 0.22, band: 3800, bandEnd: 1900, q: 1.3, filterType: 'highpass', kind: 'crackle', wet: 0.34, delay }),
+          tone({ freq: N.D6, dur: 0.11, type: 'sine', gain: 0.18, attack: 0.002, wet: 0.44, delay }),
+          tone({ freq: N.Fs6, dur: 0.11, type: 'triangle', gain: 0.16, attack: 0.002, wet: 0.48, delay: delay + 0.024 }),
+          tone({ freq: N.A6, dur: 0.14, type: 'sine', gain: 0.15, attack: 0.002, wet: 0.52, delay: delay + 0.05 }),
+        );
+      }
+      return layers(
+        tone({ freq: 150, dur: 0.13, type: 'sine', gain: 0.22, slide: -85, attack: 0.002, drive: 0.32, delay }),
+        noise({ dur: 0.12, gain: 0.18, band: 2200, bandEnd: 900, q: 1.2, kind: 'pink', wet: 0.26, delay }),
+        tone({ freq: N.D6, dur: 0.1, type: 'triangle', gain: 0.16, slide: 220, wet: 0.36, delay: delay + 0.018 }),
+      );
+    });
+  }
+
+  function playTelegraphCue(desc, delay = 0) {
+    // Tense brief cyber-radar warning chirp before Boss charges, barrages, or burrower surfacing
+    const kind = typeof desc?.kind === 'string'
+      ? desc.kind.trim().toLowerCase()
+      : (typeof desc?.fieldKind === 'string' ? desc.fieldKind.trim().toLowerCase() : 'charge');
+    const isSurface = kind === 'surface';
+    const isBarrage = kind === 'barrage';
+    return safe(() => layers(
+      tone({
+        freq: isSurface ? 155 : (isBarrage ? N.A5 : N.G5),
+        dur: 0.055,
+        type: 'triangle',
+        gain: 0.16,
+        slide: isSurface ? 95 : 140,
+        lpf: 2800,
+        attack: 0.002,
+        wet: 0.3,
+        delay,
+      }),
+      tone({
+        freq: isSurface ? N.F5 : (isBarrage ? N.Eb6 : N.Bb5),
+        dur: 0.072,
+        type: 'sine',
+        gain: 0.18,
+        slide: isSurface ? -90 : 120,
+        attack: 0.002,
+        wet: 0.38,
+        delay: delay + 0.068,
+      }),
+      noise({
+        dur: 0.042,
+        gain: 0.095,
+        band: isSurface ? 520 : (isBarrage ? 3100 : 2800),
+        bandEnd: isSurface ? 180 : (isBarrage ? 4600 : 4200),
+        q: 2.0,
+        kind: isSurface ? 'brown' : 'white',
+        delay,
+      }),
+    ));
+  }
+
+  function playCrateOpenCue(desc, delay = 0) {
+    // Escalating suspense riser + sparkling rarity payoff chord scaling across common..supreme!
+    const rank = rarityRankOf(desc);
+    const riserFreq = 260 + rank * 58;
+    const riserSlide = 240 + rank * 125;
+    const riserDur = 0.14 + rank * 0.022;
+    const payoffAt = delay + riserDur - 0.015;
+
+    const payoffChords = [
+      [N.D5, N.A5],                              // 0 common
+      [N.D5, N.F5, N.A5],                        // 1 fine
+      [N.D5, N.G5, N.Bb5],                       // 2 rare
+      [N.F5, N.A5, N.C6, N.E6],                  // 3 epic
+      [N.D5, N.Fs5, N.A5, N.Fs6],                // 4 legendary
+      [N.A5, N.D6, N.Fs6, N.A6],                 // 5 mythic
+      [N.A5, N.Cs6, N.E6, N.A6, N.D7],           // 6 supreme
+    ];
+    const chord = payoffChords[rank] || payoffChords[2];
+
+    return safe(() => {
+      const results = [
+        // Suspense riser
+        tone({
+          freq: riserFreq,
+          dur: riserDur,
+          type: rank >= 4 ? 'sawtooth' : 'triangle',
+          gain: 0.13 + rank * 0.012,
+          slide: riserSlide,
+          lpf: 900 + rank * 220,
+          lpfEnd: 2600 + rank * 480,
+          q: 1.5,
+          attack: 0.015,
+          wet: 0.34,
+          delay,
+        }),
+      ];
+      if (rank >= 2) {
+        results.push(noise({
+          dur: riserDur,
+          gain: 0.08 + rank * 0.012,
+          band: 1100 + rank * 220,
+          bandEnd: 3400 + rank * 500,
+          q: 1.4,
+          kind: rank >= 5 ? 'white' : 'pink',
+          wet: 0.3,
+          delay,
+        }));
+      }
+      if (rank >= 4) {
+        results.push(tone({
+          freq: rank >= 6 ? 96 : (rank === 5 ? 104 : 112),
+          dur: 0.28 + (rank - 4) * 0.06,
+          type: 'sine',
+          gain: 0.24 + (rank - 4) * 0.03,
+          slide: -62,
+          attack: 0.002,
+          drive: 0.42,
+          delay: payoffAt,
+        }));
+      }
+      if (rank >= 5) {
+        results.push(tone({
+          freq: detuneFreq(N.D4, rank >= 6 ? -8 : 0),
+          dur: 0.38,
+          type: 'sawtooth',
+          gain: 0.15,
+          lpf: 2400,
+          lpfEnd: 960,
+          q: 1.5,
+          wet: 0.42,
+          drive: 0.3,
+          delay: payoffAt,
+        }));
+      }
+      if (rank >= 6) {
+        results.push(noise({
+          dur: 0.18,
+          gain: 0.13,
+          band: 4200,
+          bandEnd: 2600,
+          q: 1.3,
+          filterType: 'highpass',
+          kind: 'crackle',
+          wet: 0.44,
+          delay: payoffAt + 0.02,
+        }));
+      }
+      for (let i = 0; i < chord.length; i++) {
+        const isLast = i === chord.length - 1;
+        results.push(tone({
+          freq: chord[i],
+          dur: isLast ? 0.26 + rank * 0.035 : 0.14 + rank * 0.015,
+          type: isLast ? 'sine' : 'triangle',
+          gain: (isLast ? 0.22 : 0.18) + rank * 0.008,
+          attack: 0.0025,
+          wet: 0.38 + Math.min(0.2, i * 0.045),
+          delay: payoffAt + i * 0.042,
+        }));
+      }
+      return layers(...results);
+    });
+  }
+
+  function playMissionClaimCue(desc, delay = 0) {
+    // Crisp rewarding 3-note neon synth arpeggio + micro confirmation spark
+    return safe(() => layers(
+      noise({ dur: 0.02, gain: 0.09, band: 3400, q: 1.8, kind: 'crackle', attack: 0.001, delay }),
+      tone({ freq: N.D5, dur: 0.1, type: 'triangle', gain: 0.2, attack: 0.002, wet: 0.34, delay }),
+      tone({ freq: N.A5, dur: 0.12, type: 'triangle', gain: 0.22, attack: 0.002, wet: 0.4, delay: delay + 0.058 }),
+      tone({ freq: N.D6, dur: 0.24, type: 'sine', gain: 0.25, attack: 0.002, wet: 0.52, delay: delay + 0.118 }),
+    ));
+  }
+
+  function playEquipCue(desc, delay = 0) {
+    // Weighty metallic cyberware lock-in click + titanium seating thud + neural confirm ping
+    return safe(() => layers(
+      tone({ freq: 145, dur: 0.075, type: 'sine', gain: 0.25, slide: -87, attack: 0.0015, drive: 0.38, delay }),
+      noise({ dur: 0.028, gain: 0.18, band: 2800, bandEnd: 950, q: 1.9, kind: 'crackle', attack: 0.001, delay }),
+      tone({ freq: 420, dur: 0.042, type: 'triangle', gain: 0.17, slide: -210, lpf: 1950, attack: 0.0015, delay: delay + 0.036 }),
+      tone({ freq: N.A5, dur: 0.095, type: 'sine', gain: 0.15, slide: 180, attack: 0.002, wet: 0.32, delay: delay + 0.056 }),
+    ));
+  }
+
   // Direct UI SFX Helper Methods (safe when muted or before unlock)
   function canDirectSfx() {
     return alive && enabled === true && context && context.state === 'running' && master;
@@ -1740,6 +2223,70 @@ export function createAudio(options) {
       rolls >= 3 ? tone({ freq: N.A6, dur: 0.36, type: 'sine', gain: 0.2, wet: 0.56, delay: 0.245 }) : false,
       rolls >= 5 ? tone({ freq: N.D3, dur: 0.4, type: 'sawtooth', gain: 0.17, lpf: 980, wet: 0.36, delay: 0.185 }) : false,
     ));
+  }
+
+  function playReloadStart() {
+    if (!canDirectSfx()) return false;
+    return playReloadStartCue({}, 0);
+  }
+
+  function playReloadDone() {
+    if (!canDirectSfx()) return false;
+    return playReloadDoneCue({}, 0);
+  }
+
+  function playOverdriveReady() {
+    if (!canDirectSfx()) return false;
+    return playOverdriveReadyCue({}, 0);
+  }
+
+  function playOverdriveStart() {
+    if (!canDirectSfx()) return false;
+    return playOverdriveStartCue({}, 0);
+  }
+
+  function playComboMilestone(count = 10) {
+    if (!canDirectSfx()) return false;
+    const desc = typeof count === 'object' && count !== null ? count : { count };
+    return playComboMilestoneCue(desc, 0);
+  }
+
+  function playEvolution(desc) {
+    if (!canDirectSfx()) return false;
+    return playEvolutionCue(desc && typeof desc === 'object' ? desc : {}, 0);
+  }
+
+  function playFireTornado() {
+    if (!canDirectSfx()) return false;
+    return playFireTornadoCue({}, 0);
+  }
+
+  function playReaction(reaction = 'steam') {
+    if (!canDirectSfx()) return false;
+    const desc = typeof reaction === 'object' && reaction !== null ? reaction : { reaction };
+    return playReactionCue(desc, 0);
+  }
+
+  function playTelegraph(kind = 'charge') {
+    if (!canDirectSfx()) return false;
+    const desc = typeof kind === 'object' && kind !== null ? kind : { kind };
+    return playTelegraphCue(desc, 0);
+  }
+
+  function playCrateOpen(rarity = 'rare') {
+    if (!canDirectSfx()) return false;
+    const desc = typeof rarity === 'object' && rarity !== null ? rarity : { rarity };
+    return playCrateOpenCue(desc, 0);
+  }
+
+  function playMissionClaim() {
+    if (!canDirectSfx()) return false;
+    return playMissionClaimCue({}, 0);
+  }
+
+  function playEquip() {
+    if (!canDirectSfx()) return false;
+    return playEquipCue({}, 0);
   }
 
   // -------------------------------------------------------------------------
@@ -2217,6 +2764,10 @@ export function createAudio(options) {
     try { now = context.currentTime; }
     catch { return; }
     if (!Number.isFinite(now)) return;
+    if (bgmHypeActive && now >= bgmHypeUntil) {
+      bgmHypeActive = false;
+      applyBgmMix();
+    }
 
     const bpm = bgmTempoFor(musicMode);
     const stepDur = 60 / bpm / 4; // 16th-note duration
@@ -2254,6 +2805,118 @@ export function createAudio(options) {
   // -------------------------------------------------------------------------
   // Event Dispatch & Lifecycle
   // -------------------------------------------------------------------------
+
+  function normAudioName(value) {
+    if (typeof value !== 'string') return '';
+    return value.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  }
+
+  function readEventRarity(ev) {
+    const direct = ev.rarity ?? ev.bestRarity ?? ev.itemRarity ?? ev.quality;
+    if (direct != null) return direct;
+    const list = Array.isArray(ev.items) ? ev.items : (Array.isArray(ev.rewards) ? ev.rewards : null);
+    if (list && list.length) {
+      let bestRank = -1;
+      let bestVal = null;
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i];
+        if (!entry || typeof entry !== 'object') continue;
+        const r = entry.rarity ?? entry.quality;
+        if (r == null) continue;
+        const rk = rarityRankOf(r);
+        if (rk > bestRank) {
+          bestRank = rk;
+          bestVal = r;
+        }
+      }
+      if (bestVal != null) return bestVal;
+    }
+    return ev.tier;
+  }
+
+  function collectHypeEvents(list) {
+    const source = Array.isArray(list)
+      ? list
+      : (list && typeof list === 'object' ? [list] : null);
+    if (!source || !source.length) return { items: [], dropPlainUi: false };
+
+    const start = Math.max(0, source.length - 400);
+    const groups = new Map();
+    let promotedUi = 0;
+    let plainUi = 0;
+
+    for (let i = start; i < source.length; i++) {
+      let ev;
+      try { ev = source[i]; } catch { continue; }
+      if (!ev || typeof ev !== 'object' || Array.isArray(ev)) continue;
+
+      let rawType = '';
+      try {
+        if (typeof ev.type === 'string') rawType = ev.type;
+        else if (typeof ev.eventType === 'string') rawType = ev.eventType;
+        else if (typeof ev.event === 'string') rawType = ev.event;
+      } catch {
+        continue;
+      }
+      const norm = normAudioName(rawType);
+      if (!norm) continue;
+
+      let mapped = HYPE_ALIAS[norm] || '';
+      if (!mapped && (norm === 'ui' || norm === 'click' || norm === 'button')) {
+        let cueRaw = '';
+        try { cueRaw = ev.cue || ev.name || ev.tone || ''; } catch { cueRaw = ''; }
+        const cueNorm = normAudioName(cueRaw);
+        const promoted = HYPE_ALIAS[cueNorm] || '';
+        if (promoted && PROMOTED_UI_CUES.has(promoted)) {
+          mapped = promoted;
+          promotedUi += 1;
+        } else {
+          plainUi += 1;
+        }
+      }
+      if (!mapped || !Object.prototype.hasOwnProperty.call(HYPE_LIMITS, mapped)) continue;
+
+      let desc;
+      try {
+        const rawCount = ev.count ?? ev.combo ?? ev.milestone ?? ev.streak;
+        const parsedCount = Number(rawCount);
+        desc = {
+          type: mapped,
+          crit: false,
+          time: Number.isFinite(ev.time) ? ev.time : 0,
+          count: Number.isFinite(parsedCount) ? parsedCount : 0,
+          reaction: typeof ev.reaction === 'string' ? normAudioName(ev.reaction) : '',
+          kind: typeof ev.kind === 'string' ? normAudioName(ev.kind) : '',
+          rarity: mapped === 'crate_open' ? readEventRarity(ev) : undefined,
+          skillId: typeof ev.skillId === 'string' ? normAudioName(ev.skillId) : '',
+          cardId: typeof ev.cardId === 'string' ? normAudioName(ev.cardId) : '',
+        };
+      } catch {
+        continue;
+      }
+
+      let bucket = groups.get(mapped);
+      if (!bucket) {
+        bucket = [];
+        groups.set(mapped, bucket);
+      }
+      bucket.push(desc);
+    }
+
+    const items = [];
+    for (const [type, bucket] of groups) {
+      const cap = HYPE_LIMITS[type] || 1;
+      if (type === 'combo_milestone' && bucket.length > 1) {
+        bucket.sort((a, b) => (b.count || 0) - (a.count || 0));
+      } else if (type === 'crate_open' && bucket.length > 1) {
+        bucket.sort((a, b) => rarityRankOf(b) - rarityRankOf(a));
+      }
+      const limit = Math.min(bucket.length, cap);
+      for (let i = 0; i < limit; i++) items.push(bucket[i]);
+    }
+
+    return { items, dropPlainUi: promotedUi > 0 && plainUi === 0 };
+  }
 
   function motionKind(event) {
     if (!event || typeof event !== 'object' || Array.isArray(event)) return '';
@@ -2296,10 +2959,10 @@ export function createAudio(options) {
     }
   }
 
-  function dispatch(desc, delay) {
+  function dispatch(desc, delay, armed) {
     switch (desc.type) {
       case 'shot': return playShot(desc, delay);
-      case 'hit': return playHit(desc, delay);
+      case 'hit': return playHit(desc, delay, armed);
       case 'popup': return playPopup(desc, delay);
       case 'skill_cast': return playSkillCast(desc, delay);
       case 'kill': return playKill(desc, delay);
@@ -2327,6 +2990,18 @@ export function createAudio(options) {
       case 'wall_immune': return playWallImmune(delay);
       case 'bullet_split': return playBulletSplit(delay);
       case 'cryo_shatter': return playCryoShatter(delay);
+      case 'reload_start': return playReloadStartCue(desc, delay);
+      case 'reload_done': return playReloadDoneCue(desc, delay);
+      case 'overdrive_ready': return playOverdriveReadyCue(desc, delay);
+      case 'overdrive_start': return playOverdriveStartCue(desc, delay);
+      case 'evolution': return playEvolutionCue(desc, delay);
+      case 'fire_tornado': return playFireTornadoCue(desc, delay);
+      case 'combo_milestone': return playComboMilestoneCue(desc, delay);
+      case 'reaction': return playReactionCue(desc, delay);
+      case 'telegraph': return playTelegraphCue(desc, delay);
+      case 'mission_claim': return playMissionClaimCue(desc, delay);
+      case 'crate_open': return playCrateOpenCue(desc, delay);
+      case 'equip': return playEquipCue(desc, delay);
       default: return false;
     }
   }
@@ -2359,12 +3034,19 @@ export function createAudio(options) {
     catch { return; }
     if (!Number.isFinite(now)) return;
     reap(now);
-    const batch = collectFeedback(list, AUDIO_LIMITS);
+    const feedbackBatch = collectFeedback(list, AUDIO_LIMITS);
+    const hype = collectHypeEvents(list);
+    const batch = hype.dropPlainUi
+      ? feedbackBatch.filter((item) => item.type !== 'ui')
+      : feedbackBatch;
+    for (let i = 0; i < hype.items.length; i++) batch.push(hype.items[i]);
     batch.sort((a, b) => (PRIORITY[a.type] ?? 50) - (PRIORITY[b.type] ?? 50) || Number(b.crit) - Number(a.crit));
     const counts = new Map();
     const armed = new Set();
+    let shatterReactionPlayed = false;
     for (let i = 0; i < batch.length; i++) {
       const desc = batch[i];
+      if (desc.type === 'cryo_shatter' && shatterReactionPlayed) continue;
       const count = counts.get(desc.type) || 0;
       const bypass = desc.type === 'hit' && desc.crit;
       if (!bypass && !armed.has(desc.type)) {
@@ -2372,12 +3054,15 @@ export function createAudio(options) {
         const gap = GAPS[desc.type] ?? 0.04;
         if (previous != null && now - previous < gap) continue;
       }
-      const delay = (desc.type === 'shot' || desc.type === 'hit' || desc.type === 'kill') ? count * 0.008 : 0;
+      const delay = (desc.type === 'shot' || desc.type === 'hit' || desc.type === 'kill' || desc.type === 'reaction') ? count * 0.008 : 0;
       counts.set(desc.type, count + 1);
       let played = false;
-      try { played = dispatch(desc, delay); }
+      try { played = dispatch(desc, delay, armed); }
       catch { played = false; }
-      if (played) armed.add(desc.type);
+      if (played) {
+        armed.add(desc.type);
+        if (desc.type === 'reaction' && desc.reaction === 'shatter') shatterReactionPlayed = true;
+      }
     }
     for (const type of armed) lastAt.set(type, now);
     playMotion(list);
@@ -2400,6 +3085,8 @@ export function createAudio(options) {
     shotRun = 0;
     killStamp = -1;
     killNoteIdx = 0;
+    bgmHypeUntil = 0;
+    bgmHypeActive = false;
     const ctx = context;
     context = null;
     master = null;
@@ -2435,6 +3122,18 @@ export function createAudio(options) {
     playGemSynth,
     playRouletteTick,
     playRouletteJackpot,
+    playReloadStart,
+    playReloadDone,
+    playOverdriveReady,
+    playOverdriveStart,
+    playComboMilestone,
+    playEvolution,
+    playFireTornado,
+    playReaction,
+    playTelegraph,
+    playCrateOpen,
+    playMissionClaim,
+    playEquip,
     destroy,
   };
 }

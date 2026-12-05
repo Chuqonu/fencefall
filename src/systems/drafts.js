@@ -213,6 +213,21 @@ export function chooseDraft(state, index) {
     skillId: option.skillId,
     rank: res.rank,
   });
+  const isEvoOrCombo =
+    option.tier === 3
+    || option.kind === 'evolution'
+    || option.kind === 'combo'
+    || option.isEvolution === true
+    || option.isCombo === true;
+  if (isEvoOrCombo) {
+    emit(state, 'evolution', {
+      cardId: option.id,
+      skillId: option.skillId,
+      name: option.name,
+      kind: option.kind,
+      tier: option.tier,
+    });
+  }
   return ok({ cardId: option.id, skillId: option.skillId, rank: res.rank });
 }
 

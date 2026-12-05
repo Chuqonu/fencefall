@@ -959,7 +959,7 @@ export function createBloomPass(width = 360, height = 640) {
     // Composite bloom buffer onto main viewport using screen blend (filmic highlight roll-off)
     targetCtx.save();
     targetCtx.imageSmoothingEnabled = true;
-    if ('imageSmoothingQuality' in targetCtx) targetCtx.imageSmoothingQuality = 'high';
+    if ('imageSmoothingQuality' in targetCtx) targetCtx.imageSmoothingQuality = 'low';
     if ('globalCompositeOperation' in targetCtx) {
       targetCtx.globalCompositeOperation = 'screen';
     }

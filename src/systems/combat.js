@@ -16,6 +16,7 @@
 import {
   ARENA,
   DAMAGE_TYPES,
+  HERO_POS,
   TARGET_MODES,
   clamp,
   emit,
@@ -31,10 +32,12 @@ import {
   getDamageTakenFactor,
   hasAnyDebuff,
   isBurning,
+  isFrostbitten,
   isFrozen,
   isIncapacitated,
 } from './status.js';
 import {
+  applyKnockback,
   spawnScaledMinion,
   teleportEnemyToSpawn,
 } from './movement.js';
@@ -172,6 +175,69 @@ function computeStageXpScale(state) {
   return scale;
 }
 
+const COMBO_MILESTONES = new Set([10, 25, 50, 100, 150, 200]);
+
+function ensureOverdriveState(state) {
+  if (!state.overdrive || typeof state.overdrive !== 'object') {
+    state.overdrive = { charge: 0, maxCharge: 100, activeTimer: 0, duration: 5, uses: 0 };
+  }
+  return state.overdrive;
+}
+
+function ensureComboState(state) {
+  if (!state.combo || typeof state.combo !== 'object') {
+    state.combo = { count: 0, timer: 0, best: 0 };
+  }
+  return state.combo;
+}
+
+/**
+ * Player-triggered Fever Overdrive burst (NEVER auto-fires in headless simulate()).
+ * Refills magazine, pushes back near-wall ground threats, and grants 5s of +45% fire rate
+ * and 1.25x active skill cooldown haste.
+ */
+export function triggerOverdrive(state) {
+  if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused) {
+    return { ok: false, reason: 'not_ready' };
+  }
+  const od = ensureOverdriveState(state);
+  const maxCharge = Number.isFinite(od.maxCharge) && od.maxCharge > 0 ? od.maxCharge : 100;
+  if ((od.activeTimer || 0) > 0) {
+    return { ok: false, reason: 'already_active' };
+  }
+  if ((od.charge || 0) < maxCharge) {
+    return { ok: false, reason: 'not_ready' };
+  }
+
+  const duration = Number.isFinite(od.duration) && od.duration > 0 ? od.duration : 5;
+  od.activeTimer = duration;
+  od.charge = 0;
+  od.uses = (od.uses || 0) + 1;
+  if (state.stats) {
+    state.stats.overdriveUses = (state.stats.overdriveUses || 0) + 1;
+  }
+
+  const gun = ensureGunState(state);
+  const gunStats = syncGunState(state);
+  gun.mag = gunStats?.maxMag || gun.maxMag || 30;
+  gun.reloadTimer = 0;
+  gun.idleTimer = 0;
+
+  for (const enemy of state.enemies || []) {
+    if (!isLivingEnemy(enemy) || enemy.burrowed || enemy.layer === 'air') continue;
+    if (enemy.y >= ARENA.fenceY - 150) {
+      applyKnockback(enemy, 42);
+    }
+  }
+
+  emit(state, 'overdrive_start', {
+    x: HERO_POS.x,
+    y: ARENA.fenceY,
+    duration,
+  });
+  return { ok: true, duration, uses: od.uses };
+}
+
 /**
  * Sets targeting mode for the center gunner.
  */
@@ -185,6 +251,7 @@ export function setTargeting(state, indexOrMode, maybeMode) {
       slot.unit.targeting = mode;
     }
   }
+  emit(state, 'targeting_change', { targeting: mode, mode });
   return { ok: true, mode };
 }
 
@@ -381,6 +448,44 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
   let finalDmg = rawDmg * critMult * Math.max(0.2, situationalMult) * resistMult * vulnMult;
   let isPercentHp = Boolean(options.isPercentHp);
 
+  // 8b. Cross-Elemental Reactions (strictly gated on usePipeline && !noReactions && non-DoT!)
+  let reactionType = '';
+  let reactionBonus = 0;
+  let reactionSplashRadius = 0;
+  let reactionSplashDmg = 0;
+  let reactionSplashType = damageType;
+  if (options.usePipeline === true && !options.noReactions && !isDot && !trueDamage && finalDmg > 0) {
+    const hasFreeze = isFrozen(enemy);
+    const hasFrost = hasFreeze || isFrostbitten(enemy);
+    const hasBurn = isBurning(enemy);
+    const tags = Array.isArray(options.tags) ? options.tags : [];
+    const isExplosiveOrHeavy =
+      skillId === 'armored_car' || tags.includes('explosive') || tags.includes('heavy');
+
+    if (damageType === 'fire' && hasFrost) {
+      // Thermal Shock (Steam): Fire hits Freeze/Frostbite -> +35% burst + AoE steam pulse (radius 48)
+      reactionType = 'steam';
+      reactionBonus = finalDmg * 0.35;
+      finalDmg += reactionBonus;
+      reactionSplashRadius = 48;
+      reactionSplashDmg = Math.max(1, reactionBonus);
+      reactionSplashType = 'fire';
+    } else if (damageType === 'electric' && hasBurn) {
+      // Overload / Catalyst: Electric hits Burn -> +30% splash shockwave (radius 56) + 0.35s stun
+      reactionType = 'catalyst';
+      reactionBonus = finalDmg * 0.30;
+      finalDmg += reactionBonus;
+      reactionSplashRadius = 56;
+      reactionSplashDmg = Math.max(1, reactionBonus);
+      reactionSplashType = 'electric';
+    } else if (damageType === 'physical' && isExplosiveOrHeavy && hasFreeze) {
+      // Cryo Shatter: Explosive/Heavy/Car Physical hits Frozen -> +35% shatter burst
+      reactionType = 'shatter';
+      reactionBonus = finalDmg * 0.35;
+      finalDmg += reactionBonus;
+    }
+  }
+
   // 9. Capped %HP Procs (暴百 Crit Max-HP / 头百 Hit Max-HP)
   if (allowProcs && !trueDamage && finalDmg > 0) {
     if (isCrit && (meta.critMaxHpPct || 0) > 0) {
@@ -426,12 +531,16 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
   const applied = Math.max(1, Math.min(enemy.hp, finalDmg));
   enemy.hp = Math.max(0, enemy.hp - applied);
   enemy.flashTimer = 0.08;
+  enemy.lastDamageType = damageType;
+  enemy.lastSkillId = skillId;
 
   recordSkillDamage(state, skillId, applied);
 
-  emit(state, 'hit', {
-    x: enemy.x,
-    y: enemy.y - (enemy.radius || 12) * 0.4,
+  const hitX = enemy.x;
+  const hitY = enemy.y;
+  const hitPayload = {
+    x: hitX,
+    y: hitY - (enemy.radius || 12) * 0.4,
     amount: Math.round(applied),
     damageType,
     isCrit,
@@ -439,7 +548,52 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
     isResist: !trueDamage && resistMult < 0.95 && resistMult > 0,
     isPercentHp: isPercentHp || triggeredInstakill,
     skillId,
-  });
+  };
+  if (reactionType) hitPayload.reaction = reactionType;
+  emit(state, 'hit', hitPayload);
+
+  // Resolve elemental reaction secondary effects & events
+  if (reactionType) {
+    if (state.stats) state.stats.reactions = (state.stats.reactions || 0) + 1;
+    emit(state, 'reaction', {
+      reaction: reactionType,
+      x: hitX,
+      y: hitY,
+      damage: Math.round(reactionBonus),
+      skillId,
+      damageType,
+    });
+    if (reactionType === 'shatter') {
+      emit(state, 'cryo_shatter', {
+        x: hitX,
+        y: hitY,
+        radius: 48,
+        enemyId: enemy.id,
+      });
+    }
+    if (reactionType === 'catalyst' && enemy.hp > 0) {
+      applyStatus(state, enemy, {
+        type: 'stun',
+        duration: 0.35,
+        skillId,
+      });
+    }
+    if (reactionSplashRadius > 0 && reactionSplashDmg > 0) {
+      for (const near of [...(state.enemies || [])]) {
+        if (!isTargetableEnemy(near, true) || near.id === enemy.id) continue;
+        if (Math.hypot(near.x - hitX, near.y - hitY) <= reactionSplashRadius + (near.radius || 12)) {
+          damageEnemy(state, near, reactionSplashDmg, {
+            damageType: reactionSplashType,
+            skillId,
+            hitsAir: true,
+            noCrit: true,
+            allowProcs: false,
+            noReactions: true,
+          });
+        }
+      }
+    }
+  }
 
   // 11. On-Hit Reactions & Non-Boss Teleport Gem (if enemy survived)
   if (enemy.hp > 0 && !isDot) {
@@ -472,16 +626,19 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
     }
   }
 
-  if (enemy.hp <= 0) {
-    killEnemy(state, enemy, skillId);
+  if (enemy.hp <= 0 && !enemy.dead) {
+    killEnemy(state, enemy, skillId, {
+      damageType,
+      element: options.element || damageType,
+    });
   }
 
   return applied;
 }
 
 /**
- * Handles enemy death: XP grant, splitter spawn, volatile blast, wall heal gems,
- * Burning Death Blast combo, and Elite Kill Supply Crate Roulette!
+ * Handles enemy death: XP grant, Kill-Streak Combo, Overdrive charge, splitter spawn,
+ * volatile blast, wall heal gems, Burning Death Blast combo, and Elite Kill Supply Crate Roulette!
  */
 export function killEnemy(state, enemy, sourceSkillId = null, _options = {}) {
   if (!state || !enemy || enemy.dead) return;
@@ -489,17 +646,64 @@ export function killEnemy(state, enemy, sourceSkillId = null, _options = {}) {
   enemy.dead = true;
   enemy.hp = 0;
 
+  const killOpts = (sourceSkillId && typeof sourceSkillId === 'object')
+    ? { ...sourceSkillId, ...(_options && typeof _options === 'object' ? _options : {}) }
+    : (_options && typeof _options === 'object' ? _options : {});
+  const resolvedSkillId = typeof sourceSkillId === 'string' && sourceSkillId
+    ? sourceSkillId
+    : (typeof killOpts.skillId === 'string' && killOpts.skillId ? killOpts.skillId : (enemy.lastSkillId || null));
+  const resolvedDamageType = typeof killOpts.damageType === 'string' && killOpts.damageType
+    ? killOpts.damageType
+    : (typeof killOpts.element === 'string' && killOpts.element ? killOpts.element : (enemy.lastDamageType || 'physical'));
+  const resolvedElement = typeof killOpts.element === 'string' && killOpts.element
+    ? killOpts.element
+    : resolvedDamageType;
+
   state.kills = (state.kills || 0) + 1;
   if (enemy.isElite) state.eliteKills = (state.eliteKills || 0) + 1;
   if (enemy.isBoss) state.bossKills = (state.bossKills || 0) + 1;
+
+  // Kill-Streak Combo tracking & milestone cues
+  const combo = ensureComboState(state);
+  combo.count = (combo.count || 0) + 1;
+  combo.timer = 3.8;
+  if (combo.count > (combo.best || 0)) combo.best = combo.count;
+  if (state.stats) {
+    state.stats.maxCombo = Math.max(state.stats.maxCombo || 0, combo.count);
+  }
+  if (COMBO_MILESTONES.has(combo.count)) {
+    emit(state, 'combo_milestone', {
+      combo: combo.count,
+      count: combo.count,
+      x: enemy.x,
+      y: enemy.y,
+    });
+  }
+
+  // Fever Overdrive charging (only while not active)
+  const od = ensureOverdriveState(state);
+  const maxCharge = Number.isFinite(od.maxCharge) && od.maxCharge > 0 ? od.maxCharge : 100;
+  if ((od.activeTimer || 0) <= 0) {
+    const prevCharge = Number(od.charge) || 0;
+    const gain = enemy.isBoss ? 35 : enemy.isElite ? 16 : 4;
+    od.charge = Math.min(maxCharge, prevCharge + gain);
+    if (prevCharge < maxCharge && od.charge >= maxCharge) {
+      emit(state, 'overdrive_ready', {
+        x: HERO_POS.x,
+        y: ARENA.fenceY,
+        charge: od.charge,
+      });
+    }
+  }
 
   // Scaled XP pacing so Waves 1-3 give ~3 fast early picks and Wave 20 hits Run Lv.18-20
   const xpScale = computeStageXpScale(state);
   const wCur = state.wave?.current || 1;
   const waveXpPace = wCur <= 4 ? 0.88 : wCur <= 10 ? 0.98 : 1.08;
   const rawXp = Math.max(0, Number(enemy.xp) || 0);
-  if (rawXp > 0) {
-    state.xp = (state.xp || 0) + rawXp * xpScale * waveXpPace;
+  const xpGain = rawXp > 0 ? rawXp * xpScale * waveXpPace : 0;
+  if (xpGain > 0) {
+    state.xp = (state.xp || 0) + xpGain;
   }
 
   emit(state, 'enemy_kill', {
@@ -508,6 +712,11 @@ export function killEnemy(state, enemy, sourceSkillId = null, _options = {}) {
     kind: enemy.kind,
     isElite: Boolean(enemy.isElite),
     isBoss: Boolean(enemy.isBoss),
+    damageType: resolvedDamageType,
+    element: resolvedElement,
+    skillId: resolvedSkillId,
+    xp: xpGain > 0 ? Math.round(xpGain) : 0,
+    combo: combo.count,
   });
 
   const def = ENEMIES[enemy.kind];
@@ -577,7 +786,7 @@ export function killEnemy(state, enemy, sourceSkillId = null, _options = {}) {
 
   // Notify skill hooks (e.g. Fuel Bomb + Thermobaric Burning Death Blast combo)
   if (skillHooks.onEnemyKilled) {
-    skillHooks.onEnemyKilled(state, enemy, sourceSkillId, wasBurning);
+    skillHooks.onEnemyKilled(state, enemy, resolvedSkillId, wasBurning);
   }
 }
 
@@ -592,6 +801,7 @@ export function applyWallDamage(state, rawDamage, attacker = null, opts = {}) {
   const hitX = Number.isFinite(opts.hitX) ? opts.hitX : (attacker?.x ?? ARENA.heroX);
   const isRanged = Boolean(opts.isRanged);
   const isMelee = Boolean(opts.isMelee);
+  const wallRatio = () => (state.fence.maxHp > 0 ? clamp(state.fence.hp / state.fence.maxHp, 0, 1) : 0);
 
   // 1. Ballistic Deflector (Bastion Lv.15): 20% chance to reflect ranged shots back at attacker!
   if (isRanged && wallSkills.includes('deflect_ranged') && random(state) < 0.20) {
@@ -600,6 +810,7 @@ export function applyWallDamage(state, rawDamage, attacker = null, opts = {}) {
       x: hitX,
       y: ARENA.fenceY,
       amount: 0,
+      ratio: wallRatio(),
       blockedByImmunity: false,
       blockedByShield: false,
       deflected: true,
@@ -623,6 +834,7 @@ export function applyWallDamage(state, rawDamage, attacker = null, opts = {}) {
       x: hitX,
       y: ARENA.fenceY,
       amount: 0,
+      ratio: wallRatio(),
       blockedByImmunity: false,
       blockedByShield: true,
       deflected: false,
@@ -649,6 +861,7 @@ export function applyWallDamage(state, rawDamage, attacker = null, opts = {}) {
       x: hitX,
       y: ARENA.fenceY,
       amount: 0,
+      ratio: wallRatio(),
       blockedByImmunity: true,
       blockedByShield: false,
       deflected: false,
@@ -697,6 +910,7 @@ export function applyWallDamage(state, rawDamage, attacker = null, opts = {}) {
     x: hitX,
     y: ARENA.fenceY,
     amount: finalDmg,
+    ratio: wallRatio(),
     blockedByImmunity: false,
     blockedByShield: false,
     deflected: false,
@@ -721,6 +935,7 @@ function fireGunVolleyRow(state, gunStats, angle) {
   const perpY = cos;
   const muzzleX = ARENA.heroX + cos * 14;
   const muzzleY = ARENA.heroY + sin * 14;
+  const manualAimCrit = state.manualAim?.active === true ? 0.15 : 0;
 
   // Parallel volley spacing + subtle fan cone:
   // Hits a lone Boss (r=26-32) with ALL parallel bullets while fanning cleanly across hordes!
@@ -753,7 +968,7 @@ function fireGunVolleyRow(state, gunStats, angle) {
       evolved: gunStats.element !== 'physical' || gunStats.splitCount >= 4 || gunStats.explosive,
       coeff: gunStats.baseCoeff,
       inRunTotalMult: gunStats.inRunTotalMult,
-      critChanceAdd: gunStats.critChanceAdd,
+      critChanceAdd: (gunStats.critChanceAdd || 0) + manualAimCrit,
       critDmgAdd: gunStats.critDmgAdd,
       splitCount: gunStats.splitCount,
       splitDmgRatio: gunStats.splitDmgRatio,
@@ -792,8 +1007,8 @@ function resolveHeroAimAngle(state) {
     };
   }
   const mode = state.hero?.targeting || 'foremost';
-  // Target enemies across the visible arena (y = 24..536) so hordes enter cleanly before engagement
-  const target = selectTarget(state, { x: ARENA.heroX, y: ARENA.heroY }, 620, mode, { hitsAir: true, minY: 24 });
+  // Target enemies as soon as they cross the top edge (y >= 0) for instant-hook Stage 1 pacing
+  const target = selectTarget(state, { x: ARENA.heroX, y: ARENA.heroY }, 620, mode, { hitsAir: true, minY: 0 });
   if (!target) return { hasTarget: false, angle: state.hero?.angle ?? -Math.PI / 2 };
   return {
     hasTarget: true,
@@ -814,6 +1029,11 @@ function updateHeroGun(state, dt) {
       gun.mag = gunStats.maxMag;
       gun.burstQueue = 0;
       gun.burstTimer = 0;
+      emit(state, 'reload_done', {
+        mag: gun.mag,
+        x: HERO_POS.x,
+        y: HERO_POS.y,
+      });
     }
     return;
   }
@@ -823,20 +1043,21 @@ function updateHeroGun(state, dt) {
     state.hero.angle = aim.angle;
   }
 
-  // Drain queued sequential 连发 burst rows (each burst row consumes 1 ammo from magazine!)
+  // Drain queued sequential 连发 burst rows (extra burst rows consume 0 extra mag rounds — 1 round per cycle)
   if ((gun.burstQueue || 0) > 0) {
     gun.burstTimer = Math.max(0, (gun.burstTimer || 0) - dt);
     if (gun.burstTimer <= 0) {
-      if (gun.mag > 0) {
-        const fireAngle = aim.hasTarget ? aim.angle : (state.hero?.angle ?? -Math.PI / 2);
-        fireGunVolleyRow(state, gunStats, fireAngle);
-        gun.mag = Math.max(0, gun.mag - 1);
-      }
+      const fireAngle = aim.hasTarget ? aim.angle : (state.hero?.angle ?? -Math.PI / 2);
+      fireGunVolleyRow(state, gunStats, fireAngle);
       gun.burstQueue -= 1;
       gun.burstTimer = gun.burstQueue > 0 ? 0.085 : 0;
-      if (gun.mag <= 0) {
-        gun.burstQueue = 0;
+      if (gun.burstQueue <= 0 && gun.mag <= 0) {
         gun.reloadTimer = gunStats.reloadTime;
+        emit(state, 'reload_start', {
+          duration: gunStats.reloadTime,
+          x: HERO_POS.x,
+          y: HERO_POS.y,
+        });
         return;
       }
     }
@@ -863,17 +1084,23 @@ function updateHeroGun(state, dt) {
     fireGunVolleyRow(state, gunStats, aim.angle);
     gun.mag = Math.max(0, gun.mag - 1);
     const extraBursts = Math.max(0, gunStats.burstCount - 1);
+    const baseInterval = (state.overdrive?.activeTimer || 0) > 0
+      ? Math.max(MIN_ATTACK_INTERVAL, gunStats.fireInterval / 1.45)
+      : gunStats.fireInterval;
     // Next shot cycle begins after fireInterval + burst sequence duration
-    gun.fireTimer = gunStats.fireInterval + extraBursts * 0.085;
+    gun.fireTimer = baseInterval + extraBursts * 0.085;
 
-    if (extraBursts > 0 && gun.mag > 0) {
-      gun.burstQueue = Math.min(extraBursts, gun.mag);
+    if (extraBursts > 0) {
+      gun.burstQueue = extraBursts;
       gun.burstTimer = 0.085;
-    }
-
-    if (gun.mag <= 0) {
+    } else if (gun.mag <= 0) {
       gun.burstQueue = 0;
       gun.reloadTimer = gunStats.reloadTime;
+      emit(state, 'reload_start', {
+        duration: gunStats.reloadTime,
+        x: HERO_POS.x,
+        y: HERO_POS.y,
+      });
     }
   }
 }
@@ -921,6 +1148,7 @@ function triggerGunExplosion(state, proj, hitEnemy, hitX, hitY) {
         isBallistic: false,
         hitsAir: true,
         skillId: 'gun',
+        tags: ['explosive'],
         critChanceAdd: proj.critChanceAdd || 0,
         critDmgAdd: proj.critDmgAdd || 0,
       });
@@ -935,6 +1163,12 @@ function spawnGunSplitBullets(state, proj, hitEnemy, hitX, hitY) {
     ? [proj.angle - 0.62, proj.angle + 0.62, proj.angle - 1.85, proj.angle + 1.85]
     : [proj.angle - 0.72, proj.angle + 0.72];
   const subCoeff = (proj.coeff || 0.28) * (proj.splitDmgRatio || 0.50);
+
+  emit(state, 'bullet_split', {
+    x: hitX,
+    y: hitY,
+    element: proj.element || proj.damageType || 'physical',
+  });
 
   for (const a of angles) {
     addProjectile(state, {
@@ -971,6 +1205,12 @@ function spawnGunSplitBullets(state, proj, hitEnemy, hitX, hitY) {
 function spawnGunCryoShards(state, proj, hitEnemy, hitX, hitY) {
   const count = proj.cryoShardCount || 4;
   const shardCoeff = (proj.coeff || 0.28) * (proj.cryoShardDmgRatio || 0.55);
+  emit(state, 'cryo_shatter', {
+    x: hitX,
+    y: hitY,
+    radius: 44,
+    enemyId: hitEnemy?.id || null,
+  });
   for (let i = 0; i < count; i += 1) {
     const a = (Math.PI * 2 * i) / count + 0.4;
     addProjectile(state, {
@@ -1234,8 +1474,31 @@ function updateEnemyAttacks(state, dt) {
 
     enemy.attackTimer = (enemy.attackTimer ?? 0.3) - dt;
     enemy.attackCooldown = Math.max(0, enemy.attackTimer);
-    if (enemy.attackTimer > 0) continue;
-    enemy.attackTimer = enemy.attackInterval || 1.2;
+    if (enemy.attackTimer > 0) {
+      if (
+        (enemy.kind === 'boss_abyssal' || enemy.kind === 'boss_chaos_maker')
+        && enemy.attackTimer <= 0.65
+        && !enemy.barrageTelegraphSent
+      ) {
+        enemy.barrageTelegraphSent = true;
+        enemy.telegraphTimer = Math.max(enemy.telegraphTimer || 0, enemy.attackTimer);
+        emit(state, 'telegraph', {
+          kind: 'barrage',
+          x: enemy.x,
+          y: enemy.y,
+          targetX: enemy.x,
+          targetY: ARENA.fenceY,
+          radius: Math.max(32, (enemy.radius || 28) + 8),
+          duration: Math.max(0.25, enemy.attackTimer),
+          bossId: enemy.kind,
+        });
+      }
+      continue;
+    }
+    enemy.barrageTelegraphSent = false;
+    const baseInterval = enemy.attackInterval || 1.2;
+    const enragedCdMult = (enemy.isBoss && enemy.enraged && enemy.kind !== 'boss_corpse_ball') ? 0.8 : 1.0;
+    enemy.attackTimer = baseInterval * enragedCdMult;
     enemy.attackCooldown = enemy.attackTimer;
 
     const def = ENEMIES[enemy.kind] || ENEMIES.walker;
@@ -1317,6 +1580,17 @@ export function superweaponCooldown(id, _rank = 1, cdr = 0) {
 export function updateCombat(state, dt) {
   if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused) return;
   if (!(dt > 0)) return;
+
+  // Tick Kill-Streak Combo decay & Fever Overdrive active timer
+  if (state.combo && state.combo.timer > 0) {
+    state.combo.timer = Math.max(0, state.combo.timer - dt);
+    if (state.combo.timer <= 0) {
+      state.combo.count = 0;
+    }
+  }
+  if (state.overdrive && state.overdrive.activeTimer > 0) {
+    state.overdrive.activeTimer = Math.max(0, state.overdrive.activeTimer - dt);
+  }
 
   // Process pending wave clears (waveHealPct + repair_drone)
   const waveSys = state.systems?.waves;

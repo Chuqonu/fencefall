@@ -245,6 +245,10 @@ export function spawnEnemy(state, kind, overrides = {}) {
     summonsSpawned: 0,
     gustTimer: def.special?.gustChargeInterval || 0,
     gustActiveTimer: 0,
+    telegraphTimer: 0,
+    gustTelegraphSent: false,
+    barrageTelegraphSent: false,
+    surfaceTelegraphSent: false,
     freezeHealIcd: 0,
     statusImmune,
     statusResist,
@@ -388,6 +392,7 @@ export function updateMovement(state, dt) {
     // 1. Decay visual/internal timers
     if (enemy.flashTimer > 0) enemy.flashTimer = Math.max(0, enemy.flashTimer - dt);
     if (enemy.invulnTimer > 0) enemy.invulnTimer = Math.max(0, enemy.invulnTimer - dt);
+    if (enemy.telegraphTimer > 0) enemy.telegraphTimer = Math.max(0, enemy.telegraphTimer - dt);
     if (enemy.freezeHealIcd > 0) enemy.freezeHealIcd = Math.max(0, enemy.freezeHealIcd - dt);
     if (enemy.summonCooldown > 0) enemy.summonCooldown = Math.max(0, enemy.summonCooldown - dt);
 
@@ -409,22 +414,47 @@ export function updateMovement(state, dt) {
       }
     }
 
-    // 3. Corpse Ball Boss 50% HP enrage
-    if (enemy.kind === 'boss_corpse_ball' && special && !enemy.enraged && enemy.hp / enemy.maxHp <= special.enrageThreshold) {
-      enemy.enraged = true;
-      emit(state, 'boss_enrage', { bossId: enemy.kind });
-      emit(state, 'popup', { x: enemy.x, y: enemy.y - enemy.radius, tag: 'enrage' });
+    // 3. Boss 50%-HP Phase-2 Enrage across all 11 Bosses
+    //    (boss_corpse_ball keeps exact catalog 0.5 / 1.25x; other 10 bosses gain +18% speed & -20% attack cooldown)
+    if (enemy.isBoss && !enemy.enraged && enemy.maxHp > 0) {
+      const enrageThreshold = Number.isFinite(special?.enrageThreshold) ? special.enrageThreshold : 0.5;
+      if (enemy.hp / enemy.maxHp <= enrageThreshold) {
+        enemy.enraged = true;
+        enemy.enrageTriggered = true;
+        emit(state, 'boss_enrage', {
+          bossId: enemy.kind,
+          kind: enemy.kind,
+          x: enemy.x,
+          y: enemy.y,
+        });
+        emit(state, 'popup', { x: enemy.x, y: enemy.y - enemy.radius, tag: 'enrage' });
+      }
     }
 
-    // 4. Storm Vanguard periodic gust charge
+    // 4. Storm Vanguard periodic gust charge + brief telegraph windup
     if (enemy.kind === 'boss_storm_vanguard' && special && !isIncapacitated(enemy)) {
       if (enemy.gustActiveTimer > 0) {
         enemy.gustActiveTimer = Math.max(0, enemy.gustActiveTimer - dt);
       } else {
         enemy.gustTimer = (enemy.gustTimer || special.gustChargeInterval) - dt;
+        if (enemy.gustTimer > 0 && enemy.gustTimer <= 0.7 && !enemy.gustTelegraphSent) {
+          enemy.gustTelegraphSent = true;
+          enemy.telegraphTimer = Math.max(enemy.telegraphTimer || 0, enemy.gustTimer);
+          emit(state, 'telegraph', {
+            kind: 'charge',
+            x: enemy.x,
+            y: enemy.y,
+            targetX: enemy.x,
+            targetY: ARENA.fenceY,
+            radius: Math.max(28, (enemy.radius || 27) + 6),
+            duration: Math.max(0.25, enemy.gustTimer),
+            bossId: enemy.kind,
+          });
+        }
         if (enemy.gustTimer <= 0) {
           enemy.gustActiveTimer = special.gustChargeDuration;
           enemy.gustTimer = special.gustChargeInterval;
+          enemy.gustTelegraphSent = false;
         }
       }
     }
@@ -480,8 +510,12 @@ export function updateMovement(state, dt) {
     }
 
     let speedMult = speedFactor;
-    if (enemy.enraged && special?.enrageSpeedMult) {
-      speedMult *= special.enrageSpeedMult;
+    if (enemy.enraged) {
+      if (Number.isFinite(special?.enrageSpeedMult)) {
+        speedMult *= special.enrageSpeedMult;
+      } else if (enemy.isBoss) {
+        speedMult *= 1.18;
+      }
     }
     if (enemy.gustActiveTimer > 0 && special?.gustChargeSpeedMult) {
       speedMult *= special.gustChargeSpeedMult;
@@ -511,10 +545,37 @@ export function updateMovement(state, dt) {
         enemy.driftVelocity = enemy.driftAmp * enemy.driftFreq * Math.cos(enemy.driftPhase);
       }
 
-      // Tunnel Burrower surfaces after first 45% of lane
+      // Tunnel Burrower telegraphs & surfaces after first 45% of lane
       if (enemy.burrowed && special?.burrowUntilRatio > 0) {
-        if (enemy.y >= ARENA.fenceY * special.burrowUntilRatio) {
+        const surfaceY = ARENA.fenceY * special.burrowUntilRatio;
+        if (!enemy.surfaceTelegraphSent && enemy.y >= surfaceY - 28 && enemy.y < surfaceY) {
+          enemy.surfaceTelegraphSent = true;
+          enemy.telegraphTimer = 0.65;
+          emit(state, 'telegraph', {
+            kind: 'surface',
+            x: enemy.x,
+            y: surfaceY,
+            targetX: enemy.x,
+            targetY: surfaceY,
+            radius: Math.max(18, (enemy.radius || 12) + 8),
+            duration: 0.65,
+          });
+        }
+        if (enemy.y >= surfaceY) {
           enemy.burrowed = false;
+          if (!enemy.surfaceTelegraphSent) {
+            enemy.surfaceTelegraphSent = true;
+            enemy.telegraphTimer = 0.35;
+            emit(state, 'telegraph', {
+              kind: 'surface',
+              x: enemy.x,
+              y: enemy.y,
+              targetX: enemy.x,
+              targetY: enemy.y,
+              radius: Math.max(18, (enemy.radius || 12) + 8),
+              duration: 0.35,
+            });
+          }
         }
       }
     }

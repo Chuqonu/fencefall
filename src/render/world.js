@@ -1334,19 +1334,17 @@ function drawStaticHorizonSkyline(ctx, lighting, profile, hasBoss) {
     ctx.fillRect(px < VANISH_X ? px + 5 : px, gY + 2, 1, 20);
   }
 
-  // Overhead highway neon matrix sign panel + underside sodium-vapor bridge lamps
-  ctx.fillStyle = '#080e16';
-  ctx.fillRect(VANISH_X - 28, gY - 5, 56, 7);
-  ctx.strokeStyle = rgba(lighting.neonPrimary, 0.85);
-  ctx.lineWidth = 0.9;
-  ctx.strokeRect(VANISH_X - 28, gY - 5, 56, 7);
-  ctx.fillStyle = rgba(lighting.neonPrimary, 0.82);
-  ctx.fillRect(VANISH_X - 24, gY - 2.6, 30, 1.8);
-  ctx.fillStyle = rgba(lighting.neonSecondary, 0.82);
-  ctx.fillRect(VANISH_X + 9, gY - 2.6, 15, 1.8);
+  // Subtle weathered architectural viaduct gantry struts & dimmed sodium-vapor underside lamps
+  // (avoids bright horizontal two-color center bars that could read as a floating boss HP bar)
+  ctx.fillStyle = '#090e16';
+  ctx.fillRect(VANISH_X - 30, gY - 2.6, 60, 3.2);
+  ctx.fillStyle = rgba(rimColor, 0.24);
+  for (let rx = VANISH_X - 24; rx <= VANISH_X + 24; rx += 12) {
+    ctx.fillRect(rx - 0.6, gY - 2.4, 1.2, 2.8);
+  }
 
-  for (const lx of [VANISH_X - 38, VANISH_X, VANISH_X + 38]) {
-    drawGlowSprite(ctx, lx, gY + 7, 10, lighting.keyLight, 0.45, 'lighter');
+  for (const lx of [VANISH_X - 42, VANISH_X + 42]) {
+    drawGlowSprite(ctx, lx, gY + 6.5, 9, lighting.keyLight, 0.34, 'lighter');
   }
 
   ctx.restore();
@@ -2837,12 +2835,238 @@ function drawFlankingCanyon(ctx, lighting, profile, hasBoss, concreteTex) {
 }
 
 // =========================================================================
+/**
+ * Traces an irregular organic rainwater puddle polygon perturbed by 2D fBm
+ * so every puddle hugs natural asphalt depressions (baked ONCE into cached backdrop!).
+ */
+function traceOrganicPuddle(ctx, cx, cy, rx, ry, seed) {
+  const steps = 26;
+  const pts = new Array(steps);
+  for (let i = 0; i < steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const n = fbm2D(ca * 1.45 + seed * 0.37, sa * 1.45 + seed * 0.19, 3, seed);
+    const harm = Math.sin(a * 2 + seed * 1.7) * 0.17 + Math.cos(a * 3 - seed * 0.85) * 0.11;
+    const rScale = clamp(0.58 + n * 0.64 + harm, 0.40, 1.32);
+    pts[i] = [cx + ca * rx * rScale, cy + sa * ry * rScale];
+  }
+  ctx.beginPath();
+  const last = pts[steps - 1];
+  const first = pts[0];
+  ctx.moveTo((last[0] + first[0]) * 0.5, (last[1] + first[1]) * 0.5);
+  for (let i = 0; i < steps; i++) {
+    const curr = pts[i];
+    const next = pts[(i + 1) % steps];
+    ctx.quadraticCurveTo(curr[0], curr[1], (curr[0] + next[0]) * 0.5, (curr[1] + next[1]) * 0.5);
+  }
+  ctx.closePath();
+}
+
+/**
+ * Paints a smooth, feathered vertical neon reflection sheen (used ONLY inside
+ * clipped wet puddles or along wet curb gutters during static backdrop baking —
+ * zero horizontal barcode stacks and zero per-frame cost!).
+ */
+function drawBakedWetReflectionSheen(ctx, x, topY, w, h, color, alpha) {
+  if (!ctx || !(w > 0.6) || !(h > 2) || !(alpha > 0.005)) return;
+  const a = clamp(alpha, 0, 1);
+
+  ctx.save();
+  if ('globalCompositeOperation' in ctx) {
+    ctx.globalCompositeOperation = 'screen';
+  }
+
+  const haloG = ctx.createLinearGradient(x, topY, x, topY + h);
+  haloG.addColorStop(0.00, rgba(color, 0));
+  haloG.addColorStop(0.22, rgba(color, a * 0.44));
+  haloG.addColorStop(0.56, rgba(color, a * 0.28));
+  haloG.addColorStop(0.86, rgba(color, a * 0.10));
+  haloG.addColorStop(1.00, rgba(color, 0));
+  ctx.fillStyle = haloG;
+  drawPerspectiveQuad(
+    ctx,
+    x - w * 0.46, topY,
+    x + w * 0.46, topY,
+    x + w * 0.68, topY + h,
+    x - w * 0.68, topY + h
+  );
+  ctx.fill();
+
+  const coreCol = lerpColor(color, '#ffffff', 0.42);
+  const coreG = ctx.createLinearGradient(x, topY, x, topY + h);
+  coreG.addColorStop(0.00, rgba(coreCol, 0));
+  coreG.addColorStop(0.24, rgba(coreCol, a * 0.56));
+  coreG.addColorStop(0.60, rgba(color, a * 0.30));
+  coreG.addColorStop(1.00, rgba(color, 0));
+  ctx.fillStyle = coreG;
+  drawPerspectiveQuad(
+    ctx,
+    x - w * 0.16, topY + h * 0.06,
+    x + w * 0.16, topY + h * 0.06,
+    x + w * 0.26, topY + h * 0.90,
+    x - w * 0.26, topY + h * 0.90
+  );
+  ctx.fill();
+
+  ctx.restore();
+}
+
+/**
+ * Bakes irregular organic rain puddles, strictly puddle-clipped neon reflections,
+ * and subtle curb-gutter sheen ONCE into the 2× Retina cached backdrop.
+ * Eliminates 182 per-frame `fbm2D` calls and floating dry-lane barcode columns!
+ */
+function drawStaticWetPuddlesAndReflections(ctx, lighting, profile) {
+  const density = profile.puddleDensity ?? 1.0;
+  const shown = Math.max(3, Math.round(ROAD_PUDDLES.length * Math.min(1, density)));
+  const isToxic = profile.roadStyle === 'toxic_wet';
+  const isLava = profile.roadStyle === 'lava_cracks';
+
+  const reflA = isToxic ? '#76f254' : isLava ? '#ff8828' : lighting.neonPrimary;
+  const reflB = isToxic ? '#c4f248' : isLava ? '#ff4418' : lighting.neonSecondary;
+  const reflSky = isToxic ? '#3cc83e' : isLava ? '#e85a1c' : lighting.puddleSky;
+
+  // 1. Subtle wet-curb gutter reflections hugging ONLY left/right sidewalks (no mid-road dry pillars!)
+  for (const [wx, wyStart, wLen, col, alpha] of [
+    [16,  112, 118, reflA, 0.34],
+    [22,  256, 136, reflB, 0.30],
+    [344, 122, 124, reflB, 0.34],
+    [338, 270, 140, reflA, 0.30],
+  ]) {
+    const p0 = projectPoint(wx, wyStart);
+    const p1 = projectPoint(wx, Math.min(488, wyStart + wLen));
+    const h = Math.max(18, p1.sy - p0.sy);
+    const midX = (p0.sx + p1.sx) * 0.5;
+    const colW = Math.max(3.5, 7.5 * p1.scale);
+    drawBakedWetReflectionSheen(ctx, midX, p0.sy, colW, h, col, alpha * (1 - p0.fog * 0.55));
+  }
+
+  // 2. Dark Glossy Organic Wet-Asphalt Rain Puddles with STRICTLY CLIPPED mirror reflections
+  for (let i = 0; i < shown; i++) {
+    const pd = ROAD_PUDDLES[i];
+    const sp = projectSpan(pd.wx, pd.wy, pd.rx, pd.ry);
+    const fade = 1 - sp.fog * 0.68;
+    if (fade <= 0.1) continue;
+
+    ctx.save();
+
+    const darkBase = isToxic ? '#06160a' : isLava ? '#120504' : lerpColor(lighting.ambientDark, lighting.skyTop, 0.35);
+    const deepTint = isToxic ? '#0f2c14' : isLava ? '#280a06' : lerpColor(lighting.skyTop, lighting.skyMid, 0.28);
+
+    // 2a. Soft outer damp-asphalt feather around puddle rim
+    const featherG = ctx.createRadialGradient(sp.sx, sp.sy, sp.rx * 0.16, sp.sx, sp.sy, Math.max(4, sp.rx * 1.24));
+    featherG.addColorStop(0.00, rgba(darkBase, 0.36 * fade));
+    featherG.addColorStop(0.58, rgba(darkBase, 0.16 * fade));
+    featherG.addColorStop(1.00, rgba(darkBase, 0));
+    ctx.fillStyle = featherG;
+    drawEllipsePath(ctx, sp.sx, sp.sy, sp.rx * 1.24, sp.ry * 1.18);
+    ctx.fill();
+
+    // 2b. Organic rainwater pool — clip ALL reflections cleanly inside the puddle boundary!
+    ctx.save();
+    traceOrganicPuddle(ctx, sp.sx, sp.sy, sp.rx * 0.96, sp.ry * 0.92, pd.seed);
+    const clipped = safeClip(ctx);
+
+    const mirrorG = ctx.createRadialGradient(sp.sx, sp.sy, sp.rx * 0.08, sp.sx, sp.sy, Math.max(4, sp.rx * 1.05));
+    mirrorG.addColorStop(0.00, rgba(deepTint, 0.34 * fade));
+    mirrorG.addColorStop(0.65, rgba(darkBase, 0.22 * fade));
+    mirrorG.addColorStop(1.00, rgba(darkBase, 0));
+    ctx.fillStyle = mirrorG;
+    if (clipped) {
+      ctx.fillRect(sp.sx - sp.rx * 1.4, sp.sy - sp.ry * 1.4, sp.rx * 2.8, sp.ry * 2.8);
+
+      // Soft reflected neon & skyline pools strictly confined inside standing water
+      const colH = Math.max(14, sp.ry * 1.75);
+      const colTop = sp.sy - colH * 0.50;
+      const sheenW = clamp(sp.rx * 0.38, 4.5, 13.5);
+      if (pd.side < 0) {
+        drawBakedWetReflectionSheen(ctx, sp.sx - sp.rx * 0.20, colTop, sheenW, colH, reflA, 0.50 * fade);
+        drawBakedWetReflectionSheen(ctx, sp.sx + sp.rx * 0.18, colTop + colH * 0.08, sheenW * 0.78, colH * 0.84, lighting.keyLight, 0.34 * fade);
+      } else if (pd.side > 0) {
+        drawBakedWetReflectionSheen(ctx, sp.sx + sp.rx * 0.20, colTop, sheenW, colH, reflB, 0.50 * fade);
+        drawBakedWetReflectionSheen(ctx, sp.sx - sp.rx * 0.18, colTop + colH * 0.08, sheenW * 0.78, colH * 0.84, lighting.keyLight, 0.34 * fade);
+      } else {
+        drawBakedWetReflectionSheen(ctx, sp.sx - sp.rx * 0.22, colTop, sheenW * 0.80, colH, reflA, 0.30 * fade);
+        drawBakedWetReflectionSheen(ctx, sp.sx + sp.rx * 0.22, colTop, sheenW * 0.80, colH, reflB, 0.30 * fade);
+        drawBakedWetReflectionSheen(ctx, sp.sx, colTop + colH * 0.06, sheenW * 0.90, colH * 0.86, reflSky, 0.24 * fade);
+      }
+
+      // Delicate glossy horizontal water meniscus whisper inside puddle
+      ctx.fillStyle = rgba(lerpColor(pd.side < 0 ? reflA : pd.side > 0 ? reflB : reflSky, '#ffffff', 0.45), 0.14 * fade);
+      ctx.fillRect(sp.sx - sp.rx * 0.42, sp.sy - sp.ry * 0.12, sp.rx * 0.84, 0.9);
+    } else {
+      ctx.fill();
+    }
+    ctx.restore();
+
+    ctx.restore();
+  }
+}
+
+/**
+ * Bakes static overhanging streetlamp volumetric light cones, wet asphalt pools,
+ * subtle curb-side reflection sheen, and LED optical fixtures ONCE into the cached backdrop.
+ */
+function drawStaticStreetlampLighting(ctx, lighting, profile) {
+  if (!profile.streetLamps) return;
+  ctx.save();
+  for (let i = 0; i < STREET_LAMP_WYS.length; i++) {
+    const wy = STREET_LAMP_WYS[i];
+    const e = roadEdgesAtWorldY(wy);
+    const fade = 1 - e.fog * 0.62;
+    for (const side of [-1, 1]) {
+      const baseX = side < 0 ? e.left - 2 * e.scale : e.right + 2 * e.scale;
+      if (baseX < -22 || baseX > W + 22) continue;
+      const poleH = 49 * e.scale;
+      const armLen = 23 * e.scale;
+      const headX = baseX - side * armLen;
+      const headY = e.sy - poleH;
+      const lampCol = i % 2 === 0 ? lighting.keyLight : lighting.neonPrimary;
+
+      // 1. Volumetric downward light cone
+      const coneW = 29 * e.scale;
+      const coneG = ctx.createLinearGradient(headX, headY, headX, e.sy + 12 * e.scale);
+      coneG.addColorStop(0.00, rgba(lampCol, 0.30 * fade));
+      coneG.addColorStop(0.50, rgba(lampCol, 0.095 * fade));
+      coneG.addColorStop(1.00, rgba(lampCol, 0));
+      ctx.fillStyle = coneG;
+      drawPerspectiveQuad(
+        ctx,
+        headX - 3.0 * e.scale, headY,
+        headX + 3.0 * e.scale, headY,
+        headX + coneW, e.sy + 12 * e.scale,
+        headX - coneW, e.sy + 12 * e.scale
+      );
+      ctx.fill();
+
+      // 2. Soft ground specular light pool + smooth wet-curb sheen (no zebra barcodes!)
+      const poolG = ctx.createRadialGradient(headX, e.sy + 2 * e.scale, 1, headX, e.sy + 2 * e.scale, coneW * 1.02);
+      poolG.addColorStop(0, rgba(lampCol, 0.24 * fade));
+      poolG.addColorStop(1, rgba(lampCol, 0));
+      ctx.fillStyle = poolG;
+      drawEllipsePath(ctx, headX, e.sy + 2 * e.scale, coneW * 1.02, 8 * e.scale);
+      ctx.fill();
+
+      drawBakedWetReflectionSheen(ctx, headX, e.sy - 1 * e.scale, 7.5 * e.scale, 30 * e.scale, lampCol, 0.34 * fade);
+
+      // 3. Crisp LED fixture optical bloom
+      drawGlowSprite(ctx, headX, headY + 1 * e.scale, 13 * e.scale, lampCol, 0.76 * fade, 'lighter');
+      ctx.fillStyle = rgba('#ffffff', 0.94);
+      ctx.fillRect(headX - 2.2 * e.scale, headY + 0.4 * e.scale, 4.4 * e.scale, 1.5 * e.scale);
+    }
+  }
+  ctx.restore();
+}
+
 // STATIC CACHE BUILDER (2× RETINA OFFSCREEN BACKDROP PER BIOME + BOSS)
 // =========================================================================
 function renderStaticBackdrop(ctx, lighting, profile, hasBoss) {
   drawStaticSky(ctx, lighting, profile, hasBoss);
   drawStaticHorizonSkyline(ctx, lighting, profile, hasBoss);
   drawStaticBoulevard(ctx, lighting, profile, hasBoss);
+  drawStaticWetPuddlesAndReflections(ctx, lighting, profile);
+  drawStaticStreetlampLighting(ctx, lighting, profile);
 
   // Lower wall trench shadow & base deck underfill
   const trenchGrad = ctx.createLinearGradient(0, FENCE_BASE_Y - 8, 0, PARAPET_TOP_Y + 4);
@@ -2882,15 +3106,15 @@ function getCachedBackdrop(lighting, profile, hasBoss) {
 }
 
 // =========================================================================
-// LIVE ANIMATED LAYERS (SKY, ORGANIC WET-STREAK PUDDLES, STREETLAMPS)
+// LIVE ANIMATED LAYERS (STREAMLINED <2.5ms BUDGET OVER CACHED 2× BACKDROP)
 // =========================================================================
 function drawLiveSkyAnimation(ctx, lighting, profile, time, reduced, hasBoss) {
   // 1. Volumetric Aurora Borealis Vertical Curtains
   if (!hasBoss && lighting.weather === 'aurora') {
     ctx.save();
-    for (let s = 0; s < 24; s++) {
-      const f = s / 23;
-      const ax = 12 + f * (W - 24);
+    for (let s = 0; s < 16; s++) {
+      const f = s / 15;
+      const ax = 14 + f * (W - 28);
       const undulate = reduced ? 0 : Math.sin(time * 1.1 + f * 5.2) * 8;
       const baseY = 46 + Math.sin(f * Math.PI * 2.1 + 0.6) * 14 + undulate;
       const rayH = 28 + Math.sin(f * 7.4 + (reduced ? 0 : time * 1.5)) * 10;
@@ -2902,23 +3126,22 @@ function drawLiveSkyAnimation(ctx, lighting, profile, time, reduced, hasBoss) {
       rg.addColorStop(0.88, rgba('#ffffff', alpha * 0.52));
       rg.addColorStop(1, rgba(col, 0));
       ctx.fillStyle = rg;
-      ctx.fillRect(ax - 7, baseY - rayH, 14, rayH + 6);
+      ctx.fillRect(ax - 9, baseY - rayH, 18, rayH + 6);
     }
     ctx.restore();
   }
 
-  // 2. Twinkling Stars with subtle crisp sparkle
+  // 2. Twinkling Stars (single save/restore, zero per-star state churn!)
+  ctx.save();
+  const starCap = hasBoss ? 0.36 : 0.78;
   for (let i = 0; i < STARS.length; i++) {
     const [sx, sy, sr, warm] = STARS[i];
     const tw = reduced ? 0.72 : 0.35 + 0.65 * Math.sin(time * 2.1 + i * 1.9);
-    ctx.save();
-    ctx.globalAlpha = tw * (hasBoss ? 0.36 : 0.78);
+    ctx.globalAlpha = tw * starCap;
     ctx.fillStyle = warm ? '#ffe8a8' : '#d8f4ff';
-    ctx.beginPath();
-    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    ctx.fillRect(sx - sr, sy - sr, sr * 2, sr * 2);
   }
+  ctx.restore();
 
   // 3. Sweeping Volumetric Sky Searchlight Beams piercing clouds
   if (!reduced) {
@@ -2971,31 +3194,38 @@ function drawLiveSkyAnimation(ctx, lighting, profile, time, reduced, hasBoss) {
     ctx.restore();
   }
 
-  // 6. Bokeh-Lit Multi-Depth Aerial AV / Spinner Traffic Streams
+  // 6. Bokeh-Lit Multi-Depth Aerial AV / Spinner Traffic Streams (zero per-AV gradient allocs!)
   if (profile.avTraffic && !reduced) {
     ctx.save();
+    const priTrail = rgba(lighting.neonPrimary, 0.52);
+    const secTrail = 'rgba(255, 70, 92, 0.52)';
+    const priTail = rgba(lighting.neonPrimary, 0.18);
+    const secTail = 'rgba(255, 70, 92, 0.18)';
     for (let i = 0; i < 6; i++) {
       const dir = i % 2 === 0 ? 1 : -1;
-      const lane = i % 3; // 0 = far, 1 = mid, 2 = near
+      const lane = i % 3;
       const spd = (18 + lane * 14) + (i * 3.5);
       const raw = ((time * spd + i * 79) % (W + 84)) - 42;
       const ax = dir > 0 ? raw : W - raw;
       const ay = 44 + lane * 14 + (i > 2 ? 5 : 0);
       const trailLen = 12 + lane * 8;
       const col = dir > 0 ? lighting.neonPrimary : '#ff465c';
+      const lw = 0.9 + lane * 0.45;
 
-      const trailGrad = ctx.createLinearGradient(ax, ay, ax - dir * trailLen, ay);
-      trailGrad.addColorStop(0, rgba(col, 0.88));
-      trailGrad.addColorStop(1, rgba(col, 0));
-      ctx.strokeStyle = trailGrad;
-      ctx.lineWidth = 0.9 + lane * 0.45;
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = dir > 0 ? priTail : secTail;
       ctx.beginPath();
-      ctx.moveTo(ax, ay);
+      ctx.moveTo(ax - dir * trailLen * 0.45, ay);
       ctx.lineTo(ax - dir * trailLen, ay);
       ctx.stroke();
 
-      // Soft optical bokeh orb at nose of flying AV
-      drawGlowSprite(ctx, ax, ay, 3.2 + lane * 1.4, col, 0.65, 'lighter');
+      ctx.strokeStyle = dir > 0 ? priTrail : secTrail;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(ax - dir * trailLen * 0.5, ay);
+      ctx.stroke();
+
+      drawGlowSprite(ctx, ax, ay, 3.2 + lane * 1.4, col, 0.62, 'lighter');
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(ax - 0.7, ay - 0.6, 1.4, 1.2);
     }
@@ -3030,323 +3260,93 @@ function drawLiveSkyAnimation(ctx, lighting, profile, time, reduced, hasBoss) {
   }
 }
 
-/**
- * Traces an irregular organic rainwater puddle polygon perturbed by 2D fBm
- * so every puddle hugs natural asphalt depressions (ZERO flat geometric ovals!).
- */
-function traceOrganicPuddle(ctx, cx, cy, rx, ry, seed) {
-  const steps = 26;
-  const pts = new Array(steps);
-  for (let i = 0; i < steps; i++) {
-    const a = (i / steps) * Math.PI * 2;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    const n = fbm2D(ca * 1.45 + seed * 0.37, sa * 1.45 + seed * 0.19, 3, seed);
-    const harm = Math.sin(a * 2 + seed * 1.7) * 0.17 + Math.cos(a * 3 - seed * 0.85) * 0.11;
-    const rScale = clamp(0.58 + n * 0.64 + harm, 0.40, 1.32);
-    pts[i] = [cx + ca * rx * rScale, cy + sa * ry * rScale];
-  }
-  ctx.beginPath();
-  const last = pts[steps - 1];
-  const first = pts[0];
-  ctx.moveTo((last[0] + first[0]) * 0.5, (last[1] + first[1]) * 0.5);
-  for (let i = 0; i < steps; i++) {
-    const curr = pts[i];
-    const next = pts[(i + 1) % steps];
-    ctx.quadraticCurveTo(curr[0], curr[1], (curr[0] + next[0]) * 0.5, (curr[1] + next[1]) * 0.5);
-  }
-  ctx.closePath();
-}
+// Precomputed projected puddle centers for ultra-fast live glints & muzzle bounce
+const LIVE_PUDDLE_INDICES = Object.freeze([3, 5, 6]);
 
 /**
- * Paints a narrow, silky-smooth, vertically-stretched neon reflection column on dark wet
- * asphalt (deep glossy mirror look with ultra-subtle micro-ripple shimmer — zero zebra bars!).
+ * Ultra-fast live wet-puddle animations (2-3 cheap animated glints + muzzle bounce).
+ * Static puddle shapes & reflections are baked into the 2× cached backdrop!
  */
-function drawMirrorReflectionColumn(ctx, x, topY, w, h, color, alpha, time, reduced, seed = 1) {
-  if (!ctx || !(w > 0.6) || !(h > 2) || !(alpha > 0.005)) return;
-  const a = clamp(alpha, 0, 1);
-  const t = reduced ? 0 : time;
+function drawLivePuddleGlints(ctx, lighting, profile, time, reduced, muzzleFlash) {
+  const isRain = lighting.weather === 'rain' || lighting.weather === 'storm';
 
+  // 1. Live Hero Muzzle-Flash warm specular bounce glints in nearest foreground puddles (2 sprites max!)
+  if (muzzleFlash > 0.05) {
+    const bounceAlpha = Math.min(0.28, muzzleFlash * 0.26);
+    for (let i = 5; i <= 6; i++) {
+      const pd = ROAD_PUDDLES[i];
+      const sp = projectSpan(pd.wx, pd.wy, pd.rx, pd.ry);
+      drawGlowSprite(ctx, sp.sx, sp.sy, Math.max(10, sp.rx * 0.72), '#ffd988', bounceAlpha, 'screen');
+    }
+  }
+
+  if (reduced) return;
+
+  // 2. 3 delicate animated raindrop ripples & subtle neon water shimmer glints (<0.2ms total!)
   ctx.save();
-  if ('globalCompositeOperation' in ctx) {
-    ctx.globalCompositeOperation = 'screen';
-  }
-
-  // 1. Soft diffuse vertical mirror halo (tapers gently at top & bottom, flares slightly downward)
-  const haloG = ctx.createLinearGradient(x, topY, x, topY + h);
-  haloG.addColorStop(0.00, rgba(color, 0));
-  haloG.addColorStop(0.16, rgba(color, a * 0.44));
-  haloG.addColorStop(0.55, rgba(color, a * 0.28));
-  haloG.addColorStop(0.86, rgba(color, a * 0.10));
-  haloG.addColorStop(1.00, rgba(color, 0));
-  ctx.fillStyle = haloG;
-  drawPerspectiveQuad(
-    ctx,
-    x - w * 0.42, topY,
-    x + w * 0.42, topY,
-    x + w * 0.72, topY + h,
-    x - w * 0.72, topY + h
-  );
-  ctx.fill();
-
-  // 2. Narrow luminous mirror core spine (crisp vertical reflection of actual neon tube / lamp!)
-  const coreCol = lerpColor(color, '#ffffff', 0.46);
-  const coreG = ctx.createLinearGradient(x, topY, x, topY + h);
-  coreG.addColorStop(0.00, rgba(coreCol, 0));
-  coreG.addColorStop(0.18, rgba(coreCol, a * 0.68));
-  coreG.addColorStop(0.52, rgba(color, a * 0.42));
-  coreG.addColorStop(0.88, rgba(color, a * 0.10));
-  coreG.addColorStop(1.00, rgba(color, 0));
-  ctx.fillStyle = coreG;
-  drawPerspectiveQuad(
-    ctx,
-    x - w * 0.16, topY + h * 0.04,
-    x + w * 0.16, topY + h * 0.04,
-    x + w * 0.28, topY + h * 0.92,
-    x - w * 0.28, topY + h * 0.92
-  );
-  ctx.fill();
-
-  // 3. Ultra-subtle organic micro-ripple glints (low-contrast broken filaments, NOT zebra stripes!)
-  const glints = clamp(Math.round(h / 7.5), 3, 9);
-  for (let i = 0; i < glints; i++) {
-    const f = (i + 0.5) / glints;
-    const env = Math.sin(f * Math.PI);
-    const wave = reduced ? 0.8 : (0.68 + 0.32 * Math.sin(t * 2.2 + i * 2.1 + seed));
-    const sway = reduced ? 0 : Math.sin(t * 1.7 + i * 1.6 + seed) * w * 0.14;
-    const gw = Math.max(1.4, w * (0.28 + 0.32 * ((i * 7 + seed) % 5) / 4));
-    const gy = topY + f * h;
-    ctx.fillStyle = rgba(coreCol, a * env * wave * 0.24);
-    ctx.fillRect(x + sway - gw * 0.5, gy - 0.55, gw, 1.05);
-  }
-
-  ctx.restore();
-}
-
-function drawWetRainPuddles(ctx, lighting, profile, time, reduced, muzzleFlash) {
-  const density = profile.puddleDensity ?? 1.0;
-  const shown = Math.max(3, Math.round(ROAD_PUDDLES.length * Math.min(1, density)));
-  const isToxic = profile.roadStyle === 'toxic_wet';
-  const isLava = profile.roadStyle === 'lava_cracks';
-
-  const reflA = isToxic ? '#76f254' : isLava ? '#ff8828' : lighting.neonPrimary;
-  const reflB = isToxic ? '#c4f248' : isLava ? '#ff4418' : lighting.neonSecondary;
-  const reflSky = isToxic ? '#3cc83e' : isLava ? '#e85a1c' : lighting.puddleSky;
-
-  // 1. Narrow vertically-stretched neon mirror columns hugging wet road gutters beneath canyon blade-signs!
-  for (const [wx, wyStart, wLen, col, alpha, sd] of [
-    [22,  104, 124, reflA, 0.44, 3],
-    [30,  240, 146, reflB, 0.40, 7],
-    [338, 118, 130, reflB, 0.44, 11],
-    [330, 260, 148, reflA, 0.40, 17],
-    // Subtle distant horizon gantry reflection down the wet center line
-    [180, 118, 118, reflSky, 0.28, 23],
-  ]) {
-    const p0 = projectPoint(wx, wyStart);
-    const p1 = projectPoint(wx, Math.min(494, wyStart + wLen));
-    const h = Math.max(18, p1.sy - p0.sy);
-    const midX = (p0.sx + p1.sx) * 0.5;
-    const colW = Math.max(4, 9.5 * p1.scale);
-    drawMirrorReflectionColumn(ctx, midX, p0.sy, colW, h, col, alpha * (1 - p0.fog * 0.55), time, reduced, sd);
-    // Subtle crisp center wet-grain shimmer filament (`drawWetStreak` narrow & gentle!)
-    drawWetStreak(ctx, midX, p0.sy + h * 0.08, Math.max(2.5, colW * 0.44), h * 0.78, col, alpha * 0.34 * (1 - p0.fog * 0.55), time, reduced);
-  }
-
-  // 2. Dark Glossy Organic Wet-Asphalt Rain Puddles (deep midnight mirror, ZERO milky grey ovals!)
-  for (let i = 0; i < shown; i++) {
-    const pd = ROAD_PUDDLES[i];
+  for (let idx = 0; idx < LIVE_PUDDLE_INDICES.length; idx++) {
+    const pd = ROAD_PUDDLES[LIVE_PUDDLE_INDICES[idx]];
     const sp = projectSpan(pd.wx, pd.wy, pd.rx, pd.ry);
-    const fade = 1 - sp.fog * 0.68;
-    if (fade <= 0.1) continue;
+    const fade = 1 - sp.fog * 0.65;
+    if (fade <= 0.15) continue;
 
-    ctx.save();
-
-    // 2a. Feathered dark wet-tarmac puddle pool (darker & glossier than surrounding damp asphalt — blends organically!)
-    const darkBase = isToxic ? '#06160a' : isLava ? '#120504' : lerpColor(lighting.ambientDark, lighting.skyTop, 0.35);
-    const deepTint = isToxic ? '#0f2c14' : isLava ? '#280a06' : lerpColor(lighting.skyTop, lighting.skyMid, 0.28);
-
-    // Soft outer wet feather blending seamlessly into road aggregate
-    const featherG = ctx.createRadialGradient(sp.sx, sp.sy, sp.rx * 0.14, sp.sx, sp.sy, Math.max(4, sp.rx * 1.30));
-    featherG.addColorStop(0.00, rgba(darkBase, 0.36 * fade));
-    featherG.addColorStop(0.55, rgba(darkBase, 0.18 * fade));
-    featherG.addColorStop(1.00, rgba(darkBase, 0));
-    ctx.fillStyle = featherG;
-    drawEllipsePath(ctx, sp.sx, sp.sy, sp.rx * 1.30, sp.ry * 1.24);
-    ctx.fill();
-
-    // Organic standing-water dark mirror core (soft radial fade at edges so ZERO hard edge!)
-    ctx.save();
-    traceOrganicPuddle(ctx, sp.sx, sp.sy, sp.rx * 0.96, sp.ry * 0.92, pd.seed);
-    const clipped = safeClip(ctx);
-    const mirrorG = ctx.createRadialGradient(sp.sx, sp.sy, sp.rx * 0.08, sp.sx, sp.sy, Math.max(4, sp.rx * 1.05));
-    mirrorG.addColorStop(0.00, rgba(deepTint, 0.30 * fade));
-    mirrorG.addColorStop(0.62, rgba(darkBase, 0.20 * fade));
-    mirrorG.addColorStop(1.00, rgba(darkBase, 0));
-    ctx.fillStyle = mirrorG;
-    if (clipped) {
-      ctx.fillRect(sp.sx - sp.rx * 1.4, sp.sy - sp.ry * 1.4, sp.rx * 2.8, sp.ry * 2.8);
-    } else {
-      ctx.fill();
-    }
-    ctx.restore();
-
-    // 2b. Narrow vertically-stretched luminous neon mirror columns fading smoothly into wet tarmac (ZERO hard clip cut!)
-    const colH = Math.max(24, sp.ry * 2.85);
-    const colTop = sp.sy - colH * 0.48;
-    const narrowW = clamp(sp.rx * 0.26, 3.6, 10.5);
-
-    if (pd.side < 0) {
-      // Left-flank puddle mirrors left neon blade-sign + left streetlamp vertically!
-      drawMirrorReflectionColumn(ctx, sp.sx - sp.rx * 0.22, colTop, narrowW * 1.05, colH, reflA, 0.56 * fade, time, reduced, pd.seed);
-      drawMirrorReflectionColumn(ctx, sp.sx + sp.rx * 0.16, colTop + colH * 0.08, narrowW * 0.78, colH * 0.84, lighting.keyLight, 0.38 * fade, time, reduced, pd.seed + 5);
-      drawWetStreak(ctx, sp.sx - sp.rx * 0.22, colTop + colH * 0.16, narrowW * 0.40, colH * 0.66, reflA, 0.20 * fade, time + pd.seed * 0.1, reduced);
-    } else if (pd.side > 0) {
-      // Right-flank puddle mirrors right neon blade-sign + right streetlamp vertically!
-      drawMirrorReflectionColumn(ctx, sp.sx + sp.rx * 0.22, colTop, narrowW * 1.05, colH, reflB, 0.56 * fade, time, reduced, pd.seed);
-      drawMirrorReflectionColumn(ctx, sp.sx - sp.rx * 0.16, colTop + colH * 0.08, narrowW * 0.78, colH * 0.84, lighting.keyLight, 0.38 * fade, time, reduced, pd.seed + 5);
-      drawWetStreak(ctx, sp.sx + sp.rx * 0.22, colTop + colH * 0.16, narrowW * 0.40, colH * 0.66, reflB, 0.20 * fade, time + pd.seed * 0.1, reduced);
-    } else {
-      // Center-lane puddle mirrors narrow horizon neon gantry & twin city glow spires!
-      drawMirrorReflectionColumn(ctx, sp.sx - sp.rx * 0.18, colTop, narrowW * 0.84, colH, reflA, 0.42 * fade, time, reduced, pd.seed);
-      drawMirrorReflectionColumn(ctx, sp.sx + sp.rx * 0.18, colTop, narrowW * 0.84, colH, reflB, 0.42 * fade, time, reduced, pd.seed + 3);
-      drawMirrorReflectionColumn(ctx, sp.sx, colTop + colH * 0.06, narrowW * 0.86, colH * 0.88, reflSky, 0.32 * fade, time, reduced, pd.seed + 7);
+    // Gentle animated water shimmer filament
+    const pulse = 0.5 + 0.5 * Math.sin(time * 2.8 + pd.seed);
+    if (pulse > 0.25) {
+      const col = pd.side < 0 ? lighting.neonPrimary : lighting.neonSecondary;
+      const sway = Math.sin(time * 2.1 + pd.seed) * sp.rx * 0.14;
+      const gw = sp.rx * (0.30 + 0.20 * pulse);
+      ctx.fillStyle = rgba(col, 0.22 * pulse * fade);
+      ctx.fillRect(sp.sx + sway - gw * 0.5, sp.sy - 0.5, gw, 1.1);
     }
 
-    // 2c. Dynamic Hero Muzzle-Flash narrow vertical glint in near puddles
-    if (muzzleFlash > 0.04 && sp.depth > 0.32) {
-      drawMirrorReflectionColumn(
-        ctx,
-        sp.sx,
-        colTop,
-        narrowW * 1.10,
-        colH,
-        '#ffd988',
-        Math.min(0.32, muzzleFlash * 0.30 * sp.depth),
-        time * 1.2,
-        reduced,
-        pd.seed + 19
-      );
-    }
-
-    // 2d. Delicate raindrop micro-glint arc in rain/storm biomes
-    if (!reduced && (lighting.weather === 'rain' || lighting.weather === 'storm')) {
+    // Subtle raindrop expanding arc in rain/storm biomes
+    if (isRain) {
       const cyc = (time * 1.05 + pd.seed * 0.13) % 1;
-      const rxR = Math.max(1.2, sp.rx * (0.05 + cyc * 0.20));
-      const ryR = Math.max(0.6, sp.ry * (0.05 + cyc * 0.16));
+      const rxR = Math.max(1.2, sp.rx * (0.06 + cyc * 0.20));
+      const ryR = Math.max(0.6, sp.ry * (0.06 + cyc * 0.16));
       const rpx = sp.sx + ((pd.seed % 11) - 5) * sp.scale;
       const rpy = sp.sy + ((pd.seed % 7) - 3) * 0.5 * sp.scale;
-      ctx.strokeStyle = rgba('#d4f2ff', (1 - cyc) * 0.18 * fade);
-      ctx.lineWidth = 0.55;
+      ctx.strokeStyle = rgba('#d4f2ff', (1 - cyc) * 0.20 * fade);
+      ctx.lineWidth = 0.6;
       drawEllipsePath(ctx, rpx, rpy, rxR, ryR, 0, 0.2, Math.PI * 0.8);
       ctx.stroke();
     }
-
-    ctx.restore();
-  }
-}
-
-function drawStreetlampCones(ctx, lighting, profile, time, reduced) {
-  // Live animated amber hazard blinkers on abandoned cyber-sedans
-  if (!reduced) {
-    const hazardOn = Math.sin(time * 5.2) > 0.1;
-    if (hazardOn) {
-      for (let i = 0; i < ABANDONED_CARS.length; i++) {
-        const car = ABANDONED_CARS[i];
-        const e = roadEdgesAtWorldY(car.wy);
-        const bx = car.side < 0 ? e.left + 8 * e.scale : e.right - 8 * e.scale;
-        const hx = bx - car.side * 8 * e.scale;
-        const hy = e.sy - 4.2 * e.scale;
-        drawGlowSprite(ctx, hx, hy, 7.5 * e.scale, '#ff9a24', 0.52 * (1 - e.fog * 0.5), 'lighter');
-      }
-    }
-  }
-
-  if (!profile.streetLamps) return;
-  ctx.save();
-  for (let i = 0; i < STREET_LAMP_WYS.length; i++) {
-    const wy = STREET_LAMP_WYS[i];
-    const e = roadEdgesAtWorldY(wy);
-    const fade = 1 - e.fog * 0.62;
-    for (const side of [-1, 1]) {
-      const baseX = side < 0 ? e.left - 2 * e.scale : e.right + 2 * e.scale;
-      if (baseX < -22 || baseX > W + 22) continue;
-      const poleH = 49 * e.scale;
-      const armLen = 23 * e.scale;
-      const headX = baseX - side * armLen;
-      const headY = e.sy - poleH;
-      const lampCol = i % 2 === 0 ? lighting.keyLight : lighting.neonPrimary;
-      const flicker = reduced ? 1 : (i === 1 && side === 1 ? (0.84 + 0.16 * Math.sin(time * 21)) : 1);
-
-      // 1. Volumetric rain-catching downward light cone
-      const coneW = 29 * e.scale;
-      const coneG = ctx.createLinearGradient(headX, headY, headX, e.sy + 12 * e.scale);
-      coneG.addColorStop(0.00, rgba(lampCol, 0.32 * fade * flicker));
-      coneG.addColorStop(0.50, rgba(lampCol, 0.10 * fade * flicker));
-      coneG.addColorStop(1.00, rgba(lampCol, 0));
-      ctx.fillStyle = coneG;
-      drawPerspectiveQuad(
-        ctx,
-        headX - 3.0 * e.scale, headY,
-        headX + 3.0 * e.scale, headY,
-        headX + coneW, e.sy + 12 * e.scale,
-        headX - coneW, e.sy + 12 * e.scale
-      );
-      ctx.fill();
-
-      // Fine glowing diagonal rain/mist motes sparkling inside the lamp's volumetric cone
-      if (!reduced && (lighting.weather === 'rain' || lighting.weather === 'storm' || lighting.weather === 'neon_mist')) {
-        ctx.strokeStyle = rgba('#eaf8ff', 0.24 * fade * flicker);
-        ctx.lineWidth = 0.7;
-        for (let m = 0; m < 3; m++) {
-          const frac = ((time * (2.4 + m * 0.5) + i * 0.31 + m * 0.37) % 1);
-          const my = headY + 4 * e.scale + frac * (poleH * 0.78);
-          const spread = (frac * coneW * 0.65) * (m === 1 ? 0 : m === 0 ? -0.55 : 0.55);
-          ctx.beginPath();
-          ctx.moveTo(headX + spread, my);
-          ctx.lineTo(headX + spread - 1.4, my + 4.5 * e.scale);
-          ctx.stroke();
-        }
-      }
-
-      // 2. Ground specular light pool + long narrow vertically-stretched wet mirror column!
-      const poolG = ctx.createRadialGradient(headX, e.sy + 2 * e.scale, 1, headX, e.sy + 2 * e.scale, coneW * 1.04);
-      poolG.addColorStop(0, rgba(lampCol, 0.24 * fade * flicker));
-      poolG.addColorStop(1, rgba(lampCol, 0));
-      ctx.fillStyle = poolG;
-      drawEllipsePath(ctx, headX, e.sy + 2 * e.scale, coneW * 1.04, 8 * e.scale);
-      ctx.fill();
-
-      drawMirrorReflectionColumn(
-        ctx,
-        headX,
-        e.sy - 2 * e.scale,
-        8.5 * e.scale,
-        46 * e.scale,
-        lampCol,
-        0.58 * fade * flicker,
-        time + i * 0.7,
-        reduced,
-        i * 13 + (side > 0 ? 5 : 1)
-      );
-      drawWetStreak(
-        ctx,
-        headX,
-        e.sy,
-        4.2 * e.scale,
-        36 * e.scale,
-        lampCol,
-        0.24 * fade * flicker,
-        time + i * 0.7,
-        reduced
-      );
-
-      // 3. Bright LED fixture optical bloom (`drawGlowSprite`)
-      drawGlowSprite(ctx, headX, headY + 1 * e.scale, 13 * e.scale, lampCol, 0.78 * fade * flicker, 'lighter');
-      ctx.fillStyle = rgba('#ffffff', 0.95 * flicker);
-      ctx.fillRect(headX - 2.2 * e.scale, headY + 0.4 * e.scale, 4.4 * e.scale, 1.5 * e.scale);
-    }
   }
   ctx.restore();
+}
+
+/**
+ * Ultra-fast live streetlamp accents & car hazard blinkers.
+ * Static volumetric cones, ground pools & fixtures are baked into the 2× cached backdrop!
+ */
+function drawLiveStreetlampAccents(ctx, lighting, profile, time, reduced) {
+  if (reduced) return;
+
+  // 1. Live animated amber hazard blinkers on abandoned cyber-sedans
+  if (Math.sin(time * 5.2) > 0.1) {
+    for (let i = 0; i < ABANDONED_CARS.length; i++) {
+      const car = ABANDONED_CARS[i];
+      const e = roadEdgesAtWorldY(car.wy);
+      const bx = car.side < 0 ? e.left + 8 * e.scale : e.right - 8 * e.scale;
+      const hx = bx - car.side * 8 * e.scale;
+      const hy = e.sy - 4.2 * e.scale;
+      drawGlowSprite(ctx, hx, hy, 7.5 * e.scale, '#ff9a24', 0.50 * (1 - e.fog * 0.5), 'lighter');
+    }
+  }
+
+  // 2. Single subtly flickering cyberpunk right-flank streetlamp halo (keeps canyon alive at <0.1ms!)
+  if (profile.streetLamps) {
+    const flick = 0.5 + 0.5 * Math.sin(time * 19.5);
+    if (flick > 0.65) {
+      const e = roadEdgesAtWorldY(STREET_LAMP_WYS[1]);
+      const baseX = e.right + 2 * e.scale;
+      const headX = baseX - 23 * e.scale;
+      const headY = e.sy - 49 * e.scale;
+      const fade = 1 - e.fog * 0.62;
+      drawGlowSprite(ctx, headX, headY + 1 * e.scale, 15 * e.scale, lighting.neonPrimary, 0.26 * (flick - 0.65) * 2.8 * fade, 'lighter');
+    }
+  }
 }
 
 function drawWallSearchlights(ctx, lighting, time, reduced, hasBoss) {
@@ -3377,42 +3377,46 @@ function drawBackdropWeather(ctx, lighting, profile, time, reduced, hasBoss) {
   const w = lighting.weather;
 
   if (w === 'rain' || w === 'storm') {
-    const count = w === 'storm' ? 28 : 18;
+    const count = w === 'storm' ? 24 : 16;
     ctx.save();
-    ctx.strokeStyle = rgba(lerpColor('#c6e6ff', lighting.neonPrimary, 0.25), w === 'storm' ? 0.28 : 0.19);
+    ctx.strokeStyle = rgba(lerpColor('#c6e6ff', lighting.neonPrimary, 0.25), w === 'storm' ? 0.26 : 0.18);
     ctx.lineWidth = 0.85;
+    ctx.beginPath();
     for (let i = 0; i < count; i++) {
       const rx = ((i * 59 + time * (55 + (i % 3) * 18)) % (W + 24)) - 12;
       const ry = HORIZON_Y + ((i * 83 + time * (260 + (i % 4) * 45)) % (FENCE_BASE_Y - HORIZON_Y));
       const len = 9 + (i % 3) * 4;
-      ctx.beginPath();
       ctx.moveTo(rx, ry);
       ctx.lineTo(rx - 2.6, ry + len);
-      ctx.stroke();
     }
+    ctx.stroke();
     ctx.restore();
   } else if (w === 'snow') {
     ctx.save();
     ctx.fillStyle = 'rgba(226, 248, 255, 0.56)';
-    for (let i = 0; i < 20; i++) {
+    ctx.beginPath();
+    for (let i = 0; i < 18; i++) {
       const fx = ((i * 53 + Math.sin(time * 1.4 + i) * 14 + time * 14) % W + W) % W;
       const fy = HORIZON_Y + ((i * 71 + time * (28 + (i % 3) * 12)) % (FENCE_BASE_Y - HORIZON_Y));
-      ctx.beginPath();
-      ctx.arc(fx, fy, 1.0 + (i % 3) * 0.55, 0, Math.PI * 2);
-      ctx.fill();
+      const r = 1.0 + (i % 3) * 0.55;
+      ctx.moveTo(fx + r, fy);
+      ctx.arc(fx, fy, r, 0, Math.PI * 2);
     }
+    ctx.fill();
     ctx.restore();
   } else if (w === 'embers' || w === 'spores') {
     ctx.save();
     const col = w === 'embers' ? '#ff8e3c' : lighting.neonPrimary;
-    for (let i = 0; i < 16; i++) {
+    ctx.fillStyle = rgba(col, 0.52);
+    ctx.beginPath();
+    for (let i = 0; i < 14; i++) {
       const fx = ((i * 67 + Math.sin(time * 2.0 + i * 1.3) * 18) % W + W) % W;
       const fy = FENCE_BASE_Y - ((i * 49 + time * (24 + (i % 3) * 10)) % (FENCE_BASE_Y - HORIZON_Y));
-      ctx.fillStyle = rgba(col, 0.35 + (i % 3) * 0.16);
-      ctx.beginPath();
-      ctx.arc(fx, fy, 1.1 + (i % 2) * 0.7, 0, Math.PI * 2);
-      ctx.fill();
+      const r = 1.1 + (i % 2) * 0.7;
+      ctx.moveTo(fx + r, fy);
+      ctx.arc(fx, fy, r, 0, Math.PI * 2);
     }
+    ctx.fill();
     ctx.restore();
   }
 
@@ -3421,22 +3425,20 @@ function drawBackdropWeather(ctx, lighting, profile, time, reduced, hasBoss) {
     ctx.strokeStyle = rgba(lighting.neonPrimary, 0.28);
     ctx.lineWidth = 1.0;
     const shift = (time * 16) % 28;
+    ctx.beginPath();
     for (let wy = 70; wy <= 390; wy += 48) {
       const e = roadEdgesAtWorldY(wy);
       const ry = e.sy + shift * 0.25;
       if (e.left > 28) {
-        ctx.beginPath();
         ctx.moveTo(6, ry);
         ctx.quadraticCurveTo(16, ry - 2, 26, ry);
-        ctx.stroke();
       }
       if (W - e.right > 28) {
-        ctx.beginPath();
         ctx.moveTo(W - 26, ry);
         ctx.quadraticCurveTo(W - 16, ry - 2, W - 6, ry);
-        ctx.stroke();
       }
     }
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -3814,24 +3816,22 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
     ctx.fillRect(tx - 0.6, topY + 1.5, 1.2, tall);
   }
 
-  // CLEANLY RECESSED ARMORED TELEMETRY BEZEL HOUSING FOR THE WALL HP BAR!
-  // Matches `renderer.js` `drawFence` (`x = 22..338, y = 509..515, barH = 6.0`) seamlessly!
-  rRect(ctx, 18, topY + 2.5, W - 36, 11.5, 3.0);
-  ctx.fillStyle = '#0c121a';
+  // CLEANLY RECESSED LOW-PROFILE ENERGY STRIP CHANNEL FOR PARAPET WALL TELEMETRY
+  // Matches `renderer.js` `drawFence` sleek thin energy strip (`x = 24..336, y = 509.2, barH = 2.6`)
+  rRect(ctx, 20, topY + 3.4, W - 40, 6.2, 2.0);
+  ctx.fillStyle = '#0a1018';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(130, 178, 206, 0.34)';
-  ctx.lineWidth = 1.0;
+  ctx.strokeStyle = 'rgba(130, 178, 206, 0.30)';
+  ctx.lineWidth = 0.85;
   ctx.stroke();
-  // Corner mounting rivets flanking the Wall HP telemetry bezel
+  // Micro mounting rivets flanking the recessed energy strip
   ctx.fillStyle = '#5c7284';
-  ctx.fillRect(19.5, topY + 4, 1.6, 1.6);
-  ctx.fillRect(W - 21.1, topY + 4, 1.6, 1.6);
-  ctx.fillRect(19.5, topY + 10.6, 1.6, 1.6);
-  ctx.fillRect(W - 21.1, topY + 10.6, 1.6, 1.6);
+  ctx.fillRect(21.4, topY + 5.7, 1.4, 1.4);
+  ctx.fillRect(W - 22.8, topY + 5.7, 1.4, 1.4);
 
-  // 2. Weathered Tactical Caution Chevron Trim Strip (sy = 520..526.5)
-  const bandY = topY + 16;
-  const bandH = 6.5;
+  // 2. Weathered Tactical Caution Chevron Trim Strip (sy = 515.5..520.8 — cleanly above Hero crown at sy ≈ 525.4!)
+  const bandY = topY + 11.5;
+  const bandH = 5.3;
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, bandY, W, bandH);
@@ -4020,9 +4020,9 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
     ctx.fill();
   }
 
-  // Static Recessed Central Commander Firing Pad Bevel Housing (aligned to Hero anchorY = 592!)
+  // Static Recessed Central Commander Firing Pad Bevel Housing (aligned to Hero anchorY = 597!)
   const cx = VANISH_X;
-  const cy = DECK_HERO_Y + 16; // 590 — frames Hero combat boots cleanly at anchorY = 592!
+  const cy = DECK_HERO_Y + 21; // 595 — frames Hero combat boots cleanly at anchorY = 597!
   const platRx = 54;
   const platRy = 22;
 
@@ -4377,28 +4377,23 @@ function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, m
   const deckTop = PARAPET_BOT_Y;
   const deckH = H - deckTop;
   const cx = VANISH_X;
-  const cy = DECK_HERO_Y + 16; // 590 — centered cleanly beneath Hero anchorY = 592!
+  const cy = DECK_HERO_Y + 21; // 595 — centered cleanly beneath Hero anchorY = 597!
   const platRx = 54;
   const platRy = 22;
 
   ctx.save();
 
   // 1. Subtle Dynamic Muzzle-Flash Bounce Lighting across upper embrasure lip & wet steel deck
-  // (strictly kept off Wall HP bezel y=506..518 so Hero silhouette & HP bar stay razor-crisp!)
+  // (strictly kept off Wall energy strip y=507..514 so Hero silhouette & strip stay razor-crisp!)
   if (muzzleFlash > 0.02) {
     ctx.save();
     ctx.beginPath();
     ctx.rect(116, topY - 10, 128, 12.5);
     safeClip(ctx);
-    drawGlowSprite(ctx, VANISH_X, topY - 1, 44, '#ffd984', Math.min(0.26, muzzleFlash * 0.24), 'screen');
+    drawGlowSprite(ctx, VANISH_X, topY - 1, 44, '#ffd984', Math.min(0.24, muzzleFlash * 0.22), 'screen');
     ctx.restore();
 
-    const deckBounce = ctx.createRadialGradient(VANISH_X, deckTop + 18, 6, VANISH_X, deckTop + 26, 155);
-    deckBounce.addColorStop(0, rgba('#ffe294', Math.min(0.18, muzzleFlash * 0.17)));
-    deckBounce.addColorStop(0.55, rgba(lighting.keyLight, Math.min(0.08, muzzleFlash * 0.08)));
-    deckBounce.addColorStop(1, rgba(lighting.keyLight, 0));
-    ctx.fillStyle = deckBounce;
-    ctx.fillRect(28, deckTop, W - 56, deckH);
+    drawGlowSprite(ctx, VANISH_X, deckTop + 28, 124, '#ffe294', Math.min(0.16, muzzleFlash * 0.15), 'screen');
 
     // Subtle specular reflection catching the sloped inner lips of left & right wing-bastions
     ctx.strokeStyle = rgba('#ffe4a0', Math.min(0.30, muzzleFlash * 0.28));
@@ -4410,13 +4405,8 @@ function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, m
     ctx.lineTo(W - 28.8, deckTop + deckH * 0.72);
     ctx.stroke();
   } else {
-    // Ambient neon city wash gliding subtly across wet steel command deck
-    const deckGlow = ctx.createRadialGradient(VANISH_X, deckTop + 6, 10, VANISH_X, deckTop + 14, 185);
-    deckGlow.addColorStop(0, rgba(lighting.neonPrimary, 0.13));
-    deckGlow.addColorStop(0.55, rgba(lighting.neonSecondary, 0.05));
-    deckGlow.addColorStop(1, rgba(lighting.ambientDark, 0));
-    ctx.fillStyle = deckGlow;
-    ctx.fillRect(24, deckTop, W - 48, deckH);
+    // Ambient neon city wash gliding subtly across wet steel command deck (cached glow sprite!)
+    drawGlowSprite(ctx, VANISH_X, deckTop + 18, 130, lighting.neonPrimary, 0.11, 'screen');
   }
 
   // 2. Dynamic Skill-Tinted Power Conduits connecting Flanking Defense Bays -> Central Firing Pad
@@ -4608,11 +4598,11 @@ export function drawWorld(ctx, state, options) {
     // 2. Dynamic animated sky (aurora, stars, sweeping sky searchlights, beacons, holo scanlines, bokeh AV streams)
     drawLiveSkyAnimation(ctx, lighting, profile, time, reduced, hasBoss);
 
-    // 3. Irregular organic rain puddles with rippled `drawWetStreak` neon & muzzle-flash reflections
-    drawWetRainPuddles(ctx, lighting, profile, time, reduced, muzzleFlash);
+    // 3. Lightweight animated wet-puddle glints & muzzle-flash bounce (static puddles baked in cache!)
+    drawLivePuddleGlints(ctx, lighting, profile, time, reduced, muzzleFlash);
 
-    // 4. Volumetric streetlamp cones, asphalt reflection streaks & car hazard blinkers
-    drawStreetlampCones(ctx, lighting, profile, time, reduced);
+    // 4. Lightweight animated car hazard blinkers & flickering streetlamp accent (static cones baked!)
+    drawLiveStreetlampAccents(ctx, lighting, profile, time, reduced);
 
     // 5. Long-range wall-mounted sweeping searchlights washing across boulevard kill-zone
     drawWallSearchlights(ctx, lighting, time, reduced, hasBoss);
