@@ -82,8 +82,10 @@ import {
 import {
   computeMetaStats,
   findGemSocket,
+  getActionableBadges,
   getChapterStars,
   getGearItemScore,
+  getMissionStates,
   getPatrolPendingRewards,
 } from '../systems/progression.js';
 import {
@@ -94,8 +96,10 @@ import {
   localize,
   t as translate,
 } from '../i18n.js';
-import {bastionWallSvg, catalogIcon, currencyIcon, navIcon, settlementCrestSvg, stageDioramaSvg} from './icons.js';
+import * as icons from './icons.js';
 import {GITHUB_TOKEN_CREATE_URL} from '../cloud-sync.js';
+
+const {bastionWallSvg, catalogIcon, currencyIcon, navIcon, settlementCrestSvg, stageDioramaSvg} = icons;
 
 const SCREENS = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
 
@@ -107,7 +111,7 @@ const local = {
   lastProfileRef: null,
   selectedGearSlot: 'helmet',
   armorySubTab: 'gems',
-  gemSlotFilter: 'selected',
+  gemSlotFilter: 'all',
   gemRarityFilter: 'all',
   gearSlotFilter: 'all',
   expandedSkill: null,
@@ -116,6 +120,7 @@ const local = {
   codexFilter: 'all',
   confirmAbandon: false,
   lastCratePull: null,
+  justClaimedStarter: false,
   accountOpen: false,
   codeInput: '',
   syncLink: '',
@@ -124,7 +129,52 @@ const local = {
   exportText: '',
   importText: '',
   flash: null,
+  flashTimer: null,
 };
+
+function renderHeroStanding(doc, size = 76) {
+  if (typeof icons.heroStandingSvg === 'function') {
+    return icons.heroStandingSvg(doc, size);
+  }
+  return catalogIcon(doc, 'hero', 54);
+}
+
+function compactChapterOption(ch, chStars, chUnlocked, lang) {
+  const lock = chUnlocked ? '' : '🔒 ';
+  if (lang === 'en') {
+    const raw = loc(ch.shortName, 'en') || '';
+    const concise = raw.length > 10 ? raw.split(/\s+/)[0] : raw;
+    const starSuffix = chStars > 0 ? ` ★${chStars}` : '';
+    return `${lock}Ch.${ch.id} · ${concise} (${ch.stageStart}-${ch.stageEnd})${starSuffix}`;
+  }
+  return `${lock}${loc(ch.name, lang)} (${ch.stageStart}-${ch.stageEnd}) ★${chStars}/30`;
+}
+
+function findSmartGemSocket(profile, gem, {strictUpgradeOnly = false} = {}) {
+  if (!gem || !profile?.gems?.sockets) return -1;
+  const sockets = Array.isArray(profile.gems.sockets[gem.slot]) ? profile.gems.sockets[gem.slot] : [];
+  const bagMap = new Map((profile.gems.bag || []).map((x) => [x.id, x]));
+  const gRank = RARITY_INDEX[gem.rarity] ?? 0;
+  let emptyIdx = -1;
+  let sameAffixIdx = -1;
+  let sameAffixRank = -1;
+  for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
+    const curId = sockets[i];
+    const curGem = curId ? bagMap.get(curId) : null;
+    if (!curGem) {
+      if (emptyIdx === -1) emptyIdx = i;
+    } else if (curGem.affixId === gem.affixId) {
+      sameAffixIdx = i;
+      sameAffixRank = RARITY_INDEX[curGem.rarity] ?? 0;
+    }
+  }
+  if (sameAffixIdx !== -1) {
+    if (!strictUpgradeOnly || gRank > sameAffixRank) return sameAffixIdx;
+    return -1;
+  }
+  if (emptyIdx !== -1) return emptyIdx;
+  return strictUpgradeOnly ? -1 : 0;
+}
 
 function h(doc, tag, attrs = {}, children = []) {
   const node = doc.createElement(tag);
@@ -179,19 +229,47 @@ function act(ctx, action, payload) {
   try {
     const res = ctx.api?.act?.(action, payload);
     if (res && !res.ok && res.reason) {
-      local.flash = {kind: 'warn', text: tr(ctx.api, ctx.lang, res.reason)};
+      setFlash(ctx, 'warn', res.reason);
+      return res;
     }
-    ctx.rerender();
+    if (action === 'screen' && res?.ok && payload?.name && typeof ctx.rerenderScreen === 'function') {
+      ctx.rerenderScreen(payload.name);
+    } else {
+      ctx.rerender();
+    }
     return res;
   } catch {
     return {ok: false, reason: 'error'};
   }
 }
 
-function setFlash(ctx, kind, keyOrText, vars) {
+function setFlash(ctx, kind, keyOrText, vars, extra = null) {
+  if (local.flashTimer) {
+    try { clearTimeout(local.flashTimer); } catch { /* ignore */ }
+    local.flashTimer = null;
+  }
   const translated = tr(ctx.api, ctx.lang, keyOrText, vars);
-  local.flash = {kind, text: translated};
+  const flashObj = {
+    kind,
+    text: translated,
+    ctaLabel: extra?.ctaLabel || null,
+    ctaTestid: extra?.ctaTestid || null,
+    onCta: extra?.onCta || null,
+  };
+  local.flash = flashObj;
   ctx.rerender();
+  if (typeof globalThis.window !== 'undefined' && typeof globalThis.setTimeout === 'function') {
+    const ms = flashObj.ctaLabel ? 6500 : 3800;
+    const timer = globalThis.setTimeout(() => {
+      if (local.flash === flashObj) {
+        local.flash = null;
+        local.flashTimer = null;
+        try { ctx.rerender(); } catch { /* ignore */ }
+      }
+    }, ms);
+    if (typeof timer?.unref === 'function') timer.unref();
+    local.flashTimer = timer;
+  }
 }
 
 function starRow(doc, earned, max = 3, className = 'm-stars') {
@@ -369,38 +447,6 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
     head.append(identity);
   }
   card.append(head);
-
-  // Guest quick 1-row login bar right on Home
-  if (!code && !expanded) {
-    const quickRow = h(doc, 'div', {className: 'm-account-row'});
-    const inp = h(doc, 'input', {
-      type: 'text',
-      className: 'm-code-input',
-      'data-testid': 'input-login-code',
-      placeholder: tr(api, lang, 'loginCodePlaceholder'),
-      value: local.codeInput,
-      autocomplete: 'off',
-      autocapitalize: 'characters',
-      spellcheck: 'false',
-    });
-    inp.addEventListener('input', (e) => { local.codeInput = e.target.value; });
-    inp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        submitCode(inp.value);
-      }
-    });
-    const goBtn = btn(ctx, {
-      testid: 'btn-login-code',
-      label: tr(api, lang, 'loginBtn'),
-      primary: true,
-      className: 'm-code-submit',
-    });
-    goBtn.addEventListener('click', () => submitCode(inp.value));
-    quickRow.append(inp, goBtn);
-    card.append(quickRow);
-    return card;
-  }
 
   if (!expanded) return card;
 
@@ -710,8 +756,115 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
   return card;
 }
 
+function renderRookieOpsCard(ctx, root) {
+  const {doc, api, lang, profile} = ctx;
+  const missions = getMissionStates(profile);
+  const total = missions.length;
+  const claimedCount = missions.filter((m) => m.claimed).length;
+  const allDone = total > 0 && claimedCount >= total;
+
+  const card = h(doc, 'section', {
+    className: `m-card m-ops-card${allDone ? ' is-all-done' : ''}`,
+    'data-testid': 'rookie-ops-card',
+  });
+
+  if (allDone) {
+    card.append(h(doc, 'div', {className: 'm-ops-done', 'data-testid': 'rookie-ops-done'}, [
+      h(doc, 'span', {className: 'm-ops-done-txt', text: `${tr(api, lang, 'allOpsDone')} ✓`}),
+      h(doc, 'span', {className: 'badge is-ok', 'data-testid': 'rookie-ops-progress', text: `${claimedCount}/${total}`}),
+    ]));
+    return card;
+  }
+
+  const claimable = missions.filter((m) => m.claimable);
+  const pending = missions.filter((m) => !m.claimed && !m.claimable);
+  const visible = [...claimable, ...pending].slice(0, 3);
+
+  card.append(h(doc, 'div', {className: 'm-ops-head'}, [
+    h(doc, 'div', {className: 'm-ops-head-left'}, [
+      h(doc, 'span', {className: 'm-eyebrow', text: tr(api, lang, 'rookieOpsTitle')}),
+    ]),
+    h(doc, 'span', {
+      className: `badge${claimable.length > 0 ? ' badge-legend' : ''}`,
+      'data-testid': 'rookie-ops-progress',
+      text: `${claimedCount}/${total}`,
+    }),
+  ]));
+
+  const list = h(doc, 'div', {className: 'm-ops-list'});
+  for (const m of visible) {
+    const pct = Math.min(100, Math.round((m.progress / Math.max(1, m.target)) * 100));
+    const rewardNodes = Object.entries(m.rewards || {})
+      .filter(([, amt]) => amt > 0)
+      .map(([rk, amt]) => h(doc, 'span', {className: `m-ops-rchip is-${rk}`}, [
+        currencyIcon(doc, rk, 12),
+        h(doc, 'span', {text: `+${formatNum(amt, lang)}`}),
+      ]));
+
+    let actionBtn;
+    if (m.claimable) {
+      actionBtn = btn(ctx, {
+        testid: `btn-claim-mission-${m.id}`,
+        className: 'm-mini-btn m-ops-claim btn-emerald',
+        label: tr(api, lang, 'claimBtn'),
+      });
+      actionBtn.addEventListener('click', () => {
+        const res = act(ctx, 'claimMission', {id: m.id});
+        if (res?.ok) {
+          const rwParts = Object.entries(res.rewards || {})
+            .filter(([, v]) => v > 0)
+            .map(([k, v]) => `+${formatNum(v, lang)} ${tr(api, lang, k)}`);
+          const msg = rwParts.length
+            ? `${tr(api, lang, 'missionClaimed')} ${rwParts.join(' · ')}`
+            : tr(api, lang, 'missionClaimed');
+          setFlash(ctx, 'ok', msg);
+        }
+      });
+    } else {
+      actionBtn = btn(ctx, {
+        testid: `btn-go-mission-${m.id}`,
+        className: 'm-mini-btn m-ops-go',
+        label: tr(api, lang, 'goDoBtn'),
+      });
+      actionBtn.addEventListener('click', () => {
+        if (m.targetScreen === 'menu') {
+          const targetId = m.id === 'op_starter' && !profile.starterClaimed ? 'starter-pack-card' : 'btn-start';
+          const el = root.querySelector?.(`[data-testid="${targetId}"]`);
+          el?.scrollIntoView?.({behavior: 'smooth', block: 'center'});
+          el?.focus?.();
+          return;
+        }
+        if (m.targetScreen === 'armory') {
+          if (m.targetSubTab) local.armorySubTab = m.targetSubTab;
+          else if (m.id === 'op_socket_gem') local.armorySubTab = 'gems';
+        }
+        act(ctx, 'screen', {name: m.targetScreen});
+      });
+    }
+
+    list.append(h(doc, 'div', {
+      className: `m-ops-row${m.claimable ? ' is-claimable' : ''}`,
+      'data-testid': `rookie-op-${m.id}`,
+    }, [
+      h(doc, 'div', {className: 'm-ops-info'}, [
+        h(doc, 'div', {className: 'm-ops-top'}, [
+          h(doc, 'strong', {text: loc(m.title, lang)}),
+          h(doc, 'span', {className: 'm-ops-frac', text: `${m.progress}/${m.target}`}),
+        ]),
+        h(doc, 'div', {className: 'm-ops-bar'}, [
+          h(doc, 'div', {className: 'm-ops-fill', style: `width:${pct}%`}),
+        ]),
+        rewardNodes.length ? h(doc, 'div', {className: 'm-ops-rewards'}, rewardNodes) : null,
+      ]),
+      actionBtn,
+    ]));
+  }
+  card.append(list);
+  return card;
+}
+
 // =========================================================================
-// 1. LOBBY (BATTLE TAB) — 200-STAGE CAMPAIGN, INTEL, PATROL & SWEEP
+// 1. LOBBY (BATTLE TAB) — 200-STAGE CAMPAIGN, INTEL, ROOKIE OPS & PATROL
 // =========================================================================
 function renderMenu(ctx, root) {
   const {doc, api, lang, run, profile, metaStats} = ctx;
@@ -723,11 +876,13 @@ function renderMenu(ctx, root) {
   const cmdLv = profile.commander?.level || 1;
   const cmdExp = profile.commander?.exp || 0;
   const cmdNeed = getCommanderExpNeeded(cmdLv);
+  if (!profile.starterClaimed) local.justClaimedStarter = false;
 
   const selectedFromProfile = Math.max(1, Math.min(TOTAL_STAGES,
     Number(profile.campaign?.selectedStage) || stageNumber(profile.settings?.expedition) || unlockedMax
   ));
   if (local.lastProfileRef !== profile || local.lastSyncedSelected !== selectedFromProfile) {
+    if (local.lastProfileRef !== profile) local.justClaimedStarter = false;
     local.lastProfileRef = profile;
     local.lastSyncedSelected = selectedFromProfile;
     local.stageNum = selectedFromProfile;
@@ -747,10 +902,7 @@ function renderMenu(ctx, root) {
     stack.append(h(doc, 'div', {className: 'm-notice', text: tr(api, lang, 'legacyRunReset')}));
   }
 
-  // --- 1. Slim Passwordless Code Login Strip ---
-  stack.append(accountCard(ctx, {alwaysOpen: false}));
-
-  // --- 2. Active Paused Run Banner (top priority if battle paused) ---
+  // --- 1. Active Paused Run Banner (top priority if battle paused) ---
   if (live) {
     const curWave = typeof run.wave === 'object' ? (run.wave.current || 1) : (run.wave || 1);
     const hpPct = run.fence?.maxHp > 0 ? Math.round((run.fence.hp / run.fence.maxHp) * 100) : 100;
@@ -785,13 +937,15 @@ function renderMenu(ctx, root) {
     stack.append(resumeCard);
   }
 
-  // --- 3. HERO STAGE SHOWCASE DIORAMA + ENEMY INTEL + GIANT 3D DEPLOY CTA (ABOVE THE FOLD!) ---
+  // --- 2. HERO STAGE SHOWCASE DIORAMA + ENEMY INTEL + GIANT 3D DEPLOY CTA (ABOVE THE FOLD!) ---
   const ratio = metaStats.combatPower / Math.max(1, spec.recPower);
   const readiness = ratio >= 1.02
     ? {cls: 'is-ready', label: tr(api, lang, 'readinessReady')}
     : ratio >= 0.72
       ? {cls: 'is-fair', label: tr(api, lang, 'readinessFair')}
       : {cls: 'is-low', label: tr(api, lang, 'readinessLow')};
+  const powerReadyCls = metaStats.combatPower >= spec.recPower ? 'is-ready-ok' : 'is-ready-low';
+  const atkReadyCls = metaStats.baseAtk >= spec.recAtk ? 'is-ready-ok' : 'is-ready-low';
 
   const heroChap = getChapterForStage(stageNum);
   const prevStageBtn = btn(ctx, {
@@ -859,13 +1013,13 @@ function renderMenu(ctx, root) {
   }, [
     stageBanner,
     h(doc, 'div', {className: 'm-intel-power-grid'}, [
-      h(doc, 'div', {className: 'm-intel-stat'}, [
+      h(doc, 'div', {className: `m-intel-stat ${powerReadyCls}`}, [
         h(doc, 'span', {text: tr(api, lang, 'recPowerLabel')}),
-        h(doc, 'strong', {text: `${formatNum(metaStats.combatPower, lang)} / ${formatNum(spec.recPower, lang)}`}),
+        h(doc, 'strong', {className: powerReadyCls, text: `${formatNum(metaStats.combatPower, lang)} / ${formatNum(spec.recPower, lang)}`}),
       ]),
-      h(doc, 'div', {className: 'm-intel-stat'}, [
+      h(doc, 'div', {className: `m-intel-stat ${atkReadyCls}`}, [
         h(doc, 'span', {text: tr(api, lang, 'recAtkLabel')}),
-        h(doc, 'strong', {text: `${formatNum(metaStats.baseAtk, lang)} / ${formatNum(spec.recAtk, lang)}`}),
+        h(doc, 'strong', {className: atkReadyCls, text: `${formatNum(metaStats.baseAtk, lang)} / ${formatNum(spec.recAtk, lang)}`}),
       ]),
     ]),
     h(doc, 'p', {className: 'm-spotlight-focus', text: loc(spec.focus, lang)}),
@@ -908,7 +1062,12 @@ function renderMenu(ctx, root) {
   intelCard.append(startBtn);
   stack.append(intelCard);
 
-  // --- 4. Compact Starter Welcome Pack (vanishes once claimed — zero paywall!) ---
+  // --- 3. Free Welcome Gift (elevated right below Hero Stage!) + Post-Claim 1-Tap Crate Jump ---
+  const jumpToCrates = () => {
+    local.armorySubTab = 'crates';
+    local.justClaimedStarter = false;
+    act(ctx, 'screen', {name: 'armory'});
+  };
   if (!profile.starterClaimed) {
     const starter = h(doc, 'section', {className: 'm-starter', 'data-testid': 'starter-pack-card'}, [
       h(doc, 'div', {className: 'm-starter-top'}, [
@@ -922,11 +1081,39 @@ function renderMenu(ctx, root) {
     const claimBtn = btn(ctx, {testid: 'btn-claim-starter', label: tr(api, lang, 'claimStarterPack'), className: 'm-full-btn btn-emerald'});
     claimBtn.addEventListener('click', () => {
       const res = act(ctx, 'claimStarterPack');
-      if (res?.ok) setFlash(ctx, 'ok', 'starterClaimed');
+      if (res?.ok) {
+        local.justClaimedStarter = true;
+        setFlash(ctx, 'ok', 'starterClaimed', undefined, {
+          ctaLabel: lang === 'zh' ? '开启 2 个免费宝箱 →' : 'Open 2 Free Crates →',
+          ctaTestid: 'btn-toast-open-crates',
+          onCta: jumpToCrates,
+        });
+      }
     });
     starter.append(claimBtn);
     stack.append(starter);
+  } else if (local.justClaimedStarter && ((cur.keys || 0) >= 1 || (cur.diamonds || 0) >= 60)) {
+    const jumpCard = h(doc, 'section', {className: 'm-card m-starter-jump', 'data-testid': 'starter-crates-cta'}, [
+      h(doc, 'div', {className: 'm-starter-jump-copy'}, [
+        catalogIcon(doc, 'crate_ordinary', 34),
+        h(doc, 'div', {}, [
+          h(doc, 'strong', {text: lang === 'zh' ? '2 把补给钥匙已到账！' : '2 Free Crate Keys Ready!'}),
+          h(doc, 'p', {className: 'muted', text: lang === 'zh' ? '立即开箱抽取高阶宝石与装备' : 'Open supply crates now for instant gems & gear'}),
+        ]),
+      ]),
+    ]);
+    const openCratesBtn = btn(ctx, {
+      testid: 'btn-open-starter-crates',
+      className: 'm-mini-btn btn-emerald',
+      label: lang === 'zh' ? '开启 2 个免费宝箱 →' : 'Open 2 Free Crates →',
+    });
+    openCratesBtn.addEventListener('click', jumpToCrates);
+    jumpCard.append(openCratesBtn);
+    stack.append(jumpCard);
   }
+
+  // --- 4. Rookie Ops & Milestone Bounties Strip ---
+  stack.append(renderRookieOpsCard(ctx, root));
 
   // --- 5. Slim Commander EXP + Full 6-Currency Resource Tray ---
   const expPct = cmdNeed > 0 ? Math.min(100, Math.round((cmdExp / cmdNeed) * 100)) : 100;
@@ -1012,7 +1199,7 @@ function renderMenu(ctx, root) {
     chapSelect.append(h(doc, 'option', {
       value: String(ch.index),
       selected: ch.index === currentChap.index,
-      text: `${chUnlocked ? '' : '🔒 '}${loc(ch.name, lang)} (${ch.stageStart}-${ch.stageEnd}) ★${chStars}/30`,
+      text: compactChapterOption(ch, chStars, chUnlocked, lang),
     }));
   }
   chapSelect.addEventListener('change', (e) => {
@@ -1203,6 +1390,9 @@ function renderMenu(ctx, root) {
   patrolCard.append(patrolActions);
   stack.append(patrolCard);
 
+  // --- 8. Slim Collapsed Account / Multi-Device Sync Strip (below Hero Stage & game cards) ---
+  stack.append(accountCard(ctx, {alwaysOpen: false}));
+
   root.append(stack);
 }
 
@@ -1239,11 +1429,12 @@ function renderArmory(ctx, root) {
   const gems = profile.gems || {sockets: {}, bag: []};
   const gearById = new Map((gear.bag || []).map((g) => [g.id, g]));
   const gemById = new Map((gems.bag || []).map((g) => [g.id, g]));
+  const badges = getActionableBadges(profile);
 
-  // Live Stat Summary Bar
+  // Live Stat Summary Bar (Combat Power lives cleanly in Topbar — zero duplication!)
   const summary = h(doc, 'section', {className: 'm-bonus-bar', 'data-testid': 'profile-bonuses'}, [
-    [tr(api, lang, 'combatPower'), formatNum(metaStats.combatPower, lang)],
     [tr(api, lang, 'baseAtk'), formatNum(metaStats.baseAtk, lang)],
+    [tr(api, lang, 'wallHp'), formatNum(metaStats.wallMaxHp, lang)],
     [tr(api, lang, 'critRate'), `${Math.round(metaStats.critChance * 100)}%`],
     [tr(api, lang, 'critDmg'), `${Math.round(metaStats.critDamage * 100)}%`],
   ].map(([k, v]) => h(doc, 'div', {className: 'm-bonus-tile'}, [
@@ -1252,7 +1443,7 @@ function renderArmory(ctx, root) {
   ])));
   stack.append(summary);
 
-  // 6-Slot Paper-Doll Grid (Left 3 · Illuminated Center Hero Stage · Right 3)
+  // 6-Slot Paper-Doll Grid (Left 3 · Illuminated Standing Hero Stage · Right 3)
   const renderSlotTile = (slot) => {
     const eqId = gear.equipped?.[slot];
     const item = eqId ? gearById.get(eqId) : null;
@@ -1260,6 +1451,7 @@ function renderArmory(ctx, root) {
     const tier = item?.tier || 1;
     const sLv = gear.slotLevels?.[slot] || 0;
     const isSel = local.selectedGearSlot === slot;
+    const slotBadge = badges.slots?.[slot] || 0;
     const sockArr = Array.isArray(gems.sockets?.[slot]) ? gems.sockets[slot] : [];
     const pips = h(doc, 'div', {className: 'm-sock-dots'});
     for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
@@ -1273,6 +1465,7 @@ function renderArmory(ctx, root) {
       className: `m-doll-slot is-r-${rarity}${isSel ? ' is-selected' : ''}`,
       pressed: isSel,
     }, [
+      slotBadge > 0 ? h(doc, 'span', {className: 'm-slot-pip', 'data-testid': `slot-pip-${slot}`, 'aria-hidden': 'true'}) : null,
       h(doc, 'div', {className: 'm-doll-top'}, [
         h(doc, 'span', {className: 'm-doll-tier', text: `T${tier}`}),
         h(doc, 'span', {className: 'm-doll-lv', text: `+${sLv}`}),
@@ -1290,23 +1483,36 @@ function renderArmory(ctx, root) {
     h(doc, 'div', {className: 'm-doll-center'}, [
       h(doc, 'div', {className: 'm-doll-stage'}, [
         h(doc, 'div', {className: 'm-doll-spotlight'}),
-        catalogIcon(doc, 'hero', 66),
+        renderHeroStanding(doc, 76),
         h(doc, 'div', {className: 'm-doll-pedestal'}),
       ]),
-      h(doc, 'span', {className: 'm-doll-pow-pill'}, [
-        navIcon(doc, 'power', 14),
-        h(doc, 'strong', {className: 'm-doll-pow', text: formatNum(metaStats.combatPower, lang)}),
-      ]),
-      h(doc, 'span', {className: 'm-doll-wall-hp', text: `${tr(api, lang, 'wallHp')} ${formatNum(metaStats.wallMaxHp, lang)}`}),
       h(doc, 'div', {className: 'm-doll-extra-tags'}, [
         metaStats.gunVolleyBonus > 0 ? h(doc, 'span', {className: 'badge badge-legend', text: lang === 'zh' ? `齐射+${metaStats.gunVolleyBonus}` : `Volley+${metaStats.gunVolleyBonus}`}) : null,
         metaStats.gunPierceBonus > 0 ? h(doc, 'span', {className: 'badge badge-epic', text: lang === 'zh' ? `穿透+${metaStats.gunPierceBonus}` : `Pierce+${metaStats.gunPierceBonus}`}) : null,
-        metaStats.wallImmunityHits > 0 ? h(doc, 'span', {className: 'badge is-ok', text: `${tr(api, lang, 'aegisChip')}×${metaStats.wallImmunityHits}`}) : null,
+        metaStats.wallImmunityHits > 0 ? h(doc, 'span', {className: 'badge is-ok', text: `${tr(api, lang, 'wallImmunity')}×${metaStats.wallImmunityHits}`}) : null,
       ]),
     ]),
     h(doc, 'div', {className: 'm-doll-col'}, RIGHT_GEAR_SLOTS.map(renderSlotTile)),
   ]);
   stack.append(dollCard);
+
+  // 1-Tap Auto-Equip Best Action Strip
+  const hasAutoEquipHints = badges.armoryGear > 0 || badges.armoryGems > 0;
+  const autoEquipBtn = btn(ctx, {
+    testid: 'btn-auto-equip',
+    className: `m-full-btn m-auto-equip-btn${hasAutoEquipHints ? ' btn-emerald' : ''}`,
+  }, [navIcon(doc, 'armory', 15), h(doc, 'span', {text: tr(api, lang, 'autoEquipBtn')})]);
+  autoEquipBtn.addEventListener('click', () => {
+    const prevPow = metaStats.combatPower;
+    const res = act(ctx, 'autoEquipBest');
+    if (res?.ok) {
+      const nextPow = computeMetaStats(api?.getProfile?.() ?? profile).combatPower;
+      const delta = nextPow - prevPow;
+      const baseMsg = tr(api, lang, 'autoEquipDone', {gear: res.gearChanged || 0, gems: res.gemsChanged || 0});
+      setFlash(ctx, 'ok', delta > 0 ? `${baseMsg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : baseMsg);
+    }
+  });
+  stack.append(h(doc, 'div', {className: 'm-armory-actions'}, [autoEquipBtn]));
 
   // Selected Slot Workbench (2-Row Zero-Emoji SVG Cost Reinforce/Forge + 5 Gem Sockets)
   const slot = local.selectedGearSlot;
@@ -1363,8 +1569,13 @@ function renderArmory(ctx, root) {
       ]
   );
   reinfBtn.addEventListener('click', () => {
+    const prevPow = metaStats.combatPower;
     const res = act(ctx, 'reinforceSlot', {slot});
-    if (res?.ok) setFlash(ctx, 'ok', 'reinforceSuccess', {lv: res.level});
+    if (res?.ok) {
+      const delta = computeMetaStats(api?.getProfile?.() ?? profile).combatPower - prevPow;
+      const msg = tr(api, lang, 'reinforceSuccess', {lv: res.level});
+      setFlash(ctx, 'ok', delta > 0 ? `${msg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : msg);
+    }
   });
 
   const forgeBtn = btn(ctx, {
@@ -1384,8 +1595,13 @@ function renderArmory(ctx, root) {
   );
   if (nextRar) {
     forgeBtn.addEventListener('click', () => {
+      const prevPow = metaStats.combatPower;
       const res = act(ctx, 'forgeSlot', {slot});
-      if (res?.ok) setFlash(ctx, 'ok', 'forgeSuccess', {rarity: tr(api, lang, `rarity.${res.newRarity}.gearName`)});
+      if (res?.ok) {
+        const delta = computeMetaStats(api?.getProfile?.() ?? profile).combatPower - prevPow;
+        const msg = tr(api, lang, 'forgeSuccess', {rarity: tr(api, lang, `rarity.${res.newRarity}.gearName`)});
+        setFlash(ctx, 'ok', delta > 0 ? `${msg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : msg);
+      }
     });
   }
   wbActions.append(reinfBtn, forgeBtn);
@@ -1419,21 +1635,27 @@ function renderArmory(ctx, root) {
   );
   stack.append(workbench);
 
-  // Sub-Tab Switcher: Gems / Gear Bag / Supply Crates
+  // Sub-Tab Switcher: Gems / Gear Bag / Supply Crates (with actionable count pills!)
   const subTabs = h(doc, 'div', {className: 'm-seg-tabs', role: 'tablist', 'data-testid': 'armory-tabs'});
-  for (const [id, key] of [
-    ['gems', 'armoryTabGems'],
-    ['gear', 'armoryTabGear'],
-    ['crates', 'armoryTabCrates'],
+  for (const [id, key, count] of [
+    ['gems', 'armoryTabGems', badges.armoryGems],
+    ['gear', 'armoryTabGear', badges.armoryGear],
+    ['crates', 'armoryTabCrates', badges.armoryCrates],
   ]) {
     const active = local.armorySubTab === id;
     const tb = btn(ctx, {
       testid: `armory-tab-${id}`,
       className: `m-seg-tab${active ? ' is-active' : ''}`,
-      label: tr(api, lang, key),
       role: 'tab',
       'aria-selected': active ? 'true' : 'false',
-    });
+    }, [
+      h(doc, 'span', {text: tr(api, lang, key)}),
+      count > 0 ? h(doc, 'span', {
+        className: 'm-subtab-badge',
+        'data-testid': `armory-badge-${id}`,
+        text: count > 99 ? '99+' : String(count),
+      }) : null,
+    ]);
     tb.addEventListener('click', () => { local.armorySubTab = id; ctx.rerender(); });
     subTabs.append(tb);
   }
@@ -1452,7 +1674,7 @@ function renderArmoryGemBag(ctx, host) {
   const cur = profile.currencies || {};
   const selSlot = local.selectedGearSlot;
 
-  // Filter Bar + Auto 5->1 Synth CTA (with crisp SVG icons)
+  // Filter Bar + Auto 5->1 Synth CTA (defaults to 'all' so looted gems are immediately visible!)
   const filterRow = h(doc, 'div', {className: 'm-filter-row'});
   const slotToggle = btn(ctx, {
     testid: 'btn-gem-filter-slot',
@@ -1531,9 +1753,7 @@ function renderArmoryGemBag(ctx, host) {
     } else {
       const eqBtn = btn(ctx, {testid: `btn-equip-gem-${gem.id}`, className: 'm-mini-btn btn-emerald', label: tr(api, lang, 'equip')});
       eqBtn.addEventListener('click', () => {
-        const sockets = profile.gems?.sockets?.[gem.slot] || [];
-        let targetIdx = sockets.indexOf(null);
-        if (targetIdx === -1) targetIdx = 0;
+        const targetIdx = Math.max(0, findSmartGemSocket(profile, gem));
         const res = act(ctx, 'equipGem', {slot: gem.slot, socketIdx: targetIdx, gemId: gem.id});
         if (res?.ok) local.selectedGearSlot = gem.slot;
       });
@@ -1675,39 +1895,126 @@ function renderSupplyCrates(ctx, host) {
 
   if (local.lastCratePull) {
     const pull = local.lastCratePull;
-    let idx = 0;
-    const showcase = h(doc, 'section', {className: 'm-card m-crate-showcase', 'data-testid': 'crate-pull-results'}, [
-      h(doc, 'div', {className: 'm-item-title-row'}, [
-        h(doc, 'h3', {text: `${tr(api, lang, 'crateResultTitle')} (×${pull.count})`}),
-        btn(ctx, {className: 'm-mini-btn', label: '✕', testid: 'btn-close-crate-pull'}),
-      ]),
-      h(doc, 'div', {className: 'm-drop-grid'}, [
-        ...(pull.gems || []).map((g) => h(doc, 'div', {
-          className: `m-drop-chip is-r-${g.rarity}`,
-          style: `--pop-delay:${(idx++) * 26}ms`,
-        }, [
-          catalogIcon(doc, `gem_${g.rarity}`, 30),
-          h(doc, 'div', {className: 'm-drop-copy'}, [
-            h(doc, 'span', {className: 'm-drop-slot', text: `${tr(api, lang, g.slot)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
-            h(doc, 'strong', {className: 'm-drop-eff', text: formatGemEffect(g.affixId, g.value, lang)}),
-          ]),
-        ])),
-        ...(pull.gear || []).map((eq) => h(doc, 'div', {
-          className: `m-drop-chip is-r-${eq.rarity}`,
-          style: `--pop-delay:${(idx++) * 26}ms`,
-        }, [
-          catalogIcon(doc, eq.slot, 30),
-          h(doc, 'div', {className: 'm-drop-copy'}, [
-            h(doc, 'span', {className: 'm-drop-slot', text: tr(api, lang, `rarity.${eq.rarity}.gearName`)}),
-            h(doc, 'strong', {className: 'm-drop-eff', text: `T${eq.tier} ${tr(api, lang, eq.slot)}`}),
-          ]),
-        ])),
-      ]),
-    ]);
-    showcase.querySelector('[data-testid="btn-close-crate-pull"]')?.addEventListener('click', () => {
+    const pullGems = Array.isArray(pull.gems) ? pull.gems : [];
+    const pullGear = Array.isArray(pull.gear) ? pull.gear : [];
+    let bestRank = -1;
+    let bestRarity = 'rare';
+    for (const item of [...pullGems, ...pullGear]) {
+      const rIdx = RARITY_INDEX[item?.rarity] ?? 0;
+      if (rIdx > bestRank) {
+        bestRank = rIdx;
+        bestRarity = item.rarity;
+      }
+    }
+    const pullTier = pull.tier === 'radiant' ? 'radiant' : 'ordinary';
+    const pullSpec = SUPPLY_CRATES[pullTier] || SUPPLY_CRATES.ordinary;
+    const pityCur = pullTier === 'radiant' ? (pity.radiant || 0) : (pity.ordinary || 0);
+    const pityMax = pullTier === 'radiant' ? pullSpec.pityLegendaryAt : pullSpec.pityEpicAt;
+    const pityLeft = Math.max(1, pityMax - pityCur);
+    const pityRarityName = tr(api, lang, pullTier === 'radiant' ? 'rarity.legendary.name' : 'rarity.epic.name');
+
+    const bonusEntries = [
+      ['coins', pull.currencies?.coins || 0],
+      ['manuals', pull.currencies?.manuals || 0],
+      ['washSolvent', pull.currencies?.washSolvent || 0],
+    ].filter(([, amt]) => amt > 0);
+
+    const closeBtn = btn(ctx, {className: 'm-mini-btn', label: '✕', testid: 'btn-close-crate-pull'});
+    closeBtn.addEventListener('click', () => {
       local.lastCratePull = null;
       ctx.rerender();
     });
+
+    let idx = 0;
+    const stageChildren = [
+      h(doc, 'div', {className: 'm-crate-beam', 'aria-hidden': 'true'}),
+      h(doc, 'div', {className: 'm-crate-stage-head'}, [
+        h(doc, 'div', {}, [
+          h(doc, 'span', {className: 'm-eyebrow', text: `${tr(api, lang, 'crateResultTitle')} ×${pull.count}`}),
+          h(doc, 'h3', {className: 'm-crate-burst-title', text: tr(api, lang, 'crateOpenBurst')}),
+          h(doc, 'span', {className: 'm-crate-pity-rem', text: tr(api, lang, 'pityRemaining', {n: pityLeft, rarity: pityRarityName})}),
+        ]),
+        closeBtn,
+      ]),
+    ];
+
+    if (bonusEntries.length) {
+      stageChildren.push(h(doc, 'div', {className: 'm-crate-bonus', 'data-testid': 'crate-bonus-loot'}, [
+        h(doc, 'span', {className: 'm-crate-bonus-lbl', text: tr(api, lang, 'crateBonusLoot')}),
+        ...bonusEntries.map(([cKey, amt]) => h(doc, 'span', {className: `m-ops-rchip is-${cKey}`}, [
+          currencyIcon(doc, cKey, 13),
+          h(doc, 'span', {text: `+${formatNum(amt, lang)}`}),
+        ])),
+      ]));
+    }
+
+    const itemNodes = [];
+    for (const g of pullGems) {
+      const isEq = Boolean(findGemSocket(profile, g.id));
+      const eqBtn = btn(ctx, {
+        testid: `btn-crate-equip-gem-${g.id}`,
+        className: `m-mini-btn m-crate-equip-btn${isEq ? ' is-equipped' : ' btn-emerald'}`,
+        disabled: isEq,
+        label: tr(api, lang, isEq ? 'equippedTag' : 'equipNow'),
+      });
+      if (!isEq) {
+        eqBtn.addEventListener('click', () => {
+          const targetIdx = Math.max(0, findSmartGemSocket(profile, g));
+          const res = act(ctx, 'equipGem', {slot: g.slot, socketIdx: targetIdx, gemId: g.id});
+          if (res?.ok) {
+            local.selectedGearSlot = g.slot;
+            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`);
+          }
+        });
+      }
+      itemNodes.push(h(doc, 'div', {
+        className: `m-drop-chip m-crate-item is-r-${g.rarity}`,
+        style: `--pop-delay:${(idx++) * 32}ms`,
+      }, [
+        catalogIcon(doc, `gem_${g.rarity}`, 32),
+        h(doc, 'div', {className: 'm-drop-copy'}, [
+          h(doc, 'span', {className: 'm-drop-slot', text: `${tr(api, lang, g.slot)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
+          h(doc, 'strong', {className: 'm-drop-eff', text: formatGemEffect(g.affixId, g.value, lang)}),
+        ]),
+        eqBtn,
+      ]));
+    }
+
+    for (const eq of pullGear) {
+      const isEq = profile.gear?.equipped?.[eq.slot] === eq.id;
+      const eqBtn = btn(ctx, {
+        testid: `btn-crate-equip-gear-${eq.id}`,
+        className: `m-mini-btn m-crate-equip-btn${isEq ? ' is-equipped' : ' btn-emerald'}`,
+        disabled: isEq,
+        label: tr(api, lang, isEq ? 'equippedTag' : 'equipNow'),
+      });
+      if (!isEq) {
+        eqBtn.addEventListener('click', () => {
+          local.selectedGearSlot = eq.slot;
+          const res = act(ctx, 'equipGear', {itemId: eq.id});
+          if (res?.ok) {
+            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${eq.tier} ${tr(api, lang, eq.slot)}`);
+          }
+        });
+      }
+      itemNodes.push(h(doc, 'div', {
+        className: `m-drop-chip m-crate-item is-r-${eq.rarity}`,
+        style: `--pop-delay:${(idx++) * 32}ms`,
+      }, [
+        catalogIcon(doc, eq.slot, 32),
+        h(doc, 'div', {className: 'm-drop-copy'}, [
+          h(doc, 'span', {className: 'm-drop-slot', text: tr(api, lang, `rarity.${eq.rarity}.gearName`)}),
+          h(doc, 'strong', {className: 'm-drop-eff', text: `T${eq.tier} ${tr(api, lang, eq.slot)}`}),
+        ]),
+        eqBtn,
+      ]));
+    }
+
+    stageChildren.push(h(doc, 'div', {className: 'm-drop-grid m-crate-items'}, itemNodes));
+    const showcase = h(doc, 'section', {
+      className: `m-card m-crate-showcase m-crate-stage is-r-${bestRarity}`,
+      'data-testid': 'crate-pull-results',
+    }, stageChildren);
     host.append(showcase);
   }
 
@@ -1757,7 +2064,7 @@ function renderSupplyCrates(ctx, host) {
     ]);
     b1.addEventListener('click', () => {
       const res = act(ctx, 'openSupplyCrate', {tier, count: 1});
-      if (res?.ok) { local.lastCratePull = res; ctx.rerender(); }
+      if (res?.ok) { local.lastCratePull = res; local.justClaimedStarter = false; ctx.rerender(); }
     });
 
     const b10UseKey = !unlimitedDia && (cur.keys || 0) >= spec.costKeys * 10;
@@ -1774,7 +2081,7 @@ function renderSupplyCrates(ctx, host) {
     ]);
     b10.addEventListener('click', () => {
       const res = act(ctx, 'openSupplyCrate', {tier, count: 10});
-      if (res?.ok) { local.lastCratePull = res; ctx.rerender(); }
+      if (res?.ok) { local.lastCratePull = res; local.justClaimedStarter = false; ctx.rerender(); }
     });
     row.append(b1, b10);
     card.append(row);
@@ -1786,13 +2093,19 @@ function renderSupplyCrates(ctx, host) {
 // 3. SKILLS TAB — GUN RESEARCH (LV.1–30) & 13 ACTIVE SKILLS (LV.1–31)
 // =========================================================================
 function renderSkills(ctx, root) {
-  const {doc, api, lang, profile} = ctx;
+  const {doc, api, lang, profile, metaStats} = ctx;
   const cur = profile.currencies || {};
   const cmdLv = profile.commander?.level || 1;
   const skillLevels = profile.skills || {};
+  const sortedSkillIds = [...SKILL_IDS].sort((a, b) => {
+    const ra = a === 'gun' ? 0 : (ACTIVE_SKILL_UNLOCK_LEVELS[a] || 1);
+    const rb = b === 'gun' ? 0 : (ACTIVE_SKILL_UNLOCK_LEVELS[b] || 1);
+    return ra - rb || SKILL_IDS.indexOf(a) - SKILL_IDS.indexOf(b);
+  });
+
   let totalUpgrades = 0;
   let unlockedCount = 0;
-  for (const sid of SKILL_IDS) {
+  for (const sid of sortedSkillIds) {
     totalUpgrades += Math.max(0, (skillLevels[sid] || 1) - 1);
     const req = sid === 'gun' ? 1 : (ACTIVE_SKILL_UNLOCK_LEVELS[sid] || 1);
     if (cmdLv >= req) unlockedCount += 1;
@@ -1800,9 +2113,9 @@ function renderSkills(ctx, root) {
 
   const stack = h(doc, 'div', {className: 'm-stack', 'data-testid': 'meta-skills'});
 
-  // Mastery Header + 14-Skill Quick Jump Roster
+  // Mastery Header + 14-Skill Quick Jump Roster (sorted by unlock level: starter -> Lv.2..8)
   const roster = h(doc, 'div', {className: 'm-skill-roster', 'data-testid': 'skills-roster'});
-  for (const sid of SKILL_IDS) {
+  for (const sid of sortedSkillIds) {
     const sk = SKILLS[sid];
     const reqCmd = sid === 'gun' ? 1 : (ACTIVE_SKILL_UNLOCK_LEVELS[sid] || 1);
     const unlocked = cmdLv >= reqCmd;
@@ -1845,7 +2158,7 @@ function renderSkills(ctx, root) {
   ]));
 
   const list = h(doc, 'div', {className: 'm-stack', 'data-testid': 'skills-list'});
-  for (const sid of SKILL_IDS) {
+  for (const sid of sortedSkillIds) {
     const sk = SKILLS[sid];
     const reqCmd = sid === 'gun' ? 1 : (ACTIVE_SKILL_UNLOCK_LEVELS[sid] || 1);
     const unlocked = cmdLv >= reqCmd;
@@ -1905,9 +2218,20 @@ function renderSkills(ctx, root) {
     card.append(timeline);
 
     if (nextMs && !isExpanded) {
+      const isLv2Spotlight = unlocked && lv === 1 && nextMs.level === 2;
+      const unlockNames = (nextMs.unlocksCards || []).map((cid) => loc(getCard(cid)?.name, lang)).filter(Boolean);
+      const previewTxt = isLv2Spotlight
+        ? (unlockNames.length
+            ? (lang === 'zh'
+                ? `★ 升至 Lv.2 解锁分支：${unlockNames.join(' / ')} — ${loc(nextMs.desc, lang)}`
+                : `★ Lv.2 Branch Unlock: ${unlockNames.join(' / ')} — ${loc(nextMs.desc, lang)}`)
+            : (lang === 'zh'
+                ? `★ 升至 Lv.2 节点：${loc(nextMs.name, lang)} — ${loc(nextMs.desc, lang)}`
+                : `★ Lv.2 Milestone: ${loc(nextMs.name, lang)} — ${loc(nextMs.desc, lang)}`))
+        : `${tr(api, lang, 'nextMilestone', {lv: nextMs.level})} · ${loc(nextMs.name, lang)} — ${loc(nextMs.desc, lang)}`;
       card.append(h(doc, 'p', {
-        className: 'm-ms-preview',
-        text: `${tr(api, lang, 'nextMilestone', {lv: nextMs.level})} · ${loc(nextMs.name, lang)} — ${loc(nextMs.desc, lang)}`,
+        className: `m-ms-preview${isLv2Spotlight ? ' is-lv2-spotlight' : ''}`,
+        text: previewTxt,
       }));
     }
 
@@ -1950,8 +2274,13 @@ function renderSkills(ctx, root) {
     }, upChildren);
     if (unlocked && !maxed) {
       upBtn.addEventListener('click', () => {
+        const prevPow = metaStats.combatPower;
         const res = act(ctx, 'upgradeSkill', {skillId: sid});
-        if (res?.ok) setFlash(ctx, 'ok', 'skillUpgraded', {name: loc(sk.name, lang), lv: res.level});
+        if (res?.ok) {
+          const delta = computeMetaStats(api?.getProfile?.() ?? profile).combatPower - prevPow;
+          const msg = tr(api, lang, 'skillUpgraded', {name: loc(sk.name, lang), lv: res.level});
+          setFlash(ctx, 'ok', delta > 0 ? `${msg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : msg);
+        }
       });
     }
     const toggleMsBtn = btn(ctx, {
@@ -1984,6 +2313,7 @@ function renderBastion(ctx, root) {
   const cost = maxed ? null : getBastionUpgradeCost(bLv);
   const canUp = !maxed && (cur.coins || 0) >= cost.coins && (cur.wallMats || 0) >= cost.wallMats;
   const lvPct = Math.min(100, Math.round((bLv / BASTION_MAX_LEVEL) * 100));
+  const flatDrVal = Math.max(0, Number(metaStats.wallFlatDr) || 0);
 
   const stack = h(doc, 'div', {className: 'm-stack', 'data-testid': 'meta-bastion'});
 
@@ -2017,14 +2347,18 @@ function renderBastion(ctx, root) {
       ]),
       h(doc, 'div', {className: 'm-bonus-tile'}, [
         h(doc, 'span', {className: 'm-bonus-k', text: tr(api, lang, 'wallFlatDr')}),
-        h(doc, 'strong', {className: 'm-bonus-v', text: `-${formatNum(metaStats.wallFlatDr, lang)}`}),
+        h(doc, 'strong', {
+          className: 'm-bonus-v',
+          'data-testid': 'bastion-flat-dr',
+          text: flatDrVal > 0 ? `-${formatNum(flatDrVal, lang)}` : '0',
+        }),
       ]),
       h(doc, 'div', {className: 'm-bonus-tile'}, [
         h(doc, 'span', {className: 'm-bonus-k', text: tr(api, lang, 'wallPctDr')}),
         h(doc, 'strong', {className: 'm-bonus-v', text: `${Math.round(metaStats.wallPctDr * 100)}%`}),
       ]),
       h(doc, 'div', {className: 'm-bonus-tile'}, [
-        h(doc, 'span', {className: 'm-bonus-k', text: lang === 'zh' ? '防线免疫' : 'Immunity'}),
+        h(doc, 'span', {className: 'm-bonus-k', text: tr(api, lang, 'wallImmunity')}),
         h(doc, 'strong', {className: 'm-bonus-v m-imm-val'}, [
           navIcon(doc, 'shield', 13),
           h(doc, 'span', {text: `×${metaStats.wallImmunityHits}`}),
@@ -2042,7 +2376,10 @@ function renderBastion(ctx, root) {
     : [
         h(doc, 'span', {
           className: 'm-btn-main',
-          text: `${tr(api, lang, 'upgrade')} (+${formatNum(nextStats.wallHpBonus - bStats.wallHpBonus, lang)} HP · +${nextStats.flatDr - bStats.flatDr} DR)`,
+          text: tr(api, lang, 'bastionUpgradeGain', {
+            hp: formatNum(nextStats.wallHpBonus - bStats.wallHpBonus, lang),
+            dr: formatNum(nextStats.flatDr - bStats.flatDr, lang),
+          }),
         }),
         h(doc, 'span', {className: 'm-btn-cost'}, [
           costBadge(doc, 'coins', formatNum(cost.coins, lang)),
@@ -2051,8 +2388,13 @@ function renderBastion(ctx, root) {
       ]);
   if (!maxed) {
     upBtn.addEventListener('click', () => {
+      const prevPow = metaStats.combatPower;
       const res = act(ctx, 'upgradeBastion');
-      if (res?.ok) setFlash(ctx, 'ok', 'bastionUpgraded', {lv: res.level});
+      if (res?.ok) {
+        const delta = computeMetaStats(api?.getProfile?.() ?? profile).combatPower - prevPow;
+        const msg = tr(api, lang, 'bastionUpgraded', {lv: res.level});
+        setFlash(ctx, 'ok', delta > 0 ? `${msg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : msg);
+      }
     });
   }
   hero.append(upBtn);
@@ -2090,9 +2432,15 @@ function renderBastion(ctx, root) {
 // =========================================================================
 // 5. CODEX (18 ZOMBIES + 11 BOSSES + 14 SKILLS) & SETTINGS / SAVE BACKUP
 // =========================================================================
+const CODEX_DATA_TABS = ['zombies', 'bosses', 'skills'];
+
 function renderCodex(ctx, root, forceSettings = false) {
   const {doc, api, lang} = ctx;
-  if (forceSettings) local.codexTab = 'settings';
+  if (forceSettings) {
+    local.codexTab = 'settings';
+  } else if (!CODEX_DATA_TABS.includes(local.codexTab)) {
+    local.codexTab = 'zombies';
+  }
   const stack = h(doc, 'div', {className: 'm-stack', 'data-testid': 'meta-codex'});
 
   const tabs = h(doc, 'div', {className: 'm-seg-tabs', role: 'tablist', 'data-testid': 'codex-tabs'});
@@ -2110,7 +2458,23 @@ function renderCodex(ctx, root, forceSettings = false) {
       role: 'tab',
       'aria-selected': active ? 'true' : 'false',
     });
-    tb.addEventListener('click', () => { local.codexTab = id; ctx.rerender(); });
+    tb.addEventListener('click', () => {
+      local.codexTab = id;
+      if (id === 'settings') {
+        const res = api?.act?.('screen', {name: 'settings'});
+        if (res?.ok) ctx.rerenderScreen('settings');
+        else renderCodexInPlace(ctx, root, true);
+      } else {
+        if (forceSettings) {
+          const res = api?.act?.('screen', {name: 'codex'});
+          if (res?.ok) {
+            ctx.rerenderScreen('codex');
+            return;
+          }
+        }
+        ctx.rerender();
+      }
+    });
     tabs.append(tb);
   }
   stack.append(tabs);
@@ -2211,6 +2575,11 @@ function renderCodex(ctx, root, forceSettings = false) {
   root.append(stack);
 }
 
+function renderCodexInPlace(ctx, root, forceSettings) {
+  root.replaceChildren();
+  renderCodex(ctx, root, forceSettings);
+}
+
 function renderSettingsBody(ctx, stack) {
   const {doc, api, lang, profile} = ctx;
   stack.append(accountCard(ctx, {alwaysOpen: true}));
@@ -2244,11 +2613,13 @@ function renderSettingsBody(ctx, stack) {
   prefs.append(h(doc, 'div', {className: 'm-pref-row'}, [h(doc, 'span', {text: tr(api, lang, 'reducedMotion')}), motionBtn]));
   stack.append(prefs);
 
-  // 5-Step Quick Guide
+  // 5-Step Quick Guide (cleanly numbered by <ol> with zero duplicate "1. 1." prefixes)
   const guide = h(doc, 'section', {className: 'm-card m-guide', 'data-testid': 'howto-guide'}, [
     h(doc, 'h3', {text: tr(api, lang, 'howto')}),
     h(doc, 'p', {className: 'muted', text: tr(api, lang, 'howtoLead')}),
-    h(doc, 'ol', {className: 'm-guide-list'}, ['helpOverview', 'helpDraft', 'helpRange', 'helpFence', 'helpPlacement'].map((k) => h(doc, 'li', {text: tr(api, lang, k)}))),
+    h(doc, 'ol', {className: 'm-guide-list'}, ['helpOverview', 'helpDraft', 'helpRange', 'helpFence', 'helpPlacement'].map((k) =>
+      h(doc, 'li', {text: tr(api, lang, k).replace(/^\s*\d+\.\s*/, '')})
+    )),
   ]);
   stack.append(guide);
 
@@ -2306,7 +2677,7 @@ function renderSettingsBody(ctx, stack) {
 }
 
 // =========================================================================
-// 6. POST-BATTLE SETTLEMENT SCREEN — WINGED CREST, RPG LOOT & MVP CHART
+// 6. POST-BATTLE SETTLEMENT SCREEN — POWER FUNNEL, MILESTONES & MVP DPS CHART
 // =========================================================================
 function renderResults(ctx, root) {
   const {doc, api, lang, run, profile} = ctx;
@@ -2319,6 +2690,10 @@ function renderResults(ctx, root) {
   const nextNum = nextId ? stageNumber(nextId) : 0;
   const earnedStars = isWin ? (s?.stars || 1) : 0;
   const curWave = s?.wavesCleared ?? (typeof run?.wave === 'object' ? run.wave.current : run?.wave) ?? 0;
+  const runSecs = Math.max(1, Number(s?.time ?? run?.time ?? 0) || 1);
+  const badges = getActionableBadges(profile);
+  const gearById = new Map((profile.gear?.bag || []).map((g) => [g.id, g]));
+  const gemById = new Map((profile.gems?.bag || []).map((g) => [g.id, g]));
 
   const stack = h(doc, 'div', {className: 'm-stack', 'data-testid': 'meta-results'});
 
@@ -2342,6 +2717,26 @@ function renderResults(ctx, root) {
     ]),
   ]);
 
+  // Celebratory "NEW SKILL UNLOCKED!" Banner
+  const newSkills = Array.isArray(s?.newlyUnlockedSkills)
+    ? s.newlyUnlockedSkills.filter((sid) => Boolean(SKILLS[sid]))
+    : [];
+  if (newSkills.length > 0) {
+    hero.append(h(doc, 'div', {className: 'm-settle-unlock', 'data-testid': 'settlement-new-skills'}, [
+      h(doc, 'span', {className: 'm-settle-unlock-title', text: `★ ${tr(api, lang, 'newSkillUnlocked')}`}),
+      h(doc, 'div', {className: 'm-settle-unlock-list'}, newSkills.map((sid) => {
+        const sk = SKILLS[sid];
+        return h(doc, 'div', {className: 'm-settle-unlock-item', 'data-skill': sid}, [
+          catalogIcon(doc, sid, 36),
+          h(doc, 'div', {className: 'm-settle-unlock-copy'}, [
+            h(doc, 'strong', {text: loc(sk.name, lang)}),
+            h(doc, 'small', {text: loc(sk.description, lang)}),
+          ]),
+        ]);
+      })),
+    ]));
+  }
+
   // 4-Column Compact Battle Stats Strip
   const summaryGrid = h(doc, 'div', {className: 'm-stat-grid'}, [
     [tr(api, lang, 'wave'), `${curWave}/${WAVES_PER_STAGE}`],
@@ -2354,7 +2749,7 @@ function renderResults(ctx, root) {
   ])));
   hero.append(summaryGrid);
 
-  // Square Framed RPG Multi-Loot Grid
+  // Compact Centered RPG Multi-Loot Row (fixes 4+1 orphan row so CTAs stay above the fold!)
   if (s) {
     const lootItems = [
       ['coins', s.coins ?? s.currency ?? 0],
@@ -2370,7 +2765,7 @@ function renderResults(ctx, root) {
     if (lootItems.length) {
       hero.append(
         h(doc, 'h3', {className: 'm-section-h m-result-sec-h', text: tr(api, lang, 'rewardsTitle')}),
-        h(doc, 'div', {className: 'm-loot-grid', 'data-testid': 'result-loot-grid'}, lootItems.map(([k, amt], idx) =>
+        h(doc, 'div', {className: 'm-loot-grid m-loot-row-compact', 'data-testid': 'result-loot-grid'}, lootItems.map(([k, amt], idx) =>
           h(doc, 'div', {
             className: `m-loot-chip is-${k}`,
             'data-testid': `loot-${k}`,
@@ -2386,83 +2781,114 @@ function renderResults(ctx, root) {
       );
     }
 
-    // Dropped Gear & Gems Showcase
+    // Dropped Gear & Gems Showcase (with inline 1-Tap Equip for upgrades!)
     const gearDrops = Array.isArray(s.gearDrops) ? s.gearDrops : [];
     const gemDrops = Array.isArray(s.gemDrops) ? s.gemDrops : [];
     if (gearDrops.length || gemDrops.length) {
       let dropIdx = 0;
+      const dropNodes = [];
+      for (const eq of gearDrops) {
+        const isEq = profile.gear?.equipped?.[eq.slot] === eq.id;
+        const eqCur = profile.gear?.equipped?.[eq.slot] ? gearById.get(profile.gear.equipped[eq.slot]) : null;
+        const isUpgrade = gearById.has(eq.id) && !isEq && (!eqCur || getGearItemScore(eq) > getGearItemScore(eqCur));
+        let eqBtn = null;
+        if (isEq || isUpgrade) {
+          eqBtn = btn(ctx, {
+            testid: `btn-drop-equip-gear-${eq.id}`,
+            className: `m-mini-btn m-crate-equip-btn${isEq ? ' is-equipped' : ' btn-emerald'}`,
+            disabled: isEq,
+            label: tr(api, lang, isEq ? 'equippedTag' : 'equipNow'),
+          });
+          if (!isEq) {
+            eqBtn.addEventListener('click', () => {
+              const res = act(ctx, 'equipGear', {itemId: eq.id});
+              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${eq.tier} ${tr(api, lang, eq.slot)}`);
+            });
+          }
+        }
+        dropNodes.push(h(doc, 'div', {
+          className: `m-drop-chip m-crate-item is-r-${eq.rarity}`,
+          style: `--pop-delay:${(dropIdx++) * 30}ms`,
+        }, [
+          catalogIcon(doc, eq.slot, 30),
+          h(doc, 'div', {className: 'm-drop-copy'}, [
+            h(doc, 'span', {className: 'm-drop-slot', text: tr(api, lang, `rarity.${eq.rarity}.gearName`)}),
+            h(doc, 'strong', {className: 'm-drop-eff', text: `T${eq.tier} ${tr(api, lang, eq.slot)}`}),
+          ]),
+          eqBtn,
+        ]));
+      }
+      for (const g of gemDrops) {
+        const isEq = Boolean(findGemSocket(profile, g.id));
+        const targetSock = !isEq && gemById.has(g.id) ? findSmartGemSocket(profile, g, {strictUpgradeOnly: true}) : -1;
+        let eqBtn = null;
+        if (isEq || targetSock >= 0) {
+          eqBtn = btn(ctx, {
+            testid: `btn-drop-equip-gem-${g.id}`,
+            className: `m-mini-btn m-crate-equip-btn${isEq ? ' is-equipped' : ' btn-emerald'}`,
+            disabled: isEq,
+            label: tr(api, lang, isEq ? 'equippedTag' : 'equipNow'),
+          });
+          if (!isEq && targetSock >= 0) {
+            eqBtn.addEventListener('click', () => {
+              const res = act(ctx, 'equipGem', {slot: g.slot, socketIdx: targetSock, gemId: g.id});
+              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`);
+            });
+          }
+        }
+        dropNodes.push(h(doc, 'div', {
+          className: `m-drop-chip m-crate-item is-r-${g.rarity}`,
+          style: `--pop-delay:${(dropIdx++) * 30}ms`,
+        }, [
+          catalogIcon(doc, `gem_${g.rarity}`, 30),
+          h(doc, 'div', {className: 'm-drop-copy'}, [
+            h(doc, 'span', {className: 'm-drop-slot', text: `${tr(api, lang, g.slot)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
+            h(doc, 'strong', {className: 'm-drop-eff', text: formatGemEffect(g.affixId, g.value, lang)}),
+          ]),
+          eqBtn,
+        ]));
+      }
       hero.append(
         h(doc, 'h3', {className: 'm-section-h m-result-sec-h', text: tr(api, lang, 'lootDropsTitle')}),
-        h(doc, 'div', {className: 'm-drop-grid', 'data-testid': 'result-drops'}, [
-          ...gearDrops.map((eq) => h(doc, 'div', {
-            className: `m-drop-chip is-r-${eq.rarity}`,
-            style: `--pop-delay:${(dropIdx++) * 30}ms`,
-          }, [
-            catalogIcon(doc, eq.slot, 30),
-            h(doc, 'div', {className: 'm-drop-copy'}, [
-              h(doc, 'span', {className: 'm-drop-slot', text: tr(api, lang, `rarity.${eq.rarity}.gearName`)}),
-              h(doc, 'strong', {className: 'm-drop-eff', text: `T${eq.tier} ${tr(api, lang, eq.slot)}`}),
-            ]),
-          ])),
-          ...gemDrops.map((g) => h(doc, 'div', {
-            className: `m-drop-chip is-r-${g.rarity}`,
-            style: `--pop-delay:${(dropIdx++) * 30}ms`,
-          }, [
-            catalogIcon(doc, `gem_${g.rarity}`, 30),
-            h(doc, 'div', {className: 'm-drop-copy'}, [
-              h(doc, 'span', {className: 'm-drop-slot', text: `${tr(api, lang, g.slot)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
-              h(doc, 'strong', {className: 'm-drop-eff', text: formatGemEffect(g.affixId, g.value, lang)}),
-            ]),
-          ])),
-        ])
+        h(doc, 'div', {className: 'm-drop-grid', 'data-testid': 'result-drops'}, dropNodes)
       );
+    }
+
+    // Next Milestone Progress Strip (Star Chest + Stage Key)
+    const nm = s.nextMilestone;
+    if (nm && (nm.starChest || nm.stageKey)) {
+      const msRows = [];
+      if (nm.starChest) {
+        const sc = nm.starChest;
+        const scPct = Math.min(100, Math.round((sc.stars / Math.max(1, sc.targetStars)) * 100));
+        msRows.push(h(doc, 'div', {className: `m-settle-ms-row${sc.claimable ? ' is-claimable' : ''}`}, [
+          h(doc, 'div', {className: 'm-ops-top'}, [
+            h(doc, 'span', {text: tr(api, lang, 'nextStarChest', {ch: sc.chapter, cur: sc.stars, target: sc.targetStars})}),
+            sc.claimable ? h(doc, 'span', {className: 'badge badge-legend', text: tr(api, lang, 'claim')}) : null,
+          ]),
+          h(doc, 'div', {className: 'meter-track is-star'}, [
+            h(doc, 'div', {className: 'meter-fill is-gold', style: `width:${scPct}%`}),
+          ]),
+        ]));
+      }
+      if (nm.stageKey) {
+        const skm = nm.stageKey;
+        const skPct = Math.min(100, Math.round((skm.stageNum / Math.max(1, skm.targetStage)) * 100));
+        msRows.push(h(doc, 'div', {className: `m-settle-ms-row${skm.claimable ? ' is-claimable' : ''}`}, [
+          h(doc, 'div', {className: 'm-ops-top'}, [
+            h(doc, 'span', {text: tr(api, lang, 'nextStageKey', {cur: skm.stageNum, target: skm.targetStage})}),
+            skm.claimable ? h(doc, 'span', {className: 'badge badge-legend', text: tr(api, lang, 'claim')}) : null,
+          ]),
+          h(doc, 'div', {className: 'meter-track is-exp'}, [
+            h(doc, 'div', {className: 'meter-fill is-xp', style: `width:${skPct}%`}),
+          ]),
+        ]));
+      }
+      hero.append(h(doc, 'div', {className: 'm-settle-milestones', 'data-testid': 'settlement-milestones'}, msRows));
     }
   }
 
-  // Skill Damage Breakdown (伤害统计) Horizontal Bar Chart with MVP Crown
-  const dmgMap = s?.skillDamage || run?.skillDamage || {};
-  const dmgEntries = Object.entries(dmgMap)
-    .map(([id, val]) => ({id, dmg: Math.max(0, Number(val) || 0)}))
-    .filter((x) => x.dmg > 0)
-    .sort((a, b) => b.dmg - a.dmg);
-  const totalDmg = dmgEntries.reduce((sum, x) => sum + x.dmg, 0);
-
-  if (dmgEntries.length > 0 && totalDmg > 0) {
-    const chart = h(doc, 'div', {className: 'm-dmg-chart', 'data-testid': 'damage-breakdown'}, [
-      h(doc, 'div', {className: 'm-dmg-head'}, [
-        h(doc, 'h3', {text: tr(api, lang, 'damageBreakdown')}),
-        h(doc, 'span', {className: 'badge', text: tr(api, lang, 'totalDamage', {val: formatNum(totalDmg, lang)})}),
-      ]),
-    ]);
-    const topDmg = dmgEntries[0].dmg;
-    dmgEntries.forEach((row, idx) => {
-      const sk = SKILLS[row.id];
-      const name = sk ? loc(sk.name, lang) : (row.id === 'wall' ? tr(api, lang, 'bastionTitle') : row.id);
-      const iconId = sk ? row.id : 'reinforced_armor';
-      const pctShare = (row.dmg / totalDmg) * 100;
-      const barWidth = Math.max(4, Math.round((row.dmg / topDmg) * 100));
-      const color = sk?.color || '#f2c864';
-      const isMvp = idx === 0;
-      chart.append(h(doc, 'div', {className: `m-dmg-row${isMvp ? ' is-mvp' : ''}`, 'data-skill': row.id}, [
-        catalogIcon(doc, iconId, 32),
-        h(doc, 'div', {className: 'm-dmg-body'}, [
-          h(doc, 'div', {className: 'm-dmg-top'}, [
-            h(doc, 'span', {className: 'm-dmg-name-grp'}, [
-              h(doc, 'strong', {text: name}),
-              isMvp ? h(doc, 'span', {className: 'm-mvp-badge', text: 'MVP'}) : null,
-            ]),
-            h(doc, 'span', {className: 'm-dmg-val', text: `${formatNum(row.dmg, lang)} (${pctShare.toFixed(1)}%)`}),
-          ]),
-          h(doc, 'div', {className: 'm-dmg-track'}, [
-            h(doc, 'div', {className: 'm-dmg-fill', style: `width:${barWidth}%;background:${color}`}),
-          ]),
-        ]),
-      ]));
-    });
-    hero.append(chart);
-  }
-
-  // Zero-Emoji Chunky 3D Action CTAs
+  // Zero-Emoji Chunky 3D Action CTAs (positioned cleanly above Damage Chart for instant thumb reach!)
   const actions = h(doc, 'div', {className: 'm-stack'});
   if (isWin && nextId) {
     const nextBtn = btn(ctx, {testid: 'btn-next-stage', label: tr(api, lang, 'nextStageBtn', {n: nextNum}), primary: true, className: 'm-cta-btn'});
@@ -2478,6 +2904,7 @@ function renderResults(ctx, root) {
     actions.append(upgBtn);
   }
 
+  const upgradeTotal = badges.armory + badges.skills + badges.bastion;
   const row2 = h(doc, 'div', {className: 'm-row-2'});
   const retryBtn = btn(ctx, {testid: 'btn-replay', label: tr(api, lang, 'retryStage', {n: stageNum}), primary: isWin && !nextId});
   retryBtn.addEventListener('click', () => act(ctx, 'restart'));
@@ -2492,7 +2919,89 @@ function renderResults(ctx, root) {
   row2.append(retryBtn, lobbyBtn);
   actions.append(row2);
 
+  if (isWin && upgradeTotal > 0) {
+    const targetUpgradeScreen = badges.armory > 0 ? 'armory' : (badges.skills > 0 ? 'skills' : 'bastion');
+    const quickUpgBtn = btn(ctx, {
+      testid: 'btn-results-armory-quick',
+      className: 'm-full-btn m-results-quick-btn btn-emerald',
+      label: tr(api, lang, 'goArmoryQuick', {n: upgradeTotal}),
+    });
+    quickUpgBtn.addEventListener('click', () => act(ctx, 'screen', {name: targetUpgradeScreen}));
+    actions.append(quickUpgBtn);
+  }
+
   hero.append(actions);
+
+  // Skill Damage Breakdown (伤害统计) + DPS (dmg/s) + Combat Highlights
+  const dmgMap = s?.skillDamage || run?.skillDamage || {};
+  const dmgEntries = Object.entries(dmgMap)
+    .map(([id, val]) => ({id, dmg: Math.max(0, Number(val) || 0)}))
+    .filter((x) => x.dmg > 0)
+    .sort((a, b) => b.dmg - a.dmg);
+  const totalDmg = dmgEntries.reduce((sum, x) => sum + x.dmg, 0);
+
+  const cStats = s?.combatStats || {};
+  const maxCombo = Math.max(0, Number(cStats.maxCombo ?? run?.stats?.maxCombo ?? run?.combo?.best) || 0);
+  const reactions = Math.max(0, Number(cStats.reactions ?? run?.stats?.reactions) || 0);
+  const overdriveUses = Math.max(0, Number(cStats.overdriveUses ?? run?.stats?.overdriveUses ?? run?.overdrive?.uses) || 0);
+  const hasHighlights = maxCombo > 0 || reactions > 0 || overdriveUses > 0;
+
+  if (dmgEntries.length > 0 && totalDmg > 0) {
+    const chart = h(doc, 'div', {className: 'm-dmg-chart', 'data-testid': 'damage-breakdown'}, [
+      h(doc, 'div', {className: 'm-dmg-head'}, [
+        h(doc, 'h3', {text: tr(api, lang, 'damageBreakdown')}),
+        h(doc, 'span', {className: 'badge', text: tr(api, lang, 'totalDamage', {val: formatNum(totalDmg, lang)})}),
+      ]),
+    ]);
+    if (hasHighlights) {
+      chart.append(h(doc, 'div', {className: 'm-combat-highlights', 'data-testid': 'combat-highlights'}, [
+        maxCombo > 0 ? h(doc, 'span', {className: 'm-hl-pill', text: `${tr(api, lang, 'maxComboStat')} ${maxCombo}×`}) : null,
+        reactions > 0 ? h(doc, 'span', {className: 'm-hl-pill', text: `${tr(api, lang, 'reactionsStat')} ${formatNum(reactions, lang)}`}) : null,
+        overdriveUses > 0 ? h(doc, 'span', {className: 'm-hl-pill', text: `${tr(api, lang, 'overdriveStat')} ${formatNum(overdriveUses, lang)}`}) : null,
+      ]));
+    }
+    const topDmg = dmgEntries[0].dmg;
+    dmgEntries.forEach((row, idx) => {
+      const sk = SKILLS[row.id];
+      const name = sk ? loc(sk.name, lang) : (row.id === 'wall' ? tr(api, lang, 'bastionTitle') : row.id);
+      const iconId = sk ? row.id : 'reinforced_armor';
+      const pctShare = (row.dmg / totalDmg) * 100;
+      const barWidth = Math.max(4, Math.round((row.dmg / topDmg) * 100));
+      const dps = Math.round(row.dmg / runSecs);
+      const color = sk?.color || '#f2c864';
+      const isMvp = idx === 0;
+      chart.append(h(doc, 'div', {
+        className: `m-dmg-row${isMvp ? ' is-mvp' : ''}`,
+        'data-skill': row.id,
+        style: `--pop-delay:${idx * 45}ms`,
+      }, [
+        catalogIcon(doc, iconId, 32),
+        h(doc, 'div', {className: 'm-dmg-body'}, [
+          h(doc, 'div', {className: 'm-dmg-top'}, [
+            h(doc, 'span', {className: 'm-dmg-name-grp'}, [
+              h(doc, 'strong', {text: name}),
+              isMvp ? h(doc, 'span', {className: 'm-mvp-badge', text: 'MVP'}) : null,
+            ]),
+            h(doc, 'span', {className: 'm-dmg-val'}, [
+              `${formatNum(row.dmg, lang)} (${pctShare.toFixed(1)}%) `,
+              h(doc, 'small', {className: 'm-dmg-dps', text: tr(api, lang, 'dpsUnit', {val: formatNum(dps, lang)})}),
+            ]),
+          ]),
+          h(doc, 'div', {className: 'm-dmg-track'}, [
+            h(doc, 'div', {className: 'm-dmg-fill', style: `width:${barWidth}%;--bar-pct:${barWidth}%;background:${color}`}),
+          ]),
+        ]),
+      ]));
+    });
+    hero.append(chart);
+  } else if (hasHighlights) {
+    hero.append(h(doc, 'div', {className: 'm-combat-highlights', 'data-testid': 'combat-highlights'}, [
+      maxCombo > 0 ? h(doc, 'span', {className: 'm-hl-pill', text: `${tr(api, lang, 'maxComboStat')} ${maxCombo}×`}) : null,
+      reactions > 0 ? h(doc, 'span', {className: 'm-hl-pill', text: `${tr(api, lang, 'reactionsStat')} ${formatNum(reactions, lang)}`}) : null,
+      overdriveUses > 0 ? h(doc, 'span', {className: 'm-hl-pill', text: `${tr(api, lang, 'overdriveStat')} ${formatNum(overdriveUses, lang)}`}) : null,
+    ]));
+  }
+
   stack.append(hero);
   root.append(stack);
 }
@@ -2513,6 +3022,14 @@ export function renderMetaPanel(container, screen, state, profile, api) {
   if (local.screen !== view) {
     local.confirmAbandon = false;
     local.flash = null;
+    if (local.flashTimer) {
+      try { clearTimeout(local.flashTimer); } catch { /* ignore */ }
+      local.flashTimer = null;
+    }
+    if (local.screen === 'armory' && view !== 'armory') local.lastCratePull = null;
+    if (view === 'codex' && !CODEX_DATA_TABS.includes(local.codexTab)) {
+      local.codexTab = 'zombies';
+    }
     local.screen = view;
     if ('scrollTop' in container) container.scrollTop = 0;
   }
@@ -2530,6 +3047,7 @@ export function renderMetaPanel(container, screen, state, profile, api) {
     metaStats,
     screen: view,
     rerender: () => renderMetaPanel(container, view, api?.getState?.() ?? state, api?.getProfile?.() ?? safeProfile, api),
+    rerenderScreen: (nextScreen) => renderMetaPanel(container, nextScreen, api?.getState?.() ?? state, api?.getProfile?.() ?? safeProfile, api),
   };
 
   const root = h(doc, 'div', {
@@ -2541,11 +3059,48 @@ export function renderMetaPanel(container, screen, state, profile, api) {
   });
 
   if (local.flash) {
+    const toastChildren = [
+      h(doc, 'span', {className: 'm-toast-text', text: local.flash.text}),
+    ];
+    if (local.flash.ctaLabel && typeof local.flash.onCta === 'function') {
+      const ctaBtn = btn(ctx, {
+        testid: local.flash.ctaTestid || 'btn-toast-cta',
+        className: 'm-mini-btn m-toast-cta btn-emerald',
+        label: local.flash.ctaLabel,
+      });
+      const onCta = local.flash.onCta;
+      ctaBtn.addEventListener('click', () => {
+        local.flash = null;
+        if (local.flashTimer) {
+          try { clearTimeout(local.flashTimer); } catch { /* ignore */ }
+          local.flashTimer = null;
+        }
+        onCta();
+      });
+      toastChildren.push(ctaBtn);
+    }
+    const closeToastBtn = btn(ctx, {
+      testid: 'btn-toast-close',
+      className: 'm-toast-close',
+      label: '×',
+      'aria-label': tr(api, lang, 'close'),
+    });
+    closeToastBtn.addEventListener('click', () => {
+      local.flash = null;
+      if (local.flashTimer) {
+        try { clearTimeout(local.flashTimer); } catch { /* ignore */ }
+        local.flashTimer = null;
+      }
+      ctx.rerender();
+    });
+    toastChildren.push(closeToastBtn);
+
     root.append(h(doc, 'div', {
-      className: `m-flash is-${local.flash.kind || 'ok'}`,
+      className: `m-flash m-toast-fixed is-${local.flash.kind || 'ok'}`,
+      role: 'status',
+      'aria-live': 'polite',
       'data-testid': 'meta-flash',
-      text: local.flash.text,
-    }));
+    }, toastChildren));
   }
 
   if (view === 'armory') renderArmory(ctx, root);

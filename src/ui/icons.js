@@ -1529,8 +1529,12 @@ function appendGradientDef(doc, defs, id, spec) {
   const node = spec.type === 'radial'
     ? svgElement(doc, 'radialGradient', {id, cx: `${spec.cx}%`, cy: `${spec.cy}%`, r: `${spec.r}%`})
     : svgElement(doc, 'linearGradient', {id, x1: String(spec.x1), y1: String(spec.y1), x2: String(spec.x2), y2: String(spec.y2)});
-  for (const [offset, color] of spec.stops) {
-    node.appendChild(svgElement(doc, 'stop', {offset: `${offset}%`, 'stop-color': color}));
+  for (const [offset, color, stopOpacity] of spec.stops) {
+    node.appendChild(svgElement(doc, 'stop', {
+      offset: `${offset}%`,
+      'stop-color': color,
+      ...(stopOpacity != null ? {'stop-opacity': String(stopOpacity)} : {}),
+    }));
   }
   defs.appendChild(node);
 }
@@ -1795,169 +1799,312 @@ export function stageDioramaSvg(doc, chapterIdx = 0, hasBoss = false) {
   });
 
   const defs = svgElement(doc, 'defs');
+  // Luminous twilight/cyberpunk atmospheric sky & horizon bloom
   appendGradientDef(doc, defs, g('sky'), {
     type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
-    stops: [[0, b.skyTop], [42, b.skyMid], [72, b.skyBot], [100, b.road]],
+    stops: [[0, b.skyTop], [34, b.skyMid], [62, b.skyBot], [82, b.fog], [100, '#050812']],
+  });
+  appendGradientDef(doc, defs, g('horizon'), {
+    type: 'radial', cx: 66, cy: 52, r: 58,
+    stops: [[0, b.sun, 0.56], [36, b.skyBot, 0.34], [74, b.fog, 0.14], [100, b.skyTop, 0]],
   });
   appendGradientDef(doc, defs, g('sun'), {
     type: 'radial', cx: 50, cy: 50, r: 50,
-    stops: [[0, '#fff9d8'], [26, b.sun], [62, 'rgba(255,112,96,0.28)'], [100, 'rgba(255,112,96,0)']],
+    stops: [[0, '#fffbe0', 0.96], [28, b.sun, 0.78], [62, b.skyBot, 0.24], [100, b.skyBot, 0]],
+  });
+  appendGradientDef(doc, defs, g('cloud'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, b.cloudDark, 0.88], [68, b.cloudDark, 0.74], [92, b.cloudRim, 0.48], [100, b.sun, 0.22]],
+  });
+  appendGradientDef(doc, defs, g('farCity'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, b.cloudDark, 0.86], [58, b.fog, 0.68], [100, b.fog, 0.28]],
+  });
+  appendGradientDef(doc, defs, g('midCity'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, '#0a1122', 0.96], [62, '#070b18', 0.98], [100, '#050812', 1]],
+  });
+  appendGradientDef(doc, defs, g('facadeL'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+    stops: [[0, b.neon, 0.24], [48, '#132038', 0.92], [100, '#070c18', 0.98]],
+  });
+  appendGradientDef(doc, defs, g('facadeR'), {
+    type: 'linear', x1: 1, y1: 0, x2: 0, y2: 1,
+    stops: [[0, b.neon2, 0.26], [48, '#141c32', 0.92], [100, '#070b17', 0.98]],
   });
   appendGradientDef(doc, defs, g('fog'), {
     type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
-    stops: [[0, 'rgba(0,0,0,0)'], [55, b.fog], [100, 'rgba(5,9,18,0.86)']],
+    stops: [[0, b.fog, 0], [44, b.fog, 0.64], [78, b.skyBot, 0.34], [100, '#050914', 0.12]],
   });
   appendGradientDef(doc, defs, g('road'), {
     type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
-    stops: [[0, b.fog], [28, b.road], [100, '#050812']],
+    stops: [[0, b.fog], [22, b.road], [72, '#0a0f1c'], [100, '#040710']],
+  });
+  appendGradientDef(doc, defs, g('roadSheen'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, b.sun, 0.36], [35, b.neon, 0.14], [78, b.neon2, 0.08], [100, '#040710', 0]],
+  });
+  appendGradientDef(doc, defs, g('reflN'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, b.neon, 0.44], [55, b.neon, 0.18], [100, b.neon, 0]],
+  });
+  appendGradientDef(doc, defs, g('reflN2'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, b.neon2, 0.44], [55, b.neon2, 0.18], [100, b.neon2, 0]],
+  });
+  appendGradientDef(doc, defs, g('reflS'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, b.sun, 0.42], [55, b.sun, 0.15], [100, b.sun, 0]],
+  });
+  appendGradientDef(doc, defs, g('bloomN'), {
+    type: 'radial', cx: 50, cy: 50, r: 50,
+    stops: [[0, b.neon, 0.56], [48, b.neon, 0.18], [100, b.neon, 0]],
+  });
+  appendGradientDef(doc, defs, g('bloomN2'), {
+    type: 'radial', cx: 50, cy: 50, r: 50,
+    stops: [[0, b.neon2, 0.56], [48, b.neon2, 0.18], [100, b.neon2, 0]],
   });
   appendGradientDef(doc, defs, g('beamL'), {
     type: 'linear', x1: 0, y1: 1, x2: 0, y2: 0,
-    stops: [[0, b.neon], [55, 'rgba(56,242,255,0.08)'], [100, 'rgba(56,242,255,0)']],
+    stops: [[0, b.neon, 0.34], [52, b.neon, 0.09], [100, b.neon, 0]],
   });
   appendGradientDef(doc, defs, g('beamR'), {
     type: 'linear', x1: 0, y1: 1, x2: 0, y2: 0,
-    stops: [[0, b.neon2], [55, 'rgba(255,179,71,0.08)'], [100, 'rgba(255,179,71,0)']],
+    stops: [[0, b.neon2, 0.34], [52, b.neon2, 0.09], [100, b.neon2, 0]],
+  });
+  appendGradientDef(doc, defs, g('lampL'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, b.neon, 0.38], [62, b.neon, 0.1], [100, b.neon, 0]],
+  });
+  appendGradientDef(doc, defs, g('lampR'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, b.neon2, 0.38], [62, b.neon2, 0.1], [100, b.neon2, 0]],
+  });
+  appendGradientDef(doc, defs, g('zed'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, b.sun, 0.42], [18, '#1b1d2e', 0.96], [62, '#0a0e1a', 0.99], [100, '#04060d', 1]],
+  });
+  appendGradientDef(doc, defs, g('bossAura'), {
+    type: 'radial', cx: 50, cy: 50, r: 50,
+    stops: [[0, '#ff3366', 0.44], [50, '#a41038', 0.18], [100, '#a41038', 0]],
+  });
+  appendGradientDef(doc, defs, g('bossBody'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, '#3a1024'], [30, '#180814'], [75, '#0b050d'], [100, '#040207']],
+  });
+  appendGradientDef(doc, defs, g('deck'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, '#445c7d'], [48, '#23344e'], [100, '#131f33']],
   });
   appendGradientDef(doc, defs, g('wall'), {
     type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
-    stops: [[0, '#30435e'], [18, '#1a273c'], [65, '#0e1626'], [100, '#050912']],
+    stops: [[0, '#2a3d58'], [20, '#18253a'], [68, '#0d1525'], [100, '#050811']],
   });
   appendGradientDef(doc, defs, g('coat'), {
     type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#3a4e6b'], [40, '#182436'], [100, '#070c16']],
+    stops: [[0, '#455e7e'], [36, '#1c2a3e'], [78, '#0c1322'], [100, '#060a14']],
   });
-  appendGradientDef(doc, defs, g('puddle'), {
+  appendGradientDef(doc, defs, g('armor'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+    stops: [[0, '#86a8c6'], [40, '#304762'], [100, '#101b2c']],
+  });
+  appendGradientDef(doc, defs, g('vig'), {
     type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
-    stops: [[0, b.sun], [45, b.neon], [100, 'rgba(5,9,18,0)']],
+    stops: [[0, '#03060e', 0.42], [22, '#03060e', 0], [80, '#03060e', 0], [100, '#03060e', 0.48]],
   });
   svg.appendChild(defs);
 
-  // 1. Deep Vice-Noir Twilight Sky + Backlit Atmospheric Sun/Moon Halo
+  // 1. Deep Luminous Vice-Noir Sky + Horizon Glow + Celestial Disc
   svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '0', width: '360', height: '140', fill: `url(#${g('sky')})`}));
-  // Subtle high-altitude stars
-  for (const [sx, sy, sr] of [[24, 12, 0.9], [68, 9, 1.1], [118, 16, 0.8], [164, 10, 1.0], [218, 13, 0.9], [312, 11, 1.1], [344, 18, 0.8]]) {
-    svg.appendChild(svgElement(doc, 'circle', {cx: String(sx), cy: String(sy), r: String(sr), fill: '#ffffff', opacity: '0.62'}));
+  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '0', width: '360', height: '112', fill: `url(#${g('horizon')})`}));
+  // Subtle high-altitude stars + distant skyway traffic light trails
+  for (const [sx, sy, sr, op] of [[24, 11, 0.9, 0.65], [64, 8, 1.0, 0.58], [114, 15, 0.8, 0.52], [162, 10, 1.0, 0.6], [208, 14, 0.8, 0.5], [310, 10, 1.0, 0.62], [342, 17, 0.8, 0.48]]) {
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(sx), cy: String(sy), r: String(sr), fill: '#ffffff', opacity: String(op)}));
   }
-  // Dramatic horizon sun/moon bloom
-  svg.appendChild(svgElement(doc, 'circle', {cx: '256', cy: '44', r: '52', fill: `url(#${g('sun')})`, opacity: '0.68'}));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '256', cy: '44', r: '16', fill: b.sun, opacity: '0.86'}));
-  // Retro-cyber horizontal horizon diffraction bands across sun
-  for (const sy of [46, 50, 53.5]) {
-    svg.appendChild(svgElement(doc, 'rect', {x: '238', y: String(sy), width: '36', height: '1.3', fill: b.skyMid, opacity: '0.52'}));
+  svg.appendChild(svgElement(doc, 'line', {x1: '92', y1: '24', x2: '132', y2: '22', stroke: b.neon, 'stroke-width': '0.9', opacity: '0.35'}));
+  svg.appendChild(svgElement(doc, 'line', {x1: '216', y1: '19', x2: '244', y2: '20.5', stroke: b.neon2, 'stroke-width': '0.9', opacity: '0.34'}));
+
+  // Dramatic backlit sun/moon halo + clean retro diffraction slices
+  svg.appendChild(svgElement(doc, 'circle', {cx: '244', cy: '46', r: '56', fill: `url(#${g('sun')})`, opacity: '0.72'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '244', cy: '46', r: '16.5', fill: b.sun, opacity: '0.88'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '244', cy: '44', r: '10.5', fill: '#fff8dc', opacity: '0.52'}));
+  for (const sy of [48.5, 52.5, 56]) {
+    svg.appendChild(svgElement(doc, 'rect', {x: '224', y: String(sy), width: '40', height: '1.3', fill: b.skyMid, opacity: '0.46'}));
   }
 
-  // 2. Sculpted Multi-Layer Backlit Volumetric Clouds (NO flat single ellipses!)
+  // 2. Sculpted Multi-Tone Backlit Volumetric Clouds (rich filled gradients, zero wireframe strokes)
   const clouds = [
-    {d: 'M-10 38 Q16 26 42 32 Q62 20 88 28 Q112 24 134 36 L146 42 H-10 Z', rim: 'M6 39 Q42 35 88 37 Q114 36 138 40'},
-    {d: 'M152 34 Q182 22 214 28 Q238 18 268 26 Q292 22 318 32 Q342 26 370 36 V44 H146 Z', rim: 'M158 37 Q210 33 266 36 Q312 34 362 39'},
-    {d: 'M72 52 Q104 42 138 48 Q166 38 198 46 Q226 43 248 54 H64 Z', rim: 'M78 52 Q138 49 196 51 Q224 51 244 53'},
+    'M-12 37 Q14 23 44 30 Q68 17 98 26 Q124 22 148 35 L156 42 H-12 Z',
+    'M148 33 Q180 19 214 27 Q244 15 276 25 Q304 20 332 31 Q350 26 372 35 V44 H142 Z',
+    'M66 53 Q102 41 140 48 Q170 37 204 46 Q234 42 260 54 H58 Z',
   ];
-  for (const cl of clouds) {
-    svg.appendChild(svgElement(doc, 'path', {d: cl.d, fill: b.cloudDark, opacity: '0.78'}));
-    svg.appendChild(svgElement(doc, 'path', {d: cl.rim, fill: 'none', stroke: b.cloudRim, 'stroke-width': '1.6', opacity: '0.64', 'stroke-linecap': 'round'}));
+  for (const cd of clouds) {
+    svg.appendChild(svgElement(doc, 'path', {d: cd, fill: `url(#${g('cloud')})`}));
   }
 
-  // 3. Far & Mid-Ground Night City Mega-Skyline (3 Depth Tiers!)
-  // Tier 1: Distant hazy mega-arcologies & needle spires
+  // 3. Multi-Tier Backlit Night-City Mega-Skyline (3 Depth Tiers + 3D Facades + Glowing Billboards)
+  // Tier 0: Far misty mega-arcologies & needle spires
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M0 84 V48 L14 48 L18 30 L32 30 L36 52 L58 52 L66 18 L70 10 L74 18 L84 22 L88 54 L112 54 L120 34 L138 38 L144 60 L168 60 L176 26 L184 16 L192 26 L198 56 L222 56 L232 22 L252 26 L258 52 L284 52 L294 18 L314 24 L318 46 L340 46 L346 32 L360 32 V84 Z',
-    fill: b.cloudDark,
-    opacity: '0.68',
+    d: 'M0 84 V44 L14 44 L20 26 L36 26 L40 50 L60 50 L68 17 L72 8 L76 17 L88 22 L92 52 L114 52 L122 32 L140 36 L146 58 L166 58 L174 26 L180 14 L186 26 L196 54 L218 54 L228 20 L250 25 L256 50 L282 50 L292 16 L312 22 L318 44 L340 44 L348 30 L360 30 V84 Z',
+    fill: `url(#${g('farCity')})`,
   }));
-  // Tier 2: Crisp mid-ground dark brutalist skyscrapers
+  // Far spire aviation beacons
+  for (const [bx, by] of [[72, 8.5], [180, 14.5], [292, 16.5]]) {
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(bx), cy: String(by), r: '3.2', fill: `url(#${g('bloomN2')})`, opacity: '0.75'}));
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(bx), cy: String(by), r: '1.1', fill: '#ff4270'}));
+  }
+
+  // Tier 1: Mid-ground sculpted dark skyscrapers with 3D lit side facades
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M0 86 V36 L22 36 L26 24 L42 28 L44 58 L62 58 L66 30 L88 32 L92 64 L126 64 L132 46 L148 48 L152 72 L208 72 L214 44 L232 42 L236 62 L268 62 L274 28 L296 30 L300 56 L322 56 L328 24 L350 28 L360 40 V86 Z',
-    fill: '#070b16',
-    opacity: '0.94',
+    d: 'M0 86 V34 L24 34 L28 22 L46 26 L48 56 L62 56 L66 28 L92 31 L96 62 L124 62 L130 44 L148 46 L152 72 L208 72 L214 42 L234 40 L238 60 L264 60 L270 26 L296 29 L300 54 L318 54 L324 22 L348 26 L360 38 V86 Z',
+    fill: `url(#${g('midCity')})`,
   }));
-  // Lit skyscraper glass reflection bands, vertical holo-billboards & red aviation beacons
-  const signs = [
-    [12, 42, 4, 18, b.neon2, 0.85],
-    [30, 32, 8, 2.2, b.neon, 0.9],
-    [70, 36, 13, 2.2, b.neon, 0.88],
-    [76, 42, 3, 14, b.neon2, 0.78],
-    [135, 52, 9, 2, b.neon, 0.75],
-    [218, 48, 10, 2, b.neon2, 0.82],
-    [278, 34, 14, 2.4, b.neon, 0.92],
-    [282, 40, 3.2, 16, b.neon2, 0.85],
-    [332, 32, 12, 2.2, b.neon2, 0.88],
-    [338, 39, 3, 18, b.neon, 0.82],
+  // 3D directional lit architectural planes catching cyan (left) & magenta/amber (right) neon bounce
+  const facades = [
+    ['M24 34 L28 22 L34 23.5 L34 76 L24 76 Z', g('facadeL')],
+    ['M66 28 L76 29 L76 78 L66 78 Z', g('facadeL')],
+    ['M130 44 L137 44.8 L137 78 L130 78 Z', g('facadeL')],
+    ['M224 41 L234 40 L234 78 L224 78 Z', g('facadeR')],
+    ['M284 27.6 L296 29 L296 78 L284 78 Z', g('facadeR')],
+    ['M338 24.4 L348 26 L348 78 L338 78 Z', g('facadeR')],
   ];
-  for (const [rx, ry, rw, rh, col, op] of signs) {
-    svg.appendChild(svgElement(doc, 'rect', {x: String(rx), y: String(ry), width: String(rw), height: String(rh), fill: col, opacity: String(op)}));
-  }
-  // Micro-window clusters on skyline towers
-  for (const [wx, wy, col] of [
-    [28, 40, b.sun], [33, 40, b.sun], [28, 45, b.neon], [36, 45, b.sun],
-    [68, 48, b.sun], [72, 52, b.neon], [82, 44, b.sun], [82, 50, b.sun],
-    [277, 46, b.sun], [289, 44, b.neon], [289, 50, b.sun], [332, 46, b.sun], [344, 42, b.neon],
-  ]) {
-    svg.appendChild(svgElement(doc, 'rect', {x: String(wx), y: String(wy), width: '2.6', height: '1.6', fill: col, opacity: '0.72'}));
-  }
-  // Red rooftop aviation beacons
-  for (const [bx, by] of [[70, 10], [184, 16], [294, 18], [328, 24]]) {
-    svg.appendChild(svgElement(doc, 'circle', {cx: String(bx), cy: String(by), r: '1.3', fill: '#ff3366', opacity: '0.92'}));
+  for (const [fd, gid] of facades) {
+    svg.appendChild(svgElement(doc, 'path', {d: fd, fill: `url(#${gid})`, opacity: '0.82'}));
   }
 
-  // Horizon atmospheric fog band tying skyline to street canyon
-  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '64', width: '360', height: '24', fill: `url(#${g('fog')})`, opacity: '0.72'}));
+  // Glowing holographic skyline billboards + ambient neon bloom pools
+  const billboards = [
+    [10, 40, 4.4, 19, b.neon2, g('bloomN2')],
+    [29, 30, 12, 2.6, b.neon, g('bloomN')],
+    [70, 34, 16, 2.8, b.neon, g('bloomN')],
+    [78, 41, 3.6, 16, b.neon2, g('bloomN2')],
+    [133, 50, 10, 2.2, b.neon, g('bloomN')],
+    [217, 46, 12, 2.4, b.neon2, g('bloomN2')],
+    [274, 33, 17, 2.8, b.neon, g('bloomN')],
+    [281, 40, 3.8, 17, b.neon2, g('bloomN2')],
+    [329, 30, 14, 2.6, b.neon2, g('bloomN2')],
+    [336, 38, 3.6, 18, b.neon, g('bloomN')],
+  ];
+  for (const [rx, ry, rw, rh, col, bloomId] of billboards) {
+    svg.appendChild(svgElement(doc, 'ellipse', {
+      cx: (rx + rw * 0.5).toFixed(1), cy: (ry + rh * 0.5).toFixed(1),
+      rx: (Math.max(rw, rh) * 0.95).toFixed(1), ry: (Math.max(rw, rh) * 0.72).toFixed(1),
+      fill: `url(#${bloomId})`, opacity: '0.46',
+    }));
+    svg.appendChild(svgElement(doc, 'rect', {
+      x: String(rx), y: String(ry), width: String(rw), height: String(rh), rx: '0.8',
+      fill: col, opacity: '0.94',
+    }));
+  }
 
-  // 4. Sweeping Volumetric Rampart Searchlights
-  svg.appendChild(svgElement(doc, 'polygon', {points: '52,112 2,6 68,6', fill: `url(#${g('beamL')})`, opacity: '0.24'}));
-  svg.appendChild(svgElement(doc, 'polygon', {points: '312,112 288,6 356,6', fill: `url(#${g('beamR')})`, opacity: '0.24'}));
-
-  // 5. Perspective Wet Boulevard + Vertically-Streaked Neon Puddle Reflections
-  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '78', width: '360', height: '62', fill: '#070b16'}));
-  // Flanking dark sidewalk canyon + curb rails
-  svg.appendChild(svgElement(doc, 'polygon', {points: '134,78 226,78 332,126 28,126', fill: `url(#${g('road')})`}));
-  // Glowing neon curb edges
-  svg.appendChild(svgElement(doc, 'line', {x1: '134', y1: '78', x2: '34', y2: '122', stroke: b.neon, 'stroke-width': '1.3', opacity: '0.78'}));
-  svg.appendChild(svgElement(doc, 'line', {x1: '226', y1: '78', x2: '326', y2: '122', stroke: b.neon2, 'stroke-width': '1.3', opacity: '0.78'}));
-  // Perspective center lane markings
-  svg.appendChild(svgElement(doc, 'path', {d: 'M180 80 V85 M180 89 V96 M180 101 V110', stroke: b.sun, 'stroke-width': '1.8', 'stroke-linecap': 'round', opacity: '0.76'}));
-
-  // Physically streaked vertical wet-asphalt neon puddle reflections!
-  for (const [px, py, pw, ph, col, op] of [
-    [146, 86, 18, 22, b.neon, 0.24],
-    [206, 84, 22, 24, b.neon2, 0.26],
-    [172, 82, 16, 26, b.sun, 0.22],
-    [114, 96, 20, 18, b.neon, 0.28],
-    [234, 94, 24, 18, b.neon2, 0.28],
-  ]) {
-    svg.appendChild(svgElement(doc, 'ellipse', {cx: String(px), cy: String(py + ph * 0.45), rx: String(pw * 0.65), ry: String(ph * 0.3), fill: col, opacity: String((op * 0.55).toFixed(2))}));
-    // Rippled horizontal reflection slices simulating wet asphalt shimmer
-    for (let s = 0; s < 4; s++) {
-      const sy = py + s * (ph * 0.24);
-      const sw = pw * (1 - s * 0.14);
-      const sx = px - sw * 0.5 + (s % 2 === 0 ? -1.2 : 1.2);
-      svg.appendChild(svgElement(doc, 'rect', {x: sx.toFixed(1), y: sy.toFixed(1), width: sw.toFixed(1), height: '1.6', rx: '0.8', fill: col, opacity: String((op * (1.25 - s * 0.2)).toFixed(2))}));
+  // Multi-row lit skyscraper glass windows (high-density Cyberpunk tower lights)
+  const windowClusters = [
+    [28, 38, 3, 4, b.sun], [68, 44, 3, 4, b.sun], [84, 42, 2, 4, b.neon],
+    [134, 56, 3, 2, b.sun], [218, 53, 3, 3, b.sun], [274, 44, 2, 4, b.sun],
+    [287, 43, 2, 4, b.neon], [328, 42, 2, 4, b.sun], [342, 40, 2, 4, b.neon],
+  ];
+  for (const [wx, wy, cols, rows, col] of windowClusters) {
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        if ((r + c) % 3 === 2) continue;
+        svg.appendChild(svgElement(doc, 'rect', {
+          x: (wx + c * 3.8).toFixed(1), y: (wy + r * 4.2).toFixed(1),
+          width: '2.4', height: '1.5', rx: '0.3',
+          fill: (r === 1 && c === 0) ? b.neon : col, opacity: String(r % 2 === 0 ? 0.76 : 0.48),
+        }));
+      }
     }
   }
 
-  // Flanking overhanging cyberpunk streetlamps with volumetric rain-light cones
-  for (const [lx, side, col] of [[116, 1, b.neon], [244, -1, b.neon2], [82, 1, b.neon], [278, -1, b.neon2]]) {
-    const topY = lx === 116 || lx === 244 ? 64 : 56;
-    const baseY = lx === 116 || lx === 244 ? 86 : 98;
-    const armX = lx + side * 12;
-    svg.appendChild(svgElement(doc, 'path', {
-      d: `M${lx} ${baseY} V${topY} L${armX} ${topY + 2}`,
-      fill: 'none', stroke: '#1c2b42', 'stroke-width': '1.8',
+  // Horizon atmospheric fog band blending skyline into street canyon
+  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '60', width: '360', height: '26', fill: `url(#${g('fog')})`}));
+
+  // 4. Sweeping Volumetric Rampart Searchlights
+  svg.appendChild(svgElement(doc, 'polygon', {points: '52,110 0,2 72,2', fill: `url(#${g('beamL')})`}));
+  svg.appendChild(svgElement(doc, 'polygon', {points: '310,110 284,2 360,2', fill: `url(#${g('beamR')})`}));
+
+  // 5. Perspective Rain-Slicked Asphalt Boulevard + Vertical Neon Reflections
+  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '78', width: '360', height: '62', fill: '#060a14'}));
+  // Flanking dark urban canyon side-blocks
+  svg.appendChild(svgElement(doc, 'polygon', {points: '0,62 66,76 66,118 0,118', fill: '#080e1c'}));
+  svg.appendChild(svgElement(doc, 'polygon', {points: '360,62 294,76 294,118 360,118', fill: '#080e1c'}));
+  // Perspective wet asphalt roadway + luminous center reflection sheen
+  svg.appendChild(svgElement(doc, 'polygon', {points: '132,78 228,78 336,124 24,124', fill: `url(#${g('road')})`}));
+  svg.appendChild(svgElement(doc, 'polygon', {points: '154,78 206,78 258,122 102,122', fill: `url(#${g('roadSheen')})`}));
+
+  // Soft glowing vertical neon reflections on wet asphalt + subtle horizontal water ripples
+  const reflections = [
+    [138, 80, 14, 30, g('reflN'), b.neon],
+    [172, 79, 18, 32, g('reflS'), b.sun],
+    [206, 80, 16, 30, g('reflN2'), b.neon2],
+    [104, 92, 22, 24, g('reflN'), b.neon],
+    [234, 91, 24, 24, g('reflN2'), b.neon2],
+  ];
+  for (const [rx, ry, rw, rh, gradId, col] of reflections) {
+    svg.appendChild(svgElement(doc, 'rect', {
+      x: String(rx), y: String(ry), width: String(rw), height: String(rh), rx: '5',
+      fill: `url(#${gradId})`, opacity: '0.66',
     }));
-    svg.appendChild(svgElement(doc, 'polygon', {
-      points: `${armX},${topY + 2} ${armX - 10},${baseY + 8} ${armX + 10},${baseY + 8}`,
-      fill: col, opacity: '0.13',
-    }));
-    svg.appendChild(svgElement(doc, 'circle', {cx: String(armX), cy: String(topY + 2), r: '2.1', fill: col, opacity: '0.92'}));
+    for (let s = 0; s < 4; s += 1) {
+      const sy = ry + 3 + s * (rh * 0.22);
+      const sw = rw * (0.95 - s * 0.14);
+      const sx = rx + (rw - sw) * 0.5 + (s % 2 === 0 ? -1.4 : 1.4);
+      svg.appendChild(svgElement(doc, 'rect', {
+        x: sx.toFixed(1), y: sy.toFixed(1), width: sw.toFixed(1), height: '1.35', rx: '0.7',
+        fill: col, opacity: String((0.38 - s * 0.07).toFixed(2)),
+      }));
+    }
   }
 
-  // 6. Approaching Atmospheric Bio-Horror Undead Horde (plus Towering Colossus Boss!)
+  // Glowing neon curb edges + receding dashed center lane markings
+  svg.appendChild(svgElement(doc, 'polygon', {points: '132,78 134.5,78 36,122 29,122', fill: b.neon, opacity: '0.32'}));
+  svg.appendChild(svgElement(doc, 'polygon', {points: '225.5,78 228,78 331,122 324,122', fill: b.neon2, opacity: '0.32'}));
+  svg.appendChild(svgElement(doc, 'line', {x1: '133', y1: '78', x2: '32', y2: '122', stroke: b.neon, 'stroke-width': '1.2', opacity: '0.86'}));
+  svg.appendChild(svgElement(doc, 'line', {x1: '227', y1: '78', x2: '328', y2: '122', stroke: b.neon2, 'stroke-width': '1.2', opacity: '0.86'}));
+  svg.appendChild(svgElement(doc, 'polygon', {points: '179.2,80 180.8,80 181.2,85 178.8,85', fill: b.sun, opacity: '0.7'}));
+  svg.appendChild(svgElement(doc, 'polygon', {points: '178.8,89 181.2,89 181.8,96 178.2,96', fill: b.sun, opacity: '0.78'}));
+  svg.appendChild(svgElement(doc, 'polygon', {points: '178.2,101 181.8,101 182.6,109 177.4,109', fill: b.sun, opacity: '0.84'}));
+
+  // Flanking cyberpunk streetlamps with gradient-filled volumetric cones
+  for (const [lx, side, col, coneId, bloomId] of [
+    [116, 1, b.neon, g('lampL'), g('bloomN')],
+    [244, -1, b.neon2, g('lampR'), g('bloomN2')],
+    [78, 1, b.neon, g('lampL'), g('bloomN')],
+    [282, -1, b.neon2, g('lampR'), g('bloomN2')],
+  ]) {
+    const near = lx === 78 || lx === 282;
+    const topY = near ? 55 : 64;
+    const baseY = near ? 98 : 86;
+    const armX = lx + side * (near ? 14 : 11);
+    svg.appendChild(svgElement(doc, 'path', {
+      d: `M${lx} ${baseY} V${topY} L${armX} ${topY + 2}`,
+      fill: 'none', stroke: '#1b2b42', 'stroke-width': near ? '2.1' : '1.6',
+    }));
+    svg.appendChild(svgElement(doc, 'polygon', {
+      points: `${armX},${topY + 2} ${armX - (near ? 14 : 10)},${baseY + 10} ${armX + (near ? 14 : 10)},${baseY + 10}`,
+      fill: `url(#${coneId})`,
+    }));
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(armX), cy: String(topY + 2), r: '5.5', fill: `url(#${bloomId})`, opacity: '0.78'}));
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(armX), cy: String(topY + 2), r: '1.8', fill: '#ffffff', opacity: '0.92'}));
+  }
+
+  // 6. Menacing Backlit Bio-Horror Zombie Horde + Towering Boss Colossus
   const zombies = hasBoss
-    ? [[132, 86, 0.72, -1], [228, 86, 0.72, 1], [150, 93, 0.88, -1], [212, 94, 0.88, 1], [244, 98, 0.94, 1]]
-    : [[146, 84, 0.64, -1], [176, 82, 0.62, 1], [208, 85, 0.68, 1], [160, 91, 0.82, -1], [194, 92, 0.86, 1], [228, 95, 0.88, 1], [178, 99, 0.96, -1]];
+    ? [[132, 86, 0.72, -1], [228, 86, 0.72, 1], [148, 93, 0.88, -1], [214, 94, 0.88, 1], [244, 98, 0.96, 1]]
+    : [[144, 84, 0.64, -1], [174, 82, 0.62, 1], [208, 85, 0.68, 1], [158, 91, 0.82, -1], [194, 92, 0.86, 1], [228, 95, 0.90, 1], [178, 99, 0.98, -1]];
   for (const [zx, zy, sc, lean] of zombies) {
-    // Organic gaunt hunched undead silhouette (tapered skull, narrow stooping ribs, asymmetric clawing arms, striding legs)
     const lx = lean * 1.4 * sc;
+    // Contact shadow + subtle wet-asphalt glow reflection beneath feet
+    svg.appendChild(svgElement(doc, 'ellipse', {
+      cx: zx.toFixed(1), cy: (zy + 12.4 * sc).toFixed(1),
+      rx: (5.4 * sc).toFixed(1), ry: (1.7 * sc).toFixed(1),
+      fill: '#02040a', opacity: '0.84',
+    }));
+    svg.appendChild(svgElement(doc, 'ellipse', {
+      cx: zx.toFixed(1), cy: (zy + 13.8 * sc).toFixed(1),
+      rx: (3.2 * sc).toFixed(1), ry: (1.0 * sc).toFixed(1),
+      fill: b.eye, opacity: '0.24',
+    }));
     const bodyD = [
       `M${(zx - 3.6 * sc).toFixed(1)} ${(zy + 12.2 * sc).toFixed(1)}`,
       `L${(zx - 2.2 * sc).toFixed(1)} ${(zy + 5.8 * sc).toFixed(1)}`,
@@ -1965,144 +2112,178 @@ export function stageDioramaSvg(doc, chapterIdx = 0, hasBoss = false) {
       `L${(zx - 6.2 * sc).toFixed(1)} ${(zy + 5.4 * sc).toFixed(1)}`,
       `L${(zx - 5.4 * sc).toFixed(1)} ${(zy + 0.6 * sc).toFixed(1)}`,
       `L${(zx - 2.6 * sc + lx * 0.4).toFixed(1)} ${(zy - 1.8 * sc).toFixed(1)}`,
-      `L${(zx - 1.6 * sc + lx).toFixed(1)} ${(zy - 5.6 * sc).toFixed(1)}`,
-      `L${(zx + 1.6 * sc + lx).toFixed(1)} ${(zy - 5.6 * sc).toFixed(1)}`,
-      `L${(zx + 2.4 * sc + lx * 0.4).toFixed(1)} ${(zy - 1.6 * sc).toFixed(1)}`,
+      `L${(zx - 1.7 * sc + lx).toFixed(1)} ${(zy - 5.7 * sc).toFixed(1)}`,
+      `L${(zx + 1.7 * sc + lx).toFixed(1)} ${(zy - 5.7 * sc).toFixed(1)}`,
+      `L${(zx + 2.5 * sc + lx * 0.4).toFixed(1)} ${(zy - 1.6 * sc).toFixed(1)}`,
       `L${(zx + 5.8 * sc).toFixed(1)} ${(zy + 1.6 * sc).toFixed(1)}`,
       `L${(zx + 4.8 * sc).toFixed(1)} ${(zy + 6.4 * sc).toFixed(1)}`,
       `L${(zx + 2.4 * sc).toFixed(1)} ${(zy + 2.8 * sc).toFixed(1)}`,
       `L${(zx + 2.0 * sc).toFixed(1)} ${(zy + 6.0 * sc).toFixed(1)}`,
       `L${(zx + 3.8 * sc).toFixed(1)} ${(zy + 12.2 * sc).toFixed(1)}`,
       `L${(zx + 1.4 * sc).toFixed(1)} ${(zy + 12.2 * sc).toFixed(1)}`,
-      `L${(zx).toFixed(1)} ${(zy + 7.4 * sc).toFixed(1)}`,
+      `L${zx.toFixed(1)} ${(zy + 7.4 * sc).toFixed(1)}`,
       `L${(zx - 1.4 * sc).toFixed(1)} ${(zy + 12.2 * sc).toFixed(1)} Z`,
     ].join(' ');
-    svg.appendChild(svgElement(doc, 'path', {d: bodyD, fill: '#060912'}));
-    // Subtle horizon rim-backlight along head & upper shoulders only (no cartoon all-around outline!)
+    svg.appendChild(svgElement(doc, 'path', {d: bodyD, fill: `url(#${g('zed')})`}));
+    // Soft backlit top shoulder/crown rim highlight
     svg.appendChild(svgElement(doc, 'path', {
-      d: `M${(zx - 4.4 * sc).toFixed(1)} ${(zy + 0.4 * sc).toFixed(1)} L${(zx - 1.6 * sc + lx).toFixed(1)} ${(zy - 5.6 * sc).toFixed(1)} L${(zx + 1.6 * sc + lx).toFixed(1)} ${(zy - 5.6 * sc).toFixed(1)} L${(zx + 4.6 * sc).toFixed(1)} ${(zy + 0.8 * sc).toFixed(1)}`,
-      fill: 'none', stroke: b.sun, 'stroke-width': '0.65', opacity: '0.52',
+      d: `M${(zx - 4.5 * sc).toFixed(1)} ${(zy + 0.4 * sc).toFixed(1)} L${(zx - 1.6 * sc + lx).toFixed(1)} ${(zy - 5.6 * sc).toFixed(1)} L${(zx + 1.6 * sc + lx).toFixed(1)} ${(zy - 5.6 * sc).toFixed(1)} L${(zx + 4.6 * sc).toFixed(1)} ${(zy + 0.8 * sc).toFixed(1)}`,
+      fill: 'none', stroke: b.sun, 'stroke-width': '0.75', opacity: '0.62', 'stroke-linecap': 'round',
     }));
-    // Piercing bio-glow eyes + soft wet-asphalt reflection beneath
-    svg.appendChild(svgElement(doc, 'circle', {cx: (zx - 0.8 * sc + lx).toFixed(1), cy: (zy - 3.6 * sc).toFixed(1), r: (0.8 * sc).toFixed(1), fill: b.eye}));
-    svg.appendChild(svgElement(doc, 'circle', {cx: (zx + 0.8 * sc + lx).toFixed(1), cy: (zy - 3.6 * sc).toFixed(1), r: (0.8 * sc).toFixed(1), fill: b.eye}));
-    svg.appendChild(svgElement(doc, 'rect', {x: (zx - 1.8 * sc).toFixed(1), y: (zy + 12.6 * sc).toFixed(1), width: (3.6 * sc).toFixed(1), height: '1.4', fill: b.eye, opacity: '0.28'}));
-  }
-  if (hasBoss) {
-    // Towering anatomical horned bio-mech raid colossus looming out of crimson mist
-    svg.appendChild(svgElement(doc, 'ellipse', {cx: '180', cy: '74', rx: '34', ry: '26', fill: '#ff2255', opacity: '0.16'}));
-    svg.appendChild(svgElement(doc, 'path', {
-      d: 'M158 106 L165 82 L152 88 L148 72 L158 58 L167 54 L161 42 L171 48 L175 44 H185 L189 48 L199 42 L193 54 L202 58 L212 72 L208 88 L195 82 L202 106 L187 106 L180 86 L173 106 Z',
-      fill: '#0b040c',
+    // Piercing bio-glow eyes + soft bloom dot
+    svg.appendChild(svgElement(doc, 'ellipse', {
+      cx: (zx + lx).toFixed(1), cy: (zy - 3.6 * sc).toFixed(1),
+      rx: (2.6 * sc).toFixed(1), ry: (1.2 * sc).toFixed(1),
+      fill: b.eye, opacity: '0.26',
     }));
-    // Crimson rim backlight across horned crown & massive armored pauldrons
-    svg.appendChild(svgElement(doc, 'path', {
-      d: 'M149 71 L158 58 L167 54 L161 42 L171 48 L175 44 H185 L189 48 L199 42 L193 54 L202 58 L211 71',
-      fill: 'none', stroke: '#ff3868', 'stroke-width': '1.2', opacity: '0.88',
-    }));
-    // Exposed glowing plasma-magma core ribs & fierce narrow boss eye slits
-    svg.appendChild(svgElement(doc, 'polygon', {points: '180,62 186,69 180,76 174,69', fill: '#ff3366', opacity: '0.92'}));
-    svg.appendChild(svgElement(doc, 'polygon', {points: '180,65 183,69 180,73 177,69', fill: '#fff4a8'}));
-    svg.appendChild(svgElement(doc, 'polygon', {points: '172,51 178,53 176.5,54.8 172.5,53.2', fill: '#ffe852'}));
-    svg.appendChild(svgElement(doc, 'polygon', {points: '188,51 182,53 183.5,54.8 187.5,53.2', fill: '#ffe852'}));
+    svg.appendChild(svgElement(doc, 'circle', {cx: (zx - 0.85 * sc + lx).toFixed(1), cy: (zy - 3.6 * sc).toFixed(1), r: (0.8 * sc).toFixed(1), fill: b.eye}));
+    svg.appendChild(svgElement(doc, 'circle', {cx: (zx + 0.85 * sc + lx).toFixed(1), cy: (zy - 3.6 * sc).toFixed(1), r: (0.8 * sc).toFixed(1), fill: b.eye}));
   }
 
-  // 7. Towering Elevated Brutalist Concrete & Titanium Foreground Rampart
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M0 105 H108 L118 112 H242 L252 105 H360 V140 H0 Z',
-    fill: `url(#${g('wall')})`, stroke: '#03060e', 'stroke-width': '1.8',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M0 105 H108 L118 112 H242 L252 105 H360',
-    fill: 'none', stroke: '#5a789e', 'stroke-width': '2.4',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M0 106.4 H107.5 L117.5 113.4 H242.5 L252.5 106.4 H360',
-    fill: 'none', stroke: b.neon, 'stroke-width': '1.1', opacity: '0.86',
-  }));
-  for (const bx of [24, 96, 264, 336]) {
-    svg.appendChild(svgElement(doc, 'rect', {x: String(bx - 7), y: '101', width: '14', height: '39', rx: '1.5', fill: '#1c2b44', stroke: '#040710', 'stroke-width': '1.4'}));
-    svg.appendChild(svgElement(doc, 'rect', {x: String(bx - 5), y: '103', width: '10', height: '2.5', fill: '#58789e', opacity: '0.75'}));
-    svg.appendChild(svgElement(doc, 'circle', {cx: String(bx), cy: '109', r: '2.1', fill: b.neon}));
+  if (hasBoss) {
+    // Towering bio-mech Raid Colossus rising out of crimson fog halo
+    svg.appendChild(svgElement(doc, 'ellipse', {cx: '180', cy: '74', rx: '48', ry: '32', fill: `url(#${g('bossAura')})`}));
+    svg.appendChild(svgElement(doc, 'ellipse', {cx: '180', cy: '106', rx: '24', ry: '4.5', fill: '#02040a', opacity: '0.88'}));
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M156 106 L164 81 L150 88 L146 71 L157 56 L167 52 L160 39 L171 46 L175 42 H185 L189 46 L200 39 L193 52 L203 56 L214 71 L210 88 L196 81 L204 106 L188 106 L180 85 L172 106 Z',
+      fill: `url(#${g('bossBody')})`,
+    }));
+    // Armored shoulder plates & fiery crimson-gold rim backlight
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M148 70 L157 56 L167 52 L160 39 L171 46 L175 42 H185 L189 46 L200 39 L193 52 L203 56 L212 70',
+      fill: 'none', stroke: '#ff4274', 'stroke-width': '1.35', opacity: '0.92', 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+    }));
+    // Pulsing magma reactor chest core + optical bloom + fierce narrow eyes
+    svg.appendChild(svgElement(doc, 'circle', {cx: '180', cy: '69', r: '12', fill: `url(#${g('bossAura')})`, opacity: '0.9'}));
+    svg.appendChild(svgElement(doc, 'polygon', {points: '180,61 187,69 180,77 173,69', fill: '#ff3366'}));
+    svg.appendChild(svgElement(doc, 'polygon', {points: '180,64.5 183.5,69 180,73.5 176.5,69', fill: '#fff4a8'}));
+    svg.appendChild(svgElement(doc, 'polygon', {points: '171.5,50.5 178,52.8 176.5,54.6 172,52.8', fill: '#ffe852'}));
+    svg.appendChild(svgElement(doc, 'polygon', {points: '188.5,50.5 182,52.8 183.5,54.6 188,52.8', fill: '#ffe852'}));
   }
+
+  // 7. Brutalist Concrete & Titanium Elevated Foreground Rampart (3D Top Deck + Overhang AO)
+  // Upper parapet deck bevel plane
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M0 103 H110 L120 110 H240 L250 103 H360 V112 H0 Z',
+    fill: `url(#${g('deck')})`,
+  }));
+  // Vertical brutalist concrete wall face
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M0 108 H108 L118 115 H242 L252 108 H360 V140 H0 Z',
+    fill: `url(#${g('wall')})`,
+  }));
+  // Deep cast shadow directly under parapet lip
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M0 108 H108 L118 115 H242 L252 108 H360 V112 H252 L242 119 H118 L108 112 H0 Z',
+    fill: '#02040a', opacity: '0.68',
+  }));
+  // Crisp sunlit steel lip & neon tactical guide rail
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M0 103.5 H110 L120 110.5 H240 L250 103.5 H360',
+    fill: 'none', stroke: '#7aa0c6', 'stroke-width': '1.4', opacity: '0.72',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M0 107.2 H108.5 L118.5 114.2 H241.5 L251.5 107.2 H360',
+    fill: 'none', stroke: b.neon, 'stroke-width': '1.2', opacity: '0.9',
+  }));
+  // Armored trapezoidal buttress piers with specular top edges & glowing diodes
+  for (const bx of [24, 96, 264, 336]) {
+    svg.appendChild(svgElement(doc, 'polygon', {
+      points: `${bx - 7},100 ${bx + 7},100 ${bx + 8.5},140 ${bx - 8.5},140`,
+      fill: '#18253a', stroke: '#040710', 'stroke-width': '1.2',
+    }));
+    svg.appendChild(svgElement(doc, 'rect', {x: String(bx - 5.5), y: '101.5', width: '11', height: '2.6', rx: '0.6', fill: '#6c8fb6', opacity: '0.78'}));
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(bx), cy: '109', r: '4.2', fill: `url(#${g('bloomN')})`, opacity: '0.72'}));
+    svg.appendChild(svgElement(doc, 'circle', {cx: String(bx), cy: '109', r: '1.8', fill: b.neon}));
+  }
+  // Tactical hazard chevrons along central firing bay
   for (let hx = 122; hx < 236; hx += 18) {
     svg.appendChild(svgElement(doc, 'polygon', {
       points: `${hx},140 ${hx + 7},131 ${hx + 13},131 ${hx + 6},140`,
-      fill: '#ffb347', opacity: '0.76',
+      fill: '#ffb347', opacity: '0.78',
     }));
   }
 
-  // 8. Realistic Athletic Cyberpunk Mercenary Hero on the Elevated Rampart (matching v2 battle Hero!)
+  // 8. Grounded Realistic Cyberpunk Mercenary Hero on the Elevated Rampart
   const heroGroup = svgElement(doc, 'g', {class: 'diorama-hero'});
-  // Braced armored combat legs & greaves visible between split windswept coattails
+  // Grounded contact shadow on rampart steel pad
+  heroGroup.appendChild(svgElement(doc, 'ellipse', {cx: '73', cy: '137', rx: '19', ry: '4.2', fill: '#02040a', opacity: '0.82'}));
+  // Braced armored combat legs & greaves
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M66 112 L62 138 H68.5 L72.5 119 L76.5 138 H83 L79 112 Z',
-    fill: '#142034', stroke: '#040710', 'stroke-width': '1.2',
+    d: 'M65.5 111 L61 138 H68 L72.5 118.5 L77 138 H84 L79.5 111 Z',
+    fill: '#132034', stroke: '#03060e', 'stroke-width': '1.0',
   }));
-  // Windswept split tactical trenchcoat flaring asymmetrically with crimson inner lining!
+  // Billowing crimson inner silk lining behind split coat tail
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M65 108 L52 134 L63 136 L70 116 L76 116 L84 135 L92 131 L81 108 Z',
-    fill: `url(#${g('coat')})`, stroke: '#040710', 'stroke-width': '1.3',
+    d: 'M64 108 L50 135 L62 137 L69 116 L77 116 L85 136 L93 132 L82 108 Z',
+    fill: '#6e142d',
   }));
+  // Windswept dark tactical trenchcoat outer shell
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M53.5 133.2 L62.5 135 M84.5 134 L91 130.5',
-    fill: 'none', stroke: '#ff3366', 'stroke-width': '1.2', opacity: '0.85',
+    d: 'M65 108 L52 133.5 L62.5 135.5 L70 116 L76 116 L84 134.5 L91.5 130.5 L81 108 Z',
+    fill: `url(#${g('coat')})`, stroke: '#040710', 'stroke-width': '1.1',
   }));
-  // Athletic V-tapered armored torso (broad shoulders tapering into cinched utility belt!)
+  // V-tapered armored torso & sculpted titanium pauldrons
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M60 94 L66 87.5 H80 L86 94 L80 109.5 H66 Z',
-    fill: '#192840', stroke: '#040710', 'stroke-width': '1.3',
-  }));
-  // Contoured titanium shoulder pauldrons + cinched utility belt
-  heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M58.5 94.5 L65.5 88 L67 95 L61 98 Z M87.5 94.5 L80.5 88 L79 95 L85 98 Z',
-    fill: '#334b68', stroke: '#040710', 'stroke-width': '1.1',
-  }));
-  heroGroup.appendChild(svgElement(doc, 'rect', {x: '65.5', y: '107', width: '15', height: '3', rx: '0.8', fill: '#0b1322', stroke: '#ffb347', 'stroke-width': '0.7'}));
-  // Compact realistic adult-proportioned angular stealth helmet + clear upturned Samurai neural collar
-  heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M68.5 88 L69.2 78.5 L73 75.5 L76.8 78.5 L77.5 88 Z',
-    fill: '#16243a', stroke: '#040710', 'stroke-width': '1.2',
+    d: 'M59.5 94 L66 87.2 H80 L86.5 94 L80 109.5 H66 Z',
+    fill: `url(#${g('coat')})`, stroke: '#040710', 'stroke-width': '1.1',
   }));
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M67.5 88 Q73 90.5 78.5 88', fill: 'none', stroke: '#38f2ff', 'stroke-width': '1.5',
+    d: 'M58 94.5 L65.5 87.5 L67.2 94.8 L60.8 98.2 Z M88 94.5 L80.5 87.5 L78.8 94.8 L85.2 98.2 Z',
+    fill: `url(#${g('armor')})`, stroke: '#040710', 'stroke-width': '1.0',
+  }));
+  heroGroup.appendChild(svgElement(doc, 'rect', {x: '65.5', y: '106.8', width: '15', height: '3.2', rx: '0.8', fill: '#0b1322', stroke: '#ffb347', 'stroke-width': '0.75'}));
+  // Compact adult-proportioned angular stealth helmet + high Samurai neural collar
+  heroGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M68.2 88 L69 78.2 L73 75.2 L77 78.2 L77.8 88 Z',
+    fill: `url(#${g('armor')})`, stroke: '#040710', 'stroke-width': '1.1',
+  }));
+  heroGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M67.2 88 Q73 90.6 78.8 88', fill: 'none', stroke: '#38f2ff', 'stroke-width': '1.6', 'stroke-linecap': 'round',
   }));
   // Glowing Sandevistan segmented cyber-spine along athletic back
-  for (const ny of [92, 95.5, 99, 102.5]) {
-    heroGroup.appendChild(svgElement(doc, 'rect', {x: '71.8', y: String(ny), width: '2.4', height: '2', rx: '0.4', fill: '#38f2ff', opacity: '0.92'}));
+  for (const ny of [91.8, 95.3, 98.8, 102.3]) {
+    heroGroup.appendChild(svgElement(doc, 'rect', {x: '71.7', y: String(ny), width: '2.6', height: '2.1', rx: '0.4', fill: '#38f2ff', opacity: '0.94'}));
   }
-  // Dramatic dual key-vs-rim light tracing helmet, pauldrons & windswept coat
+  // Dual Vice-Noir directional key (sun) vs rim (neon) silhouette highlights
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M76.5 78.5 L86.5 94 L91.5 130', fill: 'none', stroke: b.sun, 'stroke-width': '1.0', opacity: '0.82',
+    d: 'M76.6 78.4 L87 94 L91.8 130', fill: 'none', stroke: b.sun, 'stroke-width': '1.1', opacity: '0.86', 'stroke-linecap': 'round',
   }));
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M69.2 78.5 L59 94.5 L52.5 133', fill: 'none', stroke: b.neon, 'stroke-width': '0.95', opacity: '0.74',
+    d: 'M69 78.4 L58.6 94.4 L52.2 133', fill: 'none', stroke: b.neon, 'stroke-width': '1.0', opacity: '0.82', 'stroke-linecap': 'round',
   }));
-  // Sleek heavy Cyber-Railgun braced over right shoulder pointing downrange toward the horde!
+  // Heavy Scoped Cyber-Railgun braced over right shoulder pointing downrange!
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M78 93 L112 81 L114 84 L80 96.8 Z',
-    fill: '#405a78', stroke: '#040710', 'stroke-width': '1.1',
+    d: 'M77.5 92.8 L113 80.5 L115 83.8 L79.5 96.8 Z',
+    fill: `url(#${g('armor')})`, stroke: '#040710', 'stroke-width': '1.0',
   }));
   heroGroup.appendChild(svgElement(doc, 'rect', {
-    x: '87', y: '86', width: '9', height: '2.4', rx: '0.5',
-    transform: 'rotate(-19 91 87)', fill: '#ffb347', stroke: '#040710', 'stroke-width': '0.7',
+    x: '86.5', y: '85.2', width: '9.5', height: '2.8', rx: '0.6',
+    transform: 'rotate(-19 91 86.5)', fill: '#ffb347', stroke: '#040710', 'stroke-width': '0.7',
+  }));
+  // Glowing cyan electromagnetic coil rail + luminous golden rifle optic glint
+  heroGroup.appendChild(svgElement(doc, 'line', {
+    x1: '83.5', y1: '92.4', x2: '112.5', y2: '82.4', stroke: '#38f2ff', 'stroke-width': '1.25', opacity: '0.95',
+  }));
+  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '95.2', cy: '85.2', r: '4.5', fill: `url(#${g('bloomN')})`, opacity: '0.9'}));
+  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '95.2', cy: '85.2', r: '1.3', fill: '#fff8c8'}));
+  // Collimated optical tactical laser sightline locking downrange onto the horde
+  heroGroup.appendChild(svgElement(doc, 'line', {
+    x1: '114', y1: '82', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '1.8', opacity: '0.18',
   }));
   heroGroup.appendChild(svgElement(doc, 'line', {
-    x1: '84', y1: '92.4', x2: '111.5', y2: '82.8', stroke: '#38f2ff', 'stroke-width': '1.1', opacity: '0.92',
-  }));
-  // Subtle collimated tactical laser sight down onto the boulevard
-  heroGroup.appendChild(svgElement(doc, 'line', {
-    x1: '113', y1: '82.2', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '0.85', opacity: '0.44', 'stroke-dasharray': '4 3',
+    x1: '114', y1: '82', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '0.85', opacity: '0.62', 'stroke-dasharray': '5 3',
   }));
   svg.appendChild(heroGroup);
 
-  // 9. Atmospheric diagonal rain/ember streaks catching searchlight beams
-  for (const [rx1, ry1] of [[34, 18], [52, 42], [96, 22], [142, 30], [232, 24], [296, 34], [326, 16]]) {
+  // 9. Atmospheric diagonal rain streaks & subtle top/bottom cinematic framing vignette
+  for (const [rx1, ry1] of [[32, 16], [56, 42], [96, 20], [142, 28], [228, 22], [292, 34], [326, 16]]) {
     svg.appendChild(svgElement(doc, 'line', {
       x1: String(rx1), y1: String(ry1), x2: String(rx1 - 5), y2: String(ry1 + 14),
-      stroke: '#e8faff', 'stroke-width': '0.7', opacity: '0.28',
+      stroke: '#e8faff', 'stroke-width': '0.7', opacity: '0.26',
     }));
   }
+  svg.appendChild(svgElement(doc, 'rect', {x: '0', y: '0', width: '360', height: '140', fill: `url(#${g('vig')})`}));
 
   return svg;
 }
@@ -2382,3 +2563,270 @@ export function settlementCrestSvg(doc, isWin = true) {
   }
   return svg;
 }
+
+// =========================================================================
+// v2 FULL-BODY STANDING CYBERPUNK MERCENARY HERO (ARMORY PAPER-DOLL STAGE)
+// =========================================================================
+export function heroStandingSvg(doc, size = 76) {
+  const px = Math.max(48, Math.round(Number(size) || 76));
+  const h = Math.round((px * 122) / 88);
+  const inst = ++gradSeq;
+  const g = (slot) => `g_hs_${inst}_${slot}`;
+
+  const svg = svgElement(doc, 'svg', {
+    class: 'm-hero-standing-svg',
+    viewBox: '0 0 88 122',
+    width: String(px),
+    height: String(h),
+    'data-icon': 'hero_standing',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+
+  const defs = svgElement(doc, 'defs');
+  appendGradientDef(doc, defs, g('holo'), {
+    type: 'radial', cx: 50, cy: 50, r: 50,
+    stops: [[0, '#38f2ff', 0.42], [48, '#38f2ff', 0.14], [100, '#38f2ff', 0]],
+  });
+  appendGradientDef(doc, defs, g('coat'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+    stops: [[0, '#465e7e'], [35, '#1c2a3e'], [78, '#0c1322'], [100, '#060a14']],
+  });
+  appendGradientDef(doc, defs, g('crimson'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, '#b82048'], [55, '#68122b'], [100, '#2a0614']],
+  });
+  appendGradientDef(doc, defs, g('armor'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+    stops: [[0, '#cce2f6'], [28, '#6a8aa8'], [68, '#253850'], [100, '#0e1828']],
+  });
+  appendGradientDef(doc, defs, g('armorDark'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+    stops: [[0, '#4f6884'], [45, '#1e2c40'], [100, '#0a111e']],
+  });
+  appendGradientDef(doc, defs, g('gold'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+    stops: [[0, '#fff7ca'], [35, '#ffb84a'], [75, '#c8600e'], [100, '#5a2006']],
+  });
+  appendGradientDef(doc, defs, g('visor'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 0.7,
+    stops: [[0, '#e8feff'], [30, '#38f2ff'], [72, '#008eb8'], [100, '#083254']],
+  });
+  appendGradientDef(doc, defs, g('rail'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+    stops: [[0, '#d6eafc'], [34, '#64829e'], [72, '#223248'], [100, '#0d1522']],
+  });
+  svg.appendChild(defs);
+
+  // 1. Subtle Holographic Pedestal Uplight & Grounded Boot Contact Shadow
+  svg.appendChild(svgElement(doc, 'ellipse', {cx: '42', cy: '112', rx: '30', ry: '9', fill: `url(#${g('holo')})`}));
+  svg.appendChild(svgElement(doc, 'ellipse', {cx: '42', cy: '115.5', rx: '22', ry: '3.8', fill: '#02040a', opacity: '0.88'}));
+
+  // 2. Windswept Split Tactical Trenchcoat Back Flaps + Ballistic Crimson Lining
+  // Inner crimson silk lining catching under-glow
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M33 56 L10 99 L25 103 L38 72 L46 72 L59 98 L72 93 L52 56 Z',
+    fill: `url(#${g('crimson')})`,
+  }));
+  // Outer dark rain-slicked charcoal leather trenchcoat tails flaring asymmetrically
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M33 55 L13 96 L24 99 L37 68 L39 60 Z',
+    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.2', 'stroke-linejoin': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M51 55 L69 91 L58 95 L47 68 L45 60 Z',
+    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.2', 'stroke-linejoin': 'round',
+  }));
+  // Crisp cyan rim catch on left windswept duster edge & amber rim on right hem
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M32.5 56 L13.5 95.5', fill: 'none', stroke: '#38f2ff', 'stroke-width': '1.0', opacity: '0.78', 'stroke-linecap': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M51.5 56 L68.5 90.5', fill: 'none', stroke: '#ffb347', 'stroke-width': '0.9', opacity: '0.62', 'stroke-linecap': 'round',
+  }));
+
+  // 3. Athletic Braced Combat Legs, Drop-Leg Holster, Titanium Kneepads & Heavy Boots
+  // Pelvic Kevlar bridge
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M33 56 H51 L49 67 L42 70 L35 67 Z',
+    fill: '#101826', stroke: INK, 'stroke-width': '1.1',
+  }));
+  // Left & Right sculpted ballistic cargo thighs
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M34 59 L41 64 L36 83 L27 83 L28 65 Z',
+    fill: `url(#${g('armorDark')})`, stroke: INK, 'stroke-width': '1.2', 'stroke-linejoin': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M50 59 L43 64 L48 83 L57 83 L56 65 Z',
+    fill: `url(#${g('armorDark')})`, stroke: INK, 'stroke-width': '1.2', 'stroke-linejoin': 'round',
+  }));
+  // Viewer-left thigh dual mag pouches with cyan ammo strip; viewer-right thigh drop-leg sidearm holster
+  svg.appendChild(svgElement(doc, 'rect', {x: '26.2', y: '67.5', width: '4.4', height: '7.5', rx: '1', fill: '#223248', stroke: INK, 'stroke-width': '0.9'}));
+  svg.appendChild(svgElement(doc, 'rect', {x: '27.2', y: '69.2', width: '2.4', height: '1.3', rx: '0.4', fill: '#38f2ff'}));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M54 66.5 L60.2 67.8 L59 77 L53.4 75.5 Z',
+    fill: '#26384e', stroke: INK, 'stroke-width': '0.95',
+  }));
+  svg.appendChild(svgElement(doc, 'rect', {x: '55.4', y: '67.5', width: '3.2', height: '1.8', rx: '0.5', fill: '#94b2ce'}));
+
+  // Tapered composite-titanium shin greaves & heavy tactical boots
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M27 83 H36 L34.5 107 L35.5 113.5 L21.5 114 L22.5 108.5 L26 105 Z',
+    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.3', 'stroke-linejoin': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M48 83 H57 L58 105 L61.5 108.5 L62.5 114 L48.5 113.5 L49.5 107 Z',
+    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.3', 'stroke-linejoin': 'round',
+  }));
+  // Heavy dark rubber boot soles & glowing cyan toe trim strips
+  svg.appendChild(svgElement(doc, 'rect', {x: '21.2', y: '112.4', width: '14.5', height: '2.6', rx: '0.8', fill: '#060a12'}));
+  svg.appendChild(svgElement(doc, 'rect', {x: '48.3', y: '112.4', width: '14.5', height: '2.6', rx: '0.8', fill: '#060a12'}));
+  svg.appendChild(svgElement(doc, 'rect', {x: '24.5', y: '109.5', width: '5', height: '1.3', rx: '0.4', fill: '#38f2ff'}));
+  svg.appendChild(svgElement(doc, 'rect', {x: '54.5', y: '109.5', width: '5', height: '1.3', rx: '0.4', fill: '#38f2ff'}));
+
+  // Angular beveled titanium kneepads with gold trim
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: '27,80.5 35.8,80.5 34.8,86 31.4,87.8 28,86',
+    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.1',
+  }));
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: '48.2,80.5 57,80.5 56,86 52.6,87.8 49.2,86',
+    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.1',
+  }));
+
+  // 4. V-Tapered Athletic Armored Torso, Sandevistan Collar & Pauldrons
+  // High upturned Samurai armored collar + Sandevistan glowing cyan neural conduit
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M32.5 29.5 L34 21.5 L42 23 L50 21.5 L51.5 29.5 Z',
+    fill: `url(#${g('armorDark')})`, stroke: INK, 'stroke-width': '1.2',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M34.6 22.8 Q42 26 49.4 22.8', fill: 'none', stroke: '#38f2ff', 'stroke-width': '1.5', 'stroke-linecap': 'round',
+  }));
+  // Subtle glowing Sandevistan cyber-spine tabs flanking neck/collar
+  for (const sx of [36.5, 45.5]) {
+    svg.appendChild(svgElement(doc, 'rect', {x: String(sx), y: '24.2', width: '2.0', height: '3.2', rx: '0.4', fill: '#38f2ff', opacity: '0.88'}));
+  }
+
+  // Broad tailored tactical jacket torso tapering cleanly into waist
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M25.5 30 L34 26.5 H50 L58.5 30 L55.5 44 L51 55.5 H33 L28.5 44 Z',
+    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.35', 'stroke-linejoin': 'round',
+  }));
+  // Sculpted brushed-titanium split chestplate rig + glowing cyan core reactor
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M31 30.5 H53 L50.5 44.5 L42 47.5 L33.5 44.5 Z',
+    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.15', 'stroke-linejoin': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: '42,34.2 46,38.4 42,42.6 38,38.4',
+    fill: `url(#${g('visor')})`, stroke: INK, 'stroke-width': '1.0',
+  }));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '41.4', cy: '37.6', r: '1.1', fill: WHITE, opacity: '0.9'}));
+
+  // Layered beveled titanium & gold shoulder pauldrons
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M20 34.5 L26.5 27.5 L33.5 29.5 L31.5 37.5 L22.5 39.5 Z',
+    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.25', 'stroke-linejoin': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M64 34.5 L57.5 27.5 L50.5 29.5 L52.5 37.5 L61.5 39.5 Z',
+    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.25', 'stroke-linejoin': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'line', {x1: '23', y1: '32.5', x2: '31.5', y2: '31.5', stroke: '#ffb347', 'stroke-width': '1.5', 'stroke-linecap': 'round'}));
+  svg.appendChild(svgElement(doc, 'line', {x1: '61', y1: '32.5', x2: '52.5', y2: '31.5', stroke: '#ffb347', 'stroke-width': '1.5', 'stroke-linecap': 'round'}));
+
+  // Cinched modular utility belt with side pouches & warm gold clasp
+  svg.appendChild(svgElement(doc, 'rect', {x: '32', y: '51.5', width: '20', height: '4.8', rx: '1.1', fill: '#141e2e', stroke: INK, 'stroke-width': '1.1'}));
+  svg.appendChild(svgElement(doc, 'rect', {x: '33', y: '50.8', width: '4.5', height: '5.8', rx: '0.8', fill: '#28384e', stroke: INK, 'stroke-width': '0.9'}));
+  svg.appendChild(svgElement(doc, 'rect', {x: '46.5', y: '50.8', width: '4.5', height: '5.8', rx: '0.8', fill: '#28384e', stroke: INK, 'stroke-width': '0.9'}));
+  svg.appendChild(svgElement(doc, 'rect', {x: '39.4', y: '52', width: '5.2', height: '3.8', rx: '0.7', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '0.9'}));
+
+  // 5. Compact Realistic Adult-Proportioned Angular Ballistic Helmet & HUD Visor
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M34.5 14 L37.8 8 H46.2 L49.5 14 L48.6 22.8 L42 25.6 L35.4 22.8 Z',
+    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.35', 'stroke-linejoin': 'round',
+  }));
+  // Gold central helmet crest strip
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M40.3 8 H43.7 L43.2 14.5 H40.8 Z',
+    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '0.8',
+  }));
+  // Luminous cyan wraparound HUD visor + diagonal glass glint + amber optic dot
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: '35.2,15.5 42,14.1 48.8,15.5 47.6,19.4 42,20.3 36.4,19.4',
+    fill: `url(#${g('visor')})`, stroke: INK, 'stroke-width': '1.15',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M36.8 16.1 L41.2 15.2 L39.5 18.8 L37 18.4 Z',
+    fill: WHITE, opacity: '0.86',
+  }));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '46.2', cy: '17.3', r: '0.9', fill: '#ffb347'}));
+
+  // 6. Armored Arms Bracing the Heavy Scoped Militech Cyber-Railgun
+  // Rear arm segments connecting pauldrons to elbows
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M22 38 L28 37 L27 49 L20.5 48.5 Z',
+    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.15',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M56 37 L62 38 L64 47.5 L57.5 48 Z',
+    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.15',
+  }));
+
+  // Heavy Scoped Militech Cyber-Railgun angled cleanly up-right across waist/chest
+  const gunG = svgElement(doc, 'g', {transform: 'rotate(-16 52 43)'});
+  // Soft cyan muzzle energy aura
+  gunG.appendChild(svgElement(doc, 'circle', {cx: '82', cy: '41.5', r: '6.5', fill: `url(#${g('holo')})`, opacity: '0.85'}));
+  // Slanted extended magazine & tactical stock
+  gunG.appendChild(svgElement(doc, 'path', {
+    d: 'M46 46 L49 55.5 L54 54.5 L51 46 Z',
+    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.05',
+  }));
+  gunG.appendChild(svgElement(doc, 'path', {
+    d: 'M24 41.5 L34 40.5 V46.5 L24 48.5 Z',
+    fill: `url(#${g('armorDark')})`, stroke: INK, 'stroke-width': '1.15',
+  }));
+  // Main angular titanium receiver + twin slotted accelerator barrel shroud
+  gunG.appendChild(svgElement(doc, 'path', {
+    d: 'M33 39.5 H67 L70 41.5 V45.8 H33 Z',
+    fill: `url(#${g('rail')})`, stroke: INK, 'stroke-width': '1.25', 'stroke-linejoin': 'round',
+  }));
+  gunG.appendChild(svgElement(doc, 'rect', {x: '66.5', y: '40.1', width: '15.5', height: '4.1', rx: '0.8', fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.15'}));
+  // Luminous cyan electromagnetic coil strip along barrel
+  gunG.appendChild(svgElement(doc, 'rect', {x: '38', y: '41.6', width: '41.5', height: '1.5', rx: '0.6', fill: '#38f2ff'}));
+  // Gold precision holo-optic scope on top picatinny rail + bright cyan lens glint
+  gunG.appendChild(svgElement(doc, 'path', {
+    d: 'M40 39.5 L42.2 35.4 H54.8 L56.5 39.5 Z',
+    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.05',
+  }));
+  gunG.appendChild(svgElement(doc, 'line', {x1: '43.5', y1: '37.4', x2: '53.5', y2: '37.4', stroke: '#38f2ff', 'stroke-width': '1.2', 'stroke-linecap': 'round'}));
+  gunG.appendChild(svgElement(doc, 'circle', {cx: '54.2', cy: '37.4', r: '1.1', fill: WHITE}));
+  svg.appendChild(gunG);
+
+  // Armored tactical gauntlets & forearms firmly bracing grip & foregrip over rifle
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M21 47.5 L35.5 46.5 L36.5 52 L22.5 53 Z',
+    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.15', 'stroke-linejoin': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M63.5 45 L53.5 42.5 L52 47.5 L61.5 50.2 Z',
+    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.15', 'stroke-linejoin': 'round',
+  }));
+  // Glowing cyan gauntlet cuff trims
+  svg.appendChild(svgElement(doc, 'line', {x1: '32', y1: '47.5', x2: '32.6', y2: '51.4', stroke: '#38f2ff', 'stroke-width': '1.2'}));
+  svg.appendChild(svgElement(doc, 'line', {x1: '56.2', y1: '43.8', x2: '55.2', y2: '47.6', stroke: '#ffb347', 'stroke-width': '1.2'}));
+
+  // 7. Crisp Vice-Noir Dual Edge Rim Highlights (Cyan Left Rim / Gold Right Key)
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M34.8 13.8 L37.6 8.4 M20.5 34.4 L26.4 28',
+    fill: 'none', stroke: '#6ef6ff', 'stroke-width': '1.05', opacity: '0.84', 'stroke-linecap': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M49.2 13.8 L46.4 8.4 M63.5 34.4 L57.6 28',
+    fill: 'none', stroke: '#ffe08a', 'stroke-width': '1.0', opacity: '0.78', 'stroke-linecap': 'round',
+  }));
+
+  return svg;
+}
+
