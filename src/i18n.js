@@ -102,6 +102,7 @@ const ROWS = [
   ['globalCritBonus', 'Global Crit DMG +{pct}%', '全局暴击伤害 +{pct}%'],
   ['levelUp', 'LEVEL UP!', '等级提升!'],
   ['levelUpDelta', 'Commander Lv. +{n}!', '指挥官连升 {n} 级!'],
+  ['powerDeltaBadge', '+{val} ⚡', '+{val} ⚡'],
 
   // 8 Currencies
   ['currency', 'Coins', '金币'],
@@ -215,6 +216,9 @@ const ROWS = [
   ['starterPackDesc', 'Free 500 Coins, 15 Manuals, 10 Blueprints, 8 Wall Mats, 2 Keys, 60 Diamonds + Rare Crit +3% Helmet Gem!', '免费领 500 金币、15 手册、10 图纸、8 城墙建材、2 钥匙、60 钻石 + 稀有暴击 +3% 头盔宝石！'],
   ['claimStarterPack', 'Claim Welcome Gift', '免费领取开荒礼包'],
   ['starterClaimed', 'Welcome Supply Pack claimed & Crit Gem equipped!', '开荒礼包已领取，暴击宝石已自动镶嵌！'],
+  ['starterOpenCratesCta', 'Open 2 Free Crates →', '开启 2 个免费宝箱 →'],
+  ['starterKeysReadyTitle', '2 Free Crate Keys Ready!', '2 把补给钥匙已到账！'],
+  ['starterKeysReadyDesc', 'Open supply crates now for instant gems & gear', '立即开箱抽取高阶宝石与装备'],
 
   // Armory (Paper Doll, Gear Bag, Gems, Supply Crates)
   ['armoryTabGems', 'Gems', '宝石库'],

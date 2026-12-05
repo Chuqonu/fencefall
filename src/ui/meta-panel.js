@@ -243,15 +243,51 @@ function act(ctx, action, payload) {
   }
 }
 
+function readCombatPower(profile) {
+  try {
+    const stats = computeMetaStats(profile);
+    return Math.round(Number(stats?.combatPower ?? stats?.power ?? 0) || 0);
+  } catch {
+    return 0;
+  }
+}
+
+function actWithPowerDelta(ctx, action, payload) {
+  const beforeProfile = ctx.api?.getProfile?.() ?? ctx.profile;
+  const prevPower = readCombatPower(beforeProfile);
+  const res = act(ctx, action, payload);
+  if (!res?.ok) return {res, deltaPower: 0};
+  const afterProfile = ctx.api?.getProfile?.() ?? ctx.profile;
+  const nextPower = readCombatPower(afterProfile);
+  return {res, deltaPower: Math.max(0, nextPower - prevPower)};
+}
+
+function pulseHighlightElement(el, reducedMotion = false) {
+  if (!el || !el.classList?.add || !el.classList?.remove) return;
+  el.classList.remove('is-spotlight-pulse');
+  if (!reducedMotion) {
+    try { void el.offsetWidth; } catch { /* ignore stub */ }
+  }
+  el.classList.add('is-spotlight-pulse');
+  if (typeof globalThis.setTimeout === 'function') {
+    const timer = globalThis.setTimeout(() => {
+      try { el.classList?.remove?.('is-spotlight-pulse'); } catch { /* ignore */ }
+    }, 1450);
+    if (typeof timer?.unref === 'function') timer.unref();
+  }
+}
+
 function setFlash(ctx, kind, keyOrText, vars, extra = null) {
   if (local.flashTimer) {
     try { clearTimeout(local.flashTimer); } catch { /* ignore */ }
     local.flashTimer = null;
   }
   const translated = tr(ctx.api, ctx.lang, keyOrText, vars);
+  const deltaNum = Math.max(0, Math.round(Number(extra?.powerDelta) || 0));
   const flashObj = {
     kind,
     text: translated,
+    powerDelta: deltaNum,
     ctaLabel: extra?.ctaLabel || null,
     ctaTestid: extra?.ctaTestid || null,
     onCta: extra?.onCta || null,
@@ -828,10 +864,16 @@ function renderRookieOpsCard(ctx, root) {
       });
       actionBtn.addEventListener('click', () => {
         if (m.targetScreen === 'menu') {
-          const targetId = m.id === 'op_starter' && !profile.starterClaimed ? 'starter-pack-card' : 'btn-start';
+          const isStarterOp = m.id === 'op_starter' && !profile.starterClaimed;
+          const targetId = isStarterOp ? 'starter-pack-card' : 'btn-start';
           const el = root.querySelector?.(`[data-testid="${targetId}"]`);
-          el?.scrollIntoView?.({behavior: 'smooth', block: 'center'});
-          el?.focus?.();
+          const reduced = profile.settings?.reducedMotion === true;
+          el?.scrollIntoView?.({behavior: reduced ? 'auto' : 'smooth', block: 'center'});
+          pulseHighlightElement(el, reduced);
+          const focusTarget = isStarterOp
+            ? (el?.querySelector?.('[data-testid="btn-claim-starter"]') || el)
+            : el;
+          try { focusTarget?.focus?.({preventScroll: true}); } catch { focusTarget?.focus?.(); }
           return;
         }
         if (m.targetScreen === 'armory') {
@@ -1069,7 +1111,11 @@ function renderMenu(ctx, root) {
     act(ctx, 'screen', {name: 'armory'});
   };
   if (!profile.starterClaimed) {
-    const starter = h(doc, 'section', {className: 'm-starter', 'data-testid': 'starter-pack-card'}, [
+    const starter = h(doc, 'section', {
+      className: 'm-starter',
+      'data-testid': 'starter-pack-card',
+      tabindex: '-1',
+    }, [
       h(doc, 'div', {className: 'm-starter-top'}, [
         catalogIcon(doc, 'gem_rare', 42),
         h(doc, 'div', {className: 'm-starter-copy'}, [
@@ -1078,13 +1124,18 @@ function renderMenu(ctx, root) {
         ]),
       ]),
     ]);
-    const claimBtn = btn(ctx, {testid: 'btn-claim-starter', label: tr(api, lang, 'claimStarterPack'), className: 'm-full-btn btn-emerald'});
+    const claimBtn = btn(ctx, {
+      testid: 'btn-claim-starter',
+      label: tr(api, lang, 'claimStarterPack'),
+      className: 'm-full-btn btn-emerald is-starter-beacon',
+    });
     claimBtn.addEventListener('click', () => {
-      const res = act(ctx, 'claimStarterPack');
+      const {res, deltaPower} = actWithPowerDelta(ctx, 'claimStarterPack');
       if (res?.ok) {
         local.justClaimedStarter = true;
         setFlash(ctx, 'ok', 'starterClaimed', undefined, {
-          ctaLabel: lang === 'zh' ? '开启 2 个免费宝箱 →' : 'Open 2 Free Crates →',
+          powerDelta: deltaPower,
+          ctaLabel: tr(api, lang, 'starterOpenCratesCta'),
           ctaTestid: 'btn-toast-open-crates',
           onCta: jumpToCrates,
         });
@@ -1097,15 +1148,15 @@ function renderMenu(ctx, root) {
       h(doc, 'div', {className: 'm-starter-jump-copy'}, [
         catalogIcon(doc, 'crate_ordinary', 34),
         h(doc, 'div', {}, [
-          h(doc, 'strong', {text: lang === 'zh' ? '2 把补给钥匙已到账！' : '2 Free Crate Keys Ready!'}),
-          h(doc, 'p', {className: 'muted', text: lang === 'zh' ? '立即开箱抽取高阶宝石与装备' : 'Open supply crates now for instant gems & gear'}),
+          h(doc, 'strong', {text: tr(api, lang, 'starterKeysReadyTitle')}),
+          h(doc, 'p', {className: 'muted', text: tr(api, lang, 'starterKeysReadyDesc')}),
         ]),
       ]),
     ]);
     const openCratesBtn = btn(ctx, {
       testid: 'btn-open-starter-crates',
       className: 'm-mini-btn btn-emerald',
-      label: lang === 'zh' ? '开启 2 个免费宝箱 →' : 'Open 2 Free Crates →',
+      label: tr(api, lang, 'starterOpenCratesCta'),
     });
     openCratesBtn.addEventListener('click', jumpToCrates);
     jumpCard.append(openCratesBtn);
@@ -1503,13 +1554,9 @@ function renderArmory(ctx, root) {
     className: `m-full-btn m-auto-equip-btn${hasAutoEquipHints ? ' btn-emerald' : ''}`,
   }, [navIcon(doc, 'armory', 15), h(doc, 'span', {text: tr(api, lang, 'autoEquipBtn')})]);
   autoEquipBtn.addEventListener('click', () => {
-    const prevPow = metaStats.combatPower;
-    const res = act(ctx, 'autoEquipBest');
+    const {res, deltaPower} = actWithPowerDelta(ctx, 'autoEquipBest');
     if (res?.ok) {
-      const nextPow = computeMetaStats(api?.getProfile?.() ?? profile).combatPower;
-      const delta = nextPow - prevPow;
-      const baseMsg = tr(api, lang, 'autoEquipDone', {gear: res.gearChanged || 0, gems: res.gemsChanged || 0});
-      setFlash(ctx, 'ok', delta > 0 ? `${baseMsg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : baseMsg);
+      setFlash(ctx, 'ok', 'autoEquipDone', {gear: res.gearChanged || 0, gems: res.gemsChanged || 0}, {powerDelta: deltaPower});
     }
   });
   stack.append(h(doc, 'div', {className: 'm-armory-actions'}, [autoEquipBtn]));
@@ -1569,12 +1616,9 @@ function renderArmory(ctx, root) {
       ]
   );
   reinfBtn.addEventListener('click', () => {
-    const prevPow = metaStats.combatPower;
-    const res = act(ctx, 'reinforceSlot', {slot});
+    const {res, deltaPower} = actWithPowerDelta(ctx, 'reinforceSlot', {slot});
     if (res?.ok) {
-      const delta = computeMetaStats(api?.getProfile?.() ?? profile).combatPower - prevPow;
-      const msg = tr(api, lang, 'reinforceSuccess', {lv: res.level});
-      setFlash(ctx, 'ok', delta > 0 ? `${msg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : msg);
+      setFlash(ctx, 'ok', 'reinforceSuccess', {lv: res.level}, {powerDelta: deltaPower});
     }
   });
 
@@ -1595,12 +1639,9 @@ function renderArmory(ctx, root) {
   );
   if (nextRar) {
     forgeBtn.addEventListener('click', () => {
-      const prevPow = metaStats.combatPower;
-      const res = act(ctx, 'forgeSlot', {slot});
+      const {res, deltaPower} = actWithPowerDelta(ctx, 'forgeSlot', {slot});
       if (res?.ok) {
-        const delta = computeMetaStats(api?.getProfile?.() ?? profile).combatPower - prevPow;
-        const msg = tr(api, lang, 'forgeSuccess', {rarity: tr(api, lang, `rarity.${res.newRarity}.gearName`)});
-        setFlash(ctx, 'ok', delta > 0 ? `${msg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : msg);
+        setFlash(ctx, 'ok', 'forgeSuccess', {rarity: tr(api, lang, `rarity.${res.newRarity}.gearName`)}, {powerDelta: deltaPower});
       }
     });
   }
@@ -1754,8 +1795,11 @@ function renderArmoryGemBag(ctx, host) {
       const eqBtn = btn(ctx, {testid: `btn-equip-gem-${gem.id}`, className: 'm-mini-btn btn-emerald', label: tr(api, lang, 'equip')});
       eqBtn.addEventListener('click', () => {
         const targetIdx = Math.max(0, findSmartGemSocket(profile, gem));
-        const res = act(ctx, 'equipGem', {slot: gem.slot, socketIdx: targetIdx, gemId: gem.id});
-        if (res?.ok) local.selectedGearSlot = gem.slot;
+        const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: gem.slot, socketIdx: targetIdx, gemId: gem.id});
+        if (res?.ok) {
+          local.selectedGearSlot = gem.slot;
+          setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(gem.affixId, gem.value, lang)}`, undefined, {powerDelta: deltaPower});
+        }
       });
       actions.append(eqBtn);
     }
@@ -1774,8 +1818,8 @@ function renderArmoryGemBag(ctx, host) {
         disabled: (cur.washSolvent || 0) < washCost,
       }, [currencyIcon(doc, 'washSolvent', 13), `${tr(api, lang, 'wash')} (${washCost})`]);
       wBtn.addEventListener('click', () => {
-        const res = act(ctx, 'washGem', {gemId: gem.id});
-        if (res?.ok) setFlash(ctx, 'ok', 'washSuccess');
+        const {res, deltaPower} = actWithPowerDelta(ctx, 'washGem', {gemId: gem.id});
+        if (res?.ok) setFlash(ctx, 'ok', 'washSuccess', undefined, {powerDelta: deltaPower});
       });
       actions.append(wBtn);
     }
@@ -1862,7 +1906,13 @@ function renderArmoryGearBag(ctx, host, gearById) {
     const actions = h(doc, 'div', {className: 'm-gem-actions'});
     if (!isEq) {
       const eqBtn = btn(ctx, {testid: `btn-equip-gear-${item.id}`, className: `m-mini-btn${isUpgrade ? ' btn-emerald' : ''}`, label: tr(api, lang, 'equip')});
-      eqBtn.addEventListener('click', () => { local.selectedGearSlot = item.slot; act(ctx, 'equipGear', {itemId: item.id}); });
+      eqBtn.addEventListener('click', () => {
+        const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: item.id});
+        if (res?.ok) {
+          local.selectedGearSlot = item.slot;
+          setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${item.tier} ${tr(api, lang, item.slot)}`, undefined, {powerDelta: deltaPower});
+        }
+      });
       actions.append(eqBtn);
     }
     const lockBtn = btn(ctx, {
@@ -1960,10 +2010,10 @@ function renderSupplyCrates(ctx, host) {
       if (!isEq) {
         eqBtn.addEventListener('click', () => {
           const targetIdx = Math.max(0, findSmartGemSocket(profile, g));
-          const res = act(ctx, 'equipGem', {slot: g.slot, socketIdx: targetIdx, gemId: g.id});
+          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: g.slot, socketIdx: targetIdx, gemId: g.id});
           if (res?.ok) {
             local.selectedGearSlot = g.slot;
-            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`);
+            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`, undefined, {powerDelta: deltaPower});
           }
         });
       }
@@ -1990,10 +2040,10 @@ function renderSupplyCrates(ctx, host) {
       });
       if (!isEq) {
         eqBtn.addEventListener('click', () => {
-          local.selectedGearSlot = eq.slot;
-          const res = act(ctx, 'equipGear', {itemId: eq.id});
+          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: eq.id});
           if (res?.ok) {
-            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${eq.tier} ${tr(api, lang, eq.slot)}`);
+            local.selectedGearSlot = eq.slot;
+            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${eq.tier} ${tr(api, lang, eq.slot)}`, undefined, {powerDelta: deltaPower});
           }
         });
       }
@@ -2274,12 +2324,9 @@ function renderSkills(ctx, root) {
     }, upChildren);
     if (unlocked && !maxed) {
       upBtn.addEventListener('click', () => {
-        const prevPow = metaStats.combatPower;
-        const res = act(ctx, 'upgradeSkill', {skillId: sid});
+        const {res, deltaPower} = actWithPowerDelta(ctx, 'upgradeSkill', {skillId: sid});
         if (res?.ok) {
-          const delta = computeMetaStats(api?.getProfile?.() ?? profile).combatPower - prevPow;
-          const msg = tr(api, lang, 'skillUpgraded', {name: loc(sk.name, lang), lv: res.level});
-          setFlash(ctx, 'ok', delta > 0 ? `${msg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : msg);
+          setFlash(ctx, 'ok', 'skillUpgraded', {name: loc(sk.name, lang), lv: res.level}, {powerDelta: deltaPower});
         }
       });
     }
@@ -2388,12 +2435,9 @@ function renderBastion(ctx, root) {
       ]);
   if (!maxed) {
     upBtn.addEventListener('click', () => {
-      const prevPow = metaStats.combatPower;
-      const res = act(ctx, 'upgradeBastion');
+      const {res, deltaPower} = actWithPowerDelta(ctx, 'upgradeBastion');
       if (res?.ok) {
-        const delta = computeMetaStats(api?.getProfile?.() ?? profile).combatPower - prevPow;
-        const msg = tr(api, lang, 'bastionUpgraded', {lv: res.level});
-        setFlash(ctx, 'ok', delta > 0 ? `${msg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : msg);
+        setFlash(ctx, 'ok', 'bastionUpgraded', {lv: res.level}, {powerDelta: deltaPower});
       }
     });
   }
@@ -2801,8 +2845,8 @@ function renderResults(ctx, root) {
           });
           if (!isEq) {
             eqBtn.addEventListener('click', () => {
-              const res = act(ctx, 'equipGear', {itemId: eq.id});
-              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${eq.tier} ${tr(api, lang, eq.slot)}`);
+              const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: eq.id});
+              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${eq.tier} ${tr(api, lang, eq.slot)}`, undefined, {powerDelta: deltaPower});
             });
           }
         }
@@ -2831,8 +2875,8 @@ function renderResults(ctx, root) {
           });
           if (!isEq && targetSock >= 0) {
             eqBtn.addEventListener('click', () => {
-              const res = act(ctx, 'equipGem', {slot: g.slot, socketIdx: targetSock, gemId: g.id});
-              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`);
+              const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: g.slot, socketIdx: targetSock, gemId: g.id});
+              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`, undefined, {powerDelta: deltaPower});
             });
           }
         }
@@ -2887,50 +2931,6 @@ function renderResults(ctx, root) {
       hero.append(h(doc, 'div', {className: 'm-settle-milestones', 'data-testid': 'settlement-milestones'}, msRows));
     }
   }
-
-  // Zero-Emoji Chunky 3D Action CTAs (positioned cleanly above Damage Chart for instant thumb reach!)
-  const actions = h(doc, 'div', {className: 'm-stack'});
-  if (isWin && nextId) {
-    const nextBtn = btn(ctx, {testid: 'btn-next-stage', label: tr(api, lang, 'nextStageBtn', {n: nextNum}), primary: true, className: 'm-cta-btn'});
-    nextBtn.addEventListener('click', () => {
-      local.stageNum = nextNum;
-      local.chapterIdx = getChapterForStage(nextNum).index;
-      act(ctx, 'start', {difficulty: 'normal', expedition: nextId});
-    });
-    actions.append(nextBtn);
-  } else if (!isWin) {
-    const upgBtn = btn(ctx, {testid: 'btn-results-upgrade', label: tr(api, lang, 'goUpgradeBtn'), primary: true, className: 'm-cta-btn'});
-    upgBtn.addEventListener('click', () => act(ctx, 'screen', {name: 'armory'}));
-    actions.append(upgBtn);
-  }
-
-  const upgradeTotal = badges.armory + badges.skills + badges.bastion;
-  const row2 = h(doc, 'div', {className: 'm-row-2'});
-  const retryBtn = btn(ctx, {testid: 'btn-replay', label: tr(api, lang, 'retryStage', {n: stageNum}), primary: isWin && !nextId});
-  retryBtn.addEventListener('click', () => act(ctx, 'restart'));
-  const lobbyBtn = btn(ctx, {testid: 'btn-results-menu', label: tr(api, lang, 'tabBattle')});
-  lobbyBtn.addEventListener('click', () => {
-    if (isWin && nextNum > 0) {
-      local.stageNum = nextNum;
-      local.chapterIdx = getChapterForStage(nextNum).index;
-    }
-    act(ctx, 'screen', {name: 'menu'});
-  });
-  row2.append(retryBtn, lobbyBtn);
-  actions.append(row2);
-
-  if (isWin && upgradeTotal > 0) {
-    const targetUpgradeScreen = badges.armory > 0 ? 'armory' : (badges.skills > 0 ? 'skills' : 'bastion');
-    const quickUpgBtn = btn(ctx, {
-      testid: 'btn-results-armory-quick',
-      className: 'm-full-btn m-results-quick-btn btn-emerald',
-      label: tr(api, lang, 'goArmoryQuick', {n: upgradeTotal}),
-    });
-    quickUpgBtn.addEventListener('click', () => act(ctx, 'screen', {name: targetUpgradeScreen}));
-    actions.append(quickUpgBtn);
-  }
-
-  hero.append(actions);
 
   // Skill Damage Breakdown (伤害统计) + DPS (dmg/s) + Combat Highlights
   const dmgMap = s?.skillDamage || run?.skillDamage || {};
@@ -3003,6 +3003,63 @@ function renderResults(ctx, root) {
   }
 
   stack.append(hero);
+
+  // Sticky Bottom Action Dock — zero-scroll immediate thumb reach above .bottom-nav on 360×640 & 390×844
+  const stickyBar = h(doc, 'div', {
+    className: `m-settle-sticky-bar${isWin ? ' is-victory' : ' is-defeat'}`,
+    'data-testid': 'settlement-sticky-bar',
+  });
+  if (isWin && nextId) {
+    const nextBtn = btn(ctx, {
+      testid: 'btn-next-stage',
+      label: tr(api, lang, 'nextStageBtn', {n: nextNum}),
+      primary: true,
+      className: 'm-cta-btn m-settle-primary-btn',
+    });
+    nextBtn.addEventListener('click', () => {
+      local.stageNum = nextNum;
+      local.chapterIdx = getChapterForStage(nextNum).index;
+      act(ctx, 'start', {difficulty: 'normal', expedition: nextId});
+    });
+    stickyBar.append(nextBtn);
+  } else if (!isWin) {
+    const upgBtn = btn(ctx, {
+      testid: 'btn-results-upgrade',
+      label: tr(api, lang, 'goUpgradeBtn'),
+      primary: true,
+      className: 'm-cta-btn m-settle-primary-btn',
+    });
+    upgBtn.addEventListener('click', () => act(ctx, 'screen', {name: 'armory'}));
+    stickyBar.append(upgBtn);
+  }
+
+  const upgradeTotal = badges.armory + badges.skills + badges.bastion;
+  const hasQuickUpgrade = isWin && upgradeTotal > 0;
+  const subRow = h(doc, 'div', {className: `m-settle-subrow${hasQuickUpgrade ? ' is-3col' : ''}`});
+  if (hasQuickUpgrade) {
+    const targetUpgradeScreen = badges.armory > 0 ? 'armory' : (badges.skills > 0 ? 'skills' : 'bastion');
+    const quickUpgBtn = btn(ctx, {
+      testid: 'btn-results-armory-quick',
+      className: 'm-results-quick-btn',
+      label: tr(api, lang, 'goArmoryQuick', {n: upgradeTotal}),
+    });
+    quickUpgBtn.addEventListener('click', () => act(ctx, 'screen', {name: targetUpgradeScreen}));
+    subRow.append(quickUpgBtn);
+  }
+  const retryBtn = btn(ctx, {testid: 'btn-replay', label: tr(api, lang, 'retryStage', {n: stageNum}), primary: isWin && !nextId});
+  retryBtn.addEventListener('click', () => act(ctx, 'restart'));
+  const lobbyBtn = btn(ctx, {testid: 'btn-results-menu', label: tr(api, lang, 'tabBattle')});
+  lobbyBtn.addEventListener('click', () => {
+    if (isWin && nextNum > 0) {
+      local.stageNum = nextNum;
+      local.chapterIdx = getChapterForStage(nextNum).index;
+    }
+    act(ctx, 'screen', {name: 'menu'});
+  });
+  subRow.append(retryBtn, lobbyBtn);
+  stickyBar.append(subRow);
+  stack.append(stickyBar);
+
   root.append(stack);
 }
 
@@ -3051,7 +3108,7 @@ export function renderMetaPanel(container, screen, state, profile, api) {
   };
 
   const root = h(doc, 'div', {
-    className: `meta-page${safeProfile.settings?.reducedMotion ? ' is-reduced' : ''}`,
+    className: `meta-page${view === 'results' ? ' is-results' : ''}${safeProfile.settings?.reducedMotion ? ' is-reduced' : ''}`,
     lang: lang === 'zh' ? 'zh-CN' : 'en',
     'data-testid': 'meta-panel',
     'data-screen': view,
@@ -3059,25 +3116,16 @@ export function renderMetaPanel(container, screen, state, profile, api) {
   });
 
   if (local.flash) {
+    const hasCta = Boolean(local.flash.ctaLabel && typeof local.flash.onCta === 'function');
     const toastChildren = [
       h(doc, 'span', {className: 'm-toast-text', text: local.flash.text}),
     ];
-    if (local.flash.ctaLabel && typeof local.flash.onCta === 'function') {
-      const ctaBtn = btn(ctx, {
-        testid: local.flash.ctaTestid || 'btn-toast-cta',
-        className: 'm-mini-btn m-toast-cta btn-emerald',
-        label: local.flash.ctaLabel,
-      });
-      const onCta = local.flash.onCta;
-      ctaBtn.addEventListener('click', () => {
-        local.flash = null;
-        if (local.flashTimer) {
-          try { clearTimeout(local.flashTimer); } catch { /* ignore */ }
-          local.flashTimer = null;
-        }
-        onCta();
-      });
-      toastChildren.push(ctaBtn);
+    if ((local.flash.powerDelta || 0) > 0) {
+      toastChildren.push(h(doc, 'span', {
+        className: 'm-toast-power-delta',
+        'data-testid': 'toast-power-delta',
+        text: tr(api, lang, 'powerDeltaBadge', {val: formatNum(local.flash.powerDelta, lang)}),
+      }));
     }
     const closeToastBtn = btn(ctx, {
       testid: 'btn-toast-close',
@@ -3094,12 +3142,39 @@ export function renderMetaPanel(container, screen, state, profile, api) {
       ctx.rerender();
     });
     toastChildren.push(closeToastBtn);
+    if (hasCta) {
+      const ctaBtn = btn(ctx, {
+        testid: local.flash.ctaTestid || 'btn-toast-cta',
+        className: 'm-mini-btn m-toast-cta btn-emerald',
+        label: local.flash.ctaLabel,
+      });
+      const onCta = local.flash.onCta;
+      ctaBtn.addEventListener('click', () => {
+        local.flash = null;
+        if (local.flashTimer) {
+          try { clearTimeout(local.flashTimer); } catch { /* ignore */ }
+          local.flashTimer = null;
+        }
+        onCta();
+      });
+      toastChildren.push(ctaBtn);
+    }
+
+    let toastStyle;
+    try {
+      const topbarEl = doc.querySelector?.('.topbar');
+      const tbRect = topbarEl?.getBoundingClientRect?.();
+      if (tbRect && tbRect.height > 0 && tbRect.bottom > 0) {
+        toastStyle = `top:max(calc(var(--topbar-height, 54px) + 6px), ${Math.ceil(tbRect.bottom) + 6}px)`;
+      }
+    } catch { /* fallback to CSS top rule */ }
 
     root.append(h(doc, 'div', {
-      className: `m-flash m-toast-fixed is-${local.flash.kind || 'ok'}`,
+      className: `m-flash m-toast-fixed is-${local.flash.kind || 'ok'}${hasCta ? ' has-cta' : ''}`,
       role: 'status',
       'aria-live': 'polite',
       'data-testid': 'meta-flash',
+      style: toastStyle,
     }, toastChildren));
   }
 

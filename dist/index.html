@@ -508,6 +508,61 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
 }
+@keyframes ff-power-pop {
+  0% { transform: scale(0.62); opacity: 0; filter: brightness(1.85); }
+  62% { transform: scale(1.16); opacity: 1; filter: brightness(1.25); }
+  100% { transform: scale(1); opacity: 1; filter: brightness(1); }
+}
+@keyframes ff-starter-beacon {
+  0%, 100% {
+    box-shadow:
+      inset 0 1.5px 0 rgba(232, 255, 244, 0.85),
+      inset 0 -2px 0 rgba(6, 78, 44, 0.42),
+      0 3px 0 #064427,
+      0 0 16px rgba(46, 242, 150, 0.36),
+      0 0 24px rgba(255, 198, 76, 0.22);
+  }
+  50% {
+    box-shadow:
+      inset 0 1.5px 0 rgba(255, 254, 232, 0.96),
+      inset 0 -2px 0 rgba(6, 78, 44, 0.42),
+      0 3px 0 #064427,
+      0 0 26px rgba(46, 242, 150, 0.72),
+      0 0 38px rgba(255, 206, 86, 0.56);
+  }
+}
+@keyframes ff-spotlight-pulse {
+  0% {
+    box-shadow:
+      0 0 0 0 rgba(46, 242, 150, 0.9),
+      0 0 28px rgba(255, 196, 78, 0.75);
+    transform: scale(1);
+  }
+  28% {
+    box-shadow:
+      0 0 0 5px rgba(46, 242, 150, 0.55),
+      0 0 36px rgba(255, 196, 78, 0.92);
+    transform: scale(1.012);
+  }
+  55% {
+    box-shadow:
+      0 0 0 2px rgba(255, 214, 102, 0.85),
+      0 0 24px rgba(46, 242, 150, 0.65);
+    transform: scale(1);
+  }
+  78% {
+    box-shadow:
+      0 0 0 5px rgba(255, 214, 102, 0.38),
+      0 0 30px rgba(46, 242, 150, 0.52);
+    transform: scale(1.008);
+  }
+  100% {
+    box-shadow:
+      0 0 0 0 rgba(46, 242, 150, 0),
+      0 8px 20px rgba(0, 0, 0, 0.52);
+    transform: scale(1);
+  }
+}
 
 /* =========================================================================
    SHELL ARCHITECTURE — FRAMED VICE-CYBER TACTICAL CONSOLE
@@ -746,7 +801,13 @@ html.is-ios-standalone .topbar {
   overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
 }
 .menu-root.is-open { display: block; }
+.menu-root:has(.meta-page.is-results) {
+  bottom: var(--dock-height, 66px);
+  padding-bottom: 0;
+}
 .meta-page { width: min(500px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+.meta-page.is-results { min-height: 100%; }
+.meta-page.is-results > [data-testid="meta-results"] { flex: 1 0 auto; }
 .m-stack { display: flex; flex-direction: column; gap: 10px; }
 
 .m-card {
@@ -833,17 +894,19 @@ html.is-ios-standalone .topbar {
   background: linear-gradient(180deg, rgba(96, 40, 12, 0.96), rgba(54, 22, 8, 0.98)); color: #ffe4be;
   box-shadow: inset 0 1px 0 rgba(255, 228, 168, 0.28), 0 0 16px rgba(255, 179, 71, 0.24), 0 4px 14px rgba(0, 0, 0, 0.48);
 }
-/* Floating Top Toast visible at any scroll depth */
+/* Floating Top Toast visible at any scroll depth (iOS Standalone Dynamic Island + Topbar safe) */
 .m-toast-fixed {
   position: fixed;
   z-index: 70;
-  top: calc(var(--topbar-height, 54px) + 8px);
+  top: max(calc(var(--topbar-height, 54px) + 6px), calc(env(safe-area-inset-top, 0px) + 60px));
   left: 50%;
   transform: translateX(-50%);
   width: min(468px, calc(100% - 20px));
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  row-gap: 6px;
+  column-gap: 7px;
   padding: 8px 10px 8px 12px;
   border-radius: 12px 4px 12px 4px;
   box-shadow:
@@ -859,18 +922,42 @@ html.is-ios-standalone .topbar {
     0 12px 32px rgba(0, 0, 0, 0.78);
 }
 .m-toast-text {
-  flex: 1 1 auto;
+  flex: 1 1 130px;
   min-width: 0;
   font-size: 0.79rem;
   font-weight: 800;
   line-height: 1.3;
 }
-.m-toast-cta {
+.m-toast-power-delta {
   flex: 0 0 auto;
-  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.77rem;
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #081c10;
+  background: linear-gradient(135deg, #fff199 0%, #ffbe44 48%, #34f59d 100%);
+  border: 1.5px solid #fff8cc;
+  text-shadow: 0 1px 0 rgba(255, 254, 232, 0.65);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 240, 0.88),
+    0 0 14px rgba(255, 198, 76, 0.68),
+    0 0 22px rgba(46, 242, 150, 0.48),
+    0 2px 6px rgba(0, 0, 0, 0.45);
+  animation: ff-power-pop 340ms cubic-bezier(0.2, 0.94, 0.28, 1.18) both;
+}
+.m-toast-cta {
+  flex: 1 0 100%;
+  min-height: 32px;
   min-width: 0;
-  padding: 4px 10px;
-  font-size: 0.73rem;
+  padding: 4px 12px;
+  font-size: 0.75rem;
   white-space: nowrap;
 }
 .m-toast-close {
@@ -1147,6 +1234,30 @@ html.is-ios-standalone .topbar {
 .m-starter-top { display: flex; align-items: center; gap: 10px; }
 .m-starter-copy h3 { font-size: 0.9rem; color: #fff0be; }
 .m-starter-copy p { font-size: 0.74rem; color: #dceaf9; margin-top: 2px; }
+.is-starter-beacon {
+  position: relative;
+  overflow: hidden;
+  border-color: #d8ffba;
+  background:
+    linear-gradient(180deg, #98ffd0 0%, #2ef296 42%, #12b86a 76%, #d4961a 100%);
+  animation: ff-starter-beacon 2.4s ease-in-out infinite;
+}
+.is-starter-beacon::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, rgba(255, 252, 212, 0.72), transparent);
+  animation: ff-cta-sheen 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+.is-spotlight-pulse {
+  border-color: #34f59d !important;
+  box-shadow:
+    0 0 0 2.5px rgba(52, 245, 157, 0.85),
+    0 0 28px rgba(255, 196, 78, 0.68);
+  animation: ff-spotlight-pulse 1.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
 .m-starter-jump {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 8px 10px; border-radius: 11px 3px 11px 3px;
@@ -1997,10 +2108,69 @@ html.is-ios-standalone .topbar {
 }
 .m-loot-amt { font-size: 0.81rem; font-weight: 900; color: #fff8de; line-height: 1; font-variant-numeric: tabular-nums; }
 .m-loot-name { font-size: 0.6rem; font-weight: 800; color: var(--muted); line-height: 1; }
+/* Sticky Bottom Settlement Action Dock — zero-scroll immediate thumb reach above .bottom-nav */
+.m-settle-sticky-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 12;
+  margin-top: auto;
+  margin-left: -10px;
+  margin-right: -10px;
+  padding: 8px 10px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background:
+    var(--tex-scanlines),
+    linear-gradient(180deg, rgba(13, 22, 42, 0.97) 0%, rgba(6, 10, 22, 0.99) 100%);
+  border-top: 1.5px solid rgba(56, 242, 255, 0.5);
+  box-shadow:
+    inset 0 1px 0 rgba(196, 250, 255, 0.28),
+    0 -14px 28px rgba(4, 7, 16, 0.94);
+}
+.m-settle-sticky-bar.is-victory {
+  border-top-color: rgba(255, 179, 71, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 232, 162, 0.36),
+    0 -14px 28px rgba(4, 7, 16, 0.94);
+}
+.m-settle-sticky-bar.is-defeat {
+  border-top-color: rgba(255, 51, 102, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 180, 200, 0.28),
+    0 -14px 28px rgba(4, 7, 16, 0.94);
+}
+.m-settle-primary-btn {
+  min-height: 44px;
+  font-size: 0.96rem;
+}
+.m-settle-subrow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.m-settle-subrow.is-3col {
+  grid-template-columns: 1.12fr 1.24fr 0.82fr;
+  gap: 5px;
+}
+.m-settle-subrow .btn {
+  min-height: 36px;
+  min-width: 0;
+  padding: 5px 6px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.m-settle-subrow.is-3col .btn {
+  font-size: 0.72rem;
+  padding: 5px 4px;
+}
 .m-results-quick-btn {
-  width: 100%; min-height: 36px; font-size: 0.78rem; font-weight: 800;
-  border-color: rgba(56, 242, 255, 0.52); color: #cbfbff;
-  background: linear-gradient(180deg, rgba(16, 40, 68, 0.94), rgba(8, 18, 34, 0.98));
+  width: 100%; min-height: 36px; font-size: 0.74rem; font-weight: 900;
+  border-color: rgba(46, 242, 150, 0.76); color: #a4ffd6;
+  background: linear-gradient(180deg, rgba(14, 74, 52, 0.96), rgba(7, 36, 28, 0.98));
+  box-shadow: inset 0 1px 0 rgba(190, 255, 224, 0.28), 0 0 12px rgba(46, 242, 150, 0.24), 0 2px 0 #030710;
 }
 
 .m-dmg-chart {
@@ -3208,7 +3378,10 @@ html.is-ios-standalone .topbar {
 }
 .shell.is-reduced-motion *,
 .shell.is-reduced-motion *::before,
-.shell.is-reduced-motion *::after {
+.shell.is-reduced-motion *::after,
+.meta-page.is-reduced *,
+.meta-page.is-reduced *::before,
+.meta-page.is-reduced *::after {
   animation: none !important;
   transition: none !important;
 }
@@ -9518,7 +9691,7 @@ function eraOfStage(s) {
   return 5;
 }
 
-const ERA_HP_MULTS = [1.0, 1.0, 1.15, 1.35, 1.80, 2.60];
+const ERA_HP_MULTS = [1.0, 1.0, 1.15, 1.35, 1.80, 2.05];
 
 function eraHpMult(s) {
   return ERA_HP_MULTS[eraOfStage(s)];
@@ -9541,7 +9714,10 @@ function walkerHp(s) {
 
 function walkerDmg(s) {
   const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
-  return Math.round(12 * (1 + 0.14 * (n - 1)) * Math.pow(1.024, n - 1));
+  const expScale = n <= 150
+    ? Math.pow(1.024, n - 1)
+    : Math.pow(1.024, 149) * Math.pow(1.012, n - 150);
+  return Math.round(12 * (1 + 0.14 * (n - 1)) * expScale);
 }
 
 function gearTier(s) {
@@ -9761,6 +9937,7 @@ const MILESTONE_OVERRIDES = Object.freeze({
     boss: 'boss_storm_vanguard',
     enemies: ['lizard', 'antenna', 'wasp'],
     en: 'Storm Bastion', zh: '风暴要塞',
+    bossHpBonus: 1.35,
     focusEn: 'Era 2 Finale: Immune Electric & Energy!', focusZh: '第二纪元终战：免疫电系与能量！',
   },
   52: { boss: 'boss_abyssal', enemies: ['burrower', 'basketball', 'shield'] },
@@ -14363,6 +14540,7 @@ const ROWS = [
   ['globalCritBonus', 'Global Crit DMG +{pct}%', '全局暴击伤害 +{pct}%'],
   ['levelUp', 'LEVEL UP!', '等级提升!'],
   ['levelUpDelta', 'Commander Lv. +{n}!', '指挥官连升 {n} 级!'],
+  ['powerDeltaBadge', '+{val} ⚡', '+{val} ⚡'],
 
   // 8 Currencies
   ['currency', 'Coins', '金币'],
@@ -14476,6 +14654,9 @@ const ROWS = [
   ['starterPackDesc', 'Free 500 Coins, 15 Manuals, 10 Blueprints, 8 Wall Mats, 2 Keys, 60 Diamonds + Rare Crit +3% Helmet Gem!', '免费领 500 金币、15 手册、10 图纸、8 城墙建材、2 钥匙、60 钻石 + 稀有暴击 +3% 头盔宝石！'],
   ['claimStarterPack', 'Claim Welcome Gift', '免费领取开荒礼包'],
   ['starterClaimed', 'Welcome Supply Pack claimed & Crit Gem equipped!', '开荒礼包已领取，暴击宝石已自动镶嵌！'],
+  ['starterOpenCratesCta', 'Open 2 Free Crates →', '开启 2 个免费宝箱 →'],
+  ['starterKeysReadyTitle', '2 Free Crate Keys Ready!', '2 把补给钥匙已到账！'],
+  ['starterKeysReadyDesc', 'Open supply crates now for instant gems & gear', '立即开箱抽取高阶宝石与装备'],
 
   // Armory (Paper Doll, Gear Bag, Gems, Supply Crates)
   ['armoryTabGems', 'Gems', '宝石库'],
@@ -15918,6 +16099,20 @@ function rRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function chamferRect(ctx, x, y, w, h, cut = 2.6) {
+  const c = Math.max(0, Math.min(cut, w * 0.35, h * 0.45));
+  ctx.beginPath();
+  ctx.moveTo(x + c, y);
+  ctx.lineTo(x + w - c, y);
+  ctx.lineTo(x + w, y + c);
+  ctx.lineTo(x + w, y + h - c);
+  ctx.lineTo(x + w - c, y + h);
+  ctx.lineTo(x + c, y + h);
+  ctx.lineTo(x, y + h - c);
+  ctx.lineTo(x, y + c);
+  ctx.closePath();
+}
+
 function tracePoly(ctx, pts) {
   ctx.beginPath();
   for (let i = 0; i < pts.length; i += 1) {
@@ -16083,7 +16278,7 @@ function drawStaticDeckBase(ctx, lighting, stance) {
   ctx.fill();
 }
 
-function drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels, flash, recoil, stance, lang) {
+function drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels, flash, recoil, stance, lang, overdriveActive = false) {
   const hasGun = Boolean(gun && typeof gun === 'object');
   const maxMag = hasGun && Number.isFinite(gun.maxMag) && gun.maxMag > 0 ? gun.maxMag : 30;
   const mag = hasGun && Number.isFinite(gun.mag) ? clamp(gun.mag, 0, maxMag) : maxMag;
@@ -16098,14 +16293,19 @@ function drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels,
   const ry = 10.6;
   const cy = 0.2;
   const muzzlePower = Math.max(recoil * 0.9, flash * 0.85);
+  const odPulse = reduced ? 0.9 : 0.76 + 0.24 * Math.sin(time * 16.0);
 
   ctx.save();
 
   // 1a. Wet-steel specular reflection pool beneath Hero's stance + live muzzle bounce
   const reflPulse = reduced ? 0.86 : 0.78 + 0.22 * Math.sin(time * 2.5);
   stampGlow(ctx, -2.5, cy + 1.5, rx * 1.15, ry * 1.35, lighting.rimColor, 0.16 * reflPulse, 'lighter');
+  if (overdriveActive) {
+    stampGlow(ctx, -3.5, cy + 0.5, rx * 1.44, ry * 1.65, '#3ef4ff', 0.32 * odPulse, 'lighter');
+    stampGlow(ctx, 3.5, cy - 0.4, rx * 1.22, ry * 1.42, '#ffd84d', 0.28 * odPulse, 'lighter');
+  }
   if (muzzlePower > 0.06) {
-    stampGlow(ctx, 2.0, cy - 0.8, rx * 1.25, ry * 1.45, style.flash, 0.26 * muzzlePower, 'lighter');
+    stampGlow(ctx, 2.0, cy - 0.8, rx * 1.25, ry * 1.45, overdriveActive ? '#4ef6ff' : style.flash, 0.26 * muzzlePower, 'lighter');
   }
 
   // 1b. Cached 2× Retina static dial, 24 degree ticks, boot smears & contact AO!
@@ -16114,16 +16314,55 @@ function drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels,
     drawStaticDeckBase(octx, lighting, stance);
   });
 
-  // 4 crisp rotating tactical scanner arcs (single batched stroke!)
-  const holoSpin = reduced ? 0.35 : time * 0.48;
-  ctx.strokeStyle = rgba(totalLevels >= 6 ? style.accent : lighting.neonPrimary, totalLevels >= 4 ? 0.54 : 0.34);
-  ctx.lineWidth = 0.9;
+  // 4 crisp rotating tactical scanner arcs (accelerated hyper-cyan/gold overload arcs during Overdrive!)
+  const holoSpin = reduced ? 0.35 : time * (overdriveActive ? 1.85 : 0.48);
+  ctx.strokeStyle = overdriveActive
+    ? rgba('#46f6ff', 0.82 * odPulse)
+    : rgba(totalLevels >= 6 ? style.accent : lighting.neonPrimary, totalLevels >= 4 ? 0.54 : 0.34);
+  ctx.lineWidth = overdriveActive ? 1.25 : 0.9;
   for (let i = 0; i < 4; i += 1) {
     const a0 = holoSpin + (i * Math.PI) / 2 + 0.24;
-    const a1 = a0 + 0.38;
+    const a1 = a0 + (overdriveActive ? 0.52 : 0.38);
     ctx.beginPath();
     ctx.ellipse(0, cy, rx + 3.8, ry + 1.65, 0, a0, a1);
     ctx.stroke();
+  }
+
+  // Overdrive counter-rotating gold overload perimeter ring + crackling discharge arcs
+  if (overdriveActive) {
+    const goldSpin = reduced ? -0.4 : -time * 2.35;
+    ctx.strokeStyle = rgba('#ffd84d', 0.86 * odPulse);
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 4; i += 1) {
+      const a0 = goldSpin + (i * Math.PI) / 2 + 0.16;
+      const a1 = a0 + 0.44;
+      ctx.beginPath();
+      ctx.ellipse(0, cy, rx + 5.8, ry + 2.55, 0, a0, a1);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = rgba('#5cf8ff', 0.55 * odPulse);
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.ellipse(0, cy, rx - 2.4, ry - 1.0, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (!reduced) {
+      ctx.strokeStyle = rgba('#e6ffff', 0.88 * odPulse);
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      for (let k = 0; k < 4; k += 1) {
+        const baseA = time * 3.4 + (k * Math.PI) / 2;
+        const aMid = baseA + 0.19;
+        const aEnd = baseA + 0.38;
+        const jig = Math.sin(time * 42 + k * 2.1) * 2.1;
+        const rOutX = rx + 4.8;
+        const rOutY = ry + 2.1;
+        ctx.moveTo(Math.cos(baseA) * rOutX, cy + Math.sin(baseA) * rOutY);
+        ctx.lineTo(Math.cos(aMid) * (rOutX + jig), cy + Math.sin(aMid) * (rOutY + jig * 0.42));
+        ctx.lineTo(Math.cos(aEnd) * rOutX, cy + Math.sin(aEnd) * rOutY);
+      }
+      ctx.stroke();
+    }
   }
 
   // 1c. Ultra-crisp Diegetic Live Magazine / Reload Holographic Arc
@@ -16138,18 +16377,18 @@ function drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels,
     const end = start + Math.PI * 2 * ratio;
     const lowAmmo = !reloading && ratio <= 0.25;
     const pulse = reduced ? 0.92 : 0.78 + 0.22 * Math.sin(time * (reloading ? 10.5 : 7.0));
-    const arcColor = reloading ? '#5ceeff' : lowAmmo ? '#ff4a3e' : style.flash;
+    const arcColor = reloading ? '#5ceeff' : lowAmmo ? '#ff4a3e' : (overdriveActive ? '#4cf6ff' : style.flash);
 
     if (ratio > 0.01) {
-      ctx.strokeStyle = rgba(arcColor, 0.26 * pulse);
-      ctx.lineWidth = 3.0;
+      ctx.strokeStyle = rgba(arcColor, (overdriveActive ? 0.40 : 0.26) * pulse);
+      ctx.lineWidth = overdriveActive ? 3.5 : 3.0;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.ellipse(0, cy, rx, ry, 0, start, end);
       ctx.stroke();
 
-      ctx.strokeStyle = rgba(reloading ? '#c6fbff' : lowAmmo ? '#ff9080' : style.core, 0.94 * pulse);
-      ctx.lineWidth = reloading ? 1.5 : 1.3;
+      ctx.strokeStyle = rgba(reloading ? '#c6fbff' : lowAmmo ? '#ff9080' : (overdriveActive ? '#fff2a6' : style.core), 0.94 * pulse);
+      ctx.lineWidth = reloading ? 1.5 : (overdriveActive ? 1.55 : 1.3);
       ctx.beginPath();
       ctx.ellipse(0, cy, rx, ry, 0, start, end);
       ctx.stroke();
@@ -16189,7 +16428,7 @@ function drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels,
 
   if (totalLevels >= 4) {
     const auraA = reduced ? 0.24 : 0.16 + 0.10 * Math.sin(time * 4.0);
-    ctx.strokeStyle = rgba(style.accent, auraA);
+    ctx.strokeStyle = rgba(overdriveActive ? '#ffd84d' : style.accent, auraA);
     ctx.lineWidth = 0.85;
     ctx.beginPath();
     ctx.ellipse(0, cy, rx - 3.8, ry - 1.6, 0, 0, Math.PI * 2);
@@ -17170,7 +17409,7 @@ function renderStaticRailgun(ctx, element, style, lighting, weaponOpts, s) {
 }
 
 function drawCyberRailgunBody(ctx, weapon, element, style, lighting, time, reduced, weaponOpts) {
-  const { hasMulti, hasFire, hasFrost, hasArc, dmgAmp, totalLevels, eliteTrim, reloading } = weaponOpts;
+  const { hasMulti, hasFire, hasFrost, hasArc, dmgAmp, totalLevels, eliteTrim, reloading, overdriveActive } = weaponOpts;
   const { muzzleX, muzzleY, weaponAngle, sideFlip, recoil } = weapon;
   const s = sideFlip;
 
@@ -17186,9 +17425,9 @@ function drawCyberRailgunBody(ctx, weapon, element, style, lighting, time, reduc
 
   // 2. Lightweight live recoil/arc/reload weapon telemetry
   if (recoil > 0.12) {
-    ctx.fillStyle = rgba(style.flash, recoil * 0.82);
+    ctx.fillStyle = rgba(overdriveActive ? '#4cf6ff' : style.flash, recoil * 0.82);
     ctx.fillRect(-21.2, -1.45, 2.2, 0.65);
-    ctx.fillStyle = rgba(style.core, recoil * 0.85);
+    ctx.fillStyle = rgba(overdriveActive ? '#fff2a0' : style.core, recoil * 0.85);
     ctx.fillRect(-2.6, -1.6, 2.4, 3.2);
   }
   if (reloading) {
@@ -17205,6 +17444,51 @@ function drawCyberRailgunBody(ctx, weapon, element, style, lighting, time, reduc
     ctx.lineTo(-0.6, Math.sin(time * 62) * 1.0);
     ctx.lineTo(-2.6, barrelHalf + 1.0);
     ctx.stroke();
+  }
+
+  // 3. Overdrive electrified hyper-cyan/gold railgun coil overload shimmer (zero CanvasGradients!)
+  if (overdriveActive) {
+    const barrelHalf = hasMulti ? 2.55 : 2.1;
+    const odPulse = reduced ? 0.88 : 0.72 + 0.28 * Math.sin(time * 20);
+    stampGlow(ctx, -9.2, 0, 10.5, 4.8, '#42f6ff', 0.46 * odPulse, 'lighter');
+    stampGlow(ctx, -18.6, 0.4, 5.2, 3.4, '#ffd84d', 0.44 * odPulse, 'lighter');
+
+    // Overcharged receiver capacitor core + luminous accelerator rail strip
+    ctx.fillStyle = rgba('#5cf8ff', 0.90 * odPulse);
+    ctx.fillRect(-21.2, 0.05, 5.0, 1.35);
+    ctx.fillStyle = rgba('#ffe866', 0.92 * odPulse);
+    ctx.fillRect(-13.8, -0.52, 10.6, 1.04);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-13.0, -0.22, 9.6, 0.44);
+
+    if (!reduced) {
+      // Racing golden-white plasma surge pulse gliding down the accelerator coils
+      const phase = (time * 5.2) % 1;
+      const pulseX = -13.6 + phase * 10.2;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(pulseX, -0.85, 2.2, 1.7);
+
+      // Crackling electric cyan/gold micro-arcs hugging upper & lower railgun coils
+      const j1 = Math.sin(time * 56) * 0.95;
+      const j2 = Math.cos(time * 64 + 1.3) * 0.95;
+      ctx.strokeStyle = rgba('#58f8ff', 0.92 * odPulse);
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(-13.2, -barrelHalf - 0.5);
+      ctx.lineTo(-9.2, -barrelHalf - 1.55 + j1);
+      ctx.lineTo(-5.2, -barrelHalf - 0.85 - j2);
+      ctx.lineTo(-1.4, -barrelHalf - 0.55);
+      ctx.stroke();
+
+      ctx.strokeStyle = rgba('#ffe45c', 0.88 * odPulse);
+      ctx.lineWidth = 0.82;
+      ctx.beginPath();
+      ctx.moveTo(-13.2, barrelHalf + 0.5);
+      ctx.lineTo(-8.8, barrelHalf + 1.55 - j2);
+      ctx.lineTo(-4.8, barrelHalf + 0.85 + j1);
+      ctx.lineTo(-1.4, barrelHalf + 0.55);
+      ctx.stroke();
+    }
   }
 
   ctx.restore();
@@ -17275,8 +17559,8 @@ function drawEjectedShellsAndSmoke(ctx, weapon, recoil, flash, style, time, redu
   ctx.restore();
 }
 
-function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time, reduced) {
-  const intensity = Math.max(recoil, flash * 0.88);
+function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time, reduced, overdriveActive = false) {
+  const intensity = Math.min(1, Math.max(recoil, flash * 0.88) * (overdriveActive ? 1.12 : 1));
   if (intensity < 0.12) return;
 
   const { muzzleX, muzzleY, weaponAngle } = weapon;
@@ -17288,13 +17572,13 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
 
   // 1. Forward-projected optical bloom (`getGlowSprite` — shifted cleanly forward along barrel
   //    so flash jets ABOVE the parapet lip & NEVER obscures the Hero's helmet or Wall strip!)
-  stampGlow(ctx, 4.6, 0, radius * 1.85, radius * 1.65, style.flash, 0.56 * intensity, 'lighter');
-  stampGlow(ctx, 2.8, 0, radius * 0.95, radius * 0.95, style.core, 0.76 * intensity, 'lighter');
-  stampGlow(ctx, 2.2, 0, radius * 0.38, radius * 2.20, style.flash, 0.40 * intensity, 'lighter');
+  stampGlow(ctx, 4.6, 0, radius * 1.85, radius * 1.65, overdriveActive ? '#46f6ff' : style.flash, 0.56 * intensity, 'lighter');
+  stampGlow(ctx, 2.8, 0, radius * 0.95, radius * 0.95, overdriveActive ? '#fff4a8' : style.core, 0.76 * intensity, 'lighter');
+  stampGlow(ctx, 2.2, 0, radius * 0.38, radius * 2.20, overdriveActive ? '#ffd84d' : style.flash, 0.40 * intensity, 'lighter');
 
   // 2. Twin angled supersonic muzzle-brake side gas jets (gradient-free layered plasma!)
-  const ventLen = radius * 0.96;
-  ctx.fillStyle = rgba(style.flash, 0.72 * intensity);
+  const ventLen = radius * (overdriveActive ? 1.08 : 0.96);
+  ctx.fillStyle = rgba(overdriveActive ? '#4cf6ff' : style.flash, 0.72 * intensity);
   for (const side of [-1, 1]) {
     tracePoly(ctx, [
       [-1.8, side * 1.0],
@@ -17306,8 +17590,8 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
   }
 
   // 3. Forward supersonic plasma / shock-cone lance (gradient-free layered plasma!)
-  const coneLen = radius * 1.85;
-  ctx.fillStyle = rgba(style.flash, 0.76 * intensity);
+  const coneLen = radius * (overdriveActive ? 2.08 : 1.85);
+  ctx.fillStyle = rgba(overdriveActive ? '#48f6ff' : style.flash, 0.76 * intensity);
   ctx.beginPath();
   ctx.moveTo(0, -radius * 0.24);
   ctx.quadraticCurveTo(coneLen * 0.42, -radius * 0.34, coneLen, 0);
@@ -17315,7 +17599,7 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = rgba(style.core, 0.92 * intensity);
+  ctx.fillStyle = rgba(overdriveActive ? '#ffe868' : style.core, 0.92 * intensity);
   ctx.beginPath();
   ctx.moveTo(0, -radius * 0.14);
   ctx.quadraticCurveTo(coneLen * 0.36, -radius * 0.20, coneLen * 0.74, 0);
@@ -17324,9 +17608,9 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
   ctx.fill();
 
   // 4. Elemental signature flare
-  if (element === 'electric') {
+  if (element === 'electric' || overdriveActive) {
     const jag = reduced ? 0 : Math.sin(time * 90) * 1.2;
-    ctx.strokeStyle = '#ffe954';
+    ctx.strokeStyle = overdriveActive ? '#ffe85c' : '#ffe954';
     ctx.lineWidth = 1.05;
     for (const k of [-1, 0, 1]) {
       ctx.beginPath();
@@ -17367,7 +17651,7 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
 
   // 6. High-velocity streaming spark streaks
   if (!reduced) {
-    ctx.strokeStyle = rgba(style.core, 0.86 * intensity);
+    ctx.strokeStyle = rgba(overdriveActive ? '#68f8ff' : style.core, 0.86 * intensity);
     ctx.lineWidth = 0.82;
     ctx.lineCap = 'round';
     const phase = (time * 24) % 1;
@@ -17448,6 +17732,7 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
   const aimAngle = Number.isFinite(opts.aimAngle) ? opts.aimAngle : -Math.PI / 2;
   const reduced = Boolean(opts.reducedMotion);
   const lang = opts.lang === 'zh' ? 'zh' : 'en';
+  const overdriveActive = Boolean(opts.overdriveActive);
   const gun = opts.gun && typeof opts.gun === 'object' ? opts.gun : null;
   const mods = gun?.mods && typeof gun.mods === 'object' ? gun.mods : {};
   const upg = (opts.upgrades && typeof opts.upgrades === 'object') ? opts.upgrades : (unit.upgrades || {});
@@ -17563,8 +17848,8 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
   ctx.translate(x, y);
   ctx.scale(scale, scale);
 
-  // Pass 1: Sleek Holographic Deck Ring, Live Magazine/Reload Arc (localized ZH/EN!) & Cached Contact AO
-  drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels, flash, recoil, stance, lang);
+  // Pass 1: Sleek Holographic Deck Ring, Live Magazine/Reload Arc (localized ZH/EN!), Overdrive Overload & Cached Contact AO
+  drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels, flash, recoil, stance, lang, overdriveActive);
 
   // Pass 2: Left Support Arm reaching forward across torso to grip rifle handguard
   drawArticulatedArm(ctx, leftShoulderX, leftShoulderY, leftElbowX, leftElbowY, foreHandX, foreHandY, lighting, style, eliteTrim, true);
@@ -17578,9 +17863,9 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
   // Pass 5: 2× Cached Tailored Armored Trenchcoat Upper Back (with recoil lean!) & Sandevistan Cyber-Spine
   drawMercenaryTorso(ctx, stance, aimCos, style, lighting, time, reduced, eliteTrim);
 
-  // Pass 6: 2× Cached Extended Heavy Cyber-Railgun (clears parapet lip cleanly!)
+  // Pass 6: 2× Cached Extended Heavy Cyber-Railgun (clears parapet lip cleanly!) + Overdrive Coil Overload
   drawCyberRailgunBody(ctx, weapon, element, style, lighting, time, reduced, {
-    hasMulti, hasFire, hasFrost, hasArc, dmgAmp, totalLevels, eliteTrim, reloading,
+    hasMulti, hasFire, hasFrost, hasArc, dmgAmp, totalLevels, eliteTrim, reloading, overdriveActive,
   });
 
   // Pass 7: Right Firing Arm & Gloved Hand actively gripping pistol grip / bracing buttstock
@@ -17595,7 +17880,7 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
 
   // Pass 10: Tumbling Glowing Shell Casings, Rising Gunsmoke Wisps & Forward-Clear Optical Muzzle Flash
   drawEjectedShellsAndSmoke(ctx, weapon, recoil, flash, style, time, reduced);
-  drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time, reduced);
+  drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time, reduced, overdriveActive);
 
   // Pass 11: Live Colored Muzzle Rim-Bounce Light across Helmet, Pauldrons & Wet Trenchcoat
   drawMuzzleBounceLight(ctx, stance, weapon, recoil, flash, style);
@@ -17606,9 +17891,12 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
 // =========================================================================
 // 6. UPGRADED 3D DESCENDING OPTICAL LASER DESIGNATOR & WET-STREET RETICLE
 // =========================================================================
-function drawManualAim(ctx, originX, originY, manualAim, element = 'physical', time = 0, reduced = false) {
+function drawManualAim(ctx, originX, originY, manualAim, element = 'physical', time = 0, reduced = false, opts = {}) {
   if (!ctx || !manualAim || manualAim.active !== true) return;
   if (!Number.isFinite(originX) || !Number.isFinite(originY)) return;
+
+  const locked = Boolean(opts?.locked ?? manualAim.locked);
+  const lang = (opts?.lang ?? manualAim.lang) === 'zh' ? 'zh' : 'en';
 
   const rich = isRichCtx(ctx);
   let tx = manualAim.sx;
@@ -17638,7 +17926,7 @@ function drawManualAim(ctx, originX, originY, manualAim, element = 'physical', t
 
   if (!rich) {
     ctx.save?.();
-    ctx.fillStyle = style.laser;
+    ctx.fillStyle = locked ? '#ff3858' : style.laser;
     ctx.fillRect?.(Math.round(tx - 4), Math.round(ty - 4), 8, 8);
     ctx.restore?.();
     return;
@@ -17647,15 +17935,17 @@ function drawManualAim(ctx, originX, originY, manualAim, element = 'physical', t
   const targetScale = Number.isFinite(scale) && scale > 0 ? clamp(scale, 0.35, 1.35) : 1;
   const targetDepth = Number.isFinite(depth) ? clamp(depth, 0, 1) : 0.72;
   const squash = 0.38 + 0.20 * targetDepth;
-  const pulse = reduced ? 1 : 1 + Math.sin(time * 7.8) * 0.05;
+  const pulse = reduced ? 1 : (locked ? (0.93 + Math.sin(time * 14.0) * 0.08) : (1 + Math.sin(time * 7.8) * 0.05));
   const spin = reduced ? 0.2 : time * 1.35;
-  const rx = 16.5 * targetScale * pulse;
+  const rx = (locked ? 13.8 : 16.5) * targetScale * pulse;
   const ry = rx * squash;
 
   const dx = tx - originX;
   const dy = ty - originY;
   const dist = Math.hypot(dx, dy);
   const atten = clamp(0.68 + 0.32 * targetDepth, 0.65, 1.0);
+  const beamOuterCol = locked ? '#ff385a' : style.laser;
+  const beamCoreCol = locked ? '#ffe668' : style.core;
 
   ctx.save();
 
@@ -17663,10 +17953,10 @@ function drawManualAim(ctx, originX, originY, manualAim, element = 'physical', t
   if (dist > 4) {
     const nx = -dy / dist;
     const ny = dx / dist;
-    const wStart = 1.0;
-    const wEnd = 3.5 * targetScale;
+    const wStart = locked ? 1.15 : 1.0;
+    const wEnd = (locked ? 3.8 : 3.5) * targetScale;
 
-    ctx.fillStyle = rgba(style.laser, 0.16 * atten);
+    ctx.fillStyle = rgba(beamOuterCol, (locked ? 0.22 : 0.16) * atten);
     tracePoly(ctx, [
       [originX + nx * wStart, originY + ny * wStart],
       [originX - nx * wStart, originY - ny * wStart],
@@ -17676,108 +17966,155 @@ function drawManualAim(ctx, originX, originY, manualAim, element = 'physical', t
     ctx.fill();
 
     ctx.lineCap = 'round';
-    ctx.strokeStyle = rgba(style.laser, 0.70 * atten);
-    ctx.lineWidth = 2.0 * Math.max(0.7, targetScale);
+    ctx.strokeStyle = rgba(beamOuterCol, (locked ? 0.84 : 0.70) * atten);
+    ctx.lineWidth = (locked ? 2.25 : 2.0) * Math.max(0.7, targetScale);
     ctx.beginPath();
     ctx.moveTo(originX, originY);
     ctx.lineTo(tx, ty);
     ctx.stroke();
 
-    ctx.strokeStyle = rgba(style.core, 0.88 * atten);
-    ctx.lineWidth = 0.85;
+    ctx.strokeStyle = rgba(beamCoreCol, (locked ? 0.94 : 0.88) * atten);
+    ctx.lineWidth = locked ? 1.0 : 0.85;
     ctx.stroke();
 
     if (!reduced) {
-      // 3 crisp optical data-pulses racing down laser beam (batched single stroke!)
-      ctx.strokeStyle = rgba('#ffffff', 0.76 * atten);
-      ctx.lineWidth = 1.35;
+      // Crisp optical data-pulses racing down laser beam (faster when locked!)
+      ctx.strokeStyle = rgba('#ffffff', (locked ? 0.90 : 0.76) * atten);
+      ctx.lineWidth = locked ? 1.5 : 1.35;
       ctx.beginPath();
+      const speed = locked ? 2.25 : 1.45;
       for (let i = 0; i < 3; i += 1) {
-        const t = (time * 1.45 + i / 3) % 1;
-        const t2 = Math.min(1, t + 0.055);
+        const t = (time * speed + i / 3) % 1;
+        const t2 = Math.min(1, t + 0.06);
         ctx.moveTo(originX + dx * t, originY + dy * t);
         ctx.lineTo(originX + dx * t2, originY + dy * t2);
       }
       ctx.stroke();
     }
 
-    stampGlow(ctx, originX, originY, 4.8, 4.8, style.laser, 0.74, 'lighter');
+    stampGlow(ctx, originX, originY, 4.8, 4.8, beamOuterCol, 0.78, 'lighter');
   }
 
-  // 2. Fast Cached Wet-Asphalt Specular Glint beneath reticle (replaces expensive drawWetStreak!)
-  stampGlow(ctx, tx, ty + ry * 0.65, Math.max(5.5, rx * 0.56), Math.max(10, 20 * targetScale), style.laser, 0.36 * atten, 'lighter');
-  stampGlow(ctx, tx, ty, rx * 1.38, ry * 1.42, style.laser, 0.44 * atten, 'lighter');
+  // 2. Fast Cached Wet-Asphalt Specular Glint beneath reticle (zero per-frame gradients!)
+  stampGlow(ctx, tx, ty + ry * 0.65, Math.max(5.5, rx * 0.58), Math.max(10, 20 * targetScale), beamOuterCol, (locked ? 0.44 : 0.36) * atten, 'lighter');
+  stampGlow(ctx, tx, ty, rx * 1.45, ry * 1.48, beamOuterCol, (locked ? 0.56 : 0.44) * atten, 'lighter');
+  if (locked) {
+    stampGlow(ctx, tx, ty, rx * 0.95, ry * 0.95, '#ffd84d', 0.42 * atten, 'lighter');
+  }
 
-  // 3. Razor-Sharp Foreshortened 3D Holographic Lock-On Reticle on Street Plane
+  // 3. Razor-Sharp Foreshortened 3D Holographic Ground Reticle
   ctx.save();
   ctx.translate(tx, ty);
   ctx.scale(1, squash);
 
-  ctx.save();
-  ctx.rotate(spin);
-  ctx.strokeStyle = rgba(style.laser, 0.92 * atten);
-  ctx.lineWidth = 1.35 / Math.max(0.62, Math.sqrt(squash));
-  for (let i = 0; i < 4; i += 1) {
-    const a0 = (i * Math.PI) / 2 + 0.28;
-    const a1 = a0 + Math.PI / 2 - 0.56;
+  if (locked) {
+    // TIGHT PULSING CRIMSON / GOLD DIAMOND CRIT LOCK-ON!
+    const dOuter = rx * 1.12;
+    const dInner = rx * 0.66;
+    const lockLw = 1.85 / Math.max(0.62, Math.sqrt(squash));
+
+    // Translucent crimson lock-zone fill for unmistakable figure-ground pop
+    ctx.fillStyle = `rgba(255, 42, 76, ${(0.16 * atten).toFixed(3)})`;
+    tracePoly(ctx, [
+      [0, -dOuter],
+      [dOuter, 0],
+      [0, dOuter],
+      [-dOuter, 0],
+    ]);
+    ctx.fill();
+
+    // Bold crimson outer lock diamond
+    ctx.strokeStyle = rgba('#ff3458', 0.96 * atten);
+    ctx.lineWidth = lockLw;
+    ctx.stroke();
+
+    // Inner razor gold diamond
+    ctx.strokeStyle = rgba('#ffd84d', 0.96 * atten);
+    ctx.lineWidth = Math.max(1.15, lockLw * 0.72);
+    tracePoly(ctx, [
+      [0, -dInner],
+      [dInner, 0],
+      [0, dInner],
+      [-dInner, 0],
+    ]);
+    ctx.stroke();
+
+    // 4 sharp inward-converging cardinal crit ticks (gold + hot white tips)
+    ctx.strokeStyle = rgba('#fff6c8', 0.96 * atten);
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
-    ctx.arc(0, 0, rx, a0, a1);
+    for (const [cx, cy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      ctx.moveTo(cx * (dOuter * 1.24), cy * (dOuter * 1.24));
+      ctx.lineTo(cx * (dInner * 0.52), cy * (dInner * 0.52));
+    }
+    ctx.stroke();
+  } else {
+    ctx.save();
+    ctx.rotate(spin);
+    ctx.strokeStyle = rgba(style.laser, 0.92 * atten);
+    ctx.lineWidth = 1.35 / Math.max(0.62, Math.sqrt(squash));
+    for (let i = 0; i < 4; i += 1) {
+      const a0 = (i * Math.PI) / 2 + 0.28;
+      const a1 = a0 + Math.PI / 2 - 0.56;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, a0, a1);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = rgba(style.core, 0.52 * atten);
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    for (let i = 0; i < 16; i += 1) {
+      const a = (i * Math.PI * 2) / 16;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const r0 = rx * ((i % 4) === 0 ? 0.82 : 0.90);
+      const r1 = rx * ((i % 4) === 0 ? 1.18 : 1.06);
+      ctx.moveTo(ca * r0, sa * r0);
+      ctx.lineTo(ca * r1, sa * r1);
+    }
+    ctx.stroke();
+
+    ctx.save();
+    ctx.rotate(-spin * 1.5);
+    ctx.strokeStyle = rgba(style.core, 0.76 * atten);
+    ctx.lineWidth = 0.85;
+    ctx.setLineDash?.([3.2 * targetScale, 3.2 * targetScale]);
+    ctx.beginPath();
+    ctx.arc(0, 0, rx * 0.58, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash?.([]);
+    ctx.restore();
+
+    ctx.strokeStyle = rgba('#ffffff', 0.88 * atten);
+    ctx.lineWidth = 0.95;
+    ctx.beginPath();
+    for (const [cx, cy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      ctx.moveTo(cx * (rx * 0.28), cy * (rx * 0.28));
+      ctx.lineTo(cx * (rx * 0.72), cy * (rx * 0.72));
+    }
     ctx.stroke();
   }
   ctx.restore();
 
-  ctx.strokeStyle = rgba(style.core, 0.52 * atten);
-  ctx.lineWidth = 0.75;
-  ctx.beginPath();
-  for (let i = 0; i < 16; i += 1) {
-    const a = (i * Math.PI * 2) / 16;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    const r0 = rx * ((i % 4) === 0 ? 0.82 : 0.90);
-    const r1 = rx * ((i % 4) === 0 ? 1.18 : 1.06);
-    ctx.moveTo(ca * r0, sa * r0);
-    ctx.lineTo(ca * r1, sa * r1);
-  }
-  ctx.stroke();
-
-  ctx.save();
-  ctx.rotate(-spin * 1.5);
-  ctx.strokeStyle = rgba(style.core, 0.76 * atten);
-  ctx.lineWidth = 0.85;
-  ctx.setLineDash?.([3.2 * targetScale, 3.2 * targetScale]);
-  ctx.beginPath();
-  ctx.arc(0, 0, rx * 0.58, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash?.([]);
-  ctx.restore();
-
-  ctx.strokeStyle = rgba('#ffffff', 0.88 * atten);
-  ctx.lineWidth = 0.95;
-  ctx.beginPath();
-  for (const [cx, cy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    ctx.moveTo(cx * (rx * 0.28), cy * (rx * 0.28));
-    ctx.lineTo(cx * (rx * 0.72), cy * (rx * 0.72));
-  }
-  ctx.stroke();
-  ctx.restore();
-
   // 4. Sleek 3D Vertical Holographic Lock Brackets & Rangefinder Telemetry Pin
-  const hoverH = 10.5 * targetScale;
-  const brkW = 4.2 * targetScale;
-  const brkH = 3.6 * targetScale;
-  const bx = rx * 0.92;
+  const hoverH = (locked ? 12.2 : 10.5) * targetScale;
+  const brkW = (locked ? 4.8 : 4.2) * targetScale;
+  const brkH = (locked ? 4.0 : 3.6) * targetScale;
+  const bx = rx * (locked ? 1.02 : 0.92);
   const byTop = ty - hoverH - ry * 0.30;
   const byBot = ty + ry * 0.42;
 
-  ctx.strokeStyle = rgba(style.core, 0.62 * atten);
-  ctx.lineWidth = 0.8;
+  ctx.strokeStyle = rgba(locked ? '#ffd84d' : style.core, (locked ? 0.78 : 0.62) * atten);
+  ctx.lineWidth = 0.85;
   ctx.beginPath();
   ctx.moveTo(tx, ty);
   ctx.lineTo(tx, ty - hoverH * 1.25);
   ctx.stroke();
 
-  ctx.strokeStyle = rgba(style.core, 0.90 * atten);
-  ctx.lineWidth = 1.1 * Math.max(0.75, targetScale);
+  ctx.strokeStyle = rgba(locked ? '#ffd84d' : style.core, 0.94 * atten);
+  ctx.lineWidth = (locked ? 1.35 : 1.1) * Math.max(0.75, targetScale);
   ctx.lineCap = 'square';
   ctx.beginPath();
   ctx.moveTo(tx - bx, byTop + brkH); ctx.lineTo(tx - bx, byTop); ctx.lineTo(tx - bx + brkW, byTop);
@@ -17786,11 +18123,50 @@ function drawManualAim(ctx, originX, originY, manualAim, element = 'physical', t
   ctx.moveTo(tx + bx - brkW, byBot); ctx.lineTo(tx + bx, byBot); ctx.lineTo(tx + bx, byBot - brkH * 0.75);
   ctx.stroke();
 
+  // 4b. Razor-Sharp `+15% CRIT` / `+15% 暴击` Tactical Lock Micro-Tag above locked reticle!
+  if (locked && typeof ctx.fillText === 'function') {
+    const tagText = lang === 'zh' ? '+15% 暴击' : '+15% CRIT';
+    ctx.font = '900 8.5px system-ui, -apple-system, sans-serif';
+    const tw = typeof ctx.measureText === 'function' ? ctx.measureText(tagText).width : (lang === 'zh' ? 44 : 46);
+    const pillW = Math.max(50, tw + 12);
+    const pillH = 14;
+    const pillX = clamp(tx - pillW * 0.5, 6, 360 - pillW - 6);
+    const pillY = clamp(byTop - pillH - 4.5, 58, 488);
+
+    chamferRect(ctx, pillX, pillY, pillW, pillH, 3.0);
+    ctx.fillStyle = 'rgba(14, 5, 14, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = rgba('#ff3a5c', 0.96);
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // Crisp gold upper specular rail + left crimson lock pip
+    ctx.fillStyle = '#ffd84d';
+    ctx.fillRect(pillX + 4, pillY + 0.8, pillW - 8, 1.1);
+    ctx.fillStyle = '#ff3a5c';
+    ctx.fillRect(pillX + 2.2, pillY + 2.8, 2.0, pillH - 5.6);
+
+    // Subtle pointer chevron linking badge down to lock brackets
+    const ptrX = clamp(tx, pillX + 6, pillX + pillW - 6);
+    ctx.fillStyle = '#ffd84d';
+    ctx.beginPath();
+    ctx.moveTo(ptrX - 2.6, pillY + pillH);
+    ctx.lineTo(ptrX + 2.6, pillY + pillH);
+    ctx.lineTo(ptrX, pillY + pillH + 3.0);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffe86e';
+    ctx.fillText(tagText, pillX + pillW * 0.5 + 0.8, pillY + pillH * 0.54);
+  }
+
   // 5. Incandescent Optical Laser Impact Hotspot on Wet Street
-  stampGlow(ctx, tx, ty, 6.2 * targetScale, 3.6 * targetScale, style.core, 0.85 * atten, 'lighter');
+  stampGlow(ctx, tx, ty, (locked ? 7.4 : 6.2) * targetScale, (locked ? 4.2 : 3.6) * targetScale, beamCoreCol, 0.90 * atten, 'lighter');
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.ellipse(tx, ty, 1.5 * targetScale, 1.5 * targetScale * squash, 0, 0, Math.PI * 2);
+  ctx.ellipse(tx, ty, (locked ? 1.8 : 1.5) * targetScale, (locked ? 1.8 : 1.5) * targetScale * squash, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();
@@ -22845,9 +23221,15 @@ function createEffects() {
   let decalsDrawnThisFrame = false;
   let salt = 1;
   let currentLang = 'en';
+  let overdriveTimer = 0;
+  let overdriveFlag = false;
 
   function setLanguage(lang) {
     currentLang = lang === 'zh' ? 'zh' : 'en';
+  }
+
+  function setOverdrive(active) {
+    overdriveFlag = Boolean(active);
   }
 
   function nextSeed(desc, index) {
@@ -23490,7 +23872,7 @@ function createEffects() {
     }
   }
 
-  function spawnShot(desc) {
+  function spawnShot(desc, seed = 1) {
     const point = visualPoint(desc);
     if (!point) return;
     const palette = paletteFor(desc.element, desc.behavior);
@@ -23498,17 +23880,30 @@ function createEffects() {
     const life = desc.crit ? 0.2 : 0.16;
     if (desc.delivery === 'pierce') {
       pushNeedle(point.x, point.y, aim.x, aim.y, desc.crit ? 16 : 13, palette, desc.crit, life);
-      return;
-    }
-    if (desc.delivery === 'splash') {
+    } else if (desc.delivery === 'splash') {
       pushBurst(point.x, point.y, 6, palette, life, desc.crit);
-      return;
-    }
-    if (desc.delivery === 'chain') {
+    } else if (desc.delivery === 'chain') {
       pushJump(aimedJump(point.x, point.y, aim.x, aim.y), palette, life, { x: point.x, y: point.y, crit: desc.crit });
-      return;
+    } else {
+      pushStreak(point.x, point.y, aim.x, aim.y, desc.crit ? 14 : 10, palette, desc.crit, life);
     }
-    pushStreak(point.x, point.y, aim.x, aim.y, desc.crit ? 14 : 10, palette, desc.crit, life);
+    // Rich-only golden-cyan optical spark trail bursts during Overdrive (strictly skipped on stub ctx!)
+    if (overdriveFlag || overdriveTimer > 0) {
+      const baseAng = Number.isFinite(desc.angle) ? desc.angle : Math.atan2(aim.y || -1, aim.x || 0);
+      const sparkCount = desc.isSplit ? 2 : 4;
+      for (let i = 0; i < sparkCount; i++) {
+        const spread = (rand01(seed + 311 + i * 23) - 0.5) * 0.44;
+        const spd = 115 + rand01(seed + 331 + i * 29) * 85;
+        const col = i === 0 ? '#ffffff' : (i % 2 === 1 ? '#4cf6ff' : '#ffe45c');
+        pushSpark(point.x, point.y, baseAng + spread, spd, col, 0.18 + rand01(seed + 353 + i * 19) * 0.10, i === 0 ? 1.7 : 2.1, 0, {
+          z: 22,
+          vz: 26 + rand01(seed + 373 + i * 17) * 34,
+          gz: 190,
+          bounce: 0.35,
+          richOnly: true,
+        });
+      }
+    }
   }
 
   function spawnHit(desc, seed) {
@@ -23564,6 +23959,19 @@ function createEffects() {
         bounce: 0.56,
         richOnly: true,
       });
+    }
+    if (overdriveFlag || overdriveTimer > 0) {
+      for (let s = 0; s < 2; s++) {
+        const ang = rand01(seed + 419 + s * 37) * Math.PI * 2;
+        const spd = 72 + rand01(seed + 431 + s * 41) * 68;
+        pushSpark(point.x, point.y, ang, spd, s === 0 ? '#4cf6ff' : '#ffe45c', 0.24, 1.9, 0, {
+          z: 16,
+          vz: 54 + rand01(seed + 443 + s * 19) * 56,
+          gz: 240,
+          bounce: 0.45,
+          richOnly: true,
+        });
+      }
     }
     if (desc.behavior === 'ice' || desc.behavior === 'frost') {
       spawnFrostShards(point.x, point.y, desc.crit ? 4 : 2, seed + 151);
@@ -24063,6 +24471,8 @@ function createEffects() {
   }
 
   function spawnOverdriveStart(desc, seed) {
+    const dur = Number.isFinite(desc.duration) && desc.duration > 0 ? desc.duration : 5;
+    overdriveTimer = Math.max(overdriveTimer, dur);
     const cx = desc.x != null ? desc.x : ARENA.width * 0.5;
     const fy = desc.y != null ? clamp(desc.y, 120, ARENA.fenceY) : ARENA.fenceY;
     // Huge cyan/gold shockwave sweeping up from ARENA.fenceY across the full boulevard!
@@ -24505,6 +24915,7 @@ function createEffects() {
   function update(dt) {
     decalsDrawnThisFrame = false;
     if (!Number.isFinite(dt) || dt <= 0) return;
+    if (overdriveTimer > 0) overdriveTimer = Math.max(0, overdriveTimer - dt);
     if (particles.length + floaters.length + rings.length + decals.length + xpMotes.length + xpFlashes.length + telegraphs.length === 0) return;
     if (dt >= 1.25) {
       clear();
@@ -25822,9 +26233,11 @@ function createEffects() {
     xpFlashes.length = 0;
     telegraphs.length = 0;
     decalsDrawnThisFrame = false;
+    overdriveTimer = 0;
+    overdriveFlag = false;
   }
 
-  return { ingest, update, draw, drawGroundDecals, clear, setLanguage };
+  return { ingest, update, draw, drawGroundDecals, clear, setLanguage, setOverdrive };
 }
 
 };
@@ -32580,7 +32993,7 @@ function drawEnemyProjectile(ctx, p, proj, rich, time, reduced, bloom, bloomBudg
   }
 }
 
-function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, bloomBudget) {
+function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, bloomBudget, overdriveActive = false) {
   const rich = isRichCtx(ctx);
   const proj = projectProjectilePos(projectile, target, muzzle);
 
@@ -32601,6 +33014,8 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
   const isMissile = pKind === 'interceptor_missile';
   const crit = !!projectile.crit || tags.includes('crit');
   const vScale = clamp(finite(projectile.visualScale) ?? 1, 0.65, 2.4);
+  const isHeroBullet = pKind === 'gun_bullet' || pKind === 'split_bullet' || ink.kind === 'hero' || projectile.skillId === 'gun';
+  const isOverdriveShot = Boolean(overdriveActive && isHeroBullet);
 
   if (!rich) {
     ctx.fillStyle = color.main;
@@ -32642,7 +33057,8 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
   const isFireBullet = elem === 'fire';
   const isIceBullet = elem === 'ice' || elem === 'frost';
   const isElecBullet = elem === 'electric' || elem === 'lightning';
-  const reflCol = isThermo || isFireBullet ? '#ff6424'
+  const reflCol = isOverdriveShot ? '#4ef6ff'
+    : isThermo || isFireBullet ? '#ff6424'
     : isCryo || isIceBullet ? '#54f0ff'
     : isAirBlade ? '#58ffc0'
     : isElecBullet ? '#ffe84c'
@@ -32669,10 +33085,10 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
     } else {
       ctx.save();
       if ('globalCompositeOperation' in ctx) ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = 0.24 * glintAlpha;
+      ctx.globalAlpha = (isOverdriveShot ? 0.34 : 0.24) * glintAlpha;
       ctx.fillStyle = reflCol;
       ctx.beginPath();
-      ctx.ellipse(proj.groundSx, proj.groundSy, Math.max(2.6, 8.2 * pScale * vScale), Math.max(1.2, 2.6 * pScale), 0, 0, Math.PI * 2);
+      ctx.ellipse(proj.groundSx, proj.groundSy, Math.max(2.6, (isOverdriveShot ? 10.2 : 8.2) * pScale * vScale), Math.max(1.2, 2.6 * pScale), 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -32861,16 +33277,26 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
   // 5. Split Secondary Bullet
   if (isSplit) {
     ctx.scale(vScale * 0.88, vScale * 0.88);
-    const tailLen = reduced ? 9 : 20;
-    const tailGrad = ctx.createLinearGradient(-tailLen, 0, 5, 0);
-    tailGrad.addColorStop(0, 'rgba(255, 118, 38, 0)');
-    tailGrad.addColorStop(0.6, 'rgba(255, 180, 66, 0.85)');
-    tailGrad.addColorStop(1, '#ffffff');
-    ctx.fillStyle = tailGrad;
-    ctx.beginPath(); ctx.moveTo(-tailLen, 0); ctx.lineTo(0, -2.3); ctx.lineTo(6, 0); ctx.lineTo(0, 2.3); ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#ffbc38';
-    ctx.strokeStyle = '#681c0e';
+    const tailLen = reduced ? 9 : (isOverdriveShot ? 27 : 20);
+    if (isOverdriveShot) {
+      drawGlowSprite(ctx, 1, 0, 9.5, '#4ef6ff', proj.onDeck ? 0.24 : 0.46, 'lighter');
+      ctx.fillStyle = 'rgba(72, 246, 255, 0.62)';
+      ctx.beginPath(); ctx.moveTo(-tailLen, 0); ctx.lineTo(0, -3.0); ctx.lineTo(7, 0); ctx.lineTo(0, 3.0); ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 224, 96, 0.90)';
+      ctx.beginPath(); ctx.moveTo(-tailLen * 0.72, 0); ctx.lineTo(0, -1.6); ctx.lineTo(6, 0); ctx.lineTo(0, 1.6); ctx.closePath();
+      ctx.fill();
+    } else {
+      const tailGrad = ctx.createLinearGradient(-tailLen, 0, 5, 0);
+      tailGrad.addColorStop(0, 'rgba(255, 118, 38, 0)');
+      tailGrad.addColorStop(0.6, 'rgba(255, 180, 66, 0.85)');
+      tailGrad.addColorStop(1, '#ffffff');
+      ctx.fillStyle = tailGrad;
+      ctx.beginPath(); ctx.moveTo(-tailLen, 0); ctx.lineTo(0, -2.3); ctx.lineTo(6, 0); ctx.lineTo(0, 2.3); ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = isOverdriveShot ? '#ffe464' : '#ffbc38';
+    ctx.strokeStyle = isOverdriveShot ? '#126482' : '#681c0e';
     ctx.lineWidth = 1.05;
     ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-1, -2.5); ctx.lineTo(-3.6, 0); ctx.lineTo(-1, 2.5); ctx.closePath();
     ctx.fill(); ctx.stroke();
@@ -32887,73 +33313,102 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
   const mainCol = isFireBullet ? '#ff5c1e' : isIceBullet ? '#5ef2ff' : isElecBullet ? '#ffe84c' : (ink.kind === 'hero' ? '#ff9e3c' : color.main);
   const coreCol = isFireBullet ? '#fff4be' : isIceBullet ? '#ffffff' : isElecBullet ? '#dcfcff' : color.core;
   const edgeCol = isFireBullet ? '#6a180a' : isIceBullet ? '#104b68' : isElecBullet ? '#1c4c88' : color.edge;
-  const glowCol = isIceBullet ? '#5ef2ff' : isElecBullet ? '#6ee8ff' : isFireBullet ? '#ff6a22' : '#ffc85c';
+  const glowCol = isOverdriveShot ? '#4ef6ff' : isIceBullet ? '#5ef2ff' : isElecBullet ? '#6ee8ff' : isFireBullet ? '#ff6a22' : '#ffc85c';
 
   // Optical bloom halo (cached sprite — restrained on deck so rapid volleys never wash out Hero/Wall HP!)
-  const haloR = crit ? 12.5 : hasRicochet ? 10.5 : 8.5;
-  const haloAlpha = proj.onDeck ? 0.22 : (crit ? 0.58 : 0.42);
+  const haloR = (crit ? 12.5 : hasRicochet ? 10.5 : 8.5) + (isOverdriveShot ? 3.2 : 0);
+  const haloAlpha = proj.onDeck ? (isOverdriveShot ? 0.28 : 0.22) : (crit ? (isOverdriveShot ? 0.68 : 0.58) : (isOverdriveShot ? 0.54 : 0.42));
   drawGlowSprite(ctx, 1, 0, haloR, glowCol, haloAlpha, 'lighter');
+  if (isOverdriveShot && !proj.onDeck) {
+    drawGlowSprite(ctx, -3, 0, haloR * 0.72, '#ffd852', 0.36, 'lighter');
+  }
 
-  // High-intensity dual-core optical tracer wake
-  const tailLen = reduced ? 11 : crit ? 32 : hasRicochet ? 28 : 25;
-  const tailGrad = ctx.createLinearGradient(-tailLen, 0, 6, 0);
-  tailGrad.addColorStop(0, 'rgba(255, 240, 190, 0)');
-  tailGrad.addColorStop(0.42, rgba(mainCol, 0.72));
-  tailGrad.addColorStop(0.84, coreCol);
-  tailGrad.addColorStop(1, '#ffffff');
-  ctx.fillStyle = tailGrad;
-  ctx.beginPath();
-  ctx.moveTo(-tailLen, 0);
-  ctx.lineTo(-1, crit ? -3.4 : -2.5);
-  ctx.lineTo(6.5, 0);
-  ctx.lineTo(-1, crit ? 3.4 : 2.5);
-  ctx.closePath();
-  ctx.fill();
+  // High-intensity dual-core optical tracer wake (gradient-free layered golden-cyan optical sheath during Overdrive!)
+  const tailLen = (reduced ? 11 : crit ? 32 : hasRicochet ? 28 : 25) + (isOverdriveShot ? (reduced ? 4 : 11) : 0);
+  if (isOverdriveShot) {
+    // Sleek outer electric-cyan plasma sheath
+    ctx.fillStyle = 'rgba(64, 246, 255, 0.56)';
+    ctx.beginPath();
+    ctx.moveTo(-tailLen, 0);
+    ctx.lineTo(-2, crit ? -4.2 : -3.2);
+    ctx.lineTo(7.5, 0);
+    ctx.lineTo(-2, crit ? 4.2 : 3.2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Inner molten golden optical ribbon
+    ctx.fillStyle = 'rgba(255, 224, 92, 0.88)';
+    ctx.beginPath();
+    ctx.moveTo(-tailLen * 0.76, 0);
+    ctx.lineTo(-0.5, crit ? -2.4 : -1.85);
+    ctx.lineTo(7.0, 0);
+    ctx.lineTo(-0.5, crit ? 2.4 : 1.85);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    const tailGrad = ctx.createLinearGradient(-tailLen, 0, 6, 0);
+    tailGrad.addColorStop(0, 'rgba(255, 240, 190, 0)');
+    tailGrad.addColorStop(0.42, rgba(mainCol, 0.72));
+    tailGrad.addColorStop(0.84, coreCol);
+    tailGrad.addColorStop(1, '#ffffff');
+    ctx.fillStyle = tailGrad;
+    ctx.beginPath();
+    ctx.moveTo(-tailLen, 0);
+    ctx.lineTo(-1, crit ? -3.4 : -2.5);
+    ctx.lineTo(6.5, 0);
+    ctx.lineTo(-1, crit ? 3.4 : 2.5);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   // Razor-thin incandescent inner tracer filament
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
-  ctx.lineWidth = crit ? 1.5 : 1.05;
+  ctx.strokeStyle = isOverdriveShot ? 'rgba(255, 255, 255, 0.96)' : 'rgba(255, 255, 255, 0.88)';
+  ctx.lineWidth = isOverdriveShot ? (crit ? 1.75 : 1.35) : (crit ? 1.5 : 1.05);
   ctx.beginPath();
-  ctx.moveTo(-tailLen * 0.72, 0);
-  ctx.lineTo(6, 0);
+  ctx.moveTo(-tailLen * (isOverdriveShot ? 0.82 : 0.72), 0);
+  ctx.lineTo(isOverdriveShot ? 7.2 : 6, 0);
   ctx.stroke();
 
   // Sharp incandescent railgun bolt head
-  ctx.fillStyle = mainCol;
-  ctx.strokeStyle = edgeCol;
+  ctx.fillStyle = isOverdriveShot ? '#ffe468' : mainCol;
+  ctx.strokeStyle = isOverdriveShot ? '#146480' : edgeCol;
   ctx.lineWidth = 1.15;
   ctx.beginPath();
-  ctx.moveTo(9.5, 0);
+  ctx.moveTo(isOverdriveShot ? 10.6 : 9.5, 0);
   ctx.quadraticCurveTo(3, -3.5, -3.8, -2.1);
   ctx.lineTo(-2.0, 0);
   ctx.lineTo(-3.8, 2.1);
-  ctx.quadraticCurveTo(3, 3.5, 9.5, 0);
+  ctx.quadraticCurveTo(3, 3.5, isOverdriveShot ? 10.6 : 9.5, 0);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
 
   ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.ellipse(2.8, 0, 3.8, 1.2, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(2.8, 0, isOverdriveShot ? 4.4 : 3.8, isOverdriveShot ? 1.35 : 1.2, 0, 0, Math.PI * 2); ctx.fill();
 
-  // Supersonic shock chevron on crits & ricochets
-  if (crit || hasRicochet) {
-    ctx.strokeStyle = crit ? 'rgba(255, 244, 170, 0.88)' : rgba(glowCol, 0.72);
-    ctx.lineWidth = 1.0;
+  // Supersonic shock chevron on crits, ricochets, or hyper-charged Overdrive rounds
+  if (crit || hasRicochet || isOverdriveShot) {
+    ctx.strokeStyle = isOverdriveShot
+      ? 'rgba(92, 248, 255, 0.92)'
+      : crit ? 'rgba(255, 244, 170, 0.88)' : rgba(glowCol, 0.72);
+    ctx.lineWidth = isOverdriveShot ? 1.15 : 1.0;
     ctx.beginPath();
     ctx.moveTo(-1.5, crit ? -6.2 : -4.8);
-    ctx.lineTo(5.2, 0);
+    ctx.lineTo(5.8, 0);
     ctx.lineTo(-1.5, crit ? 6.2 : 4.8);
     ctx.stroke();
   }
   ctx.restore();
 
-  // Feed brightest hero/crit tracers into the real-time quarter-res optical bloom buffer once clear of rampart
+  // Feed brightest hero/crit/overdrive tracers into the real-time quarter-res optical bloom buffer once clear of rampart
   if (!proj.onDeck && projectile.y <= ARENA.fenceY - 10 && bloom && bloom.supported && bloomBudget && bloomBudget.left > 0) {
-    const isPriority = crit || hasRicochet || vScale >= 1.15 || ink.kind === 'hero';
+    const isPriority = crit || hasRicochet || isOverdriveShot || vScale >= 1.15 || ink.kind === 'hero';
     if (isPriority || bloomBudget.left > 14) {
-      const tx = proj.sx - Math.cos(angle) * Math.min(22, tailLen * 0.65) * pScale * vScale;
-      const ty = proj.sy - Math.sin(angle) * Math.min(22, tailLen * 0.65) * pScale * vScale;
-      bloom.addBeam(tx, ty, proj.sx, proj.sy, (crit ? 4.0 : 2.8) * pScale * vScale, glowCol, (crit ? 0.64 : 0.42) * alpha);
+      const tx = proj.sx - Math.cos(angle) * Math.min(28, tailLen * 0.68) * pScale * vScale;
+      const ty = proj.sy - Math.sin(angle) * Math.min(28, tailLen * 0.68) * pScale * vScale;
+      const beamW = (crit ? (isOverdriveShot ? 4.6 : 4.0) : (isOverdriveShot ? 3.4 : 2.8)) * pScale * vScale;
+      const beamAlpha = (crit ? 0.68 : isOverdriveShot ? 0.56 : 0.42) * alpha;
+      bloom.addBeam(tx, ty, proj.sx, proj.sy, beamW, glowCol, beamAlpha);
       bloomBudget.left--;
     }
   }
@@ -33405,6 +33860,8 @@ function emitSceneBloom(bloom, state, lighting, opts) {
     heroAnchorX,
     heroAnchorY,
     manualAim,
+    manualAimLocked,
+    overdriveActive,
     allEntries,
     blastFlashes,
     now,
@@ -33549,15 +34006,21 @@ function emitSceneBloom(bloom, state, lighting, opts) {
 
   // 5. Hero Gunfire Muzzle Flash, Commander Pad & Manual Aim Laser (tight optical budget — preserves Hero & Wall HP crispness!)
   if (muzzleStr > 0.02) {
-    bloom.addGlow(muzzleSx, muzzleSy, 14 + muzzleStr * 6, muzzleColor, 0.22 * muzzleStr);
+    bloom.addGlow(muzzleSx, muzzleSy, 14 + muzzleStr * 6, overdriveActive ? '#4ef6ff' : muzzleColor, (overdriveActive ? 0.28 : 0.22) * muzzleStr);
   }
-  // Subtle steady Commander Firing Pad perimeter glow
-  bloom.addStreak(heroAnchorX, heroAnchorY - 2, 74, 18, lighting.neonPrimary, 0.14 + muzzleStr * 0.06);
+  // Commander Firing Pad perimeter glow (amplified cyan/gold shimmer during Overdrive!)
+  if (overdriveActive) {
+    bloom.addStreak(heroAnchorX, heroAnchorY - 2, 92, 22, '#42f6ff', 0.26 + muzzleStr * 0.08);
+    bloom.addStreak(heroAnchorX, heroAnchorY - 2, 64, 15, '#ffd84d', 0.20 + muzzleStr * 0.06);
+  } else {
+    bloom.addStreak(heroAnchorX, heroAnchorY - 2, 74, 18, lighting.neonPrimary, 0.14 + muzzleStr * 0.06);
+  }
 
   if (manualAim && manualAim.active === true && finite(manualAim.x) != null && finite(manualAim.y) != null) {
     const aimP = projectPoint(manualAim.x, clamp(manualAim.y, CAMERA_3D.worldMinY, ARENA.fenceY), 0);
-    bloom.addBeam(muzzleSx, muzzleSy, aimP.sx, aimP.sy, 4.2, muzzleColor, 0.44);
-    bloom.addGlow(aimP.sx, aimP.sy, 24 * aimP.scale, muzzleColor, 0.58);
+    const aimCol = manualAimLocked ? '#ff3a5c' : muzzleColor;
+    bloom.addBeam(muzzleSx, muzzleSy, aimP.sx, aimP.sy, manualAimLocked ? 4.8 : 4.2, aimCol, manualAimLocked ? 0.54 : 0.44);
+    bloom.addGlow(aimP.sx, aimP.sy, (manualAimLocked ? 27 : 24) * aimP.scale, aimCol, manualAimLocked ? 0.68 : 0.58);
   }
 
   // 6. Holographic Wall Shield Dome / Aegis Deflection / Wall Breach Alarm
@@ -34029,6 +34492,122 @@ function drawKillStreakHud(ctx, state, comboPop, time, reduced, lang) {
   ctx.restore();
 }
 
+function drawWaveClearPulse(ctx, waveClearAt, now, reduced) {
+  if (waveClearAt == null || !isRichCtx(ctx)) return;
+  const dur = reduced ? 480 : 1200;
+  const age = now - waveClearAt;
+  if (age < 0 || age > dur) return;
+
+  const t = age / dur;
+  const inA = clamp(0.45 + (age / 90) * 0.55, 0, 1);
+  const outA = Math.pow(clamp(1 - t, 0, 1), 1.35);
+  const str = inA * outA;
+  if (str <= 0.015) return;
+
+  const W = CAMERA_3D.width;
+  ctx.save();
+  if ('globalCompositeOperation' in ctx) ctx.globalCompositeOperation = 'lighter';
+
+  // Stepped gradient-free translucent cyan horizon pulse along top edge
+  ctx.fillStyle = `rgba(56, 246, 255, ${(0.22 * str).toFixed(3)})`;
+  ctx.fillRect(0, 0, W, 12);
+  ctx.fillStyle = `rgba(56, 246, 255, ${(0.12 * str).toFixed(3)})`;
+  ctx.fillRect(0, 12, W, 16);
+  ctx.fillStyle = `rgba(56, 246, 255, ${(0.05 * str).toFixed(3)})`;
+  ctx.fillRect(0, 28, W, 16);
+
+  // Razor cyan-gold top scanner hairline + outward celebratory shimmer ticks
+  ctx.fillStyle = `rgba(176, 252, 255, ${(0.78 * str).toFixed(3)})`;
+  ctx.fillRect(0, 0, W, 2);
+  if (!reduced) {
+    const sweep = clamp(t * 1.45, 0, 1) * (W * 0.48);
+    ctx.fillStyle = `rgba(255, 226, 108, ${(0.82 * str).toFixed(3)})`;
+    ctx.fillRect(W * 0.5 - sweep - 18, 1.5, 18, 2);
+    ctx.fillRect(W * 0.5 + sweep, 1.5, 18, 2);
+  }
+  ctx.restore();
+}
+
+function drawBossThreatFrame(ctx, bossThreatAt, now, reduced) {
+  if (reduced || bossThreatAt == null || !isRichCtx(ctx)) return;
+  const dur = 1600;
+  const age = now - bossThreatAt;
+  if (age < 0 || age > dur) return;
+
+  const inA = clamp(0.42 + (age / 140) * 0.58, 0, 1);
+  const outA = clamp((dur - age) / 360, 0, 1);
+  const beat = 0.66 + 0.34 * Math.sin(age * 0.024);
+  const alpha = inA * outA * beat;
+  if (alpha <= 0.02) return;
+
+  const W = CAMERA_3D.width;
+  const H = CAMERA_3D.height;
+
+  ctx.save();
+
+  // 1. Subtle gradient-free crimson perimeter edge vignette wash (center 100% clear!)
+  ctx.fillStyle = `rgba(218, 18, 52, ${(0.22 * alpha).toFixed(3)})`;
+  ctx.fillRect(0, 0, W, 16);
+  ctx.fillRect(0, H - 16, W, 16);
+  ctx.fillStyle = `rgba(218, 18, 52, ${(0.11 * alpha).toFixed(3)})`;
+  ctx.fillRect(0, 16, W, 24);
+  ctx.fillRect(0, H - 40, W, 24);
+  ctx.fillRect(0, 40, 12, H - 80);
+  ctx.fillRect(W - 12, 40, 12, H - 80);
+
+  // 2. Subtle horizontal Cyberpunk scanline vignette bands across top & bottom edges
+  ctx.fillStyle = `rgba(255, 42, 74, ${(0.16 * alpha).toFixed(3)})`;
+  for (let sy = 2; sy < 56; sy += 4) {
+    ctx.fillRect(0, sy, W, 1);
+    ctx.fillRect(0, H - sy - 1, W, 1);
+  }
+  ctx.fillStyle = `rgba(255, 42, 74, ${(0.08 * alpha).toFixed(3)})`;
+  for (let sy = 58; sy < 94; sy += 6) {
+    ctx.fillRect(0, sy, W, 1);
+    ctx.fillRect(0, H - sy - 1, W, 1);
+  }
+
+  // 3. Pulsing Mil-Spec Crimson Tactical Corner Brackets (all 4 corners)
+  if ('globalCompositeOperation' in ctx) ctx.globalCompositeOperation = 'lighter';
+  const ins = 7;
+  const arm = 26;
+  const innerIns = 11.5;
+  const innerArm = 11;
+
+  ctx.strokeStyle = `rgba(255, 46, 84, ${(0.94 * alpha).toFixed(3)})`;
+  ctx.lineWidth = 2.2;
+  ctx.lineCap = 'square';
+  ctx.beginPath();
+  // Top-left
+  ctx.moveTo(ins, ins + arm); ctx.lineTo(ins, ins); ctx.lineTo(ins + arm, ins);
+  // Top-right
+  ctx.moveTo(W - ins - arm, ins); ctx.lineTo(W - ins, ins); ctx.lineTo(W - ins, ins + arm);
+  // Bottom-left
+  ctx.moveTo(ins, H - ins - arm); ctx.lineTo(ins, H - ins); ctx.lineTo(ins + arm, H - ins);
+  // Bottom-right
+  ctx.moveTo(W - ins - arm, H - ins); ctx.lineTo(W - ins, H - ins); ctx.lineTo(W - ins, H - ins - arm);
+  ctx.stroke();
+
+  // Secondary golden-amber inner target-lock ticks inside each crimson bracket
+  ctx.strokeStyle = `rgba(255, 212, 92, ${(0.76 * alpha).toFixed(3)})`;
+  ctx.lineWidth = 1.05;
+  ctx.beginPath();
+  ctx.moveTo(innerIns, innerIns + innerArm); ctx.lineTo(innerIns, innerIns); ctx.lineTo(innerIns + innerArm, innerIns);
+  ctx.moveTo(W - innerIns - innerArm, innerIns); ctx.lineTo(W - innerIns, innerIns); ctx.lineTo(W - innerIns, innerIns + innerArm);
+  ctx.moveTo(innerIns, H - innerIns - innerArm); ctx.lineTo(innerIns, H - innerIns); ctx.lineTo(innerIns + innerArm, H - innerIns);
+  ctx.moveTo(W - innerIns - innerArm, H - innerIns); ctx.lineTo(W - innerIns, H - innerIns); ctx.lineTo(W - innerIns, H - innerIns - innerArm);
+  ctx.stroke();
+
+  // Micro crimson corner pips
+  ctx.fillStyle = `rgba(255, 198, 210, ${(0.92 * alpha).toFixed(3)})`;
+  ctx.fillRect(ins + arm + 3, ins - 0.5, 4, 2);
+  ctx.fillRect(W - ins - arm - 7, ins - 0.5, 4, 2);
+  ctx.fillRect(ins + arm + 3, H - ins - 1.5, 4, 2);
+  ctx.fillRect(W - ins - arm - 7, H - ins - 1.5, 4, 2);
+
+  ctx.restore();
+}
+
 function drawAwakeningBanner(ctx, banner, now, reduced, lang) {
   if (!banner || !isRichCtx(ctx) || typeof ctx.fillText !== 'function') return;
   const age = now - banner.at;
@@ -34046,11 +34625,11 @@ function drawAwakeningBanner(ctx, banner, now, reduced, lang) {
   const col = banner.color || '#ffd858';
   const secCol = banner.accent || '#38f6ff';
 
-  const slideX = reduced ? 0 : (1 - inAlpha) * 28;
+  const slideX = reduced ? 0 : (1 - inAlpha) * (banner.isWaveClear ? 18 : 28);
   const W = CAMERA_3D.width;
-  const cy = banner.compact ? 114 : 126;
-  const bh = sub ? 32 : 22;
-  const bw = banner.compact ? 176 : 224;
+  const cy = banner.isWaveClear ? 108 : banner.compact ? 114 : 126;
+  const bh = sub ? 32 : (banner.isWaveClear ? 21 : 22);
+  const bw = banner.isWaveClear ? 168 : banner.compact ? 176 : 224;
   const bx = (W - bw) * 0.5 + slideX;
   const by = cy - bh * 0.5;
 
@@ -34058,25 +34637,32 @@ function drawAwakeningBanner(ctx, banner, now, reduced, lang) {
   ctx.globalAlpha = alpha;
 
   // Sleek non-blocking holographic dark-glass ribbon across horizon mist
-  chamferRect(ctx, bx, by, bw, bh, 5.5);
-  ctx.fillStyle = 'rgba(6, 10, 22, 0.84)';
+  chamferRect(ctx, bx, by, bw, bh, banner.isWaveClear ? 4.5 : 5.5);
+  ctx.fillStyle = banner.isWaveClear ? 'rgba(5, 14, 26, 0.86)' : 'rgba(6, 10, 22, 0.84)';
   ctx.fill();
-  ctx.strokeStyle = rgba(col, 0.88);
+  ctx.strokeStyle = rgba(col, 0.90);
   ctx.lineWidth = 1.25;
   ctx.stroke();
 
   // Horizontal scanning neon wing-lines flanking the banner
-  ctx.fillStyle = rgba(col, 0.65);
+  ctx.fillStyle = rgba(col, 0.72);
   ctx.fillRect(bx - 16, cy - 0.8, 12, 1.6);
   ctx.fillRect(bx + bw + 4, cy - 0.8, 12, 1.6);
 
   // Subtle top neon highlight edge
-  ctx.fillStyle = rgba(secCol, 0.68);
+  ctx.fillStyle = rgba(secCol, 0.76);
   ctx.fillRect(bx + 10, by + 1, bw - 20, 1.3);
+
+  // Crisp left/right accent pips on wave-clear celebration micro-banner
+  if (banner.isWaveClear) {
+    ctx.fillStyle = col;
+    ctx.fillRect(bx + 6, cy - 3.2, 2.2, 6.4);
+    ctx.fillRect(bx + bw - 8.2, cy - 3.2, 2.2, 6.4);
+  }
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = banner.isWaveClear ? '#e8feff' : '#ffffff';
   ctx.font = banner.compact
     ? '900 9.5px system-ui, -apple-system, sans-serif'
     : '900 11px system-ui, -apple-system, sans-serif';
@@ -34125,6 +34711,9 @@ function createRenderer(canvas) {
   let lastHitStopAt = -1000;
   let hitStopFrozenTime = null;
   let hordeAt = null;
+  let waveClearAt = null;
+  let bossThreatAt = null;
+  let lastWaveNum = 0;
   let activeBanner = null;
   let lastComboCount = 0;
   let comboPopAt = null;
@@ -34161,6 +34750,9 @@ function createRenderer(canvas) {
     lastHitStopAt = -1000;
     hitStopFrozenTime = null;
     hordeAt = null;
+    waveClearAt = null;
+    bossThreatAt = null;
+    lastWaveNum = 0;
     activeBanner = null;
     lastComboCount = 0;
     comboPopAt = null;
@@ -34207,6 +34799,7 @@ function createRenderer(canvas) {
       duration: cfg.duration || 1800,
       priority: prio,
       compact: !!cfg.compact,
+      isWaveClear: !!cfg.isWaveClear,
       color: cfg.color || '#ffd858',
       accent: cfg.accent || '#38f6ff',
       titleEn: cfg.titleEn || '',
@@ -34404,8 +34997,9 @@ function createRenderer(canvas) {
       } else if (type === 'em_strike') {
         kickFromWorld(event.x, event.y, 2.0);
         addBlastFlash(at, event.x, event.y, '#ffe84c', 90, 220, 0.9);
-      } else if (type === 'boss_spawn') {
+      } else if (type === 'boss_spawn' || (type === 'boss_enter' && event.warning !== true)) {
         hordeAt = at;
+        bossThreatAt = at;
         kickCamera(0, 4.8);
         addBlastFlash(at, event.x ?? HERO_POS.x, event.y ?? 80, '#ff3458', 150, 400, 1.2);
         showBanner(at, {
@@ -34668,6 +35262,7 @@ function createRenderer(canvas) {
     if (canBloom) bloom.begin();
 
     const bossActive = hasLiveBoss(state);
+    const overdriveActive = Boolean((state.overdrive?.activeTimer || 0) > 0);
     const lighting = getBiomeLighting(state, bossActive);
     const heroRecoil = heroShotAt != null ? cueStrength(heroShotAt, now, reduced ? 65 : 125) : 0;
     const heroMuzzleStr = heroShotAt != null ? cueStrength(heroShotAt, now, reduced ? 70 : 140) : 0;
@@ -34710,6 +35305,25 @@ function createRenderer(canvas) {
     const heroPivotY = heroAnchorY + basePivot.pivotY * heroScale;
 
     const manualAim = state.manualAim;
+    let lockedEnemy = null;
+    if (manualAim && manualAim.active === true && finite(manualAim.x) != null && finite(manualAim.y) != null) {
+      const mx = manualAim.x;
+      const my = manualAim.y;
+      let bestDistSq = 34 * 34;
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i];
+        if (!e || e.dead || e.burrowed || (Number.isFinite(e.hp) && e.hp <= 0)) continue;
+        const dx = e.x - mx;
+        const dy = e.y - my;
+        const d2 = dx * dx + dy * dy;
+        if (d2 <= bestDistSq) {
+          bestDistSq = d2;
+          lockedEnemy = e;
+        }
+      }
+    }
+    const manualAimLocked = Boolean(lockedEnemy);
+
     const recentlyShot = heroShotAt != null && (now - heroShotAt) < 420;
     if (manualAim && manualAim.active === true && finite(manualAim.x) != null && finite(manualAim.y) != null) {
       const aimTargetP = projectPoint(manualAim.x, clamp(manualAim.y, CAMERA_3D.worldMinY, ARENA.fenceY), 10);
@@ -34877,7 +35491,7 @@ function createRenderer(canvas) {
         now,
       });
 
-      // 10. 3D Downward Manual Aim Laser Sight & Elevated Rampart Defenders
+      // 10. 3D Downward Manual Aim Laser Sight (+15% CRIT Lock Feedback) & Elevated Rampart Defenders
       if (manualAim && manualAim.active === true) {
         const aimP = projectPoint(manualAim.x, clamp(manualAim.y, CAMERA_3D.worldMinY, ARENA.fenceY), 0);
         const projectedAim = {
@@ -34888,8 +35502,13 @@ function createRenderer(canvas) {
           depth: aimP.depth,
           worldX: manualAim.x,
           worldY: manualAim.y,
+          locked: manualAimLocked,
+          lang,
         };
-        isolate(ctx, () => drawManualAim(ctx, muzzleSx, muzzleSy, projectedAim, state.gun?.element || 'physical', visualTime, reduced));
+        isolate(ctx, () => drawManualAim(ctx, muzzleSx, muzzleSy, projectedAim, state.gun?.element || 'physical', visualTime, reduced, {
+          locked: manualAimLocked,
+          lang,
+        }));
       }
 
       const slots = Array.isArray(state.slots) ? state.slots : [];
@@ -34912,6 +35531,7 @@ function createRenderer(canvas) {
           flash,
           reducedMotion: reduced,
           lang,
+          overdriveActive: isHero && overdriveActive,
           aimAngle: isHero ? heroAimAngle : -Math.PI / 2,
           recoil: isHero ? heroRecoil : 0,
           gun: isHero ? state.gun : null,
@@ -34929,6 +35549,7 @@ function createRenderer(canvas) {
           flash: heroMuzzleStr,
           reducedMotion: reduced,
           lang,
+          overdriveActive,
           aimAngle: heroAimAngle,
           recoil: heroRecoil,
           gun: state.gun,
@@ -34975,7 +35596,8 @@ function createRenderer(canvas) {
           visualTime,
           reduced,
           canBloom ? bloom : null,
-          bloomBudget
+          bloomBudget,
+          overdriveActive
         );
       }
 
@@ -35009,6 +35631,8 @@ function createRenderer(canvas) {
           heroAnchorX,
           heroAnchorY,
           manualAim,
+          manualAimLocked,
+          overdriveActive,
           allEntries,
           blastFlashes,
           now,
@@ -35098,7 +35722,9 @@ function createRenderer(canvas) {
       if (didShake) ctx.restore();
     }
 
-    // 21. Stabilized Holographic Kill-Streak HUD & Boss/Evolution Awakening Banners (zero shake jitter!)
+    // 21. Stabilized Wave-Clear Pulse, Boss Crimson Threat Frame, Kill-Streak HUD & Banners (zero shake jitter!)
+    drawWaveClearPulse(ctx, waveClearAt, now, reduced);
+    drawBossThreatFrame(ctx, bossThreatAt, now, reduced);
     drawKillStreakHud(ctx, state, comboPop, visualTime, reduced, lang);
     drawAwakeningBanner(ctx, activeBanner, now, reduced, lang);
   }
@@ -35119,6 +35745,8 @@ function createRenderer(canvas) {
     if (wallImmuneAt != null && now - wallImmuneAt > 260) wallImmuneAt = null;
     if (heroShotAt != null && now - heroShotAt > 460) heroShotAt = null;
     if (hordeAt != null && now - hordeAt > 1500) hordeAt = null;
+    if (waveClearAt != null && now - waveClearAt > 1200) waveClearAt = null;
+    if (bossThreatAt != null && now - bossThreatAt > 1600) bossThreatAt = null;
     if (comboPopAt != null && now - comboPopAt > 240) comboPopAt = null;
     if (activeBanner && now - activeBanner.at > activeBanner.duration) activeBanner = null;
     while (recentKills.length > 0 && now - recentKills[0] > 300) recentKills.shift();
@@ -35143,19 +35771,43 @@ function createRenderer(canvas) {
       if (Math.abs(camY) < 0.04 && Math.abs(camVy) < 0.25) { camY = 0; camVy = 0; }
     }
 
+    const stateOverdrive = Boolean((state?.overdrive?.activeTimer || 0) > 0);
     if (state && seenRun && state.runId !== runId) {
       effects.clear();
       resetCues();
       lastSim = finite(state.time);
+      effects.setOverdrive?.(stateOverdrive);
       if (pending.length) {
         const batch = pending.slice();
         effects.ingest(batch);
         remember(batch);
       }
+    } else {
+      effects.setOverdrive?.(stateOverdrive);
     }
     if (state) {
       seenRun = true;
       runId = state.runId;
+      // Track per-run wave transitions during active play for 1.2s holographic wave-clear celebration
+      const curWave = Number.isFinite(state.wave?.current) ? Math.floor(state.wave.current) : 0;
+      const isActivePlay = state.phase === 'playing' || state.phase == null;
+      if (isActivePlay && curWave >= 1) {
+        if (lastWaveNum >= 1 && curWave > lastWaveNum) {
+          const prev = lastWaveNum;
+          waveClearAt = now;
+          showBanner(now, {
+            priority: 1,
+            compact: true,
+            isWaveClear: true,
+            duration: 1200,
+            color: '#42f6ff',
+            accent: '#ffe066',
+            titleEn: `WAVE ${prev} CLEARED!`,
+            titleZh: `第 ${prev} 波肃清!`,
+          });
+        }
+        lastWaveNum = curWave;
+      }
     }
     pending = [];
 
@@ -44456,9 +45108,13 @@ function handleGunBulletHit(state, proj, enemy, hitX, hitY) {
     }
   }
 
-  // Explosive Rounds / Split Blast
+  // Explosive Rounds / Split Blast (immune bullets that deal 0 damage cannot bypass elemental immunity via physical blast)
   if (proj.explosive) {
-    triggerGunExplosion(state, proj, enemy, hitX, hitY);
+    const hitDef = ENEMIES[enemy.kind] || ENEMIES.walker;
+    const primaryElemImmune = resolveElementResist(hitDef, proj.damageType || 'physical', true, false) <= 0;
+    if (dealt > 0 || !primaryElemImmune) {
+      triggerGunExplosion(state, proj, enemy, hitX, hitY);
+    }
   }
 
   // Primary Split Bullets (2 or 4)
@@ -56690,15 +57346,51 @@ function act(ctx, action, payload) {
   }
 }
 
+function readCombatPower(profile) {
+  try {
+    const stats = computeMetaStats(profile);
+    return Math.round(Number(stats?.combatPower ?? stats?.power ?? 0) || 0);
+  } catch {
+    return 0;
+  }
+}
+
+function actWithPowerDelta(ctx, action, payload) {
+  const beforeProfile = ctx.api?.getProfile?.() ?? ctx.profile;
+  const prevPower = readCombatPower(beforeProfile);
+  const res = act(ctx, action, payload);
+  if (!res?.ok) return {res, deltaPower: 0};
+  const afterProfile = ctx.api?.getProfile?.() ?? ctx.profile;
+  const nextPower = readCombatPower(afterProfile);
+  return {res, deltaPower: Math.max(0, nextPower - prevPower)};
+}
+
+function pulseHighlightElement(el, reducedMotion = false) {
+  if (!el || !el.classList?.add || !el.classList?.remove) return;
+  el.classList.remove('is-spotlight-pulse');
+  if (!reducedMotion) {
+    try { void el.offsetWidth; } catch { /* ignore stub */ }
+  }
+  el.classList.add('is-spotlight-pulse');
+  if (typeof globalThis.setTimeout === 'function') {
+    const timer = globalThis.setTimeout(() => {
+      try { el.classList?.remove?.('is-spotlight-pulse'); } catch { /* ignore */ }
+    }, 1450);
+    if (typeof timer?.unref === 'function') timer.unref();
+  }
+}
+
 function setFlash(ctx, kind, keyOrText, vars, extra = null) {
   if (local.flashTimer) {
     try { clearTimeout(local.flashTimer); } catch { /* ignore */ }
     local.flashTimer = null;
   }
   const translated = tr(ctx.api, ctx.lang, keyOrText, vars);
+  const deltaNum = Math.max(0, Math.round(Number(extra?.powerDelta) || 0));
   const flashObj = {
     kind,
     text: translated,
+    powerDelta: deltaNum,
     ctaLabel: extra?.ctaLabel || null,
     ctaTestid: extra?.ctaTestid || null,
     onCta: extra?.onCta || null,
@@ -57275,10 +57967,16 @@ function renderRookieOpsCard(ctx, root) {
       });
       actionBtn.addEventListener('click', () => {
         if (m.targetScreen === 'menu') {
-          const targetId = m.id === 'op_starter' && !profile.starterClaimed ? 'starter-pack-card' : 'btn-start';
+          const isStarterOp = m.id === 'op_starter' && !profile.starterClaimed;
+          const targetId = isStarterOp ? 'starter-pack-card' : 'btn-start';
           const el = root.querySelector?.(`[data-testid="${targetId}"]`);
-          el?.scrollIntoView?.({behavior: 'smooth', block: 'center'});
-          el?.focus?.();
+          const reduced = profile.settings?.reducedMotion === true;
+          el?.scrollIntoView?.({behavior: reduced ? 'auto' : 'smooth', block: 'center'});
+          pulseHighlightElement(el, reduced);
+          const focusTarget = isStarterOp
+            ? (el?.querySelector?.('[data-testid="btn-claim-starter"]') || el)
+            : el;
+          try { focusTarget?.focus?.({preventScroll: true}); } catch { focusTarget?.focus?.(); }
           return;
         }
         if (m.targetScreen === 'armory') {
@@ -57516,7 +58214,11 @@ function renderMenu(ctx, root) {
     act(ctx, 'screen', {name: 'armory'});
   };
   if (!profile.starterClaimed) {
-    const starter = h(doc, 'section', {className: 'm-starter', 'data-testid': 'starter-pack-card'}, [
+    const starter = h(doc, 'section', {
+      className: 'm-starter',
+      'data-testid': 'starter-pack-card',
+      tabindex: '-1',
+    }, [
       h(doc, 'div', {className: 'm-starter-top'}, [
         catalogIcon(doc, 'gem_rare', 42),
         h(doc, 'div', {className: 'm-starter-copy'}, [
@@ -57525,13 +58227,18 @@ function renderMenu(ctx, root) {
         ]),
       ]),
     ]);
-    const claimBtn = btn(ctx, {testid: 'btn-claim-starter', label: tr(api, lang, 'claimStarterPack'), className: 'm-full-btn btn-emerald'});
+    const claimBtn = btn(ctx, {
+      testid: 'btn-claim-starter',
+      label: tr(api, lang, 'claimStarterPack'),
+      className: 'm-full-btn btn-emerald is-starter-beacon',
+    });
     claimBtn.addEventListener('click', () => {
-      const res = act(ctx, 'claimStarterPack');
+      const {res, deltaPower} = actWithPowerDelta(ctx, 'claimStarterPack');
       if (res?.ok) {
         local.justClaimedStarter = true;
         setFlash(ctx, 'ok', 'starterClaimed', undefined, {
-          ctaLabel: lang === 'zh' ? '开启 2 个免费宝箱 →' : 'Open 2 Free Crates →',
+          powerDelta: deltaPower,
+          ctaLabel: tr(api, lang, 'starterOpenCratesCta'),
           ctaTestid: 'btn-toast-open-crates',
           onCta: jumpToCrates,
         });
@@ -57544,15 +58251,15 @@ function renderMenu(ctx, root) {
       h(doc, 'div', {className: 'm-starter-jump-copy'}, [
         catalogIcon(doc, 'crate_ordinary', 34),
         h(doc, 'div', {}, [
-          h(doc, 'strong', {text: lang === 'zh' ? '2 把补给钥匙已到账！' : '2 Free Crate Keys Ready!'}),
-          h(doc, 'p', {className: 'muted', text: lang === 'zh' ? '立即开箱抽取高阶宝石与装备' : 'Open supply crates now for instant gems & gear'}),
+          h(doc, 'strong', {text: tr(api, lang, 'starterKeysReadyTitle')}),
+          h(doc, 'p', {className: 'muted', text: tr(api, lang, 'starterKeysReadyDesc')}),
         ]),
       ]),
     ]);
     const openCratesBtn = btn(ctx, {
       testid: 'btn-open-starter-crates',
       className: 'm-mini-btn btn-emerald',
-      label: lang === 'zh' ? '开启 2 个免费宝箱 →' : 'Open 2 Free Crates →',
+      label: tr(api, lang, 'starterOpenCratesCta'),
     });
     openCratesBtn.addEventListener('click', jumpToCrates);
     jumpCard.append(openCratesBtn);
@@ -57950,13 +58657,9 @@ function renderArmory(ctx, root) {
     className: `m-full-btn m-auto-equip-btn${hasAutoEquipHints ? ' btn-emerald' : ''}`,
   }, [navIcon(doc, 'armory', 15), h(doc, 'span', {text: tr(api, lang, 'autoEquipBtn')})]);
   autoEquipBtn.addEventListener('click', () => {
-    const prevPow = metaStats.combatPower;
-    const res = act(ctx, 'autoEquipBest');
+    const {res, deltaPower} = actWithPowerDelta(ctx, 'autoEquipBest');
     if (res?.ok) {
-      const nextPow = computeMetaStats(api?.getProfile?.() ?? profile).combatPower;
-      const delta = nextPow - prevPow;
-      const baseMsg = tr(api, lang, 'autoEquipDone', {gear: res.gearChanged || 0, gems: res.gemsChanged || 0});
-      setFlash(ctx, 'ok', delta > 0 ? `${baseMsg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : baseMsg);
+      setFlash(ctx, 'ok', 'autoEquipDone', {gear: res.gearChanged || 0, gems: res.gemsChanged || 0}, {powerDelta: deltaPower});
     }
   });
   stack.append(h(doc, 'div', {className: 'm-armory-actions'}, [autoEquipBtn]));
@@ -58016,12 +58719,9 @@ function renderArmory(ctx, root) {
       ]
   );
   reinfBtn.addEventListener('click', () => {
-    const prevPow = metaStats.combatPower;
-    const res = act(ctx, 'reinforceSlot', {slot});
+    const {res, deltaPower} = actWithPowerDelta(ctx, 'reinforceSlot', {slot});
     if (res?.ok) {
-      const delta = computeMetaStats(api?.getProfile?.() ?? profile).combatPower - prevPow;
-      const msg = tr(api, lang, 'reinforceSuccess', {lv: res.level});
-      setFlash(ctx, 'ok', delta > 0 ? `${msg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : msg);
+      setFlash(ctx, 'ok', 'reinforceSuccess', {lv: res.level}, {powerDelta: deltaPower});
     }
   });
 
@@ -58042,12 +58742,9 @@ function renderArmory(ctx, root) {
   );
   if (nextRar) {
     forgeBtn.addEventListener('click', () => {
-      const prevPow = metaStats.combatPower;
-      const res = act(ctx, 'forgeSlot', {slot});
+      const {res, deltaPower} = actWithPowerDelta(ctx, 'forgeSlot', {slot});
       if (res?.ok) {
-        const delta = computeMetaStats(api?.getProfile?.() ?? profile).combatPower - prevPow;
-        const msg = tr(api, lang, 'forgeSuccess', {rarity: tr(api, lang, `rarity.${res.newRarity}.gearName`)});
-        setFlash(ctx, 'ok', delta > 0 ? `${msg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : msg);
+        setFlash(ctx, 'ok', 'forgeSuccess', {rarity: tr(api, lang, `rarity.${res.newRarity}.gearName`)}, {powerDelta: deltaPower});
       }
     });
   }
@@ -58201,8 +58898,11 @@ function renderArmoryGemBag(ctx, host) {
       const eqBtn = btn(ctx, {testid: `btn-equip-gem-${gem.id}`, className: 'm-mini-btn btn-emerald', label: tr(api, lang, 'equip')});
       eqBtn.addEventListener('click', () => {
         const targetIdx = Math.max(0, findSmartGemSocket(profile, gem));
-        const res = act(ctx, 'equipGem', {slot: gem.slot, socketIdx: targetIdx, gemId: gem.id});
-        if (res?.ok) local.selectedGearSlot = gem.slot;
+        const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: gem.slot, socketIdx: targetIdx, gemId: gem.id});
+        if (res?.ok) {
+          local.selectedGearSlot = gem.slot;
+          setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(gem.affixId, gem.value, lang)}`, undefined, {powerDelta: deltaPower});
+        }
       });
       actions.append(eqBtn);
     }
@@ -58221,8 +58921,8 @@ function renderArmoryGemBag(ctx, host) {
         disabled: (cur.washSolvent || 0) < washCost,
       }, [currencyIcon(doc, 'washSolvent', 13), `${tr(api, lang, 'wash')} (${washCost})`]);
       wBtn.addEventListener('click', () => {
-        const res = act(ctx, 'washGem', {gemId: gem.id});
-        if (res?.ok) setFlash(ctx, 'ok', 'washSuccess');
+        const {res, deltaPower} = actWithPowerDelta(ctx, 'washGem', {gemId: gem.id});
+        if (res?.ok) setFlash(ctx, 'ok', 'washSuccess', undefined, {powerDelta: deltaPower});
       });
       actions.append(wBtn);
     }
@@ -58309,7 +59009,13 @@ function renderArmoryGearBag(ctx, host, gearById) {
     const actions = h(doc, 'div', {className: 'm-gem-actions'});
     if (!isEq) {
       const eqBtn = btn(ctx, {testid: `btn-equip-gear-${item.id}`, className: `m-mini-btn${isUpgrade ? ' btn-emerald' : ''}`, label: tr(api, lang, 'equip')});
-      eqBtn.addEventListener('click', () => { local.selectedGearSlot = item.slot; act(ctx, 'equipGear', {itemId: item.id}); });
+      eqBtn.addEventListener('click', () => {
+        const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: item.id});
+        if (res?.ok) {
+          local.selectedGearSlot = item.slot;
+          setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${item.tier} ${tr(api, lang, item.slot)}`, undefined, {powerDelta: deltaPower});
+        }
+      });
       actions.append(eqBtn);
     }
     const lockBtn = btn(ctx, {
@@ -58407,10 +59113,10 @@ function renderSupplyCrates(ctx, host) {
       if (!isEq) {
         eqBtn.addEventListener('click', () => {
           const targetIdx = Math.max(0, findSmartGemSocket(profile, g));
-          const res = act(ctx, 'equipGem', {slot: g.slot, socketIdx: targetIdx, gemId: g.id});
+          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: g.slot, socketIdx: targetIdx, gemId: g.id});
           if (res?.ok) {
             local.selectedGearSlot = g.slot;
-            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`);
+            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`, undefined, {powerDelta: deltaPower});
           }
         });
       }
@@ -58437,10 +59143,10 @@ function renderSupplyCrates(ctx, host) {
       });
       if (!isEq) {
         eqBtn.addEventListener('click', () => {
-          local.selectedGearSlot = eq.slot;
-          const res = act(ctx, 'equipGear', {itemId: eq.id});
+          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: eq.id});
           if (res?.ok) {
-            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${eq.tier} ${tr(api, lang, eq.slot)}`);
+            local.selectedGearSlot = eq.slot;
+            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${eq.tier} ${tr(api, lang, eq.slot)}`, undefined, {powerDelta: deltaPower});
           }
         });
       }
@@ -58721,12 +59427,9 @@ function renderSkills(ctx, root) {
     }, upChildren);
     if (unlocked && !maxed) {
       upBtn.addEventListener('click', () => {
-        const prevPow = metaStats.combatPower;
-        const res = act(ctx, 'upgradeSkill', {skillId: sid});
+        const {res, deltaPower} = actWithPowerDelta(ctx, 'upgradeSkill', {skillId: sid});
         if (res?.ok) {
-          const delta = computeMetaStats(api?.getProfile?.() ?? profile).combatPower - prevPow;
-          const msg = tr(api, lang, 'skillUpgraded', {name: loc(sk.name, lang), lv: res.level});
-          setFlash(ctx, 'ok', delta > 0 ? `${msg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : msg);
+          setFlash(ctx, 'ok', 'skillUpgraded', {name: loc(sk.name, lang), lv: res.level}, {powerDelta: deltaPower});
         }
       });
     }
@@ -58835,12 +59538,9 @@ function renderBastion(ctx, root) {
       ]);
   if (!maxed) {
     upBtn.addEventListener('click', () => {
-      const prevPow = metaStats.combatPower;
-      const res = act(ctx, 'upgradeBastion');
+      const {res, deltaPower} = actWithPowerDelta(ctx, 'upgradeBastion');
       if (res?.ok) {
-        const delta = computeMetaStats(api?.getProfile?.() ?? profile).combatPower - prevPow;
-        const msg = tr(api, lang, 'bastionUpgraded', {lv: res.level});
-        setFlash(ctx, 'ok', delta > 0 ? `${msg} (+${formatNum(delta, lang)} ${tr(api, lang, 'combatPower')})` : msg);
+        setFlash(ctx, 'ok', 'bastionUpgraded', {lv: res.level}, {powerDelta: deltaPower});
       }
     });
   }
@@ -59248,8 +59948,8 @@ function renderResults(ctx, root) {
           });
           if (!isEq) {
             eqBtn.addEventListener('click', () => {
-              const res = act(ctx, 'equipGear', {itemId: eq.id});
-              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${eq.tier} ${tr(api, lang, eq.slot)}`);
+              const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: eq.id});
+              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${eq.tier} ${tr(api, lang, eq.slot)}`, undefined, {powerDelta: deltaPower});
             });
           }
         }
@@ -59278,8 +59978,8 @@ function renderResults(ctx, root) {
           });
           if (!isEq && targetSock >= 0) {
             eqBtn.addEventListener('click', () => {
-              const res = act(ctx, 'equipGem', {slot: g.slot, socketIdx: targetSock, gemId: g.id});
-              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`);
+              const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: g.slot, socketIdx: targetSock, gemId: g.id});
+              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`, undefined, {powerDelta: deltaPower});
             });
           }
         }
@@ -59334,50 +60034,6 @@ function renderResults(ctx, root) {
       hero.append(h(doc, 'div', {className: 'm-settle-milestones', 'data-testid': 'settlement-milestones'}, msRows));
     }
   }
-
-  // Zero-Emoji Chunky 3D Action CTAs (positioned cleanly above Damage Chart for instant thumb reach!)
-  const actions = h(doc, 'div', {className: 'm-stack'});
-  if (isWin && nextId) {
-    const nextBtn = btn(ctx, {testid: 'btn-next-stage', label: tr(api, lang, 'nextStageBtn', {n: nextNum}), primary: true, className: 'm-cta-btn'});
-    nextBtn.addEventListener('click', () => {
-      local.stageNum = nextNum;
-      local.chapterIdx = getChapterForStage(nextNum).index;
-      act(ctx, 'start', {difficulty: 'normal', expedition: nextId});
-    });
-    actions.append(nextBtn);
-  } else if (!isWin) {
-    const upgBtn = btn(ctx, {testid: 'btn-results-upgrade', label: tr(api, lang, 'goUpgradeBtn'), primary: true, className: 'm-cta-btn'});
-    upgBtn.addEventListener('click', () => act(ctx, 'screen', {name: 'armory'}));
-    actions.append(upgBtn);
-  }
-
-  const upgradeTotal = badges.armory + badges.skills + badges.bastion;
-  const row2 = h(doc, 'div', {className: 'm-row-2'});
-  const retryBtn = btn(ctx, {testid: 'btn-replay', label: tr(api, lang, 'retryStage', {n: stageNum}), primary: isWin && !nextId});
-  retryBtn.addEventListener('click', () => act(ctx, 'restart'));
-  const lobbyBtn = btn(ctx, {testid: 'btn-results-menu', label: tr(api, lang, 'tabBattle')});
-  lobbyBtn.addEventListener('click', () => {
-    if (isWin && nextNum > 0) {
-      local.stageNum = nextNum;
-      local.chapterIdx = getChapterForStage(nextNum).index;
-    }
-    act(ctx, 'screen', {name: 'menu'});
-  });
-  row2.append(retryBtn, lobbyBtn);
-  actions.append(row2);
-
-  if (isWin && upgradeTotal > 0) {
-    const targetUpgradeScreen = badges.armory > 0 ? 'armory' : (badges.skills > 0 ? 'skills' : 'bastion');
-    const quickUpgBtn = btn(ctx, {
-      testid: 'btn-results-armory-quick',
-      className: 'm-full-btn m-results-quick-btn btn-emerald',
-      label: tr(api, lang, 'goArmoryQuick', {n: upgradeTotal}),
-    });
-    quickUpgBtn.addEventListener('click', () => act(ctx, 'screen', {name: targetUpgradeScreen}));
-    actions.append(quickUpgBtn);
-  }
-
-  hero.append(actions);
 
   // Skill Damage Breakdown (伤害统计) + DPS (dmg/s) + Combat Highlights
   const dmgMap = s?.skillDamage || run?.skillDamage || {};
@@ -59450,6 +60106,63 @@ function renderResults(ctx, root) {
   }
 
   stack.append(hero);
+
+  // Sticky Bottom Action Dock — zero-scroll immediate thumb reach above .bottom-nav on 360×640 & 390×844
+  const stickyBar = h(doc, 'div', {
+    className: `m-settle-sticky-bar${isWin ? ' is-victory' : ' is-defeat'}`,
+    'data-testid': 'settlement-sticky-bar',
+  });
+  if (isWin && nextId) {
+    const nextBtn = btn(ctx, {
+      testid: 'btn-next-stage',
+      label: tr(api, lang, 'nextStageBtn', {n: nextNum}),
+      primary: true,
+      className: 'm-cta-btn m-settle-primary-btn',
+    });
+    nextBtn.addEventListener('click', () => {
+      local.stageNum = nextNum;
+      local.chapterIdx = getChapterForStage(nextNum).index;
+      act(ctx, 'start', {difficulty: 'normal', expedition: nextId});
+    });
+    stickyBar.append(nextBtn);
+  } else if (!isWin) {
+    const upgBtn = btn(ctx, {
+      testid: 'btn-results-upgrade',
+      label: tr(api, lang, 'goUpgradeBtn'),
+      primary: true,
+      className: 'm-cta-btn m-settle-primary-btn',
+    });
+    upgBtn.addEventListener('click', () => act(ctx, 'screen', {name: 'armory'}));
+    stickyBar.append(upgBtn);
+  }
+
+  const upgradeTotal = badges.armory + badges.skills + badges.bastion;
+  const hasQuickUpgrade = isWin && upgradeTotal > 0;
+  const subRow = h(doc, 'div', {className: `m-settle-subrow${hasQuickUpgrade ? ' is-3col' : ''}`});
+  if (hasQuickUpgrade) {
+    const targetUpgradeScreen = badges.armory > 0 ? 'armory' : (badges.skills > 0 ? 'skills' : 'bastion');
+    const quickUpgBtn = btn(ctx, {
+      testid: 'btn-results-armory-quick',
+      className: 'm-results-quick-btn',
+      label: tr(api, lang, 'goArmoryQuick', {n: upgradeTotal}),
+    });
+    quickUpgBtn.addEventListener('click', () => act(ctx, 'screen', {name: targetUpgradeScreen}));
+    subRow.append(quickUpgBtn);
+  }
+  const retryBtn = btn(ctx, {testid: 'btn-replay', label: tr(api, lang, 'retryStage', {n: stageNum}), primary: isWin && !nextId});
+  retryBtn.addEventListener('click', () => act(ctx, 'restart'));
+  const lobbyBtn = btn(ctx, {testid: 'btn-results-menu', label: tr(api, lang, 'tabBattle')});
+  lobbyBtn.addEventListener('click', () => {
+    if (isWin && nextNum > 0) {
+      local.stageNum = nextNum;
+      local.chapterIdx = getChapterForStage(nextNum).index;
+    }
+    act(ctx, 'screen', {name: 'menu'});
+  });
+  subRow.append(retryBtn, lobbyBtn);
+  stickyBar.append(subRow);
+  stack.append(stickyBar);
+
   root.append(stack);
 }
 
@@ -59498,7 +60211,7 @@ function renderMetaPanel(container, screen, state, profile, api) {
   };
 
   const root = h(doc, 'div', {
-    className: `meta-page${safeProfile.settings?.reducedMotion ? ' is-reduced' : ''}`,
+    className: `meta-page${view === 'results' ? ' is-results' : ''}${safeProfile.settings?.reducedMotion ? ' is-reduced' : ''}`,
     lang: lang === 'zh' ? 'zh-CN' : 'en',
     'data-testid': 'meta-panel',
     'data-screen': view,
@@ -59506,25 +60219,16 @@ function renderMetaPanel(container, screen, state, profile, api) {
   });
 
   if (local.flash) {
+    const hasCta = Boolean(local.flash.ctaLabel && typeof local.flash.onCta === 'function');
     const toastChildren = [
       h(doc, 'span', {className: 'm-toast-text', text: local.flash.text}),
     ];
-    if (local.flash.ctaLabel && typeof local.flash.onCta === 'function') {
-      const ctaBtn = btn(ctx, {
-        testid: local.flash.ctaTestid || 'btn-toast-cta',
-        className: 'm-mini-btn m-toast-cta btn-emerald',
-        label: local.flash.ctaLabel,
-      });
-      const onCta = local.flash.onCta;
-      ctaBtn.addEventListener('click', () => {
-        local.flash = null;
-        if (local.flashTimer) {
-          try { clearTimeout(local.flashTimer); } catch { /* ignore */ }
-          local.flashTimer = null;
-        }
-        onCta();
-      });
-      toastChildren.push(ctaBtn);
+    if ((local.flash.powerDelta || 0) > 0) {
+      toastChildren.push(h(doc, 'span', {
+        className: 'm-toast-power-delta',
+        'data-testid': 'toast-power-delta',
+        text: tr(api, lang, 'powerDeltaBadge', {val: formatNum(local.flash.powerDelta, lang)}),
+      }));
     }
     const closeToastBtn = btn(ctx, {
       testid: 'btn-toast-close',
@@ -59541,12 +60245,39 @@ function renderMetaPanel(container, screen, state, profile, api) {
       ctx.rerender();
     });
     toastChildren.push(closeToastBtn);
+    if (hasCta) {
+      const ctaBtn = btn(ctx, {
+        testid: local.flash.ctaTestid || 'btn-toast-cta',
+        className: 'm-mini-btn m-toast-cta btn-emerald',
+        label: local.flash.ctaLabel,
+      });
+      const onCta = local.flash.onCta;
+      ctaBtn.addEventListener('click', () => {
+        local.flash = null;
+        if (local.flashTimer) {
+          try { clearTimeout(local.flashTimer); } catch { /* ignore */ }
+          local.flashTimer = null;
+        }
+        onCta();
+      });
+      toastChildren.push(ctaBtn);
+    }
+
+    let toastStyle;
+    try {
+      const topbarEl = doc.querySelector?.('.topbar');
+      const tbRect = topbarEl?.getBoundingClientRect?.();
+      if (tbRect && tbRect.height > 0 && tbRect.bottom > 0) {
+        toastStyle = `top:max(calc(var(--topbar-height, 54px) + 6px), ${Math.ceil(tbRect.bottom) + 6}px)`;
+      }
+    } catch { /* fallback to CSS top rule */ }
 
     root.append(h(doc, 'div', {
-      className: `m-flash m-toast-fixed is-${local.flash.kind || 'ok'}`,
+      className: `m-flash m-toast-fixed is-${local.flash.kind || 'ok'}${hasCta ? ' has-cta' : ''}`,
       role: 'status',
       'aria-live': 'polite',
       'data-testid': 'meta-flash',
+      style: toastStyle,
     }, toastChildren));
   }
 

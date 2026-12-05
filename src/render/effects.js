@@ -4504,9 +4504,15 @@ export function createEffects() {
   let decalsDrawnThisFrame = false;
   let salt = 1;
   let currentLang = 'en';
+  let overdriveTimer = 0;
+  let overdriveFlag = false;
 
   function setLanguage(lang) {
     currentLang = lang === 'zh' ? 'zh' : 'en';
+  }
+
+  function setOverdrive(active) {
+    overdriveFlag = Boolean(active);
   }
 
   function nextSeed(desc, index) {
@@ -5149,7 +5155,7 @@ export function createEffects() {
     }
   }
 
-  function spawnShot(desc) {
+  function spawnShot(desc, seed = 1) {
     const point = visualPoint(desc);
     if (!point) return;
     const palette = paletteFor(desc.element, desc.behavior);
@@ -5157,17 +5163,30 @@ export function createEffects() {
     const life = desc.crit ? 0.2 : 0.16;
     if (desc.delivery === 'pierce') {
       pushNeedle(point.x, point.y, aim.x, aim.y, desc.crit ? 16 : 13, palette, desc.crit, life);
-      return;
-    }
-    if (desc.delivery === 'splash') {
+    } else if (desc.delivery === 'splash') {
       pushBurst(point.x, point.y, 6, palette, life, desc.crit);
-      return;
-    }
-    if (desc.delivery === 'chain') {
+    } else if (desc.delivery === 'chain') {
       pushJump(aimedJump(point.x, point.y, aim.x, aim.y), palette, life, { x: point.x, y: point.y, crit: desc.crit });
-      return;
+    } else {
+      pushStreak(point.x, point.y, aim.x, aim.y, desc.crit ? 14 : 10, palette, desc.crit, life);
     }
-    pushStreak(point.x, point.y, aim.x, aim.y, desc.crit ? 14 : 10, palette, desc.crit, life);
+    // Rich-only golden-cyan optical spark trail bursts during Overdrive (strictly skipped on stub ctx!)
+    if (overdriveFlag || overdriveTimer > 0) {
+      const baseAng = Number.isFinite(desc.angle) ? desc.angle : Math.atan2(aim.y || -1, aim.x || 0);
+      const sparkCount = desc.isSplit ? 2 : 4;
+      for (let i = 0; i < sparkCount; i++) {
+        const spread = (rand01(seed + 311 + i * 23) - 0.5) * 0.44;
+        const spd = 115 + rand01(seed + 331 + i * 29) * 85;
+        const col = i === 0 ? '#ffffff' : (i % 2 === 1 ? '#4cf6ff' : '#ffe45c');
+        pushSpark(point.x, point.y, baseAng + spread, spd, col, 0.18 + rand01(seed + 353 + i * 19) * 0.10, i === 0 ? 1.7 : 2.1, 0, {
+          z: 22,
+          vz: 26 + rand01(seed + 373 + i * 17) * 34,
+          gz: 190,
+          bounce: 0.35,
+          richOnly: true,
+        });
+      }
+    }
   }
 
   function spawnHit(desc, seed) {
@@ -5223,6 +5242,19 @@ export function createEffects() {
         bounce: 0.56,
         richOnly: true,
       });
+    }
+    if (overdriveFlag || overdriveTimer > 0) {
+      for (let s = 0; s < 2; s++) {
+        const ang = rand01(seed + 419 + s * 37) * Math.PI * 2;
+        const spd = 72 + rand01(seed + 431 + s * 41) * 68;
+        pushSpark(point.x, point.y, ang, spd, s === 0 ? '#4cf6ff' : '#ffe45c', 0.24, 1.9, 0, {
+          z: 16,
+          vz: 54 + rand01(seed + 443 + s * 19) * 56,
+          gz: 240,
+          bounce: 0.45,
+          richOnly: true,
+        });
+      }
     }
     if (desc.behavior === 'ice' || desc.behavior === 'frost') {
       spawnFrostShards(point.x, point.y, desc.crit ? 4 : 2, seed + 151);
@@ -5722,6 +5754,8 @@ export function createEffects() {
   }
 
   function spawnOverdriveStart(desc, seed) {
+    const dur = Number.isFinite(desc.duration) && desc.duration > 0 ? desc.duration : 5;
+    overdriveTimer = Math.max(overdriveTimer, dur);
     const cx = desc.x != null ? desc.x : ARENA.width * 0.5;
     const fy = desc.y != null ? clamp(desc.y, 120, ARENA.fenceY) : ARENA.fenceY;
     // Huge cyan/gold shockwave sweeping up from ARENA.fenceY across the full boulevard!
@@ -6164,6 +6198,7 @@ export function createEffects() {
   function update(dt) {
     decalsDrawnThisFrame = false;
     if (!Number.isFinite(dt) || dt <= 0) return;
+    if (overdriveTimer > 0) overdriveTimer = Math.max(0, overdriveTimer - dt);
     if (particles.length + floaters.length + rings.length + decals.length + xpMotes.length + xpFlashes.length + telegraphs.length === 0) return;
     if (dt >= 1.25) {
       clear();
@@ -7481,7 +7516,9 @@ export function createEffects() {
     xpFlashes.length = 0;
     telegraphs.length = 0;
     decalsDrawnThisFrame = false;
+    overdriveTimer = 0;
+    overdriveFlag = false;
   }
 
-  return { ingest, update, draw, drawGroundDecals, clear, setLanguage };
+  return { ingest, update, draw, drawGroundDecals, clear, setLanguage, setOverdrive };
 }

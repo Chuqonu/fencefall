@@ -87,7 +87,7 @@ export function eraOfStage(s) {
   return 5;
 }
 
-const ERA_HP_MULTS = [1.0, 1.0, 1.15, 1.35, 1.80, 2.60];
+const ERA_HP_MULTS = [1.0, 1.0, 1.15, 1.35, 1.80, 2.05];
 
 export function eraHpMult(s) {
   return ERA_HP_MULTS[eraOfStage(s)];
@@ -110,7 +110,10 @@ export function walkerHp(s) {
 
 export function walkerDmg(s) {
   const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
-  return Math.round(12 * (1 + 0.14 * (n - 1)) * Math.pow(1.024, n - 1));
+  const expScale = n <= 150
+    ? Math.pow(1.024, n - 1)
+    : Math.pow(1.024, 149) * Math.pow(1.012, n - 150);
+  return Math.round(12 * (1 + 0.14 * (n - 1)) * expScale);
 }
 
 export function gearTier(s) {
@@ -330,6 +333,7 @@ const MILESTONE_OVERRIDES = Object.freeze({
     boss: 'boss_storm_vanguard',
     enemies: ['lizard', 'antenna', 'wasp'],
     en: 'Storm Bastion', zh: '风暴要塞',
+    bossHpBonus: 1.35,
     focusEn: 'Era 2 Finale: Immune Electric & Energy!', focusZh: '第二纪元终战：免疫电系与能量！',
   },
   52: { boss: 'boss_abyssal', enemies: ['burrower', 'basketball', 'shield'] },

@@ -506,6 +506,61 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
 }
+@keyframes ff-power-pop {
+  0% { transform: scale(0.62); opacity: 0; filter: brightness(1.85); }
+  62% { transform: scale(1.16); opacity: 1; filter: brightness(1.25); }
+  100% { transform: scale(1); opacity: 1; filter: brightness(1); }
+}
+@keyframes ff-starter-beacon {
+  0%, 100% {
+    box-shadow:
+      inset 0 1.5px 0 rgba(232, 255, 244, 0.85),
+      inset 0 -2px 0 rgba(6, 78, 44, 0.42),
+      0 3px 0 #064427,
+      0 0 16px rgba(46, 242, 150, 0.36),
+      0 0 24px rgba(255, 198, 76, 0.22);
+  }
+  50% {
+    box-shadow:
+      inset 0 1.5px 0 rgba(255, 254, 232, 0.96),
+      inset 0 -2px 0 rgba(6, 78, 44, 0.42),
+      0 3px 0 #064427,
+      0 0 26px rgba(46, 242, 150, 0.72),
+      0 0 38px rgba(255, 206, 86, 0.56);
+  }
+}
+@keyframes ff-spotlight-pulse {
+  0% {
+    box-shadow:
+      0 0 0 0 rgba(46, 242, 150, 0.9),
+      0 0 28px rgba(255, 196, 78, 0.75);
+    transform: scale(1);
+  }
+  28% {
+    box-shadow:
+      0 0 0 5px rgba(46, 242, 150, 0.55),
+      0 0 36px rgba(255, 196, 78, 0.92);
+    transform: scale(1.012);
+  }
+  55% {
+    box-shadow:
+      0 0 0 2px rgba(255, 214, 102, 0.85),
+      0 0 24px rgba(46, 242, 150, 0.65);
+    transform: scale(1);
+  }
+  78% {
+    box-shadow:
+      0 0 0 5px rgba(255, 214, 102, 0.38),
+      0 0 30px rgba(46, 242, 150, 0.52);
+    transform: scale(1.008);
+  }
+  100% {
+    box-shadow:
+      0 0 0 0 rgba(46, 242, 150, 0),
+      0 8px 20px rgba(0, 0, 0, 0.52);
+    transform: scale(1);
+  }
+}
 
 /* =========================================================================
    SHELL ARCHITECTURE — FRAMED VICE-CYBER TACTICAL CONSOLE
@@ -744,7 +799,13 @@ html.is-ios-standalone .topbar {
   overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
 }
 .menu-root.is-open { display: block; }
+.menu-root:has(.meta-page.is-results) {
+  bottom: var(--dock-height, 66px);
+  padding-bottom: 0;
+}
 .meta-page { width: min(500px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+.meta-page.is-results { min-height: 100%; }
+.meta-page.is-results > [data-testid="meta-results"] { flex: 1 0 auto; }
 .m-stack { display: flex; flex-direction: column; gap: 10px; }
 
 .m-card {
@@ -831,17 +892,19 @@ html.is-ios-standalone .topbar {
   background: linear-gradient(180deg, rgba(96, 40, 12, 0.96), rgba(54, 22, 8, 0.98)); color: #ffe4be;
   box-shadow: inset 0 1px 0 rgba(255, 228, 168, 0.28), 0 0 16px rgba(255, 179, 71, 0.24), 0 4px 14px rgba(0, 0, 0, 0.48);
 }
-/* Floating Top Toast visible at any scroll depth */
+/* Floating Top Toast visible at any scroll depth (iOS Standalone Dynamic Island + Topbar safe) */
 .m-toast-fixed {
   position: fixed;
   z-index: 70;
-  top: calc(var(--topbar-height, 54px) + 8px);
+  top: max(calc(var(--topbar-height, 54px) + 6px), calc(env(safe-area-inset-top, 0px) + 60px));
   left: 50%;
   transform: translateX(-50%);
   width: min(468px, calc(100% - 20px));
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  row-gap: 6px;
+  column-gap: 7px;
   padding: 8px 10px 8px 12px;
   border-radius: 12px 4px 12px 4px;
   box-shadow:
@@ -857,18 +920,42 @@ html.is-ios-standalone .topbar {
     0 12px 32px rgba(0, 0, 0, 0.78);
 }
 .m-toast-text {
-  flex: 1 1 auto;
+  flex: 1 1 130px;
   min-width: 0;
   font-size: 0.79rem;
   font-weight: 800;
   line-height: 1.3;
 }
-.m-toast-cta {
+.m-toast-power-delta {
   flex: 0 0 auto;
-  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.77rem;
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #081c10;
+  background: linear-gradient(135deg, #fff199 0%, #ffbe44 48%, #34f59d 100%);
+  border: 1.5px solid #fff8cc;
+  text-shadow: 0 1px 0 rgba(255, 254, 232, 0.65);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 240, 0.88),
+    0 0 14px rgba(255, 198, 76, 0.68),
+    0 0 22px rgba(46, 242, 150, 0.48),
+    0 2px 6px rgba(0, 0, 0, 0.45);
+  animation: ff-power-pop 340ms cubic-bezier(0.2, 0.94, 0.28, 1.18) both;
+}
+.m-toast-cta {
+  flex: 1 0 100%;
+  min-height: 32px;
   min-width: 0;
-  padding: 4px 10px;
-  font-size: 0.73rem;
+  padding: 4px 12px;
+  font-size: 0.75rem;
   white-space: nowrap;
 }
 .m-toast-close {
@@ -1145,6 +1232,30 @@ html.is-ios-standalone .topbar {
 .m-starter-top { display: flex; align-items: center; gap: 10px; }
 .m-starter-copy h3 { font-size: 0.9rem; color: #fff0be; }
 .m-starter-copy p { font-size: 0.74rem; color: #dceaf9; margin-top: 2px; }
+.is-starter-beacon {
+  position: relative;
+  overflow: hidden;
+  border-color: #d8ffba;
+  background:
+    linear-gradient(180deg, #98ffd0 0%, #2ef296 42%, #12b86a 76%, #d4961a 100%);
+  animation: ff-starter-beacon 2.4s ease-in-out infinite;
+}
+.is-starter-beacon::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, rgba(255, 252, 212, 0.72), transparent);
+  animation: ff-cta-sheen 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+.is-spotlight-pulse {
+  border-color: #34f59d !important;
+  box-shadow:
+    0 0 0 2.5px rgba(52, 245, 157, 0.85),
+    0 0 28px rgba(255, 196, 78, 0.68);
+  animation: ff-spotlight-pulse 1.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
 .m-starter-jump {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 8px 10px; border-radius: 11px 3px 11px 3px;
@@ -1995,10 +2106,69 @@ html.is-ios-standalone .topbar {
 }
 .m-loot-amt { font-size: 0.81rem; font-weight: 900; color: #fff8de; line-height: 1; font-variant-numeric: tabular-nums; }
 .m-loot-name { font-size: 0.6rem; font-weight: 800; color: var(--muted); line-height: 1; }
+/* Sticky Bottom Settlement Action Dock — zero-scroll immediate thumb reach above .bottom-nav */
+.m-settle-sticky-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 12;
+  margin-top: auto;
+  margin-left: -10px;
+  margin-right: -10px;
+  padding: 8px 10px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background:
+    var(--tex-scanlines),
+    linear-gradient(180deg, rgba(13, 22, 42, 0.97) 0%, rgba(6, 10, 22, 0.99) 100%);
+  border-top: 1.5px solid rgba(56, 242, 255, 0.5);
+  box-shadow:
+    inset 0 1px 0 rgba(196, 250, 255, 0.28),
+    0 -14px 28px rgba(4, 7, 16, 0.94);
+}
+.m-settle-sticky-bar.is-victory {
+  border-top-color: rgba(255, 179, 71, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 232, 162, 0.36),
+    0 -14px 28px rgba(4, 7, 16, 0.94);
+}
+.m-settle-sticky-bar.is-defeat {
+  border-top-color: rgba(255, 51, 102, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 180, 200, 0.28),
+    0 -14px 28px rgba(4, 7, 16, 0.94);
+}
+.m-settle-primary-btn {
+  min-height: 44px;
+  font-size: 0.96rem;
+}
+.m-settle-subrow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.m-settle-subrow.is-3col {
+  grid-template-columns: 1.12fr 1.24fr 0.82fr;
+  gap: 5px;
+}
+.m-settle-subrow .btn {
+  min-height: 36px;
+  min-width: 0;
+  padding: 5px 6px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.m-settle-subrow.is-3col .btn {
+  font-size: 0.72rem;
+  padding: 5px 4px;
+}
 .m-results-quick-btn {
-  width: 100%; min-height: 36px; font-size: 0.78rem; font-weight: 800;
-  border-color: rgba(56, 242, 255, 0.52); color: #cbfbff;
-  background: linear-gradient(180deg, rgba(16, 40, 68, 0.94), rgba(8, 18, 34, 0.98));
+  width: 100%; min-height: 36px; font-size: 0.74rem; font-weight: 900;
+  border-color: rgba(46, 242, 150, 0.76); color: #a4ffd6;
+  background: linear-gradient(180deg, rgba(14, 74, 52, 0.96), rgba(7, 36, 28, 0.98));
+  box-shadow: inset 0 1px 0 rgba(190, 255, 224, 0.28), 0 0 12px rgba(46, 242, 150, 0.24), 0 2px 0 #030710;
 }
 
 .m-dmg-chart {
@@ -3206,7 +3376,10 @@ html.is-ios-standalone .topbar {
 }
 .shell.is-reduced-motion *,
 .shell.is-reduced-motion *::before,
-.shell.is-reduced-motion *::after {
+.shell.is-reduced-motion *::after,
+.meta-page.is-reduced *,
+.meta-page.is-reduced *::before,
+.meta-page.is-reduced *::after {
   animation: none !important;
   transition: none !important;
 }

@@ -222,6 +222,20 @@ function rRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function chamferRect(ctx, x, y, w, h, cut = 2.6) {
+  const c = Math.max(0, Math.min(cut, w * 0.35, h * 0.45));
+  ctx.beginPath();
+  ctx.moveTo(x + c, y);
+  ctx.lineTo(x + w - c, y);
+  ctx.lineTo(x + w, y + c);
+  ctx.lineTo(x + w, y + h - c);
+  ctx.lineTo(x + w - c, y + h);
+  ctx.lineTo(x + c, y + h);
+  ctx.lineTo(x, y + h - c);
+  ctx.lineTo(x, y + c);
+  ctx.closePath();
+}
+
 function tracePoly(ctx, pts) {
   ctx.beginPath();
   for (let i = 0; i < pts.length; i += 1) {
@@ -387,7 +401,7 @@ function drawStaticDeckBase(ctx, lighting, stance) {
   ctx.fill();
 }
 
-function drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels, flash, recoil, stance, lang) {
+function drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels, flash, recoil, stance, lang, overdriveActive = false) {
   const hasGun = Boolean(gun && typeof gun === 'object');
   const maxMag = hasGun && Number.isFinite(gun.maxMag) && gun.maxMag > 0 ? gun.maxMag : 30;
   const mag = hasGun && Number.isFinite(gun.mag) ? clamp(gun.mag, 0, maxMag) : maxMag;
@@ -402,14 +416,19 @@ function drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels,
   const ry = 10.6;
   const cy = 0.2;
   const muzzlePower = Math.max(recoil * 0.9, flash * 0.85);
+  const odPulse = reduced ? 0.9 : 0.76 + 0.24 * Math.sin(time * 16.0);
 
   ctx.save();
 
   // 1a. Wet-steel specular reflection pool beneath Hero's stance + live muzzle bounce
   const reflPulse = reduced ? 0.86 : 0.78 + 0.22 * Math.sin(time * 2.5);
   stampGlow(ctx, -2.5, cy + 1.5, rx * 1.15, ry * 1.35, lighting.rimColor, 0.16 * reflPulse, 'lighter');
+  if (overdriveActive) {
+    stampGlow(ctx, -3.5, cy + 0.5, rx * 1.44, ry * 1.65, '#3ef4ff', 0.32 * odPulse, 'lighter');
+    stampGlow(ctx, 3.5, cy - 0.4, rx * 1.22, ry * 1.42, '#ffd84d', 0.28 * odPulse, 'lighter');
+  }
   if (muzzlePower > 0.06) {
-    stampGlow(ctx, 2.0, cy - 0.8, rx * 1.25, ry * 1.45, style.flash, 0.26 * muzzlePower, 'lighter');
+    stampGlow(ctx, 2.0, cy - 0.8, rx * 1.25, ry * 1.45, overdriveActive ? '#4ef6ff' : style.flash, 0.26 * muzzlePower, 'lighter');
   }
 
   // 1b. Cached 2× Retina static dial, 24 degree ticks, boot smears & contact AO!
@@ -418,16 +437,55 @@ function drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels,
     drawStaticDeckBase(octx, lighting, stance);
   });
 
-  // 4 crisp rotating tactical scanner arcs (single batched stroke!)
-  const holoSpin = reduced ? 0.35 : time * 0.48;
-  ctx.strokeStyle = rgba(totalLevels >= 6 ? style.accent : lighting.neonPrimary, totalLevels >= 4 ? 0.54 : 0.34);
-  ctx.lineWidth = 0.9;
+  // 4 crisp rotating tactical scanner arcs (accelerated hyper-cyan/gold overload arcs during Overdrive!)
+  const holoSpin = reduced ? 0.35 : time * (overdriveActive ? 1.85 : 0.48);
+  ctx.strokeStyle = overdriveActive
+    ? rgba('#46f6ff', 0.82 * odPulse)
+    : rgba(totalLevels >= 6 ? style.accent : lighting.neonPrimary, totalLevels >= 4 ? 0.54 : 0.34);
+  ctx.lineWidth = overdriveActive ? 1.25 : 0.9;
   for (let i = 0; i < 4; i += 1) {
     const a0 = holoSpin + (i * Math.PI) / 2 + 0.24;
-    const a1 = a0 + 0.38;
+    const a1 = a0 + (overdriveActive ? 0.52 : 0.38);
     ctx.beginPath();
     ctx.ellipse(0, cy, rx + 3.8, ry + 1.65, 0, a0, a1);
     ctx.stroke();
+  }
+
+  // Overdrive counter-rotating gold overload perimeter ring + crackling discharge arcs
+  if (overdriveActive) {
+    const goldSpin = reduced ? -0.4 : -time * 2.35;
+    ctx.strokeStyle = rgba('#ffd84d', 0.86 * odPulse);
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 4; i += 1) {
+      const a0 = goldSpin + (i * Math.PI) / 2 + 0.16;
+      const a1 = a0 + 0.44;
+      ctx.beginPath();
+      ctx.ellipse(0, cy, rx + 5.8, ry + 2.55, 0, a0, a1);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = rgba('#5cf8ff', 0.55 * odPulse);
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.ellipse(0, cy, rx - 2.4, ry - 1.0, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (!reduced) {
+      ctx.strokeStyle = rgba('#e6ffff', 0.88 * odPulse);
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      for (let k = 0; k < 4; k += 1) {
+        const baseA = time * 3.4 + (k * Math.PI) / 2;
+        const aMid = baseA + 0.19;
+        const aEnd = baseA + 0.38;
+        const jig = Math.sin(time * 42 + k * 2.1) * 2.1;
+        const rOutX = rx + 4.8;
+        const rOutY = ry + 2.1;
+        ctx.moveTo(Math.cos(baseA) * rOutX, cy + Math.sin(baseA) * rOutY);
+        ctx.lineTo(Math.cos(aMid) * (rOutX + jig), cy + Math.sin(aMid) * (rOutY + jig * 0.42));
+        ctx.lineTo(Math.cos(aEnd) * rOutX, cy + Math.sin(aEnd) * rOutY);
+      }
+      ctx.stroke();
+    }
   }
 
   // 1c. Ultra-crisp Diegetic Live Magazine / Reload Holographic Arc
@@ -442,18 +500,18 @@ function drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels,
     const end = start + Math.PI * 2 * ratio;
     const lowAmmo = !reloading && ratio <= 0.25;
     const pulse = reduced ? 0.92 : 0.78 + 0.22 * Math.sin(time * (reloading ? 10.5 : 7.0));
-    const arcColor = reloading ? '#5ceeff' : lowAmmo ? '#ff4a3e' : style.flash;
+    const arcColor = reloading ? '#5ceeff' : lowAmmo ? '#ff4a3e' : (overdriveActive ? '#4cf6ff' : style.flash);
 
     if (ratio > 0.01) {
-      ctx.strokeStyle = rgba(arcColor, 0.26 * pulse);
-      ctx.lineWidth = 3.0;
+      ctx.strokeStyle = rgba(arcColor, (overdriveActive ? 0.40 : 0.26) * pulse);
+      ctx.lineWidth = overdriveActive ? 3.5 : 3.0;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.ellipse(0, cy, rx, ry, 0, start, end);
       ctx.stroke();
 
-      ctx.strokeStyle = rgba(reloading ? '#c6fbff' : lowAmmo ? '#ff9080' : style.core, 0.94 * pulse);
-      ctx.lineWidth = reloading ? 1.5 : 1.3;
+      ctx.strokeStyle = rgba(reloading ? '#c6fbff' : lowAmmo ? '#ff9080' : (overdriveActive ? '#fff2a6' : style.core), 0.94 * pulse);
+      ctx.lineWidth = reloading ? 1.5 : (overdriveActive ? 1.55 : 1.3);
       ctx.beginPath();
       ctx.ellipse(0, cy, rx, ry, 0, start, end);
       ctx.stroke();
@@ -493,7 +551,7 @@ function drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels,
 
   if (totalLevels >= 4) {
     const auraA = reduced ? 0.24 : 0.16 + 0.10 * Math.sin(time * 4.0);
-    ctx.strokeStyle = rgba(style.accent, auraA);
+    ctx.strokeStyle = rgba(overdriveActive ? '#ffd84d' : style.accent, auraA);
     ctx.lineWidth = 0.85;
     ctx.beginPath();
     ctx.ellipse(0, cy, rx - 3.8, ry - 1.6, 0, 0, Math.PI * 2);
@@ -1474,7 +1532,7 @@ function renderStaticRailgun(ctx, element, style, lighting, weaponOpts, s) {
 }
 
 function drawCyberRailgunBody(ctx, weapon, element, style, lighting, time, reduced, weaponOpts) {
-  const { hasMulti, hasFire, hasFrost, hasArc, dmgAmp, totalLevels, eliteTrim, reloading } = weaponOpts;
+  const { hasMulti, hasFire, hasFrost, hasArc, dmgAmp, totalLevels, eliteTrim, reloading, overdriveActive } = weaponOpts;
   const { muzzleX, muzzleY, weaponAngle, sideFlip, recoil } = weapon;
   const s = sideFlip;
 
@@ -1490,9 +1548,9 @@ function drawCyberRailgunBody(ctx, weapon, element, style, lighting, time, reduc
 
   // 2. Lightweight live recoil/arc/reload weapon telemetry
   if (recoil > 0.12) {
-    ctx.fillStyle = rgba(style.flash, recoil * 0.82);
+    ctx.fillStyle = rgba(overdriveActive ? '#4cf6ff' : style.flash, recoil * 0.82);
     ctx.fillRect(-21.2, -1.45, 2.2, 0.65);
-    ctx.fillStyle = rgba(style.core, recoil * 0.85);
+    ctx.fillStyle = rgba(overdriveActive ? '#fff2a0' : style.core, recoil * 0.85);
     ctx.fillRect(-2.6, -1.6, 2.4, 3.2);
   }
   if (reloading) {
@@ -1509,6 +1567,51 @@ function drawCyberRailgunBody(ctx, weapon, element, style, lighting, time, reduc
     ctx.lineTo(-0.6, Math.sin(time * 62) * 1.0);
     ctx.lineTo(-2.6, barrelHalf + 1.0);
     ctx.stroke();
+  }
+
+  // 3. Overdrive electrified hyper-cyan/gold railgun coil overload shimmer (zero CanvasGradients!)
+  if (overdriveActive) {
+    const barrelHalf = hasMulti ? 2.55 : 2.1;
+    const odPulse = reduced ? 0.88 : 0.72 + 0.28 * Math.sin(time * 20);
+    stampGlow(ctx, -9.2, 0, 10.5, 4.8, '#42f6ff', 0.46 * odPulse, 'lighter');
+    stampGlow(ctx, -18.6, 0.4, 5.2, 3.4, '#ffd84d', 0.44 * odPulse, 'lighter');
+
+    // Overcharged receiver capacitor core + luminous accelerator rail strip
+    ctx.fillStyle = rgba('#5cf8ff', 0.90 * odPulse);
+    ctx.fillRect(-21.2, 0.05, 5.0, 1.35);
+    ctx.fillStyle = rgba('#ffe866', 0.92 * odPulse);
+    ctx.fillRect(-13.8, -0.52, 10.6, 1.04);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-13.0, -0.22, 9.6, 0.44);
+
+    if (!reduced) {
+      // Racing golden-white plasma surge pulse gliding down the accelerator coils
+      const phase = (time * 5.2) % 1;
+      const pulseX = -13.6 + phase * 10.2;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(pulseX, -0.85, 2.2, 1.7);
+
+      // Crackling electric cyan/gold micro-arcs hugging upper & lower railgun coils
+      const j1 = Math.sin(time * 56) * 0.95;
+      const j2 = Math.cos(time * 64 + 1.3) * 0.95;
+      ctx.strokeStyle = rgba('#58f8ff', 0.92 * odPulse);
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(-13.2, -barrelHalf - 0.5);
+      ctx.lineTo(-9.2, -barrelHalf - 1.55 + j1);
+      ctx.lineTo(-5.2, -barrelHalf - 0.85 - j2);
+      ctx.lineTo(-1.4, -barrelHalf - 0.55);
+      ctx.stroke();
+
+      ctx.strokeStyle = rgba('#ffe45c', 0.88 * odPulse);
+      ctx.lineWidth = 0.82;
+      ctx.beginPath();
+      ctx.moveTo(-13.2, barrelHalf + 0.5);
+      ctx.lineTo(-8.8, barrelHalf + 1.55 - j2);
+      ctx.lineTo(-4.8, barrelHalf + 0.85 + j1);
+      ctx.lineTo(-1.4, barrelHalf + 0.55);
+      ctx.stroke();
+    }
   }
 
   ctx.restore();
@@ -1579,8 +1682,8 @@ function drawEjectedShellsAndSmoke(ctx, weapon, recoil, flash, style, time, redu
   ctx.restore();
 }
 
-function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time, reduced) {
-  const intensity = Math.max(recoil, flash * 0.88);
+function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time, reduced, overdriveActive = false) {
+  const intensity = Math.min(1, Math.max(recoil, flash * 0.88) * (overdriveActive ? 1.12 : 1));
   if (intensity < 0.12) return;
 
   const { muzzleX, muzzleY, weaponAngle } = weapon;
@@ -1592,13 +1695,13 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
 
   // 1. Forward-projected optical bloom (`getGlowSprite` — shifted cleanly forward along barrel
   //    so flash jets ABOVE the parapet lip & NEVER obscures the Hero's helmet or Wall strip!)
-  stampGlow(ctx, 4.6, 0, radius * 1.85, radius * 1.65, style.flash, 0.56 * intensity, 'lighter');
-  stampGlow(ctx, 2.8, 0, radius * 0.95, radius * 0.95, style.core, 0.76 * intensity, 'lighter');
-  stampGlow(ctx, 2.2, 0, radius * 0.38, radius * 2.20, style.flash, 0.40 * intensity, 'lighter');
+  stampGlow(ctx, 4.6, 0, radius * 1.85, radius * 1.65, overdriveActive ? '#46f6ff' : style.flash, 0.56 * intensity, 'lighter');
+  stampGlow(ctx, 2.8, 0, radius * 0.95, radius * 0.95, overdriveActive ? '#fff4a8' : style.core, 0.76 * intensity, 'lighter');
+  stampGlow(ctx, 2.2, 0, radius * 0.38, radius * 2.20, overdriveActive ? '#ffd84d' : style.flash, 0.40 * intensity, 'lighter');
 
   // 2. Twin angled supersonic muzzle-brake side gas jets (gradient-free layered plasma!)
-  const ventLen = radius * 0.96;
-  ctx.fillStyle = rgba(style.flash, 0.72 * intensity);
+  const ventLen = radius * (overdriveActive ? 1.08 : 0.96);
+  ctx.fillStyle = rgba(overdriveActive ? '#4cf6ff' : style.flash, 0.72 * intensity);
   for (const side of [-1, 1]) {
     tracePoly(ctx, [
       [-1.8, side * 1.0],
@@ -1610,8 +1713,8 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
   }
 
   // 3. Forward supersonic plasma / shock-cone lance (gradient-free layered plasma!)
-  const coneLen = radius * 1.85;
-  ctx.fillStyle = rgba(style.flash, 0.76 * intensity);
+  const coneLen = radius * (overdriveActive ? 2.08 : 1.85);
+  ctx.fillStyle = rgba(overdriveActive ? '#48f6ff' : style.flash, 0.76 * intensity);
   ctx.beginPath();
   ctx.moveTo(0, -radius * 0.24);
   ctx.quadraticCurveTo(coneLen * 0.42, -radius * 0.34, coneLen, 0);
@@ -1619,7 +1722,7 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = rgba(style.core, 0.92 * intensity);
+  ctx.fillStyle = rgba(overdriveActive ? '#ffe868' : style.core, 0.92 * intensity);
   ctx.beginPath();
   ctx.moveTo(0, -radius * 0.14);
   ctx.quadraticCurveTo(coneLen * 0.36, -radius * 0.20, coneLen * 0.74, 0);
@@ -1628,9 +1731,9 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
   ctx.fill();
 
   // 4. Elemental signature flare
-  if (element === 'electric') {
+  if (element === 'electric' || overdriveActive) {
     const jag = reduced ? 0 : Math.sin(time * 90) * 1.2;
-    ctx.strokeStyle = '#ffe954';
+    ctx.strokeStyle = overdriveActive ? '#ffe85c' : '#ffe954';
     ctx.lineWidth = 1.05;
     for (const k of [-1, 0, 1]) {
       ctx.beginPath();
@@ -1671,7 +1774,7 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
 
   // 6. High-velocity streaming spark streaks
   if (!reduced) {
-    ctx.strokeStyle = rgba(style.core, 0.86 * intensity);
+    ctx.strokeStyle = rgba(overdriveActive ? '#68f8ff' : style.core, 0.86 * intensity);
     ctx.lineWidth = 0.82;
     ctx.lineCap = 'round';
     const phase = (time * 24) % 1;
@@ -1752,6 +1855,7 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
   const aimAngle = Number.isFinite(opts.aimAngle) ? opts.aimAngle : -Math.PI / 2;
   const reduced = Boolean(opts.reducedMotion);
   const lang = opts.lang === 'zh' ? 'zh' : 'en';
+  const overdriveActive = Boolean(opts.overdriveActive);
   const gun = opts.gun && typeof opts.gun === 'object' ? opts.gun : null;
   const mods = gun?.mods && typeof gun.mods === 'object' ? gun.mods : {};
   const upg = (opts.upgrades && typeof opts.upgrades === 'object') ? opts.upgrades : (unit.upgrades || {});
@@ -1867,8 +1971,8 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
   ctx.translate(x, y);
   ctx.scale(scale, scale);
 
-  // Pass 1: Sleek Holographic Deck Ring, Live Magazine/Reload Arc (localized ZH/EN!) & Cached Contact AO
-  drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels, flash, recoil, stance, lang);
+  // Pass 1: Sleek Holographic Deck Ring, Live Magazine/Reload Arc (localized ZH/EN!), Overdrive Overload & Cached Contact AO
+  drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels, flash, recoil, stance, lang, overdriveActive);
 
   // Pass 2: Left Support Arm reaching forward across torso to grip rifle handguard
   drawArticulatedArm(ctx, leftShoulderX, leftShoulderY, leftElbowX, leftElbowY, foreHandX, foreHandY, lighting, style, eliteTrim, true);
@@ -1882,9 +1986,9 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
   // Pass 5: 2× Cached Tailored Armored Trenchcoat Upper Back (with recoil lean!) & Sandevistan Cyber-Spine
   drawMercenaryTorso(ctx, stance, aimCos, style, lighting, time, reduced, eliteTrim);
 
-  // Pass 6: 2× Cached Extended Heavy Cyber-Railgun (clears parapet lip cleanly!)
+  // Pass 6: 2× Cached Extended Heavy Cyber-Railgun (clears parapet lip cleanly!) + Overdrive Coil Overload
   drawCyberRailgunBody(ctx, weapon, element, style, lighting, time, reduced, {
-    hasMulti, hasFire, hasFrost, hasArc, dmgAmp, totalLevels, eliteTrim, reloading,
+    hasMulti, hasFire, hasFrost, hasArc, dmgAmp, totalLevels, eliteTrim, reloading, overdriveActive,
   });
 
   // Pass 7: Right Firing Arm & Gloved Hand actively gripping pistol grip / bracing buttstock
@@ -1899,7 +2003,7 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
 
   // Pass 10: Tumbling Glowing Shell Casings, Rising Gunsmoke Wisps & Forward-Clear Optical Muzzle Flash
   drawEjectedShellsAndSmoke(ctx, weapon, recoil, flash, style, time, reduced);
-  drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time, reduced);
+  drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time, reduced, overdriveActive);
 
   // Pass 11: Live Colored Muzzle Rim-Bounce Light across Helmet, Pauldrons & Wet Trenchcoat
   drawMuzzleBounceLight(ctx, stance, weapon, recoil, flash, style);
@@ -1910,9 +2014,12 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
 // =========================================================================
 // 6. UPGRADED 3D DESCENDING OPTICAL LASER DESIGNATOR & WET-STREET RETICLE
 // =========================================================================
-export function drawManualAim(ctx, originX, originY, manualAim, element = 'physical', time = 0, reduced = false) {
+export function drawManualAim(ctx, originX, originY, manualAim, element = 'physical', time = 0, reduced = false, opts = {}) {
   if (!ctx || !manualAim || manualAim.active !== true) return;
   if (!Number.isFinite(originX) || !Number.isFinite(originY)) return;
+
+  const locked = Boolean(opts?.locked ?? manualAim.locked);
+  const lang = (opts?.lang ?? manualAim.lang) === 'zh' ? 'zh' : 'en';
 
   const rich = isRichCtx(ctx);
   let tx = manualAim.sx;
@@ -1942,7 +2049,7 @@ export function drawManualAim(ctx, originX, originY, manualAim, element = 'physi
 
   if (!rich) {
     ctx.save?.();
-    ctx.fillStyle = style.laser;
+    ctx.fillStyle = locked ? '#ff3858' : style.laser;
     ctx.fillRect?.(Math.round(tx - 4), Math.round(ty - 4), 8, 8);
     ctx.restore?.();
     return;
@@ -1951,15 +2058,17 @@ export function drawManualAim(ctx, originX, originY, manualAim, element = 'physi
   const targetScale = Number.isFinite(scale) && scale > 0 ? clamp(scale, 0.35, 1.35) : 1;
   const targetDepth = Number.isFinite(depth) ? clamp(depth, 0, 1) : 0.72;
   const squash = 0.38 + 0.20 * targetDepth;
-  const pulse = reduced ? 1 : 1 + Math.sin(time * 7.8) * 0.05;
+  const pulse = reduced ? 1 : (locked ? (0.93 + Math.sin(time * 14.0) * 0.08) : (1 + Math.sin(time * 7.8) * 0.05));
   const spin = reduced ? 0.2 : time * 1.35;
-  const rx = 16.5 * targetScale * pulse;
+  const rx = (locked ? 13.8 : 16.5) * targetScale * pulse;
   const ry = rx * squash;
 
   const dx = tx - originX;
   const dy = ty - originY;
   const dist = Math.hypot(dx, dy);
   const atten = clamp(0.68 + 0.32 * targetDepth, 0.65, 1.0);
+  const beamOuterCol = locked ? '#ff385a' : style.laser;
+  const beamCoreCol = locked ? '#ffe668' : style.core;
 
   ctx.save();
 
@@ -1967,10 +2076,10 @@ export function drawManualAim(ctx, originX, originY, manualAim, element = 'physi
   if (dist > 4) {
     const nx = -dy / dist;
     const ny = dx / dist;
-    const wStart = 1.0;
-    const wEnd = 3.5 * targetScale;
+    const wStart = locked ? 1.15 : 1.0;
+    const wEnd = (locked ? 3.8 : 3.5) * targetScale;
 
-    ctx.fillStyle = rgba(style.laser, 0.16 * atten);
+    ctx.fillStyle = rgba(beamOuterCol, (locked ? 0.22 : 0.16) * atten);
     tracePoly(ctx, [
       [originX + nx * wStart, originY + ny * wStart],
       [originX - nx * wStart, originY - ny * wStart],
@@ -1980,108 +2089,155 @@ export function drawManualAim(ctx, originX, originY, manualAim, element = 'physi
     ctx.fill();
 
     ctx.lineCap = 'round';
-    ctx.strokeStyle = rgba(style.laser, 0.70 * atten);
-    ctx.lineWidth = 2.0 * Math.max(0.7, targetScale);
+    ctx.strokeStyle = rgba(beamOuterCol, (locked ? 0.84 : 0.70) * atten);
+    ctx.lineWidth = (locked ? 2.25 : 2.0) * Math.max(0.7, targetScale);
     ctx.beginPath();
     ctx.moveTo(originX, originY);
     ctx.lineTo(tx, ty);
     ctx.stroke();
 
-    ctx.strokeStyle = rgba(style.core, 0.88 * atten);
-    ctx.lineWidth = 0.85;
+    ctx.strokeStyle = rgba(beamCoreCol, (locked ? 0.94 : 0.88) * atten);
+    ctx.lineWidth = locked ? 1.0 : 0.85;
     ctx.stroke();
 
     if (!reduced) {
-      // 3 crisp optical data-pulses racing down laser beam (batched single stroke!)
-      ctx.strokeStyle = rgba('#ffffff', 0.76 * atten);
-      ctx.lineWidth = 1.35;
+      // Crisp optical data-pulses racing down laser beam (faster when locked!)
+      ctx.strokeStyle = rgba('#ffffff', (locked ? 0.90 : 0.76) * atten);
+      ctx.lineWidth = locked ? 1.5 : 1.35;
       ctx.beginPath();
+      const speed = locked ? 2.25 : 1.45;
       for (let i = 0; i < 3; i += 1) {
-        const t = (time * 1.45 + i / 3) % 1;
-        const t2 = Math.min(1, t + 0.055);
+        const t = (time * speed + i / 3) % 1;
+        const t2 = Math.min(1, t + 0.06);
         ctx.moveTo(originX + dx * t, originY + dy * t);
         ctx.lineTo(originX + dx * t2, originY + dy * t2);
       }
       ctx.stroke();
     }
 
-    stampGlow(ctx, originX, originY, 4.8, 4.8, style.laser, 0.74, 'lighter');
+    stampGlow(ctx, originX, originY, 4.8, 4.8, beamOuterCol, 0.78, 'lighter');
   }
 
-  // 2. Fast Cached Wet-Asphalt Specular Glint beneath reticle (replaces expensive drawWetStreak!)
-  stampGlow(ctx, tx, ty + ry * 0.65, Math.max(5.5, rx * 0.56), Math.max(10, 20 * targetScale), style.laser, 0.36 * atten, 'lighter');
-  stampGlow(ctx, tx, ty, rx * 1.38, ry * 1.42, style.laser, 0.44 * atten, 'lighter');
+  // 2. Fast Cached Wet-Asphalt Specular Glint beneath reticle (zero per-frame gradients!)
+  stampGlow(ctx, tx, ty + ry * 0.65, Math.max(5.5, rx * 0.58), Math.max(10, 20 * targetScale), beamOuterCol, (locked ? 0.44 : 0.36) * atten, 'lighter');
+  stampGlow(ctx, tx, ty, rx * 1.45, ry * 1.48, beamOuterCol, (locked ? 0.56 : 0.44) * atten, 'lighter');
+  if (locked) {
+    stampGlow(ctx, tx, ty, rx * 0.95, ry * 0.95, '#ffd84d', 0.42 * atten, 'lighter');
+  }
 
-  // 3. Razor-Sharp Foreshortened 3D Holographic Lock-On Reticle on Street Plane
+  // 3. Razor-Sharp Foreshortened 3D Holographic Ground Reticle
   ctx.save();
   ctx.translate(tx, ty);
   ctx.scale(1, squash);
 
-  ctx.save();
-  ctx.rotate(spin);
-  ctx.strokeStyle = rgba(style.laser, 0.92 * atten);
-  ctx.lineWidth = 1.35 / Math.max(0.62, Math.sqrt(squash));
-  for (let i = 0; i < 4; i += 1) {
-    const a0 = (i * Math.PI) / 2 + 0.28;
-    const a1 = a0 + Math.PI / 2 - 0.56;
+  if (locked) {
+    // TIGHT PULSING CRIMSON / GOLD DIAMOND CRIT LOCK-ON!
+    const dOuter = rx * 1.12;
+    const dInner = rx * 0.66;
+    const lockLw = 1.85 / Math.max(0.62, Math.sqrt(squash));
+
+    // Translucent crimson lock-zone fill for unmistakable figure-ground pop
+    ctx.fillStyle = `rgba(255, 42, 76, ${(0.16 * atten).toFixed(3)})`;
+    tracePoly(ctx, [
+      [0, -dOuter],
+      [dOuter, 0],
+      [0, dOuter],
+      [-dOuter, 0],
+    ]);
+    ctx.fill();
+
+    // Bold crimson outer lock diamond
+    ctx.strokeStyle = rgba('#ff3458', 0.96 * atten);
+    ctx.lineWidth = lockLw;
+    ctx.stroke();
+
+    // Inner razor gold diamond
+    ctx.strokeStyle = rgba('#ffd84d', 0.96 * atten);
+    ctx.lineWidth = Math.max(1.15, lockLw * 0.72);
+    tracePoly(ctx, [
+      [0, -dInner],
+      [dInner, 0],
+      [0, dInner],
+      [-dInner, 0],
+    ]);
+    ctx.stroke();
+
+    // 4 sharp inward-converging cardinal crit ticks (gold + hot white tips)
+    ctx.strokeStyle = rgba('#fff6c8', 0.96 * atten);
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
-    ctx.arc(0, 0, rx, a0, a1);
+    for (const [cx, cy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      ctx.moveTo(cx * (dOuter * 1.24), cy * (dOuter * 1.24));
+      ctx.lineTo(cx * (dInner * 0.52), cy * (dInner * 0.52));
+    }
+    ctx.stroke();
+  } else {
+    ctx.save();
+    ctx.rotate(spin);
+    ctx.strokeStyle = rgba(style.laser, 0.92 * atten);
+    ctx.lineWidth = 1.35 / Math.max(0.62, Math.sqrt(squash));
+    for (let i = 0; i < 4; i += 1) {
+      const a0 = (i * Math.PI) / 2 + 0.28;
+      const a1 = a0 + Math.PI / 2 - 0.56;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, a0, a1);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = rgba(style.core, 0.52 * atten);
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    for (let i = 0; i < 16; i += 1) {
+      const a = (i * Math.PI * 2) / 16;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const r0 = rx * ((i % 4) === 0 ? 0.82 : 0.90);
+      const r1 = rx * ((i % 4) === 0 ? 1.18 : 1.06);
+      ctx.moveTo(ca * r0, sa * r0);
+      ctx.lineTo(ca * r1, sa * r1);
+    }
+    ctx.stroke();
+
+    ctx.save();
+    ctx.rotate(-spin * 1.5);
+    ctx.strokeStyle = rgba(style.core, 0.76 * atten);
+    ctx.lineWidth = 0.85;
+    ctx.setLineDash?.([3.2 * targetScale, 3.2 * targetScale]);
+    ctx.beginPath();
+    ctx.arc(0, 0, rx * 0.58, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash?.([]);
+    ctx.restore();
+
+    ctx.strokeStyle = rgba('#ffffff', 0.88 * atten);
+    ctx.lineWidth = 0.95;
+    ctx.beginPath();
+    for (const [cx, cy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      ctx.moveTo(cx * (rx * 0.28), cy * (rx * 0.28));
+      ctx.lineTo(cx * (rx * 0.72), cy * (rx * 0.72));
+    }
     ctx.stroke();
   }
   ctx.restore();
 
-  ctx.strokeStyle = rgba(style.core, 0.52 * atten);
-  ctx.lineWidth = 0.75;
-  ctx.beginPath();
-  for (let i = 0; i < 16; i += 1) {
-    const a = (i * Math.PI * 2) / 16;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    const r0 = rx * ((i % 4) === 0 ? 0.82 : 0.90);
-    const r1 = rx * ((i % 4) === 0 ? 1.18 : 1.06);
-    ctx.moveTo(ca * r0, sa * r0);
-    ctx.lineTo(ca * r1, sa * r1);
-  }
-  ctx.stroke();
-
-  ctx.save();
-  ctx.rotate(-spin * 1.5);
-  ctx.strokeStyle = rgba(style.core, 0.76 * atten);
-  ctx.lineWidth = 0.85;
-  ctx.setLineDash?.([3.2 * targetScale, 3.2 * targetScale]);
-  ctx.beginPath();
-  ctx.arc(0, 0, rx * 0.58, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash?.([]);
-  ctx.restore();
-
-  ctx.strokeStyle = rgba('#ffffff', 0.88 * atten);
-  ctx.lineWidth = 0.95;
-  ctx.beginPath();
-  for (const [cx, cy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    ctx.moveTo(cx * (rx * 0.28), cy * (rx * 0.28));
-    ctx.lineTo(cx * (rx * 0.72), cy * (rx * 0.72));
-  }
-  ctx.stroke();
-  ctx.restore();
-
   // 4. Sleek 3D Vertical Holographic Lock Brackets & Rangefinder Telemetry Pin
-  const hoverH = 10.5 * targetScale;
-  const brkW = 4.2 * targetScale;
-  const brkH = 3.6 * targetScale;
-  const bx = rx * 0.92;
+  const hoverH = (locked ? 12.2 : 10.5) * targetScale;
+  const brkW = (locked ? 4.8 : 4.2) * targetScale;
+  const brkH = (locked ? 4.0 : 3.6) * targetScale;
+  const bx = rx * (locked ? 1.02 : 0.92);
   const byTop = ty - hoverH - ry * 0.30;
   const byBot = ty + ry * 0.42;
 
-  ctx.strokeStyle = rgba(style.core, 0.62 * atten);
-  ctx.lineWidth = 0.8;
+  ctx.strokeStyle = rgba(locked ? '#ffd84d' : style.core, (locked ? 0.78 : 0.62) * atten);
+  ctx.lineWidth = 0.85;
   ctx.beginPath();
   ctx.moveTo(tx, ty);
   ctx.lineTo(tx, ty - hoverH * 1.25);
   ctx.stroke();
 
-  ctx.strokeStyle = rgba(style.core, 0.90 * atten);
-  ctx.lineWidth = 1.1 * Math.max(0.75, targetScale);
+  ctx.strokeStyle = rgba(locked ? '#ffd84d' : style.core, 0.94 * atten);
+  ctx.lineWidth = (locked ? 1.35 : 1.1) * Math.max(0.75, targetScale);
   ctx.lineCap = 'square';
   ctx.beginPath();
   ctx.moveTo(tx - bx, byTop + brkH); ctx.lineTo(tx - bx, byTop); ctx.lineTo(tx - bx + brkW, byTop);
@@ -2090,11 +2246,50 @@ export function drawManualAim(ctx, originX, originY, manualAim, element = 'physi
   ctx.moveTo(tx + bx - brkW, byBot); ctx.lineTo(tx + bx, byBot); ctx.lineTo(tx + bx, byBot - brkH * 0.75);
   ctx.stroke();
 
+  // 4b. Razor-Sharp `+15% CRIT` / `+15% 暴击` Tactical Lock Micro-Tag above locked reticle!
+  if (locked && typeof ctx.fillText === 'function') {
+    const tagText = lang === 'zh' ? '+15% 暴击' : '+15% CRIT';
+    ctx.font = '900 8.5px system-ui, -apple-system, sans-serif';
+    const tw = typeof ctx.measureText === 'function' ? ctx.measureText(tagText).width : (lang === 'zh' ? 44 : 46);
+    const pillW = Math.max(50, tw + 12);
+    const pillH = 14;
+    const pillX = clamp(tx - pillW * 0.5, 6, 360 - pillW - 6);
+    const pillY = clamp(byTop - pillH - 4.5, 58, 488);
+
+    chamferRect(ctx, pillX, pillY, pillW, pillH, 3.0);
+    ctx.fillStyle = 'rgba(14, 5, 14, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = rgba('#ff3a5c', 0.96);
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // Crisp gold upper specular rail + left crimson lock pip
+    ctx.fillStyle = '#ffd84d';
+    ctx.fillRect(pillX + 4, pillY + 0.8, pillW - 8, 1.1);
+    ctx.fillStyle = '#ff3a5c';
+    ctx.fillRect(pillX + 2.2, pillY + 2.8, 2.0, pillH - 5.6);
+
+    // Subtle pointer chevron linking badge down to lock brackets
+    const ptrX = clamp(tx, pillX + 6, pillX + pillW - 6);
+    ctx.fillStyle = '#ffd84d';
+    ctx.beginPath();
+    ctx.moveTo(ptrX - 2.6, pillY + pillH);
+    ctx.lineTo(ptrX + 2.6, pillY + pillH);
+    ctx.lineTo(ptrX, pillY + pillH + 3.0);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffe86e';
+    ctx.fillText(tagText, pillX + pillW * 0.5 + 0.8, pillY + pillH * 0.54);
+  }
+
   // 5. Incandescent Optical Laser Impact Hotspot on Wet Street
-  stampGlow(ctx, tx, ty, 6.2 * targetScale, 3.6 * targetScale, style.core, 0.85 * atten, 'lighter');
+  stampGlow(ctx, tx, ty, (locked ? 7.4 : 6.2) * targetScale, (locked ? 4.2 : 3.6) * targetScale, beamCoreCol, 0.90 * atten, 'lighter');
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.ellipse(tx, ty, 1.5 * targetScale, 1.5 * targetScale * squash, 0, 0, Math.PI * 2);
+  ctx.ellipse(tx, ty, (locked ? 1.8 : 1.5) * targetScale, (locked ? 1.8 : 1.5) * targetScale * squash, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();

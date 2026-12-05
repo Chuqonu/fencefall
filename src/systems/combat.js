@@ -1291,9 +1291,13 @@ function handleGunBulletHit(state, proj, enemy, hitX, hitY) {
     }
   }
 
-  // Explosive Rounds / Split Blast
+  // Explosive Rounds / Split Blast (immune bullets that deal 0 damage cannot bypass elemental immunity via physical blast)
   if (proj.explosive) {
-    triggerGunExplosion(state, proj, enemy, hitX, hitY);
+    const hitDef = ENEMIES[enemy.kind] || ENEMIES.walker;
+    const primaryElemImmune = resolveElementResist(hitDef, proj.damageType || 'physical', true, false) <= 0;
+    if (dealt > 0 || !primaryElemImmune) {
+      triggerGunExplosion(state, proj, enemy, hitX, hitY);
+    }
   }
 
   // Primary Split Bullets (2 or 4)
