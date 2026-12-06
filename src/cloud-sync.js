@@ -18,9 +18,8 @@
  */
 import {normalizeCode} from './account.js';
 
-// Optional: set your deployed Cloudflare Worker URL here (e.g. 'https://fencefall-sync.your-subdomain.workers.dev')
-// so players never have to type the endpoint manually.
-export const DEFAULT_CF_WORKER_URL = '';
+// Deployed Cloudflare Workers + KV backend for zero-config multi-device sync.
+export const DEFAULT_CF_WORKER_URL = 'https://fencefall-sync.chuqonu.workers.dev';
 
 export const CLOUD_PROVIDER_KEY = 'fencefall.v1.cloud.provider';
 export const CF_ENDPOINT_KEY = 'fencefall.v1.cloud.cf.endpoint';

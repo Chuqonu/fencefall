@@ -5520,9 +5520,8 @@ const normalizeCode = __ff_m0["normalizeCode"];
  */
 
 
-// Optional: set your deployed Cloudflare Worker URL here (e.g. 'https://fencefall-sync.your-subdomain.workers.dev')
-// so players never have to type the endpoint manually.
-const DEFAULT_CF_WORKER_URL = '';
+// Deployed Cloudflare Workers + KV backend for zero-config multi-device sync.
+const DEFAULT_CF_WORKER_URL = 'https://fencefall-sync.chuqonu.workers.dev';
 __ff_exports["DEFAULT_CF_WORKER_URL"] = DEFAULT_CF_WORKER_URL;
 
 
@@ -12693,7 +12692,7 @@ const ROWS = [
   ['cfTab', 'Cloudflare KV (Fast)', 'Cloudflare 云同步'],
   ['gistTab', 'GitHub Gist', 'GitHub Gist'],
   ['cfTitle', 'Cloudflare Workers + KV Auto-Sync', 'Cloudflare Workers + KV 自动云同步'],
-  ['cfHint', 'Zero GitHub token needed — sign in once with Account + PIN to auto-sync across phone & PC.', '无需 GitHub Token，输入 Worker 地址 + 账号与 PIN 码即可手机/电脑自动多端同步（首次使用自动注册）。'],
+  ['cfHint', 'Sign in once with Account + PIN (auto-registers on first use) to auto-sync across phone & PC.', '只需输入账号名 + 4位以上 PIN 码（首次自动注册），手机与电脑即刻全自动云同步！'],
   ['cfEndpointPlaceholder', 'Worker URL (e.g. https://fencefall-sync.xxx.workers.dev)', 'Worker 地址（如 https://fencefall-sync.xxx.workers.dev）'],
   ['cfCodePlaceholder', 'Account Code (e.g. CHUQONU)', '同步账号名（如 CHUQONU）'],
   ['cfPinPlaceholder', 'PIN / Password (4-32 chars)', 'PIN 码 / 密码（4-32位）'],
@@ -66460,7 +66459,19 @@ function accountCard(ctx, {alwaysOpen = false, asModal = false, isOpen = false, 
       });
       cfBtn.addEventListener('click', submitCf);
 
-      form.append(epInp, credRow, cfBtn);
+      form.append(credRow, cfBtn);
+      if (DEFAULT_CF_WORKER_URL) {
+        const adv = h(doc, 'details', {className: 'm-cloud-adv'}, [
+          h(doc, 'summary', {
+            className: 'm-cloud-hint',
+            text: lang === 'zh' ? '高级：更换自定义 Worker 服务器' : 'Advanced: custom Worker server URL',
+          }),
+          epInp,
+        ]);
+        form.append(adv);
+      } else {
+        form.prepend(epInp);
+      }
       cloudBox.append(form);
     } else {
       cloudBox.append(

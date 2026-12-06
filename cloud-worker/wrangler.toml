@@ -14,7 +14,7 @@ ALLOWED_ORIGINS = "https://chuqonu.github.io,http://localhost:8080,http://127.0.
 # =========================================================================
 [[kv_namespaces]]
 binding = "SYNC_KV"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+id = "06d2b4aa414a468fb3e8dc3a19323744"
 
 # =========================================================================
 # STORAGE OPTION B (OPTIONAL UPGRADE): Cloudflare D1 SQLite

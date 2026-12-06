@@ -56,8 +56,8 @@
     "css": "dist/static/assets/app.css"
   },
   "bytes": {
-    "standalone": 2977719,
-    "script": 2817436,
+    "standalone": 2978051,
+    "script": 2817768,
     "css": 159459
   }
 }

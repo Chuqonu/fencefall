@@ -718,7 +718,19 @@ function accountCard(ctx, {alwaysOpen = false, asModal = false, isOpen = false, 
       });
       cfBtn.addEventListener('click', submitCf);
 
-      form.append(epInp, credRow, cfBtn);
+      form.append(credRow, cfBtn);
+      if (DEFAULT_CF_WORKER_URL) {
+        const adv = h(doc, 'details', {className: 'm-cloud-adv'}, [
+          h(doc, 'summary', {
+            className: 'm-cloud-hint',
+            text: lang === 'zh' ? '高级：更换自定义 Worker 服务器' : 'Advanced: custom Worker server URL',
+          }),
+          epInp,
+        ]);
+        form.append(adv);
+      } else {
+        form.prepend(epInp);
+      }
       cloudBox.append(form);
     } else {
       cloudBox.append(
