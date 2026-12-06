@@ -97,7 +97,7 @@ import {
   t as translate,
 } from '../i18n.js';
 import * as icons from './icons.js';
-import {GITHUB_TOKEN_CREATE_URL} from '../cloud-sync.js';
+import {DEFAULT_CF_WORKER_URL, GITHUB_TOKEN_CREATE_URL} from '../cloud-sync.js';
 
 const {bastionWallSvg, catalogIcon, currencyIcon, navIcon, settlementCrestSvg, stageDioramaSvg} = icons;
 
@@ -125,6 +125,10 @@ const local = {
   accountOpen: false,
   codeInput: '',
   syncLink: '',
+  cloudProviderTab: 'cloudflare',
+  cfEndpointInput: '',
+  cfCodeInput: '',
+  cfPinInput: '',
   cloudTokenInput: '',
   cloudPairLink: '',
   exportText: '',
@@ -403,15 +407,22 @@ function accountCard(ctx, {alwaysOpen = false, asModal = false, isOpen = false, 
     if (!promise || typeof promise.then !== 'function') return;
     promise.then((r) => {
       if (r?.ok) {
+        const isCf = r.provider === 'cloudflare';
         if (r.direction === 'pulled') {
           local.stageNum = null;
           local.chapterIdx = null;
           local.lastSyncedSelected = null;
-          setFlash(ctx, 'ok', 'cloudPulledMsg');
+          setFlash(ctx, 'ok', r.conflictResolved ? 'cfConflictPulled' : 'cloudPulledMsg');
         } else if (r.direction === 'pushed') {
-          setFlash(ctx, 'ok', connectedJustNow ? 'cloudConnectedMsg' : 'cloudPushedMsg');
+          const okKey = isCf
+            ? (r.registered ? 'cfRegisteredMsg' : (connectedJustNow ? 'cfConnectedMsg' : 'cfPushedMsg'))
+            : (connectedJustNow ? 'cloudConnectedMsg' : 'cloudPushedMsg');
+          setFlash(ctx, 'ok', okKey);
         } else {
-          setFlash(ctx, 'ok', connectedJustNow ? 'cloudConnectedMsg' : 'cloudUpToDateMsg');
+          const okKey = isCf
+            ? (r.registered ? 'cfRegisteredMsg' : (connectedJustNow ? 'cfConnectedMsg' : 'cloudUpToDateMsg'))
+            : (connectedJustNow ? 'cloudConnectedMsg' : 'cloudUpToDateMsg');
+          setFlash(ctx, 'ok', okKey);
         }
       } else {
         setFlash(ctx, 'warn', r?.reason || 'cloudApiError');
@@ -574,19 +585,31 @@ function accountCard(ctx, {alwaysOpen = false, asModal = false, isOpen = false, 
     body.append(chips);
   }
 
-  // --- GitHub Gist Automatic Multi-Device Cloud Sync (Free & Private) ---
+  // --- Multi-Provider Automatic Multi-Device Cloud Sync (Cloudflare Workers KV/D1 & GitHub Gist) ---
+  const isCfConnected = cloud.connected && cloud.provider === 'cloudflare';
+  const activeCloudTab = local.cloudProviderTab === 'gist' ? 'gist' : 'cloudflare';
   const cloudBox = h(doc, 'div', {
     className: `m-cloud-box${cloud.connected ? ' is-connected' : ''}`,
     'data-testid': 'cloud-sync-box',
   });
+  const cloudHeadTitle = cloud.connected
+    ? (isCfConnected
+        ? tr(api, lang, 'cfConnectedAs', {user: cloud.user || code || ''})
+        : (cloud.user ? tr(api, lang, 'cloudConnectedAs', {user: cloud.user}) : tr(api, lang, 'cloudConnected')))
+    : (activeCloudTab === 'cloudflare' ? tr(api, lang, 'cfTitle') : tr(api, lang, 'cloudTitle'));
   const cloudHead = h(doc, 'div', {className: 'm-cloud-head'}, [
     h(doc, 'span', {className: 'm-cloud-title'}, [
       navIcon(doc, 'cloud', 14),
-      h(doc, 'strong', {
-        text: cloud.connected
-          ? (cloud.user ? tr(api, lang, 'cloudConnectedAs', {user: cloud.user}) : tr(api, lang, 'cloudConnected'))
-          : tr(api, lang, 'cloudTitle'),
-      }),
+      h(doc, 'strong', {text: cloudHeadTitle}),
+      cloud.connected
+        ? h(doc, 'span', {
+            className: 'm-cloud-provider-tag',
+            'data-testid': 'cloud-provider-tag',
+            text: isCfConnected
+              ? (cloud.remoteRev > 0 ? `CF · v${cloud.remoteRev}` : 'CF KV')
+              : 'Gist',
+          })
+        : null,
     ]),
     cloud.connected
       ? h(doc, 'span', {className: `m-cloud-pill is-${cloud.status || 'idle'}`, text: cloudChipLabel})
@@ -595,53 +618,157 @@ function accountCard(ctx, {alwaysOpen = false, asModal = false, isOpen = false, 
   cloudBox.append(cloudHead);
 
   if (!cloud.connected) {
-    cloudBox.append(
-      h(doc, 'p', {className: 'm-cloud-hint', text: tr(api, lang, 'cloudHint')}),
-      h(doc, 'a', {
-        className: 'm-cloud-token-link',
-        href: GITHUB_TOKEN_CREATE_URL,
-        target: '_blank',
-        rel: 'noopener noreferrer',
-        'data-testid': 'link-create-gh-token',
-        text: tr(api, lang, 'cloudCreateToken'),
-      })
-    );
-    const submitCloud = (raw) => {
-      const val = String(raw || '').trim();
-      const res = act(ctx, 'cloudConnect', {token: val});
-      if (res?.ok) {
-        local.cloudTokenInput = '';
-        local.cloudPairLink = '';
-        handleCloudPromise(res.promise, true);
-      } else {
-        setFlash(ctx, 'warn', res?.reason || 'cloudInvalidToken');
-      }
-    };
-    const tokRow = h(doc, 'div', {className: 'm-account-row'});
-    const tokInp = h(doc, 'input', {
-      type: 'password',
-      className: 'm-code-input m-cloud-input',
-      'data-testid': 'input-cloud-token',
-      placeholder: tr(api, lang, 'cloudTokenPlaceholder'),
-      value: local.cloudTokenInput,
-      autocomplete: 'off',
-      spellcheck: 'false',
+    const providerTabs = h(doc, 'div', {className: 'm-cloud-tabs', role: 'tablist'});
+    const cfTabBtn = btn(ctx, {
+      testid: 'btn-cloud-tab-cf',
+      className: `m-cloud-tab${activeCloudTab === 'cloudflare' ? ' is-active' : ''}`,
+      label: tr(api, lang, 'cfTab'),
+      pressed: activeCloudTab === 'cloudflare',
     });
-    tokInp.addEventListener('input', (e) => { local.cloudTokenInput = e.target.value; });
-    tokInp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        submitCloud(tokInp.value);
-      }
+    cfTabBtn.addEventListener('click', () => {
+      local.cloudProviderTab = 'cloudflare';
+      ctx.rerender();
     });
-    const connBtn = btn(ctx, {
-      testid: 'btn-cloud-connect',
-      className: 'm-code-submit btn-emerald',
-      label: tr(api, lang, 'cloudConnectBtn'),
+    const gistTabBtn = btn(ctx, {
+      testid: 'btn-cloud-tab-gist',
+      className: `m-cloud-tab${activeCloudTab === 'gist' ? ' is-active' : ''}`,
+      label: tr(api, lang, 'gistTab'),
+      pressed: activeCloudTab === 'gist',
     });
-    connBtn.addEventListener('click', () => submitCloud(tokInp.value));
-    tokRow.append(tokInp, connBtn);
-    cloudBox.append(tokRow);
+    gistTabBtn.addEventListener('click', () => {
+      local.cloudProviderTab = 'gist';
+      ctx.rerender();
+    });
+    providerTabs.append(cfTabBtn, gistTabBtn);
+    cloudBox.append(providerTabs);
+
+    if (cloud.status === 'error' && cloud.error) {
+      cloudBox.append(h(doc, 'p', {className: 'm-cloud-err', text: tr(api, lang, cloud.error)}));
+    }
+
+    if (activeCloudTab === 'cloudflare') {
+      cloudBox.append(h(doc, 'p', {className: 'm-cloud-hint', text: tr(api, lang, 'cfHint')}));
+      const initialEp = local.cfEndpointInput || cloud.endpoint || DEFAULT_CF_WORKER_URL || '';
+      const initialCode = local.cfCodeInput || code || '';
+      const form = h(doc, 'div', {className: 'm-cloud-form'});
+
+      const epInp = h(doc, 'input', {
+        type: 'url',
+        className: 'm-code-input m-cloud-input',
+        'data-testid': 'input-cf-endpoint',
+        placeholder: tr(api, lang, 'cfEndpointPlaceholder'),
+        value: initialEp,
+        autocomplete: 'off',
+        spellcheck: 'false',
+      });
+      epInp.addEventListener('input', (e) => { local.cfEndpointInput = e.target.value; });
+
+      const credRow = h(doc, 'div', {className: 'm-row-2'});
+      const cfCodeInp = h(doc, 'input', {
+        type: 'text',
+        className: 'm-code-input m-cloud-input',
+        'data-testid': 'input-cf-code',
+        placeholder: tr(api, lang, 'cfCodePlaceholder'),
+        value: initialCode,
+        autocomplete: 'off',
+        autocapitalize: 'characters',
+        spellcheck: 'false',
+      });
+      cfCodeInp.addEventListener('input', (e) => { local.cfCodeInput = e.target.value; });
+
+      const cfPinInp = h(doc, 'input', {
+        type: 'password',
+        className: 'm-code-input m-cloud-input',
+        'data-testid': 'input-cf-pin',
+        placeholder: tr(api, lang, 'cfPinPlaceholder'),
+        value: local.cfPinInput,
+        autocomplete: 'off',
+        spellcheck: 'false',
+      });
+      cfPinInp.addEventListener('input', (e) => { local.cfPinInput = e.target.value; });
+
+      const submitCf = () => {
+        const res = act(ctx, 'cloudConnectWorker', {
+          endpoint: epInp.value,
+          code: cfCodeInp.value,
+          pin: cfPinInp.value,
+        });
+        if (res?.ok) {
+          local.cfPinInput = '';
+          local.cloudPairLink = '';
+          handleCloudPromise(res.promise, true);
+        } else {
+          setFlash(ctx, 'warn', res?.reason || 'cloudApiError');
+        }
+      };
+
+      cfPinInp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submitCf();
+        }
+      });
+
+      credRow.append(cfCodeInp, cfPinInp);
+
+      const cfBtn = btn(ctx, {
+        testid: 'btn-cf-connect',
+        className: 'm-full-btn m-cloud-btn btn-emerald',
+        label: tr(api, lang, 'cfConnectBtn'),
+      });
+      cfBtn.addEventListener('click', submitCf);
+
+      form.append(epInp, credRow, cfBtn);
+      cloudBox.append(form);
+    } else {
+      cloudBox.append(
+        h(doc, 'p', {className: 'm-cloud-hint', text: tr(api, lang, 'cloudHint')}),
+        h(doc, 'a', {
+          className: 'm-cloud-token-link',
+          href: GITHUB_TOKEN_CREATE_URL,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          'data-testid': 'link-create-gh-token',
+          text: tr(api, lang, 'cloudCreateToken'),
+        })
+      );
+      const submitCloud = (raw) => {
+        const val = String(raw || '').trim();
+        const res = act(ctx, 'cloudConnect', {token: val});
+        if (res?.ok) {
+          local.cloudTokenInput = '';
+          local.cloudPairLink = '';
+          handleCloudPromise(res.promise, true);
+        } else {
+          setFlash(ctx, 'warn', res?.reason || 'cloudInvalidToken');
+        }
+      };
+      const tokRow = h(doc, 'div', {className: 'm-account-row'});
+      const tokInp = h(doc, 'input', {
+        type: 'password',
+        className: 'm-code-input m-cloud-input',
+        'data-testid': 'input-cloud-token',
+        placeholder: tr(api, lang, 'cloudTokenPlaceholder'),
+        value: local.cloudTokenInput,
+        autocomplete: 'off',
+        spellcheck: 'false',
+      });
+      tokInp.addEventListener('input', (e) => { local.cloudTokenInput = e.target.value; });
+      tokInp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submitCloud(tokInp.value);
+        }
+      });
+      const connBtn = btn(ctx, {
+        testid: 'btn-cloud-connect',
+        className: 'm-code-submit btn-emerald',
+        label: tr(api, lang, 'cloudConnectBtn'),
+      });
+      connBtn.addEventListener('click', () => submitCloud(tokInp.value));
+      tokRow.append(tokInp, connBtn);
+      cloudBox.append(tokRow);
+    }
   } else {
     if (cloud.status === 'error' && cloud.error) {
       cloudBox.append(h(doc, 'p', {className: 'm-cloud-err', text: tr(api, lang, cloud.error)}));
@@ -698,7 +825,7 @@ function accountCard(ctx, {alwaysOpen = false, asModal = false, isOpen = false, 
       pairOut.addEventListener('click', () => { try { pairOut.select(); } catch { /* ignore */ } });
       cloudBox.append(
         pairOut,
-        h(doc, 'p', {className: 'm-cloud-hint', text: tr(api, lang, 'cloudPairHint')})
+        h(doc, 'p', {className: 'm-cloud-hint', text: tr(api, lang, isCfConnected ? 'cfPairHint' : 'cloudPairHint')})
       );
     }
 

@@ -35,7 +35,7 @@ export const ACTIONS = Object.freeze([
   'upgradeSkill', 'upgradeBastion',
   'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
   'loginCode', 'logoutAccount', 'getSyncLink', 'vipTopUpMats', 'vipUnlockStages', 'vipResetProgress',
-  'cloudConnect', 'cloudDisconnect', 'cloudSyncNow', 'cloudForcePush', 'cloudForcePull', 'getCloudPairingLink',
+  'cloudConnect', 'cloudConnectWorker', 'cloudDisconnect', 'cloudSyncNow', 'cloudForcePush', 'cloudForcePull', 'getCloudPairingLink',
   'exportSave', 'importSave', 'hover', 'endless',
 ]);
 
@@ -140,7 +140,8 @@ export async function createController(options = {}) {
   const modules = MODULES;
   const injected = options.storage || null;
   const fetchImpl = options.fetch || null;
-  const cloudDebounceMs = Number.isFinite(options.cloudDebounceMs) ? Math.max(0, options.cloudDebounceMs) : 1200;
+  const hasCustomCloudDebounce = Number.isFinite(options.cloudDebounceMs);
+  const cloudDebounceMs = hasCustomCloudDebounce ? Math.max(0, options.cloudDebounceMs) : 1200;
   let activeCode = options.profile ? null : account.loadActiveCode(injected);
   let recentCodes = account.loadRecentCodes(injected);
   let profile = options.profile || null;
@@ -164,17 +165,39 @@ export async function createController(options = {}) {
     try { rendererChangeHandler(rendererModeOf(profile)); } catch (error) { console.error('[fencefall] renderer switch failed', error); }
   }
 
-  // --- GitHub Gist Cloud Sync State ---
-  let cloudCfg = options.profile ? {token: '', gistId: '', user: ''} : cloudSync.loadCloudConfig(injected);
+  // --- Multi-Provider Cloud Sync State (Cloudflare Workers KV/D1 + GitHub Gist) ---
+  let cloudCfg = options.profile
+    ? {provider: '', endpoint: cloudSync.normalizeWorkerEndpoint(cloudSync.DEFAULT_CF_WORKER_URL), cfToken: '', cfCode: '', token: '', gistId: '', user: ''}
+    : cloudSync.loadCloudConfig(injected);
+
+  function isCloudReadyForActive() {
+    if (cloudCfg.provider === 'cloudflare') {
+      return Boolean(cloudCfg.endpoint && cloudCfg.cfToken && cloudCfg.cfCode && activeCode === cloudCfg.cfCode);
+    }
+    if (cloudCfg.provider === 'gist' || (!cloudCfg.provider && cloudCfg.token)) {
+      return Boolean(cloudCfg.token);
+    }
+    return false;
+  }
+
+  function hasAnyCloudSession() {
+    if (cloudCfg.provider === 'cloudflare') return Boolean(cloudCfg.endpoint && cloudCfg.cfToken && cloudCfg.cfCode);
+    return Boolean(cloudCfg.token);
+  }
+
   const cloudState = {
-    connected: Boolean(cloudCfg.token),
-    status: cloudCfg.token ? 'idle' : 'off',
-    user: cloudCfg.user || '',
+    connected: hasAnyCloudSession(),
+    provider: cloudCfg.provider || (cloudCfg.token ? 'gist' : ''),
+    endpoint: cloudCfg.endpoint || '',
+    cfCode: cloudCfg.cfCode || '',
+    status: hasAnyCloudSession() ? 'idle' : 'off',
+    user: cloudCfg.provider === 'cloudflare' ? (cloudCfg.cfCode || '') : (cloudCfg.user || ''),
     gistId: cloudCfg.gistId || '',
     lastSyncAt: 0,
     lastDirection: '',
     error: '',
     rev: 0,
+    remoteRev: 0,
   };
   let cloudTimer = null;
   let cloudInFlight = null;
@@ -182,7 +205,11 @@ export async function createController(options = {}) {
 
   function cloudSnapshot() {
     return {
-      connected: cloudState.connected,
+      connected: cloudState.connected && isCloudReadyForActive(),
+      sessionActive: cloudState.connected,
+      provider: cloudState.provider,
+      endpoint: cloudState.endpoint,
+      cfCode: cloudState.cfCode,
       status: cloudState.status,
       user: cloudState.user,
       gistId: cloudState.gistId,
@@ -190,6 +217,7 @@ export async function createController(options = {}) {
       lastDirection: cloudState.lastDirection,
       error: cloudState.error,
       rev: cloudState.rev,
+      remoteRev: cloudState.remoteRev,
     };
   }
 
@@ -241,20 +269,33 @@ export async function createController(options = {}) {
   if (!storedRun) ui.message = storageCall('legacyRunNotice', []) || '';
   if (storedRun && storedRun.phase === 'playing') storedRun.paused = true;
 
+  function effectiveCloudDebounceMs() {
+    if (hasCustomCloudDebounce) return cloudDebounceMs;
+    return cloudCfg.provider === 'cloudflare' ? 6000 : cloudDebounceMs;
+  }
+
   function scheduleCloudPush(immediate = false) {
-    if (!cloudCfg.token) return;
+    if (!isCloudReadyForActive()) return;
     if (cloudTimer) {
       clearTimeout(cloudTimer);
       cloudTimer = null;
     }
-    if (immediate || cloudDebounceMs === 0) {
+    const waitMs = effectiveCloudDebounceMs();
+    if (immediate || waitMs === 0) {
       void syncCloud('auto');
       return;
     }
     cloudTimer = setTimeout(() => {
       cloudTimer = null;
       void syncCloud('auto');
-    }, cloudDebounceMs);
+    }, waitMs);
+  }
+
+  function flushCloudPush() {
+    if (!cloudTimer || !isCloudReadyForActive()) return;
+    clearTimeout(cloudTimer);
+    cloudTimer = null;
+    void syncCloud('auto');
   }
 
   function saveProfile({markDirty = true, pushImmediate = false} = {}) {
@@ -660,6 +701,7 @@ export async function createController(options = {}) {
     if (action === 'vipResetProgress') return runVipTool('reset');
 
     if (action === 'cloudConnect') return connectCloudSync(payload.token ?? payload.input);
+    if (action === 'cloudConnectWorker') return connectCloudWorker(payload);
     if (action === 'cloudDisconnect') return disconnectCloudSync();
     if (action === 'cloudSyncNow') return triggerCloudSync('auto');
     if (action === 'cloudForcePush') return triggerCloudSync('push');
@@ -686,7 +728,7 @@ export async function createController(options = {}) {
     notifyRendererChange();
   }
 
-  function applyRemoteProfile(remoteProfile, remoteUpdatedAt) {
+  function applyRemoteProfile(remoteProfile, remoteUpdatedAt, remoteRev = undefined) {
     if (!remoteProfile || typeof remoteProfile !== 'object') return false;
     try {
       const savePayload = storage.exportSave(remoteProfile, null);
@@ -696,7 +738,10 @@ export async function createController(options = {}) {
       profile = imported.profile;
       account.applyAccountEntitlements(profile, activeCode);
       saveProfile({markDirty: false});
-      cloudSync.saveLocalUpdatedAt(activeCode, remoteUpdatedAt || Date.now(), injected);
+      cloudSync.saveLocalSyncMeta(activeCode, {
+        updatedAt: remoteUpdatedAt || Date.now(),
+        rev: Number.isFinite(Number(remoteRev)) ? Number(remoteRev) : undefined,
+      }, injected);
       if (ui.screen !== 'battle') {
         run = null;
         storedRun = null;
@@ -711,7 +756,7 @@ export async function createController(options = {}) {
   }
 
   async function syncCloud(mode = 'auto', {forceNew = false} = {}) {
-    if (!cloudCfg.token) {
+    if (!isCloudReadyForActive()) {
       return {ok: false, reason: 'cloudNotConnected'};
     }
     if (cloudInFlight) {
@@ -720,7 +765,8 @@ export async function createController(options = {}) {
     }
 
     const syncCode = activeCode;
-    const localUpdatedAt = cloudSync.loadLocalUpdatedAt(syncCode, injected);
+    const provider = cloudCfg.provider === 'cloudflare' ? 'cloudflare' : 'gist';
+    const localMeta = cloudSync.loadLocalSyncMeta(syncCode, injected);
     lastCloudAttemptAt = Date.now();
     cloudState.status = 'syncing';
     cloudState.error = '';
@@ -728,15 +774,26 @@ export async function createController(options = {}) {
 
     const task = (async () => {
       try {
-        const res = await cloudSync.syncWithGist({
-          token: cloudCfg.token,
-          gistId: cloudCfg.gistId,
-          code: syncCode,
-          profile,
-          localUpdatedAt,
-          mode,
-          fetchImpl,
-        });
+        const res = provider === 'cloudflare'
+          ? await cloudSync.syncWithWorker({
+              endpoint: cloudCfg.endpoint,
+              token: cloudCfg.cfToken,
+              code: syncCode,
+              profile,
+              localUpdatedAt: localMeta.updatedAt,
+              localRev: localMeta.rev,
+              mode,
+              fetchImpl,
+            })
+          : await cloudSync.syncWithGist({
+              token: cloudCfg.token,
+              gistId: cloudCfg.gistId,
+              code: syncCode,
+              profile,
+              localUpdatedAt: localMeta.updatedAt,
+              mode,
+              fetchImpl,
+            });
 
         if (!res?.ok) {
           cloudState.status = 'error';
@@ -745,19 +802,27 @@ export async function createController(options = {}) {
           return res || {ok: false, reason: 'cloudApiError'};
         }
 
-        if (res.gistId && res.gistId !== cloudCfg.gistId) cloudCfg.gistId = res.gistId;
-        if (res.user && res.user !== cloudCfg.user) cloudCfg.user = res.user;
-        cloudSync.saveCloudConfig(cloudCfg, injected);
-        cloudState.gistId = cloudCfg.gistId;
-        cloudState.user = cloudCfg.user;
+        if (provider === 'gist') {
+          if (res.gistId && res.gistId !== cloudCfg.gistId) cloudCfg.gistId = res.gistId;
+          if (res.user && res.user !== cloudCfg.user) cloudCfg.user = res.user;
+          cloudSync.saveCloudConfig(cloudCfg, injected);
+          cloudState.gistId = cloudCfg.gistId;
+          cloudState.user = cloudCfg.user;
+        } else {
+          cloudState.user = cloudCfg.cfCode || syncCode || '';
+          if (Number.isFinite(Number(res.rev))) cloudState.remoteRev = Number(res.rev);
+        }
 
         // Guard against switching accounts mid-flight
         if (syncCode === activeCode && res.direction === 'pulled' && res.remoteProfile) {
           if (ui.screen !== 'battle' || mode === 'pull') {
-            applyRemoteProfile(res.remoteProfile, res.updatedAt);
+            applyRemoteProfile(res.remoteProfile, res.updatedAt, res.rev);
           }
-        } else if (syncCode === activeCode && res.updatedAt) {
-          cloudSync.saveLocalUpdatedAt(syncCode, res.updatedAt, injected);
+        } else if (syncCode === activeCode && (res.updatedAt || Number.isFinite(Number(res.rev)))) {
+          cloudSync.saveLocalSyncMeta(syncCode, {
+            updatedAt: res.updatedAt,
+            rev: Number.isFinite(Number(res.rev)) ? Number(res.rev) : undefined,
+          }, injected);
         }
 
         cloudState.status = 'synced';
@@ -767,17 +832,20 @@ export async function createController(options = {}) {
         cloudState.rev += 1;
         return {
           ok: true,
+          provider,
           direction: res.direction,
+          conflictResolved: Boolean(res.conflictResolved),
           user: cloudState.user,
           gistId: cloudState.gistId,
           updatedAt: res.updatedAt,
+          rev: res.rev,
         };
       } catch (error) {
         console.error('[fencefall] cloud sync failed', error);
         cloudState.status = 'error';
-        cloudState.error = 'cloudNetworkError';
+        cloudState.error = provider === 'cloudflare' ? 'cfNetworkError' : 'cloudNetworkError';
         cloudState.rev += 1;
-        return {ok: false, reason: 'cloudNetworkError'};
+        return {ok: false, reason: cloudState.error};
       } finally {
         cloudInFlight = null;
       }
@@ -787,26 +855,122 @@ export async function createController(options = {}) {
     return task;
   }
 
+  function connectCloudWorker({endpoint, code, pin} = {}) {
+    const cleanEp = cloudSync.normalizeWorkerEndpoint(
+      typeof endpoint === 'string' && endpoint.trim()
+        ? endpoint
+        : (cloudCfg.endpoint || cloudSync.DEFAULT_CF_WORKER_URL),
+    );
+    if (!cleanEp) return {ok: false, reason: 'cfInvalidEndpoint'};
+
+    const normCode = account.normalizeCode(typeof code === 'string' && code.trim() ? code : (activeCode || ''));
+    if (!normCode) return {ok: false, reason: 'invalidCode'};
+
+    if (!cloudSync.isValidCloudPin(pin)) return {ok: false, reason: 'cfInvalidPin'};
+
+    // Remember endpoint immediately so it stays prefilled if auth fails
+    cloudCfg.endpoint = cleanEp;
+    cloudSync.saveCloudConfig({endpoint: cleanEp}, injected);
+    cloudState.endpoint = cleanEp;
+    cloudState.status = 'syncing';
+    cloudState.error = '';
+    cloudState.rev += 1;
+
+    const promise = (async () => {
+      const auth = await cloudSync.authenticateWithWorker({
+        endpoint: cleanEp,
+        code: normCode,
+        pin,
+        fetchImpl,
+      });
+      if (!auth?.ok) {
+        cloudState.status = 'error';
+        cloudState.error = auth?.reason || 'cloudApiError';
+        cloudState.rev += 1;
+        return auth || {ok: false, reason: 'cloudApiError'};
+      }
+
+      if (normCode !== activeCode) {
+        loginWithInput(normCode);
+      }
+
+      cloudCfg = {
+        ...cloudCfg,
+        provider: 'cloudflare',
+        endpoint: cleanEp,
+        cfToken: auth.token,
+        cfCode: normCode,
+      };
+      cloudSync.saveCloudConfig(cloudCfg, injected);
+      cloudState.connected = true;
+      cloudState.provider = 'cloudflare';
+      cloudState.endpoint = cleanEp;
+      cloudState.cfCode = normCode;
+      cloudState.user = normCode;
+      cloudState.status = 'syncing';
+      cloudState.error = '';
+      cloudState.rev += 1;
+
+      const synced = await syncCloud('auto', {forceNew: true});
+      return {
+        ...synced,
+        registered: auth.registered,
+        code: normCode,
+        provider: 'cloudflare',
+      };
+    })();
+
+    return {ok: true, connecting: true, provider: 'cloudflare', code: normCode, promise};
+  }
+
   function connectCloudSync(rawInput) {
     const parsed = cloudSync.parseCloudPairingInput(rawInput);
     if (!parsed.ok) return {ok: false, reason: parsed.reason || 'cloudInvalidToken'};
+
+    if (parsed.provider === 'cloudflare') {
+      if (parsed.code && parsed.code !== activeCode) {
+        loginWithInput(parsed.code);
+      }
+      cloudCfg = {
+        ...cloudCfg,
+        provider: 'cloudflare',
+        endpoint: parsed.endpoint,
+        cfToken: parsed.token,
+        cfCode: parsed.code,
+      };
+      cloudSync.saveCloudConfig(cloudCfg, injected);
+      cloudState.connected = true;
+      cloudState.provider = 'cloudflare';
+      cloudState.endpoint = parsed.endpoint;
+      cloudState.cfCode = parsed.code;
+      cloudState.user = parsed.code;
+      cloudState.status = 'syncing';
+      cloudState.error = '';
+      cloudState.rev += 1;
+      const promise = syncCloud('auto', {forceNew: true});
+      return {ok: true, connecting: true, provider: 'cloudflare', code: activeCode, promise};
+    }
+
     if (parsed.code && parsed.code !== activeCode) {
       loginWithInput(parsed.code);
     }
     cloudCfg = {
+      ...cloudCfg,
+      provider: 'gist',
       token: parsed.token,
       gistId: parsed.token === cloudCfg.token ? cloudCfg.gistId : '',
       user: parsed.token === cloudCfg.token ? cloudCfg.user : '',
     };
     cloudSync.saveCloudConfig(cloudCfg, injected);
     cloudState.connected = true;
+    cloudState.provider = 'gist';
     cloudState.status = 'syncing';
     cloudState.gistId = cloudCfg.gistId;
     cloudState.user = cloudCfg.user;
     cloudState.error = '';
     cloudState.rev += 1;
     const promise = syncCloud('auto', {forceNew: true});
-    return {ok: true, connecting: true, code: activeCode, promise};
+    return {ok: true, connecting: true, provider: 'gist', code: activeCode, promise};
   }
 
   function disconnectCloudSync() {
@@ -814,42 +978,54 @@ export async function createController(options = {}) {
       clearTimeout(cloudTimer);
       cloudTimer = null;
     }
-    cloudCfg = {token: '', gistId: '', user: ''};
-    cloudSync.clearCloudConfig(injected);
+    const rememberedEndpoint = cloudCfg.endpoint || cloudSync.normalizeWorkerEndpoint(cloudSync.DEFAULT_CF_WORKER_URL);
+    cloudCfg = {provider: '', endpoint: rememberedEndpoint, cfToken: '', cfCode: '', token: '', gistId: '', user: ''};
+    cloudSync.clearCloudConfig(injected, {keepEndpoint: true});
     cloudState.connected = false;
+    cloudState.provider = '';
+    cloudState.endpoint = rememberedEndpoint;
+    cloudState.cfCode = '';
     cloudState.status = 'off';
     cloudState.user = '';
     cloudState.gistId = '';
     cloudState.lastSyncAt = 0;
     cloudState.lastDirection = '';
     cloudState.error = '';
+    cloudState.remoteRev = 0;
     cloudState.rev += 1;
     return {ok: true};
   }
 
   function triggerCloudSync(mode = 'auto') {
-    if (!cloudCfg.token) return {ok: false, reason: 'cloudNotConnected'};
+    if (!isCloudReadyForActive()) return {ok: false, reason: 'cloudNotConnected'};
     const promise = syncCloud(mode);
     return {ok: true, mode, promise};
   }
 
   function generateCloudPairingLink(baseUrl) {
-    if (!cloudCfg.token) return {ok: false, reason: 'cloudNotConnected'};
+    if (!isCloudReadyForActive()) return {ok: false, reason: 'cloudNotConnected'};
     const href = typeof baseUrl === 'string' && baseUrl
       ? baseUrl
       : (globalThis.location?.href || 'https://chuqonu.github.io/fencefall/');
-    const url = cloudSync.buildCloudPairingUrl(href, cloudCfg.token, activeCode);
-    return {ok: true, url, code: activeCode};
+    const url = cloudCfg.provider === 'cloudflare'
+      ? cloudSync.buildCloudflarePairingUrl(href, {
+          endpoint: cloudCfg.endpoint,
+          token: cloudCfg.cfToken,
+          code: cloudCfg.cfCode || activeCode,
+        })
+      : cloudSync.buildCloudPairingUrl(href, cloudCfg.token, activeCode);
+    if (!url) return {ok: false, reason: 'cloudNotConnected'};
+    return {ok: true, url, code: activeCode, provider: cloudCfg.provider || 'gist'};
   }
 
   function loginWithInput(rawInput) {
-    // Allow pasting a GitHub Cloud Pairing link (#ghsync=...) directly into the login box too!
-    if (typeof rawInput === 'string' && rawInput.includes('#ghsync=')) {
+    // Allow pasting a Cloudflare (#cfsync=...) or GitHub (#ghsync=...) Cloud Pairing link directly into the login box!
+    if (typeof rawInput === 'string' && (rawInput.includes('#cfsync=') || rawInput.includes('#ghsync='))) {
       const paired = cloudSync.parseCloudPairingInput(rawInput);
       if (paired.ok) {
         if (paired.code) loginWithInput(paired.code);
         const conn = connectCloudSync(rawInput);
-        return {ok: true, code: activeCode, synced: true, vip: isVipActive(), cloud: true, promise: conn.promise};
+        return {ok: true, code: activeCode, synced: true, vip: isVipActive(), cloud: true, provider: paired.provider, promise: conn.promise};
       }
     }
 
@@ -911,7 +1087,7 @@ export async function createController(options = {}) {
     ui.selectedSlot = -1;
     ui.exportText = '';
     syncAudioAndLang();
-    if (cloudCfg.token) void syncCloud('auto');
+    if (isCloudReadyForActive()) void syncCloud('auto');
     return {ok: true, code: activeCode, synced: false, vip: isVipActive()};
   }
 
@@ -930,7 +1106,7 @@ export async function createController(options = {}) {
     ui.selectedSlot = -1;
     ui.exportText = '';
     syncAudioAndLang();
-    if (cloudCfg.token) void syncCloud('auto');
+    if (isCloudReadyForActive()) void syncCloud('auto');
     return {ok: true, code: null, vip: false};
   }
 
@@ -1130,7 +1306,9 @@ export async function createController(options = {}) {
     }),
     getCloudSync: cloudSnapshot,
     syncCloud,
+    flushCloudPush,
     connectCloud: connectCloudSync,
+    connectCloudWorker,
     disconnectCloud: disconnectCloudSync,
     t: translate,
     act,
@@ -1222,7 +1400,8 @@ async function mount() {
   // Support 1-tap bookmark/cross-device links:
   //   ?code=CHUQONU
   //   ?code=CHUQONU&sync=FFSYNC1...
-  //   ?code=CHUQONU#ghsync=<token>  (hash-only GitHub Gist auto cloud pairing — stripped immediately)
+  //   ?code=CHUQONU#cfsync=<payload> (hash-only Cloudflare Worker pairing — stripped immediately)
+  //   ?code=CHUQONU#ghsync=<token>   (hash-only GitHub Gist auto cloud pairing — stripped immediately)
   let cloudConnectedFromHash = false;
   if (typeof window !== 'undefined' && (window.location?.search || window.location?.hash)) {
     try {
@@ -1230,7 +1409,8 @@ async function mount() {
       const params = new URLSearchParams(window.location.search || '');
       const syncParam = params.get('sync');
       const codeParam = params.get('code');
-      const hasCloudHash = (window.location.hash || '').includes('ghsync=');
+      const rawHash = window.location.hash || '';
+      const hasCloudHash = rawHash.includes('cfsync=') || rawHash.includes('ghsync=');
 
       if (syncParam) {
         const res = api.act('loginCode', {input: fullHref});
@@ -1258,7 +1438,7 @@ async function mount() {
     }
   }
 
-  // Trigger background GitHub Gist cloud sync on startup when already connected
+  // Trigger background cloud sync on startup when already connected
   if (!cloudConnectedFromHash && api.getCloudSync?.().connected) {
     void api.syncCloud('auto');
   }
@@ -1661,12 +1841,16 @@ async function mount() {
   document.addEventListener('keydown', () => api.unlockAudio(), {passive: true});
   document.addEventListener('visibilitychange', () => {
     const state = api.getState();
-    if (state && document.hidden) state.hiddenPaused = true;
+    if (document.hidden) {
+      if (state) state.hiddenPaused = true;
+      api.flushCloudPush?.();
+    }
     last = performance.now();
     api.syncMusic?.();
     maybePullOnForeground();
     refresh();
   });
+  window.addEventListener('pagehide', () => api.flushCloudPush?.());
   window.addEventListener('focus', maybePullOnForeground);
 
   const handleViewportResize = () => {

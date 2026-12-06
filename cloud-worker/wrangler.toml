@@ -1,0 +1,29 @@
+name = "fencefall-sync"
+main = "index.js"
+compatibility_date = "2026-01-01"
+
+# Allowed browser origins for CORS (comma-separated, or "*" for any origin)
+[vars]
+ALLOWED_ORIGINS = "https://chuqonu.github.io,http://localhost:8080,http://127.0.0.1:8080"
+
+# =========================================================================
+# STORAGE OPTION A (DEFAULT): Cloudflare KV (Free: 100k reads / 1k writes/day)
+# Create a namespace with:
+#   npx wrangler kv namespace create SYNC_KV
+# Then replace the `id` below with the returned namespace ID.
+# =========================================================================
+[[kv_namespaces]]
+binding = "SYNC_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+# =========================================================================
+# STORAGE OPTION B (OPTIONAL UPGRADE): Cloudflare D1 SQLite
+# Strong consistency + 100k writes/day free! If you bind SYNC_DB, the Worker
+# automatically uses D1 instead of KV (no code changes needed):
+#   npx wrangler d1 create fencefall-sync-db
+#   npx wrangler d1 execute fencefall-sync-db --remote --file=./schema.sql
+# =========================================================================
+# [[d1_databases]]
+# binding = "SYNC_DB"
+# database_name = "fencefall-sync-db"
+# database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
