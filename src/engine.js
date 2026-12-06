@@ -51,6 +51,7 @@ export {
 };
 
 const SPEEDS = Object.freeze([1, 1.5, 2, 3, 10]);
+const RENDERERS = Object.freeze(['webgl2', 'canvas2d']);
 
 /**
  * Prepares a newly created or resumed run state (hydrates deserialized statuses, syncs stageNum/biome,
@@ -329,6 +330,34 @@ export function setSpeed(state, speed) {
     return { ok: true, speed };
   }
   return { ok: false, reason: 'invalid_speed' };
+}
+
+/**
+ * Sanitizes any persisted or supplied renderer preference to `'webgl2' | 'canvas2d'`.
+ */
+export function sanitizeRendererMode(mode) {
+  return mode === 'canvas2d' ? 'canvas2d' : 'webgl2';
+}
+
+/**
+ * Updates `profile.settings.renderer` (`'webgl2' | 'canvas2d'`).
+ * Accepts either a mode string or `{ mode }` / `{ value }`.
+ */
+export function setRenderer(profile, modeOrPayload) {
+  if (!profile || typeof profile !== 'object') {
+    return { ok: false, reason: 'invalid_profile' };
+  }
+  const raw = (modeOrPayload && typeof modeOrPayload === 'object')
+    ? (modeOrPayload.mode ?? modeOrPayload.value)
+    : modeOrPayload;
+  if (!RENDERERS.includes(raw)) {
+    return { ok: false, reason: 'bad-renderer' };
+  }
+  if (!profile.settings || typeof profile.settings !== 'object') {
+    profile.settings = {};
+  }
+  profile.settings.renderer = raw;
+  return { ok: true, mode: raw };
 }
 
 export function togglePause(state, forced) {

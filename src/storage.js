@@ -119,7 +119,7 @@ const PROFILE_KNOWN_KEYS = new Set([
   'speed', 'hintDismissed', 'totalRuns', 'totalKills', 'settledRuns', 'settlementLedger',
   'best', 'settings',
 ]);
-const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'difficulty', 'expedition']);
+const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'difficulty', 'expedition', 'renderer']);
 const RUN_KNOWN_KEYS = new Set([
   'version', 'runId', 'seed', 'rng', 'nextId', 'time', 'tick', 'accumulator', 'phase',
   'paused', 'hiddenPaused', 'speed', 'difficulty', 'stageId', 'stageNumber', 'expedition',
@@ -197,6 +197,10 @@ function canonicalSpeed(value) {
   if (VALID_SPEEDS.has(value)) return value;
   if (Math.abs(value - 1.5) < 1e-9) return 1.5;
   return null;
+}
+
+function sanitizeRenderer(value) {
+  return value === 'canvas2d' ? 'canvas2d' : 'webgl2';
 }
 
 function clampDust(value, max) {
@@ -307,6 +311,7 @@ export function migrateProfile(raw) {
       ...(isPlain(raw.settings) ? raw.settings : {}),
       language: lang,
       sound: !out.muted,
+      renderer: sanitizeRenderer(raw.settings?.renderer),
     };
     return out;
   }
@@ -347,6 +352,7 @@ export function migrateProfile(raw) {
   migrated.settings.sound = !migrated.muted;
   migrated.settings.reducedMotion = raw.settings?.reducedMotion === true;
   migrated.settings.difficulty = isDifficulty(raw.settings?.difficulty) ? raw.settings.difficulty : 'normal';
+  migrated.settings.renderer = sanitizeRenderer(raw.settings?.renderer);
 
   // Preserve campaign progress & stars from v1/v2/v3 `expeditions`.
   let highestCleared = 0;
@@ -687,12 +693,14 @@ export function validateProfile(raw) {
   const expedition = typeof rawSettings.expedition === 'string' && /^stage_\d+$/.test(rawSettings.expedition)
     ? rawSettings.expedition
     : `stage_${profile.campaign.selectedStage}`;
+  const renderer = sanitizeRenderer(rawSettings.renderer);
   const settings = {
     language,
     sound: !muted,
     reducedMotion,
     difficulty,
     expedition,
+    renderer,
   };
   const settingsExtra = copyExtensions(rawSettings, settings, SETTINGS_KNOWN_KEYS);
   if (!settingsExtra.ok) return fail(settingsExtra.reason === 'invalid_bounds' ? 'invalid_bounds' : 'invalid_profile');

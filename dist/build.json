@@ -16,6 +16,14 @@
     "src/render/defenders.js",
     "src/render/effects.js",
     "src/render/enemies.js",
+    "src/render/gl/actors3d.js",
+    "src/render/gl/context.js",
+    "src/render/gl/index.js",
+    "src/render/gl/math3d.js",
+    "src/render/gl/postprocess.js",
+    "src/render/gl/textures-pbr.js",
+    "src/render/gl/vfx3d.js",
+    "src/render/gl/world3d.js",
     "src/render/renderer.js",
     "src/render/textures.js",
     "src/render/world.js",
@@ -48,8 +56,8 @@
     "css": "dist/static/assets/app.css"
   },
   "bytes": {
-    "standalone": 2486133,
-    "script": 2336653,
-    "css": 148656
+    "standalone": 2946787,
+    "script": 2787469,
+    "css": 158494
   }
 }

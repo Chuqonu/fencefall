@@ -1,0 +1,773 @@
+/**
+ * Fencefall — WebGL 2 Hardware Context, Extension Probing, HDR FBO Factory
+ * & Adaptive Retina DPR Scaling (Zero-Dependency Pure ESM).
+ *
+ * Designed for 100% reliability across:
+ * - iOS Safari / WKWebView (Apple Metal via ANGLE WebGL 2)
+ * - Android Chrome / WebView (Vulkan / OpenGL ES 3.0 via ANGLE)
+ * - Desktop Chromium / Firefox / Safari
+ * - Headless SwiftShader & Node.js unit-test environments (returns `null` cleanly)
+ */
+
+const GL_CAPS_CACHE = new WeakMap();
+const ADAPTIVE_DPR_STATE = new WeakMap();
+
+const DEFAULT_CONTEXT_ATTRS = Object.freeze({
+  alpha: false,
+  antialias: false,
+  depth: true,
+  stencil: false,
+  powerPreference: 'high-performance',
+  desynchronized: true,
+  preserveDrawingBuffer: false,
+});
+
+function clampNum(v, lo, hi) {
+  if (!Number.isFinite(v)) return lo;
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function isWebGL2Context(gl) {
+  return Boolean(
+    gl
+    && typeof gl.createProgram === 'function'
+    && typeof gl.createVertexArray === 'function'
+    && typeof gl.texStorage2D === 'function'
+  );
+}
+
+/**
+ * Tests whether a 2x2 FBO with the given internalFormat/format/type actually
+ * passes `FRAMEBUFFER_COMPLETE` on this GPU driver (guards against iOS Safari /
+ * SwiftShader / older mobile drivers that advertise extensions inconsistently).
+ */
+function testRenderableColorFormat(gl, internalFormat, format, type) {
+  let tex = null;
+  let fbo = null;
+  const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  const prevTex = gl.getParameter(gl.TEXTURE_BINDING_2D);
+  try {
+    tex = gl.createTexture();
+    fbo = gl.createFramebuffer();
+    if (!tex || !fbo) return false;
+
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, 2, 2, 0, format, type, null);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    // Drain any GL error emitted during probing so subsequent draws stay clean.
+    while (gl.getError() !== gl.NO_ERROR) { /* drain */ }
+    return status === gl.FRAMEBUFFER_COMPLETE;
+  } catch {
+    return false;
+  } finally {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+    gl.bindTexture(gl.TEXTURE_2D, prevTex);
+    if (fbo) gl.deleteFramebuffer(fbo);
+    if (tex) gl.deleteTexture(tex);
+  }
+}
+
+function safeGetExtension(gl, name) {
+  try {
+    return gl.getExtension(name) || null;
+  } catch {
+    return null;
+  }
+}
+
+function probeGLCapabilities(gl) {
+  const colorBufferFloat = safeGetExtension(gl, 'EXT_color_buffer_float');
+  const colorBufferHalfFloat = safeGetExtension(gl, 'EXT_color_buffer_half_float');
+  const textureFloatLinear = safeGetExtension(gl, 'OES_texture_float_linear');
+  const textureHalfFloatLinear = safeGetExtension(gl, 'OES_texture_half_float_linear');
+  const anisotropic =
+    safeGetExtension(gl, 'EXT_texture_filter_anisotropic')
+    || safeGetExtension(gl, 'WEBKIT_EXT_texture_filter_anisotropic')
+    || safeGetExtension(gl, 'MOZ_EXT_texture_filter_anisotropic');
+  const loseContext = safeGetExtension(gl, 'WEBGL_lose_context');
+
+  const extensions = {
+    colorBufferFloat,
+    colorBufferHalfFloat,
+    textureFloatLinear,
+    textureHalfFloatLinear,
+    anisotropic,
+    loseContext,
+  };
+
+  let hdrSupported = false;
+  if (colorBufferFloat || colorBufferHalfFloat) {
+    hdrSupported = testRenderableColorFormat(gl, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
+  }
+
+  let maxAnisotropy = 1;
+  if (anisotropic && Number.isFinite(anisotropic.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) {
+    try {
+      maxAnisotropy = Math.max(1, Math.min(8, Number(gl.getParameter(anisotropic.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) || 1));
+    } catch {
+      maxAnisotropy = 1;
+    }
+  }
+
+  const maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 2048;
+  const maxRenderbufferSize = Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)) || maxTextureSize;
+  const maxVertexUniformVectors = Number(gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS)) || 256;
+  const maxFragmentUniformVectors = Number(gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS)) || 224;
+  const maxColorAttachments = Number(gl.getParameter(gl.MAX_COLOR_ATTACHMENTS)) || 4;
+
+  let renderer = 'WebGL2';
+  let vendor = 'Unknown';
+  let unmaskedRenderer = '';
+  const debugRendererInfo = safeGetExtension(gl, 'WEBGL_debug_renderer_info');
+  try {
+    renderer = String(gl.getParameter(gl.RENDERER) || 'WebGL2');
+    vendor = String(gl.getParameter(gl.VENDOR) || 'Unknown');
+    if (debugRendererInfo && Number.isFinite(debugRendererInfo.UNMASKED_RENDERER_WEBGL)) {
+      unmaskedRenderer = String(gl.getParameter(debugRendererInfo.UNMASKED_RENDERER_WEBGL) || '');
+    }
+  } catch { /* ignore */ }
+
+  const rendererProbeStr = `${unmaskedRenderer} ${renderer}`;
+  const isSoftwareRenderer = /SwiftShader|llvmpipe|Software|Basic Render/i.test(rendererProbeStr);
+
+  const caps = {
+    hdrSupported,
+    useHalfFloat: hdrSupported,
+    colorInternalFormat: hdrSupported ? gl.RGBA16F : gl.RGBA8,
+    colorFormat: gl.RGBA,
+    colorType: hdrSupported ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,
+    floatLinear: Boolean(textureFloatLinear),
+    // In WebGL 2 core spec, RGBA16F is guaranteed texture-filterable with LINEAR.
+    halfFloatLinear: true,
+    maxAnisotropy,
+    anisotropicExt: anisotropic,
+    maxTextureSize,
+    maxRenderbufferSize,
+    maxVertexUniformVectors,
+    maxFragmentUniformVectors,
+    maxColorAttachments,
+    renderer,
+    unmaskedRenderer,
+    isSoftwareRenderer,
+    vendor,
+  };
+
+  GL_CAPS_CACHE.set(gl, { caps, extensions });
+  return { caps, extensions };
+}
+
+/**
+ * Returns probed WebGL 2 capabilities for `gl` (probing lazily if needed).
+ */
+export function getGLCaps(gl) {
+  if (!isWebGL2Context(gl)) return null;
+  const cached = GL_CAPS_CACHE.get(gl);
+  if (cached) return cached.caps;
+  return probeGLCapabilities(gl).caps;
+}
+
+/**
+ * Acquires a hardware-accelerated WebGL 2 rendering context with optimal mobile GPU
+ * flags, HDR renderability probing, and graceful `webglcontextlost`/`restored` hooks.
+ * Returns `null` cleanly if WebGL 2 is unavailable (e.g. headless Node tests or legacy browsers).
+ */
+export function createGLContext(canvas, options = {}) {
+  if (!canvas || typeof canvas.getContext !== 'function') return null;
+
+  const attrs = { ...DEFAULT_CONTEXT_ATTRS, ...(options && typeof options === 'object' ? options : null) };
+  let gl = null;
+  try {
+    gl = canvas.getContext('webgl2', attrs);
+  } catch {
+    gl = null;
+  }
+
+  // Some drivers reject `desynchronized: true` — retry once without it before giving up.
+  if (!gl && attrs.desynchronized) {
+    try {
+      gl = canvas.getContext('webgl2', { ...attrs, desynchronized: false });
+    } catch {
+      gl = null;
+    }
+  }
+
+  if (!isWebGL2Context(gl)) return null;
+
+  let probed = probeGLCapabilities(gl);
+  let lost = typeof gl.isContextLost === 'function' ? Boolean(gl.isContextLost()) : false;
+  let disposed = false;
+
+  const lostListeners = new Set();
+  const restoredListeners = new Set();
+
+  const handleContextLost = (event) => {
+    if (event && typeof event.preventDefault === 'function') {
+      event.preventDefault();
+    }
+    lost = true;
+    for (const fn of lostListeners) {
+      try { fn(event); } catch (err) { console.error('[webgl2] onContextLost error:', err); }
+    }
+  };
+
+  const handleContextRestored = (event) => {
+    lost = false;
+    probed = probeGLCapabilities(gl);
+    ctxBundle.caps = probed.caps;
+    ctxBundle.extensions = probed.extensions;
+    ctxBundle.useHalfFloat = probed.caps.useHalfFloat;
+    for (const fn of restoredListeners) {
+      try { fn(gl, probed.caps, event); } catch (err) { console.error('[webgl2] onContextRestored error:', err); }
+    }
+  };
+
+  if (typeof canvas.addEventListener === 'function') {
+    canvas.addEventListener('webglcontextlost', handleContextLost, false);
+    canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
+  }
+
+  // Baseline GL state for clean PBR rendering.
+  gl.disable(gl.DITHER);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+
+  const ctxBundle = {
+    gl,
+    canvas,
+    caps: probed.caps,
+    extensions: probed.extensions,
+    useHalfFloat: probed.caps.useHalfFloat,
+    isLost() {
+      if (disposed) return true;
+      if (typeof gl.isContextLost === 'function' && gl.isContextLost()) return true;
+      return lost;
+    },
+    onContextLost(fn) {
+      if (typeof fn !== 'function') return () => {};
+      lostListeners.add(fn);
+      return () => { lostListeners.delete(fn); };
+    },
+    onContextRestored(fn) {
+      if (typeof fn !== 'function') return () => {};
+      restoredListeners.add(fn);
+      return () => { restoredListeners.delete(fn); };
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      lostListeners.clear();
+      restoredListeners.clear();
+      if (typeof canvas.removeEventListener === 'function') {
+        canvas.removeEventListener('webglcontextlost', handleContextLost, false);
+        canvas.removeEventListener('webglcontextrestored', handleContextRestored, false);
+      }
+      ADAPTIVE_DPR_STATE.delete(canvas);
+    },
+  };
+
+  return ctxBundle;
+}
+
+function formatShaderSourceWithLines(source) {
+  const lines = String(source || '').split('\n');
+  return lines.map((line, idx) => `${String(idx + 1).padStart(3, ' ')} | ${line}`).join('\n');
+}
+
+/**
+ * Compiles a single GLSL 300 es vertex or fragment shader with line-numbered diagnostics.
+ */
+export function compileShader(gl, type, source, label = 'shader') {
+  if (!gl || typeof source !== 'string') return null;
+  const shader = gl.createShader(type);
+  if (!shader) return null;
+  gl.shaderSource(shader, source.trimStart());
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(shader) || 'Unknown shader compile error';
+    const stage = type === gl.VERTEX_SHADER ? 'VS' : 'FS';
+    console.error(
+      `[webgl2] ${stage} compile failed (${label}):\n${log}\n---\n${formatShaderSourceWithLines(source.trimStart())}`
+    );
+    gl.deleteShader(shader);
+    return null;
+  }
+  return shader;
+}
+
+/**
+ * Compiles and links a GLSL 300 es shader program.
+ * Returns `WebGLProgram` on success, or `null` cleanly with detailed error logging on failure.
+ */
+export function compileProgram(gl, vsSrc, fsSrc, label = 'program') {
+  if (!gl) return null;
+  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc, `${label}:vs`);
+  if (!vs) return null;
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc, `${label}:fs`);
+  if (!fs) {
+    gl.deleteShader(vs);
+    return null;
+  }
+
+  const program = gl.createProgram();
+  if (!program) {
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return null;
+  }
+
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+
+  // Shaders can be detached & flagged for deletion immediately after linking.
+  gl.detachShader(program, vs);
+  gl.detachShader(program, fs);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const log = gl.getProgramInfoLog(program) || 'Unknown program link error';
+    console.error(`[webgl2] Program link failed (${label}):\n${log}`);
+    gl.deleteProgram(program);
+    return null;
+  }
+  return program;
+}
+
+/**
+ * Compiles a program and wraps it with lazy-cached uniform/attribute lookup helpers.
+ */
+export function createShaderProgram(gl, vsSrc, fsSrc, label = 'program') {
+  const program = compileProgram(gl, vsSrc, fsSrc, label);
+  if (!program) return null;
+  const uniformCache = new Map();
+  const attribCache = new Map();
+  let disposed = false;
+
+  return {
+    program,
+    label,
+    uniform(name) {
+      if (disposed) return null;
+      if (uniformCache.has(name)) return uniformCache.get(name);
+      const loc = gl.getUniformLocation(program, name);
+      uniformCache.set(name, loc);
+      return loc;
+    },
+    attrib(name) {
+      if (disposed) return -1;
+      if (attribCache.has(name)) return attribCache.get(name);
+      const loc = gl.getAttribLocation(program, name);
+      attribCache.set(name, loc);
+      return loc;
+    },
+    use() {
+      if (!disposed) gl.useProgram(program);
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      uniformCache.clear();
+      attribCache.clear();
+      gl.deleteProgram(program);
+    },
+  };
+}
+
+/**
+ * Creates a single oversized fullscreen triangle VAO covering NDC [-1..1] with zero
+ * diagonal overdraw seam. Binds a tiny static vec2 VBO at location 0 (`aPos`) so
+ * every mobile/ANGLE/SwiftShader WebGL 2 driver executes cleanly without warnings,
+ * while also remaining 100% compatible with `gl_VertexID` fullscreen shaders.
+ */
+export function createFullscreenVao(gl) {
+  if (!gl) return null;
+  const vao = gl.createVertexArray();
+  const vbo = gl.createBuffer();
+  if (!vao || !vbo) {
+    if (vao) gl.deleteVertexArray(vao);
+    if (vbo) gl.deleteBuffer(vbo);
+    return null;
+  }
+
+  const verts = new Float32Array([-1, -1, 3, -1, -1, 3]);
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindVertexArray(null);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+
+  let disposed = false;
+
+  return {
+    vao,
+    vbo,
+    vertexCount: 3,
+    draw(glOverride = gl) {
+      if (disposed || !glOverride) return;
+      glOverride.bindVertexArray(vao);
+      glOverride.drawArrays(glOverride.TRIANGLES, 0, 3);
+      glOverride.bindVertexArray(null);
+    },
+    dispose(glOverride = gl) {
+      if (disposed) return;
+      disposed = true;
+      const g = glOverride || gl;
+      if (g) {
+        g.deleteVertexArray(vao);
+        g.deleteBuffer(vbo);
+      }
+    },
+  };
+}
+
+/**
+ * Helper for creating and uploading a WebGL buffer from a TypedArray.
+ */
+export function createBuffer(gl, data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) {
+  if (!gl) return null;
+  const buf = gl.createBuffer();
+  if (!buf) return null;
+  gl.bindBuffer(target, buf);
+  gl.bufferData(target, data, usage);
+  gl.bindBuffer(target, null);
+  return buf;
+}
+
+/**
+ * Uploads an HTMLCanvasElement, OffscreenCanvas, ImageData, or TypedArray into a WebGL2 TEXTURE_2D,
+ * with optional mipmap generation and anisotropic filtering.
+ */
+export function uploadTexture2D(gl, source, opts = {}) {
+  if (!gl || !source) return null;
+  const caps = getGLCaps(gl);
+  const tex = gl.createTexture();
+  if (!tex) return null;
+
+  const internalFormat = opts.internalFormat ?? gl.RGBA8;
+  const format = opts.format ?? gl.RGBA;
+  const type = opts.type ?? gl.UNSIGNED_BYTE;
+  const wrapS = opts.wrapS ?? opts.wrap ?? gl.REPEAT;
+  const wrapT = opts.wrapT ?? opts.wrap ?? gl.REPEAT;
+  const generateMipmaps = opts.mipmap !== false;
+  const minFilter = opts.minFilter ?? (generateMipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+  const magFilter = opts.magFilter ?? gl.LINEAR;
+  const flipY = Boolean(opts.flipY);
+
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flipY ? 1 : 0);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, opts.premultiplyAlpha ? 1 : 0);
+
+  if (ArrayBuffer.isView(source)) {
+    const w = Math.max(1, Math.round(opts.width || 1));
+    const h = Math.max(1, Math.round(opts.height || 1));
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, w, h, 0, format, type, source);
+  } else {
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, format, type, source);
+  }
+
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, minFilter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, magFilter);
+
+  if (generateMipmaps) {
+    gl.generateMipmap(gl.TEXTURE_2D);
+  }
+
+  if (opts.anisotropy !== false && caps?.anisotropicExt && caps.maxAnisotropy > 1) {
+    const req = Number.isFinite(opts.anisotropy) ? opts.anisotropy : 4;
+    const level = clampNum(req, 1, caps.maxAnisotropy);
+    gl.texParameterf(gl.TEXTURE_2D, caps.anisotropicExt.TEXTURE_MAX_ANISOTROPY_EXT, level);
+  }
+
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return tex;
+}
+
+/**
+ * Creates a WebGL 2 framebuffer render target with a color texture and optional depth buffer.
+ * Automatically prefers `RGBA16F` when `opts.hdr` / `opts.halfFloat` is requested and supported,
+ * and seamlessly falls back to `RGBA8` if `RGBA16F` is unsupported or fails completeness.
+ */
+export function createRenderTarget(gl, width, height, opts = {}) {
+  if (!gl) return null;
+  const caps = getGLCaps(gl);
+  const maxDim = Math.min(caps?.maxTextureSize || 2048, caps?.maxRenderbufferSize || 2048);
+
+  const wantHdr = Boolean(opts.hdr || opts.halfFloat);
+  const wantDepth = Boolean(opts.depth);
+  const wantDepthTex = Boolean(opts.depthTexture);
+  const filter = opts.filter ?? gl.LINEAR;
+  const wrap = opts.wrap ?? gl.CLAMP_TO_EDGE;
+
+  let curW = clampNum(Math.round(width || 1), 1, maxDim);
+  let curH = clampNum(Math.round(height || 1), 1, maxDim);
+  let useHalfFloat = Boolean(wantHdr && caps?.hdrSupported);
+  let internalFormat = useHalfFloat ? gl.RGBA16F : gl.RGBA8;
+  let format = gl.RGBA;
+  let type = useHalfFloat ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+
+  const fbo = gl.createFramebuffer();
+  const texture = gl.createTexture();
+  if (!fbo || !texture) {
+    if (fbo) gl.deleteFramebuffer(fbo);
+    if (texture) gl.deleteTexture(texture);
+    return null;
+  }
+
+  let depthBuffer = null;
+  let depthTex = null;
+  let disposed = false;
+
+  function allocate(w, h) {
+    const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+    const prevTex = gl.getParameter(gl.TEXTURE_BINDING_2D);
+    const prevRb = gl.getParameter(gl.RENDERBUFFER_BINDING);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+
+    // Color attachment
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, w, h, 0, format, type, null);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+
+    // Optional depth attachment
+    if (wantDepthTex) {
+      if (!depthTex) depthTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, depthTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depthTex, 0);
+    } else if (wantDepth) {
+      if (!depthBuffer) depthBuffer = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depthBuffer);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depthBuffer);
+    }
+
+    let status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+
+    // Safety fallback: if RGBA16F fails completeness at runtime, cleanly downgrade to RGBA8.
+    if (status !== gl.FRAMEBUFFER_COMPLETE && useHalfFloat) {
+      useHalfFloat = false;
+      internalFormat = gl.RGBA8;
+      type = gl.UNSIGNED_BYTE;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, w, h, 0, format, type, null);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    }
+
+    // Secondary depth fallback: DEPTH_COMPONENT16 if DEPTH_COMPONENT24 failed.
+    if (status !== gl.FRAMEBUFFER_COMPLETE && wantDepth && depthBuffer) {
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depthBuffer);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
+      status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+    gl.bindTexture(gl.TEXTURE_2D, prevTex);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, prevRb);
+
+    if (status !== gl.FRAMEBUFFER_COMPLETE) {
+      console.error(`[webgl2] RenderTarget incomplete (status=0x${status.toString(16)}, ${w}x${h})`);
+      return false;
+    }
+    return true;
+  }
+
+  if (!allocate(curW, curH)) {
+    gl.deleteFramebuffer(fbo);
+    gl.deleteTexture(texture);
+    if (depthBuffer) gl.deleteRenderbuffer(depthBuffer);
+    if (depthTex) gl.deleteTexture(depthTex);
+    return null;
+  }
+
+  const target = {
+    fbo,
+    texture,
+    colorTex: texture,
+    depthBuffer,
+    depthTex,
+    width: curW,
+    height: curH,
+    isHalfFloat: useHalfFloat,
+    internalFormat,
+    bind(glOverride = gl) {
+      if (disposed || !glOverride) return;
+      glOverride.bindFramebuffer(glOverride.FRAMEBUFFER, fbo);
+      glOverride.viewport(0, 0, target.width, target.height);
+    },
+    resize(newW, newH) {
+      if (disposed) return false;
+      const nw = clampNum(Math.round(newW || 1), 1, maxDim);
+      const nh = clampNum(Math.round(newH || 1), 1, maxDim);
+      if (nw === target.width && nh === target.height) return false;
+      curW = nw;
+      curH = nh;
+      const ok = allocate(nw, nh);
+      if (ok) {
+        target.width = curW;
+        target.height = curH;
+        target.isHalfFloat = useHalfFloat;
+        target.internalFormat = internalFormat;
+        target.depthBuffer = depthBuffer;
+        target.depthTex = depthTex;
+      }
+      return ok;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(texture);
+      if (depthBuffer) gl.deleteRenderbuffer(depthBuffer);
+      if (depthTex) gl.deleteTexture(depthTex);
+    },
+  };
+
+  return target;
+}
+
+// =========================================================================
+// ADAPTIVE RETINA DPR SCALING (SHARP UP TO 2.5x, SMOOTH AUTO-DOWNSCALE)
+// =========================================================================
+
+function getAdaptiveState(canvas) {
+  let st = ADAPTIVE_DPR_STATE.get(canvas);
+  if (!st) {
+    st = {
+      scale: 1.0,
+      emaFrameMs: 16.0,
+      framesSinceAdjust: 0,
+      sampleCount: 0,
+    };
+    ADAPTIVE_DPR_STATE.set(canvas, st);
+  }
+  return st;
+}
+
+/**
+ * Feeds frame render duration (ms) into the canvas's adaptive DPR controller.
+ * Drops resolution scale gracefully ONLY if smoothed frame time exceeds 22ms,
+ * and smoothly restores toward full Retina DPR when frame time stays below 13ms.
+ */
+export function recordFrameTime(canvas, frameMs) {
+  if (!canvas || !Number.isFinite(frameMs) || frameMs <= 0) return 1.0;
+  // Ignore tab-backgrounding or debugger pause spikes (> 1200ms), while still downscaling genuinely slow GPUs.
+  if (frameMs > 1200) return getAdaptiveState(canvas).scale;
+
+  const st = getAdaptiveState(canvas);
+  st.sampleCount += 1;
+  st.framesSinceAdjust += 1;
+  const alpha = st.sampleCount < 10 ? 0.25 : 0.08;
+  st.emaFrameMs += (frameMs - st.emaFrameMs) * alpha;
+
+  // Cooldown prevents FBO thrashing during brief transient explosions.
+  if (st.framesSinceAdjust >= 36) {
+    if (st.emaFrameMs > 22.0 && st.scale > 0.62) {
+      st.scale = Math.max(0.62, +(st.scale - 0.12).toFixed(3));
+      st.framesSinceAdjust = 0;
+    } else if (st.emaFrameMs < 13.0 && st.scale < 1.0) {
+      st.scale = Math.min(1.0, +(st.scale + 0.08).toFixed(3));
+      st.framesSinceAdjust = 0;
+    }
+  }
+  return st.scale;
+}
+
+/**
+ * Resets adaptive DPR scale for `canvas` back to 1.0 (full crisp Retina).
+ */
+export function resetAdaptiveDPR(canvas) {
+  if (!canvas) return;
+  ADAPTIVE_DPR_STATE.set(canvas, {
+    scale: 1.0,
+    emaFrameMs: 16.0,
+    framesSinceAdjust: 0,
+    sampleCount: 0,
+  });
+}
+
+/**
+ * Resizes the WebGL 2 canvas backing store with sharp Retina DPR up to
+ * `Math.min(window.devicePixelRatio || 1, dprCap)` (default cap `2.5`) on real hardware GPUs,
+ * automatically capping software rasterizers (SwiftShader/llvmpipe) to `1.0` DPR to prevent
+ * GPU watchdog context loss, with smooth dynamic DPR scaling based on recent frame times.
+ *
+ * Only mutates `canvas.width`/`canvas.height` when dimensions actually change
+ * (preserving GPU swapchain without spurious backbuffer clears).
+ */
+export function resizeCanvasAdaptive(gl, canvas, cssW, cssH, dprCap = 2.5, opts = {}) {
+  if (!canvas) {
+    return { width: 1, height: 1, cssWidth: 1, cssHeight: 1, dpr: 1, nativeDpr: 1, scale: 1, resized: false, emaFrameMs: 16 };
+  }
+
+  const caps = gl ? getGLCaps(gl) : null;
+  const rawCap = Number.isFinite(dprCap) && dprCap > 0 ? dprCap : 2.5;
+  const cap = caps?.isSoftwareRenderer ? Math.min(rawCap, 1.0) : rawCap;
+  const rawDpr = typeof globalThis.window !== 'undefined' && Number.isFinite(globalThis.window.devicePixelRatio)
+    ? globalThis.window.devicePixelRatio
+    : (Number.isFinite(globalThis.devicePixelRatio) ? globalThis.devicePixelRatio : 1);
+  const nativeDpr = Math.min(Math.max(1, rawDpr), cap);
+
+  if (opts && Number.isFinite(opts.frameMs)) {
+    recordFrameTime(canvas, opts.frameMs);
+  }
+
+  const st = getAdaptiveState(canvas);
+  const adaptiveEnabled = opts?.adaptive !== false;
+  const scale = adaptiveEnabled ? st.scale : 1.0;
+  const minDpr = nativeDpr > 1.25 ? Math.max(1.0, nativeDpr * 0.62) : 0.75;
+  const dpr = clampNum(nativeDpr * scale, minDpr, nativeDpr);
+
+  const safeCssW = Math.max(1, Number.isFinite(cssW) && cssW > 0 ? cssW : (canvas.clientWidth || 360));
+  const safeCssH = Math.max(1, Number.isFinite(cssH) && cssH > 0 ? cssH : (canvas.clientHeight || 640));
+
+  const maxDim = Math.min(caps?.maxRenderbufferSize || 4096, caps?.maxTextureSize || 4096);
+
+  const targetW = clampNum(Math.round(safeCssW * dpr), 1, maxDim);
+  const targetH = clampNum(Math.round(safeCssH * dpr), 1, maxDim);
+
+  let resized = false;
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+    resized = true;
+  }
+
+  if (gl && typeof gl.viewport === 'function') {
+    gl.viewport(0, 0, targetW, targetH);
+  }
+
+  return {
+    width: targetW,
+    height: targetH,
+    cssWidth: safeCssW,
+    cssHeight: safeCssH,
+    dpr,
+    nativeDpr,
+    scale,
+    resized,
+    emaFrameMs: st.emaFrameMs,
+  };
+}

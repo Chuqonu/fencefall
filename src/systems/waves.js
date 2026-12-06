@@ -8,7 +8,7 @@
  * - Properly passes scaled HP/ATK/speed/modifiers into `spawnEnemy`.
  * - Tracks `state.wave` object cleanly and notifies wave-clear healing (`waveHealPct` + `repair_drone`).
  */
-import { DIFFICULTIES, WAVES_PER_STAGE, clamp, emit } from '../shared.js';
+import { ARENA, DIFFICULTIES, WAVES_PER_STAGE, clamp, emit, random } from '../shared.js';
 import { ENEMIES } from '../data/enemies.js';
 import { getStagePhases, getStageSpec, stageNumber } from '../data/expeditions.js';
 import { spawnEnemy, spawnScaledMinion } from './movement.js';
@@ -21,7 +21,13 @@ export const WAVES = Object.freeze([]);
 const EARLY_PULL_CLEAR_AGE = 1.2;
 const EARLY_PULL_THIN_AGE = 3.2;
 const EARLY_PULL_THIN_LIVING = 2;
+const LATE_PULL_THIN_AGE = 2.6;
+const LATE_PULL_THIN_LIVING = 5;
 const BOSS_WARNING_LEAD = 2.0;
+export const MAX_LIVING_ENEMIES = 110;
+
+// Multi-lane tactical corridor centers for tight late-wave squad clusters (off the 5 slot columns)
+const SQUAD_CORRIDORS = Object.freeze([62, 122, 180, 238, 298]);
 
 function quantize(v) {
   return Math.round(v * 1000) / 1000;
@@ -76,11 +82,38 @@ function resolveStageNum(state) {
   return n > 0 ? n : 1;
 }
 
+function resolveSquadSize(waveNum, stageNum, count, isSurgeWave) {
+  if (waveNum <= 3 || count < 3) return 1;
+  if (waveNum <= 5) return Math.min(2, count);
+  if (waveNum <= 7) return Math.min(count >= 6 ? 3 : 2, count);
+  // Waves 8-20: dense multi-lane squad clusters of 3-6 zombies so AOE blasts 8-20+ crowds at once
+  let base = waveNum >= 16 ? 5 : waveNum >= 12 ? 4 : 3;
+  if (isSurgeWave || stageNum >= 25) base += 1;
+  return clamp(base, 3, Math.min(6, count));
+}
+
+function pickSquadCenterX(state, squadIdx) {
+  // Center-weighted multi-lane corridor selection with continuous jitter
+  const r = random(state);
+  const corridorIdx = r < 0.14 ? 0
+    : r < 0.36 ? 1
+    : r < 0.64 ? 2
+    : r < 0.86 ? 3
+    : 4;
+  const shiftedIdx = (corridorIdx + (squadIdx % 2 === 1 ? 1 : 0)) % SQUAD_CORRIDORS.length;
+  const base = SQUAD_CORRIDORS[shiftedIdx];
+  const jitter = (random(state) - 0.5) * 34;
+  return clamp(base + jitter, ARENA.enemyMinX + 22, ARENA.enemyMaxX - 22);
+}
+
 function enqueuePhase(state, phase, startAt) {
   const diff = DIFFICULTIES[state.difficulty] || DIFFICULTIES.normal;
   const countScale = Number.isFinite(diff.count) ? diff.count : 1;
   const waveNum = phase.wave;
+  const stageNum = resolveStageNum(state);
+  const isSurgeWave = Boolean(phase.isSurgeWave || waveNum === 10 || waveNum === 15 || waveNum === 18);
   let totalScheduled = 0;
+  let squadSerial = 0;
 
   for (const group of phase.groups || []) {
     const rawCount = Math.max(1, Math.round(group.count || 1));
@@ -89,22 +122,67 @@ function enqueuePhase(state, phase, startAt) {
       : Math.max(1, Math.round(rawCount * countScale));
     const delay = Math.max(0, Number(group.delay) || 0);
     const interval = Math.max(0, Number(group.interval) || 0);
+    const isSpecial = Boolean(group.isElite || group.isBoss);
+    const squadSize = isSpecial ? 1 : resolveSquadSize(waveNum, stageNum, count, isSurgeWave);
 
-    for (let i = 0; i < count; i += 1) {
-      const at = quantize(startAt + delay + interval * i);
-      state.director.queue.push({
-        at,
-        kind: group.kind,
-        hp: group.hp,
-        damage: group.damage,
-        speedScale: group.speedScale ?? 1,
-        isElite: Boolean(group.isElite),
-        isBoss: Boolean(group.isBoss),
-        eliteModifiers: Array.isArray(group.eliteModifiers) ? group.eliteModifiers.slice() : [],
-        dropsRoulette: Boolean(group.dropsRoulette),
-        waveNum,
-      });
-      totalScheduled += 1;
+    if (squadSize <= 1) {
+      for (let i = 0; i < count; i += 1) {
+        const at = quantize(startAt + delay + interval * i);
+        state.director.queue.push({
+          at,
+          kind: group.kind,
+          hp: group.hp,
+          damage: group.damage,
+          speedScale: group.speedScale ?? 1,
+          isElite: Boolean(group.isElite),
+          isBoss: Boolean(group.isBoss),
+          eliteModifiers: Array.isArray(group.eliteModifiers) ? group.eliteModifiers.slice() : [],
+          dropsRoulette: Boolean(group.dropsRoulette),
+          waveNum,
+          spawnX: null,
+        });
+        totalScheduled += 1;
+      }
+    } else {
+      // Pack-cluster spawning: group zombies into tight multi-lane squads of 3-6
+      const totalSpan = interval * Math.max(1, count - 1);
+      const squadCount = Math.max(1, Math.ceil(count / squadSize));
+      const squadGap = squadCount > 1 ? totalSpan / (squadCount - 1) : 0;
+      const intraStep = waveNum >= 15 ? 0.032 : 0.045;
+      const spreadHalf = waveNum >= 14 ? 22 : 26;
+
+      let emitted = 0;
+      for (let sq = 0; sq < squadCount && emitted < count; sq += 1) {
+        const members = Math.min(squadSize, count - emitted);
+        const sqStart = startAt + delay + squadGap * sq;
+        const centerX = pickSquadCenterX(state, squadSerial);
+        squadSerial += 1;
+
+        for (let m = 0; m < members; m += 1) {
+          const offsetRatio = members > 1 ? (m / (members - 1) - 0.5) * 2 : 0;
+          const memberX = clamp(
+            Math.round((centerX + offsetRatio * spreadHalf + (random(state) - 0.5) * 10) * 10) / 10,
+            ARENA.enemyMinX + 4,
+            ARENA.enemyMaxX - 4
+          );
+          const at = quantize(sqStart + m * intraStep);
+          state.director.queue.push({
+            at,
+            kind: group.kind,
+            hp: group.hp,
+            damage: group.damage,
+            speedScale: group.speedScale ?? 1,
+            isElite: false,
+            isBoss: false,
+            eliteModifiers: [],
+            dropsRoulette: false,
+            waveNum,
+            spawnX: memberX,
+          });
+          emitted += 1;
+          totalScheduled += 1;
+        }
+      }
     }
   }
 
@@ -120,13 +198,22 @@ function enqueueEndlessWave(state, sys, startAt) {
   const waveNum = WAVES_PER_STAGE + idx;
   const scaleMult = Math.pow(1.16, idx);
   const enemies = spec?.enemies || ['walker', 'hyena', 'heavy'];
-  const count = 14 + Math.min(20, idx * 2);
+  const count = 24 + Math.min(36, idx * 4);
+  const squadSize = 4;
 
   for (let i = 0; i < count; i += 1) {
     const kind = enemies[i % enemies.length];
     const def = ENEMIES[kind] || ENEMIES.walker;
+    const sq = Math.floor(i / squadSize);
+    const slot = i % squadSize;
+    const centerX = pickSquadCenterX(state, sq);
+    const spawnX = clamp(
+      Math.round((centerX + (slot - 1.5) * 12 + (random(state) - 0.5) * 8) * 10) / 10,
+      ARENA.enemyMinX + 4,
+      ARENA.enemyMaxX - 4
+    );
     state.director.queue.push({
-      at: quantize(startAt + i * 0.45),
+      at: quantize(startAt + sq * 0.75 + slot * 0.04),
       kind,
       hp: Math.round((spec?.walkerHp || 45) * def.hpMult * 1.8 * scaleMult),
       damage: Math.round((spec?.walkerDmg || 12) * def.damageMult * (1 + idx * 0.12)),
@@ -136,6 +223,7 @@ function enqueueEndlessWave(state, sys, startAt) {
       eliteModifiers: i === 0 && idx % 2 === 0 ? ['frenzied'] : [],
       dropsRoulette: i === 0 && idx % 3 === 0,
       waveNum,
+      spawnX: i === 0 ? null : spawnX,
     });
   }
   state.director.queue.sort((a, b) => a.at - b.at);
@@ -145,14 +233,42 @@ function enqueueEndlessWave(state, sys, startAt) {
   state.wave.totalInWave = count;
   state.wave.time = 0;
   sys.waveStartedAt = startAt;
-  sys.endlessNextAt = startAt + 12;
+  sys.endlessNextAt = startAt + 10;
   emit(state, 'wave_start', {
     wave: waveNum,
     total: waveNum,
     isEliteWave: idx % 2 === 0,
     isBossWave: false,
+    isSurgeWave: idx % 3 === 0,
+    horde: true,
     bossId: null,
   });
+  if (idx % 3 === 0) {
+    const surgePayload = {
+      wave: waveNum,
+      total: waveNum,
+      count,
+      surgeTier: 3,
+    };
+    emit(state, 'wave_horde', surgePayload);
+    emit(state, 'wave_surge', surgePayload);
+  }
+}
+
+function takeNextDueEntry(queue, now, allowRegular) {
+  if (!queue.length || queue[0].at > now + 1e-6) return null;
+  if (allowRegular || queue[0].isBoss || queue[0].isElite) {
+    return queue.shift();
+  }
+  // Living cap reached for regular trash: still allow any due Boss or Elite through immediately
+  for (let i = 1; i < queue.length; i += 1) {
+    const entry = queue[i];
+    if (entry.at > now + 1e-6) break;
+    if (entry.isBoss || entry.isElite) {
+      return queue.splice(i, 1)[0];
+    }
+  }
+  return null;
 }
 
 /**
@@ -181,7 +297,7 @@ export function updateWaves(state, dt = 0) {
     }
   }
 
-  // Smooth early pull-in when current wave is cleared/thinning so pacing stays crisp
+  // Smooth early pull-in when current wave is cleared/thinning so pacing stays crisp (~65-95s runs)
   if (director.nextWave > 0 && director.nextWave < phases.length && sys.waveStartedAt != null) {
     const nextPhase = phases[director.nextWave];
     const nextAt = quantize(Math.max(0, nextPhase.from - sys.timeShift));
@@ -195,8 +311,11 @@ export function updateWaves(state, dt = 0) {
       emit(state, 'boss_warning', { bossId: spec?.boss || null, wave: nextPhase.wave });
     }
 
+    const lateHordeWave = director.nextWave >= 8;
+    const thinAge = lateHordeWave ? LATE_PULL_THIN_AGE : EARLY_PULL_THIN_AGE;
+    const thinLiving = lateHordeWave ? LATE_PULL_THIN_LIVING : EARLY_PULL_THIN_LIVING;
     const clearedRoad = queueEmpty && living === 0 && waveAge >= EARLY_PULL_CLEAR_AGE;
-    const thinning = director.nextWave > 1 && queueEmpty && living <= EARLY_PULL_THIN_LIVING && waveAge >= EARLY_PULL_THIN_AGE;
+    const thinning = director.nextWave > 1 && queueEmpty && living <= thinLiving && waveAge >= thinAge;
     if (state.time + 1e-6 < nextAt && (clearedRoad || thinning)) {
       const lead = nextPhase.isBossWave ? 1.4 : 0;
       const desiredAt = state.time + lead;
@@ -232,13 +351,27 @@ export function updateWaves(state, dt = 0) {
       emit(state, 'boss_warning', { bossId: spec?.boss || null, wave: phase.wave });
     }
 
+    const isSurgeWave = Boolean(phase.isSurgeWave || phase.wave === 10 || phase.wave === 15 || phase.wave === 18);
     emit(state, 'wave_start', {
       wave: phase.wave,
       total: phases.length,
       isEliteWave: Boolean(phase.isEliteWave),
       isBossWave: Boolean(phase.isBossWave),
+      isSurgeWave,
+      horde: Boolean(phase.horde || isSurgeWave),
       bossId: phase.isBossWave ? (spec?.boss || null) : null,
     });
+
+    if (isSurgeWave) {
+      const surgePayload = {
+        wave: phase.wave,
+        total: phases.length,
+        count: scheduled,
+        surgeTier: phase.wave >= 18 ? 3 : phase.wave >= 15 ? 2 : 1,
+      };
+      emit(state, 'wave_horde', surgePayload);
+      emit(state, 'wave_surge', surgePayload);
+    }
   }
 
   // Endless mode waves after Wave 20
@@ -250,10 +383,12 @@ export function updateWaves(state, dt = 0) {
     }
   }
 
-  // Spawn due entries from queue
-  while (director.queue.length > 0 && director.queue[0].at <= state.time + 1e-6) {
-    const item = director.queue.shift();
-    const spawned = spawnEnemy(state, item.kind, {
+  // Spawn due entries from queue (respecting MAX_LIVING_ENEMIES cap for buttery FPS, prioritizing Elites/Bosses)
+  let livingCount = countLiving(state);
+  while (director.queue.length > 0) {
+    const item = takeNextDueEntry(director.queue, state.time, livingCount < MAX_LIVING_ENEMIES);
+    if (!item) break;
+    const spawnOpts = {
       hp: item.hp,
       damage: item.damage,
       speedScale: item.speedScale,
@@ -262,8 +397,15 @@ export function updateWaves(state, dt = 0) {
       eliteModifiers: item.eliteModifiers,
       dropsRoulette: item.dropsRoulette,
       waveNum: item.waveNum,
-    });
+      _spawnedInWave: true,
+      everHit: false,
+    };
+    if (Number.isFinite(item.spawnX)) {
+      spawnOpts.x = item.spawnX;
+    }
+    const spawned = spawnEnemy(state, item.kind, spawnOpts);
     if (spawned) {
+      livingCount += 1;
       state.wave.spawned = (state.wave.spawned || 0) + 1;
       if (spawned.isElite) state.wave.elitesSpawned = (state.wave.elitesSpawned || 0) + 1;
       if (spawned.isBoss) {
@@ -307,6 +449,7 @@ export function getWaveInfo(state) {
     living,
     queued,
     isEliteWave: current === 5 || current === 10 || current === 15,
+    isSurgeWave: current === 10 || current === 15 || current === 18,
     isBossWave: current === WAVES_PER_STAGE && Boolean(spec?.boss),
     bossId: spec?.boss || null,
     done: Boolean(state?.director?.done),

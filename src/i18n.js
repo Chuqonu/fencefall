@@ -425,6 +425,33 @@ const ROWS = [
   ['hotkeyAim', 'Hold & Drag · Manual Aim (+15% Crit)', '按住拖动 · 手动控枪（暴击+15%）'],
   ['hotkeyOverdrive', 'E · Trigger Overdrive', 'E · 释放超载狂热'],
 
+  // v8 Lobby Quick-Action Rail & Modals
+  ['quickStarter', 'Gift', '新手礼'],
+  ['quickRookieOps', 'Ops', '行动'],
+  ['quickPatrol', 'Patrol', '巡逻'],
+  ['quickChests', 'Chests', '宝箱'],
+  ['quickStages', 'Stages', '选关'],
+  ['quickAccount', 'Sync', '账号'],
+  ['enemyDetailTitle', 'Zombie Intel', '丧尸情报'],
+  ['closeModal', 'Close', '关闭'],
+  ['tapForDetails', 'Tap card for intel', '点击查看详情'],
+
+  // v8 Armory Badge Clarity
+  ['slotUpgradeReady', 'Upgrade Ready', '可强化'],
+  ['freeKeyPulls', 'Free ×{n}', '免费 ×{n}'],
+  ['gearUpgradeBadge', 'Upgrade', '可换装'],
+  ['workbenchReadyHint', '{n} slot upgrades ready above', '上方有 {n} 项槽位可强化/锻造'],
+
+  // v8 Graphics Engine Setting
+  ['graphicsTitle', 'Graphics Engine', '画面引擎'],
+  ['graphicsWebGL', '3D PBR (GPU)', '3D 光影 (GPU)'],
+  ['graphics2D', 'Classic 2D', '经典 2D'],
+  ['graphicsHint', 'WebGL 2 hardware-accelerated 3D lighting, wet reflections & HDR bloom.', '启用 WebGL 2 硬件加速 3D 实时光影、湿滑倒影与 HDR 泛光。'],
+
+  // v8 Battle Cues
+  ['hordeSurge', 'HORDE SURGE!', '尸潮暴走！AOE清场！'],
+  ['pointBlankTag', 'POINT-BLANK', '抵近重击'],
+
   // Action Toast & Error Reason Codes
   ['unknownMission', 'Mission not found.', '未找到该行动任务。'],
   ['missionNotCompleted', 'Complete the mission objective first.', '尚未达成行动目标。'],

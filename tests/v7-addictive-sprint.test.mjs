@@ -842,6 +842,7 @@ test('v7 actionable badges: getActionableBadges reports accurate tab & Armory su
   assert.equal(b0.armory, 0);
   assert.equal(b0.armoryGems, 0);
   assert.equal(b0.armoryGear, 0);
+  assert.equal(b0.armorySlots, 0);
   assert.equal(b0.armoryCrates, 0);
   assert.equal(b0.skills, 0);
   assert.equal(b0.bastion, 0);
@@ -849,16 +850,17 @@ test('v7 actionable badges: getActionableBadges reports accurate tab & Armory su
 
   // Claim starter pack:
   // - starterCount drops to 0, op_starter becomes claimable (+1 mission -> menu === 1)
-  // - 2 keys + 60 diamonds -> armoryCrates >= 2
-  // - 500 coins + 10 blueprints + 15 manuals + 8 wallMats -> armoryGear, skills, bastion become actionable
+  // - 2 free starter keys -> armoryCrates >= 2 (saved diamonds do NOT inflate armoryCrates)
+  // - 500 coins + 10 blueprints + 15 manuals + 8 wallMats -> armorySlots (Workbench), skills, bastion become actionable; Gear Bag stays 0
   assert.equal(claimStarterPack(fresh).ok, true);
   const b1 = getActionableBadges(fresh, now);
   assert.equal(b1.missions, 1, 'op_starter is now claimable');
   assert.equal(b1.menu, 1);
   assert.ok(b1.armoryCrates >= 2, '2 starter keys count toward armoryCrates');
   assert.equal(b1.armoryGems, 0, 'starter helmet gem was auto-socketed');
-  assert.ok(b1.armoryGear >= 1, 'starter blueprints + coins allow slot reinforcement');
-  assert.equal(b1.armory, b1.armoryGems + b1.armoryGear + b1.armoryCrates);
+  assert.ok(b1.armorySlots >= 1, 'starter blueprints + coins allow Workbench slot reinforcement');
+  assert.equal(b1.armoryGear, 0, 'slot reinforcement belongs in armorySlots, not Gear Bag armoryGear');
+  assert.equal(b1.armory, b1.armoryGems + b1.armoryGear + b1.armorySlots + b1.armoryCrates);
   assert.ok(b1.skills >= 1, 'starter manuals + coins allow skill upgrade');
   assert.equal(b1.bastion, 1, 'starter wallMats + coins allow bastion upgrade');
   assert.equal(b1.total, b1.menu + b1.armory + b1.skills + b1.bastion);
@@ -868,7 +870,7 @@ test('v7 actionable badges: getActionableBadges reports accurate tab & Armory su
   const b2 = getActionableBadges(fresh, now);
   assert.equal(b2.armoryGems, 1, 'unequipped armor gem fills empty armor socket');
   assert.ok(b2.slots.armor >= 1, 'armor paper-doll slot shows actionable count');
-  assert.equal(b2.armory, b2.armoryGems + b2.armoryGear + b2.armoryCrates);
+  assert.equal(b2.armory, b2.armoryGems + b2.armoryGear + b2.armorySlots + b2.armoryCrates);
   assert.equal(b2.total, b2.menu + b2.armory + b2.skills + b2.bastion);
 });
 

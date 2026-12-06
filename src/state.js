@@ -118,6 +118,7 @@ export function createDefaultProfile(language = 'en', options = {}) {
       reducedMotion: false,
       difficulty: 'normal',
       expedition: 'stage_1',
+      renderer: 'webgl2',
     },
   };
 }

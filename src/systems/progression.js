@@ -2211,13 +2211,32 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
     pants: 0,
     boots: 0,
   };
+  const slotUpgrades = {
+    helmet: 0,
+    armor: 0,
+    bracer: 0,
+    gloves: 0,
+    pants: 0,
+    boots: 0,
+  };
   if (!isPlainObject(profile)) {
     return {
       menu: 0,
+      menuBreakdown: {
+        starter: 0,
+        missions: 0,
+        chests: 0,
+        patrol: 0,
+        patrolReady: 0,
+        sweepsLeft: 0,
+      },
       armory: 0,
       armoryGems: 0,
       armoryGear: 0,
+      armorySlots: 0,
       armoryCrates: 0,
+      crateKeyPulls: 0,
+      crateRadiantKeyPulls: 0,
       skills: 0,
       bastion: 0,
       missions: 0,
@@ -2225,6 +2244,7 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
       patrol: 0,
       total: 0,
       slots,
+      slotUpgrades,
     };
   }
 
@@ -2235,8 +2255,6 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
   const forgingStones = Math.max(0, Number(cur.forgingStones) || 0);
   const wallMats = Math.max(0, Number(cur.wallMats) || 0);
   const keys = Math.max(0, Number(cur.keys) || 0);
-  const unlimitedDia = hasUnlimitedDiamonds(profile);
-  const diamonds = unlimitedDia ? UNLIMITED_DIAMONDS : Math.max(0, Number(cur.diamonds) || 0);
   const cmdLv = clamp(Math.floor(Number(profile.commander?.level) || 1), 1, COMMANDER_MAX_LEVEL);
 
   // 1. Lobby / Campaign / Patrol / Rookie Ops
@@ -2275,12 +2293,14 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
   const patrol = patrolReady + sweepsLeft;
   const menu = starterCount + missions + chests + patrol;
 
-  // 2. Armory — Crates
-  const keyPulls = Math.floor(keys / SUPPLY_CRATES.ordinary.costKeys);
-  const diaPulls = unlimitedDia ? 1 : Math.floor(diamonds / SUPPLY_CRATES.ordinary.costDiamonds);
-  const armoryCrates = Math.min(99, keyPulls + diaPulls);
+  // 2. Armory — Crates (ONLY free key pulls; saved diamonds / VIP unlimited never create phantom badges)
+  const ordinaryKeyCost = Math.max(1, Number(SUPPLY_CRATES.ordinary?.costKeys) || 1);
+  const radiantKeyCost = Number(SUPPLY_CRATES.radiant?.costKeys) || 0;
+  const keyPulls = Math.floor(keys / ordinaryKeyCost);
+  const crateRadiantKeyPulls = radiantKeyCost > 0 ? Math.floor(keys / radiantKeyCost) : 0;
+  const armoryCrates = Math.min(99, keyPulls);
 
-  // 3. Armory — Gear (Better unequipped gear + Affordable Slot Reinforce + Affordable Forge)
+  // 3. Armory — Gear Bag (better unequipped gear) & Paper-Doll Workbench Slots (Reinforce + Forge)
   const gearBag = Array.isArray(profile.gear?.bag) ? profile.gear.bag : [];
   const equippedGear = isPlainObject(profile.gear?.equipped) ? profile.gear.equipped : {};
   const slotLevels = isPlainObject(profile.gear?.slotLevels) ? profile.gear.slotLevels : {};
@@ -2290,6 +2310,7 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
   }
 
   let armoryGear = 0;
+  let armorySlots = 0;
   for (const slot of GEAR_SLOTS) {
     const eqId = equippedGear[slot];
     const eqItem = typeof eqId === 'string' ? gearById.get(eqId) : null;
@@ -2314,7 +2335,8 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
     if (curLv < GEAR_SLOT_MAX_LEVEL && curLv < cmdLv) {
       const rCost = getSlotReinforceCost(curLv);
       if (coins >= rCost.coins && blueprints >= rCost.blueprints) {
-        armoryGear += 1;
+        armorySlots += 1;
+        slotUpgrades[slot] += 1;
         slots[slot] += 1;
       }
     }
@@ -2322,7 +2344,8 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
     if (validEq && NEXT_RARITY[validEq.rarity]) {
       const fCost = getGearForgeCost(validEq.tier, validEq.rarity);
       if (fCost && coins >= fCost.coins && forgingStones >= fCost.forgingStones) {
-        armoryGear += 1;
+        armorySlots += 1;
+        slotUpgrades[slot] += 1;
         slots[slot] += 1;
       }
     }
@@ -2405,7 +2428,7 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
     }
   }
 
-  const armory = armoryGems + armoryGear + armoryCrates;
+  const armory = armoryGems + armoryGear + armorySlots + armoryCrates;
 
   // 5. Skills (affordable upgrades on Commander-unlocked skills)
   let skills = 0;
@@ -2432,10 +2455,21 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
 
   return {
     menu,
+    menuBreakdown: {
+      starter: starterCount,
+      missions,
+      chests,
+      patrol,
+      patrolReady,
+      sweepsLeft,
+    },
     armory,
     armoryGems,
     armoryGear,
+    armorySlots,
     armoryCrates,
+    crateKeyPulls: keyPulls,
+    crateRadiantKeyPulls,
     skills,
     bastion,
     missions,
@@ -2443,6 +2477,7 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
     patrol,
     total,
     slots,
+    slotUpgrades,
   };
 }
 

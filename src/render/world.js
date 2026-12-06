@@ -19,21 +19,19 @@
  *        casting colored light pools onto wet sidewalks/gutters, overhanging truss streetlamps
  *        with rain-catching volumetric cones, feathered palms, & cyber-sedan wrecks with
  *        headlights and live hazard blinkers)
- *   2. `drawRampartForeground(ctx, state, opts)` — Elevated foreground drawn AFTER enemies,
+ *   2. `drawRampartForeground(ctx, state, opts)` — Compressed elevated foreground drawn AFTER enemies,
  *      BEFORE the Hero & rampart defenders (2× Retina cached PBR concrete & gunmetal base):
- *      - Street-level reinforced barricade & glowing plasma/electric perimeter fence
- *      - Steep brutalist `getConcreteTexture` fortress drop wall (`sy = 466..506`) with 6
- *        downward-tapering perspective armored buttress pillars, recessed maintenance ladders,
- *        heavy parapet overhang AO shadow, machicolation corbels, and angled volumetric wall
- *        searchlights with drifting dust/rain motes sweeping over the lower perimeter fence
+ *      - Street-level reinforced barricade, glowing plasma/electric perimeter fence & fire-moat trench grate
+ *      - Compressed brutalist `getConcreteTexture` fortress drop wall (`sy = 528..548`) with 6
+ *        downward-tapering perspective armored buttress pillars, maintenance ladders, overhang AO
+ *        shadow, machicolation corbels, and angled volumetric wall searchlights
  *      - Glowing hexagonal Aegis Wall Immunity barrier & stack badge
- *      - Beveled concrete/titanium parapet with cleanly recessed Wall HP Bar telemetry bezel,
- *        central firing embrasure, weathered hazard chevrons, dynamic battle-damage cracks &
- *        muzzle-flash bounce
- *      - High-altitude `getMetalDeckTexture` brushed-titanium command deck with wet weapon-glow
- *        sheen, flanking defense hardpoint bays, Commander Firing Pad (`anchorY = 592`), and
- *        foreground flanking rampart wing-bastions (`x < 34`, `x > 326`) with guardrails,
- *        sandbags/ammo cases, braided power cables & pulsing warning strobes
+ *      - Clean beveled concrete/titanium parapet (`sy = 546..564`) with central firing embrasure,
+ *        weathered hazard chevrons, dynamic battle-damage cracks & muzzle-flash bounce (Wall HP bar
+ *        relocated cleanly below Hero's feet at `y = 626`)
+ *      - Brushed-titanium command deck (`sy = 564..640`) with wet weapon-glow sheen, flanking defense
+ *        hardpoint bays (`y = 600`), Commander Firing Pad (`cy = 600`, `deckHeroY = 604`), and
+ *        foreground flanking rampart wing-bastions with guardrails, sandbags/ammo cases & strobes
  *
  * Simulation state is strictly read-only. Safe minimal-ctx & mock-ctx fallbacks preserved.
  */
@@ -58,15 +56,15 @@ import {
   drawWetStreak,
 } from './textures.js';
 
-const W = CAMERA_3D.width;               // 360
-const H = CAMERA_3D.height;              // 640
-const VANISH_X = CAMERA_3D.vanishX;      // 180
-const HORIZON_Y = CAMERA_3D.horizonY;    // 112
-const FIELD_TOP_Y = CAMERA_3D.fieldTopY; // 118
-const FENCE_BASE_Y = CAMERA_3D.fenceBaseY;       // 478
-const PARAPET_TOP_Y = CAMERA_3D.parapetTopY;     // 504
-const PARAPET_BOT_Y = CAMERA_3D.parapetBottomY;  // 534
-const DECK_HERO_Y = CAMERA_3D.deckHeroY;         // 574
+const W = CAMERA_3D.width;                       // 360
+const H = CAMERA_3D.height;                      // 640
+const VANISH_X = CAMERA_3D.vanishX;              // 180
+const HORIZON_Y = CAMERA_3D.horizonY;            // 96
+const FIELD_TOP_Y = CAMERA_3D.fieldTopY;         // 102
+const FENCE_BASE_Y = CAMERA_3D.fenceBaseY;       // 530
+const PARAPET_TOP_Y = CAMERA_3D.parapetTopY;     // 546
+const PARAPET_BOT_Y = CAMERA_3D.parapetBottomY;  // 564
+const DECK_HERO_Y = CAMERA_3D.deckHeroY;         // 604
 
 // =========================================================================
 // DETERMINISTIC SEEDED PRNG (ZERO Math.random JITTER)
@@ -285,10 +283,10 @@ const STARS = Object.freeze([
 ]);
 
 const SKYLINE_HOLO_ADS = Object.freeze([
-  { x: 44,  y: 42, w: 11, h: 34, side: -1, idx: 0 },
-  { x: 84,  y: 56, w: 13, h: 25, side: -1, idx: 1 },
-  { x: 263, y: 52, w: 12, h: 29, side: 1,  idx: 2 },
-  { x: 305, y: 38, w: 11, h: 36, side: 1,  idx: 3 },
+  { x: 44,  y: 34, w: 11, h: 32, side: -1, idx: 0 },
+  { x: 84,  y: 46, w: 13, h: 24, side: -1, idx: 1 },
+  { x: 263, y: 42, w: 12, h: 28, side: 1,  idx: 2 },
+  { x: 305, y: 30, w: 11, h: 34, side: 1,  idx: 3 },
 ]);
 
 // =========================================================================
@@ -421,7 +419,7 @@ const STATIC_CACHE = new Map();
 const MAX_CACHE_ENTRIES = 3;
 const RAMPART_CACHE = new Map();
 const MAX_RAMPART_CACHE = 4;
-const RAMPART_CACHE_TOP = 472;
+const RAMPART_CACHE_TOP = FENCE_BASE_Y - 10; // 520 — covers compressed wall, buttresses & command deck
 const CACHE_SCALE = 2; // 2× Retina crisp offscreen cache
 
 function createOffscreenSurface(width, height) {
@@ -1062,7 +1060,7 @@ function drawStaticHorizonSkyline(ctx, lighting, profile, hasBoss) {
   // =========================================================================
   if (kind === 'harbor_cranes') {
     ctx.fillStyle = nearFill;
-    ctx.fillRect(0, 94, W, baseY - 94);
+    ctx.fillRect(0, HORIZON_Y - 12, W, baseY - (HORIZON_Y - 12));
     for (const [cx, dir] of [[40, 1], [114, 1], [246, -1], [316, -1]]) {
       // Steel lattice gantry legs
       ctx.fillStyle = nearFill;
@@ -1232,7 +1230,7 @@ function drawStaticHorizonSkyline(ctx, lighting, profile, hasBoss) {
   // Distant center megacity spires receding behind the vanishing road entrance
   for (let x = 116; x < 244; x += 13) {
     const distFromCenter = Math.abs(x + 6 - VANISH_X);
-    const topY = 72 + Math.floor(rng() * 20) - (distFromCenter > 26 ? 9 : 0);
+    const topY = (baseY - 40) + Math.floor(rng() * 18) - (distFromCenter > 26 ? 9 : 0);
     drawMegaTower(ctx, x, 11, topY, baseY, lighting, rng, {
       frontFill: lerpColor(midFill, lighting.fogColor, 0.38),
       sideFill: lerpColor(midSide, lighting.fogColor, 0.34),
@@ -1244,11 +1242,12 @@ function drawStaticHorizonSkyline(ctx, lighting, profile, hasBoss) {
   }
 
   // Atmospheric veil 2 separating Mid Tier 2 from Near-Horizon Tier 3
-  const mist2 = ctx.createLinearGradient(0, 74, 0, baseY + 4);
+  const mist2Top = HORIZON_Y - 26;
+  const mist2 = ctx.createLinearGradient(0, mist2Top, 0, baseY + 4);
   mist2.addColorStop(0, rgba(lighting.fogColor, 0));
   mist2.addColorStop(1, rgba(lighting.fogColor, 0.36));
   ctx.fillStyle = mist2;
-  ctx.fillRect(0, 74, W, baseY + 4 - 74);
+  ctx.fillRect(0, mist2Top, W, baseY + 4 - mist2Top);
 
   // =========================================================================
   // TIER 3: NEAR-HORIZON HOLO-ADS, INDUSTRIAL CRANES & MONORAIL OVERPASS
@@ -3455,23 +3454,44 @@ function drawBackdropWeather(ctx, lighting, profile, time, reduced, hasBoss) {
 // =========================================================================
 // ELEVATED RAMPART FOREGROUND (PBR CONCRETE WALL, BUTTRESSES, WING-BASTIONS)
 // =========================================================================
-function drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced) {
-  // Street-level reinforced steel & plasma/electric perimeter fence at sy = 466..482
+function drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced, fireMoatActive = false) {
+  // Street-level reinforced steel & plasma/electric perimeter fence at sy = 520..534
   // Drawn AFTER ground enemies so feet/boots tuck realistically behind street barricade!
-  const baseY = FENCE_BASE_Y; // 478
-  const railTopY = baseY - 12; // 466
+  const baseY = FENCE_BASE_Y; // 530
+  const railTopY = baseY - 10; // 520
   const critical = ratio <= 0.35;
   const damaged = ratio <= 0.65;
   const hasElecFence = wallSkills.has('electric_fence');
+  const hasFireMoat = fireMoatActive || wallSkills.has('fire_moat');
 
   ctx.save();
   // Deep street-trench contact shadow beneath perimeter barricade
-  const baseSh = ctx.createLinearGradient(0, baseY - 6, 0, baseY + 6);
+  const baseSh = ctx.createLinearGradient(0, baseY - 5, 0, baseY + 5);
   baseSh.addColorStop(0, 'rgba(0, 0, 0, 0)');
   baseSh.addColorStop(0.55, 'rgba(2, 4, 8, 0.68)');
   baseSh.addColorStop(1, 'rgba(2, 4, 8, 0.88)');
   ctx.fillStyle = baseSh;
-  ctx.fillRect(0, baseY - 6, W, 12);
+  ctx.fillRect(0, baseY - 5, W, 10);
+
+  // Integrated Fire Moat trench grate & molten thermal nozzles along fence base (`sy = 526..534`)
+  if (hasFireMoat) {
+    const moatFlick = reduced ? 0.85 : (0.72 + 0.28 * Math.sin(time * 13.5));
+    const moatG = ctx.createLinearGradient(0, baseY - 10, 0, baseY + 4);
+    moatG.addColorStop(0.0, 'rgba(255, 92, 24, 0)');
+    moatG.addColorStop(0.55, `rgba(255, 98, 28, ${(0.34 * moatFlick).toFixed(3)})`);
+    moatG.addColorStop(1.0, `rgba(255, 196, 68, ${(0.48 * moatFlick).toFixed(3)})`);
+    ctx.fillStyle = moatG;
+    ctx.fillRect(0, baseY - 10, W, 14);
+
+    // Scorched thermal trench grate slots & glowing igniter vents
+    ctx.fillStyle = '#180c09';
+    ctx.fillRect(8, baseY - 2.5, W - 16, 4.5);
+    ctx.fillStyle = `rgba(255, 134, 36, ${(0.82 * moatFlick).toFixed(3)})`;
+    for (let nx = 18; nx < W - 18; nx += 24) {
+      ctx.fillRect(nx, baseY - 1.5, 12, 2.2);
+      drawGlowSprite(ctx, nx + 6, baseY - 2.5, 10, '#ff6a20', 0.36 * moatFlick, 'lighter');
+    }
+  }
 
   // Glowing horizontal plasma / high-voltage laser-wire strands between stanchions
   const wireCol = hasElecFence
@@ -3479,14 +3499,14 @@ function drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced
     : critical ? '#ff4c36' : lighting.neonPrimary;
   const flicker = reduced ? 0.85 : (critical ? (0.35 + 0.65 * Math.abs(Math.sin(time * 18))) : (0.76 + 0.24 * Math.sin(time * 6)));
 
-  for (const wy of [railTopY + 2, railTopY + 7]) {
+  for (const wy of [railTopY + 1.8, railTopY + 6.0]) {
     ctx.strokeStyle = rgba(wireCol, 0.34 * flicker);
-    ctx.lineWidth = hasElecFence ? 5.2 : 3.6;
+    ctx.lineWidth = hasElecFence ? 4.8 : 3.4;
     ctx.beginPath();
     ctx.moveTo(0, wy);
     if (hasElecFence && !reduced) {
       for (let x = 16; x <= W; x += 16) {
-        ctx.lineTo(x, wy + Math.sin(time * 30 + x * 0.4) * 1.9);
+        ctx.lineTo(x, wy + Math.sin(time * 30 + x * 0.4) * 1.7);
       }
     } else {
       ctx.lineTo(W, wy);
@@ -3494,7 +3514,7 @@ function drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced
     ctx.stroke();
 
     ctx.strokeStyle = rgba(hasElecFence ? '#fff4b0' : '#e8fcff', 0.88 * flicker);
-    ctx.lineWidth = hasElecFence ? 1.3 : 0.95;
+    ctx.lineWidth = hasElecFence ? 1.25 : 0.9;
     ctx.stroke();
   }
 
@@ -3506,10 +3526,10 @@ function drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced
     pg.addColorStop(1, '#10161e');
     ctx.fillStyle = pg;
     ctx.beginPath();
-    ctx.moveTo(px - 3.4, railTopY - 2);
-    ctx.lineTo(px + 3.4, railTopY - 2);
-    ctx.lineTo(px + 5.0, baseY + 2);
-    ctx.lineTo(px - 5.0, baseY + 2);
+    ctx.moveTo(px - 3.2, railTopY - 1.5);
+    ctx.lineTo(px + 3.2, railTopY - 1.5);
+    ctx.lineTo(px + 4.8, baseY + 2);
+    ctx.lineTo(px - 4.8, baseY + 2);
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = '#080c12';
@@ -3517,28 +3537,28 @@ function drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced
     ctx.stroke();
 
     const emitterCol = hasElecFence ? '#8ef6ff' : (critical ? '#ff4a36' : lighting.neonPrimary);
-    drawGlowSprite(ctx, px, railTopY - 1.5, hasElecFence ? 6.5 : 4.8, emitterCol, 0.72 * flicker, 'lighter');
+    drawGlowSprite(ctx, px, railTopY - 1.2, hasElecFence ? 6.2 : 4.5, emitterCol, 0.72 * flicker, 'lighter');
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(px, railTopY - 1.5, 1.2, 0, Math.PI * 2);
+    ctx.arc(px, railTopY - 1.2, 1.15, 0, Math.PI * 2);
     ctx.fill();
   }
 
   // Low armored street blast-curb skirt at trench foot
-  const skirtG = ctx.createLinearGradient(0, baseY - 2, 0, baseY + 5);
-  skirtG.addColorStop(0, critical ? '#6a4840' : '#4a5c6c');
+  const skirtG = ctx.createLinearGradient(0, baseY - 1.5, 0, baseY + 4.5);
+  skirtG.addColorStop(0, hasFireMoat ? '#6c3824' : critical ? '#6a4840' : '#4a5c6c');
   skirtG.addColorStop(1, '#10161e');
   ctx.fillStyle = skirtG;
-  ctx.fillRect(0, baseY - 2, W, 7);
-  ctx.fillStyle = rgba(damaged ? '#ff8a4c' : lighting.rimColor, 0.44);
-  ctx.fillRect(0, baseY - 2, W, 1.1);
+  ctx.fillRect(0, baseY - 1.5, W, 6);
+  ctx.fillStyle = rgba(hasFireMoat ? '#ff8a3c' : damaged ? '#ff8a4c' : lighting.rimColor, 0.46);
+  ctx.fillRect(0, baseY - 1.5, W, 1.1);
   ctx.restore();
 }
 
 /**
- * Renders the STATIC brutalist concrete fortress cliff face, tapering downward
- * armored buttresses, beveled parapet with recessed Wall HP bezel, brushed
- * titanium gunmetal command deck, and foreground flanking rampart wing-bastions!
+ * Renders the STATIC compressed brutalist concrete fortress cliff face, tapering
+ * downward armored buttresses, clean beveled parapet (Wall HP bar moved below Hero!),
+ * brushed titanium gunmetal command deck, and foreground flanking rampart wing-bastions!
  * Baked into a 2× Retina offscreen cache per (biome, damageTier, armor, boss).
  */
 function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss) {
@@ -3549,11 +3569,11 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
   const damaged = damageTier >= 1;
 
   // -------------------------------------------------------------------------
-  // A. STEEP BRUTALIST FORTRESS CLIFF WALL & DEEP PERSPECTIVE BUTTRESSES (sy = 474..506)
+  // A. COMPRESSED BRUTALIST FORTRESS CLIFF WALL & BUTTRESSES (sy = 528..548)
   // -------------------------------------------------------------------------
-  const wallTopY = FENCE_BASE_Y - 2; // 476 (deep trench foot far below)
-  const wallBotY = PARAPET_TOP_Y + 2; // 506 (under overhanging high parapet)
-  const wallH = wallBotY - wallTopY;
+  const wallTopY = FENCE_BASE_Y - 2; // 528 (street trench foot)
+  const wallBotY = PARAPET_TOP_Y + 2; // 548 (under overhanging parapet)
+  const wallH = wallBotY - wallTopY; // 20px
 
   ctx.save();
   // Base recessed brutalist wall vertical drop gradient
@@ -3583,64 +3603,61 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
     fillTextureTiled(ctx, concreteTex, 0, wallTopY, W, wallH, 0.44, 0.72, 0.72, 'overlay', 8, 12);
   }
 
-  // Deep dark ambient occlusion shadow recessed down in the street trench foot (sy = 476..483)
-  const trenchAO = ctx.createLinearGradient(0, wallTopY, 0, wallTopY + 9);
+  // Deep dark ambient occlusion shadow recessed down in the street trench foot
+  const trenchAO = ctx.createLinearGradient(0, wallTopY, 0, wallTopY + 7);
   trenchAO.addColorStop(0, 'rgba(3, 5, 10, 0.76)');
   trenchAO.addColorStop(1, 'rgba(3, 5, 10, 0)');
   ctx.fillStyle = trenchAO;
-  ctx.fillRect(0, wallTopY, W, 9);
+  ctx.fillRect(0, wallTopY, W, 7);
 
-  // Recessed armored wall bays, concrete expansion seams & tiny maintenance ladder rungs (height scale cue!)
+  // Recessed armored wall bays & concrete expansion seams
   for (let x = 0; x < W; x += 28) {
     ctx.fillStyle = 'rgba(4, 7, 12, 0.60)';
     ctx.fillRect(x, wallTopY, 1.6, wallH);
     ctx.fillStyle = 'rgba(186, 220, 246, 0.10)';
     ctx.fillRect(x + 1.8, wallTopY, 0.9, wallH);
   }
-  // Tiny industrial inspection ladders descending the shadowed bays at x = 108 and x = 252
+  // Compact industrial inspection ladders descending the shadowed bays at x = 106 and x = 250
   for (const lx of [106, 250]) {
     ctx.fillStyle = 'rgba(8, 12, 18, 0.75)';
-    ctx.fillRect(lx, wallTopY + 2, 1.0, wallH - 4);
-    ctx.fillRect(lx + 4.5, wallTopY + 2, 1.0, wallH - 4);
+    ctx.fillRect(lx, wallTopY + 1.5, 1.0, wallH - 3);
+    ctx.fillRect(lx + 4.5, wallTopY + 1.5, 1.0, wallH - 3);
     ctx.fillStyle = 'rgba(140, 174, 200, 0.26)';
-    for (let ry = wallTopY + 4; ry < wallBotY - 4; ry += 3.6) {
+    for (let ry = wallTopY + 3.5; ry < wallBotY - 3; ry += 3.2) {
       ctx.fillRect(lx + 0.8, ry, 3.8, 0.8);
     }
   }
-  // Recessed drainage sluice grates along deep wall face
+  // Recessed drainage sluice grates along compressed wall face
   for (const vx of [46, 176, 308]) {
     ctx.fillStyle = '#070b11';
-    ctx.fillRect(vx, wallTopY + 10, 8, 5);
+    ctx.fillRect(vx, wallTopY + 6, 8, 4.2);
     ctx.fillStyle = 'rgba(150, 186, 212, 0.18)';
-    ctx.fillRect(vx, wallTopY + 15, 8, 0.9);
+    ctx.fillRect(vx, wallTopY + 10.2, 8, 0.8);
   }
 
-  // 6 MASSIVE PERSPECTIVE ARMORED BUTTRESS PILLARS plunging sharply downward into the street trench!
-  // Wider at high parapet overhang (wallBotY = 506, closer to viewer), sharply narrower at street trench
-  // (wallTopY = 472, far below) — creates unmistakable 40-foot fortress vertical elevation!
+  // 6 MASSIVE PERSPECTIVE ARMORED BUTTRESS PILLARS plunging downward into street trench!
   const buttresses = [
-    { x: 18,  wTop: 11, wBot: 22, pod: false },
-    { x: 76,  wTop: 15, wBot: 28, pod: true },
-    { x: 134, wTop: 10, wBot: 19, pod: false },
-    { x: 226, wTop: 10, wBot: 19, pod: false },
-    { x: 284, wTop: 15, wBot: 28, pod: true },
-    { x: 342, wTop: 11, wBot: 22, pod: false },
+    { x: 18,  wTop: 11, wBot: 20, pod: false },
+    { x: 76,  wTop: 14, wBot: 25, pod: true },
+    { x: 134, wTop: 10, wBot: 17, pod: false },
+    { x: 226, wTop: 10, wBot: 17, pod: false },
+    { x: 284, wTop: 14, wBot: 25, pod: true },
+    { x: 342, wTop: 11, wBot: 20, pod: false },
   ];
   for (let i = 0; i < buttresses.length; i++) {
     const b = buttresses[i];
-    const bTopY = FENCE_BASE_Y - 6; // plunges right down to sy = 472 behind perimeter rail
-    const bBotY = PARAPET_TOP_Y + 2; // meets overhanging parapet lip at sy = 506
+    const bTopY = FENCE_BASE_Y - 5; // sy = 525 behind perimeter rail
+    const bBotY = PARAPET_TOP_Y + 2; // sy = 548 under overhanging parapet lip
     const dir = b.x < VANISH_X ? -1 : 1;
-    // Perspective horizontal splay away from center vanishX as buttress rises toward camera
-    const topX = b.x - dir * 3.0;
-    const botX = b.x + dir * 2.5;
+    const topX = b.x - dir * 2.4;
+    const botX = b.x + dir * 2.0;
 
     // Deep cast flank shadow on shadowed concrete bay beside buttress
     ctx.fillStyle = 'rgba(2, 4, 8, 0.62)';
     drawPerspectiveQuad(
       ctx,
-      topX - b.wTop * 0.56, bTopY + 3,
-      topX + b.wTop * 0.56, bTopY + 3,
+      topX - b.wTop * 0.56, bTopY + 2,
+      topX + b.wTop * 0.56, bTopY + 2,
       botX + b.wBot * 0.64, bBotY,
       botX - b.wBot * 0.64, bBotY
     );
@@ -3667,9 +3684,9 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
     }
     ctx.restore();
 
-    // Crisp vertical buttress edge bevels catching top neon/sky rim light
+    // Crisp vertical buttress edge bevels
     ctx.strokeStyle = '#070b10';
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = 1.05;
     drawPerspectiveQuad(
       ctx,
       topX - b.wTop * 0.5, bTopY,
@@ -3679,159 +3696,155 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
     );
     ctx.stroke();
 
-    // Highlight spine running vertically down buttress ridge (reinforces plunging verticality!)
+    // Highlight spine running vertically down buttress ridge
     ctx.strokeStyle = rgba(critical ? '#d08874' : lighting.rimColor, 0.34);
-    ctx.lineWidth = 1.0;
+    ctx.lineWidth = 0.95;
     ctx.beginPath();
     ctx.moveTo(topX - dir * b.wTop * 0.22, bTopY + 1);
     ctx.lineTo(botX - dir * b.wBot * 0.22, bBotY - 1);
     ctx.stroke();
 
-    // Armored horizontal tie-straps across buttress shaft
+    // Armored horizontal tie-strap across buttress shaft
     ctx.fillStyle = 'rgba(10, 15, 22, 0.68)';
     const midY = (bTopY + bBotY) * 0.5;
     const midW = (b.wTop + b.wBot) * 0.5;
     const midX = (topX + botX) * 0.5;
-    ctx.fillRect(midX - midW * 0.48, midY - 1, midW * 0.96, 2.2);
+    ctx.fillRect(midX - midW * 0.48, midY - 0.9, midW * 0.96, 1.9);
 
     // Searchlight armored emitter housing pod on main buttresses (x = 76 & 284)
     if (b.pod) {
-      rRect(ctx, midX - 6.5, bTopY + 4, 13, 8, 2);
+      rRect(ctx, midX - 6.0, bTopY + 2.5, 12, 6.5, 1.8);
       ctx.fillStyle = '#18222c';
       ctx.fill();
       ctx.strokeStyle = '#090d12';
-      ctx.lineWidth = 1.0;
+      ctx.lineWidth = 0.95;
       ctx.stroke();
     }
   }
 
-  // HEAVY AMBIENT OCCLUSION OVERHANG SHADOW directly beneath the projecting high rampart parapet!
-  const overhangShadow = ctx.createLinearGradient(0, PARAPET_TOP_Y - 16, 0, PARAPET_TOP_Y + 3);
+  // HEAVY AMBIENT OCCLUSION OVERHANG SHADOW directly beneath the projecting parapet!
+  const overhangShadow = ctx.createLinearGradient(0, PARAPET_TOP_Y - 11, 0, PARAPET_TOP_Y + 2);
   overhangShadow.addColorStop(0.00, 'rgba(2, 4, 8, 0)');
-  overhangShadow.addColorStop(0.40, 'rgba(2, 4, 8, 0.64)');
-  overhangShadow.addColorStop(0.78, 'rgba(2, 4, 8, 0.88)');
+  overhangShadow.addColorStop(0.45, 'rgba(2, 4, 8, 0.64)');
+  overhangShadow.addColorStop(0.80, 'rgba(2, 4, 8, 0.88)');
   overhangShadow.addColorStop(1.00, 'rgba(2, 4, 8, 0.98)');
   ctx.fillStyle = overhangShadow;
-  ctx.fillRect(0, PARAPET_TOP_Y - 16, W, 19);
+  ctx.fillRect(0, PARAPET_TOP_Y - 11, W, 13);
 
-  // Heavy cantilevered machicolation corbel brackets supporting the high overhanging battlement lip!
+  // Cantilevered machicolation corbel brackets supporting the overhanging battlement lip!
   for (let mx = 34; mx < W; mx += 44) {
     ctx.fillStyle = '#0b1017';
     ctx.beginPath();
-    ctx.moveTo(mx - 6.5, PARAPET_TOP_Y + 1);
-    ctx.lineTo(mx + 6.5, PARAPET_TOP_Y + 1);
-    ctx.lineTo(mx + 3.8, PARAPET_TOP_Y - 11);
-    ctx.lineTo(mx - 3.8, PARAPET_TOP_Y - 11);
+    ctx.moveTo(mx - 6.0, PARAPET_TOP_Y + 1);
+    ctx.lineTo(mx + 6.0, PARAPET_TOP_Y + 1);
+    ctx.lineTo(mx + 3.6, PARAPET_TOP_Y - 7.5);
+    ctx.lineTo(mx - 3.6, PARAPET_TOP_Y - 7.5);
     ctx.closePath();
     ctx.fill();
     ctx.fillStyle = '#2c3946';
-    ctx.fillRect(mx - 3.2, PARAPET_TOP_Y - 10, 6.4, 2.0);
+    ctx.fillRect(mx - 3.0, PARAPET_TOP_Y - 6.8, 6.0, 1.6);
     ctx.fillStyle = rgba(lighting.rimColor, 0.30);
-    ctx.fillRect(mx - 3.0, PARAPET_TOP_Y - 10, 6.0, 0.9);
+    ctx.fillRect(mx - 2.8, PARAPET_TOP_Y - 6.8, 5.6, 0.8);
   }
   ctx.restore();
 
   // -------------------------------------------------------------------------
-  // B. HIGH ELEVATED POURED-CONCRETE & TITANIUM PARAPET (sy = 498..535)
+  // B. COMPRESSED POURED-CONCRETE & TITANIUM PARAPET (sy = 546..564)
+  //    Clean architectural lip behind Hero's upper torso (Wall HP bar now below Hero!)
   // -------------------------------------------------------------------------
-  const topY = PARAPET_TOP_Y; // 504
-  const botY = PARAPET_BOT_Y; // 534
+  const topY = PARAPET_TOP_Y; // 546
+  const botY = PARAPET_BOT_Y; // 564
 
   ctx.save();
-  // 1. Main 3D Beveled Brutalist Concrete & Titanium Parapet Cap (sy = 504..521)
-  const topSlabG = ctx.createLinearGradient(0, topY, 0, topY + 18);
+  // 1. Main 3D Beveled Brutalist Concrete & Titanium Parapet Cap (sy = 546..556)
+  const capH = 10;
+  const topSlabG = ctx.createLinearGradient(0, topY, 0, topY + capH);
   if (critical) {
     topSlabG.addColorStop(0.00, '#8e6a60');
-    topSlabG.addColorStop(0.28, '#58403c');
+    topSlabG.addColorStop(0.32, '#58403c');
     topSlabG.addColorStop(1.00, '#2e201e');
   } else if (damaged) {
     topSlabG.addColorStop(0.00, '#96a6b2');
-    topSlabG.addColorStop(0.28, '#5c6c7a');
+    topSlabG.addColorStop(0.32, '#5c6c7a');
     topSlabG.addColorStop(1.00, '#303c46');
   } else {
     topSlabG.addColorStop(0.00, hasArmor ? '#c8dae6' : '#aebfce');
-    topSlabG.addColorStop(0.26, hasArmor ? '#7890a4' : '#667a8a');
+    topSlabG.addColorStop(0.30, hasArmor ? '#7890a4' : '#667a8a');
     topSlabG.addColorStop(1.00, '#303e4c');
   }
   ctx.fillStyle = topSlabG;
-  ctx.fillRect(0, topY, W, 18);
+  ctx.fillRect(0, topY, W, capH);
 
   // Apply rain-slicked concrete texture across the parapet cap!
   if (concreteTex) {
-    fillTextureTiled(ctx, concreteTex, 0, topY, W, 18, 0.30, 0.65, 0.65, 'source-over', 16, 4);
-    fillTextureTiled(ctx, concreteTex, 0, topY, W, 18, 0.42, 0.65, 0.65, 'overlay', 16, 4);
+    fillTextureTiled(ctx, concreteTex, 0, topY, W, capH, 0.30, 0.65, 0.65, 'source-over', 16, 4);
+    fillTextureTiled(ctx, concreteTex, 0, topY, W, capH, 0.42, 0.65, 0.65, 'overlay', 16, 4);
   }
 
-  // Crisp sky-lit wet rim bevel along outer parapet crest (sy = 504)
+  // Crisp sky-lit wet rim bevel along outer parapet crest (sy = 546)
   ctx.fillStyle = critical ? '#d49a8a' : lerpColor('#eaf6ff', lighting.keyLight, 0.24);
-  ctx.fillRect(0, topY, W, hasArmor ? 2.6 : 2.0);
+  ctx.fillRect(0, topY, W, hasArmor ? 2.2 : 1.8);
 
-  // Raised Armored Concrete Battlement Merlon Shoulders flanking the Wall HP bar & central embrasure!
-  // Kept strictly at y = 497..506 so the Wall HP bar slot (`x = 22..338, y = 509..515`) stays 100% clean!
+  // Flush armored expansion joints & bolted titanium cap plates across the clean parapet
+  for (let px = 36; px < W - 20; px += 48) {
+    ctx.fillStyle = 'rgba(8, 12, 18, 0.55)';
+    ctx.fillRect(px, topY + 2, 1.4, capH - 2);
+    ctx.fillStyle = 'rgba(204, 232, 250, 0.16)';
+    ctx.fillRect(px + 1.5, topY + 2, 0.8, capH - 2);
+  }
+
+  // Raised Armored Concrete Battlement Merlon Shoulders flanking the central embrasure!
   const merlons = [
     [0, 34], [46, 68], [246, 68], [326, 34],
   ];
   for (let i = 0; i < merlons.length; i++) {
     const [mx, mw] = merlons[i];
     ctx.save();
-    rRect(ctx, mx + 0.5, topY - 6, mw - 1, 11.5, 2.2);
-    const mg = ctx.createLinearGradient(mx, topY - 6, mx, topY + 6);
+    rRect(ctx, mx + 0.5, topY - 4.5, mw - 1, 8.8, 2.0);
+    const mg = ctx.createLinearGradient(mx, topY - 4.5, mx, topY + 4.3);
     mg.addColorStop(0.00, critical ? '#9e7a70' : (hasArmor ? '#d4e6f2' : '#b8cad6'));
     mg.addColorStop(0.45, critical ? '#5e4540' : '#667b8c');
     mg.addColorStop(1.00, '#24303a');
     ctx.fillStyle = mg;
     ctx.fill();
     if (concreteTex && safeClip(ctx)) {
-      fillTextureTiled(ctx, concreteTex, mx, topY - 6, mw, 12, 0.36, 0.55, 0.55, 'overlay', i * 23, 0);
+      fillTextureTiled(ctx, concreteTex, mx, topY - 4.5, mw, 9, 0.36, 0.55, 0.55, 'overlay', i * 23, 0);
     }
     ctx.restore();
 
-    rRect(ctx, mx + 0.5, topY - 6, mw - 1, 11.5, 2.2);
+    rRect(ctx, mx + 0.5, topY - 4.5, mw - 1, 8.8, 2.0);
     ctx.strokeStyle = '#0b1117';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.1;
     ctx.stroke();
 
     // Recessed glowing Cyberpunk tactical strip embedded on merlon crest
     const ledCol = critical ? '#ff4636' : lighting.neonPrimary;
-    ctx.fillStyle = rgba(ledCol, 0.84);
-    ctx.fillRect(mx + 6, topY - 3.6, Math.max(8, mw - 12), 1.7);
+    ctx.fillStyle = rgba(ledCol, 0.82);
+    ctx.fillRect(mx + 6, topY - 2.6, Math.max(8, mw - 12), 1.4);
     // Steel corner bolts
     ctx.fillStyle = '#151f27';
-    ctx.fillRect(mx + 3, topY + 1.5, 2.0, 2.0);
-    ctx.fillRect(mx + mw - 5, topY + 1.5, 2.0, 2.0);
+    ctx.fillRect(mx + 3, topY + 1.0, 1.8, 1.8);
+    ctx.fillRect(mx + mw - 4.8, topY + 1.0, 1.8, 1.8);
   }
 
-  // Central Hero Firing Embrasure Notch (x = 122..238) framing the line of fire
+  // Central Hero Firing Embrasure Notch (x = 122..238) framing Hero's silhouette & line of fire
   ctx.fillStyle = '#18222c';
-  ctx.fillRect(122, topY - 1, 116, 7);
+  ctx.fillRect(122, topY - 0.8, 116, 6.2);
   ctx.strokeStyle = rgba(lighting.keyLight, 0.68);
-  ctx.lineWidth = 1.2;
+  ctx.lineWidth = 1.1;
   ctx.beginPath();
   ctx.moveTo(124, topY + 0.5);
   ctx.lineTo(236, topY + 0.5);
   ctx.stroke();
-  ctx.fillStyle = rgba(lighting.neonPrimary, 0.72);
+  ctx.fillStyle = rgba(lighting.neonPrimary, 0.70);
   for (let tx = 132; tx <= 228; tx += 12) {
-    const tall = tx === 180 ? 3.8 : 2.0;
-    ctx.fillRect(tx - 0.6, topY + 1.5, 1.2, tall);
+    const tall = tx === 180 ? 3.2 : 1.8;
+    ctx.fillRect(tx - 0.5, topY + 1.4, 1.1, tall);
   }
 
-  // CLEANLY RECESSED LOW-PROFILE ENERGY STRIP CHANNEL FOR PARAPET WALL TELEMETRY
-  // Matches `renderer.js` `drawFence` sleek thin energy strip (`x = 24..336, y = 509.2, barH = 2.6`)
-  rRect(ctx, 20, topY + 3.4, W - 40, 6.2, 2.0);
-  ctx.fillStyle = '#0a1018';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(130, 178, 206, 0.30)';
-  ctx.lineWidth = 0.85;
-  ctx.stroke();
-  // Micro mounting rivets flanking the recessed energy strip
-  ctx.fillStyle = '#5c7284';
-  ctx.fillRect(21.4, topY + 5.7, 1.4, 1.4);
-  ctx.fillRect(W - 22.8, topY + 5.7, 1.4, 1.4);
-
-  // 2. Weathered Tactical Caution Chevron Trim Strip (sy = 515.5..520.8 — cleanly above Hero crown at sy ≈ 525.4!)
-  const bandY = topY + 11.5;
-  const bandH = 5.3;
+  // 2. Weathered Tactical Caution Chevron Trim Strip (sy = 554.5..558.3)
+  const bandY = topY + 8.5;
+  const bandH = 3.8;
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, bandY, W, bandH);
@@ -3845,38 +3858,35 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
     ctx.beginPath();
     ctx.moveTo(sx, bandY + bandH);
     ctx.lineTo(sx + 8, bandY + bandH);
-    ctx.lineTo(sx + 13, bandY);
-    ctx.lineTo(sx + 5, bandY);
+    ctx.lineTo(sx + 12, bandY);
+    ctx.lineTo(sx + 4, bandY);
     ctx.closePath();
     ctx.fill();
   }
-  // Subtle concrete/grime scuff overlay weathering the painted caution stripes
   if (concreteTex) {
     fillTextureTiled(ctx, concreteTex, 0, bandY, W, bandH, 0.36, 0.5, 0.5, 'multiply', 4, 9);
   }
   ctx.restore();
 
-  // 3. Inner Shadowed Vertical Parapet Step Down to Command Deck (sy = 526.5..535)
-  const innerG = ctx.createLinearGradient(0, bandY + bandH, 0, botY + 2);
+  // 3. Inner Shadowed Vertical Parapet Step Down to Command Deck (sy = 558.3..565)
+  const innerG = ctx.createLinearGradient(0, bandY + bandH, 0, botY + 1.5);
   innerG.addColorStop(0, '#2a3742');
   innerG.addColorStop(0.55, '#172028');
   innerG.addColorStop(1, '#090e14');
   ctx.fillStyle = innerG;
-  ctx.fillRect(0, bandY + bandH, W, botY + 2 - (bandY + bandH));
+  ctx.fillRect(0, bandY + bandH, W, botY + 1.5 - (bandY + bandH));
 
   // Inner parapet recessed neon LED strip washing onto deck step
   ctx.fillStyle = rgba(critical ? '#ff4636' : lighting.neonPrimary, 0.48);
-  ctx.fillRect(34, botY - 1.6, W - 68, 1.6);
+  ctx.fillRect(30, botY - 1.4, W - 60, 1.4);
 
-  // 4. Static Battle Damage Concrete Fractures & Spall Marks (strictly clear of Wall HP bezel y=506..518!)
+  // 4. Static Battle Damage Concrete Fractures & Spall Marks
   if (damaged) {
     const cracks = [
-      // Upper merlon concrete fractures
-      [[62, topY - 5.5], [66, topY - 2], [63, topY + 2]],
-      [[294, topY - 5.5], [290, topY - 1.8], [294, topY + 2]],
-      // Lower caution strip & inner step fractures
-      [[96, bandY + 0.5], [100, bandY + 5], [96, botY - 1]],
-      [[260, bandY + 0.5], [255, bandY + 5.5], [259, botY - 1]],
+      [[62, topY - 4.0], [66, topY - 1.2], [63, topY + 2.2]],
+      [[294, topY - 4.0], [290, topY - 1.0], [294, topY + 2.2]],
+      [[96, bandY + 0.4], [100, bandY + 3.2], [96, botY - 1]],
+      [[260, bandY + 0.4], [255, bandY + 3.4], [259, botY - 1]],
     ];
     const shown = critical ? cracks.length : 2;
     ctx.lineCap = 'round';
@@ -3887,7 +3897,7 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
       ctx.moveTo(pts[0][0], pts[0][1]);
       for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
       ctx.strokeStyle = '#090605';
-      ctx.lineWidth = critical ? 2.1 : 1.5;
+      ctx.lineWidth = critical ? 2.0 : 1.4;
       ctx.stroke();
       ctx.beginPath();
       ctx.moveTo(pts[0][0] + 0.7, pts[0][1] - 0.5);
@@ -3908,10 +3918,11 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
   ctx.restore();
 
   // -------------------------------------------------------------------------
-  // C. HIGH-ALTITUDE BRUSHED TITANIUM & DIAMOND-PLATE COMMAND DECK (sy = 534..640)
+  // C. BRUSHED TITANIUM & DIAMOND-PLATE COMMAND DECK (sy = 564..640)
   // -------------------------------------------------------------------------
   const deckTop = PARAPET_BOT_Y;
   const deckH = H - deckTop;
+  const padCenterY = DECK_HERO_Y - 4; // 600 — frames Hero boots cleanly above bottom Wall HP bar (y=626)!
 
   ctx.save();
   // Base dark wet gunmetal floor gradient
@@ -3930,39 +3941,39 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
   }
 
   // Deep shadow cast by parapet step onto front edge of deck
-  const stepSh = ctx.createLinearGradient(0, deckTop, 0, deckTop + 14);
+  const stepSh = ctx.createLinearGradient(0, deckTop, 0, deckTop + 11);
   stepSh.addColorStop(0, 'rgba(2, 4, 8, 0.72)');
   stepSh.addColorStop(1, 'rgba(2, 4, 8, 0)');
   ctx.fillStyle = stepSh;
-  ctx.fillRect(0, deckTop, W, 14);
+  ctx.fillRect(0, deckTop, W, 11);
 
   // Perspective Steel Floor Plating Seams diverging cleanly from vanishX
   ctx.strokeStyle = 'rgba(6, 10, 16, 0.58)';
-  ctx.lineWidth = 1.4;
-  for (const y of [deckTop + 20, deckTop + 44, deckTop + 72, deckTop + 98]) {
+  ctx.lineWidth = 1.3;
+  for (const y of [deckTop + 14, deckTop + 34, deckTop + 56]) {
     ctx.beginPath();
-    ctx.moveTo(28, y);
-    ctx.lineTo(W - 28, y);
+    ctx.moveTo(24, y);
+    ctx.lineTo(W - 24, y);
     ctx.stroke();
   }
   ctx.strokeStyle = 'rgba(144, 198, 228, 0.14)';
-  ctx.lineWidth = 0.85;
-  for (const y of [deckTop + 21, deckTop + 45, deckTop + 73, deckTop + 99]) {
+  ctx.lineWidth = 0.8;
+  for (const y of [deckTop + 15, deckTop + 35, deckTop + 57]) {
     ctx.beginPath();
-    ctx.moveTo(28, y);
-    ctx.lineTo(W - 28, y);
+    ctx.moveTo(24, y);
+    ctx.lineTo(W - 24, y);
     ctx.stroke();
   }
   for (const topX of [52, 116, 180, 244, 308]) {
-    const spread = (topX - VANISH_X) * 1.26;
+    const spread = (topX - VANISH_X) * 1.22;
     ctx.strokeStyle = 'rgba(6, 10, 16, 0.52)';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(topX, deckTop);
     ctx.lineTo(VANISH_X + spread, H);
     ctx.stroke();
     ctx.strokeStyle = 'rgba(144, 198, 228, 0.12)';
-    ctx.lineWidth = 0.8;
+    ctx.lineWidth = 0.75;
     ctx.beginPath();
     ctx.moveTo(topX + 1.2, deckTop);
     ctx.lineTo(VANISH_X + spread + 1.4, H);
@@ -3971,9 +3982,9 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
 
   // Subtle wet rainwater surface sheen puddles on the brushed-steel deck
   for (const [dx, dy, drx, dry, col] of [
-    [118, 562, 30, 11, lighting.neonPrimary],
-    [244, 564, 32, 11, lighting.neonSecondary],
-    [180, 622, 54, 12, lighting.puddleSky],
+    [118, deckTop + 16, 28, 9, lighting.neonPrimary],
+    [244, deckTop + 18, 30, 9, lighting.neonSecondary],
+    [180, deckTop + 48, 48, 9, lighting.puddleSky],
   ]) {
     const wg = ctx.createRadialGradient(dx, dy, 1, dx, dy, drx);
     wg.addColorStop(0, rgba(col, 0.13));
@@ -3987,47 +3998,47 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
   // Recessed tactical deck ventilation grates near front parapet step
   for (const gx of [46, 282]) {
     ctx.fillStyle = '#090e14';
-    ctx.fillRect(gx, deckTop + 8, 32, 11);
+    ctx.fillRect(gx, deckTop + 5.5, 32, 8.5);
     ctx.fillStyle = '#253340';
     for (let sx = gx + 3; sx < gx + 30; sx += 5) {
-      ctx.fillRect(sx, deckTop + 10, 2.2, 7);
+      ctx.fillRect(sx, deckTop + 7, 2.2, 5.5);
     }
     ctx.strokeStyle = 'rgba(140, 192, 222, 0.22)';
     ctx.lineWidth = 0.8;
-    ctx.strokeRect(gx, deckTop + 8, 32, 11);
+    ctx.strokeRect(gx, deckTop + 5.5, 32, 8.5);
   }
 
-  // Static Flanking Defense Hardpoint Bay housings (x = 72, 288, y = 592)
+  // Static Flanking Defense Hardpoint Bay housings (x = 72, 288, y = 600)
   for (const px of [72, 288]) {
-    const py = 592;
+    const py = padCenterY;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.54)';
-    drawEllipsePath(ctx, px, py + 7, 25, 11);
+    drawEllipsePath(ctx, px, py + 6, 23, 9.5);
     ctx.fill();
 
-    const padG = ctx.createLinearGradient(px - 20, py - 11, px + 20, py + 11);
+    const padG = ctx.createLinearGradient(px - 19, py - 9.5, px + 19, py + 9.5);
     padG.addColorStop(0, '#4c6172');
     padG.addColorStop(0.5, '#2b3946');
     padG.addColorStop(1, '#141d26');
-    rRect(ctx, px - 21, py - 11, 42, 22, 6);
+    rRect(ctx, px - 20, py - 9.5, 40, 19, 5.5);
     ctx.fillStyle = padG;
     ctx.fill();
     ctx.strokeStyle = '#090e14';
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    rRect(ctx, px - 14, py - 6.5, 28, 13, 3.5);
+    rRect(ctx, px - 13, py - 5.5, 26, 11, 3.0);
     ctx.fillStyle = '#0e151d';
     ctx.fill();
   }
 
-  // Static Recessed Central Commander Firing Pad Bevel Housing (aligned to Hero anchorY = 597!)
+  // Static Recessed Central Commander Firing Pad Bevel Housing (centered at y = 600, clears Wall HP bar at 626!)
   const cx = VANISH_X;
-  const cy = DECK_HERO_Y + 21; // 595 — frames Hero combat boots cleanly at anchorY = 597!
-  const platRx = 54;
-  const platRy = 22;
+  const cy = padCenterY;
+  const platRx = 52;
+  const platRy = 18;
 
   ctx.fillStyle = '#06090e';
-  drawEllipsePath(ctx, cx, cy + 4.5, platRx + 3, platRy + 3);
+  drawEllipsePath(ctx, cx, cy + 3.5, platRx + 2.5, platRy + 2.5);
   ctx.fill();
 
   const outerG = ctx.createLinearGradient(cx, cy - platRy, cx, cy + platRy);
@@ -4038,43 +4049,41 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
   drawEllipsePath(ctx, cx, cy, platRx, platRy);
   ctx.fill();
   ctx.strokeStyle = '#080c12';
-  ctx.lineWidth = 2.0;
+  ctx.lineWidth = 1.8;
   ctx.stroke();
 
-  const innerPadG = ctx.createRadialGradient(cx, cy - 4, 4, cx, cy, platRx - 6);
+  const innerPadG = ctx.createRadialGradient(cx, cy - 3.5, 4, cx, cy, platRx - 6);
   innerPadG.addColorStop(0, '#273645');
   innerPadG.addColorStop(1, '#101720');
   ctx.fillStyle = innerPadG;
-  drawEllipsePath(ctx, cx, cy, platRx - 8, platRy - 4.5);
+  drawEllipsePath(ctx, cx, cy, platRx - 7.5, platRy - 4.0);
   ctx.fill();
 
   // -------------------------------------------------------------------------
-  // D. FOREGROUND FLANKING RAMPART WING-BASTIONS & GUARDRAILS (`x < 34`, `x > 326`)
+  // D. FOREGROUND FLANKING RAMPART WING-BASTIONS & GUARDRAILS
   // -------------------------------------------------------------------------
-  // Frames both far edges of the high deck like a massive elevated fortress watch-balcony,
-  // cementing the Hero's high-altitude vantage point while staying 100% clear of all slots!
   for (const side of [-1, 1]) {
     const outerX = side < 0 ? 0 : W;
-    const innerTopX = side < 0 ? 17 : W - 17; // sits 100% flush beside Wall HP bezel (18..342)!
-    const innerBotX = side < 0 ? 32 : W - 32; // widens smoothly toward foreground camera!
-    const bastTopY = PARAPET_TOP_Y + 2; // 506
+    const innerTopX = side < 0 ? 15 : W - 15;
+    const innerBotX = side < 0 ? 26 : W - 26;
+    const bastTopY = PARAPET_TOP_Y + 2; // 548
     const bastBotY = H;
 
     // 1. Cast drop shadow from tall wing-bastion wall onto adjacent steel command deck
-    const shG = ctx.createLinearGradient(innerBotX, 0, innerBotX - side * 14, 0);
+    const shG = ctx.createLinearGradient(innerBotX, 0, innerBotX - side * 12, 0);
     shG.addColorStop(0, 'rgba(2, 4, 8, 0.72)');
     shG.addColorStop(1, 'rgba(2, 4, 8, 0)');
     ctx.fillStyle = shG;
     drawPerspectiveQuad(
       ctx,
-      innerTopX, bastTopY + 24,
-      innerTopX - side * 10, bastTopY + 24,
-      innerBotX - side * 14, bastBotY,
+      innerTopX, bastTopY + 16,
+      innerTopX - side * 8, bastTopY + 16,
+      innerBotX - side * 12, bastBotY,
       innerBotX, bastBotY
     );
     ctx.fill();
 
-    // 2. Massive Poured-Concrete Wing-Bastion Parapet Wall (`x = 0..32` / `328..360`)
+    // 2. Poured-Concrete Wing-Bastion Parapet Wall
     ctx.save();
     drawPerspectiveQuad(ctx, outerX, bastTopY, innerTopX, bastTopY, innerBotX, bastBotY, outerX, bastBotY);
     const wG = ctx.createLinearGradient(outerX, bastTopY, innerBotX, bastBotY);
@@ -4084,119 +4093,116 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
     ctx.fillStyle = wG;
     ctx.fill();
     if (concreteTex && safeClip(ctx)) {
-      fillTextureTiled(ctx, concreteTex, side < 0 ? 0 : W - 36, bastTopY, 36, bastBotY - bastTopY, 0.48, 0.62, 0.62, 'overlay', side < 0 ? 0 : 32, 0);
+      fillTextureTiled(ctx, concreteTex, side < 0 ? 0 : W - 32, bastTopY, 32, bastBotY - bastTopY, 0.48, 0.62, 0.62, 'overlay', side < 0 ? 0 : 32, 0);
     }
     ctx.restore();
 
     // Inner beveled concrete & titanium wing-wall lip + steel safety guardrail bar
     ctx.strokeStyle = '#080c12';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(innerTopX, bastTopY);
     ctx.lineTo(innerBotX, bastBotY);
     ctx.stroke();
 
-    // Sky-lit metallic guardrail bar mounted atop the wing-bastion edge!
-    const railTopX = innerTopX + side * 3.5;
-    const railBotX = innerBotX + side * 4.5;
+    const railTopX = innerTopX + side * 3.0;
+    const railBotX = innerBotX + side * 4.0;
     ctx.strokeStyle = '#6f879a';
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(railTopX, bastTopY + 6);
-    ctx.lineTo(railBotX, bastBotY - 6);
+    ctx.moveTo(railTopX, bastTopY + 5);
+    ctx.lineTo(railBotX, bastBotY - 12);
     ctx.stroke();
     ctx.strokeStyle = rgba(lighting.rimColor, 0.56);
-    ctx.lineWidth = 0.9;
+    ctx.lineWidth = 0.85;
     ctx.beginPath();
-    ctx.moveTo(railTopX - side * 0.8, bastTopY + 6);
-    ctx.lineTo(railBotX - side * 0.8, bastBotY - 6);
+    ctx.moveTo(railTopX - side * 0.7, bastTopY + 5);
+    ctx.lineTo(railBotX - side * 0.7, bastBotY - 12);
     ctx.stroke();
 
-    // Guardrail stanchion posts along wing-bastion
-    for (const frac of [0.16, 0.44, 0.72, 0.92]) {
+    for (const frac of [0.18, 0.50, 0.82]) {
       const sx = railTopX + (railBotX - railTopX) * frac;
-      const sy = bastTopY + 6 + (bastBotY - bastTopY - 12) * frac;
+      const sy = bastTopY + 5 + (bastBotY - bastTopY - 17) * frac;
       ctx.fillStyle = '#18222c';
-      ctx.fillRect(sx - 2.2, sy - 2.2, 4.4, 4.4);
+      ctx.fillRect(sx - 2.0, sy - 2.0, 4.0, 4.0);
       ctx.fillStyle = '#92adc0';
-      ctx.fillRect(sx - 1.0, sy - 1.0, 2.0, 2.0);
+      ctx.fillRect(sx - 0.9, sy - 0.9, 1.8, 1.8);
     }
 
     // 3. Heavy Braided Power Cables snaking out from wing-bastion junction into deck edge
     ctx.strokeStyle = '#080b10';
-    ctx.lineWidth = 3.8;
+    ctx.lineWidth = 3.4;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(innerTopX + side * 5, 554);
-    ctx.quadraticCurveTo(innerBotX - side * 12, 566, innerBotX - side * 24, 588);
+    ctx.moveTo(innerTopX + side * 4, deckTop + 12);
+    ctx.quadraticCurveTo(innerBotX - side * 10, deckTop + 22, innerBotX - side * 20, padCenterY - 2);
     ctx.stroke();
     ctx.strokeStyle = '#2c3944';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
     ctx.strokeStyle = rgba(lighting.neonPrimary, 0.34);
-    ctx.lineWidth = 0.9;
+    ctx.lineWidth = 0.85;
     ctx.beginPath();
-    ctx.moveTo(innerTopX + side * 4, 560);
-    ctx.quadraticCurveTo(innerBotX - side * 10, 574, innerBotX - side * 22, 592);
+    ctx.moveTo(innerTopX + side * 3, deckTop + 16);
+    ctx.quadraticCurveTo(innerBotX - side * 9, deckTop + 26, innerBotX - side * 18, padCenterY + 1);
     ctx.stroke();
 
-    // 4. Tactical Armored Militech Ammo Case & Creased Burlap Sandbags tucked along bastion alcove!
-    const baseCaseX = side < 0 ? 4 : W - 28;
+    // 4. Tactical Armored Militech Ammo Case & Creased Burlap Sandbags tucked above bottom Wall HP bar
+    const baseCaseX = side < 0 ? 3 : W - 24;
+    const caseY = deckTop + 22; // 586
     ctx.fillStyle = 'rgba(0, 0, 0, 0.54)';
-    ctx.fillRect(baseCaseX + 1.5, 582, 24, 15);
-    rRect(ctx, baseCaseX, 579, 24, 15, 2.2);
-    const cg = ctx.createLinearGradient(baseCaseX, 579, baseCaseX, 594);
+    ctx.fillRect(baseCaseX + 1.2, caseY + 2.5, 21, 12.5);
+    rRect(ctx, baseCaseX, caseY, 21, 12.5, 2.0);
+    const cg = ctx.createLinearGradient(baseCaseX, caseY, baseCaseX, caseY + 12.5);
     cg.addColorStop(0, '#44564b');
     cg.addColorStop(1, '#1c2621');
     ctx.fillStyle = cg;
     ctx.fill();
     ctx.strokeStyle = '#090f0c';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.fillStyle = '#687f70';
-    ctx.fillRect(baseCaseX + 2, 581, 20, 2.6);
+    ctx.fillRect(baseCaseX + 2, caseY + 1.8, 17, 2.2);
     ctx.fillStyle = lighting.keyLight;
-    ctx.fillRect(baseCaseX + 8, 586.5, 8, 2.2);
+    ctx.fillRect(baseCaseX + 6.5, caseY + 6.2, 8, 2.0);
 
-    // Sculpted creased rectangular-pillowed tactical sandbags (with stitched side seams & cloth folds)
-    const bagBaseX = side < 0 ? 3 : W - 27;
+    const bagBaseX = side < 0 ? 2 : W - 23;
     for (const [bx, by, bw, bh, shade] of [
-      [bagBaseX + 1, 616, 23, 8.5, '#3b3b34'],
-      [bagBaseX,     608, 22, 8.2, '#4b4940'],
-      [bagBaseX + (side < 0 ? 2 : 0), 600, 20, 7.6, '#58554a'],
+      [bagBaseX + 1, deckTop + 44, 20, 7.0, '#3b3b34'],
+      [bagBaseX,     deckTop + 38, 19, 6.8, '#4b4940'],
+      [bagBaseX + (side < 0 ? 1.5 : 0), deckTop + 32, 17.5, 6.4, '#58554a'],
     ]) {
       ctx.fillStyle = 'rgba(2, 4, 8, 0.56)';
-      rRect(ctx, bx + 1, by + 2.2, bw, bh, 3.6);
+      rRect(ctx, bx + 1, by + 2.0, bw, bh, 3.2);
       ctx.fill();
       const sbG = ctx.createLinearGradient(bx, by, bx, by + bh);
       sbG.addColorStop(0.0, lerpColor(shade, '#a6a08c', 0.24));
       sbG.addColorStop(0.5, shade);
       sbG.addColorStop(1.0, lerpColor(shade, '#141410', 0.48));
-      rRect(ctx, bx, by, bw, bh, 3.6);
+      rRect(ctx, bx, by, bw, bh, 3.2);
       ctx.fillStyle = sbG;
       ctx.fill();
       ctx.strokeStyle = '#141410';
-      ctx.lineWidth = 0.9;
+      ctx.lineWidth = 0.85;
       ctx.stroke();
-      // Subtle cloth sag crease & stitched end-ear seam
       ctx.strokeStyle = 'rgba(14, 14, 10, 0.45)';
-      ctx.lineWidth = 0.8;
+      ctx.lineWidth = 0.75;
       ctx.beginPath();
-      ctx.moveTo(bx + bw * 0.46, by + 1.2);
-      ctx.quadraticCurveTo(bx + bw * 0.52, by + bh * 0.55, bx + bw * 0.48, by + bh - 1.2);
+      ctx.moveTo(bx + bw * 0.46, by + 1.0);
+      ctx.quadraticCurveTo(bx + bw * 0.52, by + bh * 0.55, bx + bw * 0.48, by + bh - 1.0);
       ctx.stroke();
       ctx.fillStyle = 'rgba(220, 214, 192, 0.14)';
-      ctx.fillRect(bx + 3, by + 1.2, bw - 6, 1.2);
+      ctx.fillRect(bx + 2.5, by + 1.0, bw - 5, 1.0);
     }
 
-    // Corner Strobe Bollard Housing at (x = 12 / 348, y = 540)
-    const stX = side < 0 ? 12 : W - 12;
-    const stY = 540;
+    // Corner Strobe Bollard Housing at (x = 11 / 349, y = PARAPET_BOT_Y + 6 = 570)
+    const stX = side < 0 ? 11 : W - 11;
+    const stY = PARAPET_BOT_Y + 6;
     ctx.fillStyle = '#141d26';
-    rRect(ctx, stX - 4.5, stY - 4.5, 9, 9, 2.2);
+    rRect(ctx, stX - 4.0, stY - 4.0, 8, 8, 2.0);
     ctx.fill();
     ctx.strokeStyle = '#080c12';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.1;
     ctx.stroke();
   }
 
@@ -4377,36 +4383,36 @@ function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, m
   const deckTop = PARAPET_BOT_Y;
   const deckH = H - deckTop;
   const cx = VANISH_X;
-  const cy = DECK_HERO_Y + 21; // 595 — centered cleanly beneath Hero anchorY = 597!
-  const platRx = 54;
-  const platRy = 22;
+  const cy = DECK_HERO_Y - 4; // 600 — centered cleanly beneath Hero boots & above bottom Wall HP bar (626)!
+  const flankY = cy;
+  const platRx = 52;
+  const platRy = 18;
 
   ctx.save();
 
   // 1. Subtle Dynamic Muzzle-Flash Bounce Lighting across upper embrasure lip & wet steel deck
-  // (strictly kept off Wall energy strip y=507..514 so Hero silhouette & strip stay razor-crisp!)
   if (muzzleFlash > 0.02) {
     ctx.save();
     ctx.beginPath();
-    ctx.rect(116, topY - 10, 128, 12.5);
+    ctx.rect(116, topY - 8, 128, 10.5);
     safeClip(ctx);
     drawGlowSprite(ctx, VANISH_X, topY - 1, 44, '#ffd984', Math.min(0.24, muzzleFlash * 0.22), 'screen');
     ctx.restore();
 
-    drawGlowSprite(ctx, VANISH_X, deckTop + 28, 124, '#ffe294', Math.min(0.16, muzzleFlash * 0.15), 'screen');
+    drawGlowSprite(ctx, VANISH_X, deckTop + 20, 118, '#ffe294', Math.min(0.16, muzzleFlash * 0.15), 'screen');
 
     // Subtle specular reflection catching the sloped inner lips of left & right wing-bastions
     ctx.strokeStyle = rgba('#ffe4a0', Math.min(0.30, muzzleFlash * 0.28));
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(20.2, deckTop + 2);
-    ctx.lineTo(28.8, deckTop + deckH * 0.72);
-    ctx.moveTo(W - 20.2, deckTop + 2);
-    ctx.lineTo(W - 28.8, deckTop + deckH * 0.72);
+    ctx.moveTo(18.0, deckTop + 2);
+    ctx.lineTo(24.5, deckTop + deckH * 0.68);
+    ctx.moveTo(W - 18.0, deckTop + 2);
+    ctx.lineTo(W - 24.5, deckTop + deckH * 0.68);
     ctx.stroke();
   } else {
     // Ambient neon city wash gliding subtly across wet steel command deck (cached glow sprite!)
-    drawGlowSprite(ctx, VANISH_X, deckTop + 18, 130, lighting.neonPrimary, 0.11, 'screen');
+    drawGlowSprite(ctx, VANISH_X, deckTop + 14, 124, lighting.neonPrimary, 0.11, 'screen');
   }
 
   // 2. Dynamic Skill-Tinted Power Conduits connecting Flanking Defense Bays -> Central Firing Pad
@@ -4421,17 +4427,17 @@ function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, m
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.strokeStyle = '#080c12';
-  ctx.lineWidth = 7.6;
+  ctx.lineWidth = 6.8;
   ctx.beginPath();
-  ctx.moveTo(72, 592);
-  ctx.lineTo(126, 592);
-  ctx.lineTo(cx, cy + 2);
-  ctx.lineTo(234, 592);
-  ctx.lineTo(288, 592);
+  ctx.moveTo(72, flankY);
+  ctx.lineTo(128, flankY);
+  ctx.lineTo(cx, cy + 1.5);
+  ctx.lineTo(232, flankY);
+  ctx.lineTo(288, flankY);
   ctx.stroke();
 
   ctx.strokeStyle = '#2d3f4e';
-  ctx.lineWidth = 3.4;
+  ctx.lineWidth = 3.0;
   ctx.stroke();
 
   const conduitActive = hasFire || hasFrost || hasTech || hasCar || hasWind;
@@ -4442,69 +4448,69 @@ function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, m
     : hasWind ? '#5ceea4'
     : lighting.neonPrimary;
   ctx.strokeStyle = rgba(conduitCol, conduitActive ? conduitPulse : 0.28);
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // 3. Flanking Hardpoint Bay Optical Core LEDs (x = 72, 288, y = 592)
+  // 3. Flanking Hardpoint Bay Optical Core LEDs (x = 72, 288, y = 600)
   for (const [px, accent, lit] of [
     [72,  hasFire ? '#ff7c32' : hasCar ? '#f4c64e' : lighting.neonPrimary, hasFire || hasCar],
     [288, hasFrost ? '#78f0ff' : hasWind ? '#60e8a4' : lighting.neonSecondary, hasFrost || hasTech || hasWind],
   ]) {
-    const py = 592;
+    const py = flankY;
     const pulse = reduced ? 0.82 : 0.52 + 0.48 * Math.sin(time * 3.6 + px);
     const col = lit ? accent : lighting.neonPrimary;
-    drawGlowSprite(ctx, px, py, lit ? 14 : 9, col, (lit ? 0.42 : 0.20) * pulse, 'lighter');
+    drawGlowSprite(ctx, px, py, lit ? 13 : 8.5, col, (lit ? 0.42 : 0.20) * pulse, 'lighter');
     ctx.fillStyle = rgba(col, lit ? pulse : 0.36);
     ctx.beginPath();
-    ctx.arc(px, py, 4.4, 0, Math.PI * 2);
+    ctx.arc(px, py, 4.0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = rgba('#ffffff', lit ? 0.68 * pulse : 0.22);
-    ctx.lineWidth = 0.9;
+    ctx.lineWidth = 0.85;
     ctx.stroke();
   }
 
-  // 4. Central Commander Firing Pad Holographic Tactical Rings & Chevrons (cx = 180, cy = 590)
-  const padHalo = ctx.createRadialGradient(cx, cy, 8, cx, cy, 66);
+  // 4. Central Commander Firing Pad Holographic Tactical Rings & Chevrons (cx = 180, cy = 600)
+  const padHalo = ctx.createRadialGradient(cx, cy, 7, cx, cy, 60);
   padHalo.addColorStop(0, rgba(lighting.neonPrimary, 0.22 + muzzleFlash * 0.28));
   padHalo.addColorStop(0.55, rgba(lighting.keyLight, 0.12 + muzzleFlash * 0.16));
   padHalo.addColorStop(1, rgba(lighting.neonPrimary, 0));
   ctx.fillStyle = padHalo;
-  drawEllipsePath(ctx, cx, cy, 66, 32);
+  drawEllipsePath(ctx, cx, cy, 60, 24);
   ctx.fill();
 
   const ringPulse = reduced ? 0.78 : 0.56 + 0.34 * Math.sin(time * 2.8);
   ctx.strokeStyle = rgba(lighting.neonPrimary, ringPulse);
-  ctx.lineWidth = 1.9;
-  drawEllipsePath(ctx, cx, cy, platRx - 7.5, platRy - 4.0);
+  ctx.lineWidth = 1.8;
+  drawEllipsePath(ctx, cx, cy, platRx - 7.5, platRy - 3.6);
   ctx.stroke();
 
   ctx.strokeStyle = rgba(lighting.keyLight, ringPulse * 0.74);
-  ctx.lineWidth = 1.05;
-  drawEllipsePath(ctx, cx, cy, platRx - 16, platRy - 8.5);
+  ctx.lineWidth = 1.0;
+  drawEllipsePath(ctx, cx, cy, platRx - 15.5, platRy - 7.5);
   ctx.stroke();
 
   // Forward firing alignment chevrons pointing over parapet toward battlefield
   ctx.strokeStyle = rgba(lighting.keyLight, 0.54 + muzzleFlash * 0.38);
-  ctx.lineWidth = 1.5;
-  for (const dy of [-10, -15]) {
+  ctx.lineWidth = 1.4;
+  for (const dy of [-8.5, -13]) {
     ctx.beginPath();
-    ctx.moveTo(cx - 8, cy + dy + 3);
+    ctx.moveTo(cx - 7.5, cy + dy + 2.8);
     ctx.lineTo(cx, cy + dy);
-    ctx.lineTo(cx + 8, cy + dy + 3);
+    ctx.lineTo(cx + 7.5, cy + dy + 2.8);
     ctx.stroke();
   }
 
   // Cardinal glowing pad lock lights
   ctx.fillStyle = lighting.keyLight;
-  for (const [tx, ty] of [[cx, cy - platRy + 2.5], [cx, cy + platRy - 2.5], [cx - platRx + 5.5, cy], [cx + platRx - 5.5, cy]]) {
+  for (const [tx, ty] of [[cx, cy - platRy + 2.2], [cx, cy + platRy - 2.2], [cx - platRx + 5.2, cy], [cx + platRx - 5.2, cy]]) {
     ctx.beginPath();
-    ctx.arc(tx, ty, 1.9, 0, Math.PI * 2);
+    ctx.arc(tx, ty, 1.7, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // 5. Pulsing Wing-Bastion Tactical Warning Strobes (`x = 12`, `x = 348`, `y = 540`) + Wet Deck Glints!
-  for (const [stX, ph] of [[12, 0], [W - 12, Math.PI]]) {
-    const stY = 540;
+  // 5. Pulsing Wing-Bastion Tactical Warning Strobes (`x = 11`, `x = 349`, `y = 570`) + Wet Deck Glints!
+  for (const [stX, ph] of [[11, 0], [W - 11, Math.PI]]) {
+    const stY = PARAPET_BOT_Y + 6;
     const strobeCol = critical ? '#ff3c34' : lighting.keyLight;
     const stPulse = reduced
       ? 0.75
@@ -4512,15 +4518,15 @@ function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, m
         ? (0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(time * 8.5 + ph), 2))
         : (0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(time * 3.0 + ph), 3));
 
-    drawGlowSprite(ctx, stX, stY, 13, strobeCol, 0.68 * stPulse, 'lighter');
+    drawGlowSprite(ctx, stX, stY, 12, strobeCol, 0.68 * stPulse, 'lighter');
     ctx.fillStyle = rgba('#fff4d8', 0.92 * stPulse);
     ctx.beginPath();
-    ctx.arc(stX, stY, 2.0, 0, Math.PI * 2);
+    ctx.arc(stX, stY, 1.9, 0, Math.PI * 2);
     ctx.fill();
 
     // Subtle colored reflection glint cast onto nearby wet steel deck
-    const reflX = stX < VANISH_X ? stX + 20 : stX - 20;
-    drawGlowSprite(ctx, reflX, stY + 12, 16, strobeCol, 0.16 * stPulse, 'screen');
+    const reflX = stX < VANISH_X ? stX + 18 : stX - 18;
+    drawGlowSprite(ctx, reflX, stY + 10, 14, strobeCol, 0.16 * stPulse, 'screen');
   }
 
   // 6. Critical Parapet Damage Rising Smoke & Electrical Sparks
@@ -4528,17 +4534,17 @@ function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, m
     for (let i = 0; i < 3; i++) {
       const sx = 58 + i * 122;
       const cyc = (time * 0.85 + i * 0.34) % 1;
-      const sy = topY + 2 - cyc * 26;
+      const sy = topY + 2 - cyc * 24;
       ctx.save();
       ctx.globalAlpha = (1 - cyc) * 0.38;
       ctx.fillStyle = '#1b1515';
       ctx.beginPath();
-      ctx.arc(sx + Math.sin(time * 3.2 + i) * 5, sy, 4 + cyc * 8, 0, Math.PI * 2);
+      ctx.arc(sx + Math.sin(time * 3.2 + i) * 5, sy, 3.6 + cyc * 7.5, 0, Math.PI * 2);
       ctx.fill();
       if (cyc < 0.45) {
         ctx.globalAlpha = (0.45 - cyc) * 1.8;
         ctx.fillStyle = '#ffaa44';
-        ctx.fillRect(sx + Math.cos(time * 9 + i) * 7, sy + 6, 2, 2);
+        ctx.fillRect(sx + Math.cos(time * 9 + i) * 7, sy + 5, 2, 2);
       }
       ctx.restore();
     }
@@ -4554,10 +4560,10 @@ function drawMinimalFallback(ctx, ratio, lighting) {
   // 1. Sky
   ctx.fillStyle = lighting.skyMid || '#1a2c38';
   ctx.fillRect(0, 0, W, HORIZON_Y);
-  // 2. Street boulevard
+  // 2. Street boulevard (covers ARENA.fenceY = 512 cleanly)
   ctx.fillStyle = lighting.roadTint || '#2a3940';
   ctx.fillRect(0, HORIZON_Y, W, FENCE_BASE_Y - HORIZON_Y);
-  // 3. Fortified wall & rampart spanning full width across ARENA.fenceY (512)
+  // 3. Fortified wall & compressed rampart parapet
   ctx.fillStyle = ratio > 0.35 ? '#8ca0ae' : '#6c4d48';
   ctx.fillRect(0, FENCE_BASE_Y, W, PARAPET_BOT_Y - FENCE_BASE_Y);
   // 4. Elevated command deck (zero 48x48 tower grid cells!)
@@ -4631,6 +4637,8 @@ export function drawRampartForeground(ctx, state, options) {
   const immunity = wallImmunityCount(state);
   const shieldTimer = Number.isFinite(state?.fence?.shieldTimer) ? state.fence.shieldTimer : 0;
   const wallSkills = unlockedWallSkillSet(state);
+  const fireMoatActive = Array.isArray(state?.hazards)
+    && state.hazards.some((h) => h && h.kind === 'wall_fire_moat');
 
   if (!isRichCtx(ctx)) {
     ctx.fillStyle = ratio > 0.35 ? '#7c92a2' : '#6c4d48';
@@ -4645,12 +4653,11 @@ export function drawRampartForeground(ctx, state, options) {
 
   ctx.save();
   try {
-    // 1. Street-level reinforced barricade & glowing plasma/electric perimeter fence
-    drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced);
+    // 1. Street-level reinforced barricade, plasma/electric perimeter fence & fire moat trench
+    drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced, fireMoatActive);
 
-    // 2. Blit 2× Retina cached brutalist concrete fortress cliff face, 6 downward-tapering
-    //    buttresses, overhang AO shadow, parapet w/ Wall HP bezel, gunmetal command deck,
-    //    and foreground flanking rampart wing-bastions (`x < 34`, `x > 326`)!
+    // 2. Blit 2× Retina cached compressed concrete fortress cliff face, 6 downward-tapering
+    //    buttresses, overhang AO shadow, clean parapet, gunmetal command deck & wing-bastions!
     const cachedRampart = typeof ctx.drawImage === 'function'
       ? getCachedRampart(damageTier, hasArmor, lighting, hasBoss)
       : null;

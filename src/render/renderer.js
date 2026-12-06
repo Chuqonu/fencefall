@@ -26,7 +26,7 @@
  */
 
 import * as worldRender from './world.js';
-import { drawDefender, defenderSize, drawManualAim, heroMuzzleOffset } from './defenders.js';
+import { drawDefender, defenderSize, drawManualAim, heroMuzzleOffset, HERO_ANCHOR_Y_OFFSET } from './defenders.js';
 import {
   drawEnemy,
   drawAirShadow,
@@ -41,6 +41,7 @@ import {
   drawHazardsGround,
   drawHazardsOverhead,
   drawRunEffects,
+  formatDamageNumber,
 } from './effects.js';
 import {
   CAMERA_3D,
@@ -426,12 +427,13 @@ function drawFallbackRampartForeground(ctx, state, opts) {
   }
 
   // Central Hero firing pad ring
-  const padGrad = ctx.createRadialGradient(180, CAMERA_3D.deckHeroY + 12, 8, 180, CAMERA_3D.deckHeroY + 12, 56);
+  const padY = CAMERA_3D.deckHeroY - 4;
+  const padGrad = ctx.createRadialGradient(180, padY, 7, 180, padY, 52);
   padGrad.addColorStop(0, rgba(lighting.neonPrimary, 0.20 + muzzle * 0.16));
   padGrad.addColorStop(1, rgba(lighting.neonPrimary, 0));
   ctx.fillStyle = padGrad;
   ctx.beginPath();
-  ctx.ellipse(180, CAMERA_3D.deckHeroY + 12, 56, 22, 0, 0, Math.PI * 2);
+  ctx.ellipse(180, padY, 52, 18, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -1432,7 +1434,7 @@ function drawRange(ctx, state, slotIndex, strokeOnly, warned, cache) {
   }
 
   const originP = projectPoint(cx, cy, 0);
-  const footY = unit.kind === 'hero' || unit.type === 'hero' ? originP.sy + 21 : originP.sy + 8;
+  const footY = unit.kind === 'hero' || unit.type === 'hero' ? originP.sy + HERO_ANCHOR_Y_OFFSET : originP.sy + 8;
 
   ctx.save();
   if (!strokeOnly) {
@@ -1487,12 +1489,12 @@ function drawFence(ctx, state, time, flash, reduced) {
   const fence = state.fence;
   if (!fence || !Number.isFinite(fence.maxHp) || fence.maxHp <= 0 || !Number.isFinite(fence.hp)) return;
   const ratio = clamp(fence.hp / fence.maxHp, 0, 1);
-  const x = 24;
-  const width = ARENA.width - 48;
   const emphasize = !reduced && ratio <= 0.28 && Math.floor(time * 6) % 2 === 0;
   const totalFlash = Math.max(flash, Number.isFinite(fence.flashTimer) ? clamp(fence.flashTimer * 4, 0, 1) : 0);
 
   if (!isRichCtx(ctx)) {
+    const x = 24;
+    const width = ARENA.width - 48;
     const y = ARENA.fenceY - 8;
     if (totalFlash > 0) {
       ctx.save();
@@ -1520,45 +1522,178 @@ function drawFence(ctx, state, time, flash, reduced) {
     ctx.restore();
   }
 
-  // Unified sleek recessed thin parapet energy strip (complements top HUD bar without clashing
-  // with manual-aim laser, Aegis shield bar, or Hero silhouette!)
-  const y = CAMERA_3D.parapetTopY + 5.2;
-  const barH = 2.6;
-  const stateCol = ratio > 0.6 ? '#36f4ff' : ratio > 0.3 ? '#ffd858' : '#ff485e';
+  // Tactical Armored Bottom Wall Integrity Gauge — anchored cleanly BELOW Hero's boots!
+  const x = 18;
+  const width = ARENA.width - 36; // 324
+  const y = 626;
+  const barH = 5.5;
+  const immunityHits = Number.isFinite(fence.immunityHits) && fence.immunityHits > 0
+    ? Math.floor(fence.immunityHits)
+    : (Number.isFinite(state.wallImmunity) && state.wallImmunity > 0 ? Math.floor(state.wallImmunity) : 0);
+  const shieldTimer = Math.max(state.surge?.shieldTimer || 0, fence.shieldTimer || 0);
+  const hasAegis = immunityHits > 0 || shieldTimer > 0;
+  const critical = ratio <= 0.3;
+  const stateCol = ratio > 0.6 ? '#38f4ff' : ratio > 0.3 ? '#ffd24c' : '#ff4458';
+  const fillW = width * ratio;
+
   ctx.save();
 
-  // Subtle recessed dark channel interior
-  ctx.fillStyle = 'rgba(4, 10, 18, 0.82)';
-  ctx.fillRect(x - 1, y - 0.8, width + 2, barH + 1.6);
+  // 1. Soft dark elevation drop shadow beneath chamfered armor bezel
+  chamferRect(ctx, x - 3.5, y - 2.0, width + 7, barH + 6.5, 3.0);
+  ctx.fillStyle = 'rgba(2, 5, 10, 0.72)';
+  ctx.fill();
 
-  const fillW = width * ratio;
-  if (fillW > 1) {
-    ctx.fillStyle = ratio > 0.6
-      ? '#3aeec8'
-      : ratio > 0.3
-        ? '#f5bd3c'
-        : emphasize
-          ? '#ffd8d0'
-          : '#ff4858';
+  // 2. Dark brushed-gunmetal chamfered armor bezel housing
+  const bezelGrad = ctx.createLinearGradient(0, y - 3.0, 0, y + barH + 3.0);
+  bezelGrad.addColorStop(0, '#182433');
+  bezelGrad.addColorStop(0.45, '#0c131d');
+  bezelGrad.addColorStop(1, '#060a11');
+  chamferRect(ctx, x - 3.5, y - 3.0, width + 7, barH + 6.0, 3.0);
+  ctx.fillStyle = bezelGrad;
+  ctx.fill();
+  ctx.strokeStyle = hasAegis
+    ? 'rgba(98, 246, 255, 0.84)'
+    : totalFlash > 0.08 || emphasize
+      ? 'rgba(255, 86, 104, 0.92)'
+      : critical
+        ? 'rgba(255, 72, 92, 0.72)'
+        : 'rgba(104, 194, 228, 0.44)';
+  ctx.lineWidth = hasAegis || totalFlash > 0.08 ? 1.25 : 0.95;
+  ctx.stroke();
+
+  // Corner mounting micro-rivets on bezel shoulders
+  ctx.fillStyle = hasAegis ? '#7cf6ff' : 'rgba(136, 186, 214, 0.55)';
+  ctx.fillRect(x - 2.2, y + barH * 0.5 - 0.8, 1.4, 1.6);
+  ctx.fillRect(x + width + 0.8, y + barH * 0.5 - 0.8, 1.4, 1.6);
+
+  // 3. Recessed obsidian track channel
+  ctx.fillStyle = 'rgba(3, 6, 12, 0.94)';
+  ctx.fillRect(x - 0.6, y - 0.6, width + 1.2, barH + 1.2);
+
+  // 4. Glowing cyan / gold / crimson energy bar fill + top specular filament
+  if (fillW > 0.8) {
+    const barGrad = ctx.createLinearGradient(x, y, x, y + barH);
+    if (ratio > 0.6) {
+      barGrad.addColorStop(0.0, '#9cfcff');
+      barGrad.addColorStop(0.32, '#36f0ff');
+      barGrad.addColorStop(1.0, '#1298b8');
+    } else if (ratio > 0.3) {
+      barGrad.addColorStop(0.0, '#fff2a4');
+      barGrad.addColorStop(0.34, '#ffc940');
+      barGrad.addColorStop(1.0, '#ba7214');
+    } else if (emphasize) {
+      barGrad.addColorStop(0.0, '#ffffff');
+      barGrad.addColorStop(0.38, '#ff9aa4');
+      barGrad.addColorStop(1.0, '#e63248');
+    } else {
+      barGrad.addColorStop(0.0, '#ff9ca6');
+      barGrad.addColorStop(0.34, '#ff4056');
+      barGrad.addColorStop(1.0, '#9e162c');
+    }
+    ctx.fillStyle = barGrad;
     ctx.fillRect(x, y, fillW, barH);
 
-    // Crisp specular filament along upper rim of energy strip
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
-    ctx.fillRect(x, y, fillW, 0.8);
+    // Subtle energy shimmer along active fill
+    ctx.fillStyle = rgba(stateCol, 0.22);
+    ctx.fillRect(x, y - 1.2, fillW, barH + 2.4);
 
-    // Glowing frontier spark at active integrity edge
-    if (ratio < 0.994 && fillW > 3) {
+    // Crisp specular top filament along upper rim of energy bar
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.56)';
+    ctx.fillRect(x, y + 0.2, fillW, 1.05);
+
+    // Incandescent frontier spark at active integrity edge
+    if (ratio < 0.995 && fillW > 3) {
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(x + fillW - 1.2, y - 0.5, 1.4, barH + 1);
-      drawGlowSprite(ctx, x + fillW, y + barH * 0.5, 6.5, stateCol, 0.52, 'lighter');
+      ctx.fillRect(x + fillW - 1.2, y - 0.6, 1.5, barH + 1.2);
+      drawGlowSprite(ctx, x + fillW, y + barH * 0.5, 8.5, stateCol, 0.62, 'lighter');
     }
   }
 
-  // Delicate hairline armor segment notches
-  ctx.fillStyle = 'rgba(4, 8, 16, 0.62)';
-  for (let i = 1; i < 8; i++) {
-    ctx.fillRect(x + (width * i) / 8 - 0.4, y, 0.8, barH);
+  // 5. 8 subtle tactical armor ticks dividing the energy bar cleanly
+  ctx.fillStyle = 'rgba(4, 8, 15, 0.62)';
+  for (let i = 1; i <= 8; i++) {
+    const tx = x + (width * i) / 9;
+    ctx.fillRect(tx - 0.4, y, 0.85, barH);
+    ctx.fillStyle = 'rgba(180, 224, 248, 0.14)';
+    ctx.fillRect(tx + 0.45, y + 0.4, 0.55, barH - 0.8);
+    ctx.fillStyle = 'rgba(4, 8, 15, 0.62)';
   }
+
+  // 6. Active Aegis Shield Indicator (glowing top filament + compact hex shield pill at far lower-left)
+  if (hasAegis) {
+    const pulse = reduced ? 0.88 : 0.72 + 0.28 * Math.sin(time * 5.2);
+    const shieldSpan = shieldTimer > 0 && immunityHits <= 0
+      ? width * clamp(shieldTimer / 3, 0, 1)
+      : width;
+    ctx.fillStyle = rgba('#7ef6ff', 0.92 * pulse);
+    ctx.fillRect(x, y - 2.6, shieldSpan, 1.35);
+
+    // Miniature hexagonal Aegis badge tucked cleanly on lower-left flank (clear of Hero boots & right Overdrive)
+    const badgeX = x;
+    const badgeY = y - 11.5;
+    const label = immunityHits > 0 ? `×${immunityHits}` : 'AEGIS';
+    const badgeW = immunityHits > 0 ? 31 : 40;
+    const badgeH = 10;
+    chamferRect(ctx, badgeX, badgeY, badgeW, badgeH, 2.4);
+    ctx.fillStyle = 'rgba(6, 22, 36, 0.90)';
+    ctx.fill();
+    ctx.strokeStyle = rgba('#6cf4ff', 0.88 * pulse);
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+
+    // Vector mini hex shield glyph
+    const hx = badgeX + 6.2;
+    const hy = badgeY + badgeH * 0.5;
+    ctx.fillStyle = '#5ef4ff';
+    ctx.beginPath();
+    ctx.moveTo(hx, hy - 3.2);
+    ctx.lineTo(hx + 2.8, hy - 1.4);
+    ctx.lineTo(hx + 2.2, hy + 2.0);
+    ctx.lineTo(hx, hy + 3.4);
+    ctx.lineTo(hx - 2.2, hy + 2.0);
+    ctx.lineTo(hx - 2.8, hy - 1.4);
+    ctx.closePath();
+    ctx.fill();
+
+    if (typeof ctx.fillText === 'function') {
+      ctx.font = '800 7.5px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#e0feff';
+      ctx.fillText(label, badgeX + 11.5, hy + 0.35);
+    }
+  }
+
+  // 7. Crisp compact HP numeral (`hp / maxHp`) tucked cleanly in centered micro-bezel right on bar
+  //    (zero overlap with Hero's boots at y=596..604, hologram at y=610..613, or lower-right Overdrive!)
+  if (typeof ctx.fillText === 'function') {
+    const hpText = `${Math.max(0, Math.ceil(fence.hp))} / ${Math.round(fence.maxHp)}`;
+    ctx.font = '800 8px system-ui, -apple-system, sans-serif';
+    const tw = typeof ctx.measureText === 'function' ? ctx.measureText(hpText).width : hpText.length * 4.7;
+    const pillW = Math.max(48, tw + 11);
+    const pillH = 10.2;
+    const cx = ARENA.width * 0.5;
+    const cy = y + barH * 0.5;
+    const px = cx - pillW * 0.5;
+    const py = cy - pillH * 0.5;
+
+    chamferRect(ctx, px, py, pillW, pillH, 2.6);
+    ctx.fillStyle = 'rgba(5, 10, 18, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = hasAegis
+      ? 'rgba(104, 246, 255, 0.78)'
+      : critical
+        ? 'rgba(255, 78, 96, 0.82)'
+        : 'rgba(102, 212, 240, 0.52)';
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = critical ? '#ffd0d6' : '#ecf9ff';
+    ctx.fillText(hpText, cx, cy + 0.3);
+  }
+
   ctx.restore();
 }
 
@@ -2285,11 +2420,11 @@ function drawOverdriveAura(ctx, state, lighting, time, reduced) {
   ctx.stroke();
 
   // 3. Rampart Power-Surge Energy Halo encircling Hero firing deck
-  const padY = CAMERA_3D.deckHeroY + 21;
+  const padY = CAMERA_3D.deckHeroY + HERO_ANCHOR_Y_OFFSET;
   ctx.strokeStyle = `rgba(255, 218, 92, ${(0.64 * pulse * fade).toFixed(3)})`;
   ctx.lineWidth = 2.0;
   ctx.beginPath();
-  ctx.ellipse(CAMERA_3D.vanishX, padY, 56 + Math.sin(time * 12) * 2.5, 23, 0, 0, Math.PI * 2);
+  ctx.ellipse(CAMERA_3D.vanishX, padY, 54 + Math.sin(time * 12) * 2.5, 19, 0, 0, Math.PI * 2);
   ctx.stroke();
 
   ctx.strokeStyle = `rgba(56, 244, 255, ${(0.56 * fade).toFixed(3)})`;
@@ -2551,6 +2686,166 @@ function drawAwakeningBanner(ctx, banner, now, reduced, lang) {
 }
 
 // =========================================================================
+// POINT-BLANK & FAR-FALLOFF DAMAGE POPUP STYLING
+// =========================================================================
+const MAX_RANGE_POPUPS = 48;
+const POPUP_FONT_CACHE = new Map();
+
+function cachedPopupFont(italic, weight, px) {
+  const key = `${italic ? 1 : 0}|${weight}|${px}`;
+  let font = POPUP_FONT_CACHE.get(key);
+  if (!font) {
+    font = `${italic ? 'italic ' : ''}${weight} ${px}px system-ui, -apple-system, sans-serif`;
+    POPUP_FONT_CACHE.set(key, font);
+  }
+  return font;
+}
+
+function drawSingleRangePopup(ctx, popup, reduced, lang, richText, placed) {
+  const isPointBlank = Boolean(popup.pointBlank);
+  const isFarFalloff = Boolean(popup.farFalloff) && !isPointBlank;
+  if (!isPointBlank && !isFarFalloff) return;
+
+  const maxLife = Number.isFinite(popup.maxLife) && popup.maxLife > 0 ? popup.maxLife : (isPointBlank ? 0.70 : 0.46);
+  const life = Number.isFinite(popup.life) ? popup.life : maxLife;
+  const t = clamp(life / maxLife, 0, 1);
+  if (t <= 0.01) return;
+  const fade = t > 0.78 ? 1 : t / 0.78;
+  const age = 1 - t;
+
+  const rawText = typeof popup.text === 'string' && popup.text
+    ? popup.text
+    : formatDamageNumber(popup.amount ?? popup.damage ?? 0, lang);
+  if (!rawText) return;
+  const text = isPointBlank ? (popup.crit ? `${rawText}!` : `${rawText}!`) : rawText;
+
+  if (!richText) {
+    ctx.save();
+    ctx.globalAlpha = fade * (isFarFalloff ? 0.75 : 1);
+    ctx.fillStyle = isPointBlank ? '#ffbe3c' : '#b8c6d4';
+    ctx.fillRect(Math.round((popup.x ?? 180) - 2), Math.round((popup.y ?? 260) - 2), isPointBlank ? 5 : 3, isPointBlank ? 4 : 2);
+    ctx.restore();
+    return;
+  }
+
+  const wx = reduced ? (popup.originX ?? popup.x) : popup.x;
+  const wy = reduced ? (popup.originY ?? popup.y) : (popup.anchorY ?? popup.y);
+  const wz = reduced ? (popup.originZ ?? (isPointBlank ? 26 : 16)) : (popup.z ?? (isPointBlank ? 26 : 16));
+  const p = projectPoint(wx, clamp(wy, CAMERA_3D.worldMinY, ARENA.fenceY), wz);
+  const drift = reduced ? 0 : (popup.rxDrift || 0) * Math.min(1, age * 1.45);
+  let sx = clamp(p.sx + drift, 24, ARENA.width - 24);
+  let sy = clamp(p.sy, 22, ARENA.height - 26);
+
+  if (placed) {
+    for (let k = placed.length - 1; k >= 0; k--) {
+      const prev = placed[k];
+      if (Math.abs(sx - prev.sx) < 20 && Math.abs(sy - prev.sy) < 11) {
+        sy = Math.max(22, prev.sy - (isPointBlank ? 14 : 10));
+      }
+    }
+    placed.push({ sx, sy });
+  }
+
+  const depthMul = clamp(0.92 + 0.14 * p.scale, 0.92, 1.08);
+  const mergeBoost = (!reduced && (popup.mergePop || 0) > 0) ? (1 + (popup.mergePop / 0.14) * 0.22) : 1;
+
+  if (isFarFalloff) {
+    // Sleek smaller silver-muted numeral for long-range attenuated chip damage
+    const basePop = reduced ? 1 : (age < 0.10 ? 1 + (1 - age / 0.10) * 0.10 : 1);
+    const basePx = popup.crit ? 10.8 : 9.4;
+    const px = clamp(Math.round(basePx * basePop * mergeBoost * depthMul), 8, 12);
+    ctx.font = cachedPopupFont(false, 700, px);
+    ctx.globalAlpha = fade * 0.80;
+    ctx.lineWidth = 1.65;
+    ctx.strokeStyle = 'rgba(6, 10, 16, 0.86)';
+    ctx.strokeText(text, sx, sy);
+    ctx.fillStyle = popup.crit ? '#dce6f0' : '#b4c2d0';
+    ctx.fillText(text, sx, sy);
+    return;
+  }
+
+  // Punchier larger gold-crimson numeral with strong initial scale pop for point-blank executions!
+  const basePop = reduced
+    ? 1
+    : (age < 0.17 ? 1 + Math.pow(1 - age / 0.17, 0.82) * (popup.crit ? 0.52 : 0.40) : 1);
+  const basePx = popup.crit ? 16.8 : 14.2;
+  const px = clamp(Math.round(basePx * basePop * mergeBoost * depthMul), 13, 24);
+  const estTw = text.length * px * 0.56;
+
+  // Warm crimson-gold optical halo beneath point-blank hit
+  drawGlowSprite(ctx, sx, sy, Math.max(15, estTw * 0.55), popup.crit ? '#ff2e52' : '#ff5638', fade * (popup.crit ? 0.34 : 0.26), 'lighter');
+
+  ctx.font = cachedPopupFont(true, 900, px);
+  ctx.globalAlpha = fade;
+  ctx.lineWidth = popup.crit ? 3.1 : 2.7;
+  ctx.strokeStyle = 'rgba(34, 4, 12, 0.96)';
+  ctx.strokeText(text, sx, sy);
+
+  // Molten gold -> hot amber -> vivid crimson vertical fill gradient
+  const fillGrad = ctx.createLinearGradient(sx, sy - px * 0.55, sx, sy + px * 0.55);
+  if (popup.crit) {
+    fillGrad.addColorStop(0.0, '#fffce0');
+    fillGrad.addColorStop(0.42, '#ffd84d');
+    fillGrad.addColorStop(1.0, '#ff3456');
+  } else {
+    fillGrad.addColorStop(0.0, '#fff0a4');
+    fillGrad.addColorStop(0.48, '#ffae34');
+    fillGrad.addColorStop(1.0, '#ff3c4e');
+  }
+  ctx.fillStyle = fillGrad;
+  ctx.fillText(text, sx, sy);
+
+  // Razor 4-point gold-crimson spark star on point-blank crits
+  if (popup.crit) {
+    const gx = sx + estTw * 0.45 + 2.4;
+    const gy = sy - px * 0.34;
+    const gs = 4.2;
+    const prevComp = ctx.globalCompositeOperation;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = fade * 0.94;
+    ctx.fillStyle = '#fff8c8';
+    ctx.beginPath();
+    ctx.moveTo(gx, gy - gs);
+    ctx.lineTo(gx + gs * 0.28, gy - gs * 0.28);
+    ctx.lineTo(gx + gs, gy);
+    ctx.lineTo(gx + gs * 0.28, gy + gs * 0.28);
+    ctx.lineTo(gx, gy + gs);
+    ctx.lineTo(gx - gs * 0.28, gy + gs * 0.28);
+    ctx.lineTo(gx - gs, gy);
+    ctx.lineTo(gx - gs * 0.28, gy - gs * 0.28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalCompositeOperation = prevComp || 'source-over';
+  }
+}
+
+function drawRangeDamagePopups(ctx, rangePopups, statePopups, reduced, lang) {
+  const hasInternal = rangePopups.length > 0;
+  const hasState = Array.isArray(statePopups) && statePopups.length > 0;
+  if (!hasInternal && !hasState) return;
+  const richText = isRichCtx(ctx) && typeof ctx.fillText === 'function' && typeof ctx.strokeText === 'function';
+  const placed = richText ? [] : null;
+  ctx.save();
+  if (richText) {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+  }
+  for (let i = 0; i < rangePopups.length; i++) {
+    drawSingleRangePopup(ctx, rangePopups[i], reduced, lang, richText, placed);
+  }
+  if (hasState) {
+    for (let i = 0; i < statePopups.length; i++) {
+      const p = statePopups[i];
+      if (p && (p.pointBlank || p.farFalloff)) {
+        drawSingleRangePopup(ctx, p, reduced, lang, richText, placed);
+      }
+    }
+  }
+  ctx.restore();
+}
+
+// =========================================================================
 // MAIN RENDERER INSTANCE
 // =========================================================================
 export function createRenderer(canvas) {
@@ -2568,6 +2863,8 @@ export function createRenderer(canvas) {
   const shots = [];
   const blastFlashes = [];
   const recentKills = [];
+  const rangePopups = [];
+  let rangePopupSeq = 0;
   let fenceAt = null;
   let wallImmuneAt = null;
   let heroShotAt = null;
@@ -2609,6 +2906,7 @@ export function createRenderer(canvas) {
     shots.length = 0;
     blastFlashes.length = 0;
     recentKills.length = 0;
+    rangePopups.length = 0;
     fenceAt = null;
     wallImmuneAt = null;
     heroShotAt = null;
@@ -2629,6 +2927,103 @@ export function createRenderer(canvas) {
     activeBanner = null;
     lastComboCount = 0;
     comboPopAt = null;
+  }
+
+  function pushRangePopup(event) {
+    const amount = finite(event.amount) ?? finite(event.damage) ?? 0;
+    if (!(amount > 0)) return;
+    const isPointBlank = event.pointBlank === true;
+    const isFarFalloff = event.farFalloff === true && !isPointBlank;
+    if (!isPointBlank && !isFarFalloff) return;
+    const crit = Boolean(event.isCrit || event.crit);
+    const wx = finite(event.x) ?? CAMERA_3D.vanishX;
+    const wy = clamp(finite(event.y) ?? 260, CAMERA_3D.worldMinY, ARENA.fenceY);
+    const startZ = isPointBlank ? (crit ? 28 : 24) : 16;
+    const pNew = projectPoint(wx, wy, startZ);
+
+    // Proximity-merge rapid hits in dense 80-120 zombie hordes for crisp readability
+    const mergeDistSq = isPointBlank ? 30 * 30 : 26 * 26;
+    for (let i = rangePopups.length - 1; i >= 0; i--) {
+      const rp = rangePopups[i];
+      if (rp.pointBlank !== isPointBlank || rp.farFalloff !== isFarFalloff || rp.crit !== crit) continue;
+      if (rp.maxLife - rp.life > 0.22) continue;
+      const pOld = projectPoint(rp.anchorX, rp.anchorY, rp.z);
+      const dx = pOld.sx - pNew.sx;
+      const dy = pOld.sy - pNew.sy;
+      if (dx * dx + dy * dy <= mergeDistSq) {
+        rp.amount += amount;
+        rp.life = Math.min(rp.maxLife, Math.max(rp.life, rp.maxLife * 0.90));
+        rp.mergePop = 0.14;
+        return;
+      }
+    }
+
+    rangePopupSeq = (rangePopupSeq + 1) & 0xffff;
+    const jitter = (((rangePopupSeq * 37) % 15) - 7) * 0.7;
+    const maxLife = isPointBlank ? (crit ? 0.76 : 0.68) : 0.46;
+    pushCapped(rangePopups, {
+      x: wx + jitter,
+      y: wy - (isPointBlank ? 14 : 8),
+      z: startZ,
+      originX: wx + jitter,
+      originY: wy - (isPointBlank ? 14 : 8),
+      originZ: startZ,
+      anchorX: wx,
+      anchorY: wy - (isPointBlank ? 14 : 8),
+      rxDrift: (((rangePopupSeq * 53) % 19) - 9) * (isPointBlank ? 2.1 : 1.1),
+      amount,
+      crit,
+      pointBlank: isPointBlank,
+      farFalloff: isFarFalloff,
+      vy: isPointBlank ? -26 : -18,
+      vz: isPointBlank ? (crit ? 52 : 44) : 26,
+      mergePop: 0,
+      life: maxLife,
+      maxLife,
+    }, MAX_RANGE_POPUPS);
+  }
+
+  function updateRangePopups(dt) {
+    if (!(dt > 0) || !rangePopups.length) return;
+    for (let i = rangePopups.length - 1; i >= 0; i--) {
+      const rp = rangePopups[i];
+      rp.life -= dt;
+      if (rp.life <= 0) {
+        rangePopups.splice(i, 1);
+        continue;
+      }
+      rp.y += rp.vy * dt;
+      rp.z = Math.max(4, rp.z + rp.vz * dt);
+      rp.vz -= (rp.pointBlank ? 88 : 54) * dt;
+      if (rp.mergePop > 0) rp.mergePop = Math.max(0, rp.mergePop - dt);
+    }
+  }
+
+  function ingestForEffects(batch) {
+    let hasRangeStyled = false;
+    for (let i = 0; i < batch.length; i++) {
+      const ev = batch[i];
+      if ((ev.type === 'hit' || ev.type === 'damage') && (ev.pointBlank === true || ev.farFalloff === true)) {
+        hasRangeStyled = true;
+        break;
+      }
+    }
+    if (!hasRangeStyled) {
+      effects.ingest(batch);
+      return;
+    }
+    const forwarded = new Array(batch.length);
+    for (let i = 0; i < batch.length; i++) {
+      const ev = batch[i];
+      if ((ev.type === 'hit' || ev.type === 'damage') && (ev.pointBlank === true || ev.farFalloff === true)) {
+        pushRangePopup(ev);
+        // Keep impact particles/sparks/rings/decals in effects.js without spawning a duplicate damage numeral
+        forwarded[i] = { ...ev, amount: 0, damage: 0 };
+      } else {
+        forwarded[i] = ev;
+      }
+    }
+    effects.ingest(forwarded);
   }
 
   function kickCamera(dx, dy, maxDisp = 8.5) {
@@ -2752,8 +3147,9 @@ export function createRenderer(canvas) {
           const tx = finite(event.targetX) ?? finite(event.tx);
           const ty = finite(event.targetY) ?? finite(event.ty);
           const heroP = projectPoint(HERO_POS.x, HERO_POS.y, 0);
-          const pivotX = heroP.sx;
-          const pivotY = (heroP.sy + 23) - 46 * heroP.scale;
+          const basePivot = heroMuzzleOffset(heroAimAngle, 0);
+          const pivotX = heroP.sx + basePivot.pivotX * heroP.scale;
+          const pivotY = (heroP.sy + HERO_ANCHOR_Y_OFFSET) + basePivot.pivotY * heroP.scale;
           if (tx != null && ty != null) {
             const tp = projectPoint(tx, clamp(ty, CAMERA_3D.worldMinY, ARENA.fenceY), 14);
             heroAimTarget = clamp(Math.atan2(tp.sy - pivotY, tp.sx - pivotX), -Math.PI * 0.94, -Math.PI * 0.06);
@@ -2909,6 +3305,18 @@ export function createRenderer(canvas) {
           accent: '#ffd254',
           titleEn: isCharge ? '⚠ CHARGE INCOMING' : isSurface ? '⚠ SUBTERRANEAN BREACH' : '⚠ BARRAGE LOCK',
           titleZh: isCharge ? '⚠ 冲锋预警' : isSurface ? '⚠ 地底突袭预警' : '⚠ 弹幕齐射预警',
+        });
+      } else if (type === 'wave_surge') {
+        hordeAt = at;
+        kickCamera(0, 2.2);
+        showBanner(at, {
+          priority: 2,
+          compact: true,
+          duration: 1550,
+          color: '#ff5436',
+          accent: '#ffd858',
+          titleEn: 'HORDE SURGE!',
+          titleZh: '尸潮暴走！AOE清场！',
         });
       } else if (type === 'boss_warning' || type === 'wave_horde' || (type === 'wave_start' && (event.isBossWave || event.isEliteWave))) {
         hordeAt = at;
@@ -3078,11 +3486,11 @@ export function createRenderer(canvas) {
     ctx.quadraticCurveTo(ARENA.width / 2, baseY - 22, ARENA.width - 4, baseY - 4);
     ctx.stroke();
 
-    // Sleek shield timer strip nested neatly parallel above the recessed parapet energy strip
-    const bw = (ARENA.width - 52) * ratio;
+    // Sleek shield timer strip nested cleanly atop the bottom Wall HP bezel below Hero
+    const bw = (ARENA.width - 36) * ratio;
     if (bw > 1) {
       ctx.fillStyle = '#5ef4ff';
-      ctx.fillRect(26, CAMERA_3D.parapetTopY + 1.4, bw, 2.0);
+      ctx.fillRect(18, 622.8, bw, 1.6);
     }
 
     // Perspective-foreshortened shockwave pulse expanding up the boulevard!
@@ -3170,8 +3578,9 @@ export function createRenderer(canvas) {
     const heroY = finite(state.hero?.y) ?? HERO_POS.y;
     const heroProj = projectPoint(heroX, heroY, 0);
     const heroAnchorX = heroProj.sx;
-    // Shifted +5px lower on deck (sy = 597) so Hero helmet crown cleanly clears the caution chevron!
-    const heroAnchorY = heroProj.sy + 23;
+    // Anchored at sy = 598 (deckHeroY + HERO_ANCHOR_Y_OFFSET): boots plant on deckHeroY (604) cleanly above
+    // bottom Wall HP bar (626), while upper torso, helmet (~530) & rifle rise ABOVE parapet (546) & overlap road edge (530)!
+    const heroAnchorY = heroProj.sy + HERO_ANCHOR_Y_OFFSET;
     const heroScale = heroProj.scale;
     const basePivot = heroMuzzleOffset(heroAimAngle, 0);
     const heroPivotX = heroAnchorX + basePivot.pivotX * heroScale;
@@ -3221,8 +3630,11 @@ export function createRenderer(canvas) {
       ? { x: 0, y: 0, rampartX: 0, rampartY: 0, skyX: 0, skyY: 0 }
       : cameraParallaxOffset(heroAimAngle, 1);
 
-    // Pixel-exact elevated muzzle synced with `defenders.js` `heroMuzzleOffset` (clears parapet lip!)
-    const muz = heroMuzzleOffset(heroAimAngle, heroRecoil);
+    // Pixel-exact elevated muzzle synced 1:1 with `defenders.js` `heroMuzzleOffset` at every aim angle, recoil & reload!
+    const gunReloadTime = state.gun && Number.isFinite(state.gun.reloadTime) && state.gun.reloadTime > 0 ? state.gun.reloadTime : 1.5;
+    const gunReloadTimer = state.gun && Number.isFinite(state.gun.reloadTimer) && state.gun.reloadTimer > 0 ? state.gun.reloadTimer : 0;
+    const heroReloadProg = (!reduced && gunReloadTimer > 0) ? clamp(1 - gunReloadTimer / gunReloadTime, 0, 1) : 0;
+    const muz = heroMuzzleOffset(heroAimAngle, heroRecoil, heroReloadProg);
     const muzzleSx = heroAnchorX + muz.x * heroScale;
     const muzzleSy = heroAnchorY + muz.y * heroScale;
     const muzzle = { sx: muzzleSx, sy: muzzleSy };
@@ -3396,7 +3808,7 @@ export function createRenderer(canvas) {
         const origin = slotCenter(slot, index);
         const proj = projectPoint(origin.x, origin.y, 0);
         const anchorX = proj.sx;
-        const anchorY = isHero ? proj.sy + 23 : proj.sy + Math.round(size.height * 0.40 * proj.scale);
+        const anchorY = isHero ? proj.sy + HERO_ANCHOR_Y_OFFSET : proj.sy + Math.round(size.height * 0.40 * proj.scale);
         const flash = unitFlash(unit.id, shots, now, flashSpan);
         isolate(ctx, () => drawDefender(ctx, unit, anchorX, anchorY, {
           time: visualTime,
@@ -3517,9 +3929,11 @@ export function createRenderer(canvas) {
         if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'low';
       }
 
-      // 15. Sleek Filmic Diegetic Enemy HP Bars (hidden on undamaged fodder zombies for crisp swarms!)
+      // 15. Sleek Filmic Diegetic Enemy HP Bars (hidden on undamaged fodder; decluttered in 80-120 massive hordes!)
       const crowdedHorde = allEntries.length > 24;
-      for (let i = 0; i < allEntries.length; i++) {
+      const massiveHorde = allEntries.length > 55;
+      let fodderHpBudget = massiveHorde ? 28 : 999;
+      for (let i = allEntries.length - 1; i >= 0; i--) {
         const { enemy, anchor } = allEntries[i];
         if (enemy.dead || enemy.burrowed) continue;
         const cue = enemyCueLayout(enemy, anchor);
@@ -3527,8 +3941,11 @@ export function createRenderer(canvas) {
         const maxHp = Number.isFinite(enemy.maxHp) && enemy.maxHp > 0 ? enemy.maxHp : null;
         const undamaged = maxHp != null && Number.isFinite(enemy.hp) && enemy.hp >= maxHp;
         const hasWard = Number.isFinite(enemy.wardShield) && enemy.wardShield > 0;
-        const showHpBar = !undamaged || cue.isBoss || cue.isElite || hasWard;
+        const isPriority = cue.isBoss || cue.isElite || hasWard || fresh || targeted[enemy.id] === true;
+        const wantsHpBar = !undamaged || cue.isBoss || cue.isElite || hasWard;
+        const showHpBar = wantsHpBar && (isPriority || fodderHpBudget > 0);
         if (showHpBar) {
+          if (!isPriority) fodderHpBudget--;
           const low = maxHp != null && Number.isFinite(enemy.hp) && enemy.hp / maxHp <= 0.28;
           const emphasize = fresh || (!reduced && low && Math.floor(visualTime * 6) % 2 === 0);
           drawHpBar(ctx, cue.barX, cue.barY, cue.barW, enemy.hp, enemy.maxHp, emphasize, cue.isBoss, cue.isElite, cue.uiScale);
@@ -3536,11 +3953,11 @@ export function createRenderer(canvas) {
         if (showHpBar && Number.isFinite(enemy.hp) && (fresh || targeted[enemy.id] === true)) {
           drawTargetMark(ctx, cue.barX, cue.barY, cue.barW, cue.isBoss, cue.uiScale, visualTime, reduced);
         }
-        const maxStatuses = crowdedHorde && !cue.isBoss && !cue.isElite ? 2 : 5;
+        const maxStatuses = (cue.isBoss || cue.isElite) ? 5 : massiveHorde ? 1 : crowdedHorde ? 2 : 5;
         drawStatuses(ctx, enemy, anchor.x, cue.statusY, cue.uiScale, maxStatuses);
       }
 
-      // 16. Holographic Wall Shield Dome, Aegis Deflection Flash & Unified Parapet Energy Strip
+      // 16. Holographic Wall Shield Dome, Aegis Deflection Flash & Bottom Armored Wall HP Bar (BELOW Hero!)
       drawSurgeOverlay(ctx, state, visualTime, reduced);
       if (aegisFlash > 0 && rich) {
         const fY = CAMERA_3D.fenceBaseY;
@@ -3569,8 +3986,9 @@ export function createRenderer(canvas) {
         ctx.restore();
       }
 
-      // 18. Crisp Combat Particles, Floating Damage Numbers & Text Popups
+      // 18. Crisp Combat Particles, Floating Damage Numbers, Point-Blank/Far-Falloff & Text Popups
       isolate(ctx, () => effects.draw(ctx, { reducedMotion: reduced, lang }));
+      isolate(ctx, () => drawRangeDamagePopups(ctx, rangePopups, state.popups, reduced, lang));
 
       // 19. 3-Plane Depth Atmospheric Weather + Filmic Contrast & Cached Vignette Pass
       drawMultiPlaneWeather(ctx, lighting, {
@@ -3652,7 +4070,7 @@ export function createRenderer(canvas) {
       effects.setOverdrive?.(stateOverdrive);
       if (pending.length) {
         const batch = pending.slice();
-        effects.ingest(batch);
+        ingestForEffects(batch);
         remember(batch);
       }
     } else {
@@ -3688,6 +4106,7 @@ export function createRenderer(canvas) {
     const simDt = presentationDt(state);
     if (!hitStopActive) {
       effects.update(simDt);
+      updateRangePopups(simDt);
     }
 
     enableSmooth(display);
@@ -3714,7 +4133,7 @@ export function createRenderer(canvas) {
     if (!batch.length) return;
     for (let i = 0; i < batch.length; i++) pending.push(batch[i]);
     if (pending.length > MAX_BATCH) pending.splice(0, pending.length - MAX_BATCH);
-    effects.ingest(batch);
+    ingestForEffects(batch);
     remember(batch);
   }
 

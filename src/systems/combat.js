@@ -51,6 +51,33 @@ export const ARMOR_CAP = 0.8;
 export const WARD_CAP = 0.4;
 export const FENCE_REGEN_PER_SECOND = 0;
 
+// Orbital / sky / sniper precision skills keep minimal distance falloff (0.92x -> 1.06x)
+const PRECISION_RANGE_SKILLS = Object.freeze(new Set([
+  'guided_laser',
+  'high_energy_ray',
+  'electro_pierce',
+  'airstrike',
+  'drone',
+  'drone_swarm',
+]));
+
+/**
+ * Computes distance-based damage multiplier along the boulevard (`y = 20 .. ARENA.fenceY`):
+ * - Precision/orbital/sky skills: 0.92x at horizon -> 1.06x near fence.
+ * - Ballistic & close/mid skills: 0.48x far (distT <= 0.25) -> 1.00x mid (0.62) -> 1.28x point-blank (>= 0.85).
+ */
+export function computeDistanceDamageMult(enemyY, skillId = 'gun') {
+  const y = Number.isFinite(enemyY) ? enemyY : ARENA.fenceY * 0.62;
+  const distT = clamp((y - 20) / (ARENA.fenceY - 20), 0, 1);
+  if (PRECISION_RANGE_SKILLS.has(skillId)) {
+    return 0.92 + 0.14 * distT;
+  }
+  if (distT <= 0.25) return 0.48;
+  if (distT <= 0.62) return 0.48 + ((distT - 0.25) / (0.62 - 0.25)) * (1.0 - 0.48);
+  if (distT < 0.85) return 1.0 + ((distT - 0.62) / (0.85 - 0.62)) * (1.28 - 1.0);
+  return 1.28;
+}
+
 // Acyclic hook registry populated by skills.js
 const skillHooks = {
   onWallDamaged: null,
@@ -287,8 +314,9 @@ export function selectTarget(state, origin = { x: ARENA.heroX, y: ARENA.heroY },
       const isThreat = enemy.layer === 'air' || (enemy.range || 0) > 0;
       score = (isThreat ? 5000 : 0) + enemy.y * 2 - d * 0.2;
     } else {
-      // 'foremost' (closest to defense wall)
-      score = enemy.y * 4 - d * 0.15;
+      // 'foremost' (closest to defense wall, with wounded finish-off stickiness so hit-stagger doesn't ping-pong)
+      const hpRatio = enemy.maxHp > 0 ? clamp(enemy.hp / enemy.maxHp, 0, 1) : 1;
+      score = enemy.y * 4 - d * 0.15 + (1 - hpRatio) * 110;
     }
 
     if (score > bestScore) {
@@ -407,7 +435,7 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
     const inRunMult = options.inRunTotalMult !== undefined
       ? Math.max(0.2, Number(options.inRunTotalMult))
       : Math.max(0.2, 1 + (Number(options.inRunAmp) || 0));
-    const roleScale = skillId === 'gun' ? 0.21 : skillId === 'wall' ? 0.50 : 0.24;
+    const roleScale = skillId === 'gun' ? 0.225 : skillId === 'wall' ? 0.42 : 0.265;
     rawDmg = baseATK * coeff * roleScale * skillMetaMult * metaBonusMult * inRunMult;
   } else {
     rawDmg = Math.max(0, Number(rawAmountOrCoeff) || 0);
@@ -445,7 +473,14 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
   // 8. Vulnerable (Drone +30%/+45%) & Frostbite stacking multiplier
   const vulnMult = trueDamage ? 1.0 : getDamageTakenFactor(enemy, damageType);
 
-  let finalDmg = rawDmg * critMult * Math.max(0.2, situationalMult) * resistMult * vulnMult;
+  // 8a. Distance Damage Falloff + Point-Blank Execution Bonus (strictly gated on usePipeline && !isDot && !trueDamage)
+  let distanceMult = 1.0;
+  const applyDistanceCurve = options.usePipeline === true && !isDot && !trueDamage;
+  if (applyDistanceCurve) {
+    distanceMult = computeDistanceDamageMult(enemy.y, skillId);
+  }
+
+  let finalDmg = rawDmg * distanceMult * critMult * Math.max(0.2, situationalMult) * resistMult * vulnMult;
   let isPercentHp = Boolean(options.isPercentHp);
 
   // 8b. Cross-Elemental Reactions (strictly gated on usePipeline && !noReactions && non-DoT!)
@@ -534,6 +569,12 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
   enemy.lastDamageType = damageType;
   enemy.lastSkillId = skillId;
 
+  // Direct-hit suppression: drop unhit rush-in immediately and apply brief 80ms micro-stagger
+  if (!isDot && applied > 0) {
+    enemy.everHit = true;
+    enemy.hitStaggerTimer = 0.08;
+  }
+
   recordSkillDamage(state, skillId, applied);
 
   const hitX = enemy.x;
@@ -549,6 +590,10 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
     isPercentHp: isPercentHp || triggeredInstakill,
     skillId,
   };
+  if (applyDistanceCurve) {
+    if (distanceMult >= 1.15) hitPayload.pointBlank = true;
+    else if (distanceMult <= 0.68) hitPayload.farFalloff = true;
+  }
   if (reactionType) hitPayload.reaction = reactionType;
   emit(state, 'hit', hitPayload);
 
@@ -696,10 +741,10 @@ export function killEnemy(state, enemy, sourceSkillId = null, _options = {}) {
     }
   }
 
-  // Scaled XP pacing so Waves 1-3 give ~3 fast early picks and Wave 20 hits Run Lv.18-20
+  // Scaled XP pacing so Waves 1-5 unlock core AOE builds before the W8-20 horde surge & Wave 20 hits Run Lv.18-20
   const xpScale = computeStageXpScale(state);
   const wCur = state.wave?.current || 1;
-  const waveXpPace = wCur <= 4 ? 0.88 : wCur <= 10 ? 0.98 : 1.08;
+  const waveXpPace = wCur <= 4 ? 1.85 : wCur <= 7 ? 1.25 : 0.86;
   const rawXp = Math.max(0, Number(enemy.xp) || 0);
   const xpGain = rawXp > 0 ? rawXp * xpScale * waveXpPace : 0;
   if (xpGain > 0) {

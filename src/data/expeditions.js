@@ -76,7 +76,7 @@ export const STAGE_ORDER = Object.freeze(
 export const EXPEDITION_ORDER = STAGE_ORDER;
 
 // ===========================================================================
-// CONTINUOUS STAGE 1–200 SCALING FORMULAS (EXACT FROM #7)
+// CONTINUOUS STAGE 1–200 SCALING FORMULAS (v8 STEEPER CURVE & MASSIVE HORDES)
 // ===========================================================================
 export function eraOfStage(s) {
   const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
@@ -93,27 +93,102 @@ export function eraHpMult(s) {
   return ERA_HP_MULTS[eraOfStage(s)];
 }
 
+// Precomputed strictly-monotonic Stage 1–200 progression tables:
+// - Stage 1 stays effortlessly winnable for a fresh 0-meta commander (walkerHp = 45, walkerDmg = 12).
+// - Stages 2–10 climb steeply (+26–35% HP per stage, extra step on S5/S10 Boss milestones)
+//   eliminating early-chapter HP flattening where one gear upgrade steamrolled 5 stages.
+// - Stages 11–20 ramp briskly with S15/S20 Boss milestones, transitioning smoothly across
+//   Stages 21–200 while maintaining strict monotonicity for all 200 stages.
+const WALKER_HP_TABLE = [0, 45];
+const WALKER_DMG_TABLE = [0, 12];
+const REC_ATK_TABLE = [0, 66];
+const REC_POWER_TABLE = [0, 120];
+
+{
+  let rawHp = 45;
+  let rawDmg = 12;
+  for (let s = 2; s <= TOTAL_STAGES; s += 1) {
+    const isBoss5 = s % 5 === 0;
+    let hpStep;
+    if (s <= 5) {
+      // Early Ch.1 (S2-S5): +29-35% per stage, extra step on S5 Boss milestone
+      hpStep = 1.31 - (s - 2) * 0.006 + (isBoss5 ? 0.060 : 0);
+    } else if (s <= 10) {
+      // Late Ch.1 (S6-S10): +26-32% per stage, extra step on S10 Boss milestone
+      hpStep = 1.285 - (s - 6) * 0.008 + (isBoss5 ? 0.065 : 0);
+    } else if (s <= 15) {
+      // Early Ch.2 (S11-S15): brisk ramp + S15 Boss milestone step
+      hpStep = 1.105 - (s - 11) * 0.006 + (isBoss5 ? 0.050 : 0);
+    } else if (s <= 20) {
+      // Late Ch.2 (S16-S20): steady ramp + S20 Landmark Boss step
+      hpStep = 1.072 - (s - 16) * 0.004 + (isBoss5 ? 0.045 : 0);
+    } else if (s <= 35) {
+      // Smooth transition into Era 2
+      hpStep = 1.038 + (isBoss5 ? 0.020 : 0);
+    } else if (s <= 45) {
+      hpStep = 1.057 + (isBoss5 ? 0.018 : 0);
+    } else if (s <= 50) {
+      hpStep = 1.074 + (isBoss5 ? 0.024 : 0);
+    } else if (s <= 100) {
+      hpStep = 1.0555 + (isBoss5 ? 0.017 : 0);
+    } else if (s <= 150) {
+      hpStep = 1.0545 + (isBoss5 ? 0.016 : 0);
+    } else {
+      hpStep = 1.049 + (isBoss5 ? 0.014 : 0);
+    }
+    rawHp *= hpStep;
+    WALKER_HP_TABLE[s] = Math.max(WALKER_HP_TABLE[s - 1] + 1, Math.round(rawHp));
+
+    let dmgStep;
+    if (s <= 10) {
+      dmgStep = 1.165 - (s - 2) * 0.004 + (isBoss5 ? 0.045 : 0);
+    } else if (s <= 20) {
+      dmgStep = 1.076 - (s - 11) * 0.002 + (isBoss5 ? 0.032 : 0);
+    } else if (s <= 50) {
+      dmgStep = 1.039 + (isBoss5 ? 0.013 : 0);
+    } else if (s <= 100) {
+      dmgStep = 1.0345 + (isBoss5 ? 0.010 : 0);
+    } else if (s <= 150) {
+      dmgStep = 1.029 + (isBoss5 ? 0.008 : 0);
+    } else {
+      dmgStep = 1.0155 + (isBoss5 ? 0.005 : 0);
+    }
+    rawDmg *= dmgStep;
+    WALKER_DMG_TABLE[s] = Math.max(WALKER_DMG_TABLE[s - 1] + 1, Math.round(rawDmg));
+
+    // Recommended ATK mirrors the steeper S2-20 progression & blends smoothly across S21-200
+    const earlyRamp = 255 * Math.pow(Math.min(1, (s - 1) / 19), 0.92);
+    const tailDecay = s > 20 ? Math.max(0, 1 - (s - 20) / 180) * 65 : 0;
+    const bossBump = isBoss5 && s <= 20 ? 12 : 0;
+    const rawAtk = 66 + 17.5 * (s - 1) + 0.282 * (s - 1) * (s - 1)
+      + (s <= 20 ? earlyRamp : 255 - (65 - tailDecay))
+      + bossBump;
+    REC_ATK_TABLE[s] = Math.max(REC_ATK_TABLE[s - 1] + 1, Math.round(rawAtk));
+    REC_POWER_TABLE[s] = Math.max(
+      REC_POWER_TABLE[s - 1] + 1,
+      Math.round(REC_ATK_TABLE[s] * (1.8 + 0.012 * s))
+    );
+  }
+}
+
 export function recAtk(s) {
   const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
-  return Math.round(50 + 18 * n + 0.28 * n * n);
+  return REC_ATK_TABLE[n];
 }
 
 export function recPower(s) {
   const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
-  return Math.round(recAtk(n) * (1.8 + 0.012 * n));
+  return REC_POWER_TABLE[n];
 }
 
 export function walkerHp(s) {
   const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
-  return Math.round(45 * (1 + 0.22 * (n - 1)) * Math.pow(1.046, n - 1) * eraHpMult(n));
+  return WALKER_HP_TABLE[n];
 }
 
 export function walkerDmg(s) {
   const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
-  const expScale = n <= 150
-    ? Math.pow(1.024, n - 1)
-    : Math.pow(1.024, 149) * Math.pow(1.012, n - 150);
-  return Math.round(12 * (1 + 0.14 * (n - 1)) * expScale);
+  return WALKER_DMG_TABLE[n];
 }
 
 export function gearTier(s) {
@@ -123,7 +198,7 @@ export function gearTier(s) {
 
 export function stageEnemyCount(s) {
   const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
-  return Math.min(480, Math.round(130 + 2.2 * n));
+  return Math.min(900, Math.round(212 + 21 * Math.pow(n - 1, 0.65)));
 }
 
 export function waveHpMult(wave) {
@@ -633,12 +708,12 @@ export function getStageSpec(idOrNum) {
   return cached;
 }
 
-// 20-wave relative density weights (front-light W1-4, steady ramp W6-14, climax W16-20)
+// 20-wave relative density weights (breathable W1-7 warm-up, massive W8-20 horde tsunami with W10/W15/W18 surges!)
 const WAVE_WEIGHTS = Object.freeze([
-  0.42, 0.52, 0.64, 0.76, 0.72, // W1-W5 (W5 Elite)
-  0.86, 0.94, 1.02, 1.08, 0.92, // W6-W10 (W10 Elite)
-  1.12, 1.18, 1.24, 1.28, 1.05, // W11-W15 (W15 Elite)
-  1.34, 1.40, 1.46, 1.52, 1.15, // W16-W20 (W20 Boss/Climax)
+  0.26, 0.30, 0.36, 0.42, 0.48, // W1-W5 (brisk early build formation, W5 Elite)
+  0.56, 0.68, 1.15, 1.30, 1.46, // W6-W10 (W8 horde ramp explodes, W10 Surge + Elite!)
+  1.44, 1.62, 1.80, 1.98, 2.04, // W11-W15 (escalating swarms, W15 Major Surge + Elite!)
+  2.22, 2.44, 2.86, 2.60, 2.12, // W16-W20 (W18 Mega Horde Surge, W19-20 Climax + Boss!)
 ]);
 const WAVE_WEIGHT_SUM = WAVE_WEIGHTS.reduce((a, b) => a + b, 0);
 
@@ -694,36 +769,73 @@ function buildStagePhases(n) {
 
   const phases = [];
   let cursor = 0.5;
+  // Era 1 (S1-20) stays snappy while Era 2-5 (500-870 dense zombies) add modest max-hold breathing room for AOE CDs
+  const lateEraPad = n <= 20 ? 0 : n <= 50 ? 0.9 : 1.5;
 
   for (let w = 1; w <= WAVES_PER_STAGE; w += 1) {
     const isEliteWave = w === 5 || w === 10 || w === 15;
+    const isSurgeWave = w === 10 || w === 15 || w === 18;
     const isDualElite = (w === 10 && n >= 51) || (w === 15 && n >= 101);
     const isBossWave = w === 20 && Boolean(spec.boss);
     const isFinalWave = w === 20;
 
-    // Snappy ~10-13s per wave (~225s total spawn duration = ~3.8-4.5 min full run)
-    const duration = isBossWave ? 16 : isEliteWave ? 13 : w <= 4 ? 10 : 11;
+    const baseDuration = isBossWave
+      ? 10.5
+      : isFinalWave
+        ? 8.0
+        : w === 1
+          ? 5.5
+          : w === 2
+            ? 8.0
+            : w === 3 || w === 4
+              ? 4.8
+              : w === 19
+                ? 5.5
+                : isEliteWave
+                  ? 6.4
+                  : w === 18
+                    ? 6.5
+                    : w <= 7
+                      ? 4.8
+                      : 5.2;
+    const duration = Math.round((baseDuration + (w >= 5 ? lateEraPad : lateEraPad * 0.35)) * 10) / 10;
     const from = Math.round(cursor * 10) / 10;
     const until = Math.round((cursor + duration) * 10) / 10;
     cursor = until;
 
     const waveTotal = Math.max(4, Math.round((totalRegular * WAVE_WEIGHTS[w - 1]) / WAVE_WEIGHT_SUM));
     const groups = [];
-    const span = Math.max(3, duration - 2.5);
+    const span = (n === 1 && w === 1)
+      ? 3.2
+      : w === 2
+        ? 3.8
+        : w <= 4
+          ? 2.3
+          : isFinalWave
+            ? 3.4
+            : isSurgeWave
+              ? 3.0
+              : 2.5;
 
     if (w <= 4) {
       // Waves 1-4: Warm-up & early build formation
       const c1 = Math.max(2, Math.round(waveTotal * 0.65));
       const c2 = Math.max(1, waveTotal - c1);
-      groups.push(makeGroup(primary, c1, span / Math.max(1, c1), 0, n, w));
+      if (n === 1 && w === 1 && c1 >= 2) {
+        // Stage 1 Wave 1 opening scout sprints in first for an instant-hook first kill before the pack rushes in
+        groups.push(makeGroup(primary, 1, 0, 0, n, w));
+        groups.push(makeGroup(primary, c1 - 1, Math.max(0.6, (span - 1.8) / Math.max(1, c1 - 1)), 3.0, n, w));
+      } else {
+        groups.push(makeGroup(primary, c1, span / Math.max(1, c1), 0, n, w));
+      }
       if (w >= 2 || secondary !== primary) {
-        groups.push(makeGroup(secondary, c2, span / Math.max(1, c2), 1.6, n, w));
+        groups.push(makeGroup(secondary, c2, span / Math.max(1, c2), (n === 1 && w === 1) ? 3.4 : 1.1, n, w));
       }
       if (w === 4 && tertiary !== secondary) {
-        groups.push(makeGroup(tertiary, Math.max(1, Math.round(waveTotal * 0.2)), 1.8, 3.2, n, w));
+        groups.push(makeGroup(tertiary, Math.max(1, Math.round(waveTotal * 0.25)), 1.2, 2.0, n, w));
       }
     } else if (isEliteWave) {
-      // Waves 5, 10, 15: Elite Spawn (+ Supply Roulette drop!) + escort pack
+      // Waves 5, 10, 15: Elite Spawn (+ Supply Roulette drop!) + dense escort swarm
       const eliteWalkMult = w === 5 ? 14 : w === 10 ? 18 : 22;
       const eliteKind = w === 5 ? secondary : w === 10 ? tertiary : (spec.enemies[2] || primary);
       const eliteCount = isDualElite ? 2 : 1;
@@ -736,7 +848,7 @@ function buildStagePhases(n) {
         const eliteHp = Math.round(wHp * eliteWalkMult * waveHpMult(w) * perEliteScale);
         const eliteDmg = Math.round(wDmg * ENEMIES[kindForElite].damageMult * 1.9);
         groups.push(
-          makeGroup(kindForElite, 1, 0, eIdx * 1.4, n, w, {
+          makeGroup(kindForElite, 1, 0, eIdx * 1.2, n, w, {
             hp: eliteHp,
             damage: eliteDmg,
             isElite: true,
@@ -747,13 +859,22 @@ function buildStagePhases(n) {
         );
       }
 
-      // Escort pack
-      const c1 = Math.max(3, Math.round(waveTotal * 0.55));
-      const c2 = Math.max(2, waveTotal - c1);
-      groups.push(makeGroup(primary, c1, span / c1, 0.8, n, w));
-      groups.push(makeGroup(secondary, c2, span / c2, 2.0, n, w));
+      // Escort swarm (split across all 3 archetypes on W10/W15 horde surges!)
+      if (w >= 10) {
+        const c1 = Math.max(4, Math.round(waveTotal * 0.42));
+        const c2 = Math.max(3, Math.round(waveTotal * 0.34));
+        const c3 = Math.max(2, waveTotal - c1 - c2);
+        groups.push(makeGroup(primary, c1, span / c1, 0.3, n, w));
+        groups.push(makeGroup(secondary, c2, span / c2, 0.7, n, w));
+        groups.push(makeGroup(tertiary, c3, span / c3, 1.1, n, w));
+      } else {
+        const c1 = Math.max(3, Math.round(waveTotal * 0.55));
+        const c2 = Math.max(2, waveTotal - c1);
+        groups.push(makeGroup(primary, c1, span / c1, 0.5, n, w));
+        groups.push(makeGroup(secondary, c2, span / c2, 1.2, n, w));
+      }
     } else if (isFinalWave) {
-      // Wave 20: Final Boss (on Boss stages) OR Mega-Elite Pack (non-Boss stages) + Climax Escort
+      // Wave 20: Final Boss (on Boss stages) OR Mega-Elite Pack (non-Boss stages) + Climax Swarm
       if (isBossWave) {
         const bossDef = ENEMIES[spec.boss];
         const bossHp = Math.round(wHp * bossDef.hpMult * (spec.bossHpBonus || 1) * waveHpMult(20));
@@ -775,7 +896,7 @@ function buildStagePhases(n) {
           const megaHp = Math.round(wHp * 24 * waveHpMult(20));
           const megaDmg = Math.round(wDmg * ENEMIES[megaKind].damageMult * 2.2);
           groups.push(
-            makeGroup(megaKind, 1, 0, 0.4 + eIdx * 1.6, n, 20, {
+            makeGroup(megaKind, 1, 0, 0.4 + eIdx * 1.2, n, 20, {
               hp: megaHp,
               damage: megaDmg,
               isElite: true,
@@ -789,19 +910,20 @@ function buildStagePhases(n) {
       const c1 = Math.max(4, Math.round(waveTotal * 0.45));
       const c2 = Math.max(3, Math.round(waveTotal * 0.30));
       const c3 = Math.max(2, waveTotal - c1 - c2);
-      groups.push(makeGroup(primary, c1, span / c1, 1.0, n, 20));
-      groups.push(makeGroup(secondary, c2, span / c2, 2.2, n, 20));
-      groups.push(makeGroup(tertiary, c3, span / c3, 3.4, n, 20));
+      groups.push(makeGroup(primary, c1, span / c1, 0.6, n, 20));
+      groups.push(makeGroup(secondary, c2, span / c2, 1.2, n, 20));
+      groups.push(makeGroup(tertiary, c3, span / c3, 1.8, n, 20));
     } else {
-      // Standard ramp & climax waves (W6-9, W11-14, W16-19)
-      const ratioPrimary = w <= 9 ? 0.48 : w <= 14 ? 0.40 : 0.34;
+      // Standard ramp & climax swarm waves (W6-9, W11-14, W16-19)
+      const ratioPrimary = w <= 9 ? 0.46 : w <= 14 ? 0.40 : 0.35;
       const ratioSecondary = w <= 9 ? 0.32 : 0.33;
       const c1 = Math.max(2, Math.round(waveTotal * ratioPrimary));
       const c2 = Math.max(2, Math.round(waveTotal * ratioSecondary));
       const c3 = Math.max(1, waveTotal - c1 - c2);
+      const stagger = w >= 8 ? 0.45 : 0.75;
       groups.push(makeGroup(primary, c1, span / c1, 0, n, w));
-      groups.push(makeGroup(secondary, c2, span / c2, 0.9, n, w));
-      groups.push(makeGroup(tertiary, c3, span / c3, 1.9, n, w));
+      groups.push(makeGroup(secondary, c2, span / c2, stagger, n, w));
+      groups.push(makeGroup(tertiary, c3, span / c3, stagger * 2, n, w));
     }
 
     const waveName = isBossWave
@@ -809,10 +931,12 @@ function buildStagePhases(n) {
       : isFinalWave
         ? { en: 'Wave 20 · Final Assault', zh: '第 20 波 · 终局总攻' }
         : isDualElite
-          ? { en: `Wave ${w} · Dual Elite Alert`, zh: `第 ${w} 波 · 双精英压境` }
+          ? { en: `Wave ${w} · Dual Elite Surge`, zh: `第 ${w} 波 · 双精英尸潮` }
           : isEliteWave
             ? { en: `Wave ${w} · Elite Supply Drop`, zh: `第 ${w} 波 · 精英空投` }
-            : { en: `Wave ${w} / 20`, zh: `第 ${w} / 20 波` };
+            : isSurgeWave
+              ? { en: `Wave ${w} · HORDE SURGE`, zh: `第 ${w} 波 · 尸潮暴走` }
+              : { en: `Wave ${w} / 20`, zh: `第 ${w} / 20 波` };
 
     phases.push({
       id: `s${n}-w${w}`,
@@ -821,10 +945,11 @@ function buildStagePhases(n) {
       until,
       every: duration,
       isEliteWave,
+      isSurgeWave,
       isDualElite,
       isBossWave,
       isFinalWave,
-      horde: isEliteWave || w >= 17,
+      horde: isSurgeWave || isEliteWave || w >= 16,
       name: waveName,
       groups,
     });

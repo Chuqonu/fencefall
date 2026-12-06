@@ -3534,8 +3534,10 @@ const __ff_m11 = __ff_load("src/ui/build-panel.js");
 const __ff_m12 = __ff_load("src/ui/meta-panel.js");
 const __ff_m13 = __ff_load("src/audio.js");
 const __ff_m14 = __ff_load("src/render/renderer.js");
-const __ff_m15 = __ff_load("src/account.js");
-const __ff_m16 = __ff_load("src/cloud-sync.js");
+const __ff_m15 = __ff_load("src/render/gl/index.js");
+const __ff_m16 = __ff_load("src/account.js");
+const __ff_m17 = __ff_load("src/cloud-sync.js");
+const ARENA = __ff_m0["ARENA"];
 const DIFFICULTIES = __ff_m0["DIFFICULTIES"];
 const GEAR_SLOTS = __ff_m0["GEAR_SLOTS"];
 const SKILL_IDS = __ff_m0["SKILL_IDS"];
@@ -3559,8 +3561,10 @@ const build = __ff_m11;
 const meta = __ff_m12;
 const audioMod = __ff_m13;
 const rendererMod = __ff_m14;
-const account = __ff_m15;
-const cloudSync = __ff_m16;
+const createWebGL2BattleRenderer = __ff_m15["createWebGL2BattleRenderer"];
+const account = __ff_m16;
+const cloudSync = __ff_m17;
+
 
 
 
@@ -3583,7 +3587,7 @@ const SCREENS = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'sett
 const PERMITTED_SPEEDS = [1, 1.5, 2, 3, 10];
 
 const ACTIONS = Object.freeze([
-  'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion',
+  'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion', 'setRenderer',
   'screen', 'selectStage', 'selectSlot', 'move', 'dragDrop', 'chooseDraft', 'rerollDraft',
   'claimEliteRoulette', 'manualAim', 'setTargeting', 'triggerOverdrive', 'dismissHint',
   'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
@@ -3600,6 +3604,7 @@ __ff_exports["ACTIONS"] = ACTIONS;
 const MODULES = {
   engine, combat, drafts, progression, storage, i18n, waves, account, cloudSync,
   shell: shellMod, build, meta, audio: audioMod, renderer: rendererMod,
+  glRenderer: {createWebGL2BattleRenderer},
 };
 
 function detectLanguage() {
@@ -3657,6 +3662,7 @@ function profileHash(p) {
     p.settings?.language || p.language || 'zh',
     p.settings?.sound ? 1 : 0,
     p.settings?.reducedMotion ? 1 : 0,
+    p.settings?.renderer === 'canvas2d' ? '2d' : 'gl',
     p.commander?.level ?? 1,
     p.commander?.exp ?? 0,
     cur.coins ?? p.currency ?? 0,
@@ -3703,8 +3709,22 @@ async function createController(options = {}) {
   let run = null;
   let storedRun = null;
   let audio = null;
+  let rendererChangeHandler = null;
+  let renderStatsProvider = null;
   const settledIds = new Set();
   const ui = {screen: 'menu', selectedSlot: -1, hoverSlot: -1, hoverIntent: '', message: '', exportText: ''};
+
+  function rendererModeOf(prof = profile) {
+    if (typeof engine.sanitizeRendererMode === 'function') {
+      return engine.sanitizeRendererMode(prof?.settings?.renderer);
+    }
+    return prof?.settings?.renderer === 'canvas2d' ? 'canvas2d' : 'webgl2';
+  }
+
+  function notifyRendererChange() {
+    if (typeof rendererChangeHandler !== 'function') return;
+    try { rendererChangeHandler(rendererModeOf(profile)); } catch (error) { console.error('[fencefall] renderer switch failed', error); }
+  }
 
   // --- GitHub Gist Cloud Sync State ---
   let cloudCfg = options.profile ? {token: '', gistId: '', user: ''} : cloudSync.loadCloudConfig(injected);
@@ -3774,6 +3794,10 @@ async function createController(options = {}) {
     const maker = engine.createProfile || createDefaultProfile;
     profile = loadProfile() || maker(detectLanguage());
     if (activeCode) account.applyAccountEntitlements(profile, activeCode);
+  }
+  if (profile && typeof profile === 'object') {
+    if (!profile.settings || typeof profile.settings !== 'object') profile.settings = {};
+    profile.settings.renderer = rendererModeOf(profile);
   }
   storedRun = loadStoredRun();
   if (!storedRun) ui.message = storageCall('legacyRunNotice', []) || '';
@@ -4035,6 +4059,18 @@ async function createController(options = {}) {
       return {ok: true, reducedMotion: value};
     }
 
+    if (action === 'setRenderer') {
+      const res = typeof engine.setRenderer === 'function'
+        ? engine.setRenderer(profile, payload)
+        : ((payload?.mode === 'webgl2' || payload?.mode === 'canvas2d')
+          ? ((profile.settings = profile.settings || {}), (profile.settings.renderer = payload.mode), {ok: true, mode: payload.mode})
+          : {ok: false, reason: 'bad-renderer'});
+      if (!res.ok) return res;
+      saveProfile();
+      notifyRendererChange();
+      return {ok: true, mode: res.mode};
+    }
+
     if (action === 'screen') {
       if (!SCREENS.includes(payload.name)) return {ok: false, reason: 'bad-screen'};
       if (payload.name === 'battle' && !run) return perform('resume');
@@ -4209,6 +4245,7 @@ async function createController(options = {}) {
       audio?.setMuted?.(!soundOn);
       syncMusic(true);
     } catch { /* ignore */ }
+    notifyRendererChange();
   }
 
   function applyRemoteProfile(remoteProfile, remoteUpdatedAt) {
@@ -4384,6 +4421,7 @@ async function createController(options = {}) {
     const prevLang = (profile.settings?.language || profile.language) === 'en' ? 'en' : 'zh';
     const prevSound = profile.settings?.sound !== false;
     const prevMotion = profile.settings?.reducedMotion === true;
+    const prevRenderer = rendererModeOf(profile);
 
     if (parsed.kind === 'sync') {
       activeCode = parsed.code || null;
@@ -4421,6 +4459,7 @@ async function createController(options = {}) {
       profile.settings.sound = prevSound;
       profile.muted = !prevSound;
       profile.settings.reducedMotion = prevMotion;
+      profile.settings.renderer = prevRenderer;
     }
     account.applyAccountEntitlements(profile, activeCode);
     // Do NOT mark brand-new untouched accounts dirty so cloud auto-pull restores progress instead of overwriting it!
@@ -4528,6 +4567,10 @@ async function createController(options = {}) {
         if (loaded) profile = loaded;
       }
       if (activeCode) account.applyAccountEntitlements(profile, activeCode);
+      if (profile && typeof profile === 'object') {
+        if (!profile.settings || typeof profile.settings !== 'object') profile.settings = {};
+        profile.settings.renderer = rendererModeOf(profile);
+      }
       const nextRun = imported.run && typeof imported.run === 'object' ? imported.run : loadStoredRun();
       if (nextRun) {
         run = nextRun;
@@ -4539,6 +4582,7 @@ async function createController(options = {}) {
         storedRun = null;
       }
       if (imported.notice) { run = null; storedRun = null; ui.screen = 'menu'; }
+      syncAudioAndLang();
       return {ok: true, notice: imported.notice};
     } catch (error) {
       console.error(error);
@@ -4686,6 +4730,31 @@ async function createController(options = {}) {
       } catch (error) { console.error(error); }
     },
     settleTerminal,
+    getRenderStats() {
+      if (typeof renderStatsProvider === 'function') {
+        try { return renderStatsProvider(); } catch (error) { console.error(error); }
+      }
+      const stateNow = run || storedRun;
+      return {
+        backend: 'canvas2d',
+        requested: rendererModeOf(profile),
+        ready: false,
+        fps: 0,
+        drawCalls: 0,
+        lights: 0,
+        particles: 0,
+        actors: Array.isArray(stateNow?.enemies) ? stateNow.enemies.length : 0,
+        dpr: Number((globalThis.devicePixelRatio || 1).toFixed(2)),
+        hdr: false,
+        frameMs: 0,
+        cameraReady: false,
+        fallbackReason: 'headless',
+      };
+    },
+    setRendererBridge(bridge) {
+      rendererChangeHandler = typeof bridge?.onChange === 'function' ? bridge.onChange : null;
+      renderStatsProvider = typeof bridge?.getStats === 'function' ? bridge.getStats : null;
+    },
     integration: () => ({
       engine: engine.integrationInfo?.() || {contract: 4},
       modules: Object.fromEntries(Object.entries(MODULES).map(([k, v]) => [k, !!v])),
@@ -4793,12 +4862,214 @@ async function mount() {
   const shell = mountShell(root, api);
   if (!shell) return;
   const canvas = shell.canvas;
+  const hudCanvas = shell.hudCanvas || null;
+  const fieldFrame = canvas?.parentElement || null;
 
-  let renderer = null;
-  if (canvas && typeof rendererMod.createRenderer === 'function') {
-    try { renderer = rendererMod.createRenderer(canvas); renderer.resize?.(); }
-    catch (error) { console.error(error); renderer = null; }
+  let glCanvas = null;
+  let glRenderer = null;
+  let c2dRenderer = null;
+  let activeRenderer = null;
+  let activeBackend = 'canvas2d';
+  let fallbackReason = '';
+  let lastDrawnScreen = '';
+  let c2dFrameMs = 16.6;
+  let c2dFps = 60;
+  let lastC2dFrameAt = null;
+
+  const clearCanvas2D = (node) => {
+    if (!node || typeof node.getContext !== 'function') return;
+    try {
+      const ctx2d = node.getContext('2d');
+      if (ctx2d) {
+        ctx2d.setTransform?.(1, 0, 0, 1, 0, 0);
+        ctx2d.clearRect?.(0, 0, node.width || ARENA.width, node.height || ARENA.height);
+      }
+    } catch { /* ignore */ }
+  };
+
+  const resetGlCanvas = () => {
+    if (glCanvas && glCanvas.parentElement) {
+      try { glCanvas.parentElement.removeChild(glCanvas); } catch { /* ignore */ }
+    }
+    glCanvas = null;
+  };
+
+  const ensureGlCanvas = () => {
+    if (glCanvas && glCanvas.parentElement === fieldFrame) return glCanvas;
+    if (!fieldFrame || typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    resetGlCanvas();
+    const node = document.createElement('canvas');
+    node.id = 'ff-gl-canvas';
+    node.className = 'field field-gl';
+    node.setAttribute('data-testid', 'field-gl-canvas');
+    node.setAttribute('aria-hidden', 'true');
+    node.width = ARENA.width;
+    node.height = ARENA.height;
+    node.style.position = 'absolute';
+    node.style.inset = '0';
+    node.style.width = '100%';
+    node.style.height = '100%';
+    node.style.display = 'block';
+    node.style.pointerEvents = 'none';
+    node.style.zIndex = '1';
+    if (hudCanvas && hudCanvas.parentElement === fieldFrame) {
+      fieldFrame.insertBefore(node, hudCanvas);
+    } else {
+      fieldFrame.appendChild(node);
+    }
+    glCanvas = node;
+    return glCanvas;
+  };
+
+  const ensureCanvas2DRenderer = () => {
+    if (c2dRenderer) return c2dRenderer;
+    if (canvas && typeof rendererMod.createRenderer === 'function') {
+      try {
+        c2dRenderer = rendererMod.createRenderer(canvas);
+      } catch (error) {
+        console.error('[fencefall] canvas2d renderer init failed', error);
+        c2dRenderer = null;
+      }
+    }
+    return c2dRenderer;
+  };
+
+  const activateCanvas2D = (reason = '') => {
+    const inst = ensureCanvas2DRenderer();
+    activeRenderer = inst;
+    activeBackend = 'canvas2d';
+    fallbackReason = reason;
+    lastC2dFrameAt = null;
+    if (glCanvas) glCanvas.style.display = 'none';
+    if (hudCanvas) {
+      hudCanvas.style.display = 'none';
+      clearCanvas2D(hudCanvas);
+    }
+    if (canvas) {
+      canvas.style.opacity = '1';
+      if (canvas.dataset) canvas.dataset.rendererBackend = 'canvas2d';
+    }
+    lastDrawnScreen = '';
+    return Boolean(inst);
+  };
+
+  const activateWebGL2 = () => {
+    if (typeof createWebGL2BattleRenderer !== 'function') {
+      activateCanvas2D('webgl2_unavailable');
+      return false;
+    }
+    const existingReady = Boolean(
+      glRenderer
+      && glCanvas
+      && (typeof glRenderer.isReady !== 'function' || glRenderer.isReady())
+    );
+    if (!existingReady) {
+      if (glRenderer) {
+        try { glRenderer.dispose?.(); } catch { /* ignore */ }
+        glRenderer = null;
+      }
+      resetGlCanvas();
+      const target = ensureGlCanvas();
+      if (!target) {
+        activateCanvas2D('webgl2_unavailable');
+        return false;
+      }
+      try {
+        glRenderer = createWebGL2BattleRenderer(target, hudCanvas);
+      } catch (error) {
+        console.error('[fencefall] webgl2 renderer init failed, falling back to canvas2d', error);
+        glRenderer = null;
+      }
+    }
+
+    const ready = Boolean(glRenderer && (typeof glRenderer.isReady !== 'function' || glRenderer.isReady()));
+    if (!ready) {
+      if (glRenderer) {
+        try { glRenderer.dispose?.(); } catch { /* ignore */ }
+        glRenderer = null;
+      }
+      resetGlCanvas();
+      activateCanvas2D('webgl2_unavailable');
+      return false;
+    }
+
+    activeRenderer = glRenderer;
+    activeBackend = 'webgl2';
+    fallbackReason = '';
+    if (glCanvas) glCanvas.style.display = 'block';
+    if (hudCanvas) hudCanvas.style.display = 'block';
+    if (canvas) {
+      // Keep shell.canvas transparent in WebGL2 mode so pointer/keyboard listeners stay 100% intact.
+      canvas.style.opacity = '0';
+      if (canvas.dataset) canvas.dataset.rendererBackend = 'webgl2';
+    }
+    lastDrawnScreen = '';
+    return true;
+  };
+
+  const readRenderStats = () => {
+    const prof = api.getProfile();
+    const requested = prof?.settings?.renderer === 'canvas2d' ? 'canvas2d' : 'webgl2';
+    if (activeBackend === 'webgl2' && activeRenderer && typeof activeRenderer.getStats === 'function') {
+      const stats = activeRenderer.getStats() || {};
+      return {
+        ...stats,
+        backend: 'webgl2',
+        requested,
+        ready: typeof activeRenderer.isReady === 'function' ? activeRenderer.isReady() : true,
+        fallbackReason: '',
+      };
+    }
+    const stateNow = api.getState();
+    const dpr = Number((globalThis.devicePixelRatio || 1).toFixed(2));
+    return {
+      backend: 'canvas2d',
+      requested,
+      ready: Boolean(activeRenderer),
+      fps: Math.round(c2dFps),
+      drawCalls: 0,
+      lights: 0,
+      particles: 0,
+      actors: Array.isArray(stateNow?.enemies) ? stateNow.enemies.length : 0,
+      dpr,
+      hdr: false,
+      frameMs: Number(c2dFrameMs.toFixed(2)),
+      cameraReady: true,
+      fallbackReason,
+    };
+  };
+
+  let draw = () => {};
+
+  const syncRendererBackend = (requestedMode) => {
+    const desired = requestedMode === 'canvas2d' ? 'canvas2d' : 'webgl2';
+    if (desired === 'webgl2') activateWebGL2();
+    else activateCanvas2D('');
+    if (api.getUI().screen === 'battle') {
+      try { activeRenderer?.resize?.(); } catch (error) { console.error(error); }
+      try { draw(); } catch (error) { console.error(error); }
+    }
+  };
+
+  api.setRendererBridge?.({
+    onChange: syncRendererBackend,
+    getStats: readRenderStats,
+  });
+
+  if (typeof window !== 'undefined') {
+    try {
+      Object.defineProperty(window, '__FENCEFALL_RENDER_STATS__', {
+        configurable: true,
+        enumerable: true,
+        get() { return api.getRenderStats(); },
+      });
+      window.getRenderStats = () => api.getRenderStats();
+      window.__FENCEFALL_API__ = api;
+    } catch { /* ignore in restricted environments */ }
   }
+
+  syncRendererBackend(api.getProfile()?.settings?.renderer);
+
   if (typeof audioMod.createAudio === 'function') {
     try { api.setAudio(audioMod.createAudio({settings: api.getProfile().settings})); }
     catch (error) { console.error(error); }
@@ -4819,9 +5090,23 @@ async function mount() {
     void api.syncCloud('auto');
   };
 
-  let lastDrawnScreen = '';
+  const renderWithRenderer = (targetRenderer, state, uiState) => {
+    if (!targetRenderer) return;
+    if (typeof targetRenderer.render === 'function') targetRenderer.render(state, uiState);
+    else targetRenderer.draw?.(state, uiState);
+  };
 
-  const draw = () => {
+  const fallbackFromWebGL2 = (reason, state, uiState) => {
+    try { glRenderer?.dispose?.(); } catch { /* ignore */ }
+    glRenderer = null;
+    resetGlCanvas();
+    activateCanvas2D(reason);
+    lastDrawnScreen = 'battle';
+    try { activeRenderer?.resize?.(); } catch (e) { console.error(e); }
+    renderWithRenderer(activeRenderer, state, uiState);
+  };
+
+  draw = () => {
     const view = api.getUI();
     if (view.screen !== 'battle') {
       lastDrawnScreen = view.screen;
@@ -4829,10 +5114,10 @@ async function mount() {
     }
     if (lastDrawnScreen !== 'battle') {
       lastDrawnScreen = 'battle';
-      try { renderer?.resize?.(); } catch (error) { console.error(error); }
+      try { activeRenderer?.resize?.(); } catch (error) { console.error(error); }
     }
     const state = api.getState();
-    if (renderer && state) {
+    if (activeRenderer && state) {
       const prof = api.getProfile();
       const language = (prof?.settings?.language || prof?.language) === 'zh' ? 'zh' : 'en';
       const uiState = {
@@ -4847,8 +5132,33 @@ async function mount() {
         },
         range: true,
       };
-      if (typeof renderer.render === 'function') renderer.render(state, uiState);
-      else renderer.draw?.(state, uiState);
+      if (activeBackend === 'webgl2') {
+        if (typeof activeRenderer.isReady === 'function' && !activeRenderer.isReady()) {
+          console.warn('[fencefall] webgl2 context lost, falling back to canvas2d');
+          fallbackFromWebGL2('webgl2_context_lost', state, uiState);
+          return;
+        }
+        try {
+          renderWithRenderer(activeRenderer, state, uiState);
+        } catch (error) {
+          console.error('[fencefall] webgl2 render failed, falling back to canvas2d', error);
+          fallbackFromWebGL2('webgl2_runtime_error', state, uiState);
+          return;
+        }
+        if (activeBackend === 'webgl2' && typeof activeRenderer?.isReady === 'function' && !activeRenderer.isReady()) {
+          console.warn('[fencefall] webgl2 context lost during render, falling back to canvas2d');
+          fallbackFromWebGL2('webgl2_context_lost', state, uiState);
+        }
+      } else {
+        const frameStart = performance.now();
+        if (lastC2dFrameAt != null) {
+          const dtSec = Math.max(0.001, Math.min(0.25, (frameStart - lastC2dFrameAt) / 1000));
+          c2dFps = c2dFps * 0.9 + (1 / dtSec) * 0.1;
+        }
+        lastC2dFrameAt = frameStart;
+        renderWithRenderer(activeRenderer, state, uiState);
+        c2dFrameMs = c2dFrameMs * 0.9 + (performance.now() - frameStart) * 0.1;
+      }
     }
   };
 
@@ -4921,6 +5231,22 @@ async function mount() {
   });
   window.addEventListener('focus', maybePullOnForeground);
 
+  const handleViewportResize = () => {
+    if (api.getUI().screen === 'battle') {
+      try { activeRenderer?.resize?.(); } catch (error) { console.error(error); }
+    } else {
+      lastDrawnScreen = '';
+    }
+  };
+
+  if (fieldFrame && typeof globalThis.ResizeObserver === 'function') {
+    try {
+      const ro = new globalThis.ResizeObserver(handleViewportResize);
+      ro.observe(fieldFrame);
+    } catch { /* ignore in stub DOMs */ }
+  }
+  window.addEventListener('resize', handleViewportResize);
+
   const frame = (now) => {
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     last = now;
@@ -4936,7 +5262,7 @@ async function mount() {
       const events = takeEventsSafe(state);
       if (events.length) {
         const copies = events.map((item) => ({...item}));
-        try { renderer?.ingestEvents?.(copies.map((item) => ({...item}))); } catch (error) { console.error(error); }
+        try { activeRenderer?.ingestEvents?.(copies.map((item) => ({...item}))); } catch (error) { console.error(error); }
         api.publish(copies);
       }
       if (state.phase !== prevPhase && (state.phase === 'victory' || state.phase === 'defeat' || state.phase === 'abandon')) {
@@ -4957,13 +5283,6 @@ async function mount() {
   refresh();
   draw();
   requestAnimationFrame(frame);
-  window.addEventListener('resize', () => {
-    if (api.getUI().screen === 'battle') {
-      try { renderer?.resize?.(); } catch (error) { console.error(error); }
-    } else {
-      lastDrawnScreen = '';
-    }
-  });
 }
 
 if (typeof document !== 'undefined' && document.getElementById('app')) mount();
@@ -6288,7 +6607,7 @@ __ff_exports["EXPEDITION_ORDER"] = EXPEDITION_ORDER;
 
 
 // ===========================================================================
-// CONTINUOUS STAGE 1–200 SCALING FORMULAS (EXACT FROM #7)
+// CONTINUOUS STAGE 1–200 SCALING FORMULAS (v8 STEEPER CURVE & MASSIVE HORDES)
 // ===========================================================================
 function eraOfStage(s) {
   const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
@@ -6305,27 +6624,102 @@ function eraHpMult(s) {
   return ERA_HP_MULTS[eraOfStage(s)];
 }
 
+// Precomputed strictly-monotonic Stage 1–200 progression tables:
+// - Stage 1 stays effortlessly winnable for a fresh 0-meta commander (walkerHp = 45, walkerDmg = 12).
+// - Stages 2–10 climb steeply (+26–35% HP per stage, extra step on S5/S10 Boss milestones)
+//   eliminating early-chapter HP flattening where one gear upgrade steamrolled 5 stages.
+// - Stages 11–20 ramp briskly with S15/S20 Boss milestones, transitioning smoothly across
+//   Stages 21–200 while maintaining strict monotonicity for all 200 stages.
+const WALKER_HP_TABLE = [0, 45];
+const WALKER_DMG_TABLE = [0, 12];
+const REC_ATK_TABLE = [0, 66];
+const REC_POWER_TABLE = [0, 120];
+
+{
+  let rawHp = 45;
+  let rawDmg = 12;
+  for (let s = 2; s <= TOTAL_STAGES; s += 1) {
+    const isBoss5 = s % 5 === 0;
+    let hpStep;
+    if (s <= 5) {
+      // Early Ch.1 (S2-S5): +29-35% per stage, extra step on S5 Boss milestone
+      hpStep = 1.31 - (s - 2) * 0.006 + (isBoss5 ? 0.060 : 0);
+    } else if (s <= 10) {
+      // Late Ch.1 (S6-S10): +26-32% per stage, extra step on S10 Boss milestone
+      hpStep = 1.285 - (s - 6) * 0.008 + (isBoss5 ? 0.065 : 0);
+    } else if (s <= 15) {
+      // Early Ch.2 (S11-S15): brisk ramp + S15 Boss milestone step
+      hpStep = 1.105 - (s - 11) * 0.006 + (isBoss5 ? 0.050 : 0);
+    } else if (s <= 20) {
+      // Late Ch.2 (S16-S20): steady ramp + S20 Landmark Boss step
+      hpStep = 1.072 - (s - 16) * 0.004 + (isBoss5 ? 0.045 : 0);
+    } else if (s <= 35) {
+      // Smooth transition into Era 2
+      hpStep = 1.038 + (isBoss5 ? 0.020 : 0);
+    } else if (s <= 45) {
+      hpStep = 1.057 + (isBoss5 ? 0.018 : 0);
+    } else if (s <= 50) {
+      hpStep = 1.074 + (isBoss5 ? 0.024 : 0);
+    } else if (s <= 100) {
+      hpStep = 1.0555 + (isBoss5 ? 0.017 : 0);
+    } else if (s <= 150) {
+      hpStep = 1.0545 + (isBoss5 ? 0.016 : 0);
+    } else {
+      hpStep = 1.049 + (isBoss5 ? 0.014 : 0);
+    }
+    rawHp *= hpStep;
+    WALKER_HP_TABLE[s] = Math.max(WALKER_HP_TABLE[s - 1] + 1, Math.round(rawHp));
+
+    let dmgStep;
+    if (s <= 10) {
+      dmgStep = 1.165 - (s - 2) * 0.004 + (isBoss5 ? 0.045 : 0);
+    } else if (s <= 20) {
+      dmgStep = 1.076 - (s - 11) * 0.002 + (isBoss5 ? 0.032 : 0);
+    } else if (s <= 50) {
+      dmgStep = 1.039 + (isBoss5 ? 0.013 : 0);
+    } else if (s <= 100) {
+      dmgStep = 1.0345 + (isBoss5 ? 0.010 : 0);
+    } else if (s <= 150) {
+      dmgStep = 1.029 + (isBoss5 ? 0.008 : 0);
+    } else {
+      dmgStep = 1.0155 + (isBoss5 ? 0.005 : 0);
+    }
+    rawDmg *= dmgStep;
+    WALKER_DMG_TABLE[s] = Math.max(WALKER_DMG_TABLE[s - 1] + 1, Math.round(rawDmg));
+
+    // Recommended ATK mirrors the steeper S2-20 progression & blends smoothly across S21-200
+    const earlyRamp = 255 * Math.pow(Math.min(1, (s - 1) / 19), 0.92);
+    const tailDecay = s > 20 ? Math.max(0, 1 - (s - 20) / 180) * 65 : 0;
+    const bossBump = isBoss5 && s <= 20 ? 12 : 0;
+    const rawAtk = 66 + 17.5 * (s - 1) + 0.282 * (s - 1) * (s - 1)
+      + (s <= 20 ? earlyRamp : 255 - (65 - tailDecay))
+      + bossBump;
+    REC_ATK_TABLE[s] = Math.max(REC_ATK_TABLE[s - 1] + 1, Math.round(rawAtk));
+    REC_POWER_TABLE[s] = Math.max(
+      REC_POWER_TABLE[s - 1] + 1,
+      Math.round(REC_ATK_TABLE[s] * (1.8 + 0.012 * s))
+    );
+  }
+}
+
 function recAtk(s) {
   const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
-  return Math.round(50 + 18 * n + 0.28 * n * n);
+  return REC_ATK_TABLE[n];
 }
 
 function recPower(s) {
   const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
-  return Math.round(recAtk(n) * (1.8 + 0.012 * n));
+  return REC_POWER_TABLE[n];
 }
 
 function walkerHp(s) {
   const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
-  return Math.round(45 * (1 + 0.22 * (n - 1)) * Math.pow(1.046, n - 1) * eraHpMult(n));
+  return WALKER_HP_TABLE[n];
 }
 
 function walkerDmg(s) {
   const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
-  const expScale = n <= 150
-    ? Math.pow(1.024, n - 1)
-    : Math.pow(1.024, 149) * Math.pow(1.012, n - 150);
-  return Math.round(12 * (1 + 0.14 * (n - 1)) * expScale);
+  return WALKER_DMG_TABLE[n];
 }
 
 function gearTier(s) {
@@ -6335,7 +6729,7 @@ function gearTier(s) {
 
 function stageEnemyCount(s) {
   const n = clamp(Math.floor(Number(s) || 1), 1, TOTAL_STAGES);
-  return Math.min(480, Math.round(130 + 2.2 * n));
+  return Math.min(900, Math.round(212 + 21 * Math.pow(n - 1, 0.65)));
 }
 
 function waveHpMult(wave) {
@@ -6847,12 +7241,12 @@ function getStageSpec(idOrNum) {
   return cached;
 }
 
-// 20-wave relative density weights (front-light W1-4, steady ramp W6-14, climax W16-20)
+// 20-wave relative density weights (breathable W1-7 warm-up, massive W8-20 horde tsunami with W10/W15/W18 surges!)
 const WAVE_WEIGHTS = Object.freeze([
-  0.42, 0.52, 0.64, 0.76, 0.72, // W1-W5 (W5 Elite)
-  0.86, 0.94, 1.02, 1.08, 0.92, // W6-W10 (W10 Elite)
-  1.12, 1.18, 1.24, 1.28, 1.05, // W11-W15 (W15 Elite)
-  1.34, 1.40, 1.46, 1.52, 1.15, // W16-W20 (W20 Boss/Climax)
+  0.26, 0.30, 0.36, 0.42, 0.48, // W1-W5 (brisk early build formation, W5 Elite)
+  0.56, 0.68, 1.15, 1.30, 1.46, // W6-W10 (W8 horde ramp explodes, W10 Surge + Elite!)
+  1.44, 1.62, 1.80, 1.98, 2.04, // W11-W15 (escalating swarms, W15 Major Surge + Elite!)
+  2.22, 2.44, 2.86, 2.60, 2.12, // W16-W20 (W18 Mega Horde Surge, W19-20 Climax + Boss!)
 ]);
 const WAVE_WEIGHT_SUM = WAVE_WEIGHTS.reduce((a, b) => a + b, 0);
 
@@ -6908,36 +7302,73 @@ function buildStagePhases(n) {
 
   const phases = [];
   let cursor = 0.5;
+  // Era 1 (S1-20) stays snappy while Era 2-5 (500-870 dense zombies) add modest max-hold breathing room for AOE CDs
+  const lateEraPad = n <= 20 ? 0 : n <= 50 ? 0.9 : 1.5;
 
   for (let w = 1; w <= WAVES_PER_STAGE; w += 1) {
     const isEliteWave = w === 5 || w === 10 || w === 15;
+    const isSurgeWave = w === 10 || w === 15 || w === 18;
     const isDualElite = (w === 10 && n >= 51) || (w === 15 && n >= 101);
     const isBossWave = w === 20 && Boolean(spec.boss);
     const isFinalWave = w === 20;
 
-    // Snappy ~10-13s per wave (~225s total spawn duration = ~3.8-4.5 min full run)
-    const duration = isBossWave ? 16 : isEliteWave ? 13 : w <= 4 ? 10 : 11;
+    const baseDuration = isBossWave
+      ? 10.5
+      : isFinalWave
+        ? 8.0
+        : w === 1
+          ? 5.5
+          : w === 2
+            ? 8.0
+            : w === 3 || w === 4
+              ? 4.8
+              : w === 19
+                ? 5.5
+                : isEliteWave
+                  ? 6.4
+                  : w === 18
+                    ? 6.5
+                    : w <= 7
+                      ? 4.8
+                      : 5.2;
+    const duration = Math.round((baseDuration + (w >= 5 ? lateEraPad : lateEraPad * 0.35)) * 10) / 10;
     const from = Math.round(cursor * 10) / 10;
     const until = Math.round((cursor + duration) * 10) / 10;
     cursor = until;
 
     const waveTotal = Math.max(4, Math.round((totalRegular * WAVE_WEIGHTS[w - 1]) / WAVE_WEIGHT_SUM));
     const groups = [];
-    const span = Math.max(3, duration - 2.5);
+    const span = (n === 1 && w === 1)
+      ? 3.2
+      : w === 2
+        ? 3.8
+        : w <= 4
+          ? 2.3
+          : isFinalWave
+            ? 3.4
+            : isSurgeWave
+              ? 3.0
+              : 2.5;
 
     if (w <= 4) {
       // Waves 1-4: Warm-up & early build formation
       const c1 = Math.max(2, Math.round(waveTotal * 0.65));
       const c2 = Math.max(1, waveTotal - c1);
-      groups.push(makeGroup(primary, c1, span / Math.max(1, c1), 0, n, w));
+      if (n === 1 && w === 1 && c1 >= 2) {
+        // Stage 1 Wave 1 opening scout sprints in first for an instant-hook first kill before the pack rushes in
+        groups.push(makeGroup(primary, 1, 0, 0, n, w));
+        groups.push(makeGroup(primary, c1 - 1, Math.max(0.6, (span - 1.8) / Math.max(1, c1 - 1)), 3.0, n, w));
+      } else {
+        groups.push(makeGroup(primary, c1, span / Math.max(1, c1), 0, n, w));
+      }
       if (w >= 2 || secondary !== primary) {
-        groups.push(makeGroup(secondary, c2, span / Math.max(1, c2), 1.6, n, w));
+        groups.push(makeGroup(secondary, c2, span / Math.max(1, c2), (n === 1 && w === 1) ? 3.4 : 1.1, n, w));
       }
       if (w === 4 && tertiary !== secondary) {
-        groups.push(makeGroup(tertiary, Math.max(1, Math.round(waveTotal * 0.2)), 1.8, 3.2, n, w));
+        groups.push(makeGroup(tertiary, Math.max(1, Math.round(waveTotal * 0.25)), 1.2, 2.0, n, w));
       }
     } else if (isEliteWave) {
-      // Waves 5, 10, 15: Elite Spawn (+ Supply Roulette drop!) + escort pack
+      // Waves 5, 10, 15: Elite Spawn (+ Supply Roulette drop!) + dense escort swarm
       const eliteWalkMult = w === 5 ? 14 : w === 10 ? 18 : 22;
       const eliteKind = w === 5 ? secondary : w === 10 ? tertiary : (spec.enemies[2] || primary);
       const eliteCount = isDualElite ? 2 : 1;
@@ -6950,7 +7381,7 @@ function buildStagePhases(n) {
         const eliteHp = Math.round(wHp * eliteWalkMult * waveHpMult(w) * perEliteScale);
         const eliteDmg = Math.round(wDmg * ENEMIES[kindForElite].damageMult * 1.9);
         groups.push(
-          makeGroup(kindForElite, 1, 0, eIdx * 1.4, n, w, {
+          makeGroup(kindForElite, 1, 0, eIdx * 1.2, n, w, {
             hp: eliteHp,
             damage: eliteDmg,
             isElite: true,
@@ -6961,13 +7392,22 @@ function buildStagePhases(n) {
         );
       }
 
-      // Escort pack
-      const c1 = Math.max(3, Math.round(waveTotal * 0.55));
-      const c2 = Math.max(2, waveTotal - c1);
-      groups.push(makeGroup(primary, c1, span / c1, 0.8, n, w));
-      groups.push(makeGroup(secondary, c2, span / c2, 2.0, n, w));
+      // Escort swarm (split across all 3 archetypes on W10/W15 horde surges!)
+      if (w >= 10) {
+        const c1 = Math.max(4, Math.round(waveTotal * 0.42));
+        const c2 = Math.max(3, Math.round(waveTotal * 0.34));
+        const c3 = Math.max(2, waveTotal - c1 - c2);
+        groups.push(makeGroup(primary, c1, span / c1, 0.3, n, w));
+        groups.push(makeGroup(secondary, c2, span / c2, 0.7, n, w));
+        groups.push(makeGroup(tertiary, c3, span / c3, 1.1, n, w));
+      } else {
+        const c1 = Math.max(3, Math.round(waveTotal * 0.55));
+        const c2 = Math.max(2, waveTotal - c1);
+        groups.push(makeGroup(primary, c1, span / c1, 0.5, n, w));
+        groups.push(makeGroup(secondary, c2, span / c2, 1.2, n, w));
+      }
     } else if (isFinalWave) {
-      // Wave 20: Final Boss (on Boss stages) OR Mega-Elite Pack (non-Boss stages) + Climax Escort
+      // Wave 20: Final Boss (on Boss stages) OR Mega-Elite Pack (non-Boss stages) + Climax Swarm
       if (isBossWave) {
         const bossDef = ENEMIES[spec.boss];
         const bossHp = Math.round(wHp * bossDef.hpMult * (spec.bossHpBonus || 1) * waveHpMult(20));
@@ -6989,7 +7429,7 @@ function buildStagePhases(n) {
           const megaHp = Math.round(wHp * 24 * waveHpMult(20));
           const megaDmg = Math.round(wDmg * ENEMIES[megaKind].damageMult * 2.2);
           groups.push(
-            makeGroup(megaKind, 1, 0, 0.4 + eIdx * 1.6, n, 20, {
+            makeGroup(megaKind, 1, 0, 0.4 + eIdx * 1.2, n, 20, {
               hp: megaHp,
               damage: megaDmg,
               isElite: true,
@@ -7003,19 +7443,20 @@ function buildStagePhases(n) {
       const c1 = Math.max(4, Math.round(waveTotal * 0.45));
       const c2 = Math.max(3, Math.round(waveTotal * 0.30));
       const c3 = Math.max(2, waveTotal - c1 - c2);
-      groups.push(makeGroup(primary, c1, span / c1, 1.0, n, 20));
-      groups.push(makeGroup(secondary, c2, span / c2, 2.2, n, 20));
-      groups.push(makeGroup(tertiary, c3, span / c3, 3.4, n, 20));
+      groups.push(makeGroup(primary, c1, span / c1, 0.6, n, 20));
+      groups.push(makeGroup(secondary, c2, span / c2, 1.2, n, 20));
+      groups.push(makeGroup(tertiary, c3, span / c3, 1.8, n, 20));
     } else {
-      // Standard ramp & climax waves (W6-9, W11-14, W16-19)
-      const ratioPrimary = w <= 9 ? 0.48 : w <= 14 ? 0.40 : 0.34;
+      // Standard ramp & climax swarm waves (W6-9, W11-14, W16-19)
+      const ratioPrimary = w <= 9 ? 0.46 : w <= 14 ? 0.40 : 0.35;
       const ratioSecondary = w <= 9 ? 0.32 : 0.33;
       const c1 = Math.max(2, Math.round(waveTotal * ratioPrimary));
       const c2 = Math.max(2, Math.round(waveTotal * ratioSecondary));
       const c3 = Math.max(1, waveTotal - c1 - c2);
+      const stagger = w >= 8 ? 0.45 : 0.75;
       groups.push(makeGroup(primary, c1, span / c1, 0, n, w));
-      groups.push(makeGroup(secondary, c2, span / c2, 0.9, n, w));
-      groups.push(makeGroup(tertiary, c3, span / c3, 1.9, n, w));
+      groups.push(makeGroup(secondary, c2, span / c2, stagger, n, w));
+      groups.push(makeGroup(tertiary, c3, span / c3, stagger * 2, n, w));
     }
 
     const waveName = isBossWave
@@ -7023,10 +7464,12 @@ function buildStagePhases(n) {
       : isFinalWave
         ? { en: 'Wave 20 · Final Assault', zh: '第 20 波 · 终局总攻' }
         : isDualElite
-          ? { en: `Wave ${w} · Dual Elite Alert`, zh: `第 ${w} 波 · 双精英压境` }
+          ? { en: `Wave ${w} · Dual Elite Surge`, zh: `第 ${w} 波 · 双精英尸潮` }
           : isEliteWave
             ? { en: `Wave ${w} · Elite Supply Drop`, zh: `第 ${w} 波 · 精英空投` }
-            : { en: `Wave ${w} / 20`, zh: `第 ${w} / 20 波` };
+            : isSurgeWave
+              ? { en: `Wave ${w} · HORDE SURGE`, zh: `第 ${w} 波 · 尸潮暴走` }
+              : { en: `Wave ${w} / 20`, zh: `第 ${w} / 20 波` };
 
     phases.push({
       id: `s${n}-w${w}`,
@@ -7035,10 +7478,11 @@ function buildStagePhases(n) {
       until,
       every: duration,
       isEliteWave,
+      isSurgeWave,
       isDualElite,
       isBossWave,
       isFinalWave,
-      horde: isEliteWave || w >= 17,
+      horde: isSurgeWave || isEliteWave || w >= 16,
       name: waveName,
       groups,
     });
@@ -10488,6 +10932,8 @@ __ff_exports["step"] = step;
 __ff_exports["advance"] = advance;
 __ff_exports["simulate"] = simulate;
 __ff_exports["setSpeed"] = setSpeed;
+__ff_exports["sanitizeRendererMode"] = sanitizeRendererMode;
+__ff_exports["setRenderer"] = setRenderer;
 __ff_exports["togglePause"] = togglePause;
 __ff_exports["setTargetMode"] = setTargetMode;
 __ff_exports["chooseDraftOption"] = chooseDraftOption;
@@ -10577,6 +11023,7 @@ Object.defineProperty(__ff_exports, "setTargeting", {enumerable:true, configurab
 Object.defineProperty(__ff_exports, "triggerOverdrive", {enumerable:true, configurable:true, get(){return triggerOverdrive;}});
 
 const SPEEDS = Object.freeze([1, 1.5, 2, 3, 10]);
+const RENDERERS = Object.freeze(['webgl2', 'canvas2d']);
 
 /**
  * Prepares a newly created or resumed run state (hydrates deserialized statuses, syncs stageNum/biome,
@@ -10859,6 +11306,34 @@ function setSpeed(state, speed) {
     return { ok: true, speed };
   }
   return { ok: false, reason: 'invalid_speed' };
+}
+
+/**
+ * Sanitizes any persisted or supplied renderer preference to `'webgl2' | 'canvas2d'`.
+ */
+function sanitizeRendererMode(mode) {
+  return mode === 'canvas2d' ? 'canvas2d' : 'webgl2';
+}
+
+/**
+ * Updates `profile.settings.renderer` (`'webgl2' | 'canvas2d'`).
+ * Accepts either a mode string or `{ mode }` / `{ value }`.
+ */
+function setRenderer(profile, modeOrPayload) {
+  if (!profile || typeof profile !== 'object') {
+    return { ok: false, reason: 'invalid_profile' };
+  }
+  const raw = (modeOrPayload && typeof modeOrPayload === 'object')
+    ? (modeOrPayload.mode ?? modeOrPayload.value)
+    : modeOrPayload;
+  if (!RENDERERS.includes(raw)) {
+    return { ok: false, reason: 'bad-renderer' };
+  }
+  if (!profile.settings || typeof profile.settings !== 'object') {
+    profile.settings = {};
+  }
+  profile.settings.renderer = raw;
+  return { ok: true, mode: raw };
 }
 
 function togglePause(state, forced) {
@@ -11471,6 +11946,33 @@ const ROWS = [
   ['hotkeyAim', 'Hold & Drag · Manual Aim (+15% Crit)', '按住拖动 · 手动控枪（暴击+15%）'],
   ['hotkeyOverdrive', 'E · Trigger Overdrive', 'E · 释放超载狂热'],
 
+  // v8 Lobby Quick-Action Rail & Modals
+  ['quickStarter', 'Gift', '新手礼'],
+  ['quickRookieOps', 'Ops', '行动'],
+  ['quickPatrol', 'Patrol', '巡逻'],
+  ['quickChests', 'Chests', '宝箱'],
+  ['quickStages', 'Stages', '选关'],
+  ['quickAccount', 'Sync', '账号'],
+  ['enemyDetailTitle', 'Zombie Intel', '丧尸情报'],
+  ['closeModal', 'Close', '关闭'],
+  ['tapForDetails', 'Tap card for intel', '点击查看详情'],
+
+  // v8 Armory Badge Clarity
+  ['slotUpgradeReady', 'Upgrade Ready', '可强化'],
+  ['freeKeyPulls', 'Free ×{n}', '免费 ×{n}'],
+  ['gearUpgradeBadge', 'Upgrade', '可换装'],
+  ['workbenchReadyHint', '{n} slot upgrades ready above', '上方有 {n} 项槽位可强化/锻造'],
+
+  // v8 Graphics Engine Setting
+  ['graphicsTitle', 'Graphics Engine', '画面引擎'],
+  ['graphicsWebGL', '3D PBR (GPU)', '3D 光影 (GPU)'],
+  ['graphics2D', 'Classic 2D', '经典 2D'],
+  ['graphicsHint', 'WebGL 2 hardware-accelerated 3D lighting, wet reflections & HDR bloom.', '启用 WebGL 2 硬件加速 3D 实时光影、湿滑倒影与 HDR 泛光。'],
+
+  // v8 Battle Cues
+  ['hordeSurge', 'HORDE SURGE!', '尸潮暴走！AOE清场！'],
+  ['pointBlankTag', 'POINT-BLANK', '抵近重击'],
+
   // Action Toast & Error Reason Codes
   ['unknownMission', 'Mission not found.', '未找到该行动任务。'],
   ['missionNotCompleted', 'Complete the mission objective first.', '尚未达成行动目标。'],
@@ -11852,14 +12354,14 @@ const getChapterForStage = __ff_m1["getChapterForStage"];
  *
  * Coordinate Convention (360×640 logical space):
  *   - Battlefield street plane: wy ∈ [-24 .. 512], wz = 0
- *       wy = -24 (spawn mist) -> sy ≈ 112 (horizonY)
- *       wy = 0   (far road)   -> sy = 118 (fieldTopY),  roadHalf = 72,  scale = 0.40
- *       wy = 512 (lower fence)-> sy = 478 (fenceBaseY), roadHalf = 196, scale = 1.08
- *   - Vertical fortress wall & elevated parapet lip: sy ∈ [478 .. 534]
- *       parapetTopY = 504 .. parapetBottomY = 534
+ *       wy = -24 (spawn mist) -> sy ≈ 95  (horizonY = 96)
+ *       wy = 0   (far road)   -> sy = 102 (fieldTopY),  roadHalf = 68,  scale = 0.38
+ *       wy = 512 (lower fence)-> sy = 530 (fenceBaseY), roadHalf = 196, scale = 1.06
+ *   - Compressed fortress wall & elevated parapet lip: sy ∈ [530 .. 564]
+ *       parapetTopY = 546 .. parapetBottomY = 564
  *   - Elevated rampart command deck: wy > 512
- *       wy = 560 (HERO_POS.y) -> sy = 574 (deckHeroY), scale = 1.18
- *       wy = 612 (back row)   -> sy = 617.33,          scale = 1.245
+ *       wy = 560 (HERO_POS.y) -> sy = 604 (deckHeroY), scale = 1.12
+ *       wy = 612 (back row)   -> sy = 647.33,          scale = 1.185
  *
  * Uses true pinhole reciprocal foreshortening (`1 / Z`) so straight road lanes
  * project to straight converging lines and `unprojectScreen` is the exact
@@ -11872,36 +12374,38 @@ const CAMERA_3D = Object.freeze({
   width: ARENA.width,          // 360
   height: ARENA.height,        // 640
   vanishX: 180,
-  horizonY: 112,
-  fieldTopY: 118,              // screen Y for worldY = 0
-  fenceBaseY: 478,             // screen Y for worldY = 512, wz = 0
-  parapetTopY: 504,            // elevated wall battlement lip top
-  parapetBottomY: 534,         // elevated wall battlement lip bottom / deck start
-  deckHeroY: 574,              // elevated rampart platform where Hero stands
-  roadHalfTop: 72,             // half-width of road at wy = 0
+  horizonY: 96,
+  fieldTopY: 102,              // screen Y for worldY = 0
+  fenceBaseY: 530,             // screen Y for worldY = 512, wz = 0 (428px road = ~67% of height)
+  parapetTopY: 546,            // compressed elevated wall battlement lip top
+  parapetBottomY: 564,         // compressed elevated wall battlement lip bottom / deck start
+  deckHeroY: 604,              // elevated rampart platform where Hero stands
+  roadHalfTop: 68,             // half-width of road at wy = 0
   roadHalfBottom: 196,         // half-width of road at wy = 512
-  scaleNear: 1.08,             // sprite scale at wy = 512
-  scaleFar: 0.40,              // sprite scale at wy = 0
+  scaleNear: 1.06,             // sprite scale at wy = 512
+  scaleFar: 0.38,              // sprite scale at wy = 0
   heroElevationZ: 74,          // Hero elevated firing muzzle Z height above street
   // Canonical derived geometry constants
   worldFenceY: ARENA.fenceY,   // 512
   worldMinY: -24,              // spawn horizon floor
   zScale: 0.85,                // vertical screen lift multiplier: sy -= wz * scale * zScale
-  deckScale: 1.18,             // foreground rampart deck scale at deckHeroY
-  perspRatio: 2.7,             // true pinhole Z_far / Z_near (1.08 / 0.40 = 2.7)
+  deckScale: 1.12,             // foreground rampart deck scale at deckHeroY
+  perspRatio: 2.75,            // true pinhole Z_far / Z_near (1.06 / 0.38 ≈ 2.75)
 });
 __ff_exports["CAMERA_3D"] = CAMERA_3D;
 
 
 const HALF_W = CAMERA_3D.width * 0.5;                                    // 180
-const FIELD_SPAN_Y = CAMERA_3D.fenceBaseY - CAMERA_3D.fieldTopY;         // 360
-const ROAD_HALF_SPAN = CAMERA_3D.roadHalfBottom - CAMERA_3D.roadHalfTop; // 124
+const FIELD_SPAN_Y = CAMERA_3D.fenceBaseY - CAMERA_3D.fieldTopY;         // 428
+const ROAD_HALF_SPAN = CAMERA_3D.roadHalfBottom - CAMERA_3D.roadHalfTop; // 128
 const SCALE_SPAN = CAMERA_3D.scaleNear - CAMERA_3D.scaleFar;             // 0.68
-const PERSP_R = CAMERA_3D.perspRatio;                                    // 2.7
-const PERSP_R_M1 = PERSP_R - 1;                                          // 1.7
+const PERSP_R = CAMERA_3D.perspRatio;                                    // 2.75
+const PERSP_R_M1 = PERSP_R - 1;                                          // 1.75
 const DECK_WORLD_SPAN = CAMERA_3D.height - CAMERA_3D.worldFenceY;        // 128
 const DECK_SLOPE = (CAMERA_3D.deckHeroY - CAMERA_3D.parapetBottomY)
   / (HERO_POS.y - CAMERA_3D.worldFenceY);                                // 40 / 48 = 5/6
+const HERO_DECK_U = (HERO_POS.y - CAMERA_3D.worldFenceY) / DECK_WORLD_SPAN; // 48 / 128 = 0.375
+const DECK_SCALE_SLOPE = (CAMERA_3D.deckScale - CAMERA_3D.scaleNear) / HERO_DECK_U; // 0.06 / 0.375 = 0.16
 
 function rawPerspectiveT(wy) {
   const u = wy / CAMERA_3D.worldFenceY;
@@ -11911,7 +12415,7 @@ function rawPerspectiveT(wy) {
 }
 
 const MIN_T_RAW = rawPerspectiveT(CAMERA_3D.worldMinY);
-const MIN_SCREEN_Y = CAMERA_3D.fieldTopY + MIN_T_RAW * FIELD_SPAN_Y; // ~111.93 ≈ horizonY
+const MIN_SCREEN_Y = CAMERA_3D.fieldTopY + MIN_T_RAW * FIELD_SPAN_Y; // ~94.92 ≈ horizonY
 
 /**
  * Normalized nonlinear perspective depth in [0..1] for wy ∈ [-24..512].
@@ -11939,7 +12443,7 @@ function rawDepthT(wy) {
  *
  * - wy <= 512: perspective boulevard converging toward vanishX as wy -> 0;
  *   wz > 0 lifts sy upward (`sy -= wz * scale * 0.85`).
- * - wy > 512: elevated foreground rampart deck (`deckHeroY` at wy = 560, scale ~1.18).
+ * - wy > 512: elevated foreground rampart deck (`deckHeroY` = 604 at wy = 560, scale = 1.12).
  */
 function projectPoint(wx, wy, wz = 0) {
   const x = Number.isFinite(wx) ? wx : CAMERA_3D.vanishX;
@@ -11949,7 +12453,7 @@ function projectPoint(wx, wy, wz = 0) {
   if (y > CAMERA_3D.worldFenceY) {
     const deckDy = y - CAMERA_3D.worldFenceY;
     const deckU = deckDy / DECK_WORLD_SPAN;
-    const scale = 1.12 + 0.16 * clamp(deckU, 0, 1.25);
+    const scale = CAMERA_3D.scaleNear + DECK_SCALE_SLOPE * clamp(deckU, 0, 1.25);
     const groundSy = CAMERA_3D.parapetBottomY + deckDy * DECK_SLOPE;
     const sy = groundSy - z * scale * CAMERA_3D.zScale;
     return {
@@ -12479,6 +12983,7 @@ const __ff_m0 = __ff_load("src/shared.js");
 const __ff_m1 = __ff_load("src/render/camera3d.js");
 const __ff_m2 = __ff_load("src/render/textures.js");
 const clamp = __ff_m0["clamp"];
+const CAMERA_3D = __ff_m1["CAMERA_3D"];
 const projectPoint = __ff_m1["projectPoint"];
 const rgba = __ff_m1["rgba"];
 const lerpColor = __ff_m1["lerpColor"];
@@ -12488,12 +12993,14 @@ const getGlowSprite = __ff_m2["getGlowSprite"];
  * Special-Ops Mercenary Hero, Optical Laser Designator & Militech/Arasaka Sentry Turrets.
  *
  * Coordinate & Contract Convention (synced with `camera3d.js`, `renderer.js`, `textures.js`):
- * - Hero stands high on the elevated city fortress rampart (`anchorX = 180`, `anchorY = 592`,
- *   `scale = 1.18`), sculpted with realistic athletic adult proportions (~1:7 head-to-body ratio,
- *   ~65 local units tall, helmet crown at `sy ≈ 520` cleanly clearing the Wall HP Bar at `507..517`).
- * - Weapon pivot contract in Hero local unscaled space: `(0, -34)`.
- * - Barrel muzzle tip contract in Hero local unscaled space:
- *     `(cos(aimAngle) * (28 - recoil * 4.5), -34 + sin(aimAngle) * (28 - recoil * 4.5))`
+ * - Hero stands on the compressed elevated fortress command deck (`deckHeroY = 604`,
+ *   `anchorX = 180`, `anchorY = deckHeroY + HERO_ANCHOR_Y_OFFSET = 598`, `scale = 1.12`).
+ * - Boots plant firmly at `sy ≈ 596..604` (cleanly above the bottom Wall HP Bar at `y = 626`),
+ *   while upper torso, shoulders (`sy ≈ 544.5`), helmet crown (`sy ≈ 530`), and rifle barrel
+ *   (`sy ≈ 506..518`) rise naturally ABOVE `parapetTopY = 546` and overlap the lower zombie
+ *   road edge (`fenceBaseY = 530`) for authentic 3D foreground-over-midground parallax!
+ * - Weapon pivot & barrel muzzle tip contract in Hero local unscaled space:
+ *     `heroMuzzleOffset(aimAngle, recoil, reloadProg)`
  *   matching `renderer.js` `muzzleSx / muzzleSy` to the exact pixel at every aim angle & recoil.
  * - `drawManualAim` renders a collimated 3D descending optical laser designator with atmospheric
  *   dust scatter, distance attenuation, wet-asphalt reflection streaks (`drawWetStreak`), and a
@@ -12516,11 +13023,22 @@ const MUZZLE_BASE_REACH = 36;
 const MUZZLE_RECOIL_SHIFT = 3.2;
 
 /**
- * Single-source-of-truth Hero barrel muzzle coordinates in Hero local unscaled space.
- * Places the muzzle cleanly ABOVE the parapet lip (`sy ≈ 500`) and beside the helmet
- * when firing straight up so muzzle flash never occludes the Hero's face or Wall strip.
+ * Canonical vertical anchor offset relative to `CAMERA_3D.deckHeroY` (604):
+ * places Hero's boots right on `sy ≈ 596..604`, helmet crown at `sy ≈ 530`
+ * overlapping `parapetTopY` (546) & lower road (`fenceBaseY` = 530), and
+ * leaves clean clearance above the bottom Wall HP Bar at `y = 626`.
  */
-function heroMuzzleOffset(aimAngle = -Math.PI / 2, recoil = 0) {
+const HERO_ANCHOR_Y_OFFSET = -6;
+__ff_exports["HERO_ANCHOR_Y_OFFSET"] = HERO_ANCHOR_Y_OFFSET;
+
+
+/**
+ * Single-source-of-truth Hero barrel muzzle coordinates in Hero local unscaled space.
+ * Places the muzzle cleanly ABOVE the parapet lip (`sy ≈ 506` straight up) and beside
+ * the helmet so muzzle flash & tracers sync pixel-for-pixel with `renderer.js` at all
+ * aim angles, recoil values, and reload frames.
+ */
+function heroMuzzleOffset(aimAngle = -Math.PI / 2, recoil = 0, reloadProg = 0) {
   const ang = Number.isFinite(aimAngle) ? aimAngle : -Math.PI / 2;
   const rec = clamp(Number.isFinite(recoil) ? recoil : 0, 0, 1);
   const cos = Math.cos(ang);
@@ -12529,11 +13047,13 @@ function heroMuzzleOffset(aimAngle = -Math.PI / 2, recoil = 0) {
   const leftS = leftT * leftT * (3 - 2 * leftT);
   const pivotX = 7.0 * (1 - 1.75 * leftS);
   const reach = MUZZLE_BASE_REACH - rec * MUZZLE_RECOIL_SHIFT;
+  const rProg = Number.isFinite(reloadProg) && reloadProg > 0 && reloadProg < 1 ? reloadProg : 0;
+  const reloadDip = rProg > 0 ? Math.sin(rProg * Math.PI) : 0;
   return {
     pivotX,
     pivotY: GUN_PIVOT_Y,
-    x: pivotX + cos * reach,
-    y: GUN_PIVOT_Y + sin * reach,
+    x: pivotX + cos * reach - reloadDip * 3.5,
+    y: GUN_PIVOT_Y + sin * reach + reloadDip * 5.2,
   };
 }
 
@@ -14382,10 +14902,10 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
   const leanAngle = reduced ? 0 : recoil * (aimCos >= 0 ? -0.072 : 0.064) + (reloading ? Math.sin(reloadProg * Math.PI) * 0.06 : 0);
 
   // EXACT muzzle coordinate locked to `renderer.js` via `heroMuzzleOffset`!
-  const muz = heroMuzzleOffset(aimAngle, recoil);
   const reloadDip = reloading && !reduced ? Math.sin(reloadProg * Math.PI) : 0;
-  const muzzleX = muz.x - reloadDip * 3.5;
-  const muzzleY = muz.y + reloadDip * 5.2;
+  const muz = heroMuzzleOffset(aimAngle, recoil, reloading && !reduced ? reloadProg : 0);
+  const muzzleX = muz.x;
+  const muzzleY = muz.y;
 
   // Dynamic rear-3/4 bladed combat stance (total height ~65.4 units, ~1:7 adult head-to-body ratio)
   const leftT = clamp(-aimCos, 0, 1);
@@ -14739,7 +15259,7 @@ function drawManualAim(ctx, originX, originY, manualAim, element = 'physical', t
     const pillW = Math.max(50, tw + 12);
     const pillH = 14;
     const pillX = clamp(tx - pillW * 0.5, 6, 360 - pillW - 6);
-    const pillY = clamp(byTop - pillH - 4.5, 58, 488);
+    const pillY = clamp(byTop - pillH - 4.5, 58, CAMERA_3D.fenceBaseY + 4);
 
     chamferRect(ctx, pillX, pillY, pillW, pillH, 3.0);
     ctx.fillStyle = 'rgba(14, 5, 14, 0.92)';
@@ -28714,6 +29234,10189 @@ function drawEnemy(ctx, enemy, x, y, options = {}) {
 }
 
 };
+__ff_factories["src/render/gl/actors3d.js"] = function(__ff_exports, __ff_load) {
+"use strict";
+__ff_exports["computeHero3DAnchors"] = computeHero3DAnchors;
+__ff_exports["createActors3D"] = createActors3D;
+const __ff_m0 = __ff_load("src/shared.js");
+const __ff_m1 = __ff_load("src/render/camera3d.js");
+const __ff_m2 = __ff_load("src/render/enemies.js");
+const __ff_m3 = __ff_load("src/render/defenders.js");
+const __ff_m4 = __ff_load("src/render/gl/context.js");
+const __ff_m5 = __ff_load("src/render/gl/math3d.js");
+const __ff_m6 = __ff_load("src/render/gl/vfx3d.js");
+const ARENA = __ff_m0["ARENA"];
+const HERO_POS = __ff_m0["HERO_POS"];
+const clamp = __ff_m0["clamp"];
+const slotGeometry = __ff_m0["slotGeometry"];
+const CAMERA_3D = __ff_m1["CAMERA_3D"];
+const getBiomeLighting = __ff_m1["getBiomeLighting"];
+const enemySize = __ff_m2["enemySize"];
+const enemyAltitude = __ff_m2["enemyAltitude"];
+const isAirEnemy = __ff_m2["isAirEnemy"];
+const getEnemyStatusValue = __ff_m2["getEnemyStatusValue"];
+const HERO_ANCHOR_Y_OFFSET = __ff_m3["HERO_ANCHOR_Y_OFFSET"];
+const heroMuzzleOffset = __ff_m3["heroMuzzleOffset"];
+const createShaderProgram = __ff_m4["createShaderProgram"];
+const createBuffer = __ff_m4["createBuffer"];
+const deriveBattleCameraParams = __ff_m5["deriveBattleCameraParams"];
+const worldTo3DInto = __ff_m5["worldTo3DInto"];
+const screenToWorld3D = __ff_m5["screenToWorld3D"];
+const MAX_DYNAMIC_LIGHTS = __ff_m6["MAX_DYNAMIC_LIGHTS"];
+/**
+ * Fencefall — GPU-Instanced HD-2.5D PBR Actor Renderer (WebGL 2 / GLSL 300 es).
+ * Zero-dependency pure ESM.
+ *
+ * Handles 120–250+ simultaneous zombies, bosses, turrets, and the Hero effortlessly:
+ *   1. Pass A (`renderShadows`): 1 single GPU-instanced draw call for ALL grounded soft
+ *      elliptical contact shadows + pulsing Boss/Elite ground halos across the wet road & deck.
+ *   2. Pass B (`renderEnemies`): GPU-instanced HD-2.5D PBR upright billboards grouped by
+ *      `ActorAtlasCache` sprite key (Albedo + Normal + Emissive), sorted back-to-front by depth,
+ *      with real-time per-pixel lighting against up to 48 live 3D dynamic point lights,
+ *      Cyberpunk neon rim lighting, and shader-driven Combat FX (hit-flash emissive burst,
+ *      cryo crystalline ice sheen, burn ember flames, poison/vulnerable rim, ward bubble,
+ *      and pulsing boss/elite aura).
+ *   3. Pass C (`renderDefenders`): Elevated Rampart Turrets & Hero standing tall on the
+ *      compressed command deck (`deckHeroY = 604`, `HERO_ANCHOR_Y_OFFSET = -6 -> sy = 598`)
+ *      so Hero's helmet, shoulders, and elemental rifle naturally rise in front of the parapet
+ *      and overlap the lower boulevard edge with true hardware 3D depth!
+ */
+
+
+
+
+
+
+
+
+
+const MAX_ACTORS = 450;
+const ACTOR_INSTANCE_FLOATS = 16; // 4 x vec4
+const SHADOW_INSTANCE_FLOATS = 8; // 2 x vec4
+
+const SCRATCH_POS = new Float32Array(3);
+const SCRATCH_GND = new Float32Array(3);
+
+function finite(v) {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+function hexToLinear(input, fallback = [0.2, 0.85, 1.0]) {
+  if (Array.isArray(input) && input.length >= 3) {
+    const div = (input[0] > 1.01 || input[1] > 1.01 || input[2] > 1.01) ? 255 : 1;
+    return [
+      Math.pow(clamp(input[0] / div, 0, 1), 2.2),
+      Math.pow(clamp(input[1] / div, 0, 1), 2.2),
+      Math.pow(clamp(input[2] / div, 0, 1), 2.2),
+    ];
+  }
+  if (typeof input === 'string' && input.startsWith('#')) {
+    const h = input.slice(1);
+    let r = 180, g = 180, b = 180;
+    if (h.length === 3) {
+      r = parseInt(h[0] + h[0], 16) || 0;
+      g = parseInt(h[1] + h[1], 16) || 0;
+      b = parseInt(h[2] + h[2], 16) || 0;
+    } else if (h.length >= 6) {
+      r = parseInt(h.slice(0, 2), 16) || 0;
+      g = parseInt(h.slice(2, 4), 16) || 0;
+      b = parseInt(h.slice(4, 6), 16) || 0;
+    }
+    return [
+      Math.pow(r / 255, 2.2),
+      Math.pow(g / 255, 2.2),
+      Math.pow(b / 255, 2.2),
+    ];
+  }
+  return fallback;
+}
+
+/**
+ * Computes exact 3D world-space Hero foot anchor (`outAnchor`) and exact 3D world-space
+ * barrel muzzle tip (`outMuzzle`) synced pixel-for-pixel with `defenders.js` `heroMuzzleOffset`
+ * and `HERO_ANCHOR_Y_OFFSET = -6` across all aim angles, recoil, reload, and aspect ratios!
+ */
+function computeHero3DAnchors(outAnchor, outMuzzle, state, cam, aimAngle, recoil = 0, reloadProg = 0, cameraCfg = CAMERA_3D) {
+  const p = cam?.params || deriveBattleCameraParams(cameraCfg);
+  const heroX = finite(state?.hero?.x) ?? HERO_POS.x;
+  const heroSy = p.deckHeroY + HERO_ANCHOR_Y_OFFSET; // 604 - 6 = 598
+  const hit = screenToWorld3D(heroX, heroSy, p.deckElevationY, cam, cameraCfg);
+
+  outAnchor[0] = hit.x;
+  outAnchor[1] = p.deckElevationY;
+  outAnchor[2] = hit.z;
+
+  const dx = outAnchor[0] - cam.eye[0];
+  const dy = outAnchor[1] - cam.eye[1];
+  const dz = outAnchor[2] - cam.eye[2];
+  const camDepth = Math.max(10, dx * cam.forward[0] + dy * cam.forward[1] + dz * cam.forward[2]);
+  const pxToWorld = camDepth / p.billboardFactor;
+  const heroScale = p.deckScale;
+  const muz = heroMuzzleOffset(aimAngle, recoil, reloadProg);
+
+  const ox = muz.x * heroScale * pxToWorld;
+  const oy = -muz.y * heroScale * pxToWorld; // Canvas2D -Y is +up in 3D
+
+  outMuzzle[0] = outAnchor[0] + cam.right[0] * ox + cam.up[0] * oy;
+  outMuzzle[1] = outAnchor[1] + cam.right[1] * ox + cam.up[1] * oy;
+  outMuzzle[2] = outAnchor[2] + cam.right[2] * ox + cam.up[2] * oy;
+
+  return { camDepth, pxToWorld, heroScale, muz };
+}
+
+// =========================================================================
+// GLSL 300 ES SHADER 1: INSTANCED GROUND CONTACT SHADOWS & AURA RINGS
+// =========================================================================
+
+const SHADOW_VS = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aCorner;      // [-0.5..+0.5]
+layout(location = 1) in vec4 aPosRadX;     // xyz = groundPos, w = radiusX
+layout(location = 2) in vec4 aRadZAlpha;   // x = radiusZ, y = shadowAlpha, z = auraType (0=none, 1=elite, 2=boss, 3=hero), w = phase
+
+uniform mat4 uViewProj;
+
+out vec2 vUv;
+out vec3 vMeta; // x = alpha, y = auraType, z = phase
+
+void main() {
+  vUv = aCorner * 2.0;
+  vMeta = vec3(aRadZAlpha.y, aRadZAlpha.z, aRadZAlpha.w);
+  vec3 worldPos = aPosRadX.xyz + vec3(aCorner.x * aPosRadX.w * 2.0, 0.0, aCorner.y * aRadZAlpha.x * 2.0);
+  gl_Position = uViewProj * vec4(worldPos, 1.0);
+}
+`;
+
+const SHADOW_FS = `#version 300 es
+precision highp float;
+
+uniform float uTime;
+
+in vec2 vUv;
+in vec3 vMeta;
+
+out vec4 fragColor;
+
+void main() {
+  float r2 = dot(vUv, vUv);
+  if (r2 > 1.0) discard;
+  float r = sqrt(r2);
+
+  // Soft grounded elliptical ambient-occlusion shadow
+  float shadow = exp(-r2 * 2.85) * smoothstep(1.0, 0.32, r) * vMeta.x;
+  vec3 col = vec3(0.005, 0.008, 0.018);
+  float alpha = shadow;
+
+  // Optional pulsing Boss / Elite / Hero ground tactical ring
+  float aura = vMeta.y;
+  if (aura > 0.5) {
+    float ring = smoothstep(0.14, 0.02, abs(r - 0.84));
+    float pulse = 0.72 + 0.28 * sin(uTime * 6.5 + vMeta.z);
+    vec3 ringCol = aura > 2.5
+      ? vec3(0.24, 1.15, 1.45) // Hero pad ring
+      : aura > 1.5
+        ? vec3(1.85, 0.16, 0.34) // Boss crimson threat ring
+        : vec3(1.65, 1.12, 0.18); // Elite golden aura ring
+    col = mix(col, ringCol, clamp(ring * 1.15, 0.0, 1.0));
+    alpha = clamp(max(shadow, ring * 0.78 * pulse), 0.0, 0.95);
+  }
+
+  if (alpha < 0.01) discard;
+  fragColor = vec4(col, alpha);
+}
+`;
+
+// =========================================================================
+// GLSL 300 ES SHADER 2: GPU-INSTANCED HD-2.5D PBR ACTORS (48-LIGHT LIT!)
+// =========================================================================
+
+const ACTOR_VS = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aCorner;      // x in [0..1] left->right, y in [0..1] top->bottom
+layout(location = 1) in vec4 aPosQuadW;    // xyz = foot anchor worldPos, w = quadWidthWorld
+layout(location = 2) in vec4 aQuadHAnchor; // x = quadHeightWorld, y = footU, z = footV, w = fogAmount
+layout(location = 3) in vec4 aCombatFx;    // x = hitFlash, y = cryoFreeze, z = burnEmber, w = poisonToxic
+layout(location = 4) in vec4 aAuraMeta;    // x = bossAura, y = eliteOrWard, z = alphaMul, w = seed
+
+uniform mat4 uViewProj;
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
+
+out vec2 vUv;
+out vec3 vWorldPos;
+out float vFog;
+out vec4 vFx;
+out vec4 vAura;
+
+void main() {
+  float qw = aPosQuadW.w;
+  float qh = aQuadHAnchor.x;
+  float footU = aQuadHAnchor.y;
+  float footV = aQuadHAnchor.z;
+
+  // uv.x = 0 left .. 1 right; uv.y = 0 top .. 1 bottom (matches textures-pbr.js UNPACK_FLIP_Y=false!)
+  vUv = aCorner;
+  float localRight = (aCorner.x - footU) * qw;
+  float localUp = (footV - aCorner.y) * qh;
+
+  vec3 worldPos = aPosQuadW.xyz + uCamRight * localRight + uCamUp * localUp;
+  vWorldPos = worldPos;
+  vFog = aQuadHAnchor.w;
+  vFx = aCombatFx;
+  vAura = aAuraMeta;
+
+  gl_Position = uViewProj * vec4(worldPos, 1.0);
+}
+`;
+
+const ACTOR_FS = `#version 300 es
+precision highp float;
+
+uniform sampler2D uAlbedoTex;
+uniform sampler2D uNormalTex;
+uniform sampler2D uEmissiveTex;
+
+uniform vec3 uCamPos;
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
+uniform vec3 uCamForward;
+uniform float uTime;
+
+uniform vec3 uSkyHorizon;
+uniform vec3 uFogColor;
+uniform vec3 uKeyLight;
+uniform vec3 uRimColor;
+uniform vec3 uRoadTint;
+
+uniform int uLightCount;
+uniform vec4 uLightPosRad[${MAX_DYNAMIC_LIGHTS}];
+uniform vec4 uLightColInt[${MAX_DYNAMIC_LIGHTS}];
+
+in vec2 vUv;
+in vec3 vWorldPos;
+in float vFog;
+in vec4 vFx;
+in vec4 vAura;
+
+out vec4 fragColor;
+
+void main() {
+  vec4 albedoSample = texture(uAlbedoTex, vUv);
+  float alpha = albedoSample.a * vAura.z;
+  if (alpha < 0.16) discard;
+
+  vec3 albedo = pow(max(albedoSample.rgb, vec3(0.001)), vec3(2.2));
+  vec3 nLocal = texture(uNormalTex, vUv).xyz * 2.0 - 1.0;
+  float nLen = length(nLocal);
+  nLocal = nLen > 0.01 ? (nLocal / nLen) : vec3(0.0, 0.0, 1.0);
+  vec3 emissiveTex = pow(max(texture(uEmissiveTex, vUv).rgb, vec3(0.0)), vec3(2.2));
+
+  // Transform OpenGL billboard tangent normal (+X right, +Y up, +Z toward camera) to world space
+  vec3 N = normalize(uCamRight * nLocal.x + uCamUp * nLocal.y - uCamForward * nLocal.z);
+  vec3 V = normalize(uCamPos - vWorldPos);
+  float NdotV = clamp(dot(N, V), 0.0, 1.0);
+  float rimFactor = pow(clamp(1.0 - NdotV, 0.0, 1.0), 3.15);
+
+  // 1. Crisp Biome Ambient + Key Light + Tight Cyberpunk Rim (preserves rich dark armor & sprite color!)
+  vec3 hemi = mix(uRoadTint * 0.30 + vec3(0.06), uSkyHorizon * 0.36 + vec3(0.18), N.y * 0.5 + 0.5);
+  vec3 keyDir = normalize(vec3(0.24, 0.72, 0.65));
+  float keyDiff = max(dot(N, keyDir), 0.0);
+  vec3 keyH = normalize(keyDir + V);
+  float keySpec = pow(max(dot(N, keyH), 0.0), 30.0) * 0.14;
+
+  vec3 lit = albedo * (hemi + vec3(0.26) + uKeyLight * keyDiff * 0.54) + (0.35 + 0.65 * albedo) * uKeyLight * keySpec;
+  // Tight silhouette Cyberpunk rim light (no chalky wash across torso/face!)
+  lit += uRimColor * (rimFactor * 0.30);
+
+  // 2. Real-Time Dynamic Point Lights Loop with Hyperbolic Soft-Clamp (zero whiteout on Hero/Boss!)
+  vec3 dynAccum = vec3(0.0);
+  vec3 specTint = mix(vec3(0.38), albedo * 1.15, 0.65);
+  for (int i = 0; i < ${MAX_DYNAMIC_LIGHTS}; i++) {
+    if (i >= uLightCount) break;
+    vec4 pr = uLightPosRad[i];
+    vec3 toL = pr.xyz - vWorldPos;
+    float d2 = dot(toL, toL);
+    float rad = pr.w;
+    float r2 = rad * rad;
+    if (d2 >= r2) continue;
+
+    float invD = inversesqrt(max(d2, 1.0));
+    vec3 L = toL * invD;
+    float ndl = clamp((dot(N, L) + 0.22) / 1.22, 0.0, 1.0);
+    if (ndl <= 0.001) continue;
+
+    float q = clamp(1.0 - d2 / r2, 0.0, 1.0);
+    float atten = (q * q) / (1.0 + d2 * 0.000055);
+    vec4 ci = uLightColInt[i];
+    vec3 radCol = ci.rgb * (ci.a * atten);
+
+    vec3 H = normalize(L + V);
+    float spec = pow(max(dot(N, H), 0.0), 32.0) * 0.14;
+    float dynRim = rimFactor * max(dot(normalize(vec3(L.x, L.y, 0.0) + vec3(0.0001)), normalize(vec3(N.x, N.y, 0.0) + vec3(0.0001))), 0.0) * 0.18;
+    dynAccum += (albedo * ndl * 0.68 + specTint * spec + specTint * dynRim) * radCol;
+  }
+  // Hyperbolic tone compression keeps Hero armor & Boss silhouettes vivid under stacked explosions!
+  lit += dynAccum / (vec3(1.0) + dynAccum * 0.68);
+
+  // 3. Emissive Map (glowing zombie eyes, boss cores, Hero cyan visor & elemental coils)
+  lit += emissiveTex * 1.35;
+
+  // 4. Shader-Driven Combat FX
+  float hitFlash = vFx.x;
+  float cryo = vFx.y;
+  float burn = vFx.z;
+  float poison = vFx.w;
+
+  // Cryo Frozen / Slowed Crystalline Ice Sheen
+  if (cryo > 0.01) {
+    float facet = 0.7 + 0.3 * sin(vUv.x * 28.0 + vUv.y * 22.0 + uTime * 3.0);
+    vec3 iceTint = vec3(0.24, 0.85, 1.22);
+    lit = mix(lit, lit * vec3(0.55, 0.88, 1.12) + iceTint * (0.20 + rimFactor * 0.85 * facet), cryo * 0.78);
+  }
+
+  // Burn Ember Flickering Rim Glow
+  if (burn > 0.01) {
+    float lick = 0.6 + 0.4 * sin(vUv.y * 18.0 + uTime * 16.0 + vAura.w * 7.0);
+    lit += vec3(1.45, 0.34, 0.06) * (rimFactor * 1.05 + 0.10) * lick * burn;
+  }
+
+  // Poison / Vulnerable / Paralyze Toxic Bio-Rim
+  if (poison > 0.01) {
+    float pulse = 0.72 + 0.28 * sin(uTime * 9.0 + vAura.w * 5.0);
+    lit += vec3(0.42, 1.30, 0.18) * (rimFactor * 0.88 + 0.08) * pulse * poison;
+  }
+
+  // Boss / Elite / Ward Shield Aura Pulse
+  float bossAura = vAura.x;
+  float eliteWard = vAura.y;
+  if (bossAura > 0.01) {
+    float bp = 0.72 + 0.28 * sin(uTime * 7.5);
+    lit += vec3(1.35, 0.12, 0.26) * (rimFactor * 0.88 * bp * bossAura);
+  }
+  if (eliteWard > 0.01) {
+    if (eliteWard > 1.2) {
+      float shieldHex = 0.75 + 0.25 * sin(vUv.x * 24.0 + vUv.y * 24.0 - uTime * 8.0);
+      lit += vec3(0.22, 1.15, 1.55) * (rimFactor * 1.05 + 0.12) * shieldHex;
+    } else {
+      float ep = 0.75 + 0.25 * sin(uTime * 6.0 + vAura.w * 4.0);
+      lit += vec3(1.28, 0.86, 0.18) * (rimFactor * 0.75 * ep * eliteWard);
+    }
+  }
+
+  // Crisp Anatomy-Preserving Hit-Flash (never washes out Boss into solid white under rapid fire!)
+  if (hitFlash > 0.01) {
+    float hf = clamp(hitFlash, 0.0, 1.0);
+    lit += (albedo * 0.65 + vec3(0.36, 0.26, 0.18) * (0.28 + rimFactor * 0.95)) * (hf * 0.82);
+  }
+
+  // 5. Aerial Perspective Horizon Mist (keeps glowing eyes piercing through fog!)
+  float fogAmt = clamp(vFog * 0.62, 0.0, 0.72);
+  lit = mix(lit, uFogColor * 0.95 + emissiveTex * 1.6, fogAmt);
+
+  fragColor = vec4(max(lit, vec3(0.0)), clamp(alpha, 0.0, 1.0));
+}
+`;
+
+// =========================================================================
+// ACTORS 3D RENDERER FACTORY
+// =========================================================================
+
+function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
+  if (!gl) return null;
+
+  const shadowProg = createShaderProgram(gl, SHADOW_VS, SHADOW_FS, 'actors:shadows');
+  const actorProg = createShaderProgram(gl, ACTOR_VS, ACTOR_FS, 'actors:pbr-instanced');
+  if (!shadowProg || !actorProg) {
+    shadowProg?.dispose();
+    actorProg?.dispose();
+    return null;
+  }
+
+  // Shadow centered unit quad [-0.5..+0.5]
+  const shadowQuad = new Float32Array([
+    -0.5, -0.5,  0.5, -0.5,  0.5,  0.5,
+    -0.5, -0.5,  0.5,  0.5, -0.5,  0.5,
+  ]);
+  const shadowVao = gl.createVertexArray();
+  const shadowQuadVbo = createBuffer(gl, shadowQuad, gl.ARRAY_BUFFER, gl.STATIC_DRAW);
+  const shadowInstData = new Float32Array(MAX_ACTORS * SHADOW_INSTANCE_FLOATS);
+  const shadowInstVbo = createBuffer(gl, shadowInstData, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+
+  gl.bindVertexArray(shadowVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, shadowQuadVbo);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, shadowInstVbo);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, SHADOW_INSTANCE_FLOATS * 4, 0);
+  gl.vertexAttribDivisor(1, 1);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, SHADOW_INSTANCE_FLOATS * 4, 16);
+  gl.vertexAttribDivisor(2, 1);
+  gl.bindVertexArray(null);
+
+  // Actor UV unit quad [0..1] x [0..1]
+  const actorQuad = new Float32Array([
+    0, 0,  1, 0,  1, 1,
+    0, 0,  1, 1,  0, 1,
+  ]);
+  const actorVao = gl.createVertexArray();
+  const actorQuadVbo = createBuffer(gl, actorQuad, gl.ARRAY_BUFFER, gl.STATIC_DRAW);
+  const actorInstData = new Float32Array(MAX_ACTORS * ACTOR_INSTANCE_FLOATS);
+  const actorInstVbo = createBuffer(gl, actorInstData, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+
+  gl.bindVertexArray(actorVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, actorQuadVbo);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, actorInstVbo);
+  const strideBytes = ACTOR_INSTANCE_FLOATS * 4;
+  for (let loc = 1; loc <= 4; loc += 1) {
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, strideBytes, (loc - 1) * 16);
+    gl.vertexAttribDivisor(loc, 1);
+  }
+  gl.bindVertexArray(null);
+
+  const heroAnchorOut = new Float32Array(3);
+  const heroMuzzleOut = new Float32Array(3);
+  let lastActorCount = 0;
+  let disposed = false;
+
+  function bindCommonActorUniforms(cam, time, lighting, lightPack) {
+    const skyHor = hexToLinear(lighting.skyHorizon, [0.16, 0.04, 0.08]);
+    const fogCol = hexToLinear(lighting.fogColor, [0.08, 0.04, 0.08]);
+    const keyCol = hexToLinear(lighting.keyLight, [1.0, 0.56, 0.16]);
+    const rimCol = hexToLinear(lighting.rimColor, [0.08, 0.88, 1.0]);
+    const roadCol = hexToLinear(lighting.roadTint, [0.02, 0.03, 0.05]);
+
+    actorProg.use();
+    gl.uniformMatrix4fv(actorProg.uniform('uViewProj'), false, cam.viewProj);
+    gl.uniform3fv(actorProg.uniform('uCamPos'), cam.eye);
+    gl.uniform3fv(actorProg.uniform('uCamRight'), cam.right);
+    gl.uniform3fv(actorProg.uniform('uCamUp'), cam.up);
+    gl.uniform3fv(actorProg.uniform('uCamForward'), cam.forward);
+    gl.uniform1f(actorProg.uniform('uTime'), time);
+    gl.uniform3fv(actorProg.uniform('uSkyHorizon'), skyHor);
+    gl.uniform3fv(actorProg.uniform('uFogColor'), fogCol);
+    gl.uniform3fv(actorProg.uniform('uKeyLight'), keyCol);
+    gl.uniform3fv(actorProg.uniform('uRimColor'), rimCol);
+    gl.uniform3fv(actorProg.uniform('uRoadTint'), roadCol);
+
+    gl.uniform1i(actorProg.uniform('uLightCount'), lightPack?.count || 0);
+    if (lightPack) {
+      gl.uniform4fv(actorProg.uniform('uLightPosRad[0]'), lightPack.posRad);
+      gl.uniform4fv(actorProg.uniform('uLightColInt[0]'), lightPack.colInt);
+    }
+
+    gl.uniform1i(actorProg.uniform('uAlbedoTex'), 0);
+    gl.uniform1i(actorProg.uniform('uNormalTex'), 1);
+    gl.uniform1i(actorProg.uniform('uEmissiveTex'), 2);
+  }
+
+  function drawInstancedBatch(sprite, count) {
+    if (!sprite || count <= 0) return 0;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, sprite.albedoTex);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, sprite.normalTex);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, sprite.emissiveTex);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, actorInstVbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, actorInstData.subarray(0, count * ACTOR_INSTANCE_FLOATS));
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
+    return 1;
+  }
+
+  function pushActorInstance(
+    idx, wx, wy, wz, qw, qh, footU, footV, fog,
+    hitFlash, cryo, burn, poison,
+    bossAura, eliteWard, alphaMul, seed
+  ) {
+    const o = idx * ACTOR_INSTANCE_FLOATS;
+    actorInstData[o] = wx;
+    actorInstData[o + 1] = wy;
+    actorInstData[o + 2] = wz;
+    actorInstData[o + 3] = qw;
+    actorInstData[o + 4] = qh;
+    actorInstData[o + 5] = footU;
+    actorInstData[o + 6] = footV;
+    actorInstData[o + 7] = fog;
+    actorInstData[o + 8] = hitFlash;
+    actorInstData[o + 9] = cryo;
+    actorInstData[o + 10] = burn;
+    actorInstData[o + 11] = poison;
+    actorInstData[o + 12] = bossAura;
+    actorInstData[o + 13] = eliteWard;
+    actorInstData[o + 14] = alphaMul;
+    actorInstData[o + 15] = seed;
+  }
+
+  /**
+   * Renders ALL enemy contact shadows (1 instanced draw call) + ALL GPU-instanced
+   * HD-2.5D PBR zombies & bosses (grouped by sprite key, sorted back-to-front).
+   */
+  function renderEnemies(cam, state, time, lightPack, opts = {}) {
+    if (disposed || !cam || !state || !actorAtlasCache) return 0;
+    const enemies = Array.isArray(state.enemies) ? state.enemies : [];
+    const lighting = opts.lighting || getBiomeLighting(state, Boolean(opts.hasBoss));
+    const hitFlashFn = opts.getEnemyFlash;
+    const p = cam.params || deriveBattleCameraParams(cameraCfg);
+
+    const groups = new Map();
+    let shadowCount = 0;
+    let totalLiving = 0;
+
+    for (let i = 0; i < enemies.length && totalLiving < MAX_ACTORS - 12; i += 1) {
+      const e = enemies[i];
+      if (!e || e.dead || !Number.isFinite(e.x) || !Number.isFinite(e.y)) continue;
+
+      const sz = enemySize(e);
+      const air = isAirEnemy(e);
+      const footOffset = finite(e.radius) ?? Math.min(sz.height * 0.38, 16);
+      const footWy = clamp(e.y + footOffset, p.worldMinY, ARENA.fenceY);
+
+      let wz = 0;
+      if (air) {
+        wz = enemyAltitude(e) * 1.15;
+      } else if (e.leapTimer > 0) {
+        wz = Math.sin(clamp(e.leapTimer, 0, 1) * Math.PI) * 20;
+      }
+
+      worldTo3DInto(SCRATCH_GND, e.x, footWy, 0, cameraCfg);
+      worldTo3DInto(SCRATCH_POS, e.x, footWy, wz, cameraCfg);
+
+      const isBoss = Boolean(e.isBoss || e.kind === 'boss' || String(e.kind || '').startsWith('boss_'));
+      const isElite = Boolean(!isBoss && e.isElite);
+
+      // Compute exact camera-space depth & scale
+      const dx = SCRATCH_POS[0] - cam.eye[0];
+      const dy = SCRATCH_POS[1] - cam.eye[1];
+      const dz = SCRATCH_POS[2] - cam.eye[2];
+      const camDepth = Math.max(12, dx * cam.forward[0] + dy * cam.forward[1] + dz * cam.forward[2]);
+      const pxToWorld = camDepth / p.billboardFactor;
+
+      // Match CAMERA_3D scale curve
+      const u = clamp(footWy / p.worldFenceY, 0, 1);
+      const tRaw = u / Math.max(0.05, p.perspRatio - p.perspRatioM1 * u);
+      const actorScale = Math.max(0.26, p.scaleFar + p.scaleSpan * tRaw);
+      const fog = clamp(Math.pow(1 - clamp(tRaw, 0, 1), 1.8), 0, 1);
+
+      // 1. Add contact shadow instance (1 single GPU draw call for all 250+ shadows!)
+      if (!e.burrowed && shadowCount < MAX_ACTORS) {
+        const so = shadowCount * SHADOW_INSTANCE_FLOATS;
+        const shRadX = Math.max(10, sz.width * 0.56);
+        const shRadZ = Math.max(14, sz.width * 0.92);
+        const airDim = air ? 0.52 : 1.0;
+        shadowInstData[so] = SCRATCH_GND[0];
+        shadowInstData[so + 1] = 0.35;
+        shadowInstData[so + 2] = SCRATCH_GND[2];
+        shadowInstData[so + 3] = shRadX * (isBoss ? 1.25 : 1.0);
+        shadowInstData[so + 4] = shRadZ * (isBoss ? 1.25 : 1.0);
+        shadowInstData[so + 5] = 0.68 * airDim * (1 - fog * 0.55);
+        shadowInstData[so + 6] = isBoss ? 2.0 : isElite ? 1.0 : 0.0;
+        shadowInstData[so + 7] = (e.driftPhase || i * 0.7);
+        shadowCount += 1;
+      }
+
+      // 2. Acquire baked 3-channel PBR sprite trio from ActorAtlasCache
+      const sprite = actorAtlasCache.getEnemySprite(e, { time: opts.reduced ? 0 : time, isBoss, isElite });
+      if (!sprite) continue;
+
+      let grp = groups.get(sprite.key);
+      if (!grp) {
+        grp = { sprite, items: [], sumZ: 0 };
+        groups.set(sprite.key, grp);
+      }
+
+      const flash = typeof hitFlashFn === 'function'
+        ? hitFlashFn(e)
+        : (Number.isFinite(e.flashTimer) && e.flashTimer > 0 ? clamp(e.flashTimer * 6, 0, 1) : 0);
+      const freezeV = getEnemyStatusValue(e, 'freeze');
+      const slowV = Math.max(getEnemyStatusValue(e, 'slow'), getEnemyStatusValue(e, 'frostbite'));
+      const cryo = freezeV > 0 ? 1.0 : slowV > 0 ? 0.52 : 0.0;
+      const burn = getEnemyStatusValue(e, 'burn') > 0 ? 1.0 : 0.0;
+      const poison = (getEnemyStatusValue(e, 'poison') > 0 || getEnemyStatusValue(e, 'vulnerable') > 0 || getEnemyStatusValue(e, 'paralyze') > 0) ? 0.9 : 0.0;
+      const hasWard = Number.isFinite(e.wardShield) && e.wardShield > 0;
+      const eliteWard = hasWard ? 1.5 : (isElite ? 1.0 : 0.0);
+      const alphaMul = e.phased === true ? 0.42 : 1.0;
+
+      grp.items.push({
+        wx: SCRATCH_POS[0],
+        wy: SCRATCH_POS[1] + 0.4,
+        wz: SCRATCH_POS[2],
+        qw: sprite.logicalW * actorScale * pxToWorld,
+        qh: sprite.logicalH * actorScale * pxToWorld,
+        fog,
+        flash,
+        cryo,
+        burn,
+        poison,
+        bossAura: isBoss ? 1.0 : 0.0,
+        eliteWard,
+        alphaMul,
+        seed: finite(e.driftPhase) ?? (i * 0.37),
+      });
+      grp.sumZ += SCRATCH_POS[2];
+      totalLiving += 1;
+    }
+
+    lastActorCount = totalLiving;
+    let draws = 0;
+
+    // Draw Pass A: ALL contact shadows + boss/elite ground halos in 1 single instanced draw call!
+    if (shadowCount > 0) {
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.disable(gl.CULL_FACE);
+
+      shadowProg.use();
+      gl.uniformMatrix4fv(shadowProg.uniform('uViewProj'), false, cam.viewProj);
+      gl.uniform1f(shadowProg.uniform('uTime'), time);
+
+      gl.bindVertexArray(shadowVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, shadowInstVbo);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, shadowInstData.subarray(0, shadowCount * SHADOW_INSTANCE_FLOATS));
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, shadowCount);
+      gl.bindVertexArray(null);
+      draws += 1;
+    }
+
+    // Draw Pass B: GPU-Instanced PBR Zombies & Bosses sorted back-to-front by depth!
+    if (groups.size > 0) {
+      const sortedGroups = Array.from(groups.values());
+      sortedGroups.sort((a, b) => (a.sumZ / a.items.length) - (b.sumZ / b.items.length));
+
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.depthMask(true);
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.disable(gl.CULL_FACE);
+
+      bindCommonActorUniforms(cam, time, lighting, lightPack);
+      gl.bindVertexArray(actorVao);
+
+      for (let g = 0; g < sortedGroups.length; g += 1) {
+        const grp = sortedGroups[g];
+        const items = grp.items;
+        // Sort instances within each texture group back-to-front (smaller Z = farther)
+        items.sort((a, b) => a.wz - b.wz);
+        const sprite = grp.sprite;
+        const n = Math.min(items.length, MAX_ACTORS);
+        for (let k = 0; k < n; k += 1) {
+          const it = items[k];
+          pushActorInstance(
+            k, it.wx, it.wy, it.wz, it.qw, it.qh,
+            sprite.footU, sprite.footV, it.fog,
+            it.flash, it.cryo, it.burn, it.poison,
+            it.bossAura, it.eliteWard, it.alphaMul, it.seed
+          );
+        }
+        draws += drawInstancedBatch(sprite, n);
+      }
+
+      gl.bindVertexArray(null);
+    }
+
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE0);
+    return draws;
+  }
+
+  /**
+   * Renders Elevated Rampart Defenders (Turrets + Foreground Hero overlapping parapet!)
+   * after `world3d.renderRampart`, returning exact 3D Hero anchor & rifle muzzle coordinates.
+   */
+  function renderDefenders(cam, state, time, lightPack, opts = {}) {
+    if (disposed || !cam || !state || !actorAtlasCache) {
+      return { draws: 0, heroAnchor3D: heroAnchorOut, muzzle3D: heroMuzzleOut };
+    }
+
+    const lighting = opts.lighting || getBiomeLighting(state, Boolean(opts.hasBoss));
+    const p = cam.params || deriveBattleCameraParams(cameraCfg);
+    const aimAngle = finite(opts.aimAngle) ?? -Math.PI / 2;
+    const recoil = clamp(finite(opts.recoil) ?? 0, 0, 1);
+    const muzzleStr = clamp(finite(opts.muzzleStr) ?? 0, 0, 1);
+    const overdrive = Boolean((state.overdrive?.activeTimer || 0) > 0);
+    const reloading = Boolean((state.gun?.reloadTimer || 0) > 0);
+    const reloadProg = reloading && state.gun?.reloadTime > 0
+      ? clamp(1 - state.gun.reloadTimer / state.gun.reloadTime, 0, 1)
+      : 0;
+    const gunElement = String(state.gun?.element || 'physical').toLowerCase();
+
+    const upgrades = state.upgrades || {};
+    let totalLevels = 0;
+    for (const v of Object.values(upgrades)) {
+      if (Number.isFinite(v)) totalLevels += v;
+    }
+
+    // 1. Exact 3D Hero anchor & rifle muzzle synced with `defenders.js`
+    const heroGeom = computeHero3DAnchors(
+      heroAnchorOut, heroMuzzleOut, state, cam, aimAngle, recoil, reloadProg, cameraCfg
+    );
+
+    let draws = 0;
+
+    // 2. Grounded shadow on elevated Command Deck under Hero & Turrets
+    let shCount = 0;
+    shadowInstData[0] = heroAnchorOut[0];
+    shadowInstData[1] = p.deckElevationY + 0.35;
+    shadowInstData[2] = heroAnchorOut[2];
+    shadowInstData[3] = 28;
+    shadowInstData[4] = 22;
+    shadowInstData[5] = 0.65;
+    shadowInstData[6] = overdrive ? 3.0 : 0.0;
+    shadowInstData[7] = 0;
+    shCount = 1;
+
+    const slots = Array.isArray(state.slots) ? state.slots : [];
+    const turretEntries = [];
+    for (let i = 0; i < slots.length; i += 1) {
+      const slot = slots[i];
+      const unit = slot?.unit;
+      if (!unit) continue;
+      if (unit.kind === 'hero' || unit.type === 'hero') continue;
+      const origin = (Number.isFinite(slot.x) && Number.isFinite(slot.y)) ? slot : slotGeometry(i);
+      worldTo3DInto(SCRATCH_POS, origin.x, origin.y, 0, cameraCfg);
+      const dx = SCRATCH_POS[0] - cam.eye[0];
+      const dy = SCRATCH_POS[1] - cam.eye[1];
+      const dz = SCRATCH_POS[2] - cam.eye[2];
+      const camDepth = Math.max(10, dx * cam.forward[0] + dy * cam.forward[1] + dz * cam.forward[2]);
+      const pxToWorld = camDepth / p.billboardFactor;
+      const sprite = actorAtlasCache.getTurretSprite(unit, { aimAngle: -Math.PI / 2 });
+      if (!sprite) continue;
+      turretEntries.push({
+        sprite,
+        x: SCRATCH_POS[0],
+        y: p.deckElevationY + 0.4,
+        z: SCRATCH_POS[2],
+        qw: sprite.logicalW * p.deckScale * pxToWorld,
+        qh: sprite.logicalH * p.deckScale * pxToWorld,
+        flash: typeof opts.getUnitFlash === 'function' ? opts.getUnitFlash(unit.id) : 0,
+      });
+      if (shCount < MAX_ACTORS) {
+        const so = shCount * SHADOW_INSTANCE_FLOATS;
+        shadowInstData[so] = SCRATCH_POS[0];
+        shadowInstData[so + 1] = p.deckElevationY + 0.35;
+        shadowInstData[so + 2] = SCRATCH_POS[2];
+        shadowInstData[so + 3] = 20;
+        shadowInstData[so + 4] = 16;
+        shadowInstData[so + 5] = 0.58;
+        shadowInstData[so + 6] = 0;
+        shadowInstData[so + 7] = i;
+        shCount += 1;
+      }
+    }
+
+    if (shCount > 0) {
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.disable(gl.CULL_FACE);
+
+      shadowProg.use();
+      gl.uniformMatrix4fv(shadowProg.uniform('uViewProj'), false, cam.viewProj);
+      gl.uniform1f(shadowProg.uniform('uTime'), time);
+      gl.bindVertexArray(shadowVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, shadowInstVbo);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, shadowInstData.subarray(0, shCount * SHADOW_INSTANCE_FLOATS));
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, shCount);
+      gl.bindVertexArray(null);
+      draws += 1;
+    }
+
+    // 3. Draw Elevated Rampart Turrets + Foreground Hero (true 3D overlap over parapet & road!)
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.disable(gl.CULL_FACE);
+
+    bindCommonActorUniforms(cam, time, lighting, lightPack);
+    gl.bindVertexArray(actorVao);
+
+    for (let i = 0; i < turretEntries.length; i += 1) {
+      const te = turretEntries[i];
+      pushActorInstance(
+        0, te.x, te.y, te.z, te.qw, te.qh,
+        te.sprite.footU, te.sprite.footV, 0.0,
+        te.flash * 0.45, 0, 0, 0,
+        0, 0, 1.0, i
+      );
+      draws += drawInstancedBatch(te.sprite, 1);
+    }
+
+    const heroSprite = actorAtlasCache.getHeroSprite({
+      element: gunElement,
+      aimAngle,
+      overdrive,
+      reloading,
+      totalLevels,
+    });
+    if (heroSprite) {
+      const recoilKickWorld = recoil * 2.2 * heroGeom.pxToWorld;
+      const hx = heroAnchorOut[0] - Math.cos(aimAngle) * recoilKickWorld * 0.4;
+      const hy = heroAnchorOut[1] + 0.5;
+      const hz = heroAnchorOut[2] + recoilKickWorld * 0.5;
+      pushActorInstance(
+        0, hx, hy, hz,
+        heroSprite.logicalW * heroGeom.heroScale * heroGeom.pxToWorld,
+        heroSprite.logicalH * heroGeom.heroScale * heroGeom.pxToWorld,
+        heroSprite.footU, heroSprite.footV, 0.0,
+        0.0, 0, 0, 0,
+        0, 0.0, 1.0, 0
+      );
+      draws += drawInstancedBatch(heroSprite, 1);
+      lastActorCount += 1 + turretEntries.length;
+    }
+
+    gl.bindVertexArray(null);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE0);
+
+    return { draws, heroAnchor3D: heroAnchorOut, muzzle3D: heroMuzzleOut };
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    shadowProg.dispose();
+    actorProg.dispose();
+    gl.deleteVertexArray(shadowVao);
+    gl.deleteBuffer(shadowQuadVbo);
+    gl.deleteBuffer(shadowInstVbo);
+    gl.deleteVertexArray(actorVao);
+    gl.deleteBuffer(actorQuadVbo);
+    gl.deleteBuffer(actorInstVbo);
+  }
+
+  return {
+    renderEnemies,
+    renderDefenders,
+    getActorCount: () => lastActorCount,
+    dispose,
+  };
+}
+
+};
+__ff_factories["src/render/gl/context.js"] = function(__ff_exports, __ff_load) {
+"use strict";
+__ff_exports["getGLCaps"] = getGLCaps;
+__ff_exports["createGLContext"] = createGLContext;
+__ff_exports["compileShader"] = compileShader;
+__ff_exports["compileProgram"] = compileProgram;
+__ff_exports["createShaderProgram"] = createShaderProgram;
+__ff_exports["createFullscreenVao"] = createFullscreenVao;
+__ff_exports["createBuffer"] = createBuffer;
+__ff_exports["uploadTexture2D"] = uploadTexture2D;
+__ff_exports["createRenderTarget"] = createRenderTarget;
+__ff_exports["recordFrameTime"] = recordFrameTime;
+__ff_exports["resetAdaptiveDPR"] = resetAdaptiveDPR;
+__ff_exports["resizeCanvasAdaptive"] = resizeCanvasAdaptive;
+/**
+ * Fencefall — WebGL 2 Hardware Context, Extension Probing, HDR FBO Factory
+ * & Adaptive Retina DPR Scaling (Zero-Dependency Pure ESM).
+ *
+ * Designed for 100% reliability across:
+ * - iOS Safari / WKWebView (Apple Metal via ANGLE WebGL 2)
+ * - Android Chrome / WebView (Vulkan / OpenGL ES 3.0 via ANGLE)
+ * - Desktop Chromium / Firefox / Safari
+ * - Headless SwiftShader & Node.js unit-test environments (returns `null` cleanly)
+ */
+
+const GL_CAPS_CACHE = new WeakMap();
+const ADAPTIVE_DPR_STATE = new WeakMap();
+
+const DEFAULT_CONTEXT_ATTRS = Object.freeze({
+  alpha: false,
+  antialias: false,
+  depth: true,
+  stencil: false,
+  powerPreference: 'high-performance',
+  desynchronized: true,
+  preserveDrawingBuffer: false,
+});
+
+function clampNum(v, lo, hi) {
+  if (!Number.isFinite(v)) return lo;
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function isWebGL2Context(gl) {
+  return Boolean(
+    gl
+    && typeof gl.createProgram === 'function'
+    && typeof gl.createVertexArray === 'function'
+    && typeof gl.texStorage2D === 'function'
+  );
+}
+
+/**
+ * Tests whether a 2x2 FBO with the given internalFormat/format/type actually
+ * passes `FRAMEBUFFER_COMPLETE` on this GPU driver (guards against iOS Safari /
+ * SwiftShader / older mobile drivers that advertise extensions inconsistently).
+ */
+function testRenderableColorFormat(gl, internalFormat, format, type) {
+  let tex = null;
+  let fbo = null;
+  const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  const prevTex = gl.getParameter(gl.TEXTURE_BINDING_2D);
+  try {
+    tex = gl.createTexture();
+    fbo = gl.createFramebuffer();
+    if (!tex || !fbo) return false;
+
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, 2, 2, 0, format, type, null);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    // Drain any GL error emitted during probing so subsequent draws stay clean.
+    while (gl.getError() !== gl.NO_ERROR) { /* drain */ }
+    return status === gl.FRAMEBUFFER_COMPLETE;
+  } catch {
+    return false;
+  } finally {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+    gl.bindTexture(gl.TEXTURE_2D, prevTex);
+    if (fbo) gl.deleteFramebuffer(fbo);
+    if (tex) gl.deleteTexture(tex);
+  }
+}
+
+function safeGetExtension(gl, name) {
+  try {
+    return gl.getExtension(name) || null;
+  } catch {
+    return null;
+  }
+}
+
+function probeGLCapabilities(gl) {
+  const colorBufferFloat = safeGetExtension(gl, 'EXT_color_buffer_float');
+  const colorBufferHalfFloat = safeGetExtension(gl, 'EXT_color_buffer_half_float');
+  const textureFloatLinear = safeGetExtension(gl, 'OES_texture_float_linear');
+  const textureHalfFloatLinear = safeGetExtension(gl, 'OES_texture_half_float_linear');
+  const anisotropic =
+    safeGetExtension(gl, 'EXT_texture_filter_anisotropic')
+    || safeGetExtension(gl, 'WEBKIT_EXT_texture_filter_anisotropic')
+    || safeGetExtension(gl, 'MOZ_EXT_texture_filter_anisotropic');
+  const loseContext = safeGetExtension(gl, 'WEBGL_lose_context');
+
+  const extensions = {
+    colorBufferFloat,
+    colorBufferHalfFloat,
+    textureFloatLinear,
+    textureHalfFloatLinear,
+    anisotropic,
+    loseContext,
+  };
+
+  let hdrSupported = false;
+  if (colorBufferFloat || colorBufferHalfFloat) {
+    hdrSupported = testRenderableColorFormat(gl, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
+  }
+
+  let maxAnisotropy = 1;
+  if (anisotropic && Number.isFinite(anisotropic.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) {
+    try {
+      maxAnisotropy = Math.max(1, Math.min(8, Number(gl.getParameter(anisotropic.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) || 1));
+    } catch {
+      maxAnisotropy = 1;
+    }
+  }
+
+  const maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 2048;
+  const maxRenderbufferSize = Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)) || maxTextureSize;
+  const maxVertexUniformVectors = Number(gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS)) || 256;
+  const maxFragmentUniformVectors = Number(gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS)) || 224;
+  const maxColorAttachments = Number(gl.getParameter(gl.MAX_COLOR_ATTACHMENTS)) || 4;
+
+  let renderer = 'WebGL2';
+  let vendor = 'Unknown';
+  let unmaskedRenderer = '';
+  const debugRendererInfo = safeGetExtension(gl, 'WEBGL_debug_renderer_info');
+  try {
+    renderer = String(gl.getParameter(gl.RENDERER) || 'WebGL2');
+    vendor = String(gl.getParameter(gl.VENDOR) || 'Unknown');
+    if (debugRendererInfo && Number.isFinite(debugRendererInfo.UNMASKED_RENDERER_WEBGL)) {
+      unmaskedRenderer = String(gl.getParameter(debugRendererInfo.UNMASKED_RENDERER_WEBGL) || '');
+    }
+  } catch { /* ignore */ }
+
+  const rendererProbeStr = `${unmaskedRenderer} ${renderer}`;
+  const isSoftwareRenderer = /SwiftShader|llvmpipe|Software|Basic Render/i.test(rendererProbeStr);
+
+  const caps = {
+    hdrSupported,
+    useHalfFloat: hdrSupported,
+    colorInternalFormat: hdrSupported ? gl.RGBA16F : gl.RGBA8,
+    colorFormat: gl.RGBA,
+    colorType: hdrSupported ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,
+    floatLinear: Boolean(textureFloatLinear),
+    // In WebGL 2 core spec, RGBA16F is guaranteed texture-filterable with LINEAR.
+    halfFloatLinear: true,
+    maxAnisotropy,
+    anisotropicExt: anisotropic,
+    maxTextureSize,
+    maxRenderbufferSize,
+    maxVertexUniformVectors,
+    maxFragmentUniformVectors,
+    maxColorAttachments,
+    renderer,
+    unmaskedRenderer,
+    isSoftwareRenderer,
+    vendor,
+  };
+
+  GL_CAPS_CACHE.set(gl, { caps, extensions });
+  return { caps, extensions };
+}
+
+/**
+ * Returns probed WebGL 2 capabilities for `gl` (probing lazily if needed).
+ */
+function getGLCaps(gl) {
+  if (!isWebGL2Context(gl)) return null;
+  const cached = GL_CAPS_CACHE.get(gl);
+  if (cached) return cached.caps;
+  return probeGLCapabilities(gl).caps;
+}
+
+/**
+ * Acquires a hardware-accelerated WebGL 2 rendering context with optimal mobile GPU
+ * flags, HDR renderability probing, and graceful `webglcontextlost`/`restored` hooks.
+ * Returns `null` cleanly if WebGL 2 is unavailable (e.g. headless Node tests or legacy browsers).
+ */
+function createGLContext(canvas, options = {}) {
+  if (!canvas || typeof canvas.getContext !== 'function') return null;
+
+  const attrs = { ...DEFAULT_CONTEXT_ATTRS, ...(options && typeof options === 'object' ? options : null) };
+  let gl = null;
+  try {
+    gl = canvas.getContext('webgl2', attrs);
+  } catch {
+    gl = null;
+  }
+
+  // Some drivers reject `desynchronized: true` — retry once without it before giving up.
+  if (!gl && attrs.desynchronized) {
+    try {
+      gl = canvas.getContext('webgl2', { ...attrs, desynchronized: false });
+    } catch {
+      gl = null;
+    }
+  }
+
+  if (!isWebGL2Context(gl)) return null;
+
+  let probed = probeGLCapabilities(gl);
+  let lost = typeof gl.isContextLost === 'function' ? Boolean(gl.isContextLost()) : false;
+  let disposed = false;
+
+  const lostListeners = new Set();
+  const restoredListeners = new Set();
+
+  const handleContextLost = (event) => {
+    if (event && typeof event.preventDefault === 'function') {
+      event.preventDefault();
+    }
+    lost = true;
+    for (const fn of lostListeners) {
+      try { fn(event); } catch (err) { console.error('[webgl2] onContextLost error:', err); }
+    }
+  };
+
+  const handleContextRestored = (event) => {
+    lost = false;
+    probed = probeGLCapabilities(gl);
+    ctxBundle.caps = probed.caps;
+    ctxBundle.extensions = probed.extensions;
+    ctxBundle.useHalfFloat = probed.caps.useHalfFloat;
+    for (const fn of restoredListeners) {
+      try { fn(gl, probed.caps, event); } catch (err) { console.error('[webgl2] onContextRestored error:', err); }
+    }
+  };
+
+  if (typeof canvas.addEventListener === 'function') {
+    canvas.addEventListener('webglcontextlost', handleContextLost, false);
+    canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
+  }
+
+  // Baseline GL state for clean PBR rendering.
+  gl.disable(gl.DITHER);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+
+  const ctxBundle = {
+    gl,
+    canvas,
+    caps: probed.caps,
+    extensions: probed.extensions,
+    useHalfFloat: probed.caps.useHalfFloat,
+    isLost() {
+      if (disposed) return true;
+      if (typeof gl.isContextLost === 'function' && gl.isContextLost()) return true;
+      return lost;
+    },
+    onContextLost(fn) {
+      if (typeof fn !== 'function') return () => {};
+      lostListeners.add(fn);
+      return () => { lostListeners.delete(fn); };
+    },
+    onContextRestored(fn) {
+      if (typeof fn !== 'function') return () => {};
+      restoredListeners.add(fn);
+      return () => { restoredListeners.delete(fn); };
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      lostListeners.clear();
+      restoredListeners.clear();
+      if (typeof canvas.removeEventListener === 'function') {
+        canvas.removeEventListener('webglcontextlost', handleContextLost, false);
+        canvas.removeEventListener('webglcontextrestored', handleContextRestored, false);
+      }
+      ADAPTIVE_DPR_STATE.delete(canvas);
+    },
+  };
+
+  return ctxBundle;
+}
+
+function formatShaderSourceWithLines(source) {
+  const lines = String(source || '').split('\n');
+  return lines.map((line, idx) => `${String(idx + 1).padStart(3, ' ')} | ${line}`).join('\n');
+}
+
+/**
+ * Compiles a single GLSL 300 es vertex or fragment shader with line-numbered diagnostics.
+ */
+function compileShader(gl, type, source, label = 'shader') {
+  if (!gl || typeof source !== 'string') return null;
+  const shader = gl.createShader(type);
+  if (!shader) return null;
+  gl.shaderSource(shader, source.trimStart());
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(shader) || 'Unknown shader compile error';
+    const stage = type === gl.VERTEX_SHADER ? 'VS' : 'FS';
+    console.error(
+      `[webgl2] ${stage} compile failed (${label}):\n${log}\n---\n${formatShaderSourceWithLines(source.trimStart())}`
+    );
+    gl.deleteShader(shader);
+    return null;
+  }
+  return shader;
+}
+
+/**
+ * Compiles and links a GLSL 300 es shader program.
+ * Returns `WebGLProgram` on success, or `null` cleanly with detailed error logging on failure.
+ */
+function compileProgram(gl, vsSrc, fsSrc, label = 'program') {
+  if (!gl) return null;
+  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc, `${label}:vs`);
+  if (!vs) return null;
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc, `${label}:fs`);
+  if (!fs) {
+    gl.deleteShader(vs);
+    return null;
+  }
+
+  const program = gl.createProgram();
+  if (!program) {
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return null;
+  }
+
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+
+  // Shaders can be detached & flagged for deletion immediately after linking.
+  gl.detachShader(program, vs);
+  gl.detachShader(program, fs);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const log = gl.getProgramInfoLog(program) || 'Unknown program link error';
+    console.error(`[webgl2] Program link failed (${label}):\n${log}`);
+    gl.deleteProgram(program);
+    return null;
+  }
+  return program;
+}
+
+/**
+ * Compiles a program and wraps it with lazy-cached uniform/attribute lookup helpers.
+ */
+function createShaderProgram(gl, vsSrc, fsSrc, label = 'program') {
+  const program = compileProgram(gl, vsSrc, fsSrc, label);
+  if (!program) return null;
+  const uniformCache = new Map();
+  const attribCache = new Map();
+  let disposed = false;
+
+  return {
+    program,
+    label,
+    uniform(name) {
+      if (disposed) return null;
+      if (uniformCache.has(name)) return uniformCache.get(name);
+      const loc = gl.getUniformLocation(program, name);
+      uniformCache.set(name, loc);
+      return loc;
+    },
+    attrib(name) {
+      if (disposed) return -1;
+      if (attribCache.has(name)) return attribCache.get(name);
+      const loc = gl.getAttribLocation(program, name);
+      attribCache.set(name, loc);
+      return loc;
+    },
+    use() {
+      if (!disposed) gl.useProgram(program);
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      uniformCache.clear();
+      attribCache.clear();
+      gl.deleteProgram(program);
+    },
+  };
+}
+
+/**
+ * Creates a single oversized fullscreen triangle VAO covering NDC [-1..1] with zero
+ * diagonal overdraw seam. Binds a tiny static vec2 VBO at location 0 (`aPos`) so
+ * every mobile/ANGLE/SwiftShader WebGL 2 driver executes cleanly without warnings,
+ * while also remaining 100% compatible with `gl_VertexID` fullscreen shaders.
+ */
+function createFullscreenVao(gl) {
+  if (!gl) return null;
+  const vao = gl.createVertexArray();
+  const vbo = gl.createBuffer();
+  if (!vao || !vbo) {
+    if (vao) gl.deleteVertexArray(vao);
+    if (vbo) gl.deleteBuffer(vbo);
+    return null;
+  }
+
+  const verts = new Float32Array([-1, -1, 3, -1, -1, 3]);
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindVertexArray(null);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+
+  let disposed = false;
+
+  return {
+    vao,
+    vbo,
+    vertexCount: 3,
+    draw(glOverride = gl) {
+      if (disposed || !glOverride) return;
+      glOverride.bindVertexArray(vao);
+      glOverride.drawArrays(glOverride.TRIANGLES, 0, 3);
+      glOverride.bindVertexArray(null);
+    },
+    dispose(glOverride = gl) {
+      if (disposed) return;
+      disposed = true;
+      const g = glOverride || gl;
+      if (g) {
+        g.deleteVertexArray(vao);
+        g.deleteBuffer(vbo);
+      }
+    },
+  };
+}
+
+/**
+ * Helper for creating and uploading a WebGL buffer from a TypedArray.
+ */
+function createBuffer(gl, data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) {
+  if (!gl) return null;
+  const buf = gl.createBuffer();
+  if (!buf) return null;
+  gl.bindBuffer(target, buf);
+  gl.bufferData(target, data, usage);
+  gl.bindBuffer(target, null);
+  return buf;
+}
+
+/**
+ * Uploads an HTMLCanvasElement, OffscreenCanvas, ImageData, or TypedArray into a WebGL2 TEXTURE_2D,
+ * with optional mipmap generation and anisotropic filtering.
+ */
+function uploadTexture2D(gl, source, opts = {}) {
+  if (!gl || !source) return null;
+  const caps = getGLCaps(gl);
+  const tex = gl.createTexture();
+  if (!tex) return null;
+
+  const internalFormat = opts.internalFormat ?? gl.RGBA8;
+  const format = opts.format ?? gl.RGBA;
+  const type = opts.type ?? gl.UNSIGNED_BYTE;
+  const wrapS = opts.wrapS ?? opts.wrap ?? gl.REPEAT;
+  const wrapT = opts.wrapT ?? opts.wrap ?? gl.REPEAT;
+  const generateMipmaps = opts.mipmap !== false;
+  const minFilter = opts.minFilter ?? (generateMipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+  const magFilter = opts.magFilter ?? gl.LINEAR;
+  const flipY = Boolean(opts.flipY);
+
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flipY ? 1 : 0);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, opts.premultiplyAlpha ? 1 : 0);
+
+  if (ArrayBuffer.isView(source)) {
+    const w = Math.max(1, Math.round(opts.width || 1));
+    const h = Math.max(1, Math.round(opts.height || 1));
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, w, h, 0, format, type, source);
+  } else {
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, format, type, source);
+  }
+
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, minFilter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, magFilter);
+
+  if (generateMipmaps) {
+    gl.generateMipmap(gl.TEXTURE_2D);
+  }
+
+  if (opts.anisotropy !== false && caps?.anisotropicExt && caps.maxAnisotropy > 1) {
+    const req = Number.isFinite(opts.anisotropy) ? opts.anisotropy : 4;
+    const level = clampNum(req, 1, caps.maxAnisotropy);
+    gl.texParameterf(gl.TEXTURE_2D, caps.anisotropicExt.TEXTURE_MAX_ANISOTROPY_EXT, level);
+  }
+
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return tex;
+}
+
+/**
+ * Creates a WebGL 2 framebuffer render target with a color texture and optional depth buffer.
+ * Automatically prefers `RGBA16F` when `opts.hdr` / `opts.halfFloat` is requested and supported,
+ * and seamlessly falls back to `RGBA8` if `RGBA16F` is unsupported or fails completeness.
+ */
+function createRenderTarget(gl, width, height, opts = {}) {
+  if (!gl) return null;
+  const caps = getGLCaps(gl);
+  const maxDim = Math.min(caps?.maxTextureSize || 2048, caps?.maxRenderbufferSize || 2048);
+
+  const wantHdr = Boolean(opts.hdr || opts.halfFloat);
+  const wantDepth = Boolean(opts.depth);
+  const wantDepthTex = Boolean(opts.depthTexture);
+  const filter = opts.filter ?? gl.LINEAR;
+  const wrap = opts.wrap ?? gl.CLAMP_TO_EDGE;
+
+  let curW = clampNum(Math.round(width || 1), 1, maxDim);
+  let curH = clampNum(Math.round(height || 1), 1, maxDim);
+  let useHalfFloat = Boolean(wantHdr && caps?.hdrSupported);
+  let internalFormat = useHalfFloat ? gl.RGBA16F : gl.RGBA8;
+  let format = gl.RGBA;
+  let type = useHalfFloat ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+
+  const fbo = gl.createFramebuffer();
+  const texture = gl.createTexture();
+  if (!fbo || !texture) {
+    if (fbo) gl.deleteFramebuffer(fbo);
+    if (texture) gl.deleteTexture(texture);
+    return null;
+  }
+
+  let depthBuffer = null;
+  let depthTex = null;
+  let disposed = false;
+
+  function allocate(w, h) {
+    const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+    const prevTex = gl.getParameter(gl.TEXTURE_BINDING_2D);
+    const prevRb = gl.getParameter(gl.RENDERBUFFER_BINDING);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+
+    // Color attachment
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, w, h, 0, format, type, null);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+
+    // Optional depth attachment
+    if (wantDepthTex) {
+      if (!depthTex) depthTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, depthTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depthTex, 0);
+    } else if (wantDepth) {
+      if (!depthBuffer) depthBuffer = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depthBuffer);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depthBuffer);
+    }
+
+    let status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+
+    // Safety fallback: if RGBA16F fails completeness at runtime, cleanly downgrade to RGBA8.
+    if (status !== gl.FRAMEBUFFER_COMPLETE && useHalfFloat) {
+      useHalfFloat = false;
+      internalFormat = gl.RGBA8;
+      type = gl.UNSIGNED_BYTE;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, w, h, 0, format, type, null);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    }
+
+    // Secondary depth fallback: DEPTH_COMPONENT16 if DEPTH_COMPONENT24 failed.
+    if (status !== gl.FRAMEBUFFER_COMPLETE && wantDepth && depthBuffer) {
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depthBuffer);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
+      status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+    gl.bindTexture(gl.TEXTURE_2D, prevTex);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, prevRb);
+
+    if (status !== gl.FRAMEBUFFER_COMPLETE) {
+      console.error(`[webgl2] RenderTarget incomplete (status=0x${status.toString(16)}, ${w}x${h})`);
+      return false;
+    }
+    return true;
+  }
+
+  if (!allocate(curW, curH)) {
+    gl.deleteFramebuffer(fbo);
+    gl.deleteTexture(texture);
+    if (depthBuffer) gl.deleteRenderbuffer(depthBuffer);
+    if (depthTex) gl.deleteTexture(depthTex);
+    return null;
+  }
+
+  const target = {
+    fbo,
+    texture,
+    colorTex: texture,
+    depthBuffer,
+    depthTex,
+    width: curW,
+    height: curH,
+    isHalfFloat: useHalfFloat,
+    internalFormat,
+    bind(glOverride = gl) {
+      if (disposed || !glOverride) return;
+      glOverride.bindFramebuffer(glOverride.FRAMEBUFFER, fbo);
+      glOverride.viewport(0, 0, target.width, target.height);
+    },
+    resize(newW, newH) {
+      if (disposed) return false;
+      const nw = clampNum(Math.round(newW || 1), 1, maxDim);
+      const nh = clampNum(Math.round(newH || 1), 1, maxDim);
+      if (nw === target.width && nh === target.height) return false;
+      curW = nw;
+      curH = nh;
+      const ok = allocate(nw, nh);
+      if (ok) {
+        target.width = curW;
+        target.height = curH;
+        target.isHalfFloat = useHalfFloat;
+        target.internalFormat = internalFormat;
+        target.depthBuffer = depthBuffer;
+        target.depthTex = depthTex;
+      }
+      return ok;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(texture);
+      if (depthBuffer) gl.deleteRenderbuffer(depthBuffer);
+      if (depthTex) gl.deleteTexture(depthTex);
+    },
+  };
+
+  return target;
+}
+
+// =========================================================================
+// ADAPTIVE RETINA DPR SCALING (SHARP UP TO 2.5x, SMOOTH AUTO-DOWNSCALE)
+// =========================================================================
+
+function getAdaptiveState(canvas) {
+  let st = ADAPTIVE_DPR_STATE.get(canvas);
+  if (!st) {
+    st = {
+      scale: 1.0,
+      emaFrameMs: 16.0,
+      framesSinceAdjust: 0,
+      sampleCount: 0,
+    };
+    ADAPTIVE_DPR_STATE.set(canvas, st);
+  }
+  return st;
+}
+
+/**
+ * Feeds frame render duration (ms) into the canvas's adaptive DPR controller.
+ * Drops resolution scale gracefully ONLY if smoothed frame time exceeds 22ms,
+ * and smoothly restores toward full Retina DPR when frame time stays below 13ms.
+ */
+function recordFrameTime(canvas, frameMs) {
+  if (!canvas || !Number.isFinite(frameMs) || frameMs <= 0) return 1.0;
+  // Ignore tab-backgrounding or debugger pause spikes (> 1200ms), while still downscaling genuinely slow GPUs.
+  if (frameMs > 1200) return getAdaptiveState(canvas).scale;
+
+  const st = getAdaptiveState(canvas);
+  st.sampleCount += 1;
+  st.framesSinceAdjust += 1;
+  const alpha = st.sampleCount < 10 ? 0.25 : 0.08;
+  st.emaFrameMs += (frameMs - st.emaFrameMs) * alpha;
+
+  // Cooldown prevents FBO thrashing during brief transient explosions.
+  if (st.framesSinceAdjust >= 36) {
+    if (st.emaFrameMs > 22.0 && st.scale > 0.62) {
+      st.scale = Math.max(0.62, +(st.scale - 0.12).toFixed(3));
+      st.framesSinceAdjust = 0;
+    } else if (st.emaFrameMs < 13.0 && st.scale < 1.0) {
+      st.scale = Math.min(1.0, +(st.scale + 0.08).toFixed(3));
+      st.framesSinceAdjust = 0;
+    }
+  }
+  return st.scale;
+}
+
+/**
+ * Resets adaptive DPR scale for `canvas` back to 1.0 (full crisp Retina).
+ */
+function resetAdaptiveDPR(canvas) {
+  if (!canvas) return;
+  ADAPTIVE_DPR_STATE.set(canvas, {
+    scale: 1.0,
+    emaFrameMs: 16.0,
+    framesSinceAdjust: 0,
+    sampleCount: 0,
+  });
+}
+
+/**
+ * Resizes the WebGL 2 canvas backing store with sharp Retina DPR up to
+ * `Math.min(window.devicePixelRatio || 1, dprCap)` (default cap `2.5`) on real hardware GPUs,
+ * automatically capping software rasterizers (SwiftShader/llvmpipe) to `1.0` DPR to prevent
+ * GPU watchdog context loss, with smooth dynamic DPR scaling based on recent frame times.
+ *
+ * Only mutates `canvas.width`/`canvas.height` when dimensions actually change
+ * (preserving GPU swapchain without spurious backbuffer clears).
+ */
+function resizeCanvasAdaptive(gl, canvas, cssW, cssH, dprCap = 2.5, opts = {}) {
+  if (!canvas) {
+    return { width: 1, height: 1, cssWidth: 1, cssHeight: 1, dpr: 1, nativeDpr: 1, scale: 1, resized: false, emaFrameMs: 16 };
+  }
+
+  const caps = gl ? getGLCaps(gl) : null;
+  const rawCap = Number.isFinite(dprCap) && dprCap > 0 ? dprCap : 2.5;
+  const cap = caps?.isSoftwareRenderer ? Math.min(rawCap, 1.0) : rawCap;
+  const rawDpr = typeof globalThis.window !== 'undefined' && Number.isFinite(globalThis.window.devicePixelRatio)
+    ? globalThis.window.devicePixelRatio
+    : (Number.isFinite(globalThis.devicePixelRatio) ? globalThis.devicePixelRatio : 1);
+  const nativeDpr = Math.min(Math.max(1, rawDpr), cap);
+
+  if (opts && Number.isFinite(opts.frameMs)) {
+    recordFrameTime(canvas, opts.frameMs);
+  }
+
+  const st = getAdaptiveState(canvas);
+  const adaptiveEnabled = opts?.adaptive !== false;
+  const scale = adaptiveEnabled ? st.scale : 1.0;
+  const minDpr = nativeDpr > 1.25 ? Math.max(1.0, nativeDpr * 0.62) : 0.75;
+  const dpr = clampNum(nativeDpr * scale, minDpr, nativeDpr);
+
+  const safeCssW = Math.max(1, Number.isFinite(cssW) && cssW > 0 ? cssW : (canvas.clientWidth || 360));
+  const safeCssH = Math.max(1, Number.isFinite(cssH) && cssH > 0 ? cssH : (canvas.clientHeight || 640));
+
+  const maxDim = Math.min(caps?.maxRenderbufferSize || 4096, caps?.maxTextureSize || 4096);
+
+  const targetW = clampNum(Math.round(safeCssW * dpr), 1, maxDim);
+  const targetH = clampNum(Math.round(safeCssH * dpr), 1, maxDim);
+
+  let resized = false;
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+    resized = true;
+  }
+
+  if (gl && typeof gl.viewport === 'function') {
+    gl.viewport(0, 0, targetW, targetH);
+  }
+
+  return {
+    width: targetW,
+    height: targetH,
+    cssWidth: safeCssW,
+    cssHeight: safeCssH,
+    dpr,
+    nativeDpr,
+    scale,
+    resized,
+    emaFrameMs: st.emaFrameMs,
+  };
+}
+
+};
+__ff_factories["src/render/gl/index.js"] = function(__ff_exports, __ff_load) {
+"use strict";
+__ff_exports["createWebGL2BattleRenderer"] = createWebGL2BattleRenderer;
+const __ff_m0 = __ff_load("src/shared.js");
+const __ff_m1 = __ff_load("src/render/camera3d.js");
+const __ff_m2 = __ff_load("src/render/enemies.js");
+const __ff_m3 = __ff_load("src/render/defenders.js");
+const __ff_m4 = __ff_load("src/data/towers.js");
+const __ff_m5 = __ff_load("src/render/gl/context.js");
+const __ff_m6 = __ff_load("src/render/gl/math3d.js");
+const __ff_m7 = __ff_load("src/render/gl/textures-pbr.js");
+const __ff_m8 = __ff_load("src/render/gl/postprocess.js");
+const __ff_m9 = __ff_load("src/render/gl/world3d.js");
+const __ff_m10 = __ff_load("src/render/gl/actors3d.js");
+const __ff_m11 = __ff_load("src/render/gl/vfx3d.js");
+const ARENA = __ff_m0["ARENA"];
+const HERO_POS = __ff_m0["HERO_POS"];
+const clamp = __ff_m0["clamp"];
+const formatCompactNumber = __ff_m0["formatCompactNumber"];
+const hitSlotAt = __ff_m0["hitSlot"];
+const slotGeometry = __ff_m0["slotGeometry"];
+const CAMERA_3D = __ff_m1["CAMERA_3D"];
+const projectPoint = __ff_m1["projectPoint"];
+const unprojectScreen = __ff_m1["unprojectScreen"];
+const getBiomeLighting = __ff_m1["getBiomeLighting"];
+const rgba = __ff_m1["rgba"];
+const enemySize = __ff_m2["enemySize"];
+const enemyAltitude = __ff_m2["enemyAltitude"];
+const isAirEnemy = __ff_m2["isAirEnemy"];
+const getEnemyStatusValue = __ff_m2["getEnemyStatusValue"];
+const HERO_ANCHOR_Y_OFFSET = __ff_m3["HERO_ANCHOR_Y_OFFSET"];
+const heroMuzzleOffset = __ff_m3["heroMuzzleOffset"];
+const getUnitStats = __ff_m4["getUnitStats"];
+const createGLContext = __ff_m5["createGLContext"];
+const resizeCanvasAdaptive = __ff_m5["resizeCanvasAdaptive"];
+const recordFrameTime = __ff_m5["recordFrameTime"];
+const buildBattleCamera3D = __ff_m6["buildBattleCamera3D"];
+const worldTo3DInto = __ff_m6["worldTo3DInto"];
+const createBiomePBRCache = __ff_m7["createBiomePBRCache"];
+const createActorAtlasCache = __ff_m7["createActorAtlasCache"];
+const createPostProcessor = __ff_m8["createPostProcessor"];
+const createWorld3D = __ff_m9["createWorld3D"];
+const createActors3D = __ff_m10["createActors3D"];
+const computeHero3DAnchors = __ff_m10["computeHero3DAnchors"];
+const createLightCollector = __ff_m11["createLightCollector"];
+const collectDynamicLights = __ff_m11["collectDynamicLights"];
+const createVfx3D = __ff_m11["createVfx3D"];
+/**
+ * Fencefall — Unified AAA WebGL 2 Battle Renderer (`WebGL2BattleRenderer`)
+ * & Aligned Retina 2D Tactical HUD Overlay (Zero-Dependency Pure ESM).
+ *
+ * Orchestrates the complete Cyberpunk 2077 × GTA 6 real-time 3D WebGL 2 PBR pipeline:
+ *   1. `context.js`      — Hardware WebGL 2 context, RGBA16F/RGBA8 HDR probe, adaptive Retina DPR
+ *   2. `math3d.js`       — Pixel-exact 3D pinhole camera synced to `CAMERA_3D` (<0.0001px)
+ *   3. `textures-pbr.js` — 512x512 procedural biome PBR surfaces + HD-2.5D Actor PBR Atlas Cache
+ *   4. `vfx3d.js`        — 48-Dynamic-Point-Light collector, 3,200+ GPU particles, instanced 3D
+ *                          bullets/tracers, orbital beams, lightning, cyclones, vehicles, laser
+ *   5. `world3d.js`      — Sky dome, 48-light wet asphalt PBR road + planar puddle reflections,
+ *                          3D extruded flanking megacity + overpass viaduct, elevated rampart + fire moat
+ *   6. `actors3d.js`     — GPU-instanced 250+ PBR zombies/bosses, contact shadows & foreground Hero
+ *   7. `postprocess.js`  — 4-Level Dual-Kawase optical bloom, ACES Filmic tone map, dynamic CA, grade
+ *   8. Retina 2D Overlay — Crisp combat damage popups (`pointBlank` / `farFalloff`), diegetic HP bars,
+ *                          status chips, kill-streak combo counter, Horde Surge / Wave / Boss banners,
+ *                          and the v8 Bottom Wall HP Bar BELOW the Hero (`y = 626`).
+ *
+ * Clean Fallback Guarantee:
+ *   Returns `null` cleanly if WebGL 2 is unavailable (Node.js headless tests, legacy browsers,
+ *   broken drivers, or shader/FBO failure) so `boot.js` seamlessly falls back to Canvas2D.
+ */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const MAX_FLASHES = 20;
+const MAX_HITS = 72;
+const MAX_SHOTS = 40;
+const MAX_POPUPS = 76;
+const CUE_MS = 240;
+const FLASH_MS = 150;
+const STATUS_KEYS = ['freeze', 'paralyze', 'stun', 'burn', 'vulnerable', 'frostbite', 'poison', 'slow', 'brittle'];
+const STATUS_RANK = { freeze: 0, paralyze: 1, stun: 2, burn: 3, vulnerable: 4, frostbite: 5, poison: 6, slow: 7, brittle: 8 };
+
+const POPUP_STYLES = Object.freeze({
+  immune: { en: 'IMMUNE', zh: '免疫', color: '#d0dce6', scale: 1.0, life: 0.72 },
+  instakill: { en: 'INSTAKILL!', zh: '秒杀!', color: '#ff2e52', scale: 1.48, life: 0.92, crit: true },
+  teleport: { en: 'WARP', zh: '传送', color: '#d678ff', scale: 1.12, life: 0.78 },
+  frozen: { en: 'FROZEN', zh: '冻结', color: '#82f2ff', scale: 1.05, life: 0.70 },
+  paralyze: { en: 'SHOCK', zh: '麻痹', color: '#ffe854', scale: 1.05, life: 0.70 },
+  shield_break: { en: 'BREAK!', zh: '破盾!', color: '#6eeaff', scale: 1.24, life: 0.80, crit: true },
+  resist: { en: 'RESIST', zh: '抵抗', color: '#9ca8b4', scale: 0.88, life: 0.62 },
+  weak: { en: 'WEAK!', zh: '弱点!', color: '#ffbf38', scale: 1.12, life: 0.68 },
+  heal: { en: 'HEAL', zh: '治疗', color: '#6ef29e', scale: 0.96, life: 0.66 },
+  wall_immune: { en: 'BLOCK', zh: '防线免疫', color: '#84f4ff', scale: 1.18, life: 0.78 },
+  deflect: { en: 'DEFLECT!', zh: '偏折!', color: '#ffd45c', scale: 1.16, life: 0.76 },
+  enrage: { en: 'ENRAGE!', zh: '狂暴!', color: '#ff4232', scale: 1.32, life: 0.86, crit: true },
+  reaction_steam: { en: 'THERMAL SHOCK!', zh: '热冲击!', color: '#7cf4ff', scale: 1.32, life: 0.92, crit: true },
+  reaction_catalyst: { en: 'OVERLOAD!', zh: '超载!', color: '#ffe84d', scale: 1.34, life: 0.92, crit: true },
+  reaction_shatter: { en: 'SHATTER!', zh: '碎冰!', color: '#98f6ff', scale: 1.34, life: 0.92, crit: true },
+  overdrive_start: { en: 'OVERDRIVE!', zh: '超载狂热!', color: '#5cf4ff', scale: 1.48, life: 1.10, crit: true },
+  overdrive_ready: { en: 'OVERDRIVE READY', zh: '超载就绪', color: '#ffe45c', scale: 1.14, life: 0.85 },
+  fire_tornado: { en: 'FIRE TORNADO!', zh: '火焰龙卷!', color: '#ff8028', scale: 1.40, life: 1.05, crit: true },
+  evolution: { en: 'AWAKENED!', zh: '觉醒!', color: '#ffe44d', scale: 1.52, life: 1.20, crit: true },
+});
+
+const ELEM_TEXT_COL = Object.freeze({
+  physical: '#f8fafc',
+  bolt: '#ffe88a',
+  fire: '#ff7e36',
+  burn: '#ff7e36',
+  ice: '#7ef2ff',
+  frost: '#7ef2ff',
+  electric: '#ffe85c',
+  lightning: '#ffe85c',
+  wind: '#6effbe',
+  energy: '#e27cff',
+  poison: '#8eff58',
+});
+
+function finite(v) {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+function nowMs() {
+  const perf = globalThis.performance;
+  return typeof perf?.now === 'function' ? perf.now() : Date.now();
+}
+
+function idOf(...vals) {
+  for (let i = 0; i < vals.length; i += 1) {
+    const v = vals[i];
+    if (typeof v === 'string' && v) return v;
+    if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  }
+  return null;
+}
+
+function pushCapped(arr, item, max) {
+  arr.push(item);
+  if (arr.length > max) arr.splice(0, arr.length - max);
+}
+
+function cueStrength(at, now, dur) {
+  if (!Number.isFinite(at)) return 0;
+  const age = now - at;
+  if (age < 0 || age > dur) return 0;
+  return 1 - age / dur;
+}
+
+function pruneList(list, now) {
+  let w = 0;
+  for (let i = 0; i < list.length; i += 1) {
+    const dur = list[i].duration || CUE_MS;
+    if (now - list[i].at <= dur) list[w++] = list[i];
+  }
+  list.length = w;
+}
+
+function lerpAngle(current, target, factor) {
+  const diff = ((target - current + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  if (Math.abs(diff) < 0.004) return target;
+  return current + diff * factor;
+}
+
+function hasLiveBoss(state) {
+  if (!state) return false;
+  if (state.director?.hasBoss === true) return true;
+  const list = state.enemies;
+  if (Array.isArray(list)) {
+    for (let i = 0; i < list.length; i += 1) {
+      const e = list[i];
+      if (e && !e.dead && (e.isBoss || e.kind === 'boss' || String(e.kind || '').startsWith('boss_'))) return true;
+    }
+  }
+  return false;
+}
+
+function wallImmunityCount(state) {
+  const f = state?.fence?.immunityHits;
+  if (Number.isFinite(f) && f > 0) return Math.floor(f);
+  const leg = state?.wallImmunity;
+  if (Number.isFinite(leg) && leg > 0) return Math.floor(leg);
+  return 0;
+}
+
+function chamferRect(ctx, x, y, w, h, cut = 3) {
+  const c = Math.max(0, Math.min(cut, w * 0.4, h * 0.4));
+  ctx.beginPath();
+  ctx.moveTo(x + c, y);
+  ctx.lineTo(x + w - c, y);
+  ctx.lineTo(x + w, y + c);
+  ctx.lineTo(x + w, y + h - c);
+  ctx.lineTo(x + w - c, y + h);
+  ctx.lineTo(x + c, y + h);
+  ctx.lineTo(x, y + h - c);
+  ctx.lineTo(x, y + c);
+  ctx.closePath();
+}
+
+// =========================================================================
+// RETINA 2D TACTICAL HUD OVERLAY DRAWING HELPERS
+// =========================================================================
+
+function drawEnemyHpBar(ctx, x, y, width, hp, maxHp, emphasize, isBoss, isElite, uiScale) {
+  if (!Number.isFinite(hp)) return;
+  const max = Number.isFinite(maxHp) && maxHp > 0 ? maxHp : Math.max(hp, 1);
+  const ratio = clamp(hp / max, 0, 1);
+  const sc = clamp(uiScale, 0.62, 1.18);
+  const barH = (isBoss ? 5.6 : isElite ? 4.3 : 3.2) * Math.max(0.74, sc);
+  const fillW = Math.max(0, Math.min(width, width * ratio));
+  const padX = isBoss ? 1.8 : 1.1;
+  const padY = isBoss ? 1.5 : 1.0;
+
+  ctx.save();
+  chamferRect(ctx, x - padX, y - padY, width + padX * 2, barH + padY * 2, isBoss ? 2.4 : 1.4);
+  ctx.fillStyle = 'rgba(4, 8, 16, 0.86)';
+  ctx.fill();
+  ctx.strokeStyle = isBoss
+    ? (emphasize ? 'rgba(255, 164, 180, 0.96)' : 'rgba(255, 68, 102, 0.86)')
+    : isElite
+      ? 'rgba(255, 208, 92, 0.80)'
+      : 'rgba(92, 232, 255, 0.38)';
+  ctx.lineWidth = isBoss ? 1.15 : isElite ? 0.95 : 0.7;
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+  ctx.fillRect(x, y, width, barH);
+
+  if (fillW > 0.5) {
+    if (isBoss || isElite) {
+      const grad = ctx.createLinearGradient(x, y, x + width, y);
+      if (isBoss) {
+        grad.addColorStop(0, emphasize ? '#ffe0da' : '#ff325c');
+        grad.addColorStop(0.65, emphasize ? '#ff6a82' : '#d61c46');
+        grad.addColorStop(1, emphasize ? '#ff4c68' : '#8c102e');
+      } else {
+        grad.addColorStop(0, emphasize ? '#fff6c6' : '#ffdf64');
+        grad.addColorStop(1, emphasize ? '#f6b234' : '#c86e14');
+      }
+      chamferRect(ctx, x, y, fillW, barH, isBoss ? 1.5 : 0.8);
+      ctx.fillStyle = grad;
+      ctx.fill();
+    } else {
+      ctx.fillStyle = ratio > 0.55
+        ? (emphasize ? '#a6ffea' : '#32d8a8')
+        : ratio > 0.28
+          ? (emphasize ? '#ffea98' : '#f4b43e')
+          : (emphasize ? '#ffc8c0' : '#ea3e44');
+      ctx.fillRect(x, y, fillW, barH);
+    }
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+    ctx.fillRect(x + 0.5, y + 0.35, Math.max(0, fillW - 1), Math.max(0.6, barH * 0.30));
+    if (ratio < 0.992 && fillW > 2) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x + fillW - 1.2, y - 0.3, 1.3, barH + 0.6);
+    }
+    if (isBoss && width >= 40) {
+      const segs = width >= 58 ? 5 : 4;
+      ctx.fillStyle = 'rgba(4, 8, 16, 0.62)';
+      for (let k = 1; k < segs; k += 1) {
+        ctx.fillRect(x + (width * k) / segs - 0.45, y, 0.9, barH);
+      }
+    }
+  }
+  ctx.restore();
+}
+
+function drawTargetBrackets(ctx, x, y, width, isBoss, uiScale, time, reduced) {
+  const sc = clamp(uiScale, 0.62, 1.18);
+  const h = (isBoss ? 5.6 : 3.2) * Math.max(0.74, sc);
+  const pulse = reduced ? 0 : Math.sin(time * 9) * 0.7;
+  const pad = (isBoss ? 4.4 : 2.8) * sc + pulse * 0.6;
+  const arm = (isBoss ? 3.2 : 2.3) * sc;
+  ctx.save();
+  ctx.strokeStyle = isBoss ? '#ff4872' : '#46f6ff';
+  ctx.lineWidth = (isBoss ? 1.3 : 1.05) * Math.max(0.8, sc);
+  ctx.beginPath();
+  ctx.moveTo(x - pad, y - 1.8); ctx.lineTo(x - pad - arm, y - 1.8);
+  ctx.lineTo(x - pad - arm, y + h + 1.8); ctx.lineTo(x - pad, y + h + 1.8);
+  ctx.moveTo(x + width + pad, y - 1.8); ctx.lineTo(x + width + pad + arm, y - 1.8);
+  ctx.lineTo(x + width + pad + arm, y + h + 1.8); ctx.lineTo(x + width + pad, y + h + 1.8);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawStatusChips(ctx, enemy, anchorX, y, uiScale, maxIcons) {
+  const active = [];
+  for (let i = 0; i < STATUS_KEYS.length; i += 1) {
+    if (getEnemyStatusValue(enemy, STATUS_KEYS[i]) > 0) active.push(STATUS_KEYS[i]);
+  }
+  if (!active.length) return;
+  active.sort((a, b) => (STATUS_RANK[a] ?? 9) - (STATUS_RANK[b] ?? 9));
+  const count = Math.min(active.length, maxIcons);
+  const cell = 9.2 * clamp(uiScale, 0.68, 1.12);
+  const r = cell * 0.48;
+  const stride = cell + 1.8;
+  let cx = anchorX - (count * stride - 1.8) * 0.5 + r;
+  const cy = y + r;
+
+  ctx.save();
+  for (let i = 0; i < count; i += 1) {
+    const type = active[i];
+    const col = type === 'burn' ? '#ff6c2c'
+      : type === 'poison' ? '#7eff54'
+      : (type === 'freeze' || type === 'slow' || type === 'frostbite') ? '#58f2ff'
+      : type === 'paralyze' ? '#ffe848'
+      : type === 'vulnerable' ? '#e46cff'
+      : '#ffd862';
+    ctx.fillStyle = 'rgba(5, 10, 20, 0.90)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.44, 0, Math.PI * 2);
+    ctx.fill();
+    cx += stride;
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws the v8 Bottom Wall HP Bar BELOW the Hero (`y = 626`, `barH = 5.5`, `x = 18`, `w = 324`),
+ * with chamfered dark armor bezel, glowing fill gradient, specular filament, 8 ticks,
+ * Aegis Wall Immunity hex badge, Wall Shield timer strip, and compact centered `hp / maxHp`.
+ */
+function drawBottomWallHpBar(ctx, state, time, fenceFlash, aegisFlash, reduced, lang) {
+  const fence = state?.fence;
+  if (!fence || !Number.isFinite(fence.maxHp) || fence.maxHp <= 0 || !Number.isFinite(fence.hp)) return;
+  const ratio = clamp(fence.hp / fence.maxHp, 0, 1);
+  const x = 18;
+  const width = ARENA.width - 36; // 324
+  const y = 626;
+  const barH = 5.5;
+  const emphasize = !reduced && ratio <= 0.28 && Math.floor(time * 6) % 2 === 0;
+  const totalFlash = Math.max(fenceFlash, Number.isFinite(fence.flashTimer) ? clamp(fence.flashTimer * 4, 0, 1) : 0);
+  const immunity = wallImmunityCount(state);
+  const shieldTimer = Math.max(state?.surge?.shieldTimer || 0, fence.shieldTimer || 0);
+  const isZh = lang === 'zh';
+
+  ctx.save();
+
+  // Sleek Wall Shield timer strip right above bottom Wall HP bar (`y = 622.8`)
+  if (shieldTimer > 0) {
+    const shRatio = clamp(shieldTimer / 3, 0, 1);
+    const shW = (width - 16) * shRatio;
+    if (shW > 1) {
+      ctx.fillStyle = 'rgba(4, 12, 22, 0.72)';
+      ctx.fillRect(x + 8, 622.3, width - 16, 2.2);
+      ctx.fillStyle = '#5ef4ff';
+      ctx.fillRect(x + 8, 622.5, shW, 1.8);
+    }
+  }
+
+  // Aegis Wall Immunity hex badge tucked cleanly on lower-left (`y = 614.5..624.5`)
+  if (immunity > 0) {
+    const bx = x + 1;
+    const by = 613.5;
+    const bw = 46;
+    const bh = 10.5;
+    chamferRect(ctx, bx, by, bw, bh, 2.5);
+    ctx.fillStyle = aegisFlash > 0.05 ? 'rgba(62, 232, 255, 0.34)' : 'rgba(5, 14, 28, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = aegisFlash > 0.05 ? '#ffffff' : 'rgba(90, 244, 255, 0.88)';
+    ctx.lineWidth = 1.0;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#a8fbff';
+    ctx.font = '800 7.2px system-ui, -apple-system, sans-serif';
+    ctx.fillText(isZh ? `免疫 ×${immunity}` : `AEGIS ×${immunity}`, bx + bw * 0.5, by + bh * 0.52);
+  }
+
+  // Dark chamfered tactical armor bezel
+  const padX = 2.4;
+  const padY = 1.8;
+  chamferRect(ctx, x - padX, y - padY, width + padX * 2, barH + padY * 2, 2.6);
+  ctx.fillStyle = totalFlash > 0.08 ? 'rgba(44, 8, 16, 0.92)' : 'rgba(4, 9, 18, 0.90)';
+  ctx.fill();
+  ctx.strokeStyle = totalFlash > 0.08
+    ? 'rgba(255, 68, 92, 0.95)'
+    : immunity > 0
+      ? 'rgba(90, 246, 255, 0.84)'
+      : ratio > 0.6
+        ? 'rgba(56, 242, 255, 0.62)'
+        : ratio > 0.3
+          ? 'rgba(255, 206, 78, 0.72)'
+          : 'rgba(255, 66, 92, 0.88)';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+
+  // Recessed track groove
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+  ctx.fillRect(x, y, width, barH);
+
+  // Glowing cyan/gold/crimson fill gradient
+  const fillW = width * ratio;
+  if (fillW > 0.8) {
+    const grad = ctx.createLinearGradient(x, y, x + width, y);
+    if (ratio > 0.6) {
+      grad.addColorStop(0, '#32f2e4');
+      grad.addColorStop(0.55, '#34d8c4');
+      grad.addColorStop(1, '#46f6ff');
+    } else if (ratio > 0.3) {
+      grad.addColorStop(0, '#ffe064');
+      grad.addColorStop(1, '#f49a28');
+    } else {
+      grad.addColorStop(0, emphasize ? '#ffd8d0' : '#ff465c');
+      grad.addColorStop(1, emphasize ? '#ff7486' : '#c81c38');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, y, fillW, barH);
+
+    // Specular top filament
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.fillRect(x, y + 0.3, fillW, 1.1);
+
+    // Incandescent frontier spark
+    if (ratio < 0.994 && fillW > 3) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x + fillW - 1.4, y - 0.6, 1.6, barH + 1.2);
+    }
+  }
+
+  // 8 subtle armor segment ticks
+  ctx.fillStyle = 'rgba(4, 8, 16, 0.62)';
+  for (let i = 1; i < 8; i += 1) {
+    ctx.fillRect(x + (width * i) / 8 - 0.45, y, 0.9, barH);
+  }
+
+  // Compact centered `hp / maxHp` pill cleanly on bar (zero overlap with Hero boots!)
+  const hpText = `${formatCompactNumber(Math.ceil(fence.hp), lang)} / ${formatCompactNumber(Math.ceil(fence.maxHp), lang)}`;
+  ctx.font = '800 7.5px system-ui, -apple-system, sans-serif';
+  const tw = Math.max(54, ctx.measureText(hpText).width + 12);
+  const px = x + (width - tw) * 0.5;
+  const py = y - 2.3;
+  const ph = barH + 4.6;
+  chamferRect(ctx, px, py, tw, ph, 2.0);
+  ctx.fillStyle = 'rgba(4, 8, 16, 0.88)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(120, 240, 255, 0.34)';
+  ctx.lineWidth = 0.75;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = ratio <= 0.28 ? '#ffc6cc' : '#eefcff';
+  ctx.fillText(hpText, x + width * 0.5, y + barH * 0.52);
+
+  ctx.restore();
+}
+
+function drawKillStreakHud(ctx, state, comboPop, reduced, lang) {
+  const combo = state?.combo;
+  const count = Number.isFinite(combo?.count) ? Math.floor(combo.count) : 0;
+  if (count < 5) return;
+
+  const isZh = lang === 'zh';
+  const tier = count >= 50 ? 3 : count >= 25 ? 2 : count >= 12 ? 1 : 0;
+  const accent = tier === 3 ? '#ff48c8' : tier === 2 ? '#ff7434' : tier === 1 ? '#ffd254' : '#42f4ff';
+  const hiCol = tier === 3 ? '#fff0a8' : tier === 2 ? '#ffe6b8' : tier === 1 ? '#fff6cc' : '#dcfdff';
+  const label = tier === 3
+    ? (isZh ? '超神连杀!' : 'GODLIKE!')
+    : tier === 2
+      ? (isZh ? '狂暴连杀!' : 'RAMPAGE!')
+      : tier === 1
+        ? (isZh ? '势不可挡!' : 'SPREE!')
+        : (isZh ? '连击' : 'COMBO');
+
+  const timerRatio = Number.isFinite(combo?.timer) ? clamp(combo.timer / 3.8, 0, 1) : 1;
+  const popScale = reduced ? 1 : 1 + clamp(comboPop, 0, 1) * 0.16;
+
+  const rx = ARENA.width - 10;
+  const topY = 120;
+  const boxW = tier >= 2 ? 96 : 84;
+  const boxH = 30;
+
+  ctx.save();
+  ctx.translate(rx, topY + boxH * 0.5);
+  ctx.scale(popScale, popScale);
+  ctx.translate(-boxW, -boxH * 0.5);
+
+  chamferRect(ctx, 0, 0, boxW, boxH, 4.5);
+  ctx.fillStyle = 'rgba(5, 10, 20, 0.80)';
+  ctx.fill();
+  ctx.strokeStyle = rgba(accent, 0.78);
+  ctx.lineWidth = 1.05;
+  ctx.stroke();
+
+  ctx.fillStyle = accent;
+  ctx.fillRect(1.5, 3, 2.6, boxH - 8);
+
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = hiCol;
+  ctx.font = '900 12.5px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`${count}×`, boxW - 7, 10.5);
+
+  ctx.fillStyle = accent;
+  ctx.font = '800 7.2px system-ui, -apple-system, sans-serif';
+  ctx.fillText(label, boxW - 7, 21.5);
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+  ctx.fillRect(5, boxH - 3.6, boxW - 10, 2.0);
+  ctx.fillStyle = accent;
+  ctx.fillRect(5, boxH - 3.6, Math.max(0, (boxW - 10) * timerRatio), 2.0);
+
+  ctx.restore();
+}
+
+function drawBannerHud(ctx, banner, now, reduced, lang) {
+  if (!banner) return;
+  const age = now - banner.at;
+  if (age < 0 || age > banner.duration) return;
+
+  const t = age / banner.duration;
+  const inA = clamp(0.35 + (t / 0.12) * 0.65, 0, 1);
+  const outA = clamp((1 - t) / 0.22, 0, 1);
+  const alpha = inA * outA;
+  if (alpha <= 0.02) return;
+
+  const isZh = lang === 'zh';
+  const title = isZh ? (banner.titleZh || banner.titleEn) : (banner.titleEn || banner.titleZh);
+  const sub = isZh ? (banner.subZh || banner.subEn || '') : (banner.subEn || banner.subZh || '');
+  const col = banner.color || '#ffd858';
+  const secCol = banner.accent || '#38f6ff';
+
+  const slideX = reduced ? 0 : (1 - inA) * (banner.isWaveClear ? 18 : 28);
+  const cy = banner.isWaveClear ? 98 : banner.compact ? 108 : 122;
+  const bh = sub ? 32 : 22;
+  const bw = banner.isWaveClear ? 168 : banner.compact ? 182 : 228;
+  const bx = (ARENA.width - bw) * 0.5 + slideX;
+  const by = cy - bh * 0.5;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  chamferRect(ctx, bx, by, bw, bh, 5);
+  ctx.fillStyle = 'rgba(5, 12, 24, 0.86)';
+  ctx.fill();
+  ctx.strokeStyle = rgba(col, 0.92);
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  ctx.fillStyle = rgba(col, 0.72);
+  ctx.fillRect(bx - 16, cy - 0.8, 12, 1.6);
+  ctx.fillRect(bx + bw + 4, cy - 0.8, 12, 1.6);
+  ctx.fillStyle = rgba(secCol, 0.78);
+  ctx.fillRect(bx + 10, by + 1, bw - 20, 1.3);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = banner.compact
+    ? '900 9.5px system-ui, -apple-system, sans-serif'
+    : '900 11px system-ui, -apple-system, sans-serif';
+  ctx.fillText(title, bx + bw * 0.5, sub ? by + 11.5 : cy + 0.5);
+
+  if (sub) {
+    ctx.fillStyle = col;
+    ctx.font = '800 8px system-ui, -apple-system, sans-serif';
+    ctx.fillText(sub, bx + bw * 0.5, by + 23.5);
+  }
+  ctx.restore();
+}
+
+function drawBossCornerBrackets(ctx, bossThreatAt, now, reduced) {
+  if (reduced || bossThreatAt == null) return;
+  const dur = 1600;
+  const age = now - bossThreatAt;
+  if (age < 0 || age > dur) return;
+  const inA = clamp(0.42 + (age / 140) * 0.58, 0, 1);
+  const outA = clamp((dur - age) / 360, 0, 1);
+  const beat = 0.66 + 0.34 * Math.sin(age * 0.024);
+  const alpha = inA * outA * beat;
+  if (alpha <= 0.02) return;
+
+  const W = ARENA.width;
+  const H = ARENA.height;
+  const ins = 7;
+  const arm = 26;
+  ctx.save();
+  ctx.strokeStyle = `rgba(255, 46, 84, ${(0.94 * alpha).toFixed(3)})`;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(ins, ins + arm); ctx.lineTo(ins, ins); ctx.lineTo(ins + arm, ins);
+  ctx.moveTo(W - ins - arm, ins); ctx.lineTo(W - ins, ins); ctx.lineTo(W - ins, ins + arm);
+  ctx.moveTo(ins, H - ins - arm); ctx.lineTo(ins, H - ins); ctx.lineTo(ins + arm, H - ins);
+  ctx.moveTo(W - ins - arm, H - ins); ctx.lineTo(W - ins, H - ins); ctx.lineTo(W - ins, H - ins - arm);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawDamagePopups(ctx, popups, now, reduced, lang) {
+  if (!popups.length) return;
+  const isZh = lang === 'zh';
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  for (let i = 0; i < popups.length; i += 1) {
+    const p = popups[i];
+    const age = (now - p.at) / 1000;
+    if (age < 0 || age >= p.life) continue;
+    const t = age / p.life;
+    const easeOut = 1 - Math.pow(1 - Math.min(1, t * 2.2), 3);
+    const fade = t > 0.64 ? clamp(1 - (t - 0.64) / 0.36, 0, 1) : 1;
+
+    const proj = projectPoint(p.wx, clamp(p.wy, CAMERA_3D.worldMinY, ARENA.fenceY), 18);
+    const rise = (p.pointBlank ? 28 : p.farFalloff ? 16 : 22) * easeOut;
+    const sx = proj.sx + p.jitterX * (1 + t * 0.45);
+    const sy = proj.sy - rise;
+
+    // Punchy pop-in curve (stronger initial pop for pointBlank & crits, gentle for farFalloff)
+    let scale = 1.0;
+    if (!reduced) {
+      if (t < 0.14) {
+        const k = t / 0.14;
+        const peak = p.pointBlank ? 1.50 : p.crit ? 1.38 : p.farFalloff ? 1.06 : 1.18;
+        scale = 0.65 + (peak - 0.65) * k;
+      } else if (t < 0.30) {
+        const k = (t - 0.14) / 0.16;
+        const peak = p.pointBlank ? 1.50 : p.crit ? 1.38 : p.farFalloff ? 1.06 : 1.18;
+        scale = peak + (1.0 - peak) * k;
+      }
+    }
+
+    const basePx = p.isTag
+      ? 10.5 * (p.scaleMul || 1)
+      : p.pointBlank
+        ? (p.crit ? 16.4 : 14.4)
+        : p.farFalloff
+          ? (p.crit ? 10.8 : 9.4)
+          : p.crit
+            ? 14.2
+            : 11.4;
+
+    const text = p.isTag
+      ? (isZh ? (p.textZh || p.textEn) : (p.textEn || p.textZh))
+      : `${formatCompactNumber(p.amount, lang)}${p.crit || p.pointBlank ? '!' : ''}`;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.scale(scale, scale);
+    ctx.globalAlpha = fade * (p.farFalloff ? 0.80 : 1.0);
+
+    // 4-point crit spark flare behind point-blank blasts!
+    if (p.pointBlank && t < 0.38 && !reduced) {
+      const fA = (1 - t / 0.38) * 0.85;
+      ctx.fillStyle = `rgba(255, 72, 92, ${fA.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(0, -11); ctx.lineTo(2.5, -2.5); ctx.lineTo(13, 0); ctx.lineTo(2.5, 2.5);
+      ctx.lineTo(0, 11); ctx.lineTo(-2.5, 2.5); ctx.lineTo(-13, 0); ctx.lineTo(-2.5, -2.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    const italic = (p.pointBlank || p.crit) ? 'italic ' : '';
+    ctx.font = `${italic}900 ${basePx.toFixed(1)}px system-ui, -apple-system, sans-serif`;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = p.pointBlank ? 'rgba(42, 4, 12, 0.94)' : 'rgba(6, 10, 18, 0.90)';
+    ctx.lineWidth = p.pointBlank ? 3.2 : p.farFalloff ? 2.0 : 2.5;
+    ctx.strokeText(text, 0, 0);
+
+    if (p.pointBlank) {
+      const g = ctx.createLinearGradient(0, -basePx * 0.55, 0, basePx * 0.55);
+      g.addColorStop(0, '#fff7be');
+      g.addColorStop(0.45, '#ffbe38');
+      g.addColorStop(1, '#ff3a58');
+      ctx.fillStyle = g;
+    } else if (p.farFalloff) {
+      ctx.fillStyle = '#b4c2d0';
+    } else {
+      ctx.fillStyle = p.color || '#ffffff';
+    }
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+// =========================================================================
+// UNIFIED WEBGL 2 BATTLE RENDERER FACTORY
+// =========================================================================
+
+/**
+ * Creates the hardware-accelerated WebGL 2 3D PBR Battle Renderer with aligned
+ * Retina 2D tactical HUD overlay.
+ *
+ * Returns `null` cleanly if WebGL 2 is unavailable or initialization fails so
+ * `boot.js` seamlessly falls back to Canvas2D.
+ */
+function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
+  if (!canvas || typeof canvas.getContext !== 'function') return null;
+
+  const glBundle = createGLContext(canvas);
+  if (!glBundle || !glBundle.gl) return null;
+  const gl = glBundle.gl;
+
+  let biomePbrCache = createBiomePBRCache(gl, 4);
+  let actorAtlasCache = createActorAtlasCache(gl, { maxEntries: 192 });
+  let world3d = createWorld3D(gl, biomePbrCache, CAMERA_3D);
+  let actors3d = createActors3D(gl, actorAtlasCache, CAMERA_3D);
+  let vfx3d = createVfx3D(gl);
+  let postprocess = createPostProcessor(gl, Math.max(2, canvas.width || 360), Math.max(2, canvas.height || 640), glBundle.useHalfFloat);
+
+  if (!world3d || !actors3d || !vfx3d || !postprocess) {
+    world3d?.dispose();
+    actors3d?.dispose();
+    vfx3d?.dispose();
+    postprocess?.dispose();
+    biomePbrCache?.dispose();
+    actorAtlasCache?.dispose();
+    glBundle.dispose();
+    return null;
+  }
+
+  // --- Aligned Transparent Retina 2D HUD Overlay Canvas ---
+  let overlayCanvas = hudOverlayCanvas || null;
+  let ownsOverlay = false;
+  let overlayCtx = null;
+
+  function ensureOverlayCanvas() {
+    if (!overlayCanvas && typeof globalThis.document !== 'undefined' && canvas.parentElement) {
+      try {
+        const parent = canvas.parentElement;
+        if (typeof globalThis.getComputedStyle === 'function') {
+          const pos = globalThis.getComputedStyle(parent).position;
+          if (!pos || pos === 'static') parent.style.position = 'relative';
+        }
+        const ov = globalThis.document.createElement('canvas');
+        ov.className = 'ff-gl-hud-overlay';
+        ov.setAttribute('aria-hidden', 'true');
+        ov.style.position = 'absolute';
+        ov.style.inset = '0';
+        ov.style.width = '100%';
+        ov.style.height = '100%';
+        ov.style.pointerEvents = 'none';
+        ov.style.zIndex = '2';
+        parent.appendChild(ov);
+        overlayCanvas = ov;
+        ownsOverlay = true;
+      } catch {
+        overlayCanvas = null;
+      }
+    }
+    if (overlayCanvas && !overlayCtx && typeof overlayCanvas.getContext === 'function') {
+      try {
+        overlayCtx = overlayCanvas.getContext('2d');
+      } catch {
+        overlayCtx = null;
+      }
+    }
+  }
+  ensureOverlayCanvas();
+
+  // --- Renderer Runtime & Feedback State ---
+  const lightCollector = createLightCollector();
+  const heroAnchor3D = new Float32Array(3);
+  const heroMuzzle3D = new Float32Array(3);
+  const rangePos3D = new Float32Array(3);
+
+  const hits = [];
+  const shots = [];
+  const blastFlashes = [];
+  const popups = [];
+  const recentKills = [];
+  let fenceAt = null;
+  let wallImmuneAt = null;
+  let heroShotAt = null;
+  let heroShotElem = 'physical';
+  let heroAimAngle = -Math.PI / 2;
+  let heroAimTarget = -Math.PI / 2;
+  let camX = 0, camY = 0, camVx = 0, camVy = 0;
+  let pitchRecoil = 0;
+  let caSpike = 0;
+  let hitStopUntil = 0;
+  let lastHitStopAt = -1000;
+  let hitStopFrozenTime = null;
+  let bossThreatAt = null;
+  let lastWaveNum = 0;
+  let activeBanner = null;
+  let lastComboCount = 0;
+  let comboPopAt = null;
+  let runId = null;
+  let seenRun = false;
+  let lastSimTime = null;
+  let lastFrameMs = null;
+  let lastStateRef = null;
+  let lastCam = null;
+
+  // Stats telemetry
+  let statFps = 60;
+  let statDrawCalls = 0;
+  let statLights = 0;
+  let statParticles = 0;
+  let statActors = 0;
+  let statDpr = 1;
+  let statFrameMs = 16.6;
+  let disposed = false;
+
+  let view = {
+    cssW: ARENA.width,
+    cssH: ARENA.height,
+    width: canvas.width || ARENA.width,
+    height: canvas.height || ARENA.height,
+    dpr: 1,
+    offsetX: 0,
+    offsetY: 0,
+    destW: ARENA.width,
+    destH: ARENA.height,
+  };
+
+  function resetCues() {
+    hits.length = 0;
+    shots.length = 0;
+    blastFlashes.length = 0;
+    popups.length = 0;
+    recentKills.length = 0;
+    fenceAt = null;
+    wallImmuneAt = null;
+    heroShotAt = null;
+    heroShotElem = 'physical';
+    heroAimAngle = -Math.PI / 2;
+    heroAimTarget = -Math.PI / 2;
+    camX = 0; camY = 0; camVx = 0; camVy = 0;
+    pitchRecoil = 0;
+    caSpike = 0;
+    hitStopUntil = 0;
+    lastHitStopAt = -1000;
+    hitStopFrozenTime = null;
+    bossThreatAt = null;
+    lastWaveNum = 0;
+    activeBanner = null;
+    lastComboCount = 0;
+    comboPopAt = null;
+    vfx3d?.clear();
+  }
+
+  function kickCamera(dx, dy, maxDisp = 8.5) {
+    camVx = clamp(camVx + dx * 22, -260, 260);
+    camVy = clamp(camVy + dy * 22, -260, 260);
+    camX = clamp(camX + dx * 0.42, -maxDisp, maxDisp);
+    camY = clamp(camY + dy * 0.42, -maxDisp, maxDisp);
+  }
+
+  function kickFromWorld(wx, wy, strength = 3.0) {
+    const p = projectPoint(finite(wx) ?? CAMERA_3D.vanishX, clamp(finite(wy) ?? 300, CAMERA_3D.worldMinY, ARENA.fenceY), 0);
+    let dx = CAMERA_3D.vanishX - p.sx;
+    let dy = 360 - p.sy;
+    const len = Math.hypot(dx, dy);
+    if (len > 4) { dx /= len; dy /= len; } else { dx = 0; dy = 1; }
+    kickCamera(dx * strength * 0.72, (dy * 0.55 + 0.55) * strength);
+    pitchRecoil = clamp(pitchRecoil + strength * 0.0045, -0.05, 0.05);
+    caSpike = Math.max(caSpike, clamp(strength * 0.0018, 0, 0.014));
+  }
+
+  function triggerHitStop(at, durationMs, force = false) {
+    const dur = clamp(durationMs, 24, 46);
+    if (!force && (at - lastHitStopAt) < 320) return;
+    hitStopUntil = Math.max(hitStopUntil, at + dur);
+    lastHitStopAt = at;
+  }
+
+  function showBanner(at, cfg) {
+    const prio = cfg.priority ?? 1;
+    if (activeBanner && (at - activeBanner.at) < activeBanner.duration && (activeBanner.priority ?? 1) > prio) return;
+    activeBanner = {
+      at,
+      duration: cfg.duration || 1800,
+      priority: prio,
+      compact: Boolean(cfg.compact),
+      isWaveClear: Boolean(cfg.isWaveClear),
+      color: cfg.color || '#ffd858',
+      accent: cfg.accent || '#38f6ff',
+      titleEn: cfg.titleEn || '',
+      titleZh: cfg.titleZh || cfg.titleEn || '',
+      subEn: cfg.subEn || '',
+      subZh: cfg.subZh || cfg.subEn || '',
+    };
+  }
+
+  function addBlastFlash(at, wx, wy, color, radius = 90, duration = 260, power = 1) {
+    pushCapped(blastFlashes, {
+      at,
+      duration,
+      wx: finite(wx) ?? CAMERA_3D.vanishX,
+      wy: finite(wy) ?? 300,
+      color: color || '#ff9838',
+      radius,
+      power,
+    }, MAX_FLASHES);
+  }
+
+  function pushPopup(at, data) {
+    pushCapped(popups, {
+      at,
+      life: data.life || 0.72,
+      wx: finite(data.wx) ?? HERO_POS.x,
+      wy: finite(data.wy) ?? 260,
+      jitterX: (Math.random() - 0.5) * 14,
+      amount: data.amount || 0,
+      crit: Boolean(data.crit),
+      pointBlank: Boolean(data.pointBlank),
+      farFalloff: Boolean(data.farFalloff),
+      color: data.color || '#ffffff',
+      isTag: Boolean(data.isTag),
+      textEn: data.textEn || '',
+      textZh: data.textZh || '',
+      scaleMul: data.scaleMul || 1,
+    }, MAX_POPUPS);
+  }
+
+  // Handle WebGL context restore cleanly!
+  glBundle.onContextRestored(() => {
+    if (disposed) return;
+    biomePbrCache?.clear();
+    actorAtlasCache?.clear();
+    world3d?.dispose();
+    actors3d?.dispose();
+    vfx3d?.dispose();
+    postprocess?.dispose();
+
+    biomePbrCache = createBiomePBRCache(gl, 4);
+    actorAtlasCache = createActorAtlasCache(gl, { maxEntries: 192 });
+    world3d = createWorld3D(gl, biomePbrCache, CAMERA_3D);
+    actors3d = createActors3D(gl, actorAtlasCache, CAMERA_3D);
+    vfx3d = createVfx3D(gl);
+    postprocess = createPostProcessor(gl, Math.max(2, canvas.width || 360), Math.max(2, canvas.height || 640), glBundle.useHalfFloat);
+  });
+
+  function measureCanvasBox() {
+    if (typeof canvas.getBoundingClientRect === 'function') {
+      const r = canvas.getBoundingClientRect();
+      if (r && r.width > 2 && r.height > 2) {
+        return { left: r.left, top: r.top, width: r.width, height: r.height };
+      }
+    }
+    return {
+      left: 0,
+      top: 0,
+      width: canvas.clientWidth || canvas.width || ARENA.width,
+      height: canvas.clientHeight || canvas.height || ARENA.height,
+    };
+  }
+
+  function updateViewMetrics(cssW, cssH, devW, devH, dpr) {
+    const fit = Math.min(devW / ARENA.width, devH / ARENA.height);
+    const scale = fit > 0 ? fit : 1;
+    const destW = Math.max(1, Math.round(ARENA.width * scale));
+    const destH = Math.max(1, Math.round(ARENA.height * scale));
+    view = {
+      cssW,
+      cssH,
+      width: devW,
+      height: devH,
+      dpr,
+      offsetX: Math.round((devW - destW) / 2),
+      offsetY: Math.round((devH - destH) / 2),
+      destW,
+      destH,
+    };
+  }
+
+  function resize(cssW, cssH, dpr) {
+    if (disposed || glBundle.isLost()) return view;
+    const box = measureCanvasBox();
+    const wCss = finite(cssW) != null && cssW > 1 ? cssW : box.width;
+    const hCss = finite(cssH) != null && cssH > 1 ? cssH : box.height;
+    const dprCap = finite(dpr) != null && dpr > 0 ? dpr : 2.5;
+
+    const info = resizeCanvasAdaptive(gl, canvas, wCss, hCss, dprCap, {
+      adaptive: finite(dpr) == null,
+    });
+    statDpr = info.dpr;
+
+    if (postprocess && (postprocess.width !== info.width || postprocess.height !== info.height)) {
+      postprocess.resize(info.width, info.height);
+    }
+
+    ensureOverlayCanvas();
+    if (overlayCanvas && (overlayCanvas.width !== info.width || overlayCanvas.height !== info.height)) {
+      overlayCanvas.width = info.width;
+      overlayCanvas.height = info.height;
+    }
+
+    updateViewMetrics(info.cssWidth, info.cssHeight, info.width, info.height, info.dpr);
+    return view;
+  }
+
+  function ingestEvents(events) {
+    if (disposed || !Array.isArray(events) || events.length === 0) return;
+    const at = nowMs();
+    let killsInBatch = 0;
+
+    vfx3d?.ingestEvents(events, lastStateRef, {
+      cameraCfg: CAMERA_3D,
+      muzzle3D: heroMuzzle3D,
+      aimAngle: heroAimAngle,
+      reduced: false,
+    });
+
+    const maxEv = Math.min(events.length, 160);
+    for (let i = events.length - maxEv; i < events.length; i += 1) {
+      const ev = events[i];
+      if (!ev || !ev.type) continue;
+      const type = ev.type;
+
+      if (type === 'hit' || type === 'kill' || type === 'enemy_kill') {
+        const isKill = type === 'kill' || type === 'enemy_kill';
+        const isCrit = Boolean(ev.crit || ev.isCrit);
+        pushCapped(hits, {
+          at,
+          crit: isCrit,
+          kill: isKill,
+          x: finite(ev.x),
+          y: finite(ev.y),
+          targetId: idOf(ev.targetId, ev.enemyId, typeof ev.target === 'string' ? ev.target : null),
+        }, MAX_HITS);
+
+        const dmg = finite(ev.amount) ?? finite(ev.damage) ?? 0;
+        if (type === 'hit' && dmg >= 1 && finite(ev.x) != null && finite(ev.y) != null) {
+          const elem = String(ev.element || ev.damageType || 'physical').toLowerCase();
+          pushPopup(at, {
+            wx: ev.x,
+            wy: ev.y,
+            amount: dmg,
+            crit: isCrit,
+            pointBlank: ev.pointBlank === true,
+            farFalloff: ev.farFalloff === true,
+            color: isCrit ? '#ffe458' : (ELEM_TEXT_COL[elem] || '#f8fafc'),
+            life: ev.pointBlank ? 0.78 : ev.farFalloff ? 0.56 : isCrit ? 0.74 : 0.62,
+          });
+        }
+
+        if (isKill) {
+          killsInBatch += 1;
+          recentKills.push(at);
+          if (recentKills.length > 24) recentKills.shift();
+          if (ev.isBoss) {
+            kickFromWorld(ev.x, ev.y, 6.2);
+            triggerHitStop(at, 46, true);
+            addBlastFlash(at, ev.x, ev.y, '#ff4868', 155, 440, 1.35);
+          }
+        }
+      } else if (type === 'popup') {
+        const st = POPUP_STYLES[ev.tag];
+        if (st) {
+          pushPopup(at, {
+            wx: finite(ev.x) ?? HERO_POS.x,
+            wy: finite(ev.y) ?? 260,
+            isTag: true,
+            textEn: st.en,
+            textZh: st.zh,
+            color: st.color,
+            crit: Boolean(st.crit),
+            scaleMul: st.scale,
+            life: st.life,
+          });
+        }
+        if (ev.tag === 'instakill') {
+          kickFromWorld(ev.x, ev.y, 4.8);
+          triggerHitStop(at, 34, false);
+          addBlastFlash(at, ev.x, ev.y, '#ff3a52', 110, 280, 1.15);
+        } else if (ev.tag === 'enrage') {
+          kickCamera(0, 3.8);
+          addBlastFlash(at, ev.x, ev.y, '#ff3458', 120, 340, 1.0);
+        } else if (ev.tag === 'wall_immune') {
+          wallImmuneAt = at;
+          kickCamera(0, -2.2);
+          triggerHitStop(at, 28, false);
+        }
+      } else if (type === 'shot') {
+        pushCapped(shots, {
+          at,
+          sourceId: idOf(ev.sourceId, ev.unitId, typeof ev.source === 'string' ? ev.source : null),
+        }, MAX_SHOTS);
+        const isHero = ev.towerType === 'hero' || (Array.isArray(ev.tags) && ev.tags.includes('hero')) || finite(ev.angle) != null || ev.element != null;
+        if (isHero) {
+          heroShotAt = at;
+          if (ev.element) heroShotElem = String(ev.element).toLowerCase();
+          const tx = finite(ev.targetX) ?? finite(ev.tx);
+          const ty = finite(ev.targetY) ?? finite(ev.ty);
+          const heroP = projectPoint(HERO_POS.x, HERO_POS.y, 0);
+          const pivotY = (heroP.sy + HERO_ANCHOR_Y_OFFSET) - 46 * heroP.scale;
+          if (tx != null && ty != null) {
+            const tp = projectPoint(tx, clamp(ty, CAMERA_3D.worldMinY, ARENA.fenceY), 14);
+            heroAimTarget = clamp(Math.atan2(tp.sy - pivotY, tp.sx - heroP.sx), -Math.PI * 0.94, -Math.PI * 0.06);
+          } else if (finite(ev.angle) != null) {
+            const projTx = HERO_POS.x + Math.cos(ev.angle) * 260;
+            const projTy = clamp(HERO_POS.y + Math.sin(ev.angle) * 260, 0, ARENA.fenceY);
+            const tp = projectPoint(projTx, projTy, 14);
+            heroAimTarget = clamp(Math.atan2(tp.sy - pivotY, tp.sx - heroP.sx), -Math.PI * 0.94, -Math.PI * 0.06);
+          }
+          const mag = ev.element && ev.element !== 'physical' ? 0.78 : 0.52;
+          kickCamera(-Math.cos(heroAimTarget) * mag * 0.5, -Math.sin(heroAimTarget) * mag, 3.0);
+          pitchRecoil = clamp(pitchRecoil + 0.0022, -0.04, 0.04);
+        }
+      } else if (type === 'skill_cast') {
+        const sk = String(ev.skillId || '');
+        if (sk === 'airstrike') {
+          kickFromWorld(ev.x, ev.y, ev.evolved ? 7.2 : 4.6);
+          if (ev.evolved) triggerHitStop(at, 44, true);
+          addBlastFlash(at, ev.x, ev.y, '#ff6828', ev.evolved ? 175 : 130, 380, 1.3);
+        } else if (sk === 'thermobaric' || sk === 'fuel_bomb') {
+          kickFromWorld(ev.x, ev.y, ev.evolved ? 4.2 : 2.8);
+          addBlastFlash(at, ev.x, ev.y, '#ff7828', 115, 280, 1.0);
+        } else if (sk === 'high_energy_ray' || sk === 'guided_laser') {
+          kickCamera(0, 2.4);
+          addBlastFlash(at, ev.x, ev.y, '#d86eff', 120, 260, 0.95);
+        } else if (sk === 'electro_pierce' || sk === 'arc_electron') {
+          addBlastFlash(at, ev.x, ev.y, '#5ce4ff', 95, 220, 0.9);
+        } else if (sk === 'dry_ice' || sk === 'ice_storm') {
+          addBlastFlash(at, ev.x, ev.y, '#64f0ff', 100, 240, 0.85);
+        }
+      } else if (type === 'wall_hit' || type === 'fence_hit') {
+        if (ev.blockedByImmunity || ev.blockedByShield) {
+          wallImmuneAt = at;
+          kickCamera(0, -2.4);
+          triggerHitStop(at, 28, false);
+          addBlastFlash(at, ev.x ?? HERO_POS.x, ARENA.fenceY, '#5cf0ff', 90, 220, 0.85);
+        } else if (!ev.deflected) {
+          fenceAt = at;
+          const dmg = finite(ev.amount) ?? finite(ev.damage) ?? 0;
+          kickCamera(Math.sin(at * 0.05) * 0.9, dmg > 120 ? 5.6 : 3.2);
+          caSpike = Math.max(caSpike, 0.0085);
+        }
+      } else if (type === 'wall_immune') {
+        wallImmuneAt = at;
+        kickCamera(0, -2.2);
+      } else if (type === 'wall_skill' || type === 'fence_surge') {
+        kickCamera(0, -4.4);
+        addBlastFlash(at, HERO_POS.x, ARENA.fenceY - 24, ev.wallSkillId === 'fire_moat' ? '#ff5e22' : '#4cf2ff', 150, 320, 1.15);
+      } else if (type === 'overdrive_start') {
+        kickCamera(0, -6.2);
+        caSpike = Math.max(caSpike, 0.011);
+        addBlastFlash(at, HERO_POS.x, ARENA.fenceY - 24, '#38f6ff', 175, 380, 1.3);
+        showBanner(at, {
+          priority: 2,
+          duration: 1650,
+          color: '#ffd858',
+          accent: '#38f6ff',
+          titleEn: 'OVERDRIVE ENGAGED',
+          titleZh: '超载狂热启动',
+          subEn: '+45% FIRE RATE · +25% SKILL HASTE',
+          subZh: '射速 +45% · 技能冷却加速 +25%',
+        });
+      } else if (type === 'evolution') {
+        kickCamera(0, -4.4);
+        addBlastFlash(at, HERO_POS.x, 300, '#ffd858', 150, 360, 1.2);
+        const evoName = typeof ev.name === 'object' ? ev.name : null;
+        showBanner(at, {
+          priority: 3,
+          duration: 2200,
+          color: '#ffd858',
+          accent: '#ff56e4',
+          titleEn: 'AWAKENED!',
+          titleZh: '终极觉醒!',
+          subEn: evoName?.en || (typeof ev.name === 'string' ? ev.name : String(ev.cardId || '')),
+          subZh: evoName?.zh || (typeof ev.name === 'string' ? ev.name : String(ev.cardId || '')),
+        });
+      } else if (type === 'fire_tornado') {
+        kickFromWorld(ev.x, ev.y, 4.2);
+        addBlastFlash(at, ev.x, ev.y, '#ff6a22', 145, 340, 1.2);
+        showBanner(at, {
+          priority: 2,
+          duration: 1800,
+          color: '#ff7a28',
+          accent: '#ffe064',
+          titleEn: 'FIRE TORNADO!',
+          titleZh: '烈焰龙卷觉醒!',
+        });
+      } else if (type === 'boss_spawn' || (type === 'boss_enter' && ev.warning !== true)) {
+        bossThreatAt = at;
+        kickCamera(0, 4.8);
+        caSpike = Math.max(caSpike, 0.012);
+        addBlastFlash(at, ev.x ?? HERO_POS.x, ev.y ?? 80, '#ff3458', 150, 400, 1.2);
+        showBanner(at, {
+          priority: 3,
+          duration: 2200,
+          color: '#ff3a62',
+          accent: '#ffd858',
+          titleEn: 'BOSS AWAKENED',
+          titleZh: '首领降临',
+          subEn: 'HIGH-THREAT APEX TARGET',
+          subZh: '高危首领侵入防线',
+        });
+      } else if (type === 'boss_enrage') {
+        bossThreatAt = at;
+        kickCamera(0, 4.4);
+        addBlastFlash(at, ev.x, ev.y, '#ff3458', 135, 360, 1.15);
+        showBanner(at, {
+          priority: 3,
+          duration: 1900,
+          color: '#ff364c',
+          accent: '#ff9638',
+          titleEn: 'BOSS ENRAGED!',
+          titleZh: '首领狂暴!',
+          subEn: 'PHASE 2 OVERCLOCK',
+          subZh: '二阶段狂暴加速',
+        });
+      } else if (type === 'wave_surge' || type === 'wave_horde') {
+        kickCamera(0, 3.2);
+        showBanner(at, {
+          priority: 2,
+          compact: true,
+          duration: 1900,
+          color: '#ff5248',
+          accent: '#ffd858',
+          titleEn: 'HORDE SURGE!',
+          titleZh: '尸潮暴走！AOE清场！',
+        });
+      } else if (type === 'reaction' || type === 'napalm_blast' || type === 'orbital_beam' || type === 'em_strike' || type === 'corpse_explode') {
+        const col = type === 'orbital_beam' ? '#68f2ff' : type === 'em_strike' ? '#ffe84c' : '#ff6c24';
+        kickFromWorld(ev.x, ev.y, 2.8);
+        addBlastFlash(at, ev.x, ev.y, col, 115, 260, 1.0);
+      }
+    }
+
+    if (killsInBatch > 0) {
+      let burst = 0;
+      for (let i = recentKills.length - 1; i >= 0; i -= 1) {
+        if (at - recentKills[i] <= 140) burst += 1;
+        else break;
+      }
+      if (burst >= 5) {
+        triggerHitStop(at, 30, false);
+        kickCamera(0, -2.5);
+        caSpike = Math.max(caSpike, 0.007);
+      }
+    }
+  }
+
+  function enemyFlashOf(enemy, now, span) {
+    let best = Number.isFinite(enemy.flashTimer) && enemy.flashTimer > 0 ? clamp(enemy.flashTimer * 6, 0, 1) : 0;
+    const rad = (finite(enemy.radius) ?? 14) + 8;
+    const lim = rad * rad;
+    for (let i = hits.length - 1; i >= 0; i -= 1) {
+      const cue = hits[i];
+      const power = cueStrength(cue.at, now, cue.crit || cue.kill ? span * 1.3 : span);
+      if (power <= best) continue;
+      if (cue.targetId && cue.targetId === enemy.id) { best = power; continue; }
+      if (cue.targetId || cue.x == null || cue.y == null) continue;
+      const dx = cue.x - enemy.x;
+      const dy = cue.y - enemy.y;
+      if (dx * dx + dy * dy <= lim) best = power;
+    }
+    return best;
+  }
+
+  function unitFlashOf(unitId, now, span) {
+    if (!unitId) return 0;
+    let best = 0;
+    for (let i = shots.length - 1; i >= 0; i -= 1) {
+      if (shots[i].sourceId === unitId) {
+        best = Math.max(best, cueStrength(shots[i].at, now, span));
+      }
+    }
+    return best;
+  }
+
+  function renderHudOverlay(state, ui, now, visualTime, shakeX, shakeY, reduced, lang, fenceFlash, aegisFlash, comboPop) {
+    if (!overlayCtx || !overlayCanvas) return;
+    const ctx = overlayCtx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+    if (!state) return;
+
+    // Map logical 360x640 directly onto the exact 3D arenaViewport!
+    ctx.setTransform(view.destW / ARENA.width, 0, 0, view.destH / ARENA.height, view.offsetX, view.offsetY);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, ARENA.width, ARENA.height);
+    ctx.clip();
+
+    // --- World-Space Shaken Overlay Layer (Diegetic Enemy HP Bars + Floating Damage Numbers) ---
+    ctx.save();
+    if (!reduced && (Math.abs(shakeX) > 0.04 || Math.abs(shakeY) > 0.04)) {
+      ctx.translate(shakeX, shakeY);
+    }
+
+    const enemies = Array.isArray(state.enemies) ? state.enemies : [];
+    const targeted = Object.create(null);
+    const projectiles = Array.isArray(state.projectiles) ? state.projectiles : [];
+    for (let i = 0; i < projectiles.length; i += 1) {
+      if (projectiles[i]?.targetId != null) targeted[projectiles[i].targetId] = true;
+    }
+
+    const massiveHorde = enemies.length > 55;
+    const crowdedHorde = enemies.length > 24;
+    let nonPriorityBars = 0;
+
+    // Sort nearest first for massive-horde HP bar budget prioritization
+    const living = [];
+    for (let i = 0; i < enemies.length; i += 1) {
+      const e = enemies[i];
+      if (!e || e.dead || e.burrowed || !Number.isFinite(e.x) || !Number.isFinite(e.y)) continue;
+      living.push(e);
+    }
+    living.sort((a, b) => b.y - a.y);
+
+    for (let i = 0; i < living.length; i += 1) {
+      const enemy = living[i];
+      const sz = enemySize(enemy);
+      const air = isAirEnemy(enemy);
+      const footOffset = finite(enemy.radius) ?? Math.min(sz.height * 0.38, 16);
+      const footWy = clamp(enemy.y + footOffset, CAMERA_3D.worldMinY, ARENA.fenceY);
+      const wz = air ? enemyAltitude(enemy) * 1.15 : (enemy.leapTimer > 0 ? Math.sin(clamp(enemy.leapTimer, 0, 1) * Math.PI) * 18 : 0);
+      const proj = projectPoint(enemy.x, footWy, wz);
+
+      const isBoss = Boolean(enemy.isBoss || enemy.kind === 'boss' || String(enemy.kind || '').startsWith('boss_'));
+      const isElite = Boolean(!isBoss && enemy.isElite);
+      const maxHp = Number.isFinite(enemy.maxHp) && enemy.maxHp > 0 ? enemy.maxHp : null;
+      const undamaged = maxHp != null && Number.isFinite(enemy.hp) && enemy.hp >= maxHp;
+      const hasWard = Number.isFinite(enemy.wardShield) && enemy.wardShield > 0;
+      const fresh = enemyFlashOf(enemy, now, reduced ? 80 : FLASH_MS) > 0.35;
+      const priority = isBoss || isElite || hasWard || fresh || targeted[enemy.id] === true;
+
+      const showBar = (!undamaged || isBoss || isElite || hasWard)
+        && (!massiveHorde || priority || nonPriorityBars < 28);
+      if (showBar && !priority) nonPriorityBars += 1;
+
+      const sc = proj.scale;
+      const uiScale = clamp(sc, 0.62, 1.15);
+      const spriteTop = proj.sy - sz.height * sc;
+      const rawW = isBoss
+        ? Math.min(78, Math.max(54, sz.width * 1.15))
+        : isElite
+          ? clamp(sz.width * 1.0, 26, 52)
+          : clamp(sz.width * 0.85, 18, 44);
+      const barW = Math.round(rawW * uiScale);
+      const barH = (isBoss ? 5.6 : isElite ? 4.3 : 3.2) * Math.max(0.74, uiScale);
+      const barY = spriteTop - (isElite ? 10 * sc : 2 * sc) - 4 * uiScale - barH;
+      const barX = proj.sx - barW * 0.5;
+
+      if (showBar) {
+        const low = maxHp != null && Number.isFinite(enemy.hp) && enemy.hp / maxHp <= 0.28;
+        const emphasize = fresh || (!reduced && low && Math.floor(visualTime * 6) % 2 === 0);
+        drawEnemyHpBar(ctx, barX, barY, barW, enemy.hp, enemy.maxHp, emphasize, isBoss, isElite, uiScale);
+        if (fresh || targeted[enemy.id] === true) {
+          drawTargetBrackets(ctx, barX, barY, barW, isBoss, uiScale, visualTime, reduced);
+        }
+      }
+      const maxIcons = crowdedHorde && !isBoss && !isElite ? 2 : 4;
+      drawStatusChips(ctx, enemy, proj.sx, barY - 12 * uiScale, uiScale, maxIcons);
+    }
+
+    // Floating Damage Numbers & Combat Callouts (with pointBlank & farFalloff styling!)
+    drawDamagePopups(ctx, popups, now, reduced, lang);
+    // Optional state.popups array support
+    if (Array.isArray(state.popups) && state.popups.length) {
+      const extra = [];
+      for (let i = 0; i < state.popups.length; i += 1) {
+        const sp = state.popups[i];
+        if (!sp || !Number.isFinite(sp.x) || !Number.isFinite(sp.y)) continue;
+        extra.push({
+          at: now - (sp.age || 0) * 1000,
+          life: sp.life || 0.72,
+          wx: sp.x,
+          wy: sp.y,
+          jitterX: 0,
+          amount: sp.amount || sp.value || 0,
+          crit: Boolean(sp.crit),
+          pointBlank: sp.pointBlank === true,
+          farFalloff: sp.farFalloff === true,
+          color: sp.color || '#ffffff',
+          isTag: typeof sp.text === 'string' && !Number.isFinite(sp.amount),
+          textEn: sp.text || '',
+          textZh: sp.text || '',
+          scaleMul: 1,
+        });
+      }
+      drawDamagePopups(ctx, extra, now, reduced, lang);
+    }
+    ctx.restore();
+
+    // --- Stabilized Screen-Space Tactical HUD (Zero Camera Shake Jitter!) ---
+    drawBossCornerBrackets(ctx, bossThreatAt, now, reduced);
+    drawKillStreakHud(ctx, state, comboPop, reduced, lang);
+    drawBannerHud(ctx, activeBanner, now, reduced, lang);
+    drawBottomWallHpBar(ctx, state, visualTime, fenceFlash, aegisFlash, reduced, lang);
+
+    ctx.restore();
+  }
+
+  function render(state, opts = {}) {
+    if (disposed || glBundle.isLost()) return;
+    const frameStart = nowMs();
+    const ui = opts && typeof opts === 'object' ? opts : {};
+    const reduced = Boolean(ui.settings?.reducedMotion || ui.reducedMotion);
+    const lang = ui.lang || ui.language || ui.settings?.language
+      || state?.profileSnapshot?.language || state?.profileSnapshot?.settings?.language || 'en';
+
+    resize();
+    const now = frameStart;
+    const frameDt = lastFrameMs == null ? 1 / 60 : clamp((now - lastFrameMs) / 1000, 0.001, 0.1);
+    lastFrameMs = now;
+    statFps = statFps * 0.90 + (1 / Math.max(0.001, frameDt)) * 0.10;
+
+    // Prune transient cues
+    pruneList(hits, now);
+    pruneList(shots, now);
+    pruneList(blastFlashes, now);
+    if (fenceAt != null && now - fenceAt > CUE_MS) fenceAt = null;
+    if (wallImmuneAt != null && now - wallImmuneAt > 260) wallImmuneAt = null;
+    if (heroShotAt != null && now - heroShotAt > 460) heroShotAt = null;
+    if (bossThreatAt != null && now - bossThreatAt > 1600) bossThreatAt = null;
+    if (comboPopAt != null && now - comboPopAt > 240) comboPopAt = null;
+    if (activeBanner && now - activeBanner.at > activeBanner.duration) activeBanner = null;
+    while (recentKills.length > 0 && now - recentKills[0] > 300) recentKills.shift();
+    let pw = 0;
+    for (let i = 0; i < popups.length; i += 1) {
+      if ((now - popups[i].at) / 1000 < popups[i].life) popups[pw++] = popups[i];
+    }
+    popups.length = pw;
+
+    // Reset cues cleanly on run transition & celebrate wave clears
+    if (state && seenRun && state.runId !== runId) {
+      resetCues();
+      lastSimTime = finite(state.time);
+    }
+    if (state) {
+      seenRun = true;
+      runId = state.runId;
+      lastStateRef = state;
+      const curWave = Number.isFinite(state.wave?.current) ? Math.floor(state.wave.current) : 0;
+      if ((state.phase === 'playing' || state.phase == null) && curWave >= 1) {
+        if (lastWaveNum >= 1 && curWave > lastWaveNum) {
+          const prev = lastWaveNum;
+          showBanner(now, {
+            priority: 1,
+            compact: true,
+            isWaveClear: true,
+            duration: 1200,
+            color: '#42f6ff',
+            accent: '#ffe066',
+            titleEn: `WAVE ${prev} CLEARED!`,
+            titleZh: `第 ${prev} 波肃清!`,
+          });
+        }
+        lastWaveNum = curWave;
+      }
+    }
+
+    // Damped-spring directional camera shake + recoil decay
+    if (reduced) {
+      camX = 0; camY = 0; camVx = 0; camVy = 0;
+      pitchRecoil = 0;
+      caSpike = 0;
+    } else {
+      if (camX !== 0 || camY !== 0 || camVx !== 0 || camVy !== 0) {
+        const subDt = Math.min(frameDt, 0.05) * 0.5;
+        for (let s = 0; s < 2; s += 1) {
+          camVx += (-340 * camX - 26 * camVx) * subDt;
+          camVy += (-340 * camY - 26 * camVy) * subDt;
+          camX = clamp(camX + camVx * subDt, -9, 9);
+          camY = clamp(camY + camVy * subDt, -9, 9);
+        }
+        if (Math.abs(camX) < 0.04 && Math.abs(camVx) < 0.25) { camX = 0; camVx = 0; }
+        if (Math.abs(camY) < 0.04 && Math.abs(camVy) < 0.25) { camY = 0; camVy = 0; }
+      }
+      pitchRecoil *= Math.exp(-16 * frameDt);
+      if (Math.abs(pitchRecoil) < 0.0002) pitchRecoil = 0;
+      caSpike *= Math.exp(-10 * frameDt);
+      if (caSpike < 0.0001) caSpike = 0;
+    }
+
+    // Hit-stop visual freeze
+    const hitStopActive = !reduced && now < hitStopUntil;
+    const rawTime = finite(state?.time) ?? 0;
+    if (hitStopActive) {
+      if (hitStopFrozenTime == null) hitStopFrozenTime = rawTime;
+    } else {
+      hitStopFrozenTime = null;
+    }
+    const visualTime = hitStopActive && hitStopFrozenTime != null ? hitStopFrozenTime : rawTime;
+    const simDt = lastSimTime == null ? frameDt : clamp(rawTime - lastSimTime, 0, 0.1);
+    lastSimTime = rawTime;
+
+    // Combo pop tracking
+    const curCombo = Number.isFinite(state?.combo?.count) ? Math.floor(state.combo.count) : 0;
+    if (curCombo > lastComboCount && curCombo >= 5) comboPopAt = now;
+    lastComboCount = curCombo;
+    const comboPop = comboPopAt != null ? cueStrength(comboPopAt, now, 220) : 0;
+
+    // Hero aim smoothing + manual aim lock detection
+    const enemies = Array.isArray(state?.enemies) ? state.enemies : [];
+    let leadEnemy = null;
+    const manualAim = state?.manualAim;
+    let lockedEnemy = null;
+    let bestLockD2 = 34 * 34;
+    for (let i = 0; i < enemies.length; i += 1) {
+      const e = enemies[i];
+      if (!e || e.dead || e.burrowed || (Number.isFinite(e.hp) && e.hp <= 0)) continue;
+      if (!leadEnemy || e.y > leadEnemy.y) leadEnemy = e;
+      if (manualAim && manualAim.active === true && finite(manualAim.x) != null && finite(manualAim.y) != null) {
+        const dx = e.x - manualAim.x;
+        const dy = e.y - manualAim.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 <= bestLockD2) { bestLockD2 = d2; lockedEnemy = e; }
+      }
+    }
+    const manualAimLocked = Boolean(lockedEnemy);
+
+    const heroP = projectPoint(finite(state?.hero?.x) ?? HERO_POS.x, finite(state?.hero?.y) ?? HERO_POS.y, 0);
+    const heroAnchorY = heroP.sy + HERO_ANCHOR_Y_OFFSET;
+    const basePivot = heroMuzzleOffset(heroAimAngle, 0);
+    const pivotX = heroP.sx + basePivot.pivotX * heroP.scale;
+    const pivotY = heroAnchorY + basePivot.pivotY * heroP.scale;
+    const recentlyShot = heroShotAt != null && (now - heroShotAt) < 420;
+
+    if (manualAim && manualAim.active === true && finite(manualAim.x) != null && finite(manualAim.y) != null) {
+      const ap = projectPoint(manualAim.x, clamp(manualAim.y, CAMERA_3D.worldMinY, ARENA.fenceY), 10);
+      heroAimTarget = clamp(Math.atan2(ap.sy - pivotY, ap.sx - pivotX), -Math.PI * 0.94, -Math.PI * 0.06);
+    } else if (!recentlyShot && leadEnemy) {
+      const lp = projectPoint(leadEnemy.x, clamp(leadEnemy.y, CAMERA_3D.worldMinY, ARENA.fenceY), 14);
+      heroAimTarget = clamp(Math.atan2(lp.sy - pivotY, lp.sx - pivotX), -Math.PI * 0.94, -Math.PI * 0.06);
+    } else if (!recentlyShot) {
+      heroAimTarget = -Math.PI / 2;
+    }
+    heroAimAngle = lerpAngle(heroAimAngle, heroAimTarget, reduced ? 1 : clamp(frameDt * 18, 0.22, 0.62));
+
+    const heroRecoil = heroShotAt != null ? cueStrength(heroShotAt, now, reduced ? 65 : 125) : 0;
+    const heroMuzzleStr = heroShotAt != null ? cueStrength(heroShotAt, now, reduced ? 70 : 140) : 0;
+    const reloadProg = (state?.gun?.reloadTimer > 0 && state?.gun?.reloadTime > 0)
+      ? clamp(1 - state.gun.reloadTimer / state.gun.reloadTime, 0, 1)
+      : 0;
+    const fenceFlash = Math.max(
+      cueStrength(fenceAt, now, reduced ? 100 : 200),
+      Number.isFinite(state?.fence?.flashTimer) ? clamp(state.fence.flashTimer * 4, 0, 1) : 0
+    );
+    const aegisFlash = wallImmuneAt != null ? cueStrength(wallImmuneAt, now, reduced ? 120 : 240) : 0;
+
+    const bossActive = hasLiveBoss(state);
+    const lighting = getBiomeLighting(state || 1, bossActive);
+    const aspect = view.width / Math.max(1, view.height);
+    const cam = buildBattleCamera3D(CAMERA_3D, aspect, reduced ? 0 : camX, reduced ? 0 : camY, reduced ? 0 : pitchRecoil);
+    lastCam = cam;
+
+    // Precompute exact Hero 3D anchor & barrel muzzle so dynamic lights, bullets & laser sync 100%
+    computeHero3DAnchors(heroAnchor3D, heroMuzzle3D, state, cam, heroAimAngle, heroRecoil, reloadProg, CAMERA_3D);
+
+    // Optional selected slot range ring coordinates in 3D road space
+    let rangePosRad = null;
+    const selectedSlot = Number.isInteger(ui.selectedSlot) && ui.selectedSlot >= 0 && ui.selectedSlot < 10 ? ui.selectedSlot : -1;
+    if (selectedSlot >= 0 && ui.range !== false && Array.isArray(state?.slots)) {
+      const sl = state.slots[selectedSlot];
+      if (sl?.unit) {
+        try {
+          const stats = getUnitStats(sl.unit, state);
+          const rad = finite(stats?.range) ?? finite(stats?.aura?.range) ?? 0;
+          if (rad > 10) {
+            const orig = (Number.isFinite(sl.x) && Number.isFinite(sl.y)) ? sl : slotGeometry(selectedSlot);
+            worldTo3DInto(rangePos3D, orig.x, Math.min(orig.y, ARENA.fenceY), 0, CAMERA_3D);
+            rangePosRad = [rangePos3D[0], rangePos3D[2], rad * 2.1, 1.0];
+          }
+        } catch { /* ignore */ }
+      }
+    }
+
+    // 1. Collect live 3D dynamic point lights (full 48 on hardware GPUs; capped to 20 on software rasterizers!)
+    const maxLights = glBundle.caps?.isSoftwareRenderer ? 20 : 48;
+    const lights = collectDynamicLights(state, visualTime, {
+      collector: lightCollector,
+      cameraCfg: CAMERA_3D,
+      lighting,
+      hasBoss: bossActive,
+      maxLights,
+      muzzleStr: heroMuzzleStr,
+      muzzle3D: heroMuzzle3D,
+      gunElement: state?.gun?.element || heroShotElem,
+      fenceFlash,
+      aegisFlash,
+      blastFlashes,
+      now,
+      manualAimLocked,
+    });
+    statLights = lights.count;
+
+    // 2. Step 3,200+ GPU Particle Engine
+    if (!hitStopActive) {
+      vfx3d.update(simDt > 0 ? simDt : frameDt, state, cam, { lighting, hasBoss: bossActive, reduced });
+    }
+
+    // 3. BEGIN LINEAR HDR 3D SCENE PASS
+    postprocess.beginScene([0.008, 0.012, 0.026, 1.0]);
+
+    let draws = 0;
+    const flashSpan = reduced ? 80 : FLASH_MS;
+
+    // 3a. Sky Dome + Wet Asphalt PBR Road (dynamic lights + planar puddle reflections) + 3D City Canyon + Viaduct
+    draws += world3d.renderBackdrop(cam, state, visualTime, lights, {
+      lighting,
+      hasBoss: bossActive,
+      reduced,
+      rangePosRad,
+    });
+
+    // 3b. Ground Hazards, Fire Pools, Frost Fields, Vehicles & Manual Aim Holographic Ground Reticle
+    draws += vfx3d.renderGroundVfx(cam, state, visualTime, {
+      cameraCfg: CAMERA_3D,
+      manualAimLocked,
+    });
+
+    // 3c. Contact Shadows (1 instanced draw) + 250+ GPU-Instanced PBR Zombies & Bosses
+    draws += actors3d.renderEnemies(cam, state, visualTime, lights, {
+      lighting,
+      hasBoss: bossActive,
+      reduced,
+      getEnemyFlash: (e) => enemyFlashOf(e, now, flashSpan),
+    });
+
+    // 3d. Elevated Armored Fortress Rampart, Parapet Lip, Command Deck & Volumetric Fire Moat Curtain
+    draws += world3d.renderRampart(cam, state, visualTime, lights, {
+      lighting,
+      hasBoss: bossActive,
+      fenceFlash,
+    });
+
+    // 3e. Elevated Rampart Turrets & Foreground Hero overlapping parapet with true 3D depth!
+    const defRes = actors3d.renderDefenders(cam, state, visualTime, lights, {
+      lighting,
+      hasBoss: bossActive,
+      aimAngle: heroAimAngle,
+      recoil: heroRecoil,
+      muzzleStr: heroMuzzleStr,
+      getUnitFlash: (uid) => unitFlashOf(uid, now, flashSpan),
+    });
+    draws += defRes.draws;
+
+    // 3f. Instanced 3D Bullets, Orbital Beams, Lightning Ribbons, Cyclones, Drones, Shield Dome, Laser & 3,200+ Particles
+    draws += vfx3d.renderVolumetricVfx(cam, state, visualTime, {
+      cameraCfg: CAMERA_3D,
+      muzzle3D: defRes.muzzle3D,
+      manualAimLocked,
+      aegisFlash,
+    });
+
+    // 4. HDR POST-PROCESSING: 4-Level Dual-Kawase Bloom + ACES Filmic Tone Map + Dynamic CA + Grading
+    postprocess.endScene({
+      exposure: lighting.exposure || 1.04,
+      bloomThreshold: postprocess.isHalfFloat ? 1.02 : 0.78,
+      bloomIntensity: postprocess.isHalfFloat ? 0.36 : 0.48,
+      bloomTint: lighting.bloomTint || lighting.neonPrimary,
+      chromaticAberration: reduced ? 0 : (0.0005 + caSpike),
+      vignetteStrength: bossActive ? 0.40 : 0.30,
+      vignetteColor: lighting.vignetteColor || '#03040a',
+      damageFlash: fenceFlash * 0.70 + (bossThreatAt != null ? cueStrength(bossThreatAt, now, 1200) * 0.30 : 0),
+      time: visualTime,
+      viewportWidth: view.width,
+      viewportHeight: view.height,
+    });
+    draws += 8; // 7 Dual-Kawase passes + 1 ACES composite pass
+
+    // 5. Crisp Retina 2D Tactical HUD Overlay
+    renderHudOverlay(state, ui, now, visualTime, camX, camY, reduced, lang, fenceFlash, aegisFlash, comboPop);
+
+    const frameDurMs = nowMs() - frameStart;
+    statFrameMs = statFrameMs * 0.90 + frameDurMs * 0.10;
+    recordFrameTime(canvas, frameDurMs);
+
+    statDrawCalls = draws;
+    statParticles = vfx3d.getParticleCount();
+    statActors = actors3d.getActorCount();
+  }
+
+  function screenFromClient(clientX, clientY) {
+    if (disposed || !Number.isFinite(clientX) || !Number.isFinite(clientY)) {
+      return { sx: Number.NaN, sy: Number.NaN };
+    }
+    const box = measureCanvasBox();
+    if (!(box.width > 0) || !(box.height > 0) || !(view.destW > 0) || !(view.destH > 0) || !(canvas.width > 0) || !(canvas.height > 0)) {
+      return { sx: Number.NaN, sy: Number.NaN };
+    }
+    const devX = (clientX - box.left) * (canvas.width / box.width);
+    const devY = (clientY - box.top) * (canvas.height / box.height);
+    return {
+      sx: ((devX - view.offsetX) / view.destW) * ARENA.width,
+      sy: ((devY - view.offsetY) / view.destH) * ARENA.height,
+    };
+  }
+
+  function pointFromClient(clientX, clientY) {
+    const screen = screenFromClient(clientX, clientY);
+    if (!Number.isFinite(screen.sx) || !Number.isFinite(screen.sy)) {
+      return { x: Number.NaN, y: Number.NaN };
+    }
+    const world = unprojectScreen(screen.sx, screen.sy);
+    return { x: world.wx, y: world.wy, sx: screen.sx, sy: screen.sy };
+  }
+
+  function hitSlot(clientX, clientY) {
+    const screen = screenFromClient(clientX, clientY);
+    if (!Number.isFinite(screen.sx) || !Number.isFinite(screen.sy)) return -1;
+    if (screen.sx < 0 || screen.sy < 0 || screen.sx >= ARENA.width || screen.sy >= ARENA.height) return -1;
+    const world = unprojectScreen(screen.sx, screen.sy);
+    if (!Number.isFinite(world.wx) || !Number.isFinite(world.wy)) return -1;
+    return hitSlotAt(world.wx, world.wy);
+  }
+
+  function isReady() {
+    return !disposed && !glBundle.isLost() && Boolean(world3d && actors3d && vfx3d && postprocess);
+  }
+
+  function getStats() {
+    return {
+      backend: 'webgl2',
+      fps: Math.round(statFps),
+      drawCalls: statDrawCalls,
+      lights: statLights,
+      particles: statParticles,
+      actors: statActors,
+      dpr: Number(statDpr.toFixed(2)),
+      hdr: Boolean(postprocess?.isHalfFloat),
+      frameMs: Number(statFrameMs.toFixed(2)),
+      cameraReady: Boolean(lastCam),
+    };
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    resetCues();
+    world3d?.dispose();
+    actors3d?.dispose();
+    vfx3d?.dispose();
+    postprocess?.dispose();
+    biomePbrCache?.dispose();
+    actorAtlasCache?.dispose();
+    glBundle.dispose();
+    if (ownsOverlay && overlayCanvas && overlayCanvas.parentElement) {
+      try { overlayCanvas.parentElement.removeChild(overlayCanvas); } catch { /* ignore */ }
+    }
+    overlayCanvas = null;
+    overlayCtx = null;
+  }
+
+  // Initial viewport layout
+  resize();
+
+  return {
+    render,
+    draw: render,
+    ingestEvents,
+    resize,
+    isReady,
+    getStats,
+    dispose,
+    destroy: dispose,
+    pointFromClient,
+    hitSlot,
+  };
+}
+
+const WebGL2BattleRenderer = createWebGL2BattleRenderer;
+__ff_exports["WebGL2BattleRenderer"] = WebGL2BattleRenderer;
+
+
+};
+__ff_factories["src/render/gl/math3d.js"] = function(__ff_exports, __ff_load) {
+"use strict";
+__ff_exports["mat4Create"] = mat4Create;
+__ff_exports["mat4Identity"] = mat4Identity;
+__ff_exports["mat4Copy"] = mat4Copy;
+__ff_exports["mat4Clone"] = mat4Clone;
+__ff_exports["mat4Multiply"] = mat4Multiply;
+__ff_exports["mat4Perspective"] = mat4Perspective;
+__ff_exports["mat4LookAt"] = mat4LookAt;
+__ff_exports["mat4Translate"] = mat4Translate;
+__ff_exports["mat4Scale"] = mat4Scale;
+__ff_exports["mat4RotateX"] = mat4RotateX;
+__ff_exports["mat4RotateY"] = mat4RotateY;
+__ff_exports["mat4RotateZ"] = mat4RotateZ;
+__ff_exports["mat4Invert"] = mat4Invert;
+__ff_exports["vec3TransformMat4"] = vec3TransformMat4;
+__ff_exports["project3DToScreen"] = project3DToScreen;
+__ff_exports["deriveBattleCameraParams"] = deriveBattleCameraParams;
+__ff_exports["worldTo3DInto"] = worldTo3DInto;
+__ff_exports["worldTo3D"] = worldTo3D;
+__ff_exports["buildBattleCamera3D"] = buildBattleCamera3D;
+__ff_exports["getCameraBasis"] = getCameraBasis;
+__ff_exports["screenToWorld3D"] = screenToWorld3D;
+const __ff_m0 = __ff_load("src/shared.js");
+const __ff_m1 = __ff_load("src/render/camera3d.js");
+const ARENA = __ff_m0["ARENA"];
+const HERO_POS = __ff_m0["HERO_POS"];
+const clamp = __ff_m0["clamp"];
+const CAMERA_3D = __ff_m1["CAMERA_3D"];
+/**
+ * Fencefall — Lightweight 3D Column-Major Matrix Math & Exact Pinhole Camera Alignment.
+ * Zero-dependency pure ESM.
+ *
+ * Coordinate Convention (Right-Handed OpenGL / WebGL 2):
+ *   +X : Right across the boulevard (wx = 180 -> X = 0, road spans [-180 .. +180])
+ *   +Y : Upward vertical elevation (street plane at Y = 0, wz >= 0 lifts along +Y,
+ *        elevated fortress rampart command deck sits at Y = deckElevationY > 0)
+ *   -Z : Forward down the neon boulevard toward the distant horizon
+ *        (fence line wy = 512 sits at Z = 0; far road wy = 0 sits at Z = roadFarZ < 0;
+ *         elevated rampart & Hero sit at Z > 0 closer to the camera!)
+ *
+ * Critical Guarantee:
+ *   `worldTo3D(wx, wy, 0, cameraCfg)` projected through `buildBattleCamera3D(cameraCfg).viewProj`
+ *   matches `CAMERA_3D.projectPoint(wx, wy, 0)` to < 0.001 logical pixels across BOTH the
+ *   perspective boulevard (`wy ∈ [-24..512]`) AND the elevated rampart deck (`wy > 512`),
+ *   keeping manual aiming, laser sight, hitboxes, and 2D HUD overlays pixel-locked!
+ */
+
+
+
+
+const DEG_TO_RAD = Math.PI / 180;
+const DEFAULT_FOV_Y = 45 * DEG_TO_RAD;
+const DEFAULT_DECK_ELEVATION_Y = 34;
+
+// =========================================================================
+// 4x4 COLUMN-MAJOR FLOAT32 MATRIX UTILITIES
+// =========================================================================
+
+function mat4Create() {
+  const out = new Float32Array(16);
+  out[0] = 1;
+  out[5] = 1;
+  out[10] = 1;
+  out[15] = 1;
+  return out;
+}
+
+function mat4Identity(out = new Float32Array(16)) {
+  out[0] = 1; out[1] = 0; out[2] = 0; out[3] = 0;
+  out[4] = 0; out[5] = 1; out[6] = 0; out[7] = 0;
+  out[8] = 0; out[9] = 0; out[10] = 1; out[11] = 0;
+  out[12] = 0; out[13] = 0; out[14] = 0; out[15] = 1;
+  return out;
+}
+
+function mat4Copy(out, a) {
+  out.set(a);
+  return out;
+}
+
+function mat4Clone(a) {
+  return new Float32Array(a);
+}
+
+/**
+ * Computes `out = a * b` (column-major). Safe when `out === a` or `out === b`.
+ */
+function mat4Multiply(out, a, b) {
+  const a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3];
+  const a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7];
+  const a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11];
+  const a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
+
+  let b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3];
+  out[0] = b0 * a00 + b1 * a10 + b2 * a20 + b3 * a30;
+  out[1] = b0 * a01 + b1 * a11 + b2 * a21 + b3 * a31;
+  out[2] = b0 * a02 + b1 * a12 + b2 * a22 + b3 * a32;
+  out[3] = b0 * a03 + b1 * a13 + b2 * a23 + b3 * a33;
+
+  b0 = b[4]; b1 = b[5]; b2 = b[6]; b3 = b[7];
+  out[4] = b0 * a00 + b1 * a10 + b2 * a20 + b3 * a30;
+  out[5] = b0 * a01 + b1 * a11 + b2 * a21 + b3 * a31;
+  out[6] = b0 * a02 + b1 * a12 + b2 * a22 + b3 * a32;
+  out[7] = b0 * a03 + b1 * a13 + b2 * a23 + b3 * a33;
+
+  b0 = b[8]; b1 = b[9]; b2 = b[10]; b3 = b[11];
+  out[8] = b0 * a00 + b1 * a10 + b2 * a20 + b3 * a30;
+  out[9] = b0 * a01 + b1 * a11 + b2 * a21 + b3 * a31;
+  out[10] = b0 * a02 + b1 * a12 + b2 * a22 + b3 * a32;
+  out[11] = b0 * a03 + b1 * a13 + b2 * a23 + b3 * a33;
+
+  b0 = b[12]; b1 = b[13]; b2 = b[14]; b3 = b[15];
+  out[12] = b0 * a00 + b1 * a10 + b2 * a20 + b3 * a30;
+  out[13] = b0 * a01 + b1 * a11 + b2 * a21 + b3 * a31;
+  out[14] = b0 * a02 + b1 * a12 + b2 * a22 + b3 * a32;
+  out[15] = b0 * a03 + b1 * a13 + b2 * a23 + b3 * a33;
+  return out;
+}
+
+/**
+ * Right-handed OpenGL perspective projection matrix (NDC Z ∈ [-1..+1]).
+ */
+function mat4Perspective(out, fovYRad, aspect, near, far) {
+  const f = 1.0 / Math.tan(fovYRad * 0.5);
+  const nf = 1.0 / (near - far);
+
+  out[0] = f / aspect; out[1] = 0; out[2] = 0; out[3] = 0;
+  out[4] = 0; out[5] = f; out[6] = 0; out[7] = 0;
+  out[8] = 0; out[9] = 0; out[10] = (far + near) * nf; out[11] = -1;
+  out[12] = 0; out[13] = 0; out[14] = 2 * far * near * nf; out[15] = 0;
+  return out;
+}
+
+/**
+ * Right-handed OpenGL look-at view matrix from `eye` toward `target` with `up`.
+ */
+function mat4LookAt(out, eye, target, up) {
+  const eyex = eye[0], eyey = eye[1], eyez = eye[2];
+  const upx = up[0], upy = up[1], upz = up[2];
+
+  let z0 = eyex - target[0];
+  let z1 = eyey - target[1];
+  let z2 = eyez - target[2];
+  let len = Math.hypot(z0, z1, z2);
+  if (len < 1e-8) {
+    z0 = 0; z1 = 0; z2 = 1;
+  } else {
+    len = 1 / len;
+    z0 *= len; z1 *= len; z2 *= len;
+  }
+
+  let x0 = upy * z2 - upz * z1;
+  let x1 = upz * z0 - upx * z2;
+  let x2 = upx * z1 - upy * z0;
+  len = Math.hypot(x0, x1, x2);
+  if (len < 1e-8) {
+    x0 = 1; x1 = 0; x2 = 0;
+  } else {
+    len = 1 / len;
+    x0 *= len; x1 *= len; x2 *= len;
+  }
+
+  const y0 = z1 * x2 - z2 * x1;
+  const y1 = z2 * x0 - z0 * x2;
+  const y2 = z0 * x1 - z1 * x0;
+
+  out[0] = x0; out[1] = y0; out[2] = z0; out[3] = 0;
+  out[4] = x1; out[5] = y1; out[6] = z1; out[7] = 0;
+  out[8] = x2; out[9] = y2; out[10] = z2; out[11] = 0;
+  out[12] = -(x0 * eyex + x1 * eyey + x2 * eyez);
+  out[13] = -(y0 * eyex + y1 * eyey + y2 * eyez);
+  out[14] = -(z0 * eyex + z1 * eyey + z2 * eyez);
+  out[15] = 1;
+  return out;
+}
+
+/**
+ * Post-multiplies matrix `m` by translation `(x, y, z)`.
+ * Also accepts `(out, x, y, z)` shorthand when `m` is omitted? Keep canonical `(out, m, x, y, z)`.
+ */
+function mat4Translate(out, m, x, y, z) {
+  if (m === out) {
+    out[12] = m[0] * x + m[4] * y + m[8] * z + m[12];
+    out[13] = m[1] * x + m[5] * y + m[9] * z + m[13];
+    out[14] = m[2] * x + m[6] * y + m[10] * z + m[14];
+    out[15] = m[3] * x + m[7] * y + m[11] * z + m[15];
+  } else {
+    const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+    const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+    const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+    out[0] = a00; out[1] = a01; out[2] = a02; out[3] = a03;
+    out[4] = a10; out[5] = a11; out[6] = a12; out[7] = a13;
+    out[8] = a20; out[9] = a21; out[10] = a22; out[11] = a23;
+    out[12] = a00 * x + a10 * y + a20 * z + m[12];
+    out[13] = a01 * x + a11 * y + a21 * z + m[13];
+    out[14] = a02 * x + a12 * y + a22 * z + m[14];
+    out[15] = a03 * x + a13 * y + a23 * z + m[15];
+  }
+  return out;
+}
+
+/**
+ * Post-multiplies matrix `m` by non-uniform scale `(x, y, z)`.
+ */
+function mat4Scale(out, m, x, y, z) {
+  out[0] = m[0] * x; out[1] = m[1] * x; out[2] = m[2] * x; out[3] = m[3] * x;
+  out[4] = m[4] * y; out[5] = m[5] * y; out[6] = m[6] * y; out[7] = m[7] * y;
+  out[8] = m[8] * z; out[9] = m[9] * z; out[10] = m[10] * z; out[11] = m[11] * z;
+  out[12] = m[12]; out[13] = m[13]; out[14] = m[14]; out[15] = m[15];
+  return out;
+}
+
+function mat4RotateX(out, m, rad) {
+  const s = Math.sin(rad);
+  const c = Math.cos(rad);
+  const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+  const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+  if (m !== out) {
+    out[0] = m[0]; out[1] = m[1]; out[2] = m[2]; out[3] = m[3];
+    out[12] = m[12]; out[13] = m[13]; out[14] = m[14]; out[15] = m[15];
+  }
+  out[4] = a10 * c + a20 * s;
+  out[5] = a11 * c + a21 * s;
+  out[6] = a12 * c + a22 * s;
+  out[7] = a13 * c + a23 * s;
+  out[8] = a20 * c - a10 * s;
+  out[9] = a21 * c - a11 * s;
+  out[10] = a22 * c - a12 * s;
+  out[11] = a23 * c - a13 * s;
+  return out;
+}
+
+function mat4RotateY(out, m, rad) {
+  const s = Math.sin(rad);
+  const c = Math.cos(rad);
+  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+  const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+  if (m !== out) {
+    out[4] = m[4]; out[5] = m[5]; out[6] = m[6]; out[7] = m[7];
+    out[12] = m[12]; out[13] = m[13]; out[14] = m[14]; out[15] = m[15];
+  }
+  out[0] = a00 * c - a20 * s;
+  out[1] = a01 * c - a21 * s;
+  out[2] = a02 * c - a22 * s;
+  out[3] = a03 * c - a23 * s;
+  out[8] = a00 * s + a20 * c;
+  out[9] = a01 * s + a21 * c;
+  out[10] = a02 * s + a22 * c;
+  out[11] = a03 * s + a23 * c;
+  return out;
+}
+
+function mat4RotateZ(out, m, rad) {
+  const s = Math.sin(rad);
+  const c = Math.cos(rad);
+  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+  const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+  if (m !== out) {
+    out[8] = m[8]; out[9] = m[9]; out[10] = m[10]; out[11] = m[11];
+    out[12] = m[12]; out[13] = m[13]; out[14] = m[14]; out[15] = m[15];
+  }
+  out[0] = a00 * c + a10 * s;
+  out[1] = a01 * c + a11 * s;
+  out[2] = a02 * c + a12 * s;
+  out[3] = a03 * c + a13 * s;
+  out[4] = a10 * c - a00 * s;
+  out[5] = a11 * c - a01 * s;
+  out[6] = a12 * c - a02 * s;
+  out[7] = a13 * c - a03 * s;
+  return out;
+}
+
+/**
+ * Full 4x4 matrix inverse. Returns `out`, or `null` if matrix is singular.
+ */
+function mat4Invert(out, a) {
+  const a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3];
+  const a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7];
+  const a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11];
+  const a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
+
+  const b00 = a00 * a11 - a01 * a10;
+  const b01 = a00 * a12 - a02 * a10;
+  const b02 = a00 * a13 - a03 * a10;
+  const b03 = a01 * a12 - a02 * a11;
+  const b04 = a01 * a13 - a03 * a11;
+  const b05 = a02 * a13 - a03 * a12;
+  const b06 = a20 * a31 - a21 * a30;
+  const b07 = a20 * a32 - a22 * a30;
+  const b08 = a20 * a33 - a23 * a30;
+  const b09 = a21 * a32 - a22 * a31;
+  const b10 = a21 * a33 - a23 * a31;
+  const b11 = a22 * a33 - a23 * a32;
+
+  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return null;
+  det = 1.0 / det;
+
+  out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+  out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+  out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+  out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+  out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+  out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+  out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+  out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+  out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+  out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+  out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+  out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+  out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+  return out;
+}
+
+/**
+ * Transforms a 3D point `(v[0], v[1], v[2], 1)` by 4x4 matrix `m` with perspective divide.
+ */
+function vec3TransformMat4(out, v, m) {
+  const x = v[0], y = v[1], z = v[2];
+  const w = m[3] * x + m[7] * y + m[11] * z + m[15] || 1.0;
+  out[0] = (m[0] * x + m[4] * y + m[8] * z + m[12]) / w;
+  out[1] = (m[1] * x + m[5] * y + m[9] * z + m[13]) / w;
+  out[2] = (m[2] * x + m[6] * y + m[10] * z + m[14]) / w;
+  return out;
+}
+
+/**
+ * Projects a 3D world point through `viewProj` into logical `(sx, sy)` screen coordinates.
+ */
+function project3DToScreen(x, y, z, viewProj, width = CAMERA_3D.width, height = CAMERA_3D.height) {
+  const cx = viewProj[0] * x + viewProj[4] * y + viewProj[8] * z + viewProj[12];
+  const cy = viewProj[1] * x + viewProj[5] * y + viewProj[9] * z + viewProj[13];
+  const cz = viewProj[2] * x + viewProj[6] * y + viewProj[10] * z + viewProj[14];
+  const cw = viewProj[3] * x + viewProj[7] * y + viewProj[11] * z + viewProj[15];
+  const invW = Math.abs(cw) > 1e-7 ? 1 / cw : 0;
+  const ndcX = cx * invW;
+  const ndcY = cy * invW;
+  const ndcZ = cz * invW;
+  return {
+    sx: (ndcX * 0.5 + 0.5) * width,
+    sy: (0.5 - ndcY * 0.5) * height,
+    ndcX,
+    ndcY,
+    ndcZ,
+    clipW: cw,
+    visible: cw > 0 && ndcZ >= -1 && ndcZ <= 1,
+  };
+}
+
+// =========================================================================
+// EXACT ANALYTICAL CAMERA_3D <-> TRUE 3D PINHOLE GEOMETRY SOLVER
+// =========================================================================
+
+const PARAM_CACHE = new WeakMap();
+
+/**
+ * Derives the exact physical 3D pinhole camera parameters matching a `CAMERA_3D` config.
+ * Cached per config object for zero per-frame allocations.
+ */
+function deriveBattleCameraParams(cameraCfg = CAMERA_3D) {
+  const cfg = cameraCfg && typeof cameraCfg === 'object' ? cameraCfg : CAMERA_3D;
+  const cached = PARAM_CACHE.get(cfg);
+  if (cached) return cached;
+
+  const width = Number.isFinite(cfg.width) ? cfg.width : ARENA.width;
+  const height = Number.isFinite(cfg.height) ? cfg.height : ARENA.height;
+  const halfW = width * 0.5;
+  const halfH = height * 0.5;
+  const vanishX = Number.isFinite(cfg.vanishX) ? cfg.vanishX : halfW;
+  const horizonY = Number.isFinite(cfg.horizonY) ? cfg.horizonY : 96;
+  const fieldTopY = Number.isFinite(cfg.fieldTopY) ? cfg.fieldTopY : 102;
+  const fenceBaseY = Number.isFinite(cfg.fenceBaseY) ? cfg.fenceBaseY : 530;
+  const parapetTopY = Number.isFinite(cfg.parapetTopY) ? cfg.parapetTopY : 546;
+  const parapetBottomY = Number.isFinite(cfg.parapetBottomY) ? cfg.parapetBottomY : 564;
+  const deckHeroY = Number.isFinite(cfg.deckHeroY) ? cfg.deckHeroY : 604;
+  const roadHalfTop = Number.isFinite(cfg.roadHalfTop) ? cfg.roadHalfTop : 68;
+  const roadHalfBottom = Number.isFinite(cfg.roadHalfBottom) ? cfg.roadHalfBottom : 196;
+  const worldFenceY = Number.isFinite(cfg.worldFenceY) ? cfg.worldFenceY : ARENA.fenceY;
+  const worldMinY = Number.isFinite(cfg.worldMinY) ? cfg.worldMinY : -24;
+  const scaleNear = Number.isFinite(cfg.scaleNear) ? cfg.scaleNear : 1.06;
+  const scaleFar = Number.isFinite(cfg.scaleFar) ? cfg.scaleFar : 0.38;
+  const perspRatio = Number.isFinite(cfg.perspRatio) ? cfg.perspRatio : 2.75;
+  const deckScale = Number.isFinite(cfg.deckScale) ? cfg.deckScale : 1.12;
+  const zScale = Number.isFinite(cfg.zScale) ? cfg.zScale : 0.85;
+
+  const baseAspect = width / height;
+  const fovY = DEFAULT_FOV_Y;
+  const fy = 1.0 / Math.tan(fovY * 0.5);
+  const fx = fy / baseAspect;
+
+  const roadRatio = roadHalfBottom / Math.max(1, roadHalfTop);
+  const roadRatioM1 = Math.max(0.05, roadRatio - 1);
+  const fieldSpanY = fenceBaseY - fieldTopY;
+
+  // True 3D horizontal vanishing point where parallel road edges meet
+  const vpSy = (roadRatio * fieldTopY - fenceBaseY) / roadRatioM1;
+  const vpNdcY = 1.0 - (2.0 * vpSy) / height;
+  const tanPitch = vpNdcY / fy;
+  const pitch = Math.atan(tanPitch);
+  const cosP = Math.cos(pitch);
+  const sinP = Math.sin(pitch);
+
+  // Camera-space depths at fence (wy=worldFenceY, Z=0) and far road (wy=0)
+  const dNear = (halfW * halfW * fx) / Math.max(1, roadHalfBottom);
+  const dFar = (halfW * halfW * fx) / Math.max(1, roadHalfTop);
+
+  // Solve camera eye position (0, eyeY, eyeZ)
+  const K = dNear * ((fieldSpanY * roadRatio) / roadRatioM1);
+  const eyeY = (K * cosP) / (halfH * fy);
+  const eyeZ = (dNear - eyeY * sinP) / cosP;
+
+  const roadNearZ = 0;
+  const roadFarZ = -(dFar - dNear) / cosP;
+
+  // Depth at spawn horizon wy = worldMinY
+  const uMin = worldMinY / worldFenceY;
+  const tMin = uMin / Math.max(0.05, perspRatio - (perspRatio - 1) * uMin);
+  const dMin = dFar / Math.max(0.05, 1 + roadRatioM1 * tMin);
+  const roadMinZ = eyeZ - (dMin - eyeY * sinP) / cosP;
+
+  // Elevated rampart deck plane Y = deckElevationY > 0
+  const deckElevationY = DEFAULT_DECK_ELEVATION_Y;
+  const deckWorldSpan = Math.max(1, height - worldFenceY);
+  const deckSlope = (deckHeroY - parapetBottomY) / Math.max(1, HERO_POS.y - worldFenceY);
+  const heroDeckU = Math.max(1e-4, (HERO_POS.y - worldFenceY) / deckWorldSpan);
+  const deckScaleSlope = (deckScale - scaleNear) / heroDeckU;
+
+  function intersectHorizontalPlane(sy, planeY) {
+    const ndcY = 1.0 - (2.0 * sy) / height;
+    const dirY = (ndcY / fy) * cosP - sinP;
+    const dirZ = (ndcY / fy) * (-sinP) - cosP;
+    const d = (eyeY - planeY) / Math.max(0.02, -dirY);
+    return {
+      d,
+      z: eyeZ + d * dirZ,
+      xScale: (halfW * fx) / d,
+    };
+  }
+
+  const parapetFrontHit = intersectHorizontalPlane(parapetTopY, deckElevationY);
+  const parapetBackHit = intersectHorizontalPlane(parapetBottomY, deckElevationY);
+  const heroHit = intersectHorizontalPlane(deckHeroY, deckElevationY);
+  const deckBackHit = intersectHorizontalPlane(height, deckElevationY);
+
+  const params = Object.freeze({
+    width,
+    height,
+    halfW,
+    halfH,
+    vanishX,
+    horizonY,
+    fieldTopY,
+    fenceBaseY,
+    parapetTopY,
+    parapetBottomY,
+    deckHeroY,
+    roadHalfTop,
+    roadHalfBottom,
+    roadHalfSpan: roadHalfBottom - roadHalfTop,
+    worldFenceY,
+    worldMinY,
+    scaleNear,
+    scaleFar,
+    scaleSpan: scaleNear - scaleFar,
+    perspRatio,
+    perspRatioM1: perspRatio - 1,
+    deckScale,
+    deckScaleSlope,
+    deckWorldSpan,
+    deckSlope,
+    zScale,
+    baseAspect,
+    fovY,
+    fx,
+    fy,
+    roadRatio,
+    roadRatioM1,
+    fieldSpanY,
+    vpSy,
+    pitch,
+    cosP,
+    sinP,
+    dNear,
+    dFar,
+    K,
+    eyeY,
+    eyeZ,
+    roadNearZ,
+    roadFarZ,
+    roadMinZ,
+    deckElevationY,
+    parapetFrontZ: parapetFrontHit.z,
+    parapetBackZ: parapetBackHit.z,
+    deckHeroZ: heroHit.z,
+    deckBackZ: deckBackHit.z,
+    // World-to-screen billboard scale conversion factor: screenPx = worldSize * (halfH * fy) / depth
+    billboardFactor: halfH * fy,
+  });
+
+  PARAM_CACHE.set(cfg, params);
+  return params;
+}
+
+/**
+ * Maps Fencefall logical coordinates `(wx, wy, wz)` into true 3D world space `(x, y, z)`,
+ * writing directly into `out` (`Float32Array` or Array of length >= 3) for zero-GC hot loops.
+ *
+ * Returns `out`.
+ */
+function worldTo3DInto(out, wx, wy, wz = 0, cameraCfg = CAMERA_3D) {
+  const p = deriveBattleCameraParams(cameraCfg);
+  const xIn = Number.isFinite(wx) ? wx : p.vanishX;
+  const yIn = Number.isFinite(wy) ? wy : 0;
+  const zIn = Number.isFinite(wz) ? wz : 0;
+
+  if (yIn > p.worldFenceY) {
+    // Elevated fortress rampart deck: exact ray intersection with Y = deckElevationY
+    const deckDy = yIn - p.worldFenceY;
+    const groundSy = p.parapetBottomY + deckDy * p.deckSlope;
+    const ndcX = (2.0 * xIn) / p.width - 1.0;
+    const ndcY = 1.0 - (2.0 * groundSy) / p.height;
+    const dirY = (ndcY / p.fy) * p.cosP - p.sinP;
+    const dirZ = (ndcY / p.fy) * (-p.sinP) - p.cosP;
+    const d = (p.eyeY - p.deckElevationY) / Math.max(0.02, -dirY);
+
+    out[0] = d * (ndcX / p.fx);
+    out[1] = p.deckElevationY + zIn;
+    out[2] = p.eyeZ + d * dirZ;
+    return out;
+  }
+
+  // Street boulevard plane (wy <= 512): exact 0.000px match to CAMERA_3D.projectPoint(wx, wy, 0)
+  const safeY = Math.max(p.worldMinY, yIn);
+  const u = safeY / p.worldFenceY;
+  const denom = p.perspRatio - p.perspRatioM1 * u;
+  const tRaw = denom <= 0.05 ? 1.0 : u / denom;
+  const d = p.dFar / Math.max(0.05, 1.0 + p.roadRatioM1 * tRaw);
+
+  out[0] = xIn - p.vanishX;
+  out[1] = zIn;
+  out[2] = p.eyeZ - (d - p.eyeY * p.sinP) / p.cosP;
+  return out;
+}
+
+/**
+ * Maps Fencefall logical world coordinates `(wx ∈ [0..360], wy ∈ [-24..640], wz >= 0)`
+ * to true 3D world coordinates `{ x, y, z, scale, depth, fog, onDeck }`.
+ */
+function worldTo3D(wx, wy, wz = 0, cameraCfg = CAMERA_3D) {
+  const p = deriveBattleCameraParams(cameraCfg);
+  const xIn = Number.isFinite(wx) ? wx : p.vanishX;
+  const yIn = Number.isFinite(wy) ? wy : 0;
+  const zIn = Number.isFinite(wz) ? wz : 0;
+
+  if (yIn > p.worldFenceY) {
+    const deckDy = yIn - p.worldFenceY;
+    const deckU = deckDy / p.deckWorldSpan;
+    const scale = p.scaleNear + p.deckScaleSlope * clamp(deckU, 0, 1.25);
+    const groundSy = p.parapetBottomY + deckDy * p.deckSlope;
+    const ndcX = (2.0 * xIn) / p.width - 1.0;
+    const ndcY = 1.0 - (2.0 * groundSy) / p.height;
+    const dirY = (ndcY / p.fy) * p.cosP - p.sinP;
+    const dirZ = (ndcY / p.fy) * (-p.sinP) - p.cosP;
+    const d = (p.eyeY - p.deckElevationY) / Math.max(0.02, -dirY);
+
+    return {
+      x: d * (ndcX / p.fx),
+      y: p.deckElevationY + zIn,
+      z: p.eyeZ + d * dirZ,
+      scale,
+      depth: 1,
+      fog: 0,
+      onDeck: true,
+    };
+  }
+
+  const safeY = Math.max(p.worldMinY, yIn);
+  const u = safeY / p.worldFenceY;
+  const denom = p.perspRatio - p.perspRatioM1 * u;
+  const tRaw = denom <= 0.05 ? 1.0 : u / denom;
+  const depth = clamp(tRaw, 0, 1);
+  const d = p.dFar / Math.max(0.05, 1.0 + p.roadRatioM1 * tRaw);
+  const scale = Math.max(0.26, p.scaleFar + p.scaleSpan * tRaw);
+  const fog = clamp(Math.pow(1 - depth, 1.8), 0, 1);
+
+  return {
+    x: xIn - p.vanishX,
+    y: zIn,
+    z: p.eyeZ - (d - p.eyeY * p.sinP) / p.cosP,
+    scale,
+    depth,
+    fog,
+    onDeck: false,
+  };
+}
+
+/**
+ * Builds the true 3D perspective battle camera aligned pixel-accurately with `CAMERA_3D`.
+ *
+ * - `aspect`: canvas width/height. Defaults to `cameraCfg.width / cameraCfg.height` (`0.5625`).
+ *   When `aspect > 0.5625` (desktop/tablet), extends horizontal FOV smoothly so flanking
+ *   Cyberpunk skyscrapers fill the entire widescreen canvas with zero black bars while keeping
+ *   the central 360x640 battle arena locked to `arenaViewport`.
+ * - `shakeX`, `shakeY`: logical screen-pixel camera shake offsets (exact pixel sync with 2D HUD).
+ * - `pitchRecoil`: subtle pitch kick in radians on heavy gunfire/explosions.
+ */
+function buildBattleCamera3D(
+  cameraCfg = CAMERA_3D,
+  aspect = null,
+  shakeX = 0,
+  shakeY = 0,
+  pitchRecoil = 0
+) {
+  const p = deriveBattleCameraParams(cameraCfg);
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.05 ? aspect : p.baseAspect;
+  const sxShake = Number.isFinite(shakeX) ? shakeX : 0;
+  const syShake = Number.isFinite(shakeY) ? shakeY : 0;
+  const recoil = clamp(Number.isFinite(pitchRecoil) ? pitchRecoil : 0, -0.18, 0.18);
+
+  const effPitch = p.pitch - recoil;
+  const cosP = Math.cos(effPitch);
+  const sinP = Math.sin(effPitch);
+
+  const eye = new Float32Array([0, p.eyeY, p.eyeZ]);
+  const forward = new Float32Array([0, -sinP, -cosP]);
+  const right = new Float32Array([1, 0, 0]);
+  const up = new Float32Array([0, cosP, -sinP]);
+  const target = new Float32Array([
+    eye[0] + forward[0] * 100,
+    eye[1] + forward[1] * 100,
+    eye[2] + forward[2] * 100,
+  ]);
+
+  // Keep central 360x640 battle zone identically fitted to Canvas2D's `Math.min(w/360, h/640)`
+  let effFovY = p.fovY;
+  let arenaNormW = 1.0;
+  let arenaNormH = 1.0;
+  if (safeAspect >= p.baseAspect) {
+    arenaNormW = p.baseAspect / safeAspect;
+  } else {
+    effFovY = 2.0 * Math.atan(Math.tan(p.fovY * 0.5) * (p.baseAspect / safeAspect));
+    arenaNormH = safeAspect / p.baseAspect;
+  }
+
+  const near = 24.0;
+  const far = 6500.0;
+
+  const view = mat4LookAt(new Float32Array(16), eye, target, [0, 1, 0]);
+  const proj = mat4Perspective(new Float32Array(16), effFovY, safeAspect, near, far);
+
+  // Pixel-exact lens-shift shake in NDC (preserves 3D depth precision & matches 2D HUD shake!)
+  if (sxShake !== 0 || syShake !== 0) {
+    proj[8] -= ((2.0 * sxShake) / p.width) * arenaNormW;
+    proj[9] += ((2.0 * syShake) / p.height) * arenaNormH;
+  }
+
+  const viewProj = mat4Multiply(new Float32Array(16), proj, view);
+  const invViewProj = mat4Invert(new Float32Array(16), viewProj);
+
+  return {
+    view,
+    proj,
+    viewProj,
+    invViewProj,
+    eye,
+    target,
+    right,
+    up,
+    forward,
+    aspect: safeAspect,
+    baseAspect: p.baseAspect,
+    fovY: effFovY,
+    near,
+    far,
+    pitch: effPitch,
+    roadNearZ: p.roadNearZ,
+    roadFarZ: p.roadFarZ,
+    roadMinZ: p.roadMinZ,
+    deckElevationY: p.deckElevationY,
+    parapetFrontZ: p.parapetFrontZ,
+    parapetBackZ: p.parapetBackZ,
+    deckHeroZ: p.deckHeroZ,
+    deckBackZ: p.deckBackZ,
+    arenaViewport: {
+      normX: (1.0 - arenaNormW) * 0.5,
+      normY: (1.0 - arenaNormH) * 0.5,
+      normW: arenaNormW,
+      normH: arenaNormH,
+    },
+    params: p,
+  };
+}
+
+/**
+ * Extracts orthonormal camera basis vectors (`right`, `up`, `forward`) and 3D `eye`
+ * position directly from EITHER a `viewProj` `Float32Array(16)` matrix OR the camera
+ * object returned by `buildBattleCamera3D`.
+ *
+ * Ideal for 3D camera-facing HD-2.5D actor billboards and PBR specular view-dir lighting.
+ */
+function getCameraBasis(viewProjOrCamera) {
+  // Fast path if passed the camera object from `buildBattleCamera3D`
+  if (
+    viewProjOrCamera
+    && typeof viewProjOrCamera === 'object'
+    && !ArrayBuffer.isView(viewProjOrCamera)
+    && viewProjOrCamera.right
+    && viewProjOrCamera.up
+    && viewProjOrCamera.forward
+    && viewProjOrCamera.eye
+  ) {
+    return {
+      eye: new Float32Array(viewProjOrCamera.eye),
+      right: new Float32Array(viewProjOrCamera.right),
+      up: new Float32Array(viewProjOrCamera.up),
+      forward: new Float32Array(viewProjOrCamera.forward),
+    };
+  }
+
+  const vp = viewProjOrCamera;
+  const fallback = {
+    eye: new Float32Array([0, 520, 520]),
+    right: new Float32Array([1, 0, 0]),
+    up: new Float32Array([0, 0.866, -0.5]),
+    forward: new Float32Array([0, -0.5, -0.866]),
+  };
+  if (!vp || vp.length < 16) return fallback;
+
+  const inv = mat4Invert(new Float32Array(16), vp);
+  if (!inv) return fallback;
+
+  // Exact pinhole camera eye identity: `inv * [0, 0, 1, 0]^T` = column 2 of `inv`
+  let ex, ey, ez;
+  const ew = inv[11];
+  if (Math.abs(ew) > 1e-9) {
+    ex = inv[8] / ew;
+    ey = inv[9] / ew;
+    ez = inv[10] / ew;
+  } else {
+    const pNear = vec3TransformMat4(new Float32Array(3), [0, 0, -1], inv);
+    ex = pNear[0]; ey = pNear[1]; ez = pNear[2];
+  }
+
+  const pFar = vec3TransformMat4(new Float32Array(3), [0, 0, 1], inv);
+  let fx = pFar[0] - ex;
+  let fy = pFar[1] - ey;
+  let fz = pFar[2] - ez;
+  let fLen = Math.hypot(fx, fy, fz) || 1;
+  fx /= fLen; fy /= fLen; fz /= fLen;
+
+  const pRight = vec3TransformMat4(new Float32Array(3), [1, 0, 0], inv);
+  let rx = pRight[0] - ex;
+  let ry = pRight[1] - ey;
+  let rz = pRight[2] - ez;
+  // Gram-Schmidt orthogonalize `right` against `forward`
+  const rDotF = rx * fx + ry * fy + rz * fz;
+  rx -= rDotF * fx;
+  ry -= rDotF * fy;
+  rz -= rDotF * fz;
+  const rLen = Math.hypot(rx, ry, rz) || 1;
+  rx /= rLen; ry /= rLen; rz /= rLen;
+
+  // Right-handed `up = cross(right, forward)`
+  let ux = ry * fz - rz * fy;
+  let uy = rz * fx - rx * fz;
+  let uz = rx * fy - ry * fx;
+  const uLen = Math.hypot(ux, uy, uz) || 1;
+  ux /= uLen; uy /= uLen; uz /= uLen;
+
+  return {
+    eye: new Float32Array([ex, ey, ez]),
+    right: new Float32Array([rx, ry, rz]),
+    up: new Float32Array([ux, uy, uz]),
+    forward: new Float32Array([fx, fy, fz]),
+  };
+}
+
+/**
+ * Unprojects a logical `(sx, sy)` screen point onto a horizontal 3D plane `Y = targetY`.
+ * Useful for 3D ground laser reticle placement and mouse/touch raycasting.
+ */
+function screenToWorld3D(sx, sy, targetY = 0, cam = null, cameraCfg = CAMERA_3D) {
+  const camera = cam || buildBattleCamera3D(cameraCfg);
+  const p = camera.params || deriveBattleCameraParams(cameraCfg);
+  const inv = camera.invViewProj;
+  if (!inv) return { x: 0, y: targetY, z: 0 };
+
+  const av = camera.arenaViewport || { normX: 0, normY: 0, normW: 1, normH: 1 };
+  const ndcX = ((sx / p.width) * av.normW + av.normX) * 2.0 - 1.0;
+  const ndcY = 1.0 - ((sy / p.height) * av.normH + av.normY) * 2.0;
+
+  const nearPt = vec3TransformMat4(new Float32Array(3), [ndcX, ndcY, -1], inv);
+  const farPt = vec3TransformMat4(new Float32Array(3), [ndcX, ndcY, 1], inv);
+
+  const dx = farPt[0] - nearPt[0];
+  const dy = farPt[1] - nearPt[1];
+  const dz = farPt[2] - nearPt[2];
+
+  if (Math.abs(dy) < 1e-6) {
+    return { x: nearPt[0], y: targetY, z: nearPt[2] };
+  }
+  const t = (targetY - nearPt[1]) / dy;
+  return {
+    x: nearPt[0] + dx * t,
+    y: targetY,
+    z: nearPt[2] + dz * t,
+  };
+}
+
+};
+__ff_factories["src/render/gl/postprocess.js"] = function(__ff_exports, __ff_load) {
+"use strict";
+__ff_exports["createPostProcessor"] = createPostProcessor;
+const __ff_m0 = __ff_load("src/shared.js");
+const __ff_m1 = __ff_load("src/render/gl/context.js");
+const clamp = __ff_m0["clamp"];
+const createShaderProgram = __ff_m1["createShaderProgram"];
+const createFullscreenVao = __ff_m1["createFullscreenVao"];
+const createRenderTarget = __ff_m1["createRenderTarget"];
+const getGLCaps = __ff_m1["getGLCaps"];
+/**
+ * Fencefall — Cinematic HDR Post-Processing Pipeline (WebGL 2 / GLSL 300 es).
+ * Zero-dependency pure ESM.
+ *
+ * Pipeline Stages:
+ *   1. Full-Res HDR Scene Render Target (`RGBA16F` when renderable, seamless `RGBA8` fallback)
+ *      with 24-bit hardware depth buffer (`DEPTH_COMPONENT24`).
+ *   2. 4-Level Dual-Kawase Optical Bloom Pyramid (1/2 -> 1/4 -> 1/8 -> 1/16 -> 1/8 -> 1/4 -> 1/2):
+ *      - Pass 0: Soft-knee bright-pass prefilter with Karis luma firefly suppression
+ *      - Passes 1..3: 5-tap bilinear Dual-Kawase downsample chain
+ *      - Passes 4..6: 8-tap additive Dual-Kawase tent upsample chain (<1ms GPU cost)
+ *   3. Final Filmic Composite Pass:
+ *      - Dynamic radial Chromatic Aberration (spikes on explosions / boss slams / hits)
+ *      - Weighted multi-octave Kawase optical bloom fusion
+ *      - ACES Filmic Tone Mapping (Narkowicz fit)
+ *      - Wet-rain Cyberpunk/Vice-Noir atmospheric grading & radial vignette + hit threat pulse
+ *      - Linear -> sRGB gamma encoding + Interleaved Gradient Noise anti-banding dither
+ *
+ * Color Space Contract:
+ *   Scene passes should render LINEAR HDR light values into `sceneTarget` (decode sRGB albedo
+ *   textures via `pow(tex.rgb, vec3(2.2))` in world/actor shaders). `postprocess.js` executes
+ *   bloom in linear space, tone-maps via ACES, and encodes final sRGB output (`pow(c, 1/2.2)`).
+ */
+
+
+
+
+const BLOOM_LEVELS = 4;
+
+// =========================================================================
+// GLSL 300 ES POST-PROCESSING SHADERS
+// =========================================================================
+
+const FULLSCREEN_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aPos;
+out vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}
+`;
+
+const BLOOM_PREFILTER_FS = `#version 300 es
+precision highp float;
+
+uniform sampler2D uSource;
+uniform vec2 uTexelSize;
+uniform float uThreshold;
+uniform float uKnee;
+uniform float uClampMax;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+float luma(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec3 safeSample(vec2 uv) {
+  vec3 c = texture(uSource, clamp(uv, vec2(0.001), vec2(0.999))).rgb;
+  return min(max(c, vec3(0.0)), vec3(uClampMax));
+}
+
+void main() {
+  vec2 o = uTexelSize;
+  vec3 c0 = safeSample(vUv);
+  vec3 c1 = safeSample(vUv + vec2(-o.x, -o.y));
+  vec3 c2 = safeSample(vUv + vec2( o.x, -o.y));
+  vec3 c3 = safeSample(vUv + vec2(-o.x,  o.y));
+  vec3 c4 = safeSample(vUv + vec2( o.x,  o.y));
+
+  // Karis luma weighting eliminates 1-pixel specular firefly flickering
+  float w0 = 4.0 / (1.0 + luma(c0));
+  float w1 = 1.0 / (1.0 + luma(c1));
+  float w2 = 1.0 / (1.0 + luma(c2));
+  float w3 = 1.0 / (1.0 + luma(c3));
+  float w4 = 1.0 / (1.0 + luma(c4));
+  vec3 color = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3 + c4 * w4) / max(w0 + w1 + w2 + w3 + w4, 0.0001);
+
+  float br = max(color.r, max(color.g, color.b));
+  float knee = max(uKnee, 0.0001);
+  float soft = clamp(br - uThreshold + knee, 0.0, 2.0 * knee);
+  soft = (soft * soft) / (4.0 * knee);
+  float contrib = max(soft, br - uThreshold) / max(br, 0.00001);
+  fragColor = vec4(color * max(contrib, 0.0), 1.0);
+}
+`;
+
+const BLOOM_DOWN_FS = `#version 300 es
+precision highp float;
+
+uniform sampler2D uSource;
+uniform vec2 uTexelSize;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+void main() {
+  vec2 o = uTexelSize;
+  vec3 sum = texture(uSource, vUv).rgb * 4.0;
+  sum += texture(uSource, vUv - o).rgb;
+  sum += texture(uSource, vUv + o).rgb;
+  sum += texture(uSource, vUv + vec2(o.x, -o.y)).rgb;
+  sum += texture(uSource, vUv + vec2(-o.x, o.y)).rgb;
+  fragColor = vec4(sum * 0.125, 1.0);
+}
+`;
+
+const BLOOM_UP_FS = `#version 300 es
+precision highp float;
+
+uniform sampler2D uSource;
+uniform vec2 uTexelSize;
+uniform float uRadius;
+uniform float uWeight;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+void main() {
+  vec2 o = uTexelSize * uRadius;
+  vec3 sum = vec3(0.0);
+  sum += texture(uSource, vUv + vec2(-o.x * 2.0, 0.0)).rgb;
+  sum += texture(uSource, vUv + vec2(-o.x,  o.y)).rgb * 2.0;
+  sum += texture(uSource, vUv + vec2( 0.0,  o.y * 2.0)).rgb;
+  sum += texture(uSource, vUv + vec2( o.x,  o.y)).rgb * 2.0;
+  sum += texture(uSource, vUv + vec2( o.x * 2.0, 0.0)).rgb;
+  sum += texture(uSource, vUv + vec2( o.x, -o.y)).rgb * 2.0;
+  sum += texture(uSource, vUv + vec2( 0.0, -o.y * 2.0)).rgb;
+  sum += texture(uSource, vUv + vec2(-o.x, -o.y)).rgb * 2.0;
+  fragColor = vec4((sum / 12.0) * uWeight, 1.0);
+}
+`;
+
+const COMPOSITE_FS = `#version 300 es
+precision highp float;
+
+uniform sampler2D uScene;
+uniform sampler2D uBloom;
+uniform float uBloomIntensity;
+uniform vec3 uBloomTint;
+uniform float uExposure;
+uniform float uChromaticAberration;
+uniform float uVignetteStrength;
+uniform vec3 uVignetteColor;
+uniform vec3 uGradeTint;
+uniform float uDamageFlash;
+uniform float uGamma;
+uniform float uTime;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+vec3 acesFilm(vec3 x) {
+  const float a = 2.51;
+  const float b = 0.03;
+  const float c = 2.43;
+  const float d = 0.59;
+  const float e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+// Interleaved Gradient Noise (Jimenez) eliminates 8-bit twilight sky banding
+float ign(vec2 p) {
+  vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
+  return fract(magic.z * fract(dot(p, magic.xy)));
+}
+
+void main() {
+  vec2 centered = vUv - vec2(0.5);
+  float dist2 = dot(centered, centered);
+
+  // 1. Dynamic radial Chromatic Aberration (subtle optical lens dispersion + hit/explosion burst)
+  vec3 sceneCol;
+  if (uChromaticAberration > 0.00005) {
+    vec2 caShift = centered * (uChromaticAberration * (0.45 + 1.65 * dist2));
+    float r = texture(uScene, clamp(vUv + caShift, vec2(0.0005), vec2(0.9995))).r;
+    float g = texture(uScene, vUv).g;
+    float b = texture(uScene, clamp(vUv - caShift, vec2(0.0005), vec2(0.9995))).b;
+    sceneCol = vec3(r, g, b);
+  } else {
+    sceneCol = texture(uScene, vUv).rgb;
+  }
+
+  // 2. Optical Dual-Kawase Bloom fusion
+  vec3 bloomCol = texture(uBloom, vUv).rgb * uBloomTint * uBloomIntensity;
+  vec3 hdr = max(sceneCol + bloomCol, vec3(0.0));
+
+  // 3. Exposure + ACES Filmic Tone Mapping
+  vec3 mapped = acesFilm(hdr * uExposure);
+
+  // 4. Wet-Rain Vice-Noir Atmospheric Grading (subtle split-tone & vibrance polish)
+  float lum = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
+  vec3 shadowLift = mix(vec3(0.94, 0.98, 1.06), uGradeTint, smoothstep(0.08, 0.65, lum));
+  mapped *= shadowLift;
+  mapped = mix(vec3(lum), mapped, 1.06);
+  mapped = clamp(mapped, 0.0, 1.0);
+
+  // 5. Cinematic Vignette + Wall-Hit / Boss Threat Edge Pulse
+  float vig = smoothstep(0.18, 0.88, dist2 * 1.95);
+  mapped = mix(mapped, uVignetteColor, vig * uVignetteStrength);
+
+  if (uDamageFlash > 0.001) {
+    float rim = smoothstep(0.14, 0.76, dist2 * 2.15);
+    mapped += vec3(0.95, 0.12, 0.20) * (rim * uDamageFlash * 0.58);
+  }
+
+  // 6. Linear -> sRGB Gamma + Sub-LSB Anti-Banding Dither
+  vec3 srgb = pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / max(uGamma, 0.5)));
+  float dither = (ign(gl_FragCoord.xy + fract(uTime) * 37.0) - 0.5) / 255.0;
+  fragColor = vec4(clamp(srgb + dither, 0.0, 1.0), 1.0);
+}
+`;
+
+// =========================================================================
+// COLOR NORMALIZATION HELPER
+// =========================================================================
+
+function parseColorVec3(input, fallback = [1, 1, 1]) {
+  if (!input) return fallback;
+  if (Array.isArray(input) || ArrayBuffer.isView(input)) {
+    if (input.length >= 3) {
+      const a = Number(input[0]);
+      const b = Number(input[1]);
+      const c = Number(input[2]);
+      if (Number.isFinite(a) && Number.isFinite(b) && Number.isFinite(c)) {
+        // Auto-detect 0..255 vs 0..1
+        const div = (a > 1.001 || b > 1.001 || c > 1.001) ? 255.0 : 1.0;
+        return [a / div, b / div, c / div];
+      }
+    }
+    return fallback;
+  }
+  if (typeof input === 'string') {
+    const s = input.trim();
+    if (s.startsWith('#')) {
+      const hex = s.slice(1);
+      if (hex.length === 3) {
+        return [
+          (parseInt(hex[0] + hex[0], 16) || 0) / 255,
+          (parseInt(hex[1] + hex[1], 16) || 0) / 255,
+          (parseInt(hex[2] + hex[2], 16) || 0) / 255,
+        ];
+      }
+      if (hex.length >= 6) {
+        return [
+          (parseInt(hex.slice(0, 2), 16) || 0) / 255,
+          (parseInt(hex.slice(2, 4), 16) || 0) / 255,
+          (parseInt(hex.slice(4, 6), 16) || 0) / 255,
+        ];
+      }
+    }
+  }
+  return fallback;
+}
+
+// =========================================================================
+// POST-PROCESSOR FACTORY
+// =========================================================================
+
+/**
+ * Creates the full WebGL 2 HDR scene FBO + 4-level Dual-Kawase optical bloom +
+ * ACES Filmic Tone Mapping + Dynamic Chromatic Aberration post-processor.
+ *
+ * Returns `null` cleanly if WebGL 2 resources fail to allocate.
+ */
+function createPostProcessor(gl, width = 360, height = 640, useHalfFloat = undefined) {
+  if (!gl) return null;
+
+  const caps = getGLCaps(gl);
+  const wantHalfFloat = useHalfFloat === undefined
+    ? Boolean(caps?.hdrSupported)
+    : Boolean(useHalfFloat && caps?.hdrSupported);
+
+  let curW = Math.max(2, Math.round(width || 360));
+  let curH = Math.max(2, Math.round(height || 640));
+
+  const fsVao = createFullscreenVao(gl);
+  if (!fsVao) return null;
+
+  const prefilterProg = createShaderProgram(gl, FULLSCREEN_VS, BLOOM_PREFILTER_FS, 'post:prefilter');
+  const downProg = createShaderProgram(gl, FULLSCREEN_VS, BLOOM_DOWN_FS, 'post:kawase-down');
+  const upProg = createShaderProgram(gl, FULLSCREEN_VS, BLOOM_UP_FS, 'post:kawase-up');
+  const compositeProg = createShaderProgram(gl, FULLSCREEN_VS, COMPOSITE_FS, 'post:composite');
+
+  if (!prefilterProg || !downProg || !upProg || !compositeProg) {
+    prefilterProg?.dispose();
+    downProg?.dispose();
+    upProg?.dispose();
+    compositeProg?.dispose();
+    fsVao.dispose();
+    return null;
+  }
+
+  const sceneTarget = createRenderTarget(gl, curW, curH, {
+    hdr: wantHalfFloat,
+    depth: true,
+    filter: gl.LINEAR,
+    wrap: gl.CLAMP_TO_EDGE,
+  });
+
+  if (!sceneTarget) {
+    prefilterProg.dispose();
+    downProg.dispose();
+    upProg.dispose();
+    compositeProg.dispose();
+    fsVao.dispose();
+    return null;
+  }
+
+  const actualHalfFloat = sceneTarget.isHalfFloat;
+  const bloomTargets = [];
+
+  for (let i = 0; i < BLOOM_LEVELS; i += 1) {
+    const bw = Math.max(2, curW >> (i + 1));
+    const bh = Math.max(2, curH >> (i + 1));
+    const rt = createRenderTarget(gl, bw, bh, {
+      hdr: actualHalfFloat,
+      depth: false,
+      filter: gl.LINEAR,
+      wrap: gl.CLAMP_TO_EDGE,
+    });
+    if (!rt) {
+      for (const prev of bloomTargets) prev.dispose();
+      sceneTarget.dispose();
+      prefilterProg.dispose();
+      downProg.dispose();
+      upProg.dispose();
+      compositeProg.dispose();
+      fsVao.dispose();
+      return null;
+    }
+    bloomTargets.push(rt);
+  }
+
+  let disposed = false;
+
+  function beginScene(clearColor = null) {
+    if (disposed) return;
+    sceneTarget.bind(gl);
+    const cr = clearColor ? (clearColor[0] ?? 0.015) : 0.015;
+    const cg = clearColor ? (clearColor[1] ?? 0.022) : 0.022;
+    const cb = clearColor ? (clearColor[2] ?? 0.045) : 0.045;
+    const ca = clearColor ? (clearColor[3] ?? 1.0) : 1.0;
+    gl.colorMask(true, true, true, true);
+    gl.depthMask(true);
+    gl.clearColor(cr, cg, cb, ca);
+    gl.clearDepth(1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+  }
+
+  function renderBloom(opts = {}) {
+    if (disposed) return null;
+    const threshold = Number.isFinite(opts.bloomThreshold)
+      ? opts.bloomThreshold
+      : (actualHalfFloat ? 1.02 : 0.78);
+    const knee = Number.isFinite(opts.bloomKnee) ? opts.bloomKnee : 0.35;
+    const radius = Number.isFinite(opts.bloomRadius) ? opts.bloomRadius : 1.0;
+    const upWeight = Number.isFinite(opts.bloomUpWeight) ? opts.bloomUpWeight : 0.72;
+    const clampMax = actualHalfFloat ? 6.0 : 3.0;
+
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+
+    // Level 0: Bright-pass prefilter + Karis firefly suppression from HDR scene -> 1/2 res
+    const b0 = bloomTargets[0];
+    b0.bind(gl);
+    prefilterProg.use();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, sceneTarget.texture);
+    gl.uniform1i(prefilterProg.uniform('uSource'), 0);
+    gl.uniform2f(prefilterProg.uniform('uTexelSize'), 1.0 / sceneTarget.width, 1.0 / sceneTarget.height);
+    gl.uniform1f(prefilterProg.uniform('uThreshold'), threshold);
+    gl.uniform1f(prefilterProg.uniform('uKnee'), knee);
+    gl.uniform1f(prefilterProg.uniform('uClampMax'), clampMax);
+    fsVao.draw(gl);
+
+    // Levels 1..3: Dual-Kawase 5-tap downsample chain (1/2 -> 1/4 -> 1/8 -> 1/16)
+    downProg.use();
+    gl.uniform1i(downProg.uniform('uSource'), 0);
+    for (let i = 1; i < BLOOM_LEVELS; i += 1) {
+      const src = bloomTargets[i - 1];
+      const dst = bloomTargets[i];
+      dst.bind(gl);
+      gl.bindTexture(gl.TEXTURE_2D, src.texture);
+      gl.uniform2f(downProg.uniform('uTexelSize'), 1.0 / src.width, 1.0 / src.height);
+      fsVao.draw(gl);
+    }
+
+    // Levels 3->2->1->0: Dual-Kawase 8-tap additive tent upsample chain
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    upProg.use();
+    gl.uniform1i(upProg.uniform('uSource'), 0);
+    gl.uniform1f(upProg.uniform('uRadius'), radius);
+    gl.uniform1f(upProg.uniform('uWeight'), upWeight);
+
+    for (let i = BLOOM_LEVELS - 1; i > 0; i -= 1) {
+      const src = bloomTargets[i];
+      const dst = bloomTargets[i - 1];
+      dst.bind(gl);
+      gl.bindTexture(gl.TEXTURE_2D, src.texture);
+      gl.uniform2f(upProg.uniform('uTexelSize'), 1.0 / src.width, 1.0 / src.height);
+      fsVao.draw(gl);
+    }
+
+    gl.disable(gl.BLEND);
+    return b0.texture;
+  }
+
+  function composite(opts = {}) {
+    if (disposed) return;
+    const outFbo = opts.targetFbo ?? null;
+    const outW = Number.isFinite(opts.viewportWidth) ? opts.viewportWidth : curW;
+    const outH = Number.isFinite(opts.viewportHeight) ? opts.viewportHeight : curH;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, outFbo);
+    gl.viewport(0, 0, outW, outH);
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+
+    const baseBloom = actualHalfFloat ? 0.36 : 0.48;
+    const bloomIntensity = Number.isFinite(opts.bloomIntensity) ? opts.bloomIntensity : baseBloom;
+    const rawBloomTint = parseColorVec3(opts.bloomTint, [1, 1, 1]);
+    // Keep bloom tint subtle (25% biome hue, 75% true light color) so white/gold/cyan glows stay authentic
+    const tintMix = Number.isFinite(opts.bloomTintMix) ? clamp(opts.bloomTintMix, 0, 1) : 0.24;
+    const bt0 = 1.0 + (rawBloomTint[0] - 1.0) * tintMix;
+    const bt1 = 1.0 + (rawBloomTint[1] - 1.0) * tintMix;
+    const bt2 = 1.0 + (rawBloomTint[2] - 1.0) * tintMix;
+
+    const exposure = Number.isFinite(opts.exposure) ? opts.exposure : 1.06;
+    const ca = clamp(Number.isFinite(opts.chromaticAberration) ? opts.chromaticAberration : 0.0007, 0, 0.03);
+    const vigStrength = clamp(Number.isFinite(opts.vignetteStrength) ? opts.vignetteStrength : 0.34, 0, 1);
+    const vigColor = parseColorVec3(opts.vignetteColor, [0.015, 0.022, 0.048]);
+    const gradeTint = parseColorVec3(opts.gradeTint, [0.98, 1.01, 1.04]);
+    const damageFlash = clamp(Number.isFinite(opts.damageFlash) ? opts.damageFlash : 0, 0, 1);
+    const gamma = Number.isFinite(opts.gamma) && opts.gamma > 0.5 ? opts.gamma : 2.2;
+    const time = Number.isFinite(opts.time) ? opts.time : 0;
+
+    compositeProg.use();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, sceneTarget.texture);
+    gl.uniform1i(compositeProg.uniform('uScene'), 0);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, bloomTargets[0].texture);
+    gl.uniform1i(compositeProg.uniform('uBloom'), 1);
+
+    gl.uniform1f(compositeProg.uniform('uBloomIntensity'), bloomIntensity);
+    gl.uniform3f(compositeProg.uniform('uBloomTint'), bt0, bt1, bt2);
+    gl.uniform1f(compositeProg.uniform('uExposure'), exposure);
+    gl.uniform1f(compositeProg.uniform('uChromaticAberration'), ca);
+    gl.uniform1f(compositeProg.uniform('uVignetteStrength'), vigStrength);
+    gl.uniform3f(compositeProg.uniform('uVignetteColor'), vigColor[0], vigColor[1], vigColor[2]);
+    gl.uniform3f(compositeProg.uniform('uGradeTint'), gradeTint[0], gradeTint[1], gradeTint[2]);
+    gl.uniform1f(compositeProg.uniform('uDamageFlash'), damageFlash);
+    gl.uniform1f(compositeProg.uniform('uGamma'), gamma);
+    gl.uniform1f(compositeProg.uniform('uTime'), time);
+
+    fsVao.draw(gl);
+
+    // Cleanly reset texture unit 0 active & depth mask
+    gl.activeTexture(gl.TEXTURE0);
+    gl.depthMask(true);
+  }
+
+  function endScene(opts = {}) {
+    if (disposed) return;
+    if (opts.bloom !== false) {
+      renderBloom(opts);
+    }
+    composite(opts);
+  }
+
+  function resize(newW, newH) {
+    if (disposed) return false;
+    const nw = Math.max(2, Math.round(newW || 2));
+    const nh = Math.max(2, Math.round(newH || 2));
+    if (nw === curW && nh === curH) return false;
+
+    curW = nw;
+    curH = nh;
+    sceneTarget.resize(curW, curH);
+    for (let i = 0; i < BLOOM_LEVELS; i += 1) {
+      const bw = Math.max(2, curW >> (i + 1));
+      const bh = Math.max(2, curH >> (i + 1));
+      bloomTargets[i].resize(bw, bh);
+    }
+    api.width = curW;
+    api.height = curH;
+    api.isHalfFloat = sceneTarget.isHalfFloat;
+    return true;
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    sceneTarget.dispose();
+    for (const rt of bloomTargets) rt.dispose();
+    bloomTargets.length = 0;
+    prefilterProg.dispose();
+    downProg.dispose();
+    upProg.dispose();
+    compositeProg.dispose();
+    fsVao.dispose();
+  }
+
+  const api = {
+    width: curW,
+    height: curH,
+    isHalfFloat: actualHalfFloat,
+    sceneTarget,
+    bloomTargets,
+    beginScene,
+    renderBloom,
+    composite,
+    endScene,
+    resize,
+    dispose,
+  };
+
+  return api;
+}
+
+};
+__ff_factories["src/render/gl/textures-pbr.js"] = function(__ff_exports, __ff_load) {
+"use strict";
+__ff_exports["generateRoadPBR"] = generateRoadPBR;
+__ff_exports["generateRampartPBR"] = generateRampartPBR;
+__ff_exports["generateFacadeAtlas"] = generateFacadeAtlas;
+__ff_exports["createBiomePBRCache"] = createBiomePBRCache;
+__ff_exports["createActorAtlasCache"] = createActorAtlasCache;
+const __ff_m0 = __ff_load("src/shared.js");
+const __ff_m1 = __ff_load("src/render/camera3d.js");
+const __ff_m2 = __ff_load("src/render/enemies.js");
+const __ff_m3 = __ff_load("src/render/defenders.js");
+const __ff_m4 = __ff_load("src/render/gl/context.js");
+const clamp = __ff_m0["clamp"];
+const getBiomeLighting = __ff_m1["getBiomeLighting"];
+const drawEnemy = __ff_m2["drawEnemy"];
+const enemySize = __ff_m2["enemySize"];
+const drawDefender = __ff_m3["drawDefender"];
+const defenderSize = __ff_m3["defenderSize"];
+const uploadTexture2D = __ff_m4["uploadTexture2D"];
+/**
+ * Fencefall — Procedural 512x512 GPU PBR Surface Generator & HD-2.5D 3-Channel
+ * Actor PBR Sprite Baker (Albedo + Normal + Emissive).
+ * Zero-dependency pure ESM, headless-Node safe.
+ *
+ * Texture Conventions:
+ * - All textures uploaded with `UNPACK_FLIP_Y_WEBGL = false`:
+ *     `uv.x = 0` is left, `uv.x = 1` is right.
+ *     `uv.y = 0` is top,  `uv.y = 1` is bottom.
+ * - Tangent-space normal maps use OpenGL right-handed convention:
+ *     `R = nx * 0.5 + 0.5` (+X right),
+ *     `G = ny * 0.5 + 0.5` (+Y up),
+ *     `B = nz * 0.5 + 0.5` (+Z toward viewer / outward surface normal).
+ * - Road `roughnessTex` channel packing (RGBA8):
+ *     `R` = roughness (`0.05` standing mirror puddles .. `0.82` dry aggregate asphalt)
+ *     `G` = puddle mask (`0.0` dry -> `1.0` standing water puddle)
+ *     `B` = ambient occlusion (`0.42..1.0`)
+ *     `A` = emissive crack mask (`0.0` normal, `>0` volcanic lava / void / bio fissures)
+ * - Rampart `roughnessTex` channel packing (RGBA8):
+ *     `R` = roughness, `G` = metallic, `B` = ambient occlusion, `A` = LED emissive strip
+ * - Facade Atlas (`512x512`) packs 4 vertical architectural styles in U quarters:
+ *     `[0.00..0.25]` Corporate glass arcology
+ *     `[0.25..0.50]` Brutalist Night City megablock
+ *     `[0.50..0.75]` Neon district signage tower
+ *     `[0.75..1.00]` High-tech exoskeleton billboard spire
+ */
+
+
+
+
+
+
+
+const SURFACE_SIZE = 512;
+const NOISE_GRID = 128;
+
+const VOLCANIC_BIOMES = new Set(['scorched', 'magma_abyss', 'doomsday']);
+const FROZEN_BIOMES = new Set(['tundra', 'frost_citadel', 'polar_zone']);
+const BIO_VOID_BIOMES = new Set(['plague_city', 'chaos_front', 'void_rift']);
+
+const NEUTRAL_ENEMY_LIGHT = Object.freeze({
+  keyLight: '#f6f8ff',
+  rimColor: '#c8dcff',
+  fogColor: '#101624',
+});
+
+const NEUTRAL_HERO_LIGHTING = Object.freeze({
+  keyLight: '#f6f8ff',
+  rimColor: '#c8e0ff',
+  neonPrimary: '#48e8ff',
+  neonSecondary: '#ff4e82',
+  ambientDark: '#0a0e18',
+});
+
+// =========================================================================
+// FAST DETERMINISTIC PERIODIC NOISE & COLOR HELPERS
+// =========================================================================
+
+function hashString(str) {
+  const s = String(str ?? 'wasteland');
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h || 1;
+}
+
+function hash2i(ix, iy, seed) {
+  let h = (Math.imul(ix | 0, 374761393) + Math.imul(iy | 0, 668265263) + Math.imul(seed | 0, 2147483647)) | 0;
+  h = (h ^ (h >>> 13)) | 0;
+  h = Math.imul(h, 1274126177) | 0;
+  h = h ^ (h >>> 16);
+  return (h >>> 0) / 4294967296;
+}
+
+function smoothstep(edge0, edge1, x) {
+  const t = clamp((x - edge0) / Math.max(1e-6, edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function quintic(t) {
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+function periodicNoise(x, y, period, seed) {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const fx = quintic(x - x0);
+  const fy = quintic(y - y0);
+  const ix0 = ((x0 % period) + period) % period;
+  const ix1 = (ix0 + 1) % period;
+  const iy0 = ((y0 % period) + period) % period;
+  const iy1 = (iy0 + 1) % period;
+  const v00 = hash2i(ix0, iy0, seed);
+  const v10 = hash2i(ix1, iy0, seed);
+  const v01 = hash2i(ix0, iy1, seed);
+  const v11 = hash2i(ix1, iy1, seed);
+  const a = v00 + (v10 - v00) * fx;
+  const b = v01 + (v11 - v01) * fx;
+  return a + (b - a) * fy;
+}
+
+function buildPeriodicFbmGrid(size, basePeriod, octaves, seed) {
+  const out = new Float32Array(size * size);
+  const invSize = 1 / size;
+  let norm = 0;
+  let amp = 0.5;
+  for (let o = 0; o < octaves; o += 1) {
+    norm += amp;
+    amp *= 0.5;
+  }
+  const invNorm = 1 / norm;
+
+  let minV = 1e9;
+  let maxV = -1e9;
+  for (let y = 0; y < size; y += 1) {
+    const v = y * invSize;
+    const row = y * size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x * invSize;
+      let sum = 0;
+      let a = 0.5;
+      let p = basePeriod;
+      for (let o = 0; o < octaves; o += 1) {
+        sum += periodicNoise(u * p, v * p, p, seed + o * 977) * a;
+        p *= 2;
+        a *= 0.5;
+      }
+      const val = sum * invNorm;
+      out[row + x] = val;
+      if (val < minV) minV = val;
+      if (val > maxV) maxV = val;
+    }
+  }
+  const span = maxV - minV;
+  if (span > 1e-5) {
+    const invSpan = 1 / span;
+    for (let i = 0; i < out.length; i += 1) {
+      out[i] = (out[i] - minV) * invSpan;
+    }
+  }
+  return out;
+}
+
+function sampleGrid512(grid, x, y) {
+  const x0 = x >> 2;
+  const y0 = y >> 2;
+  const x1 = (x0 + 1) & 127;
+  const y1 = (y0 + 1) & 127;
+  const fx = (x & 3) * 0.25;
+  const fy = (y & 3) * 0.25;
+  const r0 = y0 << 7;
+  const r1 = y1 << 7;
+  const v00 = grid[r0 + x0];
+  const v10 = grid[r0 + x1];
+  const v01 = grid[r1 + x0];
+  const v11 = grid[r1 + x1];
+  const top = v00 + (v10 - v00) * fx;
+  const bot = v01 + (v11 - v01) * fx;
+  return top + (bot - top) * fy;
+}
+
+function hexToRgb(hex, fallback = [180, 180, 180]) {
+  if (Array.isArray(hex) && hex.length >= 3) {
+    return [clamp(hex[0], 0, 255), clamp(hex[1], 0, 255), clamp(hex[2], 0, 255)];
+  }
+  if (typeof hex !== 'string') return fallback;
+  const s = hex.trim();
+  if (s.startsWith('#')) {
+    const h = s.slice(1);
+    if (h.length === 3) {
+      return [
+        parseInt(h[0] + h[0], 16) || 0,
+        parseInt(h[1] + h[1], 16) || 0,
+        parseInt(h[2] + h[2], 16) || 0,
+      ];
+    }
+    if (h.length >= 6) {
+      return [
+        parseInt(h.slice(0, 2), 16) || 0,
+        parseInt(h.slice(2, 4), 16) || 0,
+        parseInt(h.slice(4, 6), 16) || 0,
+      ];
+    }
+  }
+  return fallback;
+}
+
+function byteClamp(v) {
+  return v <= 0 ? 0 : v >= 255 ? 255 : (v + 0.5) | 0;
+}
+
+/**
+ * Computes a seamless tileable tangent-space normal map (RGBA8) via 3x3 Sobel filter
+ * from a scalar `heightField` (`Float32Array` of length `size * size`).
+ * Optional `flatMask` (`Float32Array` in [0..1]) flattens normals toward `(0, 0, 1)`
+ * inside standing puddles.
+ */
+function heightFieldToNormalMap(heightField, size, strength = 3.2, flatMask = null) {
+  const out = new Uint8Array(size * size * 4);
+  const mask = size - 1;
+  const isPow2 = (size & mask) === 0;
+
+  for (let y = 0; y < size; y += 1) {
+    const ym = isPow2 ? ((y - 1) & mask) : ((y - 1 + size) % size);
+    const yp = isPow2 ? ((y + 1) & mask) : ((y + 1) % size);
+    const rowM = ym * size;
+    const row0 = y * size;
+    const rowP = yp * size;
+
+    for (let x = 0; x < size; x += 1) {
+      const xm = isPow2 ? ((x - 1) & mask) : ((x - 1 + size) % size);
+      const xp = isPow2 ? ((x + 1) & mask) : ((x + 1) % size);
+
+      const tl = heightField[rowM + xm];
+      const tc = heightField[rowM + x];
+      const tr = heightField[rowM + xp];
+      const ml = heightField[row0 + xm];
+      const mr = heightField[row0 + xp];
+      const bl = heightField[rowP + xm];
+      const bc = heightField[rowP + x];
+      const br = heightField[rowP + xp];
+
+      // OpenGL tangent-space: +X right, +Y up (opposite canvas +y), +Z outward
+      const dX = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
+      const dY = (bl + 2 * bc + br) - (tl + 2 * tc + tr);
+
+      const idx = row0 + x;
+      const damp = flatMask ? (1 - flatMask[idx] * 0.94) : 1;
+      const nx = -dX * strength * damp;
+      const ny = dY * strength * damp;
+      const invLen = 1 / Math.sqrt(nx * nx + ny * ny + 1.0);
+
+      const o = idx * 4;
+      out[o] = byteClamp((nx * invLen * 0.5 + 0.5) * 255);
+      out[o + 1] = byteClamp((ny * invLen * 0.5 + 0.5) * 255);
+      out[o + 2] = byteClamp((invLen * 0.5 + 0.5) * 255);
+      out[o + 3] = 255;
+    }
+  }
+  return out;
+}
+
+function createOffscreenCanvas2D(width, height) {
+  const w = Math.max(1, Math.round(width));
+  const h = Math.max(1, Math.round(height));
+  let canvas = null;
+  if (typeof globalThis.document !== 'undefined' && typeof globalThis.document.createElement === 'function') {
+    try {
+      const el = globalThis.document.createElement('canvas');
+      if (el && typeof el.getContext === 'function') {
+        el.width = w;
+        el.height = h;
+        canvas = el;
+      }
+    } catch {
+      canvas = null;
+    }
+  }
+  if (!canvas && typeof globalThis.OffscreenCanvas === 'function') {
+    try {
+      canvas = new globalThis.OffscreenCanvas(w, h);
+    } catch {
+      canvas = null;
+    }
+  }
+  if (!canvas) return null;
+  let ctx = null;
+  try {
+    ctx = canvas.getContext('2d', { willReadFrequently: true });
+  } catch {
+    try { ctx = canvas.getContext('2d'); } catch { return null; }
+  }
+  if (!ctx || typeof ctx.getImageData !== 'function') return null;
+  return { canvas, ctx, width: w, height: h };
+}
+
+function resolveLightingRig(biomeOrLighting) {
+  if (biomeOrLighting && typeof biomeOrLighting === 'object' && typeof biomeOrLighting.biome === 'string' && biomeOrLighting.roadTint) {
+    return biomeOrLighting;
+  }
+  return getBiomeLighting(biomeOrLighting || 'wasteland', false);
+}
+
+// =========================================================================
+// 1. WET ASPHALT STREET PBR TRIO (512x512)
+// =========================================================================
+
+/**
+ * Generates a seamless 512x512 Wet Asphalt Street PBR material trio:
+ * `{ albedoTex, normalTex, roughnessTex, size, biome, dispose }`.
+ */
+function generateRoadPBR(gl, biomeOrLighting = 'wasteland') {
+  if (!gl) return null;
+  const rig = resolveLightingRig(biomeOrLighting);
+  const biome = rig.biome || 'wasteland';
+  const seed = hashString(`road_${biome}`);
+  const S = SURFACE_SIZE;
+
+  const isVolcanic = VOLCANIC_BIOMES.has(biome);
+  const isFrozen = FROZEN_BIOMES.has(biome);
+  const isBioVoid = BIO_VOID_BIOMES.has(biome);
+
+  const roadTint = hexToRgb(rig.roadTint, [20, 25, 38]);
+  const neonPrim = hexToRgb(rig.neonPrimary, [54, 244, 255]);
+  const neonSec = hexToRgb(rig.neonSecondary, [255, 63, 124]);
+
+  // Low-frequency periodic fields computed at 128x128 (~2.5ms) and bilinearly upsampled
+  const puddleGrid = buildPeriodicFbmGrid(NOISE_GRID, 4, 4, seed + 17);
+  const macroGrid = buildPeriodicFbmGrid(NOISE_GRID, 4, 4, seed + 131);
+  const crackGridA = buildPeriodicFbmGrid(NOISE_GRID, 5, 3, seed + 409);
+  const crackGridB = buildPeriodicFbmGrid(NOISE_GRID, 6, 3, seed + 823);
+  const oilGrid = buildPeriodicFbmGrid(NOISE_GRID, 4, 3, seed + 1451);
+
+  const albedo = new Uint8Array(S * S * 4);
+  const roughData = new Uint8Array(S * S * 4);
+  const height = new Float32Array(S * S);
+  const puddleArr = new Float32Array(S * S);
+
+  const puddleThresh = isVolcanic ? 0.78 : (isFrozen ? 0.54 : 0.58);
+  const invS = 1 / S;
+
+  // Precompute 1D tire-rut & curb-gutter LUT along X (avoids 262k Math.exp calls!)
+  const tireRutLut = new Float32Array(S);
+  const gutterLut = new Float32Array(S);
+  for (let x = 0; x < S; x += 1) {
+    const u = x * invS;
+    const dl = (u - 0.30) / 0.085;
+    const dr = (u - 0.70) / 0.085;
+    tireRutLut[x] = clamp(Math.exp(-dl * dl) + Math.exp(-dr * dr), 0, 1);
+    gutterLut[x] = (u < 0.11 || u > 0.89) ? 0.065 : 0;
+  }
+
+  for (let y = 0; y < S; y += 1) {
+    const v = y * invS;
+    const row = y * S;
+    // Dashed centerline pattern along V (2 dashes per 512px tile)
+    const dashPhase = (v * 2.0) % 1.0;
+    const inDash = dashPhase > 0.14 && dashPhase < 0.68;
+
+    for (let x = 0; x < S; x += 1) {
+      const u = x * invS;
+      const idx = row + x;
+
+      const macro = sampleGrid512(macroGrid, x, y);
+      const pNoise = sampleGrid512(puddleGrid, x, y);
+      const cA = sampleGrid512(crackGridA, x, y);
+      const cB = sampleGrid512(crackGridB, x, y);
+      const oilN = sampleGrid512(oilGrid, x, y);
+
+      // Multi-scale crisp mineral asphalt aggregate grain at full 512x512 resolution
+      const grainFine = hash2i(x, y, seed + 31);
+      const grainMed = hash2i(x >> 1, y >> 1, seed + 73);
+      const pebble = grainFine * 0.55 + grainMed * 0.45;
+
+      const tireRut = tireRutLut[x];
+      const puddleRaw = pNoise + tireRut * 0.06 + gutterLut[x] - 0.025;
+      // Wide, organic puddle feathering (0.18 span) prevents cartoon black outline rings!
+      const puddle = smoothstep(puddleThresh - 0.04, puddleThresh + 0.14, puddleRaw);
+      const dampHalo = smoothstep(puddleThresh - 0.18, puddleThresh + 0.06, puddleRaw);
+      puddleArr[idx] = puddle;
+
+      // Organic fissures: bold lava/bio cracks on volcanic/void biomes, subtle hairline stress cracks on wet city asphalt
+      const ridgeA = 1.0 - Math.abs(cA * 2.0 - 1.0);
+      const ridgeB = 1.0 - Math.abs(cB * 2.0 - 1.0);
+      const crackWidth = isVolcanic ? 0.935 : (isBioVoid ? 0.945 : 0.978);
+      const crack = Math.max(
+        smoothstep(crackWidth, 0.992, ridgeA),
+        smoothstep(crackWidth + 0.010, 0.996, ridgeB) * 0.65
+      );
+
+      // Sleek Cyberpunk wet midnight slate-obsidian asphalt (cool deep night tone, never sandy-brown!)
+      const darkCharR = Math.min(18, roadTint[0] * 0.40 + 4);
+      const darkCharG = Math.min(23, roadTint[1] * 0.44 + 6);
+      const darkCharB = Math.min(34, roadTint[2] * 0.58 + 10);
+      let r = darkCharR + (macro - 0.5) * 4.5 + (pebble - 0.5) * 5.0;
+      let g = darkCharG + (macro - 0.5) * 5.0 + (pebble - 0.5) * 5.5;
+      let b = darkCharB + (macro - 0.5) * 6.5 + (pebble - 0.5) * 6.5;
+
+      // Subtle cool mineral aggregate micro-glint
+      if (grainFine > 0.976 && puddle < 0.35) {
+        const sp = (grainFine - 0.976) * 210;
+        r += sp * 0.8; g += sp * 0.95; b += sp * 1.15;
+      }
+
+      // Tire track rubber darkening & slight sheen smoothing
+      const rutDark = 1.0 - tireRut * 0.14;
+      r *= rutDark; g *= rutDark; b *= rutDark;
+
+      // Subtle oil sheen near damp road shoulders
+      const oilPatch = smoothstep(0.74, 0.88, oilN) * (1 - puddle * 0.5) * dampHalo;
+      if (oilPatch > 0.02 && !isVolcanic && !isFrozen) {
+        const phase = oilN * 24.0 + u * 8.0;
+        r += (Math.sin(phase) * 0.5 + 0.5) * 8 * oilPatch;
+        g += (Math.sin(phase + 2.1) * 0.5 + 0.5) * 8 * oilPatch;
+        b += (Math.sin(phase + 4.2) * 0.5 + 0.5) * 12 * oilPatch;
+      }
+
+      // Crisp weathered cyber-highway lane markings
+      const wearMask = smoothstep(0.24, 0.50, macro * 0.65 + grainMed * 0.35);
+      let paintMask = 0;
+      let paintIsYellow = false;
+
+      // Double dashed cyber-yellow center divider around u = 0.50
+      const distCenter = Math.abs(u - 0.5);
+      if (inDash && distCenter < 0.014) {
+        paintMask = smoothstep(0.014, 0.008, distCenter) * wearMask;
+        paintIsYellow = true;
+      }
+      // Crisp worn white shoulder edge stripes at u ≈ 0.068 and u ≈ 0.932
+      const distEdgeL = Math.abs(u - 0.068);
+      const distEdgeR = Math.abs(u - 0.932);
+      const edgeLine = Math.max(
+        smoothstep(0.011, 0.006, distEdgeL),
+        smoothstep(0.011, 0.006, distEdgeR)
+      ) * (0.45 + 0.55 * wearMask);
+      if (edgeLine > paintMask) {
+        paintMask = edgeLine;
+        paintIsYellow = false;
+      }
+
+      if (paintMask > 0.01) {
+        const pr = paintIsYellow ? 216 : 182;
+        const pg = paintIsYellow ? 172 : 198;
+        const pb = paintIsYellow ? 46 : 218;
+        const pm = paintMask * 0.78;
+        r = r + (pr - r) * pm;
+        g = g + (pg - g) * pm;
+        b = b + (pb - b) * pm;
+      }
+
+      // Frozen biome crystalline frost rime along edges and cracks
+      if (isFrozen) {
+        const frost = clamp(crack * 0.65 + smoothstep(0.60, 0.86, macro) * 0.22 * (1 - puddle), 0, 1);
+        r += (150 - r) * frost * 0.45;
+        g += (208 - g) * frost * 0.45;
+        b += (242 - b) * frost * 0.52;
+      }
+
+      // Smooth wet internal absorption (no abrupt dark ring around puddle border!)
+      const wetFactor = clamp(dampHalo * 0.10 + puddle * 0.14, 0, 0.22);
+      r *= (1 - wetFactor);
+      g *= (1 - wetFactor);
+      b *= (1 - wetFactor * 0.92);
+
+      // Cracks & emissive lava/bio/void fissures
+      let emissive = 0;
+      if (crack > 0.02) {
+        if (isVolcanic) {
+          const core = smoothstep(0.35, 0.92, crack);
+          r = r * (1 - crack * 0.7) + (255 * core + 190 * crack * (1 - core));
+          g = g * (1 - crack * 0.7) + (155 * core + 48 * crack * (1 - core));
+          b = b * (1 - crack * 0.7) + (34 * core + 10 * crack * (1 - core));
+          emissive = clamp(crack * 1.15, 0, 1);
+        } else if (isBioVoid) {
+          const core = smoothstep(0.40, 0.92, crack);
+          r = r * (1 - crack * 0.65) + neonPrim[0] * core * 0.95;
+          g = g * (1 - crack * 0.65) + neonPrim[1] * core * 0.95;
+          b = b * (1 - crack * 0.65) + neonPrim[2] * core * 0.95;
+          emissive = clamp(crack * 0.82, 0, 1);
+        } else {
+          // Subtle hairline wet stress crack
+          const cDark = 1 - crack * 0.18;
+          r *= cDark; g *= cDark; b *= cDark;
+        }
+      }
+
+      // Smooth micro-textured asphalt heightfield (zero mud-crack ridges!)
+      const dryWeight = 1.0 - puddle * 0.88;
+      const crackDepth = (isVolcanic || isBioVoid) ? 0.22 : 0.05;
+      const hVal =
+        0.50
+        + ((macro - 0.5) * 0.06 + (pebble - 0.5) * 0.08) * dryWeight
+        - tireRut * 0.03
+        + paintMask * 0.02
+        - crack * crackDepth * dryWeight;
+      height[idx] = hVal;
+
+      // Roughness: sleek damp night tarmac ~0.52 -> damp halo ~0.24 -> standing mirror puddle ~0.06
+      let rough = 0.54 - tireRut * 0.12 - paintMask * 0.08 + (pebble - 0.5) * 0.06;
+      rough = rough * (1 - dampHalo * 0.42) + 0.24 * (dampHalo * 0.42);
+      rough = rough * (1 - puddle) + 0.06 * puddle;
+      if (isFrozen) rough = Math.min(rough, 0.16 + (1 - puddle) * 0.26);
+      if (oilPatch > 0.1) rough = Math.min(rough, 0.18);
+      rough = clamp(rough, 0.05, 0.90);
+
+      // Smooth Ambient Occlusion (no dark cartoon lines!)
+      const ao = clamp(0.95 - crack * ((isVolcanic || isBioVoid) ? 0.30 : 0.08) - (1 - pebble) * 0.06 * dryWeight - tireRut * 0.04, 0.62, 1.0);
+
+      if (oilPatch > 0.35 && !isVolcanic && !isFrozen) {
+        r = r * 0.95 + neonSec[0] * 0.05;
+        b = b * 0.95 + neonSec[2] * 0.05;
+      }
+
+      const o = idx * 4;
+      albedo[o] = byteClamp(r);
+      albedo[o + 1] = byteClamp(g);
+      albedo[o + 2] = byteClamp(b);
+      albedo[o + 3] = 255;
+
+      roughData[o] = byteClamp(rough * 255);
+      roughData[o + 1] = byteClamp(puddle * 255);
+      roughData[o + 2] = byteClamp(ao * 255);
+      roughData[o + 3] = byteClamp(emissive * 255);
+    }
+  }
+
+  const normalData = heightFieldToNormalMap(height, S, 1.35, puddleArr);
+
+  const texOpts = { width: S, height: S, wrap: gl.REPEAT, mipmap: true, anisotropy: 4 };
+  const albedoTex = uploadTexture2D(gl, albedo, texOpts);
+  const normalTex = uploadTexture2D(gl, normalData, texOpts);
+  const roughnessTex = uploadTexture2D(gl, roughData, texOpts);
+
+  let disposed = false;
+  return {
+    albedoTex,
+    normalTex,
+    roughnessTex,
+    size: S,
+    biome,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (albedoTex) gl.deleteTexture(albedoTex);
+      if (normalTex) gl.deleteTexture(normalTex);
+      if (roughnessTex) gl.deleteTexture(roughnessTex);
+    },
+  };
+}
+
+// =========================================================================
+// 2. FORTRESS CONCRETE / TITANIUM RAMPART PBR TRIO (512x512)
+// =========================================================================
+
+/**
+ * Generates a seamless 512x512 Armored Fortress Rampart PBR material trio
+ * (beveled titanium/concrete armor panels, recessed bolts, hazard chevrons, grime):
+ * `{ albedoTex, normalTex, roughnessTex, size, biome, dispose }`.
+ */
+function generateRampartPBR(gl, biomeOrLighting = 'wasteland') {
+  if (!gl) return null;
+  const rig = resolveLightingRig(biomeOrLighting);
+  const biome = rig.biome || 'wasteland';
+  const seed = hashString(`rampart_${biome}`);
+  const S = SURFACE_SIZE;
+
+  const neonPrim = hexToRgb(rig.neonPrimary, [54, 244, 255]);
+  const grimeGrid = buildPeriodicFbmGrid(NOISE_GRID, 4, 4, seed + 53);
+  const concreteGrid = buildPeriodicFbmGrid(NOISE_GRID, 8, 3, seed + 227);
+
+  const albedo = new Uint8Array(S * S * 4);
+  const roughData = new Uint8Array(S * S * 4);
+  const height = new Float32Array(S * S);
+
+  const panels = 4; // 4x4 armored panel grid (128x128 per panel)
+  const panelSize = S / panels;
+  const invS = 1 / S;
+
+  for (let y = 0; y < S; y += 1) {
+    const v = y * invS;
+    const row = y * S;
+    const py = y % panelSize;
+    const pyNorm = py / panelSize;
+    const edgeY = Math.min(py, panelSize - 1 - py);
+
+    // Top weathered industrial hazard chevron strip (v ∈ [0.02..0.11])
+    const inHazardBand = v >= 0.025 && v <= 0.108;
+    const inLedStrip = v >= 0.118 && v <= 0.132;
+
+    for (let x = 0; x < S; x += 1) {
+      const u = x * invS;
+      const idx = row + x;
+      const px = x % panelSize;
+      const pxNorm = px / panelSize;
+      const edgeX = Math.min(px, panelSize - 1 - px);
+      const edgeDist = Math.min(edgeX, edgeY);
+
+      const grime = sampleGrid512(grimeGrid, x, y);
+      const conc = sampleGrid512(concreteGrid, x, y);
+      const grain = hash2i(x, y, seed + 91);
+      // Horizontal brushed-titanium micro-striations
+      const brush = hash2i(x >> 2, y, seed + 177);
+
+      // Panel seam groove (width ~3px) + chamfered bevel (3..10px)
+      const isSeam = edgeDist < 2.5;
+      const bevel = smoothstep(2.0, 9.5, edgeDist);
+      const isBevelEdge = edgeDist >= 2.5 && edgeDist < 9.5;
+
+      // Alternating armor panel material: titanium trim border + heavy brutalist composite core
+      const panelCol = x >> 7;
+      const panelRow = y >> 7;
+      const isTitaniumPanel = ((panelCol + panelRow) & 1) === 0 || edgeDist < 15;
+
+      // Corner hex bolts (4 bolts per panel at inset 14px)
+      const bx = Math.min(Math.abs(px - 14), Math.abs(px - (panelSize - 14)));
+      const by = Math.min(Math.abs(py - 14), Math.abs(py - (panelSize - 14)));
+      const boltDist = Math.sqrt(bx * bx + by * by);
+      const isBoltHead = boltDist < 4.8;
+      const isBoltRing = boltDist >= 4.8 && boltDist < 6.4;
+
+      // Subtle rain drip streaks falling down from horizontal panel seams
+      const dripNoise = hash2i(x >> 1, panelRow, seed + 307);
+      const dripStrength = dripNoise > 0.62 ? Math.exp(-pyNorm * 4.5) * (dripNoise - 0.62) * 1.4 : 0;
+
+      let r, g, b;
+      let rough, metallic, ao;
+      let hVal = 0.56;
+      let emissive = 0;
+
+      if (isTitaniumPanel) {
+        const base = 66 + (brush - 0.5) * 16 + (grime - 0.5) * 18;
+        r = base * 0.90;
+        g = base * 1.00;
+        b = base * 1.14;
+        rough = 0.30 + (grime - 0.5) * 0.16 + (grain - 0.5) * 0.06;
+        metallic = 0.84;
+        ao = 0.94;
+        hVal = 0.62 + (brush - 0.5) * 0.04;
+      } else {
+        const base = 56 + (conc - 0.5) * 26 + (grain - 0.5) * 14;
+        r = base * 0.96;
+        g = base * 0.99;
+        b = base * 1.05;
+        rough = 0.72 + (conc - 0.5) * 0.18;
+        metallic = 0.08;
+        ao = 0.90 - (1 - conc) * 0.14;
+        hVal = 0.52 + (conc - 0.5) * 0.10 + (grain - 0.5) * 0.05;
+      }
+
+      // Chamfered bevel specular highlight & slope
+      if (isBevelEdge) {
+        const lift = (1 - bevel) * 22;
+        r += lift; g += lift * 1.05; b += lift * 1.12;
+        rough = Math.min(rough, 0.26);
+        metallic = Math.max(metallic, 0.78);
+        hVal = 0.22 + bevel * 0.40;
+      }
+
+      // Deep armor plate expansion seam
+      if (isSeam) {
+        r *= 0.24; g *= 0.26; b *= 0.30;
+        rough = 0.85;
+        metallic = 0.2;
+        ao = 0.28;
+        hVal = 0.10;
+      }
+
+      // Recessed metallic bolt socket + raised hex head
+      if (isBoltRing) {
+        r *= 0.35; g *= 0.35; b *= 0.38;
+        ao = 0.38;
+        hVal = 0.26;
+      } else if (isBoltHead) {
+        const cap = 1.0 - (boltDist / 4.8) * 0.35;
+        r = 128 * cap; g = 142 * cap; b = 158 * cap;
+        rough = 0.22;
+        metallic = 0.92;
+        ao = 0.95;
+        hVal = 0.82 - (boltDist / 4.8) * 0.16;
+      }
+
+      // Weathered diagonal black/amber hazard stripe band along parapet lip
+      if (inHazardBand && !isSeam) {
+        const stripe = (((u * 12.0 + v * 12.0) % 1.0) + 1.0) % 1.0;
+        const isYellow = stripe < 0.52;
+        const chip = smoothstep(0.24, 0.42, grime * 0.65 + conc * 0.35);
+        const tr = isYellow ? 228 : 18;
+        const tg = isYellow ? 168 : 20;
+        const tb = isYellow ? 26 : 24;
+        const blend = 0.86 * chip;
+        r = r + (tr - r) * blend;
+        g = g + (tg - g) * blend;
+        b = b + (tb - b) * blend;
+        rough = rough * (1 - blend) + (isYellow ? 0.44 : 0.64) * blend;
+        metallic *= (1 - blend * 0.8);
+      }
+
+      // Subtle biomechanical/cyber LED edge strip below hazard band
+      if (inLedStrip && !isSeam) {
+        const seg = (pxNorm > 0.14 && pxNorm < 0.86) ? 1 : 0;
+        if (seg) {
+          r = neonPrim[0];
+          g = neonPrim[1];
+          b = neonPrim[2];
+          rough = 0.15;
+          metallic = 0.1;
+          emissive = 0.92;
+          hVal = 0.70;
+        }
+      }
+
+      // Apply rain-grime drip weathering
+      if (dripStrength > 0.02 && emissive === 0) {
+        const dark = 1 - clamp(dripStrength, 0, 0.42);
+        r *= dark; g *= dark; b *= dark;
+        rough = clamp(rough - dripStrength * 0.22, 0.16, 0.95);
+        ao *= (1 - dripStrength * 0.25);
+      }
+
+      height[idx] = hVal;
+
+      const o = idx * 4;
+      albedo[o] = byteClamp(r);
+      albedo[o + 1] = byteClamp(g);
+      albedo[o + 2] = byteClamp(b);
+      albedo[o + 3] = 255;
+
+      roughData[o] = byteClamp(clamp(rough, 0.06, 0.96) * 255);
+      roughData[o + 1] = byteClamp(clamp(metallic, 0, 1) * 255);
+      roughData[o + 2] = byteClamp(clamp(ao, 0.2, 1) * 255);
+      roughData[o + 3] = byteClamp(clamp(emissive, 0, 1) * 255);
+    }
+  }
+
+  const normalData = heightFieldToNormalMap(height, S, 3.8, null);
+
+  const texOpts = { width: S, height: S, wrap: gl.REPEAT, mipmap: true, anisotropy: 4 };
+  const albedoTex = uploadTexture2D(gl, albedo, texOpts);
+  const normalTex = uploadTexture2D(gl, normalData, texOpts);
+  const roughnessTex = uploadTexture2D(gl, roughData, texOpts);
+
+  let disposed = false;
+  return {
+    albedoTex,
+    normalTex,
+    roughnessTex,
+    size: S,
+    biome,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (albedoTex) gl.deleteTexture(albedoTex);
+      if (normalTex) gl.deleteTexture(normalTex);
+      if (roughnessTex) gl.deleteTexture(roughnessTex);
+    },
+  };
+}
+
+// =========================================================================
+// 3. CYBERPUNK / GTA 6 BUILDING FACADE ATLAS (512x512, 4 STYLES)
+// =========================================================================
+
+/**
+ * Generates a 512x512 procedural Cyberpunk 2077 / GTA 6 High-Rise Facade PBR Atlas
+ * with 4 distinct architectural vertical strips (`u ∈ [0..0.25..0.5..0.75..1]`), lit/unlit
+ * window grids, recessed frames, and holographic neon signage:
+ * `{ albedoTex, normalTex, emissiveTex, roughnessTex, size, biome, dispose }`.
+ */
+function generateFacadeAtlas(gl, biomeOrLighting = 'wasteland') {
+  if (!gl) return null;
+  const rig = resolveLightingRig(biomeOrLighting);
+  const biome = rig.biome || 'wasteland';
+  const seed = hashString(`facade_${biome}`);
+  const S = SURFACE_SIZE;
+
+  const neonPrim = hexToRgb(rig.neonPrimary, [54, 244, 255]);
+  const neonSec = hexToRgb(rig.neonSecondary, [255, 63, 124]);
+  const keyRgb = hexToRgb(rig.keyLight, [255, 190, 98]);
+
+  const grimeGrid = buildPeriodicFbmGrid(NOISE_GRID, 4, 3, seed + 61);
+
+  const albedo = new Uint8Array(S * S * 4);
+  const emissive = new Uint8Array(S * S * 4);
+  const roughData = new Uint8Array(S * S * 4);
+  const height = new Float32Array(S * S);
+
+  const stripW = S / 4; // 128px per architectural style
+  const invS = 1 / S;
+
+  for (let y = 0; y < S; y += 1) {
+    const v = y * invS;
+    const row = y * S;
+    for (let x = 0; x < S; x += 1) {
+      const u = x * invS;
+      const idx = row + x;
+      const style = Math.min(3, Math.floor(x / stripW));
+      const lx = (x - style * stripW) / stripW; // [0..1) inside this building strip
+
+      const grime = sampleGrid512(grimeGrid, x, y);
+      const fine = hash2i(x, y, seed + 13);
+
+      // Default architectural concrete / gunmetal frame
+      let ar = 26 + (grime - 0.5) * 14 + (fine - 0.5) * 8;
+      let ag = 30 + (grime - 0.5) * 14 + (fine - 0.5) * 8;
+      let ab = 40 + (grime - 0.5) * 16 + (fine - 0.5) * 8;
+      let er = 0, eg = 0, eb = 0;
+      let rough = 0.72;
+      let metallic = 0.25;
+      let ao = 0.90;
+      let glassMask = 0.0;
+      let hVal = 0.72;
+
+      if (style === 0) {
+        // Style 0: Sleek Glass & Chrome Corporate Arcology
+        const cols = 6;
+        const rows = 20;
+        const cx = Math.floor(lx * cols);
+        const cy = Math.floor(v * rows);
+        const fx = (lx * cols) - cx;
+        const fy = (v * rows) - cy;
+        const isWin = fx > 0.14 && fx < 0.86 && fy > 0.20 && fy < 0.84;
+        const isFloorSlab = fy <= 0.16 || fy >= 0.88;
+
+        if (isFloorSlab) {
+          ar = 36 + grime * 14; ag = 44 + grime * 14; ab = 58 + grime * 16;
+          rough = 0.34; metallic = 0.76; hVal = 0.86;
+        } else if (isWin) {
+          glassMask = 1.0;
+          rough = 0.08; metallic = 0.15; hVal = 0.28; ao = 0.78;
+          // Recessed dark reflective glass
+          ar = 10; ag = 16; ab = 28;
+          const floorRoll = hash2i(cy, 11, seed + 501);
+          const cellRoll = hash2i(cx, cy, seed + 509);
+          const lit = (floorRoll > 0.42 && cellRoll > 0.36) || cellRoll > 0.84;
+          if (lit) {
+            const tintRoll = hash2i(cx + 7, cy + 3, seed + 521);
+            const grad = 0.58 + 0.42 * (1 - fy); // ceiling lights brighter near top of window
+            const blind = ((Math.floor(fy * 6) & 1) === 0) ? 1.0 : 0.76;
+            const lum = (0.55 + cellRoll * 0.45) * grad * blind;
+            if (tintRoll < 0.52) {
+              er = keyRgb[0] * lum; eg = keyRgb[1] * lum * 0.92; eb = keyRgb[2] * lum * 0.72;
+            } else if (tintRoll < 0.86) {
+              er = neonPrim[0] * lum * 0.78; eg = neonPrim[1] * lum * 0.92; eb = neonPrim[2] * lum;
+            } else {
+              er = 255 * lum * 0.95; eg = 244 * lum * 0.92; eb = 224 * lum * 0.88;
+            }
+          }
+        } else {
+          // Chrome vertical mullions
+          ar = 46; ag = 54; ab = 68; rough = 0.28; metallic = 0.82; hVal = 0.80;
+        }
+        // Horizontal cyan penthouse accent line at top of tile
+        if (v < 0.022 || (v > 0.485 && v < 0.502)) {
+          er = neonPrim[0]; eg = neonPrim[1]; eb = neonPrim[2];
+          ar = neonPrim[0] * 0.5; ag = neonPrim[1] * 0.5; ab = neonPrim[2] * 0.5;
+          rough = 0.15; hVal = 0.90;
+        }
+      } else if (style === 1) {
+        // Style 1: Brutalist Night City Residential Megablock
+        const cols = 4;
+        const rows = 16;
+        const cx = Math.floor(lx * cols);
+        const cy = Math.floor(v * rows);
+        const fx = (lx * cols) - cx;
+        const fy = (v * rows) - cy;
+        const isPilaster = lx < 0.09 || lx > 0.91 || Math.abs(lx - 0.5) < 0.05;
+        const isWin = !isPilaster && fx > 0.18 && fx < 0.82 && fy > 0.24 && fy < 0.76;
+
+        if (isPilaster) {
+          ar = 38 + grime * 16; ag = 40 + grime * 14; ab = 48 + grime * 14;
+          rough = 0.80; metallic = 0.10; hVal = 0.92;
+        } else if (isWin) {
+          glassMask = 0.9;
+          rough = 0.14; metallic = 0.10; hVal = 0.22; ao = 0.68;
+          ar = 12; ag = 14; ab = 22;
+          const cellRoll = hash2i(cx, cy, seed + 613);
+          if (cellRoll > 0.52) {
+            const warm = hash2i(cx + 3, cy + 9, seed + 641);
+            const lum = 0.48 + (cellRoll - 0.52) * 1.1;
+            if (warm < 0.65) {
+              er = 255 * lum; eg = 178 * lum; eb = 84 * lum;
+            } else if (warm < 0.88) {
+              er = neonSec[0] * lum; eg = neonSec[1] * lum; eb = neonSec[2] * lum;
+            } else {
+              er = neonPrim[0] * lum; eg = neonPrim[1] * lum; eb = neonPrim[2] * lum;
+            }
+          }
+        } else {
+          // Ribbed concrete balcony ledge
+          const ledge = fy > 0.76 && fy < 0.90;
+          ar = ledge ? 22 : 32 + grime * 14;
+          ag = ledge ? 24 : 34 + grime * 14;
+          ab = ledge ? 32 : 42 + grime * 14;
+          ao = ledge ? 0.52 : 0.88;
+          hVal = ledge ? 0.85 : 0.66;
+        }
+      } else if (style === 2) {
+        // Style 2: Neon District Commercial Tower with Glowing Vertical Holo-Signage
+        const isLeftSign = lx > 0.10 && lx < 0.36 && v > 0.08 && v < 0.88;
+        const isRightBanner = lx > 0.64 && lx < 0.92 && v > 0.18 && v < 0.56;
+        if (isLeftSign) {
+          // Vertical holographic cyber-glyph blade sign
+          const sx = (lx - 0.10) / 0.26;
+          const sy = (v - 0.08) / 0.80;
+          const border = sx < 0.12 || sx > 0.88 || sy < 0.03 || sy > 0.97;
+          const glyphRow = Math.floor(sy * 10);
+          const gy = (sy * 10) - glyphRow;
+          const gx = sx;
+          const glyphBit = hash2i(Math.floor(gx * 4), glyphRow * 3 + Math.floor(gy * 3), seed + 733);
+          const inGlyph = !border && gx > 0.20 && gx < 0.80 && gy > 0.16 && gy < 0.84 && glyphBit > 0.44;
+          const scan = 0.86 + 0.14 * Math.sin(y * 1.4);
+          ar = 16; ag = 12; ab = 26;
+          rough = 0.12; metallic = 0.2; hVal = 0.94; glassMask = 0.8;
+          if (border) {
+            er = neonSec[0] * 1.15 * scan; eg = neonSec[1] * 1.15 * scan; eb = neonSec[2] * 1.15 * scan;
+          } else if (inGlyph) {
+            er = (neonSec[0] * 0.55 + 120) * scan;
+            eg = (neonSec[1] * 0.55 + 115) * scan;
+            eb = (neonSec[2] * 0.55 + 120) * scan;
+          } else {
+            er = neonSec[0] * 0.18; eg = neonSec[1] * 0.18; eb = neonSec[2] * 0.18;
+          }
+        } else if (isRightBanner) {
+          const sx = (lx - 0.64) / 0.28;
+          const sy = (v - 0.18) / 0.38;
+          const border = sx < 0.10 || sx > 0.90 || sy < 0.06 || sy > 0.94;
+          const bar = ((Math.floor(sy * 7) & 1) === 0) && sx > 0.18 && sx < 0.82;
+          const scan = 0.84 + 0.16 * Math.sin(y * 1.8);
+          ar = 10; ag = 18; ab = 26;
+          rough = 0.10; metallic = 0.2; hVal = 0.92; glassMask = 0.85;
+          if (border || bar) {
+            er = neonPrim[0] * 1.1 * scan; eg = neonPrim[1] * 1.1 * scan; eb = neonPrim[2] * 1.1 * scan;
+          } else {
+            er = neonPrim[0] * 0.20; eg = neonPrim[1] * 0.20; eb = neonPrim[2] * 0.20;
+          }
+        } else {
+          // Industrial corrugated wall + sparse recessed lit slits
+          const corr = Math.sin(v * Math.PI * 64) * 0.5 + 0.5;
+          ar = 22 + corr * 10 + grime * 10;
+          ag = 25 + corr * 10 + grime * 10;
+          ab = 34 + corr * 12 + grime * 12;
+          rough = 0.58; metallic = 0.55; hVal = 0.58 + corr * 0.14;
+          const slitRow = Math.floor(v * 24);
+          const sfy = (v * 24) - slitRow;
+          if (lx > 0.42 && lx < 0.58 && sfy > 0.32 && sfy < 0.64) {
+            const lit = hash2i(slitRow, 5, seed + 773) > 0.48;
+            hVal = 0.25; glassMask = 0.8; rough = 0.12;
+            if (lit) {
+              er = keyRgb[0] * 0.85; eg = keyRgb[1] * 0.78; eb = keyRgb[2] * 0.62;
+            }
+          }
+        }
+      } else {
+        // Style 3: Tech Exoskeleton Monolith / Animated-Look Billboard Spire
+        const diagA = Math.abs(((lx * 2 + v * 6) % 1) - 0.5);
+        const diagB = Math.abs((((1 - lx) * 2 + v * 6) % 1) - 0.5);
+        const isBrace = diagA < 0.055 || diagB < 0.055 || lx < 0.06 || lx > 0.94;
+        const isBigScreen = !isBrace && v > 0.14 && v < 0.44 && lx > 0.10 && lx < 0.90;
+
+        if (isBrace) {
+          ar = 42; ag = 50; ab = 64;
+          rough = 0.32; metallic = 0.86; hVal = 0.95; ao = 0.95;
+        } else if (isBigScreen) {
+          const sx = (lx - 0.10) / 0.80;
+          const sy = (v - 0.14) / 0.30;
+          const scan = 0.82 + 0.18 * Math.sin(y * 2.1);
+          const wave = Math.sin(sx * 10.0 + sy * 6.0) * 0.5 + 0.5;
+          const t = smoothstep(0.15, 0.85, sy * 0.7 + wave * 0.3);
+          er = (neonPrim[0] * (1 - t) + neonSec[0] * t) * scan * 1.05;
+          eg = (neonPrim[1] * (1 - t) + neonSec[1] * t) * scan * 1.05;
+          eb = (neonPrim[2] * (1 - t) + neonSec[2] * t) * scan * 1.05;
+          ar = 12; ag = 16; ab = 24;
+          rough = 0.08; metallic = 0.1; glassMask = 1.0; hVal = 0.40;
+        } else {
+          // Server rack light strips behind dark smoked glass
+          const rows = 32;
+          const cy = Math.floor(v * rows);
+          const fy = (v * rows) - cy;
+          const cols = 8;
+          const cx = Math.floor(lx * cols);
+          const fx = (lx * cols) - cx;
+          ar = 12; ag = 15; ab = 24;
+          rough = 0.16; metallic = 0.35; glassMask = 0.75; hVal = 0.32;
+          if (fy > 0.30 && fy < 0.62 && fx > 0.18 && fx < 0.82) {
+            const rBit = hash2i(cx, cy, seed + 881);
+            if (rBit > 0.62) {
+              const hot = rBit > 0.90;
+              const col = hot ? neonSec : neonPrim;
+              const lum = hot ? 1.1 : 0.72;
+              er = col[0] * lum; eg = col[1] * lum; eb = col[2] * lum;
+            }
+          }
+        }
+      }
+
+      height[idx] = hVal;
+
+      const o = idx * 4;
+      albedo[o] = byteClamp(ar);
+      albedo[o + 1] = byteClamp(ag);
+      albedo[o + 2] = byteClamp(ab);
+      albedo[o + 3] = 255;
+
+      emissive[o] = byteClamp(er);
+      emissive[o + 1] = byteClamp(eg);
+      emissive[o + 2] = byteClamp(eb);
+      emissive[o + 3] = 255;
+
+      roughData[o] = byteClamp(clamp(rough, 0.05, 0.96) * 255);
+      roughData[o + 1] = byteClamp(clamp(metallic, 0, 1) * 255);
+      roughData[o + 2] = byteClamp(clamp(ao, 0.2, 1) * 255);
+      roughData[o + 3] = byteClamp(clamp(glassMask, 0, 1) * 255);
+    }
+  }
+
+  const normalData = heightFieldToNormalMap(height, S, 3.6, null);
+
+  const texOpts = { width: S, height: S, wrap: gl.REPEAT, mipmap: true, anisotropy: 4 };
+  const albedoTex = uploadTexture2D(gl, albedo, texOpts);
+  const normalTex = uploadTexture2D(gl, normalData, texOpts);
+  const emissiveTex = uploadTexture2D(gl, emissive, texOpts);
+  const roughnessTex = uploadTexture2D(gl, roughData, texOpts);
+
+  let disposed = false;
+  return {
+    albedoTex,
+    normalTex,
+    emissiveTex,
+    roughnessTex,
+    size: S,
+    biome,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (albedoTex) gl.deleteTexture(albedoTex);
+      if (normalTex) gl.deleteTexture(normalTex);
+      if (emissiveTex) gl.deleteTexture(emissiveTex);
+      if (roughnessTex) gl.deleteTexture(roughnessTex);
+    },
+  };
+}
+
+/**
+ * Bounded LRU cache of per-biome GPU PBR surface sets (`{ road, rampart, facade, lighting, biome }`).
+ * Automatically evicts and disposes GPU textures when exceeding `maxBiomes`.
+ */
+function createBiomePBRCache(gl, maxBiomes = 4) {
+  const cap = Math.max(1, Math.floor(maxBiomes || 4));
+  const map = new Map();
+  let disposed = false;
+
+  function evictIfNeeded() {
+    while (map.size > cap) {
+      const oldestKey = map.keys().next().value;
+      const entry = map.get(oldestKey);
+      map.delete(oldestKey);
+      if (entry) {
+        entry.road?.dispose?.();
+        entry.rampart?.dispose?.();
+        entry.facade?.dispose?.();
+      }
+    }
+  }
+
+  return {
+    get(biomeOrLighting = 'wasteland') {
+      if (disposed || !gl) return null;
+      const lighting = resolveLightingRig(biomeOrLighting);
+      const key = lighting.biome || 'wasteland';
+      const hit = map.get(key);
+      if (hit) {
+        // Refresh LRU recency
+        map.delete(key);
+        map.set(key, hit);
+        return hit;
+      }
+      const road = generateRoadPBR(gl, lighting);
+      const rampart = generateRampartPBR(gl, lighting);
+      const facade = generateFacadeAtlas(gl, lighting);
+      const entry = { biome: key, lighting, road, rampart, facade };
+      map.set(key, entry);
+      evictIfNeeded();
+      return entry;
+    },
+    clear() {
+      for (const entry of map.values()) {
+        entry.road?.dispose?.();
+        entry.rampart?.dispose?.();
+        entry.facade?.dispose?.();
+      }
+      map.clear();
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      this.clear();
+    },
+  };
+}
+
+// =========================================================================
+// 4. HD-2.5D 3-CHANNEL PBR ACTOR SPRITE BAKER (`ActorAtlasCache`)
+//    Derives: Albedo + Inflated-Dome Sobel Normal + Chroma/Luma Emissive
+// =========================================================================
+
+/**
+ * Fast 2-pass Chamfer 3-4 distance transform inside opaque silhouette (`alpha > 18`),
+ * then combines smooth cylindrical/spherical silhouette dome inflation with 3x3
+ * luminance Sobel relief to synthesize a sculptural 3D normal map + clean optical
+ * emissive extraction (glowing eyes, fire/plasma/acid cores, Hero visor & coils).
+ */
+function deriveActorPBRBuffers(rgbaData, width, height) {
+  const n = width * height;
+  const dist = new Float32Array(n);
+  const lum = new Float32Array(n);
+  const INF = 1e4;
+
+  // Initialize distance field (0 outside silhouette, INF inside) & perceptual luminance
+  for (let i = 0; i < n; i += 1) {
+    const o = i * 4;
+    const a = rgbaData[o + 3];
+    if (a > 18) {
+      dist[i] = INF;
+      lum[i] = (0.299 * rgbaData[o] + 0.587 * rgbaData[o + 1] + 0.114 * rgbaData[o + 2]) / 255;
+    } else {
+      dist[i] = 0;
+      lum[i] = 0;
+    }
+  }
+
+  // Pass 1: Top-left -> bottom-right Chamfer distance pass
+  for (let y = 0; y < height; y += 1) {
+    const row = y * width;
+    const prevRow = (y - 1) * width;
+    for (let x = 0; x < width; x += 1) {
+      const idx = row + x;
+      let d = dist[idx];
+      if (d === 0) continue;
+      if (x > 0) {
+        const cand = dist[idx - 1] + 1.0;
+        if (cand < d) d = cand;
+      }
+      if (y > 0) {
+        const candU = dist[prevRow + x] + 1.0;
+        if (candU < d) d = candU;
+        if (x > 0) {
+          const candUL = dist[prevRow + x - 1] + 1.414;
+          if (candUL < d) d = candUL;
+        }
+        if (x + 1 < width) {
+          const candUR = dist[prevRow + x + 1] + 1.414;
+          if (candUR < d) d = candUR;
+        }
+      }
+      dist[idx] = d;
+    }
+  }
+
+  // Pass 2: Bottom-right -> top-left Chamfer distance pass
+  for (let y = height - 1; y >= 0; y -= 1) {
+    const row = y * width;
+    const nextRow = (y + 1) * width;
+    for (let x = width - 1; x >= 0; x -= 1) {
+      const idx = row + x;
+      let d = dist[idx];
+      if (d === 0) continue;
+      if (x + 1 < width) {
+        const cand = dist[idx + 1] + 1.0;
+        if (cand < d) d = cand;
+      }
+      if (y + 1 < height) {
+        const candD = dist[nextRow + x] + 1.0;
+        if (candD < d) d = candD;
+        if (x + 1 < width) {
+          const candDR = dist[nextRow + x + 1] + 1.414;
+          if (candDR < d) d = candDR;
+        }
+        if (x > 0) {
+          const candDL = dist[nextRow + x - 1] + 1.414;
+          if (candDL < d) d = candDL;
+        }
+      }
+      dist[idx] = d;
+    }
+  }
+
+  // Smooth inflated dome height profile: curved spherical shoulder at rim -> smooth interior
+  const domeRadius = Math.max(8, Math.min(20, width * 0.125));
+  const invDomeR = 1 / domeRadius;
+  const domeH = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const t = Math.min(1, dist[i] * invDomeR);
+    // Smooth spherical dome: sqrt(2t - t^2) curves gracefully right at the rim
+    domeH[i] = t > 0 ? Math.sqrt(Math.max(0, 2 * t - t * t)) : 0;
+  }
+
+  const normalBuf = new Uint8Array(n * 4);
+  const emissiveBuf = new Uint8Array(n * 4);
+
+  for (let y = 0; y < height; y += 1) {
+    const ym = y > 0 ? y - 1 : 0;
+    const yp = y + 1 < height ? y + 1 : height - 1;
+    const rowM = ym * width;
+    const row0 = y * width;
+    const rowP = yp * width;
+
+    for (let x = 0; x < width; x += 1) {
+      const idx = row0 + x;
+      const o = idx * 4;
+      const a = rgbaData[o + 3];
+
+      if (a <= 4) {
+        normalBuf[o] = 128;
+        normalBuf[o + 1] = 128;
+        normalBuf[o + 2] = 255;
+        normalBuf[o + 3] = 0;
+        emissiveBuf[o] = 0;
+        emissiveBuf[o + 1] = 0;
+        emissiveBuf[o + 2] = 0;
+        emissiveBuf[o + 3] = 0;
+        continue;
+      }
+
+      const xm = x > 0 ? x - 1 : 0;
+      const xp = x + 1 < width ? x + 1 : width - 1;
+
+      // 3x3 Sobel on dome height (cylindrical/spherical 3D volume curvature)
+      const dDx =
+        (domeH[rowM + xp] + 2 * domeH[row0 + xp] + domeH[rowP + xp])
+        - (domeH[rowM + xm] + 2 * domeH[row0 + xm] + domeH[rowP + xm]);
+      const dDy =
+        (domeH[rowP + xm] + 2 * domeH[rowP + x] + domeH[rowP + xp])
+        - (domeH[rowM + xm] + 2 * domeH[rowM + x] + domeH[rowM + xp]);
+
+      // 3x3 Sobel on perceptual luminance (cloth folds, armor edges, facial/bone relief)
+      const lDx =
+        (lum[rowM + xp] + 2 * lum[row0 + xp] + lum[rowP + xp])
+        - (lum[rowM + xm] + 2 * lum[row0 + xm] + lum[rowP + xm]);
+      const lDy =
+        (lum[rowP + xm] + 2 * lum[rowP + x] + lum[rowP + xp])
+        - (lum[rowM + xm] + 2 * lum[rowM + x] + lum[rowM + xp]);
+
+      // OpenGL tangent normal: T x B = (-dH/dx, +dH/dy_canvas, 1)
+      let nx = -dDx * 0.92 - lDx * 0.58;
+      let ny = dDy * 0.92 + lDy * 0.58;
+      // Add subtle upward shoulder bias so overhead lights sculpt heads cleanly
+      const invLen = 1 / Math.sqrt(nx * nx + ny * ny + 1.0);
+      nx *= invLen;
+      ny *= invLen;
+      const nzz = invLen;
+
+      normalBuf[o] = byteClamp((nx * 0.5 + 0.5) * 255);
+      normalBuf[o + 1] = byteClamp((ny * 0.5 + 0.5) * 255);
+      normalBuf[o + 2] = byteClamp((nzz * 0.5 + 0.5) * 255);
+      normalBuf[o + 3] = a;
+
+      // Smart Optical Emissive Extraction:
+      // Separates genuinely glowing neon eyes, visors, plasma/fire/acid cores from neutral highlights
+      const rf = rgbaData[o] / 255;
+      const gf = rgbaData[o + 1] / 255;
+      const bf = rgbaData[o + 2] / 255;
+      const maxC = Math.max(rf, gf, bf);
+      const minC = Math.min(rf, gf, bf);
+      const sat = maxC > 1e-4 ? (maxC - minC) / maxC : 0;
+      const l = lum[idx];
+
+      // Neon/chromatic glow gate (vibrant bright hues) + hot white incandescent core gate
+      const neonGlow = smoothstep(0.54, 0.88, maxC) * smoothstep(0.38, 0.68, sat);
+      const hotCore = smoothstep(0.84, 0.97, l);
+      const glow = Math.max(neonGlow, hotCore * 0.95);
+
+      if (glow > 0.015) {
+        const boost = glow * (1.0 + sat * 0.35);
+        emissiveBuf[o] = byteClamp(rgbaData[o] * boost);
+        emissiveBuf[o + 1] = byteClamp(rgbaData[o + 1] * boost);
+        emissiveBuf[o + 2] = byteClamp(rgbaData[o + 2] * boost);
+        emissiveBuf[o + 3] = a;
+      } else {
+        emissiveBuf[o] = 0;
+        emissiveBuf[o + 1] = 0;
+        emissiveBuf[o + 2] = 0;
+        emissiveBuf[o + 3] = 0;
+      }
+    }
+  }
+
+  return { normalBuf, emissiveBuf };
+}
+
+function quantizeAimAngle(angle, buckets = 15) {
+  const a = Number.isFinite(angle) ? angle : -Math.PI / 2;
+  const minA = -Math.PI + 0.14;
+  const maxA = -0.14;
+  const clamped = clamp(a, minA, maxA);
+  const t = (clamped - minA) / (maxA - minA);
+  const idx = Math.round(t * (buckets - 1));
+  const snapped = minA + (idx / Math.max(1, buckets - 1)) * (maxA - minA);
+  return { idx, snapped };
+}
+
+/**
+ * Bounded LRU GPU Texture Cache that bakes any Fencefall Enemy (all 30+ types),
+ * the Hero (with weapon element & quantized aim pose), or any Turret into a
+ * 3-channel HD-2.5D PBR Sprite Trio (`albedoTex`, `normalTex`, `emissiveTex`).
+ */
+class ActorAtlasCache {
+  constructor(gl, opts = {}) {
+    this.gl = gl || null;
+    this.maxEntries = Math.max(24, Math.floor(opts.maxEntries || 192));
+    this.enemySizePx = opts.enemySizePx || 128;
+    this.bossSizePx = opts.bossSizePx || 192;
+    this.heroSizePx = opts.heroSizePx || 192;
+    this.turretSizePx = opts.turretSizePx || 128;
+
+    this._cache = new Map();
+    this._surfaces = new Map(); // Reusable offscreen 2D canvases keyed by pixel size
+    this._hits = 0;
+    this._misses = 0;
+    this._evictions = 0;
+    this._disposed = false;
+  }
+
+  get size() {
+    return this._cache.size;
+  }
+
+  stats() {
+    return {
+      count: this._cache.size,
+      maxEntries: this.maxEntries,
+      hits: this._hits,
+      misses: this._misses,
+      evictions: this._evictions,
+    };
+  }
+
+  _getSurface(pxSize) {
+    let surf = this._surfaces.get(pxSize);
+    if (surf) return surf;
+    surf = createOffscreenCanvas2D(pxSize, pxSize);
+    if (surf) this._surfaces.set(pxSize, surf);
+    return surf;
+  }
+
+  _deleteEntry(entry) {
+    if (!entry || !this.gl) return;
+    if (entry.albedoTex) this.gl.deleteTexture(entry.albedoTex);
+    if (entry.normalTex) this.gl.deleteTexture(entry.normalTex);
+    if (entry.emissiveTex) this.gl.deleteTexture(entry.emissiveTex);
+  }
+
+  _store(key, entry) {
+    this._cache.set(key, entry);
+    while (this._cache.size > this.maxEntries) {
+      const oldestKey = this._cache.keys().next().value;
+      const oldest = this._cache.get(oldestKey);
+      this._cache.delete(oldestKey);
+      this._deleteEntry(oldest);
+      this._evictions += 1;
+    }
+    return entry;
+  }
+
+  _touch(key) {
+    const hit = this._cache.get(key);
+    if (!hit) return null;
+    this._cache.delete(key);
+    this._cache.set(key, hit);
+    this._hits += 1;
+    return hit;
+  }
+
+  _bakeSurfaceToPBR(surf, key, meta) {
+    const gl = this.gl;
+    if (!gl || !surf) return null;
+    const { canvas, ctx, width, height } = surf;
+    const imgData = ctx.getImageData(0, 0, width, height);
+    const { normalBuf, emissiveBuf } = deriveActorPBRBuffers(imgData.data, width, height);
+
+    const spriteTexOpts = {
+      width,
+      height,
+      wrap: gl.CLAMP_TO_EDGE,
+      mipmap: true,
+      minFilter: gl.LINEAR_MIPMAP_LINEAR,
+      magFilter: gl.LINEAR,
+      anisotropy: 2,
+    };
+
+    const albedoTex = uploadTexture2D(gl, canvas, spriteTexOpts);
+    const normalTex = uploadTexture2D(gl, normalBuf, spriteTexOpts);
+    const emissiveTex = uploadTexture2D(gl, emissiveBuf, spriteTexOpts);
+
+    if (!albedoTex || !normalTex || !emissiveTex) {
+      if (albedoTex) gl.deleteTexture(albedoTex);
+      if (normalTex) gl.deleteTexture(normalTex);
+      if (emissiveTex) gl.deleteTexture(emissiveTex);
+      return null;
+    }
+
+    const entry = {
+      key,
+      albedoTex,
+      normalTex,
+      emissiveTex,
+      width,
+      height,
+      ...meta,
+    };
+    return this._store(key, entry);
+  }
+
+  /**
+   * Returns (or bakes & caches) the 3-channel PBR sprite trio for any Enemy kind/pose.
+   * Accepts either an enemy object or a kind string.
+   */
+  getEnemySprite(enemyOrKind, opts = {}) {
+    if (this._disposed || !this.gl) return null;
+    const isObj = enemyOrKind && typeof enemyOrKind === 'object';
+    const kind = isObj ? (enemyOrKind.kind || 'walker') : String(enemyOrKind || 'walker');
+    const sz = enemySize({ kind });
+    const isBoss = Boolean(opts.isBoss ?? (isObj ? enemyOrKind.isBoss : false) ?? (sz.width >= 48 || kind.startsWith('boss')));
+    const isElite = Boolean(!isBoss && (opts.isElite ?? (isObj ? enemyOrKind.isElite : false)));
+    const attacking = Boolean(opts.attacking ?? (isObj ? enemyOrKind.attacking : false));
+
+    let variant = opts.variant;
+    if (!variant) {
+      if (kind === 'burrower') {
+        variant = (isObj && enemyOrKind.burrowed) ? 'burrow' : 'surf';
+      } else if (isObj && (enemyOrKind.enraged || (kind === 'berserker' && enemyOrKind.invulnTimer > 0))) {
+        variant = 'rage';
+      } else {
+        variant = 'norm';
+      }
+    }
+
+    let phase;
+    if (Number.isFinite(opts.phase)) {
+      phase = ((Math.floor(opts.phase) % 4) + 4) & 3;
+    } else {
+      const t = Number.isFinite(opts.time) ? opts.time : 0;
+      const drift = isObj && Number.isFinite(enemyOrKind.driftPhase) ? enemyOrKind.driftPhase * 0.7 : 0;
+      const speedMul = attacking ? 1.8 : 1.15;
+      phase = Math.floor((((t * speedMul + drift) % 1) + 1) % 1 * 4) & 3;
+    }
+
+    const pxSize = opts.size || (isBoss ? this.bossSizePx : this.enemySizePx);
+    const key = `e|${kind}|p${phase}|a${attacking ? 1 : 0}|v${variant}|el${isElite ? 1 : 0}|s${pxSize}`;
+    const cached = this._touch(key);
+    if (cached) return cached;
+
+    const surf = this._getSurface(pxSize);
+    if (!surf) return null;
+
+    this._misses += 1;
+    const { ctx } = surf;
+    ctx.clearRect(0, 0, pxSize, pxSize);
+
+    // Safe margin keeps claws, wings, shields, boss crowns, and elite auras 100% unclipped
+    const padW = Math.max(sz.width * 2.05, sz.width + 26);
+    const padH = Math.max(sz.height * 1.56, sz.height + 24);
+    const bakeScale = Math.min((pxSize * 0.86) / padW, (pxSize * 0.84) / padH);
+
+    const footU = 0.5;
+    const footV = 0.87;
+    const cx = pxSize * footU;
+    const footY = pxSize * footV;
+
+    // 4 distinct stride phases across one cycle
+    const phaseTime = (phase / 4) * (Math.PI * 2 / 6.2);
+    const synthEnemy = {
+      id: `glbake_${kind}`,
+      kind,
+      driftPhase: 0,
+      attacking,
+      enraged: variant === 'rage',
+      burrowed: variant === 'burrow',
+      invulnTimer: (kind === 'berserker' && variant === 'rage') ? 1 : 0,
+      isBoss,
+      isElite,
+      hp: 100,
+      maxHp: 100,
+    };
+
+    ctx.save();
+    try {
+      drawEnemy(ctx, synthEnemy, cx, footY, {
+        scale: bakeScale,
+        time: phaseTime,
+        fog: 0,
+        depth: 1,
+        skipShadow: true,
+        skipGroundBase: true,
+        skipAltitude: true,
+        wetDetail: 0,
+        keyLight: NEUTRAL_ENEMY_LIGHT.keyLight,
+        rimColor: NEUTRAL_ENEMY_LIGHT.rimColor,
+        fogColor: NEUTRAL_ENEMY_LIGHT.fogColor,
+        reducedMotion: false,
+      });
+    } finally {
+      ctx.restore();
+    }
+
+    return this._bakeSurfaceToPBR(surf, key, {
+      logicalW: pxSize / bakeScale,
+      logicalH: pxSize / bakeScale,
+      bakeScale,
+      footU,
+      footV,
+      entityW: sz.width,
+      entityH: sz.height,
+      isBoss,
+      isElite,
+      kind,
+      phase,
+    });
+  }
+
+  /**
+   * Returns (or bakes & caches) the 3-channel PBR sprite trio for the Rampart Hero.
+   */
+  getHeroSprite(opts = {}) {
+    if (this._disposed || !this.gl) return null;
+    const element = String(opts.element || 'physical').toLowerCase();
+    const overdrive = Boolean(opts.overdrive || opts.overdriveActive);
+    const reloading = Boolean(opts.reloading);
+    const totalLevels = Number.isFinite(opts.totalLevels) ? Math.min(12, Math.floor(opts.totalLevels / 3) * 3) : 0;
+    const { idx: aimBucket, snapped: snappedAimAngle } = quantizeAimAngle(opts.aimAngle, 15);
+    const pxSize = opts.size || this.heroSizePx;
+
+    const key = `h|${element}|a${aimBucket}|od${overdrive ? 1 : 0}|rl${reloading ? 1 : 0}|lv${totalLevels}|s${pxSize}`;
+    const cached = this._touch(key);
+    if (cached) return cached;
+
+    const surf = this._getSurface(pxSize);
+    if (!surf) return null;
+
+    this._misses += 1;
+    const { ctx } = surf;
+    ctx.clearRect(0, 0, pxSize, pxSize);
+
+    const sz = defenderSize({ kind: 'hero', type: 'hero' });
+    // Hero extends roughly [-44..+44] horizontally and [-88..+18] vertically around boots (0, 0)
+    const logicalSpanW = 108;
+    const logicalSpanH = 114;
+    const bakeScale = Math.min((pxSize * 0.94) / logicalSpanW, (pxSize * 0.94) / logicalSpanH);
+
+    const footU = 0.5;
+    const footV = 0.82;
+    const cx = pxSize * footU;
+    const footY = pxSize * footV;
+
+    const heroUnit = {
+      id: 'glbake_hero',
+      kind: 'hero',
+      type: 'hero',
+      rank: 1,
+    };
+
+    ctx.save();
+    try {
+      drawDefender(ctx, heroUnit, cx, footY, {
+        aimAngle: snappedAimAngle,
+        element,
+        recoil: 0,
+        flash: 0,
+        scale: bakeScale,
+        time: 0,
+        gun: reloading ? { mag: 0, maxMag: 30, reloadTimer: 0.75, reloadTime: 1.5 } : null,
+        overdriveActive: overdrive,
+        totalLevels,
+        reducedMotion: true,
+        lighting: NEUTRAL_HERO_LIGHTING,
+      });
+    } finally {
+      ctx.restore();
+    }
+
+    return this._bakeSurfaceToPBR(surf, key, {
+      logicalW: pxSize / bakeScale,
+      logicalH: pxSize / bakeScale,
+      bakeScale,
+      footU,
+      footV,
+      entityW: sz.width,
+      entityH: sz.height,
+      element,
+      snappedAimAngle,
+      overdrive,
+    });
+  }
+
+  /**
+   * Returns (or bakes & caches) the 3-channel PBR sprite trio for any Rampart Turret.
+   */
+  getTurretSprite(unitOrType, opts = {}) {
+    if (this._disposed || !this.gl) return null;
+    const isObj = unitOrType && typeof unitOrType === 'object';
+    const type = String((isObj ? unitOrType.type : unitOrType) || 'bolt').toLowerCase();
+    const rank = clamp(Math.floor(opts.rank ?? (isObj ? unitOrType.rank : 1) ?? 1), 1, 5);
+    const { idx: aimBucket, snapped: snappedAimAngle } = quantizeAimAngle(opts.aimAngle, 12);
+    const pxSize = opts.size || this.turretSizePx;
+
+    const key = `t|${type}|r${rank}|a${aimBucket}|s${pxSize}`;
+    const cached = this._touch(key);
+    if (cached) return cached;
+
+    const surf = this._getSurface(pxSize);
+    if (!surf) return null;
+
+    this._misses += 1;
+    const { ctx } = surf;
+    ctx.clearRect(0, 0, pxSize, pxSize);
+
+    const sz = defenderSize({ kind: 'tower', type });
+    const logicalSpan = 64;
+    const bakeScale = (pxSize * 0.90) / logicalSpan;
+
+    const footU = 0.5;
+    const footV = 0.76;
+    const cx = pxSize * footU;
+    const footY = pxSize * footV;
+
+    ctx.save();
+    try {
+      drawDefender(ctx, { id: `glbake_t_${type}`, kind: 'tower', type, rank }, cx, footY, {
+        aimAngle: snappedAimAngle,
+        recoil: 0,
+        flash: 0,
+        scale: bakeScale,
+        time: 0,
+        reducedMotion: true,
+        lighting: NEUTRAL_HERO_LIGHTING,
+      });
+    } finally {
+      ctx.restore();
+    }
+
+    return this._bakeSurfaceToPBR(surf, key, {
+      logicalW: pxSize / bakeScale,
+      logicalH: pxSize / bakeScale,
+      bakeScale,
+      footU,
+      footV,
+      entityW: sz.width,
+      entityH: sz.height,
+      type,
+      rank,
+      snappedAimAngle,
+    });
+  }
+
+  /**
+   * Clears all cached actor textures (e.g. before rebuilding on `webglcontextrestored`).
+   */
+  clear() {
+    for (const entry of this._cache.values()) {
+      this._deleteEntry(entry);
+    }
+    this._cache.clear();
+  }
+
+  /**
+   * Permanently releases all GPU textures and scratch surfaces.
+   */
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    this.clear();
+    this._surfaces.clear();
+    this.gl = null;
+  }
+}
+__ff_exports["ActorAtlasCache"] = ActorAtlasCache;
+
+
+function createActorAtlasCache(gl, opts = {}) {
+  return new ActorAtlasCache(gl, opts);
+}
+
+};
+__ff_factories["src/render/gl/vfx3d.js"] = function(__ff_exports, __ff_load) {
+"use strict";
+__ff_exports["computeProjectile3DInto"] = computeProjectile3DInto;
+__ff_exports["createLightCollector"] = createLightCollector;
+__ff_exports["collectDynamicLights"] = collectDynamicLights;
+__ff_exports["createVfx3D"] = createVfx3D;
+const __ff_m0 = __ff_load("src/shared.js");
+const __ff_m1 = __ff_load("src/render/camera3d.js");
+const __ff_m2 = __ff_load("src/render/enemies.js");
+const __ff_m3 = __ff_load("src/render/gl/context.js");
+const __ff_m4 = __ff_load("src/render/gl/math3d.js");
+const ARENA = __ff_m0["ARENA"];
+const HERO_POS = __ff_m0["HERO_POS"];
+const clamp = __ff_m0["clamp"];
+const CAMERA_3D = __ff_m1["CAMERA_3D"];
+const getBiomeLighting = __ff_m1["getBiomeLighting"];
+const isAirEnemy = __ff_m2["isAirEnemy"];
+const enemyAltitude = __ff_m2["enemyAltitude"];
+const createShaderProgram = __ff_m3["createShaderProgram"];
+const createBuffer = __ff_m3["createBuffer"];
+const deriveBattleCameraParams = __ff_m4["deriveBattleCameraParams"];
+const worldTo3DInto = __ff_m4["worldTo3DInto"];
+/**
+ * Fencefall — WebGL 2 Real-Time 48-Dynamic-Light Collector, GPU-Instanced 3D VFX
+ * & 3,200+ GPU Particle Engine (GLSL 300 es, Zero-Dependency Pure ESM).
+ *
+ * Systems:
+ *   1. `collectDynamicLights(state, time, opts)`:
+ *      Extracts up to 48 live 3D dynamic point lights `{ pos, color, radius, intensity }`
+ *      packed into zero-GC `Float32Array(48 * 4)` uniform arrays from Hero muzzle flash,
+ *      active bullets, thermobaric/nuke explosions, fuel/car bombs, fire moat flames,
+ *      lightning strikes, orbital lasers, cryo fields, drones, manual-aim reticle,
+ *      flanking Cyberpunk streetlamps, and distant emergency strobes.
+ *   2. `createVfx3D(gl)`:
+ *      - **3,200+ GPU-Instanced Particle Engine** (1 instanced draw call):
+ *        Additive sparks, glowing embers, muzzle smoke puffs, bio-ichor bursts,
+ *        spinning brass shell casings, flat expanding ground shockwaves, cryo ice crystals,
+ *        and angled neon-lit rain streaks + wet puddle splash rings.
+ *      - **GPU-Instanced 3D Volumetric Bullets & Tracer Bolts** (1 instanced draw call):
+ *        Up to 360 simultaneous velocity-aligned 3D elemental plasma/railgun bolts
+ *        descending smoothly along true 3D ballistic arcs from the elevated rampart.
+ *      - **3D Volumetric Beams, Jagged Lightning Ribbons, Hazards, Vehicles, Drones & Laser**:
+ *        Orbital `high_energy_ray` / `guided_laser` columns, multi-segment `electro_bolt` /
+ *        `arc_chain` lightning ribbons, 3D `fuel_fire` / `thermo_fire` / `ice_storm` /
+ *        `electro_field` / `wall_fire_moat` / `airstrike_marker` ground shaders,
+ *        swirling 3D `cyclone` funnels, 3D `armored_car` / `heavy_tank` / `scorched_train`
+ *        ramming wedges, hovering 3D `drone` units, curved holographic Aegis wall shield,
+ *        and descending 3D manual-aim optical laser designator + holographic ground reticle.
+ */
+
+
+
+
+
+
+
+const MAX_DYNAMIC_LIGHTS = 48;
+__ff_exports["MAX_DYNAMIC_LIGHTS"] = MAX_DYNAMIC_LIGHTS;
+
+
+const MAX_PARTICLES = 3400;
+const PARTICLE_STRIDE_FLOATS = 16; // 4 x vec4 per instance
+const MAX_BULLETS = 360;
+const BULLET_STRIDE_FLOATS = 16; // 4 x vec4 per instance
+const MAX_DYNAMIC_QUADS = 1400; // batched 3D ribbons / beams / ground decals / lightning
+const QUAD_VERTS = 6;
+const QUAD_VERTEX_FLOATS = 10; // pos(3), uv(2), color(4), mode(1)
+
+const SCRATCH_P0 = new Float32Array(3);
+const SCRATCH_P1 = new Float32Array(3);
+
+// Linear HDR RGB palette for elements & VFX (values > 1.0 bloom via Kawase!)
+const ELEM_RGB = Object.freeze({
+  physical: [1.0, 0.72, 0.24],
+  bolt: [1.0, 0.78, 0.28],
+  hero: [1.0, 0.62, 0.22],
+  fire: [1.0, 0.30, 0.06],
+  burn: [1.0, 0.34, 0.08],
+  thermobaric: [1.0, 0.38, 0.08],
+  ice: [0.16, 0.88, 1.0],
+  frost: [0.22, 0.90, 1.0],
+  dry_ice: [0.18, 0.92, 1.0],
+  electric: [0.30, 0.82, 1.0],
+  lightning: [1.0, 0.88, 0.20],
+  wind: [0.18, 0.96, 0.62],
+  air_blade: [0.22, 0.98, 0.68],
+  energy: [0.80, 0.28, 1.0],
+  laser: [0.86, 0.28, 1.0],
+  poison: [0.38, 0.92, 0.16],
+  support: [0.96, 0.84, 0.42],
+  overdrive: [0.22, 0.95, 1.0],
+  enemy: [0.86, 0.22, 0.92],
+  crimson: [1.0, 0.14, 0.26],
+});
+
+function finite(v) {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+function hexToLinearRgb(input, fallback = [0.2, 0.9, 1.0]) {
+  if (Array.isArray(input) && input.length >= 3) {
+    const div = (input[0] > 1.01 || input[1] > 1.01 || input[2] > 1.01) ? 255 : 1;
+    return [
+      Math.pow(clamp(input[0] / div, 0, 1), 2.2),
+      Math.pow(clamp(input[1] / div, 0, 1), 2.2),
+      Math.pow(clamp(input[2] / div, 0, 1), 2.2),
+    ];
+  }
+  if (typeof input === 'string' && input.startsWith('#')) {
+    const h = input.slice(1);
+    let r = 255, g = 255, b = 255;
+    if (h.length === 3) {
+      r = parseInt(h[0] + h[0], 16) || 0;
+      g = parseInt(h[1] + h[1], 16) || 0;
+      b = parseInt(h[2] + h[2], 16) || 0;
+    } else if (h.length >= 6) {
+      r = parseInt(h.slice(0, 2), 16) || 0;
+      g = parseInt(h.slice(2, 4), 16) || 0;
+      b = parseInt(h.slice(4, 6), 16) || 0;
+    }
+    return [
+      Math.pow(r / 255, 2.2),
+      Math.pow(g / 255, 2.2),
+      Math.pow(b / 255, 2.2),
+    ];
+  }
+  return fallback;
+}
+
+function elemRgbOf(name) {
+  if (!name) return ELEM_RGB.physical;
+  const k = String(name).toLowerCase();
+  if (ELEM_RGB[k]) return ELEM_RGB[k];
+  if (k.includes('fire') || k.includes('burn') || k.includes('thermo') || k.includes('napalm') || k.includes('fuel')) return ELEM_RGB.fire;
+  if (k.includes('ice') || k.includes('frost') || k.includes('cryo') || k.includes('glacier')) return ELEM_RGB.ice;
+  if (k.includes('elec') || k.includes('spark') || k.includes('arc')) return ELEM_RGB.electric;
+  if (k.includes('light') || k.includes('volt')) return ELEM_RGB.lightning;
+  if (k.includes('wind') || k.includes('blade') || k.includes('cyclone')) return ELEM_RGB.wind;
+  if (k.includes('energy') || k.includes('laser') || k.includes('ray')) return ELEM_RGB.energy;
+  if (k.includes('poison') || k.includes('acid')) return ELEM_RGB.poison;
+  return ELEM_RGB.physical;
+}
+
+function hashSeed(n) {
+  let x = (n | 0) ^ 0x9e3779b9;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+
+function isEnemyProjectile(p) {
+  return p && (p.team === 'enemy' || p.owner === 'enemy' || p.kind === 'enemy_shot' || p.kind === 'boss_bolt');
+}
+
+function projectileRgb(p, overdrive) {
+  if (isEnemyProjectile(p)) {
+    const sk = String(p.projectileKind || p.subKind || p.kind || '');
+    if (sk === 'zap') return ELEM_RGB.electric;
+    if (sk === 'basketball') return ELEM_RGB.fire;
+    if (sk === 'tennis') return [0.76, 1.0, 0.14];
+    if (sk === 'chaos_bolt' || p.kind === 'boss_bolt') return ELEM_RGB.energy;
+    return [0.45, 0.95, 0.16];
+  }
+  if (overdrive && (p.kind === 'gun_bullet' || p.kind === 'split_bullet' || !p.kind)) {
+    return ELEM_RGB.overdrive;
+  }
+  const k = String(p.kind || '');
+  if (k === 'thermobaric') return ELEM_RGB.fire;
+  if (k === 'dry_ice' || k === 'dry_ice_shard' || k === 'glacier') return ELEM_RGB.ice;
+  if (k === 'air_blade') return ELEM_RGB.wind;
+  if (k === 'interceptor_missile') return [0.28, 0.92, 1.0];
+  if (p.element) return elemRgbOf(p.element);
+  if (p.damageType) return elemRgbOf(p.damageType);
+  if (p.towerType) return elemRgbOf(p.towerType);
+  return ELEM_RGB.physical;
+}
+
+/**
+ * Computes true 3D world position `(out[0], out[1], out[2])` of a projectile,
+ * descending smoothly from Hero's 3D barrel muzzle across the parapet onto targets.
+ */
+function computeProjectile3DInto(out, p, muzzle3D, cameraCfg = CAMERA_3D, target = null) {
+  const wx = finite(p.x) ?? HERO_POS.x;
+  const wy = finite(p.y) ?? 260;
+  const pKind = String(p.kind || '');
+  const enemyShot = isEnemyProjectile(p);
+
+  if (enemyShot) {
+    const clampedY = clamp(wy, cameraCfg.worldMinY, ARENA.fenceY);
+    const u = clamp(clampedY / ARENA.fenceY, 0, 1);
+    const subKind = String(p.projectileKind || p.subKind || pKind);
+    let wz = 14 + 14 * Math.sin(u * Math.PI);
+    if (subKind === 'stinger' || subKind === 'queen_stinger') wz = 30 - 14 * u;
+    else if (subKind === 'basketball' || subKind === 'tennis') wz = 14 + 34 * Math.sin(u * Math.PI);
+    else if (subKind === 'chaos_bolt' || pKind === 'boss_bolt') wz = 22 + 8 * Math.sin(u * Math.PI * 2);
+    return worldTo3DInto(out, wx, clampedY, wz, cameraCfg);
+  }
+
+  const isMissile = pKind === 'thermobaric' || pKind === 'interceptor_missile';
+  const isCryo = pKind === 'dry_ice' || pKind === 'dry_ice_shard' || pKind === 'glacier';
+  const isBlade = pKind === 'air_blade';
+  const isSplit = pKind === 'split_bullet' || (Array.isArray(p.tags) && p.tags.includes('split'));
+  const targetIsAir = Boolean(target && isAirEnemy(target));
+  const targetWz = targetIsAir ? (enemyAltitude(target) * 1.15 + 11) : (isBlade ? 18 : 13);
+  const wzAtFence = isSplit ? targetWz : isMissile ? 36 : targetIsAir ? 36 : isCryo ? 28 : 26;
+
+  if (wy > ARENA.fenceY && muzzle3D) {
+    const muzzleWorldY = HERO_POS.y - 10;
+    const frac = clamp((wy - ARENA.fenceY) / Math.max(1, muzzleWorldY - ARENA.fenceY), 0, 1);
+    worldTo3DInto(SCRATCH_P0, wx, ARENA.fenceY, wzAtFence, cameraCfg);
+    const isHeroSide = Math.abs(wx - HERO_POS.x) < 48;
+    if (isHeroSide) {
+      const startX = muzzle3D[0] + (wx - HERO_POS.x) * 0.35;
+      const startY = muzzle3D[1];
+      const startZ = muzzle3D[2];
+      out[0] = SCRATCH_P0[0] + (startX - SCRATCH_P0[0]) * frac;
+      out[1] = SCRATCH_P0[1] + (startY - SCRATCH_P0[1]) * frac;
+      out[2] = SCRATCH_P0[2] + (startZ - SCRATCH_P0[2]) * frac;
+      return out;
+    }
+    worldTo3DInto(SCRATCH_P1, wx, wy, 20, cameraCfg);
+    out[0] = SCRATCH_P0[0] + (SCRATCH_P1[0] - SCRATCH_P0[0]) * frac;
+    out[1] = SCRATCH_P0[1] + (SCRATCH_P1[1] - SCRATCH_P0[1]) * frac;
+    out[2] = SCRATCH_P0[2] + (SCRATCH_P1[2] - SCRATCH_P0[2]) * frac;
+    return out;
+  }
+
+  const clampedY = clamp(wy, cameraCfg.worldMinY, ARENA.fenceY);
+  const u = clamp(clampedY / ARENA.fenceY, 0, 1);
+  const arcBoost = isMissile ? Math.sin(u * Math.PI) * 38 : isCryo ? Math.sin(u * Math.PI) * 7 : 0;
+  const wz = targetWz + (wzAtFence - targetWz) * Math.pow(u, 1.3) + arcBoost;
+  return worldTo3DInto(out, wx, clampedY, wz, cameraCfg);
+}
+
+// =========================================================================
+// 1. REAL-TIME 48-DYNAMIC-POINT-LIGHT COLLECTOR
+// =========================================================================
+
+function createLightCollector() {
+  const lights = [];
+  for (let i = 0; i < MAX_DYNAMIC_LIGHTS; i += 1) {
+    lights.push({ pos: [0, 0, 0], color: [0, 0, 0], radius: 0, intensity: 0 });
+  }
+  return {
+    count: 0,
+    posRad: new Float32Array(MAX_DYNAMIC_LIGHTS * 4),
+    colInt: new Float32Array(MAX_DYNAMIC_LIGHTS * 4),
+    lights,
+  };
+}
+
+const DEFAULT_COLLECTOR = createLightCollector();
+
+/**
+ * Collects up to 48 prioritized live 3D dynamic point lights every frame from:
+ * - Hero muzzle flash & Overdrive aura
+ * - Explosions, lightning strikes, blast flashes, shockwaves, cryo novas
+ * - Fire moat flames, fuel bombs, orbital beams, armored vehicles, drones
+ * - Flying bullets & elemental tracers (sweeping live reflections over puddles!)
+ * - Manual-aim holographic reticle & wall shield dome
+ * - Biome flanking Cyberpunk streetlamps & distant police/emergency strobes
+ */
+function collectDynamicLights(state, time = 0, opts = {}) {
+  const out = opts.collector || DEFAULT_COLLECTOR;
+  const posRad = out.posRad;
+  const colInt = out.colInt;
+  const lights = out.lights;
+  const cameraCfg = opts.cameraCfg || CAMERA_3D;
+  const p = deriveBattleCameraParams(cameraCfg);
+  const t = Number.isFinite(time) ? time : 0;
+  const lighting = opts.lighting || getBiomeLighting(state || 1, Boolean(opts.hasBoss));
+  const maxLights = clamp(Math.floor(finite(opts.maxLights) ?? MAX_DYNAMIC_LIGHTS), 6, MAX_DYNAMIC_LIGHTS);
+
+  let count = 0;
+  function pushLight(x, y, z, r, g, b, radius, intensity) {
+    if (count >= maxLights || !(radius > 1) || !(intensity > 0.01)) return;
+    const o = count * 4;
+    posRad[o] = x;
+    posRad[o + 1] = y;
+    posRad[o + 2] = z;
+    posRad[o + 3] = radius;
+    colInt[o] = r;
+    colInt[o + 1] = g;
+    colInt[o + 2] = b;
+    colInt[o + 3] = intensity;
+    const item = lights[count];
+    item.pos[0] = x; item.pos[1] = y; item.pos[2] = z;
+    item.color[0] = r; item.color[1] = g; item.color[2] = b;
+    item.radius = radius;
+    item.intensity = intensity;
+    count += 1;
+  }
+
+  // Reserve slots for biome flanking streetlamps + emergency strobes
+  const staticReserve = maxLights <= 22 ? 6 : 10;
+  const DYNAMIC_BUDGET = Math.max(4, maxLights - staticReserve);
+
+  // 1. Hero Muzzle Flash (projected forward of barrel to sculpt parapet & road without blinding Hero chest!)
+  const muzzleStr = clamp(finite(opts.muzzleStr) ?? 0, 0, 1.5);
+  const muzzle3D = opts.muzzle3D;
+  const gunElem = String(state?.gun?.element || opts.gunElement || 'physical').toLowerCase();
+  const overdriveActive = Boolean((state?.overdrive?.activeTimer || 0) > 0);
+  if (muzzleStr > 0.02) {
+    const mc = overdriveActive ? ELEM_RGB.overdrive : elemRgbOf(gunElem);
+    const mx = muzzle3D ? muzzle3D[0] : 8;
+    const my = muzzle3D ? muzzle3D[1] : p.deckElevationY + 46;
+    const mz = (muzzle3D ? muzzle3D[2] : p.deckHeroZ - 26) - 24;
+    pushLight(mx, my, mz, mc[0] * 1.1, mc[1] * 1.05, mc[2] * 1.05, 260, 1.85 * muzzleStr);
+  }
+
+  // 2. Hero Command Pad / Overdrive Aura & Wall Breach / Shield Glow
+  const neonPrim = hexToLinearRgb(lighting.neonPrimary, [0.06, 0.85, 1.0]);
+  const neonSec = hexToLinearRgb(lighting.neonSecondary, [1.0, 0.12, 0.36]);
+  if (overdriveActive) {
+    const pulse = 0.82 + 0.18 * Math.sin(t * 14);
+    pushLight(0, p.deckElevationY + 18, p.deckHeroZ, 0.25, 0.92, 1.0, 210, 1.05 * pulse);
+  } else {
+    pushLight(0, p.deckElevationY + 12, p.deckHeroZ, neonPrim[0], neonPrim[1], neonPrim[2], 150, 0.48);
+  }
+
+  const fenceFlash = clamp(finite(opts.fenceFlash) ?? 0, 0, 1);
+  const shieldTimer = Math.max(state?.surge?.shieldTimer || 0, state?.fence?.shieldTimer || 0);
+  const aegisFlash = clamp(finite(opts.aegisFlash) ?? 0, 0, 1);
+  if (fenceFlash > 0.04) {
+    pushLight(0, 26, -8, 1.0, 0.10, 0.18, 300, 2.0 * fenceFlash);
+  }
+  if (shieldTimer > 0 || aegisFlash > 0.04) {
+    const str = Math.max(shieldTimer > 0 ? 0.95 : 0, aegisFlash * 1.8);
+    pushLight(0, 28, -10, 0.24, 0.90, 1.0, 280, str);
+  }
+
+  // 3. Transient Event Blast Flashes (thermobaric, airstrike, kills, crits, reactions)
+  const blastFlashes = Array.isArray(opts.blastFlashes) ? opts.blastFlashes : [];
+  const now = finite(opts.now) ?? (t * 1000);
+  for (let i = blastFlashes.length - 1; i >= 0 && count < DYNAMIC_BUDGET; i -= 1) {
+    const fl = blastFlashes[i];
+    if (!fl) continue;
+    const age = now - fl.at;
+    const dur = fl.duration || 260;
+    if (age < 0 || age > dur) continue;
+    const str = 1 - age / dur;
+    const c = hexToLinearRgb(fl.color, ELEM_RGB.fire);
+    worldTo3DInto(SCRATCH_P0, fl.wx, clamp(fl.wy, cameraCfg.worldMinY, ARENA.fenceY), 28, cameraCfg);
+    const rad = clamp((fl.radius || 90) * 2.6, 160, 420);
+    pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], c[0], c[1], c[2], rad, 2.15 * (fl.power || 1) * str * str);
+  }
+
+  // 4. Active Run Effects (`state.effects`: explosions, lightning strikes, frost novas, portals)
+  const runEffects = Array.isArray(state?.effects) ? state.effects : [];
+  for (let i = runEffects.length - 1; i >= 0 && count < DYNAMIC_BUDGET; i -= 1) {
+    const ef = runEffects[i];
+    if (!ef || !Number.isFinite(ef.x) || !Number.isFinite(ef.y)) continue;
+    const maxT = finite(ef.maxTimer) ?? finite(ef.duration) ?? 0.35;
+    const curT = finite(ef.timer) ?? finite(ef.life) ?? maxT;
+    const frac = maxT > 0 ? clamp(curT / maxT, 0, 1) : 0.7;
+    if (frac <= 0.02) continue;
+    const k = String(ef.kind || '');
+    const wy = clamp(ef.y, cameraCfg.worldMinY, ARENA.fenceY);
+    worldTo3DInto(SCRATCH_P0, ef.x, wy, 26, cameraCfg);
+    if (k === 'explosion' || k === 'mega_explosion' || k === 'nuke_explosion') {
+      const mul = k === 'nuke_explosion' ? 1.45 : k === 'mega_explosion' ? 1.2 : 1.0;
+      const rad = clamp((finite(ef.radius) ?? 55) * 3.2 * mul, 180, 440);
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 1.0, 0.34, 0.06, rad, 2.35 * mul * frac);
+    } else if (k === 'electro_bolt' || k === 'arc_chain') {
+      const tx = finite(ef.tx) ?? ef.x;
+      const ty = clamp(finite(ef.ty) ?? wy, cameraCfg.worldMinY, ARENA.fenceY);
+      worldTo3DInto(SCRATCH_P0, tx, ty, 34, cameraCfg);
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 0.38, 0.86, 1.0, 290, 2.2 * frac);
+    } else if (k === 'freeze_nova') {
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 0.16, 0.88, 1.0, 270, 1.85 * frac);
+    } else if (k === 'shockwave') {
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 0.22, 0.90, 1.0, 340, 1.95 * frac);
+    } else if (k === 'instakill_slash') {
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 1.0, 0.14, 0.28, 190, 2.0 * frac);
+    } else if (k === 'teleport_portal') {
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 0.78, 0.24, 1.0, 210, 1.65 * frac);
+    } else if (k === 'crate_drop') {
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1] + 24, SCRATCH_P0[2], 1.0, 0.78, 0.24, 210, 1.45 * frac);
+    }
+  }
+
+  // 5. Active Hazards (fire moat, fuel fires, orbital lasers, cyclones, vehicles, drones)
+  const hazards = Array.isArray(state?.hazards) ? state.hazards : [];
+  let hasFireMoat = false;
+  for (let i = 0; i < hazards.length && count < DYNAMIC_BUDGET; i += 1) {
+    const h = hazards[i];
+    if (!h) continue;
+    const k = String(h.kind || '');
+    if (k === 'wall_fire_moat') {
+      hasFireMoat = true;
+      for (let m = -1; m <= 1 && count < DYNAMIC_BUDGET; m += 1) {
+        const flick = 0.82 + 0.18 * Math.sin(t * 16.0 + m * 2.1);
+        pushLight(m * 112, 20, -14, 1.0, 0.32, 0.05, 220, 1.55 * flick);
+      }
+    } else if (k === 'fuel_fire' || k === 'thermo_fire') {
+      const wy = clamp(finite(h.y) ?? 320, cameraCfg.worldMinY, ARENA.fenceY);
+      worldTo3DInto(SCRATCH_P0, finite(h.x) ?? 180, wy, 20, cameraCfg);
+      const flick = 0.84 + 0.16 * Math.sin(t * 14 + i * 1.9);
+      const rad = clamp((finite(h.radius) ?? 55) * 3.4, 180, 340);
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 1.0, 0.34, 0.06, rad, 1.75 * flick);
+    } else if (k === 'ice_storm') {
+      const wy = clamp(finite(h.y) ?? 260, cameraCfg.worldMinY, ARENA.fenceY);
+      worldTo3DInto(SCRATCH_P0, finite(h.x) ?? 180, wy, 24, cameraCfg);
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 0.16, 0.84, 1.0, 250, 1.55);
+    } else if (k === 'electro_field' || k === 'electric_fence') {
+      const wy = clamp(finite(h.y) ?? (ARENA.fenceY - 14), cameraCfg.worldMinY, ARENA.fenceY);
+      worldTo3DInto(SCRATCH_P0, finite(h.x) ?? 180, wy, 22, cameraCfg);
+      const flick = 0.72 + 0.28 * Math.sin(t * 28 + i);
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 0.32, 0.82, 1.0, 240, 1.65 * flick);
+    } else if (k === 'high_energy_ray' || k === 'high_energy_wave') {
+      const x = finite(h.x) ?? 180;
+      const ty = clamp(finite(h.ty) ?? finite(h.y) ?? 260, 0, ARENA.fenceY);
+      const c = (h.evolved || k === 'high_energy_wave') ? [1.0, 0.24, 0.84] : [0.16, 0.90, 1.0];
+      worldTo3DInto(SCRATCH_P0, x, ty, 38, cameraCfg);
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], c[0], c[1], c[2], 340, 2.35);
+      worldTo3DInto(SCRATCH_P0, x, ty * 0.45, 55, cameraCfg);
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], c[0], c[1], c[2], 280, 1.75);
+    } else if (k === 'guided_laser') {
+      const wy = clamp(finite(h.y) ?? 260, cameraCfg.worldMinY, ARENA.fenceY);
+      worldTo3DInto(SCRATCH_P0, finite(h.x) ?? 180, wy, 32, cameraCfg);
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 0.80, 0.24, 1.0, 280, 2.05);
+    } else if (k === 'airstrike_blast' || k === 'nuke_blast') {
+      const wy = clamp(finite(h.y) ?? 240, cameraCfg.worldMinY, ARENA.fenceY);
+      worldTo3DInto(SCRATCH_P0, finite(h.x) ?? 180, wy, 44, cameraCfg);
+      const isNuke = k === 'nuke_blast' || h.evolved === true;
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 1.0, 0.36, 0.08, isNuke ? 460 : 360, isNuke ? 2.85 : 2.25);
+    } else if (k === 'cyclone' || k === 'fire_cyclone' || k === 'frost_cyclone') {
+      const wy = clamp(finite(h.y) ?? 260, cameraCfg.worldMinY, ARENA.fenceY);
+      worldTo3DInto(SCRATCH_P0, finite(h.x) ?? 180, wy, 38, cameraCfg);
+      const c = (k === 'fire_cyclone' || h.isFireTornado)
+        ? ELEM_RGB.fire
+        : (k === 'frost_cyclone' || h.frostCyclone) ? ELEM_RGB.ice : ELEM_RGB.wind;
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], c[0], c[1], c[2], 240, 1.55);
+    } else if (k === 'armored_car' || k === 'heavy_tank' || k === 'scorched_train') {
+      const wy = clamp(finite(h.y) ?? 320, cameraCfg.worldMinY, ARENA.fenceY);
+      worldTo3DInto(SCRATCH_P0, finite(h.x) ?? 180, wy - 24, 22, cameraCfg);
+      const c = k === 'scorched_train' ? ELEM_RGB.fire : [0.45, 0.88, 1.0];
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], c[0], c[1], c[2], 220, 1.65);
+    } else if (k === 'drone' || k === 'repair_drone') {
+      const wy = clamp(finite(h.y) ?? 240, cameraCfg.worldMinY, ARENA.fenceY);
+      worldTo3DInto(SCRATCH_P0, finite(h.x) ?? 180, wy, 52, cameraCfg);
+      const c = k === 'repair_drone' ? [0.22, 0.96, 0.54] : [0.22, 0.88, 1.0];
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], c[0], c[1], c[2], 175, 1.15);
+    }
+  }
+
+  // Subtle ambient warm defensive trench ember glow along fortress base when fire moat not active
+  if (!hasFireMoat && count < DYNAMIC_BUDGET) {
+    const emberPulse = 0.78 + 0.22 * Math.sin(t * 5.2);
+    pushLight(0, 14, -10, 1.0, 0.34, 0.07, 190, 0.62 * emberPulse);
+  }
+
+  // Legacy arsenal beams
+  const beams = Array.isArray(state?.arsenal?.beams) ? state.arsenal.beams : [];
+  for (let i = 0; i < beams.length && count < DYNAMIC_BUDGET; i += 1) {
+    const b = beams[i];
+    if (!b || !Number.isFinite(b.x) || !(b.life > 0)) continue;
+    worldTo3DInto(SCRATCH_P0, b.x, 260, 34, cameraCfg);
+    pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 0.20, 0.92, 1.0, 300, 2.0);
+  }
+
+  // 6. Manual Aim Reticle Ground Pool
+  const manualAim = state?.manualAim;
+  if (manualAim && manualAim.active === true && finite(manualAim.x) != null && finite(manualAim.y) != null && count < DYNAMIC_BUDGET) {
+    const ay = clamp(manualAim.y, cameraCfg.worldMinY, ARENA.fenceY);
+    worldTo3DInto(SCRATCH_P0, manualAim.x, ay, 14, cameraCfg);
+    const ac = opts.manualAimLocked ? ELEM_RGB.crimson : elemRgbOf(gunElem);
+    pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], ac[0], ac[1], ac[2], 165, 1.25);
+  }
+
+  // 7. Flying Projectiles (sweeping crisp specular glints across wet road without blowing out actors!)
+  const projectiles = Array.isArray(state?.projectiles) ? state.projectiles : [];
+  const remainingProjBudget = Math.max(0, DYNAMIC_BUDGET - count);
+  if (projectiles.length > 0 && remainingProjBudget > 0) {
+    const stride = Math.max(1, Math.ceil(projectiles.length / remainingProjBudget));
+    for (let i = projectiles.length - 1; i >= 0 && count < DYNAMIC_BUDGET; i -= stride) {
+      const pr = projectiles[i];
+      if (!pr || !Number.isFinite(pr.x) || !Number.isFinite(pr.y)) continue;
+      if (finite(pr.life) != null && pr.life <= 0) continue;
+      computeProjectile3DInto(SCRATCH_P0, pr, muzzle3D, cameraCfg);
+      const pc = projectileRgb(pr, overdriveActive);
+      const isHeavy = pr.kind === 'thermobaric' || pr.kind === 'dry_ice' || pr.kind === 'air_blade' || pr.crit === true;
+      pushLight(
+        SCRATCH_P0[0],
+        SCRATCH_P0[1] + 6,
+        SCRATCH_P0[2],
+        pc[0],
+        pc[1],
+        pc[2],
+        isHeavy ? 145 : 105,
+        isHeavy ? 0.85 : 0.52
+      );
+    }
+  }
+
+  // 8. Biome Flanking Cyberpunk Streetlamps + Neon Signage + Distant Police/Emergency Strobes
+  const lampZs = maxLights <= 22 ? [-260, -920] : [-190, -560, -980, -1380];
+  for (let i = 0; i < lampZs.length && count < maxLights - 2; i += 1) {
+    const lz = lampZs[i];
+    const flickerL = 0.92 + 0.08 * Math.sin(t * 7.3 + i * 2.4);
+    const flickerR = 0.92 + 0.08 * Math.cos(t * 6.7 + i * 1.8);
+    pushLight(-196, 86, lz, neonPrim[0], neonPrim[1], neonPrim[2], 340, 1.28 * flickerL);
+    pushLight(196, 86, lz, neonSec[0], neonSec[1], neonSec[2], 340, 1.28 * flickerR);
+  }
+
+  // Distant emergency police red/blue strobes flanking the viaduct horizon!
+  const strobePhase = Math.sin(t * 9.5);
+  const redStrobe = strobePhase > 0 ? Math.pow(strobePhase, 2.0) : 0.08;
+  const blueStrobe = strobePhase < 0 ? Math.pow(-strobePhase, 2.0) : 0.08;
+  pushLight(-140, 74, p.roadFarZ * 0.82, 1.0, 0.08, 0.16, 460, 1.55 * redStrobe + 0.22);
+  pushLight(140, 74, p.roadFarZ * 0.82, 0.10, 0.44, 1.0, 460, 1.55 * blueStrobe + 0.22);
+
+  out.count = count;
+  return out;
+}
+
+// =========================================================================
+// 2. GLSL 300 ES SHADERS FOR PARTICLES, BULLETS & 3D VOLUMETRIC VFX
+// =========================================================================
+
+const PARTICLE_VS = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aCorner; // [-0.5..+0.5] quad
+layout(location = 1) in vec4 aPosSize;   // xyz = worldPos, w = size
+layout(location = 2) in vec4 aVelSpin;   // xyz = velocity, w = rotation/stretch
+layout(location = 3) in vec4 aColor;     // rgba linear HDR color
+layout(location = 4) in vec4 aMeta;      // x = shape (0..5), y = ageFrac [0..1], z = aspect, w = unused
+
+uniform mat4 uViewProj;
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
+
+out vec2 vUv;
+out vec4 vColor;
+out vec2 vShapeAge;
+
+void main() {
+  float size = aPosSize.w;
+  float shape = aMeta.x;
+  vec3 worldPos = aPosSize.xyz;
+  vUv = aCorner * 2.0; // [-1..+1]
+  vColor = aColor;
+  vShapeAge = vec2(shape, aMeta.y);
+
+  vec3 offset;
+  if (shape > 1.5 && shape < 2.5) {
+    // Shape 2: Flat horizontal ground shockwave / wet puddle splash ring on Y plane
+    offset = vec3(aCorner.x * size, 0.0, aCorner.y * size);
+  } else if (shape > 0.5 && shape < 1.5) {
+    // Shape 1: Velocity-stretched spark / neon rain streak
+    vec3 vel = aVelSpin.xyz;
+    float spd = length(vel);
+    vec3 dir = spd > 0.01 ? (vel / spd) : uCamUp;
+    // Project dir into camera screen plane for consistent ribbon thickness
+    vec3 rightDir = normalize(cross(dir, normalize(cross(uCamRight, uCamUp))) + vec3(0.0001, 0.0, 0.0));
+    float len = size * max(1.0, aMeta.z);
+    float thick = size * 0.26;
+    offset = rightDir * (aCorner.x * thick) + dir * (aCorner.y * len);
+  } else {
+    // Shapes 0 (orb), 3 (smoke), 4 (casing/shard), 5 (crystal): camera-aligned billboard with rotation
+    float ang = aVelSpin.w;
+    float ca = cos(ang);
+    float sa = sin(ang);
+    vec2 rot = vec2(aCorner.x * ca - aCorner.y * sa, aCorner.x * sa + aCorner.y * ca);
+    offset = uCamRight * (rot.x * size * aMeta.z) + uCamUp * (rot.y * size);
+  }
+
+  gl_Position = uViewProj * vec4(worldPos + offset, 1.0);
+}
+`;
+
+const PARTICLE_FS = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+in vec4 vColor;
+in vec2 vShapeAge;
+
+out vec4 fragColor;
+
+void main() {
+  float shape = vShapeAge.x;
+  float age = vShapeAge.y;
+  float r2 = dot(vUv, vUv);
+  if (r2 > 0.92 && shape < 3.5) discard;
+  float r = sqrt(r2);
+  float edgeZero = smoothstep(0.94, 0.24, r);
+
+  float alpha = 0.0;
+  vec3 col = vColor.rgb;
+
+  if (shape < 0.5) {
+    // Soft glowing HDR orb / ember core (guaranteed 0 at quad edge!)
+    float core = exp(-r2 * 6.2) * edgeZero;
+    float halo = pow(clamp(1.0 - r / 0.94, 0.0, 1.0), 2.5) * edgeZero;
+    alpha = clamp(core * 0.78 + halo * 0.42, 0.0, 1.0);
+    col = mix(col, col * 1.28 + vec3(0.12, 0.09, 0.05), core * 0.75);
+  } else if (shape < 1.5) {
+    // Stretched incandescent spark / rain streak (elliptical zero falloff — zero square corners!)
+    float ellip = smoothstep(0.95, 0.20, r);
+    float across = clamp(1.0 - abs(vUv.x) / 0.92, 0.0, 1.0);
+    float along = smoothstep(0.94, 0.16, abs(vUv.y));
+    alpha = pow(across, 2.0) * along * ellip;
+    col = col * (0.95 + across * 0.45);
+  } else if (shape < 2.5) {
+    // Expanding ground shockwave / raindrop puddle splash ring
+    float ringCenter = 0.68 + age * 0.14;
+    float ringW = 0.20 - age * 0.08;
+    float d = abs(r - ringCenter);
+    float ring = smoothstep(ringW, 0.0, d) * edgeZero;
+    float innerWash = smoothstep(ringCenter, 0.0, r) * 0.10 * (1.0 - age) * edgeZero;
+    alpha = clamp(ring + innerWash, 0.0, 1.0);
+    col = mix(col, col * 1.25 + vec3(0.08), ring);
+  } else if (shape < 3.5) {
+    // Volumetric soft smoke puff / muzzle vapor
+    float puff = pow(clamp(1.0 - r / 0.94, 0.0, 1.0), 2.1) * edgeZero;
+    float swirl = 0.84 + 0.16 * sin(vUv.x * 5.0 + vUv.y * 4.0 + age * 6.0);
+    alpha = puff * swirl * 0.62;
+  } else if (shape < 4.5) {
+    // Spinning brass shell casing / metallic shrapnel rectangle
+    if (abs(vUv.x) > 0.68 || abs(vUv.y) > 0.34) discard;
+    float spec = smoothstep(0.34, 0.0, abs(vUv.y - 0.08));
+    col = col * (0.68 + spec * 0.75) + vec3(0.18) * spec;
+    alpha = 1.0;
+  } else {
+    // Faceted diamond cryo crystal / ember shard
+    float manh = abs(vUv.x) * 1.18 + abs(vUv.y) * 0.88;
+    if (manh > 0.92) discard;
+    float facet = smoothstep(0.92, 0.18, manh);
+    col = mix(col, col * 1.25 + vec3(0.18), facet * 0.55);
+    alpha = smoothstep(0.92, 0.60, manh);
+  }
+
+  float finalA = alpha * vColor.a;
+  if (finalA < 0.005) discard;
+  fragColor = vec4(col * finalA, finalA);
+}
+`;
+
+const BULLET_VS = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aCorner; // x in [-0.5..0.5] across, y in [-1.0..+0.2] tail->nose
+layout(location = 1) in vec4 aPosLen;  // xyz = nose worldPos, w = trailLength
+layout(location = 2) in vec4 aDirRad;  // xyz = normalized 3D velocity dir, w = thickness
+layout(location = 3) in vec4 aColor;   // rgb linear HDR, a = alpha
+layout(location = 4) in vec4 aCoreCol; // rgb hot core color, a = kind (0=tracer, 1=ice, 2=blade, 3=missile)
+
+uniform mat4 uViewProj;
+uniform vec3 uCamPos;
+
+out vec2 vUv;
+out vec4 vColor;
+out vec4 vCoreCol;
+
+void main() {
+  vec3 nose = aPosLen.xyz;
+  float len = aPosLen.w;
+  vec3 dir = normalize(aDirRad.xyz + vec3(0.0, 0.0, -0.0001));
+  float rad = aDirRad.w;
+
+  vec3 toCam = normalize(uCamPos - nose);
+  vec3 side = cross(dir, toCam);
+  float sLen = length(side);
+  side = sLen > 0.001 ? (side / sLen) : vec3(1.0, 0.0, 0.0);
+
+  // Taper slightly toward tail
+  float along = aCorner.y; // -1 at tail, +0.2 at nose tip
+  float tAlong = clamp((along + 1.0) / 1.2, 0.0, 1.0);
+  float widthProfile = aCoreCol.a > 1.5 && aCoreCol.a < 2.5
+    ? (sin(tAlong * 3.14159) * 1.45 + 0.35) // wide crescent air blade
+    : (0.28 + 0.72 * tAlong);
+
+  vec3 worldPos = nose + dir * (along * len) + side * (aCorner.x * rad * 2.0 * widthProfile);
+  vUv = vec2(aCorner.x * 2.0, tAlong);
+  vColor = aColor;
+  vCoreCol = aCoreCol;
+  gl_Position = uViewProj * vec4(worldPos, 1.0);
+}
+`;
+
+const BULLET_FS = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+in vec4 vColor;
+in vec4 vCoreCol;
+
+out vec4 fragColor;
+
+void main() {
+  float across = abs(vUv.x); // 0 center .. 1 edge
+  float along = vUv.y;       // 0 tail .. 1 nose
+  float kind = vCoreCol.a;
+
+  float head = smoothstep(0.62, 0.90, along) * smoothstep(0.98, 0.86, along);
+  float tailFade = smoothstep(0.02, 0.82, along);
+  float softEdge = pow(clamp(1.0 - across / 0.94, 0.0, 1.0), kind > 1.5 && kind < 2.5 ? 1.4 : 2.1);
+  float hotFilament = exp(-across * across * 16.0) * smoothstep(0.10, 0.86, along) * smoothstep(0.96, 0.65, across);
+
+  // Nose bright flare
+  vec2 headD = vec2(vUv.x * 1.35, (along - 0.86) * 5.2);
+  float headGlow = exp(-dot(headD, headD) * 3.2) * smoothstep(0.95, 0.45, across);
+
+  float energy = (tailFade * softEdge * 0.72 + hotFilament * 0.82 + headGlow * 0.95 + head * 0.35);
+  vec3 col = mix(vColor.rgb, vCoreCol.rgb, clamp(hotFilament * 0.70 + headGlow * 0.75, 0.0, 0.85));
+  float alpha = clamp(energy * vColor.a, 0.0, 1.0);
+  if (alpha < 0.01) discard;
+  fragColor = vec4(col * energy * vColor.a * 0.82, alpha);
+}
+`;
+
+const DYNAMIC_QUAD_VS = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aUv;
+layout(location = 2) in vec4 aColor;
+layout(location = 3) in float aMode;
+
+uniform mat4 uViewProj;
+
+out vec2 vUv;
+out vec4 vColor;
+out float vMode;
+out vec3 vWorldPos;
+
+void main() {
+  vUv = aUv;
+  vColor = aColor;
+  vMode = aMode;
+  vWorldPos = aPos;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+const DYNAMIC_QUAD_FS = `#version 300 es
+precision highp float;
+
+uniform float uTime;
+
+in vec2 vUv;
+in vec4 vColor;
+in float vMode;
+in vec3 vWorldPos;
+
+out vec4 fragColor;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+
+void main() {
+  vec2 c = vUv * 2.0 - 1.0;
+  float r = length(c);
+  float radialZero = smoothstep(0.94, 0.24, r);
+  vec3 col = vColor.rgb;
+  float a = vColor.a;
+
+  if (vMode < 0.5) {
+    // Mode 0: Volumetric Beam / Laser Ribbon (vUv.x across [0..1], vUv.y along [0..1])
+    float across = abs(vUv.x * 2.0 - 1.0);
+    float outer = pow(clamp(1.0 - across / 0.94, 0.0, 1.0), 2.4);
+    float core = exp(-across * across * 22.0) * smoothstep(0.95, 0.50, across);
+    float flow = 0.85 + 0.15 * sin(vUv.y * 26.0 - uTime * 22.0);
+    float endFade = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.92, vUv.y);
+    float inten = (outer * 0.65 + core * 1.15) * flow * endFade;
+    col = mix(col, col * 0.75 + vec3(0.85, 0.92, 1.0), core * 0.65);
+    a *= inten;
+  } else if (vMode < 1.5) {
+    // Mode 1: Jagged Lightning Ribbon (crisp electric plasma filament)
+    float across = abs(vUv.x * 2.0 - 1.0);
+    float aura = pow(clamp(1.0 - across / 0.94, 0.0, 1.0), 2.8);
+    float bolt = exp(-across * across * 28.0) * smoothstep(0.95, 0.50, across);
+    col = mix(col, col * 0.5 + vec3(1.1, 1.25, 1.45), bolt * 0.72);
+    a *= (aura * 0.55 + bolt * 1.35);
+  } else if (vMode < 2.5) {
+    // Mode 2: Animated Procedural Fire Pool / Fuel Blaze on Ground (zero square edges!)
+    if (r > 0.94) discard;
+    float ang = atan(c.y, c.x);
+    float n1 = vnoise(vUv * 7.0 - vec2(0.0, uTime * 3.8));
+    float n2 = vnoise(vUv * 14.0 + vec2(uTime * 2.1, -uTime * 5.2));
+    float fire = n1 * 0.62 + n2 * 0.38;
+    float mask = smoothstep(0.92, 0.24, r + (fire - 0.5) * 0.24) * radialZero;
+    float ring = smoothstep(0.14, 0.0, abs(r - 0.74)) * (0.6 + 0.4 * sin(ang * 6.0 + uTime * 8.0)) * radialZero;
+    vec3 hot = mix(col, vec3(1.45, 0.88, 0.16), smoothstep(0.45, 0.88, fire * mask));
+    col = hot + col * ring * 0.45;
+    a *= clamp(mask * (0.48 + fire * 0.52) + ring * 0.28, 0.0, 0.95);
+  } else if (vMode < 3.5) {
+    // Mode 3: Cryo Frost Field / Ice Storm Crystalline Zone
+    if (r > 0.94) discard;
+    float ang = atan(c.y, c.x);
+    float hex = 0.78 + 0.12 * cos(ang * 6.0 + uTime * 1.4);
+    float n = vnoise(vUv * 10.0 + vec2(uTime * 0.8, -uTime * 0.6));
+    float field = smoothstep(hex, 0.18, r) * radialZero;
+    float rim = smoothstep(0.09, 0.0, abs(r - hex * 0.86)) * radialZero;
+    float crystal = smoothstep(0.64, 0.92, n) * field;
+    col = mix(col, vec3(0.65, 1.25, 1.55), crystal * 0.55 + rim * 0.65);
+    a *= (field * 0.42 + rim * 0.78 + crystal * 0.38);
+  } else if (vMode < 4.5) {
+    // Mode 4: Holographic Lock-On Reticle / Airstrike Target Ring
+    if (r > 0.94) discard;
+    float ang = atan(c.y, c.x) + uTime * 2.4;
+    float outerRing = smoothstep(0.060, 0.014, abs(r - 0.82)) * radialZero;
+    float innerRing = smoothstep(0.050, 0.012, abs(r - 0.48)) * radialZero;
+    float ticks = step(0.65, abs(cos(ang * 2.0))) * smoothstep(0.14, 0.02, abs(r - 0.66)) * radialZero;
+    float centerDot = smoothstep(0.13, 0.04, r);
+    float wash = smoothstep(0.84, 0.15, r) * 0.14 * radialZero;
+    float pat = outerRing + innerRing * 0.75 + ticks * 0.80 + centerDot * 0.95 + wash;
+    col = mix(col, col * 1.22 + vec3(0.18), centerDot + outerRing * 0.35);
+    a *= pat;
+  } else if (vMode < 5.5) {
+    // Mode 5: Holographic Hexagonal Aegis Wall Shield Dome / Barrier
+    float edgeFadeX = smoothstep(0.0, 0.08, vUv.x) * smoothstep(1.0, 0.92, vUv.x);
+    float edgeGlow = smoothstep(0.35, 0.0, vUv.y) + smoothstep(0.82, 1.0, vUv.y) * 1.1;
+    vec2 hexUv = vec2(vUv.x * 24.0, vUv.y * 6.0);
+    vec2 cell = abs(fract(hexUv) - 0.5);
+    float grid = smoothstep(0.38, 0.48, max(cell.x, cell.y));
+    float scan = 0.72 + 0.28 * sin(vUv.x * 18.0 - uTime * 9.0);
+    float pat = (0.20 + grid * 0.42 + edgeGlow * 0.65) * scan * edgeFadeX;
+    col = mix(col, vec3(0.65, 1.35, 1.65), clamp(edgeGlow * 0.55 + grid * 0.35, 0.0, 1.0));
+    a *= pat;
+  } else {
+    // Mode 6: Soft Radial Energy Core / Explosion Plume (guaranteed 0 at r=0.92 — zero white orb clipping!)
+    if (r > 0.94) discard;
+    float core = pow(clamp(1.0 - r / 0.92, 0.0, 1.0), 2.15) * radialZero;
+    float ring = smoothstep(0.18, 0.02, abs(r - 0.62)) * 0.55 * radialZero;
+    float plume = 0.82 + 0.18 * vnoise(vUv * 8.0 + vec2(0.0, -uTime * 4.5));
+    col = mix(col, col * 1.22 + vec3(0.22, 0.14, 0.06), core * 0.55);
+    a *= (core * 0.78 + ring) * plume;
+  }
+
+  if (a < 0.005) discard;
+  fragColor = vec4(col * a, clamp(a, 0.0, 1.0));
+}
+`;
+
+// =========================================================================
+// 3. GPU-INSTANCED VFX & 3,200+ PARTICLE ENGINE
+// =========================================================================
+
+function createVfx3D(gl) {
+  if (!gl) return null;
+
+  const particleProg = createShaderProgram(gl, PARTICLE_VS, PARTICLE_FS, 'vfx:particles');
+  const bulletProg = createShaderProgram(gl, BULLET_VS, BULLET_FS, 'vfx:bullets');
+  const quadProg = createShaderProgram(gl, DYNAMIC_QUAD_VS, DYNAMIC_QUAD_FS, 'vfx:quads');
+  if (!particleProg || !bulletProg || !quadProg) {
+    particleProg?.dispose();
+    bulletProg?.dispose();
+    quadProg?.dispose();
+    return null;
+  }
+
+  // Shared unit quad corners [-0.5..+0.5]
+  const unitQuadData = new Float32Array([
+    -0.5, -0.5,  0.5, -0.5,  0.5,  0.5,
+    -0.5, -0.5,  0.5,  0.5, -0.5,  0.5,
+  ]);
+  const bulletQuadData = new Float32Array([
+    -0.5, -1.0,  0.5, -1.0,  0.5,  0.2,
+    -0.5, -1.0,  0.5,  0.2, -0.5,  0.2,
+  ]);
+
+  // --- Particle VAO (instanced) ---
+  const pVao = gl.createVertexArray();
+  const pQuadVbo = createBuffer(gl, unitQuadData, gl.ARRAY_BUFFER, gl.STATIC_DRAW);
+  const pInstData = new Float32Array(MAX_PARTICLES * PARTICLE_STRIDE_FLOATS);
+  const pInstVbo = createBuffer(gl, pInstData, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+
+  gl.bindVertexArray(pVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, pQuadVbo);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, pInstVbo);
+  const pStrideBytes = PARTICLE_STRIDE_FLOATS * 4;
+  for (let loc = 1; loc <= 4; loc += 1) {
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, pStrideBytes, (loc - 1) * 16);
+    gl.vertexAttribDivisor(loc, 1);
+  }
+  gl.bindVertexArray(null);
+
+  // --- Bullet VAO (instanced) ---
+  const bVao = gl.createVertexArray();
+  const bQuadVbo = createBuffer(gl, bulletQuadData, gl.ARRAY_BUFFER, gl.STATIC_DRAW);
+  const bInstData = new Float32Array(MAX_BULLETS * BULLET_STRIDE_FLOATS);
+  const bInstVbo = createBuffer(gl, bInstData, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+
+  gl.bindVertexArray(bVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bQuadVbo);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, bInstVbo);
+  const bStrideBytes = BULLET_STRIDE_FLOATS * 4;
+  for (let loc = 1; loc <= 4; loc += 1) {
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, bStrideBytes, (loc - 1) * 16);
+    gl.vertexAttribDivisor(loc, 1);
+  }
+  gl.bindVertexArray(null);
+
+  // --- Dynamic 3D Quads VAO (beams, ribbons, ground hazards, vehicles, laser) ---
+  const qVao = gl.createVertexArray();
+  const qVertData = new Float32Array(MAX_DYNAMIC_QUADS * QUAD_VERTS * QUAD_VERTEX_FLOATS);
+  const qVbo = createBuffer(gl, qVertData, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+
+  gl.bindVertexArray(qVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, qVbo);
+  const qStrideBytes = QUAD_VERTEX_FLOATS * 4;
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, qStrideBytes, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, qStrideBytes, 12);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, qStrideBytes, 20);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 1, gl.FLOAT, false, qStrideBytes, 36);
+  gl.bindVertexArray(null);
+
+  // --- Flat Structure-of-Arrays Particle Pool (zero GC!) ---
+  const px = new Float32Array(MAX_PARTICLES);
+  const py = new Float32Array(MAX_PARTICLES);
+  const pz = new Float32Array(MAX_PARTICLES);
+  const pvx = new Float32Array(MAX_PARTICLES);
+  const pvy = new Float32Array(MAX_PARTICLES);
+  const pvz = new Float32Array(MAX_PARTICLES);
+  const pSize = new Float32Array(MAX_PARTICLES);
+  const pEndSize = new Float32Array(MAX_PARTICLES);
+  const pRot = new Float32Array(MAX_PARTICLES);
+  const pSpin = new Float32Array(MAX_PARTICLES);
+  const pR = new Float32Array(MAX_PARTICLES);
+  const pG = new Float32Array(MAX_PARTICLES);
+  const pB = new Float32Array(MAX_PARTICLES);
+  const pA = new Float32Array(MAX_PARTICLES);
+  const pAge = new Float32Array(MAX_PARTICLES);
+  const pLife = new Float32Array(MAX_PARTICLES);
+  const pGrav = new Float32Array(MAX_PARTICLES);
+  const pDrag = new Float32Array(MAX_PARTICLES);
+  const pShape = new Uint8Array(MAX_PARTICLES);
+  const pAspect = new Float32Array(MAX_PARTICLES);
+  const pBlend = new Uint8Array(MAX_PARTICLES); // 0 = additive, 1 = alpha (smoke/ichor/casings)
+  const pBounce = new Uint8Array(MAX_PARTICLES);
+
+  let activeCount = 0;
+  let cursor = 0;
+  let rngState = 0x51a7f319;
+  let weatherAccum = 0;
+  let lastDrawCalls = 0;
+  let disposed = false;
+
+  function rand() {
+    rngState = (rngState + 0x6d2b79f5) | 0;
+    let t = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  function spawnParticle(
+    x, y, z, vx, vy, vz,
+    r, g, b, a,
+    size, endSize, life,
+    shape = 0, grav = 0, drag = 1.5, aspect = 1.0, blend = 0, bounce = 0
+  ) {
+    if (life <= 0.01) return;
+    let idx;
+    if (activeCount < MAX_PARTICLES) {
+      idx = activeCount;
+      activeCount += 1;
+    } else {
+      idx = cursor;
+      cursor = (cursor + 1) % MAX_PARTICLES;
+    }
+    px[idx] = x; py[idx] = y; pz[idx] = z;
+    pvx[idx] = vx; pvy[idx] = vy; pvz[idx] = vz;
+    pR[idx] = r; pG[idx] = g; pB[idx] = b; pA[idx] = a;
+    pSize[idx] = size; pEndSize[idx] = endSize;
+    pRot[idx] = rand() * Math.PI * 2;
+    pSpin[idx] = (rand() - 0.5) * 14.0;
+    pAge[idx] = 0;
+    pLife[idx] = life;
+    pGrav[idx] = grav;
+    pDrag[idx] = drag;
+    pShape[idx] = shape;
+    pAspect[idx] = aspect;
+    pBlend[idx] = blend;
+    pBounce[idx] = bounce;
+  }
+
+  function emitBurst(x, y, z, rgb, count, speed, size, life, shape = 0, grav = -220, blend = 0) {
+    for (let i = 0; i < count; i += 1) {
+      const a = rand() * Math.PI * 2;
+      const elev = (rand() - 0.15) * Math.PI * 0.55;
+      const sp = speed * (0.35 + rand() * 0.85);
+      const vx = Math.cos(a) * Math.cos(elev) * sp;
+      const vy = Math.abs(Math.sin(elev)) * sp * 0.95 + speed * 0.25;
+      const vz = Math.sin(a) * Math.cos(elev) * sp;
+      const bright = 0.85 + rand() * 0.65;
+      spawnParticle(
+        x + (rand() - 0.5) * 6,
+        y + (rand() - 0.5) * 6,
+        z + (rand() - 0.5) * 6,
+        vx, vy, vz,
+        rgb[0] * bright, rgb[1] * bright, rgb[2] * bright, 0.95,
+        size * (0.65 + rand() * 0.7), size * 0.15,
+        life * (0.6 + rand() * 0.6),
+        shape, grav, 1.8, shape === 1 ? 2.6 : 1.0, blend, shape === 4 ? 1 : 0
+      );
+    }
+  }
+
+  function emitShockRing(x, y, z, rgb, startSize, endSize, life) {
+    spawnParticle(
+      x, Math.max(0.8, y), z, 0, 0, 0,
+      rgb[0] * 1.4, rgb[1] * 1.4, rgb[2] * 1.4, 0.92,
+      startSize, endSize, life, 2, 0, 0, 1.0, 0, 0
+    );
+  }
+
+  function ingestEvents(events, state, opts = {}) {
+    if (disposed || !Array.isArray(events) || events.length === 0) return;
+    const cameraCfg = opts.cameraCfg || CAMERA_3D;
+    const muzzle3D = opts.muzzle3D;
+    const reduced = Boolean(opts.reduced);
+    const scaleCount = reduced ? 0.35 : 1.0;
+
+    const maxEvents = Math.min(events.length, 90);
+    for (let i = events.length - maxEvents; i < events.length; i += 1) {
+      const ev = events[i];
+      if (!ev || !ev.type) continue;
+      const type = ev.type;
+
+      if (type === 'shot') {
+        const isHero = ev.towerType === 'hero' || ev.element != null || finite(ev.angle) != null;
+        if (isHero && muzzle3D) {
+          const rgb = elemRgbOf(ev.element || state?.gun?.element || 'physical');
+          const aim = finite(opts.aimAngle) ?? -Math.PI / 2;
+          const dirX = Math.cos(aim);
+          const dirZ = Math.sin(aim); // negative Z forward
+          // Muzzle sparks
+          const sparkN = Math.max(2, Math.round(6 * scaleCount));
+          for (let s = 0; s < sparkN; s += 1) {
+            const sp = 140 + rand() * 220;
+            spawnParticle(
+              muzzle3D[0], muzzle3D[1], muzzle3D[2],
+              dirX * sp + (rand() - 0.5) * 90,
+              (rand() - 0.3) * 65,
+              dirZ * sp - 80 + (rand() - 0.5) * 90,
+              rgb[0] * 1.9, rgb[1] * 1.8, rgb[2] * 1.6, 0.95,
+              5.5, 1.2, 0.14 + rand() * 0.10, 1, -120, 4.5, 2.8, 0, 0
+            );
+          }
+          // Ejected spinning brass shell casing bouncing onto titanium deck!
+          if (!reduced) {
+            spawnParticle(
+              muzzle3D[0] + 6, muzzle3D[1] - 4, muzzle3D[2] + 8,
+              48 + rand() * 44, 62 + rand() * 42, 18 + rand() * 24,
+              1.0, 0.78, 0.28, 0.95,
+              4.2, 3.8, 0.52 + rand() * 0.2, 4, -360, 0.6, 1.6, 1, 1
+            );
+            // Subtle gunsmoke wisp
+            spawnParticle(
+              muzzle3D[0], muzzle3D[1] + 2, muzzle3D[2] - 4,
+              (rand() - 0.5) * 26, 28 + rand() * 22, -24,
+              0.38, 0.44, 0.52, 0.32,
+              8, 26, 0.42, 3, 18, 2.2, 1.0, 1, 0
+            );
+          }
+        }
+      } else if (type === 'hit') {
+        const ex = finite(ev.x);
+        const ey = finite(ev.y);
+        if (ex == null || ey == null) continue;
+        worldTo3DInto(SCRATCH_P0, ex, clamp(ey, cameraCfg.worldMinY, ARENA.fenceY), 16, cameraCfg);
+        const rgb = elemRgbOf(ev.element || ev.damageType || ev.skillId);
+        const isCrit = Boolean(ev.crit || ev.isCrit || ev.pointBlank);
+        emitBurst(
+          SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2],
+          rgb,
+          Math.max(2, Math.round((isCrit ? 9 : 4) * scaleCount)),
+          isCrit ? 175 : 115,
+          isCrit ? 6.5 : 4.2,
+          isCrit ? 0.34 : 0.22,
+          1, -260, 0
+        );
+        // Dark crimson bio-ichor spray
+        if (!reduced) {
+          emitBurst(
+            SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2],
+            [0.52, 0.04, 0.08],
+            isCrit ? 5 : 2,
+            110, 5.5, 0.36, 0, -340, 1
+          );
+        }
+      } else if (type === 'kill' || type === 'enemy_kill') {
+        const ex = finite(ev.x);
+        const ey = finite(ev.y);
+        if (ex == null || ey == null) continue;
+        worldTo3DInto(SCRATCH_P0, ex, clamp(ey, cameraCfg.worldMinY, ARENA.fenceY), 18, cameraCfg);
+        const isBoss = Boolean(ev.isBoss);
+        const rgb = isBoss ? ELEM_RGB.crimson : elemRgbOf(ev.element || 'fire');
+        emitBurst(
+          SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2],
+          rgb,
+          Math.max(4, Math.round((isBoss ? 48 : 12) * scaleCount)),
+          isBoss ? 290 : 155,
+          isBoss ? 11.0 : 6.2,
+          isBoss ? 0.72 : 0.42,
+          1, -240, 0
+        );
+        emitBurst(
+          SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2],
+          [0.44, 0.03, 0.06],
+          Math.max(3, Math.round((isBoss ? 22 : 6) * scaleCount)),
+          140, isBoss ? 12 : 7, 0.48, 0, -360, 1
+        );
+        emitShockRing(SCRATCH_P0[0], 1.2, SCRATCH_P0[2], rgb, isBoss ? 24 : 10, isBoss ? 210 : 54, isBoss ? 0.55 : 0.28);
+      } else if (type === 'skill_cast' || type === 'napalm_blast' || type === 'corpse_explode') {
+        const ex = finite(ev.x) ?? 180;
+        const ey = clamp(finite(ev.y) ?? 260, cameraCfg.worldMinY, ARENA.fenceY);
+        worldTo3DInto(SCRATCH_P0, ex, ey, 16, cameraCfg);
+        const sk = String(ev.skillId || type);
+        const isCryo = sk.includes('ice') || sk.includes('cryo');
+        const isElec = sk.includes('elec') || sk.includes('arc');
+        const isEnergy = sk.includes('ray') || sk.includes('laser');
+        const rgb = isCryo ? ELEM_RGB.ice : isElec ? ELEM_RGB.electric : isEnergy ? ELEM_RGB.energy : ELEM_RGB.fire;
+        const big = sk === 'airstrike' || ev.evolved === true;
+        emitBurst(
+          SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2],
+          rgb,
+          Math.max(6, Math.round((big ? 44 : 18) * scaleCount)),
+          big ? 310 : 190,
+          big ? 11 : 7.5,
+          big ? 0.68 : 0.45,
+          isCryo ? 5 : 1,
+          isCryo ? -110 : -220, 0
+        );
+        if (!isCryo && !reduced) {
+          emitBurst(SCRATCH_P0[0], SCRATCH_P0[1] + 8, SCRATCH_P0[2], [0.18, 0.16, 0.18], big ? 14 : 6, 95, big ? 28 : 16, 0.82, 3, 45, 1);
+        }
+        emitShockRing(SCRATCH_P0[0], 1.4, SCRATCH_P0[2], rgb, 16, big ? 220 : 120, big ? 0.52 : 0.34);
+      } else if (type === 'cryo_shatter' || type === 'reaction') {
+        const ex = finite(ev.x) ?? 180;
+        const ey = clamp(finite(ev.y) ?? 260, cameraCfg.worldMinY, ARENA.fenceY);
+        worldTo3DInto(SCRATCH_P0, ex, ey, 16, cameraCfg);
+        const rgb = ev.reaction === 'catalyst' ? ELEM_RGB.lightning : ev.reaction === 'steam' ? [1.0, 0.65, 0.25] : ELEM_RGB.ice;
+        emitBurst(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], rgb, Math.max(5, Math.round(16 * scaleCount)), 210, 7.5, 0.48, 5, -180, 0);
+        emitShockRing(SCRATCH_P0[0], 1.4, SCRATCH_P0[2], rgb, 12, 110, 0.32);
+      } else if (type === 'wall_hit' || type === 'fence_hit' || type === 'wall_immune') {
+        const ex = finite(ev.x) ?? HERO_POS.x;
+        worldTo3DInto(SCRATCH_P0, ex, ARENA.fenceY - 2, 14, cameraCfg);
+        const blocked = type === 'wall_immune' || ev.blockedByImmunity || ev.blockedByShield;
+        const rgb = blocked ? ELEM_RGB.ice : ELEM_RGB.crimson;
+        emitBurst(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], rgb, Math.max(4, Math.round(14 * scaleCount)), 165, 6.0, 0.38, 1, -220, 0);
+        emitShockRing(SCRATCH_P0[0], 1.5, SCRATCH_P0[2], rgb, 14, 96, 0.30);
+      } else if (type === 'overdrive_start' || type === 'fence_surge' || type === 'evolution') {
+        const p = deriveBattleCameraParams(cameraCfg);
+        const rgb = type === 'evolution' ? ELEM_RGB.lightning : ELEM_RGB.overdrive;
+        emitBurst(0, p.deckElevationY + 18, p.deckHeroZ, rgb, Math.max(8, Math.round(32 * scaleCount)), 220, 8.5, 0.65, 0, 90, 0);
+        emitShockRing(0, 1.5, -10, rgb, 28, 340, 0.56);
+      }
+    }
+  }
+
+  function update(dt, state, cam, opts = {}) {
+    if (disposed) return;
+    const step = clamp(Number.isFinite(dt) ? dt : 1 / 60, 0, 0.06);
+    const reduced = Boolean(opts.reduced);
+    const lighting = opts.lighting || getBiomeLighting(state || 1, Boolean(opts.hasBoss));
+    const weather = lighting.weather || 'rain';
+    const p = cam?.params || deriveBattleCameraParams(CAMERA_3D);
+
+    // 1. Ambient Biome Weather Particles (angled neon rain + puddle splash rings, embers, snow, spores)
+    if (!reduced && step > 0) {
+      const neonP = hexToLinearRgb(lighting.neonPrimary, [0.12, 0.88, 1.0]);
+      const neonS = hexToLinearRgb(lighting.neonSecondary, [1.0, 0.16, 0.42]);
+      const keyC = hexToLinearRgb(lighting.keyLight, [1.0, 0.72, 0.34]);
+
+      if (weather === 'rain' || weather === 'storm') {
+        const isStorm = weather === 'storm';
+        const rate = isStorm ? 360 : 220;
+        weatherAccum += rate * step;
+        const nSpawn = Math.min(28, Math.floor(weatherAccum));
+        weatherAccum -= nSpawn;
+        for (let i = 0; i < nSpawn; i += 1) {
+          const rx = (rand() - 0.5) * 520;
+          const rz = p.roadFarZ * (0.04 + rand() * 0.84) + 60;
+          const ry = 220 + rand() * 240;
+          const tint = rx < 0 ? neonP : neonS;
+          spawnParticle(
+            rx, ry, rz,
+            isStorm ? -95 : -48,
+            isStorm ? -780 : -620,
+            25,
+            0.42 + tint[0] * 0.55, 0.54 + tint[1] * 0.55, 0.68 + tint[2] * 0.55,
+            isStorm ? 0.44 : 0.32,
+            10 + rand() * 8, 10,
+            0.55 + rand() * 0.25,
+            1, 0, 0, 3.6, 0, 0
+          );
+          // Puddle splash rings landing on the wet asphalt!
+          if ((i & 3) === 0 && Math.abs(rx) < 178 && rz < -8 && rz > p.roadFarZ * 0.75) {
+            spawnParticle(
+              rx, 0.6, rz, 0, 0, 0,
+              0.45 + tint[0] * 0.7, 0.55 + tint[1] * 0.7, 0.72 + tint[2] * 0.7, 0.42,
+              4.0, 18.0 + rand() * 12, 0.34 + rand() * 0.16,
+              2, 0, 0, 1.0, 0, 0
+            );
+          }
+        }
+      } else if (weather === 'embers') {
+        weatherAccum += 120 * step;
+        const nSpawn = Math.min(14, Math.floor(weatherAccum));
+        weatherAccum -= nSpawn;
+        for (let i = 0; i < nSpawn; i += 1) {
+          const rx = (rand() - 0.5) * 440;
+          const rz = p.roadFarZ * rand() * 0.82;
+          spawnParticle(
+            rx, 4 + rand() * 40, rz,
+            (rand() - 0.5) * 48, 52 + rand() * 85, (rand() - 0.5) * 35,
+            1.4, 0.35 + rand() * 0.45, 0.08, 0.85,
+            4.5 + rand() * 4.5, 1.0, 1.4 + rand() * 1.1,
+            0, 14, 0.4, 1.0, 0, 0
+          );
+        }
+      } else if (weather === 'snow') {
+        weatherAccum += 140 * step;
+        const nSpawn = Math.min(16, Math.floor(weatherAccum));
+        weatherAccum -= nSpawn;
+        for (let i = 0; i < nSpawn; i += 1) {
+          const rx = (rand() - 0.5) * 480;
+          const rz = p.roadFarZ * rand() * 0.85 + 60;
+          spawnParticle(
+            rx, 240 + rand() * 160, rz,
+            18 + (rand() - 0.5) * 34, -85 - rand() * 55, (rand() - 0.5) * 20,
+            0.78, 0.94, 1.15, 0.58,
+            5.0 + rand() * 4.5, 3.0, 2.2 + rand() * 1.2,
+            5, 0, 0.2, 1.0, 0, 0
+          );
+        }
+      } else {
+        // Neon mist / spores / aurora motes
+        weatherAccum += 90 * step;
+        const nSpawn = Math.min(12, Math.floor(weatherAccum));
+        weatherAccum -= nSpawn;
+        for (let i = 0; i < nSpawn; i += 1) {
+          const rx = (rand() - 0.5) * 460;
+          const rz = p.roadFarZ * rand() * 0.85;
+          const c = (i & 1) === 0 ? neonP : keyC;
+          spawnParticle(
+            rx, 10 + rand() * 160, rz,
+            (rand() - 0.5) * 24, 18 + rand() * 28, (rand() - 0.5) * 20,
+            c[0] * 1.3, c[1] * 1.3, c[2] * 1.3, 0.55,
+            5.5 + rand() * 4, 2.0, 1.8 + rand() * 1.2,
+            0, 0, 0.3, 1.0, 0, 0
+          );
+        }
+      }
+
+      // Continuous rising sparks/embers from active fire hazards & cyclones
+      const hazards = Array.isArray(state?.hazards) ? state.hazards : [];
+      for (let i = 0; i < hazards.length; i += 1) {
+        const h = hazards[i];
+        if (!h) continue;
+        const k = String(h.kind || '');
+        if (k === 'wall_fire_moat') {
+          for (let e = 0; e < 3; e += 1) {
+            spawnParticle(
+              (rand() - 0.5) * 340, 6 + rand() * 12, -8 + (rand() - 0.5) * 14,
+              (rand() - 0.5) * 32, 75 + rand() * 95, (rand() - 0.5) * 26,
+              1.6, 0.45 + rand() * 0.4, 0.08, 0.88,
+              6.5, 1.5, 0.42 + rand() * 0.28, 0, 45, 1.2, 1.0, 0, 0
+            );
+          }
+        } else if (k === 'fuel_fire' || k === 'thermo_fire') {
+          if (rand() < 0.7) {
+            const rad = finite(h.radius) ?? 50;
+            worldTo3DInto(SCRATCH_P0, (finite(h.x) ?? 180) + (rand() - 0.5) * rad * 1.3, clamp((finite(h.y) ?? 300) + (rand() - 0.5) * rad, 0, ARENA.fenceY), 4, CAMERA_3D);
+            spawnParticle(
+              SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2],
+              (rand() - 0.5) * 34, 65 + rand() * 85, (rand() - 0.5) * 34,
+              1.5, 0.38 + rand() * 0.35, 0.06, 0.85,
+              8.0, 2.0, 0.48 + rand() * 0.3, 0, 35, 1.0, 1.0, 0, 0
+            );
+          }
+        } else if (k === 'ice_storm') {
+          if (rand() < 0.6) {
+            const rad = finite(h.radius) ?? 58;
+            worldTo3DInto(SCRATCH_P0, (finite(h.x) ?? 180) + (rand() - 0.5) * rad * 1.4, clamp((finite(h.y) ?? 260) + (rand() - 0.5) * rad, 0, ARENA.fenceY), 4 + rand() * 30, CAMERA_3D);
+            spawnParticle(
+              SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2],
+              (rand() - 0.5) * 55, 22 + rand() * 35, (rand() - 0.5) * 55,
+              0.35, 1.25, 1.65, 0.78,
+              6.5, 1.8, 0.55, 5, -18, 0.8, 1.0, 0, 0
+            );
+          }
+        }
+      }
+
+      // Overdrive rising energy sparks around Hero deck
+      if ((state?.overdrive?.activeTimer || 0) > 0) {
+        for (let e = 0; e < 2; e += 1) {
+          const ang = rand() * Math.PI * 2;
+          const c = (e & 1) === 0 ? ELEM_RGB.overdrive : ELEM_RGB.lightning;
+          spawnParticle(
+            Math.cos(ang) * 52, p.deckElevationY + 2, p.deckHeroZ + Math.sin(ang) * 26,
+            0, 95 + rand() * 70, 0,
+            c[0] * 1.5, c[1] * 1.5, c[2] * 1.5, 0.82,
+            5.5, 1.5, 0.45, 1, 20, 0.5, 2.5, 0, 0
+          );
+        }
+      }
+    }
+
+    // 2. Simulate all active particles in-place (swap-with-last removal, zero GC!)
+    let i = 0;
+    while (i < activeCount) {
+      const nextAge = pAge[i] + step;
+      if (nextAge >= pLife[i]) {
+        activeCount -= 1;
+        if (i < activeCount) {
+          px[i] = px[activeCount]; py[i] = py[activeCount]; pz[i] = pz[activeCount];
+          pvx[i] = pvx[activeCount]; pvy[i] = pvy[activeCount]; pvz[i] = pvz[activeCount];
+          pSize[i] = pSize[activeCount]; pEndSize[i] = pEndSize[activeCount];
+          pRot[i] = pRot[activeCount]; pSpin[i] = pSpin[activeCount];
+          pR[i] = pR[activeCount]; pG[i] = pG[activeCount]; pB[i] = pB[activeCount]; pA[i] = pA[activeCount];
+          pAge[i] = pAge[activeCount]; pLife[i] = pLife[activeCount];
+          pGrav[i] = pGrav[activeCount]; pDrag[i] = pDrag[activeCount];
+          pShape[i] = pShape[activeCount]; pAspect[i] = pAspect[activeCount];
+          pBlend[i] = pBlend[activeCount]; pBounce[i] = pBounce[activeCount];
+        }
+        continue;
+      }
+      pAge[i] = nextAge;
+      const damp = Math.max(0, 1 - pDrag[i] * step);
+      pvx[i] *= damp;
+      pvy[i] = pvy[i] * damp + pGrav[i] * step;
+      pvz[i] *= damp;
+      px[i] += pvx[i] * step;
+      py[i] += pvy[i] * step;
+      pz[i] += pvz[i] * step;
+      pRot[i] += pSpin[i] * step;
+
+      if (pBounce[i]) {
+        const floorY = pz[i] > p.parapetFrontZ ? p.deckElevationY + 1 : 1;
+        if (py[i] < floorY) {
+          py[i] = floorY;
+          pvy[i] = Math.abs(pvy[i]) * 0.42;
+          pvx[i] *= 0.65;
+          pvz[i] *= 0.65;
+        }
+      } else if (pShape[i] === 1 && py[i] < 0.5 && pvy[i] < -200) {
+        // Raindrop hit asphalt — expire quickly
+        pAge[i] = pLife[i];
+      }
+      i += 1;
+    }
+  }
+
+  // --- Dynamic Batched Quad Writer Helper ---
+  let qCount = 0;
+
+  function resetQuads() {
+    qCount = 0;
+  }
+
+  function pushQuad(
+    x0, y0, z0, u0, v0,
+    x1, y1, z1, u1, v1,
+    x2, y2, z2, u2, v2,
+    x3, y3, z3, u3, v3,
+    r, g, b, a, mode
+  ) {
+    if (qCount >= MAX_DYNAMIC_QUADS) return;
+    let o = qCount * QUAD_VERTS * QUAD_VERTEX_FLOATS;
+    // Triangle 1: 0, 1, 2
+    qVertData[o++] = x0; qVertData[o++] = y0; qVertData[o++] = z0; qVertData[o++] = u0; qVertData[o++] = v0;
+    qVertData[o++] = r;  qVertData[o++] = g;  qVertData[o++] = b;  qVertData[o++] = a;  qVertData[o++] = mode;
+
+    qVertData[o++] = x1; qVertData[o++] = y1; qVertData[o++] = z1; qVertData[o++] = u1; qVertData[o++] = v1;
+    qVertData[o++] = r;  qVertData[o++] = g;  qVertData[o++] = b;  qVertData[o++] = a;  qVertData[o++] = mode;
+
+    qVertData[o++] = x2; qVertData[o++] = y2; qVertData[o++] = z2; qVertData[o++] = u2; qVertData[o++] = v2;
+    qVertData[o++] = r;  qVertData[o++] = g;  qVertData[o++] = b;  qVertData[o++] = a;  qVertData[o++] = mode;
+
+    // Triangle 2: 0, 2, 3
+    qVertData[o++] = x0; qVertData[o++] = y0; qVertData[o++] = z0; qVertData[o++] = u0; qVertData[o++] = v0;
+    qVertData[o++] = r;  qVertData[o++] = g;  qVertData[o++] = b;  qVertData[o++] = a;  qVertData[o++] = mode;
+
+    qVertData[o++] = x2; qVertData[o++] = y2; qVertData[o++] = z2; qVertData[o++] = u2; qVertData[o++] = v2;
+    qVertData[o++] = r;  qVertData[o++] = g;  qVertData[o++] = b;  qVertData[o++] = a;  qVertData[o++] = mode;
+
+    qVertData[o++] = x3; qVertData[o++] = y3; qVertData[o++] = z3; qVertData[o++] = u3; qVertData[o++] = v3;
+    qVertData[o++] = r;  qVertData[o++] = g;  qVertData[o++] = b;  qVertData[o++] = a;  qVertData[o++] = mode;
+
+    qCount += 1;
+  }
+
+  function pushGroundDisc(cx, cy, cz, rx, rz, r, g, b, a, mode) {
+    pushQuad(
+      cx - rx, cy, cz - rz, 0, 0,
+      cx + rx, cy, cz - rz, 1, 0,
+      cx + rx, cy, cz + rz, 1, 1,
+      cx - rx, cy, cz + rz, 0, 1,
+      r, g, b, a, mode
+    );
+  }
+
+  function pushBeamRibbon(ax, ay, az, bx, by, bz, halfW, camEye, r, g, b, a, mode) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dz = bz - az;
+    const mx = (ax + bx) * 0.5;
+    const my = (ay + by) * 0.5;
+    const mz = (az + bz) * 0.5;
+    const vx = camEye[0] - mx;
+    const vy = camEye[1] - my;
+    const vz = camEye[2] - mz;
+    let sx = dy * vz - dz * vy;
+    let sy = dz * vx - dx * vz;
+    let sz = dx * vy - dy * vx;
+    const sLen = Math.hypot(sx, sy, sz);
+    if (sLen > 1e-4) {
+      sx = (sx / sLen) * halfW;
+      sy = (sy / sLen) * halfW;
+      sz = (sz / sLen) * halfW;
+    } else {
+      sx = halfW; sy = 0; sz = 0;
+    }
+    pushQuad(
+      ax - sx, ay - sy, az - sz, 0, 0,
+      ax + sx, ay + sy, az + sz, 1, 0,
+      bx + sx, by + sy, bz + sz, 1, 1,
+      bx - sx, by - sy, bz - sz, 0, 1,
+      r, g, b, a, mode
+    );
+  }
+
+  function flushQuads(cam, time, additive = true) {
+    if (qCount <= 0) return 0;
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    if (additive) {
+      gl.blendFunc(gl.ONE, gl.ONE);
+    } else {
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    }
+    gl.disable(gl.CULL_FACE);
+
+    quadProg.use();
+    gl.uniformMatrix4fv(quadProg.uniform('uViewProj'), false, cam.viewProj);
+    gl.uniform1f(quadProg.uniform('uTime'), time);
+
+    gl.bindVertexArray(qVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, qVbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, qVertData.subarray(0, qCount * QUAD_VERTS * QUAD_VERTEX_FLOATS));
+    gl.drawArrays(gl.TRIANGLES, 0, qCount * QUAD_VERTS);
+    gl.bindVertexArray(null);
+    return 1;
+  }
+
+  /**
+   * Pass 1 (BEFORE Actors): 3D Ground Hazards, Legacy Clouds, Fire Pools, Frost Fields,
+   * Airstrike Markers, Armored Vehicles & Manual Aim Holographic Ground Reticle.
+   */
+  function renderGroundVfx(cam, state, time, opts = {}) {
+    if (disposed || !cam || !state) return 0;
+    const cameraCfg = opts.cameraCfg || CAMERA_3D;
+    let draws = 0;
+    resetQuads();
+
+    // 1. Legacy ground clouds
+    const clouds = Array.isArray(state.clouds) ? state.clouds : [];
+    for (let i = 0; i < clouds.length; i += 1) {
+      const c = clouds[i];
+      if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
+      const rad = clamp(finite(c.radius) ?? finite(c.range) ?? 40, 10, 130);
+      const wy = clamp(c.y, cameraCfg.worldMinY, ARENA.fenceY);
+      worldTo3DInto(SCRATCH_P0, c.x, wy, 1.0, cameraCfg);
+      const k = String(c.type || c.kind || c.element || '').toLowerCase();
+      const isFire = k.includes('fire') || k.includes('napalm');
+      const isIce = k.includes('ice') || k.includes('frost');
+      const rgb = isFire ? ELEM_RGB.fire : isIce ? ELEM_RGB.ice : ELEM_RGB.poison;
+      const zSpan = rad * 2.2;
+      pushGroundDisc(SCRATCH_P0[0], 1.1, SCRATCH_P0[2], rad * 1.15, zSpan, rgb[0] * 1.3, rgb[1] * 1.3, rgb[2] * 1.3, 0.72, isFire ? 2 : 3);
+    }
+
+    // 2. Ground Hazards (`fuel_fire`, `thermo_fire`, `ice_storm`, `electro_field`, `frag_mine`, `airstrike_marker`, vehicles)
+    const hazards = Array.isArray(state.hazards) ? state.hazards : [];
+    for (let i = 0; i < hazards.length; i += 1) {
+      const h = hazards[i];
+      if (!h) continue;
+      const k = String(h.kind || '');
+      const hx = finite(h.x) ?? 180;
+      const hy = clamp(finite(h.y) ?? 300, cameraCfg.worldMinY, ARENA.fenceY);
+      const rad = clamp(finite(h.radius) ?? 55, 16, 150);
+      const maxT = finite(h.maxTimer) ?? finite(h.duration) ?? 2;
+      const curT = finite(h.timer) ?? finite(h.life) ?? maxT;
+      const fade = maxT > 0 ? clamp((curT / maxT) * 2.5, 0.25, 1.0) : 1.0;
+
+      if (k === 'fuel_fire' || k === 'thermo_fire') {
+        worldTo3DInto(SCRATCH_P0, hx, hy, 1.2, cameraCfg);
+        pushGroundDisc(SCRATCH_P0[0], 1.3, SCRATCH_P0[2], rad * 1.15, rad * 2.2, 1.28, 0.34, 0.06, 0.78 * fade, 2);
+      } else if (k === 'ice_storm') {
+        worldTo3DInto(SCRATCH_P0, hx, hy, 1.2, cameraCfg);
+        pushGroundDisc(SCRATCH_P0[0], 1.3, SCRATCH_P0[2], rad * 1.18, rad * 2.2, 0.22, 0.92, 1.30, 0.72 * fade, 3);
+      } else if (k === 'electro_field') {
+        worldTo3DInto(SCRATCH_P0, hx, hy, 1.2, cameraCfg);
+        pushGroundDisc(SCRATCH_P0[0], 1.3, SCRATCH_P0[2], rad * 1.12, rad * 2.1, 0.32, 0.86, 1.38, 0.72 * fade, 4);
+      } else if (k === 'electric_fence') {
+        pushQuad(
+          -176, 1.8, -16, 0, 0,
+          176, 1.8, -16, 1, 0,
+          176, 1.8, 4, 1, 1,
+          -176, 1.8, 4, 0, 1,
+          0.32, 0.92, 1.48, 0.76 * fade, 1
+        );
+      } else if (k === 'frag_mine') {
+        worldTo3DInto(SCRATCH_P0, hx, hy, 1.5, cameraCfg);
+        const pulse = 0.65 + 0.35 * Math.sin(time * 12 + i);
+        pushGroundDisc(SCRATCH_P0[0], 1.5, SCRATCH_P0[2], rad * 0.65, rad * 1.1, 1.28, 0.22, 0.12, 0.62 * pulse, 4);
+      } else if (k === 'airstrike_marker') {
+        worldTo3DInto(SCRATCH_P0, hx, hy, 1.5, cameraCfg);
+        const isNuke = h.evolved === true || h.tacticalNuke === true;
+        pushGroundDisc(SCRATCH_P0[0], 1.6, SCRATCH_P0[2], rad * 1.15, rad * 2.2, isNuke ? 1.48 : 1.28, isNuke ? 0.42 : 0.14, 0.16, 0.78, 4);
+      } else if (k === 'armored_car' || k === 'heavy_tank' || k === 'scorched_train') {
+        worldTo3DInto(SCRATCH_P0, hx, hy, 6, cameraCfg);
+        const hw = clamp((finite(h.width) ?? 46) * 0.65, 22, 74);
+        const hl = k === 'scorched_train' ? 120 : 68;
+        const c = k === 'scorched_train' ? [1.35, 0.36, 0.06] : [0.24, 0.92, 1.32];
+        // Soft radial ramming plow glow + twin volumetric headlight beams (ZERO rectangular boxes!)
+        pushGroundDisc(SCRATCH_P0[0], 2.0, SCRATCH_P0[2], hw * 1.25, hl * 1.15, c[0], c[1], c[2], 0.62, k === 'scorched_train' ? 2 : 6);
+        pushBeamRibbon(SCRATCH_P0[0] - hw * 0.45, 10, SCRATCH_P0[2] - hl * 0.3, SCRATCH_P0[0] - hw * 0.65, 3, SCRATCH_P0[2] - hl * 1.6, 12, cam.eye, c[0], c[1], c[2], 0.55, 0);
+        pushBeamRibbon(SCRATCH_P0[0] + hw * 0.45, 10, SCRATCH_P0[2] - hl * 0.3, SCRATCH_P0[0] + hw * 0.65, 3, SCRATCH_P0[2] - hl * 1.6, 12, cam.eye, c[0], c[1], c[2], 0.55, 0);
+      }
+    }
+
+    // Legacy arsenal sweepers
+    const sweepers = Array.isArray(state.arsenal?.sweepers) ? state.arsenal.sweepers : [];
+    for (let i = 0; i < sweepers.length; i += 1) {
+      const sw = sweepers[i];
+      if (!sw || !Number.isFinite(sw.x) || !Number.isFinite(sw.y)) continue;
+      worldTo3DInto(SCRATCH_P0, sw.x, clamp(sw.y, cameraCfg.worldMinY, ARENA.fenceY), 4, cameraCfg);
+      const hw = (sw.halfWidth || 34) * 1.05;
+      pushGroundDisc(SCRATCH_P0[0], 2.0, SCRATCH_P0[2] - 24, hw * 1.15, 76, 0.30, 0.96, 1.38, 0.64, 6);
+    }
+
+    // 3. Manual Aim 3D Holographic Ground Lock-On Reticle
+    const manualAim = state.manualAim;
+    if (manualAim && manualAim.active === true && finite(manualAim.x) != null && finite(manualAim.y) != null) {
+      const ay = clamp(manualAim.y, cameraCfg.worldMinY, ARENA.fenceY);
+      worldTo3DInto(SCRATCH_P0, manualAim.x, ay, 1.8, cameraCfg);
+      const locked = Boolean(opts.manualAimLocked);
+      const ac = locked ? [1.45, 0.14, 0.28] : elemRgbOf(state.gun?.element || 'physical');
+      const rSize = locked ? 34 : 28;
+      pushGroundDisc(SCRATCH_P0[0], 2.0, SCRATCH_P0[2], rSize, rSize * 1.9, ac[0] * 1.18, ac[1] * 1.18, ac[2] * 1.18, 0.85, 4);
+    }
+
+    // 4. Active Run Effect ground rings (`freeze_nova`, `shockwave`, `crate_drop` landing pad)
+    const runEffects = Array.isArray(state.effects) ? state.effects : [];
+    for (let i = 0; i < runEffects.length; i += 1) {
+      const ef = runEffects[i];
+      if (!ef || !Number.isFinite(ef.x) || !Number.isFinite(ef.y)) continue;
+      const maxT = finite(ef.maxTimer) ?? 0.35;
+      const curT = finite(ef.timer) ?? maxT;
+      const ratio = maxT > 0 ? clamp(curT / maxT, 0, 1) : 0.7;
+      const prog = 1 - ratio;
+      const wy = clamp(ef.y, cameraCfg.worldMinY, ARENA.fenceY);
+      worldTo3DInto(SCRATCH_P0, ef.x, wy, 1.5, cameraCfg);
+      if (ef.kind === 'freeze_nova') {
+        const rad = clamp(finite(ef.radius) ?? 56, 20, 130) * (0.3 + prog * 0.95);
+        pushGroundDisc(SCRATCH_P0[0], 1.6, SCRATCH_P0[2], rad * 1.1, rad * 2.1, 0.26, 0.98, 1.42, 0.78 * ratio, 3);
+      } else if (ef.kind === 'shockwave') {
+        const rad = clamp(finite(ef.radius) ?? 120, 36, 240) * (0.25 + prog * 0.95);
+        pushGroundDisc(SCRATCH_P0[0], 1.8, SCRATCH_P0[2], rad * 1.15, rad * 2.0, 0.24, 1.08, 1.48, 0.80 * ratio, 4);
+      } else if (ef.kind === 'crate_drop') {
+        pushGroundDisc(SCRATCH_P0[0], 1.8, SCRATCH_P0[2], 28, 48, 1.32, 0.96, 0.20, 0.75 * ratio, 4);
+      }
+    }
+
+    draws += flushQuads(cam, time, true);
+    lastDrawCalls = draws;
+    return draws;
+  }
+
+  /**
+   * Pass 2 (AFTER Actors & Rampart): GPU-Instanced 3D Bullets, Volumetric Orbital Beams,
+   * Jagged 3D Lightning Ribbons, Swirling Cyclones, Drones, Aegis Wall Shield Dome,
+   * Descending Manual Aim Optical Laser Sight, and ALL 3,200+ GPU Particles!
+   */
+  function renderVolumetricVfx(cam, state, time, opts = {}) {
+    if (disposed || !cam) return 0;
+    const cameraCfg = opts.cameraCfg || CAMERA_3D;
+    const muzzle3D = opts.muzzle3D;
+    const overdriveActive = Boolean((state?.overdrive?.activeTimer || 0) > 0);
+    let draws = 0;
+
+    // ------------------------------------------------------------------
+    // A. GPU-INSTANCED 3D VOLUMETRIC BULLETS & ELEMENTAL TRACER BOLTS
+    // ------------------------------------------------------------------
+    const enemies = Array.isArray(state?.enemies) ? state.enemies : [];
+    const enemiesById = Object.create(null);
+    for (let i = 0; i < enemies.length; i += 1) {
+      const en = enemies[i];
+      if (en && en.id != null) enemiesById[en.id] = en;
+    }
+
+    const projectiles = Array.isArray(state?.projectiles) ? state.projectiles : [];
+    let bulletCount = 0;
+    const shotStart = Math.max(0, projectiles.length - MAX_BULLETS);
+    for (let i = shotStart; i < projectiles.length && bulletCount < MAX_BULLETS; i += 1) {
+      const pr = projectiles[i];
+      if (!pr || !Number.isFinite(pr.x) || !Number.isFinite(pr.y)) continue;
+      if (finite(pr.life) != null && pr.life <= 0) continue;
+
+      const target = pr.targetId != null ? enemiesById[pr.targetId] : null;
+      computeProjectile3DInto(SCRATCH_P0, pr, muzzle3D, cameraCfg, target);
+      // Compute true 3D tangent velocity direction
+      const vx = finite(pr.vx) ?? 0;
+      const vy = finite(pr.vy) ?? (isEnemyProjectile(pr) ? 180 : -460);
+      const speed = Math.hypot(vx, vy) || 1;
+      const dtStep = 14 / speed;
+      const prevFake = { ...pr, x: pr.x - vx * dtStep, y: pr.y - vy * dtStep };
+      computeProjectile3DInto(SCRATCH_P1, prevFake, muzzle3D, cameraCfg, target);
+
+      let dx = SCRATCH_P0[0] - SCRATCH_P1[0];
+      let dy = SCRATCH_P0[1] - SCRATCH_P1[1];
+      let dz = SCRATCH_P0[2] - SCRATCH_P1[2];
+      const dLen = Math.hypot(dx, dy, dz);
+      if (dLen > 1e-4) {
+        dx /= dLen; dy /= dLen; dz /= dLen;
+      } else {
+        dx = 0; dy = -0.05; dz = isEnemyProjectile(pr) ? 1 : -1;
+      }
+
+      const rgb = projectileRgb(pr, overdriveActive);
+      const k = String(pr.kind || '');
+      const isCrit = Boolean(pr.crit || pr.isCrit);
+      const isBlade = k === 'air_blade';
+      const isIce = k === 'dry_ice' || k === 'dry_ice_shard' || k === 'glacier';
+      const isMissile = k === 'thermobaric' || k === 'interceptor_missile';
+      const vScale = clamp(finite(pr.visualScale) ?? 1, 0.7, 2.0);
+
+      const trailLen = (isBlade ? 32 : isMissile ? 56 : isIce ? 42 : isCrit ? 52 : overdriveActive ? 50 : 38) * vScale;
+      const thick = (isBlade ? 14 : isMissile ? 6.8 : isCrit ? 5.5 : 4.2) * vScale;
+      const boost = isCrit ? 1.45 : overdriveActive ? 1.35 : 1.18;
+
+      const o = bulletCount * BULLET_STRIDE_FLOATS;
+      bInstData[o] = SCRATCH_P0[0];
+      bInstData[o + 1] = SCRATCH_P0[1];
+      bInstData[o + 2] = SCRATCH_P0[2];
+      bInstData[o + 3] = trailLen;
+
+      bInstData[o + 4] = dx;
+      bInstData[o + 5] = dy;
+      bInstData[o + 6] = dz;
+      bInstData[o + 7] = thick;
+
+      bInstData[o + 8] = rgb[0] * boost;
+      bInstData[o + 9] = rgb[1] * boost;
+      bInstData[o + 10] = rgb[2] * boost;
+      bInstData[o + 11] = 0.88;
+
+      bInstData[o + 12] = Math.min(1.65, rgb[0] * 0.55 + 0.95);
+      bInstData[o + 13] = Math.min(1.65, rgb[1] * 0.55 + 0.92);
+      bInstData[o + 14] = Math.min(1.65, rgb[2] * 0.55 + 0.88);
+      bInstData[o + 15] = isBlade ? 2.0 : isIce ? 1.0 : isMissile ? 3.0 : 0.0;
+
+      bulletCount += 1;
+    }
+
+    if (bulletCount > 0) {
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.disable(gl.CULL_FACE);
+
+      bulletProg.use();
+      gl.uniformMatrix4fv(bulletProg.uniform('uViewProj'), false, cam.viewProj);
+      gl.uniform3fv(bulletProg.uniform('uCamPos'), cam.eye);
+
+      gl.bindVertexArray(bVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bInstVbo);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, bInstData.subarray(0, bulletCount * BULLET_STRIDE_FLOATS));
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, bulletCount);
+      gl.bindVertexArray(null);
+      draws += 1;
+    }
+
+    // ------------------------------------------------------------------
+    // B. 3D VOLUMETRIC BEAMS, LIGHTNING, CYCLONES, DRONES, SHIELD & LASER
+    // ------------------------------------------------------------------
+    resetQuads();
+
+    // 1. Descending 3D Manual Aim Optical Laser Sight from Hero Barrel Muzzle!
+    const manualAim = state?.manualAim;
+    if (manualAim && manualAim.active === true && muzzle3D && finite(manualAim.x) != null && finite(manualAim.y) != null) {
+      const ay = clamp(manualAim.y, cameraCfg.worldMinY, ARENA.fenceY);
+      worldTo3DInto(SCRATCH_P0, manualAim.x, ay, 4, cameraCfg);
+      const locked = Boolean(opts.manualAimLocked);
+      const ac = locked ? [1.55, 0.14, 0.30] : elemRgbOf(state.gun?.element || 'physical');
+      pushBeamRibbon(
+        muzzle3D[0], muzzle3D[1], muzzle3D[2],
+        SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2],
+        locked ? 4.4 : 3.4,
+        cam.eye, ac[0] * 1.15, ac[1] * 1.15, ac[2] * 1.15, 0.78, 0
+      );
+    }
+
+    // 2. Overhead Hazards (`high_energy_ray`, `high_energy_wave`, `guided_laser`, `cyclone`, `airstrike_blast`, `drone`)
+    const hazards = Array.isArray(state?.hazards) ? state.hazards : [];
+    for (let i = 0; i < hazards.length; i += 1) {
+      const h = hazards[i];
+      if (!h) continue;
+      const k = String(h.kind || '');
+      const hx = finite(h.x) ?? 180;
+      const hy = clamp(finite(h.y) ?? 260, cameraCfg.worldMinY, ARENA.fenceY);
+      const maxT = finite(h.maxTimer) ?? finite(h.duration) ?? 1.2;
+      const curT = finite(h.timer) ?? finite(h.life) ?? maxT;
+      const fade = maxT > 0 ? clamp((curT / maxT) * 2.2, 0.2, 1.0) : 1.0;
+
+      if (k === 'high_energy_ray' || k === 'high_energy_wave') {
+        const ty = clamp(finite(h.ty) ?? hy, 0, ARENA.fenceY);
+        const w = clamp(finite(h.width) ?? 34, 18, 220);
+        const isWave = k === 'high_energy_wave' || h.evolved === true;
+        const c = isWave ? [1.45, 0.22, 1.25] : [0.18, 1.25, 1.55];
+        worldTo3DInto(SCRATCH_P0, hx, ty, 6, cameraCfg);
+        worldTo3DInto(SCRATCH_P1, hx, Math.max(0, ty - 280), 420, cameraCfg);
+        pushBeamRibbon(SCRATCH_P1[0], SCRATCH_P1[1], SCRATCH_P1[2], SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], w * 0.65, cam.eye, c[0], c[1], c[2], 0.80 * fade, 0);
+        pushGroundDisc(SCRATCH_P0[0], 2.4, SCRATCH_P0[2], w * 1.15, w * 2.0, c[0], c[1], c[2], 0.72 * fade, 6);
+      } else if (k === 'guided_laser') {
+        worldTo3DInto(SCRATCH_P0, hx, hy, 4, cameraCfg);
+        pushBeamRibbon(SCRATCH_P0[0], 680, SCRATCH_P0[2] - 40, SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 16, cam.eye, 1.18, 0.24, 1.58, 0.82 * fade, 0);
+        pushGroundDisc(SCRATCH_P0[0], 2.5, SCRATCH_P0[2], 38, 66, 1.24, 0.26, 1.62, 0.74 * fade, 6);
+      } else if (k === 'cyclone' || k === 'fire_cyclone' || k === 'frost_cyclone') {
+        worldTo3DInto(SCRATCH_P0, hx, hy, 2, cameraCfg);
+        const isFire = k === 'fire_cyclone' || h.isFireTornado === true;
+        const isFrost = k === 'frost_cyclone' || h.frostCyclone === true;
+        const c = isFire ? [1.45, 0.36, 0.06] : isFrost ? [0.22, 1.10, 1.48] : [0.20, 1.22, 0.74];
+        const baseR = clamp(finite(h.radius) ?? 42, 20, 95);
+        for (let lv = 0; lv < 5; lv += 1) {
+          const frac = lv / 4;
+          const swayX = Math.sin(time * 9 + lv * 1.3 + i) * (5 + frac * 14);
+          const swayZ = Math.cos(time * 8 + lv * 1.1 + i) * (4 + frac * 10);
+          const rLv = baseR * (0.48 + frac * 0.92);
+          pushGroundDisc(SCRATCH_P0[0] + swayX, 6 + lv * 24, SCRATCH_P0[2] + swayZ, rLv, rLv * 1.35, c[0], c[1], c[2], (0.50 - frac * 0.12) * fade, 4);
+        }
+      } else if (k === 'airstrike_blast' || k === 'nuke_blast') {
+        worldTo3DInto(SCRATCH_P0, hx, hy, 24, cameraCfg);
+        const isNuke = k === 'nuke_blast' || h.evolved === true;
+        const r = clamp(finite(h.radius) ?? (isNuke ? 96 : 62), 28, 150) * (1.18 - fade * 0.30);
+        pushBeamRibbon(SCRATCH_P0[0], 0, SCRATCH_P0[2], SCRATCH_P0[0], r * 1.75, SCRATCH_P0[2], r * 0.68, cam.eye, 1.48, 0.42, 0.08, 0.72 * fade, 6);
+        pushGroundDisc(SCRATCH_P0[0], 2.5, SCRATCH_P0[2], r * 1.18, r * 1.95, 1.48, 0.38, 0.07, 0.74 * fade, 2);
+      } else if (k === 'drone' || k === 'repair_drone') {
+        worldTo3DInto(SCRATCH_P0, hx, hy, 54 + Math.sin(time * 6 + i) * 5, cameraCfg);
+        const c = k === 'repair_drone' ? [0.22, 1.30, 0.64] : [0.22, 1.18, 1.55];
+        pushGroundDisc(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 16, 22, c[0], c[1], c[2], 0.80, 4);
+        pushBeamRibbon(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], SCRATCH_P0[0], 2, SCRATCH_P0[2], 12, cam.eye, c[0], c[1], c[2], 0.26, 0);
+      }
+    }
+
+    // Legacy arsenal beams
+    const beams = Array.isArray(state?.arsenal?.beams) ? state.arsenal.beams : [];
+    for (let i = 0; i < beams.length; i += 1) {
+      const b = beams[i];
+      if (!b || !Number.isFinite(b.x) || !(b.life > 0)) continue;
+      const fade = clamp(b.life / (b.maxLife || 0.65), 0, 1);
+      worldTo3DInto(SCRATCH_P0, b.x, ARENA.fenceY - 12, 8, cameraCfg);
+      worldTo3DInto(SCRATCH_P1, b.x, 0, 260, cameraCfg);
+      pushBeamRibbon(SCRATCH_P1[0], SCRATCH_P1[1], SCRATCH_P1[2], SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], (b.width || 34) * 0.65, cam.eye, 0.20, 1.25, 1.55, 0.80 * fade, 0);
+    }
+
+    // 3. Transient Run Effects (`electro_bolt`, `arc_chain`, `explosion`, `instakill_slash`, `teleport_portal`, `crate_drop`, `shield_flash`)
+    const runEffects = Array.isArray(state?.effects) ? state.effects : [];
+    for (let i = 0; i < runEffects.length; i += 1) {
+      const ef = runEffects[i];
+      if (!ef || !Number.isFinite(ef.x) || !Number.isFinite(ef.y)) continue;
+      const maxT = finite(ef.maxTimer) ?? 0.32;
+      const curT = finite(ef.timer) ?? maxT;
+      const ratio = maxT > 0 ? clamp(curT / maxT, 0, 1) : 0.7;
+      if (ratio <= 0.02) continue;
+      const k = String(ef.kind || '');
+      const seed = (i * 97 + Math.floor(time * 24)) | 0;
+
+      if (k === 'electro_bolt') {
+        const tx = finite(ef.tx) ?? ef.x;
+        const ty = clamp(finite(ef.ty) ?? ef.y, cameraCfg.worldMinY, ARENA.fenceY);
+        worldTo3DInto(SCRATCH_P0, tx, ty, 6, cameraCfg);
+        const topX = SCRATCH_P0[0] + (hashSeed(seed) - 0.5) * 65;
+        const topY = 580;
+        const topZ = SCRATCH_P0[2] - 40;
+        const segs = 8;
+        let lx = topX, ly = topY, lz = topZ;
+        for (let s = 1; s <= segs; s += 1) {
+          const f = s / segs;
+          const jx = s === segs ? 0 : (hashSeed(seed + s * 17) - 0.5) * 44;
+          const jz = s === segs ? 0 : (hashSeed(seed + s * 31) - 0.5) * 32;
+          const nx = topX + (SCRATCH_P0[0] - topX) * f + jx;
+          const ny = topY + (SCRATCH_P0[1] - topY) * f;
+          const nz = topZ + (SCRATCH_P0[2] - topZ) * f + jz;
+          pushBeamRibbon(lx, ly, lz, nx, ny, nz, 10.5 * ratio + 2.5, cam.eye, 0.36, 1.15, 1.65, 0.85 * ratio, 1);
+          if (s === 3 || s === 5) {
+            const dir = s === 3 ? 1 : -1;
+            pushBeamRibbon(nx, ny, nz, nx + dir * 34, ny - 52, nz + 14, 4.8, cam.eye, 0.30, 1.05, 1.50, 0.62 * ratio, 1);
+          }
+          lx = nx; ly = ny; lz = nz;
+        }
+        pushGroundDisc(SCRATCH_P0[0], 2.6, SCRATCH_P0[2], 42 * (1.2 - ratio * 0.4), 70, 0.45, 1.20, 1.60, 0.72 * ratio, 6);
+      } else if (k === 'arc_chain') {
+        const pts = Array.isArray(ef.points) && ef.points.length >= 2
+          ? ef.points
+          : (finite(ef.tx) != null && finite(ef.ty) != null ? [{ x: ef.x, y: ef.y }, { x: ef.tx, y: ef.ty }] : []);
+        for (let m = 1; m < pts.length; m += 1) {
+          const a = pts[m - 1];
+          const b = pts[m];
+          worldTo3DInto(SCRATCH_P0, a.x, clamp(a.y, cameraCfg.worldMinY, ARENA.fenceY), 18, cameraCfg);
+          worldTo3DInto(SCRATCH_P1, b.x, clamp(b.y, cameraCfg.worldMinY, ARENA.fenceY), 18, cameraCfg);
+          const midX = (SCRATCH_P0[0] + SCRATCH_P1[0]) * 0.5 + (hashSeed(seed + m * 23) - 0.5) * 26;
+          const midY = (SCRATCH_P0[1] + SCRATCH_P1[1]) * 0.5 + 10 + (hashSeed(seed + m * 41) - 0.5) * 18;
+          const midZ = (SCRATCH_P0[2] + SCRATCH_P1[2]) * 0.5 + (hashSeed(seed + m * 59) - 0.5) * 20;
+          pushBeamRibbon(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], midX, midY, midZ, 7.5, cam.eye, 0.42, 1.22, 1.65, 0.84 * ratio, 1);
+          pushBeamRibbon(midX, midY, midZ, SCRATCH_P1[0], SCRATCH_P1[1], SCRATCH_P1[2], 7.5, cam.eye, 0.42, 1.22, 1.65, 0.84 * ratio, 1);
+        }
+      } else if (k === 'explosion' || k === 'mega_explosion' || k === 'nuke_explosion') {
+        worldTo3DInto(SCRATCH_P0, ef.x, clamp(ef.y, cameraCfg.worldMinY, ARENA.fenceY), 16, cameraCfg);
+        const mult = k === 'nuke_explosion' ? 1.45 : k === 'mega_explosion' ? 1.22 : 0.95;
+        const r = clamp((finite(ef.radius) ?? 42) * mult, 20, 130) * (0.65 + (1 - ratio) * 0.55);
+        pushBeamRibbon(SCRATCH_P0[0], 0, SCRATCH_P0[2], SCRATCH_P0[0], r * 1.25, SCRATCH_P0[2], r * 0.62, cam.eye, 1.45, 0.40, 0.08, 0.68 * ratio, 6);
+      } else if (k === 'instakill_slash') {
+        worldTo3DInto(SCRATCH_P0, ef.x, clamp(ef.y, cameraCfg.worldMinY, ARENA.fenceY), 24, cameraCfg);
+        const len = 34 + (1 - ratio) * 18;
+        pushBeamRibbon(SCRATCH_P0[0] - len, SCRATCH_P0[1] - len * 0.8, SCRATCH_P0[2], SCRATCH_P0[0] + len, SCRATCH_P0[1] + len * 0.8, SCRATCH_P0[2], 8.0, cam.eye, 1.55, 0.14, 0.34, 0.85 * ratio, 0);
+        pushBeamRibbon(SCRATCH_P0[0] + len, SCRATCH_P0[1] - len * 0.8, SCRATCH_P0[2], SCRATCH_P0[0] - len, SCRATCH_P0[1] + len * 0.8, SCRATCH_P0[2], 8.0, cam.eye, 1.55, 0.14, 0.34, 0.85 * ratio, 0);
+      } else if (k === 'teleport_portal') {
+        worldTo3DInto(SCRATCH_P0, ef.x, clamp(ef.y, cameraCfg.worldMinY, ARENA.fenceY), 24, cameraCfg);
+        pushBeamRibbon(SCRATCH_P0[0], 2, SCRATCH_P0[2], SCRATCH_P0[0], 54, SCRATCH_P0[2], 22, cam.eye, 1.15, 0.24, 1.58, 0.74 * ratio, 6);
+      } else if (k === 'crate_drop') {
+        worldTo3DInto(SCRATCH_P0, ef.x, clamp(ef.y, cameraCfg.worldMinY, ARENA.fenceY), 2, cameraCfg);
+        pushBeamRibbon(SCRATCH_P0[0], 320, SCRATCH_P0[2], SCRATCH_P0[0], 2, SCRATCH_P0[2], 18, cam.eye, 1.32, 0.96, 0.22, 0.52 * ratio, 0);
+      }
+    }
+
+    // 4. Curved 3D Holographic Aegis Wall Shield Dome (when surge shield or aegis flash active!)
+    const shieldTimer = Math.max(state?.surge?.shieldTimer || 0, state?.fence?.shieldTimer || 0);
+    const aegisFlash = clamp(finite(opts.aegisFlash) ?? 0, 0, 1);
+    if (shieldTimer > 0 || aegisFlash > 0.04) {
+      const sAlpha = clamp(Math.max(shieldTimer > 0 ? 0.68 : 0, aegisFlash * 0.95), 0, 1);
+      const segs = 12;
+      for (let s = 0; s < segs; s += 1) {
+        const u0 = s / segs;
+        const u1 = (s + 1) / segs;
+        const x0 = -184 + u0 * 368;
+        const x1 = -184 + u1 * 368;
+        const arch0 = Math.sin(u0 * Math.PI) * 26;
+        const arch1 = Math.sin(u1 * Math.PI) * 26;
+        pushQuad(
+          x0, 2, -6 - arch0 * 0.4, u0, 0,
+          x1, 2, -6 - arch1 * 0.4, u1, 0,
+          x1, 40 + arch1, -6 - arch1 * 0.2, u1, 1,
+          x0, 40 + arch0, -6 - arch0 * 0.2, u0, 1,
+          0.32, 1.55, 2.0, sAlpha, 5
+        );
+      }
+    }
+
+    draws += flushQuads(cam, time, true);
+
+    // ------------------------------------------------------------------
+    // C. GPU-INSTANCED 3,200+ PARTICLE ENGINE (Alpha Pass + Additive Pass)
+    // ------------------------------------------------------------------
+    if (activeCount > 0) {
+      let alphaN = 0;
+      let addN = 0;
+      // Pack alpha particles first, additive particles second into `pInstData`
+      for (let pass = 0; pass < 2; pass += 1) {
+        const wantBlend = pass === 0 ? 1 : 0;
+        const startIdx = pass === 0 ? 0 : alphaN;
+        let writeIdx = startIdx;
+        for (let i = 0; i < activeCount; i += 1) {
+          if (pBlend[i] !== wantBlend) continue;
+          const ageFrac = clamp(pAge[i] / Math.max(0.001, pLife[i]), 0, 1);
+          const sz = pSize[i] + (pEndSize[i] - pSize[i]) * ageFrac;
+          const fadeIn = Math.min(1, ageFrac * 7.5);
+          const fadeOut = Math.pow(1 - ageFrac, 1.35);
+          const o = writeIdx * PARTICLE_STRIDE_FLOATS;
+          pInstData[o] = px[i];
+          pInstData[o + 1] = py[i];
+          pInstData[o + 2] = pz[i];
+          pInstData[o + 3] = sz;
+          pInstData[o + 4] = pvx[i];
+          pInstData[o + 5] = pvy[i];
+          pInstData[o + 6] = pvz[i];
+          pInstData[o + 7] = pRot[i];
+          pInstData[o + 8] = pR[i];
+          pInstData[o + 9] = pG[i];
+          pInstData[o + 10] = pB[i];
+          pInstData[o + 11] = pA[i] * fadeIn * fadeOut;
+          pInstData[o + 12] = pShape[i];
+          pInstData[o + 13] = ageFrac;
+          pInstData[o + 14] = pAspect[i];
+          pInstData[o + 15] = 0;
+          writeIdx += 1;
+        }
+        if (pass === 0) alphaN = writeIdx;
+        else addN = writeIdx - alphaN;
+      }
+
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.disable(gl.CULL_FACE);
+
+      particleProg.use();
+      gl.uniformMatrix4fv(particleProg.uniform('uViewProj'), false, cam.viewProj);
+      gl.uniform3fv(particleProg.uniform('uCamRight'), cam.right);
+      gl.uniform3fv(particleProg.uniform('uCamUp'), cam.up);
+
+      gl.bindVertexArray(pVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, pInstVbo);
+
+      if (alphaN > 0) {
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, pInstData.subarray(0, alphaN * PARTICLE_STRIDE_FLOATS));
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, alphaN);
+        draws += 1;
+      }
+
+      if (addN > 0) {
+        gl.blendFunc(gl.ONE, gl.ONE);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, pInstData.subarray(alphaN * PARTICLE_STRIDE_FLOATS, (alphaN + addN) * PARTICLE_STRIDE_FLOATS));
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, addN);
+        draws += 1;
+      }
+
+      gl.bindVertexArray(null);
+    }
+
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    lastDrawCalls += draws;
+    return draws;
+  }
+
+  function clear() {
+    activeCount = 0;
+    cursor = 0;
+    weatherAccum = 0;
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    clear();
+    particleProg.dispose();
+    bulletProg.dispose();
+    quadProg.dispose();
+    gl.deleteVertexArray(pVao);
+    gl.deleteBuffer(pQuadVbo);
+    gl.deleteBuffer(pInstVbo);
+    gl.deleteVertexArray(bVao);
+    gl.deleteBuffer(bQuadVbo);
+    gl.deleteBuffer(bInstVbo);
+    gl.deleteVertexArray(qVao);
+    gl.deleteBuffer(qVbo);
+  }
+
+  return {
+    update,
+    ingestEvents,
+    renderGroundVfx,
+    renderVolumetricVfx,
+    getParticleCount: () => activeCount,
+    getDrawCallCount: () => lastDrawCalls,
+    clear,
+    dispose,
+  };
+}
+
+};
+__ff_factories["src/render/gl/world3d.js"] = function(__ff_exports, __ff_load) {
+"use strict";
+__ff_exports["createWorld3D"] = createWorld3D;
+const __ff_m0 = __ff_load("src/shared.js");
+const __ff_m1 = __ff_load("src/render/camera3d.js");
+const __ff_m2 = __ff_load("src/render/gl/context.js");
+const __ff_m3 = __ff_load("src/render/gl/math3d.js");
+const __ff_m4 = __ff_load("src/render/gl/vfx3d.js");
+const clamp = __ff_m0["clamp"];
+const CAMERA_3D = __ff_m1["CAMERA_3D"];
+const getBiomeLighting = __ff_m1["getBiomeLighting"];
+const createShaderProgram = __ff_m2["createShaderProgram"];
+const createBuffer = __ff_m2["createBuffer"];
+const createFullscreenVao = __ff_m2["createFullscreenVao"];
+const deriveBattleCameraParams = __ff_m3["deriveBattleCameraParams"];
+const MAX_DYNAMIC_LIGHTS = __ff_m4["MAX_DYNAMIC_LIGHTS"];
+/**
+ * Fencefall — True 3D Perspective Cyberpunk 2077 × GTA 6 World, Wet Asphalt PBR Road,
+ * Real-Time Planar Puddle Reflections, 3D Megacity Canyon, Overpass Viaduct & Elevated Rampart
+ * (WebGL 2 / GLSL 300 es, Zero-Dependency Pure ESM).
+ *
+ * Render Passes (linear HDR output into `postprocess.sceneTarget`):
+ *   1. `renderBackdrop(cam, state, time, lights, opts)`:
+ *      - Volumetric twilight/neon Sky Dome (reconstructed 3D view ray, animated fBm backlit
+ *        storm clouds, sweeping volumetric searchlights, celestial moon/rift, skyline mist)
+ *      - 3D Wet Asphalt Boulevard Road + Curbs/Sidewalks (512x512 PBR albedo/normal/roughness,
+ *        Cook-Torrance GGX against up to 48 live dynamic 3D point lights, real-time planar
+ *        wet puddle reflections with animated rain ripples, reflected neon skyline/signs,
+ *        fire moat mirror glow & volcanic lava/void fissures)
+ *      - True 3D Extruded Flanking City Canyon Megastructures, Elevated Horizon Overpass
+ *        Viaduct Gantry, Projecting Holographic Billboards & Volumetric Streetlamp Cones
+ *   2. `renderRampart(cam, state, time, lights, opts)` (drawn AFTER ground zombies, BEFORE Hero):
+ *      - Compressed Elevated Armored Fortress Glacis, 6 Projecting 3D Buttresses, Beveled
+ *        Parapet Battlement Lip (aligned pixel-exact to `CAMERA_3D`: `fenceBaseY=530`,
+ *        `parapetTopY=546`, `parapetBottomY=564`, `deckHeroY=604`), Brushed-Titanium Command
+ *        Deck with glowing holographic Hero Firing Pad, and Volumetric Flickering 3D Fire
+ *        Moat Flame Curtain along the wall base.
+ */
+
+
+
+
+
+
+
+function hexToLinear(input, fallback = [0.08, 0.14, 0.28]) {
+  if (Array.isArray(input) && input.length >= 3) {
+    const div = (input[0] > 1.01 || input[1] > 1.01 || input[2] > 1.01) ? 255 : 1;
+    return [
+      Math.pow(clamp(input[0] / div, 0, 1), 2.2),
+      Math.pow(clamp(input[1] / div, 0, 1), 2.2),
+      Math.pow(clamp(input[2] / div, 0, 1), 2.2),
+    ];
+  }
+  if (typeof input === 'string' && input.startsWith('#')) {
+    const h = input.slice(1);
+    let r = 128, g = 128, b = 128;
+    if (h.length === 3) {
+      r = parseInt(h[0] + h[0], 16) || 0;
+      g = parseInt(h[1] + h[1], 16) || 0;
+      b = parseInt(h[2] + h[2], 16) || 0;
+    } else if (h.length >= 6) {
+      r = parseInt(h.slice(0, 2), 16) || 0;
+      g = parseInt(h.slice(2, 4), 16) || 0;
+      b = parseInt(h.slice(4, 6), 16) || 0;
+    }
+    return [
+      Math.pow(r / 255, 2.2),
+      Math.pow(g / 255, 2.2),
+      Math.pow(b / 255, 2.2),
+    ];
+  }
+  return fallback;
+}
+
+function makeRng(seed) {
+  let s = (seed | 0) || 133791;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// =========================================================================
+// GLSL 300 ES SHADER 1: VOLUMETRIC TWILIGHT & NEON SKY DOME
+// =========================================================================
+
+const SKY_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aPos;
+out vec2 vNdc;
+void main() {
+  vNdc = aPos;
+  gl_Position = vec4(aPos, 0.9999, 1.0);
+}
+`;
+
+const SKY_FS = `#version 300 es
+precision highp float;
+
+uniform mat4 uInvViewProj;
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform vec3 uSkyTop;
+uniform vec3 uSkyMid;
+uniform vec3 uSkyHorizon;
+uniform vec3 uKeyLight;
+uniform vec3 uNeonPrimary;
+uniform vec3 uNeonSecondary;
+uniform vec3 uFogColor;
+uniform vec3 uSearchlight;
+uniform float uIsBoss;
+uniform float uIsStorm;
+
+in vec2 vNdc;
+out vec4 fragColor;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(234.34, 435.345));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
+
+float noise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+
+float fbm(vec2 p) {
+  float v = 0.0;
+  float a = 0.5;
+  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+  for (int i = 0; i < 4; i++) {
+    v += a * noise2(p);
+    p = rot * p * 2.04 + vec2(17.1, 31.7);
+    a *= 0.5;
+  }
+  return v;
+}
+
+void main() {
+  // Reconstruct true 3D view ray per pixel
+  vec4 farClip = uInvViewProj * vec4(vNdc, 1.0, 1.0);
+  vec3 farWorld = farClip.xyz / max(abs(farClip.w), 0.0001);
+  vec3 rd = normalize(farWorld - uCamPos);
+
+  // Horizon sits around rd.y ≈ -0.05..+0.02 due to elevated camera pitch
+  float h = clamp((rd.y + 0.08) / 0.56, 0.0, 1.0);
+  float az = rd.x / max(abs(rd.z), 0.22); // horizontal azimuth across sky
+
+  // 1. Multi-stop Cyberpunk/GTA 6 twilight sky gradient
+  vec3 col = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.42, h));
+  col = mix(col, uSkyTop, smoothstep(0.32, 0.96, h));
+
+  // Center horizon sunset / city smog bloom
+  float horizonBand = exp(-abs(h - 0.06) * 8.5);
+  float centerBloom = exp(-az * az * 1.4) * horizonBand;
+  col += uKeyLight * centerBloom * (0.58 + uIsBoss * 0.25);
+
+  // Dual Vice-Noir left/right neon light-pollution domes
+  float leftDome = exp(-pow(az + 0.58, 2.0) * 2.6) * exp(-h * 4.4);
+  float rightDome = exp(-pow(az - 0.58, 2.0) * 2.6) * exp(-h * 4.4);
+  col += uNeonPrimary * leftDome * 0.52;
+  col += uNeonSecondary * rightDome * (0.54 + uIsBoss * 0.22);
+
+  // 2. Subtle high-altitude twinkling stars
+  if (h > 0.28) {
+    vec2 starGrid = floor(vec2(az * 72.0, h * 96.0));
+    float st = hash21(starGrid);
+    if (st > 0.992) {
+      vec2 f = fract(vec2(az * 72.0, h * 96.0)) - 0.5;
+      float d = length(f);
+      float tw = 0.55 + 0.45 * sin(uTime * (2.5 + st * 9.0) + st * 40.0);
+      col += vec3(0.95, 0.98, 1.2) * smoothstep(0.32, 0.04, d) * smoothstep(0.28, 0.65, h) * tw * 0.85;
+    }
+  }
+
+  // 3. Celestial Moon / Crimson Boss Moon
+  vec2 moonDir = vec2(0.42, 0.40);
+  vec2 dm = vec2(az, h) - moonDir;
+  float mDist = length(dm * vec2(1.0, 1.35));
+  vec3 moonTint = mix(uKeyLight * 1.25 + vec3(0.25), vec3(1.85, 0.22, 0.16), uIsBoss);
+  float moonHalo = exp(-mDist * 9.5) * 0.65 + exp(-mDist * 2.6) * 0.18;
+  float moonDisc = smoothstep(0.052, 0.042, mDist);
+  float crescentCut = mix(smoothstep(0.036, 0.050, length((dm - vec2(-0.018, 0.010)) * vec2(1.0, 1.35))), 1.0, uIsBoss);
+  col += moonTint * (moonHalo + moonDisc * crescentCut * 1.6);
+
+  // 4. Domain-Warped Volumetric Backlit Storm Clouds
+  if (h > 0.02) {
+    vec2 cloudUv = vec2(az * 1.85 / (h + 0.26), 1.0 / (h + 0.22));
+    vec2 drift = vec2(uTime * 0.024, -uTime * 0.012);
+    float warp = fbm(cloudUv * 0.7 + drift);
+    float dens = fbm(cloudUv * 1.25 + vec2(warp * 0.65, -warp * 0.35) + drift * 1.4);
+    float cloudMask = smoothstep(0.42, 0.76, dens) * smoothstep(0.02, 0.22, h) * smoothstep(0.98, 0.52, h);
+    // Underside backlit by city neon & horizon sunset
+    float rim = smoothstep(0.55, 0.36, dens) * exp(-h * 2.5);
+    vec3 cloudDark = mix(uSkyTop * 0.55, uSkyMid * 0.65, 0.5);
+    vec3 cloudUnder = mix(uNeonPrimary, uNeonSecondary, smoothstep(-0.6, 0.6, az)) * 0.55 + uKeyLight * 0.55;
+    vec3 cloudCol = mix(cloudDark, cloudUnder, clamp(rim * 1.5 + horizonBand * 0.6, 0.0, 1.0));
+    col = mix(col, cloudCol, cloudMask * 0.84);
+  }
+
+  // 5. Sweeping Volumetric Sky Searchlights & Crepuscular God-Rays behind megastructures
+  float raySum = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    float ox = -0.58 + fi * 0.58;
+    float sweep = sin(uTime * (0.34 + fi * 0.11) + fi * 2.1) * 0.42;
+    vec2 p = vec2(az - ox, max(0.0, h - 0.02));
+    float angle = p.x - p.y * sweep;
+    float beamW = 0.032 + p.y * 0.14;
+    float beam = exp(-pow(angle / beamW, 2.0)) * smoothstep(0.0, 0.12, h) * smoothstep(0.88, 0.15, h);
+    raySum += beam * (0.20 - fi * 0.02);
+  }
+  col += uSearchlight * raySum * 1.15;
+
+  // 6. Distant Megacity Arcology Silhouette Horizon & Aviation Beacons
+  float cityCol = floor((az + 3.0) * 18.0);
+  float bRand = hash21(vec2(cityCol, 3.7));
+  float bRand2 = hash21(vec2(floor((az + 3.0) * 34.0), 9.1));
+  float silhouetteH = 0.06 + bRand * 0.14 + step(0.76, bRand) * 0.09;
+  float spireH = silhouetteH + step(0.80, bRand2) * 0.05;
+  float inFarCity = smoothstep(spireH + 0.008, spireH - 0.004, h) * step(-0.02, h);
+  if (inFarCity > 0.01) {
+    vec3 silCol = mix(uFogColor * 0.34, uSkyMid * 0.25, h * 2.5);
+    // Faint distant lit office strips
+    float winY = fract(h * 110.0);
+    float winX = fract((az + 3.0) * 18.0);
+    float winMask = step(0.22, winX) * step(winX, 0.78) * step(0.35, winY) * step(winY, 0.72);
+    float winLit = step(0.68, hash21(vec2(cityCol, floor(h * 110.0))));
+    vec3 winCol = mix(uKeyLight, uNeonPrimary, step(0.5, bRand));
+    silCol += winCol * winMask * winLit * 0.42 * (1.0 - smoothstep(0.05, 0.24, h) * 0.5);
+    // Blinking red rooftop aviation beacon
+    float beaconPos = abs(h - spireH) < 0.007 && abs(winX - 0.5) < 0.14 ? 1.0 : 0.0;
+    float blink = smoothstep(0.2, 0.9, sin(uTime * 3.2 + cityCol * 1.9));
+    silCol += vec3(2.2, 0.14, 0.20) * beaconPos * step(0.72, bRand) * blink;
+    col = mix(col, silCol, inFarCity * 0.90);
+  }
+
+  // 7. Distant Bokeh Aerial AV Traffic Streams cruising across horizon
+  for (int lane = 0; lane < 2; lane++) {
+    float fl = float(lane);
+    float ly = 0.13 + fl * 0.055;
+    float dir = lane == 0 ? 1.0 : -1.0;
+    float sx = (az * 5.5 + uTime * (0.28 + fl * 0.14) * dir);
+    float cell = floor(sx);
+    float fx = fract(sx) - 0.5;
+    float dy = (h - ly) * 42.0;
+    if (hash21(vec2(cell, fl + 41.0)) > 0.46) {
+      float dotGlow = exp(-(fx * fx * 18.0 + dy * dy * 1.4));
+      vec3 avCol = lane == 0 ? vec3(1.8, 0.22, 0.30) : vec3(0.42, 1.55, 2.0);
+      col += avCol * dotGlow * 0.45;
+    }
+  }
+
+  // 8. Storm sheet-lightning flash
+  if (uIsStorm > 0.5) {
+    float bolt = sin(uTime * 2.3) * sin(uTime * 8.1);
+    float flash = smoothstep(0.92, 0.995, bolt);
+    col += (uNeonPrimary + vec3(0.5)) * flash * 0.95 * smoothstep(0.0, 0.5, h);
+  }
+
+  // Lower atmospheric horizon mist blend
+  float lowMist = smoothstep(0.14, -0.04, h);
+  col = mix(col, uFogColor * 0.95 + uKeyLight * 0.12, lowMist * 0.72);
+
+  fragColor = vec4(max(col, vec3(0.0)), 1.0);
+}
+`;
+
+// =========================================================================
+// GLSL 300 ES SHADER 2: 3D WET ASPHALT ROAD PBR + 48 DYNAMIC LIGHTS +
+// REAL-TIME PLANAR WET PUDDLE REFLECTIONS
+// =========================================================================
+
+const ROAD_VS = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUv;
+layout(location = 3) in float aKind; // 0 = road asphalt, 1 = curb/sidewalk
+
+uniform mat4 uViewProj;
+
+out vec3 vWorldPos;
+out vec3 vNormal;
+out vec2 vUv;
+out float vKind;
+
+void main() {
+  vWorldPos = aPos;
+  vNormal = aNormal;
+  vUv = aUv;
+  vKind = aKind;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+const ROAD_FS = `#version 300 es
+precision highp float;
+
+const float PI = 3.14159265;
+
+uniform sampler2D uAlbedoTex;
+uniform sampler2D uNormalTex;
+uniform sampler2D uRoughnessTex;
+
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform float uRoadFarZ;
+uniform float uFogDensity;
+uniform float uWeatherRain;
+uniform float uFireMoatIntensity;
+uniform vec4 uRangePosRad; // xy = worldXZ center, z = radius, w = active(0|1)
+
+uniform vec3 uSkyTop;
+uniform vec3 uSkyHorizon;
+uniform vec3 uFogColor;
+uniform vec3 uKeyLight;
+uniform vec3 uNeonPrimary;
+uniform vec3 uNeonSecondary;
+uniform vec3 uPuddleSky;
+
+uniform int uLightCount;
+uniform vec4 uLightPosRad[${MAX_DYNAMIC_LIGHTS}];
+uniform vec4 uLightColInt[${MAX_DYNAMIC_LIGHTS}];
+
+in vec3 vWorldPos;
+in vec3 vNormal;
+in vec2 vUv;
+in float vKind;
+
+out vec4 fragColor;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.5);
+  return fract(p.x * p.y);
+}
+
+// Fast 2x2 animated concentric rain-ripple normal perturbation for wet puddles (2.25x faster!)
+vec2 computeRainRipples(vec2 wp, float t) {
+  vec2 grad = vec2(0.0);
+  vec2 cellUv = wp * 0.036;
+  vec2 baseCell = floor(cellUv - 0.5);
+  for (int j = 0; j <= 1; j++) {
+    for (int i = 0; i <= 1; i++) {
+      vec2 c = baseCell + vec2(float(i), float(j));
+      float h = hash21(c);
+      float life = fract(t * (0.72 + h * 0.55) + h * 6.283);
+      vec2 center = c + vec2(0.2 + 0.6 * hash21(c + 13.7), 0.2 + 0.6 * hash21(c + 29.1));
+      vec2 diff = cellUv - center;
+      float d = length(diff);
+      float rad = life * 0.72;
+      float wave = sin((d - rad) * 26.0) * exp(-abs(d - rad) * 14.0) * (1.0 - life) * smoothstep(0.0, 0.08, life);
+      if (d > 0.001) {
+        grad += (diff / d) * wave;
+      }
+    }
+  }
+  return grad;
+}
+
+float distributionGGX(float NdotH, float rough) {
+  float a = rough * rough;
+  float a2 = a * a;
+  float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+  return a2 / max(PI * denom * denom, 0.0001);
+}
+
+float geometrySchlick(float NdotV, float rough) {
+  float k = (rough + 1.0);
+  k = (k * k) * 0.125;
+  return NdotV / max(NdotV * (1.0 - k) + k, 0.0001);
+}
+
+vec3 evalReflectedEnvironment(vec3 R, vec3 wp, float t) {
+  float ry = clamp(R.y, 0.0, 1.0);
+  // 1. Sleek dark wet mirror reflection of Cyberpunk twilight sky & cool night slate
+  vec3 coolSky = mix(uPuddleSky * 0.24 + uSkyHorizon * 0.20, vec3(0.02, 0.05, 0.12), 0.35);
+  vec3 env = mix(coolSky, uSkyTop * 0.35 + vec3(0.01, 0.02, 0.06), smoothstep(0.0, 0.58, ry));
+  env += uKeyLight * exp(-abs(R.x) * 3.4) * exp(-ry * 6.0) * 0.22;
+
+  // 2. Crisp Flanking Building Windows & Vertical Holographic Neon Sign Reflections
+  float flankBiasL = smoothstep(0.0, -178.0, wp.x);
+  float flankBiasR = smoothstep(0.0, 178.0, wp.x);
+  float signCols = sin(wp.z * 0.022 + 0.7) * 0.5 + 0.5;
+  float signBars = smoothstep(0.38, 0.88, signCols) * (0.74 + 0.26 * sin(wp.z * 0.085 - t * 3.2));
+  float winSparkle = smoothstep(0.60, 0.92, sin(wp.z * 0.095) * sin(wp.x * 0.075 + R.x * 4.0));
+  env += uNeonPrimary * flankBiasL * (0.16 + signBars * 0.38 + winSparkle * 0.16);
+  env += uNeonSecondary * flankBiasR * (0.16 + signBars * 0.38 + winSparkle * 0.16);
+
+  // 3. Reflected Fire Moat Flame Curtain glow near Z = 0!
+  if (uFireMoatIntensity > 0.01) {
+    float nearWall = exp(-max(0.0, -wp.z) * 0.010);
+    float flameWav = 0.72 + 0.28 * sin(wp.x * 0.09 + t * 13.0) * sin(wp.z * 0.04 - t * 9.0);
+    env += vec3(1.15, 0.26, 0.05) * nearWall * flameWav * uFireMoatIntensity * 0.85;
+  }
+
+  return env;
+}
+
+void main() {
+  vec3 albedoTex = texture(uAlbedoTex, vUv).rgb;
+  vec3 albedoLin = pow(max(albedoTex, vec3(0.001)), vec3(2.2));
+  vec4 rma = texture(uRoughnessTex, vUv);
+  vec3 nSample = texture(uNormalTex, vUv).xyz * 2.0 - 1.0;
+
+  float rough = clamp(rma.r, 0.05, 0.95);
+  float puddle = vKind < 0.5 ? rma.g : rma.g * 0.40;
+  float ao = rma.b;
+  float emissiveCrack = vKind < 0.5 ? rma.a : 0.0;
+
+  // Curb / sidewalk tint slightly darker concrete with glowing curb neon trim near road edge
+  if (vKind > 0.5) {
+    albedoLin *= vec3(0.62, 0.70, 0.84);
+    rough = max(rough, 0.36);
+  }
+
+  // Tangent-space normal -> World space (+X right, +Y up, -Z forward)
+  vec3 N;
+  if (vNormal.y > 0.75) {
+    N = normalize(vec3(nSample.x * 0.52, max(0.45, nSample.z), -nSample.y * 0.52));
+  } else {
+    N = normalize(vNormal + vec3(0.0, nSample.y * 0.20, nSample.x * 0.20));
+  }
+
+  // Animated rain-ripple perturbation inside standing puddles
+  vec3 waterN = vec3(0.0, 1.0, 0.0);
+  if (puddle > 0.05 && uWeatherRain > 0.01) {
+    vec2 rip = computeRainRipples(vWorldPos.xz, uTime) * (0.10 * uWeatherRain * puddle);
+    waterN = normalize(vec3(rip.x, 1.0, rip.y));
+    N = normalize(mix(N, waterN, puddle * 0.88));
+  } else if (puddle > 0.05) {
+    vec2 windRip = vec2(sin(vWorldPos.x * 0.14 + uTime * 2.2), cos(vWorldPos.z * 0.11 - uTime * 1.9)) * 0.02;
+    waterN = normalize(vec3(windRip.x, 1.0, windRip.y));
+    N = normalize(mix(N, waterN, puddle * 0.85));
+  }
+
+  vec3 V = normalize(uCamPos - vWorldPos);
+  float NdotV = max(dot(N, V), 0.001);
+  vec3 F0 = vec3(0.04);
+
+  // 1. Sleek Cool Midnight Wet Tarmac Ambient + Restrained Cool-Balanced Key Light
+  vec3 coolNightKey = mix(uKeyLight, vec3(0.24, 0.36, 0.58), 0.62);
+  vec3 hemi = mix(vec3(0.012, 0.018, 0.032), vec3(0.030, 0.046, 0.082) + uSkyHorizon * 0.10, N.y * 0.5 + 0.5);
+  vec3 color = albedoLin * hemi * ao;
+
+  vec3 keyDir = normalize(vec3(0.18, 0.72, -0.66));
+  float keyDiff = max(dot(N, keyDir), 0.0);
+  vec3 keyH = normalize(keyDir + V);
+  float keySpec = distributionGGX(max(dot(N, keyH), 0.0), rough) * geometrySchlick(NdotV, rough) * 0.14;
+  color += (albedoLin * (keyDiff / PI) * 0.45 + vec3(keySpec)) * coolNightKey * 0.28 * ao;
+
+  // 2. REAL-TIME DYNAMIC-POINT-LIGHT PBR LOOP (Cook-Torrance GGX + Wet Specular Streak!)
+  vec3 dynAccum = vec3(0.0);
+  float specRough = mix(rough, 0.07, puddle);
+  for (int i = 0; i < ${MAX_DYNAMIC_LIGHTS}; i++) {
+    if (i >= uLightCount) break;
+    vec4 pr = uLightPosRad[i];
+    vec3 toL = pr.xyz - vWorldPos;
+    float d2 = dot(toL, toL);
+    float rad = pr.w;
+    float r2 = rad * rad;
+    if (d2 >= r2) continue;
+
+    float dist = sqrt(d2);
+    float invDist = 1.0 / max(dist, 1.0);
+    vec3 L = toL * invDist;
+    float NdotL = max(dot(N, L), 0.0);
+    if (NdotL <= 0.0001) continue;
+
+    float q = clamp(1.0 - d2 / r2, 0.0, 1.0);
+    float atten = (q * q) / (1.0 + d2 * 0.000055);
+
+    vec4 ci = uLightColInt[i];
+    vec3 radiance = ci.rgb * (ci.a * atten);
+
+    vec3 H = normalize(L + V);
+    float NdotH = max(dot(N, H), 0.0);
+    float HdotV = max(dot(H, V), 0.0);
+    float D = distributionGGX(NdotH, specRough);
+    float G = geometrySchlick(NdotV, specRough) * geometrySchlick(NdotL, specRough);
+    vec3 F = F0 + (1.0 - F0) * pow(clamp(1.0 - HdotV, 0.0, 1.0), 5.0);
+    vec3 spec = (D * G * F) / max(4.0 * NdotV * NdotL, 0.001);
+
+    // Anisotropic wet-asphalt vertical grazing reflection streak in puddles!
+    float wetStreak = 0.0;
+    if (puddle > 0.10 || rough < 0.32) {
+      float dx = abs(vWorldPos.x - pr.x) / max(18.0, rad * 0.13);
+      float dz = abs(vWorldPos.z - pr.z) / max(52.0, rad * 0.58);
+      wetStreak = exp(-(dx * dx * 2.6 + dz * dz * 0.85)) * (0.18 + puddle * 0.58);
+    }
+
+    vec3 diff = (1.0 - F) * albedoLin * (1.0 / PI);
+    dynAccum += (diff * NdotL * 0.85 + spec * NdotL * (0.75 + puddle * 0.95) + vec3(wetStreak) * 0.22) * radiance;
+  }
+  // Soft-compress stacked dynamic light energy on wet tarmac so massive barrages stay rich & legible
+  color += dynAccum / (vec3(1.0) + dynAccum * 0.38);
+
+  // 3. Real-Time Planar Wet Puddle Reflection (Glossy Dark Mirror — capped at 0.56 for crisp horde readability!)
+  float wetness = clamp(puddle * 0.88 + (1.0 - rough) * 0.24, 0.0, 1.0);
+  if (wetness > 0.05) {
+    vec3 R = reflect(-V, mix(N, waterN, puddle));
+    R.y = abs(R.y);
+    vec3 envRefl = evalReflectedEnvironment(R, vWorldPos, uTime);
+    float fresnel = 0.04 + 0.96 * pow(clamp(1.0 - NdotV, 0.0, 1.0), 4.4);
+    float reflAmt = clamp(fresnel * (0.24 + puddle * 0.65) + puddle * 0.24, 0.0, 0.56) * wetness;
+    color = mix(color, envRefl, reflAmt);
+  }
+
+  // 4. Glowing Curb Safety Strip right along road edge (X ≈ ±180)
+  float curbEdge = exp(-pow((abs(vWorldPos.x) - 180.0) * 0.30, 2.0));
+  vec3 edgeNeon = vWorldPos.x < 0.0 ? uNeonPrimary : uNeonSecondary;
+  color += edgeNeon * curbEdge * 0.32;
+
+  // 5. Volcanic Lava / Bio-Void Emissive Road Fissures (HDR > 1.0 -> Kawase Bloom!)
+  if (emissiveCrack > 0.02) {
+    float pulse = 0.78 + 0.22 * sin(uTime * 3.8 + vWorldPos.z * 0.02);
+    color += albedoLin * (emissiveCrack * 3.6 * pulse);
+  }
+
+  // 6. Optional Selected Defender Perspective Range Ring on Wet Asphalt
+  if (uRangePosRad.w > 0.5 && vKind < 0.5) {
+    float distR = length(vWorldPos.xz - uRangePosRad.xy);
+    float ring = smoothstep(8.0, 1.5, abs(distR - uRangePosRad.z));
+    float fill = smoothstep(uRangePosRad.z, uRangePosRad.z * 0.15, distR) * 0.12;
+    color += vec3(0.18, 0.92, 1.0) * (ring * 0.95 + fill);
+  }
+
+  // 7. Exponential Aerial Horizon Fog (blends smoothly into Sky Dome)
+  float depthNorm = clamp(-vWorldPos.z / max(abs(uRoadFarZ), 100.0), 0.0, 1.25);
+  float fogAmt = clamp(pow(depthNorm, 1.95) * 0.82 * uFogDensity, 0.0, 0.96);
+  vec3 fogCol = mix(uFogColor, uSkyHorizon * 0.85 + uKeyLight * 0.22, clamp(depthNorm * 0.75, 0.0, 1.0));
+  color = mix(color, fogCol, fogAmt);
+
+  fragColor = vec4(max(color, vec3(0.0)), 1.0);
+}
+`;
+
+// =========================================================================
+// GLSL 300 ES SHADER 3: 3D EXTRUDED CYBERPUNK CITY CANYON, OVERPASS VIADUCT
+// & HOLOGRAPHIC BILLBOARDS
+// =========================================================================
+
+const CITY_VS = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUv;
+layout(location = 3) in vec4 aExtra; // x = type (0=building, 1=billboard, 2=viaduct, 3=neonTrim), y = side(-1/+1), z = seed, w = emissiveBoost
+
+uniform mat4 uViewProj;
+
+out vec3 vWorldPos;
+out vec3 vNormal;
+out vec2 vUv;
+out vec4 vExtra;
+
+void main() {
+  vWorldPos = aPos;
+  vNormal = aNormal;
+  vUv = aUv;
+  vExtra = aExtra;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+const CITY_FS = `#version 300 es
+precision highp float;
+
+uniform sampler2D uAlbedoTex;
+uniform sampler2D uNormalTex;
+uniform sampler2D uEmissiveTex;
+uniform sampler2D uRoughnessTex;
+
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform float uRoadFarZ;
+uniform float uFogDensity;
+uniform vec3 uSkyHorizon;
+uniform vec3 uFogColor;
+uniform vec3 uKeyLight;
+uniform vec3 uNeonPrimary;
+uniform vec3 uNeonSecondary;
+
+uniform int uLightCount;
+uniform vec4 uLightPosRad[${MAX_DYNAMIC_LIGHTS}];
+uniform vec4 uLightColInt[${MAX_DYNAMIC_LIGHTS}];
+
+in vec3 vWorldPos;
+in vec3 vNormal;
+in vec2 vUv;
+in vec4 vExtra;
+
+out vec4 fragColor;
+
+void main() {
+  float matType = vExtra.x;
+  float side = vExtra.y;
+  float seed = vExtra.z;
+  float emBoost = vExtra.w;
+
+  vec3 N = normalize(vNormal);
+  vec3 V = normalize(uCamPos - vWorldPos);
+  vec3 neonSide = side < 0.0 ? uNeonPrimary : uNeonSecondary;
+  vec3 neonOpp = side < 0.0 ? uNeonSecondary : uNeonPrimary;
+
+  vec3 color = vec3(0.0);
+
+  if (matType > 2.5) {
+    // Type 3: Glowing Neon Edge Trim / Penthouse Strip / Viaduct Clearance LED
+    float flicker = 0.88 + 0.12 * sin(uTime * 7.5 + seed * 19.0);
+    color = neonSide * (2.2 * emBoost * flicker);
+  } else if (matType > 0.5 && matType < 1.5) {
+    // Type 1: Projecting Holographic Cyber Ad Billboard
+    vec2 bUv = vUv;
+    float scan = 0.86 + 0.14 * sin(bUv.y * 90.0 - uTime * 14.0);
+    float border = step(bUv.x, 0.07) + step(0.93, bUv.x) + step(bUv.y, 0.04) + step(0.96, bUv.y);
+    float bars = smoothstep(0.35, 0.65, sin(bUv.y * 22.0 + seed * 11.0)) * smoothstep(0.18, 0.25, bUv.x) * smoothstep(0.82, 0.75, bUv.x);
+    float pulse = 0.82 + 0.18 * sin(uTime * 3.6 + seed * 7.0);
+    vec3 baseCol = mix(neonSide, neonOpp, step(0.5, fract(seed * 3.7)));
+    vec3 holo = baseCol * (0.28 + bars * 0.95) + (baseCol * 1.45 + vec3(0.55)) * clamp(border, 0.0, 1.0);
+    color = holo * (1.55 * emBoost * scan * pulse);
+  } else if (matType > 1.5 && matType < 2.5) {
+    // Type 2: Elevated Highway Overpass Viaduct Concrete + Passing Monorail Light Streaks!
+    vec3 conc = vec3(0.045, 0.055, 0.082);
+    float panel = 0.85 + 0.15 * sin(vWorldPos.x * 0.18);
+    float ndl = max(dot(N, normalize(vec3(0.1, 0.7, 0.7))), 0.0);
+    color = conc * panel * (0.45 + ndl * 0.75) + uSkyHorizon * 0.12 * max(N.y, 0.0);
+    // Animated glowing monorail / traffic headlights speeding across viaduct deck!
+    float railBand = smoothstep(0.28, 0.44, vUv.y) * smoothstep(0.76, 0.56, vUv.y);
+    float train1 = exp(-pow(fract(vWorldPos.x * 0.0012 - uTime * 0.22) - 0.5, 2.0) * 140.0);
+    float train2 = exp(-pow(fract(vWorldPos.x * 0.0014 + uTime * 0.17 + 0.4) - 0.5, 2.0) * 180.0);
+    color += uNeonPrimary * (train1 * railBand * 2.8) + uNeonSecondary * (train2 * railBand * 2.4);
+    // Underside hazard / clearance strip
+    float underLed = smoothstep(0.12, 0.02, vUv.y);
+    color += uKeyLight * underLed * 0.85;
+  } else {
+    // Type 0: 3D Extruded Cyberpunk Megastructure sampled from Facade PBR Atlas
+    vec3 albedo = pow(max(texture(uAlbedoTex, vUv).rgb, vec3(0.001)), vec3(2.2));
+    vec3 em = pow(max(texture(uEmissiveTex, vUv).rgb, vec3(0.0)), vec3(2.2));
+    vec4 rma = texture(uRoughnessTex, vUv);
+    vec3 nTex = texture(uNormalTex, vUv).xyz * 2.0 - 1.0;
+    float rough = rma.r;
+    float ao = rma.b;
+    float glassMask = rma.a;
+
+    // Perturb building facade normal using tangent-space facade relief map
+    vec3 T = abs(N.x) > 0.5 ? vec3(0.0, 0.0, -sign(N.x)) : vec3(1.0, 0.0, 0.0);
+    vec3 B = vec3(0.0, 1.0, 0.0);
+    N = normalize(T * (nTex.x * 0.55) + B * (nTex.y * 0.55) + N * max(0.35, nTex.z));
+
+    // Subtle roof/street ambient + key light
+    vec3 keyDir = normalize(vec3(-side * 0.45, 0.65, 0.58));
+    float diff = max(dot(N, keyDir), 0.0);
+    vec3 amb = mix(uFogColor * 0.22, uSkyHorizon * 0.36, N.y * 0.5 + 0.5);
+    color = albedo * (amb + uKeyLight * diff * 0.42) * ao;
+
+    // Glass window reflection of neon skyline
+    if (glassMask > 0.1) {
+      float fres = 0.06 + 0.94 * pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 3.6);
+      color += mix(uSkyHorizon * 0.5, neonOpp * 0.65, fres) * glassMask * (1.0 - rough) * 0.55;
+    }
+
+    // Dynamic point lights illuminate flanking building concrete walls (muzzle flash, explosions!)
+    vec3 dyn = vec3(0.0);
+    int limit = min(uLightCount, 24);
+    for (int i = 0; i < 24; i++) {
+      if (i >= limit) break;
+      vec4 pr = uLightPosRad[i];
+      vec3 toL = pr.xyz - vWorldPos;
+      float d2 = dot(toL, toL);
+      float r2 = pr.w * pr.w * 1.4;
+      if (d2 >= r2) continue;
+      float invD = inversesqrt(max(d2, 1.0));
+      float ndl = max(dot(N, toL * invD), 0.0);
+      if (ndl <= 0.001) continue;
+      float q = clamp(1.0 - d2 / r2, 0.0, 1.0);
+      vec4 ci = uLightColInt[i];
+      dyn += albedo * ci.rgb * (ci.a * ndl * q * q * 0.72);
+    }
+    color += dyn;
+
+    // Glowing Cyberpunk lit interior windows & wall signage (HDR boost triggers Kawase bloom!)
+    float twinkle = 0.92 + 0.08 * sin(uTime * 1.8 + seed * 13.0);
+    color += em * (1.85 * emBoost * twinkle);
+  }
+
+  // Distance Aerial Fog blending smoothly with horizon sky
+  float depthNorm = clamp(-vWorldPos.z / max(abs(uRoadFarZ), 100.0), 0.0, 1.35);
+  float fogAmt = clamp(pow(depthNorm, 1.65) * 0.78 * uFogDensity, 0.0, 0.93);
+  vec3 fogCol = mix(uFogColor, uSkyHorizon * 0.82 + uKeyLight * 0.22, clamp(depthNorm * 0.7, 0.0, 1.0));
+  // Preserve neon signage slightly piercing through atmospheric fog
+  float fogScale = matType > 0.5 ? 0.55 : 1.0;
+  color = mix(color, fogCol, fogAmt * fogScale);
+
+  fragColor = vec4(max(color, vec3(0.0)), 1.0);
+}
+`;
+
+// =========================================================================
+// GLSL 300 ES SHADER 4: ELEVATED FORTRESS RAMPART, PARAPET & COMMAND DECK PBR
+// =========================================================================
+
+const RAMPART_VS = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUv;
+layout(location = 3) in float aZone; // 0=glacis/buttress, 1=parapetLip, 2=commandDeck, 3=trenchGrate
+
+uniform mat4 uViewProj;
+
+out vec3 vWorldPos;
+out vec3 vNormal;
+out vec2 vUv;
+out float vZone;
+
+void main() {
+  vWorldPos = aPos;
+  vNormal = aNormal;
+  vUv = aUv;
+  vZone = aZone;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+const RAMPART_FS = `#version 300 es
+precision highp float;
+
+const float PI = 3.14159265;
+
+uniform sampler2D uAlbedoTex;
+uniform sampler2D uNormalTex;
+uniform sampler2D uRoughnessTex;
+
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform float uDeckHeroZ;
+uniform float uFenceFlash;
+uniform float uOverdrive;
+uniform float uFireMoatIntensity;
+uniform vec3 uSkyHorizon;
+uniform vec3 uKeyLight;
+uniform vec3 uNeonPrimary;
+uniform vec3 uNeonSecondary;
+
+uniform int uLightCount;
+uniform vec4 uLightPosRad[${MAX_DYNAMIC_LIGHTS}];
+uniform vec4 uLightColInt[${MAX_DYNAMIC_LIGHTS}];
+
+in vec3 vWorldPos;
+in vec3 vNormal;
+in vec2 vUv;
+in float vZone;
+
+out vec4 fragColor;
+
+float distributionGGX(float NdotH, float rough) {
+  float a = rough * rough;
+  float a2 = a * a;
+  float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+  return a2 / max(PI * denom * denom, 0.0001);
+}
+
+void main() {
+  vec3 albedo = pow(max(texture(uAlbedoTex, vUv).rgb, vec3(0.001)), vec3(2.2));
+  vec4 rma = texture(uRoughnessTex, vUv);
+  vec3 nTex = texture(uNormalTex, vUv).xyz * 2.0 - 1.0;
+
+  float rough = clamp(rma.r, 0.10, 0.94);
+  float metallic = rma.g;
+  float ao = rma.b;
+  float ledMask = rma.a;
+
+  // Perturb surface normal cleanly
+  vec3 baseN = normalize(vNormal);
+  vec3 T = vec3(1.0, 0.0, 0.0);
+  vec3 B = normalize(cross(baseN, T));
+  vec3 N = normalize(T * (nTex.x * 0.55) + B * (nTex.y * 0.55) + baseN * max(0.35, nTex.z));
+  vec3 V = normalize(uCamPos - vWorldPos);
+  float NdotV = max(dot(N, V), 0.001);
+
+  if (vZone > 2.5) {
+    // Zone 3: Recessed Fire Moat Defense Trench Grate with Glowing Thermal Burner Coils
+    albedo *= 0.24;
+    rough = 0.42;
+    metallic = 0.75;
+  }
+
+  vec3 F0 = mix(vec3(0.04), albedo, metallic);
+
+  // Ambient + Key Light on Titanium/Concrete Rampart
+  vec3 amb = mix(vec3(0.025, 0.035, 0.055), uSkyHorizon * 0.36 + uKeyLight * 0.16, N.y * 0.5 + 0.5);
+  vec3 color = albedo * amb * ao * (1.0 - metallic * 0.45);
+
+  vec3 keyDir = normalize(vec3(0.15, 0.78, -0.58));
+  float keyDiff = max(dot(N, keyDir), 0.0);
+  vec3 keyH = normalize(keyDir + V);
+  float keyD = distributionGGX(max(dot(N, keyH), 0.0), rough);
+  color += ((1.0 - metallic) * albedo * (keyDiff / PI) + F0 * keyD * 0.35) * uKeyLight * 0.65 * ao;
+
+  // Evaluate nearest dynamic point lights (muzzle flash, explosions, fire moat, Overdrive!)
+  vec3 dyn = vec3(0.0);
+  int limit = min(uLightCount, 28);
+  for (int i = 0; i < 28; i++) {
+    if (i >= limit) break;
+    vec4 pr = uLightPosRad[i];
+    vec3 toL = pr.xyz - vWorldPos;
+    float d2 = dot(toL, toL);
+    float r2 = pr.w * pr.w;
+    if (d2 >= r2) continue;
+    float invD = inversesqrt(max(d2, 1.0));
+    vec3 L = toL * invD;
+    float ndl = max(dot(N, L), 0.0);
+    if (ndl <= 0.001) continue;
+    float q = clamp(1.0 - d2 / r2, 0.0, 1.0);
+    float atten = (q * q) / (1.0 + d2 * 0.00004);
+    vec4 ci = uLightColInt[i];
+    vec3 H = normalize(L + V);
+    float D = distributionGGX(max(dot(N, H), 0.0), rough);
+    vec3 spec = F0 * D * 0.28;
+    dyn += ((1.0 - metallic) * albedo * (1.0 / PI) + spec) * ndl * ci.rgb * (ci.a * atten);
+  }
+  color += dyn;
+
+  // Glowing Parapet Cyber LED Strip (embedded in rampart texture A channel)
+  if (ledMask > 0.1 && vZone < 1.5) {
+    vec3 stripCol = mix(uNeonPrimary, vec3(1.8, 0.16, 0.24), uFenceFlash);
+    color += stripCol * (ledMask * (1.65 + uOverdrive * 0.8));
+  }
+
+  // Zone 3: Glowing burner nozzles inside Fire Moat trench grate
+  if (vZone > 2.5) {
+    float grate = smoothstep(0.32, 0.68, sin(vWorldPos.x * 0.42)) * smoothstep(0.2, 0.8, sin(vWorldPos.z * 0.45));
+    float flick = 0.72 + 0.28 * sin(uTime * 14.0 + vWorldPos.x * 0.09);
+    float ember = max(0.32, uFireMoatIntensity);
+    color += vec3(2.1, 0.48, 0.06) * grate * flick * ember;
+  }
+
+  // Zone 2: Central Holographic Hero Command Firing Pad Ring on Deck!
+  if (vZone > 1.5 && vZone < 2.5) {
+    vec2 dp = vec2(vWorldPos.x, (vWorldPos.z - uDeckHeroZ) * 1.45);
+    float r = length(dp);
+    float ring1 = smoothstep(3.8, 0.8, abs(r - 48.0));
+    float ring2 = smoothstep(2.4, 0.5, abs(r - 36.0));
+    float wash = smoothstep(54.0, 10.0, r) * 0.18;
+    float spin = 0.75 + 0.25 * sin(atan(dp.y, dp.x) * 6.0 - uTime * (2.5 + uOverdrive * 6.0));
+    vec3 padCol = mix(uNeonPrimary, vec3(0.35, 1.5, 2.0) + vec3(1.4, 1.1, 0.25) * 0.55, uOverdrive);
+    color += padCol * ((ring1 * 1.45 + ring2 * 0.95) * spin + wash) * (1.0 + uOverdrive * 0.65);
+
+    // Subtle recessed deck perspective guide lines
+    float lineMask = smoothstep(1.2, 0.3, abs(fract((vWorldPos.x + 22.0) / 56.0) - 0.5) * 56.0);
+    color += uNeonPrimary * lineMask * 0.10;
+  }
+
+  // Crimson breach alarm flash across front wall & parapet when zombies hit the wall
+  if (uFenceFlash > 0.01 && vZone < 1.5) {
+    color += vec3(1.75, 0.12, 0.18) * (uFenceFlash * 0.65);
+  }
+
+  fragColor = vec4(max(color, vec3(0.0)), 1.0);
+}
+`;
+
+// =========================================================================
+// GLSL 300 ES SHADER 5: VOLUMETRIC 3D FIRE MOAT FLAME CURTAIN & STREETLAMP CONES
+// =========================================================================
+
+const VOLUMETRIC_WORLD_VS = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aUv;
+layout(location = 2) in vec4 aColor;
+layout(location = 3) in float aType; // 0 = streetlamp cone, 1 = fire moat flame curtain
+
+uniform mat4 uViewProj;
+
+out vec2 vUv;
+out vec4 vColor;
+out float vType;
+out vec3 vWorldPos;
+
+void main() {
+  vUv = aUv;
+  vColor = aColor;
+  vType = aType;
+  vWorldPos = aPos;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+`;
+
+const VOLUMETRIC_WORLD_FS = `#version 300 es
+precision highp float;
+
+uniform float uTime;
+uniform float uFireMoatIntensity;
+uniform vec3 uNeonPrimary;
+uniform vec3 uNeonSecondary;
+
+in vec2 vUv;
+in vec4 vColor;
+in float vType;
+in vec3 vWorldPos;
+
+out vec4 fragColor;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+
+void main() {
+  if (vType < 0.5) {
+    // Type 0: Soft Volumetric Streetlamp Mist Cone
+    float across = abs(vUv.x * 2.0 - 1.0);
+    float cone = pow(max(0.0, 1.0 - across), 1.9) * smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.15, vUv.y);
+    vec3 col = vColor.r < 0.5 ? uNeonPrimary : uNeonSecondary;
+    float a = cone * vColor.a;
+    if (a < 0.004) discard;
+    fragColor = vec4(col * a * 1.15, a);
+  } else {
+    // Type 1: Procedural Volumetric Flickering 3D Fire Moat Flame Curtain!
+    float inten = uFireMoatIntensity;
+    if (inten < 0.02) discard;
+    vec2 fUv = vec2(vUv.x * 14.0, vUv.y * 2.4);
+    float n1 = vnoise(vec2(fUv.x, fUv.y - uTime * 5.4));
+    float n2 = vnoise(vec2(fUv.x * 2.3 + 4.1, fUv.y * 1.9 - uTime * 8.6));
+    float n3 = vnoise(vec2(fUv.x * 4.7 - 2.3, fUv.y * 3.1 - uTime * 11.2));
+    float flame = n1 * 0.52 + n2 * 0.33 + n3 * 0.15;
+    float heightMask = smoothstep(0.95, 0.08, vUv.y + (flame - 0.5) * 0.58);
+    float edgeMask = smoothstep(0.0, 0.06, vUv.x) * smoothstep(1.0, 0.94, vUv.x);
+    float body = smoothstep(0.24, 0.72, flame * heightMask) * edgeMask;
+    if (body < 0.01) discard;
+    vec3 fireCol = mix(vec3(1.4, 0.16, 0.02), vec3(2.4, 0.85, 0.16), smoothstep(0.2, 0.75, body));
+    fireCol = mix(fireCol, vec3(2.8, 2.2, 1.1), smoothstep(0.70, 0.96, body * (1.0 - vUv.y)));
+    float a = body * inten * vColor.a;
+    fragColor = vec4(fireCol * a, clamp(a, 0.0, 1.0));
+  }
+}
+`;
+
+// =========================================================================
+// PROCEDURAL 3D MESH BUILDERS (BUILT ONCE AT INIT — ZERO PER-FRAME ALLOC!)
+// =========================================================================
+
+function pushVertex(arr, x, y, z, nx, ny, nz, u, v, extra) {
+  arr.push(x, y, z, nx, ny, nz, u, v);
+  if (Array.isArray(extra)) {
+    for (let i = 0; i < extra.length; i += 1) arr.push(extra[i]);
+  } else {
+    arr.push(extra);
+  }
+}
+
+function pushQuadMesh(arr, p0, p1, p2, p3, n, uv0, uv1, uv2, uv3, extra) {
+  pushVertex(arr, p0[0], p0[1], p0[2], n[0], n[1], n[2], uv0[0], uv0[1], extra);
+  pushVertex(arr, p1[0], p1[1], p1[2], n[0], n[1], n[2], uv1[0], uv1[1], extra);
+  pushVertex(arr, p2[0], p2[1], p2[2], n[0], n[1], n[2], uv2[0], uv2[1], extra);
+  pushVertex(arr, p0[0], p0[1], p0[2], n[0], n[1], n[2], uv0[0], uv0[1], extra);
+  pushVertex(arr, p2[0], p2[1], p2[2], n[0], n[1], n[2], uv2[0], uv2[1], extra);
+  pushVertex(arr, p3[0], p3[1], p3[2], n[0], n[1], n[2], uv3[0], uv3[1], extra);
+}
+
+function pushBox(arr, cx, y0, cz, w, h, d, styleIdx, extra) {
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  const x0 = cx - hw, x1 = cx + hw;
+  const y1 = y0 + h;
+  const z0 = cz - hd, z1 = cz + hd;
+  const u0 = styleIdx * 0.25 + 0.004;
+  const u1 = (styleIdx + 1) * 0.25 - 0.004;
+  const vRepeat = Math.max(0.5, h / 220);
+
+  // Front face (+Z, facing camera)
+  pushQuadMesh(arr,
+    [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
+    [0, 0, 1], [u0, vRepeat], [u1, vRepeat], [u1, 0], [u0, 0], extra
+  );
+  // Inner/Right face (+X)
+  pushQuadMesh(arr,
+    [x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1],
+    [1, 0, 0], [u0, vRepeat], [u1, vRepeat], [u1, 0], [u0, 0], extra
+  );
+  // Inner/Left face (-X)
+  pushQuadMesh(arr,
+    [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0],
+    [-1, 0, 0], [u0, vRepeat], [u1, vRepeat], [u1, 0], [u0, 0], extra
+  );
+  // Roof face (+Y)
+  pushQuadMesh(arr,
+    [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0],
+    [0, 1, 0], [u0, 0.02], [u1, 0.02], [u1, 0.06], [u0, 0.06], extra
+  );
+}
+
+function buildRoadGeometry(params) {
+  const verts = [];
+  const zFar = params.roadMinZ - 320;
+  const zNear = 24;
+  const zSegs = 22;
+  const vScale = 1 / 310;
+
+  // 1. Main Playable Wet Asphalt Boulevard (`X ∈ [-180..+180]`, `U ∈ [0..1]`)
+  for (let i = 0; i < zSegs; i += 1) {
+    const f0 = i / zSegs;
+    const f1 = (i + 1) / zSegs;
+    const za = zFar + (zNear - zFar) * f0;
+    const zb = zFar + (zNear - zFar) * f1;
+    const va = -za * vScale;
+    const vb = -zb * vScale;
+    pushQuadMesh(verts,
+      [-180, 0, zb], [180, 0, zb], [180, 0, za], [-180, 0, za],
+      [0, 1, 0], [0, vb], [1, vb], [1, va], [0, va], 0
+    );
+  }
+
+  // 2. Raised Curbs & Wide Flanking Wet Concrete Sidewalks (fills desktop widescreen with zero gaps!)
+  const curbH = 5.5;
+  const walkW = 340;
+  // Left curb vertical bevel + sidewalk
+  pushQuadMesh(verts,
+    [-180, 0, zNear], [-180, 0, zFar], [-180, curbH, zFar], [-180, curbH, zNear],
+    [1, 0.15, 0], [0.02, -zNear * vScale], [0.02, -zFar * vScale], [0.06, -zFar * vScale], [0.06, -zNear * vScale], 1
+  );
+  pushQuadMesh(verts,
+    [-180 - walkW, curbH, zNear], [-180, curbH, zNear], [-180, curbH, zFar], [-180 - walkW, curbH, zFar],
+    [0, 1, 0], [0, -zNear * vScale], [0.95, -zNear * vScale], [0.95, -zFar * vScale], [0, -zFar * vScale], 1
+  );
+  // Right curb vertical bevel + sidewalk
+  pushQuadMesh(verts,
+    [180, 0, zFar], [180, 0, zNear], [180, curbH, zNear], [180, curbH, zFar],
+    [-1, 0.15, 0], [0.94, -zFar * vScale], [0.94, -zNear * vScale], [0.98, -zNear * vScale], [0.98, -zFar * vScale], 1
+  );
+  pushQuadMesh(verts,
+    [180, curbH, zNear], [180 + walkW, curbH, zNear], [180 + walkW, curbH, zFar], [180, curbH, zFar],
+    [0, 1, 0], [0.05, -zNear * vScale], [1, -zNear * vScale], [1, -zFar * vScale], [0.05, -zFar * vScale], 1
+  );
+
+  return new Float32Array(verts);
+}
+
+function buildCityGeometry(params) {
+  const verts = [];
+  const rng = makeRng(207706);
+
+  // 1. Flanking Left & Right Cyberpunk City Canyon Megastructures (front row + background depth tier)
+  const zSlices = [-60, -240, -440, -660, -890, -1140, -1420, -1720];
+  for (let i = 0; i < zSlices.length; i += 1) {
+    const zc = zSlices[i];
+    for (const side of [-1, 1]) {
+      const style = Math.floor(rng() * 4);
+      const w = 115 + rng() * 68;
+      const d = 148 + rng() * 44;
+      const h = 195 + rng() * 185 + (i > 4 ? 75 : 0);
+      const cx = side * (196 + w * 0.5 + rng() * 14);
+      const seed = (i + 1) * 1.37 + (side > 0 ? 5.1 : 0.4);
+
+      // Main tower body
+      pushBox(verts, cx, 0, zc, w, h, d, style, [0, side, seed, 1.0]);
+
+      // Architectural stepped crown setback
+      if (rng() > 0.25) {
+        const cw = w * (0.55 + rng() * 0.25);
+        const cd = d * (0.55 + rng() * 0.25);
+        const ch = 42 + rng() * 78;
+        pushBox(verts, cx, h, zc, cw, ch, cd, (style + 1) & 3, [0, side, seed + 0.7, 1.15]);
+
+        // Glowing neon rooftop trim strip facing the boulevard!
+        const trimX = cx - side * (cw * 0.5 + 1.5);
+        pushQuadMesh(verts,
+          [trimX, h + ch - 8, zc + cd * 0.48],
+          [trimX, h + ch - 8, zc - cd * 0.48],
+          [trimX, h + ch - 2, zc - cd * 0.48],
+          [trimX, h + ch - 2, zc + cd * 0.48],
+          [-side, 0, 0], [0, 0], [1, 0], [1, 1], [0, 1], [3, side, seed, 1.25]
+        );
+      }
+
+      // Vertical Neon Edge Trim Strip along building front-inner corner
+      const edgeX = cx - side * (w * 0.5 + 1.0);
+      const edgeZ = zc + d * 0.5 + 1.0;
+      pushQuadMesh(verts,
+        [edgeX - 2.2, 24, edgeZ],
+        [edgeX + 2.2, 24, edgeZ],
+        [edgeX + 2.2, h - 8, edgeZ],
+        [edgeX - 2.2, h - 8, edgeZ],
+        [0, 0, 1], [0, 0], [1, 0], [1, 1], [0, 1], [3, side, seed + 2.1, 1.0]
+      );
+
+      // Projecting Holographic Ad Billboard jutting out over the sidewalk!
+      if (i >= 1 && i <= 6 && (i + (side > 0 ? 1 : 0)) % 2 === 0) {
+        const bx = side * 190;
+        const bh = 68 + rng() * 48;
+        const by = 48 + rng() * 58;
+        const bw = 24 + rng() * 14;
+        const bz = zc + 18;
+        // Front face facing camera
+        pushQuadMesh(verts,
+          [bx - bw * 0.5 * side, by, bz],
+          [bx + bw * 0.5 * side, by, bz],
+          [bx + bw * 0.5 * side, by + bh, bz],
+          [bx - bw * 0.5 * side, by + bh, bz],
+          [0, 0, 1], [0, 1], [1, 1], [1, 0], [0, 0], [1, side, seed + 4.3, 1.2]
+        );
+      }
+
+      // Outer Widescreen Background Skyscrapers (makes desktop/tablet widescreen look HUGE!)
+      const bgW = 160 + rng() * 90;
+      const bgH = 290 + rng() * 220;
+      const bgCx = side * (365 + rng() * 160);
+      pushBox(verts, bgCx, 0, zc - 40, bgW, bgH, 160, (style + 2) & 3, [0, side, seed + 9.2, 0.9]);
+    }
+  }
+
+  // 2. Elevated 3D Highway Overpass Viaduct & Gantry spanning the distant boulevard!
+  const vZ = params.roadFarZ * 0.84; // ≈ -1295
+  const vY0 = 114;
+  const vH = 34;
+  const vDepth = 72;
+  const vHalfSpan = 560;
+
+  // Main viaduct deck fascia facing camera (+Z)
+  pushQuadMesh(verts,
+    [-vHalfSpan, vY0, vZ + vDepth * 0.5],
+    [vHalfSpan, vY0, vZ + vDepth * 0.5],
+    [vHalfSpan, vY0 + vH, vZ + vDepth * 0.5],
+    [-vHalfSpan, vY0 + vH, vZ + vDepth * 0.5],
+    [0, 0, 1], [0, 0], [6, 0], [6, 1], [0, 1], [2, -1, 1.0, 1.0]
+  );
+  // Viaduct underside soffit (-Y)
+  pushQuadMesh(verts,
+    [-vHalfSpan, vY0, vZ - vDepth * 0.5],
+    [vHalfSpan, vY0, vZ - vDepth * 0.5],
+    [vHalfSpan, vY0, vZ + vDepth * 0.5],
+    [-vHalfSpan, vY0, vZ + vDepth * 0.5],
+    [0, -1, 0], [0, 0], [6, 0], [6, 1], [0, 1], [2, 1, 2.0, 0.8]
+  );
+  // Viaduct top deck (+Y)
+  pushQuadMesh(verts,
+    [-vHalfSpan, vY0 + vH, vZ + vDepth * 0.5],
+    [vHalfSpan, vY0 + vH, vZ + vDepth * 0.5],
+    [vHalfSpan, vY0 + vH, vZ - vDepth * 0.5],
+    [-vHalfSpan, vY0 + vH, vZ - vDepth * 0.5],
+    [0, 1, 0], [0, 0], [6, 0], [6, 1], [0, 1], [2, 1, 3.0, 0.7]
+  );
+  // Twin massive concrete highway support piers flanking the boulevard
+  for (const side of [-1, 1]) {
+    pushBox(verts, side * 212, 0, vZ, 38, vY0 + 4, 48, 1, [2, side, 4.0, 0.6]);
+  }
+  // Glowing neon highway gantry sign mounted atop the viaduct center
+  pushQuadMesh(verts,
+    [-112, vY0 + vH + 6, vZ + vDepth * 0.5 + 2],
+    [112, vY0 + vH + 6, vZ + vDepth * 0.5 + 2],
+    [112, vY0 + vH + 46, vZ + vDepth * 0.5 + 2],
+    [-112, vY0 + vH + 46, vZ + vDepth * 0.5 + 2],
+    [0, 0, 1], [0, 1], [1, 1], [1, 0], [0, 0], [1, -1, 7.7, 1.15]
+  );
+
+  // 3. Boulevard Curb Streetlamp Poles (left & right)
+  const lampZs = [-190, -560, -980, -1380];
+  for (let i = 0; i < lampZs.length; i += 1) {
+    const lz = lampZs[i];
+    for (const side of [-1, 1]) {
+      const px = side * 188;
+      // Pole shaft
+      pushBox(verts, px, 4, lz, 4.5, 92, 4.5, 0, [2, side, i * 2.1, 0.5]);
+      // Overhanging luminous lamp head bar
+      const hx0 = side < 0 ? px : px - 26;
+      const hx1 = side < 0 ? px + 26 : px;
+      pushQuadMesh(verts,
+        [hx0, 93, lz + 3], [hx1, 93, lz + 3], [hx1, 97, lz + 3], [hx0, 97, lz + 3],
+        [0, 0, 1], [0, 0], [1, 0], [1, 1], [0, 1], [3, side, i + 1, 1.5]
+      );
+    }
+  }
+
+  return new Float32Array(verts);
+}
+
+function buildRampartGeometry(params) {
+  const verts = [];
+  const deckY = params.deckElevationY;      // 34
+  const zFront = params.parapetFrontZ;      // ≈ 52.0 (projects to exact sy=546!)
+  const zBack = params.parapetBackZ;        // ≈ 71.6 (projects to exact sy=564!)
+  const zDeckEnd = params.deckBackZ + 68;   // extends past bottom edge
+  const halfSpan = 480;                     // wide enough for ultra-wide desktop
+
+  // 1. Recessed Armored Fire Moat Trench Grate along wall base (`Z ∈ [-10 .. +14]`, `Y = 0.5`)
+  pushQuadMesh(verts,
+    [-196, 0.5, 14], [196, 0.5, 14], [196, 0.5, -10], [-196, 0.5, -10],
+    [0, 1, 0], [0, 0.4], [6, 0.4], [6, 0.7], [0, 0.7], 3
+  );
+
+  // 2. Sloped Armored Fortress Glacis Wall rising from trench `(Y=0, Z=12)` to parapet front `(Y=deckY, Z=zFront)`
+  const gnY = zFront - 12;
+  const gnZ = -deckY;
+  const gLen = Math.hypot(gnY, gnZ) || 1;
+  const gNorm = [0, gnY / gLen, gnZ / gLen];
+  pushQuadMesh(verts,
+    [-halfSpan, deckY, zFront], [halfSpan, deckY, zFront], [halfSpan, 0, 12], [-halfSpan, 0, 12],
+    gNorm, [0, 0.16], [8, 0.16], [8, 0.85], [0, 0.85], 0
+  );
+
+  // 6 Projecting 3D Armored Fortress Buttress Ribs along the sloped wall
+  const buttressXs = [-165, -99, -33, 33, 99, 165];
+  for (let i = 0; i < buttressXs.length; i += 1) {
+    const bx = buttressXs[i];
+    const bw = 14;
+    pushQuadMesh(verts,
+      [bx - bw * 0.5, deckY + 2, zFront + 1], [bx + bw * 0.5, deckY + 2, zFront + 1],
+      [bx + bw * 0.5, 1, 8], [bx - bw * 0.5, 1, 8],
+      gNorm, [0.1, 0.25], [0.4, 0.25], [0.4, 0.9], [0.1, 0.9], 0
+    );
+  }
+
+  // 3. Beveled Parapet Battlement Lip (`Z ∈ [zFront..zBack]`, `Y = deckY + 2.2`)
+  // UV v ∈ [0.00..0.15] maps directly onto `textures-pbr.js` hazard chevron strip + glowing cyber LED!
+  const lipY = deckY + 2.2;
+  pushQuadMesh(verts,
+    [-halfSpan, lipY, zBack], [halfSpan, lipY, zBack], [halfSpan, lipY, zFront], [-halfSpan, lipY, zFront],
+    [0, 1, 0], [0, 0.145], [8, 0.145], [8, 0.012], [0, 0.012], 1
+  );
+  // Inner rear bevel step from parapet cap down to deck
+  pushQuadMesh(verts,
+    [-halfSpan, deckY, zBack + 2], [halfSpan, deckY, zBack + 2], [halfSpan, lipY, zBack], [-halfSpan, lipY, zBack],
+    [0, 0.65, 0.76], [0, 0.22], [8, 0.22], [8, 0.145], [0, 0.145], 1
+  );
+
+  // 4. Elevated Brushed-Titanium Command Deck Floor (`Z ∈ [zBack..zDeckEnd]`, `Y = deckY`)
+  // UV v ∈ [0.22..0.98] uses pure brushed titanium & hex-bolted armor plates (no repeated hazard stripe!)
+  pushQuadMesh(verts,
+    [-halfSpan, deckY, zDeckEnd], [halfSpan, deckY, zDeckEnd], [halfSpan, deckY, zBack], [-halfSpan, deckY, zBack],
+    [0, 1, 0], [0, 0.98], [8, 0.98], [8, 0.22], [0, 0.22], 2
+  );
+
+  // 5. Flanking Elevated Wing-Bastion Armor Curb Blocks on far left/right of Command Deck
+  for (const side of [-1, 1]) {
+    const xIn = side * 168;
+    const xOut = side * 270;
+    const x0 = Math.min(xIn, xOut);
+    const x1 = Math.max(xIn, xOut);
+    pushQuadMesh(verts,
+      [x0, deckY + 6, zDeckEnd], [x1, deckY + 6, zDeckEnd], [x1, deckY + 6, zBack + 4], [x0, deckY + 6, zBack + 4],
+      [0, 1, 0], [0, 0.92], [1.4, 0.92], [1.4, 0.30], [0, 0.30], 0
+    );
+  }
+
+  return new Float32Array(verts);
+}
+
+function buildVolumetricQuadsClean() {
+  const arr = [];
+  function addQuad(p0, p1, p2, p3, uv0, uv1, uv2, uv3, r, g, b, a, type) {
+    const pts = [
+      [p0, uv0], [p1, uv1], [p2, uv2],
+      [p0, uv0], [p2, uv2], [p3, uv3],
+    ];
+    for (let i = 0; i < 6; i += 1) {
+      const pt = pts[i][0];
+      const uv = pts[i][1];
+      arr.push(pt[0], pt[1], pt[2], uv[0], uv[1], r, g, b, a, type);
+    }
+  }
+
+  const lampZs = [-190, -560, -980, -1380];
+  for (let i = 0; i < lampZs.length; i += 1) {
+    const lz = lampZs[i];
+    for (const side of [-1, 1]) {
+      const cx = side * 170;
+      const topW = 14;
+      const botW = 74;
+      const sideFlag = side < 0 ? 0.0 : 1.0;
+      addQuad(
+        [cx - botW * 0.5, 2, lz], [cx + botW * 0.5, 2, lz],
+        [cx + topW * 0.5, 94, lz], [cx - topW * 0.5, 94, lz],
+        [0, 0], [1, 0], [1, 1], [0, 1],
+        sideFlag, 0, 0, 0.17, 0
+      );
+    }
+  }
+  const coneVerts = arr.length / 10;
+
+  const layers = [
+    { z: -6, h: 36, alpha: 0.92 },
+    { z: 4, h: 28, alpha: 0.78 },
+  ];
+  for (let i = 0; i < layers.length; i += 1) {
+    const ly = layers[i];
+    addQuad(
+      [-186, 0.5, ly.z], [186, 0.5, ly.z],
+      [186, ly.h, ly.z], [-186, ly.h, ly.z],
+      [0, 0], [1, 0], [1, 1], [0, 1],
+      1, 0.4, 0.1, ly.alpha, 1
+    );
+  }
+  const moatVerts = arr.length / 10 - coneVerts;
+
+  return { data: new Float32Array(arr), coneVerts, moatVerts };
+}
+
+// =========================================================================
+// MAIN WORLD 3D RENDERER FACTORY
+// =========================================================================
+
+function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
+  if (!gl) return null;
+
+  const fsVao = createFullscreenVao(gl);
+  const skyProg = createShaderProgram(gl, SKY_VS, SKY_FS, 'world:sky');
+  const roadProg = createShaderProgram(gl, ROAD_VS, ROAD_FS, 'world:road-pbr');
+  const cityProg = createShaderProgram(gl, CITY_VS, CITY_FS, 'world:city-3d');
+  const rampartProg = createShaderProgram(gl, RAMPART_VS, RAMPART_FS, 'world:rampart-pbr');
+  const volProg = createShaderProgram(gl, VOLUMETRIC_WORLD_VS, VOLUMETRIC_WORLD_FS, 'world:volumetric');
+
+  if (!fsVao || !skyProg || !roadProg || !cityProg || !rampartProg || !volProg) {
+    fsVao?.dispose();
+    skyProg?.dispose();
+    roadProg?.dispose();
+    cityProg?.dispose();
+    rampartProg?.dispose();
+    volProg?.dispose();
+    return null;
+  }
+
+  const params = deriveBattleCameraParams(cameraCfg);
+
+  // --- Road VAO ---
+  const roadData = buildRoadGeometry(params);
+  const roadVertCount = roadData.length / 9;
+  const roadVao = gl.createVertexArray();
+  const roadVbo = createBuffer(gl, roadData, gl.ARRAY_BUFFER, gl.STATIC_DRAW);
+  gl.bindVertexArray(roadVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, roadVbo);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 36, 12);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 36, 24);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 36, 32);
+  gl.bindVertexArray(null);
+
+  // --- City Canyon + Viaduct VAO ---
+  const cityData = buildCityGeometry(params);
+  const cityVertCount = cityData.length / 12;
+  const cityVao = gl.createVertexArray();
+  const cityVbo = createBuffer(gl, cityData, gl.ARRAY_BUFFER, gl.STATIC_DRAW);
+  gl.bindVertexArray(cityVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, cityVbo);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 48, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 48, 12);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 48, 24);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 48, 32);
+  gl.bindVertexArray(null);
+
+  // --- Rampart Fortress & Command Deck VAO ---
+  const rampartData = buildRampartGeometry(params);
+  const rampartVertCount = rampartData.length / 9;
+  const rampartVao = gl.createVertexArray();
+  const rampartVbo = createBuffer(gl, rampartData, gl.ARRAY_BUFFER, gl.STATIC_DRAW);
+  gl.bindVertexArray(rampartVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, rampartVbo);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 36, 12);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 36, 24);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 36, 32);
+  gl.bindVertexArray(null);
+
+  // --- Volumetric Streetlamp Cones + Fire Moat Curtain VAO ---
+  const volBuilt = buildVolumetricQuadsClean();
+  const volVao = gl.createVertexArray();
+  const volVbo = createBuffer(gl, volBuilt.data, gl.ARRAY_BUFFER, gl.STATIC_DRAW);
+  gl.bindVertexArray(volVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, volVbo);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 40, 12);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 40, 20);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 40, 36);
+  gl.bindVertexArray(null);
+
+  let disposed = false;
+
+  function fireMoatStrength(state) {
+    const hazards = Array.isArray(state?.hazards) ? state.hazards : [];
+    for (let i = 0; i < hazards.length; i += 1) {
+      if (hazards[i]?.kind === 'wall_fire_moat') return 1.0;
+    }
+    const wallSkills = state?.metaStats?.unlockedWallSkills || state?.metaStats?.wallSkills;
+    if (Array.isArray(wallSkills) && wallSkills.includes('fire_moat')) return 0.36;
+    return 0.16; // subtle defensive trench furnace ember glow
+  }
+
+  /**
+   * Renders Sky Dome, Wet Asphalt PBR Road (with 48 lights & real-time puddle reflections),
+   * 3D Flanking Cyberpunk City Canyon, Overpass Viaduct & Volumetric Streetlamp Cones.
+   */
+  function renderBackdrop(cam, state, time, lightPack, opts = {}) {
+    if (disposed || !cam) return 0;
+    const lighting = opts.lighting || getBiomeLighting(state || 1, Boolean(opts.hasBoss));
+    const pbr = biomePbrCache ? biomePbrCache.get(lighting) : null;
+    if (!pbr || !pbr.road || !pbr.facade) return 0;
+
+    const skyTop = hexToLinear(lighting.skyTop, [0.005, 0.010, 0.032]);
+    const skyMid = hexToLinear(lighting.skyMid, [0.020, 0.025, 0.068]);
+    const skyHor = hexToLinear(lighting.skyHorizon, [0.16, 0.04, 0.08]);
+    const fogCol = hexToLinear(lighting.fogColor, [0.08, 0.04, 0.08]);
+    const keyCol = hexToLinear(lighting.keyLight, [1.0, 0.56, 0.16]);
+    const neonP = hexToLinear(lighting.neonPrimary, [0.04, 0.88, 1.0]);
+    const neonS = hexToLinear(lighting.neonSecondary, [1.0, 0.08, 0.24]);
+    const pudSky = hexToLinear(lighting.puddleSky, [1.0, 0.14, 0.32]);
+    const searchCol = hexToLinear(lighting.searchlight, [1.0, 0.80, 0.42]);
+
+    const moatStr = fireMoatStrength(state);
+    const isBoss = opts.hasBoss ? 1.0 : 0.0;
+    const isStorm = lighting.weather === 'storm' ? 1.0 : 0.0;
+    const isRain = (lighting.weather === 'rain' || lighting.weather === 'storm') ? 1.0 : 0.25;
+    let draws = 0;
+
+    // 1. SKY & VOLUMETRIC HORIZON DOME
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+
+    skyProg.use();
+    if (cam.invViewProj) gl.uniformMatrix4fv(skyProg.uniform('uInvViewProj'), false, cam.invViewProj);
+    gl.uniform3fv(skyProg.uniform('uCamPos'), cam.eye);
+    gl.uniform1f(skyProg.uniform('uTime'), time);
+    gl.uniform3fv(skyProg.uniform('uSkyTop'), skyTop);
+    gl.uniform3fv(skyProg.uniform('uSkyMid'), skyMid);
+    gl.uniform3fv(skyProg.uniform('uSkyHorizon'), skyHor);
+    gl.uniform3fv(skyProg.uniform('uKeyLight'), keyCol);
+    gl.uniform3fv(skyProg.uniform('uNeonPrimary'), neonP);
+    gl.uniform3fv(skyProg.uniform('uNeonSecondary'), neonS);
+    gl.uniform3fv(skyProg.uniform('uFogColor'), fogCol);
+    gl.uniform3fv(skyProg.uniform('uSearchlight'), searchCol);
+    gl.uniform1f(skyProg.uniform('uIsBoss'), isBoss);
+    gl.uniform1f(skyProg.uniform('uIsStorm'), isStorm);
+    fsVao.draw(gl);
+    draws += 1;
+
+    // 2. 3D WET ASPHALT BOULEVARD ROAD (48-Light GGX PBR + Planar Wet Puddle Reflections)
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+
+    roadProg.use();
+    gl.uniformMatrix4fv(roadProg.uniform('uViewProj'), false, cam.viewProj);
+    gl.uniform3fv(roadProg.uniform('uCamPos'), cam.eye);
+    gl.uniform1f(roadProg.uniform('uTime'), time);
+    gl.uniform1f(roadProg.uniform('uRoadFarZ'), cam.roadFarZ);
+    gl.uniform1f(roadProg.uniform('uFogDensity'), lighting.fogDensity || 1.0);
+    gl.uniform1f(roadProg.uniform('uWeatherRain'), opts.reduced ? 0.0 : isRain);
+    gl.uniform1f(roadProg.uniform('uFireMoatIntensity'), moatStr);
+    const rngInfo = opts.rangePosRad;
+    if (rngInfo) {
+      gl.uniform4f(roadProg.uniform('uRangePosRad'), rngInfo[0], rngInfo[1], rngInfo[2], rngInfo[3]);
+    } else {
+      gl.uniform4f(roadProg.uniform('uRangePosRad'), 0, 0, 0, 0);
+    }
+    gl.uniform3fv(roadProg.uniform('uSkyTop'), skyTop);
+    gl.uniform3fv(roadProg.uniform('uSkyHorizon'), skyHor);
+    gl.uniform3fv(roadProg.uniform('uFogColor'), fogCol);
+    gl.uniform3fv(roadProg.uniform('uKeyLight'), keyCol);
+    gl.uniform3fv(roadProg.uniform('uNeonPrimary'), neonP);
+    gl.uniform3fv(roadProg.uniform('uNeonSecondary'), neonS);
+    gl.uniform3fv(roadProg.uniform('uPuddleSky'), pudSky);
+
+    gl.uniform1i(roadProg.uniform('uLightCount'), lightPack?.count || 0);
+    if (lightPack) {
+      gl.uniform4fv(roadProg.uniform('uLightPosRad[0]'), lightPack.posRad);
+      gl.uniform4fv(roadProg.uniform('uLightColInt[0]'), lightPack.colInt);
+    }
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, pbr.road.albedoTex);
+    gl.uniform1i(roadProg.uniform('uAlbedoTex'), 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, pbr.road.normalTex);
+    gl.uniform1i(roadProg.uniform('uNormalTex'), 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, pbr.road.roughnessTex);
+    gl.uniform1i(roadProg.uniform('uRoughnessTex'), 2);
+
+    gl.bindVertexArray(roadVao);
+    gl.drawArrays(gl.TRIANGLES, 0, roadVertCount);
+    draws += 1;
+
+    // 3. 3D EXTRUDED FLANKING CITY CANYON, OVERPASS VIADUCT & HOLOGRAPHIC BILLBOARDS
+    cityProg.use();
+    gl.uniformMatrix4fv(cityProg.uniform('uViewProj'), false, cam.viewProj);
+    gl.uniform3fv(cityProg.uniform('uCamPos'), cam.eye);
+    gl.uniform1f(cityProg.uniform('uTime'), time);
+    gl.uniform1f(cityProg.uniform('uRoadFarZ'), cam.roadFarZ);
+    gl.uniform1f(cityProg.uniform('uFogDensity'), lighting.fogDensity || 1.0);
+    gl.uniform3fv(cityProg.uniform('uSkyHorizon'), skyHor);
+    gl.uniform3fv(cityProg.uniform('uFogColor'), fogCol);
+    gl.uniform3fv(cityProg.uniform('uKeyLight'), keyCol);
+    gl.uniform3fv(cityProg.uniform('uNeonPrimary'), neonP);
+    gl.uniform3fv(cityProg.uniform('uNeonSecondary'), neonS);
+
+    gl.uniform1i(cityProg.uniform('uLightCount'), lightPack?.count || 0);
+    if (lightPack) {
+      gl.uniform4fv(cityProg.uniform('uLightPosRad[0]'), lightPack.posRad);
+      gl.uniform4fv(cityProg.uniform('uLightColInt[0]'), lightPack.colInt);
+    }
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, pbr.facade.albedoTex);
+    gl.uniform1i(cityProg.uniform('uAlbedoTex'), 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, pbr.facade.normalTex);
+    gl.uniform1i(cityProg.uniform('uNormalTex'), 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, pbr.facade.emissiveTex);
+    gl.uniform1i(cityProg.uniform('uEmissiveTex'), 2);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, pbr.facade.roughnessTex);
+    gl.uniform1i(cityProg.uniform('uRoughnessTex'), 3);
+
+    gl.bindVertexArray(cityVao);
+    gl.drawArrays(gl.TRIANGLES, 0, cityVertCount);
+    draws += 1;
+
+    // 4. VOLUMETRIC STREETLAMP CONES (Additive mist pools along curbs)
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFunc(gl.ONE, gl.ONE);
+
+    volProg.use();
+    gl.uniformMatrix4fv(volProg.uniform('uViewProj'), false, cam.viewProj);
+    gl.uniform1f(volProg.uniform('uTime'), time);
+    gl.uniform1f(volProg.uniform('uFireMoatIntensity'), moatStr);
+    gl.uniform3fv(volProg.uniform('uNeonPrimary'), neonP);
+    gl.uniform3fv(volProg.uniform('uNeonSecondary'), neonS);
+
+    gl.bindVertexArray(volVao);
+    gl.drawArrays(gl.TRIANGLES, 0, volBuilt.coneVerts);
+    draws += 1;
+
+    gl.bindVertexArray(null);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE0);
+    return draws;
+  }
+
+  /**
+   * Renders Elevated Armored Fortress Rampart, Fire Moat Trench + Volumetric Flame Curtain,
+   * Beveled Parapet Battlement Lip & Brushed-Titanium Command Deck.
+   */
+  function renderRampart(cam, state, time, lightPack, opts = {}) {
+    if (disposed || !cam) return 0;
+    const lighting = opts.lighting || getBiomeLighting(state || 1, Boolean(opts.hasBoss));
+    const pbr = biomePbrCache ? biomePbrCache.get(lighting) : null;
+    if (!pbr || !pbr.rampart) return 0;
+
+    const skyHor = hexToLinear(lighting.skyHorizon, [0.16, 0.04, 0.08]);
+    const keyCol = hexToLinear(lighting.keyLight, [1.0, 0.56, 0.16]);
+    const neonP = hexToLinear(lighting.neonPrimary, [0.04, 0.88, 1.0]);
+    const neonS = hexToLinear(lighting.neonSecondary, [1.0, 0.08, 0.24]);
+    const moatStr = fireMoatStrength(state);
+    const overdrive = (state?.overdrive?.activeTimer || 0) > 0 ? 1.0 : 0.0;
+    const fenceFlash = clamp(Number(opts.fenceFlash) || 0, 0, 1);
+    let draws = 0;
+
+    // 1. Solid 3D Armored Fortress Wall, Parapet Lip & Command Deck PBR
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+
+    rampartProg.use();
+    gl.uniformMatrix4fv(rampartProg.uniform('uViewProj'), false, cam.viewProj);
+    gl.uniform3fv(rampartProg.uniform('uCamPos'), cam.eye);
+    gl.uniform1f(rampartProg.uniform('uTime'), time);
+    gl.uniform1f(rampartProg.uniform('uDeckHeroZ'), cam.deckHeroZ);
+    gl.uniform1f(rampartProg.uniform('uFenceFlash'), fenceFlash);
+    gl.uniform1f(rampartProg.uniform('uOverdrive'), overdrive);
+    gl.uniform1f(rampartProg.uniform('uFireMoatIntensity'), moatStr);
+    gl.uniform3fv(rampartProg.uniform('uSkyHorizon'), skyHor);
+    gl.uniform3fv(rampartProg.uniform('uKeyLight'), keyCol);
+    gl.uniform3fv(rampartProg.uniform('uNeonPrimary'), neonP);
+    gl.uniform3fv(rampartProg.uniform('uNeonSecondary'), neonS);
+
+    gl.uniform1i(rampartProg.uniform('uLightCount'), lightPack?.count || 0);
+    if (lightPack) {
+      gl.uniform4fv(rampartProg.uniform('uLightPosRad[0]'), lightPack.posRad);
+      gl.uniform4fv(rampartProg.uniform('uLightColInt[0]'), lightPack.colInt);
+    }
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, pbr.rampart.albedoTex);
+    gl.uniform1i(rampartProg.uniform('uAlbedoTex'), 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, pbr.rampart.normalTex);
+    gl.uniform1i(rampartProg.uniform('uNormalTex'), 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, pbr.rampart.roughnessTex);
+    gl.uniform1i(rampartProg.uniform('uRoughnessTex'), 2);
+
+    gl.bindVertexArray(rampartVao);
+    gl.drawArrays(gl.TRIANGLES, 0, rampartVertCount);
+    draws += 1;
+
+    // 2. Volumetric Flickering 3D Fire Moat Flame Curtain along Wall Base
+    if (moatStr > 0.05) {
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFunc(gl.ONE, gl.ONE);
+
+      volProg.use();
+      gl.uniformMatrix4fv(volProg.uniform('uViewProj'), false, cam.viewProj);
+      gl.uniform1f(volProg.uniform('uTime'), time);
+      gl.uniform1f(volProg.uniform('uFireMoatIntensity'), moatStr);
+      gl.uniform3fv(volProg.uniform('uNeonPrimary'), neonP);
+      gl.uniform3fv(volProg.uniform('uNeonSecondary'), neonS);
+
+      gl.bindVertexArray(volVao);
+      gl.drawArrays(gl.TRIANGLES, volBuilt.coneVerts, volBuilt.moatVerts);
+      draws += 1;
+    }
+
+    gl.bindVertexArray(null);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE0);
+    return draws;
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    fsVao.dispose();
+    skyProg.dispose();
+    roadProg.dispose();
+    cityProg.dispose();
+    rampartProg.dispose();
+    volProg.dispose();
+    gl.deleteVertexArray(roadVao);
+    gl.deleteBuffer(roadVbo);
+    gl.deleteVertexArray(cityVao);
+    gl.deleteBuffer(cityVbo);
+    gl.deleteVertexArray(rampartVao);
+    gl.deleteBuffer(rampartVbo);
+    gl.deleteVertexArray(volVao);
+    gl.deleteBuffer(volVbo);
+  }
+
+  return {
+    renderBackdrop,
+    renderRampart,
+    dispose,
+  };
+}
+
+};
 __ff_factories["src/render/renderer.js"] = function(__ff_exports, __ff_load) {
 "use strict";
 __ff_exports["projectileColors"] = projectileColors;
@@ -28731,6 +39434,7 @@ const drawDefender = __ff_m1["drawDefender"];
 const defenderSize = __ff_m1["defenderSize"];
 const drawManualAim = __ff_m1["drawManualAim"];
 const heroMuzzleOffset = __ff_m1["heroMuzzleOffset"];
+const HERO_ANCHOR_Y_OFFSET = __ff_m1["HERO_ANCHOR_Y_OFFSET"];
 const drawEnemy = __ff_m2["drawEnemy"];
 const drawAirShadow = __ff_m2["drawAirShadow"];
 const drawEnemyStatusOverlays = __ff_m2["drawEnemyStatusOverlays"];
@@ -28742,6 +39446,7 @@ const createEffects = __ff_m3["createEffects"];
 const drawHazardsGround = __ff_m3["drawHazardsGround"];
 const drawHazardsOverhead = __ff_m3["drawHazardsOverhead"];
 const drawRunEffects = __ff_m3["drawRunEffects"];
+const formatDamageNumber = __ff_m3["formatDamageNumber"];
 const CAMERA_3D = __ff_m4["CAMERA_3D"];
 const projectPoint = __ff_m4["projectPoint"];
 const unprojectScreen = __ff_m4["unprojectScreen"];
@@ -29161,12 +39866,13 @@ function drawFallbackRampartForeground(ctx, state, opts) {
   }
 
   // Central Hero firing pad ring
-  const padGrad = ctx.createRadialGradient(180, CAMERA_3D.deckHeroY + 12, 8, 180, CAMERA_3D.deckHeroY + 12, 56);
+  const padY = CAMERA_3D.deckHeroY - 4;
+  const padGrad = ctx.createRadialGradient(180, padY, 7, 180, padY, 52);
   padGrad.addColorStop(0, rgba(lighting.neonPrimary, 0.20 + muzzle * 0.16));
   padGrad.addColorStop(1, rgba(lighting.neonPrimary, 0));
   ctx.fillStyle = padGrad;
   ctx.beginPath();
-  ctx.ellipse(180, CAMERA_3D.deckHeroY + 12, 56, 22, 0, 0, Math.PI * 2);
+  ctx.ellipse(180, padY, 52, 18, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -30167,7 +40873,7 @@ function drawRange(ctx, state, slotIndex, strokeOnly, warned, cache) {
   }
 
   const originP = projectPoint(cx, cy, 0);
-  const footY = unit.kind === 'hero' || unit.type === 'hero' ? originP.sy + 21 : originP.sy + 8;
+  const footY = unit.kind === 'hero' || unit.type === 'hero' ? originP.sy + HERO_ANCHOR_Y_OFFSET : originP.sy + 8;
 
   ctx.save();
   if (!strokeOnly) {
@@ -30222,12 +40928,12 @@ function drawFence(ctx, state, time, flash, reduced) {
   const fence = state.fence;
   if (!fence || !Number.isFinite(fence.maxHp) || fence.maxHp <= 0 || !Number.isFinite(fence.hp)) return;
   const ratio = clamp(fence.hp / fence.maxHp, 0, 1);
-  const x = 24;
-  const width = ARENA.width - 48;
   const emphasize = !reduced && ratio <= 0.28 && Math.floor(time * 6) % 2 === 0;
   const totalFlash = Math.max(flash, Number.isFinite(fence.flashTimer) ? clamp(fence.flashTimer * 4, 0, 1) : 0);
 
   if (!isRichCtx(ctx)) {
+    const x = 24;
+    const width = ARENA.width - 48;
     const y = ARENA.fenceY - 8;
     if (totalFlash > 0) {
       ctx.save();
@@ -30255,45 +40961,178 @@ function drawFence(ctx, state, time, flash, reduced) {
     ctx.restore();
   }
 
-  // Unified sleek recessed thin parapet energy strip (complements top HUD bar without clashing
-  // with manual-aim laser, Aegis shield bar, or Hero silhouette!)
-  const y = CAMERA_3D.parapetTopY + 5.2;
-  const barH = 2.6;
-  const stateCol = ratio > 0.6 ? '#36f4ff' : ratio > 0.3 ? '#ffd858' : '#ff485e';
+  // Tactical Armored Bottom Wall Integrity Gauge — anchored cleanly BELOW Hero's boots!
+  const x = 18;
+  const width = ARENA.width - 36; // 324
+  const y = 626;
+  const barH = 5.5;
+  const immunityHits = Number.isFinite(fence.immunityHits) && fence.immunityHits > 0
+    ? Math.floor(fence.immunityHits)
+    : (Number.isFinite(state.wallImmunity) && state.wallImmunity > 0 ? Math.floor(state.wallImmunity) : 0);
+  const shieldTimer = Math.max(state.surge?.shieldTimer || 0, fence.shieldTimer || 0);
+  const hasAegis = immunityHits > 0 || shieldTimer > 0;
+  const critical = ratio <= 0.3;
+  const stateCol = ratio > 0.6 ? '#38f4ff' : ratio > 0.3 ? '#ffd24c' : '#ff4458';
+  const fillW = width * ratio;
+
   ctx.save();
 
-  // Subtle recessed dark channel interior
-  ctx.fillStyle = 'rgba(4, 10, 18, 0.82)';
-  ctx.fillRect(x - 1, y - 0.8, width + 2, barH + 1.6);
+  // 1. Soft dark elevation drop shadow beneath chamfered armor bezel
+  chamferRect(ctx, x - 3.5, y - 2.0, width + 7, barH + 6.5, 3.0);
+  ctx.fillStyle = 'rgba(2, 5, 10, 0.72)';
+  ctx.fill();
 
-  const fillW = width * ratio;
-  if (fillW > 1) {
-    ctx.fillStyle = ratio > 0.6
-      ? '#3aeec8'
-      : ratio > 0.3
-        ? '#f5bd3c'
-        : emphasize
-          ? '#ffd8d0'
-          : '#ff4858';
+  // 2. Dark brushed-gunmetal chamfered armor bezel housing
+  const bezelGrad = ctx.createLinearGradient(0, y - 3.0, 0, y + barH + 3.0);
+  bezelGrad.addColorStop(0, '#182433');
+  bezelGrad.addColorStop(0.45, '#0c131d');
+  bezelGrad.addColorStop(1, '#060a11');
+  chamferRect(ctx, x - 3.5, y - 3.0, width + 7, barH + 6.0, 3.0);
+  ctx.fillStyle = bezelGrad;
+  ctx.fill();
+  ctx.strokeStyle = hasAegis
+    ? 'rgba(98, 246, 255, 0.84)'
+    : totalFlash > 0.08 || emphasize
+      ? 'rgba(255, 86, 104, 0.92)'
+      : critical
+        ? 'rgba(255, 72, 92, 0.72)'
+        : 'rgba(104, 194, 228, 0.44)';
+  ctx.lineWidth = hasAegis || totalFlash > 0.08 ? 1.25 : 0.95;
+  ctx.stroke();
+
+  // Corner mounting micro-rivets on bezel shoulders
+  ctx.fillStyle = hasAegis ? '#7cf6ff' : 'rgba(136, 186, 214, 0.55)';
+  ctx.fillRect(x - 2.2, y + barH * 0.5 - 0.8, 1.4, 1.6);
+  ctx.fillRect(x + width + 0.8, y + barH * 0.5 - 0.8, 1.4, 1.6);
+
+  // 3. Recessed obsidian track channel
+  ctx.fillStyle = 'rgba(3, 6, 12, 0.94)';
+  ctx.fillRect(x - 0.6, y - 0.6, width + 1.2, barH + 1.2);
+
+  // 4. Glowing cyan / gold / crimson energy bar fill + top specular filament
+  if (fillW > 0.8) {
+    const barGrad = ctx.createLinearGradient(x, y, x, y + barH);
+    if (ratio > 0.6) {
+      barGrad.addColorStop(0.0, '#9cfcff');
+      barGrad.addColorStop(0.32, '#36f0ff');
+      barGrad.addColorStop(1.0, '#1298b8');
+    } else if (ratio > 0.3) {
+      barGrad.addColorStop(0.0, '#fff2a4');
+      barGrad.addColorStop(0.34, '#ffc940');
+      barGrad.addColorStop(1.0, '#ba7214');
+    } else if (emphasize) {
+      barGrad.addColorStop(0.0, '#ffffff');
+      barGrad.addColorStop(0.38, '#ff9aa4');
+      barGrad.addColorStop(1.0, '#e63248');
+    } else {
+      barGrad.addColorStop(0.0, '#ff9ca6');
+      barGrad.addColorStop(0.34, '#ff4056');
+      barGrad.addColorStop(1.0, '#9e162c');
+    }
+    ctx.fillStyle = barGrad;
     ctx.fillRect(x, y, fillW, barH);
 
-    // Crisp specular filament along upper rim of energy strip
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
-    ctx.fillRect(x, y, fillW, 0.8);
+    // Subtle energy shimmer along active fill
+    ctx.fillStyle = rgba(stateCol, 0.22);
+    ctx.fillRect(x, y - 1.2, fillW, barH + 2.4);
 
-    // Glowing frontier spark at active integrity edge
-    if (ratio < 0.994 && fillW > 3) {
+    // Crisp specular top filament along upper rim of energy bar
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.56)';
+    ctx.fillRect(x, y + 0.2, fillW, 1.05);
+
+    // Incandescent frontier spark at active integrity edge
+    if (ratio < 0.995 && fillW > 3) {
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(x + fillW - 1.2, y - 0.5, 1.4, barH + 1);
-      drawGlowSprite(ctx, x + fillW, y + barH * 0.5, 6.5, stateCol, 0.52, 'lighter');
+      ctx.fillRect(x + fillW - 1.2, y - 0.6, 1.5, barH + 1.2);
+      drawGlowSprite(ctx, x + fillW, y + barH * 0.5, 8.5, stateCol, 0.62, 'lighter');
     }
   }
 
-  // Delicate hairline armor segment notches
-  ctx.fillStyle = 'rgba(4, 8, 16, 0.62)';
-  for (let i = 1; i < 8; i++) {
-    ctx.fillRect(x + (width * i) / 8 - 0.4, y, 0.8, barH);
+  // 5. 8 subtle tactical armor ticks dividing the energy bar cleanly
+  ctx.fillStyle = 'rgba(4, 8, 15, 0.62)';
+  for (let i = 1; i <= 8; i++) {
+    const tx = x + (width * i) / 9;
+    ctx.fillRect(tx - 0.4, y, 0.85, barH);
+    ctx.fillStyle = 'rgba(180, 224, 248, 0.14)';
+    ctx.fillRect(tx + 0.45, y + 0.4, 0.55, barH - 0.8);
+    ctx.fillStyle = 'rgba(4, 8, 15, 0.62)';
   }
+
+  // 6. Active Aegis Shield Indicator (glowing top filament + compact hex shield pill at far lower-left)
+  if (hasAegis) {
+    const pulse = reduced ? 0.88 : 0.72 + 0.28 * Math.sin(time * 5.2);
+    const shieldSpan = shieldTimer > 0 && immunityHits <= 0
+      ? width * clamp(shieldTimer / 3, 0, 1)
+      : width;
+    ctx.fillStyle = rgba('#7ef6ff', 0.92 * pulse);
+    ctx.fillRect(x, y - 2.6, shieldSpan, 1.35);
+
+    // Miniature hexagonal Aegis badge tucked cleanly on lower-left flank (clear of Hero boots & right Overdrive)
+    const badgeX = x;
+    const badgeY = y - 11.5;
+    const label = immunityHits > 0 ? `×${immunityHits}` : 'AEGIS';
+    const badgeW = immunityHits > 0 ? 31 : 40;
+    const badgeH = 10;
+    chamferRect(ctx, badgeX, badgeY, badgeW, badgeH, 2.4);
+    ctx.fillStyle = 'rgba(6, 22, 36, 0.90)';
+    ctx.fill();
+    ctx.strokeStyle = rgba('#6cf4ff', 0.88 * pulse);
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+
+    // Vector mini hex shield glyph
+    const hx = badgeX + 6.2;
+    const hy = badgeY + badgeH * 0.5;
+    ctx.fillStyle = '#5ef4ff';
+    ctx.beginPath();
+    ctx.moveTo(hx, hy - 3.2);
+    ctx.lineTo(hx + 2.8, hy - 1.4);
+    ctx.lineTo(hx + 2.2, hy + 2.0);
+    ctx.lineTo(hx, hy + 3.4);
+    ctx.lineTo(hx - 2.2, hy + 2.0);
+    ctx.lineTo(hx - 2.8, hy - 1.4);
+    ctx.closePath();
+    ctx.fill();
+
+    if (typeof ctx.fillText === 'function') {
+      ctx.font = '800 7.5px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#e0feff';
+      ctx.fillText(label, badgeX + 11.5, hy + 0.35);
+    }
+  }
+
+  // 7. Crisp compact HP numeral (`hp / maxHp`) tucked cleanly in centered micro-bezel right on bar
+  //    (zero overlap with Hero's boots at y=596..604, hologram at y=610..613, or lower-right Overdrive!)
+  if (typeof ctx.fillText === 'function') {
+    const hpText = `${Math.max(0, Math.ceil(fence.hp))} / ${Math.round(fence.maxHp)}`;
+    ctx.font = '800 8px system-ui, -apple-system, sans-serif';
+    const tw = typeof ctx.measureText === 'function' ? ctx.measureText(hpText).width : hpText.length * 4.7;
+    const pillW = Math.max(48, tw + 11);
+    const pillH = 10.2;
+    const cx = ARENA.width * 0.5;
+    const cy = y + barH * 0.5;
+    const px = cx - pillW * 0.5;
+    const py = cy - pillH * 0.5;
+
+    chamferRect(ctx, px, py, pillW, pillH, 2.6);
+    ctx.fillStyle = 'rgba(5, 10, 18, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = hasAegis
+      ? 'rgba(104, 246, 255, 0.78)'
+      : critical
+        ? 'rgba(255, 78, 96, 0.82)'
+        : 'rgba(102, 212, 240, 0.52)';
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = critical ? '#ffd0d6' : '#ecf9ff';
+    ctx.fillText(hpText, cx, cy + 0.3);
+  }
+
   ctx.restore();
 }
 
@@ -31020,11 +41859,11 @@ function drawOverdriveAura(ctx, state, lighting, time, reduced) {
   ctx.stroke();
 
   // 3. Rampart Power-Surge Energy Halo encircling Hero firing deck
-  const padY = CAMERA_3D.deckHeroY + 21;
+  const padY = CAMERA_3D.deckHeroY + HERO_ANCHOR_Y_OFFSET;
   ctx.strokeStyle = `rgba(255, 218, 92, ${(0.64 * pulse * fade).toFixed(3)})`;
   ctx.lineWidth = 2.0;
   ctx.beginPath();
-  ctx.ellipse(CAMERA_3D.vanishX, padY, 56 + Math.sin(time * 12) * 2.5, 23, 0, 0, Math.PI * 2);
+  ctx.ellipse(CAMERA_3D.vanishX, padY, 54 + Math.sin(time * 12) * 2.5, 19, 0, 0, Math.PI * 2);
   ctx.stroke();
 
   ctx.strokeStyle = `rgba(56, 244, 255, ${(0.56 * fade).toFixed(3)})`;
@@ -31286,6 +42125,166 @@ function drawAwakeningBanner(ctx, banner, now, reduced, lang) {
 }
 
 // =========================================================================
+// POINT-BLANK & FAR-FALLOFF DAMAGE POPUP STYLING
+// =========================================================================
+const MAX_RANGE_POPUPS = 48;
+const POPUP_FONT_CACHE = new Map();
+
+function cachedPopupFont(italic, weight, px) {
+  const key = `${italic ? 1 : 0}|${weight}|${px}`;
+  let font = POPUP_FONT_CACHE.get(key);
+  if (!font) {
+    font = `${italic ? 'italic ' : ''}${weight} ${px}px system-ui, -apple-system, sans-serif`;
+    POPUP_FONT_CACHE.set(key, font);
+  }
+  return font;
+}
+
+function drawSingleRangePopup(ctx, popup, reduced, lang, richText, placed) {
+  const isPointBlank = Boolean(popup.pointBlank);
+  const isFarFalloff = Boolean(popup.farFalloff) && !isPointBlank;
+  if (!isPointBlank && !isFarFalloff) return;
+
+  const maxLife = Number.isFinite(popup.maxLife) && popup.maxLife > 0 ? popup.maxLife : (isPointBlank ? 0.70 : 0.46);
+  const life = Number.isFinite(popup.life) ? popup.life : maxLife;
+  const t = clamp(life / maxLife, 0, 1);
+  if (t <= 0.01) return;
+  const fade = t > 0.78 ? 1 : t / 0.78;
+  const age = 1 - t;
+
+  const rawText = typeof popup.text === 'string' && popup.text
+    ? popup.text
+    : formatDamageNumber(popup.amount ?? popup.damage ?? 0, lang);
+  if (!rawText) return;
+  const text = isPointBlank ? (popup.crit ? `${rawText}!` : `${rawText}!`) : rawText;
+
+  if (!richText) {
+    ctx.save();
+    ctx.globalAlpha = fade * (isFarFalloff ? 0.75 : 1);
+    ctx.fillStyle = isPointBlank ? '#ffbe3c' : '#b8c6d4';
+    ctx.fillRect(Math.round((popup.x ?? 180) - 2), Math.round((popup.y ?? 260) - 2), isPointBlank ? 5 : 3, isPointBlank ? 4 : 2);
+    ctx.restore();
+    return;
+  }
+
+  const wx = reduced ? (popup.originX ?? popup.x) : popup.x;
+  const wy = reduced ? (popup.originY ?? popup.y) : (popup.anchorY ?? popup.y);
+  const wz = reduced ? (popup.originZ ?? (isPointBlank ? 26 : 16)) : (popup.z ?? (isPointBlank ? 26 : 16));
+  const p = projectPoint(wx, clamp(wy, CAMERA_3D.worldMinY, ARENA.fenceY), wz);
+  const drift = reduced ? 0 : (popup.rxDrift || 0) * Math.min(1, age * 1.45);
+  let sx = clamp(p.sx + drift, 24, ARENA.width - 24);
+  let sy = clamp(p.sy, 22, ARENA.height - 26);
+
+  if (placed) {
+    for (let k = placed.length - 1; k >= 0; k--) {
+      const prev = placed[k];
+      if (Math.abs(sx - prev.sx) < 20 && Math.abs(sy - prev.sy) < 11) {
+        sy = Math.max(22, prev.sy - (isPointBlank ? 14 : 10));
+      }
+    }
+    placed.push({ sx, sy });
+  }
+
+  const depthMul = clamp(0.92 + 0.14 * p.scale, 0.92, 1.08);
+  const mergeBoost = (!reduced && (popup.mergePop || 0) > 0) ? (1 + (popup.mergePop / 0.14) * 0.22) : 1;
+
+  if (isFarFalloff) {
+    // Sleek smaller silver-muted numeral for long-range attenuated chip damage
+    const basePop = reduced ? 1 : (age < 0.10 ? 1 + (1 - age / 0.10) * 0.10 : 1);
+    const basePx = popup.crit ? 10.8 : 9.4;
+    const px = clamp(Math.round(basePx * basePop * mergeBoost * depthMul), 8, 12);
+    ctx.font = cachedPopupFont(false, 700, px);
+    ctx.globalAlpha = fade * 0.80;
+    ctx.lineWidth = 1.65;
+    ctx.strokeStyle = 'rgba(6, 10, 16, 0.86)';
+    ctx.strokeText(text, sx, sy);
+    ctx.fillStyle = popup.crit ? '#dce6f0' : '#b4c2d0';
+    ctx.fillText(text, sx, sy);
+    return;
+  }
+
+  // Punchier larger gold-crimson numeral with strong initial scale pop for point-blank executions!
+  const basePop = reduced
+    ? 1
+    : (age < 0.17 ? 1 + Math.pow(1 - age / 0.17, 0.82) * (popup.crit ? 0.52 : 0.40) : 1);
+  const basePx = popup.crit ? 16.8 : 14.2;
+  const px = clamp(Math.round(basePx * basePop * mergeBoost * depthMul), 13, 24);
+  const estTw = text.length * px * 0.56;
+
+  // Warm crimson-gold optical halo beneath point-blank hit
+  drawGlowSprite(ctx, sx, sy, Math.max(15, estTw * 0.55), popup.crit ? '#ff2e52' : '#ff5638', fade * (popup.crit ? 0.34 : 0.26), 'lighter');
+
+  ctx.font = cachedPopupFont(true, 900, px);
+  ctx.globalAlpha = fade;
+  ctx.lineWidth = popup.crit ? 3.1 : 2.7;
+  ctx.strokeStyle = 'rgba(34, 4, 12, 0.96)';
+  ctx.strokeText(text, sx, sy);
+
+  // Molten gold -> hot amber -> vivid crimson vertical fill gradient
+  const fillGrad = ctx.createLinearGradient(sx, sy - px * 0.55, sx, sy + px * 0.55);
+  if (popup.crit) {
+    fillGrad.addColorStop(0.0, '#fffce0');
+    fillGrad.addColorStop(0.42, '#ffd84d');
+    fillGrad.addColorStop(1.0, '#ff3456');
+  } else {
+    fillGrad.addColorStop(0.0, '#fff0a4');
+    fillGrad.addColorStop(0.48, '#ffae34');
+    fillGrad.addColorStop(1.0, '#ff3c4e');
+  }
+  ctx.fillStyle = fillGrad;
+  ctx.fillText(text, sx, sy);
+
+  // Razor 4-point gold-crimson spark star on point-blank crits
+  if (popup.crit) {
+    const gx = sx + estTw * 0.45 + 2.4;
+    const gy = sy - px * 0.34;
+    const gs = 4.2;
+    const prevComp = ctx.globalCompositeOperation;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = fade * 0.94;
+    ctx.fillStyle = '#fff8c8';
+    ctx.beginPath();
+    ctx.moveTo(gx, gy - gs);
+    ctx.lineTo(gx + gs * 0.28, gy - gs * 0.28);
+    ctx.lineTo(gx + gs, gy);
+    ctx.lineTo(gx + gs * 0.28, gy + gs * 0.28);
+    ctx.lineTo(gx, gy + gs);
+    ctx.lineTo(gx - gs * 0.28, gy + gs * 0.28);
+    ctx.lineTo(gx - gs, gy);
+    ctx.lineTo(gx - gs * 0.28, gy - gs * 0.28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalCompositeOperation = prevComp || 'source-over';
+  }
+}
+
+function drawRangeDamagePopups(ctx, rangePopups, statePopups, reduced, lang) {
+  const hasInternal = rangePopups.length > 0;
+  const hasState = Array.isArray(statePopups) && statePopups.length > 0;
+  if (!hasInternal && !hasState) return;
+  const richText = isRichCtx(ctx) && typeof ctx.fillText === 'function' && typeof ctx.strokeText === 'function';
+  const placed = richText ? [] : null;
+  ctx.save();
+  if (richText) {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+  }
+  for (let i = 0; i < rangePopups.length; i++) {
+    drawSingleRangePopup(ctx, rangePopups[i], reduced, lang, richText, placed);
+  }
+  if (hasState) {
+    for (let i = 0; i < statePopups.length; i++) {
+      const p = statePopups[i];
+      if (p && (p.pointBlank || p.farFalloff)) {
+        drawSingleRangePopup(ctx, p, reduced, lang, richText, placed);
+      }
+    }
+  }
+  ctx.restore();
+}
+
+// =========================================================================
 // MAIN RENDERER INSTANCE
 // =========================================================================
 function createRenderer(canvas) {
@@ -31303,6 +42302,8 @@ function createRenderer(canvas) {
   const shots = [];
   const blastFlashes = [];
   const recentKills = [];
+  const rangePopups = [];
+  let rangePopupSeq = 0;
   let fenceAt = null;
   let wallImmuneAt = null;
   let heroShotAt = null;
@@ -31344,6 +42345,7 @@ function createRenderer(canvas) {
     shots.length = 0;
     blastFlashes.length = 0;
     recentKills.length = 0;
+    rangePopups.length = 0;
     fenceAt = null;
     wallImmuneAt = null;
     heroShotAt = null;
@@ -31364,6 +42366,103 @@ function createRenderer(canvas) {
     activeBanner = null;
     lastComboCount = 0;
     comboPopAt = null;
+  }
+
+  function pushRangePopup(event) {
+    const amount = finite(event.amount) ?? finite(event.damage) ?? 0;
+    if (!(amount > 0)) return;
+    const isPointBlank = event.pointBlank === true;
+    const isFarFalloff = event.farFalloff === true && !isPointBlank;
+    if (!isPointBlank && !isFarFalloff) return;
+    const crit = Boolean(event.isCrit || event.crit);
+    const wx = finite(event.x) ?? CAMERA_3D.vanishX;
+    const wy = clamp(finite(event.y) ?? 260, CAMERA_3D.worldMinY, ARENA.fenceY);
+    const startZ = isPointBlank ? (crit ? 28 : 24) : 16;
+    const pNew = projectPoint(wx, wy, startZ);
+
+    // Proximity-merge rapid hits in dense 80-120 zombie hordes for crisp readability
+    const mergeDistSq = isPointBlank ? 30 * 30 : 26 * 26;
+    for (let i = rangePopups.length - 1; i >= 0; i--) {
+      const rp = rangePopups[i];
+      if (rp.pointBlank !== isPointBlank || rp.farFalloff !== isFarFalloff || rp.crit !== crit) continue;
+      if (rp.maxLife - rp.life > 0.22) continue;
+      const pOld = projectPoint(rp.anchorX, rp.anchorY, rp.z);
+      const dx = pOld.sx - pNew.sx;
+      const dy = pOld.sy - pNew.sy;
+      if (dx * dx + dy * dy <= mergeDistSq) {
+        rp.amount += amount;
+        rp.life = Math.min(rp.maxLife, Math.max(rp.life, rp.maxLife * 0.90));
+        rp.mergePop = 0.14;
+        return;
+      }
+    }
+
+    rangePopupSeq = (rangePopupSeq + 1) & 0xffff;
+    const jitter = (((rangePopupSeq * 37) % 15) - 7) * 0.7;
+    const maxLife = isPointBlank ? (crit ? 0.76 : 0.68) : 0.46;
+    pushCapped(rangePopups, {
+      x: wx + jitter,
+      y: wy - (isPointBlank ? 14 : 8),
+      z: startZ,
+      originX: wx + jitter,
+      originY: wy - (isPointBlank ? 14 : 8),
+      originZ: startZ,
+      anchorX: wx,
+      anchorY: wy - (isPointBlank ? 14 : 8),
+      rxDrift: (((rangePopupSeq * 53) % 19) - 9) * (isPointBlank ? 2.1 : 1.1),
+      amount,
+      crit,
+      pointBlank: isPointBlank,
+      farFalloff: isFarFalloff,
+      vy: isPointBlank ? -26 : -18,
+      vz: isPointBlank ? (crit ? 52 : 44) : 26,
+      mergePop: 0,
+      life: maxLife,
+      maxLife,
+    }, MAX_RANGE_POPUPS);
+  }
+
+  function updateRangePopups(dt) {
+    if (!(dt > 0) || !rangePopups.length) return;
+    for (let i = rangePopups.length - 1; i >= 0; i--) {
+      const rp = rangePopups[i];
+      rp.life -= dt;
+      if (rp.life <= 0) {
+        rangePopups.splice(i, 1);
+        continue;
+      }
+      rp.y += rp.vy * dt;
+      rp.z = Math.max(4, rp.z + rp.vz * dt);
+      rp.vz -= (rp.pointBlank ? 88 : 54) * dt;
+      if (rp.mergePop > 0) rp.mergePop = Math.max(0, rp.mergePop - dt);
+    }
+  }
+
+  function ingestForEffects(batch) {
+    let hasRangeStyled = false;
+    for (let i = 0; i < batch.length; i++) {
+      const ev = batch[i];
+      if ((ev.type === 'hit' || ev.type === 'damage') && (ev.pointBlank === true || ev.farFalloff === true)) {
+        hasRangeStyled = true;
+        break;
+      }
+    }
+    if (!hasRangeStyled) {
+      effects.ingest(batch);
+      return;
+    }
+    const forwarded = new Array(batch.length);
+    for (let i = 0; i < batch.length; i++) {
+      const ev = batch[i];
+      if ((ev.type === 'hit' || ev.type === 'damage') && (ev.pointBlank === true || ev.farFalloff === true)) {
+        pushRangePopup(ev);
+        // Keep impact particles/sparks/rings/decals in effects.js without spawning a duplicate damage numeral
+        forwarded[i] = { ...ev, amount: 0, damage: 0 };
+      } else {
+        forwarded[i] = ev;
+      }
+    }
+    effects.ingest(forwarded);
   }
 
   function kickCamera(dx, dy, maxDisp = 8.5) {
@@ -31487,8 +42586,9 @@ function createRenderer(canvas) {
           const tx = finite(event.targetX) ?? finite(event.tx);
           const ty = finite(event.targetY) ?? finite(event.ty);
           const heroP = projectPoint(HERO_POS.x, HERO_POS.y, 0);
-          const pivotX = heroP.sx;
-          const pivotY = (heroP.sy + 23) - 46 * heroP.scale;
+          const basePivot = heroMuzzleOffset(heroAimAngle, 0);
+          const pivotX = heroP.sx + basePivot.pivotX * heroP.scale;
+          const pivotY = (heroP.sy + HERO_ANCHOR_Y_OFFSET) + basePivot.pivotY * heroP.scale;
           if (tx != null && ty != null) {
             const tp = projectPoint(tx, clamp(ty, CAMERA_3D.worldMinY, ARENA.fenceY), 14);
             heroAimTarget = clamp(Math.atan2(tp.sy - pivotY, tp.sx - pivotX), -Math.PI * 0.94, -Math.PI * 0.06);
@@ -31644,6 +42744,18 @@ function createRenderer(canvas) {
           accent: '#ffd254',
           titleEn: isCharge ? '⚠ CHARGE INCOMING' : isSurface ? '⚠ SUBTERRANEAN BREACH' : '⚠ BARRAGE LOCK',
           titleZh: isCharge ? '⚠ 冲锋预警' : isSurface ? '⚠ 地底突袭预警' : '⚠ 弹幕齐射预警',
+        });
+      } else if (type === 'wave_surge') {
+        hordeAt = at;
+        kickCamera(0, 2.2);
+        showBanner(at, {
+          priority: 2,
+          compact: true,
+          duration: 1550,
+          color: '#ff5436',
+          accent: '#ffd858',
+          titleEn: 'HORDE SURGE!',
+          titleZh: '尸潮暴走！AOE清场！',
         });
       } else if (type === 'boss_warning' || type === 'wave_horde' || (type === 'wave_start' && (event.isBossWave || event.isEliteWave))) {
         hordeAt = at;
@@ -31813,11 +42925,11 @@ function createRenderer(canvas) {
     ctx.quadraticCurveTo(ARENA.width / 2, baseY - 22, ARENA.width - 4, baseY - 4);
     ctx.stroke();
 
-    // Sleek shield timer strip nested neatly parallel above the recessed parapet energy strip
-    const bw = (ARENA.width - 52) * ratio;
+    // Sleek shield timer strip nested cleanly atop the bottom Wall HP bezel below Hero
+    const bw = (ARENA.width - 36) * ratio;
     if (bw > 1) {
       ctx.fillStyle = '#5ef4ff';
-      ctx.fillRect(26, CAMERA_3D.parapetTopY + 1.4, bw, 2.0);
+      ctx.fillRect(18, 622.8, bw, 1.6);
     }
 
     // Perspective-foreshortened shockwave pulse expanding up the boulevard!
@@ -31905,8 +43017,9 @@ function createRenderer(canvas) {
     const heroY = finite(state.hero?.y) ?? HERO_POS.y;
     const heroProj = projectPoint(heroX, heroY, 0);
     const heroAnchorX = heroProj.sx;
-    // Shifted +5px lower on deck (sy = 597) so Hero helmet crown cleanly clears the caution chevron!
-    const heroAnchorY = heroProj.sy + 23;
+    // Anchored at sy = 598 (deckHeroY + HERO_ANCHOR_Y_OFFSET): boots plant on deckHeroY (604) cleanly above
+    // bottom Wall HP bar (626), while upper torso, helmet (~530) & rifle rise ABOVE parapet (546) & overlap road edge (530)!
+    const heroAnchorY = heroProj.sy + HERO_ANCHOR_Y_OFFSET;
     const heroScale = heroProj.scale;
     const basePivot = heroMuzzleOffset(heroAimAngle, 0);
     const heroPivotX = heroAnchorX + basePivot.pivotX * heroScale;
@@ -31956,8 +43069,11 @@ function createRenderer(canvas) {
       ? { x: 0, y: 0, rampartX: 0, rampartY: 0, skyX: 0, skyY: 0 }
       : cameraParallaxOffset(heroAimAngle, 1);
 
-    // Pixel-exact elevated muzzle synced with `defenders.js` `heroMuzzleOffset` (clears parapet lip!)
-    const muz = heroMuzzleOffset(heroAimAngle, heroRecoil);
+    // Pixel-exact elevated muzzle synced 1:1 with `defenders.js` `heroMuzzleOffset` at every aim angle, recoil & reload!
+    const gunReloadTime = state.gun && Number.isFinite(state.gun.reloadTime) && state.gun.reloadTime > 0 ? state.gun.reloadTime : 1.5;
+    const gunReloadTimer = state.gun && Number.isFinite(state.gun.reloadTimer) && state.gun.reloadTimer > 0 ? state.gun.reloadTimer : 0;
+    const heroReloadProg = (!reduced && gunReloadTimer > 0) ? clamp(1 - gunReloadTimer / gunReloadTime, 0, 1) : 0;
+    const muz = heroMuzzleOffset(heroAimAngle, heroRecoil, heroReloadProg);
     const muzzleSx = heroAnchorX + muz.x * heroScale;
     const muzzleSy = heroAnchorY + muz.y * heroScale;
     const muzzle = { sx: muzzleSx, sy: muzzleSy };
@@ -32131,7 +43247,7 @@ function createRenderer(canvas) {
         const origin = slotCenter(slot, index);
         const proj = projectPoint(origin.x, origin.y, 0);
         const anchorX = proj.sx;
-        const anchorY = isHero ? proj.sy + 23 : proj.sy + Math.round(size.height * 0.40 * proj.scale);
+        const anchorY = isHero ? proj.sy + HERO_ANCHOR_Y_OFFSET : proj.sy + Math.round(size.height * 0.40 * proj.scale);
         const flash = unitFlash(unit.id, shots, now, flashSpan);
         isolate(ctx, () => drawDefender(ctx, unit, anchorX, anchorY, {
           time: visualTime,
@@ -32252,9 +43368,11 @@ function createRenderer(canvas) {
         if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'low';
       }
 
-      // 15. Sleek Filmic Diegetic Enemy HP Bars (hidden on undamaged fodder zombies for crisp swarms!)
+      // 15. Sleek Filmic Diegetic Enemy HP Bars (hidden on undamaged fodder; decluttered in 80-120 massive hordes!)
       const crowdedHorde = allEntries.length > 24;
-      for (let i = 0; i < allEntries.length; i++) {
+      const massiveHorde = allEntries.length > 55;
+      let fodderHpBudget = massiveHorde ? 28 : 999;
+      for (let i = allEntries.length - 1; i >= 0; i--) {
         const { enemy, anchor } = allEntries[i];
         if (enemy.dead || enemy.burrowed) continue;
         const cue = enemyCueLayout(enemy, anchor);
@@ -32262,8 +43380,11 @@ function createRenderer(canvas) {
         const maxHp = Number.isFinite(enemy.maxHp) && enemy.maxHp > 0 ? enemy.maxHp : null;
         const undamaged = maxHp != null && Number.isFinite(enemy.hp) && enemy.hp >= maxHp;
         const hasWard = Number.isFinite(enemy.wardShield) && enemy.wardShield > 0;
-        const showHpBar = !undamaged || cue.isBoss || cue.isElite || hasWard;
+        const isPriority = cue.isBoss || cue.isElite || hasWard || fresh || targeted[enemy.id] === true;
+        const wantsHpBar = !undamaged || cue.isBoss || cue.isElite || hasWard;
+        const showHpBar = wantsHpBar && (isPriority || fodderHpBudget > 0);
         if (showHpBar) {
+          if (!isPriority) fodderHpBudget--;
           const low = maxHp != null && Number.isFinite(enemy.hp) && enemy.hp / maxHp <= 0.28;
           const emphasize = fresh || (!reduced && low && Math.floor(visualTime * 6) % 2 === 0);
           drawHpBar(ctx, cue.barX, cue.barY, cue.barW, enemy.hp, enemy.maxHp, emphasize, cue.isBoss, cue.isElite, cue.uiScale);
@@ -32271,11 +43392,11 @@ function createRenderer(canvas) {
         if (showHpBar && Number.isFinite(enemy.hp) && (fresh || targeted[enemy.id] === true)) {
           drawTargetMark(ctx, cue.barX, cue.barY, cue.barW, cue.isBoss, cue.uiScale, visualTime, reduced);
         }
-        const maxStatuses = crowdedHorde && !cue.isBoss && !cue.isElite ? 2 : 5;
+        const maxStatuses = (cue.isBoss || cue.isElite) ? 5 : massiveHorde ? 1 : crowdedHorde ? 2 : 5;
         drawStatuses(ctx, enemy, anchor.x, cue.statusY, cue.uiScale, maxStatuses);
       }
 
-      // 16. Holographic Wall Shield Dome, Aegis Deflection Flash & Unified Parapet Energy Strip
+      // 16. Holographic Wall Shield Dome, Aegis Deflection Flash & Bottom Armored Wall HP Bar (BELOW Hero!)
       drawSurgeOverlay(ctx, state, visualTime, reduced);
       if (aegisFlash > 0 && rich) {
         const fY = CAMERA_3D.fenceBaseY;
@@ -32304,8 +43425,9 @@ function createRenderer(canvas) {
         ctx.restore();
       }
 
-      // 18. Crisp Combat Particles, Floating Damage Numbers & Text Popups
+      // 18. Crisp Combat Particles, Floating Damage Numbers, Point-Blank/Far-Falloff & Text Popups
       isolate(ctx, () => effects.draw(ctx, { reducedMotion: reduced, lang }));
+      isolate(ctx, () => drawRangeDamagePopups(ctx, rangePopups, state.popups, reduced, lang));
 
       // 19. 3-Plane Depth Atmospheric Weather + Filmic Contrast & Cached Vignette Pass
       drawMultiPlaneWeather(ctx, lighting, {
@@ -32387,7 +43509,7 @@ function createRenderer(canvas) {
       effects.setOverdrive?.(stateOverdrive);
       if (pending.length) {
         const batch = pending.slice();
-        effects.ingest(batch);
+        ingestForEffects(batch);
         remember(batch);
       }
     } else {
@@ -32423,6 +43545,7 @@ function createRenderer(canvas) {
     const simDt = presentationDt(state);
     if (!hitStopActive) {
       effects.update(simDt);
+      updateRangePopups(simDt);
     }
 
     enableSmooth(display);
@@ -32449,7 +43572,7 @@ function createRenderer(canvas) {
     if (!batch.length) return;
     for (let i = 0; i < batch.length; i++) pending.push(batch[i]);
     if (pending.length > MAX_BATCH) pending.splice(0, pending.length - MAX_BATCH);
-    effects.ingest(batch);
+    ingestForEffects(batch);
     remember(batch);
   }
 
@@ -33521,21 +44644,19 @@ const drawWetStreak = __ff_m2["drawWetStreak"];
  *        casting colored light pools onto wet sidewalks/gutters, overhanging truss streetlamps
  *        with rain-catching volumetric cones, feathered palms, & cyber-sedan wrecks with
  *        headlights and live hazard blinkers)
- *   2. `drawRampartForeground(ctx, state, opts)` — Elevated foreground drawn AFTER enemies,
+ *   2. `drawRampartForeground(ctx, state, opts)` — Compressed elevated foreground drawn AFTER enemies,
  *      BEFORE the Hero & rampart defenders (2× Retina cached PBR concrete & gunmetal base):
- *      - Street-level reinforced barricade & glowing plasma/electric perimeter fence
- *      - Steep brutalist `getConcreteTexture` fortress drop wall (`sy = 466..506`) with 6
- *        downward-tapering perspective armored buttress pillars, recessed maintenance ladders,
- *        heavy parapet overhang AO shadow, machicolation corbels, and angled volumetric wall
- *        searchlights with drifting dust/rain motes sweeping over the lower perimeter fence
+ *      - Street-level reinforced barricade, glowing plasma/electric perimeter fence & fire-moat trench grate
+ *      - Compressed brutalist `getConcreteTexture` fortress drop wall (`sy = 528..548`) with 6
+ *        downward-tapering perspective armored buttress pillars, maintenance ladders, overhang AO
+ *        shadow, machicolation corbels, and angled volumetric wall searchlights
  *      - Glowing hexagonal Aegis Wall Immunity barrier & stack badge
- *      - Beveled concrete/titanium parapet with cleanly recessed Wall HP Bar telemetry bezel,
- *        central firing embrasure, weathered hazard chevrons, dynamic battle-damage cracks &
- *        muzzle-flash bounce
- *      - High-altitude `getMetalDeckTexture` brushed-titanium command deck with wet weapon-glow
- *        sheen, flanking defense hardpoint bays, Commander Firing Pad (`anchorY = 592`), and
- *        foreground flanking rampart wing-bastions (`x < 34`, `x > 326`) with guardrails,
- *        sandbags/ammo cases, braided power cables & pulsing warning strobes
+ *      - Clean beveled concrete/titanium parapet (`sy = 546..564`) with central firing embrasure,
+ *        weathered hazard chevrons, dynamic battle-damage cracks & muzzle-flash bounce (Wall HP bar
+ *        relocated cleanly below Hero's feet at `y = 626`)
+ *      - Brushed-titanium command deck (`sy = 564..640`) with wet weapon-glow sheen, flanking defense
+ *        hardpoint bays (`y = 600`), Commander Firing Pad (`cy = 600`, `deckHeroY = 604`), and
+ *        foreground flanking rampart wing-bastions with guardrails, sandbags/ammo cases & strobes
  *
  * Simulation state is strictly read-only. Safe minimal-ctx & mock-ctx fallbacks preserved.
  */
@@ -33543,15 +44664,15 @@ const drawWetStreak = __ff_m2["drawWetStreak"];
 
 
 
-const W = CAMERA_3D.width;               // 360
-const H = CAMERA_3D.height;              // 640
-const VANISH_X = CAMERA_3D.vanishX;      // 180
-const HORIZON_Y = CAMERA_3D.horizonY;    // 112
-const FIELD_TOP_Y = CAMERA_3D.fieldTopY; // 118
-const FENCE_BASE_Y = CAMERA_3D.fenceBaseY;       // 478
-const PARAPET_TOP_Y = CAMERA_3D.parapetTopY;     // 504
-const PARAPET_BOT_Y = CAMERA_3D.parapetBottomY;  // 534
-const DECK_HERO_Y = CAMERA_3D.deckHeroY;         // 574
+const W = CAMERA_3D.width;                       // 360
+const H = CAMERA_3D.height;                      // 640
+const VANISH_X = CAMERA_3D.vanishX;              // 180
+const HORIZON_Y = CAMERA_3D.horizonY;            // 96
+const FIELD_TOP_Y = CAMERA_3D.fieldTopY;         // 102
+const FENCE_BASE_Y = CAMERA_3D.fenceBaseY;       // 530
+const PARAPET_TOP_Y = CAMERA_3D.parapetTopY;     // 546
+const PARAPET_BOT_Y = CAMERA_3D.parapetBottomY;  // 564
+const DECK_HERO_Y = CAMERA_3D.deckHeroY;         // 604
 
 // =========================================================================
 // DETERMINISTIC SEEDED PRNG (ZERO Math.random JITTER)
@@ -33770,10 +44891,10 @@ const STARS = Object.freeze([
 ]);
 
 const SKYLINE_HOLO_ADS = Object.freeze([
-  { x: 44,  y: 42, w: 11, h: 34, side: -1, idx: 0 },
-  { x: 84,  y: 56, w: 13, h: 25, side: -1, idx: 1 },
-  { x: 263, y: 52, w: 12, h: 29, side: 1,  idx: 2 },
-  { x: 305, y: 38, w: 11, h: 36, side: 1,  idx: 3 },
+  { x: 44,  y: 34, w: 11, h: 32, side: -1, idx: 0 },
+  { x: 84,  y: 46, w: 13, h: 24, side: -1, idx: 1 },
+  { x: 263, y: 42, w: 12, h: 28, side: 1,  idx: 2 },
+  { x: 305, y: 30, w: 11, h: 34, side: 1,  idx: 3 },
 ]);
 
 // =========================================================================
@@ -33906,7 +45027,7 @@ const STATIC_CACHE = new Map();
 const MAX_CACHE_ENTRIES = 3;
 const RAMPART_CACHE = new Map();
 const MAX_RAMPART_CACHE = 4;
-const RAMPART_CACHE_TOP = 472;
+const RAMPART_CACHE_TOP = FENCE_BASE_Y - 10; // 520 — covers compressed wall, buttresses & command deck
 const CACHE_SCALE = 2; // 2× Retina crisp offscreen cache
 
 function createOffscreenSurface(width, height) {
@@ -34547,7 +45668,7 @@ function drawStaticHorizonSkyline(ctx, lighting, profile, hasBoss) {
   // =========================================================================
   if (kind === 'harbor_cranes') {
     ctx.fillStyle = nearFill;
-    ctx.fillRect(0, 94, W, baseY - 94);
+    ctx.fillRect(0, HORIZON_Y - 12, W, baseY - (HORIZON_Y - 12));
     for (const [cx, dir] of [[40, 1], [114, 1], [246, -1], [316, -1]]) {
       // Steel lattice gantry legs
       ctx.fillStyle = nearFill;
@@ -34717,7 +45838,7 @@ function drawStaticHorizonSkyline(ctx, lighting, profile, hasBoss) {
   // Distant center megacity spires receding behind the vanishing road entrance
   for (let x = 116; x < 244; x += 13) {
     const distFromCenter = Math.abs(x + 6 - VANISH_X);
-    const topY = 72 + Math.floor(rng() * 20) - (distFromCenter > 26 ? 9 : 0);
+    const topY = (baseY - 40) + Math.floor(rng() * 18) - (distFromCenter > 26 ? 9 : 0);
     drawMegaTower(ctx, x, 11, topY, baseY, lighting, rng, {
       frontFill: lerpColor(midFill, lighting.fogColor, 0.38),
       sideFill: lerpColor(midSide, lighting.fogColor, 0.34),
@@ -34729,11 +45850,12 @@ function drawStaticHorizonSkyline(ctx, lighting, profile, hasBoss) {
   }
 
   // Atmospheric veil 2 separating Mid Tier 2 from Near-Horizon Tier 3
-  const mist2 = ctx.createLinearGradient(0, 74, 0, baseY + 4);
+  const mist2Top = HORIZON_Y - 26;
+  const mist2 = ctx.createLinearGradient(0, mist2Top, 0, baseY + 4);
   mist2.addColorStop(0, rgba(lighting.fogColor, 0));
   mist2.addColorStop(1, rgba(lighting.fogColor, 0.36));
   ctx.fillStyle = mist2;
-  ctx.fillRect(0, 74, W, baseY + 4 - 74);
+  ctx.fillRect(0, mist2Top, W, baseY + 4 - mist2Top);
 
   // =========================================================================
   // TIER 3: NEAR-HORIZON HOLO-ADS, INDUSTRIAL CRANES & MONORAIL OVERPASS
@@ -36940,23 +48062,44 @@ function drawBackdropWeather(ctx, lighting, profile, time, reduced, hasBoss) {
 // =========================================================================
 // ELEVATED RAMPART FOREGROUND (PBR CONCRETE WALL, BUTTRESSES, WING-BASTIONS)
 // =========================================================================
-function drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced) {
-  // Street-level reinforced steel & plasma/electric perimeter fence at sy = 466..482
+function drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced, fireMoatActive = false) {
+  // Street-level reinforced steel & plasma/electric perimeter fence at sy = 520..534
   // Drawn AFTER ground enemies so feet/boots tuck realistically behind street barricade!
-  const baseY = FENCE_BASE_Y; // 478
-  const railTopY = baseY - 12; // 466
+  const baseY = FENCE_BASE_Y; // 530
+  const railTopY = baseY - 10; // 520
   const critical = ratio <= 0.35;
   const damaged = ratio <= 0.65;
   const hasElecFence = wallSkills.has('electric_fence');
+  const hasFireMoat = fireMoatActive || wallSkills.has('fire_moat');
 
   ctx.save();
   // Deep street-trench contact shadow beneath perimeter barricade
-  const baseSh = ctx.createLinearGradient(0, baseY - 6, 0, baseY + 6);
+  const baseSh = ctx.createLinearGradient(0, baseY - 5, 0, baseY + 5);
   baseSh.addColorStop(0, 'rgba(0, 0, 0, 0)');
   baseSh.addColorStop(0.55, 'rgba(2, 4, 8, 0.68)');
   baseSh.addColorStop(1, 'rgba(2, 4, 8, 0.88)');
   ctx.fillStyle = baseSh;
-  ctx.fillRect(0, baseY - 6, W, 12);
+  ctx.fillRect(0, baseY - 5, W, 10);
+
+  // Integrated Fire Moat trench grate & molten thermal nozzles along fence base (`sy = 526..534`)
+  if (hasFireMoat) {
+    const moatFlick = reduced ? 0.85 : (0.72 + 0.28 * Math.sin(time * 13.5));
+    const moatG = ctx.createLinearGradient(0, baseY - 10, 0, baseY + 4);
+    moatG.addColorStop(0.0, 'rgba(255, 92, 24, 0)');
+    moatG.addColorStop(0.55, `rgba(255, 98, 28, ${(0.34 * moatFlick).toFixed(3)})`);
+    moatG.addColorStop(1.0, `rgba(255, 196, 68, ${(0.48 * moatFlick).toFixed(3)})`);
+    ctx.fillStyle = moatG;
+    ctx.fillRect(0, baseY - 10, W, 14);
+
+    // Scorched thermal trench grate slots & glowing igniter vents
+    ctx.fillStyle = '#180c09';
+    ctx.fillRect(8, baseY - 2.5, W - 16, 4.5);
+    ctx.fillStyle = `rgba(255, 134, 36, ${(0.82 * moatFlick).toFixed(3)})`;
+    for (let nx = 18; nx < W - 18; nx += 24) {
+      ctx.fillRect(nx, baseY - 1.5, 12, 2.2);
+      drawGlowSprite(ctx, nx + 6, baseY - 2.5, 10, '#ff6a20', 0.36 * moatFlick, 'lighter');
+    }
+  }
 
   // Glowing horizontal plasma / high-voltage laser-wire strands between stanchions
   const wireCol = hasElecFence
@@ -36964,14 +48107,14 @@ function drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced
     : critical ? '#ff4c36' : lighting.neonPrimary;
   const flicker = reduced ? 0.85 : (critical ? (0.35 + 0.65 * Math.abs(Math.sin(time * 18))) : (0.76 + 0.24 * Math.sin(time * 6)));
 
-  for (const wy of [railTopY + 2, railTopY + 7]) {
+  for (const wy of [railTopY + 1.8, railTopY + 6.0]) {
     ctx.strokeStyle = rgba(wireCol, 0.34 * flicker);
-    ctx.lineWidth = hasElecFence ? 5.2 : 3.6;
+    ctx.lineWidth = hasElecFence ? 4.8 : 3.4;
     ctx.beginPath();
     ctx.moveTo(0, wy);
     if (hasElecFence && !reduced) {
       for (let x = 16; x <= W; x += 16) {
-        ctx.lineTo(x, wy + Math.sin(time * 30 + x * 0.4) * 1.9);
+        ctx.lineTo(x, wy + Math.sin(time * 30 + x * 0.4) * 1.7);
       }
     } else {
       ctx.lineTo(W, wy);
@@ -36979,7 +48122,7 @@ function drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced
     ctx.stroke();
 
     ctx.strokeStyle = rgba(hasElecFence ? '#fff4b0' : '#e8fcff', 0.88 * flicker);
-    ctx.lineWidth = hasElecFence ? 1.3 : 0.95;
+    ctx.lineWidth = hasElecFence ? 1.25 : 0.9;
     ctx.stroke();
   }
 
@@ -36991,10 +48134,10 @@ function drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced
     pg.addColorStop(1, '#10161e');
     ctx.fillStyle = pg;
     ctx.beginPath();
-    ctx.moveTo(px - 3.4, railTopY - 2);
-    ctx.lineTo(px + 3.4, railTopY - 2);
-    ctx.lineTo(px + 5.0, baseY + 2);
-    ctx.lineTo(px - 5.0, baseY + 2);
+    ctx.moveTo(px - 3.2, railTopY - 1.5);
+    ctx.lineTo(px + 3.2, railTopY - 1.5);
+    ctx.lineTo(px + 4.8, baseY + 2);
+    ctx.lineTo(px - 4.8, baseY + 2);
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = '#080c12';
@@ -37002,28 +48145,28 @@ function drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced
     ctx.stroke();
 
     const emitterCol = hasElecFence ? '#8ef6ff' : (critical ? '#ff4a36' : lighting.neonPrimary);
-    drawGlowSprite(ctx, px, railTopY - 1.5, hasElecFence ? 6.5 : 4.8, emitterCol, 0.72 * flicker, 'lighter');
+    drawGlowSprite(ctx, px, railTopY - 1.2, hasElecFence ? 6.2 : 4.5, emitterCol, 0.72 * flicker, 'lighter');
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(px, railTopY - 1.5, 1.2, 0, Math.PI * 2);
+    ctx.arc(px, railTopY - 1.2, 1.15, 0, Math.PI * 2);
     ctx.fill();
   }
 
   // Low armored street blast-curb skirt at trench foot
-  const skirtG = ctx.createLinearGradient(0, baseY - 2, 0, baseY + 5);
-  skirtG.addColorStop(0, critical ? '#6a4840' : '#4a5c6c');
+  const skirtG = ctx.createLinearGradient(0, baseY - 1.5, 0, baseY + 4.5);
+  skirtG.addColorStop(0, hasFireMoat ? '#6c3824' : critical ? '#6a4840' : '#4a5c6c');
   skirtG.addColorStop(1, '#10161e');
   ctx.fillStyle = skirtG;
-  ctx.fillRect(0, baseY - 2, W, 7);
-  ctx.fillStyle = rgba(damaged ? '#ff8a4c' : lighting.rimColor, 0.44);
-  ctx.fillRect(0, baseY - 2, W, 1.1);
+  ctx.fillRect(0, baseY - 1.5, W, 6);
+  ctx.fillStyle = rgba(hasFireMoat ? '#ff8a3c' : damaged ? '#ff8a4c' : lighting.rimColor, 0.46);
+  ctx.fillRect(0, baseY - 1.5, W, 1.1);
   ctx.restore();
 }
 
 /**
- * Renders the STATIC brutalist concrete fortress cliff face, tapering downward
- * armored buttresses, beveled parapet with recessed Wall HP bezel, brushed
- * titanium gunmetal command deck, and foreground flanking rampart wing-bastions!
+ * Renders the STATIC compressed brutalist concrete fortress cliff face, tapering
+ * downward armored buttresses, clean beveled parapet (Wall HP bar moved below Hero!),
+ * brushed titanium gunmetal command deck, and foreground flanking rampart wing-bastions!
  * Baked into a 2× Retina offscreen cache per (biome, damageTier, armor, boss).
  */
 function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss) {
@@ -37034,11 +48177,11 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
   const damaged = damageTier >= 1;
 
   // -------------------------------------------------------------------------
-  // A. STEEP BRUTALIST FORTRESS CLIFF WALL & DEEP PERSPECTIVE BUTTRESSES (sy = 474..506)
+  // A. COMPRESSED BRUTALIST FORTRESS CLIFF WALL & BUTTRESSES (sy = 528..548)
   // -------------------------------------------------------------------------
-  const wallTopY = FENCE_BASE_Y - 2; // 476 (deep trench foot far below)
-  const wallBotY = PARAPET_TOP_Y + 2; // 506 (under overhanging high parapet)
-  const wallH = wallBotY - wallTopY;
+  const wallTopY = FENCE_BASE_Y - 2; // 528 (street trench foot)
+  const wallBotY = PARAPET_TOP_Y + 2; // 548 (under overhanging parapet)
+  const wallH = wallBotY - wallTopY; // 20px
 
   ctx.save();
   // Base recessed brutalist wall vertical drop gradient
@@ -37068,64 +48211,61 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
     fillTextureTiled(ctx, concreteTex, 0, wallTopY, W, wallH, 0.44, 0.72, 0.72, 'overlay', 8, 12);
   }
 
-  // Deep dark ambient occlusion shadow recessed down in the street trench foot (sy = 476..483)
-  const trenchAO = ctx.createLinearGradient(0, wallTopY, 0, wallTopY + 9);
+  // Deep dark ambient occlusion shadow recessed down in the street trench foot
+  const trenchAO = ctx.createLinearGradient(0, wallTopY, 0, wallTopY + 7);
   trenchAO.addColorStop(0, 'rgba(3, 5, 10, 0.76)');
   trenchAO.addColorStop(1, 'rgba(3, 5, 10, 0)');
   ctx.fillStyle = trenchAO;
-  ctx.fillRect(0, wallTopY, W, 9);
+  ctx.fillRect(0, wallTopY, W, 7);
 
-  // Recessed armored wall bays, concrete expansion seams & tiny maintenance ladder rungs (height scale cue!)
+  // Recessed armored wall bays & concrete expansion seams
   for (let x = 0; x < W; x += 28) {
     ctx.fillStyle = 'rgba(4, 7, 12, 0.60)';
     ctx.fillRect(x, wallTopY, 1.6, wallH);
     ctx.fillStyle = 'rgba(186, 220, 246, 0.10)';
     ctx.fillRect(x + 1.8, wallTopY, 0.9, wallH);
   }
-  // Tiny industrial inspection ladders descending the shadowed bays at x = 108 and x = 252
+  // Compact industrial inspection ladders descending the shadowed bays at x = 106 and x = 250
   for (const lx of [106, 250]) {
     ctx.fillStyle = 'rgba(8, 12, 18, 0.75)';
-    ctx.fillRect(lx, wallTopY + 2, 1.0, wallH - 4);
-    ctx.fillRect(lx + 4.5, wallTopY + 2, 1.0, wallH - 4);
+    ctx.fillRect(lx, wallTopY + 1.5, 1.0, wallH - 3);
+    ctx.fillRect(lx + 4.5, wallTopY + 1.5, 1.0, wallH - 3);
     ctx.fillStyle = 'rgba(140, 174, 200, 0.26)';
-    for (let ry = wallTopY + 4; ry < wallBotY - 4; ry += 3.6) {
+    for (let ry = wallTopY + 3.5; ry < wallBotY - 3; ry += 3.2) {
       ctx.fillRect(lx + 0.8, ry, 3.8, 0.8);
     }
   }
-  // Recessed drainage sluice grates along deep wall face
+  // Recessed drainage sluice grates along compressed wall face
   for (const vx of [46, 176, 308]) {
     ctx.fillStyle = '#070b11';
-    ctx.fillRect(vx, wallTopY + 10, 8, 5);
+    ctx.fillRect(vx, wallTopY + 6, 8, 4.2);
     ctx.fillStyle = 'rgba(150, 186, 212, 0.18)';
-    ctx.fillRect(vx, wallTopY + 15, 8, 0.9);
+    ctx.fillRect(vx, wallTopY + 10.2, 8, 0.8);
   }
 
-  // 6 MASSIVE PERSPECTIVE ARMORED BUTTRESS PILLARS plunging sharply downward into the street trench!
-  // Wider at high parapet overhang (wallBotY = 506, closer to viewer), sharply narrower at street trench
-  // (wallTopY = 472, far below) — creates unmistakable 40-foot fortress vertical elevation!
+  // 6 MASSIVE PERSPECTIVE ARMORED BUTTRESS PILLARS plunging downward into street trench!
   const buttresses = [
-    { x: 18,  wTop: 11, wBot: 22, pod: false },
-    { x: 76,  wTop: 15, wBot: 28, pod: true },
-    { x: 134, wTop: 10, wBot: 19, pod: false },
-    { x: 226, wTop: 10, wBot: 19, pod: false },
-    { x: 284, wTop: 15, wBot: 28, pod: true },
-    { x: 342, wTop: 11, wBot: 22, pod: false },
+    { x: 18,  wTop: 11, wBot: 20, pod: false },
+    { x: 76,  wTop: 14, wBot: 25, pod: true },
+    { x: 134, wTop: 10, wBot: 17, pod: false },
+    { x: 226, wTop: 10, wBot: 17, pod: false },
+    { x: 284, wTop: 14, wBot: 25, pod: true },
+    { x: 342, wTop: 11, wBot: 20, pod: false },
   ];
   for (let i = 0; i < buttresses.length; i++) {
     const b = buttresses[i];
-    const bTopY = FENCE_BASE_Y - 6; // plunges right down to sy = 472 behind perimeter rail
-    const bBotY = PARAPET_TOP_Y + 2; // meets overhanging parapet lip at sy = 506
+    const bTopY = FENCE_BASE_Y - 5; // sy = 525 behind perimeter rail
+    const bBotY = PARAPET_TOP_Y + 2; // sy = 548 under overhanging parapet lip
     const dir = b.x < VANISH_X ? -1 : 1;
-    // Perspective horizontal splay away from center vanishX as buttress rises toward camera
-    const topX = b.x - dir * 3.0;
-    const botX = b.x + dir * 2.5;
+    const topX = b.x - dir * 2.4;
+    const botX = b.x + dir * 2.0;
 
     // Deep cast flank shadow on shadowed concrete bay beside buttress
     ctx.fillStyle = 'rgba(2, 4, 8, 0.62)';
     drawPerspectiveQuad(
       ctx,
-      topX - b.wTop * 0.56, bTopY + 3,
-      topX + b.wTop * 0.56, bTopY + 3,
+      topX - b.wTop * 0.56, bTopY + 2,
+      topX + b.wTop * 0.56, bTopY + 2,
       botX + b.wBot * 0.64, bBotY,
       botX - b.wBot * 0.64, bBotY
     );
@@ -37152,9 +48292,9 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
     }
     ctx.restore();
 
-    // Crisp vertical buttress edge bevels catching top neon/sky rim light
+    // Crisp vertical buttress edge bevels
     ctx.strokeStyle = '#070b10';
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = 1.05;
     drawPerspectiveQuad(
       ctx,
       topX - b.wTop * 0.5, bTopY,
@@ -37164,159 +48304,155 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
     );
     ctx.stroke();
 
-    // Highlight spine running vertically down buttress ridge (reinforces plunging verticality!)
+    // Highlight spine running vertically down buttress ridge
     ctx.strokeStyle = rgba(critical ? '#d08874' : lighting.rimColor, 0.34);
-    ctx.lineWidth = 1.0;
+    ctx.lineWidth = 0.95;
     ctx.beginPath();
     ctx.moveTo(topX - dir * b.wTop * 0.22, bTopY + 1);
     ctx.lineTo(botX - dir * b.wBot * 0.22, bBotY - 1);
     ctx.stroke();
 
-    // Armored horizontal tie-straps across buttress shaft
+    // Armored horizontal tie-strap across buttress shaft
     ctx.fillStyle = 'rgba(10, 15, 22, 0.68)';
     const midY = (bTopY + bBotY) * 0.5;
     const midW = (b.wTop + b.wBot) * 0.5;
     const midX = (topX + botX) * 0.5;
-    ctx.fillRect(midX - midW * 0.48, midY - 1, midW * 0.96, 2.2);
+    ctx.fillRect(midX - midW * 0.48, midY - 0.9, midW * 0.96, 1.9);
 
     // Searchlight armored emitter housing pod on main buttresses (x = 76 & 284)
     if (b.pod) {
-      rRect(ctx, midX - 6.5, bTopY + 4, 13, 8, 2);
+      rRect(ctx, midX - 6.0, bTopY + 2.5, 12, 6.5, 1.8);
       ctx.fillStyle = '#18222c';
       ctx.fill();
       ctx.strokeStyle = '#090d12';
-      ctx.lineWidth = 1.0;
+      ctx.lineWidth = 0.95;
       ctx.stroke();
     }
   }
 
-  // HEAVY AMBIENT OCCLUSION OVERHANG SHADOW directly beneath the projecting high rampart parapet!
-  const overhangShadow = ctx.createLinearGradient(0, PARAPET_TOP_Y - 16, 0, PARAPET_TOP_Y + 3);
+  // HEAVY AMBIENT OCCLUSION OVERHANG SHADOW directly beneath the projecting parapet!
+  const overhangShadow = ctx.createLinearGradient(0, PARAPET_TOP_Y - 11, 0, PARAPET_TOP_Y + 2);
   overhangShadow.addColorStop(0.00, 'rgba(2, 4, 8, 0)');
-  overhangShadow.addColorStop(0.40, 'rgba(2, 4, 8, 0.64)');
-  overhangShadow.addColorStop(0.78, 'rgba(2, 4, 8, 0.88)');
+  overhangShadow.addColorStop(0.45, 'rgba(2, 4, 8, 0.64)');
+  overhangShadow.addColorStop(0.80, 'rgba(2, 4, 8, 0.88)');
   overhangShadow.addColorStop(1.00, 'rgba(2, 4, 8, 0.98)');
   ctx.fillStyle = overhangShadow;
-  ctx.fillRect(0, PARAPET_TOP_Y - 16, W, 19);
+  ctx.fillRect(0, PARAPET_TOP_Y - 11, W, 13);
 
-  // Heavy cantilevered machicolation corbel brackets supporting the high overhanging battlement lip!
+  // Cantilevered machicolation corbel brackets supporting the overhanging battlement lip!
   for (let mx = 34; mx < W; mx += 44) {
     ctx.fillStyle = '#0b1017';
     ctx.beginPath();
-    ctx.moveTo(mx - 6.5, PARAPET_TOP_Y + 1);
-    ctx.lineTo(mx + 6.5, PARAPET_TOP_Y + 1);
-    ctx.lineTo(mx + 3.8, PARAPET_TOP_Y - 11);
-    ctx.lineTo(mx - 3.8, PARAPET_TOP_Y - 11);
+    ctx.moveTo(mx - 6.0, PARAPET_TOP_Y + 1);
+    ctx.lineTo(mx + 6.0, PARAPET_TOP_Y + 1);
+    ctx.lineTo(mx + 3.6, PARAPET_TOP_Y - 7.5);
+    ctx.lineTo(mx - 3.6, PARAPET_TOP_Y - 7.5);
     ctx.closePath();
     ctx.fill();
     ctx.fillStyle = '#2c3946';
-    ctx.fillRect(mx - 3.2, PARAPET_TOP_Y - 10, 6.4, 2.0);
+    ctx.fillRect(mx - 3.0, PARAPET_TOP_Y - 6.8, 6.0, 1.6);
     ctx.fillStyle = rgba(lighting.rimColor, 0.30);
-    ctx.fillRect(mx - 3.0, PARAPET_TOP_Y - 10, 6.0, 0.9);
+    ctx.fillRect(mx - 2.8, PARAPET_TOP_Y - 6.8, 5.6, 0.8);
   }
   ctx.restore();
 
   // -------------------------------------------------------------------------
-  // B. HIGH ELEVATED POURED-CONCRETE & TITANIUM PARAPET (sy = 498..535)
+  // B. COMPRESSED POURED-CONCRETE & TITANIUM PARAPET (sy = 546..564)
+  //    Clean architectural lip behind Hero's upper torso (Wall HP bar now below Hero!)
   // -------------------------------------------------------------------------
-  const topY = PARAPET_TOP_Y; // 504
-  const botY = PARAPET_BOT_Y; // 534
+  const topY = PARAPET_TOP_Y; // 546
+  const botY = PARAPET_BOT_Y; // 564
 
   ctx.save();
-  // 1. Main 3D Beveled Brutalist Concrete & Titanium Parapet Cap (sy = 504..521)
-  const topSlabG = ctx.createLinearGradient(0, topY, 0, topY + 18);
+  // 1. Main 3D Beveled Brutalist Concrete & Titanium Parapet Cap (sy = 546..556)
+  const capH = 10;
+  const topSlabG = ctx.createLinearGradient(0, topY, 0, topY + capH);
   if (critical) {
     topSlabG.addColorStop(0.00, '#8e6a60');
-    topSlabG.addColorStop(0.28, '#58403c');
+    topSlabG.addColorStop(0.32, '#58403c');
     topSlabG.addColorStop(1.00, '#2e201e');
   } else if (damaged) {
     topSlabG.addColorStop(0.00, '#96a6b2');
-    topSlabG.addColorStop(0.28, '#5c6c7a');
+    topSlabG.addColorStop(0.32, '#5c6c7a');
     topSlabG.addColorStop(1.00, '#303c46');
   } else {
     topSlabG.addColorStop(0.00, hasArmor ? '#c8dae6' : '#aebfce');
-    topSlabG.addColorStop(0.26, hasArmor ? '#7890a4' : '#667a8a');
+    topSlabG.addColorStop(0.30, hasArmor ? '#7890a4' : '#667a8a');
     topSlabG.addColorStop(1.00, '#303e4c');
   }
   ctx.fillStyle = topSlabG;
-  ctx.fillRect(0, topY, W, 18);
+  ctx.fillRect(0, topY, W, capH);
 
   // Apply rain-slicked concrete texture across the parapet cap!
   if (concreteTex) {
-    fillTextureTiled(ctx, concreteTex, 0, topY, W, 18, 0.30, 0.65, 0.65, 'source-over', 16, 4);
-    fillTextureTiled(ctx, concreteTex, 0, topY, W, 18, 0.42, 0.65, 0.65, 'overlay', 16, 4);
+    fillTextureTiled(ctx, concreteTex, 0, topY, W, capH, 0.30, 0.65, 0.65, 'source-over', 16, 4);
+    fillTextureTiled(ctx, concreteTex, 0, topY, W, capH, 0.42, 0.65, 0.65, 'overlay', 16, 4);
   }
 
-  // Crisp sky-lit wet rim bevel along outer parapet crest (sy = 504)
+  // Crisp sky-lit wet rim bevel along outer parapet crest (sy = 546)
   ctx.fillStyle = critical ? '#d49a8a' : lerpColor('#eaf6ff', lighting.keyLight, 0.24);
-  ctx.fillRect(0, topY, W, hasArmor ? 2.6 : 2.0);
+  ctx.fillRect(0, topY, W, hasArmor ? 2.2 : 1.8);
 
-  // Raised Armored Concrete Battlement Merlon Shoulders flanking the Wall HP bar & central embrasure!
-  // Kept strictly at y = 497..506 so the Wall HP bar slot (`x = 22..338, y = 509..515`) stays 100% clean!
+  // Flush armored expansion joints & bolted titanium cap plates across the clean parapet
+  for (let px = 36; px < W - 20; px += 48) {
+    ctx.fillStyle = 'rgba(8, 12, 18, 0.55)';
+    ctx.fillRect(px, topY + 2, 1.4, capH - 2);
+    ctx.fillStyle = 'rgba(204, 232, 250, 0.16)';
+    ctx.fillRect(px + 1.5, topY + 2, 0.8, capH - 2);
+  }
+
+  // Raised Armored Concrete Battlement Merlon Shoulders flanking the central embrasure!
   const merlons = [
     [0, 34], [46, 68], [246, 68], [326, 34],
   ];
   for (let i = 0; i < merlons.length; i++) {
     const [mx, mw] = merlons[i];
     ctx.save();
-    rRect(ctx, mx + 0.5, topY - 6, mw - 1, 11.5, 2.2);
-    const mg = ctx.createLinearGradient(mx, topY - 6, mx, topY + 6);
+    rRect(ctx, mx + 0.5, topY - 4.5, mw - 1, 8.8, 2.0);
+    const mg = ctx.createLinearGradient(mx, topY - 4.5, mx, topY + 4.3);
     mg.addColorStop(0.00, critical ? '#9e7a70' : (hasArmor ? '#d4e6f2' : '#b8cad6'));
     mg.addColorStop(0.45, critical ? '#5e4540' : '#667b8c');
     mg.addColorStop(1.00, '#24303a');
     ctx.fillStyle = mg;
     ctx.fill();
     if (concreteTex && safeClip(ctx)) {
-      fillTextureTiled(ctx, concreteTex, mx, topY - 6, mw, 12, 0.36, 0.55, 0.55, 'overlay', i * 23, 0);
+      fillTextureTiled(ctx, concreteTex, mx, topY - 4.5, mw, 9, 0.36, 0.55, 0.55, 'overlay', i * 23, 0);
     }
     ctx.restore();
 
-    rRect(ctx, mx + 0.5, topY - 6, mw - 1, 11.5, 2.2);
+    rRect(ctx, mx + 0.5, topY - 4.5, mw - 1, 8.8, 2.0);
     ctx.strokeStyle = '#0b1117';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.1;
     ctx.stroke();
 
     // Recessed glowing Cyberpunk tactical strip embedded on merlon crest
     const ledCol = critical ? '#ff4636' : lighting.neonPrimary;
-    ctx.fillStyle = rgba(ledCol, 0.84);
-    ctx.fillRect(mx + 6, topY - 3.6, Math.max(8, mw - 12), 1.7);
+    ctx.fillStyle = rgba(ledCol, 0.82);
+    ctx.fillRect(mx + 6, topY - 2.6, Math.max(8, mw - 12), 1.4);
     // Steel corner bolts
     ctx.fillStyle = '#151f27';
-    ctx.fillRect(mx + 3, topY + 1.5, 2.0, 2.0);
-    ctx.fillRect(mx + mw - 5, topY + 1.5, 2.0, 2.0);
+    ctx.fillRect(mx + 3, topY + 1.0, 1.8, 1.8);
+    ctx.fillRect(mx + mw - 4.8, topY + 1.0, 1.8, 1.8);
   }
 
-  // Central Hero Firing Embrasure Notch (x = 122..238) framing the line of fire
+  // Central Hero Firing Embrasure Notch (x = 122..238) framing Hero's silhouette & line of fire
   ctx.fillStyle = '#18222c';
-  ctx.fillRect(122, topY - 1, 116, 7);
+  ctx.fillRect(122, topY - 0.8, 116, 6.2);
   ctx.strokeStyle = rgba(lighting.keyLight, 0.68);
-  ctx.lineWidth = 1.2;
+  ctx.lineWidth = 1.1;
   ctx.beginPath();
   ctx.moveTo(124, topY + 0.5);
   ctx.lineTo(236, topY + 0.5);
   ctx.stroke();
-  ctx.fillStyle = rgba(lighting.neonPrimary, 0.72);
+  ctx.fillStyle = rgba(lighting.neonPrimary, 0.70);
   for (let tx = 132; tx <= 228; tx += 12) {
-    const tall = tx === 180 ? 3.8 : 2.0;
-    ctx.fillRect(tx - 0.6, topY + 1.5, 1.2, tall);
+    const tall = tx === 180 ? 3.2 : 1.8;
+    ctx.fillRect(tx - 0.5, topY + 1.4, 1.1, tall);
   }
 
-  // CLEANLY RECESSED LOW-PROFILE ENERGY STRIP CHANNEL FOR PARAPET WALL TELEMETRY
-  // Matches `renderer.js` `drawFence` sleek thin energy strip (`x = 24..336, y = 509.2, barH = 2.6`)
-  rRect(ctx, 20, topY + 3.4, W - 40, 6.2, 2.0);
-  ctx.fillStyle = '#0a1018';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(130, 178, 206, 0.30)';
-  ctx.lineWidth = 0.85;
-  ctx.stroke();
-  // Micro mounting rivets flanking the recessed energy strip
-  ctx.fillStyle = '#5c7284';
-  ctx.fillRect(21.4, topY + 5.7, 1.4, 1.4);
-  ctx.fillRect(W - 22.8, topY + 5.7, 1.4, 1.4);
-
-  // 2. Weathered Tactical Caution Chevron Trim Strip (sy = 515.5..520.8 — cleanly above Hero crown at sy ≈ 525.4!)
-  const bandY = topY + 11.5;
-  const bandH = 5.3;
+  // 2. Weathered Tactical Caution Chevron Trim Strip (sy = 554.5..558.3)
+  const bandY = topY + 8.5;
+  const bandH = 3.8;
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, bandY, W, bandH);
@@ -37330,38 +48466,35 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
     ctx.beginPath();
     ctx.moveTo(sx, bandY + bandH);
     ctx.lineTo(sx + 8, bandY + bandH);
-    ctx.lineTo(sx + 13, bandY);
-    ctx.lineTo(sx + 5, bandY);
+    ctx.lineTo(sx + 12, bandY);
+    ctx.lineTo(sx + 4, bandY);
     ctx.closePath();
     ctx.fill();
   }
-  // Subtle concrete/grime scuff overlay weathering the painted caution stripes
   if (concreteTex) {
     fillTextureTiled(ctx, concreteTex, 0, bandY, W, bandH, 0.36, 0.5, 0.5, 'multiply', 4, 9);
   }
   ctx.restore();
 
-  // 3. Inner Shadowed Vertical Parapet Step Down to Command Deck (sy = 526.5..535)
-  const innerG = ctx.createLinearGradient(0, bandY + bandH, 0, botY + 2);
+  // 3. Inner Shadowed Vertical Parapet Step Down to Command Deck (sy = 558.3..565)
+  const innerG = ctx.createLinearGradient(0, bandY + bandH, 0, botY + 1.5);
   innerG.addColorStop(0, '#2a3742');
   innerG.addColorStop(0.55, '#172028');
   innerG.addColorStop(1, '#090e14');
   ctx.fillStyle = innerG;
-  ctx.fillRect(0, bandY + bandH, W, botY + 2 - (bandY + bandH));
+  ctx.fillRect(0, bandY + bandH, W, botY + 1.5 - (bandY + bandH));
 
   // Inner parapet recessed neon LED strip washing onto deck step
   ctx.fillStyle = rgba(critical ? '#ff4636' : lighting.neonPrimary, 0.48);
-  ctx.fillRect(34, botY - 1.6, W - 68, 1.6);
+  ctx.fillRect(30, botY - 1.4, W - 60, 1.4);
 
-  // 4. Static Battle Damage Concrete Fractures & Spall Marks (strictly clear of Wall HP bezel y=506..518!)
+  // 4. Static Battle Damage Concrete Fractures & Spall Marks
   if (damaged) {
     const cracks = [
-      // Upper merlon concrete fractures
-      [[62, topY - 5.5], [66, topY - 2], [63, topY + 2]],
-      [[294, topY - 5.5], [290, topY - 1.8], [294, topY + 2]],
-      // Lower caution strip & inner step fractures
-      [[96, bandY + 0.5], [100, bandY + 5], [96, botY - 1]],
-      [[260, bandY + 0.5], [255, bandY + 5.5], [259, botY - 1]],
+      [[62, topY - 4.0], [66, topY - 1.2], [63, topY + 2.2]],
+      [[294, topY - 4.0], [290, topY - 1.0], [294, topY + 2.2]],
+      [[96, bandY + 0.4], [100, bandY + 3.2], [96, botY - 1]],
+      [[260, bandY + 0.4], [255, bandY + 3.4], [259, botY - 1]],
     ];
     const shown = critical ? cracks.length : 2;
     ctx.lineCap = 'round';
@@ -37372,7 +48505,7 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
       ctx.moveTo(pts[0][0], pts[0][1]);
       for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
       ctx.strokeStyle = '#090605';
-      ctx.lineWidth = critical ? 2.1 : 1.5;
+      ctx.lineWidth = critical ? 2.0 : 1.4;
       ctx.stroke();
       ctx.beginPath();
       ctx.moveTo(pts[0][0] + 0.7, pts[0][1] - 0.5);
@@ -37393,10 +48526,11 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
   ctx.restore();
 
   // -------------------------------------------------------------------------
-  // C. HIGH-ALTITUDE BRUSHED TITANIUM & DIAMOND-PLATE COMMAND DECK (sy = 534..640)
+  // C. BRUSHED TITANIUM & DIAMOND-PLATE COMMAND DECK (sy = 564..640)
   // -------------------------------------------------------------------------
   const deckTop = PARAPET_BOT_Y;
   const deckH = H - deckTop;
+  const padCenterY = DECK_HERO_Y - 4; // 600 — frames Hero boots cleanly above bottom Wall HP bar (y=626)!
 
   ctx.save();
   // Base dark wet gunmetal floor gradient
@@ -37415,39 +48549,39 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
   }
 
   // Deep shadow cast by parapet step onto front edge of deck
-  const stepSh = ctx.createLinearGradient(0, deckTop, 0, deckTop + 14);
+  const stepSh = ctx.createLinearGradient(0, deckTop, 0, deckTop + 11);
   stepSh.addColorStop(0, 'rgba(2, 4, 8, 0.72)');
   stepSh.addColorStop(1, 'rgba(2, 4, 8, 0)');
   ctx.fillStyle = stepSh;
-  ctx.fillRect(0, deckTop, W, 14);
+  ctx.fillRect(0, deckTop, W, 11);
 
   // Perspective Steel Floor Plating Seams diverging cleanly from vanishX
   ctx.strokeStyle = 'rgba(6, 10, 16, 0.58)';
-  ctx.lineWidth = 1.4;
-  for (const y of [deckTop + 20, deckTop + 44, deckTop + 72, deckTop + 98]) {
+  ctx.lineWidth = 1.3;
+  for (const y of [deckTop + 14, deckTop + 34, deckTop + 56]) {
     ctx.beginPath();
-    ctx.moveTo(28, y);
-    ctx.lineTo(W - 28, y);
+    ctx.moveTo(24, y);
+    ctx.lineTo(W - 24, y);
     ctx.stroke();
   }
   ctx.strokeStyle = 'rgba(144, 198, 228, 0.14)';
-  ctx.lineWidth = 0.85;
-  for (const y of [deckTop + 21, deckTop + 45, deckTop + 73, deckTop + 99]) {
+  ctx.lineWidth = 0.8;
+  for (const y of [deckTop + 15, deckTop + 35, deckTop + 57]) {
     ctx.beginPath();
-    ctx.moveTo(28, y);
-    ctx.lineTo(W - 28, y);
+    ctx.moveTo(24, y);
+    ctx.lineTo(W - 24, y);
     ctx.stroke();
   }
   for (const topX of [52, 116, 180, 244, 308]) {
-    const spread = (topX - VANISH_X) * 1.26;
+    const spread = (topX - VANISH_X) * 1.22;
     ctx.strokeStyle = 'rgba(6, 10, 16, 0.52)';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(topX, deckTop);
     ctx.lineTo(VANISH_X + spread, H);
     ctx.stroke();
     ctx.strokeStyle = 'rgba(144, 198, 228, 0.12)';
-    ctx.lineWidth = 0.8;
+    ctx.lineWidth = 0.75;
     ctx.beginPath();
     ctx.moveTo(topX + 1.2, deckTop);
     ctx.lineTo(VANISH_X + spread + 1.4, H);
@@ -37456,9 +48590,9 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
 
   // Subtle wet rainwater surface sheen puddles on the brushed-steel deck
   for (const [dx, dy, drx, dry, col] of [
-    [118, 562, 30, 11, lighting.neonPrimary],
-    [244, 564, 32, 11, lighting.neonSecondary],
-    [180, 622, 54, 12, lighting.puddleSky],
+    [118, deckTop + 16, 28, 9, lighting.neonPrimary],
+    [244, deckTop + 18, 30, 9, lighting.neonSecondary],
+    [180, deckTop + 48, 48, 9, lighting.puddleSky],
   ]) {
     const wg = ctx.createRadialGradient(dx, dy, 1, dx, dy, drx);
     wg.addColorStop(0, rgba(col, 0.13));
@@ -37472,47 +48606,47 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
   // Recessed tactical deck ventilation grates near front parapet step
   for (const gx of [46, 282]) {
     ctx.fillStyle = '#090e14';
-    ctx.fillRect(gx, deckTop + 8, 32, 11);
+    ctx.fillRect(gx, deckTop + 5.5, 32, 8.5);
     ctx.fillStyle = '#253340';
     for (let sx = gx + 3; sx < gx + 30; sx += 5) {
-      ctx.fillRect(sx, deckTop + 10, 2.2, 7);
+      ctx.fillRect(sx, deckTop + 7, 2.2, 5.5);
     }
     ctx.strokeStyle = 'rgba(140, 192, 222, 0.22)';
     ctx.lineWidth = 0.8;
-    ctx.strokeRect(gx, deckTop + 8, 32, 11);
+    ctx.strokeRect(gx, deckTop + 5.5, 32, 8.5);
   }
 
-  // Static Flanking Defense Hardpoint Bay housings (x = 72, 288, y = 592)
+  // Static Flanking Defense Hardpoint Bay housings (x = 72, 288, y = 600)
   for (const px of [72, 288]) {
-    const py = 592;
+    const py = padCenterY;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.54)';
-    drawEllipsePath(ctx, px, py + 7, 25, 11);
+    drawEllipsePath(ctx, px, py + 6, 23, 9.5);
     ctx.fill();
 
-    const padG = ctx.createLinearGradient(px - 20, py - 11, px + 20, py + 11);
+    const padG = ctx.createLinearGradient(px - 19, py - 9.5, px + 19, py + 9.5);
     padG.addColorStop(0, '#4c6172');
     padG.addColorStop(0.5, '#2b3946');
     padG.addColorStop(1, '#141d26');
-    rRect(ctx, px - 21, py - 11, 42, 22, 6);
+    rRect(ctx, px - 20, py - 9.5, 40, 19, 5.5);
     ctx.fillStyle = padG;
     ctx.fill();
     ctx.strokeStyle = '#090e14';
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    rRect(ctx, px - 14, py - 6.5, 28, 13, 3.5);
+    rRect(ctx, px - 13, py - 5.5, 26, 11, 3.0);
     ctx.fillStyle = '#0e151d';
     ctx.fill();
   }
 
-  // Static Recessed Central Commander Firing Pad Bevel Housing (aligned to Hero anchorY = 597!)
+  // Static Recessed Central Commander Firing Pad Bevel Housing (centered at y = 600, clears Wall HP bar at 626!)
   const cx = VANISH_X;
-  const cy = DECK_HERO_Y + 21; // 595 — frames Hero combat boots cleanly at anchorY = 597!
-  const platRx = 54;
-  const platRy = 22;
+  const cy = padCenterY;
+  const platRx = 52;
+  const platRy = 18;
 
   ctx.fillStyle = '#06090e';
-  drawEllipsePath(ctx, cx, cy + 4.5, platRx + 3, platRy + 3);
+  drawEllipsePath(ctx, cx, cy + 3.5, platRx + 2.5, platRy + 2.5);
   ctx.fill();
 
   const outerG = ctx.createLinearGradient(cx, cy - platRy, cx, cy + platRy);
@@ -37523,43 +48657,41 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
   drawEllipsePath(ctx, cx, cy, platRx, platRy);
   ctx.fill();
   ctx.strokeStyle = '#080c12';
-  ctx.lineWidth = 2.0;
+  ctx.lineWidth = 1.8;
   ctx.stroke();
 
-  const innerPadG = ctx.createRadialGradient(cx, cy - 4, 4, cx, cy, platRx - 6);
+  const innerPadG = ctx.createRadialGradient(cx, cy - 3.5, 4, cx, cy, platRx - 6);
   innerPadG.addColorStop(0, '#273645');
   innerPadG.addColorStop(1, '#101720');
   ctx.fillStyle = innerPadG;
-  drawEllipsePath(ctx, cx, cy, platRx - 8, platRy - 4.5);
+  drawEllipsePath(ctx, cx, cy, platRx - 7.5, platRy - 4.0);
   ctx.fill();
 
   // -------------------------------------------------------------------------
-  // D. FOREGROUND FLANKING RAMPART WING-BASTIONS & GUARDRAILS (`x < 34`, `x > 326`)
+  // D. FOREGROUND FLANKING RAMPART WING-BASTIONS & GUARDRAILS
   // -------------------------------------------------------------------------
-  // Frames both far edges of the high deck like a massive elevated fortress watch-balcony,
-  // cementing the Hero's high-altitude vantage point while staying 100% clear of all slots!
   for (const side of [-1, 1]) {
     const outerX = side < 0 ? 0 : W;
-    const innerTopX = side < 0 ? 17 : W - 17; // sits 100% flush beside Wall HP bezel (18..342)!
-    const innerBotX = side < 0 ? 32 : W - 32; // widens smoothly toward foreground camera!
-    const bastTopY = PARAPET_TOP_Y + 2; // 506
+    const innerTopX = side < 0 ? 15 : W - 15;
+    const innerBotX = side < 0 ? 26 : W - 26;
+    const bastTopY = PARAPET_TOP_Y + 2; // 548
     const bastBotY = H;
 
     // 1. Cast drop shadow from tall wing-bastion wall onto adjacent steel command deck
-    const shG = ctx.createLinearGradient(innerBotX, 0, innerBotX - side * 14, 0);
+    const shG = ctx.createLinearGradient(innerBotX, 0, innerBotX - side * 12, 0);
     shG.addColorStop(0, 'rgba(2, 4, 8, 0.72)');
     shG.addColorStop(1, 'rgba(2, 4, 8, 0)');
     ctx.fillStyle = shG;
     drawPerspectiveQuad(
       ctx,
-      innerTopX, bastTopY + 24,
-      innerTopX - side * 10, bastTopY + 24,
-      innerBotX - side * 14, bastBotY,
+      innerTopX, bastTopY + 16,
+      innerTopX - side * 8, bastTopY + 16,
+      innerBotX - side * 12, bastBotY,
       innerBotX, bastBotY
     );
     ctx.fill();
 
-    // 2. Massive Poured-Concrete Wing-Bastion Parapet Wall (`x = 0..32` / `328..360`)
+    // 2. Poured-Concrete Wing-Bastion Parapet Wall
     ctx.save();
     drawPerspectiveQuad(ctx, outerX, bastTopY, innerTopX, bastTopY, innerBotX, bastBotY, outerX, bastBotY);
     const wG = ctx.createLinearGradient(outerX, bastTopY, innerBotX, bastBotY);
@@ -37569,119 +48701,116 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
     ctx.fillStyle = wG;
     ctx.fill();
     if (concreteTex && safeClip(ctx)) {
-      fillTextureTiled(ctx, concreteTex, side < 0 ? 0 : W - 36, bastTopY, 36, bastBotY - bastTopY, 0.48, 0.62, 0.62, 'overlay', side < 0 ? 0 : 32, 0);
+      fillTextureTiled(ctx, concreteTex, side < 0 ? 0 : W - 32, bastTopY, 32, bastBotY - bastTopY, 0.48, 0.62, 0.62, 'overlay', side < 0 ? 0 : 32, 0);
     }
     ctx.restore();
 
     // Inner beveled concrete & titanium wing-wall lip + steel safety guardrail bar
     ctx.strokeStyle = '#080c12';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(innerTopX, bastTopY);
     ctx.lineTo(innerBotX, bastBotY);
     ctx.stroke();
 
-    // Sky-lit metallic guardrail bar mounted atop the wing-bastion edge!
-    const railTopX = innerTopX + side * 3.5;
-    const railBotX = innerBotX + side * 4.5;
+    const railTopX = innerTopX + side * 3.0;
+    const railBotX = innerBotX + side * 4.0;
     ctx.strokeStyle = '#6f879a';
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(railTopX, bastTopY + 6);
-    ctx.lineTo(railBotX, bastBotY - 6);
+    ctx.moveTo(railTopX, bastTopY + 5);
+    ctx.lineTo(railBotX, bastBotY - 12);
     ctx.stroke();
     ctx.strokeStyle = rgba(lighting.rimColor, 0.56);
-    ctx.lineWidth = 0.9;
+    ctx.lineWidth = 0.85;
     ctx.beginPath();
-    ctx.moveTo(railTopX - side * 0.8, bastTopY + 6);
-    ctx.lineTo(railBotX - side * 0.8, bastBotY - 6);
+    ctx.moveTo(railTopX - side * 0.7, bastTopY + 5);
+    ctx.lineTo(railBotX - side * 0.7, bastBotY - 12);
     ctx.stroke();
 
-    // Guardrail stanchion posts along wing-bastion
-    for (const frac of [0.16, 0.44, 0.72, 0.92]) {
+    for (const frac of [0.18, 0.50, 0.82]) {
       const sx = railTopX + (railBotX - railTopX) * frac;
-      const sy = bastTopY + 6 + (bastBotY - bastTopY - 12) * frac;
+      const sy = bastTopY + 5 + (bastBotY - bastTopY - 17) * frac;
       ctx.fillStyle = '#18222c';
-      ctx.fillRect(sx - 2.2, sy - 2.2, 4.4, 4.4);
+      ctx.fillRect(sx - 2.0, sy - 2.0, 4.0, 4.0);
       ctx.fillStyle = '#92adc0';
-      ctx.fillRect(sx - 1.0, sy - 1.0, 2.0, 2.0);
+      ctx.fillRect(sx - 0.9, sy - 0.9, 1.8, 1.8);
     }
 
     // 3. Heavy Braided Power Cables snaking out from wing-bastion junction into deck edge
     ctx.strokeStyle = '#080b10';
-    ctx.lineWidth = 3.8;
+    ctx.lineWidth = 3.4;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(innerTopX + side * 5, 554);
-    ctx.quadraticCurveTo(innerBotX - side * 12, 566, innerBotX - side * 24, 588);
+    ctx.moveTo(innerTopX + side * 4, deckTop + 12);
+    ctx.quadraticCurveTo(innerBotX - side * 10, deckTop + 22, innerBotX - side * 20, padCenterY - 2);
     ctx.stroke();
     ctx.strokeStyle = '#2c3944';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
     ctx.strokeStyle = rgba(lighting.neonPrimary, 0.34);
-    ctx.lineWidth = 0.9;
+    ctx.lineWidth = 0.85;
     ctx.beginPath();
-    ctx.moveTo(innerTopX + side * 4, 560);
-    ctx.quadraticCurveTo(innerBotX - side * 10, 574, innerBotX - side * 22, 592);
+    ctx.moveTo(innerTopX + side * 3, deckTop + 16);
+    ctx.quadraticCurveTo(innerBotX - side * 9, deckTop + 26, innerBotX - side * 18, padCenterY + 1);
     ctx.stroke();
 
-    // 4. Tactical Armored Militech Ammo Case & Creased Burlap Sandbags tucked along bastion alcove!
-    const baseCaseX = side < 0 ? 4 : W - 28;
+    // 4. Tactical Armored Militech Ammo Case & Creased Burlap Sandbags tucked above bottom Wall HP bar
+    const baseCaseX = side < 0 ? 3 : W - 24;
+    const caseY = deckTop + 22; // 586
     ctx.fillStyle = 'rgba(0, 0, 0, 0.54)';
-    ctx.fillRect(baseCaseX + 1.5, 582, 24, 15);
-    rRect(ctx, baseCaseX, 579, 24, 15, 2.2);
-    const cg = ctx.createLinearGradient(baseCaseX, 579, baseCaseX, 594);
+    ctx.fillRect(baseCaseX + 1.2, caseY + 2.5, 21, 12.5);
+    rRect(ctx, baseCaseX, caseY, 21, 12.5, 2.0);
+    const cg = ctx.createLinearGradient(baseCaseX, caseY, baseCaseX, caseY + 12.5);
     cg.addColorStop(0, '#44564b');
     cg.addColorStop(1, '#1c2621');
     ctx.fillStyle = cg;
     ctx.fill();
     ctx.strokeStyle = '#090f0c';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.fillStyle = '#687f70';
-    ctx.fillRect(baseCaseX + 2, 581, 20, 2.6);
+    ctx.fillRect(baseCaseX + 2, caseY + 1.8, 17, 2.2);
     ctx.fillStyle = lighting.keyLight;
-    ctx.fillRect(baseCaseX + 8, 586.5, 8, 2.2);
+    ctx.fillRect(baseCaseX + 6.5, caseY + 6.2, 8, 2.0);
 
-    // Sculpted creased rectangular-pillowed tactical sandbags (with stitched side seams & cloth folds)
-    const bagBaseX = side < 0 ? 3 : W - 27;
+    const bagBaseX = side < 0 ? 2 : W - 23;
     for (const [bx, by, bw, bh, shade] of [
-      [bagBaseX + 1, 616, 23, 8.5, '#3b3b34'],
-      [bagBaseX,     608, 22, 8.2, '#4b4940'],
-      [bagBaseX + (side < 0 ? 2 : 0), 600, 20, 7.6, '#58554a'],
+      [bagBaseX + 1, deckTop + 44, 20, 7.0, '#3b3b34'],
+      [bagBaseX,     deckTop + 38, 19, 6.8, '#4b4940'],
+      [bagBaseX + (side < 0 ? 1.5 : 0), deckTop + 32, 17.5, 6.4, '#58554a'],
     ]) {
       ctx.fillStyle = 'rgba(2, 4, 8, 0.56)';
-      rRect(ctx, bx + 1, by + 2.2, bw, bh, 3.6);
+      rRect(ctx, bx + 1, by + 2.0, bw, bh, 3.2);
       ctx.fill();
       const sbG = ctx.createLinearGradient(bx, by, bx, by + bh);
       sbG.addColorStop(0.0, lerpColor(shade, '#a6a08c', 0.24));
       sbG.addColorStop(0.5, shade);
       sbG.addColorStop(1.0, lerpColor(shade, '#141410', 0.48));
-      rRect(ctx, bx, by, bw, bh, 3.6);
+      rRect(ctx, bx, by, bw, bh, 3.2);
       ctx.fillStyle = sbG;
       ctx.fill();
       ctx.strokeStyle = '#141410';
-      ctx.lineWidth = 0.9;
+      ctx.lineWidth = 0.85;
       ctx.stroke();
-      // Subtle cloth sag crease & stitched end-ear seam
       ctx.strokeStyle = 'rgba(14, 14, 10, 0.45)';
-      ctx.lineWidth = 0.8;
+      ctx.lineWidth = 0.75;
       ctx.beginPath();
-      ctx.moveTo(bx + bw * 0.46, by + 1.2);
-      ctx.quadraticCurveTo(bx + bw * 0.52, by + bh * 0.55, bx + bw * 0.48, by + bh - 1.2);
+      ctx.moveTo(bx + bw * 0.46, by + 1.0);
+      ctx.quadraticCurveTo(bx + bw * 0.52, by + bh * 0.55, bx + bw * 0.48, by + bh - 1.0);
       ctx.stroke();
       ctx.fillStyle = 'rgba(220, 214, 192, 0.14)';
-      ctx.fillRect(bx + 3, by + 1.2, bw - 6, 1.2);
+      ctx.fillRect(bx + 2.5, by + 1.0, bw - 5, 1.0);
     }
 
-    // Corner Strobe Bollard Housing at (x = 12 / 348, y = 540)
-    const stX = side < 0 ? 12 : W - 12;
-    const stY = 540;
+    // Corner Strobe Bollard Housing at (x = 11 / 349, y = PARAPET_BOT_Y + 6 = 570)
+    const stX = side < 0 ? 11 : W - 11;
+    const stY = PARAPET_BOT_Y + 6;
     ctx.fillStyle = '#141d26';
-    rRect(ctx, stX - 4.5, stY - 4.5, 9, 9, 2.2);
+    rRect(ctx, stX - 4.0, stY - 4.0, 8, 8, 2.0);
     ctx.fill();
     ctx.strokeStyle = '#080c12';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.1;
     ctx.stroke();
   }
 
@@ -37862,36 +48991,36 @@ function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, m
   const deckTop = PARAPET_BOT_Y;
   const deckH = H - deckTop;
   const cx = VANISH_X;
-  const cy = DECK_HERO_Y + 21; // 595 — centered cleanly beneath Hero anchorY = 597!
-  const platRx = 54;
-  const platRy = 22;
+  const cy = DECK_HERO_Y - 4; // 600 — centered cleanly beneath Hero boots & above bottom Wall HP bar (626)!
+  const flankY = cy;
+  const platRx = 52;
+  const platRy = 18;
 
   ctx.save();
 
   // 1. Subtle Dynamic Muzzle-Flash Bounce Lighting across upper embrasure lip & wet steel deck
-  // (strictly kept off Wall energy strip y=507..514 so Hero silhouette & strip stay razor-crisp!)
   if (muzzleFlash > 0.02) {
     ctx.save();
     ctx.beginPath();
-    ctx.rect(116, topY - 10, 128, 12.5);
+    ctx.rect(116, topY - 8, 128, 10.5);
     safeClip(ctx);
     drawGlowSprite(ctx, VANISH_X, topY - 1, 44, '#ffd984', Math.min(0.24, muzzleFlash * 0.22), 'screen');
     ctx.restore();
 
-    drawGlowSprite(ctx, VANISH_X, deckTop + 28, 124, '#ffe294', Math.min(0.16, muzzleFlash * 0.15), 'screen');
+    drawGlowSprite(ctx, VANISH_X, deckTop + 20, 118, '#ffe294', Math.min(0.16, muzzleFlash * 0.15), 'screen');
 
     // Subtle specular reflection catching the sloped inner lips of left & right wing-bastions
     ctx.strokeStyle = rgba('#ffe4a0', Math.min(0.30, muzzleFlash * 0.28));
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(20.2, deckTop + 2);
-    ctx.lineTo(28.8, deckTop + deckH * 0.72);
-    ctx.moveTo(W - 20.2, deckTop + 2);
-    ctx.lineTo(W - 28.8, deckTop + deckH * 0.72);
+    ctx.moveTo(18.0, deckTop + 2);
+    ctx.lineTo(24.5, deckTop + deckH * 0.68);
+    ctx.moveTo(W - 18.0, deckTop + 2);
+    ctx.lineTo(W - 24.5, deckTop + deckH * 0.68);
     ctx.stroke();
   } else {
     // Ambient neon city wash gliding subtly across wet steel command deck (cached glow sprite!)
-    drawGlowSprite(ctx, VANISH_X, deckTop + 18, 130, lighting.neonPrimary, 0.11, 'screen');
+    drawGlowSprite(ctx, VANISH_X, deckTop + 14, 124, lighting.neonPrimary, 0.11, 'screen');
   }
 
   // 2. Dynamic Skill-Tinted Power Conduits connecting Flanking Defense Bays -> Central Firing Pad
@@ -37906,17 +49035,17 @@ function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, m
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.strokeStyle = '#080c12';
-  ctx.lineWidth = 7.6;
+  ctx.lineWidth = 6.8;
   ctx.beginPath();
-  ctx.moveTo(72, 592);
-  ctx.lineTo(126, 592);
-  ctx.lineTo(cx, cy + 2);
-  ctx.lineTo(234, 592);
-  ctx.lineTo(288, 592);
+  ctx.moveTo(72, flankY);
+  ctx.lineTo(128, flankY);
+  ctx.lineTo(cx, cy + 1.5);
+  ctx.lineTo(232, flankY);
+  ctx.lineTo(288, flankY);
   ctx.stroke();
 
   ctx.strokeStyle = '#2d3f4e';
-  ctx.lineWidth = 3.4;
+  ctx.lineWidth = 3.0;
   ctx.stroke();
 
   const conduitActive = hasFire || hasFrost || hasTech || hasCar || hasWind;
@@ -37927,69 +49056,69 @@ function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, m
     : hasWind ? '#5ceea4'
     : lighting.neonPrimary;
   ctx.strokeStyle = rgba(conduitCol, conduitActive ? conduitPulse : 0.28);
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // 3. Flanking Hardpoint Bay Optical Core LEDs (x = 72, 288, y = 592)
+  // 3. Flanking Hardpoint Bay Optical Core LEDs (x = 72, 288, y = 600)
   for (const [px, accent, lit] of [
     [72,  hasFire ? '#ff7c32' : hasCar ? '#f4c64e' : lighting.neonPrimary, hasFire || hasCar],
     [288, hasFrost ? '#78f0ff' : hasWind ? '#60e8a4' : lighting.neonSecondary, hasFrost || hasTech || hasWind],
   ]) {
-    const py = 592;
+    const py = flankY;
     const pulse = reduced ? 0.82 : 0.52 + 0.48 * Math.sin(time * 3.6 + px);
     const col = lit ? accent : lighting.neonPrimary;
-    drawGlowSprite(ctx, px, py, lit ? 14 : 9, col, (lit ? 0.42 : 0.20) * pulse, 'lighter');
+    drawGlowSprite(ctx, px, py, lit ? 13 : 8.5, col, (lit ? 0.42 : 0.20) * pulse, 'lighter');
     ctx.fillStyle = rgba(col, lit ? pulse : 0.36);
     ctx.beginPath();
-    ctx.arc(px, py, 4.4, 0, Math.PI * 2);
+    ctx.arc(px, py, 4.0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = rgba('#ffffff', lit ? 0.68 * pulse : 0.22);
-    ctx.lineWidth = 0.9;
+    ctx.lineWidth = 0.85;
     ctx.stroke();
   }
 
-  // 4. Central Commander Firing Pad Holographic Tactical Rings & Chevrons (cx = 180, cy = 590)
-  const padHalo = ctx.createRadialGradient(cx, cy, 8, cx, cy, 66);
+  // 4. Central Commander Firing Pad Holographic Tactical Rings & Chevrons (cx = 180, cy = 600)
+  const padHalo = ctx.createRadialGradient(cx, cy, 7, cx, cy, 60);
   padHalo.addColorStop(0, rgba(lighting.neonPrimary, 0.22 + muzzleFlash * 0.28));
   padHalo.addColorStop(0.55, rgba(lighting.keyLight, 0.12 + muzzleFlash * 0.16));
   padHalo.addColorStop(1, rgba(lighting.neonPrimary, 0));
   ctx.fillStyle = padHalo;
-  drawEllipsePath(ctx, cx, cy, 66, 32);
+  drawEllipsePath(ctx, cx, cy, 60, 24);
   ctx.fill();
 
   const ringPulse = reduced ? 0.78 : 0.56 + 0.34 * Math.sin(time * 2.8);
   ctx.strokeStyle = rgba(lighting.neonPrimary, ringPulse);
-  ctx.lineWidth = 1.9;
-  drawEllipsePath(ctx, cx, cy, platRx - 7.5, platRy - 4.0);
+  ctx.lineWidth = 1.8;
+  drawEllipsePath(ctx, cx, cy, platRx - 7.5, platRy - 3.6);
   ctx.stroke();
 
   ctx.strokeStyle = rgba(lighting.keyLight, ringPulse * 0.74);
-  ctx.lineWidth = 1.05;
-  drawEllipsePath(ctx, cx, cy, platRx - 16, platRy - 8.5);
+  ctx.lineWidth = 1.0;
+  drawEllipsePath(ctx, cx, cy, platRx - 15.5, platRy - 7.5);
   ctx.stroke();
 
   // Forward firing alignment chevrons pointing over parapet toward battlefield
   ctx.strokeStyle = rgba(lighting.keyLight, 0.54 + muzzleFlash * 0.38);
-  ctx.lineWidth = 1.5;
-  for (const dy of [-10, -15]) {
+  ctx.lineWidth = 1.4;
+  for (const dy of [-8.5, -13]) {
     ctx.beginPath();
-    ctx.moveTo(cx - 8, cy + dy + 3);
+    ctx.moveTo(cx - 7.5, cy + dy + 2.8);
     ctx.lineTo(cx, cy + dy);
-    ctx.lineTo(cx + 8, cy + dy + 3);
+    ctx.lineTo(cx + 7.5, cy + dy + 2.8);
     ctx.stroke();
   }
 
   // Cardinal glowing pad lock lights
   ctx.fillStyle = lighting.keyLight;
-  for (const [tx, ty] of [[cx, cy - platRy + 2.5], [cx, cy + platRy - 2.5], [cx - platRx + 5.5, cy], [cx + platRx - 5.5, cy]]) {
+  for (const [tx, ty] of [[cx, cy - platRy + 2.2], [cx, cy + platRy - 2.2], [cx - platRx + 5.2, cy], [cx + platRx - 5.2, cy]]) {
     ctx.beginPath();
-    ctx.arc(tx, ty, 1.9, 0, Math.PI * 2);
+    ctx.arc(tx, ty, 1.7, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // 5. Pulsing Wing-Bastion Tactical Warning Strobes (`x = 12`, `x = 348`, `y = 540`) + Wet Deck Glints!
-  for (const [stX, ph] of [[12, 0], [W - 12, Math.PI]]) {
-    const stY = 540;
+  // 5. Pulsing Wing-Bastion Tactical Warning Strobes (`x = 11`, `x = 349`, `y = 570`) + Wet Deck Glints!
+  for (const [stX, ph] of [[11, 0], [W - 11, Math.PI]]) {
+    const stY = PARAPET_BOT_Y + 6;
     const strobeCol = critical ? '#ff3c34' : lighting.keyLight;
     const stPulse = reduced
       ? 0.75
@@ -37997,15 +49126,15 @@ function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, m
         ? (0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(time * 8.5 + ph), 2))
         : (0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(time * 3.0 + ph), 3));
 
-    drawGlowSprite(ctx, stX, stY, 13, strobeCol, 0.68 * stPulse, 'lighter');
+    drawGlowSprite(ctx, stX, stY, 12, strobeCol, 0.68 * stPulse, 'lighter');
     ctx.fillStyle = rgba('#fff4d8', 0.92 * stPulse);
     ctx.beginPath();
-    ctx.arc(stX, stY, 2.0, 0, Math.PI * 2);
+    ctx.arc(stX, stY, 1.9, 0, Math.PI * 2);
     ctx.fill();
 
     // Subtle colored reflection glint cast onto nearby wet steel deck
-    const reflX = stX < VANISH_X ? stX + 20 : stX - 20;
-    drawGlowSprite(ctx, reflX, stY + 12, 16, strobeCol, 0.16 * stPulse, 'screen');
+    const reflX = stX < VANISH_X ? stX + 18 : stX - 18;
+    drawGlowSprite(ctx, reflX, stY + 10, 14, strobeCol, 0.16 * stPulse, 'screen');
   }
 
   // 6. Critical Parapet Damage Rising Smoke & Electrical Sparks
@@ -38013,17 +49142,17 @@ function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, m
     for (let i = 0; i < 3; i++) {
       const sx = 58 + i * 122;
       const cyc = (time * 0.85 + i * 0.34) % 1;
-      const sy = topY + 2 - cyc * 26;
+      const sy = topY + 2 - cyc * 24;
       ctx.save();
       ctx.globalAlpha = (1 - cyc) * 0.38;
       ctx.fillStyle = '#1b1515';
       ctx.beginPath();
-      ctx.arc(sx + Math.sin(time * 3.2 + i) * 5, sy, 4 + cyc * 8, 0, Math.PI * 2);
+      ctx.arc(sx + Math.sin(time * 3.2 + i) * 5, sy, 3.6 + cyc * 7.5, 0, Math.PI * 2);
       ctx.fill();
       if (cyc < 0.45) {
         ctx.globalAlpha = (0.45 - cyc) * 1.8;
         ctx.fillStyle = '#ffaa44';
-        ctx.fillRect(sx + Math.cos(time * 9 + i) * 7, sy + 6, 2, 2);
+        ctx.fillRect(sx + Math.cos(time * 9 + i) * 7, sy + 5, 2, 2);
       }
       ctx.restore();
     }
@@ -38039,10 +49168,10 @@ function drawMinimalFallback(ctx, ratio, lighting) {
   // 1. Sky
   ctx.fillStyle = lighting.skyMid || '#1a2c38';
   ctx.fillRect(0, 0, W, HORIZON_Y);
-  // 2. Street boulevard
+  // 2. Street boulevard (covers ARENA.fenceY = 512 cleanly)
   ctx.fillStyle = lighting.roadTint || '#2a3940';
   ctx.fillRect(0, HORIZON_Y, W, FENCE_BASE_Y - HORIZON_Y);
-  // 3. Fortified wall & rampart spanning full width across ARENA.fenceY (512)
+  // 3. Fortified wall & compressed rampart parapet
   ctx.fillStyle = ratio > 0.35 ? '#8ca0ae' : '#6c4d48';
   ctx.fillRect(0, FENCE_BASE_Y, W, PARAPET_BOT_Y - FENCE_BASE_Y);
   // 4. Elevated command deck (zero 48x48 tower grid cells!)
@@ -38116,6 +49245,8 @@ function drawRampartForeground(ctx, state, options) {
   const immunity = wallImmunityCount(state);
   const shieldTimer = Number.isFinite(state?.fence?.shieldTimer) ? state.fence.shieldTimer : 0;
   const wallSkills = unlockedWallSkillSet(state);
+  const fireMoatActive = Array.isArray(state?.hazards)
+    && state.hazards.some((h) => h && h.kind === 'wall_fire_moat');
 
   if (!isRichCtx(ctx)) {
     ctx.fillStyle = ratio > 0.35 ? '#7c92a2' : '#6c4d48';
@@ -38130,12 +49261,11 @@ function drawRampartForeground(ctx, state, options) {
 
   ctx.save();
   try {
-    // 1. Street-level reinforced barricade & glowing plasma/electric perimeter fence
-    drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced);
+    // 1. Street-level reinforced barricade, plasma/electric perimeter fence & fire moat trench
+    drawLowerPerimeterFence(ctx, ratio, wallSkills, lighting, time, reduced, fireMoatActive);
 
-    // 2. Blit 2× Retina cached brutalist concrete fortress cliff face, 6 downward-tapering
-    //    buttresses, overhang AO shadow, parapet w/ Wall HP bezel, gunmetal command deck,
-    //    and foreground flanking rampart wing-bastions (`x < 34`, `x > 326`)!
+    // 2. Blit 2× Retina cached compressed concrete fortress cliff face, 6 downward-tapering
+    //    buttresses, overhang AO shadow, clean parapet, gunmetal command deck & wing-bastions!
     const cachedRampart = typeof ctx.drawImage === 'function'
       ? getCachedRampart(damageTier, hasArmor, lighting, hasBoss)
       : null;
@@ -38650,6 +49780,7 @@ function createDefaultProfile(language = 'en', options = {}) {
       reducedMotion: false,
       difficulty: 'normal',
       expedition: 'stage_1',
+      renderer: 'webgl2',
     },
   };
 }
@@ -39007,7 +50138,7 @@ const PROFILE_KNOWN_KEYS = new Set([
   'speed', 'hintDismissed', 'totalRuns', 'totalKills', 'settledRuns', 'settlementLedger',
   'best', 'settings',
 ]);
-const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'difficulty', 'expedition']);
+const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'difficulty', 'expedition', 'renderer']);
 const RUN_KNOWN_KEYS = new Set([
   'version', 'runId', 'seed', 'rng', 'nextId', 'time', 'tick', 'accumulator', 'phase',
   'paused', 'hiddenPaused', 'speed', 'difficulty', 'stageId', 'stageNumber', 'expedition',
@@ -39085,6 +50216,10 @@ function canonicalSpeed(value) {
   if (VALID_SPEEDS.has(value)) return value;
   if (Math.abs(value - 1.5) < 1e-9) return 1.5;
   return null;
+}
+
+function sanitizeRenderer(value) {
+  return value === 'canvas2d' ? 'canvas2d' : 'webgl2';
 }
 
 function clampDust(value, max) {
@@ -39195,6 +50330,7 @@ function migrateProfile(raw) {
       ...(isPlain(raw.settings) ? raw.settings : {}),
       language: lang,
       sound: !out.muted,
+      renderer: sanitizeRenderer(raw.settings?.renderer),
     };
     return out;
   }
@@ -39235,6 +50371,7 @@ function migrateProfile(raw) {
   migrated.settings.sound = !migrated.muted;
   migrated.settings.reducedMotion = raw.settings?.reducedMotion === true;
   migrated.settings.difficulty = isDifficulty(raw.settings?.difficulty) ? raw.settings.difficulty : 'normal';
+  migrated.settings.renderer = sanitizeRenderer(raw.settings?.renderer);
 
   // Preserve campaign progress & stars from v1/v2/v3 `expeditions`.
   let highestCleared = 0;
@@ -39575,12 +50712,14 @@ function validateProfile(raw) {
   const expedition = typeof rawSettings.expedition === 'string' && /^stage_\d+$/.test(rawSettings.expedition)
     ? rawSettings.expedition
     : `stage_${profile.campaign.selectedStage}`;
+  const renderer = sanitizeRenderer(rawSettings.renderer);
   const settings = {
     language,
     sound: !muted,
     reducedMotion,
     difficulty,
     expedition,
+    renderer,
   };
   const settingsExtra = copyExtensions(rawSettings, settings, SETTINGS_KNOWN_KEYS);
   if (!settingsExtra.ok) return fail(settingsExtra.reason === 'invalid_bounds' ? 'invalid_bounds' : 'invalid_profile');
@@ -40380,6 +51519,7 @@ function importSave(text, storage) {
 };
 __ff_factories["src/systems/combat.js"] = function(__ff_exports, __ff_load) {
 "use strict";
+__ff_exports["computeDistanceDamageMult"] = computeDistanceDamageMult;
 __ff_exports["registerSkillHooks"] = registerSkillHooks;
 __ff_exports["isLivingEnemy"] = isLivingEnemy;
 __ff_exports["isTargetableEnemy"] = isTargetableEnemy;
@@ -40475,6 +51615,33 @@ __ff_exports["WARD_CAP"] = WARD_CAP;
 const FENCE_REGEN_PER_SECOND = 0;
 __ff_exports["FENCE_REGEN_PER_SECOND"] = FENCE_REGEN_PER_SECOND;
 
+
+// Orbital / sky / sniper precision skills keep minimal distance falloff (0.92x -> 1.06x)
+const PRECISION_RANGE_SKILLS = Object.freeze(new Set([
+  'guided_laser',
+  'high_energy_ray',
+  'electro_pierce',
+  'airstrike',
+  'drone',
+  'drone_swarm',
+]));
+
+/**
+ * Computes distance-based damage multiplier along the boulevard (`y = 20 .. ARENA.fenceY`):
+ * - Precision/orbital/sky skills: 0.92x at horizon -> 1.06x near fence.
+ * - Ballistic & close/mid skills: 0.48x far (distT <= 0.25) -> 1.00x mid (0.62) -> 1.28x point-blank (>= 0.85).
+ */
+function computeDistanceDamageMult(enemyY, skillId = 'gun') {
+  const y = Number.isFinite(enemyY) ? enemyY : ARENA.fenceY * 0.62;
+  const distT = clamp((y - 20) / (ARENA.fenceY - 20), 0, 1);
+  if (PRECISION_RANGE_SKILLS.has(skillId)) {
+    return 0.92 + 0.14 * distT;
+  }
+  if (distT <= 0.25) return 0.48;
+  if (distT <= 0.62) return 0.48 + ((distT - 0.25) / (0.62 - 0.25)) * (1.0 - 0.48);
+  if (distT < 0.85) return 1.0 + ((distT - 0.62) / (0.85 - 0.62)) * (1.28 - 1.0);
+  return 1.28;
+}
 
 // Acyclic hook registry populated by skills.js
 const skillHooks = {
@@ -40712,8 +51879,9 @@ function selectTarget(state, origin = { x: ARENA.heroX, y: ARENA.heroY }, range 
       const isThreat = enemy.layer === 'air' || (enemy.range || 0) > 0;
       score = (isThreat ? 5000 : 0) + enemy.y * 2 - d * 0.2;
     } else {
-      // 'foremost' (closest to defense wall)
-      score = enemy.y * 4 - d * 0.15;
+      // 'foremost' (closest to defense wall, with wounded finish-off stickiness so hit-stagger doesn't ping-pong)
+      const hpRatio = enemy.maxHp > 0 ? clamp(enemy.hp / enemy.maxHp, 0, 1) : 1;
+      score = enemy.y * 4 - d * 0.15 + (1 - hpRatio) * 110;
     }
 
     if (score > bestScore) {
@@ -40832,7 +52000,7 @@ function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
     const inRunMult = options.inRunTotalMult !== undefined
       ? Math.max(0.2, Number(options.inRunTotalMult))
       : Math.max(0.2, 1 + (Number(options.inRunAmp) || 0));
-    const roleScale = skillId === 'gun' ? 0.21 : skillId === 'wall' ? 0.50 : 0.24;
+    const roleScale = skillId === 'gun' ? 0.225 : skillId === 'wall' ? 0.42 : 0.265;
     rawDmg = baseATK * coeff * roleScale * skillMetaMult * metaBonusMult * inRunMult;
   } else {
     rawDmg = Math.max(0, Number(rawAmountOrCoeff) || 0);
@@ -40870,7 +52038,14 @@ function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
   // 8. Vulnerable (Drone +30%/+45%) & Frostbite stacking multiplier
   const vulnMult = trueDamage ? 1.0 : getDamageTakenFactor(enemy, damageType);
 
-  let finalDmg = rawDmg * critMult * Math.max(0.2, situationalMult) * resistMult * vulnMult;
+  // 8a. Distance Damage Falloff + Point-Blank Execution Bonus (strictly gated on usePipeline && !isDot && !trueDamage)
+  let distanceMult = 1.0;
+  const applyDistanceCurve = options.usePipeline === true && !isDot && !trueDamage;
+  if (applyDistanceCurve) {
+    distanceMult = computeDistanceDamageMult(enemy.y, skillId);
+  }
+
+  let finalDmg = rawDmg * distanceMult * critMult * Math.max(0.2, situationalMult) * resistMult * vulnMult;
   let isPercentHp = Boolean(options.isPercentHp);
 
   // 8b. Cross-Elemental Reactions (strictly gated on usePipeline && !noReactions && non-DoT!)
@@ -40959,6 +52134,12 @@ function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
   enemy.lastDamageType = damageType;
   enemy.lastSkillId = skillId;
 
+  // Direct-hit suppression: drop unhit rush-in immediately and apply brief 80ms micro-stagger
+  if (!isDot && applied > 0) {
+    enemy.everHit = true;
+    enemy.hitStaggerTimer = 0.08;
+  }
+
   recordSkillDamage(state, skillId, applied);
 
   const hitX = enemy.x;
@@ -40974,6 +52155,10 @@ function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
     isPercentHp: isPercentHp || triggeredInstakill,
     skillId,
   };
+  if (applyDistanceCurve) {
+    if (distanceMult >= 1.15) hitPayload.pointBlank = true;
+    else if (distanceMult <= 0.68) hitPayload.farFalloff = true;
+  }
   if (reactionType) hitPayload.reaction = reactionType;
   emit(state, 'hit', hitPayload);
 
@@ -41121,10 +52306,10 @@ function killEnemy(state, enemy, sourceSkillId = null, _options = {}) {
     }
   }
 
-  // Scaled XP pacing so Waves 1-3 give ~3 fast early picks and Wave 20 hits Run Lv.18-20
+  // Scaled XP pacing so Waves 1-5 unlock core AOE builds before the W8-20 horde surge & Wave 20 hits Run Lv.18-20
   const xpScale = computeStageXpScale(state);
   const wCur = state.wave?.current || 1;
-  const waveXpPace = wCur <= 4 ? 0.88 : wCur <= 10 ? 0.98 : 1.08;
+  const waveXpPace = wCur <= 4 ? 1.85 : wCur <= 7 ? 1.25 : 0.86;
   const rawXp = Math.max(0, Number(enemy.xp) || 0);
   const xpGain = rawXp > 0 ? rawXp * xpScale * waveXpPace : 0;
   if (xpGain > 0) {
@@ -43147,6 +54332,9 @@ function spawnEnemy(state, kind, overrides = {}) {
     statusResist,
     statuses: createEmptyStatuses(),
     flashTimer: 0,
+    hitStaggerTimer: 0,
+    _spawnedInWave: Boolean(overrides._spawnedInWave),
+    everHit: Boolean(overrides.everHit),
     attacking: false,
     dead: false,
     waveNum,
@@ -43284,6 +54472,8 @@ function updateMovement(state, dt) {
 
     // 1. Decay visual/internal timers
     if (enemy.flashTimer > 0) enemy.flashTimer = Math.max(0, enemy.flashTimer - dt);
+    const hitStaggerActive = (enemy.hitStaggerTimer || 0) > 0;
+    if (hitStaggerActive) enemy.hitStaggerTimer = Math.max(0, enemy.hitStaggerTimer - dt);
     if (enemy.invulnTimer > 0) enemy.invulnTimer = Math.max(0, enemy.invulnTimer - dt);
     if (enemy.telegraphTimer > 0) enemy.telegraphTimer = Math.max(0, enemy.telegraphTimer - dt);
     if (enemy.freezeHealIcd > 0) enemy.freezeHealIcd = Math.max(0, enemy.freezeHealIcd - dt);
@@ -43412,6 +54602,22 @@ function updateMovement(state, dt) {
     }
     if (enemy.gustActiveTimer > 0 && special?.gustChargeSpeedMult) {
       speedMult *= special.gustChargeSpeedMult;
+    }
+
+    // Unhit Rush-In (anti-crush visual tension): wave-spawned zombies storm down upper/mid lane until hit
+    if (
+      enemy._spawnedInWave === true
+      && !enemy.everHit
+      && !enemy.burrowed
+      && enemy.y < 320
+      && speedFactor >= 1
+    ) {
+      speedMult *= 1.65;
+    }
+    // Direct-hit micro-stagger (80ms suppression dip to 0.45x on regular zombies before returning to 1.0x;
+    // elites/bosses resist heavy stagger so rapid gunfire cannot permanently stunlock a Boss)
+    if (hitStaggerActive) {
+      speedMult *= enemy.isBoss ? 0.90 : enemy.isElite ? 0.65 : 0.45;
     }
 
     // Vanguard Elite Haste Aura
@@ -45766,13 +56972,32 @@ function getActionableBadges(profile, nowMs = Date.now()) {
     pants: 0,
     boots: 0,
   };
+  const slotUpgrades = {
+    helmet: 0,
+    armor: 0,
+    bracer: 0,
+    gloves: 0,
+    pants: 0,
+    boots: 0,
+  };
   if (!isPlainObject(profile)) {
     return {
       menu: 0,
+      menuBreakdown: {
+        starter: 0,
+        missions: 0,
+        chests: 0,
+        patrol: 0,
+        patrolReady: 0,
+        sweepsLeft: 0,
+      },
       armory: 0,
       armoryGems: 0,
       armoryGear: 0,
+      armorySlots: 0,
       armoryCrates: 0,
+      crateKeyPulls: 0,
+      crateRadiantKeyPulls: 0,
       skills: 0,
       bastion: 0,
       missions: 0,
@@ -45780,6 +57005,7 @@ function getActionableBadges(profile, nowMs = Date.now()) {
       patrol: 0,
       total: 0,
       slots,
+      slotUpgrades,
     };
   }
 
@@ -45790,8 +57016,6 @@ function getActionableBadges(profile, nowMs = Date.now()) {
   const forgingStones = Math.max(0, Number(cur.forgingStones) || 0);
   const wallMats = Math.max(0, Number(cur.wallMats) || 0);
   const keys = Math.max(0, Number(cur.keys) || 0);
-  const unlimitedDia = hasUnlimitedDiamonds(profile);
-  const diamonds = unlimitedDia ? UNLIMITED_DIAMONDS : Math.max(0, Number(cur.diamonds) || 0);
   const cmdLv = clamp(Math.floor(Number(profile.commander?.level) || 1), 1, COMMANDER_MAX_LEVEL);
 
   // 1. Lobby / Campaign / Patrol / Rookie Ops
@@ -45830,12 +57054,14 @@ function getActionableBadges(profile, nowMs = Date.now()) {
   const patrol = patrolReady + sweepsLeft;
   const menu = starterCount + missions + chests + patrol;
 
-  // 2. Armory — Crates
-  const keyPulls = Math.floor(keys / SUPPLY_CRATES.ordinary.costKeys);
-  const diaPulls = unlimitedDia ? 1 : Math.floor(diamonds / SUPPLY_CRATES.ordinary.costDiamonds);
-  const armoryCrates = Math.min(99, keyPulls + diaPulls);
+  // 2. Armory — Crates (ONLY free key pulls; saved diamonds / VIP unlimited never create phantom badges)
+  const ordinaryKeyCost = Math.max(1, Number(SUPPLY_CRATES.ordinary?.costKeys) || 1);
+  const radiantKeyCost = Number(SUPPLY_CRATES.radiant?.costKeys) || 0;
+  const keyPulls = Math.floor(keys / ordinaryKeyCost);
+  const crateRadiantKeyPulls = radiantKeyCost > 0 ? Math.floor(keys / radiantKeyCost) : 0;
+  const armoryCrates = Math.min(99, keyPulls);
 
-  // 3. Armory — Gear (Better unequipped gear + Affordable Slot Reinforce + Affordable Forge)
+  // 3. Armory — Gear Bag (better unequipped gear) & Paper-Doll Workbench Slots (Reinforce + Forge)
   const gearBag = Array.isArray(profile.gear?.bag) ? profile.gear.bag : [];
   const equippedGear = isPlainObject(profile.gear?.equipped) ? profile.gear.equipped : {};
   const slotLevels = isPlainObject(profile.gear?.slotLevels) ? profile.gear.slotLevels : {};
@@ -45845,6 +57071,7 @@ function getActionableBadges(profile, nowMs = Date.now()) {
   }
 
   let armoryGear = 0;
+  let armorySlots = 0;
   for (const slot of GEAR_SLOTS) {
     const eqId = equippedGear[slot];
     const eqItem = typeof eqId === 'string' ? gearById.get(eqId) : null;
@@ -45869,7 +57096,8 @@ function getActionableBadges(profile, nowMs = Date.now()) {
     if (curLv < GEAR_SLOT_MAX_LEVEL && curLv < cmdLv) {
       const rCost = getSlotReinforceCost(curLv);
       if (coins >= rCost.coins && blueprints >= rCost.blueprints) {
-        armoryGear += 1;
+        armorySlots += 1;
+        slotUpgrades[slot] += 1;
         slots[slot] += 1;
       }
     }
@@ -45877,7 +57105,8 @@ function getActionableBadges(profile, nowMs = Date.now()) {
     if (validEq && NEXT_RARITY[validEq.rarity]) {
       const fCost = getGearForgeCost(validEq.tier, validEq.rarity);
       if (fCost && coins >= fCost.coins && forgingStones >= fCost.forgingStones) {
-        armoryGear += 1;
+        armorySlots += 1;
+        slotUpgrades[slot] += 1;
         slots[slot] += 1;
       }
     }
@@ -45960,7 +57189,7 @@ function getActionableBadges(profile, nowMs = Date.now()) {
     }
   }
 
-  const armory = armoryGems + armoryGear + armoryCrates;
+  const armory = armoryGems + armoryGear + armorySlots + armoryCrates;
 
   // 5. Skills (affordable upgrades on Commander-unlocked skills)
   let skills = 0;
@@ -45987,10 +57216,21 @@ function getActionableBadges(profile, nowMs = Date.now()) {
 
   return {
     menu,
+    menuBreakdown: {
+      starter: starterCount,
+      missions,
+      chests,
+      patrol,
+      patrolReady,
+      sweepsLeft,
+    },
     armory,
     armoryGems,
     armoryGear,
+    armorySlots,
     armoryCrates,
+    crateKeyPulls: keyPulls,
+    crateRadiantKeyPulls,
     skills,
     bastion,
     missions,
@@ -45998,6 +57238,7 @@ function getActionableBadges(profile, nowMs = Date.now()) {
     patrol,
     total,
     slots,
+    slotUpgrades,
   };
 }
 
@@ -49527,10 +60768,12 @@ const __ff_m0 = __ff_load("src/shared.js");
 const __ff_m1 = __ff_load("src/data/enemies.js");
 const __ff_m2 = __ff_load("src/data/expeditions.js");
 const __ff_m3 = __ff_load("src/systems/movement.js");
+const ARENA = __ff_m0["ARENA"];
 const DIFFICULTIES = __ff_m0["DIFFICULTIES"];
 const WAVES_PER_STAGE = __ff_m0["WAVES_PER_STAGE"];
 const clamp = __ff_m0["clamp"];
 const emit = __ff_m0["emit"];
+const random = __ff_m0["random"];
 const ENEMIES = __ff_m1["ENEMIES"];
 const getStagePhases = __ff_m2["getStagePhases"];
 const getStageSpec = __ff_m2["getStageSpec"];
@@ -49562,7 +60805,15 @@ __ff_exports["WAVES"] = WAVES;
 const EARLY_PULL_CLEAR_AGE = 1.2;
 const EARLY_PULL_THIN_AGE = 3.2;
 const EARLY_PULL_THIN_LIVING = 2;
+const LATE_PULL_THIN_AGE = 2.6;
+const LATE_PULL_THIN_LIVING = 5;
 const BOSS_WARNING_LEAD = 2.0;
+const MAX_LIVING_ENEMIES = 110;
+__ff_exports["MAX_LIVING_ENEMIES"] = MAX_LIVING_ENEMIES;
+
+
+// Multi-lane tactical corridor centers for tight late-wave squad clusters (off the 5 slot columns)
+const SQUAD_CORRIDORS = Object.freeze([62, 122, 180, 238, 298]);
 
 function quantize(v) {
   return Math.round(v * 1000) / 1000;
@@ -49617,11 +60868,38 @@ function resolveStageNum(state) {
   return n > 0 ? n : 1;
 }
 
+function resolveSquadSize(waveNum, stageNum, count, isSurgeWave) {
+  if (waveNum <= 3 || count < 3) return 1;
+  if (waveNum <= 5) return Math.min(2, count);
+  if (waveNum <= 7) return Math.min(count >= 6 ? 3 : 2, count);
+  // Waves 8-20: dense multi-lane squad clusters of 3-6 zombies so AOE blasts 8-20+ crowds at once
+  let base = waveNum >= 16 ? 5 : waveNum >= 12 ? 4 : 3;
+  if (isSurgeWave || stageNum >= 25) base += 1;
+  return clamp(base, 3, Math.min(6, count));
+}
+
+function pickSquadCenterX(state, squadIdx) {
+  // Center-weighted multi-lane corridor selection with continuous jitter
+  const r = random(state);
+  const corridorIdx = r < 0.14 ? 0
+    : r < 0.36 ? 1
+    : r < 0.64 ? 2
+    : r < 0.86 ? 3
+    : 4;
+  const shiftedIdx = (corridorIdx + (squadIdx % 2 === 1 ? 1 : 0)) % SQUAD_CORRIDORS.length;
+  const base = SQUAD_CORRIDORS[shiftedIdx];
+  const jitter = (random(state) - 0.5) * 34;
+  return clamp(base + jitter, ARENA.enemyMinX + 22, ARENA.enemyMaxX - 22);
+}
+
 function enqueuePhase(state, phase, startAt) {
   const diff = DIFFICULTIES[state.difficulty] || DIFFICULTIES.normal;
   const countScale = Number.isFinite(diff.count) ? diff.count : 1;
   const waveNum = phase.wave;
+  const stageNum = resolveStageNum(state);
+  const isSurgeWave = Boolean(phase.isSurgeWave || waveNum === 10 || waveNum === 15 || waveNum === 18);
   let totalScheduled = 0;
+  let squadSerial = 0;
 
   for (const group of phase.groups || []) {
     const rawCount = Math.max(1, Math.round(group.count || 1));
@@ -49630,22 +60908,67 @@ function enqueuePhase(state, phase, startAt) {
       : Math.max(1, Math.round(rawCount * countScale));
     const delay = Math.max(0, Number(group.delay) || 0);
     const interval = Math.max(0, Number(group.interval) || 0);
+    const isSpecial = Boolean(group.isElite || group.isBoss);
+    const squadSize = isSpecial ? 1 : resolveSquadSize(waveNum, stageNum, count, isSurgeWave);
 
-    for (let i = 0; i < count; i += 1) {
-      const at = quantize(startAt + delay + interval * i);
-      state.director.queue.push({
-        at,
-        kind: group.kind,
-        hp: group.hp,
-        damage: group.damage,
-        speedScale: group.speedScale ?? 1,
-        isElite: Boolean(group.isElite),
-        isBoss: Boolean(group.isBoss),
-        eliteModifiers: Array.isArray(group.eliteModifiers) ? group.eliteModifiers.slice() : [],
-        dropsRoulette: Boolean(group.dropsRoulette),
-        waveNum,
-      });
-      totalScheduled += 1;
+    if (squadSize <= 1) {
+      for (let i = 0; i < count; i += 1) {
+        const at = quantize(startAt + delay + interval * i);
+        state.director.queue.push({
+          at,
+          kind: group.kind,
+          hp: group.hp,
+          damage: group.damage,
+          speedScale: group.speedScale ?? 1,
+          isElite: Boolean(group.isElite),
+          isBoss: Boolean(group.isBoss),
+          eliteModifiers: Array.isArray(group.eliteModifiers) ? group.eliteModifiers.slice() : [],
+          dropsRoulette: Boolean(group.dropsRoulette),
+          waveNum,
+          spawnX: null,
+        });
+        totalScheduled += 1;
+      }
+    } else {
+      // Pack-cluster spawning: group zombies into tight multi-lane squads of 3-6
+      const totalSpan = interval * Math.max(1, count - 1);
+      const squadCount = Math.max(1, Math.ceil(count / squadSize));
+      const squadGap = squadCount > 1 ? totalSpan / (squadCount - 1) : 0;
+      const intraStep = waveNum >= 15 ? 0.032 : 0.045;
+      const spreadHalf = waveNum >= 14 ? 22 : 26;
+
+      let emitted = 0;
+      for (let sq = 0; sq < squadCount && emitted < count; sq += 1) {
+        const members = Math.min(squadSize, count - emitted);
+        const sqStart = startAt + delay + squadGap * sq;
+        const centerX = pickSquadCenterX(state, squadSerial);
+        squadSerial += 1;
+
+        for (let m = 0; m < members; m += 1) {
+          const offsetRatio = members > 1 ? (m / (members - 1) - 0.5) * 2 : 0;
+          const memberX = clamp(
+            Math.round((centerX + offsetRatio * spreadHalf + (random(state) - 0.5) * 10) * 10) / 10,
+            ARENA.enemyMinX + 4,
+            ARENA.enemyMaxX - 4
+          );
+          const at = quantize(sqStart + m * intraStep);
+          state.director.queue.push({
+            at,
+            kind: group.kind,
+            hp: group.hp,
+            damage: group.damage,
+            speedScale: group.speedScale ?? 1,
+            isElite: false,
+            isBoss: false,
+            eliteModifiers: [],
+            dropsRoulette: false,
+            waveNum,
+            spawnX: memberX,
+          });
+          emitted += 1;
+          totalScheduled += 1;
+        }
+      }
     }
   }
 
@@ -49661,13 +60984,22 @@ function enqueueEndlessWave(state, sys, startAt) {
   const waveNum = WAVES_PER_STAGE + idx;
   const scaleMult = Math.pow(1.16, idx);
   const enemies = spec?.enemies || ['walker', 'hyena', 'heavy'];
-  const count = 14 + Math.min(20, idx * 2);
+  const count = 24 + Math.min(36, idx * 4);
+  const squadSize = 4;
 
   for (let i = 0; i < count; i += 1) {
     const kind = enemies[i % enemies.length];
     const def = ENEMIES[kind] || ENEMIES.walker;
+    const sq = Math.floor(i / squadSize);
+    const slot = i % squadSize;
+    const centerX = pickSquadCenterX(state, sq);
+    const spawnX = clamp(
+      Math.round((centerX + (slot - 1.5) * 12 + (random(state) - 0.5) * 8) * 10) / 10,
+      ARENA.enemyMinX + 4,
+      ARENA.enemyMaxX - 4
+    );
     state.director.queue.push({
-      at: quantize(startAt + i * 0.45),
+      at: quantize(startAt + sq * 0.75 + slot * 0.04),
       kind,
       hp: Math.round((spec?.walkerHp || 45) * def.hpMult * 1.8 * scaleMult),
       damage: Math.round((spec?.walkerDmg || 12) * def.damageMult * (1 + idx * 0.12)),
@@ -49677,6 +61009,7 @@ function enqueueEndlessWave(state, sys, startAt) {
       eliteModifiers: i === 0 && idx % 2 === 0 ? ['frenzied'] : [],
       dropsRoulette: i === 0 && idx % 3 === 0,
       waveNum,
+      spawnX: i === 0 ? null : spawnX,
     });
   }
   state.director.queue.sort((a, b) => a.at - b.at);
@@ -49686,14 +61019,42 @@ function enqueueEndlessWave(state, sys, startAt) {
   state.wave.totalInWave = count;
   state.wave.time = 0;
   sys.waveStartedAt = startAt;
-  sys.endlessNextAt = startAt + 12;
+  sys.endlessNextAt = startAt + 10;
   emit(state, 'wave_start', {
     wave: waveNum,
     total: waveNum,
     isEliteWave: idx % 2 === 0,
     isBossWave: false,
+    isSurgeWave: idx % 3 === 0,
+    horde: true,
     bossId: null,
   });
+  if (idx % 3 === 0) {
+    const surgePayload = {
+      wave: waveNum,
+      total: waveNum,
+      count,
+      surgeTier: 3,
+    };
+    emit(state, 'wave_horde', surgePayload);
+    emit(state, 'wave_surge', surgePayload);
+  }
+}
+
+function takeNextDueEntry(queue, now, allowRegular) {
+  if (!queue.length || queue[0].at > now + 1e-6) return null;
+  if (allowRegular || queue[0].isBoss || queue[0].isElite) {
+    return queue.shift();
+  }
+  // Living cap reached for regular trash: still allow any due Boss or Elite through immediately
+  for (let i = 1; i < queue.length; i += 1) {
+    const entry = queue[i];
+    if (entry.at > now + 1e-6) break;
+    if (entry.isBoss || entry.isElite) {
+      return queue.splice(i, 1)[0];
+    }
+  }
+  return null;
 }
 
 /**
@@ -49722,7 +61083,7 @@ function updateWaves(state, dt = 0) {
     }
   }
 
-  // Smooth early pull-in when current wave is cleared/thinning so pacing stays crisp
+  // Smooth early pull-in when current wave is cleared/thinning so pacing stays crisp (~65-95s runs)
   if (director.nextWave > 0 && director.nextWave < phases.length && sys.waveStartedAt != null) {
     const nextPhase = phases[director.nextWave];
     const nextAt = quantize(Math.max(0, nextPhase.from - sys.timeShift));
@@ -49736,8 +61097,11 @@ function updateWaves(state, dt = 0) {
       emit(state, 'boss_warning', { bossId: spec?.boss || null, wave: nextPhase.wave });
     }
 
+    const lateHordeWave = director.nextWave >= 8;
+    const thinAge = lateHordeWave ? LATE_PULL_THIN_AGE : EARLY_PULL_THIN_AGE;
+    const thinLiving = lateHordeWave ? LATE_PULL_THIN_LIVING : EARLY_PULL_THIN_LIVING;
     const clearedRoad = queueEmpty && living === 0 && waveAge >= EARLY_PULL_CLEAR_AGE;
-    const thinning = director.nextWave > 1 && queueEmpty && living <= EARLY_PULL_THIN_LIVING && waveAge >= EARLY_PULL_THIN_AGE;
+    const thinning = director.nextWave > 1 && queueEmpty && living <= thinLiving && waveAge >= thinAge;
     if (state.time + 1e-6 < nextAt && (clearedRoad || thinning)) {
       const lead = nextPhase.isBossWave ? 1.4 : 0;
       const desiredAt = state.time + lead;
@@ -49773,13 +61137,27 @@ function updateWaves(state, dt = 0) {
       emit(state, 'boss_warning', { bossId: spec?.boss || null, wave: phase.wave });
     }
 
+    const isSurgeWave = Boolean(phase.isSurgeWave || phase.wave === 10 || phase.wave === 15 || phase.wave === 18);
     emit(state, 'wave_start', {
       wave: phase.wave,
       total: phases.length,
       isEliteWave: Boolean(phase.isEliteWave),
       isBossWave: Boolean(phase.isBossWave),
+      isSurgeWave,
+      horde: Boolean(phase.horde || isSurgeWave),
       bossId: phase.isBossWave ? (spec?.boss || null) : null,
     });
+
+    if (isSurgeWave) {
+      const surgePayload = {
+        wave: phase.wave,
+        total: phases.length,
+        count: scheduled,
+        surgeTier: phase.wave >= 18 ? 3 : phase.wave >= 15 ? 2 : 1,
+      };
+      emit(state, 'wave_horde', surgePayload);
+      emit(state, 'wave_surge', surgePayload);
+    }
   }
 
   // Endless mode waves after Wave 20
@@ -49791,10 +61169,12 @@ function updateWaves(state, dt = 0) {
     }
   }
 
-  // Spawn due entries from queue
-  while (director.queue.length > 0 && director.queue[0].at <= state.time + 1e-6) {
-    const item = director.queue.shift();
-    const spawned = spawnEnemy(state, item.kind, {
+  // Spawn due entries from queue (respecting MAX_LIVING_ENEMIES cap for buttery FPS, prioritizing Elites/Bosses)
+  let livingCount = countLiving(state);
+  while (director.queue.length > 0) {
+    const item = takeNextDueEntry(director.queue, state.time, livingCount < MAX_LIVING_ENEMIES);
+    if (!item) break;
+    const spawnOpts = {
       hp: item.hp,
       damage: item.damage,
       speedScale: item.speedScale,
@@ -49803,8 +61183,15 @@ function updateWaves(state, dt = 0) {
       eliteModifiers: item.eliteModifiers,
       dropsRoulette: item.dropsRoulette,
       waveNum: item.waveNum,
-    });
+      _spawnedInWave: true,
+      everHit: false,
+    };
+    if (Number.isFinite(item.spawnX)) {
+      spawnOpts.x = item.spawnX;
+    }
+    const spawned = spawnEnemy(state, item.kind, spawnOpts);
     if (spawned) {
+      livingCount += 1;
       state.wave.spawned = (state.wave.spawned || 0) + 1;
       if (spawned.isElite) state.wave.elitesSpawned = (state.wave.elitesSpawned || 0) + 1;
       if (spawned.isBoss) {
@@ -49848,6 +61235,7 @@ function getWaveInfo(state) {
     living,
     queued,
     isEliteWave: current === 5 || current === 10 || current === 15,
+    isSurgeWave: current === 10 || current === 15 || current === 18,
     isBossWave: current === WAVES_PER_STAGE && Boolean(spec?.boss),
     bossId: spec?.boss || null,
     done: Boolean(state?.director?.done),
@@ -53832,6 +65220,7 @@ const local = {
   confirmAbandon: false,
   lastCratePull: null,
   justClaimedStarter: false,
+  lobbyModal: null,
   accountOpen: false,
   codeInput: '',
   syncLink: '',
@@ -54079,7 +65468,21 @@ function formatSyncClock(ts) {
   }
 }
 
-function accountCard(ctx, {alwaysOpen = false} = {}) {
+function modalCloseBtn(ctx, onClose, testid = 'btn-close-modal') {
+  const b = btn(ctx, {
+    testid,
+    className: 'm-modal-close',
+    label: '×',
+    'aria-label': tr(ctx.api, ctx.lang, 'closeModal'),
+  });
+  b.addEventListener('click', (e) => {
+    e?.stopPropagation?.();
+    onClose?.();
+  });
+  return b;
+}
+
+function accountCard(ctx, {alwaysOpen = false, asModal = false, isOpen = false, onClose = null} = {}) {
   const {doc, api, lang, profile} = ctx;
   const acct = api?.getAccount?.() || {code: profile?.accountCode || null, vip: profile?.unlimitedDiamonds === true, recentCodes: []};
   const cloud = api?.getCloudSync?.() || acct.cloud || {connected: false, status: 'off', user: '', lastSyncAt: 0, error: ''};
@@ -54088,9 +65491,11 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
   const recent = Array.isArray(acct.recentCodes) ? acct.recentCodes : [];
   const expanded = alwaysOpen || local.accountOpen;
 
+  const modalCls = asModal ? ` m-lobby-modal${isOpen ? ' is-modal-open' : ''}` : '';
   const card = h(doc, 'section', {
-    className: `m-card m-account-card${isVip ? ' is-vip' : ''}`,
+    className: `m-card m-account-card${isVip ? ' is-vip' : ''}${modalCls}`,
     'data-testid': 'account-card',
+    'data-modal': asModal ? 'account' : undefined,
   });
 
   const handleCloudPromise = (promise, connectedJustNow = false) => {
@@ -54130,6 +65535,7 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
       local.chapterIdx = null;
       local.lastSyncedSelected = null;
       local.accountOpen = false;
+      local.lobbyModal = null;
       if (res.cloud && res.promise) {
         handleCloudPromise(res.promise, true);
         return;
@@ -54189,7 +65595,11 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
       local.accountOpen = !local.accountOpen;
       ctx.rerender();
     });
-    head.append(identity, toggleBtn);
+    const headTools = h(doc, 'div', {className: 'm-modal-head-tools'}, [
+      toggleBtn,
+      onClose ? modalCloseBtn(ctx, onClose, 'btn-close-modal-account') : null,
+    ]);
+    head.append(identity, headTools);
   } else {
     head.append(identity);
   }
@@ -54503,39 +65913,45 @@ function accountCard(ctx, {alwaysOpen = false} = {}) {
   return card;
 }
 
-function renderRookieOpsCard(ctx, root) {
+function renderRookieOpsCard(ctx, root, {asModal = false, isOpen = false, onClose = null} = {}) {
   const {doc, api, lang, profile} = ctx;
   const missions = getMissionStates(profile);
   const total = missions.length;
   const claimedCount = missions.filter((m) => m.claimed).length;
   const allDone = total > 0 && claimedCount >= total;
 
+  const modalCls = asModal ? ` m-lobby-modal${isOpen ? ' is-modal-open' : ''}` : '';
   const card = h(doc, 'section', {
-    className: `m-card m-ops-card${allDone ? ' is-all-done' : ''}`,
+    className: `m-card m-ops-card${allDone ? ' is-all-done' : ''}${modalCls}`,
     'data-testid': 'rookie-ops-card',
+    'data-modal': asModal ? 'ops' : undefined,
   });
 
   if (allDone) {
     card.append(h(doc, 'div', {className: 'm-ops-done', 'data-testid': 'rookie-ops-done'}, [
       h(doc, 'span', {className: 'm-ops-done-txt', text: `${tr(api, lang, 'allOpsDone')} ✓`}),
       h(doc, 'span', {className: 'badge is-ok', 'data-testid': 'rookie-ops-progress', text: `${claimedCount}/${total}`}),
+      onClose ? modalCloseBtn(ctx, onClose, 'btn-close-modal-ops') : null,
     ]));
     return card;
   }
 
   const claimable = missions.filter((m) => m.claimable);
   const pending = missions.filter((m) => !m.claimed && !m.claimable);
-  const visible = [...claimable, ...pending].slice(0, 3);
+  const visible = asModal ? [...claimable, ...pending] : [...claimable, ...pending].slice(0, 3);
 
   card.append(h(doc, 'div', {className: 'm-ops-head'}, [
     h(doc, 'div', {className: 'm-ops-head-left'}, [
       h(doc, 'span', {className: 'm-eyebrow', text: tr(api, lang, 'rookieOpsTitle')}),
     ]),
-    h(doc, 'span', {
-      className: `badge${claimable.length > 0 ? ' badge-legend' : ''}`,
-      'data-testid': 'rookie-ops-progress',
-      text: `${claimedCount}/${total}`,
-    }),
+    h(doc, 'div', {className: 'm-modal-head-tools'}, [
+      h(doc, 'span', {
+        className: `badge${claimable.length > 0 ? ' badge-legend' : ''}`,
+        'data-testid': 'rookie-ops-progress',
+        text: `${claimedCount}/${total}`,
+      }),
+      onClose ? modalCloseBtn(ctx, onClose, 'btn-close-modal-ops') : null,
+    ]),
   ]));
 
   const list = h(doc, 'div', {className: 'm-ops-list'});
@@ -54577,7 +65993,12 @@ function renderRookieOpsCard(ctx, root) {
         if (m.targetScreen === 'menu') {
           const isStarterOp = m.id === 'op_starter' && !profile.starterClaimed;
           const targetId = isStarterOp ? 'starter-pack-card' : 'btn-start';
-          const el = root.querySelector?.(`[data-testid="${targetId}"]`);
+          if (asModal) {
+            local.lobbyModal = null;
+            local.accountOpen = false;
+            ctx.rerender();
+          }
+          const el = doc.querySelector?.(`[data-testid="${targetId}"]`) || root.querySelector?.(`[data-testid="${targetId}"]`);
           const reduced = profile.settings?.reducedMotion === true;
           el?.scrollIntoView?.({behavior: reduced ? 'auto' : 'smooth', block: 'center'});
           pulseHighlightElement(el, reduced);
@@ -54591,6 +66012,7 @@ function renderRookieOpsCard(ctx, root) {
           if (m.targetSubTab) local.armorySubTab = m.targetSubTab;
           else if (m.id === 'op_socket_gem') local.armorySubTab = 'gems';
         }
+        local.lobbyModal = null;
         act(ctx, 'screen', {name: m.targetScreen});
       });
     }
@@ -54616,8 +66038,86 @@ function renderRookieOpsCard(ctx, root) {
   return card;
 }
 
+function renderEnemyMicroPills(ctx, enemyDef) {
+  const {doc, api, lang} = ctx;
+  const pills = [];
+  if (enemyDef.isBoss) {
+    pills.push(h(doc, 'span', {className: 'm-mob-pill is-boss', text: tr(api, lang, 'bossBadge')}));
+  } else if (enemyDef.layer === 'air') {
+    pills.push(h(doc, 'span', {className: 'm-mob-pill is-air', text: tr(api, lang, 'layer.air')}));
+  } else if (enemyDef.special?.ranged) {
+    pills.push(h(doc, 'span', {className: 'm-mob-pill is-ranged', text: tr(api, lang, 'rangedTag')}));
+  } else if (enemyDef.special?.healer) {
+    pills.push(h(doc, 'span', {className: 'm-mob-pill is-healer', text: tr(api, lang, 'healerTag')}));
+  }
+
+  const weaks = getEnemyWeaknesses(enemyDef);
+  if (weaks.length > 0 && pills.length < 2) {
+    const w = weaks[0];
+    pills.push(h(doc, 'span', {
+      className: `m-mob-pill is-weak is-el-${w.type}`,
+      text: `${tr(api, lang, `elemShort.${w.type}`)}+`,
+    }));
+  }
+
+  if (pills.length < 2) {
+    const resists = getEnemyResists(enemyDef).filter((r) => r.kind !== 'ground_immune');
+    if (resists.length > 0) {
+      const r = resists[0];
+      const lbl = r.kind === 'immune'
+        ? tr(api, lang, `immune.${r.type}`)
+        : r.kind === 'resist'
+          ? `${tr(api, lang, `elemShort.${r.type}`)}-`
+          : loc(r.label, lang);
+      pills.push(h(doc, 'span', {
+        className: `m-mob-pill ${r.kind === 'immune' || r.kind === 'heal_on_freeze' ? 'is-imm' : 'is-res'}`,
+        text: lbl,
+      }));
+    }
+  }
+
+  if (pills.length === 0) {
+    pills.push(h(doc, 'span', {className: 'm-mob-pill is-ground', text: tr(api, lang, 'layer.ground')}));
+  }
+  return h(doc, 'div', {className: 'm-intel-micro-pills'}, pills.slice(0, 2));
+}
+
+function renderEnemyDetailModal(ctx, kind, spec, onClose) {
+  const {doc, api, lang} = ctx;
+  const eDef = ENEMIES[kind];
+  if (!eDef) return null;
+  const isBoss = Boolean(eDef.isBoss);
+  const titleName = isBoss && spec?.boss === kind && spec?.bossTitle ? loc(spec.bossTitle, lang) : loc(eDef.name, lang);
+  return h(doc, 'section', {
+    className: `m-card m-enemy-modal m-lobby-modal is-modal-open${isBoss ? ' is-boss' : ''}`,
+    'data-testid': 'enemy-intel-modal',
+    role: 'dialog',
+    'aria-modal': 'true',
+  }, [
+    h(doc, 'div', {className: 'm-modal-head'}, [
+      h(doc, 'span', {className: 'm-eyebrow', text: tr(api, lang, 'enemyDetailTitle')}),
+      modalCloseBtn(ctx, onClose, 'btn-close-modal-enemy'),
+    ]),
+    h(doc, 'div', {className: 'm-enemy-modal-hero'}, [
+      catalogIcon(doc, kind, 54),
+      h(doc, 'div', {className: 'm-item-info'}, [
+        h(doc, 'div', {className: 'm-item-title-row'}, [
+          h(doc, 'h3', {text: titleName}),
+          isBoss ? h(doc, 'span', {className: 'badge is-boss', text: tr(api, lang, 'bossWave20')}) : null,
+        ]),
+        h(doc, 'div', {className: 'm-enemy-modal-meta'}, [
+          h(doc, 'span', {className: `badge${isBoss ? ' is-boss' : ''}`, text: loc(eDef.role, lang)}),
+          h(doc, 'span', {className: 'badge m-hp-badge', text: `HP×${eDef.hpMult}`}),
+        ]),
+      ]),
+    ]),
+    renderEnemyIntelTags(ctx, eDef),
+    h(doc, 'p', {className: 'm-item-desc', text: loc(eDef.description, lang)}),
+  ]);
+}
+
 // =========================================================================
-// 1. LOBBY (BATTLE TAB) — 200-STAGE CAMPAIGN, INTEL, ROOKIE OPS & PATROL
+// 1. LOBBY (BATTLE TAB) — ZERO-SCROLL 390×844 DIORAMA + QUICK-ACTION MODALS
 // =========================================================================
 function renderMenu(ctx, root) {
   const {doc, api, lang, run, profile, metaStats} = ctx;
@@ -54629,13 +66129,25 @@ function renderMenu(ctx, root) {
   const cmdLv = profile.commander?.level || 1;
   const cmdExp = profile.commander?.exp || 0;
   const cmdNeed = getCommanderExpNeeded(cmdLv);
+  const badges = getActionableBadges(profile);
+  const mb = badges.menuBreakdown || {
+    starter: profile.starterClaimed ? 0 : 1,
+    missions: badges.missions || 0,
+    chests: badges.chests || 0,
+    patrol: badges.patrol || 0,
+    patrolReady: 0,
+    sweepsLeft: 0,
+  };
   if (!profile.starterClaimed) local.justClaimedStarter = false;
 
   const selectedFromProfile = Math.max(1, Math.min(TOTAL_STAGES,
     Number(profile.campaign?.selectedStage) || stageNumber(profile.settings?.expedition) || unlockedMax
   ));
   if (local.lastProfileRef !== profile || local.lastSyncedSelected !== selectedFromProfile) {
-    if (local.lastProfileRef !== profile) local.justClaimedStarter = false;
+    if (local.lastProfileRef !== profile) {
+      local.justClaimedStarter = false;
+      local.lobbyModal = null;
+    }
     local.lastProfileRef = profile;
     local.lastSyncedSelected = selectedFromProfile;
     local.stageNum = selectedFromProfile;
@@ -54649,7 +66161,22 @@ function renderMenu(ctx, root) {
   const unlocked = isStageUnlocked(profile, stageNum);
   const rec = stageClearRecord(profile, stageNum);
 
-  const stack = h(doc, 'div', {className: 'm-stack', 'data-testid': 'meta-menu'});
+  const closeModal = () => {
+    local.lobbyModal = null;
+    local.accountOpen = false;
+    ctx.rerender();
+  };
+  const openModal = (name) => {
+    if (local.lobbyModal === name) {
+      closeModal();
+      return;
+    }
+    local.lobbyModal = name;
+    local.accountOpen = name === 'account';
+    ctx.rerender();
+  };
+
+  const stack = h(doc, 'div', {className: 'm-stack m-lobby-stack', 'data-testid': 'meta-menu'});
 
   if (api?.getUI?.()?.message === 'legacyRunReset') {
     stack.append(h(doc, 'div', {className: 'm-notice', text: tr(api, lang, 'legacyRunReset')}));
@@ -54690,7 +66217,7 @@ function renderMenu(ctx, root) {
     stack.append(resumeCard);
   }
 
-  // --- 2. HERO STAGE SHOWCASE DIORAMA + ENEMY INTEL + GIANT 3D DEPLOY CTA (ABOVE THE FOLD!) ---
+  // --- 2. HERO STAGE SHOWCASE DIORAMA + SINGLE-ROW VERTICAL ZOMBIES + GIANT DEPLOY CTA ---
   const ratio = metaStats.combatPower / Math.max(1, spec.recPower);
   const readiness = ratio >= 1.02
     ? {cls: 'is-ready', label: tr(api, lang, 'readinessReady')}
@@ -54778,22 +66305,27 @@ function renderMenu(ctx, root) {
     h(doc, 'p', {className: 'm-spotlight-focus', text: loc(spec.focus, lang)}),
   ]);
 
-  // Compact Enemy Intel Chips inside the Hero Card
+  // Single-Row Vertical Zombie Portrait Cards (tap any card -> centered Zombie Intel modal!)
   const roster = h(doc, 'div', {className: 'm-intel-roster', 'data-testid': 'stage-enemies'});
   for (const kind of spec.allEnemyKinds) {
     const eDef = ENEMIES[kind];
     if (!eDef) continue;
-    const isBoss = eDef.isBoss;
-    roster.append(h(doc, 'div', {className: `m-intel-mob${isBoss ? ' is-boss' : ''}`}, [
-      catalogIcon(doc, kind, 34),
-      h(doc, 'div', {className: 'm-intel-mob-body'}, [
-        h(doc, 'div', {className: 'm-intel-mob-top'}, [
-          h(doc, 'strong', {text: isBoss && spec.bossTitle ? loc(spec.bossTitle, lang) : loc(eDef.name, lang)}),
-          isBoss ? h(doc, 'span', {className: 'badge is-boss', text: tr(api, lang, 'bossWave20')}) : null,
-        ]),
-        renderEnemyIntelTags(ctx, eDef),
-      ]),
-    ]));
+    const isBoss = Boolean(eDef.isBoss);
+    const shortLabel = isBoss && spec.bossTitle ? loc(spec.bossTitle, lang) : loc(eDef.name, lang);
+    const mobBtn = btn(ctx, {
+      testid: `stage-enemy-${kind}`,
+      className: `m-intel-mob${isBoss ? ' is-boss' : ''}`,
+      title: tr(api, lang, 'tapForDetails'),
+    }, [
+      h(doc, 'span', {className: 'm-intel-mob-ico'}, [catalogIcon(doc, kind, 32)]),
+      h(doc, 'strong', {className: 'm-intel-mob-name', text: shortLabel}),
+      renderEnemyMicroPills(ctx, eDef),
+    ]);
+    mobBtn.addEventListener('click', () => {
+      local.lobbyModal = {type: 'enemy', kind};
+      ctx.rerender();
+    });
+    roster.append(mobBtn);
   }
   intelCard.append(roster);
 
@@ -54809,36 +66341,25 @@ function renderMenu(ctx, root) {
   );
   if (unlocked) {
     startBtn.addEventListener('click', () => {
+      local.lobbyModal = null;
       act(ctx, 'start', {difficulty: 'normal', expedition: stageIdFor(stageNum)});
     });
   }
   intelCard.append(startBtn);
   stack.append(intelCard);
 
-  // --- 3. Free Welcome Gift (elevated right below Hero Stage!) + Post-Claim 1-Tap Crate Jump ---
+  // --- 3. Compact 1-Line Free Welcome Gift Banner (while unclaimed) + Post-Claim 1-Tap Crate Jump ---
   const jumpToCrates = () => {
     local.armorySubTab = 'crates';
     local.justClaimedStarter = false;
+    local.lobbyModal = null;
     act(ctx, 'screen', {name: 'armory'});
   };
   if (!profile.starterClaimed) {
-    const starter = h(doc, 'section', {
-      className: 'm-starter',
-      'data-testid': 'starter-pack-card',
-      tabindex: '-1',
-    }, [
-      h(doc, 'div', {className: 'm-starter-top'}, [
-        catalogIcon(doc, 'gem_rare', 42),
-        h(doc, 'div', {className: 'm-starter-copy'}, [
-          h(doc, 'h3', {text: tr(api, lang, 'starterPackTitle')}),
-          h(doc, 'p', {text: tr(api, lang, 'starterPackDesc')}),
-        ]),
-      ]),
-    ]);
     const claimBtn = btn(ctx, {
       testid: 'btn-claim-starter',
       label: tr(api, lang, 'claimStarterPack'),
-      className: 'm-full-btn btn-emerald is-starter-beacon',
+      className: 'm-mini-btn m-starter-cta btn-emerald is-starter-beacon',
     });
     claimBtn.addEventListener('click', () => {
       const {res, deltaPower} = actWithPowerDelta(ctx, 'claimStarterPack');
@@ -54852,12 +66373,25 @@ function renderMenu(ctx, root) {
         });
       }
     });
-    starter.append(claimBtn);
+    const starter = h(doc, 'section', {
+      className: 'm-starter m-starter-compact',
+      'data-testid': 'starter-pack-card',
+      tabindex: '-1',
+    }, [
+      h(doc, 'div', {className: 'm-starter-top'}, [
+        catalogIcon(doc, 'gem_rare', 32),
+        h(doc, 'div', {className: 'm-starter-copy'}, [
+          h(doc, 'h3', {text: tr(api, lang, 'starterPackTitle')}),
+          h(doc, 'p', {text: tr(api, lang, 'starterPackDesc')}),
+        ]),
+      ]),
+      claimBtn,
+    ]);
     stack.append(starter);
   } else if (local.justClaimedStarter && ((cur.keys || 0) >= 1 || (cur.diamonds || 0) >= 60)) {
     const jumpCard = h(doc, 'section', {className: 'm-card m-starter-jump', 'data-testid': 'starter-crates-cta'}, [
       h(doc, 'div', {className: 'm-starter-jump-copy'}, [
-        catalogIcon(doc, 'crate_ordinary', 34),
+        catalogIcon(doc, 'crate_ordinary', 30),
         h(doc, 'div', {}, [
           h(doc, 'strong', {text: tr(api, lang, 'starterKeysReadyTitle')}),
           h(doc, 'p', {className: 'muted', text: tr(api, lang, 'starterKeysReadyDesc')}),
@@ -54874,10 +66408,45 @@ function renderMenu(ctx, root) {
     stack.append(jumpCard);
   }
 
-  // --- 4. Rookie Ops & Milestone Bounties Strip ---
-  stack.append(renderRookieOpsCard(ctx, root));
+  // --- 4. Tactical Quick-Action Floating Icon Dock (Triggers Centered Modals) ---
+  const acct = api?.getAccount?.() || {code: profile?.accountCode || null, vip: profile?.unlimitedDiamonds === true};
+  const cloud = api?.getCloudSync?.() || acct.cloud || {connected: false};
+  const isVip = acct.vip === true || profile?.unlimitedDiamonds === true;
+  const quickDock = h(doc, 'div', {className: 'm-quick-dock', 'data-testid': 'lobby-quick-dock'});
+  const quickItems = [
+    {id: 'ops', icon: 'armory', label: tr(api, lang, 'quickRookieOps'), badge: mb.missions || 0},
+    {id: 'stages', icon: 'menu', label: tr(api, lang, 'quickStages'), sub: `${clearedCount}/${TOTAL_STAGES}`},
+    {id: 'chests', icon: 'crate', label: tr(api, lang, 'quickChests'), badge: mb.chests || 0},
+    {id: 'patrol', icon: 'reroll', label: tr(api, lang, 'quickPatrol'), badge: mb.patrol || 0},
+    {id: 'account', icon: isVip ? 'diamond' : 'user', label: tr(api, lang, 'quickAccount'), dot: isVip || cloud.connected},
+  ];
+  for (const q of quickItems) {
+    const isActive = local.lobbyModal === q.id;
+    const qb = btn(ctx, {
+      testid: `btn-quick-${q.id}`,
+      className: `m-quick-btn${isActive ? ' is-active' : ''}${q.badge > 0 ? ' has-badge' : ''}`,
+      pressed: isActive,
+    }, [
+      h(doc, 'span', {className: 'm-quick-ico'}, [navIcon(doc, q.icon, 16)]),
+      h(doc, 'span', {className: 'm-quick-lbl', text: q.label}),
+      q.badge > 0
+        ? h(doc, 'span', {
+            className: 'm-quick-badge',
+            'data-testid': `quick-badge-${q.id}`,
+            text: q.badge > 99 ? '99+' : String(q.badge),
+          })
+        : q.sub
+          ? h(doc, 'span', {className: 'm-quick-sub', text: q.sub})
+          : q.dot
+            ? h(doc, 'span', {className: `m-quick-dot${isVip ? ' is-vip' : ''}`, 'aria-hidden': 'true'})
+            : null,
+    ]);
+    qb.addEventListener('click', () => openModal(q.id));
+    quickDock.append(qb);
+  }
+  stack.append(quickDock);
 
-  // --- 5. Slim Commander EXP + Full 6-Currency Resource Tray ---
+  // --- 5. Concise Commander EXP + 6-Currency Resource Strip (Above the Fold!) ---
   const expPct = cmdNeed > 0 ? Math.min(100, Math.round((cmdExp / cmdNeed) * 100)) : 100;
   const unlimitedDia = profile.unlimitedDiamonds === true;
   const cmdCard = h(doc, 'section', {className: 'm-card m-cmd-header m-cmd-slim', 'data-testid': 'commander-header'}, [
@@ -54888,7 +66457,7 @@ function renderMenu(ctx, root) {
       ]),
       h(doc, 'span', {className: 'm-exp-txt', text: cmdNeed > 0 ? `${formatNum(cmdExp, lang)}/${formatNum(cmdNeed, lang)}` : 'MAX'}),
       h(doc, 'span', {className: 'm-power-pill', 'data-testid': 'combat-power'}, [
-        navIcon(doc, 'power', 12),
+        navIcon(doc, 'power', 11),
         h(doc, 'strong', {text: formatNum(metaStats.combatPower, lang)}),
       ]),
     ]),
@@ -54902,7 +66471,7 @@ function renderMenu(ctx, root) {
     ].map(([cKey, val]) => {
       const isInf = cKey === 'diamonds' && unlimitedDia;
       return h(doc, 'span', {className: `m-cur-chip is-${cKey}${isInf ? ' is-unlimited' : ''}`, 'data-testid': `cur-${cKey}`}, [
-        currencyIcon(doc, cKey, 13),
+        currencyIcon(doc, cKey, 12),
         h(doc, 'span', {className: 'm-cur-k', text: tr(api, lang, cKey)}),
         h(doc, 'strong', {text: isInf ? '∞' : formatNum(val, lang)}),
       ]);
@@ -54910,8 +66479,19 @@ function renderMenu(ctx, root) {
   ]);
   stack.append(cmdCard);
 
-  // --- 6. 200-Stage Paginated Chapter Selector (10 Stages per Chapter) ---
-  const campCard = h(doc, 'section', {className: 'm-card m-campaign-card', 'data-testid': 'campaign-card'});
+  // --- 6. Centered Modal: Rookie Ops & Milestone Bounties ---
+  stack.append(renderRookieOpsCard(ctx, root, {
+    asModal: true,
+    isOpen: local.lobbyModal === 'ops',
+    onClose: closeModal,
+  }));
+
+  // --- 7. Centered Modal: 200-Stage Paginated Chapter Selector (10 Stages per Chapter) ---
+  const campCard = h(doc, 'section', {
+    className: `m-card m-campaign-card m-lobby-modal${local.lobbyModal === 'stages' ? ' is-modal-open' : ''}`,
+    'data-testid': 'campaign-card',
+    'data-modal': 'stages',
+  });
   const campTop = h(doc, 'div', {className: 'm-stage-prog-head'}, [
     h(doc, 'div', {className: 'm-stage-chap-meta'}, [
       h(doc, 'span', {className: 'm-eyebrow', text: tr(api, lang, 'campaignTitle')}),
@@ -54932,7 +66512,10 @@ function renderMenu(ctx, root) {
     local.chapterIdx = getChapterForStage(unlockedMax).index;
     act(ctx, 'selectStage', {stage: unlockedMax});
   });
-  campTop.append(jumpBtn);
+  campTop.append(h(doc, 'div', {className: 'm-modal-head-tools'}, [
+    jumpBtn,
+    modalCloseBtn(ctx, closeModal, 'btn-close-modal-stages'),
+  ]));
   campCard.append(campTop);
 
   const chapBar = h(doc, 'div', {className: 'm-chap-bar', 'data-testid': 'chapter-bar'});
@@ -55023,11 +66606,64 @@ function renderMenu(ctx, root) {
   }
   campCard.append(stageGrid);
 
-  // Chapter Star Milestone Chests (10★ / 20★ / 30★)
+  const modalDeployBtn = btn(ctx, {
+    testid: 'btn-modal-deploy',
+    primary: unlocked,
+    disabled: !unlocked,
+    className: 'm-full-btn',
+  }, unlocked
+    ? [navIcon(doc, 'battle', 15), tr(api, lang, 'playStage', {n: stageNum})]
+    : [navIcon(doc, 'lock', 14), tr(api, lang, 'stageLocked', {prev: stageNum - 1})]
+  );
+  if (unlocked) {
+    modalDeployBtn.addEventListener('click', () => {
+      local.lobbyModal = null;
+      act(ctx, 'start', {difficulty: 'normal', expedition: stageIdFor(stageNum)});
+    });
+  }
+  campCard.append(modalDeployBtn);
+  stack.append(campCard);
+
+  // --- 8. Centered Modal: Chapter Star Chests & Stage Key Milestones ---
+  const chestsCard = h(doc, 'section', {
+    className: `m-card m-chests-modal m-lobby-modal${local.lobbyModal === 'chests' ? ' is-modal-open' : ''}`,
+    'data-testid': 'chests-modal-card',
+    'data-modal': 'chests',
+  });
   const chStars = getChapterStars(profile, currentChap.index);
+  const chestPrevBtn = btn(ctx, {
+    testid: 'btn-chests-chap-prev',
+    className: 'm-mini-btn',
+    label: '‹',
+    disabled: currentChap.index <= 0,
+  });
+  chestPrevBtn.addEventListener('click', () => {
+    local.chapterIdx = Math.max(0, currentChap.index - 1);
+    ctx.rerender();
+  });
+  const chestNextBtn = btn(ctx, {
+    testid: 'btn-chests-chap-next',
+    className: 'm-mini-btn',
+    label: '›',
+    disabled: currentChap.index >= CHAPTERS.length - 1,
+  });
+  chestNextBtn.addEventListener('click', () => {
+    local.chapterIdx = Math.min(CHAPTERS.length - 1, currentChap.index + 1);
+    ctx.rerender();
+  });
+
+  chestsCard.append(h(doc, 'div', {className: 'm-modal-head'}, [
+    h(doc, 'span', {className: 'm-eyebrow', text: `${tr(api, lang, 'chapterStars')} · ${loc(currentChap.shortName, lang)}`}),
+    h(doc, 'div', {className: 'm-modal-head-tools'}, [
+      chestPrevBtn,
+      chestNextBtn,
+      modalCloseBtn(ctx, closeModal, 'btn-close-modal-chests'),
+    ]),
+  ]));
+
   const chestRow = h(doc, 'div', {className: 'm-chest-strip', 'data-testid': 'chapter-star-chests'}, [
     h(doc, 'div', {className: 'm-chest-head'}, [
-      h(doc, 'span', {text: `${tr(api, lang, 'chapterStars')} · ${loc(currentChap.shortName, lang)}`}),
+      h(doc, 'span', {text: `${loc(currentChap.name, lang)} (${currentChap.stageStart}-${currentChap.stageEnd})`}),
       h(doc, 'strong', {text: `★ ${chStars} / 30`}),
     ]),
     h(doc, 'div', {className: 'meter-track is-star'}, [
@@ -55059,7 +66695,7 @@ function renderMenu(ctx, root) {
     chestBtns.append(cBtn);
   }
   chestRow.append(chestBtns);
-  campCard.append(chestRow);
+  chestsCard.append(chestRow);
 
   // Global Stage Key Milestones
   const claimedKeys = profile.campaign?.claimedStageKeys || {};
@@ -55072,7 +66708,7 @@ function renderMenu(ctx, root) {
   if (visibleMilestones.length) {
     const keyRow = h(doc, 'div', {className: 'm-key-milestones', 'data-testid': 'stage-key-milestones'}, [
       h(doc, 'span', {className: 'm-key-ms-lbl', text: tr(api, lang, 'stageKeyMilestones')}),
-      h(doc, 'div', {className: 'm-key-ms-pills'}, visibleMilestones.slice(0, 5).map((m) => {
+      h(doc, 'div', {className: 'm-key-ms-pills'}, visibleMilestones.slice(0, 6).map((m) => {
         const ready = clearedCount >= m;
         const keysAmt = m % 50 === 0 ? 5 : m % 10 === 0 ? 3 : 2;
         const b = btn(ctx, {
@@ -55094,20 +66730,27 @@ function renderMenu(ctx, root) {
         return b;
       })),
     ]);
-    campCard.append(keyRow);
+    chestsCard.append(keyRow);
   }
-  stack.append(campCard);
+  stack.append(chestsCard);
 
-  // --- 7. Armored Idle Patrol Truck Card ---
+  // --- 9. Centered Modal: Armored Idle Patrol Truck & Quick Sweep ---
   const pending = getPatrolPendingRewards(profile);
   const sweepsLeft = Math.max(0, MAX_SWEEPS_PER_DAY - (profile.patrol?.sweepsToday || 0));
-  const patrolCard = h(doc, 'section', {className: 'm-card m-patrol-card', 'data-testid': 'patrol-card'}, [
+  const patrolCard = h(doc, 'section', {
+    className: `m-card m-patrol-card m-lobby-modal${local.lobbyModal === 'patrol' ? ' is-modal-open' : ''}`,
+    'data-testid': 'patrol-card',
+    'data-modal': 'patrol',
+  }, [
     h(doc, 'div', {className: 'm-item-head'}, [
       catalogIcon(doc, 'patrol_car', 42),
       h(doc, 'div', {className: 'm-item-info'}, [
         h(doc, 'div', {className: 'm-item-title-row'}, [
           h(doc, 'h3', {text: tr(api, lang, 'patrolTitle')}),
-          pending.capReached ? h(doc, 'span', {className: 'badge badge-legend', text: tr(api, lang, 'patrolCap')}) : null,
+          h(doc, 'div', {className: 'm-modal-head-tools'}, [
+            pending.capReached ? h(doc, 'span', {className: 'badge badge-legend', text: tr(api, lang, 'patrolCap')}) : null,
+            modalCloseBtn(ctx, closeModal, 'btn-close-modal-patrol'),
+          ]),
         ]),
         h(doc, 'p', {
           className: 'muted m-item-desc',
@@ -55152,8 +66795,30 @@ function renderMenu(ctx, root) {
   patrolCard.append(patrolActions);
   stack.append(patrolCard);
 
-  // --- 8. Slim Collapsed Account / Multi-Device Sync Strip (below Hero Stage & game cards) ---
-  stack.append(accountCard(ctx, {alwaysOpen: false}));
+  // --- 10. Centered Modal: Account / Multi-Device Cloud Sync ---
+  stack.append(accountCard(ctx, {
+    alwaysOpen: false,
+    asModal: true,
+    isOpen: local.lobbyModal === 'account',
+    onClose: closeModal,
+  }));
+
+  // --- 11. Centered Modal: Zombie Intel Detail (on tap of any stage enemy portrait card) ---
+  if (local.lobbyModal && typeof local.lobbyModal === 'object' && local.lobbyModal.type === 'enemy') {
+    const detailModal = renderEnemyDetailModal(ctx, local.lobbyModal.kind, spec, closeModal);
+    if (detailModal) stack.append(detailModal);
+  }
+
+  // --- 12. Dimmed Backdrop when any Lobby Modal is open ---
+  if (local.lobbyModal != null) {
+    const backdrop = h(doc, 'div', {
+      className: 'm-modal-backdrop is-modal-open',
+      'data-testid': 'lobby-modal-backdrop',
+      'aria-hidden': 'true',
+    });
+    backdrop.addEventListener('click', closeModal);
+    stack.append(backdrop);
+  }
 
   root.append(stack);
 }
@@ -55205,7 +66870,7 @@ function renderArmory(ctx, root) {
   ])));
   stack.append(summary);
 
-  // 6-Slot Paper-Doll Grid (Left 3 · Illuminated Standing Hero Stage · Right 3)
+  // 6-Slot Paper-Doll Grid (Compact Left 3 · Standing Hero Stage · Right 3)
   const renderSlotTile = (slot) => {
     const eqId = gear.equipped?.[slot];
     const item = eqId ? gearById.get(eqId) : null;
@@ -55214,6 +66879,7 @@ function renderArmory(ctx, root) {
     const sLv = gear.slotLevels?.[slot] || 0;
     const isSel = local.selectedGearSlot === slot;
     const slotBadge = badges.slots?.[slot] || 0;
+    const slotUpg = badges.slotUpgrades?.[slot] || 0;
     const sockArr = Array.isArray(gems.sockets?.[slot]) ? gems.sockets[slot] : [];
     const pips = h(doc, 'div', {className: 'm-sock-dots'});
     for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
@@ -55224,15 +66890,22 @@ function renderArmory(ctx, root) {
     }
     const tile = btn(ctx, {
       testid: `paperdoll-slot-${slot}`,
-      className: `m-doll-slot is-r-${rarity}${isSel ? ' is-selected' : ''}`,
+      className: `m-doll-slot is-r-${rarity}${isSel ? ' is-selected' : ''}${slotUpg > 0 ? ' has-slot-upg' : ''}`,
       pressed: isSel,
     }, [
-      slotBadge > 0 ? h(doc, 'span', {className: 'm-slot-pip', 'data-testid': `slot-pip-${slot}`, 'aria-hidden': 'true'}) : null,
+      slotBadge > 0
+        ? h(doc, 'span', {
+            className: `m-slot-pip${slotBadge > 1 ? ' is-num' : ''}`,
+            'data-testid': `slot-pip-${slot}`,
+            text: slotBadge > 1 ? (slotBadge > 9 ? '9+' : String(slotBadge)) : '',
+            'aria-hidden': 'true',
+          })
+        : null,
       h(doc, 'div', {className: 'm-doll-top'}, [
         h(doc, 'span', {className: 'm-doll-tier', text: `T${tier}`}),
         h(doc, 'span', {className: 'm-doll-lv', text: `+${sLv}`}),
       ]),
-      catalogIcon(doc, slot, 36),
+      catalogIcon(doc, slot, 28),
       h(doc, 'span', {className: 'm-doll-name', text: tr(api, lang, slot)}),
       pips,
     ]);
@@ -55245,7 +66918,7 @@ function renderArmory(ctx, root) {
     h(doc, 'div', {className: 'm-doll-center'}, [
       h(doc, 'div', {className: 'm-doll-stage'}, [
         h(doc, 'div', {className: 'm-doll-spotlight'}),
-        renderHeroStanding(doc, 76),
+        renderHeroStanding(doc, 60),
         h(doc, 'div', {className: 'm-doll-pedestal'}),
       ]),
       h(doc, 'div', {className: 'm-doll-extra-tags'}, [
@@ -55263,7 +66936,7 @@ function renderArmory(ctx, root) {
   const autoEquipBtn = btn(ctx, {
     testid: 'btn-auto-equip',
     className: `m-full-btn m-auto-equip-btn${hasAutoEquipHints ? ' btn-emerald' : ''}`,
-  }, [navIcon(doc, 'armory', 15), h(doc, 'span', {text: tr(api, lang, 'autoEquipBtn')})]);
+  }, [navIcon(doc, 'armory', 14), h(doc, 'span', {text: tr(api, lang, 'autoEquipBtn')})]);
   autoEquipBtn.addEventListener('click', () => {
     const {res, deltaPower} = actWithPowerDelta(ctx, 'autoEquipBest');
     if (res?.ok) {
@@ -55272,7 +66945,7 @@ function renderArmory(ctx, root) {
   });
   stack.append(h(doc, 'div', {className: 'm-armory-actions'}, [autoEquipBtn]));
 
-  // Selected Slot Workbench (2-Row Zero-Emoji SVG Cost Reinforce/Forge + 5 Gem Sockets)
+  // Selected Slot Workbench (Compact 2-Row SVG Cost Reinforce/Forge + 5 Gem Sockets + Slot Upgrade Badges)
   const slot = local.selectedGearSlot;
   const eqItem = gear.equipped?.[slot] ? gearById.get(gear.equipped[slot]) : null;
   const sLv = gear.slotLevels?.[slot] || 0;
@@ -55284,18 +66957,30 @@ function renderArmory(ctx, root) {
   const canForge = Boolean(forgeCost && (cur.forgingStones || 0) >= forgeCost.forgingStones && (cur.coins || 0) >= forgeCost.coins);
   const reinfAtkGain = getSlotReinforceAtk(sLv + 1) - getSlotReinforceAtk(sLv);
   const reinfHpGain = getSlotReinforceHp(slot, sLv + 1) - getSlotReinforceHp(slot, sLv);
+  const armorySlotsCount = badges.armorySlots ?? 0;
+  const slotUpgMap = badges.slotUpgrades || {};
+  const curSlotUpgrades = (canReinf ? 1 : 0) + (canForge ? 1 : 0);
+  const otherSlotUpgrades = Math.max(0, armorySlotsCount - curSlotUpgrades);
+  const nextOtherSlot = GEAR_SLOTS.find((s) => s !== slot && (slotUpgMap[s] || 0) > 0) || null;
 
   const workbench = h(doc, 'section', {
     className: `m-card m-workbench is-r-${eqItem?.rarity || 'common'}`,
     'data-testid': 'slot-workbench',
   }, [
     h(doc, 'div', {className: 'm-item-head'}, [
-      catalogIcon(doc, slot, 44),
+      catalogIcon(doc, slot, 36),
       h(doc, 'div', {className: 'm-item-info'}, [
         h(doc, 'div', {className: 'm-item-title-row'}, [
           h(doc, 'h3', {text: `${tr(api, lang, slot)} · T${eqItem?.tier || 1}`}),
           h(doc, 'span', {className: `badge is-r-${eqItem?.rarity || 'common'}`, text: tr(api, lang, `rarity.${eqItem?.rarity || 'common'}.gearName`)}),
           h(doc, 'span', {className: 'badge', text: tr(api, lang, 'slotReinforce', {lv: sLv})}),
+          armorySlotsCount > 0
+            ? h(doc, 'span', {
+                className: 'badge is-ok m-slots-ready-badge',
+                'data-testid': 'armory-badge-slots',
+                text: `${tr(api, lang, 'slotUpgradeReady')} ×${armorySlotsCount}`,
+              })
+            : null,
         ]),
         h(doc, 'p', {
           className: 'm-item-desc',
@@ -55308,10 +66993,23 @@ function renderArmory(ctx, root) {
     ]),
   ]);
 
+  if (otherSlotUpgrades > 0 && nextOtherSlot) {
+    const hintBtn = btn(ctx, {
+      testid: 'workbench-ready-hint',
+      className: 'm-wb-hint-pill',
+      label: `${tr(api, lang, 'workbenchReadyHint', {n: otherSlotUpgrades})} → ${tr(api, lang, nextOtherSlot)}`,
+    });
+    hintBtn.addEventListener('click', () => {
+      local.selectedGearSlot = nextOtherSlot;
+      ctx.rerender();
+    });
+    workbench.append(hintBtn);
+  }
+
   const wbActions = h(doc, 'div', {className: 'm-row-2'});
   const reinfBtn = btn(ctx, {
     testid: `btn-reinforce-${slot}`,
-    className: `m-2row-btn${canReinf ? ' btn-emerald' : ''}`,
+    className: `m-2row-btn${canReinf ? ' btn-emerald has-action-badge' : ''}`,
     disabled: !canReinf,
   }, sLv >= cmdLv
     ? [
@@ -55319,6 +67017,7 @@ function renderArmory(ctx, root) {
         h(doc, 'span', {className: 'm-btn-cost', text: `Lv.${cmdLv} MAX`}),
       ]
     : [
+        canReinf ? h(doc, 'span', {className: 'm-btn-action-badge', 'data-testid': `badge-reinforce-${slot}`, text: '+1'}) : null,
         h(doc, 'span', {className: 'm-btn-main', text: `${tr(api, lang, 'reinforce')} +${reinfAtkGain}${reinfHpGain ? `/+${reinfHpGain}` : ''}`}),
         h(doc, 'span', {className: 'm-btn-cost'}, [
           costBadge(doc, 'coins', formatNum(reinfCost.coins, lang)),
@@ -55336,11 +67035,12 @@ function renderArmory(ctx, root) {
   const forgeBtn = btn(ctx, {
     testid: `btn-forge-${slot}`,
     primary: canForge,
-    className: 'm-2row-btn',
+    className: `m-2row-btn${canForge ? ' has-action-badge' : ''}`,
     disabled: !canForge,
   }, !nextRar
     ? [h(doc, 'span', {className: 'm-btn-main', text: tr(api, lang, 'maxRarity')})]
     : [
+        canForge ? h(doc, 'span', {className: 'm-btn-action-badge', 'data-testid': `badge-forge-${slot}`, text: '↑'}) : null,
         h(doc, 'span', {className: 'm-btn-main', text: `${tr(api, lang, 'forge')} → ${tr(api, lang, `rarity.${nextRar}.gearName`)}`}),
         h(doc, 'span', {className: 'm-btn-cost'}, [
           costBadge(doc, 'forgingStones', forgeCost.forgingStones),
@@ -55370,7 +67070,7 @@ function renderArmory(ctx, root) {
       className: `m-sock-card${g ? ` is-filled is-r-${g.rarity}` : ''}`,
       disabled: !g,
     }, [
-      g ? catalogIcon(doc, `gem_${g.rarity}`, 28) : h(doc, 'span', {className: 'm-socket-plus', text: `+${i + 1}`}),
+      g ? catalogIcon(doc, `gem_${g.rarity}`, 22) : h(doc, 'span', {className: 'm-socket-plus', text: `+${i + 1}`}),
       h(doc, 'span', {className: 'm-sock-lbl', text: g ? formatGemEffect(g.affixId, g.value, lang) : tr(api, lang, 'gemSlotEmpty')}),
     ]);
     if (g) {
@@ -55387,7 +67087,7 @@ function renderArmory(ctx, root) {
   );
   stack.append(workbench);
 
-  // Sub-Tab Switcher: Gems / Gear Bag / Supply Crates (with actionable count pills!)
+  // Sub-Tab Switcher: Gems / Gear Bag / Supply Crates (with crisp accurate count pills!)
   const subTabs = h(doc, 'div', {className: 'm-seg-tabs', role: 'tablist', 'data-testid': 'armory-tabs'});
   for (const [id, key, count] of [
     ['gems', 'armoryTabGems', badges.armoryGems],
@@ -55414,7 +67114,7 @@ function renderArmory(ctx, root) {
   stack.append(subTabs);
 
   if (local.armorySubTab === 'gear') renderArmoryGearBag(ctx, stack, gearById);
-  else if (local.armorySubTab === 'crates') renderSupplyCrates(ctx, stack);
+  else if (local.armorySubTab === 'crates') renderSupplyCrates(ctx, stack, badges);
   else renderArmoryGemBag(ctx, stack);
 
   root.append(stack);
@@ -55575,9 +67275,23 @@ function renderArmoryGearBag(ctx, host, gearById) {
   );
   host.append(bar);
 
+  const isUpgradeItem = (item) => {
+    if (equippedMap[item.slot] === item.id) return false;
+    const eqCur = equippedMap[item.slot] ? gearById.get(equippedMap[item.slot]) : null;
+    return !eqCur || getGearItemScore(item) > getGearItemScore(eqCur);
+  };
+
   const items = bag
     .filter((g) => g && (local.gearSlotFilter === 'all' || g.slot === local.selectedGearSlot))
-    .sort((a, b) => getGearItemScore(b) - getGearItemScore(a));
+    .sort((a, b) => {
+      const ua = isUpgradeItem(a) ? 1 : 0;
+      const ub = isUpgradeItem(b) ? 1 : 0;
+      if (ub !== ua) return ub - ua;
+      const ea = equippedMap[a.slot] === a.id ? 1 : 0;
+      const eb = equippedMap[b.slot] === b.id ? 1 : 0;
+      if (eb !== ea) return eb - ea;
+      return getGearItemScore(b) - getGearItemScore(a);
+    });
 
   if (!items.length) {
     host.append(h(doc, 'p', {className: 'muted m-empty-note', text: tr(api, lang, 'gearBagEmpty')}));
@@ -55587,21 +67301,20 @@ function renderArmoryGearBag(ctx, host, gearById) {
   const grid = h(doc, 'div', {className: 'm-grid', 'data-testid': 'gear-bag-grid'});
   for (const item of items) {
     const isEq = equippedMap[item.slot] === item.id;
-    const eqCur = equippedMap[item.slot] ? gearById.get(equippedMap[item.slot]) : null;
-    const isUpgrade = !isEq && eqCur && getGearItemScore(item) > getGearItemScore(eqCur);
+    const isUpgrade = isUpgradeItem(item);
 
     const card = h(doc, 'article', {
-      className: `m-item-card is-r-${item.rarity}${isEq ? ' is-equipped' : ''}`,
+      className: `m-item-card is-r-${item.rarity}${isEq ? ' is-equipped' : ''}${isUpgrade ? ' is-upgrade-glow' : ''}`,
       'data-testid': `gear-item-${item.id}`,
     }, [
       h(doc, 'div', {className: 'm-item-head'}, [
-        catalogIcon(doc, item.slot, 40),
+        catalogIcon(doc, item.slot, 38),
         h(doc, 'div', {className: 'm-item-info'}, [
           h(doc, 'div', {className: 'm-item-title-row'}, [
             h(doc, 'h3', {text: `T${item.tier} ${tr(api, lang, item.slot)}`}),
             h(doc, 'span', {className: `badge is-r-${item.rarity}`, text: tr(api, lang, `rarity.${item.rarity}.gearName`)}),
             isEq ? h(doc, 'span', {className: 'badge is-ok', text: tr(api, lang, 'equipped')}) : null,
-            isUpgrade ? h(doc, 'span', {className: 'badge badge-legend', text: tr(api, lang, 'upgradeArrow')}) : null,
+            isUpgrade ? h(doc, 'span', {className: 'badge is-ok m-gear-upg-pill', text: `▲ ${tr(api, lang, 'gearUpgradeBadge')}`}) : null,
           ]),
           h(doc, 'p', {
             className: 'm-item-desc',
@@ -55649,7 +67362,7 @@ function renderArmoryGearBag(ctx, host, gearById) {
   host.append(grid);
 }
 
-function renderSupplyCrates(ctx, host) {
+function renderSupplyCrates(ctx, host, badges = null) {
   const {doc, api, lang, profile} = ctx;
   const cur = profile.currencies || {};
   const pity = profile.cratePity || {ordinary: 0, radiant: 0, radiantMythic: 0};
@@ -55791,15 +67504,23 @@ function renderSupplyCrates(ctx, host) {
     const unlimitedDia = profile.unlimitedDiamonds === true;
     const can1 = unlimitedDia || (cur.keys || 0) >= spec.costKeys || (cur.diamonds || 0) >= spec.costDiamonds;
     const can10 = unlimitedDia || (cur.keys || 0) >= spec.costKeys * 10 || (cur.diamonds || 0) >= spec.costDiamonds * 10;
+    const tierKeyPulls = tier === 'ordinary'
+      ? (badges?.crateKeyPulls ?? Math.floor((cur.keys || 0) / spec.costKeys))
+      : (badges?.crateRadiantKeyPulls ?? Math.floor((cur.keys || 0) / spec.costKeys));
 
     const card = h(doc, 'section', {
       className: `m-card m-crate-card is-${tier}`,
       'data-testid': `crate-card-${tier}`,
     }, [
       h(doc, 'div', {className: 'm-item-head'}, [
-        catalogIcon(doc, `crate_${tier}`, 52),
+        catalogIcon(doc, `crate_${tier}`, 46),
         h(doc, 'div', {className: 'm-item-info'}, [
-          h(doc, 'h3', {text: loc(spec.name, lang)}),
+          h(doc, 'div', {className: 'm-item-title-row'}, [
+            h(doc, 'h3', {text: loc(spec.name, lang)}),
+            !unlimitedDia && tierKeyPulls > 0
+              ? h(doc, 'span', {className: 'badge is-ok', text: tr(api, lang, 'freeKeyPulls', {n: tierKeyPulls})})
+              : null,
+          ]),
           h(doc, 'p', {className: 'm-item-desc', text: loc(spec.desc, lang)}),
           h(doc, 'div', {className: 'm-pity-wrap'}, [
             h(doc, 'div', {className: 'meter-track is-pity'}, [
@@ -55815,9 +67536,16 @@ function renderSupplyCrates(ctx, host) {
     const b1UseKey = !unlimitedDia && (cur.keys || 0) >= spec.costKeys;
     const b1 = btn(ctx, {
       testid: `btn-open-crate-${tier}-1`,
-      className: `m-2row-btn${can1 ? ' btn-emerald' : ''}`,
+      className: `m-2row-btn${can1 ? ' btn-emerald' : ''}${b1UseKey && tierKeyPulls > 0 ? ' has-action-badge' : ''}`,
       disabled: !can1,
     }, [
+      b1UseKey && tierKeyPulls > 0
+        ? h(doc, 'span', {
+            className: 'm-key-pull-badge',
+            'data-testid': `crate-key-badge-${tier}-1`,
+            text: `🔑×${tierKeyPulls > 99 ? '99+' : tierKeyPulls}`,
+          })
+        : null,
       h(doc, 'span', {className: 'm-btn-main', text: tr(api, lang, 'open1x')}),
       h(doc, 'span', {className: 'm-btn-cost'}, [
         costBadge(doc, b1UseKey ? 'keys' : 'diamonds', unlimitedDia ? '∞' : (b1UseKey ? spec.costKeys : spec.costDiamonds)),
@@ -55829,12 +67557,20 @@ function renderSupplyCrates(ctx, host) {
     });
 
     const b10UseKey = !unlimitedDia && (cur.keys || 0) >= spec.costKeys * 10;
+    const tenPulls = Math.floor(tierKeyPulls / 10);
     const b10 = btn(ctx, {
       testid: `btn-open-crate-${tier}-10`,
       primary: can10,
-      className: 'm-2row-btn',
+      className: `m-2row-btn${b10UseKey && tenPulls > 0 ? ' has-action-badge' : ''}`,
       disabled: !can10,
     }, [
+      b10UseKey && tenPulls > 0
+        ? h(doc, 'span', {
+            className: 'm-key-pull-badge',
+            'data-testid': `crate-key-badge-${tier}-10`,
+            text: `🔑×${tenPulls > 99 ? '99+' : tenPulls}`,
+          })
+        : null,
       h(doc, 'span', {className: 'm-btn-main', text: tr(api, lang, 'open10x')}),
       h(doc, 'span', {className: 'm-btn-cost'}, [
         costBadge(doc, b10UseKey ? 'keys' : 'diamonds', unlimitedDia ? '∞' : (b10UseKey ? spec.costKeys * 10 : spec.costDiamonds * 10)),
@@ -55854,7 +67590,7 @@ function renderSupplyCrates(ctx, host) {
 // 3. SKILLS TAB — GUN RESEARCH (LV.1–30) & 13 ACTIVE SKILLS (LV.1–31)
 // =========================================================================
 function renderSkills(ctx, root) {
-  const {doc, api, lang, profile, metaStats} = ctx;
+  const {doc, api, lang, profile} = ctx;
   const cur = profile.currencies || {};
   const cmdLv = profile.commander?.level || 1;
   const skillLevels = profile.skills || {};
@@ -55874,32 +67610,7 @@ function renderSkills(ctx, root) {
 
   const stack = h(doc, 'div', {className: 'm-stack', 'data-testid': 'meta-skills'});
 
-  // Mastery Header + 14-Skill Quick Jump Roster (sorted by unlock level: starter -> Lv.2..8)
-  const roster = h(doc, 'div', {className: 'm-skill-roster', 'data-testid': 'skills-roster'});
-  for (const sid of sortedSkillIds) {
-    const sk = SKILLS[sid];
-    const reqCmd = sid === 'gun' ? 1 : (ACTIVE_SKILL_UNLOCK_LEVELS[sid] || 1);
-    const unlocked = cmdLv >= reqCmd;
-    const lv = Math.max(1, Number(skillLevels[sid]) || 1);
-    const maxLv = getSkillMaxMetaLevel(sid);
-    const cost = lv >= maxLv ? null : getSkillUpgradeCost(sid, lv);
-    const canUp = unlocked && cost && (cur.coins || 0) >= cost.coins && (cur.manuals || 0) >= cost.manuals;
-    const jump = btn(ctx, {
-      testid: `skill-jump-${sid}`,
-      className: `m-roster-tile is-el-ring-${sk.damageType}${!unlocked ? ' is-locked' : ''}${canUp ? ' is-ready' : ''}`,
-      title: loc(sk.name, lang),
-    }, [
-      catalogIcon(doc, sid, 30),
-      h(doc, 'span', {className: 'm-roster-lv', text: unlocked ? `Lv.${lv}` : `L${reqCmd}`}),
-      canUp ? h(doc, 'span', {className: 'm-roster-dot', 'aria-hidden': 'true'}) : null,
-    ]);
-    jump.addEventListener('click', () => {
-      const target = root.querySelector?.(`[data-testid="skill-card-${sid}"]`);
-      target?.scrollIntoView?.({behavior: 'smooth', block: 'center'});
-    });
-    roster.append(jump);
-  }
-
+  // Compact Mastery Header + Resource Strip
   stack.append(h(doc, 'section', {className: 'm-card m-skills-banner'}, [
     h(doc, 'div', {className: 'm-item-title-row'}, [
       h(doc, 'div', {className: 'm-skills-title-grp'}, [
@@ -55910,15 +67621,14 @@ function renderSkills(ctx, root) {
     ]),
     h(doc, 'div', {className: 'm-skills-meta-row'}, [
       h(doc, 'span', {className: 'm-skills-hint', text: tr(api, lang, 'skillsHint')}),
-      h(doc, 'div', {className: 'm-cur-strip'}, [
-        h(doc, 'span', {className: 'm-cur-chip is-coins'}, [currencyIcon(doc, 'coins', 14), h(doc, 'strong', {text: formatNum(cur.coins || 0, lang)})]),
-        h(doc, 'span', {className: 'm-cur-chip is-manuals'}, [currencyIcon(doc, 'manuals', 14), h(doc, 'strong', {text: formatNum(cur.manuals || 0, lang)})]),
+      h(doc, 'div', {className: 'm-cur-strip m-cur-strip-2'}, [
+        h(doc, 'span', {className: 'm-cur-chip is-coins'}, [currencyIcon(doc, 'coins', 13), h(doc, 'strong', {text: formatNum(cur.coins || 0, lang)})]),
+        h(doc, 'span', {className: 'm-cur-chip is-manuals'}, [currencyIcon(doc, 'manuals', 13), h(doc, 'strong', {text: formatNum(cur.manuals || 0, lang)})]),
       ]),
     ]),
-    roster,
   ]));
 
-  const list = h(doc, 'div', {className: 'm-stack', 'data-testid': 'skills-list'});
+  const list = h(doc, 'div', {className: 'm-skills-grid-2', 'data-testid': 'skills-list'});
   for (const sid of sortedSkillIds) {
     const sk = SKILLS[sid];
     const reqCmd = sid === 'gun' ? 1 : (ACTIVE_SKILL_UNLOCK_LEVELS[sid] || 1);
@@ -55932,71 +67642,54 @@ function renderSkills(ctx, root) {
     const nextMs = sk.milestones.find((m) => m.level > lv) || null;
     const isExpanded = local.expandedSkill === sid;
 
-    const card = h(doc, 'article', {
-      className: `m-card m-skill-card is-el-card-${sk.damageType}${!unlocked ? ' is-locked' : ''}`,
-      'data-testid': `skill-card-${sid}`,
-    }, [
-      h(doc, 'div', {className: 'm-item-head'}, [
+    const toggleExpand = () => {
+      local.expandedSkill = isExpanded ? null : sid;
+      ctx.rerender();
+    };
+
+    const headTap = h(doc, 'div', {className: 'm-skill-card-tap', title: tr(api, lang, 'tapForDetails')}, [
+      h(doc, 'div', {className: 'm-skill-head-compact'}, [
         h(doc, 'div', {className: 'm-skill-icon-wrap'}, [
-          catalogIcon(doc, sid, 48),
+          catalogIcon(doc, sid, 36),
           h(doc, 'span', {className: 'm-skill-lv-badge', text: `Lv.${lv}`}),
         ]),
-        h(doc, 'div', {className: 'm-item-info'}, [
-          h(doc, 'div', {className: 'm-item-title-row'}, [
-            h(doc, 'h3', {text: loc(sk.name, lang)}),
-            h(doc, 'div', {className: 'm-skill-tags'}, [
-              h(doc, 'span', {className: `intel-tag is-el-${sk.damageType}`, text: tr(api, lang, `elem.${sk.damageType}`)}),
-              h(doc, 'span', {className: `intel-tag ${sk.hitsAir ? 'is-air' : 'is-ground'}`, text: sk.hitsAir ? tr(api, lang, 'hitsAir') : tr(api, lang, 'groundOnly')}),
-            ]),
+        h(doc, 'div', {className: 'm-skill-head-copy'}, [
+          h(doc, 'h3', {className: 'm-skill-card-name', text: loc(sk.name, lang)}),
+          h(doc, 'div', {className: 'm-skill-micro-row'}, [
+            h(doc, 'span', {className: `intel-tag is-el-${sk.damageType}`, text: tr(api, lang, isExpanded ? `elem.${sk.damageType}` : `elemShort.${sk.damageType}`)}),
+            isExpanded
+              ? h(doc, 'span', {className: `intel-tag ${sk.hitsAir ? 'is-air' : 'is-ground'}`, text: sk.hitsAir ? tr(api, lang, 'hitsAir') : tr(api, lang, 'groundOnly')})
+              : null,
+            h(doc, 'span', {className: 'm-skill-mult', text: `×${mult.toFixed(2)}`}),
           ]),
-          h(doc, 'div', {className: 'm-skill-lv-row'}, [
-            h(doc, 'strong', {text: `Lv.${lv} / ${maxLv}`}),
-            h(doc, 'span', {className: 'badge is-ok', text: tr(api, lang, 'metaMult', {val: mult.toFixed(2)})}),
-            !unlocked ? h(doc, 'span', {className: 'badge is-danger m-lock-pill'}, [
-              navIcon(doc, 'lock', 11),
-              h(doc, 'span', {text: tr(api, lang, 'unlockAtCmd', {lv: reqCmd})}),
-            ]) : null,
-          ]),
-          h(doc, 'p', {className: 'm-item-desc', text: loc(sk.description, lang)}),
         ]),
       ]),
+      h(doc, 'p', {className: `m-item-desc${isExpanded ? '' : ' m-skill-desc-clamp'}`, text: loc(sk.description, lang)}),
     ]);
+    headTap.addEventListener('click', toggleExpand);
 
-    // Single-Row Connected Milestone Track (Lv.2 / 6 / 10 / 14 / 18 / 22 / 26 / 31)
-    const timeline = h(doc, 'div', {
-      className: 'm-milestone-bar',
-      'data-testid': `skill-milestones-${sid}`,
-      style: `--ms-count:${sk.milestones.length}`,
-    });
-    for (const m of sk.milestones) {
-      const lit = lv >= m.level;
-      timeline.append(h(doc, 'span', {
-        className: `m-ms-node${lit ? ' is-lit' : ''}${nextMs?.level === m.level ? ' is-next' : ''}`,
-        title: `${loc(m.name, lang)}: ${loc(m.desc, lang)}`,
-        text: `L${m.level}`,
-      }));
-    }
-    card.append(timeline);
-
-    if (nextMs && !isExpanded) {
-      const isLv2Spotlight = unlocked && lv === 1 && nextMs.level === 2;
-      const unlockNames = (nextMs.unlocksCards || []).map((cid) => loc(getCard(cid)?.name, lang)).filter(Boolean);
-      const previewTxt = isLv2Spotlight
-        ? (unlockNames.length
-            ? (lang === 'zh'
-                ? `★ 升至 Lv.2 解锁分支：${unlockNames.join(' / ')} — ${loc(nextMs.desc, lang)}`
-                : `★ Lv.2 Branch Unlock: ${unlockNames.join(' / ')} — ${loc(nextMs.desc, lang)}`)
-            : (lang === 'zh'
-                ? `★ 升至 Lv.2 节点：${loc(nextMs.name, lang)} — ${loc(nextMs.desc, lang)}`
-                : `★ Lv.2 Milestone: ${loc(nextMs.name, lang)} — ${loc(nextMs.desc, lang)}`))
-        : `${tr(api, lang, 'nextMilestone', {lv: nextMs.level})} · ${loc(nextMs.name, lang)} — ${loc(nextMs.desc, lang)}`;
-      card.append(h(doc, 'p', {
-        className: `m-ms-preview${isLv2Spotlight ? ' is-lv2-spotlight' : ''}`,
-        text: previewTxt,
-      }));
-    }
+    const card = h(doc, 'article', {
+      className: `m-card m-skill-card is-el-card-${sk.damageType}${!unlocked ? ' is-locked' : ''}${isExpanded ? ' is-expanded' : ''}${canUp ? ' is-ready' : ''}`,
+      'data-testid': `skill-card-${sid}`,
+    }, [headTap]);
 
     if (isExpanded) {
+      // Full-Width Connected Milestone Track & Detailed Evolution Timeline
+      const timeline = h(doc, 'div', {
+        className: 'm-milestone-bar',
+        'data-testid': `skill-milestones-${sid}`,
+        style: `--ms-count:${sk.milestones.length}`,
+      });
+      for (const m of sk.milestones) {
+        const lit = lv >= m.level;
+        timeline.append(h(doc, 'span', {
+          className: `m-ms-node${lit ? ' is-lit' : ''}${nextMs?.level === m.level ? ' is-next' : ''}`,
+          title: `${loc(m.name, lang)}: ${loc(m.desc, lang)}`,
+          text: `L${m.level}`,
+        }));
+      }
+      card.append(timeline);
+
       const msList = h(doc, 'ul', {className: 'm-ms-details'});
       for (const m of sk.milestones) {
         const lit = lv >= m.level;
@@ -56014,14 +67707,14 @@ function renderSkills(ctx, root) {
     const upChildren = !unlocked
       ? [
           h(doc, 'span', {className: 'm-btn-main m-lock-inline'}, [
-            navIcon(doc, 'lock', 13),
-            h(doc, 'span', {text: tr(api, lang, 'unlockAtCmd', {lv: reqCmd})}),
+            navIcon(doc, 'lock', 11),
+            h(doc, 'span', {text: `Lv.${reqCmd}`}),
           ]),
         ]
       : maxed
         ? [h(doc, 'span', {className: 'm-btn-main', text: tr(api, lang, 'maxed')})]
         : [
-            h(doc, 'span', {className: 'm-btn-main', text: `${tr(api, lang, 'upgrade')} (+2% ${lang === 'zh' ? '暴伤' : 'Crit'})`}),
+            h(doc, 'span', {className: 'm-btn-main', text: isExpanded ? `${tr(api, lang, 'upgrade')} (+2% ${lang === 'zh' ? '暴伤' : 'Crit'})` : `${tr(api, lang, 'upgrade')} +1`}),
             h(doc, 'span', {className: 'm-btn-cost'}, [
               costBadge(doc, 'coins', formatNum(cost.coins, lang)),
               costBadge(doc, 'manuals', formatNum(cost.manuals, lang)),
@@ -56031,10 +67724,11 @@ function renderSkills(ctx, root) {
       testid: `btn-upgrade-skill-${sid}`,
       primary: canUp,
       disabled: !canUp,
-      className: 'm-grow-btn m-2row-btn',
+      className: 'm-grow-btn m-2row-btn m-skill-up-btn',
     }, upChildren);
     if (unlocked && !maxed) {
-      upBtn.addEventListener('click', () => {
+      upBtn.addEventListener('click', (e) => {
+        e?.stopPropagation?.();
         const {res, deltaPower} = actWithPowerDelta(ctx, 'upgradeSkill', {skillId: sid});
         if (res?.ok) {
           setFlash(ctx, 'ok', 'skillUpgraded', {name: loc(sk.name, lang), lv: res.level}, {powerDelta: deltaPower});
@@ -56043,12 +67737,13 @@ function renderSkills(ctx, root) {
     }
     const toggleMsBtn = btn(ctx, {
       testid: `btn-toggle-ms-${sid}`,
-      className: 'm-mini-btn m-ms-toggle-btn',
-      label: isExpanded ? `${tr(api, lang, 'hideMilestones')} ▴` : `${tr(api, lang, 'showMilestones')} ▾`,
+      className: `m-mini-btn m-ms-toggle-btn${isExpanded ? ' is-active' : ''}`,
+      label: isExpanded ? '▴' : '▾',
+      'aria-label': isExpanded ? tr(api, lang, 'hideMilestones') : tr(api, lang, 'showMilestones'),
     });
-    toggleMsBtn.addEventListener('click', () => {
-      local.expandedSkill = isExpanded ? null : sid;
-      ctx.rerender();
+    toggleMsBtn.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      toggleExpand();
     });
     row.append(upBtn, toggleMsBtn);
     card.append(row);
@@ -56366,6 +68061,45 @@ function renderSettingsBody(ctx, stack) {
   const motionBtn = btn(ctx, {testid: 'btn-reduced-motion', label: tr(api, lang, reduced ? 'on' : 'off'), active: reduced, pressed: reduced});
   motionBtn.addEventListener('click', () => act(ctx, 'reducedMotion', {value: !reduced}));
   prefs.append(h(doc, 'div', {className: 'm-pref-row'}, [h(doc, 'span', {text: tr(api, lang, 'reducedMotion')}), motionBtn]));
+
+  const rendererMode = profile.settings?.renderer === 'canvas2d' ? 'canvas2d' : 'webgl2';
+  const selectRenderer = (mode) => {
+    const res = api?.act?.('setRenderer', {mode});
+    if (res?.ok) {
+      ctx.rerender();
+      return;
+    }
+    if (!res || res.reason === 'unknown-action') {
+      if (!profile.settings) profile.settings = {};
+      profile.settings.renderer = mode;
+      ctx.rerender();
+      return;
+    }
+    if (res.reason) setFlash(ctx, 'warn', res.reason);
+  };
+  const glBtn = btn(ctx, {
+    testid: 'btn-renderer-webgl2',
+    label: tr(api, lang, 'graphicsWebGL'),
+    active: rendererMode === 'webgl2',
+    pressed: rendererMode === 'webgl2',
+    className: 'm-mini-btn',
+  });
+  glBtn.addEventListener('click', () => selectRenderer('webgl2'));
+  const c2dBtn = btn(ctx, {
+    testid: 'btn-renderer-canvas2d',
+    label: tr(api, lang, 'graphics2D'),
+    active: rendererMode === 'canvas2d',
+    pressed: rendererMode === 'canvas2d',
+    className: 'm-mini-btn',
+  });
+  c2dBtn.addEventListener('click', () => selectRenderer('canvas2d'));
+  prefs.append(h(doc, 'div', {className: 'm-pref-row m-pref-row-stack', 'data-testid': 'setting-graphics'}, [
+    h(doc, 'div', {className: 'm-pref-row-top'}, [
+      h(doc, 'span', {text: tr(api, lang, 'graphicsTitle')}),
+      h(doc, 'div', {className: 'm-row-inline'}, [glBtn, c2dBtn]),
+    ]),
+    h(doc, 'p', {className: 'muted m-pref-hint', text: tr(api, lang, 'graphicsHint')}),
+  ]));
   stack.append(prefs);
 
   // 5-Step Quick Guide (cleanly numbered by <ol> with zero duplicate "1. 1." prefixes)
@@ -56789,6 +68523,8 @@ function renderMetaPanel(container, screen, state, profile, api) {
   }
   if (local.screen !== view) {
     local.confirmAbandon = false;
+    local.lobbyModal = null;
+    local.accountOpen = false;
     local.flash = null;
     if (local.flashTimer) {
       try { clearTimeout(local.flashTimer); } catch { /* ignore */ }
@@ -56989,15 +68725,15 @@ function mountShell(root, api) {
   const cmdLvNode = el(doc, 'span', {class: 'top-cmd-lv', 'data-testid': 'topbar-cmd-lv', text: 'Lv.1'});
   const powerValNode = el(doc, 'strong', {class: 'top-power-val', 'data-testid': 'topbar-power', text: '0'});
   const brand = el(doc, 'div', {class: 'brand'}, [
-    el(doc, 'span', {class: 'brand-crest', 'aria-hidden': 'true'}, [catalogIcon(doc, 'hero', 30)]),
+    el(doc, 'span', {class: 'brand-crest', 'aria-hidden': 'true'}, [catalogIcon(doc, 'hero', 28)]),
     el(doc, 'div', {class: 'brand-copy'}, [
-      el(doc, 'div', {class: 'brand-title-row'}, [
-        el(doc, 'h1', {class: 'brand-title', 'data-testid': 'title'}),
+      el(doc, 'h1', {class: 'brand-title', 'data-testid': 'title'}),
+      el(doc, 'div', {class: 'brand-sub-row'}, [
         cmdLvNode,
-      ]),
-      el(doc, 'span', {class: 'top-power-chip'}, [
-        navIcon(doc, 'power', 12),
-        powerValNode,
+        el(doc, 'span', {class: 'top-power-chip'}, [
+          navIcon(doc, 'power', 11),
+          powerValNode,
+        ]),
       ]),
     ]),
   ]);
@@ -57007,11 +68743,11 @@ function mountShell(root, api) {
   const diaVal = el(doc, 'strong', {'data-testid': 'topbar-diamonds-value'});
   const keyVal = el(doc, 'strong', {'data-testid': 'topbar-keys-value'});
 
-  const diaChip = el(doc, 'span', {class: 'top-chip is-dia', 'data-testid': 'topbar-diamonds'}, [currencyIcon(doc, 'diamonds', 14), diaVal]);
+  const diaChip = el(doc, 'span', {class: 'top-chip is-dia', 'data-testid': 'topbar-diamonds'}, [currencyIcon(doc, 'diamonds', 13), diaVal]);
   const currenciesBar = el(doc, 'div', {class: 'top-currencies'}, [
-    el(doc, 'span', {class: 'top-chip is-coin', 'data-testid': 'topbar-currency'}, [currencyIcon(doc, 'coins', 14), coinVal]),
+    el(doc, 'span', {class: 'top-chip is-coin', 'data-testid': 'topbar-currency'}, [currencyIcon(doc, 'coins', 13), coinVal]),
     diaChip,
-    el(doc, 'span', {class: 'top-chip is-key', 'data-testid': 'topbar-keys'}, [currencyIcon(doc, 'keys', 14), keyVal]),
+    el(doc, 'span', {class: 'top-chip is-key', 'data-testid': 'topbar-keys'}, [currencyIcon(doc, 'keys', 13), keyVal]),
   ]);
 
   const langGroup = el(doc, 'div', {class: 'lang-seg', role: 'group'});
@@ -57028,13 +68764,13 @@ function mountShell(root, api) {
   const settingsBtn = controlButton(doc, 'btn-topbar-settings', 'screen');
   settingsBtn.className = 'btn icon-btn';
   settingsBtn.dataset.name = 'settings';
-  settingsBtn.append(navIcon(doc, 'settings', 17));
+  settingsBtn.append(navIcon(doc, 'settings', 16));
 
   const tools = el(doc, 'div', {class: 'top-tools'}, [currenciesBar, soundButton, langGroup, settingsBtn]);
   topbar.append(brand, tools);
 
   // =========================================================================
-  // 2. BATTLE STAGE & CANVAS
+  // 2. BATTLE STAGE & DUAL-CANVAS (WebGL2 3D + 2D Retina HUD Overlay)
   // =========================================================================
   const body = el(doc, 'div', {class: 'shell-body'});
   const fieldSlot = el(doc, 'div', {class: 'field-slot'});
@@ -57047,9 +68783,17 @@ function mountShell(root, api) {
   });
   canvas.width = ARENA.width;
   canvas.height = ARENA.height;
+  const hudCanvas = el(doc, 'canvas', {
+    class: 'field-hud',
+    id: 'ff-hud-canvas',
+    'data-testid': 'field-hud-canvas',
+    'aria-hidden': 'true',
+  });
+  hudCanvas.width = ARENA.width;
+  hudCanvas.height = ARENA.height;
   const fieldHelp = el(doc, 'p', {class: 'sr-only', id: 'ff-field-help'});
   canvas.setAttribute('aria-describedby', 'ff-field-help');
-  fieldFrame.append(canvas, fieldHelp);
+  fieldFrame.append(canvas, hudCanvas, fieldHelp);
   fieldSlot.append(fieldFrame);
 
   const panelRoot = el(doc, 'div', {
@@ -57138,12 +68882,12 @@ function mountShell(root, api) {
   hud.append(hudRow1, xpStrip, bossBanner, phaseBadgeNode, messageNode, liveNode);
 
   // =========================================================================
-  // 4. BOTTOM 5-SLOT LIVE SKILL BAR (Slot 0 Gun + 4 Active Skills)
+  // 4. UPPER-LEFT VERTICAL 5-SLOT LIVE SKILL BAR (Slot 0 Gun + 4 Active Skills)
   // =========================================================================
   const skillBar = el(doc, 'footer', {class: 'skill-bar', 'data-testid': 'hud-skill-bar'});
 
   // Slot 0: Primary Gun (clickable to toggle Gunner Inspector)
-  const gunIconHost = el(doc, 'span', {class: 'sk-slot-icon'}, [catalogIcon(doc, 'gun', 34)]);
+  const gunIconHost = el(doc, 'span', {class: 'sk-slot-icon'}, [catalogIcon(doc, 'gun', 24)]);
   const gunElemBadge = el(doc, 'span', {class: 'sk-elem-badge', 'data-testid': 'hud-gun-elem'});
   const gunMagText = el(doc, 'span', {class: 'sk-slot-sub', 'data-testid': 'hud-gun-mag'});
   const gunReloadBar = el(doc, 'span', {class: 'sk-reload-fill'});
@@ -57374,11 +69118,12 @@ function mountShell(root, api) {
     if (dead) return;
     const menuOpen = screen !== 'battle';
     const topEl = menuOpen ? topbar : hud;
-    const dockEl = menuOpen ? bottomNav : skillBar;
 
     // Batch ALL DOM geometry reads before any style writes (zero forced layout thrashing!)
     const topH = Math.ceil((typeof topEl.getBoundingClientRect === 'function' ? topEl.getBoundingClientRect().height : 0) || topEl.offsetHeight || 0);
-    const dockH = Math.ceil((typeof dockEl.getBoundingClientRect === 'function' ? dockEl.getBoundingClientRect().height : 0) || dockEl.offsetHeight || 0);
+    const dockH = menuOpen
+      ? Math.ceil((typeof bottomNav.getBoundingClientRect === 'function' ? bottomNav.getBoundingClientRect().height : 0) || bottomNav.offsetHeight || 0)
+      : 0;
     const frameBox = !menuOpen && typeof fieldFrame.getBoundingClientRect === 'function' ? fieldFrame.getBoundingClientRect() : null;
     const shellBox = !menuOpen && typeof shell.getBoundingClientRect === 'function' ? shell.getBoundingClientRect() : null;
 
@@ -57387,7 +69132,7 @@ function mountShell(root, api) {
       layoutCache.topbarHeight = topH;
       shell.style?.setProperty?.('--topbar-height', `${topH}px`);
     }
-    if (dockH > 0 && dockH !== layoutCache.dockHeight) {
+    if ((!menuOpen || dockH > 0) && dockH !== layoutCache.dockHeight) {
       layoutCache.dockHeight = dockH;
       shell.style?.setProperty?.('--dock-height', `${dockH}px`);
       dockChanged = true;
@@ -57446,7 +69191,7 @@ function mountShell(root, api) {
   if (typeof globalThis.ResizeObserver === 'function') {
     try {
       resizeObserver = new globalThis.ResizeObserver(() => scheduleLayoutMeasure());
-      for (const target of [shell, fieldFrame, topbar, hud, bottomNav, skillBar]) {
+      for (const target of [shell, fieldFrame, topbar, hud, bottomNav]) {
         try { resizeObserver.observe(target); } catch { /* ignore stub nodes */ }
       }
     } catch {
@@ -57461,7 +69206,10 @@ function mountShell(root, api) {
     if (!state || screenName(ui, state) !== 'battle' || isOverlayBlocking(state)) return;
     const pos = clientToArena(event.clientX, event.clientY);
     if (!pos) return;
-    const nearHero = pos.sy >= CAMERA_3D.parapetTopY && Math.abs(pos.sx - ARENA.heroX) <= 48;
+    const heroDeckY = Number.isFinite(CAMERA_3D.deckHeroY) ? CAMERA_3D.deckHeroY : 604;
+    const heroTopY = Math.min(CAMERA_3D.parapetTopY, heroDeckY - 66);
+    const heroBotY = Math.min(ARENA.height - 14, heroDeckY + 18);
+    const nearHero = pos.sy >= heroTopY && pos.sy <= heroBotY && Math.abs(pos.sx - ARENA.heroX) <= 46;
     pointerState = {
       id: event.pointerId,
       startX: event.clientX,
@@ -57727,7 +69475,7 @@ function mountShell(root, api) {
       const soundIconKey = soundOn ? 'soundOn' : 'soundOff';
       if (soundButton.dataset.iconKey !== soundIconKey) {
         soundButton.dataset.iconKey = soundIconKey;
-        soundButton.replaceChildren(navIcon(doc, soundIconKey, 17));
+        soundButton.replaceChildren(navIcon(doc, soundIconKey, 16));
       }
       soundButton.classList.toggle('is-active', soundOn);
       soundButton.setAttribute('aria-label', soundOn ? text('soundOn') : text('soundOff'));
@@ -57764,6 +69512,7 @@ function mountShell(root, api) {
     }
 
     if (menuOpen || !state) {
+      shell.classList.toggle('has-boss', false);
       overdriveBtn.hidden = true;
       overdriveBtn.inert = true;
       ftueCoach.hidden = true;
@@ -57827,6 +69576,7 @@ function mountShell(root, api) {
     const activeBoss = Array.isArray(state.enemies)
       ? state.enemies.find((e) => e && !e.dead && e.hp > 0 && (e.isBoss || String(e.kind || '').startsWith('boss_')))
       : null;
+    shell.classList.toggle('has-boss', Boolean(activeBoss));
     if (activeBoss) {
       bossBanner.hidden = false;
       const bDef = ENEMIES[activeBoss.kind] || null;
@@ -57940,7 +69690,7 @@ function mountShell(root, api) {
       ftueDismissBtn.setAttribute('aria-label', text('ftueDismiss'));
     }
 
-    // Bottom 5-Slot Live Skill Bar
+    // Upper-Left Vertical 5-Slot Live Skill Bar
     const gun = state.gun || {};
     const gunElem = gun.element || 'physical';
     gunElemBadge.className = `sk-elem-badge is-el-${gunElem}`;
@@ -57988,7 +69738,7 @@ function mountShell(root, api) {
       const sk = SKILLS[sid];
       if (slot.renderedSkillId !== sid) {
         slot.renderedSkillId = sid;
-        slot.iconHost.replaceChildren(catalogIcon(doc, sid, 34));
+        slot.iconHost.replaceChildren(catalogIcon(doc, sid, 24));
       }
       const remCd = Math.max(0, Number(cds[sid]) || 0);
       const baseCd = Math.max(0.5, (sk.baseCooldown || 5) * (1 - cdr));
@@ -58105,7 +69855,7 @@ function mountShell(root, api) {
   timer = setInterval(() => render(), 140);
   if (timer && typeof timer.unref === 'function') timer.unref();
 
-  return {render, destroy, canvas, overlayRoot, panelRoot, menuRoot};
+  return {render, destroy, canvas, hudCanvas, overlayRoot, panelRoot, menuRoot};
 
   function text(key, vars) {
     try {
@@ -58211,6 +69961,7 @@ function structuralKey(state, profile, ui) {
   const lang = languageOf(profile);
   const sound = profile?.settings?.sound ? 1 : 0;
   const reduced = profile?.settings?.reducedMotion ? 1 : 0;
+  const renderer = profile?.settings?.renderer === 'canvas2d' ? '2d' : 'gl';
 
   if (screen !== 'battle') {
     const cur = profile?.currencies || {};
@@ -58226,6 +69977,7 @@ function structuralKey(state, profile, ui) {
       lang,
       sound,
       reduced,
+      renderer,
       liveRun,
       profile?.commander?.level ?? 1,
       profile?.commander?.exp ?? 0,

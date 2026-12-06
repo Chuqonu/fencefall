@@ -4,14 +4,14 @@
  *
  * Coordinate Convention (360×640 logical space):
  *   - Battlefield street plane: wy ∈ [-24 .. 512], wz = 0
- *       wy = -24 (spawn mist) -> sy ≈ 112 (horizonY)
- *       wy = 0   (far road)   -> sy = 118 (fieldTopY),  roadHalf = 72,  scale = 0.40
- *       wy = 512 (lower fence)-> sy = 478 (fenceBaseY), roadHalf = 196, scale = 1.08
- *   - Vertical fortress wall & elevated parapet lip: sy ∈ [478 .. 534]
- *       parapetTopY = 504 .. parapetBottomY = 534
+ *       wy = -24 (spawn mist) -> sy ≈ 95  (horizonY = 96)
+ *       wy = 0   (far road)   -> sy = 102 (fieldTopY),  roadHalf = 68,  scale = 0.38
+ *       wy = 512 (lower fence)-> sy = 530 (fenceBaseY), roadHalf = 196, scale = 1.06
+ *   - Compressed fortress wall & elevated parapet lip: sy ∈ [530 .. 564]
+ *       parapetTopY = 546 .. parapetBottomY = 564
  *   - Elevated rampart command deck: wy > 512
- *       wy = 560 (HERO_POS.y) -> sy = 574 (deckHeroY), scale = 1.18
- *       wy = 612 (back row)   -> sy = 617.33,          scale = 1.245
+ *       wy = 560 (HERO_POS.y) -> sy = 604 (deckHeroY), scale = 1.12
+ *       wy = 612 (back row)   -> sy = 647.33,          scale = 1.185
  *
  * Uses true pinhole reciprocal foreshortening (`1 / Z`) so straight road lanes
  * project to straight converging lines and `unprojectScreen` is the exact
@@ -24,34 +24,36 @@ export const CAMERA_3D = Object.freeze({
   width: ARENA.width,          // 360
   height: ARENA.height,        // 640
   vanishX: 180,
-  horizonY: 112,
-  fieldTopY: 118,              // screen Y for worldY = 0
-  fenceBaseY: 478,             // screen Y for worldY = 512, wz = 0
-  parapetTopY: 504,            // elevated wall battlement lip top
-  parapetBottomY: 534,         // elevated wall battlement lip bottom / deck start
-  deckHeroY: 574,              // elevated rampart platform where Hero stands
-  roadHalfTop: 72,             // half-width of road at wy = 0
+  horizonY: 96,
+  fieldTopY: 102,              // screen Y for worldY = 0
+  fenceBaseY: 530,             // screen Y for worldY = 512, wz = 0 (428px road = ~67% of height)
+  parapetTopY: 546,            // compressed elevated wall battlement lip top
+  parapetBottomY: 564,         // compressed elevated wall battlement lip bottom / deck start
+  deckHeroY: 604,              // elevated rampart platform where Hero stands
+  roadHalfTop: 68,             // half-width of road at wy = 0
   roadHalfBottom: 196,         // half-width of road at wy = 512
-  scaleNear: 1.08,             // sprite scale at wy = 512
-  scaleFar: 0.40,              // sprite scale at wy = 0
+  scaleNear: 1.06,             // sprite scale at wy = 512
+  scaleFar: 0.38,              // sprite scale at wy = 0
   heroElevationZ: 74,          // Hero elevated firing muzzle Z height above street
   // Canonical derived geometry constants
   worldFenceY: ARENA.fenceY,   // 512
   worldMinY: -24,              // spawn horizon floor
   zScale: 0.85,                // vertical screen lift multiplier: sy -= wz * scale * zScale
-  deckScale: 1.18,             // foreground rampart deck scale at deckHeroY
-  perspRatio: 2.7,             // true pinhole Z_far / Z_near (1.08 / 0.40 = 2.7)
+  deckScale: 1.12,             // foreground rampart deck scale at deckHeroY
+  perspRatio: 2.75,            // true pinhole Z_far / Z_near (1.06 / 0.38 ≈ 2.75)
 });
 
 const HALF_W = CAMERA_3D.width * 0.5;                                    // 180
-const FIELD_SPAN_Y = CAMERA_3D.fenceBaseY - CAMERA_3D.fieldTopY;         // 360
-const ROAD_HALF_SPAN = CAMERA_3D.roadHalfBottom - CAMERA_3D.roadHalfTop; // 124
+const FIELD_SPAN_Y = CAMERA_3D.fenceBaseY - CAMERA_3D.fieldTopY;         // 428
+const ROAD_HALF_SPAN = CAMERA_3D.roadHalfBottom - CAMERA_3D.roadHalfTop; // 128
 const SCALE_SPAN = CAMERA_3D.scaleNear - CAMERA_3D.scaleFar;             // 0.68
-const PERSP_R = CAMERA_3D.perspRatio;                                    // 2.7
-const PERSP_R_M1 = PERSP_R - 1;                                          // 1.7
+const PERSP_R = CAMERA_3D.perspRatio;                                    // 2.75
+const PERSP_R_M1 = PERSP_R - 1;                                          // 1.75
 const DECK_WORLD_SPAN = CAMERA_3D.height - CAMERA_3D.worldFenceY;        // 128
 const DECK_SLOPE = (CAMERA_3D.deckHeroY - CAMERA_3D.parapetBottomY)
   / (HERO_POS.y - CAMERA_3D.worldFenceY);                                // 40 / 48 = 5/6
+const HERO_DECK_U = (HERO_POS.y - CAMERA_3D.worldFenceY) / DECK_WORLD_SPAN; // 48 / 128 = 0.375
+const DECK_SCALE_SLOPE = (CAMERA_3D.deckScale - CAMERA_3D.scaleNear) / HERO_DECK_U; // 0.06 / 0.375 = 0.16
 
 function rawPerspectiveT(wy) {
   const u = wy / CAMERA_3D.worldFenceY;
@@ -61,7 +63,7 @@ function rawPerspectiveT(wy) {
 }
 
 const MIN_T_RAW = rawPerspectiveT(CAMERA_3D.worldMinY);
-const MIN_SCREEN_Y = CAMERA_3D.fieldTopY + MIN_T_RAW * FIELD_SPAN_Y; // ~111.93 ≈ horizonY
+const MIN_SCREEN_Y = CAMERA_3D.fieldTopY + MIN_T_RAW * FIELD_SPAN_Y; // ~94.92 ≈ horizonY
 
 /**
  * Normalized nonlinear perspective depth in [0..1] for wy ∈ [-24..512].
@@ -89,7 +91,7 @@ export function rawDepthT(wy) {
  *
  * - wy <= 512: perspective boulevard converging toward vanishX as wy -> 0;
  *   wz > 0 lifts sy upward (`sy -= wz * scale * 0.85`).
- * - wy > 512: elevated foreground rampart deck (`deckHeroY` at wy = 560, scale ~1.18).
+ * - wy > 512: elevated foreground rampart deck (`deckHeroY` = 604 at wy = 560, scale = 1.12).
  */
 export function projectPoint(wx, wy, wz = 0) {
   const x = Number.isFinite(wx) ? wx : CAMERA_3D.vanishX;
@@ -99,7 +101,7 @@ export function projectPoint(wx, wy, wz = 0) {
   if (y > CAMERA_3D.worldFenceY) {
     const deckDy = y - CAMERA_3D.worldFenceY;
     const deckU = deckDy / DECK_WORLD_SPAN;
-    const scale = 1.12 + 0.16 * clamp(deckU, 0, 1.25);
+    const scale = CAMERA_3D.scaleNear + DECK_SCALE_SLOPE * clamp(deckU, 0, 1.25);
     const groundSy = CAMERA_3D.parapetBottomY + deckDy * DECK_SLOPE;
     const sy = groundSy - z * scale * CAMERA_3D.zScale;
     return {

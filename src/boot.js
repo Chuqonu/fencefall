@@ -1,4 +1,4 @@
-import {DIFFICULTIES, GEAR_SLOTS, SKILL_IDS, clone} from './shared.js';
+import {ARENA, DIFFICULTIES, GEAR_SLOTS, SKILL_IDS, clone} from './shared.js';
 import {createDefaultProfile, createRunState} from './state.js';
 import {
   highestUnlockedStageId,
@@ -19,6 +19,7 @@ import * as build from './ui/build-panel.js';
 import * as meta from './ui/meta-panel.js';
 import * as audioMod from './audio.js';
 import * as rendererMod from './render/renderer.js';
+import {createWebGL2BattleRenderer} from './render/gl/index.js';
 import * as account from './account.js';
 import * as cloudSync from './cloud-sync.js';
 
@@ -26,7 +27,7 @@ const SCREENS = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'sett
 const PERMITTED_SPEEDS = [1, 1.5, 2, 3, 10];
 
 export const ACTIONS = Object.freeze([
-  'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion',
+  'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion', 'setRenderer',
   'screen', 'selectStage', 'selectSlot', 'move', 'dragDrop', 'chooseDraft', 'rerollDraft',
   'claimEliteRoulette', 'manualAim', 'setTargeting', 'triggerOverdrive', 'dismissHint',
   'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
@@ -41,6 +42,7 @@ export const ACTIONS = Object.freeze([
 const MODULES = {
   engine, combat, drafts, progression, storage, i18n, waves, account, cloudSync,
   shell: shellMod, build, meta, audio: audioMod, renderer: rendererMod,
+  glRenderer: {createWebGL2BattleRenderer},
 };
 
 function detectLanguage() {
@@ -98,6 +100,7 @@ function profileHash(p) {
     p.settings?.language || p.language || 'zh',
     p.settings?.sound ? 1 : 0,
     p.settings?.reducedMotion ? 1 : 0,
+    p.settings?.renderer === 'canvas2d' ? '2d' : 'gl',
     p.commander?.level ?? 1,
     p.commander?.exp ?? 0,
     cur.coins ?? p.currency ?? 0,
@@ -144,8 +147,22 @@ export async function createController(options = {}) {
   let run = null;
   let storedRun = null;
   let audio = null;
+  let rendererChangeHandler = null;
+  let renderStatsProvider = null;
   const settledIds = new Set();
   const ui = {screen: 'menu', selectedSlot: -1, hoverSlot: -1, hoverIntent: '', message: '', exportText: ''};
+
+  function rendererModeOf(prof = profile) {
+    if (typeof engine.sanitizeRendererMode === 'function') {
+      return engine.sanitizeRendererMode(prof?.settings?.renderer);
+    }
+    return prof?.settings?.renderer === 'canvas2d' ? 'canvas2d' : 'webgl2';
+  }
+
+  function notifyRendererChange() {
+    if (typeof rendererChangeHandler !== 'function') return;
+    try { rendererChangeHandler(rendererModeOf(profile)); } catch (error) { console.error('[fencefall] renderer switch failed', error); }
+  }
 
   // --- GitHub Gist Cloud Sync State ---
   let cloudCfg = options.profile ? {token: '', gistId: '', user: ''} : cloudSync.loadCloudConfig(injected);
@@ -215,6 +232,10 @@ export async function createController(options = {}) {
     const maker = engine.createProfile || createDefaultProfile;
     profile = loadProfile() || maker(detectLanguage());
     if (activeCode) account.applyAccountEntitlements(profile, activeCode);
+  }
+  if (profile && typeof profile === 'object') {
+    if (!profile.settings || typeof profile.settings !== 'object') profile.settings = {};
+    profile.settings.renderer = rendererModeOf(profile);
   }
   storedRun = loadStoredRun();
   if (!storedRun) ui.message = storageCall('legacyRunNotice', []) || '';
@@ -476,6 +497,18 @@ export async function createController(options = {}) {
       return {ok: true, reducedMotion: value};
     }
 
+    if (action === 'setRenderer') {
+      const res = typeof engine.setRenderer === 'function'
+        ? engine.setRenderer(profile, payload)
+        : ((payload?.mode === 'webgl2' || payload?.mode === 'canvas2d')
+          ? ((profile.settings = profile.settings || {}), (profile.settings.renderer = payload.mode), {ok: true, mode: payload.mode})
+          : {ok: false, reason: 'bad-renderer'});
+      if (!res.ok) return res;
+      saveProfile();
+      notifyRendererChange();
+      return {ok: true, mode: res.mode};
+    }
+
     if (action === 'screen') {
       if (!SCREENS.includes(payload.name)) return {ok: false, reason: 'bad-screen'};
       if (payload.name === 'battle' && !run) return perform('resume');
@@ -650,6 +683,7 @@ export async function createController(options = {}) {
       audio?.setMuted?.(!soundOn);
       syncMusic(true);
     } catch { /* ignore */ }
+    notifyRendererChange();
   }
 
   function applyRemoteProfile(remoteProfile, remoteUpdatedAt) {
@@ -825,6 +859,7 @@ export async function createController(options = {}) {
     const prevLang = (profile.settings?.language || profile.language) === 'en' ? 'en' : 'zh';
     const prevSound = profile.settings?.sound !== false;
     const prevMotion = profile.settings?.reducedMotion === true;
+    const prevRenderer = rendererModeOf(profile);
 
     if (parsed.kind === 'sync') {
       activeCode = parsed.code || null;
@@ -862,6 +897,7 @@ export async function createController(options = {}) {
       profile.settings.sound = prevSound;
       profile.muted = !prevSound;
       profile.settings.reducedMotion = prevMotion;
+      profile.settings.renderer = prevRenderer;
     }
     account.applyAccountEntitlements(profile, activeCode);
     // Do NOT mark brand-new untouched accounts dirty so cloud auto-pull restores progress instead of overwriting it!
@@ -969,6 +1005,10 @@ export async function createController(options = {}) {
         if (loaded) profile = loaded;
       }
       if (activeCode) account.applyAccountEntitlements(profile, activeCode);
+      if (profile && typeof profile === 'object') {
+        if (!profile.settings || typeof profile.settings !== 'object') profile.settings = {};
+        profile.settings.renderer = rendererModeOf(profile);
+      }
       const nextRun = imported.run && typeof imported.run === 'object' ? imported.run : loadStoredRun();
       if (nextRun) {
         run = nextRun;
@@ -980,6 +1020,7 @@ export async function createController(options = {}) {
         storedRun = null;
       }
       if (imported.notice) { run = null; storedRun = null; ui.screen = 'menu'; }
+      syncAudioAndLang();
       return {ok: true, notice: imported.notice};
     } catch (error) {
       console.error(error);
@@ -1127,6 +1168,31 @@ export async function createController(options = {}) {
       } catch (error) { console.error(error); }
     },
     settleTerminal,
+    getRenderStats() {
+      if (typeof renderStatsProvider === 'function') {
+        try { return renderStatsProvider(); } catch (error) { console.error(error); }
+      }
+      const stateNow = run || storedRun;
+      return {
+        backend: 'canvas2d',
+        requested: rendererModeOf(profile),
+        ready: false,
+        fps: 0,
+        drawCalls: 0,
+        lights: 0,
+        particles: 0,
+        actors: Array.isArray(stateNow?.enemies) ? stateNow.enemies.length : 0,
+        dpr: Number((globalThis.devicePixelRatio || 1).toFixed(2)),
+        hdr: false,
+        frameMs: 0,
+        cameraReady: false,
+        fallbackReason: 'headless',
+      };
+    },
+    setRendererBridge(bridge) {
+      rendererChangeHandler = typeof bridge?.onChange === 'function' ? bridge.onChange : null;
+      renderStatsProvider = typeof bridge?.getStats === 'function' ? bridge.getStats : null;
+    },
     integration: () => ({
       engine: engine.integrationInfo?.() || {contract: 4},
       modules: Object.fromEntries(Object.entries(MODULES).map(([k, v]) => [k, !!v])),
@@ -1234,12 +1300,214 @@ async function mount() {
   const shell = mountShell(root, api);
   if (!shell) return;
   const canvas = shell.canvas;
+  const hudCanvas = shell.hudCanvas || null;
+  const fieldFrame = canvas?.parentElement || null;
 
-  let renderer = null;
-  if (canvas && typeof rendererMod.createRenderer === 'function') {
-    try { renderer = rendererMod.createRenderer(canvas); renderer.resize?.(); }
-    catch (error) { console.error(error); renderer = null; }
+  let glCanvas = null;
+  let glRenderer = null;
+  let c2dRenderer = null;
+  let activeRenderer = null;
+  let activeBackend = 'canvas2d';
+  let fallbackReason = '';
+  let lastDrawnScreen = '';
+  let c2dFrameMs = 16.6;
+  let c2dFps = 60;
+  let lastC2dFrameAt = null;
+
+  const clearCanvas2D = (node) => {
+    if (!node || typeof node.getContext !== 'function') return;
+    try {
+      const ctx2d = node.getContext('2d');
+      if (ctx2d) {
+        ctx2d.setTransform?.(1, 0, 0, 1, 0, 0);
+        ctx2d.clearRect?.(0, 0, node.width || ARENA.width, node.height || ARENA.height);
+      }
+    } catch { /* ignore */ }
+  };
+
+  const resetGlCanvas = () => {
+    if (glCanvas && glCanvas.parentElement) {
+      try { glCanvas.parentElement.removeChild(glCanvas); } catch { /* ignore */ }
+    }
+    glCanvas = null;
+  };
+
+  const ensureGlCanvas = () => {
+    if (glCanvas && glCanvas.parentElement === fieldFrame) return glCanvas;
+    if (!fieldFrame || typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    resetGlCanvas();
+    const node = document.createElement('canvas');
+    node.id = 'ff-gl-canvas';
+    node.className = 'field field-gl';
+    node.setAttribute('data-testid', 'field-gl-canvas');
+    node.setAttribute('aria-hidden', 'true');
+    node.width = ARENA.width;
+    node.height = ARENA.height;
+    node.style.position = 'absolute';
+    node.style.inset = '0';
+    node.style.width = '100%';
+    node.style.height = '100%';
+    node.style.display = 'block';
+    node.style.pointerEvents = 'none';
+    node.style.zIndex = '1';
+    if (hudCanvas && hudCanvas.parentElement === fieldFrame) {
+      fieldFrame.insertBefore(node, hudCanvas);
+    } else {
+      fieldFrame.appendChild(node);
+    }
+    glCanvas = node;
+    return glCanvas;
+  };
+
+  const ensureCanvas2DRenderer = () => {
+    if (c2dRenderer) return c2dRenderer;
+    if (canvas && typeof rendererMod.createRenderer === 'function') {
+      try {
+        c2dRenderer = rendererMod.createRenderer(canvas);
+      } catch (error) {
+        console.error('[fencefall] canvas2d renderer init failed', error);
+        c2dRenderer = null;
+      }
+    }
+    return c2dRenderer;
+  };
+
+  const activateCanvas2D = (reason = '') => {
+    const inst = ensureCanvas2DRenderer();
+    activeRenderer = inst;
+    activeBackend = 'canvas2d';
+    fallbackReason = reason;
+    lastC2dFrameAt = null;
+    if (glCanvas) glCanvas.style.display = 'none';
+    if (hudCanvas) {
+      hudCanvas.style.display = 'none';
+      clearCanvas2D(hudCanvas);
+    }
+    if (canvas) {
+      canvas.style.opacity = '1';
+      if (canvas.dataset) canvas.dataset.rendererBackend = 'canvas2d';
+    }
+    lastDrawnScreen = '';
+    return Boolean(inst);
+  };
+
+  const activateWebGL2 = () => {
+    if (typeof createWebGL2BattleRenderer !== 'function') {
+      activateCanvas2D('webgl2_unavailable');
+      return false;
+    }
+    const existingReady = Boolean(
+      glRenderer
+      && glCanvas
+      && (typeof glRenderer.isReady !== 'function' || glRenderer.isReady())
+    );
+    if (!existingReady) {
+      if (glRenderer) {
+        try { glRenderer.dispose?.(); } catch { /* ignore */ }
+        glRenderer = null;
+      }
+      resetGlCanvas();
+      const target = ensureGlCanvas();
+      if (!target) {
+        activateCanvas2D('webgl2_unavailable');
+        return false;
+      }
+      try {
+        glRenderer = createWebGL2BattleRenderer(target, hudCanvas);
+      } catch (error) {
+        console.error('[fencefall] webgl2 renderer init failed, falling back to canvas2d', error);
+        glRenderer = null;
+      }
+    }
+
+    const ready = Boolean(glRenderer && (typeof glRenderer.isReady !== 'function' || glRenderer.isReady()));
+    if (!ready) {
+      if (glRenderer) {
+        try { glRenderer.dispose?.(); } catch { /* ignore */ }
+        glRenderer = null;
+      }
+      resetGlCanvas();
+      activateCanvas2D('webgl2_unavailable');
+      return false;
+    }
+
+    activeRenderer = glRenderer;
+    activeBackend = 'webgl2';
+    fallbackReason = '';
+    if (glCanvas) glCanvas.style.display = 'block';
+    if (hudCanvas) hudCanvas.style.display = 'block';
+    if (canvas) {
+      // Keep shell.canvas transparent in WebGL2 mode so pointer/keyboard listeners stay 100% intact.
+      canvas.style.opacity = '0';
+      if (canvas.dataset) canvas.dataset.rendererBackend = 'webgl2';
+    }
+    lastDrawnScreen = '';
+    return true;
+  };
+
+  const readRenderStats = () => {
+    const prof = api.getProfile();
+    const requested = prof?.settings?.renderer === 'canvas2d' ? 'canvas2d' : 'webgl2';
+    if (activeBackend === 'webgl2' && activeRenderer && typeof activeRenderer.getStats === 'function') {
+      const stats = activeRenderer.getStats() || {};
+      return {
+        ...stats,
+        backend: 'webgl2',
+        requested,
+        ready: typeof activeRenderer.isReady === 'function' ? activeRenderer.isReady() : true,
+        fallbackReason: '',
+      };
+    }
+    const stateNow = api.getState();
+    const dpr = Number((globalThis.devicePixelRatio || 1).toFixed(2));
+    return {
+      backend: 'canvas2d',
+      requested,
+      ready: Boolean(activeRenderer),
+      fps: Math.round(c2dFps),
+      drawCalls: 0,
+      lights: 0,
+      particles: 0,
+      actors: Array.isArray(stateNow?.enemies) ? stateNow.enemies.length : 0,
+      dpr,
+      hdr: false,
+      frameMs: Number(c2dFrameMs.toFixed(2)),
+      cameraReady: true,
+      fallbackReason,
+    };
+  };
+
+  let draw = () => {};
+
+  const syncRendererBackend = (requestedMode) => {
+    const desired = requestedMode === 'canvas2d' ? 'canvas2d' : 'webgl2';
+    if (desired === 'webgl2') activateWebGL2();
+    else activateCanvas2D('');
+    if (api.getUI().screen === 'battle') {
+      try { activeRenderer?.resize?.(); } catch (error) { console.error(error); }
+      try { draw(); } catch (error) { console.error(error); }
+    }
+  };
+
+  api.setRendererBridge?.({
+    onChange: syncRendererBackend,
+    getStats: readRenderStats,
+  });
+
+  if (typeof window !== 'undefined') {
+    try {
+      Object.defineProperty(window, '__FENCEFALL_RENDER_STATS__', {
+        configurable: true,
+        enumerable: true,
+        get() { return api.getRenderStats(); },
+      });
+      window.getRenderStats = () => api.getRenderStats();
+      window.__FENCEFALL_API__ = api;
+    } catch { /* ignore in restricted environments */ }
   }
+
+  syncRendererBackend(api.getProfile()?.settings?.renderer);
+
   if (typeof audioMod.createAudio === 'function') {
     try { api.setAudio(audioMod.createAudio({settings: api.getProfile().settings})); }
     catch (error) { console.error(error); }
@@ -1260,9 +1528,23 @@ async function mount() {
     void api.syncCloud('auto');
   };
 
-  let lastDrawnScreen = '';
+  const renderWithRenderer = (targetRenderer, state, uiState) => {
+    if (!targetRenderer) return;
+    if (typeof targetRenderer.render === 'function') targetRenderer.render(state, uiState);
+    else targetRenderer.draw?.(state, uiState);
+  };
 
-  const draw = () => {
+  const fallbackFromWebGL2 = (reason, state, uiState) => {
+    try { glRenderer?.dispose?.(); } catch { /* ignore */ }
+    glRenderer = null;
+    resetGlCanvas();
+    activateCanvas2D(reason);
+    lastDrawnScreen = 'battle';
+    try { activeRenderer?.resize?.(); } catch (e) { console.error(e); }
+    renderWithRenderer(activeRenderer, state, uiState);
+  };
+
+  draw = () => {
     const view = api.getUI();
     if (view.screen !== 'battle') {
       lastDrawnScreen = view.screen;
@@ -1270,10 +1552,10 @@ async function mount() {
     }
     if (lastDrawnScreen !== 'battle') {
       lastDrawnScreen = 'battle';
-      try { renderer?.resize?.(); } catch (error) { console.error(error); }
+      try { activeRenderer?.resize?.(); } catch (error) { console.error(error); }
     }
     const state = api.getState();
-    if (renderer && state) {
+    if (activeRenderer && state) {
       const prof = api.getProfile();
       const language = (prof?.settings?.language || prof?.language) === 'zh' ? 'zh' : 'en';
       const uiState = {
@@ -1288,8 +1570,33 @@ async function mount() {
         },
         range: true,
       };
-      if (typeof renderer.render === 'function') renderer.render(state, uiState);
-      else renderer.draw?.(state, uiState);
+      if (activeBackend === 'webgl2') {
+        if (typeof activeRenderer.isReady === 'function' && !activeRenderer.isReady()) {
+          console.warn('[fencefall] webgl2 context lost, falling back to canvas2d');
+          fallbackFromWebGL2('webgl2_context_lost', state, uiState);
+          return;
+        }
+        try {
+          renderWithRenderer(activeRenderer, state, uiState);
+        } catch (error) {
+          console.error('[fencefall] webgl2 render failed, falling back to canvas2d', error);
+          fallbackFromWebGL2('webgl2_runtime_error', state, uiState);
+          return;
+        }
+        if (activeBackend === 'webgl2' && typeof activeRenderer?.isReady === 'function' && !activeRenderer.isReady()) {
+          console.warn('[fencefall] webgl2 context lost during render, falling back to canvas2d');
+          fallbackFromWebGL2('webgl2_context_lost', state, uiState);
+        }
+      } else {
+        const frameStart = performance.now();
+        if (lastC2dFrameAt != null) {
+          const dtSec = Math.max(0.001, Math.min(0.25, (frameStart - lastC2dFrameAt) / 1000));
+          c2dFps = c2dFps * 0.9 + (1 / dtSec) * 0.1;
+        }
+        lastC2dFrameAt = frameStart;
+        renderWithRenderer(activeRenderer, state, uiState);
+        c2dFrameMs = c2dFrameMs * 0.9 + (performance.now() - frameStart) * 0.1;
+      }
     }
   };
 
@@ -1362,6 +1669,22 @@ async function mount() {
   });
   window.addEventListener('focus', maybePullOnForeground);
 
+  const handleViewportResize = () => {
+    if (api.getUI().screen === 'battle') {
+      try { activeRenderer?.resize?.(); } catch (error) { console.error(error); }
+    } else {
+      lastDrawnScreen = '';
+    }
+  };
+
+  if (fieldFrame && typeof globalThis.ResizeObserver === 'function') {
+    try {
+      const ro = new globalThis.ResizeObserver(handleViewportResize);
+      ro.observe(fieldFrame);
+    } catch { /* ignore in stub DOMs */ }
+  }
+  window.addEventListener('resize', handleViewportResize);
+
   const frame = (now) => {
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     last = now;
@@ -1377,7 +1700,7 @@ async function mount() {
       const events = takeEventsSafe(state);
       if (events.length) {
         const copies = events.map((item) => ({...item}));
-        try { renderer?.ingestEvents?.(copies.map((item) => ({...item}))); } catch (error) { console.error(error); }
+        try { activeRenderer?.ingestEvents?.(copies.map((item) => ({...item}))); } catch (error) { console.error(error); }
         api.publish(copies);
       }
       if (state.phase !== prevPhase && (state.phase === 'victory' || state.phase === 'defeat' || state.phase === 'abandon')) {
@@ -1398,13 +1721,6 @@ async function mount() {
   refresh();
   draw();
   requestAnimationFrame(frame);
-  window.addEventListener('resize', () => {
-    if (api.getUI().screen === 'battle') {
-      try { renderer?.resize?.(); } catch (error) { console.error(error); }
-    } else {
-      lastDrawnScreen = '';
-    }
-  });
 }
 
 if (typeof document !== 'undefined' && document.getElementById('app')) mount();

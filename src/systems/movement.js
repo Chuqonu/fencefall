@@ -254,6 +254,9 @@ export function spawnEnemy(state, kind, overrides = {}) {
     statusResist,
     statuses: createEmptyStatuses(),
     flashTimer: 0,
+    hitStaggerTimer: 0,
+    _spawnedInWave: Boolean(overrides._spawnedInWave),
+    everHit: Boolean(overrides.everHit),
     attacking: false,
     dead: false,
     waveNum,
@@ -391,6 +394,8 @@ export function updateMovement(state, dt) {
 
     // 1. Decay visual/internal timers
     if (enemy.flashTimer > 0) enemy.flashTimer = Math.max(0, enemy.flashTimer - dt);
+    const hitStaggerActive = (enemy.hitStaggerTimer || 0) > 0;
+    if (hitStaggerActive) enemy.hitStaggerTimer = Math.max(0, enemy.hitStaggerTimer - dt);
     if (enemy.invulnTimer > 0) enemy.invulnTimer = Math.max(0, enemy.invulnTimer - dt);
     if (enemy.telegraphTimer > 0) enemy.telegraphTimer = Math.max(0, enemy.telegraphTimer - dt);
     if (enemy.freezeHealIcd > 0) enemy.freezeHealIcd = Math.max(0, enemy.freezeHealIcd - dt);
@@ -519,6 +524,22 @@ export function updateMovement(state, dt) {
     }
     if (enemy.gustActiveTimer > 0 && special?.gustChargeSpeedMult) {
       speedMult *= special.gustChargeSpeedMult;
+    }
+
+    // Unhit Rush-In (anti-crush visual tension): wave-spawned zombies storm down upper/mid lane until hit
+    if (
+      enemy._spawnedInWave === true
+      && !enemy.everHit
+      && !enemy.burrowed
+      && enemy.y < 320
+      && speedFactor >= 1
+    ) {
+      speedMult *= 1.65;
+    }
+    // Direct-hit micro-stagger (80ms suppression dip to 0.45x on regular zombies before returning to 1.0x;
+    // elites/bosses resist heavy stagger so rapid gunfire cannot permanently stunlock a Boss)
+    if (hitStaggerActive) {
+      speedMult *= enemy.isBoss ? 0.90 : enemy.isElite ? 0.65 : 0.45;
     }
 
     // Vanguard Elite Haste Aura

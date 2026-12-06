@@ -3,12 +3,14 @@
  * Special-Ops Mercenary Hero, Optical Laser Designator & Militech/Arasaka Sentry Turrets.
  *
  * Coordinate & Contract Convention (synced with `camera3d.js`, `renderer.js`, `textures.js`):
- * - Hero stands high on the elevated city fortress rampart (`anchorX = 180`, `anchorY = 592`,
- *   `scale = 1.18`), sculpted with realistic athletic adult proportions (~1:7 head-to-body ratio,
- *   ~65 local units tall, helmet crown at `sy ≈ 520` cleanly clearing the Wall HP Bar at `507..517`).
- * - Weapon pivot contract in Hero local unscaled space: `(0, -34)`.
- * - Barrel muzzle tip contract in Hero local unscaled space:
- *     `(cos(aimAngle) * (28 - recoil * 4.5), -34 + sin(aimAngle) * (28 - recoil * 4.5))`
+ * - Hero stands on the compressed elevated fortress command deck (`deckHeroY = 604`,
+ *   `anchorX = 180`, `anchorY = deckHeroY + HERO_ANCHOR_Y_OFFSET = 598`, `scale = 1.12`).
+ * - Boots plant firmly at `sy ≈ 596..604` (cleanly above the bottom Wall HP Bar at `y = 626`),
+ *   while upper torso, shoulders (`sy ≈ 544.5`), helmet crown (`sy ≈ 530`), and rifle barrel
+ *   (`sy ≈ 506..518`) rise naturally ABOVE `parapetTopY = 546` and overlap the lower zombie
+ *   road edge (`fenceBaseY = 530`) for authentic 3D foreground-over-midground parallax!
+ * - Weapon pivot & barrel muzzle tip contract in Hero local unscaled space:
+ *     `heroMuzzleOffset(aimAngle, recoil, reloadProg)`
  *   matching `renderer.js` `muzzleSx / muzzleSy` to the exact pixel at every aim angle & recoil.
  * - `drawManualAim` renders a collimated 3D descending optical laser designator with atmospheric
  *   dust scatter, distance attenuation, wet-asphalt reflection streaks (`drawWetStreak`), and a
@@ -21,7 +23,7 @@
  * and mock-context guards (`drawImage`, `setLineDash`, `fillText`).
  */
 import { clamp } from '../shared.js';
-import { projectPoint, rgba, lerpColor } from './camera3d.js';
+import { CAMERA_3D, projectPoint, rgba, lerpColor } from './camera3d.js';
 import { getGlowSprite } from './textures.js';
 
 const HERO_W = 50;
@@ -31,11 +33,20 @@ const MUZZLE_BASE_REACH = 36;
 const MUZZLE_RECOIL_SHIFT = 3.2;
 
 /**
- * Single-source-of-truth Hero barrel muzzle coordinates in Hero local unscaled space.
- * Places the muzzle cleanly ABOVE the parapet lip (`sy ≈ 500`) and beside the helmet
- * when firing straight up so muzzle flash never occludes the Hero's face or Wall strip.
+ * Canonical vertical anchor offset relative to `CAMERA_3D.deckHeroY` (604):
+ * places Hero's boots right on `sy ≈ 596..604`, helmet crown at `sy ≈ 530`
+ * overlapping `parapetTopY` (546) & lower road (`fenceBaseY` = 530), and
+ * leaves clean clearance above the bottom Wall HP Bar at `y = 626`.
  */
-export function heroMuzzleOffset(aimAngle = -Math.PI / 2, recoil = 0) {
+export const HERO_ANCHOR_Y_OFFSET = -6;
+
+/**
+ * Single-source-of-truth Hero barrel muzzle coordinates in Hero local unscaled space.
+ * Places the muzzle cleanly ABOVE the parapet lip (`sy ≈ 506` straight up) and beside
+ * the helmet so muzzle flash & tracers sync pixel-for-pixel with `renderer.js` at all
+ * aim angles, recoil values, and reload frames.
+ */
+export function heroMuzzleOffset(aimAngle = -Math.PI / 2, recoil = 0, reloadProg = 0) {
   const ang = Number.isFinite(aimAngle) ? aimAngle : -Math.PI / 2;
   const rec = clamp(Number.isFinite(recoil) ? recoil : 0, 0, 1);
   const cos = Math.cos(ang);
@@ -44,11 +55,13 @@ export function heroMuzzleOffset(aimAngle = -Math.PI / 2, recoil = 0) {
   const leftS = leftT * leftT * (3 - 2 * leftT);
   const pivotX = 7.0 * (1 - 1.75 * leftS);
   const reach = MUZZLE_BASE_REACH - rec * MUZZLE_RECOIL_SHIFT;
+  const rProg = Number.isFinite(reloadProg) && reloadProg > 0 && reloadProg < 1 ? reloadProg : 0;
+  const reloadDip = rProg > 0 ? Math.sin(rProg * Math.PI) : 0;
   return {
     pivotX,
     pivotY: GUN_PIVOT_Y,
-    x: pivotX + cos * reach,
-    y: GUN_PIVOT_Y + sin * reach,
+    x: pivotX + cos * reach - reloadDip * 3.5,
+    y: GUN_PIVOT_Y + sin * reach + reloadDip * 5.2,
   };
 }
 
@@ -1897,10 +1910,10 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
   const leanAngle = reduced ? 0 : recoil * (aimCos >= 0 ? -0.072 : 0.064) + (reloading ? Math.sin(reloadProg * Math.PI) * 0.06 : 0);
 
   // EXACT muzzle coordinate locked to `renderer.js` via `heroMuzzleOffset`!
-  const muz = heroMuzzleOffset(aimAngle, recoil);
   const reloadDip = reloading && !reduced ? Math.sin(reloadProg * Math.PI) : 0;
-  const muzzleX = muz.x - reloadDip * 3.5;
-  const muzzleY = muz.y + reloadDip * 5.2;
+  const muz = heroMuzzleOffset(aimAngle, recoil, reloading && !reduced ? reloadProg : 0);
+  const muzzleX = muz.x;
+  const muzzleY = muz.y;
 
   // Dynamic rear-3/4 bladed combat stance (total height ~65.4 units, ~1:7 adult head-to-body ratio)
   const leftT = clamp(-aimCos, 0, 1);
@@ -2254,7 +2267,7 @@ export function drawManualAim(ctx, originX, originY, manualAim, element = 'physi
     const pillW = Math.max(50, tw + 12);
     const pillH = 14;
     const pillX = clamp(tx - pillW * 0.5, 6, 360 - pillW - 6);
-    const pillY = clamp(byTop - pillH - 4.5, 58, 488);
+    const pillY = clamp(byTop - pillH - 4.5, 58, CAMERA_3D.fenceBaseY + 4);
 
     chamferRect(ctx, pillX, pillY, pillW, pillH, 3.0);
     ctx.fillStyle = 'rgba(14, 5, 14, 0.92)';

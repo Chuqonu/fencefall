@@ -54,15 +54,15 @@ export function mountShell(root, api) {
   const cmdLvNode = el(doc, 'span', {class: 'top-cmd-lv', 'data-testid': 'topbar-cmd-lv', text: 'Lv.1'});
   const powerValNode = el(doc, 'strong', {class: 'top-power-val', 'data-testid': 'topbar-power', text: '0'});
   const brand = el(doc, 'div', {class: 'brand'}, [
-    el(doc, 'span', {class: 'brand-crest', 'aria-hidden': 'true'}, [catalogIcon(doc, 'hero', 30)]),
+    el(doc, 'span', {class: 'brand-crest', 'aria-hidden': 'true'}, [catalogIcon(doc, 'hero', 28)]),
     el(doc, 'div', {class: 'brand-copy'}, [
-      el(doc, 'div', {class: 'brand-title-row'}, [
-        el(doc, 'h1', {class: 'brand-title', 'data-testid': 'title'}),
+      el(doc, 'h1', {class: 'brand-title', 'data-testid': 'title'}),
+      el(doc, 'div', {class: 'brand-sub-row'}, [
         cmdLvNode,
-      ]),
-      el(doc, 'span', {class: 'top-power-chip'}, [
-        navIcon(doc, 'power', 12),
-        powerValNode,
+        el(doc, 'span', {class: 'top-power-chip'}, [
+          navIcon(doc, 'power', 11),
+          powerValNode,
+        ]),
       ]),
     ]),
   ]);
@@ -72,11 +72,11 @@ export function mountShell(root, api) {
   const diaVal = el(doc, 'strong', {'data-testid': 'topbar-diamonds-value'});
   const keyVal = el(doc, 'strong', {'data-testid': 'topbar-keys-value'});
 
-  const diaChip = el(doc, 'span', {class: 'top-chip is-dia', 'data-testid': 'topbar-diamonds'}, [currencyIcon(doc, 'diamonds', 14), diaVal]);
+  const diaChip = el(doc, 'span', {class: 'top-chip is-dia', 'data-testid': 'topbar-diamonds'}, [currencyIcon(doc, 'diamonds', 13), diaVal]);
   const currenciesBar = el(doc, 'div', {class: 'top-currencies'}, [
-    el(doc, 'span', {class: 'top-chip is-coin', 'data-testid': 'topbar-currency'}, [currencyIcon(doc, 'coins', 14), coinVal]),
+    el(doc, 'span', {class: 'top-chip is-coin', 'data-testid': 'topbar-currency'}, [currencyIcon(doc, 'coins', 13), coinVal]),
     diaChip,
-    el(doc, 'span', {class: 'top-chip is-key', 'data-testid': 'topbar-keys'}, [currencyIcon(doc, 'keys', 14), keyVal]),
+    el(doc, 'span', {class: 'top-chip is-key', 'data-testid': 'topbar-keys'}, [currencyIcon(doc, 'keys', 13), keyVal]),
   ]);
 
   const langGroup = el(doc, 'div', {class: 'lang-seg', role: 'group'});
@@ -93,13 +93,13 @@ export function mountShell(root, api) {
   const settingsBtn = controlButton(doc, 'btn-topbar-settings', 'screen');
   settingsBtn.className = 'btn icon-btn';
   settingsBtn.dataset.name = 'settings';
-  settingsBtn.append(navIcon(doc, 'settings', 17));
+  settingsBtn.append(navIcon(doc, 'settings', 16));
 
   const tools = el(doc, 'div', {class: 'top-tools'}, [currenciesBar, soundButton, langGroup, settingsBtn]);
   topbar.append(brand, tools);
 
   // =========================================================================
-  // 2. BATTLE STAGE & CANVAS
+  // 2. BATTLE STAGE & DUAL-CANVAS (WebGL2 3D + 2D Retina HUD Overlay)
   // =========================================================================
   const body = el(doc, 'div', {class: 'shell-body'});
   const fieldSlot = el(doc, 'div', {class: 'field-slot'});
@@ -112,9 +112,17 @@ export function mountShell(root, api) {
   });
   canvas.width = ARENA.width;
   canvas.height = ARENA.height;
+  const hudCanvas = el(doc, 'canvas', {
+    class: 'field-hud',
+    id: 'ff-hud-canvas',
+    'data-testid': 'field-hud-canvas',
+    'aria-hidden': 'true',
+  });
+  hudCanvas.width = ARENA.width;
+  hudCanvas.height = ARENA.height;
   const fieldHelp = el(doc, 'p', {class: 'sr-only', id: 'ff-field-help'});
   canvas.setAttribute('aria-describedby', 'ff-field-help');
-  fieldFrame.append(canvas, fieldHelp);
+  fieldFrame.append(canvas, hudCanvas, fieldHelp);
   fieldSlot.append(fieldFrame);
 
   const panelRoot = el(doc, 'div', {
@@ -203,12 +211,12 @@ export function mountShell(root, api) {
   hud.append(hudRow1, xpStrip, bossBanner, phaseBadgeNode, messageNode, liveNode);
 
   // =========================================================================
-  // 4. BOTTOM 5-SLOT LIVE SKILL BAR (Slot 0 Gun + 4 Active Skills)
+  // 4. UPPER-LEFT VERTICAL 5-SLOT LIVE SKILL BAR (Slot 0 Gun + 4 Active Skills)
   // =========================================================================
   const skillBar = el(doc, 'footer', {class: 'skill-bar', 'data-testid': 'hud-skill-bar'});
 
   // Slot 0: Primary Gun (clickable to toggle Gunner Inspector)
-  const gunIconHost = el(doc, 'span', {class: 'sk-slot-icon'}, [catalogIcon(doc, 'gun', 34)]);
+  const gunIconHost = el(doc, 'span', {class: 'sk-slot-icon'}, [catalogIcon(doc, 'gun', 24)]);
   const gunElemBadge = el(doc, 'span', {class: 'sk-elem-badge', 'data-testid': 'hud-gun-elem'});
   const gunMagText = el(doc, 'span', {class: 'sk-slot-sub', 'data-testid': 'hud-gun-mag'});
   const gunReloadBar = el(doc, 'span', {class: 'sk-reload-fill'});
@@ -439,11 +447,12 @@ export function mountShell(root, api) {
     if (dead) return;
     const menuOpen = screen !== 'battle';
     const topEl = menuOpen ? topbar : hud;
-    const dockEl = menuOpen ? bottomNav : skillBar;
 
     // Batch ALL DOM geometry reads before any style writes (zero forced layout thrashing!)
     const topH = Math.ceil((typeof topEl.getBoundingClientRect === 'function' ? topEl.getBoundingClientRect().height : 0) || topEl.offsetHeight || 0);
-    const dockH = Math.ceil((typeof dockEl.getBoundingClientRect === 'function' ? dockEl.getBoundingClientRect().height : 0) || dockEl.offsetHeight || 0);
+    const dockH = menuOpen
+      ? Math.ceil((typeof bottomNav.getBoundingClientRect === 'function' ? bottomNav.getBoundingClientRect().height : 0) || bottomNav.offsetHeight || 0)
+      : 0;
     const frameBox = !menuOpen && typeof fieldFrame.getBoundingClientRect === 'function' ? fieldFrame.getBoundingClientRect() : null;
     const shellBox = !menuOpen && typeof shell.getBoundingClientRect === 'function' ? shell.getBoundingClientRect() : null;
 
@@ -452,7 +461,7 @@ export function mountShell(root, api) {
       layoutCache.topbarHeight = topH;
       shell.style?.setProperty?.('--topbar-height', `${topH}px`);
     }
-    if (dockH > 0 && dockH !== layoutCache.dockHeight) {
+    if ((!menuOpen || dockH > 0) && dockH !== layoutCache.dockHeight) {
       layoutCache.dockHeight = dockH;
       shell.style?.setProperty?.('--dock-height', `${dockH}px`);
       dockChanged = true;
@@ -511,7 +520,7 @@ export function mountShell(root, api) {
   if (typeof globalThis.ResizeObserver === 'function') {
     try {
       resizeObserver = new globalThis.ResizeObserver(() => scheduleLayoutMeasure());
-      for (const target of [shell, fieldFrame, topbar, hud, bottomNav, skillBar]) {
+      for (const target of [shell, fieldFrame, topbar, hud, bottomNav]) {
         try { resizeObserver.observe(target); } catch { /* ignore stub nodes */ }
       }
     } catch {
@@ -526,7 +535,10 @@ export function mountShell(root, api) {
     if (!state || screenName(ui, state) !== 'battle' || isOverlayBlocking(state)) return;
     const pos = clientToArena(event.clientX, event.clientY);
     if (!pos) return;
-    const nearHero = pos.sy >= CAMERA_3D.parapetTopY && Math.abs(pos.sx - ARENA.heroX) <= 48;
+    const heroDeckY = Number.isFinite(CAMERA_3D.deckHeroY) ? CAMERA_3D.deckHeroY : 604;
+    const heroTopY = Math.min(CAMERA_3D.parapetTopY, heroDeckY - 66);
+    const heroBotY = Math.min(ARENA.height - 14, heroDeckY + 18);
+    const nearHero = pos.sy >= heroTopY && pos.sy <= heroBotY && Math.abs(pos.sx - ARENA.heroX) <= 46;
     pointerState = {
       id: event.pointerId,
       startX: event.clientX,
@@ -792,7 +804,7 @@ export function mountShell(root, api) {
       const soundIconKey = soundOn ? 'soundOn' : 'soundOff';
       if (soundButton.dataset.iconKey !== soundIconKey) {
         soundButton.dataset.iconKey = soundIconKey;
-        soundButton.replaceChildren(navIcon(doc, soundIconKey, 17));
+        soundButton.replaceChildren(navIcon(doc, soundIconKey, 16));
       }
       soundButton.classList.toggle('is-active', soundOn);
       soundButton.setAttribute('aria-label', soundOn ? text('soundOn') : text('soundOff'));
@@ -829,6 +841,7 @@ export function mountShell(root, api) {
     }
 
     if (menuOpen || !state) {
+      shell.classList.toggle('has-boss', false);
       overdriveBtn.hidden = true;
       overdriveBtn.inert = true;
       ftueCoach.hidden = true;
@@ -892,6 +905,7 @@ export function mountShell(root, api) {
     const activeBoss = Array.isArray(state.enemies)
       ? state.enemies.find((e) => e && !e.dead && e.hp > 0 && (e.isBoss || String(e.kind || '').startsWith('boss_')))
       : null;
+    shell.classList.toggle('has-boss', Boolean(activeBoss));
     if (activeBoss) {
       bossBanner.hidden = false;
       const bDef = ENEMIES[activeBoss.kind] || null;
@@ -1005,7 +1019,7 @@ export function mountShell(root, api) {
       ftueDismissBtn.setAttribute('aria-label', text('ftueDismiss'));
     }
 
-    // Bottom 5-Slot Live Skill Bar
+    // Upper-Left Vertical 5-Slot Live Skill Bar
     const gun = state.gun || {};
     const gunElem = gun.element || 'physical';
     gunElemBadge.className = `sk-elem-badge is-el-${gunElem}`;
@@ -1053,7 +1067,7 @@ export function mountShell(root, api) {
       const sk = SKILLS[sid];
       if (slot.renderedSkillId !== sid) {
         slot.renderedSkillId = sid;
-        slot.iconHost.replaceChildren(catalogIcon(doc, sid, 34));
+        slot.iconHost.replaceChildren(catalogIcon(doc, sid, 24));
       }
       const remCd = Math.max(0, Number(cds[sid]) || 0);
       const baseCd = Math.max(0.5, (sk.baseCooldown || 5) * (1 - cdr));
@@ -1170,7 +1184,7 @@ export function mountShell(root, api) {
   timer = setInterval(() => render(), 140);
   if (timer && typeof timer.unref === 'function') timer.unref();
 
-  return {render, destroy, canvas, overlayRoot, panelRoot, menuRoot};
+  return {render, destroy, canvas, hudCanvas, overlayRoot, panelRoot, menuRoot};
 
   function text(key, vars) {
     try {
@@ -1276,6 +1290,7 @@ function structuralKey(state, profile, ui) {
   const lang = languageOf(profile);
   const sound = profile?.settings?.sound ? 1 : 0;
   const reduced = profile?.settings?.reducedMotion ? 1 : 0;
+  const renderer = profile?.settings?.renderer === 'canvas2d' ? '2d' : 'gl';
 
   if (screen !== 'battle') {
     const cur = profile?.currencies || {};
@@ -1291,6 +1306,7 @@ function structuralKey(state, profile, ui) {
       lang,
       sound,
       reduced,
+      renderer,
       liveRun,
       profile?.commander?.level ?? 1,
       profile?.commander?.exp ?? 0,
