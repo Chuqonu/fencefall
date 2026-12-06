@@ -207,7 +207,7 @@ test('the battle HUD names the stage and wave out of 20 without percentages in b
   const en = mount(state, 'en');
   try {
     assert.equal(en.text('hud-stage'), 'S7');
-    assert.equal(en.text('hud-wave-value'), 'W 3/20');
+    assert.equal(en.text('hud-wave-value'), 'W3/20');
     assert.equal(en.text('hud-wave-value').includes('%'), false);
   } finally {
     en.close();
@@ -216,7 +216,7 @@ test('the battle HUD names the stage and wave out of 20 without percentages in b
   const zh = mount(state, 'zh');
   try {
     assert.equal(zh.text('hud-stage'), '第7关');
-    assert.equal(zh.text('hud-wave-value'), '波 3/20');
+    assert.equal(zh.text('hud-wave-value'), '第3/20波');
     assert.equal(zh.text('hud-wave-value').includes('%'), false);
   } finally {
     zh.close();
@@ -234,8 +234,15 @@ test('a failing wall shows the danger chip and low meter unless pause wins, and 
     assert.equal(zh.text('hud-phase'), '防线危急!');
     assert.equal(zh.node('hud-phase').hidden, false);
     assert.match(zh.fenceFill(), /is-low/);
-    assert.equal(zh.node('hud-wall-immunity').hidden, false);
-    assert.equal(zh.text('hud-wall-immunity'), '🛡️×4');
+    const immNode = zh.node('hud-wall-immunity');
+    assert.equal(immNode.hidden, false);
+    assert.equal(
+      immNode.children.some((child) => child.tagName === 'SVG' && child.getAttribute('data-nav-icon') === 'shield'),
+      true,
+      'wall immunity badge renders DOM SVG shield icon'
+    );
+    assert.equal(zh.text('hud-wall-immunity'), '×4');
+    assert.equal(zh.text('hud-wall-immunity').includes('🛡'), false, 'zero emoji in wall immunity badge');
   } finally {
     zh.close();
   }

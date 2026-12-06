@@ -304,6 +304,7 @@ uniform float uRoadFarZ;
 uniform float uFogDensity;
 uniform float uWeatherRain;
 uniform float uFireMoatIntensity;
+uniform int uQualityTier;
 uniform vec4 uRangePosRad; // xy = worldXZ center, z = radius, w = active(0|1)
 
 uniform vec3 uSkyTop;
@@ -331,7 +332,7 @@ float hash21(vec2 p) {
   return fract(p.x * p.y);
 }
 
-// Fast 2x2 animated concentric rain-ripple normal perturbation for wet puddles (2.25x faster!)
+// Fast 2x2 animated concentric rain-ripple normal perturbation for wet puddles
 vec2 computeRainRipples(vec2 wp, float t) {
   vec2 grad = vec2(0.0);
   vec2 cellUv = wp * 0.036;
@@ -418,13 +419,13 @@ void main() {
     N = normalize(vNormal + vec3(0.0, nSample.y * 0.20, nSample.x * 0.20));
   }
 
-  // Animated rain-ripple perturbation inside standing puddles
+  // Animated rain-ripple perturbation inside near/mid standing puddles (ALU-gated for lite tier & far horizon!)
   vec3 waterN = vec3(0.0, 1.0, 0.0);
-  if (puddle > 0.05 && uWeatherRain > 0.01) {
+  if (puddle > 0.08 && uWeatherRain > 0.01 && uQualityTier > 0 && vWorldPos.z > -760.0) {
     vec2 rip = computeRainRipples(vWorldPos.xz, uTime) * (0.10 * uWeatherRain * puddle);
     waterN = normalize(vec3(rip.x, 1.0, rip.y));
     N = normalize(mix(N, waterN, puddle * 0.88));
-  } else if (puddle > 0.05) {
+  } else if (puddle > 0.06) {
     vec2 windRip = vec2(sin(vWorldPos.x * 0.14 + uTime * 2.2), cos(vWorldPos.z * 0.11 - uTime * 1.9)) * 0.02;
     waterN = normalize(vec3(windRip.x, 1.0, windRip.y));
     N = normalize(mix(N, waterN, puddle * 0.85));
@@ -448,6 +449,7 @@ void main() {
   // 2. REAL-TIME DYNAMIC-POINT-LIGHT PBR LOOP (Cook-Torrance GGX + Wet Specular Streak!)
   vec3 dynAccum = vec3(0.0);
   float specRough = mix(rough, 0.07, puddle);
+  float gView = geometrySchlick(NdotV, specRough);
   for (int i = 0; i < ${MAX_DYNAMIC_LIGHTS}; i++) {
     if (i >= uLightCount) break;
     vec4 pr = uLightPosRad[i];
@@ -457,8 +459,7 @@ void main() {
     float r2 = rad * rad;
     if (d2 >= r2) continue;
 
-    float dist = sqrt(d2);
-    float invDist = 1.0 / max(dist, 1.0);
+    float invDist = inversesqrt(max(d2, 1.0));
     vec3 L = toL * invDist;
     float NdotL = max(dot(N, L), 0.0);
     if (NdotL <= 0.0001) continue;
@@ -471,10 +472,12 @@ void main() {
 
     vec3 H = normalize(L + V);
     float NdotH = max(dot(N, H), 0.0);
-    float HdotV = max(dot(H, V), 0.0);
+    float f1 = clamp(1.0 - max(dot(H, V), 0.0), 0.0, 1.0);
+    float f2 = f1 * f1;
+    float f5 = f2 * f2 * f1;
     float D = distributionGGX(NdotH, specRough);
-    float G = geometrySchlick(NdotV, specRough) * geometrySchlick(NdotL, specRough);
-    vec3 F = F0 + (1.0 - F0) * pow(clamp(1.0 - HdotV, 0.0, 1.0), 5.0);
+    float G = gView * geometrySchlick(NdotL, specRough);
+    vec3 F = F0 + (1.0 - F0) * f5;
     vec3 spec = (D * G * F) / max(4.0 * NdotV * NdotL, 0.001);
 
     // Anisotropic wet-asphalt vertical grazing reflection streak in puddles!
@@ -497,7 +500,9 @@ void main() {
     vec3 R = reflect(-V, mix(N, waterN, puddle));
     R.y = abs(R.y);
     vec3 envRefl = evalReflectedEnvironment(R, vWorldPos, uTime);
-    float fresnel = 0.04 + 0.96 * pow(clamp(1.0 - NdotV, 0.0, 1.0), 4.4);
+    float f1v = clamp(1.0 - NdotV, 0.0, 1.0);
+    float f2v = f1v * f1v;
+    float fresnel = 0.04 + 0.96 * (f2v * f2v * f1v);
     float reflAmt = clamp(fresnel * (0.24 + puddle * 0.65) + puddle * 0.24, 0.0, 0.56) * wetness;
     color = mix(color, envRefl, reflAmt);
   }
@@ -589,6 +594,33 @@ in vec4 vExtra;
 
 out vec4 fragColor;
 
+int sectorGlyphBits(int idx) {
+  if (idx == 0) return 31183; // S
+  if (idx == 1) return 31143; // E
+  if (idx == 2) return 31015; // C
+  if (idx == 3) return 29842; // T
+  if (idx == 4) return 31599; // O
+  if (idx == 5) return 31661; // R (111_101_110_101_101)
+  if (idx == 7) return 31599; // 0
+  if (idx == 8) return 31695; // 9
+  return 0;                   // space
+}
+
+float evalSector09Text(vec2 uv) {
+  // Maps uv.x in [0.10..0.90], uv.y in [0.18..0.64] (0=top, 1=bottom) to 9 chars "SECTOR 09"
+  vec2 g = vec2((uv.x - 0.10) / 0.80, (uv.y - 0.18) / 0.46);
+  if (g.x < 0.0 || g.x >= 1.0 || g.y < 0.0 || g.y >= 1.0) return 0.0;
+  float charPos = g.x * 9.0;
+  int ci = int(floor(charPos));
+  float cx = fract(charPos);
+  if (cx > 0.78) return 0.0; // inter-character spacing
+  int col = int(floor((cx / 0.78) * 3.0));
+  int row = int(floor(g.y * 5.0));
+  int bits = sectorGlyphBits(ci);
+  int shift = (4 - row) * 3 + (2 - col);
+  return float((bits >> shift) & 1);
+}
+
 void main() {
   float matType = vExtra.x;
   float side = vExtra.y;
@@ -602,7 +634,69 @@ void main() {
 
   vec3 color = vec3(0.0);
 
-  if (matType > 2.5) {
+  if (matType > 7.5) {
+    // Type 8: Overhead Highway Gantry "SECTOR 09" Illuminated LED Signboard
+    vec3 boardBg = vec3(0.015, 0.026, 0.044);
+    float border = step(vUv.x, 0.025) + step(0.975, vUv.x) + step(vUv.y, 0.06) + step(0.94, vUv.y);
+    float glyph = evalSector09Text(vUv);
+    // Crisp LED matrix pixelation + downward cyan lane arrows along bottom strip
+    float dotGrid = 0.82 + 0.18 * sin(vUv.x * 240.0) * sin(vUv.y * 64.0);
+    float arrowRow = step(0.70, vUv.y) * step(vUv.y, 0.90);
+    float ax = abs(fract(vUv.x * 3.0) - 0.5) * 2.0;
+    float ay = (vUv.y - 0.70) / 0.20;
+    float arrow = arrowRow * smoothstep(0.08, 0.0, abs(ax - (1.0 - ay) * 0.42)) * step(0.1, ay) * step(ay, 0.9);
+    float scan = 0.92 + 0.08 * sin(vUv.y * 48.0 - uTime * 8.0);
+    vec3 textCol = mix(vec3(1.55, 1.18, 0.28), uNeonPrimary * 1.4 + vec3(0.4), step(0.55, vUv.x));
+    color = boardBg + textCol * (glyph * 2.1 * dotGrid * scan)
+      + uNeonPrimary * (arrow * 1.65)
+      + neonSide * clamp(border, 0.0, 1.0) * 1.35 * emBoost;
+  } else if (matType > 6.5) {
+    // Type 7: NCPD Cruiser Red/Blue Strobe Lightbar & Rooftop Aviation Beacons
+    float flashPhase = sin(uTime * 11.5 + seed * 3.1);
+    bool isBlue = side > 0.0;
+    float pulse = isBlue
+      ? smoothstep(-0.15, 0.85, -flashPhase)
+      : smoothstep(-0.15, 0.85, flashPhase);
+    vec3 beaconCol = isBlue ? vec3(0.14, 0.62, 2.6) : vec3(2.5, 0.14, 0.24);
+    color = beaconCol * (0.20 + pulse * 1.65) * emBoost;
+  } else if (matType > 5.5) {
+    // Type 6: Parked NCPD Patrol Cruiser Chassis (glossy dark stealth paint + white/cyan livery + taillights)
+    float ndl = max(dot(N, normalize(vec3(0.25, 0.78, 0.56))), 0.0);
+    float f1 = clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0);
+    float fres = 0.08 + 0.92 * (f1 * f1 * f1);
+    vec3 paint = vec3(0.022, 0.032, 0.056);
+    float liveryStripe = smoothstep(0.42, 0.48, vUv.y) * smoothstep(0.64, 0.58, vUv.y);
+    paint = mix(paint, vec3(0.32, 0.42, 0.52), liveryStripe * 0.72);
+    vec3 H = normalize(normalize(vec3(0.2, 0.8, 0.5)) + V);
+    float spec = pow(max(dot(N, H), 0.0), 28.0) * 0.55;
+    color = paint * (0.35 + ndl * 0.75) + (uSkyHorizon * 0.42 + neonSide * 0.55) * fres * 0.65 + vec3(spec) * uKeyLight;
+    // Glowing crimson rear tail-light bar on camera-facing (+Z) rear face
+    if (N.z > 0.75) {
+      float tailBand = smoothstep(0.36, 0.42, vUv.y) * smoothstep(0.56, 0.50, vUv.y)
+        * (step(0.08, vUv.x) * step(vUv.x, 0.34) + step(0.66, vUv.x) * step(vUv.x, 0.92));
+      color += vec3(2.2, 0.14, 0.18) * tailBand * 1.25;
+    }
+  } else if (matType > 4.5) {
+    // Type 5: Glowing Street-Level Neon Shopfront Awning (ribbed fabric + bright neon lip!)
+    float rib = 0.78 + 0.22 * sin(vUv.x * 28.0);
+    float lip = smoothstep(0.76, 0.94, vUv.y);
+    vec3 awningCol = mix(neonSide * 0.22, neonOpp * 0.22, step(0.5, fract(seed * 2.3)));
+    vec3 lipCol = mix(neonSide, neonOpp, step(0.5, fract(seed * 2.3)));
+    float pulse = 0.90 + 0.10 * sin(uTime * 5.0 + seed * 11.0);
+    color = awningCol * rib * (0.65 + max(dot(N, vec3(0.0, 0.8, 0.6)), 0.0) * 0.6)
+      + lipCol * (lip * 1.85 * emBoost * pulse);
+  } else if (matType > 3.5) {
+    // Type 4: Concrete Jersey Barriers, Rooftop AC Boxes, Water Towers & Gantry Steel Trusses
+    float ndl = max(dot(N, normalize(vec3(0.22, 0.78, 0.58))), 0.0);
+    float grain = 0.88 + 0.12 * sin(vWorldPos.x * 0.45 + vWorldPos.z * 0.35);
+    vec3 conc = vec3(0.068, 0.078, 0.098) * grain;
+    color = conc * (0.38 + ndl * 0.82) + uSkyHorizon * 0.10 * max(N.y, 0.0);
+    // Subtle retro-reflective amber/white safety dash along Jersey barrier crown (emBoost > 0.8)
+    if (emBoost > 0.8) {
+      float stripe = smoothstep(0.76, 0.86, vUv.y) * step(0.35, fract(vUv.x * 3.0));
+      color += vec3(1.15, 0.68, 0.14) * stripe * 0.85;
+    }
+  } else if (matType > 2.5) {
     // Type 3: Glowing Neon Edge Trim / Penthouse Strip / Viaduct Clearance LED
     float flicker = 0.88 + 0.12 * sin(uTime * 7.5 + seed * 19.0);
     color = neonSide * (2.2 * emBoost * flicker);
@@ -653,14 +747,15 @@ void main() {
 
     // Glass window reflection of neon skyline
     if (glassMask > 0.1) {
-      float fres = 0.06 + 0.94 * pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 3.6);
+      float f1 = clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0);
+      float fres = 0.06 + 0.94 * (f1 * f1 * f1 * f1);
       color += mix(uSkyHorizon * 0.5, neonOpp * 0.65, fres) * glassMask * (1.0 - rough) * 0.55;
     }
 
-    // Dynamic point lights illuminate flanking building concrete walls (muzzle flash, explosions!)
+    // Dynamic point lights illuminate flanking building concrete walls (capped at 16 for mobile ALU!)
     vec3 dyn = vec3(0.0);
-    int limit = min(uLightCount, 24);
-    for (int i = 0; i < 24; i++) {
+    int limit = min(uLightCount, 16);
+    for (int i = 0; i < 16; i++) {
       if (i >= limit) break;
       vec4 pr = uLightPosRad[i];
       vec3 toL = pr.xyz - vWorldPos;
@@ -685,8 +780,8 @@ void main() {
   float depthNorm = clamp(-vWorldPos.z / max(abs(uRoadFarZ), 100.0), 0.0, 1.35);
   float fogAmt = clamp(pow(depthNorm, 1.65) * 0.78 * uFogDensity, 0.0, 0.93);
   vec3 fogCol = mix(uFogColor, uSkyHorizon * 0.82 + uKeyLight * 0.22, clamp(depthNorm * 0.7, 0.0, 1.0));
-  // Preserve neon signage slightly piercing through atmospheric fog
-  float fogScale = matType > 0.5 ? 0.55 : 1.0;
+  // Preserve neon signage, beacons & gantry text slightly piercing through atmospheric fog
+  float fogScale = (matType > 0.5 && matType < 1.5) || (matType > 2.5 && matType < 3.5) || matType > 6.5 ? 0.50 : 1.0;
   color = mix(color, fogCol, fogAmt * fogScale);
 
   fragColor = vec4(max(color, vec3(0.0)), 1.0);
@@ -729,6 +824,7 @@ const float PI = 3.14159265;
 uniform sampler2D uAlbedoTex;
 uniform sampler2D uNormalTex;
 uniform sampler2D uRoughnessTex;
+uniform sampler2D uCrackTex;
 
 uniform vec3 uCamPos;
 uniform float uTime;
@@ -736,6 +832,8 @@ uniform float uDeckHeroZ;
 uniform float uFenceFlash;
 uniform float uOverdrive;
 uniform float uFireMoatIntensity;
+uniform float uWallHpRatio;
+uniform float uHasCrackTex;
 uniform vec3 uSkyHorizon;
 uniform vec3 uKeyLight;
 uniform vec3 uNeonPrimary;
@@ -771,17 +869,62 @@ void main() {
 
   // Perturb surface normal cleanly
   vec3 baseN = normalize(vNormal);
-  vec3 T = vec3(1.0, 0.0, 0.0);
+  vec3 T = abs(baseN.x) > 0.85 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
   vec3 B = normalize(cross(baseN, T));
   vec3 N = normalize(T * (nTex.x * 0.55) + B * (nTex.y * 0.55) + baseN * max(0.35, nTex.z));
   vec3 V = normalize(uCamPos - vWorldPos);
-  float NdotV = max(dot(N, V), 0.001);
 
-  if (vZone > 2.5) {
+  float crackSpark = 0.0;
+  if (vZone > 4.5) {
+    // Zone 5: Military Olive-Steel Ammo Crates on wing-bastions
+    float rim = step(vUv.x, 0.08) + step(0.92, vUv.x) + step(vUv.y, 0.12) + step(0.88, vUv.y);
+    float stencil = step(0.32, vUv.x) * step(vUv.x, 0.68) * step(0.42, vUv.y) * step(vUv.y, 0.56);
+    albedo = mix(vec3(0.055, 0.072, 0.044), vec3(0.028, 0.036, 0.024), clamp(rim, 0.0, 1.0));
+    albedo = mix(albedo, vec3(0.34, 0.28, 0.10), stencil * 0.65);
+    rough = 0.48;
+    metallic = 0.35;
+    ao = 0.92;
+  } else if (vZone > 3.5) {
+    // Zone 4: Tactical Stacked Sandbag Berms flanking outer parapet corners
+    float bagSeam = smoothstep(0.10, 0.35, abs(fract(vUv.x * 3.0) - 0.5)) * smoothstep(0.08, 0.32, abs(fract(vUv.y * 2.0) - 0.5));
+    float weave = 0.90 + 0.10 * sin(vUv.x * 70.0) * sin(vUv.y * 50.0);
+    albedo = vec3(0.14, 0.125, 0.095) * weave * (0.62 + 0.38 * bagSeam);
+    rough = 0.88;
+    metallic = 0.02;
+    ao = 0.72 + 0.28 * bagSeam;
+  } else if (vZone > 2.5) {
     // Zone 3: Recessed Fire Moat Defense Trench Grate with Glowing Thermal Burner Coils
     albedo *= 0.24;
     rough = 0.42;
     metallic = 0.75;
+  } else if (vZone < 1.5 && uHasCrackTex > 0.5 && uWallHpRatio < 0.70) {
+    // Progressive 3-Stage Concrete Fracture Cracks & Exposed Rebar (<70% / <40% / <20% HP)!
+    vec2 crackUv = vec2(vWorldPos.x * 0.0095 + 0.5, (vWorldPos.y + vWorldPos.z) * 0.014);
+    vec4 cr = texture(uCrackTex, crackUv);
+    float thresh = uWallHpRatio >= 0.40
+      ? mix(0.72, 0.95, clamp((uWallHpRatio - 0.40) / 0.30, 0.0, 1.0))
+      : (uWallHpRatio >= 0.20
+          ? mix(0.42, 0.72, clamp((uWallHpRatio - 0.20) / 0.20, 0.0, 1.0))
+          : mix(0.15, 0.42, clamp(uWallHpRatio / 0.20, 0.0, 1.0)));
+    float vis = smoothstep(thresh - 0.04, thresh + 0.05, cr.r) * step(0.06, cr.a);
+    if (vis > 0.01) {
+      float cavity = clamp(cr.a * 1.25, 0.0, 1.0) * vis;
+      float rebar = smoothstep(0.82, 0.92, cr.a) * vis;
+      // Chip bevel normal perturbation from crackTex.gb
+      vec2 cN = cr.gb * 2.0 - 1.0;
+      N = normalize(N + T * (cN.x * 0.95 * vis) + B * (cN.y * 0.95 * vis));
+      // Deep darkened concrete fracture + exposed brushed steel rebar
+      albedo = mix(albedo, albedo * 0.12 + vec3(0.008, 0.009, 0.014), cavity * 0.88);
+      albedo = mix(albedo, vec3(0.28, 0.32, 0.38), rebar * 0.92);
+      rough = mix(rough, 0.88, cavity * (1.0 - rebar));
+      rough = mix(rough, 0.24, rebar);
+      metallic = mix(metallic, 0.88, rebar);
+      ao *= mix(1.0, 0.32, cavity * (1.0 - rebar * 0.7));
+      // Severe damage (<40% / <20%): stress heat & intermittent shorting electrical sparks!
+      float sev = smoothstep(0.42, 0.14, uWallHpRatio);
+      float arcPulse = smoothstep(0.76, 0.98, sin(uTime * 19.0 + vWorldPos.x * 0.17) * sin(uTime * 11.3 - vWorldPos.x * 0.09));
+      crackSpark = vis * sev * (0.25 + arcPulse * 2.4) * (0.4 + rebar * 1.2);
+    }
   }
 
   vec3 F0 = mix(vec3(0.04), albedo, metallic);
@@ -796,10 +939,10 @@ void main() {
   float keyD = distributionGGX(max(dot(N, keyH), 0.0), rough);
   color += ((1.0 - metallic) * albedo * (keyDiff / PI) + F0 * keyD * 0.35) * uKeyLight * 0.65 * ao;
 
-  // Evaluate nearest dynamic point lights (muzzle flash, explosions, fire moat, Overdrive!)
+  // Evaluate nearest dynamic point lights (capped to 16 for mobile ALU efficiency!)
   vec3 dyn = vec3(0.0);
-  int limit = min(uLightCount, 28);
-  for (int i = 0; i < 28; i++) {
+  int limit = min(uLightCount, 16);
+  for (int i = 0; i < 16; i++) {
     if (i >= limit) break;
     vec4 pr = uLightPosRad[i];
     vec3 toL = pr.xyz - vWorldPos;
@@ -820,14 +963,21 @@ void main() {
   }
   color += dyn;
 
+  // Glowing wall-fracture sparks / exposed glowing breach fissures at low wall HP
+  if (crackSpark > 0.01) {
+    vec3 spCol = mix(vec3(1.8, 0.42, 0.08), vec3(0.45, 1.65, 2.2), step(0.5, fract(vWorldPos.x * 0.07)));
+    color += spCol * crackSpark;
+  }
+
   // Glowing Parapet Cyber LED Strip (embedded in rampart texture A channel)
   if (ledMask > 0.1 && vZone < 1.5) {
-    vec3 stripCol = mix(uNeonPrimary, vec3(1.8, 0.16, 0.24), uFenceFlash);
+    float lowWall = smoothstep(0.35, 0.15, uWallHpRatio);
+    vec3 stripCol = mix(uNeonPrimary, vec3(1.8, 0.16, 0.24), clamp(uFenceFlash + lowWall * 0.75, 0.0, 1.0));
     color += stripCol * (ledMask * (1.65 + uOverdrive * 0.8));
   }
 
   // Zone 3: Glowing burner nozzles inside Fire Moat trench grate
-  if (vZone > 2.5) {
+  if (vZone > 2.5 && vZone < 3.5) {
     float grate = smoothstep(0.32, 0.68, sin(vWorldPos.x * 0.42)) * smoothstep(0.2, 0.8, sin(vWorldPos.z * 0.45));
     float flick = 0.72 + 0.28 * sin(uTime * 14.0 + vWorldPos.x * 0.09);
     float ember = max(0.32, uFireMoatIntensity);
@@ -1049,6 +1199,22 @@ function buildRoadGeometry(params) {
   return new Float32Array(verts);
 }
 
+function pushUnitUvBox(arr, cx, y0, cz, w, h, d, extra) {
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  const x0 = cx - hw, x1 = cx + hw;
+  const y1 = y0 + h;
+  const z0 = cz - hd, z1 = cz + hd;
+  // Front (+Z)
+  pushQuadMesh(arr, [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], [0, 0], [1, 0], [1, 1], [0, 1], extra);
+  // Right (+X)
+  pushQuadMesh(arr, [x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], [0, 0], [1, 0], [1, 1], [0, 1], extra);
+  // Left (-X)
+  pushQuadMesh(arr, [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], [0, 0], [1, 0], [1, 1], [0, 1], extra);
+  // Top (+Y)
+  pushQuadMesh(arr, [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0], [0, 0], [1, 0], [1, 1], [0, 1], extra);
+}
+
 function buildCityGeometry(params) {
   const verts = [];
   const rng = makeRng(207706);
@@ -1068,12 +1234,18 @@ function buildCityGeometry(params) {
       // Main tower body
       pushBox(verts, cx, 0, zc, w, h, d, style, [0, side, seed, 1.0]);
 
+      let roofY = h;
+      let roofW = w;
+      let roofD = d;
       // Architectural stepped crown setback
       if (rng() > 0.25) {
         const cw = w * (0.55 + rng() * 0.25);
         const cd = d * (0.55 + rng() * 0.25);
         const ch = 42 + rng() * 78;
         pushBox(verts, cx, h, zc, cw, ch, cd, (style + 1) & 3, [0, side, seed + 0.7, 1.15]);
+        roofY = h + ch;
+        roofW = cw;
+        roofD = cd;
 
         // Glowing neon rooftop trim strip facing the boulevard!
         const trimX = cx - side * (cw * 0.5 + 1.5);
@@ -1086,6 +1258,23 @@ function buildCityGeometry(params) {
         );
       }
 
+      // Rooftop AC condenser units, industrial water towers & spire antennas (matType 4 + 7 beacon!)
+      const acX = cx - side * (roofW * 0.22);
+      pushUnitUvBox(verts, acX, roofY, zc + roofD * 0.14, 18, 12, 16, [4, side, seed + 0.3, 0.3]);
+      if ((i + (side > 0 ? 1 : 0)) % 2 === 0) {
+        // Elevated cylindrical-silhouette rooftop water tower on steel legs
+        const wtX = cx - side * (roofW * 0.08);
+        const wtZ = zc - roofD * 0.16;
+        pushUnitUvBox(verts, wtX, roofY, wtZ, 10, 12, 10, [4, side, seed + 0.5, 0.2]);
+        pushUnitUvBox(verts, wtX, roofY + 12, wtZ, 22, 24, 22, [4, side, seed + 0.6, 0.2]);
+      } else {
+        // Tall slender rooftop broadcast antenna mast + blinking red aviation beacon tip
+        const antX = cx - side * (roofW * 0.16);
+        const antH = 38 + rng() * 28;
+        pushUnitUvBox(verts, antX, roofY, zc, 2.4, antH, 2.4, [4, side, seed + 0.8, 0.2]);
+        pushUnitUvBox(verts, antX, roofY + antH, zc, 4.2, 4.2, 4.2, [7, -1, seed * 1.9, 1.25]);
+      }
+
       // Vertical Neon Edge Trim Strip along building front-inner corner
       const edgeX = cx - side * (w * 0.5 + 1.0);
       const edgeZ = zc + d * 0.5 + 1.0;
@@ -1096,6 +1285,28 @@ function buildCityGeometry(params) {
         [edgeX - 2.2, h - 8, edgeZ],
         [0, 0, 1], [0, 0], [1, 0], [1, 1], [0, 1], [3, side, seed + 2.1, 1.0]
       );
+
+      // Street-Level Glowing Neon Shopfront Awning jutting over flanking sidewalk (matType 5)
+      if (i <= 5) {
+        const innerWallX = cx - side * (w * 0.5);
+        const outerAwningX = innerWallX - side * 20;
+        const aX0 = Math.min(innerWallX, outerAwningX);
+        const aX1 = Math.max(innerWallX, outerAwningX);
+        const aZ0 = zc - d * 0.34;
+        const aZ1 = zc + d * 0.34;
+        const yWall = 34;
+        const yEdge = 27;
+        // Sloped canopy top
+        pushQuadMesh(verts,
+          [innerWallX, yWall, aZ1], [outerAwningX, yEdge, aZ1], [outerAwningX, yEdge, aZ0], [innerWallX, yWall, aZ0],
+          [-side * 0.34, 0.94, 0], [0, 0], [0, 1], [1, 1], [1, 0], [5, side, seed + 3.1, 1.2]
+        );
+        // Front neon fascia valance facing camera (+Z)
+        pushQuadMesh(verts,
+          [aX0, yEdge - 3.5, aZ1], [aX1, yEdge - 3.5, aZ1], [aX1, yEdge + 1.5, aZ1], [aX0, yEdge + 1.5, aZ1],
+          [0, 0, 1], [0, 0.7], [1, 0.7], [1, 1], [0, 1], [5, side, seed + 3.1, 1.35]
+        );
+      }
 
       // Projecting Holographic Ad Billboard jutting out over the sidewalk!
       if (i >= 1 && i <= 6 && (i + (side > 0 ? 1 : 0)) % 2 === 0) {
@@ -1121,6 +1332,52 @@ function buildCityGeometry(params) {
       pushBox(verts, bgCx, 0, zc - 40, bgW, bgH, 160, (style + 2) & 3, [0, side, seed + 9.2, 0.9]);
     }
   }
+
+  // 1b. Concrete Jersey Barriers lined cleanly along both curbs (matType 4, emBoost 1.0 = reflector strip!)
+  const barrierZs = [-58, -138, -238, -420, -525, -630, -815, -940, -1100];
+  for (let i = 0; i < barrierZs.length; i += 1) {
+    const bz = barrierZs[i];
+    for (const side of [-1, 1]) {
+      const bx = side * 185.5;
+      // Wide concrete base block + tapered upper concrete wall
+      pushUnitUvBox(verts, bx, 5.5, bz, 8.5, 4.5, 56, [4, side, i * 1.1, 0.2]);
+      pushUnitUvBox(verts, bx, 10.0, bz, 4.8, 7.5, 54, [4, side, i * 1.1, 1.0]);
+    }
+  }
+
+  // 1c. Parked NCPD Patrol Cruisers along flanking curb bays w/ Intermittent Red/Blue Roof Beacons!
+  const cruisers = [
+    { x: -206, z: -318, seed: 1.3 },
+    { x: 206, z: -712, seed: 3.7 },
+    { x: -208, z: -1024, seed: 6.1 },
+  ];
+  for (let i = 0; i < cruisers.length; i += 1) {
+    const cr = cruisers[i];
+    const side = cr.x < 0 ? -1 : 1;
+    // Lower stealth cruiser chassis + upper sloped greenhouse cab
+    pushUnitUvBox(verts, cr.x, 5.5, cr.z, 24, 11, 56, [6, side, cr.seed, 1.0]);
+    pushUnitUvBox(verts, cr.x, 16.5, cr.z + 3, 20, 8.5, 28, [6, side, cr.seed, 1.0]);
+    // Dual Roof Lightbar Beacons (left = crimson -1, right = cobalt +1, alternating strobe!)
+    pushUnitUvBox(verts, cr.x - 4.8, 25.0, cr.z + 2, 7.5, 3.2, 4.5, [7, -1, cr.seed, 1.35]);
+    pushUnitUvBox(verts, cr.x + 4.8, 25.0, cr.z + 2, 7.5, 3.2, 4.5, [7, 1, cr.seed, 1.35]);
+  }
+
+  // 1d. Mid-Boulevard Overhead Highway Gantry Arch & Illuminated "SECTOR 09" Signboard (matType 8!)
+  const gZ = -840;
+  const gY = 122;
+  for (const side of [-1, 1]) {
+    pushUnitUvBox(verts, side * 194, 4, gZ, 12, gY + 26, 12, [4, side, 8.1, 0.2]);
+  }
+  // Horizontal steel truss crossbeam spanning above traffic
+  pushUnitUvBox(verts, 0, gY + 6, gZ, 404, 10, 10, [4, -1, 8.2, 0.2]);
+  // Crisp Glowing "SECTOR 09" LED Highway Gantry Signboard (uv.y 0=top..1=bottom)
+  pushQuadMesh(verts,
+    [-112, gY - 8, gZ + 6.5],
+    [112, gY - 8, gZ + 6.5],
+    [112, gY + 34, gZ + 6.5],
+    [-112, gY + 34, gZ + 6.5],
+    [0, 0, 1], [0, 1], [1, 1], [1, 0], [0, 0], [8, -1, 9.0, 1.25]
+  );
 
   // 2. Elevated 3D Highway Overpass Viaduct & Gantry spanning the distant boulevard!
   const vZ = params.roadFarZ * 0.84; // ≈ -1295
@@ -1243,7 +1500,7 @@ function buildRampartGeometry(params) {
     [0, 1, 0], [0, 0.98], [8, 0.98], [8, 0.22], [0, 0.22], 2
   );
 
-  // 5. Flanking Elevated Wing-Bastion Armor Curb Blocks on far left/right of Command Deck
+  // 5. Flanking Elevated Wing-Bastion Armor Curb Blocks + Stacked Sandbags (zone 4) & Military Ammo Crates (zone 5)!
   for (const side of [-1, 1]) {
     const xIn = side * 168;
     const xOut = side * 270;
@@ -1253,6 +1510,17 @@ function buildRampartGeometry(params) {
       [x0, deckY + 6, zDeckEnd], [x1, deckY + 6, zDeckEnd], [x1, deckY + 6, zBack + 4], [x0, deckY + 6, zBack + 4],
       [0, 1, 0], [0, 0.92], [1.4, 0.92], [1.4, 0.30], [0, 0.30], 0
     );
+    // Stacked tactical sandbag berms tucked neatly along outer parapet corners (clear of Hero & turrets!)
+    const sbX = side * 148;
+    const sbZ = (zFront + zBack) * 0.5;
+    pushUnitUvBox(verts, sbX, lipY, sbZ, 38, 4.5, 11, 4);
+    pushUnitUvBox(verts, sbX + side * 4, lipY + 4.4, sbZ, 26, 3.8, 9, 4);
+
+    // Military steel ammo crates resting on outer command deck wings
+    const crX = side * 152;
+    const crZ = zBack + 24;
+    pushUnitUvBox(verts, crX, deckY, crZ, 18, 9.5, 13, 5);
+    pushUnitUvBox(verts, crX - side * 14, deckY, crZ + 12, 13, 6.8, 10, 5);
   }
 
   return new Float32Array(verts);
@@ -1351,7 +1619,7 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
   gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 36, 32);
   gl.bindVertexArray(null);
 
-  // --- City Canyon + Viaduct VAO ---
+  // --- City Canyon + Urban Storytelling + Viaduct VAO (single draw call!) ---
   const cityData = buildCityGeometry(params);
   const cityVertCount = cityData.length / 12;
   const cityVao = gl.createVertexArray();
@@ -1368,7 +1636,7 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
   gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 48, 32);
   gl.bindVertexArray(null);
 
-  // --- Rampart Fortress & Command Deck VAO ---
+  // --- Rampart Fortress & Command Deck VAO (single draw call incl. sandbags & crates!) ---
   const rampartData = buildRampartGeometry(params);
   const rampartVertCount = rampartData.length / 9;
   const rampartVao = gl.createVertexArray();
@@ -1413,14 +1681,24 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
     return 0.16; // subtle defensive trench furnace ember glow
   }
 
+  function qualityTierInt(tier) {
+    if (tier === 'ultra') return 3;
+    if (tier === 'high') return 2;
+    if (tier === 'balanced') return 1;
+    if (tier === 'lite') return 0;
+    return 2;
+  }
+
   /**
-   * Renders Sky Dome, Wet Asphalt PBR Road (with 48 lights & real-time puddle reflections),
-   * 3D Flanking Cyberpunk City Canyon, Overpass Viaduct & Volumetric Streetlamp Cones.
+   * Renders Sky Dome, Wet Asphalt PBR Road (dynamic-quality GGX lights & puddle reflections),
+   * 3D Flanking Cyberpunk City Canyon (w/ Jersey barriers, neon awnings, NCPD cruisers,
+   * rooftop utilities, SECTOR 09 highway gantry & overpass viaduct) & Volumetric Streetlamp Cones.
    */
   function renderBackdrop(cam, state, time, lightPack, opts = {}) {
     if (disposed || !cam) return 0;
     const lighting = opts.lighting || getBiomeLighting(state || 1, Boolean(opts.hasBoss));
-    const pbr = biomePbrCache ? biomePbrCache.get(lighting) : null;
+    const pbrOpts = Number.isFinite(opts.texSize) ? { texSize: opts.texSize } : undefined;
+    const pbr = biomePbrCache ? biomePbrCache.get(lighting, pbrOpts) : null;
     if (!pbr || !pbr.road || !pbr.facade) return 0;
 
     const skyTop = hexToLinear(lighting.skyTop, [0.005, 0.010, 0.032]);
@@ -1437,6 +1715,7 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
     const isBoss = opts.hasBoss ? 1.0 : 0.0;
     const isStorm = lighting.weather === 'storm' ? 1.0 : 0.0;
     const isRain = (lighting.weather === 'rain' || lighting.weather === 'storm') ? 1.0 : 0.25;
+    const qTierInt = qualityTierInt(opts.qualityTier);
     let draws = 0;
 
     // 1. SKY & VOLUMETRIC HORIZON DOME
@@ -1462,7 +1741,7 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
     fsVao.draw(gl);
     draws += 1;
 
-    // 2. 3D WET ASPHALT BOULEVARD ROAD (48-Light GGX PBR + Planar Wet Puddle Reflections)
+    // 2. 3D WET ASPHALT BOULEVARD ROAD (Dynamic-Quality GGX PBR + Planar Wet Puddle Reflections)
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
@@ -1476,6 +1755,7 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
     gl.uniform1f(roadProg.uniform('uFogDensity'), lighting.fogDensity || 1.0);
     gl.uniform1f(roadProg.uniform('uWeatherRain'), opts.reduced ? 0.0 : isRain);
     gl.uniform1f(roadProg.uniform('uFireMoatIntensity'), moatStr);
+    gl.uniform1i(roadProg.uniform('uQualityTier'), qTierInt);
     const rngInfo = opts.rangePosRad;
     if (rngInfo) {
       gl.uniform4f(roadProg.uniform('uRangePosRad'), rngInfo[0], rngInfo[1], rngInfo[2], rngInfo[3]);
@@ -1510,7 +1790,7 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
     gl.drawArrays(gl.TRIANGLES, 0, roadVertCount);
     draws += 1;
 
-    // 3. 3D EXTRUDED FLANKING CITY CANYON, OVERPASS VIADUCT & HOLOGRAPHIC BILLBOARDS
+    // 3. 3D EXTRUDED FLANKING CITY CANYON, URBAN STORYTELLING, SECTOR 09 GANTRY & VIADUCT (1 draw call!)
     cityProg.use();
     gl.uniformMatrix4fv(cityProg.uniform('uViewProj'), false, cam.viewProj);
     gl.uniform3fv(cityProg.uniform('uCamPos'), cam.eye);
@@ -1571,13 +1851,15 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
   }
 
   /**
-   * Renders Elevated Armored Fortress Rampart, Fire Moat Trench + Volumetric Flame Curtain,
+   * Renders Elevated Armored Fortress Rampart (with progressive crackTex fractures <70/40/20% HP,
+   * sandbag berms & military ammo crates), Fire Moat Trench + Volumetric Flame Curtain,
    * Beveled Parapet Battlement Lip & Brushed-Titanium Command Deck.
    */
   function renderRampart(cam, state, time, lightPack, opts = {}) {
     if (disposed || !cam) return 0;
     const lighting = opts.lighting || getBiomeLighting(state || 1, Boolean(opts.hasBoss));
-    const pbr = biomePbrCache ? biomePbrCache.get(lighting) : null;
+    const pbrOpts = Number.isFinite(opts.texSize) ? { texSize: opts.texSize } : undefined;
+    const pbr = biomePbrCache ? biomePbrCache.get(lighting, pbrOpts) : null;
     if (!pbr || !pbr.rampart) return 0;
 
     const skyHor = hexToLinear(lighting.skyHorizon, [0.16, 0.04, 0.08]);
@@ -1587,9 +1869,14 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
     const moatStr = fireMoatStrength(state);
     const overdrive = (state?.overdrive?.activeTimer || 0) > 0 ? 1.0 : 0.0;
     const fenceFlash = clamp(Number(opts.fenceFlash) || 0, 0, 1);
+    const fence = state?.fence;
+    const wallHpRatio = (fence && Number.isFinite(fence.hp) && Number.isFinite(fence.maxHp) && fence.maxHp > 0)
+      ? clamp(fence.hp / fence.maxHp, 0, 1)
+      : 1.0;
+    const hasCrackTex = Boolean(pbr.rampart.crackTex);
     let draws = 0;
 
-    // 1. Solid 3D Armored Fortress Wall, Parapet Lip & Command Deck PBR
+    // 1. Solid 3D Armored Fortress Wall, Parapet Lip, Sandbags, Ammo Crates & Command Deck PBR
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
@@ -1604,6 +1891,8 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
     gl.uniform1f(rampartProg.uniform('uFenceFlash'), fenceFlash);
     gl.uniform1f(rampartProg.uniform('uOverdrive'), overdrive);
     gl.uniform1f(rampartProg.uniform('uFireMoatIntensity'), moatStr);
+    gl.uniform1f(rampartProg.uniform('uWallHpRatio'), wallHpRatio);
+    gl.uniform1f(rampartProg.uniform('uHasCrackTex'), hasCrackTex ? 1.0 : 0.0);
     gl.uniform3fv(rampartProg.uniform('uSkyHorizon'), skyHor);
     gl.uniform3fv(rampartProg.uniform('uKeyLight'), keyCol);
     gl.uniform3fv(rampartProg.uniform('uNeonPrimary'), neonP);
@@ -1624,6 +1913,9 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, pbr.rampart.roughnessTex);
     gl.uniform1i(rampartProg.uniform('uRoughnessTex'), 2);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, pbr.rampart.crackTex || pbr.rampart.roughnessTex);
+    gl.uniform1i(rampartProg.uniform('uCrackTex'), 3);
 
     gl.bindVertexArray(rampartVao);
     gl.drawArrays(gl.TRIANGLES, 0, rampartVertCount);

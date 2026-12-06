@@ -418,7 +418,7 @@ function fillTextureTiled(
 const STATIC_CACHE = new Map();
 const MAX_CACHE_ENTRIES = 3;
 const RAMPART_CACHE = new Map();
-const MAX_RAMPART_CACHE = 4;
+const MAX_RAMPART_CACHE = 6;
 const RAMPART_CACHE_TOP = FENCE_BASE_Y - 10; // 520 — covers compressed wall, buttresses & command deck
 const CACHE_SCALE = 2; // 2× Retina crisp offscreen cache
 
@@ -3565,7 +3565,8 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
   const biomeSeed = seedFromString(lighting.biome);
   const concreteTex = getConcreteTexture(biomeSeed + 101);
   const metalTex = getMetalDeckTexture(biomeSeed + 202);
-  const critical = damageTier === 2;
+  const severe = damageTier >= 3;
+  const critical = damageTier >= 2;
   const damaged = damageTier >= 1;
 
   // -------------------------------------------------------------------------
@@ -3880,38 +3881,112 @@ function renderStaticRampartSurface(ctx, damageTier, hasArmor, lighting, hasBoss
   ctx.fillStyle = rgba(critical ? '#ff4636' : lighting.neonPrimary, 0.48);
   ctx.fillRect(30, botY - 1.4, W - 60, 1.4);
 
-  // 4. Static Battle Damage Concrete Fractures & Spall Marks
+  // 4. Progressive 3-Tier Concrete Fracture Cracks, Spall Craters & Exposed Rebar (<70% / <40% / <20%)
   if (damaged) {
-    const cracks = [
-      [[62, topY - 4.0], [66, topY - 1.2], [63, topY + 2.2]],
-      [[294, topY - 4.0], [290, topY - 1.0], [294, topY + 2.2]],
-      [[96, bandY + 0.4], [100, bandY + 3.2], [96, botY - 1]],
-      [[260, bandY + 0.4], [255, bandY + 3.4], [259, botY - 1]],
+    // Tier 1 (<70%): crisp primary fractures on parapet flanks & drop wall
+    // Tier 2 (<40%): deep branching webs, spall craters & exposed steel rebar
+    // Tier 3 (<20%): catastrophic structural splits & glowing crimson/amber stress fissures
+    const fractures = [
+      // Tier 1 (<70%) — 4 crisp branching cracks
+      { tier: 1, glow: false, main: [[56, topY - 4.2], [61, topY - 0.8], [58, topY + 3.2], [63, bandY + 2.8]], forks: [[[61, topY - 0.8], [67, topY + 1.2]]] },
+      { tier: 1, glow: false, main: [[298, topY - 4.2], [293, topY - 0.5], [297, topY + 3.6], [292, bandY + 2.4]], forks: [[[293, topY - 0.5], [286, topY + 1.6]]] },
+      { tier: 1, glow: false, main: [[102, topY + 0.8], [106, bandY + 0.6], [103, bandY + 4.4], [108, botY - 0.6]], forks: [[[106, bandY + 0.6], [113, bandY + 2.2]]] },
+      { tier: 1, glow: false, main: [[254, topY + 0.6], [249, bandY + 0.8], [253, bandY + 4.6], [248, botY - 0.6]], forks: [[[249, bandY + 0.8], [242, bandY + 2.6]]] },
+      // Tier 2 (<40%) — 5 deep cross-parapet + wall-face fracture webs
+      { tier: 2, glow: true, main: [[22, topY - 4.0], [26, topY + 1.2], [21, bandY + 3.2], [27, botY - 0.5]], forks: [[[26, topY + 1.2], [33, topY + 3.8]], [[21, bandY + 3.2], [14, botY - 1.2]]] },
+      { tier: 2, glow: true, main: [[336, topY - 4.0], [331, topY + 1.4], [337, bandY + 3.4], [330, botY - 0.5]], forks: [[[331, topY + 1.4], [324, topY + 4.2]], [[337, bandY + 3.4], [344, botY - 1.0]]] },
+      { tier: 2, glow: true, main: [[138, wallTopY + 3], [144, topY - 2.0], [140, topY + 4.0], [147, bandY + 3.6], [142, botY - 0.4]], forks: [[[140, topY + 4.0], [132, bandY + 1.4]]] },
+      { tier: 2, glow: true, main: [[220, wallTopY + 4], [215, topY - 1.8], [219, topY + 4.2], [212, bandY + 3.4], [217, botY - 0.4]], forks: [[[219, topY + 4.2], [228, bandY + 1.6]]] },
+      { tier: 2, glow: false, main: [[78, wallTopY + 2], [82, wallTopY + 9], [77, topY - 1.2], [84, topY + 3.8]], forks: [[[82, wallTopY + 9], [89, wallTopY + 12]]] },
+      // Tier 3 (<20%) — 5 catastrophic fissures + central embrasure shatter
+      { tier: 3, glow: true, main: [[176, wallTopY + 2], [181, topY - 1.0], [174, topY + 4.6], [182, bandY + 3.8], [177, botY - 0.2]], forks: [[[174, topY + 4.6], [165, bandY + 2.0]], [[182, bandY + 3.8], [192, botY - 1.0]]] },
+      { tier: 3, glow: true, main: [[120, topY - 3.6], [125, topY + 2.4], [118, bandY + 3.6], [126, botY - 0.3]], forks: [[[125, topY + 2.4], [131, topY + 5.0]]] },
+      { tier: 3, glow: true, main: [[238, topY - 3.6], [233, topY + 2.6], [240, bandY + 3.8], [232, botY - 0.3]], forks: [[[233, topY + 2.6], [226, topY + 4.8]]] },
+      { tier: 3, glow: true, main: [[280, wallTopY + 2], [275, wallTopY + 9], [282, topY - 1.4], [274, topY + 4.8], [280, botY - 0.4]], forks: [[[275, wallTopY + 9], [267, wallTopY + 13]]] },
+      { tier: 3, glow: true, main: [[44, topY - 1.0], [50, bandY + 1.8], [43, botY - 0.4]], forks: [[[50, bandY + 1.8], [58, botY - 1.2]]] },
     ];
-    const shown = critical ? cracks.length : 2;
+
+    const traceLine = (pts, ox = 0, oy = 0) => {
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0] + ox, pts[0][1] + oy);
+      for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0] + ox, pts[j][1] + oy);
+    };
+
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (let i = 0; i < shown; i++) {
-      const pts = cracks[i];
-      ctx.beginPath();
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
-      ctx.strokeStyle = '#090605';
-      ctx.lineWidth = critical ? 2.0 : 1.4;
+    for (let i = 0; i < fractures.length; i++) {
+      const f = fractures[i];
+      if (f.tier > damageTier) continue;
+      const coreW = severe ? (f.tier === 1 ? 1.8 : 2.3) : critical ? 1.75 : 1.35;
+
+      // Chipped concrete upper highlight rim (gives razor-sharp 3D relief!)
+      traceLine(f.main, 0.75, -0.55);
+      ctx.strokeStyle = severe ? 'rgba(232, 206, 198, 0.34)' : 'rgba(218, 234, 246, 0.30)';
+      ctx.lineWidth = 0.75;
       ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(pts[0][0] + 0.7, pts[0][1] - 0.5);
-      for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0] + 0.7, pts[j][1] - 0.5);
-      ctx.strokeStyle = 'rgba(210, 224, 236, 0.24)';
-      ctx.lineWidth = 0.7;
+
+      // Deep shadowed concrete fracture trench
+      traceLine(f.main, 0, 0);
+      ctx.strokeStyle = '#07090e';
+      ctx.lineWidth = coreW;
       ctx.stroke();
-      if (critical) {
-        ctx.beginPath();
-        ctx.moveTo(pts[0][0], pts[0][1]);
-        for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
-        ctx.strokeStyle = '#ff6a28';
-        ctx.lineWidth = 0.85;
+
+      // Secondary hairline branch forks
+      for (let k = 0; k < f.forks.length; k++) {
+        traceLine(f.forks[k], 0.5, -0.4);
+        ctx.strokeStyle = 'rgba(214, 230, 242, 0.22)';
+        ctx.lineWidth = 0.55;
         ctx.stroke();
+        traceLine(f.forks[k], 0, 0);
+        ctx.strokeStyle = '#090c12';
+        ctx.lineWidth = Math.max(0.85, coreW * 0.62);
+        ctx.stroke();
+      }
+
+      // Glowing structural stress ember inside deep fissures (<40% subtle amber, <20% intense molten red-orange)
+      if ((severe || (critical && f.glow))) {
+        traceLine(f.main, 0, 0);
+        ctx.strokeStyle = severe ? 'rgba(255, 76, 42, 0.88)' : 'rgba(255, 118, 46, 0.56)';
+        ctx.lineWidth = severe ? 0.95 : 0.68;
+        ctx.stroke();
+      }
+    }
+
+    // Spalled concrete craters + exposed dark steel rebar rods at <40% (2 craters) and <20% (5 craters)
+    if (critical) {
+      const spalls = severe
+        ? [[60, topY + 2.8, 9.5, 4.6], [142, topY + 3.4, 11.0, 5.0], [178, topY + 3.8, 12.0, 5.2], [218, topY + 3.4, 10.5, 4.8], [295, topY + 2.8, 9.5, 4.6]]
+        : [[60, topY + 2.8, 8.2, 4.0], [295, topY + 2.8, 8.2, 4.0]];
+      for (let i = 0; i < spalls.length; i++) {
+        const [sx, sy, sw, sh] = spalls[i];
+        ctx.fillStyle = '#0b0e14';
+        ctx.beginPath();
+        ctx.moveTo(sx - sw * 0.5, sy);
+        ctx.lineTo(sx - sw * 0.22, sy - sh * 0.55);
+        ctx.lineTo(sx + sw * 0.34, sy - sh * 0.42);
+        ctx.lineTo(sx + sw * 0.52, sy + sh * 0.12);
+        ctx.lineTo(sx + sw * 0.16, sy + sh * 0.55);
+        ctx.lineTo(sx - sw * 0.36, sy + sh * 0.44);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(208, 224, 236, 0.28)';
+        ctx.lineWidth = 0.65;
+        ctx.stroke();
+
+        // Exposed ribbed steel rebar bars spanning the concrete crater!
+        ctx.strokeStyle = '#607484';
+        ctx.lineWidth = 0.95;
+        ctx.beginPath();
+        ctx.moveTo(sx - sw * 0.42, sy - 0.7);
+        ctx.lineTo(sx + sw * 0.42, sy - 0.4);
+        ctx.moveTo(sx - sw * 0.30, sy + 1.1);
+        ctx.lineTo(sx + sw * 0.34, sy + 1.3);
+        ctx.stroke();
+
+        if (severe) {
+          ctx.fillStyle = 'rgba(255, 84, 38, 0.38)';
+          ctx.fillRect(sx - sw * 0.25, sy - 0.9, sw * 0.5, 1.8);
+        }
       }
     }
   }
@@ -4529,24 +4604,47 @@ function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, m
     drawGlowSprite(ctx, reflX, stY + 10, 14, strobeCol, 0.16 * stPulse, 'screen');
   }
 
-  // 6. Critical Parapet Damage Rising Smoke & Electrical Sparks
-  if (critical && !reduced) {
-    for (let i = 0; i < 3; i++) {
-      const sx = 58 + i * 122;
-      const cyc = (time * 0.85 + i * 0.34) % 1;
-      const sy = topY + 2 - cyc * 24;
+  // 6. Progressive Parapet Damage Rising Smoke, Sparks & Shorting Conduit Arcs (<40% & <20%)
+  if (ratio < 0.40 && !reduced) {
+    const severe = ratio < 0.20;
+    const vents = severe ? [58, 142, 180, 218, 296] : [58, 180, 296];
+    for (let i = 0; i < vents.length; i++) {
+      const sx = vents[i];
+      const cyc = (time * (severe ? 1.05 : 0.82) + i * 0.27) % 1;
+      const sy = topY + 2 - cyc * (severe ? 28 : 22);
       ctx.save();
-      ctx.globalAlpha = (1 - cyc) * 0.38;
-      ctx.fillStyle = '#1b1515';
+      ctx.globalAlpha = (1 - cyc) * (severe ? 0.44 : 0.32);
+      ctx.fillStyle = '#191416';
       ctx.beginPath();
-      ctx.arc(sx + Math.sin(time * 3.2 + i) * 5, sy, 3.6 + cyc * 7.5, 0, Math.PI * 2);
+      ctx.arc(sx + Math.sin(time * 3.4 + i) * 5, sy, (severe ? 4.2 : 3.4) + cyc * 7.8, 0, Math.PI * 2);
       ctx.fill();
-      if (cyc < 0.45) {
-        ctx.globalAlpha = (0.45 - cyc) * 1.8;
-        ctx.fillStyle = '#ffaa44';
-        ctx.fillRect(sx + Math.cos(time * 9 + i) * 7, sy + 5, 2, 2);
+      if (cyc < (severe ? 0.58 : 0.42)) {
+        const spA = ((severe ? 0.58 : 0.42) - cyc) * 1.9;
+        ctx.globalAlpha = clamp(spA, 0, 1);
+        ctx.fillStyle = (severe && (i & 1) === 1) ? '#ff543c' : '#ffba48';
+        ctx.fillRect(sx + Math.cos(time * 11 + i * 2) * 8, sy + 5, 2.0, 2.0);
+        if (severe) {
+          ctx.fillStyle = '#fff0b8';
+          ctx.fillRect(sx - Math.sin(time * 13 + i) * 6, sy + 7, 1.4, 1.4);
+        }
       }
       ctx.restore();
+    }
+    // Below 20% HP: intermittent crackling conduit sparks across the shattered parapet lip
+    if (severe) {
+      const arcFlick = Math.sin(time * 24) * Math.cos(time * 13);
+      if (arcFlick > 0.35) {
+        const ax = (Math.floor(time * 7) % 2 === 0) ? 142 : 218;
+        drawGlowSprite(ctx, ax, topY + 2, 11, '#ff6a38', 0.48 * arcFlick, 'lighter');
+        ctx.strokeStyle = `rgba(255, 232, 160, ${(0.82 * arcFlick).toFixed(3)})`;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(ax - 7, topY + 2);
+        ctx.lineTo(ax - 2, topY - 1.5);
+        ctx.lineTo(ax + 3, topY + 3.5);
+        ctx.lineTo(ax + 8, topY + 1.0);
+        ctx.stroke();
+      }
     }
   }
 
@@ -4648,7 +4746,7 @@ export function drawRampartForeground(ctx, state, options) {
     return;
   }
 
-  const damageTier = ratio <= 0.35 ? 2 : ratio <= 0.65 ? 1 : 0;
+  const damageTier = ratio < 0.20 ? 3 : ratio < 0.40 ? 2 : ratio < 0.70 ? 1 : 0;
   const hasArmor = wallSkills.has('reinforced_armor');
 
   ctx.save();

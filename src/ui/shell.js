@@ -1,18 +1,25 @@
 /**
- * Fencefall v6 (1:1 《向僵尸开炮》) — App Shell & In-Battle HUD.
+ * Fencefall v9 — App Shell, Converged 3-Zone Battle HUD, Segmented 20-Wave Progress Bar
+ * & Dimmed Tactical Pause Modal.
  *
  * - Non-battle screens: Slim Top App Bar (Commander Lv, Power, Coins/Diamonds/Keys,
  *   Sound, ZH/EN, Settings) + Sticky 5-Tab Bottom Navigation (`战斗/装备/技能/防线/图鉴`).
  * - Battle screen:
- *   - Compact Top Bar: Stage #N, Wave X/20, Enemies Remaining, Wall HP + Immunity (`🛡️×N`),
- *     Speed toggle (`1×/2×/3×`), Pause, Menu + Run XP Bar (`Lv.X`).
- *   - Top Boss HP Banner (Wave 20 Boss): Boss icon, Name, Tier, Multi-segment HP bar (`×N`),
- *     and live Weakness / Immunity badges.
- *   - Bottom 5-Slot Live Skill Bar: Slot 0 Gun (mag/reload/element/aim) + 4 Active Skills
- *     with conic-gradient cooldown sweep rings & rank badges.
- *   - Canvas pointer down/move/up Manual Aim (`控枪`) wired directly to `manualAim`.
+ *   - Converged 3-Zone Top Bar:
+ *     - Left: Crisp Stage Pill (`第 5 关` / `S5`)
+ *     - Center: Segmented 20-Wave Progress Bar with Wave 10 & Wave 20 Boss SVG skull markers,
+ *       compact `W{cur}/20` label, and subtle remaining count
+ *     - Right: `>= 44px` Speed Cycle (`1×/2×/3×`) + Pause (`⏸`)
+ *     - ZERO duplicate visual Wall HP bar in the top HUD (Wall HP lives cleanly below the Hero
+ *       on the battle canvas; a lightweight `sr-only` mirror keeps accessibility synced)
+ *   - Run XP Strip with anti-backward-shrink `.is-resetting`, `.is-level-flash` burst,
+ *     and GPU-composited `transform: scaleX(...)` fills.
+ *   - Dimmed Tactical Pause Overlay Modal (`pause-modal`) with Resume, Speed, Sound,
+ *     Restart, and Return to Lobby (`btn-fight-menu`).
+ *   - Upper-Left Vertical 5-Slot Skill Rail + Lower-Right Overdrive Button (`.is-just-ready` flash).
+ *   - 10Hz HUD text throttling & zero per-frame `enemies.filter` allocations.
  */
-import {ARENA, MAX_ACTIVE_SKILLS, WAVES_PER_STAGE, slotGeometry} from '../shared.js';
+import {ARENA, MAX_ACTIVE_SKILLS, WAVES_PER_STAGE} from '../shared.js';
 import {CAMERA_3D, unprojectScreen} from '../render/camera3d.js';
 import {ENEMIES, getEnemyResists, getEnemyWeaknesses} from '../data/enemies.js';
 import {SKILLS, getCard} from '../data/skills.js';
@@ -20,9 +27,11 @@ import {getStageSpec, stageNumber} from '../data/expeditions.js';
 import {computeMetaStats, getActionableBadges} from '../systems/progression.js';
 import {catalogIcon, currencyIcon, navIcon} from './icons.js';
 import {formatNum, localize, t as translate} from '../i18n.js';
+import {readCssPalette, triggerHaptic} from '../motion.js';
 
 const CYCLE_SPEEDS = [1, 2, 3];
 const SCREEN_NAMES = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
+const HUD_TEXT_THROTTLE_MS = 100;
 
 const BOTTOM_TABS = Object.freeze([
   {name: 'menu', icon: 'battle', labelKey: 'tabBattle'},
@@ -30,10 +39,6 @@ const BOTTOM_TABS = Object.freeze([
   {name: 'skills', icon: 'skills', labelKey: 'tabSkills'},
   {name: 'bastion', icon: 'bastion', labelKey: 'tabBastion'},
   {name: 'codex', icon: 'codex', labelKey: 'tabCodex'},
-]);
-
-const BOSS_BAR_COLORS = Object.freeze([
-  '#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', '#06b6d4', '#8b5cf6', '#ec4899',
 ]);
 
 export function mountShell(root, api) {
@@ -45,6 +50,19 @@ export function mountShell(root, api) {
   }
 
   const doc = root.ownerDocument || globalThis.document;
+  const palette = readCssPalette(doc);
+  const bossBarColors = [
+    palette.danger,
+    palette.elements.fire,
+    palette.gold,
+    palette.emerald,
+    palette.cyan,
+    palette.violet,
+    palette.magenta,
+    palette.elements.electric,
+  ];
+  const bossTrackFallbackBg = palette.surface1;
+
   const shell = el(doc, 'div', {class: 'shell', 'data-testid': 'shell-root'});
 
   // =========================================================================
@@ -135,41 +153,67 @@ export function mountShell(root, api) {
   body.append(fieldSlot, panelWrap);
 
   // =========================================================================
-  // 3. IN-BATTLE COMPACT TOP HUD + BOSS HP BANNER
+  // 3. CONVERGED 3-ZONE TOP BATTLE HUD + SEGMENTED 20-WAVE BAR + BOSS BANNER
   // =========================================================================
   const hud = el(doc, 'header', {class: 'hud battle-top', 'data-testid': 'hud'});
 
+  // Zone 1 (Left): Crisp Stage Pill
   const stageChip = el(doc, 'span', {class: 'hud-stage-pill', 'data-testid': 'hud-stage'});
+
+  // Zone 2 (Center): Segmented 20-Wave Progress Bar + Boss 10/20 SVG Markers
   const waveValue = el(doc, 'strong', {class: 'hud-wave-val', 'data-testid': 'hud-wave-value'});
   const remainValue = el(doc, 'span', {class: 'hud-rem-val', 'data-testid': 'hud-enemies-left'});
-
-  const fenceValue = el(doc, 'strong', {class: 'wall-hp-val', 'data-testid': 'hud-fence-value'});
-  const fenceFill = el(doc, 'div', {class: 'meter-fill'});
-  const fenceMeter = el(doc, 'div', {class: 'wall-hp-pill', 'data-testid': 'hud-fence'}, [
-    el(doc, 'span', {class: 'wall-hp-icon', 'aria-hidden': 'true'}, [navIcon(doc, 'shield', 13)]),
-    el(doc, 'div', {class: 'wall-hp-body'}, [
-      fenceValue,
-      el(doc, 'div', {class: 'meter-track'}, [fenceFill]),
-    ]),
+  const waveSegments = [];
+  const waveSegsTrack = el(doc, 'div', {class: 'hud-wave-segs', 'aria-hidden': 'true'});
+  for (let w = 1; w <= WAVES_PER_STAGE; w += 1) {
+    const isMidBoss = w === 10;
+    const isFinalBoss = w === WAVES_PER_STAGE;
+    const segChildren = [];
+    if (isMidBoss || isFinalBoss) {
+      segChildren.push(el(doc, 'span', {class: 'hud-wave-boss-ico'}, [
+        navIcon(doc, 'boss_skull', isFinalBoss ? 10 : 9),
+      ]));
+    }
+    const seg = el(doc, 'span', {
+      class: `hud-wave-seg is-upcoming${isMidBoss ? ' is-boss-mark is-mid-boss' : ''}${isFinalBoss ? ' is-boss-mark is-final-boss' : ''}`,
+      'data-wave': String(w),
+    }, segChildren);
+    waveSegsTrack.append(seg);
+    waveSegments.push(seg);
+  }
+  const waveProgress = el(doc, 'div', {class: 'hud-wave-prog', 'data-testid': 'hud-wave-progress'}, [
+    el(doc, 'div', {class: 'hud-wave-meta'}, [waveValue, remainValue]),
+    waveSegsTrack,
   ]);
-  const immunityBadge = el(doc, 'span', {class: 'hud-chip hud-aegis-chip', 'data-testid': 'hud-wall-immunity', hidden: true});
 
+  // Zone 3 (Right): 2 spacious >=44px controls (Speed Cycle + Pause)
   const speedButton = controlButton(doc, 'btn-speed-cycle', 'speedCycle');
   speedButton.className = 'btn hud-ctrl-btn is-speed';
   const pauseButton = controlButton(doc, 'btn-pause', 'pause');
   pauseButton.className = 'btn hud-ctrl-btn is-pause';
-  const menuButton = controlButton(doc, 'btn-fight-menu', 'screen');
-  menuButton.className = 'btn hud-ctrl-btn is-menu';
-  menuButton.dataset.name = 'menu';
-  menuButton.append(navIcon(doc, 'menu', 15));
 
   const hudRow1 = el(doc, 'div', {class: 'hud-row-main'}, [
-    el(doc, 'div', {class: 'hud-left'}, [stageChip, waveValue, remainValue]),
-    el(doc, 'div', {class: 'hud-center'}, [fenceMeter, immunityBadge]),
-    el(doc, 'div', {class: 'hud-right'}, [speedButton, pauseButton, menuButton]),
+    el(doc, 'div', {class: 'hud-left'}, [stageChip]),
+    el(doc, 'div', {class: 'hud-center'}, [waveProgress]),
+    el(doc, 'div', {class: 'hud-right'}, [speedButton, pauseButton]),
   ]);
 
-  // Run XP Strip
+  // Lightweight screen-reader-only Wall HP / Immunity status mirror
+  // (Visually ZERO duplicate top Wall HP bar — Wall HP lives cleanly below the Hero on canvas)
+  const fenceValue = el(doc, 'span', {'data-testid': 'hud-fence-value'});
+  const fenceFill = el(doc, 'span', {class: 'meter-fill'});
+  const fenceSrMirror = el(doc, 'div', {class: 'sr-only hud-wall-sr', 'data-testid': 'hud-fence'}, [
+    fenceValue,
+    fenceFill,
+  ]);
+  const immunityText = el(doc, 'span');
+  const immunityBadge = el(doc, 'span', {
+    class: 'sr-only hud-aegis-sr',
+    'data-testid': 'hud-wall-immunity',
+    hidden: true,
+  }, [navIcon(doc, 'shield', 12), immunityText]);
+
+  // Run XP Strip (GPU scaleX + anti-backward-shrink reset + level-up white burst)
   const xpLabel = el(doc, 'span', {class: 'xp-lv-pill', 'data-testid': 'hud-xp-level', text: 'Lv.1'});
   const xpFill = el(doc, 'div', {class: 'meter-fill is-xp'});
   const xpValue = el(doc, 'strong', {class: 'xp-val-text', 'data-testid': 'hud-xp-value'});
@@ -208,7 +252,58 @@ export function mountShell(root, api) {
   const messageNode = el(doc, 'p', {class: 'hud-message', 'data-testid': 'hud-message'});
   const liveNode = el(doc, 'p', {class: 'sr-only', 'aria-live': 'polite', 'data-testid': 'hud-live'});
 
-  hud.append(hudRow1, xpStrip, bossBanner, phaseBadgeNode, messageNode, liveNode);
+  hud.append(hudRow1, xpStrip, bossBanner, phaseBadgeNode, messageNode, fenceSrMirror, immunityBadge, liveNode);
+
+  // =========================================================================
+  // 3b. DIMMED TACTICAL PAUSE OVERLAY MODAL
+  // =========================================================================
+  const pauseBackdrop = el(doc, 'div', {class: 'ff-pause-backdrop', 'aria-hidden': 'true'});
+  const pauseTitleNode = el(doc, 'h2', {class: 'ff-pause-title', 'data-testid': 'pause-title'});
+  const pauseMetaNode = el(doc, 'span', {class: 'ff-pause-meta', 'data-testid': 'pause-meta'});
+
+  const pauseResumeBtn = controlButton(doc, 'btn-pause-resume', 'resume');
+  pauseResumeBtn.className = 'btn btn-primary ff-pause-btn is-resume';
+  const pauseResumeText = el(doc, 'span');
+  pauseResumeBtn.append(navIcon(doc, 'play', 16), pauseResumeText);
+
+  const pauseSpeedBtn = controlButton(doc, 'btn-pause-speed', 'speedCycle');
+  pauseSpeedBtn.className = 'btn ff-pause-btn is-speed';
+  const pauseSpeedLabel = el(doc, 'span', {class: 'ff-pause-btn-k'});
+  const pauseSpeedVal = el(doc, 'strong', {class: 'ff-pause-btn-v'});
+  pauseSpeedBtn.append(pauseSpeedLabel, pauseSpeedVal);
+
+  const pauseSoundBtn = controlButton(doc, 'btn-pause-sound', 'sound');
+  pauseSoundBtn.className = 'btn ff-pause-btn is-sound';
+  const pauseSoundIconHost = el(doc, 'span', {class: 'ff-pause-ico'});
+  const pauseSoundLabel = el(doc, 'span', {class: 'ff-pause-btn-k'});
+  const pauseSoundVal = el(doc, 'strong', {class: 'ff-pause-btn-v'});
+  pauseSoundBtn.append(pauseSoundIconHost, pauseSoundLabel, pauseSoundVal);
+
+  const pauseRestartBtn = controlButton(doc, 'btn-pause-restart', 'restart');
+  pauseRestartBtn.className = 'btn ff-pause-btn is-restart';
+  const pauseRestartText = el(doc, 'span');
+  pauseRestartBtn.append(navIcon(doc, 'reroll', 15), pauseRestartText);
+
+  const menuButton = controlButton(doc, 'btn-fight-menu', 'screen');
+  menuButton.className = 'btn ff-pause-btn is-exit';
+  menuButton.dataset.name = 'menu';
+  const menuButtonText = el(doc, 'span');
+  menuButton.append(navIcon(doc, 'menu', 15), menuButtonText);
+
+  const pauseCard = el(doc, 'div', {class: 'ff-pause-card'}, [
+    el(doc, 'div', {class: 'ff-pause-head'}, [pauseTitleNode, pauseMetaNode]),
+    pauseResumeBtn,
+    el(doc, 'div', {class: 'ff-pause-row'}, [pauseSpeedBtn, pauseSoundBtn]),
+    el(doc, 'div', {class: 'ff-pause-actions'}, [pauseRestartBtn, menuButton]),
+  ]);
+
+  const pauseModal = el(doc, 'div', {
+    class: 'ff-pause-modal',
+    'data-testid': 'pause-modal',
+    role: 'dialog',
+    'aria-modal': 'true',
+    hidden: true,
+  }, [pauseBackdrop, pauseCard]);
 
   // =========================================================================
   // 4. UPPER-LEFT VERTICAL 5-SLOT LIVE SKILL BAR (Slot 0 Gun + 4 Active Skills)
@@ -250,7 +345,7 @@ export function mountShell(root, api) {
   }
 
   // =========================================================================
-  // 4b. FEVER OVERDRIVE TRIGGER BUTTON, FTUE MICRO-COACH & DESKTOP SIDE-WING
+  // 4b. FEVER OVERDRIVE TRIGGER BUTTON, HIDDEN FTUE COMPAT NODE & DESKTOP SIDE-WING
   // =========================================================================
   const overdriveFill = el(doc, 'span', {class: 'overdrive-fill'});
   const overdriveLabel = el(doc, 'span', {class: 'overdrive-label'});
@@ -263,6 +358,8 @@ export function mountShell(root, api) {
     el(doc, 'span', {class: 'overdrive-content'}, [overdriveLabel, overdrivePct]),
   );
 
+  // Superseded in v9 by canvas drag-hand tutorial & reticle `+15% Crit` badge;
+  // kept hidden gracefully in DOM for backwards compatibility.
   const ftueCoachText = el(doc, 'span', {class: 'ftue-coach-text'});
   const ftueDismissBtn = controlButton(doc, 'btn-dismiss-hint', 'dismissHint');
   ftueDismissBtn.className = 'btn ftue-coach-close';
@@ -273,6 +370,7 @@ export function mountShell(root, api) {
     role: 'status',
     hidden: true,
   }, [ftueCoachText, ftueDismissBtn]);
+  ftueCoach.inert = true;
 
   const dswTitle = el(doc, 'h2', {class: 'dsw-title'});
   const dswStage = el(doc, 'span', {class: 'dsw-stage'});
@@ -365,6 +463,7 @@ export function mountShell(root, api) {
     ftueCoach,
     skillBar,
     desktopSideWing,
+    pauseModal,
     overlayRoot,
     menuRoot,
     bottomNav,
@@ -372,17 +471,26 @@ export function mountShell(root, api) {
   root.replaceChildren(shell);
 
   // =========================================================================
-  // POINTER MANUAL AIM (控枪) + HERO INSPECTOR TAP + LAYOUT CACHE
+  // RUNTIME STATE, TIMERS, MANUAL AIM & LAYOUT CACHE
   // =========================================================================
   let dead = false;
   let pointerState = null;
-  let lastKey = '';
+  let lastCriticalKey = '';
+  let lastMenuKey = '';
+  let lastFastKey = '';
   let lastPaint = 0;
+  let lastTextPaint = -HUD_TEXT_THROTTLE_MS;
   let lastBossId = '';
   let lastOdPctCss = '';
   let lastDswLang = '';
   let lastDswSkillsKey = '';
+  let lastRunId = '';
+  let lastXpLevel = -1;
+  let lastWaveNum = -1;
+  let lastOdReady = false;
   let timer = 0;
+  let xpResetRaf = 0;
+  const activeTimers = new Set();
 
   const layoutCache = {
     topbarHeight: -1,
@@ -396,6 +504,16 @@ export function mountShell(root, api) {
   let lastLayoutMode = '';
   let lastScreen = 'menu';
   let resizeRaf = 0;
+
+  function scheduleTimer(fn, ms) {
+    if (dead) return;
+    const id = setTimeout(() => {
+      activeTimers.delete(id);
+      if (!dead) fn();
+    }, ms);
+    if (id && typeof id.unref === 'function') id.unref();
+    activeTimers.add(id);
+  }
 
   function isTerminalPhase(phase) {
     return phase === 'victory' || phase === 'defeat' || phase === 'abandon';
@@ -448,7 +566,7 @@ export function mountShell(root, api) {
     const menuOpen = screen !== 'battle';
     const topEl = menuOpen ? topbar : hud;
 
-    // Batch ALL DOM geometry reads before any style writes (zero forced layout thrashing!)
+    // Batch ALL DOM geometry reads before any style writes (zero forced layout thrashing)
     const topH = Math.ceil((typeof topEl.getBoundingClientRect === 'function' ? topEl.getBoundingClientRect().height : 0) || topEl.offsetHeight || 0);
     const dockH = menuOpen
       ? Math.ceil((typeof bottomNav.getBoundingClientRect === 'function' ? bottomNav.getBoundingClientRect().height : 0) || bottomNav.offsetHeight || 0)
@@ -533,6 +651,7 @@ export function mountShell(root, api) {
     const state = readState();
     const ui = readUI();
     if (!state || screenName(ui, state) !== 'battle' || isOverlayBlocking(state)) return;
+    if (state.paused || state.hiddenPaused) return;
     const pos = clientToArena(event.clientX, event.clientY);
     if (!pos) return;
     const heroDeckY = Number.isFinite(CAMERA_3D.deckHeroY) ? CAMERA_3D.deckHeroY : 604;
@@ -556,7 +675,7 @@ export function mountShell(root, api) {
   function onPointerMove(event) {
     if (dead || !pointerState || pointerState.id !== event.pointerId) return;
     const state = readState();
-    if (!state || state.phase !== 'playing' || state.paused || isOverlayBlocking(state)) return;
+    if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused || isOverlayBlocking(state)) return;
     const pos = clientToArena(event.clientX, event.clientY);
     if (!pos) return;
     if (!pointerState.aiming && Math.hypot(event.clientX - pointerState.startX, event.clientY - pointerState.startY) > 8) {
@@ -635,6 +754,10 @@ export function mountShell(root, api) {
       api.act('screen', {name: button.dataset.name});
       return;
     }
+    if (action === 'restart') {
+      api.act('restart');
+      return;
+    }
     if (action === 'resume') releaseHold();
     else if (action === 'pause' || action === 'sound') api.act(action);
   }
@@ -650,6 +773,9 @@ export function mountShell(root, api) {
       if (screen !== 'battle' && state && !isTerminalPhase(state.phase)) {
         event.preventDefault();
         api.act('screen', {name: 'battle'});
+      } else if (screen === 'battle' && state && (state.paused || state.hiddenPaused) && !isOverlayBlocking(state)) {
+        event.preventDefault();
+        releaseHold();
       } else if (screen === 'battle' && Number(ui?.selectedSlot) >= 0) {
         event.preventDefault();
         api.act('selectSlot', {index: -1});
@@ -698,19 +824,44 @@ export function mountShell(root, api) {
   doc.addEventListener('keydown', onKey);
 
   // =========================================================================
-  // RENDER & LIVE HUD PAINT LOOP
+  // RENDER & 10Hz-THROTTLED LIVE HUD PAINT LOOP
   // =========================================================================
   function render() {
     if (dead) return;
     const state = readState();
     const profile = readProfile();
     const ui = readUI();
-    const key = structuralKey(state, profile, ui);
+    const screen = screenName(ui, state);
     const now = globalThis.performance?.now?.() ?? Date.now();
-    if (key === lastKey && now - lastPaint < 120) return;
-    lastKey = key;
+
+    if (screen !== 'battle') {
+      const mKey = menuStructuralKey(state, profile, ui, screen);
+      if (mKey === lastMenuKey && lastCriticalKey === `menu:${screen}` && now - lastPaint < 120) return;
+      lastMenuKey = mKey;
+      lastCriticalKey = `menu:${screen}`;
+      lastFastKey = '';
+      lastPaint = now;
+      lastTextPaint = now;
+      paint(state, profile, ui, null, true);
+      return;
+    }
+
+    // Single zero-allocation scan of living enemies & active Boss
+    const scan = scanBattleEnemies(state?.enemies);
+    const crit = battleCriticalKey(state, profile, ui, scan.activeBoss);
+    const criticalChanged = crit !== lastCriticalKey;
+    const fast = battleFastKey(state, scan);
+    const textDue = now - lastTextPaint >= HUD_TEXT_THROTTLE_MS;
+
+    if (!criticalChanged && fast === lastFastKey && !textDue) return;
+
+    const allowTextUpdate = criticalChanged || textDue;
+    lastCriticalKey = crit;
+    lastFastKey = fast;
     lastPaint = now;
-    paint(state, profile, ui);
+    if (allowTextUpdate) lastTextPaint = now;
+
+    paint(state, profile, ui, scan, allowTextUpdate);
   }
 
   function renderHotkeyItem(rawText) {
@@ -726,16 +877,20 @@ export function mountShell(root, api) {
     return el(doc, 'li', {class: 'dsw-hotkey-item', text: rawText});
   }
 
-  function paint(state, profile, ui) {
+  function paint(state, profile, ui, enemyScan, allowTextUpdate) {
     const lang = languageOf(profile);
     const screen = screenName(ui, state);
     lastScreen = screen;
     const phaseName = state?.phase || '';
     const paused = Boolean(state?.paused);
     const hiddenPaused = Boolean(state?.hiddenPaused);
+    const reduced = profile?.settings?.reducedMotion === true;
     const liveRun = Boolean(state && !isTerminalPhase(state.phase));
     const rouletteOpen = Boolean(state?.eliteRoulette && !state.eliteRoulette.resolved) || phaseName === 'roulette';
-    const overlayOpen = screen === 'battle' && (phaseName === 'draft' || rouletteOpen);
+    const draftOpen = screen === 'battle' && phaseName === 'draft' && !rouletteOpen;
+    const overlayOpen = screen === 'battle' && (draftOpen || rouletteOpen);
+    const held = paused || hiddenPaused;
+    const showPauseModal = screen === 'battle' && phaseName === 'playing' && held && !overlayOpen;
 
     setText(titleNode, text('title'));
     const nextLangAttr = lang === 'zh' ? 'zh-CN' : 'en';
@@ -750,17 +905,17 @@ export function mountShell(root, api) {
     shell.dataset.paused = paused ? 'true' : 'false';
     shell.classList.toggle('is-menu', screen !== 'battle');
     shell.classList.toggle('is-battle', screen === 'battle');
-    shell.classList.toggle('is-paused', paused || hiddenPaused);
+    shell.classList.toggle('is-paused', held);
     shell.classList.toggle('is-draft', overlayOpen);
     shell.classList.toggle('is-victory', phaseName === 'victory');
     shell.classList.toggle('is-defeat', phaseName === 'defeat' || phaseName === 'abandon');
-    shell.classList.toggle('is-reduced-motion', profile?.settings?.reducedMotion === true);
+    shell.classList.toggle('is-reduced-motion', reduced);
 
     const menuOpen = screen !== 'battle';
-    fieldSlot.inert = menuOpen || overlayOpen;
-    panelWrap.inert = menuOpen;
+    fieldSlot.inert = menuOpen || overlayOpen || showPauseModal;
+    panelWrap.inert = menuOpen || showPauseModal;
     hud.inert = menuOpen;
-    skillBar.inert = menuOpen;
+    skillBar.inert = menuOpen || showPauseModal;
 
     // Re-measure cached layout vars ONLY on screen transition or ResizeObserver/resize invalidation
     const layoutMode = menuOpen ? 'menu' : 'battle';
@@ -774,11 +929,18 @@ export function mountShell(root, api) {
     }
 
     const selected = Number.isInteger(ui?.selectedSlot) ? ui.selectedSlot : -1;
-    const unitOpen = screen === 'battle' && selected >= 0 && Boolean(state?.slots?.[selected]?.unit) && !overlayOpen;
+    const unitOpen = screen === 'battle' && selected >= 0 && Boolean(state?.slots?.[selected]?.unit) && !overlayOpen && !showPauseModal;
     shell.classList.toggle('is-unit-open', unitOpen);
     overlayRoot.classList.toggle('is-open', overlayOpen);
     overlayRoot.classList.toggle('is-modal', overlayOpen);
+    overlayRoot.classList.toggle('is-draft-drawer', draftOpen);
+    overlayRoot.classList.toggle('is-roulette', screen === 'battle' && rouletteOpen);
     menuRoot.classList.toggle('is-open', menuOpen);
+
+    // Pause Modal visibility
+    pauseModal.hidden = !showPauseModal;
+    pauseModal.inert = !showPauseModal;
+    pauseModal.classList.toggle('is-open', showPauseModal);
 
     // --- Non-Battle Topbar & Global Actionable 5-Tab Bottom Nav ---
     // Skip computeMetaStats() & getActionableBadges() completely during battle!
@@ -848,63 +1010,147 @@ export function mountShell(root, api) {
       ftueCoach.inert = true;
       desktopSideWing.hidden = true;
       desktopSideWing.inert = true;
+      lastRunId = '';
+      lastXpLevel = -1;
+      lastWaveNum = -1;
+      lastOdReady = false;
       return;
     }
 
     // --- In-Battle HUD ---
+    const scan = enemyScan || scanBattleEnemies(state.enemies);
+    const runId = String(state.runId || '');
     const sNum = state.stageNum || state.stageNumber || stageNumber(state.stageId || state.expedition) || 1;
     const curWave = typeof state.wave === 'object' ? (state.wave.current || 1) : (Number(state.wave) || 1);
     const totalWaves = typeof state.wave === 'object' ? (state.wave.total || WAVES_PER_STAGE) : WAVES_PER_STAGE;
-    const aliveCount = Array.isArray(state.enemies) ? state.enemies.filter((e) => e && !e.dead && e.hp > 0).length : 0;
     const queuedCount = Array.isArray(state.director?.queue) ? state.director.queue.length : 0;
-    const remCount = aliveCount + queuedCount;
-    const stageText = lang === 'zh' ? `第${sNum}关` : `S${sNum}`;
+    const remCount = scan.aliveCount + queuedCount;
+    const runLv = Math.max(1, Number(state.level) || ((Number(state.draftLevel) || 0) + 1));
+    const stageText = text('stageShort', {n: sNum});
+    const waveText = text('waveSegLabel', {cur: curWave, max: totalWaves});
 
+    if (runId !== lastRunId) {
+      lastRunId = runId;
+      lastXpLevel = runLv;
+      lastWaveNum = curWave;
+      lastOdReady = false;
+    }
+
+    // Segmented 20-Wave Progress Bar updates
     setText(stageChip, stageText);
-    setText(waveValue, lang === 'zh' ? `波 ${curWave}/${totalWaves}` : `W ${curWave}/${totalWaves}`);
-    setText(remainValue, text('enemiesLeft', {n: remCount}));
+    setText(waveValue, waveText);
+    if (allowTextUpdate) {
+      setText(remainValue, text('enemiesLeft', {n: remCount}));
+    }
+    for (let i = 0; i < waveSegments.length; i += 1) {
+      const seg = waveSegments[i];
+      const segWave = i + 1;
+      seg.classList.toggle('is-cleared', segWave < curWave);
+      seg.classList.toggle('is-current', segWave === curWave);
+      seg.classList.toggle('is-upcoming', segWave > curWave);
+    }
+    if (lastWaveNum > 0 && curWave > lastWaveNum && curWave <= waveSegments.length) {
+      const activeSeg = waveSegments[curWave - 1];
+      activeSeg.classList.remove('is-seg-pulse');
+      activeSeg.classList.add('is-seg-pulse');
+      scheduleTimer(() => activeSeg.classList.remove('is-seg-pulse'), 650);
+    }
+    lastWaveNum = curWave;
 
+    // Screen-reader Wall HP & Immunity status mirror (ZERO visual top Wall HP bar)
     const fenceHp = Number.isFinite(state.fence?.hp) ? state.fence.hp : 0;
     const fenceMax = Number.isFinite(state.fence?.maxHp) && state.fence.maxHp > 0 ? state.fence.maxHp : 1;
     const fencePct = clamp01(fenceHp / fenceMax);
-    setText(fenceValue, `${formatNum(Math.ceil(Math.max(0, fenceHp)), lang)}/${formatNum(Math.ceil(fenceMax), lang)}`);
     const fenceState = fencePct <= 0.3 ? ' is-low' : fencePct <= 0.6 ? ' is-mid' : '';
     fenceFill.className = `meter-fill${fenceState}`;
-    fenceMeter.className = `wall-hp-pill${fenceState}`;
-    setWidth(fenceFill, fencePct);
+    setScaleX(fenceFill, fencePct);
+    if (allowTextUpdate) {
+      setText(fenceValue, `${formatNum(Math.ceil(Math.max(0, fenceHp)), lang)}/${formatNum(Math.ceil(fenceMax), lang)}`);
+    }
 
     const immHits = Math.max(0, Math.floor(Number(state.fence?.immunityHits ?? state.wallImmunity) || 0));
     immunityBadge.hidden = immHits <= 0;
-    if (immHits > 0) setText(immunityBadge, `🛡️×${immHits}`);
+    if (immHits > 0) setText(immunityText, `×${immHits}`);
 
+    // Top-right 2-button controls (Speed Cycle + Pause)
     const spd = Number(state.speed) || 1;
     setText(speedButton, `${spd}×`);
     speedButton.disabled = isTerminalPhase(phaseName);
+    speedButton.setAttribute('aria-label', `${text('pauseSpeed')}: ${spd}×`);
 
-    const held = paused || hiddenPaused;
     pauseButton.disabled = isTerminalPhase(phaseName);
     pauseButton.setAttribute('data-action', held ? 'resume' : 'pause');
+    pauseButton.setAttribute('aria-label', held ? text('resume') : text('pause'));
     const pKey = held ? 'play' : 'pause';
     if (pauseButton.dataset.iconKey !== pKey) {
       pauseButton.dataset.iconKey = pKey;
-      pauseButton.replaceChildren(navIcon(doc, pKey, 15));
+      pauseButton.replaceChildren(navIcon(doc, pKey, 16));
     }
 
-    // XP bar & Run Level
-    const runLv = Math.max(1, Number(state.level) || ((Number(state.draftLevel) || 0) + 1));
+    // Dimmed Tactical Pause Modal labels & live states
+    const soundOn = profile?.settings?.sound === true;
+    const pauseSoundIconKey = soundOn ? 'soundOn' : 'soundOff';
+    setText(pauseTitleNode, text('pauseTitle'));
+    setText(pauseMetaNode, `${stageText} · ${waveText}`);
+    setText(pauseResumeText, text('pauseResume'));
+    setText(pauseSpeedLabel, text('pauseSpeed'));
+    setText(pauseSpeedVal, `${spd}×`);
+    setText(pauseSoundLabel, text('pauseSound'));
+    setText(pauseSoundVal, text(soundOn ? 'on' : 'off'));
+    if (pauseSoundIconHost.dataset.iconKey !== pauseSoundIconKey) {
+      pauseSoundIconHost.dataset.iconKey = pauseSoundIconKey;
+      pauseSoundIconHost.replaceChildren(navIcon(doc, pauseSoundIconKey, 16));
+    }
+    pauseSoundBtn.classList.toggle('is-active', soundOn);
+    setText(pauseRestartText, text('pauseRestart'));
+    setText(menuButtonText, text('pauseExit'));
+
+    // XP bar (GPU scaleX + anti-backward-shrink reset + level-up flash burst)
     const xp = Number(state.xp) || 0;
     const nextXp = Math.max(1, Number(state.nextDraftXp) || 20);
+    const xpRatio = clamp01(xp / nextXp);
     setText(xpLabel, `Lv.${runLv}`);
-    setText(xpValue, `${Math.floor(xp)}/${Math.ceil(nextXp)}`);
-    setWidth(xpFill, clamp01(xp / nextXp));
+    if (allowTextUpdate) {
+      setText(xpValue, `${Math.floor(xp)}/${Math.ceil(nextXp)}`);
+    }
+
+    if (lastXpLevel > 0 && runLv > lastXpLevel) {
+      // Momentarily disable transition for 1 frame so bar snaps to 0 instead of shrinking backward
+      xpFill.classList.add('is-resetting');
+      setScaleX(xpFill, 0);
+      xpStrip.classList.add('is-level-flash');
+      xpFill.classList.add('is-level-flash');
+      triggerHaptic(15, reduced);
+      if (xpResetRaf && typeof globalThis.cancelAnimationFrame === 'function') {
+        globalThis.cancelAnimationFrame(xpResetRaf);
+        xpResetRaf = 0;
+      }
+      const raf = globalThis.requestAnimationFrame;
+      if (typeof raf === 'function') {
+        xpResetRaf = raf(() => {
+          xpResetRaf = 0;
+          if (dead) return;
+          xpFill.classList.remove('is-resetting');
+          setScaleX(xpFill, xpRatio);
+        });
+      } else {
+        xpFill.classList.remove('is-resetting');
+        setScaleX(xpFill, xpRatio);
+      }
+      scheduleTimer(() => {
+        xpStrip.classList.remove('is-level-flash');
+        xpFill.classList.remove('is-level-flash');
+      }, 480);
+    } else if (!xpResetRaf) {
+      setScaleX(xpFill, xpRatio);
+    }
+    lastXpLevel = runLv;
 
     manualAimPill.hidden = !(state.manualAim && state.manualAim.active);
     if (!manualAimPill.hidden) setText(manualAimPill, text('manualAimOn'));
 
-    // Boss HP Banner (multi-segment HP bar + Weakness/Immunity tags)
-    const activeBoss = Array.isArray(state.enemies)
-      ? state.enemies.find((e) => e && !e.dead && e.hp > 0 && (e.isBoss || String(e.kind || '').startsWith('boss_')))
-      : null;
+    // Boss HP Banner (multi-segment GPU scaleX HP bar + Weakness/Immunity tags)
+    const activeBoss = scan.activeBoss;
     shell.classList.toggle('has-boss', Boolean(activeBoss));
     if (activeBoss) {
       bossBanner.hidden = false;
@@ -914,7 +1160,7 @@ export function mountShell(root, api) {
         ? localize(spec.bossTitle, lang)
         : (bDef ? localize(bDef.name, lang) : activeBoss.kind);
       setText(bossNameNode, bName);
-      setText(bossTierNode, bDef?.bossTier ? `Tier ${bDef.bossTier}` : 'BOSS');
+      setText(bossTierNode, bDef?.bossTier ? `Tier ${bDef.bossTier}` : text('bossBadge'));
       const hp = Math.max(0, Number(activeBoss.hp) || 0);
       const maxHp = Math.max(1, Number(activeBoss.maxHp) || 1);
       const totalBars = bDef?.bossTier === 'S+' ? 20 : bDef?.bossTier === 'S' ? 15 : bDef?.bossTier === 'A' ? 12 : 8;
@@ -923,17 +1169,20 @@ export function mountShell(root, api) {
       const curBarIdx = Math.min(totalBars - 1, Math.floor(Math.max(0, exactBars - 1e-6)));
       const barFillPct = clamp01(exactBars - curBarIdx);
       const barsLeft = Math.max(1, Math.ceil(exactBars));
-      const barCol = BOSS_BAR_COLORS[curBarIdx % BOSS_BAR_COLORS.length];
+      const barCol = bossBarColors[curBarIdx % bossBarColors.length];
 
-      setText(bossHpTextNode, `${formatNum(hp, lang)} / ${formatNum(maxHp, lang)}`);
-      setText(bossBarsCountNode, `×${barsLeft}`);
+      if (allowTextUpdate) {
+        setText(bossHpTextNode, `${formatNum(hp, lang)} / ${formatNum(maxHp, lang)}`);
+        setText(bossBarsCountNode, `×${barsLeft}`);
+      }
       bossBanner.classList.toggle('is-enraged', hp / maxHp <= 0.35);
       bossBanner.style?.setProperty?.('--boss-bar-color', barCol);
-      bossTrackFill.style.background = barCol;
-      setWidth(bossTrackFill, barFillPct);
-      bossTrackUnder.style.background = curBarIdx > 0
-        ? BOSS_BAR_COLORS[(curBarIdx - 1) % BOSS_BAR_COLORS.length]
-        : 'rgba(15, 23, 32, 0.9)';
+      if (bossTrackFill.style.background !== barCol) bossTrackFill.style.background = barCol;
+      setScaleX(bossTrackFill, barFillPct);
+      const underBg = curBarIdx > 0
+        ? bossBarColors[(curBarIdx - 1) % bossBarColors.length]
+        : bossTrackFallbackBg;
+      if (bossTrackUnder.style.background !== underBg) bossTrackUnder.style.background = underBg;
 
       const bossKey = `${activeBoss.kind}:${lang}`;
       if (lastBossId !== bossKey) {
@@ -966,7 +1215,7 @@ export function mountShell(root, api) {
       lastBossId = '';
     }
 
-    // Interactive Fever Overdrive Button
+    // Interactive Fever Overdrive Button (Lower-Right Thumb Zone + .is-just-ready flash)
     const od = state.overdrive || {};
     const odMax = Number.isFinite(od.maxCharge) && od.maxCharge > 0 ? od.maxCharge : 100;
     const odCharge = Math.max(0, Number(od.charge) || 0);
@@ -980,44 +1229,49 @@ export function mountShell(root, api) {
       : (odIsReady ? 100 : Math.min(99, Math.floor((odCharge / odMax) * 100)));
 
     overdriveBtn.hidden = false;
-    overdriveBtn.inert = overlayOpen;
-    overdriveBtn.className = `btn overdrive-btn ${odIsActive ? 'is-active' : odIsReady ? 'is-ready' : 'is-charging'}`;
+    overdriveBtn.inert = overlayOpen || showPauseModal;
+    overdriveBtn.classList.toggle('is-active', odIsActive);
+    overdriveBtn.classList.toggle('is-ready', odIsReady);
+    overdriveBtn.classList.toggle('is-charging', !odIsActive && !odIsReady);
     overdriveBtn.disabled = !odIsReady || isTerminalPhase(phaseName) || held || overlayOpen;
+
+    if (odIsReady && !lastOdReady) {
+      overdriveBtn.classList.remove('is-just-ready');
+      overdriveBtn.classList.add('is-just-ready');
+      triggerHaptic([12, 20, 18], reduced);
+      scheduleTimer(() => overdriveBtn.classList.remove('is-just-ready'), 760);
+    } else if (!odIsReady) {
+      overdriveBtn.classList.remove('is-just-ready');
+    }
+    lastOdReady = odIsReady;
+
     const odPctCss = `${Math.round(odRatio * 100)}%`;
     if (lastOdPctCss !== odPctCss) {
       lastOdPctCss = odPctCss;
       overdriveBtn.style?.setProperty?.('--od-pct', odPctCss);
     }
-    setWidth(overdriveFill, odRatio);
-    if (odIsActive) {
-      const secStr = odActive.toFixed(1);
-      setText(overdriveLabel, lang === 'zh' ? '超载狂热' : 'OVERDRIVE');
-      setText(overdrivePct, `${secStr}s`);
-      overdriveBtn.setAttribute('aria-label', text('overdriveActive', {sec: secStr}));
-    } else if (odIsReady) {
-      setText(overdriveLabel, text('overdriveReady'));
-      setText(overdrivePct, '100%');
-      overdriveBtn.setAttribute('aria-label', text('overdriveReady'));
-    } else {
-      setText(overdriveLabel, lang === 'zh' ? '超载' : 'OVERDRIVE');
-      setText(overdrivePct, `${odPctInt}%`);
-      overdriveBtn.setAttribute('aria-label', `${lang === 'zh' ? '超载' : 'OVERDRIVE'} ${odPctInt}%`);
+    setScaleX(overdriveFill, odRatio);
+    if (allowTextUpdate) {
+      if (odIsActive) {
+        const secStr = odActive.toFixed(1);
+        setText(overdriveLabel, text('overdriveFever'));
+        setText(overdrivePct, `${secStr}s`);
+        overdriveBtn.setAttribute('aria-label', text('overdriveActive', {sec: secStr}));
+      } else if (odIsReady) {
+        setText(overdriveLabel, text('overdriveReady'));
+        setText(overdrivePct, '100%');
+        overdriveBtn.setAttribute('aria-label', text('overdriveReady'));
+      } else {
+        setText(overdriveLabel, text('overdriveShort'));
+        setText(overdrivePct, `${odPctInt}%`);
+        overdriveBtn.setAttribute('aria-label', `${text('overdriveShort')} ${odPctInt}%`);
+      }
+      overdriveBtn.setAttribute('title', text('overdriveHint'));
     }
-    overdriveBtn.setAttribute('title', text('overdriveHint'));
 
-    // In-Battle FTUE Micro-Coach (Waves 1-3 until dismissed or manual-aim/speed used)
-    const showFtue = !isTerminalPhase(phaseName)
-      && !overlayOpen
-      && !unitOpen
-      && curWave >= 1
-      && curWave <= 3
-      && profile?.hintDismissed !== true;
-    ftueCoach.hidden = !showFtue;
-    ftueCoach.inert = !showFtue;
-    if (showFtue) {
-      setText(ftueCoachText, text('ftueAimSpeedHint'));
-      ftueDismissBtn.setAttribute('aria-label', text('ftueDismiss'));
-    }
+    // Long 2-line FTUE text bar removed in v9 (gracefully kept hidden)
+    ftueCoach.hidden = true;
+    ftueCoach.inert = true;
 
     // Upper-Left Vertical 5-Slot Live Skill Bar
     const gun = state.gun || {};
@@ -1028,9 +1282,19 @@ export function mountShell(root, api) {
     const curMag = Math.max(0, Math.floor(Number(gun.mag) ?? maxMag));
     const reloading = Number(gun.reloadTimer) > 0;
     const reloadTotal = Math.max(0.1, Number(gun.reloadTime) || 1.5);
-    setText(gunMagText, reloading ? text('reloading') : `${curMag}/${maxMag}`);
-    setWidth(gunReloadBar, reloading ? clamp01(1 - gun.reloadTimer / reloadTotal) : clamp01(curMag / maxMag));
-    gunSlotBtn.className = `sk-slot is-gun is-el-${gunElem}${reloading ? ' is-reloading' : ''}${state.manualAim?.active ? ' is-aiming' : ''}${unitOpen ? ' is-selected' : ''}`;
+    if (allowTextUpdate) {
+      setText(gunMagText, reloading ? text('reloading') : `${curMag}/${maxMag}`);
+    }
+    setScaleX(gunReloadBar, reloading ? clamp01(1 - gun.reloadTimer / reloadTotal) : clamp01(curMag / maxMag));
+    gunSlotBtn.classList.toggle('is-gun', true);
+    gunSlotBtn.classList.toggle('is-reloading', reloading);
+    gunSlotBtn.classList.toggle('is-aiming', Boolean(state.manualAim?.active));
+    gunSlotBtn.classList.toggle('is-selected', unitOpen);
+    if (gunSlotBtn.dataset.elem !== gunElem) {
+      if (gunSlotBtn.dataset.elem) gunSlotBtn.classList.remove(`is-el-${gunSlotBtn.dataset.elem}`);
+      gunSlotBtn.classList.add(`is-el-${gunElem}`);
+      gunSlotBtn.dataset.elem = gunElem;
+    }
 
     const learned = Array.isArray(state.learnedSkills) ? state.learnedSkills : [];
     const cds = state.skillCooldowns || {};
@@ -1050,7 +1314,12 @@ export function mountShell(root, api) {
       const slot = activeSlots[i];
       const sid = learned[i] || '';
       if (!sid || !SKILLS[sid]) {
-        slot.slotEl.className = 'sk-slot is-empty';
+        slot.slotEl.classList.add('is-empty');
+        slot.slotEl.classList.remove('is-filled', 'is-cd', 'is-ready');
+        if (slot.slotEl.dataset.elem) {
+          slot.slotEl.classList.remove(`is-el-${slot.slotEl.dataset.elem}`);
+          slot.slotEl.dataset.elem = '';
+        }
         if (slot.renderedSkillId !== '') {
           slot.renderedSkillId = '';
           slot.iconHost.replaceChildren(el(doc, 'span', {class: 'sk-empty-plus', text: '+'}));
@@ -1061,7 +1330,7 @@ export function mountShell(root, api) {
         setText(slot.cdPill, '');
         setText(slot.rankBadge, '');
         slot.rankBadge.hidden = true;
-        setText(slot.nameLabel, lang === 'zh' ? '2级解锁' : 'Lv.2+');
+        setText(slot.nameLabel, text('slotUnlockLv2'));
         continue;
       }
       const sk = SKILLS[sid];
@@ -1073,12 +1342,20 @@ export function mountShell(root, api) {
       const baseCd = Math.max(0.5, (sk.baseCooldown || 5) * (1 - cdr));
       const pct = clamp01(remCd / baseCd);
       const onCd = remCd > 0.08;
-      slot.slotEl.className = `sk-slot is-filled is-el-${sk.damageType}${onCd ? ' is-cd' : ' is-ready'}`;
+      slot.slotEl.classList.remove('is-empty');
+      slot.slotEl.classList.add('is-filled');
+      slot.slotEl.classList.toggle('is-cd', onCd);
+      slot.slotEl.classList.toggle('is-ready', !onCd);
+      if (slot.slotEl.dataset.elem !== sk.damageType) {
+        if (slot.slotEl.dataset.elem) slot.slotEl.classList.remove(`is-el-${slot.slotEl.dataset.elem}`);
+        slot.slotEl.classList.add(`is-el-${sk.damageType}`);
+        slot.slotEl.dataset.elem = sk.damageType;
+      }
       slot.cdSweep.hidden = !onCd;
       slot.cdText.hidden = !onCd;
       if (onCd) {
         slot.cdSweep.style.setProperty('--cd-pct', `${Math.round(pct * 360)}deg`);
-        setText(slot.cdPill, `${remCd.toFixed(1)}s`);
+        if (allowTextUpdate) setText(slot.cdPill, `${remCd.toFixed(1)}s`);
       } else {
         setText(slot.cdPill, '');
       }
@@ -1088,19 +1365,19 @@ export function mountShell(root, api) {
       setText(slot.nameLabel, localize(sk.shortName || sk.name, lang));
     }
 
-    // Desktop Wide Side-Wing Tactical Panel (shown via CSS on >= 1080px)
+    // Desktop Wide Side-Wing Tactical Panel (shown via CSS on >= 1080px, 10Hz text throttled)
     desktopSideWing.hidden = false;
-    desktopSideWing.inert = overlayOpen;
+    desktopSideWing.inert = overlayOpen || showPauseModal;
     if (lastDswLang !== lang) {
       lastDswLang = lang;
-      setText(dswTitle, lang === 'zh' ? '战地战术终端' : 'TACTICAL TELEMETRY');
+      setText(dswTitle, text('dswTitle'));
       setText(dswStatWaveK, text('wave'));
       setText(dswStatKillsK, text('kills'));
-      setText(dswStatComboK, lang === 'zh' ? '连击 / 最高' : 'Combo / Best');
-      setText(dswStatOdK, lang === 'zh' ? '超载能量' : 'Overdrive');
+      setText(dswStatComboK, text('dswCombo'));
+      setText(dswStatOdK, text('dswOverdrive'));
       setText(dswStatReactK, text('reactionsStat'));
-      setText(dswStatLvK, lang === 'zh' ? '局内等级' : 'Run Lv');
-      setText(dswBuildTitle, lang === 'zh' ? '当前构筑' : 'ACTIVE LOADOUT');
+      setText(dswStatLvK, text('dswRunLv'));
+      setText(dswBuildTitle, text('dswLoadout'));
       setText(dswHotkeysTitle, text('hotkeysTitle'));
       dswHotkeyList.replaceChildren(
         renderHotkeyItem(text('hotkeyPause')),
@@ -1109,20 +1386,22 @@ export function mountShell(root, api) {
         renderHotkeyItem(text('hotkeyAim')),
       );
     }
-    setText(dswStage, stageText);
-    setText(dswStatWaveV, `${curWave}/${totalWaves}`);
-    setText(dswStatKillsV, formatNum(state.kills || 0, lang));
-    const comboCur = Math.max(0, Math.floor(Number(state.combo?.count) || 0));
-    const comboBest = Math.max(comboCur, Math.floor(Number(state.combo?.best ?? state.stats?.maxCombo) || 0));
-    setText(dswStatComboV, `${comboCur}× / ${comboBest}×`);
-    setText(dswStatOdV, odIsActive ? `${odActive.toFixed(1)}s` : `${odPctInt}%`);
-    dswStatOdV.className = `dsw-stat-v${odIsActive ? ' is-active' : odIsReady ? ' is-ready' : ''}`;
-    setText(dswStatReactV, formatNum(state.stats?.reactions || 0, lang));
-    setText(dswStatLvV, `Lv.${runLv}`);
+    if (allowTextUpdate) {
+      setText(dswStage, stageText);
+      setText(dswStatWaveV, `${curWave}/${totalWaves}`);
+      setText(dswStatKillsV, formatNum(state.kills || 0, lang));
+      const comboCur = Math.max(0, Math.floor(Number(state.combo?.count) || 0));
+      const comboBest = Math.max(comboCur, Math.floor(Number(state.combo?.best ?? state.stats?.maxCombo) || 0));
+      setText(dswStatComboV, `${comboCur}× / ${comboBest}×`);
+      setText(dswStatOdV, odIsActive ? `${odActive.toFixed(1)}s` : `${odPctInt}%`);
+      dswStatOdV.className = `dsw-stat-v${odIsActive ? ' is-active' : odIsReady ? ' is-ready' : ''}`;
+      setText(dswStatReactV, formatNum(state.stats?.reactions || 0, lang));
+      setText(dswStatLvV, `Lv.${runLv}`);
 
-    dswGunElemPill.className = `dsw-elem-pill is-el-${gunElem}`;
-    setText(dswGunElemPill, `${text('gunnerTitle')} · ${text(`elem.${gunElem}`)}`);
-    setText(dswGunMag, reloading ? text('reloading') : `${curMag}/${maxMag}`);
+      dswGunElemPill.className = `dsw-elem-pill is-el-${gunElem}`;
+      setText(dswGunElemPill, `${text('gunnerTitle')} · ${text(`elem.${gunElem}`)}`);
+      setText(dswGunMag, reloading ? text('reloading') : `${curMag}/${maxMag}`);
+    }
 
     const dswSkillsKey = `${lang}|${learned.map((sid) => `${sid}:${1 + (ranksBySkill[sid] || 0)}`).join(',')}`;
     if (dswSkillsKey !== lastDswSkillsKey) {
@@ -1132,7 +1411,7 @@ export function mountShell(root, api) {
       if (validLearned.length === 0) {
         dswSkillsList.append(el(doc, 'span', {
           class: 'dsw-empty-note',
-          text: lang === 'zh' ? '升级三选一解锁主动技能' : 'Level up to unlock active skills',
+          text: text('dswEmptySkills'),
         }));
       } else {
         for (const sid of validLearned) {
@@ -1162,9 +1441,15 @@ export function mountShell(root, api) {
     if (dead) return;
     dead = true;
     clearInterval(timer);
+    for (const id of activeTimers) clearTimeout(id);
+    activeTimers.clear();
     if (resizeRaf && typeof globalThis.cancelAnimationFrame === 'function') {
       globalThis.cancelAnimationFrame(resizeRaf);
       resizeRaf = 0;
+    }
+    if (xpResetRaf && typeof globalThis.cancelAnimationFrame === 'function') {
+      globalThis.cancelAnimationFrame(xpResetRaf);
+      xpResetRaf = 0;
     }
     try { resizeObserver?.disconnect?.(); } catch { /* ignore */ }
     resizeObserver = null;
@@ -1213,6 +1498,22 @@ export function mountShell(root, api) {
   }
 }
 
+function scanBattleEnemies(enemies) {
+  let aliveCount = 0;
+  let activeBoss = null;
+  if (Array.isArray(enemies)) {
+    for (let i = 0; i < enemies.length; i += 1) {
+      const e = enemies[i];
+      if (!e || e.dead || !(e.hp > 0)) continue;
+      aliveCount += 1;
+      if (!activeBoss && (e.isBoss || (typeof e.kind === 'string' && e.kind.startsWith('boss_')))) {
+        activeBoss = e;
+      }
+    }
+  }
+  return {aliveCount, activeBoss};
+}
+
 function findHeroSlotIndex(state) {
   if (!Array.isArray(state?.slots)) return -1;
   return state.slots.findIndex((s) => s?.unit && (s.unit.kind === 'hero' || s.unit.type === 'hero'));
@@ -1255,9 +1556,11 @@ function setText(node, value) {
   if (node && node.textContent !== next) node.textContent = next;
 }
 
-function setWidth(node, pct) {
-  const next = `${Math.round(clamp01(pct) * 1000) / 10}%`;
-  if (node && node.style.width !== next) node.style.width = next;
+function setScaleX(node, pct) {
+  const next = `scaleX(${clamp01(pct).toFixed(4)})`;
+  if (node && node.style && node.style.transform !== next) {
+    node.style.transform = next;
+  }
 }
 
 function languageOf(profile) {
@@ -1285,97 +1588,111 @@ function digitFromCode(code) {
   return null;
 }
 
-function structuralKey(state, profile, ui) {
-  const screen = screenName(ui, state);
+function menuStructuralKey(state, profile, ui, screen) {
   const lang = languageOf(profile);
   const sound = profile?.settings?.sound ? 1 : 0;
   const reduced = profile?.settings?.reducedMotion ? 1 : 0;
   const renderer = profile?.settings?.renderer === 'canvas2d' ? '2d' : 'gl';
-
-  if (screen !== 'battle') {
-    const cur = profile?.currencies || {};
-    const liveRun = state && state.phase !== 'victory' && state.phase !== 'defeat' && state.phase !== 'abandon' ? 1 : 0;
-    const eq = profile?.gear?.equipped ? Object.values(profile.gear.equipped).join(',') : '';
-    const sl = profile?.gear?.slotLevels ? Object.values(profile.gear.slotLevels).join(',') : '';
-    const sk = profile?.skills ? Object.values(profile.skills).join(',') : '';
-    const sock = profile?.gems?.sockets
-      ? Object.values(profile.gems.sockets).map((arr) => (Array.isArray(arr) ? arr.join('.') : '')).join(';')
-      : '';
-    return [
-      screen,
-      lang,
-      sound,
-      reduced,
-      renderer,
-      liveRun,
-      profile?.commander?.level ?? 1,
-      profile?.commander?.exp ?? 0,
-      cur.coins ?? profile?.currency ?? 0,
-      cur.blueprints ?? 0,
-      cur.manuals ?? 0,
-      cur.forgingStones ?? 0,
-      cur.washSolvent ?? 0,
-      cur.wallMats ?? 0,
-      cur.keys ?? 0,
-      cur.diamonds ?? 0,
-      profile?.unlimitedDiamonds ? 1 : 0,
-      profile?.accountCode || '',
-      profile?.bastion?.level ?? 1,
-      profile?.gear?.bag?.length ?? 0,
-      eq,
-      sl,
-      profile?.gems?.bag?.length ?? 0,
-      sock,
-      sk,
-      profile?.campaign?.highestCleared ?? 0,
-      Object.keys(profile?.campaign?.claimedChapterChests || {}).length,
-      Object.keys(profile?.campaign?.claimedStageKeys || {}).length,
-      profile?.patrol?.sweepsToday ?? 0,
-      profile?.patrol?.lastClaimMs ?? 0,
-      profile?.starterClaimed ? 1 : 0,
-      Object.keys(profile?.claimedMissions || {}).length,
-    ].join('|');
-  }
-
-  const wave = typeof state?.wave === 'object' ? `${state.wave.current}/${state.wave.total}` : String(state?.wave ?? '');
-  const boss = Array.isArray(state?.enemies)
-    ? state.enemies.find((e) => e && !e.dead && e.hp > 0 && (e.isBoss || String(e.kind || '').startsWith('boss_')))
-    : null;
-  const od = state?.overdrive;
-  const odActiveTick = od && od.activeTimer > 0 ? Math.ceil(od.activeTimer * 10) : 0;
+  const cur = profile?.currencies || {};
+  const liveRun = state && state.phase !== 'victory' && state.phase !== 'defeat' && state.phase !== 'abandon' ? 1 : 0;
+  const eq = profile?.gear?.equipped ? Object.values(profile.gear.equipped).join(',') : '';
+  const sl = profile?.gear?.slotLevels ? Object.values(profile.gear.slotLevels).join(',') : '';
+  const sk = profile?.skills ? Object.values(profile.skills).join(',') : '';
+  const sock = profile?.gems?.sockets
+    ? Object.values(profile.gems.sockets).map((arr) => (Array.isArray(arr) ? arr.join('.') : '')).join(';')
+    : '';
   return [
     screen,
+    lang,
+    sound,
+    reduced,
+    renderer,
+    liveRun,
+    profile?.commander?.level ?? 1,
+    profile?.commander?.exp ?? 0,
+    cur.coins ?? profile?.currency ?? 0,
+    cur.blueprints ?? 0,
+    cur.manuals ?? 0,
+    cur.forgingStones ?? 0,
+    cur.washSolvent ?? 0,
+    cur.wallMats ?? 0,
+    cur.keys ?? 0,
+    cur.diamonds ?? 0,
+    profile?.unlimitedDiamonds ? 1 : 0,
+    profile?.accountCode || '',
+    profile?.bastion?.level ?? 1,
+    profile?.gear?.bag?.length ?? 0,
+    eq,
+    sl,
+    profile?.gems?.bag?.length ?? 0,
+    sock,
+    sk,
+    profile?.campaign?.highestCleared ?? 0,
+    Object.keys(profile?.campaign?.claimedChapterChests || {}).length,
+    Object.keys(profile?.campaign?.claimedStageKeys || {}).length,
+    profile?.patrol?.sweepsToday ?? 0,
+    profile?.patrol?.lastClaimMs ?? 0,
+    profile?.starterClaimed ? 1 : 0,
+    Object.keys(profile?.claimedMissions || {}).length,
+  ].join('|');
+}
+
+function battleCriticalKey(state, profile, ui, boss) {
+  const lang = languageOf(profile);
+  const sound = profile?.settings?.sound ? 1 : 0;
+  const reduced = profile?.settings?.reducedMotion ? 1 : 0;
+  const wave = typeof state?.wave === 'object' ? `${state.wave.current}/${state.wave.total}` : String(state?.wave ?? '');
+  const fenceHp = Number.isFinite(state?.fence?.hp) ? state.fence.hp : 0;
+  const fenceMax = Number.isFinite(state?.fence?.maxHp) && state.fence.maxHp > 0 ? state.fence.maxHp : 1;
+  const fencePct = fenceHp / fenceMax;
+  const fenceBand = fencePct <= 0.25 ? 0 : fencePct <= 0.30 ? 1 : fencePct <= 0.60 ? 2 : 3;
+  const od = state?.overdrive;
+  const odMax = Number.isFinite(od?.maxCharge) && od.maxCharge > 0 ? od.maxCharge : 100;
+  const odMode = (Number(od?.activeTimer) || 0) > 0 ? 2 : (Number(od?.charge) || 0) >= odMax ? 1 : 0;
+  const bossEnraged = boss ? (boss.hp / Math.max(1, boss.maxHp) <= 0.35 ? 1 : 0) : -1;
+  return [
+    state?.runId || '',
     ui?.selectedSlot ?? -1,
     ui?.message || '',
     lang,
     sound,
     reduced,
-    profile?.hintDismissed ? 1 : 0,
     state?.phase || '',
     state?.paused ? 1 : 0,
     state?.hiddenPaused ? 1 : 0,
     state?.speed ?? 1,
     state?.stageNum ?? state?.stageNumber ?? '',
     wave,
-    state?.enemies?.length ?? 0,
-    state?.kills ?? 0,
-    Math.ceil(state?.fence?.hp ?? 0),
-    state?.fence?.immunityHits ?? 0,
-    Math.floor(state?.xp ?? 0),
     state?.level ?? state?.draftLevel ?? 0,
-    state?.gun?.mag ?? 0,
+    fenceBand,
+    state?.fence?.immunityHits ?? state?.wallImmunity ?? 0,
     state?.gun?.reloadTimer > 0 ? 1 : 0,
     state?.gun?.element || '',
     state?.manualAim?.active ? 1 : 0,
     (state?.learnedSkills || []).join(','),
     Object.keys(state?.upgrades || {}).length,
     state?.eliteRoulette?.id || '',
+    odMode,
+    boss ? `${boss.kind}:${bossEnraged}` : '',
+  ].join('|');
+}
+
+function battleFastKey(state, scan) {
+  const od = state?.overdrive;
+  const odActiveTick = od && od.activeTimer > 0 ? Math.ceil(od.activeTimer * 10) : 0;
+  const boss = scan.activeBoss;
+  return [
+    scan.aliveCount,
+    state?.director?.queue?.length ?? 0,
+    state?.kills ?? 0,
+    Math.ceil(state?.fence?.hp ?? 0),
+    Math.floor(state?.xp ?? 0),
+    state?.gun?.mag ?? 0,
     Math.floor(od?.charge ?? 0),
     odActiveTick,
-    od?.uses ?? 0,
     state?.combo?.count ?? 0,
     state?.combo?.best ?? 0,
     state?.stats?.reactions ?? 0,
-    boss ? `${boss.kind}:${Math.ceil(boss.hp)}` : '',
+    boss ? Math.ceil(boss.hp) : 0,
   ].join('|');
 }

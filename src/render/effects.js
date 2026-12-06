@@ -16,6 +16,8 @@
  * Minimal stub-ctx (`!isRich(ctx)`) fallback is strictly preserved for unit tests.
  */
 import { ARENA, clamp, formatCompactNumber, slotGeometry } from '../shared.js';
+import { getFeedback } from '../feedback-table.js';
+import { readCssPalette } from '../motion.js';
 import {
   CAMERA_3D,
   projectPoint,
@@ -34,11 +36,12 @@ const MAX_PARTICLES = 360;
 const MAX_FLOATERS = 64;
 const MAX_RINGS = 40;
 const MAX_DECALS = 48;
-const MAX_XP_MOTES = 64;
+const MAX_XP_MOTES = 72;
 const MAX_XP_FLASHES = 12;
 const MAX_TELEGRAPHS = 16;
-const XP_BAR_TARGET_X = 44;
-const XP_BAR_TARGET_Y = 46;
+const XP_BAR_TARGET_X = 180;
+const XP_BAR_TARGET_Y = 52;
+const NON_CRIT_AGG_WINDOW_SEC = 0.16;
 const SCAN_LIMIT = 400;
 const INK = '#0a0f16';
 
@@ -48,10 +51,13 @@ const LIMITS = Object.freeze({
   popup: 16,
   skill_cast: 8,
   kill: 12,
+  xp_orb: 24,
+  level_up: 2,
   elite_drop: 4,
   fence_hit: 6,
   wall_skill: 4,
   wave_start: 2,
+  wave_surge: 2,
   upgrade_tower: 3,
   merge: 3,
   draft: 2,
@@ -204,11 +210,12 @@ const POPUP_STYLES = Object.freeze({
   overdrive_ready: { en: 'OVERDRIVE READY', zh: '超载就绪', color: '#ffe45c', scale: 2.35, life: 0.85, badge: true },
   fire_tornado: { en: 'FIRE TORNADO!', zh: '火焰龙卷!', color: '#ff8028', scale: 3.0, life: 1.05, crit: true, badge: true },
   evolution: { en: 'AWAKENED!', zh: '觉醒!', color: '#ffe44d', scale: 3.35, life: 1.22, crit: true, badge: true },
+  level_up: { en: 'LEVEL UP!', zh: '升级!', color: '#38f2ff', scale: 3.05, life: 1.05, crit: true, badge: true },
 });
 
 const FEEDBACK = new Set([
-  'shot', 'hit', 'popup', 'skill_cast', 'kill', 'elite_drop', 'fence_hit', 'wall_skill',
-  'wave_start', 'upgrade_tower', 'draft', 'victory', 'defeat', 'ui', 'status', 'boss',
+  'shot', 'hit', 'popup', 'skill_cast', 'kill', 'xp_orb', 'level_up', 'elite_drop', 'fence_hit', 'wall_skill',
+  'wave_start', 'wave_surge', 'upgrade_tower', 'draft', 'victory', 'defeat', 'ui', 'status', 'boss',
   'leap', 'split', 'mend', 'phase',
   'fence_surge', 'corpse_explode', 'cloud_spawn', 'knockback',
   'wave_horde', 'draft_reroll', 'targeting_change',
@@ -986,12 +993,24 @@ export function describeFeedback(event) {
   const cue = type === 'ui' && (cueName === 'error' || cueName === 'invalid' || cueName === 'cancel' || event.ok === false)
     ? 'error'
     : (type === 'ui' ? 'ui' : '');
+  const targetId = typeof event.targetId === 'string' && event.targetId
+    ? event.targetId
+    : Number.isFinite(event.targetId)
+      ? String(event.targetId)
+      : (typeof event.enemyId === 'string' && event.enemyId
+        ? event.enemyId
+        : Number.isFinite(event.enemyId)
+          ? String(event.enemyId)
+          : (typeof event.target === 'string' && event.target ? event.target : null));
   const isBossWarning = resolved.rawName === 'boss_warning' || (type === 'boss' && event.warning === true);
   return {
     type,
     element,
     behavior,
     crit: resolved.forceCrit || isCrit(event),
+    pointBlank: event.pointBlank === true,
+    farFalloff: event.farFalloff === true,
+    targetId,
     isWeak: event.isWeak === true,
     isResist: event.isResist === true,
     isPercentHp: event.isPercentHp === true,
@@ -1036,6 +1055,8 @@ export function describeFeedback(event) {
     fieldKind: typeof event.kind === 'string' ? normName(event.kind) : '',
     kind: typeof event.kind === 'string' ? normName(event.kind) : '',
     xp: finite(event.xp),
+    level: finite(event.level),
+    queued: finite(event.queued),
     combo: finite(event.combo) ?? finite(event.count) ?? finite(event.milestone),
     count: finite(event.count) ?? finite(event.combo) ?? finite(event.milestone),
     duration: finite(event.duration),
@@ -1901,6 +1922,80 @@ function drawIceStormZone3D(ctx, wx, wy, r, fadeAmt, evolved, time, reduced, see
     }
   }
 
+  // 5b. Central Armored Cryo Generator Core Pylon with glowing frost-cyan cooling coils
+  {
+    const pylonH = (evolved ? 23 : 18) * sc;
+    const baseRx = (evolved ? 7.6 : 6.4) * sc;
+    const baseRy = baseRx * 0.52;
+    const pulse = reduced ? 0.85 : (0.72 + 0.28 * Math.sin(t * 7.2 + seed));
+
+    // Grounded contact shadow beneath cryo pylon
+    ctx.fillStyle = `rgba(4, 14, 28, ${(0.62 * atten).toFixed(3)})`;
+    ctx.beginPath();
+    drawEllipse(ctx, sp.sx, sp.sy + 1.2 * sc, baseRx * 1.18, baseRy * 1.12);
+    ctx.fill();
+
+    // Octagonal titanium tripod base flange
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const ox = sp.sx + Math.cos(a) * baseRx;
+      const oy = sp.sy + Math.sin(a) * baseRy;
+      if (i === 0) ctx.moveTo(ox, oy);
+      else ctx.lineTo(ox, oy);
+    }
+    ctx.closePath();
+    const baseG = ctx.createLinearGradient(sp.sx - baseRx, sp.sy - baseRy, sp.sx + baseRx, sp.sy + baseRy);
+    baseG.addColorStop(0, '#7298b2');
+    baseG.addColorStop(0.5, '#334c62');
+    baseG.addColorStop(1, '#14202e');
+    ctx.fillStyle = baseG;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(8, 16, 26, 0.86)';
+    ctx.lineWidth = Math.max(0.7, 1.0 * sc);
+    ctx.stroke();
+
+    // Vertical armored containment cylinder + frosted cryo core column
+    const colW = (evolved ? 4.4 : 3.6) * sc;
+    const colG = ctx.createLinearGradient(sp.sx - colW, sp.sy, sp.sx + colW, sp.sy);
+    colG.addColorStop(0.0, '#1a3044');
+    colG.addColorStop(0.32, '#8cf4ff');
+    colG.addColorStop(0.55, '#e8feff');
+    colG.addColorStop(0.82, '#2d7ea8');
+    colG.addColorStop(1.0, '#102032');
+    ctx.fillStyle = colG;
+    ctx.fillRect(sp.sx - colW, sp.sy - pylonH, colW * 2, pylonH);
+    ctx.strokeStyle = 'rgba(10, 22, 36, 0.82)';
+    ctx.lineWidth = Math.max(0.65, 0.9 * sc);
+    ctx.strokeRect(sp.sx - colW, sp.sy - pylonH, colW * 2, pylonH);
+
+    // 3 glowing pressurized cryo cooling coil rings wrapping the pylon
+    withAdditive(ctx, () => {
+      for (let c = 0; c < 3; c++) {
+        const cy = sp.sy - pylonH * (0.26 + c * 0.25);
+        ctx.strokeStyle = `rgba(148, 250, 255, ${(0.92 * atten * pulse).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.9, 1.45 * sc);
+        ctx.beginPath();
+        drawEllipse(ctx, sp.sx, cy, colW * 1.24, colW * 0.42);
+        ctx.stroke();
+      }
+    });
+
+    // Armored finned cap emitter & cryogenic top discharge crystal flare
+    ctx.fillStyle = '#243a4e';
+    ctx.strokeStyle = 'rgba(154, 242, 255, 0.72)';
+    ctx.lineWidth = Math.max(0.65, 0.9 * sc);
+    ctx.beginPath();
+    ctx.moveTo(sp.sx - colW * 1.35, sp.sy - pylonH + 1.5 * sc);
+    ctx.lineTo(sp.sx, sp.sy - pylonH - 4.2 * sc);
+    ctx.lineTo(sp.sx + colW * 1.35, sp.sy - pylonH + 1.5 * sc);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    drawGlowSprite(ctx, sp.sx, sp.sy - pylonH - 1.5 * sc, Math.max(5, 11 * sc), '#6cf6ff', 0.68 * atten * pulse, 'lighter');
+  }
+
   // 6. Elevated swirling crystal dust & rim-lit ice splinters
   const flakes = Math.min(18, Math.max(8, Math.round(r / 4.2)));
   withAdditive(ctx, () => {
@@ -1996,72 +2091,211 @@ function drawElectroField3D(ctx, wx, wy, r, fadeAmt, time, reduced, seed) {
 function drawFragMine3D(ctx, wx, wy, trigR, time, reduced, seed) {
   const sp = projectSpan(wx, wy, trigR, trigR, 0);
   const sc = sp.scale;
-  const blink = reduced ? 1 : (Math.sin(time * 11 + seed) > 0 ? 1 : 0.25);
+  const lit = reduced ? true : (Math.sin(time * 9.5 + seed) > 0);
+  const blink = lit ? 1 : 0.22;
+  const cx = sp.sx;
+  const cy = sp.sy;
 
-  // Holographic proximity trigger ring on road plane
-  ctx.strokeStyle = `rgba(255, 72, 62, ${(0.42 * blink).toFixed(3)})`;
-  ctx.lineWidth = Math.max(0.8, 1.2 * sc);
-  ctx.setLineDash?.([4 * sc, 3.5 * sc]);
+  // 1. Razor-thin tactical proximity laser trip-ring on road plane (NO opaque/blurry red blob!)
+  const ringRx = safeR(sp.rx * 0.68, 8 * sc);
+  const ringRy = safeR(sp.ry * 0.68, 4.5 * sc);
+  ctx.strokeStyle = `rgba(255, 58, 68, ${(0.34 + 0.24 * blink).toFixed(3)})`;
+  ctx.lineWidth = Math.max(0.65, 0.9 * sc);
+  ctx.setLineDash?.([3.8 * sc, 3.6 * sc]);
   ctx.beginPath();
-  drawEllipse(ctx, sp.sx, sp.sy, sp.rx * 0.65, sp.ry * 0.65);
+  drawEllipse(ctx, cx, cy, ringRx, ringRy);
   ctx.stroke();
   ctx.setLineDash?.([]);
 
-  // Rotating micro-radar sweep arc
+  // 4 micro laser emitter tick marks on cardinal points of trip-ring
+  ctx.strokeStyle = `rgba(255, 118, 108, ${(0.48 + 0.30 * blink).toFixed(3)})`;
+  ctx.lineWidth = Math.max(0.7, 0.95 * sc);
+  ctx.beginPath();
+  ctx.moveTo(cx - ringRx - 2.0 * sc, cy); ctx.lineTo(cx - ringRx + 1.8 * sc, cy);
+  ctx.moveTo(cx + ringRx - 1.8 * sc, cy); ctx.lineTo(cx + ringRx + 2.0 * sc, cy);
+  ctx.moveTo(cx, cy - ringRy - 1.4 * sc); ctx.lineTo(cx, cy - ringRy + 1.4 * sc);
+  ctx.moveTo(cx, cy + ringRy - 1.4 * sc); ctx.lineTo(cx, cy + ringRy + 1.4 * sc);
+  ctx.stroke();
+
+  // Subtle razor-thin rotating laser scanner arc
   if (!reduced) {
-    const a = time * 3.4 + seed;
-    ctx.strokeStyle = `rgba(255, 92, 68, ${(0.62 * blink).toFixed(3)})`;
-    ctx.lineWidth = Math.max(0.9, 1.4 * sc);
+    const a = time * 3.1 + seed;
+    ctx.strokeStyle = `rgba(255, 76, 68, ${(0.52 * blink).toFixed(3)})`;
+    ctx.lineWidth = Math.max(0.75, 1.0 * sc);
     ctx.beginPath();
-    drawEllipse(ctx, sp.sx, sp.sy, sp.rx * 0.42, sp.ry * 0.42, 0, a, a + 1.1);
+    drawEllipse(ctx, cx, cy, ringRx * 0.72, ringRy * 0.72, 0, a, a + 0.92);
     ctx.stroke();
   }
 
-  // Contact shadow
-  ctx.fillStyle = 'rgba(4, 6, 10, 0.56)';
-  ctx.beginPath();
-  drawEllipse(ctx, sp.sx, sp.sy + 1.5 * sc, 9.5 * sc, 5.2 * sc);
+  // Helper to trace perspective-foreshortened regular octagon
+  const traceOctagon = (ox, oy, rx, ry) => {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const px = ox + Math.cos(a) * rx;
+      const py = oy + Math.sin(a) * ry;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  };
+
+  const outerRx = 10.2 * sc;
+  const outerRy = 5.8 * sc;
+  const liftY = 2.8 * sc;
+  const topY = cy - liftY;
+
+  // 2. Grounded ambient-occlusion contact shadow flush on wet asphalt
+  ctx.fillStyle = 'rgba(3, 6, 11, 0.72)';
+  traceOctagon(cx + 0.5 * sc, cy + 1.3 * sc, outerRx * 1.12, outerRy * 1.12);
   ctx.fill();
 
-  // 3D beveled metallic mine lower housing
-  ctx.fillStyle = '#25313c';
-  ctx.strokeStyle = 'rgba(8, 12, 18, 0.78)';
-  ctx.lineWidth = Math.max(0.8, 1.1 * sc);
-  ctx.beginPath();
-  drawEllipse(ctx, sp.sx, sp.sy, 8.2 * sc, 4.8 * sc);
-  ctx.fill();
-  ctx.stroke();
-
-  // Raised upper armored cap
-  const capGrad = ctx.createLinearGradient(sp.sx - 6 * sc, sp.sy - 4 * sc, sp.sx + 6 * sc, sp.sy + 2 * sc);
-  capGrad.addColorStop(0, '#728898');
-  capGrad.addColorStop(0.5, '#3b4c58');
-  capGrad.addColorStop(1, '#1d2730');
-  ctx.fillStyle = capGrad;
-  ctx.beginPath();
-  drawEllipse(ctx, sp.sx, sp.sy - 2.2 * sc, 6.6 * sc, 3.6 * sc);
-  ctx.fill();
-  ctx.stroke();
-
-  // Blinking crimson proximity LED + optical bloom + wet-street reflection
-  if (blink > 0.5) {
-    drawWetStreak(ctx, sp.sx, sp.sy + 1 * sc, 7 * sc, 12 * sc, '#ff3a28', 0.34, time, reduced);
-    drawGlowSprite(ctx, sp.sx, sp.sy - 2.6 * sc, 11 * sc, '#ff3a28', 0.85);
-    withAdditive(ctx, () => {
-      const pin = ctx.createLinearGradient(sp.sx, sp.sy - 2.6 * sc, sp.sx, sp.sy - 22 * sc);
-      pin.addColorStop(0, 'rgba(255, 68, 52, 0.65)');
-      pin.addColorStop(1, 'rgba(255, 68, 52, 0)');
-      ctx.strokeStyle = pin;
-      ctx.lineWidth = Math.max(0.8, 1.2 * sc);
-      ctx.beginPath();
-      ctx.moveTo(sp.sx, sp.sy - 2.6 * sc);
-      ctx.lineTo(sp.sx, sp.sy - 22 * sc);
-      ctx.stroke();
-    });
+  // 3. Extruded 3D dark-steel octagonal armored side-walls (lower bevel skirt)
+  const botPts = [];
+  const topPts = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    botPts.push([cx + ca * outerRx, cy + sa * outerRy]);
+    topPts.push([cx + ca * outerRx * 0.94, topY + sa * outerRy * 0.94]);
   }
-  ctx.fillStyle = blink > 0.5 ? '#ff503c' : '#5c1412';
+  for (let i = 0; i < 8; i++) {
+    const j = (i + 1) % 8;
+    // Draw front-facing lower bevel facets cleanly
+    if (botPts[i][1] >= cy - outerRy * 0.15 || botPts[j][1] >= cy - outerRy * 0.15) {
+      ctx.fillStyle = (i === 1 || i === 2) ? '#202b34' : (i === 0 || i === 3) ? '#2b3843' : '#161e26';
+      ctx.beginPath();
+      ctx.moveTo(topPts[i][0], topPts[i][1]);
+      ctx.lineTo(topPts[j][0], topPts[j][1]);
+      ctx.lineTo(botPts[j][0], botPts[j][1]);
+      ctx.lineTo(botPts[i][0], botPts[i][1]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(6, 10, 16, 0.85)';
+      ctx.lineWidth = Math.max(0.6, 0.85 * sc);
+      ctx.stroke();
+    }
+  }
+
+  // 4. Chamfered Octagonal Armored Gunmetal / Olive-Titanium Top Housing
+  const capGrad = ctx.createLinearGradient(cx - outerRx, topY - outerRy, cx + outerRx, topY + outerRy);
+  capGrad.addColorStop(0.00, '#80949e');
+  capGrad.addColorStop(0.38, '#4c5c64');
+  capGrad.addColorStop(0.75, '#2b363e');
+  capGrad.addColorStop(1.00, '#182028');
+  traceOctagon(cx, topY, outerRx * 0.94, outerRy * 0.94);
+  ctx.fillStyle = capGrad;
+  ctx.fill();
+  ctx.strokeStyle = '#090e14';
+  ctx.lineWidth = Math.max(0.75, 1.05 * sc);
+  ctx.stroke();
+
+  // Upper metallic specular rim along sun-facing octagon edges
+  ctx.strokeStyle = 'rgba(206, 228, 240, 0.45)';
+  ctx.lineWidth = Math.max(0.6, 0.85 * sc);
   ctx.beginPath();
-  ctx.arc(sp.sx, sp.sy - 2.4 * sc, Math.max(1.2, 2.2 * sc), 0, Math.PI * 2);
+  ctx.moveTo(topPts[4][0], topPts[4][1]);
+  ctx.lineTo(topPts[5][0], topPts[5][1]);
+  ctx.lineTo(topPts[6][0], topPts[6][1]);
+  ctx.lineTo(topPts[7][0], topPts[7][1]);
+  ctx.stroke();
+
+  // Radial shrapnel fragmentation score grooves etched across outer armor flange
+  ctx.strokeStyle = 'rgba(8, 13, 20, 0.65)';
+  ctx.lineWidth = Math.max(0.55, 0.75 * sc);
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    ctx.moveTo(cx + Math.cos(a) * outerRx * 0.66, topY + Math.sin(a) * outerRy * 0.66);
+    ctx.lineTo(cx + Math.cos(a) * outerRx * 0.93, topY + Math.sin(a) * outerRy * 0.93);
+  }
+  ctx.stroke();
+
+  // 5. Crisp Yellow-Black Diagonal Tactical Hazard Chevron Collar (clipped cleanly!)
+  const hazRx = outerRx * 0.67;
+  const hazRy = outerRy * 0.67;
+  ctx.save();
+  traceOctagon(cx, topY, hazRx, hazRy);
+  ctx.fillStyle = '#f2be2e';
+  ctx.fill();
+  if (typeof ctx.clip === 'function') {
+    ctx.clip();
+    ctx.fillStyle = '#12171e';
+    const stripeStep = Math.max(2.2, 3.2 * sc);
+    for (let sx = cx - hazRx - hazRy; sx <= cx + hazRx + hazRy; sx += stripeStep) {
+      ctx.beginPath();
+      ctx.moveTo(sx, topY - hazRy - 1);
+      ctx.lineTo(sx + stripeStep * 0.48, topY - hazRy - 1);
+      ctx.lineTo(sx + stripeStep * 0.48 - hazRy * 0.95, topY + hazRy + 1);
+      ctx.lineTo(sx - hazRy * 0.95, topY + hazRy + 1);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+  traceOctagon(cx, topY, hazRx, hazRy);
+  ctx.strokeStyle = 'rgba(8, 12, 18, 0.85)';
+  ctx.lineWidth = Math.max(0.65, 0.9 * sc);
+  ctx.stroke();
+
+  // 6. 6 Recessed Hex Anchor Bolts anchored around outer armor flange
+  const boltR = Math.max(0.75, 1.1 * sc);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const bx = cx + Math.cos(a) * outerRx * 0.79;
+    const by = topY + Math.sin(a) * outerRy * 0.79;
+    ctx.fillStyle = '#0c1218';
+    ctx.beginPath();
+    ctx.arc(bx, by, boltR * 1.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#a8becb';
+    ctx.beginPath();
+    ctx.arc(bx - boltR * 0.18, by - boltR * 0.18, boltR * 0.62, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 7. Raised Concentric Central Pressure Plate
+  const plateRx = outerRx * 0.46;
+  const plateRy = outerRy * 0.46;
+  const plateY = topY - 0.8 * sc;
+  const plateG = ctx.createLinearGradient(cx - plateRx, plateY - plateRy, cx + plateRx, plateY + plateRy);
+  plateG.addColorStop(0, '#5a6d7b');
+  plateG.addColorStop(0.55, '#2b3742');
+  plateG.addColorStop(1, '#141c24');
+  ctx.fillStyle = plateG;
+  ctx.strokeStyle = '#080d14';
+  ctx.lineWidth = Math.max(0.7, 0.95 * sc);
+  ctx.beginPath();
+  drawEllipse(ctx, cx, plateY, plateRx, plateRy);
+  ctx.fill();
+  ctx.stroke();
+
+  // Inner metallic pressure ring groove
+  ctx.strokeStyle = 'rgba(182, 208, 224, 0.34)';
+  ctx.lineWidth = Math.max(0.55, 0.7 * sc);
+  ctx.beginPath();
+  drawEllipse(ctx, cx, plateY - 0.15 * sc, plateRx * 0.72, plateRy * 0.72);
+  ctx.stroke();
+
+  // 8. Sharp Armored Crimson Armed LED Beacon Dome (crisp pinpoint, ZERO blurry wash!)
+  const ledY = plateY - 0.55 * sc;
+  const ledR = Math.max(1.15, 1.85 * sc);
+  if (lit) {
+    drawWetStreak(ctx, cx, cy + 1.2 * sc, 4.5 * sc, 7.5 * sc, '#ff2e38', 0.24, time, reduced);
+    drawGlowSprite(ctx, cx, ledY, Math.max(4.5, 6.2 * sc), '#ff2a38', 0.64, 'lighter');
+  }
+  ctx.fillStyle = '#151b22';
+  ctx.beginPath();
+  ctx.arc(cx, ledY, ledR * 1.28, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = lit ? '#ff3444' : '#521016';
+  ctx.beginPath();
+  ctx.arc(cx, ledY, ledR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = lit ? '#ffd8dc' : '#8a323a';
+  ctx.beginPath();
+  ctx.arc(cx - ledR * 0.32, ledY - ledR * 0.32, ledR * 0.36, 0, Math.PI * 2);
   ctx.fill();
 }
 
@@ -2593,9 +2827,9 @@ function drawVehicleHazard3D(ctx, h, time, reduced) {
   ctx.lineWidth = Math.max(0.75, 1.1 * sc);
   ctx.stroke();
 
-  // Glowing kinetic/molten edge along ram tip
+  // Glowing kinetic/molten edge along ram tip + reinforced steel ramming teeth & warning chevrons
   withAdditive(ctx, () => {
-    ctx.strokeStyle = isTrain ? 'rgba(255, 240, 148, 0.96)' : 'rgba(104, 244, 255, 0.72)';
+    ctx.strokeStyle = isTrain ? 'rgba(255, 240, 148, 0.96)' : 'rgba(104, 244, 255, 0.78)';
     ctx.lineWidth = Math.max(0.9, 1.5 * sc);
     ctx.beginPath();
     ctx.moveTo(plowLT.sx, plowLT.sy);
@@ -2603,6 +2837,40 @@ function drawVehicleHazard3D(ctx, h, time, reduced) {
     ctx.lineTo(plowRT.sx, plowRT.sy);
     ctx.stroke();
   });
+
+  // Reinforced steel cowcatcher / ram teeth & yellow-black hazard trim along V-plow flanks
+  for (let i = 0; i < 3; i++) {
+    const f = 0.24 + i * 0.26;
+    for (const [bA, bB, tA, tB] of [[plowL, plowTip, plowLT, plowTipTop], [plowR, plowTip, plowRT, plowTipTop]]) {
+      const rx = bA.sx + (bB.sx - bA.sx) * f;
+      const ry = bA.sy + (bB.sy - bA.sy) * f;
+      const ux = tA.sx + (tB.sx - tA.sx) * f;
+      const uy = tA.sy + (tB.sy - tA.sy) * f;
+      ctx.strokeStyle = isTrain ? 'rgba(255, 212, 112, 0.72)' : (i === 1 ? 'rgba(244, 198, 52, 0.85)' : 'rgba(14, 20, 28, 0.78)');
+      ctx.lineWidth = Math.max(0.75, 1.25 * sc);
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(ux, uy);
+      ctx.stroke();
+    }
+  }
+  // Kinetic road-scrape sparks spitting off front V-plow tip
+  if (!reduced) {
+    withAdditive(ctx, () => {
+      for (let spk = 0; spk < 3; spk++) {
+        const ph = (t * 8.5 + spk * 0.33 + (seed % 7) * 0.1) % 1;
+        const side = spk === 1 ? 0 : (spk === 0 ? -1 : 1);
+        const sx = plowTip.sx + side * (3 + ph * 11) * sc;
+        const sy = plowTip.sy + ph * 6 * sc - Math.sin(ph * Math.PI) * 4 * sc;
+        ctx.strokeStyle = isTrain ? `rgba(255, 196, 86, ${(1 - ph).toFixed(2)})` : `rgba(255, 224, 136, ${(0.85 * (1 - ph)).toFixed(2)})`;
+        ctx.lineWidth = Math.max(0.7, 1.0 * sc);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx - side * 2.6 * sc, sy - 1.8 * sc);
+        ctx.stroke();
+      }
+    });
+  }
 
   // 7. Left & Right 3D Armored Tread Sponsons / Flush Dark Wheel-Wells & ERA Skirts
   const treadW = hw * 0.24;
@@ -2747,6 +3015,33 @@ function drawVehicleHazard3D(ctx, h, time, reduced) {
     onLeftFlank: isTrain ? drawTrainFireboxFlank : null,
     onRightFlank: isTrain ? drawTrainFireboxFlank : null,
   });
+
+  // Machined reactive composite armor panel seams & titanium bolts on top chassis deck
+  if (hull && hull.ftL && hull.rtR) {
+    ctx.strokeStyle = 'rgba(6, 10, 16, 0.52)';
+    ctx.lineWidth = Math.max(0.6, 0.85 * sc);
+    ctx.beginPath();
+    for (const f of [0.32, 0.68]) {
+      const lx = hull.ftL.sx + (hull.rtL.sx - hull.ftL.sx) * f;
+      const ly = hull.ftL.sy + (hull.rtL.sy - hull.ftL.sy) * f;
+      const rx = hull.ftR.sx + (hull.rtR.sx - hull.ftR.sx) * f;
+      const ry = hull.ftR.sy + (hull.rtR.sy - hull.ftR.sy) * f;
+      ctx.moveTo(lx + 1.2 * sc, ly);
+      ctx.lineTo(rx - 1.2 * sc, ry);
+    }
+    ctx.stroke();
+
+    // Titanium corner micro-rivets across top armor deck
+    ctx.fillStyle = isTrain ? 'rgba(255, 198, 128, 0.55)' : 'rgba(188, 224, 242, 0.52)';
+    const rSz = Math.max(0.85, 1.15 * sc);
+    for (const [fx, fy] of [[0.14, 0.16], [0.86, 0.16], [0.14, 0.84], [0.86, 0.84]]) {
+      const topX = hull.ftL.sx + (hull.ftR.sx - hull.ftL.sx) * fx;
+      const botX = hull.rtL.sx + (hull.rtR.sx - hull.rtL.sx) * fx;
+      const rx = topX + (botX - topX) * fy;
+      const ry = hull.ftL.sy + (hull.rtL.sy - hull.ftL.sy) * fy;
+      ctx.fillRect(rx - rSz * 0.5, ry - rSz * 0.5, rSz, rSz);
+    }
+  }
 
   // Draw closer tread sponson cleanly
   drawTreadSide(treadOrder[1]);
@@ -3814,8 +4109,8 @@ function drawDrone3D(ctx, h, time, reduced, idx) {
   const isFlame = !isRepair && (h.flameDrone === true || h.evolved === true);
   const isBlade = !isRepair && h.bladeDrone === true;
   const t = reduced ? 0 : time;
-  const bob = reduced ? 0 : Math.sin(t * 8.5 + idx * 2.1) * 4.0;
-  const hoverZ = (isRepair ? 42 : 56) + bob;
+  const bob = reduced ? 0 : Math.sin(t * 7.8 + idx * 2.1) * 3.6;
+  const hoverZ = (isRepair ? 38 : 48) + bob;
 
   const gnd = projectPoint(x, y, 0);
   const air = projectPoint(x, y, hoverZ);
@@ -3823,69 +4118,79 @@ function drawDrone3D(ctx, h, time, reduced, idx) {
   const gSc = gnd.scale;
 
   const accent = isRepair ? '#58ffa2' : isFlame ? '#ff7828' : '#38f2ff';
-  const accent2 = isRepair ? '#c8ffe0' : isFlame ? '#ffe468' : '#c678ff';
+  const accent2 = isRepair ? '#d2ffe4' : isFlame ? '#ffe468' : '#b2f4ff';
 
-  // Sweeping optical spotlight aim offset on the wet street
-  const sweepX = reduced ? 0 : Math.sin(t * 2.3 + idx * 1.9) * 16 * gSc;
-  const sweepY = reduced ? 0 : Math.cos(t * 1.8 + idx * 1.3) * 6 * gSc;
+  // Sweeping optical spotlight / targeting aim point on wet street
+  const sweepX = reduced ? 0 : Math.sin(t * 2.2 + idx * 1.9) * 14 * gSc;
+  const sweepY = reduced ? 0 : Math.cos(t * 1.7 + idx * 1.3) * 5.5 * gSc;
   const spotX = gnd.sx + sweepX;
   const spotY = gnd.sy + sweepY;
 
-  // 1. Crisp Soft Ground Contact Shadow directly beneath drone
-  const shG = ctx.createRadialGradient(gnd.sx, gnd.sy, 1, gnd.sx, gnd.sy, 15.5 * gSc);
-  shG.addColorStop(0, 'rgba(3, 6, 12, 0.58)');
-  shG.addColorStop(0.62, 'rgba(4, 8, 14, 0.34)');
-  shG.addColorStop(1, 'rgba(4, 8, 14, 0)');
+  // 1. Sharp Grounded Elliptical Contact Shadow directly beneath quad-rotor drone on wet asphalt
+  const shG = ctx.createRadialGradient(gnd.sx, gnd.sy, 1, gnd.sx, gnd.sy, 16.5 * gSc);
+  shG.addColorStop(0.00, 'rgba(3, 6, 12, 0.72)');
+  shG.addColorStop(0.58, 'rgba(4, 8, 14, 0.38)');
+  shG.addColorStop(1.00, 'rgba(4, 8, 14, 0)');
   ctx.fillStyle = shG;
   ctx.beginPath();
-  drawEllipse(ctx, gnd.sx, gnd.sy, 15.5 * gSc, 6.8 * gSc);
+  drawEllipse(ctx, gnd.sx, gnd.sy, 16.5 * gSc, 7.0 * gSc);
   ctx.fill();
 
-  // 2. Bright Optical Spotlight Cone sweeping the wet asphalt + wet-street reflection!
-  drawWetStreak(ctx, spotX, spotY - 2 * gSc, 22 * gSc, 22 * gSc, accent, 0.42, t, reduced);
+  // 2. Crisp Downward Targeting Laser / Repair Nanite Beam + Spotlight Pool on wet road
+  drawWetStreak(ctx, spotX, spotY - 2 * gSc, 18 * gSc, 18 * gSc, accent, 0.36, t, reduced);
   withAdditive(ctx, () => {
-    const beamGrad = ctx.createLinearGradient(air.sx, air.sy + 3 * sc, spotX, spotY);
-    beamGrad.addColorStop(0.00, rgba('#ffffff', 0.72));
-    beamGrad.addColorStop(0.24, rgba(accent, 0.44));
-    beamGrad.addColorStop(0.72, rgba(accent2, 0.16));
-    beamGrad.addColorStop(1.00, rgba(accent, 0.04));
+    const gimbalOriginX = air.sx;
+    const gimbalOriginY = air.sy + 4.4 * sc;
+
+    // Subtle volumetric searchlight cone
+    const beamGrad = ctx.createLinearGradient(gimbalOriginX, gimbalOriginY, spotX, spotY);
+    beamGrad.addColorStop(0.00, rgba('#ffffff', 0.48));
+    beamGrad.addColorStop(0.28, rgba(accent, 0.28));
+    beamGrad.addColorStop(0.76, rgba(accent2, 0.11));
+    beamGrad.addColorStop(1.00, rgba(accent, 0.03));
     ctx.fillStyle = beamGrad;
     ctx.beginPath();
-    ctx.moveTo(air.sx - 2.2 * sc, air.sy + 3.2 * sc);
-    ctx.lineTo(air.sx + 2.2 * sc, air.sy + 3.2 * sc);
-    ctx.lineTo(spotX + 19 * gSc, spotY);
-    ctx.lineTo(spotX - 19 * gSc, spotY);
+    ctx.moveTo(gimbalOriginX - 1.8 * sc, gimbalOriginY);
+    ctx.lineTo(gimbalOriginX + 1.8 * sc, gimbalOriginY);
+    ctx.lineTo(spotX + 14 * gSc, spotY);
+    ctx.lineTo(spotX - 14 * gSc, spotY);
     ctx.closePath();
     ctx.fill();
 
-    // Illuminated wet-asphalt spotlight pool + sleek tactical scanner ring
-    const pool = ctx.createRadialGradient(spotX, spotY, 1, spotX, spotY, 19 * gSc);
-    pool.addColorStop(0, rgba('#ffffff', 0.42));
-    pool.addColorStop(0.45, rgba(accent, 0.34));
-    pool.addColorStop(1, rgba(accent, 0));
-    ctx.fillStyle = pool;
+    // Razor-sharp collimated laser / repair beam core connecting gimbal lens to ground target
+    ctx.strokeStyle = rgba(accent, 0.85);
+    ctx.lineWidth = Math.max(0.9, 1.45 * sc);
     ctx.beginPath();
-    drawEllipse(ctx, spotX, spotY, 19 * gSc, 8.2 * gSc);
-    ctx.fill();
-
-    ctx.strokeStyle = rgba(accent, 0.72);
-    ctx.lineWidth = Math.max(0.8, 1.2 * gSc);
-    ctx.beginPath();
-    drawEllipse(ctx, spotX, spotY, 17.5 * gSc, 7.6 * gSc);
+    ctx.moveTo(gimbalOriginX, gimbalOriginY);
+    ctx.lineTo(spotX, spotY);
+    ctx.stroke();
+    ctx.strokeStyle = rgba('#ffffff', 0.82);
+    ctx.lineWidth = Math.max(0.5, 0.65 * sc);
     ctx.stroke();
 
-    // Repair drone glowing nanite weld sparks
+    // Tactical scanner lock ring on street
+    ctx.strokeStyle = rgba(accent, 0.72);
+    ctx.lineWidth = Math.max(0.75, 1.1 * gSc);
+    ctx.beginPath();
+    drawEllipse(ctx, spotX, spotY, 13.5 * gSc, 5.8 * gSc);
+    ctx.stroke();
+    ctx.fillStyle = rgba('#ffffff', 0.68);
+    ctx.beginPath();
+    ctx.arc(spotX, spotY, Math.max(1.0, 1.8 * gSc), 0, Math.PI * 2);
+    ctx.fill();
+
+    // Repair drone glowing nanite weld sparks rising along beam
     if (isRepair && !reduced) {
       for (let k = 0; k < 5; k++) {
         const ph = ((t * 2.2 + k * 0.2) % 1);
-        const px = spotX + Math.sin(t * 9 + k * 2) * 9 * gSc;
+        const px = spotX + Math.sin(t * 9 + k * 2) * 8 * gSc;
         const py = spotY - ph * 28 * gSc;
         ctx.fillStyle = rgba('#a4ffc8', (1 - ph) * 0.92);
         ctx.fillRect(px - 1, py - 1, 2.0 * gSc, 2.0 * gSc);
       }
     }
 
-    // Blade drone spinning plasma-saw ring!
+    // Blade drone spinning plasma-saw ring
     if (isBlade) {
       const bSpin = t * 14;
       ctx.strokeStyle = 'rgba(116, 248, 255, 0.88)';
@@ -3896,136 +4201,219 @@ function drawDrone3D(ctx, h, time, reduced, idx) {
     }
   });
 
-  // 3. Sleek Stealth Carbon-Fiber VTOL Swept Booms & Blurred Rotor Rings
+  // 3. 4-Arm Cantilevered Carbon-Fiber Quad-Rotor X-Chassis
   const armOffsets = [
-    [-13.2, -5.0],
-    [13.2, -5.0],
-    [-14.2, 4.6],
-    [14.2, 4.6],
+    [-14.2, -5.6, 1],   // Front-Left (CW)
+    [14.2, -5.6, -1],   // Front-Right (CCW)
+    [-15.2, 4.8, -1],   // Rear-Left (CCW)
+    [15.2, 4.8, 1],     // Rear-Right (CW)
   ];
 
-  // Swept angular carbon-fiber airframe struts
-  ctx.strokeStyle = '#0c121a';
-  ctx.lineWidth = Math.max(1.5, 3.0 * sc);
+  // Outer armored dark-carbon structural boom casing
   ctx.lineCap = 'round';
+  ctx.strokeStyle = '#090e15';
+  ctx.lineWidth = Math.max(2.0, 3.6 * sc);
   ctx.beginPath();
-  ctx.moveTo(air.sx - 13.2 * sc, air.sy - 5.0 * sc);
-  ctx.lineTo(air.sx, air.sy - 1.5 * sc);
-  ctx.lineTo(air.sx + 13.2 * sc, air.sy - 5.0 * sc);
-  ctx.moveTo(air.sx - 14.2 * sc, air.sy + 4.6 * sc);
-  ctx.lineTo(air.sx, air.sy + 1.5 * sc);
-  ctx.lineTo(air.sx + 14.2 * sc, air.sy + 4.6 * sc);
+  for (let i = 0; i < armOffsets.length; i++) {
+    ctx.moveTo(air.sx, air.sy + (i < 2 ? -1.4 : 1.4) * sc);
+    ctx.lineTo(air.sx + armOffsets[i][0] * sc, air.sy + armOffsets[i][1] * sc);
+  }
   ctx.stroke();
 
-  ctx.strokeStyle = '#5c7284';
-  ctx.lineWidth = Math.max(0.7, 1.15 * sc);
+  // Machined metallic titanium specular spine along each carbon boom
+  ctx.strokeStyle = '#6c8598';
+  ctx.lineWidth = Math.max(0.8, 1.25 * sc);
   ctx.stroke();
 
-  // 4 Ducted Stealth VTOL Rotors with blurred motion rings & tip vortices!
-  const rotSpin = t * 28;
+  // Mid-arm truss reinforcement collars
+  ctx.fillStyle = '#253340';
+  for (let i = 0; i < armOffsets.length; i++) {
+    const mx = air.sx + armOffsets[i][0] * 0.52 * sc;
+    const my = air.sy + armOffsets[i][1] * 0.52 * sc;
+    ctx.beginPath();
+    ctx.arc(mx, my, Math.max(0.9, 1.5 * sc), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 4. Cylindrical Brushless Motor Pods + High-RPM Spinning Twin-Blade Rotors + Aviation Strobes
+  const rotSpin = t * 32;
+  const navBlink = reduced ? 1 : (Math.sin(t * 9.0 + idx) > 0.15 ? 1 : 0.25);
   for (let rIdx = 0; rIdx < armOffsets.length; rIdx++) {
-    const rx = air.sx + armOffsets[rIdx][0] * sc;
-    const ry = air.sy + armOffsets[rIdx][1] * sc;
+    const [ox, oy, spinDir] = armOffsets[rIdx];
+    const rx = air.sx + ox * sc;
+    const ry = air.sy + oy * sc;
 
-    // Subtle glowing thruster downwash jet beneath shroud
+    // Subtle rotor downwash jet beneath motor pod
     withAdditive(ctx, () => {
-      const jet = ctx.createLinearGradient(rx, ry, rx, ry + 11 * sc);
-      jet.addColorStop(0, rgba(accent, 0.50));
+      const jet = ctx.createLinearGradient(rx, ry, rx, ry + 9.5 * sc);
+      jet.addColorStop(0, rgba(accent, 0.36));
       jet.addColorStop(1, rgba(accent, 0));
       ctx.fillStyle = jet;
       ctx.beginPath();
-      ctx.moveTo(rx - 3.0 * sc, ry);
-      ctx.lineTo(rx + 3.0 * sc, ry);
-      ctx.lineTo(rx + 1.4 * sc, ry + 11 * sc);
-      ctx.lineTo(rx - 1.4 * sc, ry + 11 * sc);
+      ctx.moveTo(rx - 2.6 * sc, ry);
+      ctx.lineTo(rx + 2.6 * sc, ry);
+      ctx.lineTo(rx + 1.2 * sc, ry + 9.5 * sc);
+      ctx.lineTo(rx - 1.2 * sc, ry + 9.5 * sc);
       ctx.closePath();
       ctx.fill();
     });
 
-    // Matte-carbon ducted shroud ring
-    ctx.fillStyle = 'rgba(14, 22, 30, 0.88)';
-    ctx.strokeStyle = 'rgba(104, 134, 158, 0.65)';
-    ctx.lineWidth = Math.max(0.8, 1.15 * sc);
+    // Cylindrical brushless motor housing pod (3D metallic cylinder + copper coil trim)
+    ctx.fillStyle = '#18222c';
+    ctx.strokeStyle = '#070b10';
+    ctx.lineWidth = Math.max(0.65, 0.9 * sc);
+    ctx.fillRect(rx - 2.3 * sc, ry - 0.6 * sc, 4.6 * sc, 2.8 * sc);
+    ctx.strokeRect(rx - 2.3 * sc, ry - 0.6 * sc, 4.6 * sc, 2.8 * sc);
+    ctx.fillStyle = '#b4743c';
+    ctx.fillRect(rx - 1.9 * sc, ry + 0.5 * sc, 3.8 * sc, 0.75 * sc);
+
+    // Matte-carbon protective rotor guard ring
+    ctx.strokeStyle = 'rgba(116, 148, 174, 0.72)';
+    ctx.lineWidth = Math.max(0.75, 1.15 * sc);
     ctx.beginPath();
-    drawEllipse(ctx, rx, ry, 6.4 * sc, 2.7 * sc);
-    ctx.fill();
+    drawEllipse(ctx, rx, ry - 0.6 * sc, 6.8 * sc, 2.9 * sc);
     ctx.stroke();
 
-    // High-RPM blurred translucent rotor disc + bright spinning tip-vortex arcs!
-    const discG = ctx.createRadialGradient(rx, ry - 0.5 * sc, 0.5, rx, ry - 0.5 * sc, 5.6 * sc);
-    discG.addColorStop(0, rgba(accent2, 0.56));
-    discG.addColorStop(0.72, rgba(accent, 0.24));
-    discG.addColorStop(1, rgba(accent, 0));
+    // Translucent swept motion-blur rotor disc
+    const discG = ctx.createRadialGradient(rx, ry - 0.8 * sc, 0.5, rx, ry - 0.8 * sc, 6.2 * sc);
+    discG.addColorStop(0.00, rgba(accent2, 0.44));
+    discG.addColorStop(0.70, rgba(accent, 0.18));
+    discG.addColorStop(1.00, rgba(accent, 0));
     ctx.fillStyle = discG;
     ctx.beginPath();
-    drawEllipse(ctx, rx, ry - 0.5 * sc, 5.6 * sc, 2.2 * sc);
+    drawEllipse(ctx, rx, ry - 0.8 * sc, 6.2 * sc, 2.5 * sc);
     ctx.fill();
 
+    // Crisp spinning twin carbon-fiber rotor blades + bright tip-vortex arcs
+    const a0 = rotSpin * spinDir + rIdx * 1.65;
+    const bx1 = Math.cos(a0) * 5.8 * sc;
+    const by1 = Math.sin(a0) * 2.2 * sc;
+    ctx.strokeStyle = 'rgba(218, 240, 255, 0.86)';
+    ctx.lineWidth = Math.max(0.9, 1.45 * sc);
+    ctx.beginPath();
+    ctx.moveTo(rx - bx1, ry - 0.8 * sc - by1);
+    ctx.lineTo(rx + bx1, ry - 0.8 * sc + by1);
+    ctx.stroke();
+
     withAdditive(ctx, () => {
-      const a0 = rotSpin + rIdx * 1.7;
-      ctx.strokeStyle = rgba('#ffffff', 0.58);
-      ctx.lineWidth = Math.max(0.65, 1.0 * sc);
+      ctx.strokeStyle = rgba('#ffffff', 0.65);
+      ctx.lineWidth = Math.max(0.6, 0.9 * sc);
       ctx.beginPath();
-      drawEllipse(ctx, rx, ry - 0.5 * sc, 5.2 * sc, 1.9 * sc, 0, a0, a0 + 1.15);
+      drawEllipse(ctx, rx, ry - 0.8 * sc, 5.7 * sc, 2.2 * sc, 0, a0 - 0.4, a0 + 0.75);
       ctx.stroke();
       ctx.beginPath();
-      drawEllipse(ctx, rx, ry - 0.5 * sc, 5.2 * sc, 1.9 * sc, 0, a0 + Math.PI, a0 + Math.PI + 1.15);
+      drawEllipse(ctx, rx, ry - 0.8 * sc, 5.7 * sc, 2.2 * sc, 0, a0 + Math.PI - 0.4, a0 + Math.PI + 0.75);
       ctx.stroke();
     });
+
+    // Titanium central rotor spinner nut
+    ctx.fillStyle = '#dcecf6';
+    ctx.beginPath();
+    ctx.arc(rx, ry - 0.8 * sc, Math.max(0.75, 1.15 * sc), 0, Math.PI * 2);
+    ctx.fill();
+
+    // Port (red) & Starboard (green) aviation strobe LEDs on front booms
+    if (rIdx < 2) {
+      const ledCol = rIdx === 0 ? '#ff3448' : '#38ff7a';
+      const lx = rx + (rIdx === 0 ? -4.2 : 4.2) * sc;
+      const ly = ry + 1.2 * sc;
+      if (navBlink > 0.5) drawGlowSprite(ctx, lx, ly, 4.2 * sc, ledCol, 0.65, 'lighter');
+      ctx.fillStyle = ledCol;
+      ctx.beginPath();
+      ctx.arc(lx, ly, Math.max(0.7, 1.05 * sc), 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
-  // 4. Faceted Stealth Carbon-Fiber Fuselage Hull (sharp predatory Militech silhouette!)
-  ctx.fillStyle = '#0d141d';
-  ctx.beginPath();
-  ctx.moveTo(air.sx - 10.5 * sc, air.sy - 0.4 * sc);
-  ctx.lineTo(air.sx, air.sy + 6.2 * sc);
-  ctx.lineTo(air.sx + 10.5 * sc, air.sy - 0.4 * sc);
-  ctx.lineTo(air.sx, air.sy - 3.2 * sc);
-  ctx.closePath();
-  ctx.fill();
+  // 5. Underbelly Micro-Autocannon / Plasma Emitter & Articulated Optical Gimbal Sphere
+  const gimY = air.sy + 3.6 * sc;
+  // Dark armored gimbal cradle + underbelly micro-barrel
+  ctx.fillStyle = '#121a24';
+  ctx.strokeStyle = '#060a10';
+  ctx.lineWidth = Math.max(0.65, 0.9 * sc);
+  ctx.fillRect(air.sx - 4.4 * sc, air.sy + 2.2 * sc, 2.0 * sc, 3.6 * sc);
+  ctx.fillRect(air.sx + 2.4 * sc, air.sy + 2.2 * sc, 2.0 * sc, 3.6 * sc);
 
-  const hullGrad = ctx.createLinearGradient(air.sx - 9 * sc, air.sy - 6.5 * sc, air.sx + 9 * sc, air.sy + 4 * sc);
-  if (isRepair) {
-    hullGrad.addColorStop(0, '#72f0ab');
-    hullGrad.addColorStop(0.45, '#257c52');
-    hullGrad.addColorStop(1, '#0e3222');
-  } else if (isFlame) {
-    hullGrad.addColorStop(0, '#ff9844');
-    hullGrad.addColorStop(0.45, '#ad3616');
-    hullGrad.addColorStop(1, '#3b120a');
-  } else {
-    hullGrad.addColorStop(0, '#6a869c');
-    hullGrad.addColorStop(0.45, '#2a3c4e');
-    hullGrad.addColorStop(1, '#101822');
-  }
-  ctx.fillStyle = hullGrad;
-  ctx.strokeStyle = 'rgba(8, 12, 18, 0.82)';
-  ctx.lineWidth = Math.max(0.75, 1.1 * sc);
+  // Spherical articulated optical gimbal turret housing
+  const gimG = ctx.createRadialGradient(air.sx - 1 * sc, gimY - 1 * sc, 0.5, air.sx, gimY, 3.6 * sc);
+  gimG.addColorStop(0, '#5a7284');
+  gimG.addColorStop(0.55, '#202d3a');
+  gimG.addColorStop(1, '#0a1017');
+  ctx.fillStyle = gimG;
   ctx.beginPath();
-  ctx.moveTo(air.sx, air.sy - 6.8 * sc);
-  ctx.lineTo(air.sx + 10.4 * sc, air.sy - 1.2 * sc);
-  ctx.lineTo(air.sx + 6.0 * sc, air.sy + 3.8 * sc);
-  ctx.lineTo(air.sx - 6.0 * sc, air.sy + 3.8 * sc);
-  ctx.lineTo(air.sx - 10.4 * sc, air.sy - 1.2 * sc);
-  ctx.closePath();
+  ctx.arc(air.sx, gimY, Math.max(1.8, 3.2 * sc), 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Crisp metallic stealth canopy specular ridge
-  ctx.strokeStyle = rgba(accent2, 0.72);
-  ctx.lineWidth = Math.max(0.65, 1.0 * sc);
+  // Multi-coated glowing targeting lens inside gimbal sphere
+  drawGlowSprite(ctx, air.sx, gimY + 0.5 * sc, 7.5 * sc, accent, 0.85, 'lighter');
+  ctx.fillStyle = accent;
   ctx.beginPath();
-  ctx.moveTo(air.sx - 6.8 * sc, air.sy - 2.2 * sc);
-  ctx.lineTo(air.sx, air.sy - 5.6 * sc);
-  ctx.lineTo(air.sx + 6.8 * sc, air.sy - 2.2 * sc);
-  ctx.stroke();
-
-  // Optical spotlight lens & cyber-optic scanner eye flare!
-  drawGlowSprite(ctx, air.sx, air.sy + 0.8 * sc, 9.5 * sc, accent, 0.88);
+  ctx.arc(air.sx, gimY + 0.5 * sc, Math.max(1.0, 1.75 * sc), 0, Math.PI * 2);
+  ctx.fill();
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.arc(air.sx, air.sy + 0.8 * sc, Math.max(1.1, 2.0 * sc), 0, Math.PI * 2);
+  ctx.arc(air.sx - 0.45 * sc, gimY + 0.1 * sc, Math.max(0.55, 0.78 * sc), 0, Math.PI * 2);
   ctx.fill();
+
+  // 6. Sculpted Faceted Stealth Carbon-Fiber Central Fuselage + Panel Seams + Core Status Strip
+  const hullGrad = ctx.createLinearGradient(air.sx - 9 * sc, air.sy - 6.8 * sc, air.sx + 9 * sc, air.sy + 3.8 * sc);
+  if (isRepair) {
+    hullGrad.addColorStop(0.0, '#82f6b6');
+    hullGrad.addColorStop(0.45, '#247e54');
+    hullGrad.addColorStop(1.0, '#0d3222');
+  } else if (isFlame) {
+    hullGrad.addColorStop(0.0, '#ffa04a');
+    hullGrad.addColorStop(0.45, '#ad3616');
+    hullGrad.addColorStop(1.0, '#3a1109');
+  } else {
+    hullGrad.addColorStop(0.0, '#7896ac');
+    hullGrad.addColorStop(0.45, '#2c3f52');
+    hullGrad.addColorStop(1.0, '#101822');
+  }
+  ctx.fillStyle = hullGrad;
+  ctx.strokeStyle = 'rgba(6, 10, 16, 0.88)';
+  ctx.lineWidth = Math.max(0.75, 1.1 * sc);
+  ctx.beginPath();
+  ctx.moveTo(air.sx, air.sy - 7.0 * sc);
+  ctx.lineTo(air.sx + 9.8 * sc, air.sy - 1.4 * sc);
+  ctx.lineTo(air.sx + 6.2 * sc, air.sy + 3.2 * sc);
+  ctx.lineTo(air.sx - 6.2 * sc, air.sy + 3.2 * sc);
+  ctx.lineTo(air.sx - 9.8 * sc, air.sy - 1.4 * sc);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Recessed stealth armor panel lines & dorsal spine ridge
+  ctx.strokeStyle = 'rgba(8, 13, 20, 0.65)';
+  ctx.lineWidth = Math.max(0.55, 0.75 * sc);
+  ctx.beginPath();
+  ctx.moveTo(air.sx, air.sy - 6.6 * sc);
+  ctx.lineTo(air.sx, air.sy + 2.8 * sc);
+  ctx.moveTo(air.sx - 6.4 * sc, air.sy - 1.2 * sc);
+  ctx.lineTo(air.sx + 6.4 * sc, air.sy - 1.2 * sc);
+  ctx.stroke();
+
+  // Specular metallic stealth canopy chevron + glowing core status bar
+  ctx.strokeStyle = rgba(accent2, 0.78);
+  ctx.lineWidth = Math.max(0.65, 1.0 * sc);
+  ctx.beginPath();
+  ctx.moveTo(air.sx - 6.6 * sc, air.sy - 2.3 * sc);
+  ctx.lineTo(air.sx, air.sy - 5.7 * sc);
+  ctx.lineTo(air.sx + 6.6 * sc, air.sy - 2.3 * sc);
+  ctx.stroke();
+
+  ctx.fillStyle = accent;
+  ctx.fillRect(air.sx - 3.6 * sc, air.sy - 0.6 * sc, 7.2 * sc, Math.max(0.9, 1.25 * sc));
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(air.sx - 2.0 * sc, air.sy - 0.45 * sc, 4.0 * sc, Math.max(0.5, 0.65 * sc));
+
+  // Brushed titanium micro-screws on fuselage corners
+  ctx.fillStyle = '#b8d4e6';
+  const screwR = Math.max(0.55, 0.75 * sc);
+  for (const [sx, sy] of [[-4.8, 1.4], [4.8, 1.4], [-4.5, -2.2], [4.5, -2.2]]) {
+    ctx.fillRect(air.sx + sx * sc - screwR * 0.5, air.sy + sy * sc - screwR * 0.5, screwR, screwR);
+  }
 }
 
 /**
@@ -4877,9 +5265,12 @@ export function createEffects() {
     }
   }
 
-  // Rich-only flying glowing XP motes that pop outward with mini bounce then magnetically curve into top XP bar (44, 46)
+  // Rich-only flying glowing XP motes that pop outward with mini bounce then magnetically curve into top XP bar (180, 52)
   function spawnXpMotes(wx, wy, count, isMajor, seed) {
     if (!(count > 0) || !Number.isFinite(wx) || !Number.isFinite(wy)) return;
+    const cssPal = readCssPalette();
+    const xpCyan = cssPal.xp || cssPal.cyan || '#38f2ff';
+    const xpGold = cssPal.gold || '#ffe45c';
     const p = projectPoint(wx, wy, 14);
     for (let i = 0; i < count; i++) {
       const r1 = rand01(seed + i * 31);
@@ -4887,7 +5278,7 @@ export function createEffects() {
       const r3 = rand01(seed + i * 67);
       const ang = -Math.PI * 0.5 + (r1 - 0.5) * Math.PI * 1.45;
       const popSpd = (isMajor ? 62 : 42) + r2 * (isMajor ? 74 : 52);
-      const gold = isMajor ? (i % 3 !== 0) : (i % 3 === 0);
+      const gold = isMajor && (i % 3 === 0);
       const life = (isMajor ? 1.15 : 0.96) + r3 * 0.24;
       xpMotes.push({
         sx: p.sx,
@@ -4901,11 +5292,11 @@ export function createEffects() {
         age: 0,
         bounced: false,
         curveSign: (i & 1) === 0 ? 1 : -1,
-        targetX: XP_BAR_TARGET_X + (r1 - 0.5) * 12,
+        targetX: XP_BAR_TARGET_X + (r1 - 0.5) * 44,
         targetY: XP_BAR_TARGET_Y + (r2 - 0.5) * 4,
-        color: gold ? '#ffe45c' : '#4cf4ff',
+        color: gold ? xpGold : xpCyan,
         core: gold ? '#fff9d6' : '#e6ffff',
-        radius: isMajor ? (3.0 + r3 * 1.1) : (2.2 + r3 * 0.8),
+        radius: isMajor ? (3.0 + r3 * 1.1) : (2.3 + r3 * 0.8),
         life,
         maxLife: life,
         richOnly: true,
@@ -4962,16 +5353,22 @@ export function createEffects() {
     pushParticle({ kind: 'pips', x, y, z: 10, count: Math.max(1, Math.min(4, count)), color, life, maxLife: life, motionOnly: false });
   }
 
-  function findFloater(x, y, z, channel, crit, color, isPercentHp, execute) {
+  // Aggregate rapid non-crit hits per targetId within 160ms; Crits & Point-Blank ALWAYS pop independently!
+  function findFloater(x, y, z, channel, crit, color, isPercentHp, execute, targetId, pointBlank) {
+    if (crit || pointBlank) return null;
     const pNew = projectPoint(x, y, z);
-    const maxDistSq = 28 * 28;
+    const maxDistSq = 24 * 24;
     for (let i = floaters.length - 1; i >= 0; i--) {
       const floater = floaters[i];
-      if (floater.isPopup || floater.richOnly) continue;
-      if (floater.channel !== channel || floater.crit !== crit) continue;
+      if (floater.isPopup || floater.richOnly || floater.crit || floater.pointBlank) continue;
+      if (floater.channel !== channel) continue;
       if (floater.isPercentHp !== isPercentHp || floater.execute !== execute) continue;
       if (color && floater.color !== color) continue;
-      if (floater.maxLife - floater.life > 0.24) continue;
+      if ((floater.aggAge ?? (floater.maxLife - floater.life)) > NON_CRIT_AGG_WINDOW_SEC) continue;
+      if (targetId && floater.targetId) {
+        if (floater.targetId === targetId) return floater;
+        continue;
+      }
       const ax = floater.anchorX ?? floater.originX;
       const ay = floater.anchorY ?? floater.originY;
       const pOld = projectPoint(ax, ay, floater.z ?? z);
@@ -4989,12 +5386,15 @@ export function createEffects() {
     const startZ = extra.isPopup ? 28 : (crit ? 26 : 18);
     const isPct = Boolean(extra.isPercentHp);
     const isExec = Boolean(extra.execute);
-    if (!extra.isPopup && !extra.richOnly) {
-      const recent = findFloater(anchorX, anchorY, startZ, channel, Boolean(crit), color, isPct, isExec);
+    const isPointBlank = Boolean(extra.pointBlank);
+    const targetId = extra.targetId || null;
+    if (!extra.isPopup && !extra.richOnly && !crit && !isPointBlank) {
+      const recent = findFloater(anchorX, anchorY, startZ, channel, false, color, isPct, isExec, targetId, false);
       if (recent) {
         recent.amount = (recent.amount || 0) + rawAmount;
-        recent.life = Math.min(recent.maxLife, Math.max(recent.life, recent.maxLife * 0.90));
-        recent.scale = Math.min(3.4, Math.max(recent.scale, scale) + 0.08);
+        recent.life = Math.min(recent.maxLife, Math.max(recent.life, recent.maxLife * 0.88));
+        recent.aggAge = 0;
+        recent.scale = Math.min(2.75, Math.max(recent.scale, scale) + 0.08);
         recent.mergePop = 0.14;
         recent.hits = (recent.hits || 1) + 1;
         return;
@@ -5021,6 +5421,9 @@ export function createEffects() {
       richOnly: Boolean(extra.richOnly),
       isPopup: Boolean(extra.isPopup),
       isPercentHp: isPct,
+      pointBlank: isPointBlank,
+      targetId,
+      aggAge: 0,
       color,
       scale,
       crit: Boolean(crit),
@@ -5045,6 +5448,8 @@ export function createEffects() {
       pushFloater(nx, y - lift, desc.damage, color, scale, desc.crit, 'hit', life, seed, {
         execute: desc.execute === true,
         isPercentHp: desc.isPercentHp === true,
+        pointBlank: desc.pointBlank === true,
+        targetId: desc.targetId || null,
       });
       return;
     }
@@ -5376,11 +5781,12 @@ export function createEffects() {
     }
   }
 
-  function spawnKill(desc, seed) {
+  function spawnKill(desc, seed, skipXpOrb = false) {
     const point = visualPoint(desc);
     if (!point) return;
     const palette = paletteFor(desc.element, desc.behavior);
     const killBehavior = desc.damageType ? behaviorFrom(desc.damageType) : desc.behavior;
+    const allowXpOrb = !skipXpOrb && Boolean(getFeedback('kill', false)?.xpOrb);
 
     if (desc.isBoss) {
       pushRing(point.x, point.y, 18, 92, '#ffe45c', 0.56, 2);
@@ -5404,7 +5810,7 @@ export function createEffects() {
         shadowColor: '#a65c0c',
       });
       spawnElementalDeath(point, killBehavior, 'boss', seed + 419);
-      spawnXpMotes(point.x, point.y, 7 + (seed & 1), true, seed + 431);
+      if (allowXpOrb) spawnXpMotes(point.x, point.y, 7 + (seed & 1), true, seed + 431);
       return;
     }
     if (desc.isElite) {
@@ -5417,7 +5823,7 @@ export function createEffects() {
         spawnDecal(point.x, point.y, 'scorch', 22, 2.5, seed + 231);
       }
       spawnElementalDeath(point, killBehavior, 'elite', seed + 433);
-      spawnXpMotes(point.x, point.y, 5 + (seed & 1), true, seed + 439);
+      if (allowXpOrb) spawnXpMotes(point.x, point.y, 5 + (seed & 1), true, seed + 439);
       return;
     }
     pushRing(point.x, point.y, 8, 40, PALETTES.kill.hot, 0.32);
@@ -5427,7 +5833,7 @@ export function createEffects() {
     spawnSplatter(point.x, point.y, 3, killBehavior === 'poison' ? '#244e16' : '#2e1018', seed + 233);
     spawnSmokeWisp(point.x, point.y, 2, seed + 239, '#1b202a', 0.46);
     spawnElementalDeath(point, killBehavior, 'normal', seed + 443);
-    spawnXpMotes(point.x, point.y, 1 + (seed % 3), false, seed + 449);
+    if (allowXpOrb) spawnXpMotes(point.x, point.y, 1 + (seed % 3), false, seed + 449);
   }
 
   function spawnFence(desc, seed) {
@@ -5959,14 +6365,60 @@ export function createEffects() {
     }
   }
 
-  function spawn(desc, index) {
+  function spawnXpOrb(desc, seed) {
+    const point = visualPoint(desc);
+    if (!point) return;
+    const isMajor = Boolean(desc.isBoss || desc.isElite);
+    const amt = finite(desc.amount) ?? finite(desc.xp) ?? 8;
+    const count = desc.isBoss
+      ? 8
+      : desc.isElite
+        ? 5
+        : clamp(Math.ceil(amt / 14), 1, 3);
+    spawnXpMotes(point.x, point.y, count, isMajor, seed + 511);
+  }
+
+  function spawnLevelUp(desc, seed) {
+    const cssPal = readCssPalette();
+    const xpCyan = cssPal.xp || cssPal.cyan || '#38f2ff';
+    const gold = cssPal.gold || '#ffe45c';
+    const fb = getFeedback('level_up', false);
+    const cx = ARENA.width * 0.5;
+    const cy = ARENA.fenceY - 36;
+    if (fb?.flash === 'xp') {
+      pushXpArrivalFlash(XP_BAR_TARGET_X, XP_BAR_TARGET_Y, xpCyan);
+    }
+    pushRing(cx, cy, 16, 118, xpCyan, 0.54, 2, 0.94, true);
+    pushRing(cx, cy, 10, 86, gold, 0.44, 2, 0.90, true);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      pushSpark(cx, cy, a, 66 + rand01(seed + i * 37) * 68, i % 2 === 0 ? xpCyan : gold, 0.48, 2.2, -32, {
+        z: 18,
+        vz: 74,
+        gz: 150,
+        bounce: 0.35,
+        richOnly: true,
+      });
+    }
+    const style = POPUP_STYLES.level_up;
+    pushFloater(cx, cy - 28, 0, style.color, style.scale, true, 'popup', style.life, seed, {
+      isPopup: true,
+      popupTag: 'level_up',
+      badge: true,
+      richOnly: true,
+    });
+  }
+
+  function spawn(desc, index, batchHasXpOrb = false) {
     const seed = nextSeed(desc, index);
     switch (desc.type) {
       case 'shot': spawnShot(desc, seed); break;
       case 'hit': spawnHit(desc, seed); break;
       case 'popup': spawnPopup(desc, seed); break;
       case 'skill_cast': spawnSkillCast(desc, seed); break;
-      case 'kill': spawnKill(desc, seed); break;
+      case 'kill': spawnKill(desc, seed, batchHasXpOrb); break;
+      case 'xp_orb': spawnXpOrb(desc, seed); break;
+      case 'level_up': spawnLevelUp(desc, seed); break;
       case 'elite_drop': spawnEliteDrop(desc, seed); break;
       case 'fence_hit': spawnFence(desc, seed); break;
       case 'wall_skill': spawnWallSkill(desc, seed); break;
@@ -6018,7 +6470,14 @@ export function createEffects() {
 
   function ingest(events) {
     const batch = collectFeedback(events);
-    for (let i = 0; i < batch.length; i++) spawn(batch[i], i);
+    let batchHasXpOrb = false;
+    for (let i = 0; i < batch.length; i++) {
+      if (batch[i].type === 'xp_orb') {
+        batchHasXpOrb = true;
+        break;
+      }
+    }
+    for (let i = 0; i < batch.length; i++) spawn(batch[i], i, batchHasXpOrb);
     trimAll();
   }
 
@@ -6121,6 +6580,7 @@ export function createEffects() {
         floaters.splice(i, 1);
         continue;
       }
+      floater.aggAge = (floater.aggAge || 0) + dt;
       floater.y += floater.vy * dt;
       floater.z = (floater.z ?? 18) + (floater.vz ?? 34) * dt;
       if (floater.mergePop > 0) floater.mergePop = Math.max(0, floater.mergePop - dt);

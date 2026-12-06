@@ -24,7 +24,11 @@ const VALID_SPEEDS = new Set([1, 1.5, 2, 3, 10]);
 
 export function runXpRequired(level = 1) {
   const lv = Math.max(1, Math.floor(Number(level) || 1));
-  return Math.round(18 + 12 * lv + 2.2 * lv * lv);
+  const base = Math.round(18 + 12 * lv + 2.2 * lv * lv);
+  if (lv <= 5) return base;
+  // Widen Level 6+ thresholds cleanly while preserving 200-stage build economy
+  const mult = 1 + Math.min(0.14, (lv - 5) * 0.025);
+  return Math.round(base * mult);
 }
 
 function dayKeyOf(ms) {
@@ -280,6 +284,8 @@ export function createRunState(options = {}) {
     level: 1,
     nextDraftXp: runXpRequired(1),
     draftLevel: 0,
+    pendingDrafts: 0,
+    lastDraftAt: null,
     slots: Array.from({ length: 10 }, (_, i) => ({ ...slotGeometry(i), unit: null })),
     enemies: [],
     projectiles: [],

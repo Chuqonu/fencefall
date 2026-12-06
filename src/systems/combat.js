@@ -41,6 +41,7 @@ import {
   spawnScaledMinion,
   teleportEnemyToSpawn,
 } from './movement.js';
+import { queuePendingDraftsIfOpen } from './drafts.js';
 
 // Compatibility constants preserved for legacy imports
 export const AURA_DAMAGE_CAP = 0.6;
@@ -194,7 +195,8 @@ function computeStageXpScale(state) {
     const eliteXp = eliteCount * avgXp * 4;
     const bossXp = spec.boss ? (ENEMIES[spec.boss]?.xp || 50) : avgXp * 8;
     const estRaw = Math.max(80, (spec.totalEnemyCount || 130) * avgXp + eliteXp + bossXp);
-    // Calibrated so a full 20-wave stage awards ~7600 XP -> Run Lv.18-20 by Wave 20
+    // Calibrated so Waves 1-4 stay fast & snappy (Lv 1-3 hook) and 20 waves hit Lv.18-19 builds
+    // across ~9-11 battle draft sessions (15-25s slaughter cadence for Level 4+)
     scale = 7600 / estRaw;
   }
   if (!state.systems || typeof state.systems !== 'object') state.systems = {};
@@ -569,10 +571,13 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
   enemy.lastDamageType = damageType;
   enemy.lastSkillId = skillId;
 
-  // Direct-hit suppression: drop unhit rush-in immediately and apply brief 80ms micro-stagger
+  // Direct-hit suppression: drop unhit rush-in immediately, apply brief 80ms micro-stagger,
+  // and set lightweight visual-only hit flash + recoil timers (zero impact on enemy.y physics)
   if (!isDot && applied > 0) {
     enemy.everHit = true;
     enemy.hitStaggerTimer = 0.08;
+    enemy.hitFlashTimer = 0.06;
+    enemy.hitRecoil = Math.min(1, (enemy.hitRecoil || 0) + (isCrit ? 0.9 : 0.55));
   }
 
   recordSkillDamage(state, skillId, applied);
@@ -580,6 +585,7 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
   const hitX = enemy.x;
   const hitY = enemy.y;
   const hitPayload = {
+    targetId: enemy.id,
     x: hitX,
     y: hitY - (enemy.radius || 12) * 0.4,
     amount: Math.round(applied),
@@ -741,14 +747,24 @@ export function killEnemy(state, enemy, sourceSkillId = null, _options = {}) {
     }
   }
 
-  // Scaled XP pacing so Waves 1-5 unlock core AOE builds before the W8-20 horde surge & Wave 20 hits Run Lv.18-20
+  // Keep Levels 1-3 fast & snappy (instant hook), then compensate widened Lv.6+ curve across Waves 5-20
   const xpScale = computeStageXpScale(state);
   const wCur = state.wave?.current || 1;
-  const waveXpPace = wCur <= 4 ? 1.85 : wCur <= 7 ? 1.25 : 0.86;
+  const waveXpPace = wCur <= 4 ? 1.85 : wCur <= 7 ? 1.45 : 1.05;
   const rawXp = Math.max(0, Number(enemy.xp) || 0);
   const xpGain = rawXp > 0 ? rawXp * xpScale * waveXpPace : 0;
   if (xpGain > 0) {
     state.xp = (state.xp || 0) + xpGain;
+    emit(state, 'xp_orb', {
+      x: enemy.x,
+      y: enemy.y,
+      amount: Math.round(xpGain * 1000) / 1000 || xpGain,
+      isElite: Boolean(enemy.isElite),
+      isBoss: Boolean(enemy.isBoss),
+    });
+    if (state.phase === 'draft' && state.draft) {
+      queuePendingDraftsIfOpen(state);
+    }
   }
 
   emit(state, 'enemy_kill', {
@@ -1629,6 +1645,15 @@ export function superweaponCooldown(id, _rank = 1, cdr = 0) {
 export function updateCombat(state, dt) {
   if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused) return;
   if (!(dt > 0)) return;
+
+  // Smoothly decay visual-only hit flash & recoil timers before new hits register this tick
+  if (Array.isArray(state.enemies)) {
+    for (const enemy of state.enemies) {
+      if (!enemy) continue;
+      if (enemy.hitFlashTimer > 0) enemy.hitFlashTimer = Math.max(0, enemy.hitFlashTimer - dt);
+      if (enemy.hitRecoil > 0) enemy.hitRecoil = Math.max(0, enemy.hitRecoil - dt * 6.5);
+    }
+  }
 
   // Tick Kill-Streak Combo decay & Fever Overdrive active timer
   if (state.combo && state.combo.timer > 0) {

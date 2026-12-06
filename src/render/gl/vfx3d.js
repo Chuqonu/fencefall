@@ -414,9 +414,9 @@ export function collectDynamicLights(state, time = 0, opts = {}) {
       pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], c[0], c[1], c[2], 220, 1.65);
     } else if (k === 'drone' || k === 'repair_drone') {
       const wy = clamp(finite(h.y) ?? 240, cameraCfg.worldMinY, ARENA.fenceY);
-      worldTo3DInto(SCRATCH_P0, finite(h.x) ?? 180, wy, 52, cameraCfg);
+      worldTo3DInto(SCRATCH_P0, finite(h.x) ?? 180, wy, 40, cameraCfg);
       const c = k === 'repair_drone' ? [0.22, 0.96, 0.54] : [0.22, 0.88, 1.0];
-      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], c[0], c[1], c[2], 175, 1.15);
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], c[0], c[1], c[2], 165, 1.05);
     }
   }
 
@@ -777,16 +777,17 @@ void main() {
     col = hot + col * ring * 0.45;
     a *= clamp(mask * (0.48 + fire * 0.52) + ring * 0.28, 0.0, 0.95);
   } else if (vMode < 3.5) {
-    // Mode 3: Cryo Frost Field / Ice Storm Crystalline Zone
+    // Mode 3: Cryo Frost Field / Ice Storm Crystalline Perimeter (subtle center so PBR cryo_pylon shines!)
     if (r > 0.94) discard;
     float ang = atan(c.y, c.x);
-    float hex = 0.78 + 0.12 * cos(ang * 6.0 + uTime * 1.4);
+    float hex = 0.80 + 0.10 * cos(ang * 6.0 + uTime * 1.4);
     float n = vnoise(vUv * 10.0 + vec2(uTime * 0.8, -uTime * 0.6));
-    float field = smoothstep(hex, 0.18, r) * radialZero;
-    float rim = smoothstep(0.09, 0.0, abs(r - hex * 0.86)) * radialZero;
-    float crystal = smoothstep(0.64, 0.92, n) * field;
-    col = mix(col, vec3(0.65, 1.25, 1.55), crystal * 0.55 + rim * 0.65);
-    a *= (field * 0.42 + rim * 0.78 + crystal * 0.38);
+    float centerClear = smoothstep(0.10, 0.34, r);
+    float field = smoothstep(hex, 0.22, r) * radialZero * (0.28 + 0.72 * centerClear);
+    float rim = smoothstep(0.075, 0.0, abs(r - hex * 0.88)) * radialZero;
+    float crystal = smoothstep(0.66, 0.92, n) * field;
+    col = mix(col, vec3(0.65, 1.25, 1.55), crystal * 0.50 + rim * 0.65);
+    a *= (field * 0.34 + rim * 0.78 + crystal * 0.32);
   } else if (vMode < 4.5) {
     // Mode 4: Holographic Lock-On Reticle / Airstrike Target Ring
     if (r > 0.94) discard;
@@ -810,7 +811,7 @@ void main() {
     float pat = (0.20 + grid * 0.42 + edgeGlow * 0.65) * scan * edgeFadeX;
     col = mix(col, vec3(0.65, 1.35, 1.65), clamp(edgeGlow * 0.55 + grid * 0.35, 0.0, 1.0));
     a *= pat;
-  } else {
+  } else if (vMode < 6.5) {
     // Mode 6: Soft Radial Energy Core / Explosion Plume (guaranteed 0 at r=0.92 — zero white orb clipping!)
     if (r > 0.94) discard;
     float core = pow(clamp(1.0 - r / 0.92, 0.0, 1.0), 2.15) * radialZero;
@@ -818,6 +819,16 @@ void main() {
     float plume = 0.82 + 0.18 * vnoise(vUv * 8.0 + vec2(0.0, -uTime * 4.5));
     col = mix(col, col * 1.22 + vec3(0.22, 0.14, 0.06), core * 0.55);
     a *= (core * 0.78 + ring) * plume;
+  } else {
+    // Mode 7: RAZOR-THIN Tactical Laser Trigger Ring (frag_mine / drone laser target — ZERO blurry fill!)
+    if (r > 0.96 || r < 0.72) discard;
+    float ang = atan(c.y, c.x);
+    float dash = smoothstep(0.26, 0.36, fract((ang / 6.283185) * 12.0 + uTime * 0.18));
+    float hairRing = smoothstep(0.024, 0.004, abs(r - 0.88)) * (0.35 + 0.65 * dash);
+    float cardinalTicks = smoothstep(0.065, 0.008, abs(r - 0.84)) * smoothstep(0.955, 0.992, abs(cos(ang * 2.0)));
+    float pat = clamp(hairRing + cardinalTicks * 0.95, 0.0, 1.0);
+    col = mix(col, col * 1.25 + vec3(0.18, 0.08, 0.08), cardinalTicks * 0.45);
+    a *= pat;
   }
 
   if (a < 0.005) discard;
@@ -1014,7 +1025,8 @@ export function createVfx3D(gl) {
     const cameraCfg = opts.cameraCfg || CAMERA_3D;
     const muzzle3D = opts.muzzle3D;
     const reduced = Boolean(opts.reduced);
-    const scaleCount = reduced ? 0.35 : 1.0;
+    const pScale = clamp(finite(opts.particleScale) ?? 1.0, 0.3, 1.25);
+    const scaleCount = (reduced ? 0.35 : 1.0) * pScale;
 
     const maxEvents = Math.min(events.length, 90);
     for (let i = events.length - maxEvents; i < events.length; i += 1) {
@@ -1030,7 +1042,7 @@ export function createVfx3D(gl) {
           const dirX = Math.cos(aim);
           const dirZ = Math.sin(aim); // negative Z forward
           // Muzzle sparks
-          const sparkN = Math.max(2, Math.round(6 * scaleCount));
+          const sparkN = Math.max(1, Math.round(6 * scaleCount));
           for (let s = 0; s < sparkN; s += 1) {
             const sp = 140 + rand() * 220;
             spawnParticle(
@@ -1043,7 +1055,7 @@ export function createVfx3D(gl) {
             );
           }
           // Ejected spinning brass shell casing bouncing onto titanium deck!
-          if (!reduced) {
+          if (!reduced && rand() <= pScale) {
             spawnParticle(
               muzzle3D[0] + 6, muzzle3D[1] - 4, muzzle3D[2] + 8,
               48 + rand() * 44, 62 + rand() * 42, 18 + rand() * 24,
@@ -1069,21 +1081,29 @@ export function createVfx3D(gl) {
         emitBurst(
           SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2],
           rgb,
-          Math.max(2, Math.round((isCrit ? 9 : 4) * scaleCount)),
+          Math.max(1, Math.round((isCrit ? 9 : 4) * scaleCount)),
           isCrit ? 175 : 115,
           isCrit ? 6.5 : 4.2,
           isCrit ? 0.34 : 0.22,
           1, -260, 0
         );
         // Dark crimson bio-ichor spray
-        if (!reduced) {
+        if (!reduced && pScale >= 0.5) {
           emitBurst(
             SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2],
             [0.52, 0.04, 0.08],
-            isCrit ? 5 : 2,
+            Math.max(1, Math.round((isCrit ? 5 : 2) * pScale)),
             110, 5.5, 0.36, 0, -340, 1
           );
         }
+      } else if (type === 'xp_orb') {
+        // Subtle luminous cyan world-space release sparkle on slain zombie (HUD orb arcs up to XP bar!)
+        const ex = finite(ev.x);
+        const ey = finite(ev.y);
+        if (ex == null || ey == null || reduced) continue;
+        worldTo3DInto(SCRATCH_P0, ex, clamp(ey, cameraCfg.worldMinY, ARENA.fenceY), 16, cameraCfg);
+        const n = ev.isBoss ? 6 : ev.isElite ? 3 : 2;
+        emitBurst(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], [0.22, 1.35, 1.65], Math.max(1, Math.round(n * pScale)), 110, 5.2, 0.28, 0, 40, 0);
       } else if (type === 'kill' || type === 'enemy_kill') {
         const ex = finite(ev.x);
         const ey = finite(ev.y);
@@ -1094,7 +1114,7 @@ export function createVfx3D(gl) {
         emitBurst(
           SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2],
           rgb,
-          Math.max(4, Math.round((isBoss ? 48 : 12) * scaleCount)),
+          Math.max(3, Math.round((isBoss ? 48 : 12) * scaleCount)),
           isBoss ? 290 : 155,
           isBoss ? 11.0 : 6.2,
           isBoss ? 0.72 : 0.42,
@@ -1103,7 +1123,7 @@ export function createVfx3D(gl) {
         emitBurst(
           SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2],
           [0.44, 0.03, 0.06],
-          Math.max(3, Math.round((isBoss ? 22 : 6) * scaleCount)),
+          Math.max(2, Math.round((isBoss ? 22 : 6) * scaleCount)),
           140, isBoss ? 12 : 7, 0.48, 0, -360, 1
         );
         emitShockRing(SCRATCH_P0[0], 1.2, SCRATCH_P0[2], rgb, isBoss ? 24 : 10, isBoss ? 210 : 54, isBoss ? 0.55 : 0.28);
@@ -1120,7 +1140,7 @@ export function createVfx3D(gl) {
         emitBurst(
           SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2],
           rgb,
-          Math.max(6, Math.round((big ? 44 : 18) * scaleCount)),
+          Math.max(5, Math.round((big ? 44 : 18) * scaleCount)),
           big ? 310 : 190,
           big ? 11 : 7.5,
           big ? 0.68 : 0.45,
@@ -1128,7 +1148,7 @@ export function createVfx3D(gl) {
           isCryo ? -110 : -220, 0
         );
         if (!isCryo && !reduced) {
-          emitBurst(SCRATCH_P0[0], SCRATCH_P0[1] + 8, SCRATCH_P0[2], [0.18, 0.16, 0.18], big ? 14 : 6, 95, big ? 28 : 16, 0.82, 3, 45, 1);
+          emitBurst(SCRATCH_P0[0], SCRATCH_P0[1] + 8, SCRATCH_P0[2], [0.18, 0.16, 0.18], Math.max(2, Math.round((big ? 14 : 6) * pScale)), 95, big ? 28 : 16, 0.82, 3, 45, 1);
         }
         emitShockRing(SCRATCH_P0[0], 1.4, SCRATCH_P0[2], rgb, 16, big ? 220 : 120, big ? 0.52 : 0.34);
       } else if (type === 'cryo_shatter' || type === 'reaction') {
@@ -1136,19 +1156,19 @@ export function createVfx3D(gl) {
         const ey = clamp(finite(ev.y) ?? 260, cameraCfg.worldMinY, ARENA.fenceY);
         worldTo3DInto(SCRATCH_P0, ex, ey, 16, cameraCfg);
         const rgb = ev.reaction === 'catalyst' ? ELEM_RGB.lightning : ev.reaction === 'steam' ? [1.0, 0.65, 0.25] : ELEM_RGB.ice;
-        emitBurst(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], rgb, Math.max(5, Math.round(16 * scaleCount)), 210, 7.5, 0.48, 5, -180, 0);
+        emitBurst(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], rgb, Math.max(4, Math.round(16 * scaleCount)), 210, 7.5, 0.48, 5, -180, 0);
         emitShockRing(SCRATCH_P0[0], 1.4, SCRATCH_P0[2], rgb, 12, 110, 0.32);
       } else if (type === 'wall_hit' || type === 'fence_hit' || type === 'wall_immune') {
         const ex = finite(ev.x) ?? HERO_POS.x;
         worldTo3DInto(SCRATCH_P0, ex, ARENA.fenceY - 2, 14, cameraCfg);
         const blocked = type === 'wall_immune' || ev.blockedByImmunity || ev.blockedByShield;
         const rgb = blocked ? ELEM_RGB.ice : ELEM_RGB.crimson;
-        emitBurst(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], rgb, Math.max(4, Math.round(14 * scaleCount)), 165, 6.0, 0.38, 1, -220, 0);
+        emitBurst(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], rgb, Math.max(3, Math.round(14 * scaleCount)), 165, 6.0, 0.38, 1, -220, 0);
         emitShockRing(SCRATCH_P0[0], 1.5, SCRATCH_P0[2], rgb, 14, 96, 0.30);
       } else if (type === 'overdrive_start' || type === 'fence_surge' || type === 'evolution') {
         const p = deriveBattleCameraParams(cameraCfg);
         const rgb = type === 'evolution' ? ELEM_RGB.lightning : ELEM_RGB.overdrive;
-        emitBurst(0, p.deckElevationY + 18, p.deckHeroZ, rgb, Math.max(8, Math.round(32 * scaleCount)), 220, 8.5, 0.65, 0, 90, 0);
+        emitBurst(0, p.deckElevationY + 18, p.deckHeroZ, rgb, Math.max(6, Math.round(32 * scaleCount)), 220, 8.5, 0.65, 0, 90, 0);
         emitShockRing(0, 1.5, -10, rgb, 28, 340, 0.56);
       }
     }
@@ -1158,11 +1178,12 @@ export function createVfx3D(gl) {
     if (disposed) return;
     const step = clamp(Number.isFinite(dt) ? dt : 1 / 60, 0, 0.06);
     const reduced = Boolean(opts.reduced);
+    const pScale = clamp(finite(opts.particleScale) ?? 1.0, 0.3, 1.25);
     const lighting = opts.lighting || getBiomeLighting(state || 1, Boolean(opts.hasBoss));
     const weather = lighting.weather || 'rain';
     const p = cam?.params || deriveBattleCameraParams(CAMERA_3D);
 
-    // 1. Ambient Biome Weather Particles (angled neon rain + puddle splash rings, embers, snow, spores)
+    // 1. Ambient Biome Weather Particles (dynamic-quality scaled!)
     if (!reduced && step > 0) {
       const neonP = hexToLinearRgb(lighting.neonPrimary, [0.12, 0.88, 1.0]);
       const neonS = hexToLinearRgb(lighting.neonSecondary, [1.0, 0.16, 0.42]);
@@ -1170,7 +1191,7 @@ export function createVfx3D(gl) {
 
       if (weather === 'rain' || weather === 'storm') {
         const isStorm = weather === 'storm';
-        const rate = isStorm ? 360 : 220;
+        const rate = (isStorm ? 360 : 220) * pScale;
         weatherAccum += rate * step;
         const nSpawn = Math.min(28, Math.floor(weatherAccum));
         weatherAccum -= nSpawn;
@@ -1201,7 +1222,7 @@ export function createVfx3D(gl) {
           }
         }
       } else if (weather === 'embers') {
-        weatherAccum += 120 * step;
+        weatherAccum += 120 * pScale * step;
         const nSpawn = Math.min(14, Math.floor(weatherAccum));
         weatherAccum -= nSpawn;
         for (let i = 0; i < nSpawn; i += 1) {
@@ -1216,7 +1237,7 @@ export function createVfx3D(gl) {
           );
         }
       } else if (weather === 'snow') {
-        weatherAccum += 140 * step;
+        weatherAccum += 140 * pScale * step;
         const nSpawn = Math.min(16, Math.floor(weatherAccum));
         weatherAccum -= nSpawn;
         for (let i = 0; i < nSpawn; i += 1) {
@@ -1232,7 +1253,7 @@ export function createVfx3D(gl) {
         }
       } else {
         // Neon mist / spores / aurora motes
-        weatherAccum += 90 * step;
+        weatherAccum += 90 * pScale * step;
         const nSpawn = Math.min(12, Math.floor(weatherAccum));
         weatherAccum -= nSpawn;
         for (let i = 0; i < nSpawn; i += 1) {
@@ -1249,14 +1270,15 @@ export function createVfx3D(gl) {
         }
       }
 
-      // Continuous rising sparks/embers from active fire hazards & cyclones
+      // Continuous rising sparks/embers from active fire hazards, cryo storms, armored vehicles & drones
       const hazards = Array.isArray(state?.hazards) ? state.hazards : [];
       for (let i = 0; i < hazards.length; i += 1) {
         const h = hazards[i];
         if (!h) continue;
         const k = String(h.kind || '');
         if (k === 'wall_fire_moat') {
-          for (let e = 0; e < 3; e += 1) {
+          const nEmber = Math.max(1, Math.round(3 * pScale));
+          for (let e = 0; e < nEmber; e += 1) {
             spawnParticle(
               (rand() - 0.5) * 340, 6 + rand() * 12, -8 + (rand() - 0.5) * 14,
               (rand() - 0.5) * 32, 75 + rand() * 95, (rand() - 0.5) * 26,
@@ -1265,7 +1287,7 @@ export function createVfx3D(gl) {
             );
           }
         } else if (k === 'fuel_fire' || k === 'thermo_fire') {
-          if (rand() < 0.7) {
+          if (rand() < 0.7 * pScale) {
             const rad = finite(h.radius) ?? 50;
             worldTo3DInto(SCRATCH_P0, (finite(h.x) ?? 180) + (rand() - 0.5) * rad * 1.3, clamp((finite(h.y) ?? 300) + (rand() - 0.5) * rad, 0, ARENA.fenceY), 4, CAMERA_3D);
             spawnParticle(
@@ -1276,7 +1298,7 @@ export function createVfx3D(gl) {
             );
           }
         } else if (k === 'ice_storm') {
-          if (rand() < 0.6) {
+          if (rand() < 0.6 * pScale) {
             const rad = finite(h.radius) ?? 58;
             worldTo3DInto(SCRATCH_P0, (finite(h.x) ?? 180) + (rand() - 0.5) * rad * 1.4, clamp((finite(h.y) ?? 260) + (rand() - 0.5) * rad, 0, ARENA.fenceY), 4 + rand() * 30, CAMERA_3D);
             spawnParticle(
@@ -1286,12 +1308,70 @@ export function createVfx3D(gl) {
               6.5, 1.8, 0.55, 5, -18, 0.8, 1.0, 0, 0
             );
           }
+        } else if (k === 'armored_car' || k === 'heavy_tank' || k === 'scorched_train') {
+          // Crisp wheel/plow & exhaust sparks trailing behind charging armored vehicle!
+          if (rand() < 0.85 * pScale) {
+            const hx = finite(h.x) ?? 180;
+            const hy = clamp(finite(h.y) ?? 320, CAMERA_3D.worldMinY, ARENA.fenceY);
+            const wheelSide = rand() < 0.5 ? -1 : 1;
+            const hw = clamp((finite(h.width) ?? 46) * 0.42, 16, 44);
+            worldTo3DInto(SCRATCH_P0, hx, hy, 4, CAMERA_3D);
+            const isTrain = k === 'scorched_train';
+            spawnParticle(
+              SCRATCH_P0[0] + wheelSide * hw, 3 + rand() * 6, SCRATCH_P0[2] + 18 + rand() * 14,
+              wheelSide * (30 + rand() * 55), 32 + rand() * 68, 95 + rand() * 120,
+              isTrain ? 1.8 : 1.55, isTrain ? 0.52 : 0.92, isTrain ? 0.12 : 0.28, 0.92,
+              4.8, 1.2, 0.24 + rand() * 0.16, 1, -280, 1.6, 2.4, 0, 1
+            );
+            // Dark diesel/exhaust smoke puff behind vehicle
+            if (rand() < 0.35) {
+              spawnParticle(
+                SCRATCH_P0[0] + wheelSide * hw * 0.5, 18, SCRATCH_P0[2] + 28,
+                (rand() - 0.5) * 20, 42 + rand() * 28, 35,
+                isTrain ? 0.42 : 0.22, isTrain ? 0.22 : 0.24, 0.26, 0.34,
+                9, 24, 0.48, 3, 25, 1.8, 1.0, 1, 0
+              );
+            }
+          }
+        } else if (k === 'repair_drone') {
+          // Rising emerald nanite weld sparks below repair drone
+          if (rand() < 0.55 * pScale) {
+            worldTo3DInto(SCRATCH_P0, finite(h.x) ?? 180, clamp(finite(h.y) ?? 240, 0, ARENA.fenceY), 4, CAMERA_3D);
+            spawnParticle(
+              SCRATCH_P0[0] + (rand() - 0.5) * 18, 4 + rand() * 14, SCRATCH_P0[2] + (rand() - 0.5) * 16,
+              (rand() - 0.5) * 24, 48 + rand() * 44, (rand() - 0.5) * 20,
+              0.32, 1.65, 0.85, 0.85,
+              4.2, 1.0, 0.36, 0, 18, 1.2, 1.0, 0, 0
+            );
+          }
+        }
+      }
+
+      // Progressive Damaged Rampart Wall Sparks (< 70% / < 40% / < 20% Wall HP!)
+      const fence = state?.fence;
+      if (fence && Number.isFinite(fence.hp) && Number.isFinite(fence.maxHp) && fence.maxHp > 0) {
+        const hpRatio = clamp(fence.hp / fence.maxHp, 0, 1);
+        if (hpRatio < 0.70) {
+          const sparkChance = (hpRatio < 0.20 ? 0.58 : hpRatio < 0.40 ? 0.30 : 0.14) * pScale;
+          if (rand() < sparkChance) {
+            const sx = (rand() - 0.5) * 320;
+            const sy = 10 + rand() * 24;
+            const sz = 16 + (sy / 34) * (p.parapetFrontZ - 14);
+            const isElec = rand() < 0.42;
+            spawnParticle(
+              sx, sy, sz,
+              (rand() - 0.5) * 85, 45 + rand() * 95, -45 - rand() * 65,
+              isElec ? 0.42 : 1.85, isElec ? 1.45 : 0.72, isElec ? 1.95 : 0.16, 0.94,
+              4.6, 1.0, 0.28 + rand() * 0.22, 1, -300, 1.2, 2.4, 0, 1
+            );
+          }
         }
       }
 
       // Overdrive rising energy sparks around Hero deck
       if ((state?.overdrive?.activeTimer || 0) > 0) {
-        for (let e = 0; e < 2; e += 1) {
+        const nOd = Math.max(1, Math.round(2 * pScale));
+        for (let e = 0; e < nOd; e += 1) {
           const ang = rand() * Math.PI * 2;
           const c = (e & 1) === 0 ? ELEM_RGB.overdrive : ELEM_RGB.lightning;
           spawnParticle(
@@ -1510,33 +1590,38 @@ export function createVfx3D(gl) {
           0.32, 0.92, 1.48, 0.76 * fade, 1
         );
       } else if (k === 'frag_mine') {
-        worldTo3DInto(SCRATCH_P0, hx, hy, 1.5, cameraCfg);
-        const pulse = 0.65 + 0.35 * Math.sin(time * 12 + i);
-        pushGroundDisc(SCRATCH_P0[0], 1.5, SCRATCH_P0[2], rad * 0.65, rad * 1.1, 1.28, 0.22, 0.12, 0.62 * pulse, 4);
+        // RAZOR-THIN tactical laser trip-ring ONLY (zero opaque red blob — PBR steel mine renders in actors3d!)
+        worldTo3DInto(SCRATCH_P0, hx, hy, 1.0, cameraCfg);
+        const pulse = 0.72 + 0.28 * Math.sin(time * 7.5 + i);
+        pushGroundDisc(SCRATCH_P0[0], 1.05, SCRATCH_P0[2], rad * 0.84, rad * 1.45, 1.38, 0.16, 0.18, 0.54 * pulse, 7);
       } else if (k === 'airstrike_marker') {
         worldTo3DInto(SCRATCH_P0, hx, hy, 1.5, cameraCfg);
         const isNuke = h.evolved === true || h.tacticalNuke === true;
         pushGroundDisc(SCRATCH_P0[0], 1.6, SCRATCH_P0[2], rad * 1.15, rad * 2.2, isNuke ? 1.48 : 1.28, isNuke ? 0.42 : 0.14, 0.16, 0.78, 4);
       } else if (k === 'armored_car' || k === 'heavy_tank' || k === 'scorched_train') {
+        // Crisp twin volumetric headlight beams sweeping wet asphalt ahead (PBR armor chassis renders in actors3d!)
         worldTo3DInto(SCRATCH_P0, hx, hy, 6, cameraCfg);
-        const hw = clamp((finite(h.width) ?? 46) * 0.65, 22, 74);
-        const hl = k === 'scorched_train' ? 120 : 68;
-        const c = k === 'scorched_train' ? [1.35, 0.36, 0.06] : [0.24, 0.92, 1.32];
-        // Soft radial ramming plow glow + twin volumetric headlight beams (ZERO rectangular boxes!)
-        pushGroundDisc(SCRATCH_P0[0], 2.0, SCRATCH_P0[2], hw * 1.25, hl * 1.15, c[0], c[1], c[2], 0.62, k === 'scorched_train' ? 2 : 6);
-        pushBeamRibbon(SCRATCH_P0[0] - hw * 0.45, 10, SCRATCH_P0[2] - hl * 0.3, SCRATCH_P0[0] - hw * 0.65, 3, SCRATCH_P0[2] - hl * 1.6, 12, cam.eye, c[0], c[1], c[2], 0.55, 0);
-        pushBeamRibbon(SCRATCH_P0[0] + hw * 0.45, 10, SCRATCH_P0[2] - hl * 0.3, SCRATCH_P0[0] + hw * 0.65, 3, SCRATCH_P0[2] - hl * 1.6, 12, cam.eye, c[0], c[1], c[2], 0.55, 0);
+        const hw = clamp((finite(h.width) ?? 46) * 0.52, 18, 62);
+        const hl = k === 'scorched_train' ? 110 : 66;
+        const headCol = k === 'scorched_train' ? [1.45, 0.58, 0.14] : [0.76, 1.28, 1.55];
+        pushBeamRibbon(SCRATCH_P0[0] - hw * 0.48, 11, SCRATCH_P0[2] - hl * 0.45, SCRATCH_P0[0] - hw * 0.85, 2.2, SCRATCH_P0[2] - hl * 2.0, 14, cam.eye, headCol[0], headCol[1], headCol[2], 0.46, 0);
+        pushBeamRibbon(SCRATCH_P0[0] + hw * 0.48, 11, SCRATCH_P0[2] - hl * 0.45, SCRATCH_P0[0] + hw * 0.85, 2.2, SCRATCH_P0[2] - hl * 2.0, 14, cam.eye, headCol[0], headCol[1], headCol[2], 0.46, 0);
+        if (k === 'scorched_train') {
+          // Subtle molten rail-blaze wake BEHIND the locomotive
+          pushGroundDisc(SCRATCH_P0[0], 1.4, SCRATCH_P0[2] + 34, hw * 0.85, 44, 1.38, 0.34, 0.06, 0.56, 2);
+        }
       }
     }
 
-    // Legacy arsenal sweepers
+    // Legacy arsenal sweepers: twin headlight beams ONLY (PBR armored_car renders in actors3d!)
     const sweepers = Array.isArray(state.arsenal?.sweepers) ? state.arsenal.sweepers : [];
     for (let i = 0; i < sweepers.length; i += 1) {
       const sw = sweepers[i];
       if (!sw || !Number.isFinite(sw.x) || !Number.isFinite(sw.y)) continue;
       worldTo3DInto(SCRATCH_P0, sw.x, clamp(sw.y, cameraCfg.worldMinY, ARENA.fenceY), 4, cameraCfg);
-      const hw = (sw.halfWidth || 34) * 1.05;
-      pushGroundDisc(SCRATCH_P0[0], 2.0, SCRATCH_P0[2] - 24, hw * 1.15, 76, 0.30, 0.96, 1.38, 0.64, 6);
+      const hw = (sw.halfWidth || 34) * 0.65;
+      pushBeamRibbon(SCRATCH_P0[0] - hw * 0.5, 10, SCRATCH_P0[2] - 26, SCRATCH_P0[0] - hw * 0.85, 2, SCRATCH_P0[2] - 120, 13, cam.eye, 0.72, 1.25, 1.55, 0.44, 0);
+      pushBeamRibbon(SCRATCH_P0[0] + hw * 0.5, 10, SCRATCH_P0[2] - 26, SCRATCH_P0[0] + hw * 0.85, 2, SCRATCH_P0[2] - 120, 13, cam.eye, 0.72, 1.25, 1.55, 0.44, 0);
     }
 
     // 3. Manual Aim 3D Holographic Ground Lock-On Reticle
@@ -1579,18 +1664,20 @@ export function createVfx3D(gl) {
 
   /**
    * Pass 2 (AFTER Actors & Rampart): GPU-Instanced 3D Bullets, Volumetric Orbital Beams,
-   * Jagged 3D Lightning Ribbons, Swirling Cyclones, Drones, Aegis Wall Shield Dome,
-   * Descending Manual Aim Optical Laser Sight, and ALL 3,200+ GPU Particles!
+   * Jagged 3D Lightning Ribbons, Swirling Cyclones, Drone Targeting Lasers, Aegis Shield Dome,
+   * Descending Manual Aim Optical Laser Sight, and ALL GPU Particles!
    */
   function renderVolumetricVfx(cam, state, time, opts = {}) {
     if (disposed || !cam) return 0;
     const cameraCfg = opts.cameraCfg || CAMERA_3D;
     const muzzle3D = opts.muzzle3D;
+    const reduced = Boolean(opts.reduced);
     const overdriveActive = Boolean((state?.overdrive?.activeTimer || 0) > 0);
     let draws = 0;
 
     // ------------------------------------------------------------------
     // A. GPU-INSTANCED 3D VOLUMETRIC BULLETS & ELEMENTAL TRACER BOLTS
+    //    (PBR warheads render in actors3d; here they get ONLY a sleek trailing wake!)
     // ------------------------------------------------------------------
     const enemies = Array.isArray(state?.enemies) ? state.enemies : [];
     const enemiesById = Object.create(null);
@@ -1633,16 +1720,24 @@ export function createVfx3D(gl) {
       const isBlade = k === 'air_blade';
       const isIce = k === 'dry_ice' || k === 'dry_ice_shard' || k === 'glacier';
       const isMissile = k === 'thermobaric' || k === 'interceptor_missile';
+      const isPbrOrdnance = !isEnemyProjectile(pr) && (isMissile || isIce || isBlade);
       const vScale = clamp(finite(pr.visualScale) ?? 1, 0.7, 2.0);
 
-      const trailLen = (isBlade ? 32 : isMissile ? 56 : isIce ? 42 : isCrit ? 52 : overdriveActive ? 50 : 38) * vScale;
-      const thick = (isBlade ? 14 : isMissile ? 6.8 : isCrit ? 5.5 : 4.2) * vScale;
-      const boost = isCrit ? 1.45 : overdriveActive ? 1.35 : 1.18;
+      // For PBR warheads/spears/blades, offset thruster wake BEHIND the sprite so the sharp 256px sprite stays 100% crisp!
+      const backShift = isPbrOrdnance ? (isMissile ? 12 : isBlade ? 8 : 10) * vScale : 0;
+      const trailLen = isPbrOrdnance
+        ? (isMissile ? 40 : isBlade ? 24 : 30) * vScale
+        : (isCrit ? 52 : overdriveActive ? 50 : 38) * vScale;
+      const thick = isPbrOrdnance
+        ? (isMissile ? 3.4 : isBlade ? 4.4 : 2.6) * vScale
+        : (isCrit ? 5.5 : 4.2) * vScale;
+      const boost = isPbrOrdnance ? 0.95 : (isCrit ? 1.45 : overdriveActive ? 1.35 : 1.18);
+      const alpha = isPbrOrdnance ? (isMissile ? 0.62 : 0.44) : 0.88;
 
       const o = bulletCount * BULLET_STRIDE_FLOATS;
-      bInstData[o] = SCRATCH_P0[0];
-      bInstData[o + 1] = SCRATCH_P0[1];
-      bInstData[o + 2] = SCRATCH_P0[2];
+      bInstData[o] = SCRATCH_P0[0] - dx * backShift;
+      bInstData[o + 1] = SCRATCH_P0[1] - dy * backShift;
+      bInstData[o + 2] = SCRATCH_P0[2] - dz * backShift;
       bInstData[o + 3] = trailLen;
 
       bInstData[o + 4] = dx;
@@ -1653,12 +1748,12 @@ export function createVfx3D(gl) {
       bInstData[o + 8] = rgb[0] * boost;
       bInstData[o + 9] = rgb[1] * boost;
       bInstData[o + 10] = rgb[2] * boost;
-      bInstData[o + 11] = 0.88;
+      bInstData[o + 11] = alpha;
 
       bInstData[o + 12] = Math.min(1.65, rgb[0] * 0.55 + 0.95);
       bInstData[o + 13] = Math.min(1.65, rgb[1] * 0.55 + 0.92);
       bInstData[o + 14] = Math.min(1.65, rgb[2] * 0.55 + 0.88);
-      bInstData[o + 15] = isBlade ? 2.0 : isIce ? 1.0 : isMissile ? 3.0 : 0.0;
+      bInstData[o + 15] = isBlade ? 0.0 : isIce ? 1.0 : isMissile ? 3.0 : 0.0;
 
       bulletCount += 1;
     }
@@ -1684,7 +1779,7 @@ export function createVfx3D(gl) {
     }
 
     // ------------------------------------------------------------------
-    // B. 3D VOLUMETRIC BEAMS, LIGHTNING, CYCLONES, DRONES, SHIELD & LASER
+    // B. 3D VOLUMETRIC BEAMS, LIGHTNING, CYCLONES, DRONE LASERS, SHIELD & LASER
     // ------------------------------------------------------------------
     resetQuads();
 
@@ -1703,7 +1798,7 @@ export function createVfx3D(gl) {
       );
     }
 
-    // 2. Overhead Hazards (`high_energy_ray`, `high_energy_wave`, `guided_laser`, `cyclone`, `airstrike_blast`, `drone`)
+    // 2. Overhead Hazards (`high_energy_ray`, `high_energy_wave`, `guided_laser`, `cyclone`, `airstrike_blast`, `drone` laser)
     const hazards = Array.isArray(state?.hazards) ? state.hazards : [];
     for (let i = 0; i < hazards.length; i += 1) {
       const h = hazards[i];
@@ -1748,10 +1843,23 @@ export function createVfx3D(gl) {
         pushBeamRibbon(SCRATCH_P0[0], 0, SCRATCH_P0[2], SCRATCH_P0[0], r * 1.75, SCRATCH_P0[2], r * 0.68, cam.eye, 1.48, 0.42, 0.08, 0.72 * fade, 6);
         pushGroundDisc(SCRATCH_P0[0], 2.5, SCRATCH_P0[2], r * 1.18, r * 1.95, 1.48, 0.38, 0.07, 0.74 * fade, 2);
       } else if (k === 'drone' || k === 'repair_drone') {
-        worldTo3DInto(SCRATCH_P0, hx, hy, 54 + Math.sin(time * 6 + i) * 5, cameraCfg);
-        const c = k === 'repair_drone' ? [0.22, 1.30, 0.64] : [0.22, 1.18, 1.55];
-        pushGroundDisc(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 16, 22, c[0], c[1], c[2], 0.80, 4);
-        pushBeamRibbon(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], SCRATCH_P0[0], 2, SCRATCH_P0[2], 12, cam.eye, c[0], c[1], c[2], 0.26, 0);
+        // Crisp downward optical targeting laser / emerald nanite repair beam ONLY (256px PBR drone renders in actors3d!)
+        const isRepair = k === 'repair_drone';
+        const isFlame = !isRepair && (h.flameDrone === true || h.evolved === true);
+        const bob = reduced ? 0 : Math.sin(time * 6.5 + i * 2.1) * 3.2;
+        const hoverWz = (isRepair ? 36 : 41) + bob;
+        worldTo3DInto(SCRATCH_P0, hx, hy, hoverWz, cameraCfg);
+        const sweepX = reduced ? 0 : Math.sin(time * 2.4 + i * 1.9) * 14;
+        const sweepZ = reduced ? 0 : Math.cos(time * 1.9 + i * 1.3) * 14;
+        const c = isRepair ? [0.24, 1.42, 0.72] : isFlame ? [1.45, 0.46, 0.12] : [0.22, 1.24, 1.62];
+        const beamW = isRepair ? 3.8 : 2.1;
+        pushBeamRibbon(
+          SCRATCH_P0[0], SCRATCH_P0[1] - 4, SCRATCH_P0[2],
+          SCRATCH_P0[0] + sweepX, 1.4, SCRATCH_P0[2] + sweepZ,
+          beamW, cam.eye, c[0], c[1], c[2], isRepair ? 0.56 : 0.62, 0
+        );
+        // Tight crisp razor scanner ring on the wet asphalt beneath beam
+        pushGroundDisc(SCRATCH_P0[0] + sweepX, 1.3, SCRATCH_P0[2] + sweepZ, 12, 18, c[0], c[1], c[2], 0.46, 7);
       }
     }
 

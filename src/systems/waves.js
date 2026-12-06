@@ -9,7 +9,7 @@
  * - Tracks `state.wave` object cleanly and notifies wave-clear healing (`waveHealPct` + `repair_drone`).
  */
 import { ARENA, DIFFICULTIES, WAVES_PER_STAGE, clamp, emit, random } from '../shared.js';
-import { ENEMIES } from '../data/enemies.js';
+import { ENEMIES, getEnemyResists, getEnemyWeaknesses } from '../data/enemies.js';
 import { getStagePhases, getStageSpec, stageNumber } from '../data/expeditions.js';
 import { spawnEnemy, spawnScaledMinion } from './movement.js';
 
@@ -80,6 +80,33 @@ function ensureWaveState(state) {
 function resolveStageNum(state) {
   const n = stageNumber(state?.stageNumber ?? state?.stageNum ?? state?.stageId ?? state?.expedition);
   return n > 0 ? n : 1;
+}
+
+function buildBossMetadata(bossKind, coords = null) {
+  const kind = typeof bossKind === 'string' && bossKind ? bossKind : null;
+  const def = kind && ENEMIES[kind] ? ENEMIES[kind] : null;
+  const weaknesses = def
+    ? getEnemyWeaknesses(def).map((w) => w.type)
+    : [];
+  const resistTags = def ? getEnemyResists(def) : [];
+  const resists = resistTags
+    .filter((r) => typeof r.type === 'string' && r.type)
+    .map((r) => r.type);
+  const immunities = resistTags
+    .filter((r) => r.kind === 'immune' && typeof r.type === 'string')
+    .map((r) => r.type);
+  return {
+    bossId: kind,
+    bossKind: kind,
+    bossName: def?.name ? { en: def.name.en, zh: def.name.zh } : null,
+    tier: def?.bossTier || null,
+    weaknesses,
+    resists,
+    immunities,
+    resistTags,
+    x: Number.isFinite(coords?.x) ? coords.x : ARENA.heroX,
+    y: Number.isFinite(coords?.y) ? coords.y : 64,
+  };
 }
 
 function resolveSquadSize(waveNum, stageNum, count, isSurgeWave) {
@@ -308,7 +335,10 @@ export function updateWaves(state, dt = 0) {
     // Emit boss warning shortly before Wave 20 Boss
     if (nextPhase.isBossWave && !sys.bossWarned && nextAt - state.time <= BOSS_WARNING_LEAD) {
       sys.bossWarned = true;
-      emit(state, 'boss_warning', { bossId: spec?.boss || null, wave: nextPhase.wave });
+      emit(state, 'boss_warning', {
+        ...buildBossMetadata(spec?.boss || null, { x: ARENA.heroX, y: 64 }),
+        wave: nextPhase.wave,
+      });
     }
 
     const lateHordeWave = director.nextWave >= 8;
@@ -348,7 +378,10 @@ export function updateWaves(state, dt = 0) {
 
     if (phase.isBossWave && !sys.bossWarned) {
       sys.bossWarned = true;
-      emit(state, 'boss_warning', { bossId: spec?.boss || null, wave: phase.wave });
+      emit(state, 'boss_warning', {
+        ...buildBossMetadata(spec?.boss || null, { x: ARENA.heroX, y: 64 }),
+        wave: phase.wave,
+      });
     }
 
     const isSurgeWave = Boolean(phase.isSurgeWave || phase.wave === 10 || phase.wave === 15 || phase.wave === 18);
@@ -411,10 +444,9 @@ export function updateWaves(state, dt = 0) {
       if (spawned.isBoss) {
         state.wave.bossSpawned = true;
         emit(state, 'boss_spawn', {
-          bossId: spawned.kind,
+          ...buildBossMetadata(spawned.kind, { x: spawned.x, y: spawned.y }),
           kind: spawned.kind,
-          x: spawned.x,
-          y: spawned.y,
+          wave: item.waveNum || state.wave?.current || WAVES_PER_STAGE,
         });
       }
     }

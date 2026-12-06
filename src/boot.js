@@ -1,4 +1,4 @@
-import {ARENA, DIFFICULTIES, GEAR_SLOTS, SKILL_IDS, clone} from './shared.js';
+import {ARENA, DIFFICULTIES, GEAR_SLOTS, MAX_ACTIVE_SKILLS, SKILL_IDS, clone} from './shared.js';
 import {createDefaultProfile, createRunState} from './state.js';
 import {
   highestUnlockedStageId,
@@ -7,6 +7,7 @@ import {
   stageIdFor,
   stageNumber,
 } from './data/expeditions.js';
+import {SKILLS} from './data/skills.js';
 import * as engine from './engine.js';
 import * as combat from './systems/combat.js';
 import * as drafts from './systems/drafts.js';
@@ -17,14 +18,255 @@ import * as waves from './systems/waves.js';
 import * as shellMod from './ui/shell.js';
 import * as build from './ui/build-panel.js';
 import * as meta from './ui/meta-panel.js';
+import {catalogIcon} from './ui/icons.js';
 import * as audioMod from './audio.js';
 import * as rendererMod from './render/renderer.js';
 import {createWebGL2BattleRenderer} from './render/gl/index.js';
 import * as account from './account.js';
 import * as cloudSync from './cloud-sync.js';
+import {flyIconToTarget, readCssPalette, triggerHaptic} from './motion.js';
+import {getFeedback} from './feedback-table.js';
 
 const SCREENS = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
 const PERMITTED_SPEEDS = [1, 1.5, 2, 3, 10];
+const TERMINAL_CHOREO_MS = 1050;
+const INSPECTOR_LIVE_THROTTLE_MS = 100;
+const TAB_ORDER = Object.freeze(['menu', 'armory', 'skills', 'bastion', 'codex']);
+const TAB_ALIASES = Object.freeze({
+  lobby: 'menu',
+  fortress: 'bastion',
+  settings: 'codex',
+  howto: 'codex',
+  results: 'menu',
+});
+
+let viewTransitionSeq = 0;
+
+/**
+ * Computes the directional View Transition token (`'slide-left' | 'slide-right' | 'enter-battle' | 'exit-battle'`)
+ * from screen/tab order (`['lobby'/'menu', 'armory', 'skills', 'fortress'/'bastion', 'codex']`).
+ */
+export function resolveViewTransitionDirection(fromScreen, toScreen) {
+  if (!fromScreen || !toScreen || fromScreen === toScreen) return '';
+  if (toScreen === 'battle') return 'enter-battle';
+  if (fromScreen === 'battle') return 'exit-battle';
+  const fromTab = TAB_ALIASES[fromScreen] || fromScreen;
+  const toTab = TAB_ALIASES[toScreen] || toScreen;
+  const fromIdx = TAB_ORDER.indexOf(fromTab);
+  const toIdx = TAB_ORDER.indexOf(toTab);
+  if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
+    return toIdx > fromIdx ? 'slide-left' : 'slide-right';
+  }
+  if (toScreen === toTab && fromScreen !== fromTab) return 'slide-right';
+  return 'slide-left';
+}
+
+/**
+ * Wraps a DOM screen/tab update in `document.startViewTransition` when supported and not reducedMotion.
+ * Sets `document.documentElement.dataset.vt = vtDirection` and cleans it up on `vt.finished.finally(...)`.
+ * Gracefully runs `updateFn()` synchronously in Safari, older browsers, headless Node tests, and reducedMotion.
+ */
+export function runViewTransition(vtDirection, updateFn, options = {}) {
+  if (typeof updateFn !== 'function') return null;
+  const doc = options.doc !== undefined ? options.doc : (typeof document !== 'undefined' ? document : null);
+  const reduced = Boolean(options.reducedMotion);
+  const rootEl = doc?.documentElement || null;
+  const canTransition = Boolean(
+    vtDirection
+    && !reduced
+    && doc
+    && !doc.hidden
+    && typeof doc.startViewTransition === 'function'
+    && rootEl
+  );
+
+  if (!canTransition) {
+    updateFn();
+    return null;
+  }
+
+  const dir = String(vtDirection);
+  const token = ++viewTransitionSeq;
+  if (rootEl.dataset) rootEl.dataset.vt = dir;
+  else rootEl.setAttribute?.('data-vt', dir);
+
+  const clearVt = () => {
+    if (token !== viewTransitionSeq) return;
+    try {
+      if (rootEl.dataset) delete rootEl.dataset.vt;
+      else rootEl.removeAttribute?.('data-vt');
+    } catch { /* ignore */ }
+  };
+
+  let ran = false;
+  const runOnce = () => {
+    if (ran) return;
+    ran = true;
+    updateFn();
+  };
+
+  let vt = null;
+  try {
+    vt = doc.startViewTransition(() => runOnce());
+  } catch {
+    clearVt();
+    runOnce();
+    return null;
+  }
+
+  if (vt && vt.finished && typeof vt.finished.finally === 'function') {
+    vt.finished.finally(clearVt).catch(() => {});
+  } else if (vt && vt.finished && typeof vt.finished.then === 'function') {
+    vt.finished.then(clearVt, clearVt);
+  } else {
+    clearVt();
+  }
+  if (vt && vt.ready && typeof vt.ready.catch === 'function') {
+    vt.ready.catch(() => {});
+  }
+  if (vt && vt.updateCallbackDone && typeof vt.updateCallbackDone.catch === 'function') {
+    vt.updateCallbackDone.catch(() => {});
+  }
+  return vt;
+}
+
+/**
+ * Manages the skippable ~1050ms Victory / Defeat terminal choreography window so the renderer
+ * plays its 0.3s hitstop -> 0.25x visual slow-mo & Victory/Wall Breached banner before entering `results`.
+ * Immediately transitions synchronously with zero hanging timers under `reducedMotion`, `abandon`, or headless Node.
+ */
+export function createTerminalChoreography({
+  durationMs = TERMINAL_CHOREO_MS,
+  doc = null,
+  schedule = globalThis.setTimeout,
+  cancelSchedule = globalThis.clearTimeout,
+} = {}) {
+  let pending = false;
+  let activeRunId = null;
+  let activePhase = '';
+  let timer = null;
+  let skipHandler = null;
+  let finishCallback = null;
+  let swallowHandler = null;
+  let swallowTimer = null;
+
+  const detachSwallow = () => {
+    if (swallowTimer != null) {
+      try { cancelSchedule(swallowTimer); } catch { /* ignore */ }
+      swallowTimer = null;
+    }
+    if (swallowHandler && doc && typeof doc.removeEventListener === 'function') {
+      try { doc.removeEventListener('click', swallowHandler, true); } catch { /* ignore */ }
+    }
+    swallowHandler = null;
+  };
+
+  const detachListeners = () => {
+    if (!skipHandler || !doc || typeof doc.removeEventListener !== 'function') {
+      skipHandler = null;
+      return;
+    }
+    try { doc.removeEventListener('pointerdown', skipHandler, true); } catch { /* ignore */ }
+    try { doc.removeEventListener('click', skipHandler, true); } catch { /* ignore */ }
+    try { doc.removeEventListener('keydown', skipHandler, true); } catch { /* ignore */ }
+    skipHandler = null;
+  };
+
+  const clearTimer = () => {
+    if (timer != null) {
+      try { cancelSchedule(timer); } catch { /* ignore */ }
+      timer = null;
+    }
+  };
+
+  const armTrailingClickGuard = () => {
+    detachSwallow();
+    if (!doc || typeof doc.addEventListener !== 'function' || typeof schedule !== 'function') return;
+    swallowHandler = (ev) => {
+      ev?.preventDefault?.();
+      ev?.stopPropagation?.();
+      detachSwallow();
+    };
+    try { doc.addEventListener('click', swallowHandler, true); } catch { swallowHandler = null; return; }
+    swallowTimer = schedule(() => detachSwallow(), 240);
+    if (swallowTimer && typeof swallowTimer.unref === 'function') swallowTimer.unref();
+  };
+
+  const finish = (skipped) => {
+    if (!pending) return false;
+    const cb = finishCallback;
+    clearTimer();
+    detachListeners();
+    pending = false;
+    activeRunId = null;
+    activePhase = '';
+    finishCallback = null;
+    if (typeof cb === 'function') cb({skipped: Boolean(skipped), immediate: false});
+    return true;
+  };
+
+  const cancel = () => {
+    clearTimer();
+    detachListeners();
+    detachSwallow();
+    pending = false;
+    activeRunId = null;
+    activePhase = '';
+    finishCallback = null;
+  };
+
+  const start = ({runId, phase, reducedMotion = false, onTrigger, onComplete} = {}) => {
+    const keyRun = runId ?? '';
+    const keyPhase = phase || '';
+    if (pending && activeRunId === keyRun && activePhase === keyPhase) {
+      return {started: false, pending: true, immediate: false};
+    }
+    cancel();
+    if (typeof onTrigger === 'function') onTrigger();
+
+    const interactive = Boolean(
+      !reducedMotion
+      && (keyPhase === 'victory' || keyPhase === 'defeat')
+      && doc
+      && typeof doc.addEventListener === 'function'
+      && typeof schedule === 'function'
+      && durationMs > 0
+    );
+
+    if (!interactive) {
+      if (typeof onComplete === 'function') onComplete({skipped: false, immediate: true});
+      return {started: true, pending: false, immediate: true};
+    }
+
+    pending = true;
+    activeRunId = keyRun;
+    activePhase = keyPhase;
+    finishCallback = typeof onComplete === 'function' ? onComplete : null;
+
+    skipHandler = (ev) => {
+      if (!pending) return;
+      if (ev?.type === 'pointerdown') {
+        armTrailingClickGuard();
+      }
+      ev?.stopPropagation?.();
+      finish(true);
+    };
+    try { doc.addEventListener('pointerdown', skipHandler, true); } catch { /* ignore */ }
+    try { doc.addEventListener('click', skipHandler, true); } catch { /* ignore */ }
+    try { doc.addEventListener('keydown', skipHandler, true); } catch { /* ignore */ }
+
+    timer = schedule(() => finish(false), durationMs);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+    return {started: true, pending: true, immediate: false};
+  };
+
+  return {
+    start,
+    skip: () => finish(true),
+    cancel,
+    isPending: () => pending,
+  };
+}
 
 export const ACTIONS = Object.freeze([
   'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion', 'setRenderer',
@@ -136,6 +378,87 @@ function profileHash(p) {
   ].join('|');
 }
 
+/**
+ * Computes the structural UI signature used to decide whether `build.renderBuildPanel` or
+ * `meta.renderMetaPanel` needs to run. Deliberately excludes per-gunshot `gun.mag`,
+ * `gun.reloadTimer`, and `kills` so an open Gunner Inspector never rebuilds DOM per shot.
+ */
+export function computeUiMark(view, state, prof, cloud) {
+  const hasRoulette = Boolean(state?.eliteRoulette && !state.eliteRoulette.resolved) || state?.phase === 'roulette';
+  const queuedPicks = Math.max(0, Math.floor(Number(state?.draft?.queuedPicks ?? state?.pendingDrafts ?? 0) || 0));
+  const upg = state?.upgrades;
+  const upgSig = upg && typeof upg === 'object'
+    ? Object.entries(upg).map(([k, v]) => `${k}:${v}`).join(',')
+    : '';
+  return [
+    view?.screen || 'menu',
+    view?.selectedSlot ?? -1,
+    view?.message || '',
+    view?.exportText?.length || 0,
+    state?.runId || '',
+    state?.phase || '',
+    state?.paused ? 1 : 0,
+    state?.hiddenPaused ? 1 : 0,
+    state?.speed ?? 1,
+    state?.level ?? state?.draftLevel ?? 0,
+    queuedPicks,
+    state?.draft?.openingDrop ? 1 : 0,
+    state?.rerollsLeft ?? 0,
+    state?.draftRerollsUsed ?? 0,
+    state?.draft?.options?.map((o) => `${o?.id || o?.cardId || ''}:${o?.nextRank || ''}`).join(',') || '',
+    hasRoulette ? `R:${state?.eliteRoulette?.id || 1}:${state?.eliteRoulette?.rolls || 1}` : '',
+    (state?.learnedSkills || []).join(','),
+    upgSig,
+    state?.hero?.targeting || '',
+    state?.gun?.element || '',
+    cloud ? `C:${cloud.rev}:${cloud.status}` : '',
+    profileHash(prof),
+  ].join('||');
+}
+
+/**
+ * Patches an already-mounted Gunner Inspector sheet (`container.__ffInspector`) in-place
+ * without tearing down or replacing any DOM nodes. Returns `true` when patched in-place.
+ */
+export function patchGunnerInspectorLive(container, state, api) {
+  if (!container || !state) return false;
+  const cached = container.__ffInspector;
+  if (!cached || !cached.sheet) return false;
+  const mounted = container.firstElementChild === cached.sheet || container.children?.[0] === cached.sheet;
+  if (!mounted) return false;
+
+  const prof = api?.getProfile?.();
+  const lang = (prof?.settings?.language || prof?.language) === 'zh' ? 'zh' : 'en';
+  const tr = (key, vars) => {
+    try {
+      const val = api?.t?.(key, vars);
+      if (typeof val === 'string' && val !== key) return val;
+    } catch { /* fallback */ }
+    return i18n.t(lang, key, vars);
+  };
+
+  const gun = state.gun || {};
+  const metaStats = state.metaStats || {};
+  const curMag = Math.max(0, Math.floor(Number(gun.mag ?? 30)));
+  const maxMag = Math.max(1, Math.floor(Number(gun.maxMag ?? 30)));
+  const nextMag = `${tr(`elem.${gun.element || 'physical'}`)} · ${curMag}/${maxMag}`;
+  if (cached.magPill && cached.magPill.textContent !== nextMag) cached.magPill.textContent = nextMag;
+
+  const nextAtk = i18n.formatNum(metaStats.baseAtk || 60, lang);
+  if (cached.statAtk && cached.statAtk.textContent !== nextAtk) cached.statAtk.textContent = nextAtk;
+
+  const nextCritRate = `${Math.round((metaStats.critChance || 0.05) * 100)}%`;
+  if (cached.statCritRate && cached.statCritRate.textContent !== nextCritRate) cached.statCritRate.textContent = nextCritRate;
+
+  const nextCritDmg = `${Math.round((metaStats.critDamage || 1.5) * 100)}%`;
+  if (cached.statCritDmg && cached.statCritDmg.textContent !== nextCritDmg) cached.statCritDmg.textContent = nextCritDmg;
+
+  const nextKills = i18n.formatNum(state.kills || 0, lang);
+  if (cached.statKills && cached.statKills.textContent !== nextKills) cached.statKills.textContent = nextKills;
+
+  return true;
+}
+
 export async function createController(options = {}) {
   const modules = MODULES;
   const injected = options.storage || null;
@@ -150,6 +473,11 @@ export async function createController(options = {}) {
   let audio = null;
   let rendererChangeHandler = null;
   let renderStatsProvider = null;
+  let terminalChoreoHandler = null;
+  let terminalCancelHandler = null;
+  let draftPickHandler = null;
+  let screenChangeHandler = null;
+  let terminalChoreoPending = false;
   const settledIds = new Set();
   const ui = {screen: 'menu', selectedSlot: -1, hoverSlot: -1, hoverIntent: '', message: '', exportText: ''};
 
@@ -163,6 +491,18 @@ export async function createController(options = {}) {
   function notifyRendererChange() {
     if (typeof rendererChangeHandler !== 'function') return;
     try { rendererChangeHandler(rendererModeOf(profile)); } catch (error) { console.error('[fencefall] renderer switch failed', error); }
+  }
+
+  function notifyScreenChange(fromScreen, toScreen) {
+    if (!fromScreen || !toScreen || fromScreen === toScreen) return;
+    if (typeof screenChangeHandler !== 'function') return;
+    try { screenChangeHandler(fromScreen, toScreen); } catch (error) { console.error('[fencefall] screen transition failed', error); }
+  }
+
+  function cancelTerminalChoreo() {
+    terminalChoreoPending = false;
+    if (typeof terminalCancelHandler !== 'function') return;
+    try { terminalCancelHandler(); } catch (error) { console.error('[fencefall] terminal choreo cancel failed', error); }
   }
 
   // --- Multi-Provider Cloud Sync State (Cloudflare Workers KV/D1 + GitHub Gist) ---
@@ -347,12 +687,54 @@ export async function createController(options = {}) {
     }
   }
 
-  function settleTerminal() {
+  function settleTerminal(opts = {}) {
     if (!run) return {ok: false, reason: 'no-run'};
     if (!isTerminalPhase(run.phase)) return {ok: false, reason: 'bad-phase'};
     maybeSettle();
+
+    const reduced = profile?.settings?.reducedMotion === true;
+    const isVictoryOrDefeat = run.phase === 'victory' || run.phase === 'defeat';
+    const useChoreo = Boolean(
+      !opts?.immediate
+      && !reduced
+      && isVictoryOrDefeat
+      && ui.screen === 'battle'
+      && typeof terminalChoreoHandler === 'function'
+    );
+
+    if (useChoreo) {
+      if (terminalChoreoPending) {
+        return {ok: true, settlement: run.settlement || null, deferred: true};
+      }
+      terminalChoreoPending = true;
+      const targetRunId = run.runId;
+      const completeToResults = () => {
+        terminalChoreoPending = false;
+        if (!run || run.runId !== targetRunId || !isTerminalPhase(run.phase)) return;
+        const prevScreen = ui.screen;
+        if (ui.screen === 'battle') {
+          ui.screen = 'results';
+          syncMusic();
+          notifyScreenChange(prevScreen, ui.screen);
+        }
+      };
+      try {
+        terminalChoreoHandler(run, opts, completeToResults);
+      } catch (error) {
+        console.error('[fencefall] terminal choreography failed', error);
+        completeToResults();
+        return {ok: true, settlement: run.settlement || null, deferred: false};
+      }
+      syncMusic();
+      return {ok: true, settlement: run.settlement || null, deferred: terminalChoreoPending};
+    }
+
+    cancelTerminalChoreo();
+    const prevScreen = ui.screen;
     if (ui.screen === 'battle') ui.screen = 'results';
-    return {ok: true, settlement: run.settlement || null};
+    syncMusic();
+    if (ui.screen !== prevScreen) notifyScreenChange(prevScreen, ui.screen);
+    return {ok: true, settlement: run.settlement || null, deferred: false};
   }
 
   function runMeta(fn, ...args) {
@@ -364,6 +746,7 @@ export async function createController(options = {}) {
 
   function perform(action, payload) {
     if (action === 'start') {
+      cancelTerminalChoreo();
       const requested = payload.difficulty || profile.settings?.difficulty || 'normal';
       const difficulty = Object.prototype.hasOwnProperty.call(DIFFICULTIES, requested) ? requested : 'normal';
       profile.settings.difficulty = difficulty;
@@ -420,6 +803,7 @@ export async function createController(options = {}) {
     }
 
     if (action === 'restart') {
+      cancelTerminalChoreo();
       const difficulty = run?.difficulty || profile.settings?.difficulty || 'normal';
       const expedition = typeof run?.expedition === 'string'
         ? run.expedition
@@ -428,6 +812,7 @@ export async function createController(options = {}) {
     }
 
     if (action === 'resume') {
+      cancelTerminalChoreo();
       if (!run) {
         if (!storedRun) storedRun = loadStoredRun();
         if (!storedRun) return {ok: false, reason: 'noSave'};
@@ -461,12 +846,13 @@ export async function createController(options = {}) {
 
     if (action === 'abandon') {
       if (!run) return {ok: false, reason: 'no-run'};
+      cancelTerminalChoreo();
       if (typeof engine.abandonRun === 'function') {
         engine.abandonRun(run);
       } else if (!isTerminalPhase(run.phase)) {
         run.phase = 'abandon';
       }
-      const res = settleTerminal();
+      const res = settleTerminal({immediate: true});
       ui.screen = 'results';
       saveRun();
       return res;
@@ -474,6 +860,7 @@ export async function createController(options = {}) {
 
     if (action === 'endless') {
       if (!run) return {ok: false, reason: 'no-run'};
+      cancelTerminalChoreo();
       if (typeof engine.enterEndless === 'function') {
         const outcome = engine.enterEndless(run);
         if (!outcome.ok) return outcome;
@@ -534,6 +921,10 @@ export async function createController(options = {}) {
     if (action === 'reducedMotion') {
       const value = typeof payload.value === 'boolean' ? payload.value : profile.settings.reducedMotion !== true;
       profile.settings.reducedMotion = value;
+      if (value) cancelTerminalChoreo();
+      try {
+        audio?.playEvents?.([], {reducedMotion: value});
+      } catch { /* ignore */ }
       saveProfile();
       return {ok: true, reducedMotion: value};
     }
@@ -554,8 +945,11 @@ export async function createController(options = {}) {
       if (!SCREENS.includes(payload.name)) return {ok: false, reason: 'bad-screen'};
       if (payload.name === 'battle' && !run) return perform('resume');
       if (payload.name === 'results' && !run) return {ok: false, reason: 'no-run'};
-      if (payload.name !== 'battle' && ui.screen === 'battle' && run && run.phase === 'playing') {
-        run.paused = true;
+      if (payload.name !== 'battle') {
+        cancelTerminalChoreo();
+        if (ui.screen === 'battle' && run && run.phase === 'playing') {
+          run.paused = true;
+        }
       }
       ui.screen = payload.name;
       return {ok: true};
@@ -1050,6 +1444,7 @@ export async function createController(options = {}) {
       profile = imported.profile;
       account.applyAccountEntitlements(profile, activeCode);
       saveProfile({markDirty: true, pushImmediate: true});
+      cancelTerminalChoreo();
       run = null;
       storedRun = null;
       settledIds.clear();
@@ -1079,6 +1474,7 @@ export async function createController(options = {}) {
     // Do NOT mark brand-new untouched accounts dirty so cloud auto-pull restores progress instead of overwriting it!
     saveProfile({markDirty: false});
 
+    cancelTerminalChoreo();
     run = null;
     storedRun = loadStoredRun();
     if (storedRun && storedRun.phase === 'playing') storedRun.paused = true;
@@ -1098,6 +1494,7 @@ export async function createController(options = {}) {
     const maker = engine.createProfile || createDefaultProfile;
     profile = loadProfile() || maker(prevLang);
     account.applyAccountEntitlements(profile, null);
+    cancelTerminalChoreo();
     run = null;
     storedRun = loadStoredRun();
     if (storedRun && storedRun.phase === 'playing') storedRun.paused = true;
@@ -1124,6 +1521,7 @@ export async function createController(options = {}) {
     else if (kind === 'unlock') account.vipUnlockStages(profile);
     else if (kind === 'reset') {
       account.vipResetProgress(profile, activeCode);
+      cancelTerminalChoreo();
       run = null;
       storedRun = null;
       try { storageCall('clearRun', []); } catch { /* ignore */ }
@@ -1175,6 +1573,7 @@ export async function createController(options = {}) {
       const imported = store ? storage.importSave(text, store) : storage.importSave(text);
       const parsed = resultOf(imported, 'invalidSave');
       if (!parsed.ok) return parsed;
+      cancelTerminalChoreo();
       if (imported.profile && typeof imported.profile === 'object') profile = imported.profile;
       else {
         const loaded = loadProfile();
@@ -1254,6 +1653,7 @@ export async function createController(options = {}) {
   }
 
   function act(action, payload = {}) {
+    const prevScreen = ui.screen;
     let outcome;
     try {
       outcome = perform(action, payload || {});
@@ -1268,6 +1668,11 @@ export async function createController(options = {}) {
       try {
         if (!outcome.ok) {
           audio?.playEvents?.([{type: 'ui', cue: 'error', time: 0}], audioHint);
+        } else if (action === 'chooseDraft') {
+          if (typeof audio?.playEquip === 'function') audio.playEquip();
+          else if (typeof audio?.playUiClick === 'function') audio.playUiClick();
+          else audio?.playEvents?.([{type: 'ui', cue: 'equip', time: 0}], audioHint);
+          try { draftPickHandler?.(payload?.index, outcome); } catch { /* ignore */ }
         } else if (action === 'claimEliteRoulette') {
           audio?.playRouletteJackpot?.();
         } else if (action === 'claimMission') {
@@ -1291,6 +1696,9 @@ export async function createController(options = {}) {
         }
       } catch { /* ignore */ }
       syncMusic();
+      if (ui.screen !== prevScreen) {
+        notifyScreenChange(prevScreen, ui.screen);
+      }
     }
     return outcome;
   }
@@ -1340,12 +1748,39 @@ export async function createController(options = {}) {
     syncMusic,
     publish(events) {
       if (!events?.length || !audio) return;
+      const reducedMotion = profile.settings.reducedMotion === true;
+      const audioHint = {reducedMotion};
+      let hasDraftCue = false;
+      let hasLevelUp = false;
+      let levelUpTime = 0;
+      const filtered = [];
+      for (let i = 0; i < events.length; i += 1) {
+        const ev = events[i];
+        if (!ev || typeof ev !== 'object') continue;
+        // `chooseDraft` already plays crisp confirmation SFX synchronously in `act()`,
+        // so drop its duplicate `{ type: 'ui', action: 'choose_draft' }` echo here.
+        if (ev.type === 'ui' && ev.action === 'choose_draft') continue;
+        if (ev.type === 'draft' || ev.type === 'draft_open') hasDraftCue = true;
+        if (ev.type === 'level_up') {
+          hasLevelUp = true;
+          levelUpTime = Number.isFinite(ev.time) ? ev.time : 0;
+        }
+        filtered.push(ev);
+      }
+      // Queued level-ups (while draft is already open) emit `level_up` without `draft`;
+      // forward a single `draft` SFX cue so audio plays once without double-playing.
+      if (hasLevelUp && !hasDraftCue) {
+        filtered.push({type: 'draft', time: levelUpTime});
+      }
+      if (!filtered.length) return;
       try {
-        if (typeof audio.consumeEvents === 'function') audio.consumeEvents(events);
-        else audio.playEvents?.(events, {reducedMotion: profile.settings.reducedMotion === true});
+        if (typeof audio.consumeEvents === 'function') audio.consumeEvents(filtered, audioHint);
+        else audio.playEvents?.(filtered, audioHint);
       } catch (error) { console.error(error); }
     },
     settleTerminal,
+    cancelTerminalChoreo,
+    isTerminalChoreoPending: () => terminalChoreoPending,
     getRenderStats() {
       if (typeof renderStatsProvider === 'function') {
         try { return renderStatsProvider(); } catch (error) { console.error(error); }
@@ -1360,6 +1795,8 @@ export async function createController(options = {}) {
         lights: 0,
         particles: 0,
         actors: Array.isArray(stateNow?.enemies) ? stateNow.enemies.length : 0,
+        hardwareActors: null,
+        qualityTier: 'balanced',
         dpr: Number((globalThis.devicePixelRatio || 1).toFixed(2)),
         hdr: false,
         frameMs: 0,
@@ -1370,6 +1807,10 @@ export async function createController(options = {}) {
     setRendererBridge(bridge) {
       rendererChangeHandler = typeof bridge?.onChange === 'function' ? bridge.onChange : null;
       renderStatsProvider = typeof bridge?.getStats === 'function' ? bridge.getStats : null;
+      terminalChoreoHandler = typeof bridge?.onTerminal === 'function' ? bridge.onTerminal : null;
+      terminalCancelHandler = typeof bridge?.onTerminalCancel === 'function' ? bridge.onTerminalCancel : null;
+      draftPickHandler = typeof bridge?.onDraftPick === 'function' ? bridge.onDraftPick : null;
+      screenChangeHandler = typeof bridge?.onScreenChange === 'function' ? bridge.onScreenChange : null;
     },
     integration: () => ({
       engine: engine.integrationInfo?.() || {contract: 4},
@@ -1379,7 +1820,11 @@ export async function createController(options = {}) {
 }
 
 function clear(node) {
-  if (node) node.replaceChildren();
+  if (!node) return;
+  if ('__ffInspector' in node) node.__ffInspector = null;
+  if ('__ffDraftSig' in node) node.__ffDraftSig = '';
+  if (node.childNodes && node.childNodes.length === 0) return;
+  node.replaceChildren();
 }
 
 function mountShell(root, api) {
@@ -1625,6 +2070,8 @@ async function mount() {
     return true;
   };
 
+  const isReducedMotion = () => Boolean(api.getProfile()?.settings?.reducedMotion);
+
   const readRenderStats = () => {
     const prof = api.getProfile();
     const requested = prof?.settings?.renderer === 'canvas2d' ? 'canvas2d' : 'webgl2';
@@ -1635,20 +2082,28 @@ async function mount() {
         backend: 'webgl2',
         requested,
         ready: typeof activeRenderer.isReady === 'function' ? activeRenderer.isReady() : true,
+        qualityTier: stats.qualityTier || 'high',
+        hardwareActors: stats.hardwareActors ?? null,
         fallbackReason: '',
       };
     }
     const stateNow = api.getState();
     const dpr = Number((globalThis.devicePixelRatio || 1).toFixed(2));
+    const c2dStats = (activeRenderer && typeof activeRenderer.getStats === 'function')
+      ? (activeRenderer.getStats() || {})
+      : {};
     return {
+      ...c2dStats,
       backend: 'canvas2d',
       requested,
       ready: Boolean(activeRenderer),
       fps: Math.round(c2dFps),
-      drawCalls: 0,
-      lights: 0,
-      particles: 0,
-      actors: Array.isArray(stateNow?.enemies) ? stateNow.enemies.length : 0,
+      drawCalls: c2dStats.drawCalls ?? 0,
+      lights: c2dStats.lights ?? 0,
+      particles: c2dStats.particles ?? 0,
+      actors: c2dStats.actors ?? (Array.isArray(stateNow?.enemies) ? stateNow.enemies.length : 0),
+      hardwareActors: c2dStats.hardwareActors ?? null,
+      qualityTier: c2dStats.qualityTier || 'balanced',
       dpr,
       hdr: false,
       frameMs: Number(c2dFrameMs.toFixed(2)),
@@ -1658,6 +2113,131 @@ async function mount() {
   };
 
   let draw = () => {};
+  let refresh = () => {};
+  let last = performance.now();
+  let seen = '';
+  let lastFocusSyncMs = Date.now();
+  let lastRenderedScreen = api.getUI().screen;
+  let vtPending = false;
+  let vtPendingToken = 0;
+  let lastInspectorLiveKey = '';
+  let lastInspectorPaintAt = 0;
+  let lastDraftCardClickAt = -1000;
+
+  const terminalChoreo = createTerminalChoreography({
+    durationMs: TERMINAL_CHOREO_MS,
+    doc: typeof document !== 'undefined' ? document : null,
+  });
+
+  if (shell.overlayRoot && typeof shell.overlayRoot.addEventListener === 'function') {
+    shell.overlayRoot.addEventListener('click', (event) => {
+      const btn = event.target?.closest?.('button[data-action="chooseDraft"]');
+      if (btn && !btn.disabled) lastDraftCardClickAt = performance.now();
+    }, true);
+  }
+
+  // Tap/pointerdown anywhere on the battle canvas cleanly skips an active 1.5s Boss Intro!
+  if (canvas && typeof canvas.addEventListener === 'function') {
+    canvas.addEventListener('pointerdown', () => {
+      try { activeRenderer?.skipBossIntro?.(); } catch { /* ignore */ }
+    }, {passive: true});
+  }
+
+  const handleDraftPickFeedback = (index, outcome) => {
+    // Pointer clicks already launch flyIconToTarget + haptic in build-panel.js;
+    // handle keyboard picks (`1`/`2`/`3`) cleanly here with zero double-playing!
+    if ((performance.now() - lastDraftCardClickAt) <= 80) return;
+    const reduced = isReducedMotion();
+    const fb = getFeedback('draft_pick', reduced);
+    if (fb?.haptic) triggerHaptic(fb.haptic, reduced);
+    if (reduced || !Number.isInteger(index) || typeof document === 'undefined') return;
+    try {
+      const cardBtn = shell.overlayRoot?.querySelector?.(`[data-testid="draft-choice-${index}"]`);
+      if (!cardBtn) return;
+      const skillId = outcome?.skillId || cardBtn.getAttribute?.('data-skill-id') || 'gun';
+      const slotIdx = Number.isInteger(outcome?.slotIndex)
+        ? Math.max(0, Math.min(MAX_ACTIVE_SKILLS, outcome.slotIndex))
+        : 0;
+      const slotSelector = `[data-testid="hud-skill-slot-${slotIdx}"]`;
+      const targetEl = document.querySelector?.(slotSelector) || null;
+      const sourceEl = cardBtn.querySelector?.('.ff-choice-icon') || cardBtn;
+      const sourceRect = sourceEl?.getBoundingClientRect?.() || null;
+      const targetRect = targetEl?.getBoundingClientRect?.() || null;
+      const palette = readCssPalette(document);
+      const color = SKILLS[skillId]?.color || palette.cyan;
+      flyIconToTarget(document, sourceRect, targetRect, {
+        iconNode: catalogIcon(document, skillId, 34),
+        color,
+        duration: fb?.flyDurationMs || 350,
+        reduced,
+        onLand() {
+          const landed = document.querySelector?.(slotSelector) || targetEl;
+          if (!landed?.classList) return;
+          landed.classList.remove('is-slot-landed');
+          landed.classList.add('is-slot-landed');
+          const tid = setTimeout(() => landed.classList.remove('is-slot-landed'), 380);
+          if (tid && typeof tid.unref === 'function') tid.unref();
+        },
+      });
+    } catch { /* ignore in stub DOM */ }
+  };
+
+  const handleTerminalChoreo = (state, opts, completeToResults) => {
+    const reduced = isReducedMotion();
+    terminalChoreo.start({
+      runId: state?.runId,
+      phase: state?.phase,
+      reducedMotion: reduced,
+      onTrigger() {
+        if (!opts?.alreadyEmitted && state && (state.phase === 'victory' || state.phase === 'defeat')) {
+          const ev = {
+            type: state.phase === 'victory' ? 'victory' : 'defeat',
+            stage: state.stageNum || state.stageNumber || state.stage || 1,
+            time: state.time || 0,
+          };
+          try {
+            activeRenderer?.ingestEvents?.([ev], {reducedMotion: reduced});
+          } catch (error) { console.error(error); }
+          api.publish([ev]);
+        }
+      },
+      onComplete() {
+        completeToResults();
+      },
+    });
+  };
+
+  const applyScreenTransition = (fromScreen, toScreen) => {
+    if (!toScreen || fromScreen === toScreen) return;
+    lastRenderedScreen = toScreen;
+    const vtDir = resolveViewTransitionDirection(fromScreen, toScreen);
+    const token = ++vtPendingToken;
+    vtPending = true;
+    const doSwap = () => {
+      if (token === vtPendingToken) vtPending = false;
+      seen = '';
+      lastInspectorLiveKey = '';
+      try { shell?.render?.(); } catch (error) { console.error(error); }
+      refresh({force: true, now: performance.now()});
+      if (api.getUI().screen === 'battle') {
+        try { draw(); } catch (error) { console.error(error); }
+      } else {
+        lastDrawnScreen = api.getUI().screen;
+      }
+    };
+    const vt = runViewTransition(vtDir, doSwap, {reducedMotion: isReducedMotion()});
+    if (!vt) {
+      if (token === vtPendingToken) vtPending = false;
+    } else if (vt.updateCallbackDone && typeof vt.updateCallbackDone.finally === 'function') {
+      vt.updateCallbackDone.finally(() => {
+        if (token === vtPendingToken) vtPending = false;
+      }).catch(() => {});
+    } else if (vt.finished && typeof vt.finished.finally === 'function') {
+      vt.finished.finally(() => {
+        if (token === vtPendingToken) vtPending = false;
+      }).catch(() => {});
+    }
+  };
 
   const syncRendererBackend = (requestedMode) => {
     const desired = requestedMode === 'canvas2d' ? 'canvas2d' : 'webgl2';
@@ -1672,6 +2252,10 @@ async function mount() {
   api.setRendererBridge?.({
     onChange: syncRendererBackend,
     getStats: readRenderStats,
+    onTerminal: handleTerminalChoreo,
+    onTerminalCancel: () => terminalChoreo.cancel(),
+    onDraftPick: handleDraftPickFeedback,
+    onScreenChange: applyScreenTransition,
   });
 
   if (typeof window !== 'undefined') {
@@ -1692,10 +2276,6 @@ async function mount() {
     try { api.setAudio(audioMod.createAudio({settings: api.getProfile().settings})); }
     catch (error) { console.error(error); }
   }
-
-  let last = performance.now();
-  let seen = '';
-  let lastFocusSyncMs = Date.now();
 
   const maybePullOnForeground = () => {
     if (document.hidden) return;
@@ -1738,14 +2318,16 @@ async function mount() {
     if (activeRenderer && state) {
       const prof = api.getProfile();
       const language = (prof?.settings?.language || prof?.language) === 'zh' ? 'zh' : 'en';
+      const reducedMotion = Boolean(prof?.settings?.reducedMotion);
       const uiState = {
         selectedSlot: view.selectedSlot,
         hoverSlot: view.hoverSlot,
         hoverIntent: view.hoverIntent,
         lang: language,
         language,
+        reducedMotion,
         settings: {
-          reducedMotion: prof?.settings?.reducedMotion === true,
+          reducedMotion,
           language,
         },
         range: true,
@@ -1780,57 +2362,78 @@ async function mount() {
     }
   };
 
-  const refresh = () => {
+  const inspectorLiveKeyOf = (state) => {
+    const gun = state?.gun || {};
+    return `${Math.floor(Number(gun.mag ?? 0))}|${Math.floor(Number(gun.maxMag ?? 30))}|${Number(gun.reloadTimer) > 0 ? 1 : 0}|${Math.floor(Number(state?.kills ?? 0))}`;
+  };
+
+  refresh = ({force = false, now = performance.now()} = {}) => {
     const view = api.getUI();
     const state = api.getState();
     const prof = api.getProfile();
     const cloud = api.getCloudSync?.();
     api.syncMusic?.();
     const hasRoulette = Boolean(state?.eliteRoulette && !state.eliteRoulette.resolved) || state?.phase === 'roulette';
+    const isModal = Boolean(state && (state.phase === 'draft' || hasRoulette));
+    const mark = computeUiMark(view, state, prof, cloud);
 
-    const mark = [
-      view.screen,
-      view.selectedSlot,
-      view.selectedSlot >= 0 ? (state?.gun?.mag ?? 0) : '',
-      view.selectedSlot >= 0 ? (state?.gun?.reloadTimer > 0 ? 1 : 0) : '',
-      view.selectedSlot >= 0 ? (state?.kills ?? 0) : '',
-      view.message,
-      view.exportText.length,
-      state?.phase || '',
-      state?.paused ? 1 : 0,
-      state?.hiddenPaused ? 1 : 0,
-      state?.speed ?? 1,
-      state?.level ?? state?.draftLevel ?? 0,
-      state?.rerollsLeft ?? 0,
-      state?.draftRerollsUsed ?? 0,
-      state?.draft?.options?.map((o) => o?.id || o?.cardId || '').join(',') || '',
-      hasRoulette ? `R:${state?.eliteRoulette?.id || 1}:${state?.eliteRoulette?.rolls || 1}` : '',
-      (state?.learnedSkills || []).join(','),
-      Object.keys(state?.upgrades || {}).length,
-      state?.hero?.targeting || '',
-      state?.gun?.element || '',
-      cloud ? `C:${cloud.rev}:${cloud.status}` : '',
-      profileHash(prof),
-    ].join('||');
-
-    if (mark === seen) return;
+    if (!force && mark === seen) {
+      // Live Gunner Inspector updates mag/kills in-place at ~10Hz WITHOUT calling build.renderBuildPanel!
+      if (view.screen === 'battle' && state && view.selectedSlot >= 0 && !isModal) {
+        const liveKey = inspectorLiveKeyOf(state);
+        if (liveKey !== lastInspectorLiveKey && (now - lastInspectorPaintAt) >= INSPECTOR_LIVE_THROTTLE_MS) {
+          lastInspectorLiveKey = liveKey;
+          lastInspectorPaintAt = now;
+          try {
+            const patched = patchGunnerInspectorLive(shell.panelRoot, state, api);
+            if (!patched && typeof build.updateGunnerInspectorLive === 'function') {
+              build.updateGunnerInspectorLive(shell.panelRoot, state, api);
+            }
+          } catch (error) { console.error('[fencefall] inspector live patch failed', error); }
+        }
+      }
+      if (view.screen === 'battle' && !vtPending && shell.menuRoot?.childNodes?.length > 0) {
+        try { meta.renderMetaPanel(shell.menuRoot, 'battle', state, prof, api); }
+        catch { clear(shell.menuRoot); }
+      }
+      return;
+    }
     seen = mark;
 
     try {
       const stateNow = api.getState();
       if (view.screen === 'battle' && stateNow) {
-        const isModal = stateNow.phase === 'draft' || hasRoulette;
         const host = isModal ? shell.overlayRoot : shell.panelRoot;
         clear(host === shell.overlayRoot ? shell.panelRoot : shell.overlayRoot);
         build.renderBuildPanel(host, stateNow, api);
+        if (!isModal && view.selectedSlot >= 0) {
+          lastInspectorLiveKey = inspectorLiveKeyOf(stateNow);
+          lastInspectorPaintAt = now;
+        } else {
+          lastInspectorLiveKey = '';
+          lastInspectorPaintAt = 0;
+        }
+        if (shell.menuRoot && shell.menuRoot.childNodes?.length > 0) {
+          meta.renderMetaPanel(shell.menuRoot, 'battle', stateNow, api.getProfile(), api);
+        } else {
+          clear(shell.menuRoot);
+        }
       } else if (view.screen === 'battle') {
         clear(shell.overlayRoot);
         clear(shell.panelRoot);
-      }
-      if (view.screen !== 'battle') {
-        meta.renderMetaPanel(shell.menuRoot || shell.panelRoot, view.screen, stateNow, api.getProfile(), api);
+        if (shell.menuRoot && shell.menuRoot.childNodes?.length > 0) {
+          meta.renderMetaPanel(shell.menuRoot, 'battle', stateNow, api.getProfile(), api);
+        } else {
+          clear(shell.menuRoot);
+        }
+        lastInspectorLiveKey = '';
+        lastInspectorPaintAt = 0;
       } else {
-        clear(shell.menuRoot);
+        clear(shell.overlayRoot);
+        if (shell.menuRoot) clear(shell.panelRoot);
+        lastInspectorLiveKey = '';
+        lastInspectorPaintAt = 0;
+        meta.renderMetaPanel(shell.menuRoot || shell.panelRoot, view.screen, stateNow, api.getProfile(), api);
       }
     } catch (error) {
       console.error('[fencefall] ui render failed', error);
@@ -1848,7 +2451,7 @@ async function mount() {
     last = performance.now();
     api.syncMusic?.();
     maybePullOnForeground();
-    refresh();
+    refresh({now: last});
   });
   window.addEventListener('pagehide', () => api.flushCloudPush?.());
   window.addEventListener('focus', maybePullOnForeground);
@@ -1882,27 +2485,41 @@ async function mount() {
         else engine.advance?.(state, dt);
       } catch (error) { console.error(error); }
       const events = takeEventsSafe(state);
+      let hasTerminalEvent = false;
       if (events.length) {
-        const copies = events.map((item) => ({...item}));
-        try { activeRenderer?.ingestEvents?.(copies.map((item) => ({...item}))); } catch (error) { console.error(error); }
+        const reducedMotion = isReducedMotion();
+        const copies = events.map((item) => {
+          if (item && (item.type === 'victory' || item.type === 'defeat')) hasTerminalEvent = true;
+          return {...item};
+        });
+        try {
+          activeRenderer?.ingestEvents?.(copies.map((item) => ({...item})), {reducedMotion});
+        } catch (error) { console.error(error); }
         api.publish(copies);
       }
       if (state.phase !== prevPhase && (state.phase === 'victory' || state.phase === 'defeat' || state.phase === 'abandon')) {
-        api.settleTerminal();
+        api.settleTerminal({alreadyEmitted: hasTerminalEvent});
       }
     }
-    try { shell?.render?.(); } catch (error) { console.error(error); }
-    if (api.getUI().screen === 'battle') {
-      try { draw(); } catch (error) { console.error(error); }
-    } else {
-      lastDrawnScreen = api.getUI().screen;
+    const curScreen = api.getUI().screen;
+    if (!vtPending && curScreen !== lastRenderedScreen) {
+      applyScreenTransition(lastRenderedScreen, curScreen);
     }
-    refresh();
+    if (!vtPending) {
+      try { shell?.render?.(); } catch (error) { console.error(error); }
+      if (api.getUI().screen === 'battle') {
+        try { draw(); } catch (error) { console.error(error); }
+      } else {
+        lastDrawnScreen = api.getUI().screen;
+      }
+      refresh({now});
+    }
     requestAnimationFrame(frame);
   };
 
+  lastRenderedScreen = api.getUI().screen;
   try { shell?.render?.(); } catch (error) { console.error(error); }
-  refresh();
+  refresh({force: true, now: last});
   draw();
   requestAnimationFrame(frame);
 }

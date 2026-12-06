@@ -63,6 +63,9 @@ import {
   getMetalDeckTexture,
 } from './textures.js';
 import { getUnitStats } from '../data/towers.js';
+import { ENEMIES } from '../data/enemies.js';
+import { getFeedback } from '../feedback-table.js';
+import { MOTION, readCssPalette, triggerHaptic } from '../motion.js';
 import { ARENA, HERO_POS, clamp, hitSlot as hitSlotAt, slotGeometry } from '../shared.js';
 
 const LETTERBOX = '#04060c';
@@ -1485,7 +1488,7 @@ function drawRange(ctx, state, slotIndex, strokeOnly, warned, cache) {
   ctx.restore();
 }
 
-function drawFence(ctx, state, time, flash, reduced) {
+function drawFence(ctx, state, time, flash, reduced, ghostRatio = null, palette = null) {
   const fence = state.fence;
   if (!fence || !Number.isFinite(fence.maxHp) || fence.maxHp <= 0 || !Number.isFinite(fence.hp)) return;
   const ratio = clamp(fence.hp / fence.maxHp, 0, 1);
@@ -1532,9 +1535,13 @@ function drawFence(ctx, state, time, flash, reduced) {
     : (Number.isFinite(state.wallImmunity) && state.wallImmunity > 0 ? Math.floor(state.wallImmunity) : 0);
   const shieldTimer = Math.max(state.surge?.shieldTimer || 0, fence.shieldTimer || 0);
   const hasAegis = immunityHits > 0 || shieldTimer > 0;
-  const critical = ratio <= 0.3;
-  const stateCol = ratio > 0.6 ? '#38f4ff' : ratio > 0.3 ? '#ffd24c' : '#ff4458';
+  const critical = ratio < 0.3;
+  const palCyan = palette?.cyan || '#38f4ff';
+  const palGold = palette?.gold || '#ffd24c';
+  const palDanger = palette?.danger || '#ff4458';
+  const stateCol = ratio > 0.6 ? palCyan : ratio > 0.3 ? palGold : palDanger;
   const fillW = width * ratio;
+  const ghostVal = Number.isFinite(ghostRatio) ? clamp(ghostRatio, ratio, 1) : ratio;
 
   ctx.save();
 
@@ -1569,6 +1576,16 @@ function drawFence(ctx, state, time, flash, reduced) {
   // 3. Recessed obsidian track channel
   ctx.fillStyle = 'rgba(3, 6, 12, 0.94)';
   ctx.fillRect(x - 0.6, y - 0.6, width + 1.2, barH + 1.2);
+
+  // 3b. 300ms delayed white trailing damage ghost bar (`ghostRatio` -> `ratio`)
+  if (ghostVal > ratio + 0.002) {
+    const ghostX = x + fillW;
+    const ghostW = Math.max(1.2, (ghostVal - ratio) * width);
+    ctx.fillStyle = 'rgba(255, 248, 250, 0.94)';
+    ctx.fillRect(ghostX, y, ghostW, barH);
+    ctx.fillStyle = rgba(palDanger, 0.42);
+    ctx.fillRect(ghostX, y + barH - 1.2, ghostW, 1.2);
+  }
 
   // 4. Glowing cyan / gold / crimson energy bar fill + top specular filament
   if (fillW > 0.8) {
@@ -2686,6 +2703,424 @@ function drawAwakeningBanner(ctx, banner, now, reduced, lang) {
 }
 
 // =========================================================================
+// V9 CHOREOGRAPHY OVERLAYS: BOSS INTRO, LOW-WALL VIGNETTE, SURGE & RETICLE
+// =========================================================================
+const ELEM_BADGE_LABELS = Object.freeze({
+  physical: { en: 'PHYS', zh: '物理', color: '#f5cd78' },
+  fire: { en: 'FIRE', zh: '火', color: '#ff6b35' },
+  ice: { en: 'ICE', zh: '冰', color: '#38f2ff' },
+  electric: { en: 'ELEC', zh: '电', color: '#ffe84d' },
+  wind: { en: 'WIND', zh: '风', color: '#2ef296' },
+  energy: { en: 'ENER', zh: '能', color: '#cf6eff' },
+});
+
+function normalizeElemList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    const key = typeof item === 'string'
+      ? item.toLowerCase()
+      : (item && typeof item === 'object' ? String(item.element || item.id || item.type || '').toLowerCase() : '');
+    if (key && ELEM_BADGE_LABELS[key] && !out.includes(key)) out.push(key);
+  }
+  return out;
+}
+
+function resolveBossIntroInfo(event) {
+  const kind = String(event?.bossKind || event?.bossId || '');
+  const spec = kind && ENEMIES[kind] ? ENEMIES[kind] : null;
+  const rawName = event?.bossName;
+  const nameEn = (rawName && typeof rawName === 'object' ? rawName.en : (typeof rawName === 'string' && rawName ? rawName : null))
+    || spec?.name?.en
+    || 'APEX BOSS';
+  const nameZh = (rawName && typeof rawName === 'object' ? rawName.zh : (typeof rawName === 'string' && rawName ? rawName : null))
+    || spec?.name?.zh
+    || nameEn;
+  const tier = String(event?.tier || spec?.bossTier || '');
+  let weaknesses = normalizeElemList(event?.weaknesses);
+  let resists = normalizeElemList(event?.resists);
+  if (!weaknesses.length && !resists.length && spec?.resists && typeof spec.resists === 'object') {
+    for (const [el, mult] of Object.entries(spec.resists)) {
+      const k = String(el).toLowerCase();
+      if (!ELEM_BADGE_LABELS[k] || !Number.isFinite(mult)) continue;
+      if (mult > 1.05) weaknesses.push(k);
+      else if (mult < 0.95) resists.push(k);
+    }
+  }
+  return { kind, nameEn, nameZh, tier, weaknesses, resists };
+}
+
+function drawLowWallVignette(ctx, ratio, time, reduced, palette) {
+  if (!isRichCtx(ctx) || !(ratio < 0.30)) return;
+  const fb = getFeedback('fence_low', reduced);
+  const col = fb?.edgeVignette || palette?.danger || '#ff2244';
+  const severity = clamp((0.30 - ratio) / 0.28, 0.25, 1);
+  const pulse = reduced ? 0.65 : (0.52 + 0.48 * Math.sin(time * 5.2));
+  const peak = (0.16 + 0.22 * severity) * pulse;
+  const W = CAMERA_3D.width;
+  const H = CAMERA_3D.height;
+  const zero = rgba(col, 0);
+
+  ctx.save();
+  const topG = ctx.createLinearGradient(0, 0, 0, 56);
+  topG.addColorStop(0, rgba(col, peak * 0.92));
+  topG.addColorStop(1, zero);
+  ctx.fillStyle = topG;
+  ctx.fillRect(0, 0, W, 56);
+
+  const botG = ctx.createLinearGradient(0, H, 0, H - 58);
+  botG.addColorStop(0, rgba(col, peak));
+  botG.addColorStop(1, zero);
+  ctx.fillStyle = botG;
+  ctx.fillRect(0, H - 58, W, 58);
+
+  const leftG = ctx.createLinearGradient(0, 0, 34, 0);
+  leftG.addColorStop(0, rgba(col, peak * 0.95));
+  leftG.addColorStop(1, zero);
+  ctx.fillStyle = leftG;
+  ctx.fillRect(0, 0, 34, H);
+
+  const rightG = ctx.createLinearGradient(W, 0, W - 34, 0);
+  rightG.addColorStop(0, rgba(col, peak * 0.95));
+  rightG.addColorStop(1, zero);
+  ctx.fillStyle = rightG;
+  ctx.fillRect(W - 34, 0, 34, H);
+  ctx.restore();
+}
+
+function drawWaveSurgeEdgePulse(ctx, surgeAt, now, reduced, palette) {
+  if (surgeAt == null || !isRichCtx(ctx)) return;
+  const dur = reduced ? 420 : 950;
+  const age = now - surgeAt;
+  if (age < 0 || age > dur) return;
+  const t = age / dur;
+  const beat = reduced ? 0.72 : (0.60 + 0.40 * Math.sin(age * 0.028));
+  const str = Math.sin(clamp(t, 0, 1) * Math.PI) * beat;
+  if (str <= 0.02) return;
+  const fb = getFeedback('wave_surge', reduced);
+  const col = fb?.edgePulse || palette?.danger || '#ff3366';
+  const W = CAMERA_3D.width;
+  const H = CAMERA_3D.height;
+  const zero = rgba(col, 0);
+
+  ctx.save();
+  if ('globalCompositeOperation' in ctx) ctx.globalCompositeOperation = 'lighter';
+  const leftG = ctx.createLinearGradient(0, 0, 28, 0);
+  leftG.addColorStop(0, rgba(col, 0.34 * str));
+  leftG.addColorStop(1, zero);
+  ctx.fillStyle = leftG;
+  ctx.fillRect(0, 0, 28, H);
+
+  const rightG = ctx.createLinearGradient(W, 0, W - 28, 0);
+  rightG.addColorStop(0, rgba(col, 0.34 * str));
+  rightG.addColorStop(1, zero);
+  ctx.fillStyle = rightG;
+  ctx.fillRect(W - 28, 0, 28, H);
+  ctx.restore();
+}
+
+function drawLevelUpXpFlash(ctx, flashAt, now, reduced, palette) {
+  if (flashAt == null || !isRichCtx(ctx)) return;
+  const dur = reduced ? 280 : 620;
+  const age = now - flashAt;
+  if (age < 0 || age > dur) return;
+  const t = age / dur;
+  const str = Math.pow(clamp(1 - t, 0, 1), 1.4);
+  if (str <= 0.02) return;
+  const col = palette?.xp || palette?.cyan || '#38f2ff';
+  const gold = palette?.gold || '#ffe45c';
+  const W = CAMERA_3D.width;
+
+  ctx.save();
+  if ('globalCompositeOperation' in ctx) ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createLinearGradient(0, 44, 0, 66);
+  g.addColorStop(0, rgba(col, 0.42 * str));
+  g.addColorStop(0.5, rgba(gold, 0.22 * str));
+  g.addColorStop(1, rgba(col, 0));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 44, W, 22);
+  ctx.fillStyle = `rgba(255, 255, 255, ${(0.82 * str).toFixed(3)})`;
+  ctx.fillRect(0, 50, W, 2.0);
+  ctx.restore();
+}
+
+function drawOverdriveGradeShift(ctx, overdriveActive, time, reduced, palette) {
+  if (!overdriveActive || !isRichCtx(ctx)) return;
+  const W = CAMERA_3D.width;
+  const H = CAMERA_3D.height;
+  const cyan = palette?.cyan || '#38f2ff';
+  const gold = palette?.gold || '#ffb347';
+  const shimmer = reduced ? 0.65 : (0.78 + 0.22 * Math.sin(time * 9));
+  ctx.save();
+  if ('globalCompositeOperation' in ctx) ctx.globalCompositeOperation = 'screen';
+  const grade = ctx.createLinearGradient(0, 0, W, H);
+  grade.addColorStop(0.0, rgba(cyan, 0.065 * shimmer));
+  grade.addColorStop(0.5, 'rgba(0, 0, 0, 0)');
+  grade.addColorStop(1.0, rgba(gold, 0.070 * shimmer));
+  ctx.fillStyle = grade;
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+}
+
+function drawBossIntroOverlay(ctx, intro, now, reduced, lang, palette) {
+  if (!intro || !isRichCtx(ctx)) return;
+  const dur = intro.duration || 1500;
+  const age = now - intro.at;
+  if (age < 0 || age > dur) return;
+
+  const t = age / dur;
+  const inA = 0.35 + 0.65 * MOTION.ease.outExpo(clamp(t / 0.14, 0, 1));
+  const outA = clamp((1 - t) / 0.20, 0, 1);
+  const alpha = inA * outA;
+  if (alpha <= 0.02) return;
+
+  const W = CAMERA_3D.width;
+  const isZh = lang === 'zh';
+  const danger = palette?.danger || '#ff3366';
+  const gold = palette?.gold || '#ffb347';
+  const scroll = reduced ? 0 : ((age * 0.065) % 22);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // 1. Top & Bottom Diagonal Hazard Warning Chevron Strips (clear of top HUD & bottom Wall HP bar!)
+  const drawChevronBand = (y, h, dir) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, y, W, h);
+    if (typeof ctx.clip === 'function') ctx.clip();
+    ctx.fillStyle = 'rgba(18, 4, 10, 0.86)';
+    ctx.fillRect(0, y, W, h);
+    ctx.fillStyle = rgba(danger, 0.90);
+    const shift = dir > 0 ? scroll : -scroll;
+    for (let sx = -44 + shift; sx < W + 44; sx += 22) {
+      ctx.beginPath();
+      ctx.moveTo(sx, y + h);
+      ctx.lineTo(sx + 10, y + h);
+      ctx.lineTo(sx + 17, y);
+      ctx.lineTo(sx + 7, y);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = rgba(gold, 0.72);
+    ctx.fillRect(0, y, W, 1.1);
+    ctx.fillRect(0, y + h - 1.1, W, 1.1);
+    ctx.restore();
+  };
+  drawChevronBand(60, 10, 1);
+  drawChevronBand(594, 10, -1);
+
+  // 2. Centered Boss Intro Card (Boss Name + Tier + Element Weakness / Resist Badges)
+  if (typeof ctx.fillText === 'function') {
+    const info = intro.info || { nameEn: 'APEX BOSS', nameZh: '高危首领', tier: '', weaknesses: [], resists: [] };
+    const bossTitle = isZh ? info.nameZh : info.nameEn;
+    const eyebrow = isZh ? '首领逼近 · 高危警报' : 'BOSS INCOMING · HIGH THREAT';
+    const hasBadges = (info.weaknesses.length + info.resists.length) > 0;
+    const cardW = 246;
+    const cardH = hasBadges ? 66 : 46;
+    const slideY = reduced ? 0 : (1 - inA) * -14;
+    const bx = (W - cardW) * 0.5;
+    const by = 104 + slideY;
+
+    chamferRect(ctx, bx, by, cardW, cardH, 6.5);
+    ctx.fillStyle = 'rgba(8, 7, 16, 0.90)';
+    ctx.fill();
+    ctx.strokeStyle = rgba(danger, 0.95);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Inner gold top hairline + side brackets
+    ctx.fillStyle = rgba(gold, 0.85);
+    ctx.fillRect(bx + 14, by + 1.2, cardW - 28, 1.4);
+    ctx.fillStyle = danger;
+    ctx.fillRect(bx + 2, by + 8, 3.0, cardH - 16);
+    ctx.fillRect(bx + cardW - 5, by + 8, 3.0, cardH - 16);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = danger;
+    ctx.font = '800 8px system-ui, -apple-system, sans-serif';
+    ctx.fillText(eyebrow, W * 0.5, by + 13);
+
+    const headline = info.tier ? `[${info.tier}] ${bossTitle}` : bossTitle;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 13.5px system-ui, -apple-system, sans-serif';
+    ctx.fillText(headline, W * 0.5, by + 30);
+
+    if (hasBadges) {
+      const pills = [];
+      for (let i = 0; i < info.weaknesses.length && pills.length < 3; i++) {
+        const el = info.weaknesses[i];
+        const meta = ELEM_BADGE_LABELS[el];
+        const col = palette?.elements?.[el] || meta.color;
+        pills.push({ text: isZh ? `弱点:${meta.zh}` : `WEAK:${meta.en}`, color: col, bg: 'rgba(22, 34, 48, 0.94)' });
+      }
+      for (let i = 0; i < info.resists.length && pills.length < 4; i++) {
+        const el = info.resists[i];
+        const meta = ELEM_BADGE_LABELS[el];
+        pills.push({ text: isZh ? `抗性:${meta.zh}` : `RES:${meta.en}`, color: '#9ab0c4', bg: 'rgba(20, 14, 24, 0.90)' });
+      }
+      ctx.font = '800 8px system-ui, -apple-system, sans-serif';
+      const pillGap = 5;
+      const widths = pills.map((p) => {
+        const tw = typeof ctx.measureText === 'function' ? ctx.measureText(p.text).width : p.text.length * 5.2;
+        return Math.max(44, tw + 10);
+      });
+      const totalW = widths.reduce((a, b) => a + b, 0) + Math.max(0, pills.length - 1) * pillGap;
+      let px = W * 0.5 - totalW * 0.5;
+      const py = by + 44;
+      const ph = 14.5;
+      for (let i = 0; i < pills.length; i++) {
+        const pw = widths[i];
+        const pill = pills[i];
+        chamferRect(ctx, px, py, pw, ph, 2.5);
+        ctx.fillStyle = pill.bg;
+        ctx.fill();
+        ctx.strokeStyle = rgba(pill.color, 0.85);
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+        ctx.fillStyle = pill.color;
+        ctx.fillText(pill.text, px + pw * 0.5, py + ph * 0.54);
+        px += pw + pillGap;
+      }
+    }
+  }
+  ctx.restore();
+}
+
+function drawManualAimCritTag(ctx, aimP, locked, lang, palette) {
+  if (!isRichCtx(ctx) || locked || typeof ctx.fillText !== 'function') return;
+  const isZh = lang === 'zh';
+  const tagText = isZh ? '+15% 暴击' : 'CRIT +15%';
+  const cyan = palette?.cyan || '#38f2ff';
+  const gold = palette?.gold || '#ffb347';
+  const tx = aimP.sx;
+  const ty = aimP.sy;
+  const sc = clamp(aimP.scale || 1, 0.55, 1.25);
+
+  ctx.save();
+  ctx.font = '900 8.2px system-ui, -apple-system, sans-serif';
+  const tw = typeof ctx.measureText === 'function' ? ctx.measureText(tagText).width : (isZh ? 42 : 46);
+  const pillW = Math.max(48, tw + 11);
+  const pillH = 13.5;
+  // Sit cleanly to the upper-right of the holographic reticle (keeping center sightline clear)
+  const pillX = clamp(tx + 16 * sc, 8, CAMERA_3D.width - pillW - 8);
+  const pillY = clamp(ty - 20 * sc - pillH * 0.5, 58, CAMERA_3D.fenceBaseY - 4);
+
+  chamferRect(ctx, pillX, pillY, pillW, pillH, 2.8);
+  ctx.fillStyle = 'rgba(6, 14, 24, 0.88)';
+  ctx.fill();
+  ctx.strokeStyle = rgba(cyan, 0.90);
+  ctx.lineWidth = 1.0;
+  ctx.stroke();
+
+  ctx.fillStyle = gold;
+  ctx.fillRect(pillX + 2.0, pillY + 2.4, 2.0, pillH - 4.8);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffe985';
+  ctx.fillText(tagText, pillX + pillW * 0.5 + 1.0, pillY + pillH * 0.54);
+  ctx.restore();
+}
+
+function drawFirstDragTutorialCue(ctx, state, time, reduced, lang, palette) {
+  if (!isRichCtx(ctx) || typeof ctx.fillText !== 'function') return;
+  if (!state || state.phase !== 'playing') return;
+  const stageNum = Number.isFinite(state.stage) ? state.stage : (state.stageId === 'stage_1' ? 1 : 0);
+  const waveNum = Number.isFinite(state.wave?.current) ? state.wave.current : 1;
+  if (stageNum !== 1 || waveNum > 1) return;
+
+  const isZh = lang === 'zh';
+  const label = isZh ? '拖动瞄准 · 暴击 +15%' : 'Drag to Aim · +15% Crit';
+  const cyan = palette?.cyan || '#38f2ff';
+  const gold = palette?.gold || '#ffb347';
+  const cx = CAMERA_3D.vanishX;
+  const cy = 382;
+  const swing = reduced ? 0 : Math.sin(time * 2.5);
+  const hx = cx + swing * 42;
+  const hy = cy - Math.cos(swing * 1.1) * 9;
+  const pulse = reduced ? 0.72 : (0.62 + 0.30 * Math.sin(time * 4.2));
+
+  ctx.save();
+  ctx.globalAlpha = pulse;
+
+  // Curved dashed swipe guide arc
+  ctx.strokeStyle = rgba(cyan, 0.72);
+  ctx.lineWidth = 1.4;
+  ctx.setLineDash?.([5, 4]);
+  ctx.beginPath();
+  ctx.moveTo(cx - 46, cy + 4);
+  ctx.quadraticCurveTo(cx, cy - 16, cx + 46, cy + 4);
+  ctx.stroke();
+  ctx.setLineDash?.([]);
+
+  // Target endpoint micro-chevrons
+  ctx.fillStyle = rgba(gold, 0.85);
+  ctx.beginPath();
+  ctx.arc(cx - 46, cy + 4, 2.2, 0, Math.PI * 2);
+  ctx.arc(cx + 46, cy + 4, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Translucent vector pointer-hand ring gliding along arc
+  drawGlowSprite(ctx, hx, hy, 14, cyan, 0.44, 'lighter');
+  ctx.strokeStyle = '#ffffff';
+  ctx.fillStyle = 'rgba(10, 22, 36, 0.82)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(hx, hy, 6.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // Pointer finger silhouette below contact ring
+  ctx.fillStyle = 'rgba(226, 248, 255, 0.92)';
+  ctx.beginPath();
+  ctx.moveTo(hx - 1.5, hy + 1);
+  ctx.lineTo(hx + 1.5, hy + 1);
+  ctx.lineTo(hx + 2.8, hy + 12);
+  ctx.lineTo(hx - 2.8, hy + 12);
+  ctx.closePath();
+  ctx.fill();
+
+  // Compact translucent instruction pill directly beneath swipe arc
+  ctx.font = '800 8.5px system-ui, -apple-system, sans-serif';
+  const tw = typeof ctx.measureText === 'function' ? ctx.measureText(label).width : label.length * 5.6;
+  const pillW = Math.max(96, tw + 16);
+  const pillH = 17;
+  const px = cx - pillW * 0.5;
+  const py = cy + 19;
+  chamferRect(ctx, px, py, pillW, pillH, 3.5);
+  ctx.fillStyle = 'rgba(5, 11, 22, 0.80)';
+  ctx.fill();
+  ctx.strokeStyle = rgba(cyan, 0.72);
+  ctx.lineWidth = 0.95;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#e8fbff';
+  ctx.fillText(label, cx, py + pillH * 0.54);
+  ctx.restore();
+}
+
+function drawEnemyHitWhiteFlash(ctx, anchor, whiteFlash) {
+  if (!isRichCtx(ctx) || !(whiteFlash > 0.20)) return;
+  const sc = anchor.scale;
+  const rx = Math.max(4, anchor.size.width * 0.42 * sc);
+  const ry = Math.max(5, anchor.size.height * 0.42 * sc);
+  const cy = anchor.y - anchor.size.height * 0.48 * sc;
+  const prevComp = ctx.globalCompositeOperation;
+  const prevAlpha = ctx.globalAlpha;
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = clamp(whiteFlash * 0.68, 0, 0.78);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.ellipse(anchor.x, cy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalCompositeOperation = prevComp || 'source-over';
+  ctx.globalAlpha = prevAlpha;
+}
+
+// =========================================================================
 // POINT-BLANK & FAR-FALLOFF DAMAGE POPUP STYLING
 // =========================================================================
 const MAX_RANGE_POPUPS = 48;
@@ -2857,6 +3292,7 @@ export function createRenderer(canvas) {
 
   const effects = createEffects();
   const bloom = createBloomPass(ARENA.width, ARENA.height);
+  const cssPalette = readCssPalette(canvas?.ownerDocument);
   const warned = { stats: false };
   const rangeCache = { valid: false, state: null, slot: -1, stats: null };
   const hits = [];
@@ -2864,25 +3300,42 @@ export function createRenderer(canvas) {
   const blastFlashes = [];
   const recentKills = [];
   const rangePopups = [];
+  const enemyHitVisuals = new Map();
   let rangePopupSeq = 0;
+  let lastReducedMotion = false;
   let fenceAt = null;
   let wallImmuneAt = null;
+  let wallGhostRatio = null;
+  let wallGhostHoldUntil = 0;
+  let lastWallRatio = null;
+  let lowWallHapticFired = false;
   let heroShotAt = null;
   let heroShotElem = 'physical';
   let heroAimAngle = -Math.PI / 2;
   let heroAimTarget = -Math.PI / 2;
-  // Directional spring-mass camera kick (replaces generic sine wobble!)
+  // Directional spring-mass camera kick & smooth zoom (strictly zeroed under reducedMotion!)
   let camX = 0;
   let camY = 0;
   let camVx = 0;
   let camVy = 0;
-  // Presentation-only hit-stop state (strictly visual — zero simulation side effects!)
+  let camZoom = 1;
+  let camZoomPivotY = 320;
+  let punchZoomUntil = 0;
+  let punchZoomAmt = 0;
+  // Presentation-only hit-stop & visual slow-mo state (zero simulation determinism change!)
   let hitStopUntil = 0;
   let lastHitStopAt = -1000;
   let hitStopFrozenTime = null;
+  let slowMoUntil = 0;
+  let slowMoScale = 1;
+  let visualClock = 0;
   let hordeAt = null;
   let waveClearAt = null;
+  let waveSurgePulseAt = null;
+  let levelUpFlashAt = null;
   let bossThreatAt = null;
+  let bossIntro = null;
+  let hasEverDragged = false;
   let lastWaveNum = 0;
   let activeBanner = null;
   let lastComboCount = 0;
@@ -2907,8 +3360,13 @@ export function createRenderer(canvas) {
     blastFlashes.length = 0;
     recentKills.length = 0;
     rangePopups.length = 0;
+    enemyHitVisuals.clear();
     fenceAt = null;
     wallImmuneAt = null;
+    wallGhostRatio = null;
+    wallGhostHoldUntil = 0;
+    lastWallRatio = null;
+    lowWallHapticFired = false;
     heroShotAt = null;
     heroShotElem = 'physical';
     heroAimAngle = -Math.PI / 2;
@@ -2917,16 +3375,56 @@ export function createRenderer(canvas) {
     camY = 0;
     camVx = 0;
     camVy = 0;
+    camZoom = 1;
+    camZoomPivotY = 320;
+    punchZoomUntil = 0;
+    punchZoomAmt = 0;
     hitStopUntil = 0;
     lastHitStopAt = -1000;
     hitStopFrozenTime = null;
+    slowMoUntil = 0;
+    slowMoScale = 1;
+    visualClock = 0;
     hordeAt = null;
     waveClearAt = null;
+    waveSurgePulseAt = null;
+    levelUpFlashAt = null;
     bossThreatAt = null;
+    bossIntro = null;
+    hasEverDragged = false;
     lastWaveNum = 0;
     activeBanner = null;
     lastComboCount = 0;
     comboPopAt = null;
+  }
+
+  function triggerSlowMo(at, slowmoPair) {
+    if (lastReducedMotion || !Array.isArray(slowmoPair) || slowmoPair.length < 2) return;
+    const scale = clamp(Number(slowmoPair[0]) || 1, 0.08, 1);
+    const dur = Math.max(0, Number(slowmoPair[1]) || 0);
+    if (dur <= 0 || scale >= 0.99) return;
+    slowMoScale = Math.min(slowMoUntil > at ? slowMoScale : 1, scale);
+    slowMoUntil = Math.max(slowMoUntil, at + dur);
+  }
+
+  function recordEnemyHitVisual(targetId, isCrit, isPointBlank) {
+    if (!targetId) return;
+    const fb = getFeedback(isPointBlank ? 'point_blank' : isCrit ? 'crit' : 'hit', lastReducedMotion)
+      || { flash: 1, knockbackPx: 2.5, squash: 0.14 };
+    let vis = enemyHitVisuals.get(targetId);
+    if (!vis) {
+      vis = { flash: 0, recoil: 0, peakKb: 2.5, peakSquash: 0.14, lastSimFlash: 0, lastSimRecoil: 0 };
+      enemyHitVisuals.set(targetId, vis);
+    }
+    vis.flash = Math.max(vis.flash, fb.flash ? 1.0 : 0.7);
+    const addRecoil = isPointBlank ? 1.0 : isCrit ? 0.9 : 0.6;
+    vis.recoil = clamp(vis.recoil + addRecoil, 0, 1);
+    vis.peakKb = Math.max(vis.peakKb, fb.knockbackPx || 2.5);
+    vis.peakSquash = Math.max(vis.peakSquash, fb.squash || 0.14);
+    if (enemyHitVisuals.size > 260) {
+      const firstKey = enemyHitVisuals.keys().next().value;
+      if (firstKey != null) enemyHitVisuals.delete(firstKey);
+    }
   }
 
   function pushRangePopup(event) {
@@ -2936,30 +3434,45 @@ export function createRenderer(canvas) {
     const isFarFalloff = event.farFalloff === true && !isPointBlank;
     if (!isPointBlank && !isFarFalloff) return;
     const crit = Boolean(event.isCrit || event.crit);
+    const targetId = idOf(event.targetId, event.enemyId, typeof event.target === 'string' ? event.target : null);
     const wx = finite(event.x) ?? CAMERA_3D.vanishX;
     const wy = clamp(finite(event.y) ?? 260, CAMERA_3D.worldMinY, ARENA.fenceY);
     const startZ = isPointBlank ? (crit ? 28 : 24) : 16;
     const pNew = projectPoint(wx, wy, startZ);
 
-    // Proximity-merge rapid hits in dense 80-120 zombie hordes for crisp readability
-    const mergeDistSq = isPointBlank ? 30 * 30 : 26 * 26;
-    for (let i = rangePopups.length - 1; i >= 0; i--) {
-      const rp = rangePopups[i];
-      if (rp.pointBlank !== isPointBlank || rp.farFalloff !== isFarFalloff || rp.crit !== crit) continue;
-      if (rp.maxLife - rp.life > 0.22) continue;
-      const pOld = projectPoint(rp.anchorX, rp.anchorY, rp.z);
-      const dx = pOld.sx - pNew.sx;
-      const dy = pOld.sy - pNew.sy;
-      if (dx * dx + dy * dy <= mergeDistSq) {
-        rp.amount += amount;
-        rp.life = Math.min(rp.maxLife, Math.max(rp.life, rp.maxLife * 0.90));
-        rp.mergePop = 0.14;
-        return;
+    // Aggregate ONLY non-crit far-falloff hits per targetId within 160ms;
+    // Crits & Point-Blank hits ALWAYS pop independently!
+    if (!isPointBlank && !crit) {
+      const mergeDistSq = 24 * 24;
+      for (let i = rangePopups.length - 1; i >= 0; i--) {
+        const rp = rangePopups[i];
+        if (rp.pointBlank || rp.crit || !rp.farFalloff) continue;
+        if ((rp.aggAge ?? (rp.maxLife - rp.life)) > 0.16) continue;
+        if (targetId && rp.targetId) {
+          if (rp.targetId === targetId) {
+            rp.amount += amount;
+            rp.life = Math.min(rp.maxLife, Math.max(rp.life, rp.maxLife * 0.88));
+            rp.aggAge = 0;
+            rp.mergePop = 0.14;
+            return;
+          }
+          continue;
+        }
+        const pOld = projectPoint(rp.anchorX, rp.anchorY, rp.z);
+        const dx = pOld.sx - pNew.sx;
+        const dy = pOld.sy - pNew.sy;
+        if (dx * dx + dy * dy <= mergeDistSq) {
+          rp.amount += amount;
+          rp.life = Math.min(rp.maxLife, Math.max(rp.life, rp.maxLife * 0.88));
+          rp.aggAge = 0;
+          rp.mergePop = 0.14;
+          return;
+        }
       }
     }
 
     rangePopupSeq = (rangePopupSeq + 1) & 0xffff;
-    const jitter = (((rangePopupSeq * 37) % 15) - 7) * 0.7;
+    const jitter = (((rangePopupSeq * 37) % 15) - 7) * (isPointBlank ? 1.05 : 0.7);
     const maxLife = isPointBlank ? (crit ? 0.76 : 0.68) : 0.46;
     pushCapped(rangePopups, {
       x: wx + jitter,
@@ -2975,6 +3488,8 @@ export function createRenderer(canvas) {
       crit,
       pointBlank: isPointBlank,
       farFalloff: isFarFalloff,
+      targetId,
+      aggAge: 0,
       vy: isPointBlank ? -26 : -18,
       vz: isPointBlank ? (crit ? 52 : 44) : 26,
       mergePop: 0,
@@ -2992,6 +3507,7 @@ export function createRenderer(canvas) {
         rangePopups.splice(i, 1);
         continue;
       }
+      rp.aggAge = (rp.aggAge || 0) + dt;
       rp.y += rp.vy * dt;
       rp.z = Math.max(4, rp.z + rp.vz * dt);
       rp.vz -= (rp.pointBlank ? 88 : 54) * dt;
@@ -3027,6 +3543,7 @@ export function createRenderer(canvas) {
   }
 
   function kickCamera(dx, dy, maxDisp = 8.5) {
+    if (lastReducedMotion) return;
     camVx = clamp(camVx + dx * 22, -260, 260);
     camVy = clamp(camVy + dy * 22, -260, 260);
     camX = clamp(camX + dx * 0.42, -maxDisp, maxDisp);
@@ -3034,6 +3551,7 @@ export function createRenderer(canvas) {
   }
 
   function kickFromWorld(wx, wy, strength = 3.0) {
+    if (lastReducedMotion || !(strength > 0)) return;
     const x = finite(wx) ?? CAMERA_3D.vanishX;
     const y = clamp(finite(wy) ?? 300, CAMERA_3D.worldMinY, ARENA.fenceY);
     const p = projectPoint(x, y, 0);
@@ -3051,7 +3569,8 @@ export function createRenderer(canvas) {
   }
 
   function triggerHitStop(at, durationMs, force = false) {
-    const dur = clamp(durationMs, 25, 48);
+    if (lastReducedMotion) return;
+    const dur = clamp(durationMs, 25, force ? 320 : 48);
     if (!force && (at - lastHitStopAt) < 320) return;
     hitStopUntil = Math.max(hitStopUntil, at + dur);
     lastHitStopAt = at;
@@ -3068,8 +3587,8 @@ export function createRenderer(canvas) {
       priority: prio,
       compact: !!cfg.compact,
       isWaveClear: !!cfg.isWaveClear,
-      color: cfg.color || '#ffd858',
-      accent: cfg.accent || '#38f6ff',
+      color: cfg.color || cssPalette.gold || '#ffd858',
+      accent: cfg.accent || cssPalette.cyan || '#38f6ff',
       titleEn: cfg.titleEn || '',
       titleZh: cfg.titleZh || cfg.titleEn || '',
       subEn: cfg.subEn || '',
@@ -3092,27 +3611,61 @@ export function createRenderer(canvas) {
   function remember(batch) {
     const at = nowMs();
     let killsInBatch = 0;
+    let hitHapticFired = false;
     for (let i = 0; i < batch.length; i++) {
       const event = batch[i];
       const type = event.type;
       if (type === 'hit' || type === 'kill' || type === 'enemy_kill') {
         const isKill = type === 'kill' || type === 'enemy_kill';
+        const isCrit = !!(event.crit || event.isCrit);
+        const isPointBlank = event.pointBlank === true;
+        const targetId = idOf(event.targetId, event.enemyId, typeof event.target === 'string' ? event.target : null);
         pushCapped(hits, {
           at,
-          crit: !!(event.crit || event.isCrit),
+          crit: isCrit,
           kill: isKill,
           x: finite(event.x),
           y: finite(event.y),
-          targetId: idOf(event.targetId, event.enemyId, typeof event.target === 'string' ? event.target : null),
+          targetId,
         });
+        if (!isKill && event.isDot !== true) {
+          recordEnemyHitVisual(targetId, isCrit, isPointBlank);
+          const fbKey = isPointBlank ? 'point_blank' : isCrit ? 'crit' : 'hit';
+          const fb = getFeedback(fbKey, lastReducedMotion);
+          if (fb?.shake > 0) kickFromWorld(event.x, event.y, fb.shake * 14);
+          if (!hitHapticFired && fb?.haptic) {
+            triggerHaptic(fb.haptic, lastReducedMotion);
+            hitHapticFired = true;
+          }
+        }
         if (isKill) {
           killsInBatch++;
           recentKills.push(at);
           if (recentKills.length > 24) recentKills.shift();
           if (event.isBoss) {
-            kickFromWorld(event.x, event.y, 6.2);
-            triggerHitStop(at, 46, true);
-            addBlastFlash(at, event.x, event.y, '#ff4868', 155, 440, 1.35);
+            const fb = getFeedback('boss_kill', lastReducedMotion);
+            kickFromWorld(event.x, event.y, (fb?.shake || 0.65) * 10);
+            triggerHitStop(at, fb?.hitstop || 300, true);
+            triggerSlowMo(at, fb?.slowmo);
+            if (fb?.zoom > 0) {
+              punchZoomAmt = Math.max(punchZoomAmt, fb.zoom);
+              punchZoomUntil = Math.max(punchZoomUntil, at + 720);
+            }
+            triggerHaptic(fb?.haptic, lastReducedMotion);
+            addBlastFlash(at, event.x, event.y, cssPalette.danger || '#ff4868', 155, 440, 1.35);
+            showBanner(at, {
+              priority: 4,
+              duration: 2100,
+              color: cssPalette.gold || '#ffd858',
+              accent: cssPalette.cyan || '#38f2ff',
+              titleEn: 'BOSS ELIMINATED!',
+              titleZh: '首领击破！',
+              subEn: 'APEX THREAT NEUTRALIZED',
+              subZh: '高危首领已清除',
+            });
+          } else {
+            const fb = getFeedback('kill', lastReducedMotion);
+            if (fb?.shake > 0) kickFromWorld(event.x, event.y, fb.shake * 14);
           }
         }
       } else if (type === 'popup') {
@@ -3191,11 +3744,14 @@ export function createRenderer(canvas) {
           addBlastFlash(at, event.x ?? HERO_POS.x, ARENA.fenceY, '#5cf0ff', 90, 220, 0.85);
         } else if (!event.deflected) {
           fenceAt = at;
+          const fb = getFeedback('fence_hit', lastReducedMotion);
+          const ghostDelay = fb?.ghostDelayMs || 300;
+          wallGhostHoldUntil = Math.max(wallGhostHoldUntil, at + ghostDelay);
           const dmg = finite(event.amount) ?? finite(event.damage) ?? 0;
-          // Heavy downward fortress slam on wall hit!
-          const slam = dmg > 120 ? 5.6 : 3.2;
+          const slam = dmg > 120 ? 5.6 : Math.max(3.2, (fb?.shake || 0.24) * 14);
           const lat = Math.sin(at * 0.05) * 0.9;
           kickCamera(lat, slam);
+          triggerHaptic(fb?.haptic, lastReducedMotion);
         }
       } else if (type === 'wall_skill') {
         if (event.wallSkillId === 'shockwave') {
@@ -3212,19 +3768,54 @@ export function createRenderer(canvas) {
       } else if (type === 'fence_surge') {
         kickCamera(0, -5.0);
         addBlastFlash(at, HERO_POS.x, ARENA.fenceY - 20, '#5ef4ff', 165, 340, 1.2);
+      } else if (type === 'level_up') {
+        const fb = getFeedback('level_up', lastReducedMotion);
+        levelUpFlashAt = at;
+        triggerSlowMo(at, fb?.slowmo);
+        triggerHaptic(fb?.haptic, lastReducedMotion);
+        showBanner(at, {
+          priority: 2,
+          compact: true,
+          duration: 1200,
+          color: cssPalette.xp || cssPalette.cyan || '#38f2ff',
+          accent: cssPalette.gold || '#ffb347',
+          titleEn: Number.isFinite(event.level) ? `LEVEL ${event.level}!` : 'LEVEL UP!',
+          titleZh: Number.isFinite(event.level) ? `升至 ${event.level} 级！` : '升级！',
+        });
+      } else if (type === 'overdrive_ready') {
+        const fb = getFeedback('overdrive_ready', lastReducedMotion);
+        triggerHaptic(fb?.haptic, lastReducedMotion);
       } else if (type === 'overdrive_start') {
-        // Triumphant upward shock pulse + cyan/gold surge flash + brief awakening ribbon!
-        kickCamera(0, -6.2);
-        addBlastFlash(at, HERO_POS.x, ARENA.fenceY - 24, '#38f6ff', 175, 380, 1.3);
+        const fb = getFeedback('overdrive_activate', lastReducedMotion);
+        // Triumphant upward shock pulse + cyan/gold surge flash + brief awakening ribbon + 5% zoom!
+        kickCamera(0, -(fb?.shake ? fb.shake * 22 : 6.2));
+        triggerSlowMo(at, fb?.slowmo);
+        triggerHaptic(fb?.haptic, lastReducedMotion);
+        addBlastFlash(at, HERO_POS.x, ARENA.fenceY - 24, cssPalette.cyan || '#38f6ff', 175, 380, 1.3);
         showBanner(at, {
           priority: 2,
           duration: 1650,
-          color: '#ffd858',
-          accent: '#38f6ff',
+          color: cssPalette.gold || '#ffd858',
+          accent: cssPalette.cyan || '#38f6ff',
           titleEn: 'OVERDRIVE ENGAGED',
           titleZh: '超载狂热启动',
           subEn: '+45% FIRE RATE · +25% SKILL HASTE',
           subZh: '射速 +45% · 技能冷却加速 +25%',
+        });
+      } else if (type === 'victory' || type === 'defeat' || (type === 'run_end' && (event.outcome === 'victory' || event.outcome === 'defeat'))) {
+        const outcome = type === 'run_end' ? event.outcome : type;
+        const fb = getFeedback(outcome, lastReducedMotion);
+        triggerHitStop(at, fb?.hitstop || 300, true);
+        triggerSlowMo(at, fb?.slowmo);
+        triggerHaptic(fb?.haptic, lastReducedMotion);
+        const isWin = outcome === 'victory';
+        showBanner(at, {
+          priority: 5,
+          duration: 2400,
+          color: isWin ? (cssPalette.gold || '#ffb347') : (cssPalette.danger || '#ff3366'),
+          accent: isWin ? (cssPalette.emerald || '#2ef296') : '#ff6844',
+          titleEn: isWin ? 'SECTOR SECURED!' : 'PERIMETER BREACHED',
+          titleZh: isWin ? '防线胜利！' : '城墙失守',
         });
       } else if (type === 'evolution') {
         kickCamera(0, -4.4);
@@ -3271,18 +3862,23 @@ export function createRenderer(canvas) {
         bossThreatAt = at;
         kickCamera(0, 4.8);
         addBlastFlash(at, event.x ?? HERO_POS.x, event.y ?? 80, '#ff3458', 150, 400, 1.2);
-        showBanner(at, {
-          priority: 3,
-          duration: 2200,
-          color: '#ff3a62',
-          accent: '#ffd858',
-          titleEn: 'BOSS AWAKENED',
-          titleZh: '首领降临',
-          subEn: 'HIGH-THREAT APEX TARGET',
-          subZh: '高危首领侵入防线',
-        });
+        const info = resolveBossIntroInfo(event);
+        if (!bossIntro || (at - bossIntro.at) > (bossIntro.duration || 1500)) {
+          showBanner(at, {
+            priority: 3,
+            duration: 2000,
+            color: cssPalette.danger || '#ff3a62',
+            accent: cssPalette.gold || '#ffd858',
+            titleEn: info.nameEn || 'BOSS AWAKENED',
+            titleZh: info.nameZh || '首领降临',
+            subEn: 'HIGH-THREAT APEX TARGET',
+            subZh: '高危首领侵入防线',
+          });
+        }
       } else if (type === 'boss_enrage') {
-        kickCamera(0, 4.4);
+        const fb = getFeedback('boss_enrage', lastReducedMotion);
+        kickCamera(0, (fb?.shake || 0.32) * 14);
+        triggerHaptic(fb?.haptic, lastReducedMotion);
         addBlastFlash(at, event.x, event.y, '#ff3458', 135, 360, 1.15);
         showBanner(at, {
           priority: 3,
@@ -3303,24 +3899,40 @@ export function createRenderer(canvas) {
           duration: 1100,
           color: '#ff5248',
           accent: '#ffd254',
-          titleEn: isCharge ? '⚠ CHARGE INCOMING' : isSurface ? '⚠ SUBTERRANEAN BREACH' : '⚠ BARRAGE LOCK',
-          titleZh: isCharge ? '⚠ 冲锋预警' : isSurface ? '⚠ 地底突袭预警' : '⚠ 弹幕齐射预警',
+          titleEn: isCharge ? 'CHARGE INCOMING' : isSurface ? 'SUBTERRANEAN BREACH' : 'BARRAGE LOCK',
+          titleZh: isCharge ? '冲锋预警' : isSurface ? '地底突袭预警' : '弹幕齐射预警',
         });
       } else if (type === 'wave_surge') {
+        const fb = getFeedback('wave_surge', lastReducedMotion);
         hordeAt = at;
-        kickCamera(0, 2.2);
+        waveSurgePulseAt = at;
+        kickCamera(0, (fb?.shake || 0.20) * 12);
+        triggerHaptic(fb?.haptic, lastReducedMotion);
         showBanner(at, {
           priority: 2,
           compact: true,
           duration: 1550,
-          color: '#ff5436',
-          accent: '#ffd858',
+          color: fb?.edgePulse || cssPalette.danger || '#ff5436',
+          accent: cssPalette.gold || '#ffd858',
           titleEn: 'HORDE SURGE!',
           titleZh: '尸潮暴走！AOE清场！',
         });
-      } else if (type === 'boss_warning' || type === 'wave_horde' || (type === 'wave_start' && (event.isBossWave || event.isEliteWave))) {
+      } else if (type === 'boss_warning') {
+        const fb = getFeedback('boss_warning', lastReducedMotion);
+        const introMs = fb?.introMs || 1500;
         hordeAt = at;
-        if (type === 'boss_warning' || event.isBossWave) kickCamera(0, 2.8);
+        bossThreatAt = at;
+        bossIntro = {
+          at,
+          duration: introMs,
+          zoom: fb?.zoom || 0,
+          info: resolveBossIntroInfo(event),
+        };
+        if (fb?.shake > 0) kickCamera(0, fb.shake * 14);
+        triggerHaptic(fb?.haptic, lastReducedMotion);
+      } else if (type === 'wave_horde' || (type === 'wave_start' && (event.isBossWave || event.isEliteWave))) {
+        hordeAt = at;
+        if (event.isBossWave) kickCamera(0, 2.8);
       } else if (type === 'corpse_explode') {
         kickFromWorld(event.x, event.y, 2.0);
         addBlastFlash(at, event.x, event.y, '#ff7a28', 80, 210, 0.85);
@@ -3519,7 +4131,9 @@ export function createRenderer(canvas) {
     } else {
       hitStopFrozenTime = null;
     }
-    const time = hitStopActive && hitStopFrozenTime != null ? hitStopFrozenTime : rawTime;
+    const time = hitStopActive && hitStopFrozenTime != null
+      ? hitStopFrozenTime
+      : (!reduced && (state?.phase === 'draft' || now < slowMoUntil) && visualClock > 0 ? visualClock : rawTime);
     const visualTime = reduced ? Math.round(time * 8) / 8 : time;
     const flashSpan = reduced ? 80 : FLASH_MS;
     const lang = ui.lang || ui.language || ui.settings?.language
@@ -3587,6 +4201,12 @@ export function createRenderer(canvas) {
     const heroPivotY = heroAnchorY + basePivot.pivotY * heroScale;
 
     const manualAim = state.manualAim;
+    if (manualAim && manualAim.active === true) {
+      hasEverDragged = true;
+      if (bossIntro && (now - bossIntro.at) >= 300) {
+        bossIntro = null;
+      }
+    }
     let lockedEnemy = null;
     if (manualAim && manualAim.active === true && finite(manualAim.x) != null && finite(manualAim.y) != null) {
       const mx = manualAim.x;
@@ -3639,14 +4259,52 @@ export function createRenderer(canvas) {
     const muzzleSy = heroAnchorY + muz.y * heroScale;
     const muzzle = { sx: muzzleSx, sy: muzzleSy };
 
-    // Directional damped-spring camera impulse (skipped cleanly under reducedMotion!)
+    // Resolve per-enemy hit recoil (2-4.5px knockback + squash-stretch) & crisp 1-frame white flash (strictly read-only!)
+    const resolveEnemyHitTransform = (enemy, baseFlash) => {
+      const vis = enemy.id != null ? enemyHitVisuals.get(String(enemy.id)) : null;
+      const simFlash = Number.isFinite(enemy.hitFlashTimer) && enemy.hitFlashTimer > 0
+        ? clamp(enemy.hitFlashTimer / 0.06, 0, 1)
+        : 0;
+      const simRecoil = Number.isFinite(enemy.hitRecoil) && enemy.hitRecoil > 0
+        ? clamp(enemy.hitRecoil, 0, 1)
+        : 0;
+      const whiteFlash = Math.max(simFlash, vis ? vis.flash : 0);
+      const recoilAmt = reduced ? 0 : Math.max(simRecoil, vis ? vis.recoil : 0);
+      const peakKb = vis ? vis.peakKb : 2.5;
+      const peakSquash = vis ? vis.peakSquash : 0.14;
+      return {
+        flash: Math.max(baseFlash, whiteFlash),
+        whiteFlash,
+        recoilAmt,
+        peakKb,
+        peakSquash,
+      };
+    };
+
+    // Directional damped-spring camera impulse + smooth zoom (skipped cleanly under reducedMotion or !rich!)
     const shakeX = reduced ? 0 : camX;
     const shakeY = reduced ? 0 : camY;
-    const didShake = Boolean((Math.abs(shakeX) > 0.04 || Math.abs(shakeY) > 0.04) && typeof ctx.translate === 'function');
-    if (didShake) {
+    const activeZoom = (rich && !reduced && camZoom > 1.0005 && typeof ctx.scale === 'function') ? camZoom : 1;
+    const didCamTransform = Boolean(
+      (Math.abs(shakeX) > 0.04 || Math.abs(shakeY) > 0.04 || activeZoom > 1.0005)
+      && typeof ctx.translate === 'function'
+    );
+    if (didCamTransform) {
       ctx.save();
-      ctx.translate(shakeX, shakeY);
+      if (activeZoom > 1.0005) {
+        const pivX = CAMERA_3D.vanishX;
+        const pivY = camZoomPivotY;
+        ctx.translate(pivX, pivY);
+        ctx.scale(activeZoom, activeZoom);
+        ctx.translate(-pivX, -pivY);
+      }
+      if (Math.abs(shakeX) > 0.04 || Math.abs(shakeY) > 0.04) {
+        ctx.translate(shakeX, shakeY);
+      }
     }
+
+    const fenceFlash = cueStrength(fenceAt, now, reduced ? 100 : 200);
+    const aegisFlash = wallImmuneAt != null ? cueStrength(wallImmuneAt, now, reduced ? 120 : 240) : 0;
 
     try {
       const worldOpts = {
@@ -3690,10 +4348,10 @@ export function createRenderer(canvas) {
       // 4. Perspective Ground Range Wash (clipped cleanly to boulevard road polygon!)
       if (showRange) drawRange(ctx, state, selected, false, warned, rangeCache);
 
-      // 5. Ground Enemies Layer (back-to-front, with nonlinear scale, aerial fog & cyberpunk rim light)
+      // 5. Ground Enemies Layer (back-to-front, with nonlinear scale, aerial fog, hit recoil & 1-frame white flash)
       for (let i = 0; i < groundEntries.length; i++) {
         const { enemy, anchor } = groundEntries[i];
-        const flash = enemyFlash(enemy, hits, now, flashSpan);
+        const hitFx = resolveEnemyHitTransform(enemy, enemyFlash(enemy, hits, now, flashSpan));
         const enemyOpts = {
           time: visualTime,
           scale: anchor.scale,
@@ -3702,12 +4360,20 @@ export function createRenderer(canvas) {
           fogColor: lighting.fogColor,
           rimColor: lighting.rimColor,
           keyLight: lighting.keyLight,
-          flash,
+          flash: hitFx.flash,
           reducedMotion: reduced,
         };
         isolate(ctx, () => {
           if (enemy.phased === true) ctx.globalAlpha = 0.42;
+          if (rich && !reduced && hitFx.recoilAmt > 0.01 && typeof ctx.translate === 'function' && typeof ctx.scale === 'function') {
+            const kbPx = hitFx.recoilAmt * hitFx.peakKb * anchor.scale;
+            const sq = hitFx.recoilAmt * hitFx.peakSquash;
+            ctx.translate(anchor.x, anchor.y - kbPx);
+            ctx.scale(1 + sq * 0.52, 1 - sq * 0.40);
+            ctx.translate(-anchor.x, -anchor.y);
+          }
           drawEnemy(ctx, enemy, anchor.x, anchor.y, enemyOpts);
+          if (hitFx.whiteFlash > 0.20) drawEnemyHitWhiteFlash(ctx, anchor, hitFx.whiteFlash);
           if (enemy.phased === true) ctx.globalAlpha = 1;
         });
         if (!enemy.dead && !enemy.burrowed) {
@@ -3735,7 +4401,7 @@ export function createRenderer(canvas) {
       // 7. Elevated Air Enemies Layer (altitude `wz` already applied via projectPoint!)
       for (let i = 0; i < airEntries.length; i++) {
         const { enemy, anchor } = airEntries[i];
-        const flash = enemyFlash(enemy, hits, now, flashSpan);
+        const hitFx = resolveEnemyHitTransform(enemy, enemyFlash(enemy, hits, now, flashSpan));
         const airOpts = {
           time: visualTime,
           scale: anchor.scale,
@@ -3744,14 +4410,22 @@ export function createRenderer(canvas) {
           fogColor: lighting.fogColor,
           rimColor: lighting.rimColor,
           keyLight: lighting.keyLight,
-          flash,
+          flash: hitFx.flash,
           reducedMotion: reduced,
           skipShadow: true,
           altitudeApplied: true,
           skipAltitude: true,
         };
         isolate(ctx, () => {
+          if (rich && !reduced && hitFx.recoilAmt > 0.01 && typeof ctx.translate === 'function' && typeof ctx.scale === 'function') {
+            const kbPx = hitFx.recoilAmt * hitFx.peakKb * anchor.scale;
+            const sq = hitFx.recoilAmt * hitFx.peakSquash;
+            ctx.translate(anchor.x, anchor.y - kbPx);
+            ctx.scale(1 + sq * 0.52, 1 - sq * 0.40);
+            ctx.translate(-anchor.x, -anchor.y);
+          }
           drawEnemy(ctx, enemy, anchor.x, anchor.y, airOpts);
+          if (hitFx.whiteFlash > 0.20) drawEnemyHitWhiteFlash(ctx, anchor, hitFx.whiteFlash);
         });
         if (!enemy.dead) {
           drawEnemyStatusOverlays(ctx, enemy, anchor.x, anchor.y, airOpts);
@@ -3776,7 +4450,7 @@ export function createRenderer(canvas) {
         now,
       });
 
-      // 10. 3D Downward Manual Aim Laser Sight (+15% CRIT Lock Feedback) & Elevated Rampart Defenders
+      // 10. 3D Downward Manual Aim Laser Sight (+15% CRIT Reticle Tag) & Elevated Rampart Defenders
       if (manualAim && manualAim.active === true) {
         const aimP = projectPoint(manualAim.x, clamp(manualAim.y, CAMERA_3D.worldMinY, ARENA.fenceY), 0);
         const projectedAim = {
@@ -3790,10 +4464,13 @@ export function createRenderer(canvas) {
           locked: manualAimLocked,
           lang,
         };
-        isolate(ctx, () => drawManualAim(ctx, muzzleSx, muzzleSy, projectedAim, state.gun?.element || 'physical', visualTime, reduced, {
-          locked: manualAimLocked,
-          lang,
-        }));
+        isolate(ctx, () => {
+          drawManualAim(ctx, muzzleSx, muzzleSy, projectedAim, state.gun?.element || 'physical', visualTime, reduced, {
+            locked: manualAimLocked,
+            lang,
+          });
+          drawManualAimCritTag(ctx, aimP, manualAimLocked, lang, cssPalette);
+        });
       }
 
       const slots = Array.isArray(state.slots) ? state.slots : [];
@@ -3901,8 +4578,6 @@ export function createRenderer(canvas) {
       }
 
       const allEntries = [...groundEntries, ...airEntries];
-      const fenceFlash = cueStrength(fenceAt, now, reduced ? 100 : 200);
-      const aegisFlash = wallImmuneAt != null ? cueStrength(wallImmuneAt, now, reduced ? 120 : 240) : 0;
 
       if (canBloom) {
         emitSceneBloom(bloom, state, lighting, {
@@ -3957,7 +4632,7 @@ export function createRenderer(canvas) {
         drawStatuses(ctx, enemy, anchor.x, cue.statusY, cue.uiScale, maxStatuses);
       }
 
-      // 16. Holographic Wall Shield Dome, Aegis Deflection Flash & Bottom Armored Wall HP Bar (BELOW Hero!)
+      // 16. Holographic Wall Shield Dome & Aegis Deflection Flash (3D world space)
       drawSurgeOverlay(ctx, state, visualTime, reduced);
       if (aegisFlash > 0 && rich) {
         const fY = CAMERA_3D.fenceBaseY;
@@ -3970,7 +4645,6 @@ export function createRenderer(canvas) {
         ctx.stroke();
         ctx.restore();
       }
-      drawFence(ctx, state, visualTime, fenceFlash, reduced);
 
       // 17. Crimson Horizon Pulse on Boss / Elite Wave Warning
       const hordeStr = hordeAt != null ? cueStrength(hordeAt, now, reduced ? 500 : 1500) : 0;
@@ -3990,7 +4664,7 @@ export function createRenderer(canvas) {
       isolate(ctx, () => effects.draw(ctx, { reducedMotion: reduced, lang }));
       isolate(ctx, () => drawRangeDamagePopups(ctx, rangePopups, state.popups, reduced, lang));
 
-      // 19. 3-Plane Depth Atmospheric Weather + Filmic Contrast & Cached Vignette Pass
+      // 19. 3-Plane Depth Atmospheric Weather + Filmic Contrast & Overdrive Grade Shift
       drawMultiPlaneWeather(ctx, lighting, {
         time: visualTime,
         reduced,
@@ -4006,24 +4680,37 @@ export function createRenderer(canvas) {
         reduced,
         hitStopFlash: hitStopActive ? 1 : 0,
       });
+      drawOverdriveGradeShift(ctx, overdriveActive, visualTime, reduced, cssPalette);
 
       // 20. Overdrive Fever Perimeter Speed-Lines & Rampart Power-Surge Aura
       drawOverdriveAura(ctx, state, lighting, visualTime, reduced);
     } finally {
-      if (didShake) ctx.restore();
+      if (didCamTransform) ctx.restore();
     }
 
-    // 21. Stabilized Wave-Clear Pulse, Boss Crimson Threat Frame, Kill-Streak HUD & Banners (zero shake jitter!)
+    // 21. Stabilized Screen-Space Bottom Wall HP Bar (with 300ms white ghost bar), Vignettes & Choreographed Banners!
+    const wallRatio = (state.fence && Number.isFinite(state.fence.maxHp) && state.fence.maxHp > 0 && Number.isFinite(state.fence.hp))
+      ? clamp(state.fence.hp / state.fence.maxHp, 0, 1)
+      : 1;
+    drawLowWallVignette(ctx, wallRatio, visualTime, reduced, cssPalette);
+    drawWaveSurgeEdgePulse(ctx, waveSurgePulseAt, now, reduced, cssPalette);
+    drawLevelUpXpFlash(ctx, levelUpFlashAt, now, reduced, cssPalette);
+    drawFence(ctx, state, visualTime, fenceFlash, reduced, wallGhostRatio, cssPalette);
     drawWaveClearPulse(ctx, waveClearAt, now, reduced);
     drawBossThreatFrame(ctx, bossThreatAt, now, reduced);
+    drawBossIntroOverlay(ctx, bossIntro, now, reduced, lang, cssPalette);
     drawKillStreakHud(ctx, state, comboPop, visualTime, reduced, lang);
     drawAwakeningBanner(ctx, activeBanner, now, reduced, lang);
+    if (!hasEverDragged && !(manualAim && manualAim.active === true)) {
+      drawFirstDragTutorialCue(ctx, state, visualTime, reduced, lang, cssPalette);
+    }
   }
 
   function draw(state, ui) {
     if (destroyed) return;
     const viewUi = ui && typeof ui === 'object' ? ui : {};
     const reduced = !!(viewUi.settings && viewUi.settings.reducedMotion) || !!viewUi.reducedMotion;
+    lastReducedMotion = reduced;
     resize();
     const now = nowMs();
     const frameDt = lastFrameMs == null ? 1 / 60 : clamp((now - lastFrameMs) / 1000, 0.001, 0.1);
@@ -4037,10 +4724,32 @@ export function createRenderer(canvas) {
     if (heroShotAt != null && now - heroShotAt > 460) heroShotAt = null;
     if (hordeAt != null && now - hordeAt > 1500) hordeAt = null;
     if (waveClearAt != null && now - waveClearAt > 1200) waveClearAt = null;
+    if (waveSurgePulseAt != null && now - waveSurgePulseAt > 950) waveSurgePulseAt = null;
+    if (levelUpFlashAt != null && now - levelUpFlashAt > 620) levelUpFlashAt = null;
     if (bossThreatAt != null && now - bossThreatAt > 1600) bossThreatAt = null;
+    if (bossIntro && now - bossIntro.at > (bossIntro.duration || 1500)) bossIntro = null;
     if (comboPopAt != null && now - comboPopAt > 240) comboPopAt = null;
     if (activeBanner && now - activeBanner.at > activeBanner.duration) activeBanner = null;
+    if (slowMoUntil > 0 && now >= slowMoUntil) {
+      slowMoUntil = 0;
+      slowMoScale = 1;
+    }
+    if (punchZoomUntil > 0 && now >= punchZoomUntil) {
+      punchZoomUntil = 0;
+      punchZoomAmt = 0;
+    }
     while (recentKills.length > 0 && now - recentKills[0] > 300) recentKills.shift();
+
+    // Decay per-enemy 1-frame white hit flash & visual knockback/squash recoil smoothly
+    if (enemyHitVisuals.size > 0) {
+      const flashDecay = frameDt / 0.06;
+      const recoilDecay = Math.exp(-13 * frameDt);
+      for (const [eid, vis] of enemyHitVisuals) {
+        vis.flash = Math.max(0, vis.flash - flashDecay);
+        vis.recoil *= recoilDecay;
+        if (vis.flash <= 0.01 && vis.recoil <= 0.01) enemyHitVisuals.delete(eid);
+      }
+    }
 
     // Advance 2D damped-spring camera recoil (strictly zeroed under reducedMotion!)
     if (reduced) {
@@ -4079,6 +4788,30 @@ export function createRenderer(canvas) {
     if (state) {
       seenRun = true;
       runId = state.runId;
+      // Update 300ms delayed white trailing damage ghost bar & <30% low-wall one-shot haptic
+      if (state.fence && Number.isFinite(state.fence.maxHp) && state.fence.maxHp > 0 && Number.isFinite(state.fence.hp)) {
+        const curRatio = clamp(state.fence.hp / state.fence.maxHp, 0, 1);
+        if (wallGhostRatio == null || curRatio >= wallGhostRatio) {
+          wallGhostRatio = curRatio;
+        } else if (lastWallRatio != null && curRatio < lastWallRatio - 1e-4) {
+          const delayMs = getFeedback('fence_hit', false)?.ghostDelayMs || 300;
+          wallGhostHoldUntil = Math.max(wallGhostHoldUntil, now + delayMs);
+        }
+        if (wallGhostRatio > curRatio && now >= wallGhostHoldUntil) {
+          const drainRate = reduced ? 2.4 : 0.92;
+          wallGhostRatio = Math.max(curRatio, wallGhostRatio - frameDt * drainRate);
+        }
+        if (curRatio < 0.30) {
+          if (!lowWallHapticFired && lastWallRatio != null && lastWallRatio >= 0.30) {
+            triggerHaptic(getFeedback('fence_low', reduced)?.haptic, reduced);
+            lowWallHapticFired = true;
+          }
+        } else if (curRatio >= 0.36) {
+          lowWallHapticFired = false;
+        }
+        lastWallRatio = curRatio;
+      }
+
       // Track per-run wave transitions during active play for 1.2s holographic wave-clear celebration
       const curWave = Number.isFinite(state.wave?.current) ? Math.floor(state.wave.current) : 0;
       const isActivePlay = state.phase === 'playing' || state.phase == null;
@@ -4086,13 +4819,15 @@ export function createRenderer(canvas) {
         if (lastWaveNum >= 1 && curWave > lastWaveNum) {
           const prev = lastWaveNum;
           waveClearAt = now;
+          const wcFb = getFeedback('wave_clear', reduced);
+          if (wcFb?.shake > 0) kickCamera(0, -wcFb.shake * 14);
           showBanner(now, {
             priority: 1,
             compact: true,
             isWaveClear: true,
             duration: 1200,
-            color: '#42f6ff',
-            accent: '#ffe066',
+            color: cssPalette.cyan || '#42f6ff',
+            accent: cssPalette.gold || '#ffe066',
             titleEn: `WAVE ${prev} CLEARED!`,
             titleZh: `第 ${prev} 波肃清!`,
           });
@@ -4102,11 +4837,68 @@ export function createRenderer(canvas) {
     }
     pending = [];
 
+    // Smooth visual camera zoom: 7% Boss Intro push, 5% Overdrive zoom, 6% Boss Kill punch (zeroed on reducedMotion!)
+    if (reduced) {
+      camZoom = 1;
+      camZoomPivotY = 320;
+    } else {
+      let targetZoom = 1;
+      let targetPivotY = 320;
+      if (bossIntro) {
+        const dur = bossIntro.duration || 1500;
+        const frac = clamp((now - bossIntro.at) / dur, 0, 1);
+        const env = frac < 0.22
+          ? MOTION.ease.outExpo(frac / 0.22)
+          : frac > 0.78
+            ? clamp((1 - frac) / 0.22, 0, 1)
+            : 1;
+        const z = bossIntro.zoom || 0.07;
+        if (1 + z * env > targetZoom) {
+          targetZoom = 1 + z * env;
+          targetPivotY = 195;
+        }
+      }
+      if (stateOverdrive) {
+        const odZoom = getFeedback('overdrive_activate', false)?.zoom || 0.05;
+        if (1 + odZoom > targetZoom) {
+          targetZoom = 1 + odZoom;
+          targetPivotY = 360;
+        }
+      }
+      if (punchZoomUntil > now && punchZoomAmt > 0) {
+        const frac = clamp((punchZoomUntil - now) / 720, 0, 1);
+        const z = punchZoomAmt * frac;
+        if (1 + z > targetZoom) {
+          targetZoom = 1 + z;
+          targetPivotY = 270;
+        }
+      }
+      const zoomLerp = clamp(frameDt * 7.5, 0.08, 0.42);
+      camZoom += (targetZoom - camZoom) * zoomLerp;
+      camZoomPivotY += (targetPivotY - camZoomPivotY) * zoomLerp;
+      if (Math.abs(camZoom - 1) < 0.0004 && targetZoom === 1) camZoom = 1;
+    }
+
     const hitStopActive = !reduced && now < hitStopUntil;
+    const isDraftPhase = state?.phase === 'draft';
+    const visualScale = reduced
+      ? 1
+      : isDraftPhase
+        ? 0.1
+        : (now < slowMoUntil ? slowMoScale : 1);
     const simDt = presentationDt(state);
     if (!hitStopActive) {
-      effects.update(simDt);
-      updateRangePopups(simDt);
+      const fxDt = simDt > 0 ? simDt * visualScale : (isDraftPhase && !reduced ? frameDt * 0.1 : 0);
+      if (fxDt > 0) {
+        effects.update(fxDt);
+        updateRangePopups(fxDt);
+      }
+      if (isDraftPhase || now < slowMoUntil) {
+        if (visualClock <= 0 && Number.isFinite(state?.time)) visualClock = state.time;
+        visualClock += frameDt * visualScale;
+      } else if (Number.isFinite(state?.time)) {
+        visualClock = state.time;
+      }
     }
 
     enableSmooth(display);
@@ -4127,8 +4919,11 @@ export function createRenderer(canvas) {
     display.restore();
   }
 
-  function ingestEvents(events) {
+  function ingestEvents(events, opts) {
     if (destroyed) return;
+    if (opts && typeof opts.reducedMotion === 'boolean') {
+      lastReducedMotion = opts.reducedMotion;
+    }
     const batch = normalizeBatch(events);
     if (!batch.length) return;
     for (let i = 0; i < batch.length; i++) pending.push(batch[i]);

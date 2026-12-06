@@ -1449,8 +1449,9 @@ test('v7 Wave-2 UI (shell): Overdrive HUD button & KeyE hotkey, FTUE micro-coach
     assert.equal(odBtn.disabled, true, 'overdrive button disabled while charging');
     assert.equal(odBtn.textContent.includes('40%'), true);
 
-    assert.equal(ftue.hidden, false, 'ftue micro-coach shown on Wave 1 before dismissal');
-    assert.equal(ftue.textContent.includes(translate('en', 'ftueAimSpeedHint')), true);
+    // In v9, the 2-line DOM FTUE bar stays intentionally hidden (superseded by in-canvas drag-hand tutorial & reticle +15% Crit badge)
+    assert.equal(ftue.hidden, true, 'ftue micro-coach stays intentionally hidden in v9');
+    assert.equal(ftue.inert, true, 'ftue micro-coach stays inert in v9');
 
     const emptySlot1 = findByTestId(root, 'hud-skill-slot-1');
     assert.ok(emptySlot1 && emptySlot1.textContent.includes('Lv.2+'), 'empty skill slot shows Lv.2+ hint');

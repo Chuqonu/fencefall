@@ -58,8 +58,110 @@ function fail(reason) {
   return { ok: false, reason };
 }
 
+// Level 4+ battle rhythm: let players slaughter hordes for 15-25s between draft sessions,
+// merging crossed levels cleanly into a single multi-pick drawer (capped at 3 banked picks).
+const MIN_LATE_DRAFT_INTERVAL = 17.0;
+const MAX_BATCHED_PICKS = 3;
+
 export function draftXpCost(level = 1) {
-  return xpRequiredForRunLevel(Math.max(1, Math.floor(Number(level) || 1)));
+  const lv = Math.max(1, Math.floor(Number(level) || 1));
+  const base = xpRequiredForRunLevel(lv);
+  if (lv <= 5) return base;
+  const mult = 1 + Math.min(0.14, (lv - 5) * 0.025);
+  return Math.round(base * mult);
+}
+
+function ensurePendingDrafts(state) {
+  const raw = Number(state?.pendingDrafts);
+  const clean = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+  if (state && typeof state === 'object') state.pendingDrafts = clean;
+  return clean;
+}
+
+function currentDraftThreshold(state) {
+  return Number.isFinite(state?.nextDraftXp) && state.nextDraftXp > 0
+    ? state.nextDraftXp
+    : draftXpCost(state?.level || 1);
+}
+
+function countCrossableLevels(state) {
+  let xp = Number(state?.xp);
+  if (!Number.isFinite(xp) || xp <= 0) return 0;
+  let lv = Math.max(1, Math.floor(Number(state?.level) || 1));
+  let cost = currentDraftThreshold(state);
+  let count = 0;
+  while (count < 20 && xp >= cost) {
+    xp = Math.max(0, Math.round((xp - cost) * 1000) / 1000);
+    lv += 1;
+    cost = draftXpCost(lv);
+    count += 1;
+  }
+  return count;
+}
+
+function isWallInCrisis(state, elapsedSinceDraft) {
+  const fence = state?.fence;
+  if (!fence || !(fence.maxHp > 0)) return false;
+  const hpRatio = fence.hp / fence.maxHp;
+  const takingDmgNow = (fence.flashTimer || 0) > 0;
+  const burningImmunityNow = (fence.shieldTimer || 0) > 0 && (fence.maxImmunityHits || 0) > 0;
+  // Clutch rescue: if zombies are actively hitting the barricade or burning immunity shields,
+  // release any banked draft immediately rather than letting the wall crumble with unspent XP.
+  if (takingDmgNow || burningImmunityNow) return true;
+  // Frontline breach threat: 2+ living enemies (or any elite/boss) right at the barricade gate
+  if (Array.isArray(state.enemies) && state.enemies.length > 0) {
+    let nearWall = 0;
+    for (let i = 0; i < state.enemies.length; i += 1) {
+      const e = state.enemies[i];
+      if (!e || e.dead || !(e.hp > 0)) continue;
+      if (e.attacking || e.y >= 456) {
+        if (e.isElite || e.isBoss) return true;
+        nearWall += 1;
+        if (nearWall >= 2) return true;
+      }
+    }
+  }
+  // Barricade already weakened below 85% HP -> keep upgrades flowing promptly
+  if (hpRatio < 0.85) return true;
+  // Wave 20 Boss finale: release banked upgrades cleanly without stalling
+  if (state.wave?.bossSpawned && elapsedSinceDraft >= 8.0) return true;
+  return false;
+}
+
+function consumeXpLevelUps(state) {
+  let gained = 0;
+  let safety = 0;
+  while (safety < 20) {
+    const cost = currentDraftThreshold(state);
+    if (!Number.isFinite(state.xp) || state.xp < cost) break;
+    state.xp = Math.max(0, Math.round((state.xp - cost) * 1000) / 1000);
+    state.level = Math.max(1, Math.floor(Number(state.level) || 1)) + 1;
+    state.draftLevel = Math.floor(Number(state.draftLevel) || 0) + 1;
+    state.nextDraftXp = draftXpCost(state.level);
+    gained += 1;
+    safety += 1;
+  }
+  return gained;
+}
+
+/**
+ * If XP crosses one or more thresholds while a draft session is already open,
+ * absorbs those level-ups into `state.pendingDrafts` and updates `state.draft.queuedPicks`.
+ */
+export function queuePendingDraftsIfOpen(state) {
+  if (!state || state.phase !== 'draft' || !state.draft) return 0;
+  if (state.settlement || defeatOrVictoryPending(state)) return 0;
+  const gained = consumeXpLevelUps(state);
+  if (gained > 0) {
+    state.pendingDrafts = ensurePendingDrafts(state) + gained;
+    state.draft.queuedPicks = state.pendingDrafts;
+    state.draft.level = state.level || 1;
+    emit(state, 'level_up', {
+      level: state.level || 1,
+      queued: state.pendingDrafts,
+    });
+  }
+  return gained;
 }
 
 function formatOption(state, card) {
@@ -180,6 +282,7 @@ export function rerollDraft(state) {
   }
 
   state.draft.options = nextOptions;
+  state.draft.queuedPicks = ensurePendingDrafts(state);
   state.rerollsLeft = left - 1;
   state.draftRerollsUsed = (state.draftRerollsUsed || 0) + 1;
   emit(state, 'draft_reroll', {
@@ -190,7 +293,8 @@ export function rerollDraft(state) {
 }
 
 /**
- * Chooses draft option at `index`, applies the card to Gun or Active Skill, and resumes combat.
+ * Chooses draft option at `index`, applies the card to Gun or Active Skill, and either
+ * continues seamlessly into the next queued pick (Multi-Level Merge Queue) or resumes combat.
  */
 export function chooseDraft(state, index) {
   if (!state || state.phase !== 'draft' || !state.draft || !Array.isArray(state.draft.options)) {
@@ -202,11 +306,75 @@ export function chooseDraft(state, index) {
   const option = state.draft.options[index];
   if (!option || typeof option.id !== 'string') return fail('bad_option');
 
+  const wasLearned = option.skillId !== 'gun'
+    && Array.isArray(state.learnedSkills)
+    && state.learnedSkills.includes(option.skillId);
+  const prevOpeningRemaining = Math.max(0, Math.floor(Number(state.draft.openingRemaining) || 0));
+
   const res = applyDraftCard(state, option.id);
   if (!res.ok) return fail(res.reason || 'apply_failed');
 
-  state.draft = null;
-  state.phase = 'playing';
+  const isNew = Boolean(
+    res.learned
+    || option.kind === 'learn'
+    || (option.skillId !== 'gun' && !wasLearned)
+  );
+  const learned = Array.isArray(state.learnedSkills) ? state.learnedSkills : [];
+  let slotIndex = 0;
+  if (option.skillId && option.skillId !== 'gun') {
+    const idx = learned.indexOf(option.skillId);
+    slotIndex = idx >= 0 ? idx + 1 : 0;
+  }
+
+  const runEnded = Boolean(state.settlement || defeatOrVictoryPending(state));
+  if (!runEnded) {
+    const extraGained = consumeXpLevelUps(state);
+    if (extraGained > 0) {
+      state.pendingDrafts = ensurePendingDrafts(state) + extraGained;
+      emit(state, 'level_up', {
+        level: state.level || 1,
+        queued: state.pendingDrafts,
+      });
+    }
+  } else {
+    state.pendingDrafts = 0;
+  }
+
+  const pending = ensurePendingDrafts(state);
+  let keptOpen = false;
+  if (pending > 0 && !runEnded) {
+    const nextOptions = generateDraft(state);
+    if (Array.isArray(nextOptions) && nextOptions.length > 0) {
+      state.pendingDrafts = pending - 1;
+      state.draft = {
+        options: nextOptions,
+        level: state.level || 1,
+        openingDrop: prevOpeningRemaining > 0,
+        queuedPicks: state.pendingDrafts,
+      };
+      if (prevOpeningRemaining > 1) {
+        state.draft.openingRemaining = prevOpeningRemaining - 1;
+      }
+      state.phase = 'draft';
+      keptOpen = true;
+    } else {
+      state.pendingDrafts = 0;
+    }
+  }
+
+  if (!keptOpen) {
+    state.draft = null;
+    state.phase = 'playing';
+  }
+
+  emit(state, 'draft_pick', {
+    cardId: option.id,
+    skillId: option.skillId,
+    slotIndex,
+    isNew,
+    rank: res.rank,
+    queuedPicks: state.pendingDrafts || 0,
+  });
   emit(state, 'ui', {
     action: 'choose_draft',
     cardId: option.id,
@@ -228,7 +396,14 @@ export function chooseDraft(state, index) {
       tier: option.tier,
     });
   }
-  return ok({ cardId: option.id, skillId: option.skillId, rank: res.rank });
+  return ok({
+    cardId: option.id,
+    skillId: option.skillId,
+    rank: res.rank,
+    slotIndex,
+    isNew,
+    queuedPicks: state.pendingDrafts || 0,
+  });
 }
 
 /**
@@ -340,10 +515,23 @@ function defeatOrVictoryPending(state) {
  * Checks whether to open an Elite Supply Roulette, an Opening Extra Draft, or an XP Level-Up Draft.
  */
 export function updateDrafts(state) {
-  if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused) {
+  if (!state || state.paused || state.hiddenPaused) {
     return fail('not_playing');
   }
   if (state.settlement || defeatOrVictoryPending(state)) return fail('not_playing');
+
+  // If a draft is already open, absorb any newly crossed XP thresholds into the merge queue
+  if (state.phase === 'draft' && state.draft) {
+    const queuedNow = queuePendingDraftsIfOpen(state);
+    if (queuedNow > 0) {
+      return ok({ level: state.level || 1, queued: state.pendingDrafts || 0, openingDrop: false });
+    }
+    return fail('busy');
+  }
+
+  if (state.phase !== 'playing') {
+    return fail('not_playing');
+  }
   if (state.draft || (state.eliteRoulette && !state.eliteRoulette.resolved)) return fail('busy');
 
   // 1. Pending Elite Supply Crate Roulette takes priority!
@@ -354,12 +542,34 @@ export function updateDrafts(state) {
 
   // 2. Opening Extra Draft Gem (Helmet Mythic/Supreme)
   const freeOpening = (state.openingDraftPending || 0) > 0 && state.time >= 0.25;
-  const cost = Number.isFinite(state.nextDraftXp) && state.nextDraftXp > 0
-    ? state.nextDraftXp
-    : xpRequiredForRunLevel(state.level || 1);
+  const pending = ensurePendingDrafts(state);
+  const cost = currentDraftThreshold(state);
+  const hasXpReady = Number.isFinite(state.xp) && state.xp >= cost;
 
-  if (!freeOpening && (!Number.isFinite(state.xp) || state.xp < cost)) {
+  if (!freeOpening && pending <= 0 && !hasXpReady) {
     return fail('not_ready');
+  }
+
+  // 3. Level 4+ Pacing Gate: keep Levels 1-3 fast & snappy, then hold Level 4+ popups for
+  // MIN_LATE_DRAFT_INTERVAL seconds of uninterrupted combat while XP banks toward merged picks
+  // (releasing immediately if 3+ levels bank or the barricade enters active assault crisis).
+  if (!freeOpening) {
+    const currentLv = Math.max(1, Math.floor(Number(state.level) || 1));
+    const hasLast = Number.isFinite(state.lastDraftAt) && state.lastDraftAt >= 0;
+    const elapsedSinceDraft = hasLast ? (state.time - state.lastDraftAt) : Infinity;
+    const totalReady = pending + countCrossableLevels(state);
+    const deferForPacing =
+      currentLv >= 4
+      && state.time > 0
+      && hasLast
+      && elapsedSinceDraft >= 0
+      && elapsedSinceDraft < MIN_LATE_DRAFT_INTERVAL
+      && totalReady < MAX_BATCHED_PICKS
+      && !isWallInCrisis(state, elapsedSinceDraft);
+
+    if (deferForPacing) {
+      return fail('pacing_deferred');
+    }
   }
 
   const options = generateDraft(state);
@@ -367,31 +577,57 @@ export function updateDrafts(state) {
     return fail('no_options');
   }
 
+  let extraOpening = 0;
   if (freeOpening) {
-    state.openingDraftPending = Math.max(0, Math.floor(state.openingDraftPending) - 1);
+    const openingCount = Math.max(1, Math.floor(state.openingDraftPending));
+    state.openingDraftPending = 0;
+    extraOpening = openingCount - 1;
+    state.pendingDrafts = pending + extraOpening;
   } else {
-    state.xp = Math.max(0, Math.round((state.xp - cost) * 1000) / 1000);
-    state.level = Math.max(1, Math.floor(Number(state.level) || 1)) + 1;
-    state.draftLevel = (Math.floor(Number(state.draftLevel) || 0)) + 1;
-    state.nextDraftXp = xpRequiredForRunLevel(state.level);
+    const gained = consumeXpLevelUps(state);
+    const totalPicks = ensurePendingDrafts(state) + gained;
+    state.pendingDrafts = Math.max(0, totalPicks - 1);
+  }
+
+  if (Number.isFinite(state.time) && state.time > 0) {
+    state.lastDraftAt = state.time;
   }
 
   state.draft = {
     options,
     level: state.level || 1,
     openingDrop: freeOpening,
+    queuedPicks: state.pendingDrafts || 0,
   };
+  if (freeOpening && extraOpening > 0) {
+    state.draft.openingRemaining = extraOpening;
+  }
   state.phase = 'draft';
 
-  emit(state, 'draft_open', { level: state.level || 1, openingDrop: freeOpening });
+  emit(state, 'draft_open', {
+    level: state.level || 1,
+    openingDrop: freeOpening,
+    queuedPicks: state.pendingDrafts || 0,
+  });
+  if (!freeOpening) {
+    emit(state, 'level_up', {
+      level: state.level || 1,
+      queued: state.pendingDrafts || 0,
+    });
+  }
   emit(state, 'draft', {
     level: state.level || 1,
     xp: state.xp,
     nextDraftXp: state.nextDraftXp,
     openingDrop: freeOpening,
+    queuedPicks: state.pendingDrafts || 0,
   });
 
-  return ok({ level: state.level, openingDrop: freeOpening });
+  return ok({
+    level: state.level,
+    openingDrop: freeOpening,
+    queuedPicks: state.pendingDrafts || 0,
+  });
 }
 
 export { DRAFT_CARD_MAP, getCard, isCardEligible, xpRequiredForRunLevel };

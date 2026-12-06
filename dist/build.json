@@ -11,7 +11,9 @@
     "src/data/skills.js",
     "src/data/towers.js",
     "src/engine.js",
+    "src/feedback-table.js",
     "src/i18n.js",
+    "src/motion.js",
     "src/render/camera3d.js",
     "src/render/defenders.js",
     "src/render/effects.js",
@@ -56,8 +58,8 @@
     "css": "dist/static/assets/app.css"
   },
   "bytes": {
-    "standalone": 2978051,
-    "script": 2817768,
-    "css": 159459
+    "standalone": 3334345,
+    "script": 3164189,
+    "css": 169332
   }
 }

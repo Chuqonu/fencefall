@@ -1,14 +1,17 @@
 /**
- * Fencefall v6 (1:1 《向僵尸开炮》) — In-Run Modals & Inspector.
+ * Fencefall v9 — Bottom Tactical Draft Drawer, Compact Elite Roulette & In-Place Gunner Inspector.
  *
- * 1. 3-Pick Roguelike Draft Modal (`state.phase === 'draft'`):
- *    - Tier-styled cards: Tier 1 Learn/Gun Mod, Tier 2 Branch, Tier 3 Gold-Red Glow Evolution/Combo!
- *    - Shows Skill cel-shaded icon, rank transition (`Lv.1→2` / `NEW`), prerequisite/combo pills,
- *      active learned skill slot counter (`X/4`), and `Reroll` (`刷新`) button with remaining count.
- * 2. Elite Supply Crate Slot-Machine Roulette Modal (`state.eliteRoulette`):
- *    - Dramatic 3-reel slot showcase revealing `1抽 / 3连抽 / 5连大满贯!` and every awarded card.
- *    - "收下全部 (Claim All)" CTA calling `claimEliteRoulette`.
- * 3. Gunner Inspector Bottom Sheet (when tapping Slot 0 or Hero during combat).
+ * 1. Bottom ~42% 3-Pick Roguelike Draft Drawer (`state.phase === 'draft'`):
+ *    - Anchored at bottom so dimmed live/0.1× battlefield stays clearly visible above.
+ *    - Displays queued picks badge (`draft-queue-badge`) when `queuedPicks > 0` / `pendingDrafts > 0`.
+ *    - Unified color semantics: Card border = Tier/Rarity (`is-tier-1/2/3`, `is-evo`, `is-combo`);
+ *      Corner badge = Element (`is-el-*`).
+ *    - Bold primary stat delta headline (`>= 13px`) + collapsible full description via compact `i` toggle.
+ *    - Synergy highlight pulse (`.is-synergy-lit`) on matching learned skill chips, ZERO emoji (pure SVG).
+ *    - Fly-to-slot choreography (`flyIconToTarget`) launching picked skill icon to `[data-testid="hud-skill-slot-*"]`.
+ * 2. Compact Elite Supply Crate Roulette Modal (`state.eliteRoulette`):
+ *    - Sleek, less obstructive 3-reel showcase with stacked awards, zero emoji, pure i18n.
+ * 3. In-Place Gunner Inspector Bottom Sheet (updates mag/kills/targeting in-place without DOM teardown).
  */
 import {MAX_ACTIVE_SKILLS, TARGET_MODES} from '../shared.js';
 import {DRAFT_CARDS, SKILLS, getCard} from '../data/skills.js';
@@ -16,6 +19,7 @@ import {getStageSpec} from '../data/expeditions.js';
 import {ENEMIES} from '../data/enemies.js';
 import {formatNum, localize, t as translate} from '../i18n.js';
 import {catalogIcon, navIcon} from './icons.js';
+import {flyIconToTarget, readCssPalette, triggerHaptic} from '../motion.js';
 
 let currentDoc = null;
 
@@ -39,6 +43,83 @@ const REACTION_PARTNERS = Object.freeze({
   fire: ['ice', 'electric'],
   ice: ['fire'],
   electric: ['fire'],
+});
+
+const DELTA_LABELS = Object.freeze({
+  zh: Object.freeze({
+    dmg: '伤害',
+    volley: '齐射',
+    burst: '连发',
+    pierce: '穿透',
+    bounce: '弹射',
+    split: '分裂',
+    splitBlast: '分裂爆炸',
+    blast: '爆炸',
+    blastDmg: '爆伤',
+    subDmg: '次弹',
+    shards: '冰片',
+    rof: '射速',
+    cd: '冷却',
+    shots: '连发',
+    casts: '波次',
+    cars: '车队',
+    slashes: '气刃',
+    count: '数量',
+    targets: '目标',
+    beams: '折射',
+    orbs: '电球',
+    hits: '段数',
+    aoe: '范围',
+    width: '宽度',
+    dur: '持续',
+    freeze: '冰冻',
+    paralyze: '麻痹',
+    stun: '眩晕',
+    slow: '减速',
+    burn: '灼烧',
+    field: '力场',
+    bolt: '落雷',
+    shock: '电爆',
+    vortex: '旋风',
+    speed: '移速',
+  }),
+  en: Object.freeze({
+    dmg: 'DMG',
+    volley: 'Volley',
+    burst: 'Burst',
+    pierce: 'Pierce',
+    bounce: 'Bounce',
+    split: 'Split',
+    splitBlast: 'Split Blast',
+    blast: 'Blast',
+    blastDmg: 'Blast',
+    subDmg: 'Split',
+    shards: 'Shards',
+    rof: 'Fire Rate',
+    cd: 'CD',
+    shots: 'Shots',
+    casts: 'Casts',
+    cars: 'Cars',
+    slashes: 'Slashes',
+    count: 'Count',
+    targets: 'Targets',
+    beams: 'Beams',
+    orbs: 'Orbs',
+    hits: 'Hits',
+    aoe: 'AoE',
+    width: 'Width',
+    dur: 'Dur',
+    freeze: 'Freeze',
+    paralyze: 'Paralyze',
+    stun: 'Stun',
+    slow: 'Slow',
+    burn: 'Burn',
+    field: 'Field',
+    bolt: 'Bolt',
+    shock: 'Shock',
+    vortex: 'Vortex',
+    speed: 'Speed',
+  }),
 });
 
 function el(tag, attrs = {}, children = []) {
@@ -70,6 +151,24 @@ function btn(attrs = {}, children = []) {
   return node;
 }
 
+function setText(node, value) {
+  const next = value == null ? '' : String(value);
+  if (node && node.textContent !== next) node.textContent = next;
+}
+
+function toggleClass(node, token, force) {
+  if (!node) return false;
+  if (node.classList && typeof node.classList.toggle === 'function') {
+    return node.classList.toggle(token, force);
+  }
+  const set = new Set(String(node.className || '').split(/\s+/).filter(Boolean));
+  const next = force === undefined ? !set.has(token) : Boolean(force);
+  if (next) set.add(token);
+  else set.delete(token);
+  node.className = [...set].join(' ');
+  return next;
+}
+
 function langOf(state, api) {
   const raw = api?.getProfile?.()?.settings?.language
     || api?.getProfile?.()?.language
@@ -96,6 +195,96 @@ function loc(value, lang) {
 
 function stripLearnPrefix(name) {
   return String(name || '').replace(/^(学习[:：]\s*|Learn:\s*)/i, '');
+}
+
+function pctNum(v) {
+  return Math.round(Number(v) * 100);
+}
+
+function trimSec(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '0';
+  return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '');
+}
+
+function extractPrimaryStatDelta(info, lang, tr) {
+  const fx = info.card?.effects || {};
+  const L = DELTA_LABELS[lang === 'zh' ? 'zh' : 'en'];
+
+  if (info.kind === 'learn' || fx.learnSkill) {
+    return tr('deltaUnlockSkill');
+  }
+  if (fx.convertElement) {
+    const elemLbl = tr(`elem.${fx.convertElement}`);
+    const bonus = Number(fx.gunDmgPct) || 0;
+    return bonus > 0 ? `${elemLbl} +${pctNum(bonus)}%` : elemLbl;
+  }
+  if (fx.splitExplosive) return L.splitBlast;
+  if (Number(fx.volleyAdd) > 0) return `${L.volley} +${fx.volleyAdd}`;
+  if (Number(fx.burstAdd) > 0) return `${L.burst} +${fx.burstAdd}`;
+  if (Number(fx.splitCount) > 0) return `${L.split} ×${fx.splitCount}`;
+  if (Number(fx.cryoShardCount) > 0) return `${L.shards} ×${fx.cryoShardCount}`;
+
+  // Major evolutions / combos with huge damage amplification (>= +50%)
+  const dmgPct = Number(fx.gunDmgPct) || Number(fx.dmgPct) || Number(fx.mainTargetDmgPct)
+    || Number(fx.centerDmgPct) || 0;
+  if (dmgPct >= 0.80) return `${L.dmg} +${pctNum(dmgPct)}%`;
+
+  // Cooldown reductions on elemental resonance combos
+  const cdrPct = Number(fx.iceCdrPct) || Number(fx.electricCdrPct) || Number(fx.energyCdrPct) || 0;
+  if (cdrPct > 0) return `${L.cd} -${pctNum(cdrPct)}%`;
+
+  if (Number(fx.pierceAdd) > 0) return `${L.pierce} +${fx.pierceAdd}`;
+  if (Number(fx.wallBounceAdd) > 0) return `${L.bounce} +${fx.wallBounceAdd}`;
+  if (Number(fx.explosiveDmgRatio) > 0) return `${L.blast} ${pctNum(fx.explosiveDmgRatio)}%`;
+  if (Number(fx.explosiveDmgBonus) > 0) return `${L.blastDmg} +${pctNum(fx.explosiveDmgBonus)}%`;
+  if (Number(fx.splitDmgBonus) > 0) return `${L.subDmg} +${pctNum(fx.splitDmgBonus)}%`;
+  if (Number(fx.fireRatePct) > 0) return `${L.rof} +${pctNum(fx.fireRatePct)}%`;
+
+  if (Number(fx.shotsAdd) > 0) return `${L.shots} +${fx.shotsAdd}`;
+  if (Number(fx.castsAdd) > 0) return `${L.casts} +${fx.castsAdd}`;
+  if (Number(fx.passesAdd) > 0) return `${L.casts} +${fx.passesAdd}`;
+  if (Number(fx.carsAdd) > 0) return `${L.cars} +${fx.carsAdd}`;
+  if (Number(fx.slashesAdd) > 0) return `${L.slashes} +${fx.slashesAdd}`;
+  if (Number(fx.boltsAdd) > 0) return `${L.targets} +${fx.boltsAdd}`;
+  if (Number(fx.initialTargetsAdd) > 0) return `${L.targets} +${fx.initialTargetsAdd}`;
+  if (Number(fx.subBeamsAdd) > 0) return `${L.beams} +${fx.subBeamsAdd}`;
+  if (Number(fx.countAdd) > 0) return `${L.count} +${fx.countAdd}`;
+  if (Number(fx.bouncesAdd) > 0) return `${L.bounce} +${fx.bouncesAdd}`;
+  if (Number(fx.fissionOrbs) > 0) return `${L.orbs} ×${fx.fissionOrbs}`;
+  if (Number(fx.hitsMult) > 1) return `${L.hits} ×${fx.hitsMult}`;
+
+  if (dmgPct > 0) return `${L.dmg} +${pctNum(dmgPct)}%`;
+  const elemDmgPct = Number(fx.energyDmgPct) || Number(fx.iceDmgPct) || Number(fx.electricDmgPct) || 0;
+  if (elemDmgPct > 0) return `${L.dmg} +${pctNum(elemDmgPct)}%`;
+
+  if (Number(fx.radiusPct) > 0) return `${L.aoe} +${pctNum(fx.radiusPct)}%`;
+  if (Number(fx.widthPct) > 0) return `${L.width} +${pctNum(fx.widthPct)}%`;
+  if (Number(fx.durationAdd) > 0) return `${L.dur} +${trimSec(fx.durationAdd)}s`;
+  if (Number(fx.durationPct) > 0) return `${L.dur} +${pctNum(fx.durationPct)}%`;
+  if (Number(fx.centerFreezeDuration) > 0) return `${L.freeze} ${trimSec(fx.centerFreezeDuration)}s`;
+  if (Number(fx.freezeDuration) > 0) return `${L.freeze} +${trimSec(fx.freezeDuration)}s`;
+  if (Number(fx.paralyzeDuration) > 0) return `${L.paralyze} +${trimSec(fx.paralyzeDuration)}s`;
+  if (Number(fx.stunDuration) > 0) return `${L.stun} +${trimSec(fx.stunDuration)}s`;
+  if (Number(fx.slowFactor) > 0 && Number(fx.slowFactor) < 1) {
+    return `${L.slow} ${Math.round((1 - Number(fx.slowFactor)) * 100)}%`;
+  }
+  if (Number(fx.fieldDuration) > 0) return `${L.field} ${trimSec(fx.fieldDuration)}s`;
+  if (Number(fx.trailDuration) > 0 || Number(fx.burnDuration) > 0) {
+    return `${L.burn} ${trimSec(fx.trailDuration || fx.burnDuration)}s`;
+  }
+  if (Number(fx.tickElectroChance) > 0) return `${L.bolt} ${pctNum(fx.tickElectroChance)}%`;
+  if (Number(fx.bounceBlastRatio) > 0) return `${L.shock} ${pctNum(fx.bounceBlastRatio)}%`;
+  if (Number(fx.explodeCoeff) > 0) return `${L.blast} ×${trimSec(fx.explodeCoeff)}`;
+  if (Number(fx.blastCoeff) > 0) return `${L.blast} ×${trimSec(fx.blastCoeff)}`;
+  if (Number(fx.miniCycloneDuration) > 0) return `${L.vortex} ${trimSec(fx.miniCycloneDuration)}s`;
+  if (Number(fx.speedPct) > 0) return `${L.speed} +${pctNum(fx.speedPct)}%`;
+
+  return info.kind === 'combo'
+    ? tr('tierCombo')
+    : info.kind === 'evolution'
+      ? tr('tierEvolution')
+      : tr('tierBranch');
 }
 
 function toUnlockedSet(state) {
@@ -225,6 +414,21 @@ function getStageEnemyContext(state) {
   return {spec, defs, bossDef, hasAir};
 }
 
+function collectOwnedPartnerSkills(card, learnedSet) {
+  const matched = new Set();
+  if (!card) return matched;
+  if (card.skillId === 'gun' || learnedSet.has(card.skillId)) {
+    matched.add(card.skillId);
+  }
+  for (const sid of card.requiresSkills || []) {
+    if (sid === 'gun' || learnedSet.has(sid)) matched.add(sid);
+  }
+  for (const sid of card.requiresAnySkills || []) {
+    if (sid === 'gun' || learnedSet.has(sid)) matched.add(sid);
+  }
+  return matched;
+}
+
 function computeSynergyHint(info, state, lang, tr) {
   const curUpgrades = state?.upgrades || {};
   const learned = Array.isArray(state?.learnedSkills) ? state.learnedSkills : [];
@@ -281,22 +485,43 @@ function computeSynergyHint(info, state, lang, tr) {
 
   if (best) {
     const targetName = stripLearnPrefix(loc(best.target.name, lang) || best.target.id);
+    const partners = collectOwnedPartnerSkills(best.target, curLearnedSet);
+    if (info.skillId === 'gun' || curLearnedSet.has(info.skillId)) partners.add(info.skillId);
     if (best.isCombo && best.completedNow) {
-      return `🔥 ${tr('tagSynergy')}: ${targetName}`;
+      return {
+        kind: 'synergy',
+        text: `${tr('tagSynergy')}: ${targetName}`,
+        partnerSkills: [...partners],
+      };
     }
-    return `⚡ ${tr('tagUnlocks', {name: targetName})}`;
+    return {
+      kind: 'unlock',
+      text: tr('tagUnlocks', {name: targetName}),
+      partnerSkills: [...partners],
+    };
   }
 
   if (info.kind === 'combo') {
-    return `🔥 ${tr('tagSynergy')}`;
+    const partners = collectOwnedPartnerSkills(info.card, curLearnedSet);
+    return {
+      kind: 'synergy',
+      text: tr('tagSynergy'),
+      partnerSkills: [...partners],
+    };
   }
 
   // Fallback elemental reaction synergy for active skill learns paired with an owned skill
   if (info.kind === 'learn' && info.skill?.damageType && learned.length > 0) {
     const partners = REACTION_PARTNERS[info.skill.damageType];
     if (partners) {
-      const hasPartner = learned.some((sid) => partners.includes(SKILLS[sid]?.damageType));
-      if (hasPartner) return `🔥 ${tr('tagSynergy')}`;
+      const matchedOwned = learned.filter((sid) => partners.includes(SKILLS[sid]?.damageType));
+      if (matchedOwned.length > 0) {
+        return {
+          kind: 'synergy',
+          text: tr('tagSynergy'),
+          partnerSkills: matchedOwned,
+        };
+      }
     }
   }
 
@@ -326,14 +551,14 @@ function computeCounterHint(info, state, stageCtx, tr) {
   if (bestBonusPct > 0) {
     return {
       isAirOnly: false,
-      text: `🎯 ${tr('tagCounters')} +${bestBonusPct}%`,
+      text: `${tr('tagCounters')} +${bestBonusPct}%`,
     };
   }
 
   if (stageCtx.hasAir && info.skillId !== 'gun' && info.skill?.hitsAir) {
     return {
       isAirOnly: true,
-      text: `🎯 ${tr('tagAirCapable')}`,
+      text: tr('tagAirCapable'),
     };
   }
 
@@ -345,10 +570,10 @@ function computeExclusivityHint(info, state, tr) {
   const hasElemBullet = [...ELEMENTAL_BULLET_IDS].some((cid) => (Number(upgrades[cid]) || 0) > 0);
   const hasSplit = (Number(upgrades.gun_split_2) || 0) > 0;
   if (info.id === 'gun_split_2' && !hasElemBullet) {
-    return `⚠ ${tr('tagExcludesElem')}`;
+    return tr('tagExcludesElem');
   }
   if (ELEMENTAL_BULLET_IDS.has(info.id) && !hasSplit) {
-    return `⚠ ${tr('tagExcludesElem')}`;
+    return tr('tagExcludesElem');
   }
   return null;
 }
@@ -382,7 +607,7 @@ function computeBuildPathPreview(state, lang) {
       candidates.push({
         id: card.id,
         ready: true,
-        text: `✨ ${targetName}`,
+        text: targetName,
         score: 200 + (isCombo ? 35 : 0) + (isEvo ? 25 : 0) + (isKeyBranch ? 15 : 0),
       });
       continue;
@@ -459,198 +684,265 @@ function resolveCardOption(option, state) {
 }
 
 function tierTagInfo(info, tr) {
-  if (info.kind === 'combo') return {cls: 'is-combo', label: tr('tierCombo')};
-  if (info.kind === 'evolution' || info.tier >= 3) return {cls: 'is-evo', label: tr('tierEvolution')};
-  if (info.kind === 'learn') return {cls: 'is-learn', label: tr('tierLearn')};
-  if (info.tier === 2) return {cls: 'is-branch', label: tr('tierBranch')};
-  return {cls: 'is-gun', label: tr('tierGun')};
+  const isCombo = info.kind === 'combo';
+  const isEvo = info.kind === 'evolution' || (!isCombo && info.tier >= 3);
+  const tierCls = `is-tier-${info.tier}${isEvo ? ' is-evo' : ''}${isCombo ? ' is-combo' : ''}`;
+  if (isCombo) return {tierCls, label: tr('tierCombo'), isTier3: true};
+  if (isEvo) return {tierCls, label: tr('tierEvolution'), isTier3: true};
+  if (info.kind === 'learn') return {tierCls, label: tr('tierLearn'), isTier3: false};
+  if (info.tier === 2) return {tierCls, label: tr('tierBranch'), isTier3: false};
+  return {tierCls, label: tr('tierGun'), isTier3: false};
 }
 
 // =========================================================================
-// 1. 3-PICK ROGUELIKE DRAFT MODAL (ICONIC 3-COLUMN VERTICAL SKILL CARDS)
+// 1. BOTTOM HALF-HEIGHT 3-PICK TACTICAL DRAFT DRAWER
 // =========================================================================
 function renderDraft(state, lang, tr) {
   const doc = currentDoc;
+  const palette = readCssPalette(doc);
   const isOpening = state.draft?.openingDrop === true;
   const rerollsLeft = Number.isFinite(state.rerollsLeft) ? Math.max(0, Math.floor(state.rerollsLeft)) : 0;
   const learned = Array.isArray(state.learnedSkills) ? state.learnedSkills : [];
   const runLv = Math.max(1, Number(state.level) || ((Number(state.draftLevel) || 0) + 1));
+  const queued = Math.max(0, Math.floor(Number(state.draft?.queuedPicks ?? state.pendingDrafts ?? 0) || 0));
   const stageCtx = getStageEnemyContext(state);
+  const options = Array.isArray(state.draft?.options) ? state.draft.options : [];
 
-  const modal = el('section', {
-    class: `ff-draft-modal${isOpening ? ' is-opening' : ''}`,
+  // Pre-compute card option analyses so matching learned skill chips pulse with `.is-synergy-lit`
+  const synergySkillIds = new Set();
+  const analyzed = options.map((option) => {
+    const info = resolveCardOption(option, state);
+    const tInfo = tierTagInfo(info, tr);
+    const synergy = computeSynergyHint(info, state, lang, tr);
+    const counter = computeCounterHint(info, state, stageCtx, tr);
+    const warn = computeExclusivityHint(info, state, tr);
+    if (synergy?.partnerSkills) {
+      for (const sid of synergy.partnerSkills) synergySkillIds.add(sid);
+    }
+    return {info, tInfo, synergy, counter, warn};
+  });
+
+  const drawer = el('section', {
+    class: `ff-draft-drawer${isOpening ? ' is-opening' : ''}`,
     'data-testid': 'build-draft',
     role: 'dialog',
     'aria-modal': 'true',
     'aria-label': isOpening ? tr('openingDropTitle') : tr('chooseOneOfThree'),
   });
 
-  // Centered Celebratory Level-Up Header
-  const head = el('div', {class: 'ff-draft-head'}, [
+  // Compact Tactical Drawer Header + Queued Picks Badge
+  const headRow = el('div', {class: 'ff-draft-head-row'}, [
     el('span', {
       class: 'ff-draft-eyebrow',
       text: isOpening
-        ? (lang === 'zh' ? '开局宝石空投' : 'OPENING GEM DROP')
+        ? tr('openingDropEyebrow')
         : `LV.${runLv} · ${tr('slotsCount', {cur: learned.length, max: MAX_ACTIVE_SKILLS})}`,
     }),
+    queued > 0
+      ? el('span', {
+          class: 'ff-draft-queue-pill',
+          'data-testid': 'draft-queue-badge',
+        }, [
+          navIcon(doc, 'bolt', 11),
+          el('span', {text: tr('draftQueueBadge', {n: queued})}),
+        ])
+      : null,
+  ]);
+
+  const head = el('div', {class: 'ff-draft-head'}, [
+    headRow,
     el('h2', {
       class: 'ff-draft-title',
       'data-testid': 'draft-title',
       text: isOpening ? tr('openingDropTitle') : tr('chooseOneOfThree'),
     }),
   ]);
-  modal.append(head);
+  drawer.append(head);
 
-  // Compact Active Learned Skill Loadout Strip (1 Gun + 4 Active Slots)
+  // Active Learned Skill Loadout Strip (1 Gun + 4 Active Slots) with Synergy Pulse
   const slotBar = el('div', {class: 'ff-draft-slots'});
-  slotBar.append(el('span', {class: 'ff-draft-slot-chip is-gun'}, [
-    catalogIcon(doc, 'gun', 18),
+  const gunLit = synergySkillIds.has('gun');
+  slotBar.append(el('span', {
+    class: `ff-draft-slot-chip is-gun${gunLit ? ' is-synergy-lit' : ''}`,
+    'data-skill-id': 'gun',
+  }, [
+    catalogIcon(doc, 'gun', 16),
     el('span', {text: loc(SKILLS.gun.shortName, lang)}),
+    gunLit ? navIcon(doc, 'synergy', 10) : null,
   ]));
+
   for (let i = 0; i < MAX_ACTIVE_SKILLS; i += 1) {
     const sid = learned[i];
     if (sid && SKILLS[sid]) {
-      slotBar.append(el('span', {class: 'ff-draft-slot-chip is-filled'}, [
-        catalogIcon(doc, sid, 18),
+      const isLit = synergySkillIds.has(sid);
+      slotBar.append(el('span', {
+        class: `ff-draft-slot-chip is-filled${isLit ? ' is-synergy-lit' : ''}`,
+        'data-skill-id': sid,
+      }, [
+        catalogIcon(doc, sid, 16),
         el('span', {text: loc(SKILLS[sid].shortName, lang)}),
+        isLit ? navIcon(doc, 'synergy', 10) : null,
       ]));
     } else {
       slotBar.append(el('span', {class: 'ff-draft-slot-chip is-empty', text: '+'}));
     }
   }
-  modal.append(slotBar);
+  drawer.append(slotBar);
 
-  // Iconic 3-Column Side-by-Side Vertical Skill Cards
-  const options = Array.isArray(state.draft?.options) ? state.draft.options : [];
+  // 3-Column Tactical Skill Cards
   const list = el('ol', {
     class: 'ff-draft-list',
     'data-testid': 'draft-list',
     'data-count': String(options.length),
   });
 
-  options.forEach((option, index) => {
-    const info = resolveCardOption(option, state);
-    const tInfo = tierTagInfo(info, tr);
-    const isTier3 = info.tier >= 3 || info.kind === 'evolution' || info.kind === 'combo';
+  analyzed.forEach(({info, tInfo, synergy, counter, warn}, index) => {
     const rawName = loc(info.card.name, lang) || info.id;
     const cardName = info.kind === 'learn' ? stripLearnPrefix(rawName) : rawName;
     const cardDesc = loc(info.card.description, lang) || '';
+    const primaryDelta = extractPrimaryStatDelta(info, lang, tr);
+    const elemType = info.card?.effects?.convertElement || info.skill.damageType || 'physical';
     const rankLabel = info.kind === 'learn'
       ? 'NEW'
       : info.curRank <= 0
-        ? (isTier3 && info.maxRank === 1 ? 'MAX' : `Lv.${info.nextRank}`)
+        ? (tInfo.isTier3 && info.maxRank === 1 ? 'MAX' : `Lv.${info.nextRank}`)
         : info.maxRank > 1
           ? `Lv.${info.curRank}→${info.nextRank}`
-          : (isTier3 ? 'MAX' : `Lv.${info.nextRank}`);
+          : (tInfo.isTier3 ? 'MAX' : `Lv.${info.nextRank}`);
 
+    // Unified color semantics: Card border = Tier/Rarity ONLY (`is-tier-*`, `is-evo`, `is-combo`)
     const cardBtn = btn({
-      class: `ff-choice is-tier-${info.tier} ${tInfo.cls} is-el-${info.skill.damageType || 'physical'}${isTier3 ? ' is-tier3-glow' : ''}`,
-      style: `--choice-accent:${info.skill.color || '#f2c864'};--card-delay:${index * 75}ms`,
+      class: `ff-choice ${tInfo.tierCls}${tInfo.isTier3 ? ' is-tier3-glow' : ''}`,
+      style: `--choice-accent:${info.skill.color || palette.gold};--card-delay:${index * 55}ms`,
       'data-action': 'chooseDraft',
       'data-index': String(index),
       'data-card-id': info.id,
       'data-skill-id': info.skillId,
       'data-tier': String(info.tier),
       'data-testid': `draft-choice-${index}`,
-      'aria-label': `${rawName}. ${tInfo.label}. ${cardDesc}`,
+      'aria-label': `${rawName}. ${tInfo.label}. ${primaryDelta}. ${cardDesc}`,
     });
 
     // Top Tier Ribbon Banner
-    const ribbon = el('span', {class: `ff-choice-ribbon ${tInfo.cls}`}, [
+    const ribbon = el('span', {class: `ff-choice-ribbon ${tInfo.tierCls}`}, [
       el('span', {class: 'ff-choice-tag-txt', 'data-testid': `draft-choice-${index}-tag`, text: tInfo.label}),
       el('span', {class: 'ff-choice-rank', text: rankLabel}),
     ]);
 
-    // Centered Hero Skill Icon with Halo + Element Corner Badge
+    // Centered Hero Skill Icon + Corner Element Badge (`is-el-*` ONLY here)
     const iconStage = el('span', {class: 'ff-choice-icon-stage', 'aria-hidden': 'true'}, [
       el('span', {class: 'ff-choice-halo'}),
       el('span', {class: 'ff-choice-icon'}, [
-        catalogIcon(doc, info.skillId, 52),
-        el('span', {class: `ff-choice-el is-el-${info.skill.damageType}`, text: tr(`elemShort.${info.skill.damageType}`)}),
+        catalogIcon(doc, info.skillId, 44),
+        el('span', {
+          class: `ff-choice-el is-el-${elemType}`,
+          text: tr(`elemShort.${elemType}`),
+        }),
       ]),
     ]);
 
-    // Compact Tactical Hints (max 3 crisp pills so 106px mobile cards stay scannable)
+    // Compact SVG Tactical Hints (zero emoji, max 2-3 crisp pills)
     const subTags = [];
-    const synergyText = computeSynergyHint(info, state, lang, tr);
-    const counterInfo = computeCounterHint(info, state, stageCtx, tr);
-    const warnText = computeExclusivityHint(info, state, tr);
-
     if (info.kind === 'combo' && Array.isArray(info.card.requiresSkills) && info.card.requiresSkills.length > 1) {
       const pairText = info.card.requiresSkills.map((s) => loc(SKILLS[s]?.shortName, lang) || s).join('+');
-      subTags.push(el('span', {class: 'ff-choice-combo-pill', text: pairText}));
+      subTags.push(el('span', {class: 'ff-choice-combo-pill'}, [
+        navIcon(doc, 'synergy', 10),
+        el('span', {text: pairText}),
+      ]));
     }
-    if (warnText) {
+    if (warn) {
       subTags.push(el('span', {
         class: 'ff-choice-warn',
         'data-hint': 'warn',
-        text: warnText,
-      }));
+      }, [
+        navIcon(doc, 'warn', 11),
+        el('span', {text: warn}),
+      ]));
     }
-    if (synergyText) {
+    if (synergy) {
       subTags.push(el('span', {
         class: 'ff-choice-synergy',
         'data-hint': 'synergy',
-        text: synergyText,
-      }));
+      }, [
+        navIcon(doc, synergy.kind === 'unlock' ? 'bolt' : 'synergy', 11),
+        el('span', {text: synergy.text}),
+      ]));
     }
-    if (counterInfo) {
+    if (counter) {
       subTags.push(el('span', {
-        class: `ff-choice-counter${counterInfo.isAirOnly ? ' is-air' : ''}`,
+        class: `ff-choice-counter${counter.isAirOnly ? ' is-air' : ''}`,
         'data-hint': 'counter',
-        text: counterInfo.text,
-      }));
+      }, [
+        navIcon(doc, counter.isAirOnly ? 'air' : 'counter', 11),
+        el('span', {text: counter.text}),
+      ]));
     }
-    if (info.kind === 'learn' && !(counterInfo && counterInfo.isAirOnly) && subTags.length < 3) {
+    if (info.kind === 'learn' && !(counter && counter.isAirOnly) && subTags.length < 3) {
       const airHighlight = Boolean(stageCtx?.hasAir && info.skill.hitsAir);
       subTags.push(el('span', {
         class: `ff-choice-layer ${info.skill.hitsAir ? 'is-air' : 'is-ground'}${airHighlight ? ' is-stage-air' : ''}`,
-        text: info.skill.hitsAir ? tr('hitsAir') : tr('groundOnly'),
-      }));
+      }, [
+        navIcon(doc, info.skill.hitsAir ? 'air' : 'ground', 10),
+        el('span', {text: info.skill.hitsAir ? tr('hitsAir') : tr('groundOnly')}),
+      ]));
     }
     const cappedTags = subTags.slice(0, 3);
 
     const body = el('span', {class: 'ff-choice-body'}, [
       el('strong', {class: 'ff-choice-name', 'data-testid': `draft-choice-${index}-name`, text: cardName}),
+      el('strong', {class: 'ff-choice-delta', 'data-testid': `draft-choice-${index}-delta`, text: primaryDelta}),
       cappedTags.length ? el('span', {class: 'ff-choice-subtags ff-choice-hints'}, cappedTags) : null,
       el('span', {class: 'ff-choice-desc', 'data-testid': `draft-choice-${index}-effect`, text: cardDesc}),
     ]);
 
     const pickBar = el('span', {
-      class: `ff-choice-pick ${tInfo.cls}`,
+      class: `ff-choice-pick ${tInfo.tierCls}`,
       'aria-hidden': 'true',
-      text: lang === 'zh' ? '选择' : 'PICK',
+      text: tr('draftPickBtn'),
     });
 
     cardBtn.append(ribbon, iconStage, body, pickBar);
-    list.append(el('li', {class: 'ff-draft-item', 'data-testid': `draft-card-${index}`}, cardBtn));
+
+    // Sibling compact `i` toggle button (avoids invalid nested <button> inside <button>)
+    const infoBtn = cardDesc
+      ? btn({
+          class: 'ff-choice-info-btn',
+          'data-intent': 'toggleDraftInfo',
+          'data-index': String(index),
+          'data-testid': `draft-choice-${index}-info`,
+          'aria-expanded': 'false',
+          'aria-label': `${tr('draftDetailsBtn')}: ${cardName}`,
+          title: tr('draftDetailsHint'),
+        }, [navIcon(doc, 'info', 13)])
+      : null;
+
+    list.append(el('li', {
+      class: 'ff-draft-item',
+      'data-testid': `draft-card-${index}`,
+    }, [cardBtn, infoBtn]));
   });
 
-  // Bottom Footer: Sleek Secondary Reroll Pill + Tap Hint
+  // Compact Footer: Reroll Pill ONLY (removed redundant "点击任意卡片立即生效" footer text)
   const rerollBtn = btn({
     class: 'ff-reroll-btn',
     'data-action': 'rerollDraft',
     'data-testid': 'reroll-draft',
     disabled: rerollsLeft <= 0,
   }, [
-    navIcon(doc, 'reroll', 16),
+    navIcon(doc, 'reroll', 15),
     el('span', {text: `${tr('reroll')} (${rerollsLeft})`}),
   ]);
 
-  const footRow = el('div', {class: 'ff-draft-footer'}, [
-    rerollBtn,
-    el('p', {class: 'ff-draft-foot', text: tr('draftWaiting')}),
-  ]);
-
-  modal.append(list, footRow);
-  return modal;
+  drawer.append(list, el('div', {class: 'ff-draft-footer'}, [rerollBtn]));
+  return drawer;
 }
 
 // =========================================================================
-// 2. ELITE SUPPLY CRATE SLOT-MACHINE ROULETTE MODAL
+// 2. SLEEK ELITE SUPPLY CRATE ROULETTE MODAL
 // =========================================================================
 function renderEliteRoulette(state, lang, tr) {
   const doc = currentDoc;
+  const palette = readCssPalette(doc);
   const r = state.eliteRoulette || {};
   const rawAwards = Array.isArray(r.awardedOptions) && r.awardedOptions.length
     ? r.awardedOptions
@@ -669,13 +961,14 @@ function renderEliteRoulette(state, lang, tr) {
       id,
       card: merged,
       skillId: merged?.skillId || entry?.skillId || 'gun',
+      skill: SKILLS[merged?.skillId || entry?.skillId || 'gun'] || SKILLS.gun,
       tier: merged?.tier || entry?.tier || 2,
       kind: merged?.kind || entry?.kind || 'upgrade',
       count,
     };
   });
 
-  // Collapse duplicate rolled cards into stacked entries with glowing ×2/×3 badges
+  // Collapse duplicate rolled cards into stacked entries with ×2/×3 badges
   const stacked = [];
   const byKey = new Map();
   let totalAwardCount = 0;
@@ -698,16 +991,15 @@ function renderEliteRoulette(state, lang, tr) {
   const headlineKey = rolls >= 5 ? 'roulette5' : rolls >= 3 ? 'roulette3' : 'roulette1';
 
   const modal = el('section', {
-    class: `ff-roulette-modal ${tierCls}`,
+    class: `ff-roulette-modal is-compact ${tierCls}`,
     'data-testid': 'elite-roulette-modal',
     role: 'dialog',
     'aria-modal': 'true',
     'aria-label': tr(headlineKey),
   });
 
-  // Marquee Arcade Lights Bar
   const marquee = el('div', {class: 'ff-marquee-lights', 'aria-hidden': 'true'},
-    Array.from({length: 9}, (_, i) => el('span', {class: `ff-bulb${i % 2 === 0 ? ' is-even' : ''}`}))
+    Array.from({length: 7}, (_, i) => el('span', {class: `ff-bulb${i % 2 === 0 ? ' is-even' : ''}`}))
   );
 
   modal.append(
@@ -719,40 +1011,41 @@ function renderEliteRoulette(state, lang, tr) {
     ])
   );
 
-  // 3-Reel Slot Machine Arcade Cabinet Bay with staggered lock-in classes
+  // Compact 3-Reel Slot Showcase
   const reelIcons = [
     stacked[0]?.skillId || cards[0]?.skillId || 'thermobaric',
     stacked[1]?.skillId || cards[1]?.skillId || stacked[0]?.skillId || 'electro_pierce',
     stacked[2]?.skillId || cards[2]?.skillId || stacked[0]?.skillId || 'dry_ice',
   ];
   const reels = el('div', {class: 'ff-roulette-reels', 'data-testid': 'roulette-reels'}, [
-    el('div', {class: 'ff-reel is-r1 is-spin-1'}, [catalogIcon(doc, reelIcons[0], 42)]),
-    el('div', {class: 'ff-reel is-r2 is-spin-2'}, [catalogIcon(doc, reelIcons[1], 42)]),
+    el('div', {class: 'ff-reel is-r1 is-spin-1'}, [catalogIcon(doc, reelIcons[0], 36)]),
+    el('div', {class: 'ff-reel is-r2 is-spin-2'}, [catalogIcon(doc, reelIcons[1], 36)]),
     el('div', {class: 'ff-reel is-r3 is-spin-3 is-mult'}, [
       el('strong', {class: 'ff-reel-mult', text: `×${rolls}`}),
     ]),
   ]);
   modal.append(reels);
 
-  // Stacked Awarded Cards List (unclipped even on 5-jackpot!)
+  // Stacked Awarded Cards List
   const awardList = el('ul', {
     class: 'ff-roulette-awards',
     'data-testid': 'roulette-awards',
     'data-total': String(claimTotal),
   });
   stacked.forEach((item, idx) => {
-    const sk = SKILLS[item.skillId] || SKILLS.gun;
+    const sk = item.skill || SKILLS.gun;
     const tInfo = tierTagInfo(item, tr);
     const rawAwardName = loc(item.card.name, lang) || item.id;
     const cleanAwardName = item.kind === 'learn' ? stripLearnPrefix(rawAwardName) : rawAwardName;
+    const delta = extractPrimaryStatDelta(item, lang, tr);
     awardList.append(el('li', {
-      class: `ff-roulette-item is-tier-${item.tier} ${tInfo.cls}`,
-      style: `--delay:${idx * 65}ms;--choice-accent:${sk.color || '#f2c864'}`,
+      class: `ff-roulette-item ${tInfo.tierCls}`,
+      style: `--delay:${idx * 55}ms;--choice-accent:${sk.color || palette.gold}`,
       'data-testid': `roulette-award-${idx}`,
       'data-card-id': item.id,
       'data-count': String(item.count),
     }, [
-      catalogIcon(doc, item.skillId, 38),
+      catalogIcon(doc, item.skillId, 34),
       el('div', {class: 'ff-roulette-item-body'}, [
         el('div', {class: 'ff-choice-top'}, [
           el('strong', {text: cleanAwardName}),
@@ -763,7 +1056,7 @@ function renderEliteRoulette(state, lang, tr) {
                 text: `×${item.count}`,
               })
             : null,
-          el('span', {class: `ff-choice-tag ${tInfo.cls}`, text: tInfo.label}),
+          el('span', {class: `ff-choice-tag ${tInfo.tierCls}`, text: delta}),
         ]),
         el('span', {class: 'ff-choice-desc', text: loc(item.card.description, lang) || ''}),
       ]),
@@ -771,7 +1064,6 @@ function renderEliteRoulette(state, lang, tr) {
   });
   modal.append(awardList);
 
-  // Synchronous Claim All CTA (never blocks fast clicks or tests)
   const claimBtn = btn({
     primary: true,
     class: 'ff-roulette-claim-btn',
@@ -784,21 +1076,36 @@ function renderEliteRoulette(state, lang, tr) {
 }
 
 // =========================================================================
-// 3. GUNNER & IN-RUN BUILD INSPECTOR BOTTOM SHEET
+// 3. IN-PLACE GUNNER & IN-RUN BUILD INSPECTOR BOTTOM SHEET
 // =========================================================================
-function renderInspector(state, ui, lang, tr) {
-  const idx = ui?.selectedSlot;
-  if (!Number.isInteger(idx) || idx < 0 || idx >= 10) return null;
-  const unit = state.slots?.[idx]?.unit;
-  if (!unit) return null;
+function fillBuildPathChips(doc, host, buildPaths) {
+  const nodes = buildPaths.map((p) => el('span', {
+    class: `ff-build-path-chip${p.ready ? ' is-ready' : ''}`,
+    'data-target-card': p.id,
+  }, [
+    p.ready ? navIcon(doc, 'bolt', 11) : null,
+    el('span', {text: p.text}),
+  ]));
+  host.replaceChildren(...nodes);
+}
 
+function fillUpgradeChips(host, upgEntries, lang) {
+  const nodes = [];
+  for (const [cid, lv] of upgEntries.slice(0, 14)) {
+    const card = getCard(cid);
+    const isT3 = card && (card.tier >= 3 || card.kind === 'evolution' || card.kind === 'combo');
+    const rawChipName = loc(card?.name, lang) || cid;
+    const cleanChipName = stripLearnPrefix(rawChipName);
+    nodes.push(el('span', {
+      class: `ff-mod-chip${isT3 ? ' is-super' : ''}`,
+      text: `${cleanChipName}${lv > 1 ? ` ×${lv}` : ''}`,
+    }));
+  }
+  host.replaceChildren(...nodes);
+}
+
+function createGunInspectorView(state, idx, lang, tr) {
   const doc = currentDoc;
-  const meta = state.metaStats || {};
-  const gun = state.gun || {};
-  const curTarget = state.hero?.targeting || unit.targeting || 'foremost';
-  const upgEntries = Object.entries(state.upgrades || {}).filter(([, lv]) => Number(lv) > 0);
-  const buildPaths = computeBuildPathPreview(state, lang);
-
   const sheet = el('section', {
     class: 'ff-sheet',
     'data-testid': 'build-details',
@@ -806,13 +1113,14 @@ function renderInspector(state, ui, lang, tr) {
     'aria-label': tr('gunnerTitle'),
   });
 
+  const magPill = el('span', {class: 'ff-rank-pill', 'data-testid': 'unit-mag-pill'});
   const head = el('div', {class: 'ff-sheet-head'}, [
     el('div', {class: 'ff-sheet-id'}, [
       el('span', {class: 'ff-sheet-icon'}, [catalogIcon(doc, 'hero', 38)]),
       el('div', {class: 'ff-sheet-titles'}, [
         el('div', {class: 'ff-sheet-name-row'}, [
           el('h3', {'data-testid': 'unit-name', text: tr('gunnerTitle')}),
-          el('span', {class: 'ff-rank-pill', text: `${tr(`elem.${gun.element || 'physical'}`)} · ${gun.mag ?? 30}/${gun.maxMag ?? 30}`}),
+          magPill,
         ]),
         el('span', {class: 'ff-sheet-sub', text: tr('swapHint')}),
       ]),
@@ -822,77 +1130,209 @@ function renderInspector(state, ui, lang, tr) {
       'data-intent': 'dismiss',
       'data-testid': 'unit-close',
       'aria-label': tr('close'),
-      text: '✕',
+      text: '×',
     }),
   ]);
   sheet.append(head);
 
   // 4-Mode Auto-Targeting Priority Bar
   const modeBtns = el('div', {class: 'ff-target-pills'});
+  const modeMap = new Map();
   for (const mode of TARGET_MODES) {
-    const active = curTarget === mode;
-    modeBtns.append(btn({
-      class: `ff-target-pill${active ? ' is-active' : ''}`,
+    const mBtn = btn({
+      class: 'ff-target-pill',
       'data-action': 'setTargeting',
       'data-index': String(idx),
       'data-mode': mode,
       'data-testid': `target-mode-${mode}`,
-      'aria-pressed': active ? 'true' : 'false',
+      'aria-pressed': 'false',
       text: tr(mode),
-    }));
+    });
+    modeBtns.append(mBtn);
+    modeMap.set(mode, mBtn);
   }
   sheet.append(el('div', {class: 'ff-target-row', role: 'group', 'data-testid': 'unit-targeting'}, [
     el('span', {class: 'ff-target-label', text: tr('targeting')}),
     modeBtns,
   ]));
 
-  // Live Stat Strip
-  const statStrip = el('div', {class: 'ff-stat-strip', 'data-testid': 'unit-stats'});
-  const chips = [
-    [tr('baseAtk'), formatNum(meta.baseAtk || 60, lang)],
-    [tr('critRate'), `${Math.round((meta.critChance || 0.05) * 100)}%`],
-    [tr('critDmg'), `${Math.round((meta.critDamage || 1.5) * 100)}%`],
-    [tr('kills'), formatNum(state.kills || 0, lang)],
-  ];
-  for (const [k, v] of chips) {
-    statStrip.append(el('div', {class: 'ff-stat-chip'}, [
-      el('span', {class: 'ff-stat-k', text: k}),
-      el('strong', {class: 'ff-stat-v', text: v}),
-    ]));
-  }
+  // Live Stat Strip (updated in-place without rebuilding DOM)
+  const statAtk = el('strong', {class: 'ff-stat-v'});
+  const statCritRate = el('strong', {class: 'ff-stat-v'});
+  const statCritDmg = el('strong', {class: 'ff-stat-v'});
+  const statKills = el('strong', {class: 'ff-stat-v'});
+  const statStrip = el('div', {class: 'ff-stat-strip', 'data-testid': 'unit-stats'}, [
+    el('div', {class: 'ff-stat-chip'}, [el('span', {class: 'ff-stat-k', text: tr('baseAtk')}), statAtk]),
+    el('div', {class: 'ff-stat-chip'}, [el('span', {class: 'ff-stat-k', text: tr('critRate')}), statCritRate]),
+    el('div', {class: 'ff-stat-chip'}, [el('span', {class: 'ff-stat-k', text: tr('critDmg')}), statCritDmg]),
+    el('div', {class: 'ff-stat-chip'}, [el('span', {class: 'ff-stat-k', text: tr('kills')}), statKills]),
+  ]);
   sheet.append(statStrip);
 
-  // Active Build & Next Evolution Preview Row
-  if (buildPaths.length) {
-    sheet.append(el('div', {class: 'ff-build-path', 'data-testid': 'build-path-preview'}, [
-      el('span', {class: 'ff-build-path-label', text: tr('tagBuildPath')}),
-      el('div', {class: 'ff-build-path-chips'}, buildPaths.map((p) =>
-        el('span', {
-          class: `ff-build-path-chip${p.ready ? ' is-ready' : ''}`,
-          'data-target-card': p.id,
-          text: p.text,
-        })
-      )),
-    ]));
+  const buildPathChips = el('div', {class: 'ff-build-path-chips'});
+  const buildPathWrap = el('div', {class: 'ff-build-path', 'data-testid': 'build-path-preview'}, [
+    el('span', {class: 'ff-build-path-label', text: tr('tagBuildPath')}),
+    buildPathChips,
+  ]);
+
+  const modsWrap = el('div', {class: 'ff-mod-chips', 'data-testid': 'hero-upgrades'});
+
+  return {
+    sheet,
+    idx,
+    lang,
+    magPill,
+    modeMap,
+    statAtk,
+    statCritRate,
+    statCritDmg,
+    statKills,
+    buildPathWrap,
+    buildPathChips,
+    modsWrap,
+    lastTarget: '',
+    lastUpgKey: '',
+    buildPathMounted: false,
+    modsMounted: false,
+  };
+}
+
+function renderGunInspector(container, state, ui, lang, tr) {
+  const idx = ui?.selectedSlot;
+  if (!Number.isInteger(idx) || idx < 0 || idx >= 10) {
+    container.__ffInspector = null;
+    container.replaceChildren();
+    return;
+  }
+  const unit = state.slots?.[idx]?.unit;
+  if (!unit) {
+    container.__ffInspector = null;
+    container.replaceChildren();
+    return;
   }
 
-  // Active In-Run Cards Chips (clean labels without Learn:/学习: prefix)
-  if (upgEntries.length) {
-    const mods = el('div', {class: 'ff-mod-chips', 'data-testid': 'hero-upgrades'});
-    for (const [cid, lv] of upgEntries.slice(0, 14)) {
-      const card = getCard(cid);
-      const isT3 = card && (card.tier >= 3 || card.kind === 'evolution' || card.kind === 'combo');
-      const rawChipName = loc(card?.name, lang) || cid;
-      const cleanChipName = stripLearnPrefix(rawChipName);
-      mods.append(el('span', {
-        class: `ff-mod-chip${isT3 ? ' is-super' : ''}`,
-        text: `${cleanChipName}${lv > 1 ? ` ×${lv}` : ''}`,
-      }));
+  const doc = currentDoc;
+  const cached = container.__ffInspector;
+  const mounted = Boolean(
+    cached
+    && cached.idx === idx
+    && cached.lang === lang
+    && (container.firstElementChild === cached.sheet || container.children?.[0] === cached.sheet)
+  );
+  const view = mounted ? cached : createGunInspectorView(state, idx, lang, tr);
+  if (!mounted) {
+    container.__ffInspector = view;
+    container.replaceChildren(view.sheet);
+  }
+
+  // Update dynamic mag/element/stats cleanly in-place
+  const meta = state.metaStats || {};
+  const gun = state.gun || {};
+  const curMag = Math.max(0, Math.floor(Number(gun.mag ?? 30)));
+  const maxMag = Math.max(1, Math.floor(Number(gun.maxMag ?? 30)));
+  setText(view.magPill, `${tr(`elem.${gun.element || 'physical'}`)} · ${curMag}/${maxMag}`);
+
+  setText(view.statAtk, formatNum(meta.baseAtk || 60, lang));
+  setText(view.statCritRate, `${Math.round((meta.critChance || 0.05) * 100)}%`);
+  setText(view.statCritDmg, `${Math.round((meta.critDamage || 1.5) * 100)}%`);
+  setText(view.statKills, formatNum(state.kills || 0, lang));
+
+  const curTarget = state.hero?.targeting || unit.targeting || 'foremost';
+  if (view.lastTarget !== curTarget) {
+    view.lastTarget = curTarget;
+    for (const [mode, mBtn] of view.modeMap) {
+      const active = mode === curTarget;
+      toggleClass(mBtn, 'is-active', active);
+      mBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
-    sheet.append(mods);
   }
 
-  return sheet;
+  const upgEntries = Object.entries(state.upgrades || {}).filter(([, lv]) => Number(lv) > 0);
+  const learned = Array.isArray(state.learnedSkills) ? state.learnedSkills : [];
+  const upgKey = `${learned.join(',')}|${upgEntries.map(([k, v]) => `${k}:${v}`).join(',')}`;
+  if (view.lastUpgKey !== upgKey) {
+    view.lastUpgKey = upgKey;
+    const buildPaths = computeBuildPathPreview(state, lang);
+    if (buildPaths.length > 0) {
+      fillBuildPathChips(doc, view.buildPathChips, buildPaths);
+      if (!view.buildPathMounted) {
+        view.sheet.append(view.buildPathWrap);
+        view.buildPathMounted = true;
+      }
+    } else if (view.buildPathMounted) {
+      view.buildPathWrap.remove?.();
+      view.buildPathMounted = false;
+    }
+
+    if (upgEntries.length > 0) {
+      fillUpgradeChips(view.modsWrap, upgEntries, lang);
+      if (!view.modsMounted) {
+        view.sheet.append(view.modsWrap);
+        view.modsMounted = true;
+      }
+    } else if (view.modsMounted) {
+      view.modsWrap.remove?.();
+      view.modsMounted = false;
+    }
+  }
+}
+
+// =========================================================================
+// FLY-TO-SLOT CHOREOGRAPHY ON DRAFT CARD PICK
+// =========================================================================
+function launchDraftPickFlight(container, cardBtn, api) {
+  const doc = container.ownerDocument || globalThis.document;
+  if (!doc) return;
+  const state = api?.getState?.() || null;
+  const profile = api?.getProfile?.() || null;
+  const reduced = profile?.settings?.reducedMotion === true;
+  const skillId = cardBtn.getAttribute('data-skill-id') || 'gun';
+
+  let targetSlot = 0;
+  if (skillId !== 'gun') {
+    const learned = Array.isArray(state?.learnedSkills) ? state.learnedSkills : [];
+    const existingIdx = learned.indexOf(skillId);
+    targetSlot = existingIdx >= 0
+      ? existingIdx + 1
+      : Math.min(MAX_ACTIVE_SKILLS, learned.length + 1);
+  }
+
+  triggerHaptic(10, reduced);
+
+  const slotSelector = `[data-testid="hud-skill-slot-${targetSlot}"]`;
+  const targetEl = typeof doc.querySelector === 'function' ? doc.querySelector(slotSelector) : null;
+  const sourceEl = typeof cardBtn.querySelector === 'function'
+    ? (cardBtn.querySelector('.ff-choice-icon') || cardBtn)
+    : cardBtn;
+
+  const sourceRect = typeof sourceEl?.getBoundingClientRect === 'function'
+    ? sourceEl.getBoundingClientRect()
+    : null;
+  const targetRect = typeof targetEl?.getBoundingClientRect === 'function'
+    ? targetEl.getBoundingClientRect()
+    : null;
+
+  const palette = readCssPalette(doc);
+  const color = SKILLS[skillId]?.color || palette.cyan;
+
+  flyIconToTarget(doc, sourceRect, targetRect, {
+    iconNode: catalogIcon(doc, skillId, 34),
+    color,
+    duration: 350,
+    reduced,
+    onLand() {
+      const landed = typeof doc.querySelector === 'function'
+        ? (doc.querySelector(slotSelector) || targetEl)
+        : targetEl;
+      if (!landed) return;
+      toggleClass(landed, 'is-slot-landed', false);
+      toggleClass(landed, 'is-slot-landed', true);
+      const tid = setTimeout(() => {
+        toggleClass(landed, 'is-slot-landed', false);
+      }, 380);
+      if (tid && typeof tid.unref === 'function') tid.unref();
+    },
+  });
 }
 
 function bind(container) {
@@ -901,16 +1341,29 @@ function bind(container) {
   container.addEventListener('click', (event) => {
     const control = event.target?.closest?.('button[data-action], button[data-intent]');
     if (!control || !container.contains(control) || control.disabled) return;
+    const intent = control.getAttribute('data-intent');
+    if (intent === 'toggleDraftInfo') {
+      event.stopPropagation?.();
+      const item = control.parentNode || control.closest?.('.ff-draft-item');
+      if (item) {
+        const opened = toggleClass(item, 'is-desc-open');
+        control.setAttribute('aria-expanded', opened ? 'true' : 'false');
+      }
+      return;
+    }
     const api = container.__ffApi;
     if (!api || typeof api.act !== 'function') return;
-    if (control.getAttribute('data-intent') === 'dismiss') {
+    if (intent === 'dismiss') {
       api.act('selectSlot', {index: -1});
       return;
     }
     const action = control.getAttribute('data-action');
     if (action === 'chooseDraft') {
       const index = Number(control.getAttribute('data-index'));
-      if (Number.isInteger(index)) api.act('chooseDraft', {index});
+      if (Number.isInteger(index)) {
+        launchDraftPickFlight(container, control, api);
+        api.act('chooseDraft', {index});
+      }
     } else if (action === 'rerollDraft') {
       api.act('rerollDraft');
     } else if (action === 'claimEliteRoulette') {
@@ -923,6 +1376,22 @@ function bind(container) {
   });
 }
 
+function draftSignature(state, lang) {
+  const opts = Array.isArray(state.draft?.options) ? state.draft.options : [];
+  const optIds = opts.map((o) => `${o?.cardId || o?.id || ''}:${o?.nextRank || ''}`).join(',');
+  const learned = Array.isArray(state.learnedSkills) ? state.learnedSkills.join(',') : '';
+  const queued = Math.max(0, Math.floor(Number(state.draft?.queuedPicks ?? state.pendingDrafts ?? 0) || 0));
+  return [
+    lang,
+    state.draft?.openingDrop ? 1 : 0,
+    state.level ?? state.draftLevel ?? 1,
+    state.rerollsLeft ?? 0,
+    queued,
+    learned,
+    optIds,
+  ].join('|');
+}
+
 export function renderBuildPanel(container, state, api) {
   if (!container || typeof container.appendChild !== 'function') return;
   const doc = container.ownerDocument || globalThis.document;
@@ -933,6 +1402,10 @@ export function renderBuildPanel(container, state, api) {
 
   const ui = api?.getUI?.() || {};
   if ((ui.screen && ui.screen !== 'battle') || !state) {
+    container.__ffInspector = null;
+    container.__ffDraftSig = '';
+    toggleClass(container, 'is-draft-drawer', false);
+    toggleClass(container, 'is-roulette', false);
     container.replaceChildren();
     return;
   }
@@ -944,23 +1417,45 @@ export function renderBuildPanel(container, state, api) {
   const hasDraft = state.phase === 'draft' && !hasRoulette;
 
   if (hasRoulette) {
-    if (role === 'panel') { container.replaceChildren(); return; }
+    container.__ffInspector = null;
+    container.__ffDraftSig = '';
+    if (role === 'panel') {
+      container.replaceChildren();
+      return;
+    }
+    toggleClass(container, 'is-draft-drawer', false);
+    toggleClass(container, 'is-roulette', true);
     container.replaceChildren(renderEliteRoulette(state, lang, tr));
     return;
   }
 
   if (hasDraft) {
-    if (role === 'panel') { container.replaceChildren(); return; }
+    container.__ffInspector = null;
+    if (role === 'panel') {
+      container.replaceChildren();
+      return;
+    }
+    toggleClass(container, 'is-draft-drawer', true);
+    toggleClass(container, 'is-roulette', false);
+    const sig = draftSignature(state, lang);
+    const existingDraft = container.firstElementChild || container.children?.[0];
+    if (existingDraft?.getAttribute?.('data-testid') === 'build-draft' && container.__ffDraftSig === sig) {
+      return;
+    }
+    container.__ffDraftSig = sig;
     container.replaceChildren(renderDraft(state, lang, tr));
     return;
   }
 
+  container.__ffDraftSig = '';
+  toggleClass(container, 'is-draft-drawer', false);
+  toggleClass(container, 'is-roulette', false);
+
   if (role === 'overlay') {
+    container.__ffInspector = null;
     container.replaceChildren();
     return;
   }
 
-  const sheet = renderInspector(state, ui, lang, tr);
-  if (sheet) container.replaceChildren(sheet);
-  else container.replaceChildren();
+  renderGunInspector(container, state, ui, lang, tr);
 }

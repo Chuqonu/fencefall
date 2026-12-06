@@ -237,6 +237,9 @@ export function createGLContext(canvas, options = {}) {
   gl.disable(gl.DITHER);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
+  // Seed 4-tier Dynamic Quality Controller with probed hardware/software GPU profile.
+  getAdaptiveState(canvas, probed.caps);
+
   const ctxBundle = {
     gl,
     canvas,
@@ -649,45 +652,192 @@ export function createRenderTarget(gl, width, height, opts = {}) {
 }
 
 // =========================================================================
-// ADAPTIVE RETINA DPR SCALING (SHARP UP TO 2.5x, SMOOTH AUTO-DOWNSCALE)
+// 4-TIER DYNAMIC QUALITY CONTROLLER & ADAPTIVE RETINA DPR SCALING
+// (Ultra / High / Balanced / Lite — crisp Retina on fast GPUs, cool & locked
+// 60fps on mid-range mobile & SwiftShader software rasterizers)
 // =========================================================================
 
-function getAdaptiveState(canvas) {
-  let st = ADAPTIVE_DPR_STATE.get(canvas);
+const TIER_ORDER = Object.freeze(['lite', 'balanced', 'high', 'ultra']);
+
+export const QUALITY_TIERS = Object.freeze({
+  ultra: Object.freeze({
+    tier: 'ultra',
+    dprCap: 2.25,
+    maxLights: 36,
+    bloomPasses: 4,
+    particleScale: 1.15,
+    texSize: 1024,
+  }),
+  high: Object.freeze({
+    tier: 'high',
+    dprCap: 2.0,
+    maxLights: 32,
+    bloomPasses: 3,
+    particleScale: 1.0,
+    texSize: 1024,
+  }),
+  balanced: Object.freeze({
+    tier: 'balanced',
+    dprCap: 1.35,
+    maxLights: 18,
+    bloomPasses: 2,
+    particleScale: 0.65,
+    texSize: 512,
+  }),
+  lite: Object.freeze({
+    tier: 'lite',
+    dprCap: 1.0,
+    maxLights: 10,
+    bloomPasses: 1,
+    particleScale: 0.4,
+    texSize: 512,
+  }),
+});
+
+function resolveCapsArg(capsOrGl) {
+  if (!capsOrGl) return null;
+  if (isWebGL2Context(capsOrGl)) return getGLCaps(capsOrGl);
+  return typeof capsOrGl === 'object' ? capsOrGl : null;
+}
+
+function getAdaptiveState(canvas, capsOrGl = null) {
+  const caps = resolveCapsArg(capsOrGl);
+  let st = canvas ? ADAPTIVE_DPR_STATE.get(canvas) : null;
   if (!st) {
+    const isSoftware = Boolean(caps?.isSoftwareRenderer);
+    const lowMaxTex = Boolean(caps && Number.isFinite(caps.maxTextureSize) && caps.maxTextureSize < 1024);
+    const initialTierIndex = isSoftware ? 1 : (lowMaxTex ? 1 : 2); // software -> balanced, hardware -> high
     st = {
       scale: 1.0,
-      emaFrameMs: 16.0,
+      emaFrameMs: isSoftware ? 18.0 : 15.5,
       framesSinceAdjust: 0,
+      framesSinceTierAdjust: 0,
       sampleCount: 0,
+      tierIndex: initialTierIndex,
+      maxTierIndex: isSoftware ? 1 : 3,
+      isSoftware,
+      lowMaxTex,
+      lockedTier: null,
     };
-    ADAPTIVE_DPR_STATE.set(canvas, st);
+    if (canvas) ADAPTIVE_DPR_STATE.set(canvas, st);
+  } else if (caps) {
+    const isSoftware = Boolean(caps.isSoftwareRenderer);
+    const lowMaxTex = Boolean(Number.isFinite(caps.maxTextureSize) && caps.maxTextureSize < 1024);
+    if (isSoftware && !st.isSoftware) {
+      st.isSoftware = true;
+      st.maxTierIndex = 1;
+      if (st.tierIndex > 1) st.tierIndex = 1;
+    }
+    if (lowMaxTex) st.lowMaxTex = true;
   }
   return st;
 }
 
+function materializeQuality(st, capsOverride = null) {
+  const isSoftware = Boolean(capsOverride?.isSoftwareRenderer || st.isSoftware);
+  const lowMaxTex = Boolean(
+    st.lowMaxTex
+    || (capsOverride && Number.isFinite(capsOverride.maxTextureSize) && capsOverride.maxTextureSize < 1024)
+  );
+  const maxIdx = isSoftware ? 1 : 3;
+  const idx = st.lockedTier != null
+    ? clampNum(st.lockedTier, 0, 3)
+    : clampNum(st.tierIndex, 0, maxIdx);
+  const tierName = TIER_ORDER[idx] || 'high';
+  const base = QUALITY_TIERS[tierName] || QUALITY_TIERS.high;
+
+  return {
+    tier: base.tier,
+    dprCap: isSoftware ? Math.min(base.dprCap, 1.0) : base.dprCap,
+    maxLights: base.maxLights,
+    bloomPasses: base.bloomPasses,
+    particleScale: base.particleScale,
+    texSize: (isSoftware || lowMaxTex) ? 512 : base.texSize,
+    isSoftware,
+    emaFrameMs: Number(st.emaFrameMs.toFixed(2)),
+    scale: st.scale,
+  };
+}
+
 /**
- * Feeds frame render duration (ms) into the canvas's adaptive DPR controller.
- * Drops resolution scale gracefully ONLY if smoothed frame time exceeds 22ms,
- * and smoothly restores toward full Retina DPR when frame time stays below 13ms.
+ * Returns the active 4-Tier Dynamic Quality profile for `canvas`:
+ * `{ tier: 'ultra'|'high'|'balanced'|'lite', dprCap, maxLights, bloomPasses, particleScale, texSize }`.
+ *
+ * - Hardware GPU starts at `'high'` (`dprCap: 2.0, maxLights: 32, bloomPasses: 3, particleScale: 1.0, texSize: 1024`),
+ *   promotes to `'ultra'` (`dprCap: 2.25, bloomPasses: 4`) when sustained EMA `< 11ms`,
+ *   and steps down smoothly to `'balanced'` / `'lite'` when EMA `> 20ms`.
+ * - Software GPU (`caps.isSoftwareRenderer`) starts cleanly at `'balanced'` with
+ *   `dprCap: 1.0, texSize: 512, maxLights: 18, bloomPasses: 2` and can drop to `'lite'` if needed.
  */
-export function recordFrameTime(canvas, frameMs) {
+export function getDynamicQuality(canvas, capsOrGl = null) {
+  const caps = resolveCapsArg(capsOrGl);
+  const st = getAdaptiveState(canvas, caps);
+  return materializeQuality(st, caps);
+}
+
+/**
+ * Optionally locks (or clears lock with `null`) the dynamic quality tier on `canvas`.
+ */
+export function setQualityTier(canvas, tierName, capsOrGl = null) {
+  if (!canvas) return getDynamicQuality(null, capsOrGl);
+  const st = getAdaptiveState(canvas, capsOrGl);
+  if (tierName == null) {
+    st.lockedTier = null;
+  } else {
+    const idx = TIER_ORDER.indexOf(String(tierName).toLowerCase());
+    if (idx >= 0) {
+      st.lockedTier = idx;
+      st.tierIndex = idx;
+      st.scale = 1.0;
+      st.framesSinceTierAdjust = 0;
+    }
+  }
+  return materializeQuality(st, resolveCapsArg(capsOrGl));
+}
+
+/**
+ * Feeds frame render duration (ms) into the canvas's 4-Tier Dynamic Quality &
+ * adaptive DPR controller.
+ * - Demotes quality tier (`ultra -> high -> balanced -> lite`) smoothly if EMA > 20ms.
+ * - Promotes quality tier (`lite -> balanced -> high` if EMA < 13.5ms, `high -> ultra` if EMA < 11ms).
+ * - Preserves backward-compatible return value (`st.scale`).
+ */
+export function recordFrameTime(canvas, frameMs, capsOrGl = null) {
   if (!canvas || !Number.isFinite(frameMs) || frameMs <= 0) return 1.0;
   // Ignore tab-backgrounding or debugger pause spikes (> 1200ms), while still downscaling genuinely slow GPUs.
-  if (frameMs > 1200) return getAdaptiveState(canvas).scale;
+  const st = getAdaptiveState(canvas, capsOrGl);
+  if (frameMs > 1200) return st.scale;
 
-  const st = getAdaptiveState(canvas);
   st.sampleCount += 1;
   st.framesSinceAdjust += 1;
+  st.framesSinceTierAdjust += 1;
   const alpha = st.sampleCount < 10 ? 0.25 : 0.08;
   st.emaFrameMs += (frameMs - st.emaFrameMs) * alpha;
 
-  // Cooldown prevents FBO thrashing during brief transient explosions.
-  if (st.framesSinceAdjust >= 36) {
-    if (st.emaFrameMs > 22.0 && st.scale > 0.62) {
-      st.scale = Math.max(0.62, +(st.scale - 0.12).toFixed(3));
+  // 1. 4-Tier Dynamic Quality Controller with asymmetric hysteresis (fast rescue, steady promotion)
+  if (st.lockedTier == null) {
+    if (st.framesSinceTierAdjust >= 36 && st.emaFrameMs > 20.0 && st.tierIndex > 0) {
+      st.tierIndex -= 1;
+      st.scale = 1.0;
+      st.framesSinceTierAdjust = 0;
       st.framesSinceAdjust = 0;
-    } else if (st.emaFrameMs < 13.0 && st.scale < 1.0) {
+    } else if (st.framesSinceTierAdjust >= 84 && st.tierIndex < st.maxTierIndex) {
+      const promoteThresh = st.tierIndex >= 2 ? 11.0 : 13.5;
+      if (st.emaFrameMs < promoteThresh) {
+        st.tierIndex += 1;
+        st.scale = 1.0;
+        st.framesSinceTierAdjust = 0;
+        st.framesSinceAdjust = 0;
+      }
+    }
+  }
+
+  // 2. Fine-grained sub-tier DPR safety cushion at the floor ('lite' still exceeding 22ms)
+  if (st.framesSinceAdjust >= 36) {
+    if (st.emaFrameMs > 22.0 && st.tierIndex === 0 && st.scale > 0.72) {
+      st.scale = Math.max(0.72, +(st.scale - 0.10).toFixed(3));
+      st.framesSinceAdjust = 0;
+    } else if (st.emaFrameMs < 13.5 && st.scale < 1.0) {
       st.scale = Math.min(1.0, +(st.scale + 0.08).toFixed(3));
       st.framesSinceAdjust = 0;
     }
@@ -696,48 +846,74 @@ export function recordFrameTime(canvas, frameMs) {
 }
 
 /**
- * Resets adaptive DPR scale for `canvas` back to 1.0 (full crisp Retina).
+ * Resets adaptive DPR scale and quality tier for `canvas` back to its clean initial profile.
  */
-export function resetAdaptiveDPR(canvas) {
+export function resetAdaptiveDPR(canvas, capsOrGl = null) {
   if (!canvas) return;
+  const caps = resolveCapsArg(capsOrGl);
+  const prev = ADAPTIVE_DPR_STATE.get(canvas);
+  const isSoftware = Boolean(caps ? caps.isSoftwareRenderer : prev?.isSoftware);
+  const lowMaxTex = Boolean(caps ? (Number.isFinite(caps.maxTextureSize) && caps.maxTextureSize < 1024) : prev?.lowMaxTex);
   ADAPTIVE_DPR_STATE.set(canvas, {
     scale: 1.0,
-    emaFrameMs: 16.0,
+    emaFrameMs: isSoftware ? 18.0 : 15.5,
     framesSinceAdjust: 0,
+    framesSinceTierAdjust: 0,
     sampleCount: 0,
+    tierIndex: isSoftware ? 1 : (lowMaxTex ? 1 : 2),
+    maxTierIndex: isSoftware ? 1 : 3,
+    isSoftware,
+    lowMaxTex,
+    lockedTier: null,
   });
 }
 
 /**
- * Resizes the WebGL 2 canvas backing store with sharp Retina DPR up to
- * `Math.min(window.devicePixelRatio || 1, dprCap)` (default cap `2.5`) on real hardware GPUs,
+ * Resizes the WebGL 2 canvas backing store using the active 4-Tier Dynamic Quality
+ * `dprCap` (up to `2.25x` Ultra / `2.0x` High / `1.35x` Balanced / `1.0x` Lite & Software),
  * automatically capping software rasterizers (SwiftShader/llvmpipe) to `1.0` DPR to prevent
- * GPU watchdog context loss, with smooth dynamic DPR scaling based on recent frame times.
+ * GPU watchdog context loss.
  *
  * Only mutates `canvas.width`/`canvas.height` when dimensions actually change
  * (preserving GPU swapchain without spurious backbuffer clears).
  */
 export function resizeCanvasAdaptive(gl, canvas, cssW, cssH, dprCap = 2.5, opts = {}) {
   if (!canvas) {
-    return { width: 1, height: 1, cssWidth: 1, cssHeight: 1, dpr: 1, nativeDpr: 1, scale: 1, resized: false, emaFrameMs: 16 };
+    const fallbackQ = getDynamicQuality(null, gl);
+    return {
+      width: 1,
+      height: 1,
+      cssWidth: 1,
+      cssHeight: 1,
+      dpr: 1,
+      nativeDpr: 1,
+      scale: 1,
+      resized: false,
+      emaFrameMs: 16,
+      tier: fallbackQ.tier,
+      quality: fallbackQ,
+    };
   }
 
   const caps = gl ? getGLCaps(gl) : null;
+  if (opts && Number.isFinite(opts.frameMs)) {
+    recordFrameTime(canvas, opts.frameMs, caps);
+  }
+
+  const adaptiveEnabled = opts?.adaptive !== false;
+  const quality = getDynamicQuality(canvas, caps);
   const rawCap = Number.isFinite(dprCap) && dprCap > 0 ? dprCap : 2.5;
-  const cap = caps?.isSoftwareRenderer ? Math.min(rawCap, 1.0) : rawCap;
+  const tierCap = adaptiveEnabled ? Math.min(rawCap, quality.dprCap) : rawCap;
+  const cap = caps?.isSoftwareRenderer ? Math.min(tierCap, 1.0) : tierCap;
+
   const rawDpr = typeof globalThis.window !== 'undefined' && Number.isFinite(globalThis.window.devicePixelRatio)
     ? globalThis.window.devicePixelRatio
     : (Number.isFinite(globalThis.devicePixelRatio) ? globalThis.devicePixelRatio : 1);
   const nativeDpr = Math.min(Math.max(1, rawDpr), cap);
 
-  if (opts && Number.isFinite(opts.frameMs)) {
-    recordFrameTime(canvas, opts.frameMs);
-  }
-
-  const st = getAdaptiveState(canvas);
-  const adaptiveEnabled = opts?.adaptive !== false;
+  const st = getAdaptiveState(canvas, caps);
   const scale = adaptiveEnabled ? st.scale : 1.0;
-  const minDpr = nativeDpr > 1.25 ? Math.max(1.0, nativeDpr * 0.62) : 0.75;
+  const minDpr = nativeDpr > 1.25 ? Math.max(1.0, nativeDpr * 0.65) : 0.72;
   const dpr = clampNum(nativeDpr * scale, minDpr, nativeDpr);
 
   const safeCssW = Math.max(1, Number.isFinite(cssW) && cssW > 0 ? cssW : (canvas.clientWidth || 360));
@@ -769,5 +945,8 @@ export function resizeCanvasAdaptive(gl, canvas, cssW, cssH, dprCap = 2.5, opts 
     scale,
     resized,
     emaFrameMs: st.emaFrameMs,
+    tier: quality.tier,
+    quality,
   };
 }
+

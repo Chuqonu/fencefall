@@ -44,11 +44,17 @@ function resolveDecision(state, wait) {
     return;
   }
   if (state.phase === 'draft') {
-    assert.equal(state.draft.options.length, 3);
-    if (wait) wait.draftSeconds += hold(state, DRAFT_SECONDS);
-    assert.equal(state.draft.options.length, 3);
-    const chosen = chooseDraft(state, 0);
-    assert.equal(chosen.ok, true, chosen.reason);
+    let picks = 0;
+    while (state.phase === 'draft') {
+      assert.equal(state.draft.options.length, 3);
+      if (wait) wait.draftSeconds += hold(state, DRAFT_SECONDS);
+      assert.equal(state.draft.options.length, 3);
+      const chosen = chooseDraft(state, 0);
+      assert.equal(chosen.ok, true, chosen.reason);
+      picks += 1;
+      assert.ok(picks <= 20, `excessive queued draft picks (${picks})`);
+    }
+    assert.equal(state.pendingDrafts || 0, 0);
     assert.equal(state.phase, 'playing');
   }
 }

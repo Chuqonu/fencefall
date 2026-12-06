@@ -143,6 +143,8 @@ precision highp float;
 
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
+uniform vec2 uSceneTexelSize;
+uniform float uSharpness;
 uniform float uBloomIntensity;
 uniform vec3 uBloomTint;
 uniform float uExposure;
@@ -172,6 +174,11 @@ float ign(vec2 p) {
   return fract(magic.z * fract(dot(p, magic.xy)));
 }
 
+vec3 reinhardCompress(vec3 c) {
+  float m = max(c.r, max(c.g, c.b));
+  return c / (1.0 + max(m, 0.0));
+}
+
 void main() {
   vec2 centered = vUv - vec2(0.5);
   float dist2 = dot(centered, centered);
@@ -188,8 +195,37 @@ void main() {
     sceneCol = texture(uScene, vUv).rgb;
   }
 
+  // 1b. GTA 6 / CAS-inspired Perceptual Micro-Contrast Sharpening (zero neon ringing halos!)
+  if (uSharpness > 0.005) {
+    vec2 ts = uSceneTexelSize;
+    vec3 nC = texture(uScene, clamp(vUv + vec2(0.0,  ts.y), vec2(0.0005), vec2(0.9995))).rgb;
+    vec3 sC = texture(uScene, clamp(vUv + vec2(0.0, -ts.y), vec2(0.0005), vec2(0.9995))).rgb;
+    vec3 eC = texture(uScene, clamp(vUv + vec2( ts.x, 0.0), vec2(0.0005), vec2(0.9995))).rgb;
+    vec3 wC = texture(uScene, clamp(vUv + vec2(-ts.x, 0.0), vec2(0.0005), vec2(0.9995))).rgb;
+
+    vec3 cT = reinhardCompress(max(sceneCol, vec3(0.0)));
+    vec3 nT = reinhardCompress(max(nC, vec3(0.0)));
+    vec3 sT = reinhardCompress(max(sC, vec3(0.0)));
+    vec3 eT = reinhardCompress(max(eC, vec3(0.0)));
+    vec3 wT = reinhardCompress(max(wC, vec3(0.0)));
+
+    vec3 mn = min(cT, min(min(nT, sT), min(eT, wT)));
+    vec3 mx = max(cT, max(max(nT, sT), max(eT, wT)));
+    // Contrast-adaptive envelope: accentuates asphalt grain, armor bevels & decals while damping extreme neon steps
+    vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0));
+    const vec3 lumaW = vec3(0.2126, 0.7152, 0.0722);
+    float cenL = dot(cT, lumaW);
+    float avgL = dot((nT + sT + eT + wT) * 0.25, lumaW);
+    float gain = 1.20 + dot(amp, vec3(0.3333)) * 1.15;
+    float detail = clamp((cenL - avgL) * gain, -0.16, 0.22);
+    float microScale = clamp(1.0 + detail * uSharpness * 2.45, 0.80, 1.32);
+    sceneCol *= microScale;
+  }
+
   // 2. Optical Dual-Kawase Bloom fusion
-  vec3 bloomCol = texture(uBloom, vUv).rgb * uBloomTint * uBloomIntensity;
+  vec3 bloomCol = uBloomIntensity > 0.0001
+    ? texture(uBloom, vUv).rgb * uBloomTint * uBloomIntensity
+    : vec3(0.0);
   vec3 hdr = max(sceneCol + bloomCol, vec3(0.0));
 
   // 3. Exposure + ACES Filmic Tone Mapping
@@ -199,7 +235,7 @@ void main() {
   float lum = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
   vec3 shadowLift = mix(vec3(0.94, 0.98, 1.06), uGradeTint, smoothstep(0.08, 0.65, lum));
   mapped *= shadowLift;
-  mapped = mix(vec3(lum), mapped, 1.06);
+  mapped = mix(vec3(lum), mapped, 1.07);
   mapped = clamp(mapped, 0.0, 1.0);
 
   // 5. Cinematic Vignette + Wall-Hit / Boss Threat Edge Pulse
@@ -357,8 +393,15 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
     gl.depthFunc(gl.LEQUAL);
   }
 
+  let lastBloomPasses = BLOOM_LEVELS;
+  let lastBloomDraws = BLOOM_LEVELS * 2 - 1;
+
   function renderBloom(opts = {}) {
     if (disposed) return null;
+    const reqPasses = Number.isFinite(opts.bloomPasses) ? Math.round(opts.bloomPasses) : BLOOM_LEVELS;
+    const passes = clamp(reqPasses, 1, BLOOM_LEVELS);
+    lastBloomPasses = passes;
+
     const threshold = Number.isFinite(opts.bloomThreshold)
       ? opts.bloomThreshold
       : (actualHalfFloat ? 1.02 : 0.78);
@@ -366,6 +409,8 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
     const radius = Number.isFinite(opts.bloomRadius) ? opts.bloomRadius : 1.0;
     const upWeight = Number.isFinite(opts.bloomUpWeight) ? opts.bloomUpWeight : 0.72;
     const clampMax = actualHalfFloat ? 6.0 : 3.0;
+    // Slightly widen prefilter footprint on 1-pass lite mode so bloom remains smooth without deeper mips
+    const prefilterSpread = passes === 1 ? 1.45 : 1.0;
 
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);
@@ -379,43 +424,56 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, sceneTarget.texture);
     gl.uniform1i(prefilterProg.uniform('uSource'), 0);
-    gl.uniform2f(prefilterProg.uniform('uTexelSize'), 1.0 / sceneTarget.width, 1.0 / sceneTarget.height);
+    gl.uniform2f(
+      prefilterProg.uniform('uTexelSize'),
+      prefilterSpread / sceneTarget.width,
+      prefilterSpread / sceneTarget.height
+    );
     gl.uniform1f(prefilterProg.uniform('uThreshold'), threshold);
     gl.uniform1f(prefilterProg.uniform('uKnee'), knee);
     gl.uniform1f(prefilterProg.uniform('uClampMax'), clampMax);
     fsVao.draw(gl);
+    let bloomDraws = 1;
 
-    // Levels 1..3: Dual-Kawase 5-tap downsample chain (1/2 -> 1/4 -> 1/8 -> 1/16)
-    downProg.use();
-    gl.uniform1i(downProg.uniform('uSource'), 0);
-    for (let i = 1; i < BLOOM_LEVELS; i += 1) {
-      const src = bloomTargets[i - 1];
-      const dst = bloomTargets[i];
-      dst.bind(gl);
-      gl.bindTexture(gl.TEXTURE_2D, src.texture);
-      gl.uniform2f(downProg.uniform('uTexelSize'), 1.0 / src.width, 1.0 / src.height);
-      fsVao.draw(gl);
+    // Levels 1..(passes-1): Dual-Kawase 5-tap downsample chain (dynamically skips deeper mips!)
+    if (passes > 1) {
+      downProg.use();
+      gl.uniform1i(downProg.uniform('uSource'), 0);
+      for (let i = 1; i < passes; i += 1) {
+        const src = bloomTargets[i - 1];
+        const dst = bloomTargets[i];
+        dst.bind(gl);
+        gl.bindTexture(gl.TEXTURE_2D, src.texture);
+        gl.uniform2f(downProg.uniform('uTexelSize'), 1.0 / src.width, 1.0 / src.height);
+        fsVao.draw(gl);
+        bloomDraws += 1;
+      }
+
+      // Levels (passes-1)->...->0: Dual-Kawase 8-tap additive tent upsample chain
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      upProg.use();
+      gl.uniform1i(upProg.uniform('uSource'), 0);
+      gl.uniform1f(upProg.uniform('uRadius'), radius);
+      gl.uniform1f(upProg.uniform('uWeight'), upWeight);
+
+      for (let i = passes - 1; i > 0; i -= 1) {
+        const src = bloomTargets[i];
+        const dst = bloomTargets[i - 1];
+        dst.bind(gl);
+        gl.bindTexture(gl.TEXTURE_2D, src.texture);
+        gl.uniform2f(upProg.uniform('uTexelSize'), 1.0 / src.width, 1.0 / src.height);
+        fsVao.draw(gl);
+        bloomDraws += 1;
+      }
+
+      gl.disable(gl.BLEND);
     }
 
-    // Levels 3->2->1->0: Dual-Kawase 8-tap additive tent upsample chain
-    gl.enable(gl.BLEND);
-    gl.blendEquation(gl.FUNC_ADD);
-    gl.blendFunc(gl.ONE, gl.ONE);
-    upProg.use();
-    gl.uniform1i(upProg.uniform('uSource'), 0);
-    gl.uniform1f(upProg.uniform('uRadius'), radius);
-    gl.uniform1f(upProg.uniform('uWeight'), upWeight);
-
-    for (let i = BLOOM_LEVELS - 1; i > 0; i -= 1) {
-      const src = bloomTargets[i];
-      const dst = bloomTargets[i - 1];
-      dst.bind(gl);
-      gl.bindTexture(gl.TEXTURE_2D, src.texture);
-      gl.uniform2f(upProg.uniform('uTexelSize'), 1.0 / src.width, 1.0 / src.height);
-      fsVao.draw(gl);
-    }
-
-    gl.disable(gl.BLEND);
+    lastBloomDraws = bloomDraws;
+    api.lastBloomPasses = lastBloomPasses;
+    api.lastBloomDraws = lastBloomDraws;
     return b0.texture;
   }
 
@@ -432,8 +490,11 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
     gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
 
+    const bloomDisabled = opts.bloom === false || (Number.isFinite(opts.bloomPasses) && opts.bloomPasses <= 0);
     const baseBloom = actualHalfFloat ? 0.36 : 0.48;
-    const bloomIntensity = Number.isFinite(opts.bloomIntensity) ? opts.bloomIntensity : baseBloom;
+    const bloomIntensity = bloomDisabled
+      ? 0.0
+      : (Number.isFinite(opts.bloomIntensity) ? opts.bloomIntensity : baseBloom);
     const rawBloomTint = parseColorVec3(opts.bloomTint, [1, 1, 1]);
     // Keep bloom tint subtle (25% biome hue, 75% true light color) so white/gold/cyan glows stay authentic
     const tintMix = Number.isFinite(opts.bloomTintMix) ? clamp(opts.bloomTintMix, 0, 1) : 0.24;
@@ -441,6 +502,7 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
     const bt1 = 1.0 + (rawBloomTint[1] - 1.0) * tintMix;
     const bt2 = 1.0 + (rawBloomTint[2] - 1.0) * tintMix;
 
+    const sharpness = Number.isFinite(opts.sharpness) ? clamp(opts.sharpness, 0, 0.85) : 0.28;
     const exposure = Number.isFinite(opts.exposure) ? opts.exposure : 1.06;
     const ca = clamp(Number.isFinite(opts.chromaticAberration) ? opts.chromaticAberration : 0.0007, 0, 0.03);
     const vigStrength = clamp(Number.isFinite(opts.vignetteStrength) ? opts.vignetteStrength : 0.34, 0, 1);
@@ -459,6 +521,8 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
     gl.bindTexture(gl.TEXTURE_2D, bloomTargets[0].texture);
     gl.uniform1i(compositeProg.uniform('uBloom'), 1);
 
+    gl.uniform2f(compositeProg.uniform('uSceneTexelSize'), 1.0 / sceneTarget.width, 1.0 / sceneTarget.height);
+    gl.uniform1f(compositeProg.uniform('uSharpness'), sharpness);
     gl.uniform1f(compositeProg.uniform('uBloomIntensity'), bloomIntensity);
     gl.uniform3f(compositeProg.uniform('uBloomTint'), bt0, bt1, bt2);
     gl.uniform1f(compositeProg.uniform('uExposure'), exposure);
@@ -478,11 +542,20 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
   }
 
   function endScene(opts = {}) {
-    if (disposed) return;
-    if (opts.bloom !== false) {
+    if (disposed) return 0;
+    const bloomDisabled = opts.bloom === false || (Number.isFinite(opts.bloomPasses) && opts.bloomPasses <= 0);
+    let draws = 1;
+    if (!bloomDisabled) {
       renderBloom(opts);
+      draws += lastBloomDraws;
+    } else {
+      lastBloomPasses = 0;
+      lastBloomDraws = 0;
+      api.lastBloomPasses = 0;
+      api.lastBloomDraws = 0;
     }
     composite(opts);
+    return draws;
   }
 
   function resize(newW, newH) {
@@ -522,6 +595,8 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
     width: curW,
     height: curH,
     isHalfFloat: actualHalfFloat,
+    lastBloomPasses,
+    lastBloomDraws,
     sceneTarget,
     bloomTargets,
     beginScene,

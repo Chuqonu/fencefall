@@ -49,10 +49,13 @@ import {
   createGLContext,
   resizeCanvasAdaptive,
   recordFrameTime,
+  getDynamicQuality,
 } from './context.js';
 import {
   buildBattleCamera3D,
   worldTo3DInto,
+  mat4Multiply,
+  mat4Invert,
 } from './math3d.js';
 import {
   createBiomePBRCache,
@@ -62,11 +65,18 @@ import { createPostProcessor } from './postprocess.js';
 import { createWorld3D } from './world3d.js';
 import { createActors3D, computeHero3DAnchors } from './actors3d.js';
 import { createLightCollector, collectDynamicLights, createVfx3D } from './vfx3d.js';
+import { getFeedback } from '../../feedback-table.js';
+import { MOTION, readCssPalette, triggerHaptic } from '../../motion.js';
+import { t as translate } from '../../i18n.js';
 
 const MAX_FLASHES = 20;
 const MAX_HITS = 72;
 const MAX_SHOTS = 40;
 const MAX_POPUPS = 76;
+const MAX_XP_ORBS = 48;
+const XP_TARGET_SX = 180;
+const XP_TARGET_SY = 56;
+const DMG_AGG_WINDOW_MS = 160;
 const CUE_MS = 240;
 const FLASH_MS = 150;
 const STATUS_KEYS = ['freeze', 'paralyze', 'stun', 'burn', 'vulnerable', 'frostbite', 'poison', 'slow', 'brittle'];
@@ -315,14 +325,15 @@ function drawStatusChips(ctx, enemy, anchorX, y, uiScale, maxIcons) {
 }
 
 /**
- * Draws the v8 Bottom Wall HP Bar BELOW the Hero (`y = 626`, `barH = 5.5`, `x = 18`, `w = 324`),
- * with chamfered dark armor bezel, glowing fill gradient, specular filament, 8 ticks,
- * Aegis Wall Immunity hex badge, Wall Shield timer strip, and compact centered `hp / maxHp`.
+ * Draws the v9 Bottom Wall HP Bar BELOW the Hero (`y = 626`, `barH = 5.5`, `x = 18`, `w = 324`),
+ * with 300ms delayed white trailing damage ghost bar, chamfered dark armor bezel, glowing fill,
+ * specular filament, 8 ticks, Aegis Wall Immunity badge, Wall Shield timer strip & `hp / maxHp`.
  */
-function drawBottomWallHpBar(ctx, state, time, fenceFlash, aegisFlash, reduced, lang) {
+function drawBottomWallHpBar(ctx, state, time, fenceFlash, aegisFlash, wallGhostRatio, reduced, lang, palette) {
   const fence = state?.fence;
   if (!fence || !Number.isFinite(fence.maxHp) || fence.maxHp <= 0 || !Number.isFinite(fence.hp)) return;
   const ratio = clamp(fence.hp / fence.maxHp, 0, 1);
+  const ghostRatio = clamp(Number.isFinite(wallGhostRatio) ? wallGhostRatio : ratio, ratio, 1);
   const x = 18;
   const width = ARENA.width - 36; // 324
   const y = 626;
@@ -332,6 +343,9 @@ function drawBottomWallHpBar(ctx, state, time, fenceFlash, aegisFlash, reduced, 
   const immunity = wallImmunityCount(state);
   const shieldTimer = Math.max(state?.surge?.shieldTimer || 0, fence.shieldTimer || 0);
   const isZh = lang === 'zh';
+  const cyanCol = palette?.cyan || '#38f2ff';
+  const goldCol = palette?.gold || '#ffd858';
+  const dangerCol = palette?.danger || '#ff3a5c';
 
   ctx.save();
 
@@ -342,7 +356,7 @@ function drawBottomWallHpBar(ctx, state, time, fenceFlash, aegisFlash, reduced, 
     if (shW > 1) {
       ctx.fillStyle = 'rgba(4, 12, 22, 0.72)';
       ctx.fillRect(x + 8, 622.3, width - 16, 2.2);
-      ctx.fillStyle = '#5ef4ff';
+      ctx.fillStyle = cyanCol;
       ctx.fillRect(x + 8, 622.5, shW, 1.8);
     }
   }
@@ -356,7 +370,7 @@ function drawBottomWallHpBar(ctx, state, time, fenceFlash, aegisFlash, reduced, 
     chamferRect(ctx, bx, by, bw, bh, 2.5);
     ctx.fillStyle = aegisFlash > 0.05 ? 'rgba(62, 232, 255, 0.34)' : 'rgba(5, 14, 28, 0.88)';
     ctx.fill();
-    ctx.strokeStyle = aegisFlash > 0.05 ? '#ffffff' : 'rgba(90, 244, 255, 0.88)';
+    ctx.strokeStyle = aegisFlash > 0.05 ? '#ffffff' : rgba(cyanCol, 0.88);
     ctx.lineWidth = 1.0;
     ctx.stroke();
 
@@ -374,14 +388,14 @@ function drawBottomWallHpBar(ctx, state, time, fenceFlash, aegisFlash, reduced, 
   ctx.fillStyle = totalFlash > 0.08 ? 'rgba(44, 8, 16, 0.92)' : 'rgba(4, 9, 18, 0.90)';
   ctx.fill();
   ctx.strokeStyle = totalFlash > 0.08
-    ? 'rgba(255, 68, 92, 0.95)'
+    ? rgba(dangerCol, 0.96)
     : immunity > 0
-      ? 'rgba(90, 246, 255, 0.84)'
+      ? rgba(cyanCol, 0.86)
       : ratio > 0.6
-        ? 'rgba(56, 242, 255, 0.62)'
+        ? rgba(cyanCol, 0.62)
         : ratio > 0.3
-          ? 'rgba(255, 206, 78, 0.72)'
-          : 'rgba(255, 66, 92, 0.88)';
+          ? rgba(goldCol, 0.74)
+          : rgba(dangerCol, 0.90);
   ctx.lineWidth = 1.1;
   ctx.stroke();
 
@@ -389,19 +403,26 @@ function drawBottomWallHpBar(ctx, state, time, fenceFlash, aegisFlash, reduced, 
   ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
   ctx.fillRect(x, y, width, barH);
 
-  // Glowing cyan/gold/crimson fill gradient
+  // 300ms Delayed White Trailing Damage Ghost Bar!
   const fillW = width * ratio;
+  const ghostW = width * ghostRatio;
+  if (ghostW > fillW + 0.6) {
+    ctx.fillStyle = totalFlash > 0.12 ? 'rgba(255, 255, 255, 0.96)' : 'rgba(255, 248, 248, 0.84)';
+    ctx.fillRect(x + fillW, y, ghostW - fillW, barH);
+  }
+
+  // Glowing cyan/gold/crimson fill gradient
   if (fillW > 0.8) {
     const grad = ctx.createLinearGradient(x, y, x + width, y);
     if (ratio > 0.6) {
       grad.addColorStop(0, '#32f2e4');
       grad.addColorStop(0.55, '#34d8c4');
-      grad.addColorStop(1, '#46f6ff');
+      grad.addColorStop(1, cyanCol);
     } else if (ratio > 0.3) {
-      grad.addColorStop(0, '#ffe064');
+      grad.addColorStop(0, goldCol);
       grad.addColorStop(1, '#f49a28');
     } else {
-      grad.addColorStop(0, emphasize ? '#ffd8d0' : '#ff465c');
+      grad.addColorStop(0, emphasize ? '#ffd8d0' : dangerCol);
       grad.addColorStop(1, emphasize ? '#ff7486' : '#c81c38');
     }
     ctx.fillStyle = grad;
@@ -434,7 +455,7 @@ function drawBottomWallHpBar(ctx, state, time, fenceFlash, aegisFlash, reduced, 
   chamferRect(ctx, px, py, tw, ph, 2.0);
   ctx.fillStyle = 'rgba(4, 8, 16, 0.88)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(120, 240, 255, 0.34)';
+  ctx.strokeStyle = ratio <= 0.30 ? rgba(dangerCol, 0.55) : rgba(cyanCol, 0.34);
   ctx.lineWidth = 0.75;
   ctx.stroke();
 
@@ -442,6 +463,381 @@ function drawBottomWallHpBar(ctx, state, time, fenceFlash, aegisFlash, reduced, 
   ctx.textBaseline = 'middle';
   ctx.fillStyle = ratio <= 0.28 ? '#ffc6cc' : '#eefcff';
   ctx.fillText(hpText, x + width * 0.5, y + barH * 0.52);
+
+  ctx.restore();
+}
+
+/**
+ * Draws crimson pulsing screen-edge danger vignette when Wall HP < 30% or on wave_surge pulse.
+ */
+function drawEdgeDangerVignette(ctx, wallHpRatio, surgePulse, time, reduced, palette) {
+  const lowWall = wallHpRatio < 0.30 && wallHpRatio > 0;
+  const surgeStr = clamp(surgePulse || 0, 0, 1);
+  if (!lowWall && surgeStr <= 0.02) return;
+
+  const W = ARENA.width;
+  const H = ARENA.height;
+  const dangerCol = palette?.danger || '#ff2244';
+
+  let wallAlpha = 0;
+  if (lowWall) {
+    const severity = clamp((0.30 - wallHpRatio) / 0.24, 0.25, 1.0);
+    const heartbeat = reduced
+      ? 0.55
+      : (0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(time * 5.6), 2.0));
+    wallAlpha = severity * heartbeat * 0.36;
+  }
+  const alpha = clamp(Math.max(wallAlpha, surgeStr * 0.34), 0, 0.48);
+  if (alpha <= 0.01) return;
+
+  ctx.save();
+  const grad = ctx.createRadialGradient(W * 0.5, H * 0.52, W * 0.30, W * 0.5, H * 0.52, H * 0.64);
+  grad.addColorStop(0, 'rgba(255, 24, 56, 0)');
+  grad.addColorStop(0.68, rgba(dangerCol, alpha * 0.35));
+  grad.addColorStop(1, rgba(dangerCol, alpha));
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+}
+
+/**
+ * Renders luminous cyan XP orbs bursting from slain zombies and curving magnetically
+ * up into the top XP bar `(sx = 180, sy = 56)`, plus a glowing arrival pulse on landing!
+ */
+function drawXpOrbs(ctx, orbs, xpArriveStr, reduced, palette) {
+  const cyanCol = palette?.cyan || '#38f2ff';
+  const xpCol = palette?.xp || '#48f6ff';
+
+  if (orbs.length > 0 && !reduced) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < orbs.length; i += 1) {
+      const o = orbs[i];
+      if (!o || o.progress >= 1) continue;
+      const p = clamp(o.progress, 0, 1);
+      const ease = MOTION.ease.inOutQuad(p);
+      const inv = 1 - ease;
+      const x = inv * inv * o.sx + 2 * inv * ease * o.cx + ease * ease * XP_TARGET_SX;
+      const y = inv * inv * o.sy + 2 * inv * ease * o.cy + ease * ease * XP_TARGET_SY;
+
+      // Trailing glowing cyan comet tail (3 prior samples)
+      for (let t = 3; t >= 1; t -= 1) {
+        const tp = clamp(p - t * 0.055, 0, 1);
+        const te = MOTION.ease.inOutQuad(tp);
+        const ti = 1 - te;
+        const tx = ti * ti * o.sx + 2 * ti * te * o.cx + te * te * XP_TARGET_SX;
+        const ty = ti * ti * o.sy + 2 * ti * te * o.cy + te * te * XP_TARGET_SY;
+        const tr = o.radius * (0.78 - t * 0.16);
+        ctx.fillStyle = rgba(cyanCol, (0.34 - t * 0.08) * (1 - p * 0.25));
+        ctx.beginPath();
+        ctx.arc(tx, ty, Math.max(0.8, tr), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Outer luminous cyan aura + crisp hot white-cyan core
+      const r = o.radius * (1.0 - p * 0.22);
+      const g = ctx.createRadialGradient(x, y, 0.2, x, y, r * 2.4);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.35, rgba(xpCol, 0.92));
+      g.addColorStop(1, rgba(cyanCol, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r * 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Arrival glow pulse right on top XP bar (`sx = 180, sy = 56`)!
+  if (xpArriveStr > 0.02) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const spread = 26 + (1 - xpArriveStr) * 64;
+    const g = ctx.createRadialGradient(XP_TARGET_SX, XP_TARGET_SY, 1, XP_TARGET_SX, XP_TARGET_SY, spread);
+    g.addColorStop(0, rgba('#ffffff', xpArriveStr * 0.85));
+    g.addColorStop(0.35, rgba(xpCol, xpArriveStr * 0.55));
+    g.addColorStop(1, rgba(cyanCol, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(XP_TARGET_SX - spread, XP_TARGET_SY - 12, spread * 2, 24);
+    ctx.restore();
+  }
+}
+
+const ELEM_LABEL_ZH = Object.freeze({
+  physical: '物理', fire: '火焰', ice: '冰霜', electric: '雷电', wind: '旋风', energy: '能量', poison: '毒素',
+});
+const ELEM_LABEL_EN = Object.freeze({
+  physical: 'PHYS', fire: 'FIRE', ice: 'ICE', electric: 'ELEC', wind: 'WIND', energy: 'ENERGY', poison: 'POISON',
+});
+
+/**
+ * Crisp Skippable 1.5s Boss Intro Overlay (`boss_warning`):
+ * Animated diagonal warning chevron strips + Cyberpunk Boss Name + Element Weakness badges!
+ */
+function drawBossIntroOverlay(ctx, intro, now, reduced, lang, palette) {
+  if (!intro || intro.skipped) return;
+  const age = now - intro.at;
+  const dur = intro.duration || 1500;
+  if (age < 0 || age >= dur) return;
+
+  const t = age / dur;
+  const inA = clamp(0.78 + (t / 0.12) * 0.22, 0, 1);
+  const outA = clamp((1 - t) / 0.20, 0, 1);
+  const alpha = inA * outA;
+  if (alpha <= 0.01) return;
+
+  const isZh = lang === 'zh';
+  const dangerCol = palette?.danger || '#ff3258';
+  const goldCol = palette?.gold || '#ffd858';
+  const cyanCol = palette?.cyan || '#38f2ff';
+  const elCols = palette?.elements || ELEM_TEXT_COL;
+
+  // Positioned strictly right of the upper-left 5-slot skill rail (x=5..47) with >=9px gutter
+  const cardX = 56;
+  const cardW = 290;
+  const cardCx = cardX + cardW * 0.5; // 201
+  const cardY = 178;
+  const weaks = Array.isArray(intro.weaknesses) ? intro.weaknesses.slice(0, 3) : [];
+  const cardH = weaks.length > 0 ? 84 : 60;
+  const slideY = reduced ? 0 : (1 - MOTION.ease.outExpo(inA)) * -18;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // Top & bottom animated diagonal warning chevron hazard strips clipped strictly to [cardX, cardX + cardW]
+  const stripScroll = reduced ? 0 : ((now * 0.08) % 24);
+  for (const sy of [cardY - 11 + slideY, cardY + cardH + 3 + slideY]) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(cardX, sy, cardW, 8);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(18, 4, 10, 0.90)';
+    ctx.fillRect(cardX, sy, cardW, 8);
+    ctx.fillStyle = dangerCol;
+    for (let sx = cardX - 24 + stripScroll; sx < cardX + cardW + 24; sx += 24) {
+      ctx.beginPath();
+      ctx.moveTo(sx, sy + 8);
+      ctx.lineTo(sx + 10, sy);
+      ctx.lineTo(sx + 20, sy);
+      ctx.lineTo(sx + 10, sy + 8);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Main Cyberpunk Boss Apex Threat Card
+  ctx.save();
+  ctx.translate(0, slideY);
+  chamferRect(ctx, cardX, cardY, cardW, cardH, 8);
+  ctx.fillStyle = 'rgba(8, 10, 22, 0.92)';
+  ctx.fill();
+  ctx.strokeStyle = rgba(dangerCol, 0.94);
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Left & right crimson accent brackets
+  ctx.fillStyle = dangerCol;
+  ctx.fillRect(cardX + 3, cardY + 8, 3, cardH - 16);
+  ctx.fillRect(cardX + cardW - 6, cardY + 8, 3, cardH - 16);
+
+  ctx.textBaseline = 'middle';
+
+  // Eyebrow with crisp canvas-drawn vector warning triangle (ZERO emoji!)
+  const incomingLabel = translate(lang, 'bossIncoming') || (isZh ? '首领逼近！' : 'BOSS INCOMING');
+  ctx.font = '900 10.5px system-ui, -apple-system, sans-serif';
+  const labelW = ctx.measureText(incomingLabel).width;
+  const triW = 11;
+  const triGap = 5;
+  const eyebrowW = triW + triGap + labelW;
+  const triCx = cardCx - eyebrowW * 0.5 + triW * 0.5;
+  const eyeY = cardY + 16;
+
+  // Vector gold warning triangle + dark exclamation glyph
+  ctx.beginPath();
+  ctx.moveTo(triCx, eyeY - 5.2);
+  ctx.lineTo(triCx + 5.6, eyeY + 4.4);
+  ctx.lineTo(triCx - 5.6, eyeY + 4.4);
+  ctx.closePath();
+  ctx.fillStyle = goldCol;
+  ctx.fill();
+  ctx.fillStyle = '#120810';
+  ctx.fillRect(triCx - 0.85, eyeY - 2.2, 1.7, 3.8);
+  ctx.fillRect(triCx - 0.85, eyeY + 2.3, 1.7, 1.4);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = goldCol;
+  ctx.fillText(incomingLabel, triCx + triW * 0.5 + triGap, eyeY + 0.4);
+
+  // Boss Name centered strictly on cardCx
+  const bossTitle = (intro.bossName && typeof intro.bossName === 'object')
+    ? (isZh ? (intro.bossName.zh || intro.bossName.en) : (intro.bossName.en || intro.bossName.zh))
+    : (typeof intro.bossName === 'string' && intro.bossName ? intro.bossName : (isZh ? '高危首领目标' : 'APEX BOSS TARGET'));
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 16px system-ui, -apple-system, sans-serif';
+  ctx.fillText(bossTitle, cardCx, cardY + 38);
+
+  // Element Weakness Badges centered strictly on cardCx
+  if (weaks.length > 0) {
+    const prefix = isZh ? '弱点:' : 'WEAK:';
+    ctx.font = '800 10px system-ui, -apple-system, sans-serif';
+    const prefixW = Math.ceil(ctx.measureText(prefix).width) + 6;
+    const pillW = 54;
+    const pillH = 18;
+    const gap = 6;
+    const totalW = prefixW + weaks.length * pillW + Math.max(0, weaks.length - 1) * gap;
+    let px = cardCx - totalW * 0.5;
+    const py = cardY + 62;
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = rgba(cyanCol, 0.94);
+    ctx.fillText(prefix, px, py + 0.5);
+    px += prefixW;
+
+    for (let i = 0; i < weaks.length; i += 1) {
+      const el = String(weaks[i]).toLowerCase();
+      const col = elCols[el] || ELEM_TEXT_COL[el] || goldCol;
+      const txt = isZh ? (ELEM_LABEL_ZH[el] || el.toUpperCase()) : (ELEM_LABEL_EN[el] || el.toUpperCase());
+      chamferRect(ctx, px, py - pillH * 0.5, pillW, pillH, 3.5);
+      ctx.fillStyle = rgba(col, 0.24);
+      ctx.fill();
+      ctx.strokeStyle = rgba(col, 0.90);
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = col;
+      ctx.font = '800 10px system-ui, -apple-system, sans-serif';
+      ctx.fillText(txt, px + pillW * 0.5, py + 0.6);
+      px += pillW + gap;
+    }
+  }
+
+  ctx.restore();
+  ctx.restore();
+}
+
+/**
+ * Draws the compact `+15% 暴击` / `CRIT +15%` holographic tag beside the manual-aim reticle while dragging.
+ */
+function drawManualAimCritTag(ctx, state, manualAimLocked, lang, palette) {
+  const ma = state?.manualAim;
+  if (!ma || ma.active !== true || finite(ma.x) == null || finite(ma.y) == null) return;
+  const ay = clamp(ma.y, CAMERA_3D.worldMinY, ARENA.fenceY);
+  const p = projectPoint(ma.x, ay, 8);
+  const label = translate(lang, 'manualAimBonus') || (lang === 'zh' ? '暴击 +15%' : 'CRIT +15%');
+  const accent = manualAimLocked ? (palette?.danger || '#ff4868') : (palette?.gold || '#ffd858');
+
+  ctx.save();
+  ctx.font = '900 8.5px system-ui, -apple-system, sans-serif';
+  const tw = Math.max(46, ctx.measureText(label).width + 14);
+  const th = 15;
+  const placeLeft = p.sx + 20 + tw > ARENA.width - 8;
+  const bx = clamp(placeLeft ? (p.sx - 20 - tw) : (p.sx + 20), 8, ARENA.width - tw - 8);
+  const by = clamp(p.sy - 18, 66, ARENA.height - 96);
+
+  chamferRect(ctx, bx, by, tw, th, 3);
+  ctx.fillStyle = 'rgba(6, 12, 24, 0.86)';
+  ctx.fill();
+  ctx.strokeStyle = rgba(accent, 0.90);
+  ctx.lineWidth = 1.0;
+  ctx.stroke();
+
+  ctx.fillStyle = accent;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, bx + tw * 0.5, by + th * 0.54);
+  ctx.restore();
+}
+
+/**
+ * Stage 1 Wave 1 First-Time Drag-Hand Tutorial Cue:
+ * Clean translucent animated dragging-hand hint right on the wet road; vanishes immediately once user drags!
+ */
+function drawFirstDragTutorialCue(ctx, state, hasDraggedAim, visualTime, reduced, lang, palette) {
+  if (hasDraggedAim || !state) return;
+  if (state.phase !== 'playing' && state.phase != null) return;
+  const stage = Number.isFinite(state.stage) ? state.stage : 1;
+  const wave = Number.isFinite(state.wave?.current) ? state.wave.current : 1;
+  const tSim = Number.isFinite(state.time) ? state.time : 0;
+  if (stage !== 1 || wave > 1 || tSim < 0.35 || tSim > 20) return;
+
+  const fadeIn = clamp((tSim - 0.35) / 0.5, 0, 1);
+  const fadeOut = tSim > 17 ? clamp((20 - tSim) / 3, 0, 1) : 1;
+  const alpha = fadeIn * fadeOut * 0.86;
+  if (alpha <= 0.02) return;
+
+  const cyanCol = palette?.cyan || '#38f2ff';
+  const goldCol = palette?.gold || '#ffd858';
+  const cx = ARENA.width * 0.5;
+  const cy = 372;
+  const spanX = 52;
+  const sway = reduced ? 0 : Math.sin(visualTime * 2.5) * spanX;
+  const hx = cx + sway;
+  const hy = cy + (reduced ? 0 : Math.cos(visualTime * 5.0) * 4);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // Translucent horizontal drag track arc + directional chevrons
+  ctx.strokeStyle = rgba(cyanCol, 0.45);
+  ctx.lineWidth = 2.0;
+  ctx.setLineDash([5, 5]);
+  ctx.beginPath();
+  ctx.moveTo(cx - spanX - 8, cy);
+  ctx.quadraticCurveTo(cx, cy - 12, cx + spanX + 8, cy);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Target lock-on pulse ring under moving finger
+  const pulse = reduced ? 1 : (0.85 + 0.15 * Math.sin(visualTime * 7));
+  ctx.strokeStyle = rgba(goldCol, 0.85);
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(hx, hy - 10, 9 * pulse, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Crisp minimalist vector pointer/drag hand silhouette
+  ctx.save();
+  ctx.translate(hx, hy);
+  ctx.fillStyle = 'rgba(235, 250, 255, 0.92)';
+  ctx.strokeStyle = 'rgba(6, 14, 28, 0.88)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(0, -10);
+  ctx.lineTo(4.5, -2);
+  ctx.lineTo(4.5, 4);
+  ctx.lineTo(10.5, 4);
+  ctx.lineTo(12, 13);
+  ctx.lineTo(6, 19);
+  ctx.lineTo(-4.5, 19);
+  ctx.lineTo(-9, 10);
+  ctx.lineTo(-6, 6);
+  ctx.lineTo(-3, 9);
+  ctx.lineTo(-3, -10);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  // Compact translucent pill label underneath
+  const label = translate(lang, 'dragAimTutorial') || (lang === 'zh' ? '拖动瞄准 · 暴击 +15%' : 'Drag to Aim · +15% Crit');
+  ctx.font = '800 9.5px system-ui, -apple-system, sans-serif';
+  const tw = Math.max(122, ctx.measureText(label).width + 20);
+  const bx = cx - tw * 0.5;
+  const by = cy + 28;
+  chamferRect(ctx, bx, by, tw, 20, 4);
+  ctx.fillStyle = 'rgba(6, 12, 24, 0.78)';
+  ctx.fill();
+  ctx.strokeStyle = rgba(cyanCol, 0.65);
+  ctx.lineWidth = 1.0;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#eefcff';
+  ctx.fillText(label, cx, by + 10.5);
 
   ctx.restore();
 }
@@ -606,17 +1002,19 @@ function drawDamagePopups(ctx, popups, now, reduced, lang) {
     const sx = proj.sx + p.jitterX * (1 + t * 0.45);
     const sy = proj.sy - rise;
 
-    // Punchy pop-in curve (stronger initial pop for pointBlank & crits, gentle for farFalloff)
-    let scale = 1.0;
+    // Punchy pop-in curve + growing cumulative scale when non-crit rapid hits aggregate!
+    const aggGrow = p.hitCount > 1 ? Math.min(0.28, (p.hitCount - 1) * 0.055) : 0;
+    const kickBoost = (!reduced && p.popKickAt != null) ? cueStrength(p.popKickAt, now, 110) * 0.16 : 0;
+    let scale = 1.0 + aggGrow + kickBoost;
     if (!reduced) {
       if (t < 0.14) {
         const k = t / 0.14;
-        const peak = p.pointBlank ? 1.50 : p.crit ? 1.38 : p.farFalloff ? 1.06 : 1.18;
+        const peak = (p.pointBlank ? 1.50 : p.crit ? 1.38 : p.farFalloff ? 1.06 : 1.18) + aggGrow;
         scale = 0.65 + (peak - 0.65) * k;
       } else if (t < 0.30) {
         const k = (t - 0.14) / 0.16;
-        const peak = p.pointBlank ? 1.50 : p.crit ? 1.38 : p.farFalloff ? 1.06 : 1.18;
-        scale = peak + (1.0 - peak) * k;
+        const peak = (p.pointBlank ? 1.50 : p.crit ? 1.38 : p.farFalloff ? 1.06 : 1.18) + aggGrow;
+        scale = peak + (1.0 + aggGrow - peak) * k;
       }
     }
 
@@ -639,13 +1037,16 @@ function drawDamagePopups(ctx, popups, now, reduced, lang) {
     ctx.scale(scale, scale);
     ctx.globalAlpha = fade * (p.farFalloff ? 0.80 : 1.0);
 
-    // 4-point crit spark flare behind point-blank blasts!
-    if (p.pointBlank && t < 0.38 && !reduced) {
-      const fA = (1 - t / 0.38) * 0.85;
-      ctx.fillStyle = `rgba(255, 72, 92, ${fA.toFixed(3)})`;
+    // 4-point crit spark flare behind point-blank & crit blasts!
+    if ((p.pointBlank || p.crit) && t < 0.36 && !reduced) {
+      const fA = (1 - t / 0.36) * (p.pointBlank ? 0.85 : 0.55);
+      ctx.fillStyle = p.pointBlank
+        ? `rgba(255, 72, 92, ${fA.toFixed(3)})`
+        : `rgba(255, 224, 88, ${fA.toFixed(3)})`;
+      const arm = p.pointBlank ? 13 : 9.5;
       ctx.beginPath();
-      ctx.moveTo(0, -11); ctx.lineTo(2.5, -2.5); ctx.lineTo(13, 0); ctx.lineTo(2.5, 2.5);
-      ctx.lineTo(0, 11); ctx.lineTo(-2.5, 2.5); ctx.lineTo(-13, 0); ctx.lineTo(-2.5, -2.5);
+      ctx.moveTo(0, -arm * 0.85); ctx.lineTo(2.2, -2.2); ctx.lineTo(arm, 0); ctx.lineTo(2.2, 2.2);
+      ctx.lineTo(0, arm * 0.85); ctx.lineTo(-2.2, 2.2); ctx.lineTo(-arm, 0); ctx.lineTo(-2.2, -2.2);
       ctx.closePath();
       ctx.fill();
     }
@@ -662,6 +1063,12 @@ function drawDamagePopups(ctx, popups, now, reduced, lang) {
       g.addColorStop(0, '#fff7be');
       g.addColorStop(0.45, '#ffbe38');
       g.addColorStop(1, '#ff3a58');
+      ctx.fillStyle = g;
+    } else if (p.crit) {
+      const g = ctx.createLinearGradient(0, -basePx * 0.55, 0, basePx * 0.55);
+      g.addColorStop(0, '#fff8c8');
+      g.addColorStop(0.55, '#ffd84d');
+      g.addColorStop(1, '#ff6838');
       ctx.fillStyle = g;
     } else if (p.farFalloff) {
       ctx.fillStyle = '#b4c2d0';
@@ -692,8 +1099,12 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   if (!glBundle || !glBundle.gl) return null;
   const gl = glBundle.gl;
 
-  let biomePbrCache = createBiomePBRCache(gl, 4);
-  let actorAtlasCache = createActorAtlasCache(gl, { maxEntries: 192 });
+  const palette = readCssPalette(globalThis.document);
+  const initQuality = getDynamicQuality(canvas, glBundle.caps);
+  let lastTexSize = initQuality.texSize;
+
+  let biomePbrCache = createBiomePBRCache(gl, 4, { texSize: initQuality.texSize });
+  let actorAtlasCache = createActorAtlasCache(gl, { maxEntries: 240 });
   let world3d = createWorld3D(gl, biomePbrCache, CAMERA_3D);
   let actors3d = createActors3D(gl, actorAtlasCache, CAMERA_3D);
   let vfx3d = createVfx3D(gl);
@@ -760,6 +1171,9 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   const blastFlashes = [];
   const popups = [];
   const recentKills = [];
+  const xpOrbs = [];
+  const enemyRecoilMap = new Map();
+
   let fenceAt = null;
   let wallImmuneAt = null;
   let heroShotAt = null;
@@ -771,15 +1185,31 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   let caSpike = 0;
   let hitStopUntil = 0;
   let lastHitStopAt = -1000;
-  let hitStopFrozenTime = null;
+  let slowmoUntil = 0;
+  let slowmoScale = 1.0;
+  let visualClock = 0;
   let bossThreatAt = null;
+  let bossIntro = null;
+  let surgePulseAt = null;
+  let xpArriveAt = null;
+  let overdriveZoom = 0;
+  let overdriveReadyNotified = false;
+  let wallPrevRatio = 1.0;
+  let wallGhostRatio = 1.0;
+  let wallGhostHoldUntil = 0;
+  let wallWasLow = false;
+  let hasDraggedAim = false;
+  let prevManualAimActive = false;
+  let lastPhase = null;
+  let lastHapticAt = -1000;
+  let lastReducedMotion = false;
+  let lastParticleScale = initQuality.particleScale;
   let lastWaveNum = 0;
   let activeBanner = null;
   let lastComboCount = 0;
   let comboPopAt = null;
   let runId = null;
   let seenRun = false;
-  let lastSimTime = null;
   let lastFrameMs = null;
   let lastStateRef = null;
   let lastCam = null;
@@ -792,6 +1222,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   let statActors = 0;
   let statDpr = 1;
   let statFrameMs = 16.6;
+  let statQuality = initQuality;
   let disposed = false;
 
   let view = {
@@ -806,12 +1237,27 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     destH: ARENA.height,
   };
 
+  function skipBossIntro() {
+    if (bossIntro && !bossIntro.skipped) {
+      bossIntro.skipped = true;
+    }
+  }
+
+  const handleCanvasPointerDown = () => {
+    skipBossIntro();
+  };
+  if (typeof canvas.addEventListener === 'function') {
+    canvas.addEventListener('pointerdown', handleCanvasPointerDown, { passive: true });
+  }
+
   function resetCues() {
     hits.length = 0;
     shots.length = 0;
     blastFlashes.length = 0;
     popups.length = 0;
     recentKills.length = 0;
+    xpOrbs.length = 0;
+    enemyRecoilMap.clear();
     fenceAt = null;
     wallImmuneAt = null;
     heroShotAt = null;
@@ -823,8 +1269,20 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     caSpike = 0;
     hitStopUntil = 0;
     lastHitStopAt = -1000;
-    hitStopFrozenTime = null;
+    slowmoUntil = 0;
+    slowmoScale = 1.0;
     bossThreatAt = null;
+    bossIntro = null;
+    surgePulseAt = null;
+    xpArriveAt = null;
+    overdriveZoom = 0;
+    overdriveReadyNotified = false;
+    wallPrevRatio = 1.0;
+    wallGhostRatio = 1.0;
+    wallGhostHoldUntil = 0;
+    wallWasLow = false;
+    prevManualAimActive = false;
+    lastPhase = null;
     lastWaveNum = 0;
     activeBanner = null;
     lastComboCount = 0;
@@ -832,7 +1290,15 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     vfx3d?.clear();
   }
 
+  function safeHaptic(pattern, at, reduced, minGapMs = 70) {
+    if (reduced || !pattern) return;
+    if (at - lastHapticAt < minGapMs) return;
+    lastHapticAt = at;
+    triggerHaptic(pattern, false);
+  }
+
   function kickCamera(dx, dy, maxDisp = 8.5) {
+    if (lastReducedMotion) return;
     camVx = clamp(camVx + dx * 22, -260, 260);
     camVy = clamp(camVy + dy * 22, -260, 260);
     camX = clamp(camX + dx * 0.42, -maxDisp, maxDisp);
@@ -840,6 +1306,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   }
 
   function kickFromWorld(wx, wy, strength = 3.0) {
+    if (lastReducedMotion) return;
     const p = projectPoint(finite(wx) ?? CAMERA_3D.vanishX, clamp(finite(wy) ?? 300, CAMERA_3D.worldMinY, ARENA.fenceY), 0);
     let dx = CAMERA_3D.vanishX - p.sx;
     let dy = 360 - p.sy;
@@ -851,10 +1318,23 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   }
 
   function triggerHitStop(at, durationMs, force = false) {
-    const dur = clamp(durationMs, 24, 46);
+    if (lastReducedMotion) return;
+    const dur = force ? clamp(durationMs, 24, 340) : clamp(durationMs, 24, 60);
     if (!force && (at - lastHitStopAt) < 320) return;
     hitStopUntil = Math.max(hitStopUntil, at + dur);
     lastHitStopAt = at;
+  }
+
+  function triggerSlowMo(at, slowmoTuple, delayMs = 0) {
+    if (lastReducedMotion || !Array.isArray(slowmoTuple) || slowmoTuple.length < 2) return;
+    const sc = clamp(Number(slowmoTuple[0]) || 1, 0.08, 1);
+    const dur = Math.max(0, Number(slowmoTuple[1]) || 0);
+    if (dur <= 0) return;
+    const endAt = at + delayMs + dur;
+    if (endAt >= slowmoUntil) {
+      slowmoUntil = endAt;
+      slowmoScale = sc;
+    }
   }
 
   function showBanner(at, cfg) {
@@ -890,6 +1370,10 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   function pushPopup(at, data) {
     pushCapped(popups, {
       at,
+      lastHitAt: at,
+      popKickAt: at,
+      hitCount: 1,
+      targetId: data.targetId || null,
       life: data.life || 0.72,
       wx: finite(data.wx) ?? HERO_POS.x,
       wy: finite(data.wy) ?? 260,
@@ -906,6 +1390,53 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     }, MAX_POPUPS);
   }
 
+  function spawnXpOrbsFromEvent(ev, at, reduced) {
+    if (reduced) {
+      xpArriveAt = at;
+      return;
+    }
+    const wx = finite(ev.x) ?? HERO_POS.x;
+    const wy = clamp(finite(ev.y) ?? 280, CAMERA_3D.worldMinY, ARENA.fenceY);
+    const p = projectPoint(wx, wy, 16);
+    const count = ev.isBoss ? 6 : ev.isElite ? 3 : 1;
+    for (let k = 0; k < count; k += 1) {
+      const spreadAngle = (Math.random() - 0.5) * Math.PI * 1.4;
+      const spreadDist = 26 + Math.random() * 44;
+      const midX = (p.sx + XP_TARGET_SX) * 0.5 + Math.cos(spreadAngle) * spreadDist;
+      const midY = (p.sy + XP_TARGET_SY) * 0.5 + Math.sin(spreadAngle) * spreadDist * 0.65;
+      pushCapped(xpOrbs, {
+        sx: p.sx + (Math.random() - 0.5) * 10,
+        sy: p.sy + (Math.random() - 0.5) * 10,
+        cx: clamp(midX, 16, ARENA.width - 16),
+        cy: clamp(midY, 44, ARENA.height - 60),
+        progress: 0,
+        duration: 0.46 + Math.random() * 0.16 + k * 0.04,
+        radius: ev.isBoss ? 3.8 : ev.isElite ? 3.1 : 2.4,
+      }, MAX_XP_ORBS);
+    }
+  }
+
+  function triggerTerminalCinematic(phase, at, reduced) {
+    const fb = getFeedback(phase, reduced);
+    if (!fb) return;
+    if (fb.hitstop && !reduced) {
+      triggerHitStop(at, fb.hitstop, true);
+    }
+    if (fb.slowmo && !reduced) {
+      triggerSlowMo(at, fb.slowmo, fb.hitstop || 0);
+    }
+    safeHaptic(fb.haptic, at, reduced, 0);
+    const isWin = phase === 'victory';
+    showBanner(at, {
+      priority: 4,
+      duration: 1800,
+      color: isWin ? (palette.gold || '#ffd858') : (palette.danger || '#ff3a5c'),
+      accent: isWin ? (palette.cyan || '#38f2ff') : '#ff9638',
+      titleEn: translate('en', isWin ? 'victoryBanner' : 'defeatBanner'),
+      titleZh: translate('zh', isWin ? 'victoryBanner' : 'defeatBanner'),
+    });
+  }
+
   // Handle WebGL context restore cleanly!
   glBundle.onContextRestored(() => {
     if (disposed) return;
@@ -916,8 +1447,10 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     vfx3d?.dispose();
     postprocess?.dispose();
 
-    biomePbrCache = createBiomePBRCache(gl, 4);
-    actorAtlasCache = createActorAtlasCache(gl, { maxEntries: 192 });
+    const q = getDynamicQuality(canvas, glBundle.caps);
+    lastTexSize = q.texSize;
+    biomePbrCache = createBiomePBRCache(gl, 4, { texSize: q.texSize });
+    actorAtlasCache = createActorAtlasCache(gl, { maxEntries: 240 });
     world3d = createWorld3D(gl, biomePbrCache, CAMERA_3D);
     actors3d = createActors3D(gl, actorAtlasCache, CAMERA_3D);
     vfx3d = createVfx3D(gl);
@@ -968,6 +1501,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       adaptive: finite(dpr) == null,
     });
     statDpr = info.dpr;
+    if (info.quality) statQuality = info.quality;
 
     if (postprocess && (postprocess.width !== info.width || postprocess.height !== info.height)) {
       postprocess.resize(info.width, info.height);
@@ -983,16 +1517,24 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     return view;
   }
 
-  function ingestEvents(events) {
+  function ingestEvents(events, opts = null) {
     if (disposed || !Array.isArray(events) || events.length === 0) return;
     const at = nowMs();
+    const reduced = opts && typeof opts === 'object' && opts.reducedMotion != null
+      ? Boolean(opts.reducedMotion)
+      : lastReducedMotion;
+    if (opts && typeof opts === 'object' && opts.reducedMotion != null) {
+      lastReducedMotion = reduced;
+    }
     let killsInBatch = 0;
 
+    // FIX: honor actual reducedMotion & dynamic particleScale (never hardcoded false!)
     vfx3d?.ingestEvents(events, lastStateRef, {
       cameraCfg: CAMERA_3D,
       muzzle3D: heroMuzzle3D,
       aimAngle: heroAimAngle,
-      reduced: false,
+      reduced,
+      particleScale: lastParticleScale,
     });
 
     const maxEv = Math.min(events.length, 160);
@@ -1001,31 +1543,85 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       if (!ev || !ev.type) continue;
       const type = ev.type;
 
-      if (type === 'hit' || type === 'kill' || type === 'enemy_kill') {
+      if (type === 'xp_orb') {
+        spawnXpOrbsFromEvent(ev, at, reduced);
+      } else if (type === 'hit' || type === 'kill' || type === 'enemy_kill') {
         const isKill = type === 'kill' || type === 'enemy_kill';
         const isCrit = Boolean(ev.crit || ev.isCrit);
+        const isPB = ev.pointBlank === true;
+        const targetId = idOf(ev.targetId, ev.enemyId, typeof ev.target === 'string' ? ev.target : null);
+
         pushCapped(hits, {
           at,
           crit: isCrit,
           kill: isKill,
           x: finite(ev.x),
           y: finite(ev.y),
-          targetId: idOf(ev.targetId, ev.enemyId, typeof ev.target === 'string' ? ev.target : null),
+          targetId,
         }, MAX_HITS);
 
+        // Enemy hit recoil fallback tracking (in sync with combat.js enemy.hitRecoil)
+        if (type === 'hit' && targetId && !ev.isDot) {
+          const fbKey = isPB ? 'point_blank' : isCrit ? 'crit' : 'hit';
+          const fb = getFeedback(fbKey, reduced);
+          const prevR = enemyRecoilMap.get(targetId);
+          const boost = isPB ? 1.0 : isCrit ? 0.9 : 0.55;
+          enemyRecoilMap.set(targetId, {
+            recoil: Math.min(1, (prevR ? prevR.recoil : 0) + boost),
+            at,
+          });
+          if (enemyRecoilMap.size > 160) {
+            const oldestKey = enemyRecoilMap.keys().next().value;
+            enemyRecoilMap.delete(oldestKey);
+          }
+          if (fb?.shake > 0 && !reduced) {
+            kickFromWorld(ev.x, ev.y, fb.shake * 8.5);
+          }
+          if (fb?.haptic) safeHaptic(fb.haptic, at, reduced, 110);
+        }
+
+        // Smart 160ms Damage Number Aggregation for rapid non-crit hits; Crits & Point-Blank pop independently!
         const dmg = finite(ev.amount) ?? finite(ev.damage) ?? 0;
         if (type === 'hit' && dmg >= 1 && finite(ev.x) != null && finite(ev.y) != null) {
-          const elem = String(ev.element || ev.damageType || 'physical').toLowerCase();
-          pushPopup(at, {
-            wx: ev.x,
-            wy: ev.y,
-            amount: dmg,
-            crit: isCrit,
-            pointBlank: ev.pointBlank === true,
-            farFalloff: ev.farFalloff === true,
-            color: isCrit ? '#ffe458' : (ELEM_TEXT_COL[elem] || '#f8fafc'),
-            life: ev.pointBlank ? 0.78 : ev.farFalloff ? 0.56 : isCrit ? 0.74 : 0.62,
-          });
+          let aggregated = false;
+          if (!isCrit && !isPB && targetId) {
+            for (let pIdx = popups.length - 1; pIdx >= 0; pIdx -= 1) {
+              const existing = popups[pIdx];
+              if (
+                existing
+                && !existing.isTag
+                && !existing.crit
+                && !existing.pointBlank
+                && existing.targetId === targetId
+                && (at - existing.lastHitAt) <= DMG_AGG_WINDOW_MS
+              ) {
+                existing.amount += dmg;
+                existing.hitCount = (existing.hitCount || 1) + 1;
+                existing.lastHitAt = at;
+                existing.at = at;
+                existing.popKickAt = at;
+                existing.wx = ev.x;
+                existing.wy = ev.y;
+                existing.life = Math.max(existing.life, 0.68);
+                aggregated = true;
+                break;
+              }
+            }
+          }
+          if (!aggregated) {
+            const elem = String(ev.element || ev.damageType || 'physical').toLowerCase();
+            pushPopup(at, {
+              targetId,
+              wx: ev.x,
+              wy: ev.y,
+              amount: dmg,
+              crit: isCrit,
+              pointBlank: isPB,
+              farFalloff: ev.farFalloff === true,
+              color: isCrit ? (palette.gold || '#ffe458') : (palette.elements?.[elem] || ELEM_TEXT_COL[elem] || '#f8fafc'),
+              life: isPB ? 0.78 : ev.farFalloff ? 0.56 : isCrit ? 0.74 : 0.62,
+            });
+          }
         }
 
         if (isKill) {
@@ -1033,11 +1629,56 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
           recentKills.push(at);
           if (recentKills.length > 24) recentKills.shift();
           if (ev.isBoss) {
-            kickFromWorld(ev.x, ev.y, 6.2);
-            triggerHitStop(at, 46, true);
-            addBlastFlash(at, ev.x, ev.y, '#ff4868', 155, 440, 1.35);
+            const bfb = getFeedback('boss_kill', reduced);
+            kickFromWorld(ev.x, ev.y, (bfb?.shake || 0.65) * 9.5);
+            triggerHitStop(at, bfb?.hitstop || 300, true);
+            triggerSlowMo(at, bfb?.slowmo, bfb?.hitstop || 300);
+            safeHaptic(bfb?.haptic, at, reduced, 0);
+            addBlastFlash(at, ev.x, ev.y, '#ff4868', 165, 460, 1.4);
+            showBanner(at, {
+              priority: 3,
+              duration: 1850,
+              color: palette.gold || '#ffd858',
+              accent: palette.cyan || '#38f2ff',
+              titleEn: translate('en', 'bossDown'),
+              titleZh: translate('zh', 'bossDown'),
+            });
           }
         }
+      } else if (type === 'boss_warning') {
+        const fb = getFeedback('boss_warning', reduced);
+        bossThreatAt = at;
+        bossIntro = {
+          at,
+          duration: fb?.introMs || 1500,
+          zoomPeak: reduced ? 0 : (fb?.zoom || 0.07),
+          bossKind: ev.bossKind || ev.bossId || null,
+          bossName: ev.bossName || null,
+          tier: ev.tier || null,
+          weaknesses: Array.isArray(ev.weaknesses) ? ev.weaknesses : [],
+          resists: Array.isArray(ev.resists) ? ev.resists : [],
+          wave: ev.wave || null,
+          skipped: false,
+        };
+        if (fb?.shake && !reduced) kickCamera(0, fb.shake * 14);
+        caSpike = Math.max(caSpike, reduced ? 0 : 0.009);
+        safeHaptic(fb?.haptic, at, reduced, 0);
+      } else if (type === 'level_up') {
+        const fb = getFeedback('level_up', reduced);
+        xpArriveAt = at;
+        triggerSlowMo(at, fb?.slowmo, 0);
+        safeHaptic(fb?.haptic, at, reduced, 80);
+        showBanner(at, {
+          priority: 2,
+          compact: true,
+          duration: 1150,
+          color: palette.cyan || '#38f2ff',
+          accent: palette.gold || '#ffd858',
+          titleEn: `${translate('en', 'levelUpCue')} Lv.${ev.level || ''}`.trim(),
+          titleZh: `${translate('zh', 'levelUpCue')} Lv.${ev.level || ''}`.trim(),
+        });
+      } else if (type === 'victory' || type === 'defeat') {
+        triggerTerminalCinematic(type, at, reduced);
       } else if (type === 'popup') {
         const st = POPUP_STYLES[ev.tag];
         if (st) {
@@ -1089,13 +1730,13 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
           }
           const mag = ev.element && ev.element !== 'physical' ? 0.78 : 0.52;
           kickCamera(-Math.cos(heroAimTarget) * mag * 0.5, -Math.sin(heroAimTarget) * mag, 3.0);
-          pitchRecoil = clamp(pitchRecoil + 0.0022, -0.04, 0.04);
+          if (!reduced) pitchRecoil = clamp(pitchRecoil + 0.0022, -0.04, 0.04);
         }
       } else if (type === 'skill_cast') {
         const sk = String(ev.skillId || '');
         if (sk === 'airstrike') {
           kickFromWorld(ev.x, ev.y, ev.evolved ? 7.2 : 4.6);
-          if (ev.evolved) triggerHitStop(at, 44, true);
+          if (ev.evolved) triggerHitStop(at, 44, false);
           addBlastFlash(at, ev.x, ev.y, '#ff6828', ev.evolved ? 175 : 130, 380, 1.3);
         } else if (sk === 'thermobaric' || sk === 'fuel_bomb') {
           kickFromWorld(ev.x, ev.y, ev.evolved ? 4.2 : 2.8);
@@ -1115,10 +1756,13 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
           triggerHitStop(at, 28, false);
           addBlastFlash(at, ev.x ?? HERO_POS.x, ARENA.fenceY, '#5cf0ff', 90, 220, 0.85);
         } else if (!ev.deflected) {
+          const fb = getFeedback('fence_hit', reduced);
           fenceAt = at;
+          wallGhostHoldUntil = Math.max(wallGhostHoldUntil, at + (fb?.ghostDelayMs || 300));
           const dmg = finite(ev.amount) ?? finite(ev.damage) ?? 0;
-          kickCamera(Math.sin(at * 0.05) * 0.9, dmg > 120 ? 5.6 : 3.2);
-          caSpike = Math.max(caSpike, 0.0085);
+          kickCamera(Math.sin(at * 0.05) * 0.9, dmg > 120 ? 5.6 : (fb?.shake || 0.24) * 14);
+          if (!reduced) caSpike = Math.max(caSpike, 0.0085);
+          safeHaptic(fb?.haptic, at, reduced, 140);
         }
       } else if (type === 'wall_immune') {
         wallImmuneAt = at;
@@ -1127,14 +1771,17 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
         kickCamera(0, -4.4);
         addBlastFlash(at, HERO_POS.x, ARENA.fenceY - 24, ev.wallSkillId === 'fire_moat' ? '#ff5e22' : '#4cf2ff', 150, 320, 1.15);
       } else if (type === 'overdrive_start') {
-        kickCamera(0, -6.2);
-        caSpike = Math.max(caSpike, 0.011);
+        const fb = getFeedback('overdrive_activate', reduced);
+        kickCamera(0, -Math.max(4.5, (fb?.shake || 0.28) * 20));
+        triggerSlowMo(at, fb?.slowmo, 0);
+        safeHaptic(fb?.haptic, at, reduced, 0);
+        if (!reduced) caSpike = Math.max(caSpike, 0.011);
         addBlastFlash(at, HERO_POS.x, ARENA.fenceY - 24, '#38f6ff', 175, 380, 1.3);
         showBanner(at, {
           priority: 2,
           duration: 1650,
-          color: '#ffd858',
-          accent: '#38f6ff',
+          color: palette.gold || '#ffd858',
+          accent: palette.cyan || '#38f6ff',
           titleEn: 'OVERDRIVE ENGAGED',
           titleZh: '超载狂热启动',
           subEn: '+45% FIRE RATE · +25% SKILL HASTE',
@@ -1147,7 +1794,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
         showBanner(at, {
           priority: 3,
           duration: 2200,
-          color: '#ffd858',
+          color: palette.gold || '#ffd858',
           accent: '#ff56e4',
           titleEn: 'AWAKENED!',
           titleZh: '终极觉醒!',
@@ -1168,40 +1815,47 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       } else if (type === 'boss_spawn' || (type === 'boss_enter' && ev.warning !== true)) {
         bossThreatAt = at;
         kickCamera(0, 4.8);
-        caSpike = Math.max(caSpike, 0.012);
+        if (!reduced) caSpike = Math.max(caSpike, 0.012);
         addBlastFlash(at, ev.x ?? HERO_POS.x, ev.y ?? 80, '#ff3458', 150, 400, 1.2);
-        showBanner(at, {
-          priority: 3,
-          duration: 2200,
-          color: '#ff3a62',
-          accent: '#ffd858',
-          titleEn: 'BOSS AWAKENED',
-          titleZh: '首领降临',
-          subEn: 'HIGH-THREAT APEX TARGET',
-          subZh: '高危首领侵入防线',
-        });
+        if (!bossIntro || bossIntro.skipped || (at - bossIntro.at) >= bossIntro.duration) {
+          showBanner(at, {
+            priority: 3,
+            duration: 2000,
+            color: palette.danger || '#ff3a62',
+            accent: palette.gold || '#ffd858',
+            titleEn: translate('en', 'bossIncoming'),
+            titleZh: translate('zh', 'bossIncoming'),
+            subEn: 'HIGH-THREAT APEX TARGET',
+            subZh: '高危首领侵入防线',
+          });
+        }
       } else if (type === 'boss_enrage') {
+        const fb = getFeedback('boss_enrage', reduced);
         bossThreatAt = at;
-        kickCamera(0, 4.4);
+        kickCamera(0, (fb?.shake || 0.32) * 14);
+        safeHaptic(fb?.haptic, at, reduced, 0);
         addBlastFlash(at, ev.x, ev.y, '#ff3458', 135, 360, 1.15);
         showBanner(at, {
           priority: 3,
           duration: 1900,
-          color: '#ff364c',
+          color: palette.danger || '#ff364c',
           accent: '#ff9638',
-          titleEn: 'BOSS ENRAGED!',
-          titleZh: '首领狂暴!',
+          titleEn: translate('en', 'bossEnraged'),
+          titleZh: translate('zh', 'bossEnraged'),
           subEn: 'PHASE 2 OVERCLOCK',
           subZh: '二阶段狂暴加速',
         });
       } else if (type === 'wave_surge' || type === 'wave_horde') {
-        kickCamera(0, 3.2);
+        const fb = getFeedback('wave_surge', reduced);
+        surgePulseAt = at;
+        kickCamera(0, (fb?.shake || 0.20) * 16);
+        safeHaptic(fb?.haptic, at, reduced, 100);
         showBanner(at, {
           priority: 2,
           compact: true,
           duration: 1900,
           color: '#ff5248',
-          accent: '#ffd858',
+          accent: palette.gold || '#ffd858',
           titleEn: 'HORDE SURGE!',
           titleZh: '尸潮暴走！AOE清场！',
         });
@@ -1218,7 +1872,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
         if (at - recentKills[i] <= 140) burst += 1;
         else break;
       }
-      if (burst >= 5) {
+      if (burst >= 5 && !reduced) {
         triggerHitStop(at, 30, false);
         kickCamera(0, -2.5);
         caSpike = Math.max(caSpike, 0.007);
@@ -1243,6 +1897,12 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     return best;
   }
 
+  function enemyRecoilOf(enemy) {
+    if (!enemy || enemy.id == null) return 0;
+    const rec = enemyRecoilMap.get(enemy.id);
+    return rec ? rec.recoil : 0;
+  }
+
   function unitFlashOf(unitId, now, span) {
     if (!unitId) return 0;
     let best = 0;
@@ -1254,7 +1914,11 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     return best;
   }
 
-  function renderHudOverlay(state, ui, now, visualTime, shakeX, shakeY, reduced, lang, fenceFlash, aegisFlash, comboPop) {
+  function renderHudOverlay(
+    state, ui, now, visualTime, shakeX, shakeY, cameraZoom,
+    reduced, lang, fenceFlash, aegisFlash, comboPop,
+    wallHpRatio, manualAimLocked
+  ) {
     if (!overlayCtx || !overlayCanvas) return;
     const ctx = overlayCtx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1268,8 +1932,13 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     ctx.rect(0, 0, ARENA.width, ARENA.height);
     ctx.clip();
 
-    // --- World-Space Shaken Overlay Layer (Diegetic Enemy HP Bars + Floating Damage Numbers) ---
+    // --- World-Space Shaken & Zoomed Overlay Layer (Diegetic HP Bars + Damage Popups + Aim Tag) ---
     ctx.save();
+    if (!reduced && cameraZoom > 0.0005) {
+      ctx.translate(ARENA.width * 0.5, ARENA.height * 0.5);
+      ctx.scale(1 + cameraZoom, 1 + cameraZoom);
+      ctx.translate(-ARENA.width * 0.5, -ARENA.height * 0.5);
+    }
     if (!reduced && (Math.abs(shakeX) > 0.04 || Math.abs(shakeY) > 0.04)) {
       ctx.translate(shakeX, shakeY);
     }
@@ -1340,9 +2009,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       drawStatusChips(ctx, enemy, proj.sx, barY - 12 * uiScale, uiScale, maxIcons);
     }
 
-    // Floating Damage Numbers & Combat Callouts (with pointBlank & farFalloff styling!)
+    // Floating Damage Numbers (160ms non-crit aggregation + independent gold-crimson Crits/Point-Blank!)
     drawDamagePopups(ctx, popups, now, reduced, lang);
-    // Optional state.popups array support
     if (Array.isArray(state.popups) && state.popups.length) {
       const extra = [];
       for (let i = 0; i < state.popups.length; i += 1) {
@@ -1367,13 +2035,27 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       }
       drawDamagePopups(ctx, extra, now, reduced, lang);
     }
+
+    // Compact `+15% 暴击` / `CRIT +15%` reticle pill tag while dragging!
+    drawManualAimCritTag(ctx, state, manualAimLocked, lang, palette);
+
+    // Stage 1 Wave 1 first-time dragging-hand cue (vanishes immediately once player drags!)
+    drawFirstDragTutorialCue(ctx, state, hasDraggedAim, visualTime, reduced, lang, palette);
+
     ctx.restore();
 
     // --- Stabilized Screen-Space Tactical HUD (Zero Camera Shake Jitter!) ---
+    const surgePulse = surgePulseAt != null ? cueStrength(surgePulseAt, now, 950) : 0;
+    drawEdgeDangerVignette(ctx, wallHpRatio, surgePulse, visualTime, reduced, palette);
+
+    const xpArriveStr = xpArriveAt != null ? cueStrength(xpArriveAt, now, 320) : 0;
+    drawXpOrbs(ctx, xpOrbs, xpArriveStr, reduced, palette);
+
     drawBossCornerBrackets(ctx, bossThreatAt, now, reduced);
+    drawBossIntroOverlay(ctx, bossIntro, now, reduced, lang, palette);
     drawKillStreakHud(ctx, state, comboPop, reduced, lang);
     drawBannerHud(ctx, activeBanner, now, reduced, lang);
-    drawBottomWallHpBar(ctx, state, visualTime, fenceFlash, aegisFlash, reduced, lang);
+    drawBottomWallHpBar(ctx, state, visualTime, fenceFlash, aegisFlash, wallGhostRatio, reduced, lang, palette);
 
     ctx.restore();
   }
@@ -1383,6 +2065,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     const frameStart = nowMs();
     const ui = opts && typeof opts === 'object' ? opts : {};
     const reduced = Boolean(ui.settings?.reducedMotion || ui.reducedMotion);
+    lastReducedMotion = reduced;
     const lang = ui.lang || ui.language || ui.settings?.language
       || state?.profileSnapshot?.language || state?.profileSnapshot?.settings?.language || 'en';
 
@@ -1392,6 +2075,15 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     lastFrameMs = now;
     statFps = statFps * 0.90 + (1 / Math.max(0.001, frameDt)) * 0.10;
 
+    // 4-Tier Dynamic Quality Controller (`ultra` | `high` | `balanced` | `lite`)
+    const dynQ = getDynamicQuality(canvas, glBundle.caps);
+    statQuality = dynQ;
+    lastParticleScale = dynQ.particleScale;
+    if (dynQ.texSize !== lastTexSize && biomePbrCache?.setTexSize) {
+      biomePbrCache.setTexSize(dynQ.texSize);
+      lastTexSize = dynQ.texSize;
+    }
+
     // Prune transient cues
     pruneList(hits, now);
     pruneList(shots, now);
@@ -1400,8 +2092,11 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     if (wallImmuneAt != null && now - wallImmuneAt > 260) wallImmuneAt = null;
     if (heroShotAt != null && now - heroShotAt > 460) heroShotAt = null;
     if (bossThreatAt != null && now - bossThreatAt > 1600) bossThreatAt = null;
+    if (surgePulseAt != null && now - surgePulseAt > 1000) surgePulseAt = null;
+    if (xpArriveAt != null && now - xpArriveAt > 360) xpArriveAt = null;
     if (comboPopAt != null && now - comboPopAt > 240) comboPopAt = null;
     if (activeBanner && now - activeBanner.at > activeBanner.duration) activeBanner = null;
+    if (bossIntro && (bossIntro.skipped || (now - bossIntro.at) >= bossIntro.duration)) bossIntro = null;
     while (recentKills.length > 0 && now - recentKills[0] > 300) recentKills.shift();
     let pw = 0;
     for (let i = 0; i < popups.length; i += 1) {
@@ -1409,32 +2104,114 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     }
     popups.length = pw;
 
-    // Reset cues cleanly on run transition & celebrate wave clears
+    // Decay renderer-side enemy recoil fallback map smoothly
+    if (enemyRecoilMap.size > 0) {
+      for (const [eid, rec] of enemyRecoilMap.entries()) {
+        rec.recoil = Math.max(0, rec.recoil - frameDt * 6.5);
+        if (rec.recoil <= 0.005 || (now - rec.at) > 400) enemyRecoilMap.delete(eid);
+      }
+    }
+
+    // Reset cues cleanly on run transition, detect terminal phase transitions & wave clears
     if (state && seenRun && state.runId !== runId) {
       resetCues();
-      lastSimTime = finite(state.time);
+      visualClock = finite(state.time) ?? 0;
     }
     if (state) {
       seenRun = true;
       runId = state.runId;
       lastStateRef = state;
+
+      // Detect victory / defeat phase transition for guaranteed 0.3s hitstop + 0.25x slow-mo!
+      if (lastPhase === 'playing' && (state.phase === 'victory' || state.phase === 'defeat')) {
+        triggerTerminalCinematic(state.phase, now, reduced);
+      }
+      lastPhase = state.phase || lastPhase;
+
+      // Overdrive-ready haptic notification on reaching 100%
+      const odCharge = finite(state.overdrive?.charge) ?? 0;
+      const odMax = finite(state.overdrive?.maxCharge) ?? 100;
+      const odReady = odMax > 0 && odCharge >= odMax && !((state.overdrive?.activeTimer || 0) > 0);
+      if (odReady && !overdriveReadyNotified) {
+        overdriveReadyNotified = true;
+        const odFb = getFeedback('overdrive_ready', reduced);
+        safeHaptic(odFb?.haptic, now, reduced, 150);
+      } else if (!odReady) {
+        overdriveReadyNotified = false;
+      }
+
       const curWave = Number.isFinite(state.wave?.current) ? Math.floor(state.wave.current) : 0;
       if ((state.phase === 'playing' || state.phase == null) && curWave >= 1) {
         if (lastWaveNum >= 1 && curWave > lastWaveNum) {
           const prev = lastWaveNum;
+          const wfb = getFeedback('wave_clear', reduced);
+          if (wfb?.shake && !reduced) kickCamera(0, -wfb.shake * 10);
           showBanner(now, {
             priority: 1,
             compact: true,
             isWaveClear: true,
             duration: 1200,
-            color: '#42f6ff',
-            accent: '#ffe066',
+            color: palette.cyan || '#42f6ff',
+            accent: palette.gold || '#ffe066',
             titleEn: `WAVE ${prev} CLEARED!`,
             titleZh: `第 ${prev} 波肃清!`,
           });
         }
         lastWaveNum = curWave;
       }
+    }
+
+    // Track Bottom Wall HP 300ms delayed white trailing ghost bar & <30% low-wall heartbeat haptic
+    const fence = state?.fence;
+    const wallHpRatio = (fence && Number.isFinite(fence.hp) && Number.isFinite(fence.maxHp) && fence.maxHp > 0)
+      ? clamp(fence.hp / fence.maxHp, 0, 1)
+      : 1.0;
+    if (wallHpRatio < wallPrevRatio - 0.001) {
+      const fb = getFeedback('fence_hit', reduced);
+      wallGhostRatio = Math.max(wallGhostRatio, wallPrevRatio);
+      wallGhostHoldUntil = Math.max(wallGhostHoldUntil, now + (fb?.ghostDelayMs || 300));
+    } else if (wallHpRatio > wallGhostRatio) {
+      wallGhostRatio = wallHpRatio;
+    } else if (now >= wallGhostHoldUntil && wallGhostRatio > wallHpRatio) {
+      wallGhostRatio = Math.max(wallHpRatio, wallGhostRatio - Math.max(0.18, (wallGhostRatio - wallHpRatio) * 5.5) * frameDt);
+    }
+    wallPrevRatio = wallHpRatio;
+    const wallIsLow = wallHpRatio < 0.30 && wallHpRatio > 0;
+    if (wallIsLow && !wallWasLow) {
+      const lowFb = getFeedback('fence_low', reduced);
+      safeHaptic(lowFb?.haptic, now, reduced, 200);
+    }
+    wallWasLow = wallIsLow;
+
+    // Render-Time Visual Slow-Mo & Hitstop (purely visual — ZERO simulation physics change!)
+    const hitStopActive = !reduced && now < hitStopUntil;
+    let timeScale = 1.0;
+    if (hitStopActive) {
+      timeScale = 0.0;
+    } else if (!reduced) {
+      if (state?.phase === 'draft') {
+        timeScale = 0.1; // 0.1x dreamy tactical slow-mo while bottom 3-pick drawer is open!
+      } else if (now < slowmoUntil) {
+        timeScale = slowmoScale;
+      }
+    }
+    const visualDt = frameDt * timeScale;
+    visualClock += visualDt;
+    const visualTime = visualClock;
+
+    // Step flying magnetic cyan XP orbs (always smooth in real frame time!)
+    if (xpOrbs.length > 0) {
+      let ow = 0;
+      for (let i = 0; i < xpOrbs.length; i += 1) {
+        const o = xpOrbs[i];
+        o.progress += frameDt / Math.max(0.12, o.duration);
+        if (o.progress >= 1.0) {
+          xpArriveAt = now;
+        } else {
+          xpOrbs[ow++] = o;
+        }
+      }
+      xpOrbs.length = ow;
     }
 
     // Damped-spring directional camera shake + recoil decay
@@ -1460,17 +2237,27 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       if (caSpike < 0.0001) caSpike = 0;
     }
 
-    // Hit-stop visual freeze
-    const hitStopActive = !reduced && now < hitStopUntil;
-    const rawTime = finite(state?.time) ?? 0;
-    if (hitStopActive) {
-      if (hitStopFrozenTime == null) hitStopFrozenTime = rawTime;
-    } else {
-      hitStopFrozenTime = null;
+    // Smooth camera zoom: Overdrive (+5%) + Skippable 1.5s Boss Intro (+6..7% push & pull-back!)
+    const overdriveActive = Boolean((state?.overdrive?.activeTimer || 0) > 0);
+    const odZoomTarget = (!reduced && overdriveActive) ? (getFeedback('overdrive_activate', false)?.zoom || 0.05) : 0;
+    overdriveZoom += (odZoomTarget - overdriveZoom) * Math.min(1, frameDt * 7.5);
+    if (Math.abs(overdriveZoom) < 0.0003) overdriveZoom = 0;
+
+    let bossIntroZoom = 0;
+    if (!reduced && bossIntro && !bossIntro.skipped) {
+      const bAge = now - bossIntro.at;
+      const bDur = bossIntro.duration || 1500;
+      if (bAge >= 0 && bAge < bDur) {
+        const pIntro = bAge / bDur;
+        const env = pIntro < 0.30
+          ? MOTION.ease.inOutQuad(pIntro / 0.30)
+          : pIntro < 0.72
+            ? 1.0
+            : MOTION.ease.inOutQuad(1 - (pIntro - 0.72) / 0.28);
+        bossIntroZoom = env * (bossIntro.zoomPeak || 0.07);
+      }
     }
-    const visualTime = hitStopActive && hitStopFrozenTime != null ? hitStopFrozenTime : rawTime;
-    const simDt = lastSimTime == null ? frameDt : clamp(rawTime - lastSimTime, 0, 0.1);
-    lastSimTime = rawTime;
+    const cameraZoom = reduced ? 0 : Math.min(0.11, overdriveZoom + bossIntroZoom);
 
     // Combo pop tracking
     const curCombo = Number.isFinite(state?.combo?.count) ? Math.floor(state.combo.count) : 0;
@@ -1478,17 +2265,24 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     lastComboCount = curCombo;
     const comboPop = comboPopAt != null ? cueStrength(comboPopAt, now, 220) : 0;
 
-    // Hero aim smoothing + manual aim lock detection
+    // Hero aim smoothing + manual aim lock detection + first-drag dismissal
     const enemies = Array.isArray(state?.enemies) ? state.enemies : [];
     let leadEnemy = null;
     const manualAim = state?.manualAim;
+    const manualAimActive = Boolean(manualAim && manualAim.active === true && finite(manualAim.x) != null && finite(manualAim.y) != null);
+    if (manualAimActive) {
+      hasDraggedAim = true;
+      if (!prevManualAimActive) skipBossIntro();
+    }
+    prevManualAimActive = manualAimActive;
+
     let lockedEnemy = null;
     let bestLockD2 = 34 * 34;
     for (let i = 0; i < enemies.length; i += 1) {
       const e = enemies[i];
       if (!e || e.dead || e.burrowed || (Number.isFinite(e.hp) && e.hp <= 0)) continue;
       if (!leadEnemy || e.y > leadEnemy.y) leadEnemy = e;
-      if (manualAim && manualAim.active === true && finite(manualAim.x) != null && finite(manualAim.y) != null) {
+      if (manualAimActive) {
         const dx = e.x - manualAim.x;
         const dy = e.y - manualAim.y;
         const d2 = dx * dx + dy * dy;
@@ -1504,7 +2298,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     const pivotY = heroAnchorY + basePivot.pivotY * heroP.scale;
     const recentlyShot = heroShotAt != null && (now - heroShotAt) < 420;
 
-    if (manualAim && manualAim.active === true && finite(manualAim.x) != null && finite(manualAim.y) != null) {
+    if (manualAimActive) {
       const ap = projectPoint(manualAim.x, clamp(manualAim.y, CAMERA_3D.worldMinY, ARENA.fenceY), 10);
       heroAimTarget = clamp(Math.atan2(ap.sy - pivotY, ap.sx - pivotX), -Math.PI * 0.94, -Math.PI * 0.06);
     } else if (!recentlyShot && leadEnemy) {
@@ -1530,6 +2324,15 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     const lighting = getBiomeLighting(state || 1, bossActive);
     const aspect = view.width / Math.max(1, view.height);
     const cam = buildBattleCamera3D(CAMERA_3D, aspect, reduced ? 0 : camX, reduced ? 0 : camY, reduced ? 0 : pitchRecoil);
+
+    // Apply mathematically exact optical focal-length zoom for Overdrive (+5%) & Boss Intro (+6..7%)
+    if (cameraZoom > 0.0005 && cam?.proj && cam?.view && cam?.viewProj) {
+      const zScale = 1 + cameraZoom;
+      cam.proj[0] *= zScale;
+      cam.proj[5] *= zScale;
+      mat4Multiply(cam.viewProj, cam.proj, cam.view);
+      if (cam.invViewProj) mat4Invert(cam.invViewProj, cam.viewProj);
+    }
     lastCam = cam;
 
     // Precompute exact Hero 3D anchor & barrel muzzle so dynamic lights, bullets & laser sync 100%
@@ -1553,14 +2356,13 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       }
     }
 
-    // 1. Collect live 3D dynamic point lights (full 48 on hardware GPUs; capped to 20 on software rasterizers!)
-    const maxLights = glBundle.caps?.isSoftwareRenderer ? 20 : 48;
+    // 1. Collect live 3D dynamic point lights bounded by Dynamic Quality Tier (`36/32/18/10`)!
     const lights = collectDynamicLights(state, visualTime, {
       collector: lightCollector,
       cameraCfg: CAMERA_3D,
       lighting,
       hasBoss: bossActive,
-      maxLights,
+      maxLights: dynQ.maxLights,
       muzzleStr: heroMuzzleStr,
       muzzle3D: heroMuzzle3D,
       gunElement: state?.gun?.element || heroShotElem,
@@ -1572,9 +2374,14 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     });
     statLights = lights.count;
 
-    // 2. Step 3,200+ GPU Particle Engine
-    if (!hitStopActive) {
-      vfx3d.update(simDt > 0 ? simDt : frameDt, state, cam, { lighting, hasBoss: bossActive, reduced });
+    // 2. Step Dynamic-Quality GPU Particle Engine (respects hitstop & visual slow-mo!)
+    if (!hitStopActive && visualDt > 0) {
+      vfx3d.update(visualDt, state, cam, {
+        lighting,
+        hasBoss: bossActive,
+        reduced,
+        particleScale: dynQ.particleScale,
+      });
     }
 
     // 3. BEGIN LINEAR HDR 3D SCENE PASS
@@ -1583,33 +2390,44 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     let draws = 0;
     const flashSpan = reduced ? 80 : FLASH_MS;
 
-    // 3a. Sky Dome + Wet Asphalt PBR Road (dynamic lights + planar puddle reflections) + 3D City Canyon + Viaduct
+    // 3a. Sky Dome + Wet Asphalt PBR Road + GTA 6 3D Urban City Canyon (Jersey barriers, awnings, NCPD cruisers, SECTOR 09 gantry)
     draws += world3d.renderBackdrop(cam, state, visualTime, lights, {
       lighting,
       hasBoss: bossActive,
       reduced,
       rangePosRad,
+      texSize: dynQ.texSize,
+      qualityTier: dynQ.tier,
     });
 
-    // 3b. Ground Hazards, Fire Pools, Frost Fields, Vehicles & Manual Aim Holographic Ground Reticle
+    // 3b. Ground Hazards (Fire Pools, Cryo Perimeter, Razor-Thin frag_mine Laser Ring, Vehicle Headlight Beams & Manual Aim Reticle)
     draws += vfx3d.renderGroundVfx(cam, state, visualTime, {
       cameraCfg: CAMERA_3D,
       manualAimLocked,
     });
 
-    // 3c. Contact Shadows (1 instanced draw) + 250+ GPU-Instanced PBR Zombies & Bosses
+    // 3b2. Ground Tactical Hardware via 256×256 3-Channel PBR (Armored Landmines, War-Rig/Tank/Train, Cryo Pylons, Fuel Canisters!)
+    draws += actors3d.renderGroundHardware(cam, state, visualTime, lights, {
+      lighting,
+      hasBoss: bossActive,
+      reduced,
+    });
+
+    // 3c. Contact Shadows (1 instanced draw) + 250+ GPU-Instanced PBR Zombies & Bosses (with 1-frame white flash + hit recoil!)
     draws += actors3d.renderEnemies(cam, state, visualTime, lights, {
       lighting,
       hasBoss: bossActive,
       reduced,
       getEnemyFlash: (e) => enemyFlashOf(e, now, flashSpan),
+      getEnemyRecoil: (e) => enemyRecoilOf(e),
     });
 
-    // 3d. Elevated Armored Fortress Rampart, Parapet Lip, Command Deck & Volumetric Fire Moat Curtain
+    // 3d. Elevated Armored Fortress Rampart (with progressive crackTex fractures <70/40/20% HP, sandbags, ammo crates) & Fire Moat Curtain
     draws += world3d.renderRampart(cam, state, visualTime, lights, {
       lighting,
       hasBoss: bossActive,
       fenceFlash,
+      texSize: dynQ.texSize,
     });
 
     // 3e. Elevated Rampart Turrets & Foreground Hero overlapping parapet with true 3D depth!
@@ -1623,36 +2441,59 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     });
     draws += defRes.draws;
 
-    // 3f. Instanced 3D Bullets, Orbital Beams, Lightning Ribbons, Cyclones, Drones, Shield Dome, Laser & 3,200+ Particles
+    // 3e2. Aerial Tactical Hardware via 256×256 3-Channel PBR (Hovering Quad-Rotor Drones wz≈34-44 + Velocity-Rotated Warheads!)
+    draws += actors3d.renderAerialHardware(cam, state, visualTime, lights, {
+      lighting,
+      hasBoss: bossActive,
+      reduced,
+      muzzle3D: defRes.muzzle3D,
+    });
+
+    // 3f. Instanced 3D Bullets & Slim Warhead Wakes, Orbital Beams, Lightning, Cyclones, Drone Lasers, Shield Dome, Laser & Particles
     draws += vfx3d.renderVolumetricVfx(cam, state, visualTime, {
       cameraCfg: CAMERA_3D,
       muzzle3D: defRes.muzzle3D,
       manualAimLocked,
       aegisFlash,
+      reduced,
     });
 
-    // 4. HDR POST-PROCESSING: 4-Level Dual-Kawase Bloom + ACES Filmic Tone Map + Dynamic CA + Grading
-    postprocess.endScene({
-      exposure: lighting.exposure || 1.04,
+    // 4. HDR POST-PROCESSING: Dynamic-Quality Dual-Kawase Bloom (1..4 passes) + CAS Sharpening + ACES Tone Map + Overdrive Grade
+    const lowWallPulse = (wallHpRatio < 0.30 && wallHpRatio > 0)
+      ? (reduced ? 0.16 : (0.12 + 0.14 * Math.pow(0.5 + 0.5 * Math.sin(visualTime * 5.6), 2.0)))
+      : 0;
+    const postOpts = {
+      exposure: (lighting.exposure || 1.04) + (overdriveActive && !reduced ? 0.10 : 0),
+      bloomPasses: dynQ.bloomPasses,
       bloomThreshold: postprocess.isHalfFloat ? 1.02 : 0.78,
       bloomIntensity: postprocess.isHalfFloat ? 0.36 : 0.48,
       bloomTint: lighting.bloomTint || lighting.neonPrimary,
+      sharpness: 0.28,
       chromaticAberration: reduced ? 0 : (0.0005 + caSpike),
       vignetteStrength: bossActive ? 0.40 : 0.30,
       vignetteColor: lighting.vignetteColor || '#03040a',
-      damageFlash: fenceFlash * 0.70 + (bossThreatAt != null ? cueStrength(bossThreatAt, now, 1200) * 0.30 : 0),
+      damageFlash: clamp(fenceFlash * 0.70 + lowWallPulse + (bossThreatAt != null ? cueStrength(bossThreatAt, now, 1200) * 0.30 : 0), 0, 1),
       time: visualTime,
       viewportWidth: view.width,
       viewportHeight: view.height,
-    });
-    draws += 8; // 7 Dual-Kawase passes + 1 ACES composite pass
+    };
+    // Keep gradeTint components <= 1.0 (parseColorVec3 treats > 1.001 as 0..255); omit when inactive to use default!
+    if (!reduced && overdriveActive) {
+      postOpts.gradeTint = [0.84, 0.96, 1.0];
+    }
+    const postDraws = postprocess.endScene(postOpts);
+    draws += Number.isFinite(postDraws) ? postDraws : 8;
 
     // 5. Crisp Retina 2D Tactical HUD Overlay
-    renderHudOverlay(state, ui, now, visualTime, camX, camY, reduced, lang, fenceFlash, aegisFlash, comboPop);
+    renderHudOverlay(
+      state, ui, now, visualTime, camX, camY, cameraZoom,
+      reduced, lang, fenceFlash, aegisFlash, comboPop,
+      wallHpRatio, manualAimLocked
+    );
 
     const frameDurMs = nowMs() - frameStart;
     statFrameMs = statFrameMs * 0.90 + frameDurMs * 0.10;
-    recordFrameTime(canvas, frameDurMs);
+    recordFrameTime(canvas, frameDurMs, glBundle.caps);
 
     statDrawCalls = draws;
     statParticles = vfx3d.getParticleCount();
@@ -1705,6 +2546,12 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       lights: statLights,
       particles: statParticles,
       actors: statActors,
+      hardwareActors: actors3d ? actors3d.getHardwareCounts() : null,
+      qualityTier: statQuality?.tier || 'high',
+      maxLights: statQuality?.maxLights || 32,
+      bloomPasses: statQuality?.bloomPasses || 3,
+      particleScale: statQuality?.particleScale || 1.0,
+      texSize: statQuality?.texSize || 1024,
       dpr: Number(statDpr.toFixed(2)),
       hdr: Boolean(postprocess?.isHalfFloat),
       frameMs: Number(statFrameMs.toFixed(2)),
@@ -1715,6 +2562,9 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    if (typeof canvas.removeEventListener === 'function') {
+      canvas.removeEventListener('pointerdown', handleCanvasPointerDown);
+    }
     resetCues();
     world3d?.dispose();
     actors3d?.dispose();
@@ -1737,6 +2587,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     render,
     draw: render,
     ingestEvents,
+    skipBossIntro,
     resize,
     isReady,
     getStats,

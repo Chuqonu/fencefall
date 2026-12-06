@@ -452,6 +452,53 @@ const ROWS = [
   ['hordeSurge', 'HORDE SURGE!', '尸潮暴走！AOE清场！'],
   ['pointBlankTag', 'POINT-BLANK', '抵近重击'],
 
+  // v9 Draft Drawer & Queue
+  ['draftQueueBadge', '+{n} Pending', '还有 {n} 次强化'],
+  ['draftPickBtn', 'PICK', '选择'],
+  ['draftDetailsHint', 'Hold/tap info for full details', '点击详情展开说明'],
+  ['draftDetailsBtn', 'Info', '详情'],
+  ['openingDropEyebrow', 'OPENING GEM DROP', '开局宝石空投'],
+  ['synergyMatch', 'Synergy', '连携'],
+  ['deltaUnlockSkill', 'Unlock Skill', '解锁技能'],
+
+  // v9 Pause Overlay Modal
+  ['pauseTitle', 'BATTLE PAUSED', '战斗暂停'],
+  ['pauseResume', 'Resume Battle', '继续战斗'],
+  ['pauseSpeed', 'Battle Speed', '战斗倍速'],
+  ['pauseSound', 'Sound & BGM', '音效与音乐'],
+  ['pauseExit', 'Return to Lobby', '返回大厅'],
+  ['pauseRestart', 'Restart Stage', '重新挑战'],
+
+  // v9 Battle Cues & Banners
+  ['levelUpCue', 'LEVEL UP!', '升级！'],
+  ['bossIncoming', 'BOSS INCOMING', '首领逼近！'],
+  ['bossDown', 'BOSS ELIMINATED!', '首领击破！'],
+  ['bossEnraged', 'BOSS ENRAGED!', '首领狂暴！'],
+  ['waveCleared', 'WAVE CLEARED!', '波次清空！'],
+  ['victoryBanner', 'SECTOR SECURED!', '防线胜利！'],
+  ['defeatBanner', 'PERIMETER BREACHED', '城墙失守'],
+  ['manualAimBonus', 'CRIT +15%', '暴击 +15%'],
+  ['dragAimTutorial', 'Drag to Aim · +15% Crit', '拖动瞄准 · 暴击 +15%'],
+  ['waveSegLabel', 'W{cur}/{max}', '第{cur}/{max}波'],
+
+  // v9 Quality Tier Info
+  ['graphicsAutoQuality', 'Auto-Quality', '动态画质'],
+  ['qualityUltra', 'Ultra', '极致'],
+  ['qualityHigh', 'High', '高画质'],
+  ['qualityBalanced', 'Balanced', '均衡'],
+  ['qualityLite', 'Lite', '流畅'],
+
+  // v9 Desktop Side-Wing & Battle HUD Labels
+  ['dswTitle', 'TACTICAL TELEMETRY', '战地战术终端'],
+  ['dswCombo', 'Combo / Best', '连击 / 最高'],
+  ['dswOverdrive', 'Overdrive', '超载能量'],
+  ['dswRunLv', 'Run Lv', '局内等级'],
+  ['dswLoadout', 'ACTIVE LOADOUT', '当前构筑'],
+  ['dswEmptySkills', 'Level up to unlock active skills', '升级三选一解锁主动技能'],
+  ['overdriveShort', 'OVERDRIVE', '超载'],
+  ['overdriveFever', 'OVERDRIVE', '超载狂热'],
+  ['slotUnlockLv2', 'Lv.2+', '2级解锁'],
+
   // Action Toast & Error Reason Codes
   ['unknownMission', 'Mission not found.', '未找到该行动任务。'],
   ['missionNotCompleted', 'Complete the mission objective first.', '尚未达成行动目标。'],

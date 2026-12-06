@@ -1697,6 +1697,14 @@ const UI_PATHS = {
   user: 'M12 12a4.5 4.5 0 1 0-4.5-4.5A4.5 4.5 0 0 0 12 12zm0 2.2c-4.2 0-7.6 2.1-7.6 4.8V21h15.2v-2c0-2.7-3.4-4.8-7.6-4.8z',
   sync: 'M12 4V1L8 5l4 4V6a6 6 0 0 1 6 6c0 1-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12a8 8 0 0 0-8-8zm-6 8c0-1 .25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12a8 8 0 0 0 8 8v3l4-4-4-4v3a6 6 0 0 1-6-6z',
   cloud: 'M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z',
+  synergy: 'M9.5 5.5L11.4 11.1L17 13L11.4 14.9L9.5 20.5L7.6 14.9L2 13L7.6 11.1ZM18 2.3L19.1 5.4L22.2 6.5L19.1 7.6L18 10.7L16.9 7.6L13.8 6.5L16.9 5.4ZM18.5 15.2L20.8 17.5L18.5 19.8L16.2 17.5Z',
+  counter: 'M3 9V5a2 2 0 0 1 2-2h4v2.4H5.4V9H3zM15 3h4a2 2 0 0 1 2 2v4h-2.4V5.4H15V3zM21 15v4a2 2 0 0 1-2 2h-4v-2.4h3.6V15H21zM9 21H5a2 2 0 0 1-2-2v-4h2.4v3.6H9V21zM12 7a5 5 0 1 0 0 10a5 5 0 0 0 0-10zm0 2.6a2.4 2.4 0 1 1 0 4.8a2.4 2.4 0 0 1 0-4.8zM12 10.6a1.4 1.4 0 1 0 0 2.8a1.4 1.4 0 0 0 0-2.8z',
+  warn: 'M12 2.5L22.2 20.5H1.8L12 2.5zM10.8 8.8h2.4v5.6h-2.4V8.8zM10.8 16.2h2.4v2.3h-2.4v-2.3z',
+  air: 'M12 2.5L15 9.5L22 12.2V15L14.8 13.6L14.2 18.2L17.4 20.2V22L12 20.4L6.6 22V20.2L9.8 18.2L9.2 13.6L2 15V12.2L9 9.5L12 2.5z',
+  ground: 'M10.5 3h3v7h3.2L12 15.2L7.3 10h3.2V3zM2.5 17h19v4H2.5v-4zm3 1.3v1.4h3v-1.4h-3zm5 0v1.4h3v-1.4h-3zm5 0v1.4h3v-1.4h-3z',
+  boss_skull: 'M4.5 3.5L8.2 6.8A7.6 7.6 0 0 1 15.8 6.8L19.5 3.5L18.4 8.8A7.4 7.4 0 0 1 19.6 12.6C19.6 15.6 18 17.8 16 19V21.5H14V19.6H12.8V21.5H11.2V19.6H10V21.5H8V19C6 17.8 4.4 15.6 4.4 12.6A7.4 7.4 0 0 1 5.6 8.8L4.5 3.5zM6.8 11.4L10.6 12.5L9.8 14.7L7.1 13.8ZM17.2 11.4L13.4 12.5L14.2 14.7L16.9 13.8ZM12 14.6L13.1 16.8H10.9Z',
+  info: 'M12 2.5a9.5 9.5 0 1 0 0 19a9.5 9.5 0 0 0 0-19zM10.7 6.8h2.6v2.5h-2.6V6.8zM10.7 10.8h2.6v6.6h-2.6v-6.6z',
+  bolt: 'M13.8 2L4.2 13.4h6.3L9.2 22l10.6-12.2h-6.4L13.8 2z',
 };
 
 const CURRENCY_TO_NAV = Object.freeze({
@@ -1717,12 +1725,14 @@ export function navIcon(doc, name, size = 20) {
     viewBox: '0 0 24 24',
     width: String(size),
     height: String(size),
+    'data-nav-icon': mapped,
     'aria-hidden': 'true',
     focusable: 'false',
   });
   svg.appendChild(svgElement(doc, 'path', {
     d: UI_PATHS[mapped] || UI_PATHS.battle,
     fill: 'currentColor',
+    'fill-rule': 'evenodd',
   }));
   return svg;
 }
@@ -2205,9 +2215,14 @@ export function stageDioramaSvg(doc, chapterIdx = 0, hasBoss = false) {
   }
 
   // 8. Grounded Realistic Cyberpunk Mercenary Hero on the Elevated Rampart
-  const heroGroup = svgElement(doc, 'g', {class: 'diorama-hero'});
+  const heroGroup = svgElement(doc, 'g', {
+    class: 'diorama-hero',
+    transform: 'translate(78 138) scale(1.18) translate(-73 -138)',
+  });
+  // Backlit atmospheric rim aura separating the Hero silhouette cleanly from skyline
+  heroGroup.appendChild(svgElement(doc, 'ellipse', {cx: '74', cy: '104', rx: '30', ry: '34', fill: `url(#${g('bloomN')})`, opacity: '0.42'}));
   // Grounded contact shadow on rampart steel pad
-  heroGroup.appendChild(svgElement(doc, 'ellipse', {cx: '73', cy: '137', rx: '19', ry: '4.2', fill: '#02040a', opacity: '0.82'}));
+  heroGroup.appendChild(svgElement(doc, 'ellipse', {cx: '73', cy: '137', rx: '20', ry: '4.4', fill: '#02040a', opacity: '0.86'}));
   // Braced armored combat legs & greaves
   heroGroup.appendChild(svgElement(doc, 'path', {
     d: 'M65.5 111 L61 138 H68 L72.5 118.5 L77 138 H84 L79.5 111 Z',
@@ -2216,7 +2231,7 @@ export function stageDioramaSvg(doc, chapterIdx = 0, hasBoss = false) {
   // Billowing crimson inner silk lining behind split coat tail
   heroGroup.appendChild(svgElement(doc, 'path', {
     d: 'M64 108 L50 135 L62 137 L69 116 L77 116 L85 136 L93 132 L82 108 Z',
-    fill: '#6e142d',
+    fill: '#7c1632',
   }));
   // Windswept dark tactical trenchcoat outer shell
   heroGroup.appendChild(svgElement(doc, 'path', {
@@ -2239,18 +2254,18 @@ export function stageDioramaSvg(doc, chapterIdx = 0, hasBoss = false) {
     fill: `url(#${g('armor')})`, stroke: '#040710', 'stroke-width': '1.1',
   }));
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M67.2 88 Q73 90.6 78.8 88', fill: 'none', stroke: '#38f2ff', 'stroke-width': '1.6', 'stroke-linecap': 'round',
+    d: 'M67.2 88 Q73 90.6 78.8 88', fill: 'none', stroke: '#38f2ff', 'stroke-width': '1.7', 'stroke-linecap': 'round',
   }));
   // Glowing Sandevistan segmented cyber-spine along athletic back
   for (const ny of [91.8, 95.3, 98.8, 102.3]) {
-    heroGroup.appendChild(svgElement(doc, 'rect', {x: '71.7', y: String(ny), width: '2.6', height: '2.1', rx: '0.4', fill: '#38f2ff', opacity: '0.94'}));
+    heroGroup.appendChild(svgElement(doc, 'rect', {x: '71.7', y: String(ny), width: '2.6', height: '2.1', rx: '0.4', fill: '#38f2ff', opacity: '0.96'}));
   }
   // Dual Vice-Noir directional key (sun) vs rim (neon) silhouette highlights
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M76.6 78.4 L87 94 L91.8 130', fill: 'none', stroke: b.sun, 'stroke-width': '1.1', opacity: '0.86', 'stroke-linecap': 'round',
+    d: 'M76.6 78.4 L87 94 L91.8 130', fill: 'none', stroke: b.sun, 'stroke-width': '1.25', opacity: '0.92', 'stroke-linecap': 'round',
   }));
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M69 78.4 L58.6 94.4 L52.2 133', fill: 'none', stroke: b.neon, 'stroke-width': '1.0', opacity: '0.82', 'stroke-linecap': 'round',
+    d: 'M69 78.4 L58.6 94.4 L52.2 133', fill: 'none', stroke: b.neon, 'stroke-width': '1.2', opacity: '0.9', 'stroke-linecap': 'round',
   }));
   // Heavy Scoped Cyber-Railgun braced over right shoulder pointing downrange!
   heroGroup.appendChild(svgElement(doc, 'path', {
@@ -2261,18 +2276,19 @@ export function stageDioramaSvg(doc, chapterIdx = 0, hasBoss = false) {
     x: '86.5', y: '85.2', width: '9.5', height: '2.8', rx: '0.6',
     transform: 'rotate(-19 91 86.5)', fill: '#ffb347', stroke: '#040710', 'stroke-width': '0.7',
   }));
-  // Glowing cyan electromagnetic coil rail + luminous golden rifle optic glint
+  // Glowing cyan electromagnetic coil rail + luminous golden rifle optic glint + muzzle bloom
   heroGroup.appendChild(svgElement(doc, 'line', {
-    x1: '83.5', y1: '92.4', x2: '112.5', y2: '82.4', stroke: '#38f2ff', 'stroke-width': '1.25', opacity: '0.95',
+    x1: '83.5', y1: '92.4', x2: '112.5', y2: '82.4', stroke: '#38f2ff', 'stroke-width': '1.35', opacity: '0.98',
   }));
-  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '95.2', cy: '85.2', r: '4.5', fill: `url(#${g('bloomN')})`, opacity: '0.9'}));
+  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '95.2', cy: '85.2', r: '4.5', fill: `url(#${g('bloomN')})`, opacity: '0.92'}));
   heroGroup.appendChild(svgElement(doc, 'circle', {cx: '95.2', cy: '85.2', r: '1.3', fill: '#fff8c8'}));
+  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '113.5', cy: '82.1', r: '4.0', fill: `url(#${g('bloomN')})`, opacity: '0.72'}));
   // Collimated optical tactical laser sightline locking downrange onto the horde
   heroGroup.appendChild(svgElement(doc, 'line', {
-    x1: '114', y1: '82', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '1.8', opacity: '0.18',
+    x1: '114', y1: '82', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '1.8', opacity: '0.22',
   }));
   heroGroup.appendChild(svgElement(doc, 'line', {
-    x1: '114', y1: '82', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '0.85', opacity: '0.62', 'stroke-dasharray': '5 3',
+    x1: '114', y1: '82', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '0.9', opacity: '0.72', 'stroke-dasharray': '5 3',
   }));
   svg.appendChild(heroGroup);
 
