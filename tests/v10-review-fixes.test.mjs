@@ -614,17 +614,30 @@ test('v10 BUG-19 & 穿帮-02/03: Gem Bag ×N stacking, locked-socket protection,
   assert.equal(skullWrapS1.hidden, false, 'Stage 5 (Boss stage) must display Wave 20 boss skull icon');
   shell.destroy();
 
-  // 3. Gunner Inspector shows live drafted ATK & manual-aim +15% Crit Rate
+  // 3. Gunner Inspector shows live drafted ATK & manual-aim +15% Crit Rate (supports both zh 万/亿 & en K/M/B compact numbers)
+  const parseCompactNum = (raw) => {
+    const s = String(raw || '').trim().replace(/,/g, '');
+    if (s.endsWith('亿')) return parseFloat(s) * 1e8;
+    if (s.endsWith('万')) return parseFloat(s) * 1e4;
+    if (/k$/i.test(s)) return parseFloat(s) * 1e3;
+    if (/m$/i.test(s)) return parseFloat(s) * 1e6;
+    if (/b$/i.test(s)) return parseFloat(s) * 1e9;
+    return Number(s);
+  };
   const run = ctrl.getState();
-  run.upgrades.gun_dmg_amp = 2; // boosts in-run firearm multiplier above baseAtk
-  run.manualAim = {active: true, x: 180, y: 240};
   ctrl.act('selectSlot', {index: 2});
   const inspectorHost = docHud.createElement('div');
   docHud.body.append(inspectorHost);
   renderBuildPanel(inspectorHost, run, ctrl);
   const view = inspectorHost.__ffInspector;
   assert.ok(view, 'Gunner Inspector view cache must mount when slot 2 is selected');
-  assert.ok(Number(view.statAtk.textContent.replace(/,/g, '')) > (run.metaStats?.baseAtk || 60), 'Inspector ATK must reflect live drafted firearm multiplier');
+  const baseDisplayedAtk = parseCompactNum(view.statAtk.textContent);
+
+  run.upgrades.gun_dmg_amp = 3; // boosts in-run firearm multiplier well above baseAtk
+  run.manualAim = {active: true, x: 180, y: 240};
+  renderBuildPanel(inspectorHost, run, ctrl);
+  const boostedDisplayedAtk = parseCompactNum(view.statAtk.textContent);
+  assert.ok(boostedDisplayedAtk > baseDisplayedAtk, `Inspector ATK must reflect live drafted firearm multiplier (${boostedDisplayedAtk} vs ${baseDisplayedAtk})`);
   assert.ok(parseInt(view.statCritRate.textContent, 10) >= 20, 'Inspector Crit Rate must include +15% active manual-aim bonus');
 
   // Also verify live patchGunnerInspectorLive updates Crit Rate when manualAim turns off
