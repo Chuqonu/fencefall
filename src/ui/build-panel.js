@@ -18,6 +18,7 @@ import {DRAFT_CARDS, SKILLS, getCard} from '../data/skills.js';
 import {getStageSpec} from '../data/expeditions.js';
 import {ENEMIES} from '../data/enemies.js';
 import {formatNum, localize, t as translate} from '../i18n.js';
+import { getGunStats } from '../systems/hero.js';
 import {catalogIcon, navIcon} from './icons.js';
 import {flyIconToTarget, readCssPalette, triggerHaptic} from '../motion.js';
 
@@ -1225,16 +1226,28 @@ function renderGunInspector(container, state, ui, lang, tr) {
     container.replaceChildren(view.sheet);
   }
 
-  // Update dynamic mag/element/stats cleanly in-place
+  // Update dynamic mag/element/stats cleanly in-place using live drafted & manual-aim stats!
   const meta = state.metaStats || {};
   const gun = state.gun || {};
-  const curMag = Math.max(0, Math.floor(Number(gun.mag ?? 30)));
-  const maxMag = Math.max(1, Math.floor(Number(gun.maxMag ?? 30)));
-  setText(view.magPill, `${tr(`elem.${gun.element || 'physical'}`)} · ${curMag}/${maxMag}`);
+  const liveGun = getGunStats(state);
+  const elem = liveGun?.element || gun.element || 'physical';
+  const curMag = Math.max(0, Math.floor(Number(gun.mag ?? liveGun?.maxMag ?? 30)));
+  const maxMag = Math.max(1, Math.floor(Number(gun.maxMag ?? liveGun?.maxMag ?? 30)));
+  setText(view.magPill, `${tr(`elem.${elem}`)} · ${curMag}/${maxMag}`);
 
-  setText(view.statAtk, formatNum(meta.baseAtk || 60, lang));
-  setText(view.statCritRate, `${Math.round((meta.critChance || 0.05) * 100)}%`);
-  setText(view.statCritDmg, `${Math.round((meta.critDamage || 1.5) * 100)}%`);
+  const baseAtk = liveGun ? liveGun.baseAtk : (meta.baseAtk || 60);
+  const elemPct = Number(meta.elemDmg?.[elem]) || 0;
+  const metaDmgBonus = Math.max(0.2, 1 + (Number(meta.gunDmgPct) || 0) + elemPct);
+  const liveAtkVal = liveGun
+    ? Math.round(baseAtk * (liveGun.metaMult || 1) * metaDmgBonus * (liveGun.inRunTotalMult || 1))
+    : baseAtk;
+  const aimCritBonus = state.manualAim?.active ? 0.15 : 0;
+  const liveCritChance = Math.min(1, (liveGun ? liveGun.critChance : (meta.critChance || 0.05)) + aimCritBonus);
+  const liveCritDmg = liveGun ? liveGun.critDamage : (meta.critDamage || 1.5);
+
+  setText(view.statAtk, formatNum(liveAtkVal, lang));
+  setText(view.statCritRate, `${Math.round(liveCritChance * 100)}%`);
+  setText(view.statCritDmg, `${Math.round(liveCritDmg * 100)}%`);
   setText(view.statKills, formatNum(state.kills || 0, lang));
 
   const curTarget = state.hero?.targeting || unit.targeting || 'foremost';

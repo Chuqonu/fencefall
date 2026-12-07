@@ -39,8 +39,39 @@ const dec = new TextDecoder();
 
 // Lightweight per-isolate caches (safe across requests, backed by persistent KV/D1)
 const memRateLimits = new Map();
+const MAX_RATE_LIMIT_ENTRIES = 2048;
+const inFlightKeyLocks = new Map();
 let cachedSecret = '';
 let cachedHmacKey = null;
+let cachedWebCrypto = null;
+
+async function getWebCrypto() {
+  if (cachedWebCrypto) return cachedWebCrypto;
+  if (globalThis.crypto && globalThis.crypto.subtle && typeof globalThis.crypto.getRandomValues === 'function') {
+    cachedWebCrypto = globalThis.crypto;
+    return cachedWebCrypto;
+  }
+  const nodeCrypto = await import('node:crypto');
+  cachedWebCrypto = nodeCrypto.webcrypto;
+  return cachedWebCrypto;
+}
+
+async function withKeyLock(lockKey, fn) {
+  const prev = inFlightKeyLocks.get(lockKey) || Promise.resolve();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const chain = prev.then(() => gate, () => gate);
+  inFlightKeyLocks.set(lockKey, chain);
+  await prev.catch(() => {});
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (inFlightKeyLocks.get(lockKey) === chain) {
+      inFlightKeyLocks.delete(lockKey);
+    }
+  }
+}
 
 function normalizeCode(raw) {
   if (typeof raw !== 'string') return null;
@@ -81,9 +112,10 @@ function timingSafeEqual(a, b) {
 }
 
 async function hashPin(pin, saltBytes) {
-  const salt = saltBytes || crypto.getRandomValues(new Uint8Array(16));
-  const keyMat = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits(
+  const wc = await getWebCrypto();
+  const salt = saltBytes || wc.getRandomValues(new Uint8Array(16));
+  const keyMat = await wc.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await wc.subtle.deriveBits(
     {name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITERATIONS},
     keyMat,
     256,
@@ -158,23 +190,29 @@ function createStore(env) {
 }
 
 async function getHmacKey(env, store) {
+  const wc = await getWebCrypto();
   let secret = typeof env?.AUTH_SECRET === 'string' ? env.AUTH_SECRET.trim() : '';
   if (!secret) {
     if (cachedSecret) {
       secret = cachedSecret;
     } else {
-      const existing = await store.getJson('sys:auth_secret');
-      if (existing?.secret && typeof existing.secret === 'string') {
-        secret = existing.secret;
-      } else {
-        secret = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
-        await store.putJson('sys:auth_secret', {secret, createdAt: Date.now()});
-      }
-      cachedSecret = secret;
+      secret = await withKeyLock('sys:auth_secret', async () => {
+        if (cachedSecret) return cachedSecret;
+        const existing = await store.getJson('sys:auth_secret');
+        let resolved;
+        if (existing?.secret && typeof existing.secret === 'string') {
+          resolved = existing.secret;
+        } else {
+          resolved = toBase64Url(wc.getRandomValues(new Uint8Array(32)));
+          await store.putJson('sys:auth_secret', {secret: resolved, createdAt: Date.now()});
+        }
+        cachedSecret = resolved;
+        return resolved;
+      });
     }
   }
   if (cachedHmacKey && cachedHmacKey.secret === secret) return cachedHmacKey.key;
-  const key = await crypto.subtle.importKey(
+  const key = await wc.subtle.importKey(
     'raw',
     enc.encode(secret),
     {name: 'HMAC', hash: 'SHA-256'},
@@ -186,6 +224,7 @@ async function getHmacKey(env, store) {
 }
 
 async function signSessionToken(env, store, code) {
+  const wc = await getWebCrypto();
   const key = await getHmacKey(env, store);
   const now = Date.now();
   const payload = {
@@ -194,7 +233,7 @@ async function signSessionToken(env, store, code) {
     exp: now + TOKEN_TTL_MS,
   };
   const body = toBase64Url(enc.encode(JSON.stringify(payload)));
-  const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(body));
+  const sigBuf = await wc.subtle.sign('HMAC', key, enc.encode(body));
   return `${TOKEN_PREFIX}${body}.${toBase64Url(new Uint8Array(sigBuf))}`;
 }
 
@@ -208,8 +247,9 @@ async function verifySessionToken(env, store, rawToken) {
   if (!body || !sigStr) return null;
 
   try {
+    const wc = await getWebCrypto();
     const key = await getHmacKey(env, store);
-    const expectedBuf = await crypto.subtle.sign('HMAC', key, enc.encode(body));
+    const expectedBuf = await wc.subtle.sign('HMAC', key, enc.encode(body));
     if (!timingSafeEqual(toBase64Url(new Uint8Array(expectedBuf)), sigStr)) return null;
     const payload = JSON.parse(dec.decode(fromBase64Url(body)));
     if (!payload || typeof payload.sub !== 'string') return null;
@@ -270,11 +310,27 @@ function jsonResponse(data, status, corsHeaders) {
   });
 }
 
+function pruneRateLimits(now) {
+  if (memRateLimits.size <= MAX_RATE_LIMIT_ENTRIES) return;
+  for (const [k, v] of memRateLimits) {
+    if (!v || now > v.resetAt) memRateLimits.delete(k);
+  }
+  while (memRateLimits.size > MAX_RATE_LIMIT_ENTRIES) {
+    const oldest = memRateLimits.keys().next().value;
+    if (oldest === undefined) break;
+    memRateLimits.delete(oldest);
+  }
+}
+
 function checkRateLimit(ip, code) {
   const key = `${ip || 'unknown'}:${code}`;
   const now = Date.now();
   const entry = memRateLimits.get(key);
-  if (!entry || now > entry.resetAt) return {limited: false, key};
+  if (!entry) return {limited: false, key};
+  if (now > entry.resetAt) {
+    memRateLimits.delete(key);
+    return {limited: false, key};
+  }
   if (entry.fails >= RATE_LIMIT_MAX_FAILS) {
     return {limited: true, retryAfterSec: Math.ceil((entry.resetAt - now) / 1000), key};
   }
@@ -286,6 +342,7 @@ function recordAuthFail(key) {
   const entry = memRateLimits.get(key);
   if (!entry || now > entry.resetAt) {
     memRateLimits.set(key, {fails: 1, resetAt: now + RATE_LIMIT_WINDOW_MS});
+    pruneRateLimits(now);
   } else {
     entry.fails += 1;
   }
@@ -328,6 +385,7 @@ function accountKey(code) {
  */
 export function _resetWorkerMemoryCaches() {
   memRateLimits.clear();
+  inFlightKeyLocks.clear();
   cachedSecret = '';
   cachedHmacKey = null;
 }
@@ -378,26 +436,34 @@ export default {
       if (!code) return jsonResponse({ok: false, error: 'invalid_code'}, 400, cors);
       if (!pin) return jsonResponse({ok: false, error: 'invalid_pin'}, 400, cors);
 
-      const ip = request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'local';
+      // Trust CF-Connecting-IP only (never spoofable X-Forwarded-For) to prevent rate-limit bypass & Map bloat
+      const ip = request.headers.get('CF-Connecting-IP') || 'local';
       const rl = checkRateLimit(ip, code);
       if (rl.limited) {
         return jsonResponse({ok: false, error: 'rate_limited', retryAfterSec: rl.retryAfterSec}, 429, cors);
       }
 
       const key = accountKey(code);
-      const existing = await store.getJson(key);
-      if (!existing) {
-        const {salt, hash} = await hashPin(pin);
-        const now = Date.now();
-        await store.putJson(key, {
-          code,
-          pinSalt: salt,
-          pinHash: hash,
-          rev: 0,
-          updatedAt: 0,
-          createdAt: now,
-          profile: null,
-        });
+      const authOutcome = await withKeyLock(key, async () => {
+        const existing = await store.getJson(key);
+        if (!existing) {
+          const {salt, hash} = await hashPin(pin);
+          const now = Date.now();
+          await store.putJson(key, {
+            code,
+            pinSalt: salt,
+            pinHash: hash,
+            rev: 0,
+            updatedAt: 0,
+            createdAt: now,
+            profile: null,
+          });
+          return {kind: 'registered', existing: null};
+        }
+        return {kind: 'existing', existing};
+      });
+
+      if (authOutcome.kind === 'registered') {
         clearAuthFail(rl.key);
         const token = await signSessionToken(env, store, code);
         return jsonResponse({
@@ -410,6 +476,7 @@ export default {
           updatedAt: 0,
         }, 201, cors);
       }
+      const existing = authOutcome.existing;
 
       const valid = await verifyPin(pin, existing.pinSalt, existing.pinHash);
       if (!valid) {
@@ -445,12 +512,12 @@ export default {
       }
 
       const key = accountKey(code);
-      const record = await store.getJson(key);
-      if (!record) {
-        return jsonResponse({ok: false, error: 'account_not_found'}, 404, cors);
-      }
 
       if (method === 'GET') {
+        const record = await store.getJson(key);
+        if (!record) {
+          return jsonResponse({ok: false, error: 'account_not_found'}, 404, cors);
+        }
         const exists = Boolean(record.profile && typeof record.profile === 'object');
         return jsonResponse({
           ok: true,
@@ -471,42 +538,57 @@ export default {
           return jsonResponse({ok: false, error: 'invalid_profile'}, 400, cors);
         }
 
-        const currentRev = Number(record.rev) || 0;
-        const currentTs = Number(record.updatedAt) || 0;
-        const baseRev = Number.isFinite(Number(body.baseRev)) ? Math.max(0, Math.floor(Number(body.baseRev))) : currentRev;
-        const force = body.force === true;
+        return withKeyLock(key, async () => {
+          const record = await store.getJson(key);
+          if (!record) {
+            return jsonResponse({ok: false, error: 'account_not_found'}, 404, cors);
+          }
 
-        // Anti-rollback conflict guard: reject stale writes unless forced
-        if (!force && record.profile && baseRev < currentRev) {
+          const currentRev = Number(record.rev) || 0;
+          const currentTs = Number(record.updatedAt) || 0;
+          const hasExplicitBaseRev =
+            body.baseRev !== undefined
+            && body.baseRev !== null
+            && body.baseRev !== ''
+            && Number.isFinite(Number(body.baseRev));
+          // Missing baseRev on an existing save MUST NOT default to currentRev (closes anti-rollback bypass)
+          const baseRev = hasExplicitBaseRev
+            ? Math.max(0, Math.floor(Number(body.baseRev)))
+            : (currentRev > 0 && record.profile ? -1 : 0);
+          const force = body.force === true;
+
+          // Anti-rollback conflict guard: reject stale or baseRev-omitted writes unless forced
+          if (!force && record.profile && baseRev < currentRev) {
+            return jsonResponse({
+              ok: false,
+              error: 'conflict',
+              code,
+              rev: currentRev,
+              updatedAt: currentTs,
+              profile: record.profile,
+            }, 409, cors);
+          }
+
+          const requestedTs = Number.isFinite(Number(body.updatedAt)) && Number(body.updatedAt) > 0
+            ? Math.floor(Number(body.updatedAt))
+            : Date.now();
+          const nextRev = currentRev + 1;
+          const nextTs = Math.max(Date.now(), requestedTs, currentTs + 1);
+
+          await store.putJson(key, {
+            ...record,
+            rev: nextRev,
+            updatedAt: nextTs,
+            profile: body.profile,
+          });
+
           return jsonResponse({
-            ok: false,
-            error: 'conflict',
+            ok: true,
             code,
-            rev: currentRev,
-            updatedAt: currentTs,
-            profile: record.profile,
-          }, 409, cors);
-        }
-
-        const requestedTs = Number.isFinite(Number(body.updatedAt)) && Number(body.updatedAt) > 0
-          ? Math.floor(Number(body.updatedAt))
-          : Date.now();
-        const nextRev = currentRev + 1;
-        const nextTs = Math.max(Date.now(), requestedTs, currentTs + 1);
-
-        await store.putJson(key, {
-          ...record,
-          rev: nextRev,
-          updatedAt: nextTs,
-          profile: body.profile,
+            rev: nextRev,
+            updatedAt: nextTs,
+          }, 200, cors);
         });
-
-        return jsonResponse({
-          ok: true,
-          code,
-          rev: nextRev,
-          updatedAt: nextTs,
-        }, 200, cors);
       }
 
       return jsonResponse({ok: false, error: 'method_not_allowed'}, 405, cors);

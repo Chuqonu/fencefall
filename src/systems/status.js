@@ -223,6 +223,7 @@ export function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
       if (!existing.pctSources || typeof existing.pctSources !== 'object') existing.pctSources = {};
     }
 
+    statuses.burn.fireRemaining = Math.max(statuses.burn.fireRemaining || 0, duration);
     if (finite(spec.truePctHpPerSec) && spec.truePctHpPerSec > 0) {
       const key = spec.pctSourceKey || sourceSkillId || 'burn_pct';
       const dmgType = DAMAGE_TYPES.includes(spec.damageType) ? spec.damageType : 'fire';
@@ -238,7 +239,7 @@ export function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
 
   if (type === 'freeze') {
     const wasFrozen = Boolean(existing && existing.remaining > 0);
-    if (enemy.isBoss && !wasFrozen && (enemy.bossCcImmuneTimer || 0) > 0) {
+    if (enemy.isBoss && (enemy.bossCcImmuneTimer || 0) > 0) {
       return { ok: false, reason: 'boss_cc_immune' };
     }
     const effDur = enemy.isBoss ? Math.min(1.0, duration * 0.35) : duration;
@@ -251,8 +252,18 @@ export function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
       existing?.shatterPctHp || 0,
       finite(spec.shatterPctHp) ? spec.shatterPctHp : 0
     );
+    // BUG-03 fix: Bosses cannot have active CC infinitely refreshed by high-ROF cryo bullets;
+    // cap total continuous Boss CC window to 1.25s before mandatory 3.0s bossCcImmuneTimer recovery.
+    if (enemy.isBoss && wasFrozen) {
+      const elapsed = existing.bossElapsed || 0;
+      const maxMore = Math.max(0, 1.25 - elapsed);
+      existing.remaining = Math.min(Math.max(existing.remaining, effDur), maxMore);
+      existing.shatterPctHp = shatterPctHp;
+      return { ok: true, action: 'refresh' };
+    }
     statuses.freeze = {
       remaining: existing ? Math.max(existing.remaining, effDur) : effDur,
+      bossElapsed: 0,
       shatterPctHp,
       skillId: spec.skillId || existing?.skillId || 'ice_storm',
     };
@@ -264,12 +275,19 @@ export function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
 
   if (type === 'paralyze') {
     const wasParalyzed = Boolean(existing && existing.remaining > 0);
-    if (enemy.isBoss && !wasParalyzed && (enemy.bossCcImmuneTimer || 0) > 0) {
+    if (enemy.isBoss && (enemy.bossCcImmuneTimer || 0) > 0) {
       return { ok: false, reason: 'boss_cc_immune' };
     }
     const effDur = enemy.isBoss ? Math.min(0.9, duration * 0.35) : duration;
+    if (enemy.isBoss && wasParalyzed) {
+      const elapsed = existing.bossElapsed || 0;
+      const maxMore = Math.max(0, 1.15 - elapsed);
+      existing.remaining = Math.min(Math.max(existing.remaining, effDur), maxMore);
+      return { ok: true, action: 'refresh' };
+    }
     statuses.paralyze = {
       remaining: existing ? Math.max(existing.remaining, effDur) : effDur,
+      bossElapsed: 0,
       skillId: spec.skillId || existing?.skillId || 'electro_pierce',
     };
     if (!wasParalyzed && state) {
@@ -280,12 +298,19 @@ export function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
 
   if (type === 'stun') {
     const wasStunned = Boolean(existing && existing.remaining > 0);
-    if (enemy.isBoss && !wasStunned && (enemy.bossCcImmuneTimer || 0) > 0) {
+    if (enemy.isBoss && (enemy.bossCcImmuneTimer || 0) > 0) {
       return { ok: false, reason: 'boss_cc_immune' };
     }
     const effDur = enemy.isBoss ? Math.min(0.9, duration * 0.35) : duration;
+    if (enemy.isBoss && wasStunned) {
+      const elapsed = existing.bossElapsed || 0;
+      const maxMore = Math.max(0, 1.15 - elapsed);
+      existing.remaining = Math.min(Math.max(existing.remaining, effDur), maxMore);
+      return { ok: true, action: 'refresh' };
+    }
     statuses.stun = {
       remaining: existing ? Math.max(existing.remaining, effDur) : effDur,
+      bossElapsed: 0,
       skillId: spec.skillId || existing?.skillId || 'stun',
     };
     return { ok: true, action: wasStunned ? 'refresh' : 'apply' };
@@ -377,6 +402,7 @@ export function applyPercentDot(state, enemy, { sourceKey, damageType = 'fire', 
   if (!statuses.burn) {
     statuses.burn = {
       remaining: scaledDur,
+      fireRemaining: type === 'fire' ? scaledDur : 0,
       dps: 0,
       antiHealPct: type === 'fire' ? 0.75 : 0,
       isSulfur: false,
@@ -384,6 +410,9 @@ export function applyPercentDot(state, enemy, { sourceKey, damageType = 'fire', 
       tickTimer: 0,
       pctSources: {},
     };
+  } else if (type === 'fire') {
+    statuses.burn.fireRemaining = Math.max(statuses.burn.fireRemaining || 0, scaledDur);
+    statuses.burn.antiHealPct = Math.max(statuses.burn.antiHealPct || 0, 0.75);
   }
   if (!statuses.burn.pctSources || typeof statuses.burn.pctSources !== 'object') {
     statuses.burn.pctSources = {};
@@ -429,8 +458,24 @@ export function isIncapacitated(enemy) {
   return isFrozen(enemy) || isParalyzed(enemy) || isStunned(enemy);
 }
 
+function hasActiveFireBurn(b) {
+  if (!b || !(b.remaining > 0)) return false;
+  if ((b.dps || 0) > 0 && (b.fireRemaining === undefined || b.fireRemaining > 0)) return true;
+  if (b.fireRemaining !== undefined && b.fireRemaining > 0) return true;
+  const pct = b.pctSources;
+  if (pct && typeof pct === 'object') {
+    for (const src of Object.values(pct)) {
+      if (src && src.remaining > 0 && (src.damageType || 'fire') === 'fire') return true;
+    }
+  }
+  // Legacy array/plain status without pctSources (e.g. unit tests constructing { type: 'burn', power: 10, remaining: 2 })
+  if (!pct && (b.power || 0) > 0) return true;
+  return false;
+}
+
 export function isBurning(enemy) {
-  return Boolean(readStatus(enemy, 'burn'));
+  const b = readStatus(enemy, 'burn');
+  return hasActiveFireBurn(b);
 }
 
 export function isFrostbitten(enemy) {
@@ -475,7 +520,7 @@ export function getDamageTakenFactor(enemy, damageType = 'physical') {
  */
 export function getHealMultiplier(enemy) {
   const burn = readStatus(enemy, 'burn');
-  if (burn) {
+  if (burn && hasActiveFireBurn(burn)) {
     const def = getDef(enemy);
     const antiHeal = Math.max(
       burn.antiHealPct || 0,
@@ -503,10 +548,14 @@ export function updateStatuses(state, dt, damageCallback) {
     if (statuses.burn) {
       const b = statuses.burn;
       b.remaining -= dt;
+      if (b.fireRemaining !== undefined) {
+        b.fireRemaining = Math.max(0, b.fireRemaining - dt);
+      }
       b.tickTimer = (b.tickTimer || 0) + dt;
 
       // Update pctSource durations
       let maxPctRem = 0;
+      let hasFirePct = false;
       const pctSources = b.pctSources && typeof b.pctSources === 'object' ? b.pctSources : null;
       if (pctSources) {
         for (const [key, src] of Object.entries(pctSources)) {
@@ -516,7 +565,11 @@ export function updateStatuses(state, dt, damageCallback) {
           }
           src.remaining -= dt;
           if (src.remaining > maxPctRem) maxPctRem = src.remaining;
+          if (src.remaining > EPS && (src.damageType || 'fire') === 'fire') hasFirePct = true;
         }
+      }
+      if ((b.dps || 0) <= 0 && !hasFirePct && (b.fireRemaining === undefined || b.fireRemaining <= EPS)) {
+        b.antiHealPct = 0;
       }
 
       if (b.tickTimer >= STATUS_LIMITS.dotTick || b.remaining <= EPS) {
@@ -559,12 +612,17 @@ export function updateStatuses(state, dt, damageCallback) {
         }
       }
 
+      if (b.fireRemaining !== undefined && b.fireRemaining <= EPS) {
+        b.dps = 0;
+        if (!hasFirePct) b.antiHealPct = 0;
+      }
       const hasLivePct = pctSources && Object.keys(pctSources).length > 0;
       if (b.remaining <= EPS && !hasLivePct) {
         statuses.burn = null;
       } else if (hasLivePct && b.remaining <= EPS) {
         b.remaining = maxPctRem;
         b.dps = 0;
+        if (!hasFirePct) b.antiHealPct = 0;
       }
     }
 
@@ -577,6 +635,7 @@ export function updateStatuses(state, dt, damageCallback) {
     // 2. Freeze (and Ice Storm Lv.31 Glacial Shatter on expiry)
     if (statuses.freeze) {
       statuses.freeze.remaining -= dt;
+      if (enemy.isBoss) statuses.freeze.bossElapsed = (statuses.freeze.bossElapsed || 0) + dt;
       if (statuses.freeze.remaining <= EPS) {
         const shatterPct = statuses.freeze.shatterPctHp || 0;
         const skillId = statuses.freeze.skillId || 'ice_storm';
@@ -629,6 +688,9 @@ export function updateStatuses(state, dt, damageCallback) {
     for (const key of ['slow', 'paralyze', 'stun', 'vulnerable']) {
       if (statuses[key]) {
         statuses[key].remaining -= dt;
+        if (enemy.isBoss && (key === 'paralyze' || key === 'stun')) {
+          statuses[key].bossElapsed = (statuses[key].bossElapsed || 0) + dt;
+        }
         if (statuses[key].remaining <= EPS) {
           statuses[key] = null;
           if (enemy.isBoss && (key === 'paralyze' || key === 'stun')) {

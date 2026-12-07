@@ -738,12 +738,12 @@ html.is-ios-standalone .topbar {
   .top-tools { gap: 3px; }
   .top-chip { min-width: 34px; height: 32px; padding: 2px 4px; }
   .top-chip strong { font-size: 0.61rem; }
-  .top-tools .icon-btn { min-width: 30px; width: 30px; min-height: 30px; height: 30px; }
-  .lang-seg { padding: 1px; }
-  .lang-seg .seg-btn.is-active { display: none; }
-  .lang-seg .seg-btn:not(.is-active) {
-    min-width: 28px; width: 28px; min-height: 28px; height: 28px; padding: 0 2px;
-    font-size: 0.68rem; font-weight: 900; color: var(--gold-hi);
+  .top-tools .icon-btn { min-width: 36px; width: 36px; min-height: 36px; height: 36px; }
+  .top-tools .icon-btn::after { content: ""; position: absolute; inset: -5px; }
+  .lang-seg { padding: 1.5px; }
+  .lang-seg .seg-btn {
+    min-width: 26px; min-height: 30px; height: 30px; padding: 0 4px;
+    font-size: 0.68rem; font-weight: 900;
   }
 }
 @media (max-width: 375px) {
@@ -1728,11 +1728,11 @@ html.is-ios-standalone .topbar {
 }
 .m-mob-pill {
   flex: 0 1 auto;
-  padding: 0.5px 3.5px;
+  padding: 1px 4px;
   border-radius: 4px;
-  font-size: 0.53rem;
+  font-size: 0.64rem;
   font-weight: 900;
-  line-height: 1.32;
+  line-height: 1.28;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2109,10 +2109,11 @@ html.is-ios-standalone .topbar {
   display: flex; flex-direction: column; align-items: center; gap: 4px;
 }
 .m-crate-stage-head > button {
-  position: absolute; top: 0; right: 0; z-index: 3;
-  min-width: 30px; width: 30px; min-height: 30px; height: 30px; padding: 0;
-  border-radius: 7px 2px 7px 2px; font-size: 0.92rem; line-height: 1;
+  position: absolute; top: -2px; right: -2px; z-index: 3;
+  min-width: 38px; width: 38px; min-height: 38px; height: 38px; padding: 0;
+  border-radius: 8px 2px 8px 2px; font-size: 0.96rem; line-height: 1;
 }
+.m-crate-stage-head > button::after { content: ""; position: absolute; inset: -4px; }
 .m-crate-burst-title {
   font-size: 1.02rem; font-weight: 900; color: #fff8de; letter-spacing: 0.03em;
   text-shadow: 0 0 18px color-mix(in srgb, var(--crate-glow) 72%, #fff), 0 2px 6px rgba(0, 0, 0, 0.85);
@@ -2307,7 +2308,7 @@ html.is-ios-standalone .topbar {
 .m-skill-up-btn { min-height: 38px; padding: 4px 5px; gap: 1.5px; }
 .m-skill-up-btn .m-btn-main { font-size: 0.7rem; }
 .m-skill-up-btn .m-btn-cost { padding: 1px 5px; gap: 5px; font-size: 0.62rem; }
-.m-ms-toggle-btn { flex: 0 0 28px; width: 28px; min-width: 28px; min-height: 38px; padding: 0; font-size: 0.76rem; }
+.m-ms-toggle-btn { flex: 0 0 38px; width: 38px; min-width: 38px; min-height: 42px; padding: 0; font-size: 0.8rem; }
 
 /* --- Bastion Tab: v2 Architectural 3D Cutaway Wall Hero & 2-Col Defense Matrix --- */
 .m-bastion-hero { gap: 9px; }
@@ -3291,10 +3292,10 @@ html.is-ios-standalone .topbar {
   align-items: center;
   justify-content: center;
   gap: 0;
-  width: 40px;
-  height: 40px;
-  min-width: 40px;
-  min-height: 40px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 1px 1px 3px;
   border-radius: 9px 3px 9px 3px;
   background: linear-gradient(180deg, rgba(16, 26, 48, 0.9) 0%, rgba(6, 11, 22, 0.94) 100%);
@@ -3365,22 +3366,22 @@ html.is-ios-standalone .topbar {
 .sk-empty-plus { font-size: 0.9rem; line-height: 1; color: rgba(56, 242, 255, 0.56); font-weight: 900; }
 .sk-slot-icon { position: relative; z-index: 1; display: grid; place-items: center; }
 .sk-slot-sub {
-  position: relative; z-index: 2; font-size: 0.48rem; font-weight: 900; line-height: 1.32;
+  position: relative; z-index: 2; font-size: 0.64rem; font-weight: 900; line-height: 1.2;
   color: #eef6ff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
   font-variant-numeric: tabular-nums;
 }
 .sk-elem-badge {
-  position: absolute; top: 1px; right: 1px; z-index: 4; padding: 0 2.5px; border-radius: 3px;
-  font-size: 0.45rem; font-weight: 900; line-height: 1.25;
-  background: rgba(4, 8, 16, 0.94); border: 1px solid currentColor;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+  position: absolute; top: 1px; right: 1px; z-index: 4; padding: 0.5px 3px; border-radius: 3px;
+  font-size: 0.6rem; font-weight: 900; line-height: 1.15;
+  background: rgba(4, 8, 16, 0.95); border: 1px solid currentColor;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
 }
 .sk-rank-badge {
-  position: absolute; top: 1px; left: 1px; z-index: 4; padding: 0 2.5px; border-radius: 3px;
-  font-size: 0.45rem; font-weight: 900; line-height: 1.25;
-  background: rgba(4, 8, 16, 0.94);
-  border: 1px solid rgba(255, 179, 71, 0.76); color: var(--gold-hi);
+  position: absolute; top: 1px; left: 1px; z-index: 4; padding: 0.5px 3px; border-radius: 3px;
+  font-size: 0.6rem; font-weight: 900; line-height: 1.15;
+  background: rgba(4, 8, 16, 0.95);
+  border: 1px solid rgba(255, 179, 71, 0.8); color: var(--gold-hi);
 }
 .sk-reload-track { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(0, 0, 0, 0.68); overflow: hidden; }
 .sk-reload-fill {
@@ -3690,22 +3691,27 @@ html.is-ios-standalone .topbar {
   background: rgba(4, 8, 16, 0.62); color: #fff8de; flex-shrink: 0;
 }
 
-/* Sibling Info Toggle Button inside .ff-draft-item (zero nested <button>) */
+/* Sibling Info Toggle Button inside .ff-draft-item (zero nested <button>, >=44x44px touch hit zone!) */
 .ff-choice-info-btn {
   position: absolute;
-  top: 25px;
-  right: 4px;
+  top: 23px;
+  right: 3px;
   z-index: 6;
-  min-width: 22px;
-  width: 22px;
-  min-height: 22px;
-  height: 22px;
+  min-width: 30px;
+  width: 30px;
+  min-height: 30px;
+  height: 30px;
   padding: 0;
   border-radius: 999px;
-  background: rgba(5, 11, 24, 0.92);
-  border: 1px solid rgba(56, 242, 255, 0.54);
+  background: rgba(5, 11, 24, 0.94);
+  border: 1.5px solid rgba(56, 242, 255, 0.68);
   color: var(--cyan);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.72);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+}
+.ff-choice-info-btn::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
 }
 .ff-choice-info-btn:hover {
   border-color: #ffffff;

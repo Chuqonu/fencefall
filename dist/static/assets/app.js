@@ -183,12 +183,20 @@ function applyAccountEntitlements(profile, code) {
     if (isVipCode(norm)) {
       profile.unlimitedDiamonds = true;
       profile.currencies.diamonds = UNLIMITED_DIAMONDS;
-    } else if (profile.unlimitedDiamonds !== true) {
+    } else {
+      const wasUnlimited = profile.unlimitedDiamonds === true;
       profile.unlimitedDiamonds = false;
+      if (wasUnlimited && profile.currencies.diamonds >= UNLIMITED_DIAMONDS) {
+        profile.currencies.diamonds = 0;
+      }
     }
   } else {
+    const wasUnlimited = profile.unlimitedDiamonds === true;
     delete profile.accountCode;
     profile.unlimitedDiamonds = false;
+    if (wasUnlimited && profile.currencies.diamonds >= UNLIMITED_DIAMONDS) {
+      profile.currencies.diamonds = 0;
+    }
   }
   return profile;
 }
@@ -3530,22 +3538,23 @@ const __ff_m2 = __ff_load("src/data/expeditions.js");
 const __ff_m3 = __ff_load("src/data/skills.js");
 const __ff_m4 = __ff_load("src/engine.js");
 const __ff_m5 = __ff_load("src/systems/combat.js");
-const __ff_m6 = __ff_load("src/systems/drafts.js");
-const __ff_m7 = __ff_load("src/systems/progression.js");
-const __ff_m8 = __ff_load("src/storage.js");
-const __ff_m9 = __ff_load("src/i18n.js");
-const __ff_m10 = __ff_load("src/systems/waves.js");
-const __ff_m11 = __ff_load("src/ui/shell.js");
-const __ff_m12 = __ff_load("src/ui/build-panel.js");
-const __ff_m13 = __ff_load("src/ui/meta-panel.js");
-const __ff_m14 = __ff_load("src/ui/icons.js");
-const __ff_m15 = __ff_load("src/audio.js");
-const __ff_m16 = __ff_load("src/render/renderer.js");
-const __ff_m17 = __ff_load("src/render/gl/index.js");
-const __ff_m18 = __ff_load("src/account.js");
-const __ff_m19 = __ff_load("src/cloud-sync.js");
-const __ff_m20 = __ff_load("src/motion.js");
-const __ff_m21 = __ff_load("src/feedback-table.js");
+const __ff_m6 = __ff_load("src/systems/hero.js");
+const __ff_m7 = __ff_load("src/systems/drafts.js");
+const __ff_m8 = __ff_load("src/systems/progression.js");
+const __ff_m9 = __ff_load("src/storage.js");
+const __ff_m10 = __ff_load("src/i18n.js");
+const __ff_m11 = __ff_load("src/systems/waves.js");
+const __ff_m12 = __ff_load("src/ui/shell.js");
+const __ff_m13 = __ff_load("src/ui/build-panel.js");
+const __ff_m14 = __ff_load("src/ui/meta-panel.js");
+const __ff_m15 = __ff_load("src/ui/icons.js");
+const __ff_m16 = __ff_load("src/audio.js");
+const __ff_m17 = __ff_load("src/render/renderer.js");
+const __ff_m18 = __ff_load("src/render/gl/index.js");
+const __ff_m19 = __ff_load("src/account.js");
+const __ff_m20 = __ff_load("src/cloud-sync.js");
+const __ff_m21 = __ff_load("src/motion.js");
+const __ff_m22 = __ff_load("src/feedback-table.js");
 const ARENA = __ff_m0["ARENA"];
 const DIFFICULTIES = __ff_m0["DIFFICULTIES"];
 const GEAR_SLOTS = __ff_m0["GEAR_SLOTS"];
@@ -3562,24 +3571,26 @@ const stageNumber = __ff_m2["stageNumber"];
 const SKILLS = __ff_m3["SKILLS"];
 const engine = __ff_m4;
 const combat = __ff_m5;
-const drafts = __ff_m6;
-const progression = __ff_m7;
-const storage = __ff_m8;
-const i18n = __ff_m9;
-const waves = __ff_m10;
-const shellMod = __ff_m11;
-const build = __ff_m12;
-const meta = __ff_m13;
-const catalogIcon = __ff_m14["catalogIcon"];
-const audioMod = __ff_m15;
-const rendererMod = __ff_m16;
-const createWebGL2BattleRenderer = __ff_m17["createWebGL2BattleRenderer"];
-const account = __ff_m18;
-const cloudSync = __ff_m19;
-const flyIconToTarget = __ff_m20["flyIconToTarget"];
-const readCssPalette = __ff_m20["readCssPalette"];
-const triggerHaptic = __ff_m20["triggerHaptic"];
-const getFeedback = __ff_m21["getFeedback"];
+const hero = __ff_m6;
+const drafts = __ff_m7;
+const progression = __ff_m8;
+const storage = __ff_m9;
+const i18n = __ff_m10;
+const waves = __ff_m11;
+const shellMod = __ff_m12;
+const build = __ff_m13;
+const meta = __ff_m14;
+const catalogIcon = __ff_m15["catalogIcon"];
+const audioMod = __ff_m16;
+const rendererMod = __ff_m17;
+const createWebGL2BattleRenderer = __ff_m18["createWebGL2BattleRenderer"];
+const account = __ff_m19;
+const cloudSync = __ff_m20;
+const flyIconToTarget = __ff_m21["flyIconToTarget"];
+const readCssPalette = __ff_m21["readCssPalette"];
+const triggerHaptic = __ff_m21["triggerHaptic"];
+const getFeedback = __ff_m22["getFeedback"];
+
 
 
 
@@ -4017,18 +4028,29 @@ function patchGunnerInspectorLive(container, state, api) {
 
   const gun = state.gun || {};
   const metaStats = state.metaStats || {};
-  const curMag = Math.max(0, Math.floor(Number(gun.mag ?? 30)));
-  const maxMag = Math.max(1, Math.floor(Number(gun.maxMag ?? 30)));
-  const nextMag = `${tr(`elem.${gun.element || 'physical'}`)} · ${curMag}/${maxMag}`;
+  const liveGun = typeof hero.getGunStats === 'function' ? hero.getGunStats(state) : null;
+  const curMag = Math.max(0, Math.floor(Number(gun.mag ?? liveGun?.maxMag ?? 30)));
+  const maxMag = Math.max(1, Math.floor(Number(gun.maxMag ?? liveGun?.maxMag ?? 30)));
+  const elem = liveGun?.element || gun.element || 'physical';
+  const nextMag = `${tr(`elem.${elem}`)} · ${curMag}/${maxMag}`;
   if (cached.magPill && cached.magPill.textContent !== nextMag) cached.magPill.textContent = nextMag;
 
-  const nextAtk = i18n.formatNum(metaStats.baseAtk || 60, lang);
+  const baseAtk = liveGun ? liveGun.baseAtk : (metaStats.baseAtk || 60);
+  const elemPct = Number(metaStats.elemDmg?.[elem]) || 0;
+  const metaDmgBonus = Math.max(0.2, 1 + (Number(metaStats.gunDmgPct) || 0) + elemPct);
+  const liveAtkVal = liveGun
+    ? Math.round(baseAtk * (liveGun.metaMult || 1) * metaDmgBonus * (liveGun.inRunTotalMult || 1))
+    : baseAtk;
+  const nextAtk = i18n.formatNum(liveAtkVal, lang);
   if (cached.statAtk && cached.statAtk.textContent !== nextAtk) cached.statAtk.textContent = nextAtk;
 
-  const nextCritRate = `${Math.round((metaStats.critChance || 0.05) * 100)}%`;
+  const aimCritBonus = state.manualAim?.active ? 0.15 : 0;
+  const liveCritChance = Math.min(1, (liveGun ? liveGun.critChance : (metaStats.critChance || 0.05)) + aimCritBonus);
+  const nextCritRate = `${Math.round(liveCritChance * 100)}%`;
   if (cached.statCritRate && cached.statCritRate.textContent !== nextCritRate) cached.statCritRate.textContent = nextCritRate;
 
-  const nextCritDmg = `${Math.round((metaStats.critDamage || 1.5) * 100)}%`;
+  const liveCritDmg = liveGun ? liveGun.critDamage : (metaStats.critDamage || 1.5);
+  const nextCritDmg = `${Math.round(liveCritDmg * 100)}%`;
   if (cached.statCritDmg && cached.statCritDmg.textContent !== nextCritDmg) cached.statCritDmg.textContent = nextCritDmg;
 
   const nextKills = i18n.formatNum(state.kills || 0, lang);
@@ -4408,6 +4430,7 @@ async function createController(options = {}) {
         return {ok: true, paused: run.paused === true};
       }
       run.paused = false;
+      run.userPaused = false;
       ui.screen = 'battle';
       saveRun();
       return {ok: true, paused: false};
@@ -4418,6 +4441,7 @@ async function createController(options = {}) {
       if (isTerminalPhase(run.phase)) return {ok: false, reason: 'bad-phase'};
       if (typeof engine.togglePause === 'function') engine.togglePause(run);
       else run.paused = run.paused !== true;
+      run.userPaused = run.paused === true;
       saveRun();
       return {ok: true, paused: run.paused};
     }
@@ -4648,7 +4672,8 @@ async function createController(options = {}) {
     if (action === 'toggleGemLock') return runMeta(progression.toggleGemLock, payload.gemId || payload.id);
     if (action === 'synthesizeGems') return runMeta(progression.synthesizeGems, payload);
     if (action === 'autoSynthesizeGems') return runMeta(progression.autoSynthesizeAllGems);
-    if (action === 'washGem') return runMeta(progression.washGem, payload.gemId || payload.id);
+    if (action === 'washGem') return runMeta(progression.washGem, payload.gemId || payload.id, payload);
+    if (action === 'resolveGemWash') return runMeta(progression.resolveGemWash, payload.gemId || payload.id, payload.accept !== false);
     if (action === 'openSupplyCrate') {
       return runMeta(progression.openSupplyCrate, payload.tier || 'ordinary', payload.count || 1, payload);
     }
@@ -5157,7 +5182,7 @@ async function createController(options = {}) {
         const loaded = loadProfile();
         if (loaded) profile = loaded;
       }
-      if (activeCode) account.applyAccountEntitlements(profile, activeCode);
+      account.applyAccountEntitlements(profile, activeCode);
       if (profile && typeof profile === 'object') {
         if (!profile.settings || typeof profile.settings !== 'object') profile.settings = {};
         profile.settings.renderer = rendererModeOf(profile);
@@ -5553,6 +5578,16 @@ async function mount() {
     node.style.display = 'block';
     node.style.pointerEvents = 'none';
     node.style.zIndex = '1';
+    if (typeof node.addEventListener === 'function') {
+      node.addEventListener('webglcontextlost', (ev) => {
+        ev?.preventDefault?.();
+      }, false);
+      node.addEventListener('webglcontextrestored', () => {
+        if (api.getProfile()?.settings?.renderer !== 'canvas2d') {
+          activateWebGL2();
+        }
+      }, false);
+    }
     if (hudCanvas && hudCanvas.parentElement === fieldFrame) {
       fieldFrame.insertBefore(node, hudCanvas);
     } else {
@@ -5873,10 +5908,15 @@ async function mount() {
   };
 
   const fallbackFromWebGL2 = (reason, state, uiState) => {
-    try { glRenderer?.dispose?.(); } catch { /* ignore */ }
-    glRenderer = null;
-    resetGlCanvas();
-    activateCanvas2D(reason);
+    if (reason === 'webgl2_context_lost') {
+      // BUG-13 fix: keep glCanvas mounted so transient mobile webglcontextrestored can auto-recover 3D!
+      activateCanvas2D(reason);
+    } else {
+      try { glRenderer?.dispose?.(); } catch { /* ignore */ }
+      glRenderer = null;
+      resetGlCanvas();
+      activateCanvas2D(reason);
+    }
     lastDrawnScreen = 'battle';
     try { activeRenderer?.resize?.(); } catch (e) { console.error(e); }
     renderWithRenderer(activeRenderer, state, uiState);
@@ -5918,6 +5958,9 @@ async function mount() {
         }
         try {
           renderWithRenderer(activeRenderer, state, uiState);
+          if (canvas && hudCanvas?.__ffCameraTransform) {
+            canvas.__ffCameraTransform = hudCanvas.__ffCameraTransform;
+          }
         } catch (error) {
           console.error('[fencefall] webgl2 render failed, falling back to canvas2d', error);
           fallbackFromWebGL2('webgl2_runtime_error', state, uiState);
@@ -5942,7 +5985,7 @@ async function mount() {
 
   const inspectorLiveKeyOf = (state) => {
     const gun = state?.gun || {};
-    return `${Math.floor(Number(gun.mag ?? 0))}|${Math.floor(Number(gun.maxMag ?? 30))}|${Number(gun.reloadTimer) > 0 ? 1 : 0}|${Math.floor(Number(state?.kills ?? 0))}`;
+    return `${Math.floor(Number(gun.mag ?? 0))}|${Math.floor(Number(gun.maxMag ?? 30))}|${Number(gun.reloadTimer) > 0 ? 1 : 0}|${Math.floor(Number(state?.kills ?? 0))}|${state?.manualAim?.active ? 1 : 0}`;
   };
 
   refresh = ({force = false, now = performance.now()} = {}) => {
@@ -12411,20 +12454,48 @@ function computeStars(state) {
   return 1;
 }
 
+function compactInPlace(arr, pred) {
+  let write = 0;
+  const len = arr.length;
+  for (let read = 0; read < len; read += 1) {
+    const item = arr[read];
+    if (pred(item)) {
+      if (write !== read) arr[write] = item;
+      write += 1;
+    }
+  }
+  if (write !== len) arr.length = write;
+}
+
 function cleanup(state) {
   if (!Array.isArray(state.enemies)) state.enemies = [];
   if (!Array.isArray(state.projectiles)) state.projectiles = [];
   if (!Array.isArray(state.hazards)) state.hazards = [];
   if (!Array.isArray(state.effects)) state.effects = [];
 
-  for (const enemy of [...state.enemies]) {
-    if (!enemy || enemy.dead || !(typeof enemy.hp === 'number') || enemy.hp > 0) continue;
-    killEnemy(state, enemy, null);
+  // Only allocate a snapshot when an unkilled <=0 HP enemy actually exists this tick
+  let hasUnprocessedDeath = false;
+  for (let i = 0; i < state.enemies.length; i += 1) {
+    const e = state.enemies[i];
+    if (e && !e.dead && typeof e.hp === 'number' && e.hp <= 0) {
+      hasUnprocessedDeath = true;
+      break;
+    }
   }
-  state.enemies = state.enemies.filter((e) => e && e.dead !== true && typeof e.hp === 'number' && e.hp > 0);
-  state.projectiles = state.projectiles.filter((p) => p && !(typeof p.life === 'number' && p.life <= 0));
-  state.hazards = state.hazards.filter((h) => h && !(typeof h.timer === 'number' && h.timer <= 0));
-  state.effects = state.effects.filter((fx) => fx && !(typeof fx.timer === 'number' && fx.timer <= 0));
+  if (hasUnprocessedDeath) {
+    const snapshot = [...state.enemies];
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const enemy = snapshot[i];
+      if (!enemy || enemy.dead || !(typeof enemy.hp === 'number') || enemy.hp > 0) continue;
+      killEnemy(state, enemy, null);
+    }
+  }
+
+  // Zero-GC in-place compaction (eliminates 4 array allocations every 1/60s tick)
+  compactInPlace(state.enemies, (e) => e && e.dead !== true && typeof e.hp === 'number' && e.hp > 0);
+  compactInPlace(state.projectiles, (p) => p && !(typeof p.life === 'number' && p.life <= 0));
+  compactInPlace(state.hazards, (h) => h && !(typeof h.timer === 'number' && h.timer <= 0));
+  compactInPlace(state.effects, (fx) => fx && !(typeof fx.timer === 'number' && fx.timer <= 0));
 }
 
 function applyFinalWaveClearHeal(state) {
@@ -26029,7 +26100,20 @@ function getEnemyStatusValue(enemy, key) {
   if (typeof entry === 'number') return entry > 0 ? entry : 0;
   if (entry && typeof entry === 'object') {
     const rem = entry.remaining ?? entry.timer ?? entry.duration ?? entry.stacks ?? 0;
-    return Number.isFinite(rem) && rem > 0 ? rem : 0;
+    if (!(Number.isFinite(rem) && rem > 0)) return 0;
+    if (key === 'burn') {
+      // Non-fire True %HP DoTs (Wind/Electric/Energy) share statuses.burn.pctSources
+      // and must NOT render orange fire flames unless a real fire burn source is active.
+      if (entry.pctSources && typeof entry.pctSources === 'object') {
+        const hasDpsFire = (entry.dps || 0) > 0 && (entry.fireRemaining === undefined || entry.fireRemaining > 0);
+        if (hasDpsFire || (entry.fireRemaining !== undefined && entry.fireRemaining > 0)) return rem;
+        for (const src of Object.values(entry.pctSources)) {
+          if (src && src.remaining > 0 && (src.damageType || 'fire') === 'fire') return rem;
+        }
+        return 0;
+      }
+    }
+    return rem;
   }
   return entry === true ? 1 : 0;
 }
@@ -32008,6 +32092,7 @@ uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform vec3 uCamForward;
 uniform float uTime;
+uniform float uAlphaCutoff;
 
 uniform vec3 uSkyHorizon;
 uniform vec3 uFogColor;
@@ -32031,7 +32116,8 @@ out vec4 fragColor;
 void main() {
   vec4 albedoSample = texture(uAlbedoTex, vUv);
   float alpha = albedoSample.a * vAura.z;
-  if (alpha < 0.14) discard;
+  float cutoff = uAlphaCutoff > 0.01 ? uAlphaCutoff : 0.44;
+  if (alpha < cutoff) discard;
 
   vec3 albedo = pow(max(albedoSample.rgb, vec3(0.001)), vec3(2.2));
   vec3 nLocal = texture(uNormalTex, vUv).xyz * 2.0 - 1.0;
@@ -32205,10 +32291,18 @@ function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     0, 0,  1, 0,  1, 1,
     0, 0,  1, 1,  0, 1,
   ]);
+  // Ring-allocated streaming VBO (2048 instance capacity) prevents mobile TBDR pipeline sync stalls
+  // caused by repeatedly overwriting byte offset 0 on consecutive drawArraysInstanced batches!
+  const RING_INSTANCE_CAPACITY = MAX_ACTORS * 8;
+  const strideBytes = ACTOR_INSTANCE_FLOATS * 4;
+  const ringBufferByteSize = RING_INSTANCE_CAPACITY * strideBytes;
   const actorVao = gl.createVertexArray();
   const actorQuadVbo = createBuffer(gl, actorQuad, gl.ARRAY_BUFFER, gl.STATIC_DRAW);
   const actorInstData = new Float32Array(MAX_ACTORS * ACTOR_INSTANCE_FLOATS);
-  const actorInstVbo = createBuffer(gl, actorInstData, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+  const actorInstVbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, actorInstVbo);
+  gl.bufferData(gl.ARRAY_BUFFER, ringBufferByteSize, gl.STREAM_DRAW);
+  let ringInstanceCursor = 0;
 
   gl.bindVertexArray(actorVao);
   gl.bindBuffer(gl.ARRAY_BUFFER, actorQuadVbo);
@@ -32216,7 +32310,6 @@ function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
   gl.bindBuffer(gl.ARRAY_BUFFER, actorInstVbo);
-  const strideBytes = ACTOR_INSTANCE_FLOATS * 4;
   for (let loc = 1; loc <= 5; loc += 1) {
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, strideBytes, (loc - 1) * 16);
@@ -32259,6 +32352,7 @@ function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     gl.uniform1i(actorProg.uniform('uAlbedoTex'), 0);
     gl.uniform1i(actorProg.uniform('uNormalTex'), 1);
     gl.uniform1i(actorProg.uniform('uEmissiveTex'), 2);
+    gl.uniform1f(actorProg.uniform('uAlphaCutoff'), 0.42);
   }
 
   function drawInstancedBatch(sprite, count) {
@@ -32271,7 +32365,17 @@ function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     gl.bindTexture(gl.TEXTURE_2D, sprite.emissiveTex);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, actorInstVbo);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, actorInstData.subarray(0, count * ACTOR_INSTANCE_FLOATS));
+    if (ringInstanceCursor + count > RING_INSTANCE_CAPACITY) {
+      // Orphan streaming buffer cleanly once when ring wraps around (zero driver sync stall!)
+      gl.bufferData(gl.ARRAY_BUFFER, ringBufferByteSize, gl.STREAM_DRAW);
+      ringInstanceCursor = 0;
+    }
+    const baseByteOffset = ringInstanceCursor * strideBytes;
+    gl.bufferSubData(gl.ARRAY_BUFFER, baseByteOffset, actorInstData.subarray(0, count * ACTOR_INSTANCE_FLOATS));
+    for (let loc = 1; loc <= 5; loc += 1) {
+      gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, strideBytes, baseByteOffset + (loc - 1) * 16);
+    }
+    ringInstanceCursor += count;
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
     return 1;
   }
@@ -32340,6 +32444,7 @@ function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     gl.disable(gl.CULL_FACE);
 
     bindCommonActorUniforms(cam, time, lighting, lightPack);
+    gl.uniform1f(actorProg.uniform('uAlphaCutoff'), depthWrite ? 0.46 : 0.12);
     gl.bindVertexArray(actorVao);
 
     let draws = 0;
@@ -32693,15 +32798,18 @@ function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
         squashY = 1.0 - recoil * (sq * 0.85);
       }
 
-      // 1. Add contact shadow instance (1 single GPU draw call for all 250+ shadows!)
+      // 1. Add contact shadow instance (projected directly onto street Y=0.35 with directional offset for flying units!)
       if (!e.burrowed && shadowCount < MAX_ACTORS) {
         const so = shadowCount * SHADOW_INSTANCE_FLOATS;
-        const shRadX = Math.max(10, sz.width * 0.56) * squashX;
-        const shRadZ = Math.max(14, sz.width * 0.92);
-        const airDim = air ? 0.52 : 1.0;
-        shadowInstData[so] = SCRATCH_GND[0];
+        const airScale = air ? 0.82 : 1.0;
+        const shRadX = Math.max(10, sz.width * 0.56) * squashX * airScale;
+        const shRadZ = Math.max(14, sz.width * 0.92) * airScale;
+        const airDim = air ? 0.56 : 1.0;
+        const airOffX = air ? wz * 0.22 : 0;
+        const airOffZ = air ? wz * 0.15 : 0;
+        shadowInstData[so] = SCRATCH_GND[0] + airOffX;
         shadowInstData[so + 1] = 0.35;
-        shadowInstData[so + 2] = SCRATCH_GND[2] + knockZ * 0.6;
+        shadowInstData[so + 2] = SCRATCH_GND[2] + knockZ * 0.6 + airOffZ;
         shadowInstData[so + 3] = shRadX * (isBoss ? 1.25 : 1.0);
         shadowInstData[so + 4] = shRadZ * (isBoss ? 1.25 : 1.0);
         shadowInstData[so + 5] = 0.68 * airDim * (1 - m.fog * 0.55);
@@ -32886,6 +32994,9 @@ function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
       const hx = heroAnchorOut[0] - Math.cos(aimAngle) * recoilKickWorld * 0.4;
       const hy = heroAnchorOut[1] + 0.5;
       const hz = heroAnchorOut[2] + recoilKickWorld * 0.5;
+      // Continuous sub-bucket micro-rotation eliminates any barrel-to-laser quantization gap!
+      const snapped = Number.isFinite(heroSprite.snappedAimAngle) ? heroSprite.snappedAimAngle : aimAngle;
+      const subRot = clamp(-(aimAngle - snapped), -0.09, 0.09);
       pushActorInstance(
         0, hx, hy, hz,
         heroSprite.logicalW * heroGeom.heroScale * heroGeom.pxToWorld,
@@ -32893,7 +33004,7 @@ function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
         heroSprite.footU, heroSprite.footV, 0.0,
         0.0, 0, 0, 0,
         0, 0.0, 1.0, 0,
-        0.0, 0.0, 1.0, 1.0
+        Math.abs(subRot) > 0.0005 ? 2.0 : 0.0, subRot, 1.0, 1.0
       );
       draws += drawInstancedBatch(heroSprite, 1);
       lastActorCount += 1 + turretEntries.length;
@@ -33628,12 +33739,22 @@ function createRenderTarget(gl, width, height, opts = {}) {
   const filter = opts.filter ?? gl.LINEAR;
   const wrap = opts.wrap ?? gl.CLAMP_TO_EDGE;
 
+  const wantAlpha = Boolean(opts.needAlpha);
   let curW = clampNum(Math.round(width || 1), 1, maxDim);
   let curH = clampNum(Math.round(height || 1), 1, maxDim);
   let useHalfFloat = Boolean(wantHdr && caps?.hdrSupported);
-  let internalFormat = useHalfFloat ? gl.RGBA16F : gl.RGBA8;
-  let format = gl.RGBA;
-  let type = useHalfFloat ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+  // Prefer 32-bit packed HDR R11F_G11F_B10F (4 bytes/px vs 8 bytes/px RGBA16F) to cut mobile TBDR FBO bandwidth by 50%
+  const canPackedHdr = Boolean(
+    useHalfFloat
+    && !wantAlpha
+    && gl.R11F_G11F_B10F
+    && gl.UNSIGNED_INT_10F_11F_11F_REV
+  );
+  let internalFormat = canPackedHdr ? gl.R11F_G11F_B10F : (useHalfFloat ? gl.RGBA16F : gl.RGBA8);
+  let format = canPackedHdr ? gl.RGB : gl.RGBA;
+  let type = canPackedHdr
+    ? gl.UNSIGNED_INT_10F_11F_11F_REV
+    : (useHalfFloat ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE);
 
   const fbo = gl.createFramebuffer();
   const texture = gl.createTexture();
@@ -33682,10 +33803,20 @@ function createRenderTarget(gl, width, height, opts = {}) {
 
     let status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
 
-    // Safety fallback: if RGBA16F fails completeness at runtime, cleanly downgrade to RGBA8.
+    // Stepwise HDR fallback: R11F_G11F_B10F -> RGBA16F -> RGBA8
+    if (status !== gl.FRAMEBUFFER_COMPLETE && useHalfFloat && internalFormat === gl.R11F_G11F_B10F) {
+      internalFormat = gl.RGBA16F;
+      format = gl.RGBA;
+      type = gl.HALF_FLOAT;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, w, h, 0, format, type, null);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    }
     if (status !== gl.FRAMEBUFFER_COMPLETE && useHalfFloat) {
       useHalfFloat = false;
       internalFormat = gl.RGBA8;
+      format = gl.RGBA;
       type = gl.UNSIGNED_BYTE;
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, w, h, 0, format, type, null);
@@ -33733,6 +33864,20 @@ function createRenderTarget(gl, width, height, opts = {}) {
       if (disposed || !glOverride) return;
       glOverride.bindFramebuffer(glOverride.FRAMEBUFFER, fbo);
       glOverride.viewport(0, 0, target.width, target.height);
+    },
+    invalidateDepth(glOverride = gl) {
+      if (disposed || !glOverride || (!depthBuffer && !depthTex)) return;
+      if (typeof glOverride.invalidateFramebuffer === 'function') {
+        glOverride.bindFramebuffer(glOverride.FRAMEBUFFER, fbo);
+        glOverride.invalidateFramebuffer(glOverride.FRAMEBUFFER, [glOverride.DEPTH_ATTACHMENT]);
+      }
+    },
+    invalidateColor(glOverride = gl) {
+      if (disposed || !glOverride) return;
+      if (typeof glOverride.invalidateFramebuffer === 'function') {
+        glOverride.bindFramebuffer(glOverride.FRAMEBUFFER, fbo);
+        glOverride.invalidateFramebuffer(glOverride.FRAMEBUFFER, [glOverride.COLOR_ATTACHMENT0]);
+      }
     },
     resize(newW, newH) {
       if (disposed) return false;
@@ -36423,13 +36568,20 @@ function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     const cam = buildBattleCamera3D(CAMERA_3D, aspect, reduced ? 0 : camX, reduced ? 0 : camY, reduced ? 0 : pitchRecoil);
 
     // Apply mathematically exact optical focal-length zoom for Overdrive (+5%) & Boss Intro (+6..7%)
-    if (cameraZoom > 0.0005 && cam?.proj && cam?.view && cam?.viewProj) {
-      const zScale = 1 + cameraZoom;
-      cam.proj[0] *= zScale;
-      cam.proj[5] *= zScale;
+    const activeZoomScale = (!reduced && cameraZoom > 0.0005) ? (1 + cameraZoom) : 1;
+    if (activeZoomScale > 1.0005 && cam?.proj && cam?.view && cam?.viewProj) {
+      cam.proj[0] *= activeZoomScale;
+      cam.proj[5] *= activeZoomScale;
       mat4Multiply(cam.viewProj, cam.proj, cam.view);
       if (cam.invViewProj) mat4Invert(cam.invViewProj, cam.viewProj);
     }
+    const camTf = {
+      zoomScale: activeZoomScale,
+      shakeX: reduced ? 0 : camX,
+      shakeY: reduced ? 0 : camY,
+    };
+    if (canvas) canvas.__ffCameraTransform = camTf;
+    if (hudCanvas) hudCanvas.__ffCameraTransform = camTf;
     lastCam = cam;
 
     // Precompute exact Hero 3D anchor & barrel muzzle so dynamic lights, bullets & laser sync 100%
@@ -37704,19 +37856,9 @@ void main() {
   vec2 centered = vUv - vec2(0.5);
   float dist2 = dot(centered, centered);
 
-  // 1. Dynamic radial Chromatic Aberration (subtle optical lens dispersion + hit/explosion burst)
-  vec3 sceneCol;
-  if (uChromaticAberration > 0.00005) {
-    vec2 caShift = centered * (uChromaticAberration * (0.45 + 1.65 * dist2));
-    float r = texture(uScene, clamp(vUv + caShift, vec2(0.0005), vec2(0.9995))).r;
-    float g = texture(uScene, vUv).g;
-    float b = texture(uScene, clamp(vUv - caShift, vec2(0.0005), vec2(0.9995))).b;
-    sceneCol = vec3(r, g, b);
-  } else {
-    sceneCol = texture(uScene, vUv).rgb;
-  }
-
-  // 1b. GTA 6 / CAS-inspired Perceptual Micro-Contrast Sharpening (zero neon ringing halos!)
+  // 1. Sample unshifted center texel first so CAS micro-contrast sharpening never amplifies CA color fringes (BUG-12 fix)
+  vec3 centerRaw = texture(uScene, vUv).rgb;
+  float microScale = 1.0;
   if (uSharpness > 0.005) {
     vec2 ts = uSceneTexelSize;
     vec3 nC = texture(uScene, clamp(vUv + vec2(0.0,  ts.y), vec2(0.0005), vec2(0.9995))).rgb;
@@ -37724,7 +37866,7 @@ void main() {
     vec3 eC = texture(uScene, clamp(vUv + vec2( ts.x, 0.0), vec2(0.0005), vec2(0.9995))).rgb;
     vec3 wC = texture(uScene, clamp(vUv + vec2(-ts.x, 0.0), vec2(0.0005), vec2(0.9995))).rgb;
 
-    vec3 cT = reinhardCompress(max(sceneCol, vec3(0.0)));
+    vec3 cT = reinhardCompress(max(centerRaw, vec3(0.0)));
     vec3 nT = reinhardCompress(max(nC, vec3(0.0)));
     vec3 sT = reinhardCompress(max(sC, vec3(0.0)));
     vec3 eT = reinhardCompress(max(eC, vec3(0.0)));
@@ -37732,15 +37874,24 @@ void main() {
 
     vec3 mn = min(cT, min(min(nT, sT), min(eT, wT)));
     vec3 mx = max(cT, max(max(nT, sT), max(eT, wT)));
-    // Contrast-adaptive envelope: accentuates asphalt grain, armor bevels & decals while damping extreme neon steps
     vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0));
     const vec3 lumaW = vec3(0.2126, 0.7152, 0.0722);
     float cenL = dot(cT, lumaW);
     float avgL = dot((nT + sT + eT + wT) * 0.25, lumaW);
     float gain = 1.20 + dot(amp, vec3(0.3333)) * 1.15;
     float detail = clamp((cenL - avgL) * gain, -0.16, 0.22);
-    float microScale = clamp(1.0 + detail * uSharpness * 2.45, 0.80, 1.32);
-    sceneCol *= microScale;
+    microScale = clamp(1.0 + detail * uSharpness * 2.45, 0.80, 1.32);
+  }
+
+  // 1b. Dynamic radial Chromatic Aberration applied cleanly after CAS envelope computation
+  vec3 sceneCol;
+  if (uChromaticAberration > 0.00005) {
+    vec2 caShift = centered * (uChromaticAberration * (0.45 + 1.65 * dist2));
+    float r = texture(uScene, clamp(vUv + caShift, vec2(0.0005), vec2(0.9995))).r;
+    float b = texture(uScene, clamp(vUv - caShift, vec2(0.0005), vec2(0.9995))).b;
+    sceneCol = vec3(r, centerRaw.g, b) * microScale;
+  } else {
+    sceneCol = centerRaw * microScale;
   }
 
   // 2. Optical Dual-Kawase Bloom fusion
@@ -37938,6 +38089,9 @@ function createPostProcessor(gl, width = 360, height = 640, useHalfFloat = undef
     gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
 
+    // TBDR optimization: discard scene 24-bit depth buffer in tile SRAM before switching FBOs!
+    sceneTarget.invalidateDepth?.(gl);
+
     // Level 0: Bright-pass prefilter + Karis firefly suppression from HDR scene -> 1/2 res
     const b0 = bloomTargets[0];
     b0.bind(gl);
@@ -37986,6 +38140,8 @@ function createPostProcessor(gl, width = 360, height = 640, useHalfFloat = undef
         gl.bindTexture(gl.TEXTURE_2D, src.texture);
         gl.uniform2f(upProg.uniform('uTexelSize'), 1.0 / src.width, 1.0 / src.height);
         fsVao.draw(gl);
+        // Discard consumed transient bloom mip in tile SRAM
+        src.invalidateColor?.(gl);
         bloomDraws += 1;
       }
 
@@ -41730,7 +41886,7 @@ function normalizeVehicleKind(rawKind) {
 class ActorAtlasCache {
   constructor(gl, opts = {}) {
     this.gl = gl || null;
-    this.maxEntries = Math.max(32, Math.floor(opts.maxEntries || 240));
+    this.maxEntries = Math.max(32, Math.floor(opts.maxEntries || 512));
     this.enemySizePx = opts.enemySizePx || 128;
     this.bossSizePx = opts.bossSizePx || 256;
     this.heroSizePx = opts.heroSizePx || 256;
@@ -41991,7 +42147,7 @@ class ActorAtlasCache {
     const overdrive = Boolean(opts.overdrive || opts.overdriveActive);
     const reloading = Boolean(opts.reloading);
     const totalLevels = Number.isFinite(opts.totalLevels) ? Math.min(12, Math.floor(opts.totalLevels / 3) * 3) : 0;
-    const { idx: aimBucket, snapped: snappedAimAngle } = quantizeAimAngle(opts.aimAngle, 15);
+    const { idx: aimBucket, snapped: snappedAimAngle } = quantizeAimAngle(opts.aimAngle, 45);
     const pxSize = opts.size || this.heroSizePx;
 
     const key = `h|${element}|a${aimBucket}|od${overdrive ? 1 : 0}|rl${reloading ? 1 : 0}|lv${totalLevels}|s${pxSize}`;
@@ -58065,16 +58221,18 @@ const UID_RE = /^[A-Za-z]{1,8}(\d+)$/;
 
 const PROFILE_KNOWN_KEYS = new Set([
   'version', 'currency', 'commander', 'currencies', 'gear', 'gems', 'skills', 'bastion',
-  'campaign', 'patrol', 'cratePity', 'metaRng', 'starterClaimed', 'language', 'muted',
+  'campaign', 'patrol', 'cratePity', 'totalCratesOpened', 'claimedMissions', 'unlimitedDiamonds',
+  'accountCode', 'metaRng', 'starterClaimed', 'language', 'muted',
   'speed', 'hintDismissed', 'totalRuns', 'totalKills', 'settledRuns', 'settlementLedger',
   'best', 'settings',
 ]);
 const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'difficulty', 'expedition', 'renderer']);
 const RUN_KNOWN_KEYS = new Set([
   'version', 'runId', 'seed', 'rng', 'nextId', 'time', 'tick', 'accumulator', 'phase',
-  'paused', 'hiddenPaused', 'speed', 'difficulty', 'stageId', 'stageNumber', 'expedition',
+  'paused', 'userPaused', 'hiddenPaused', 'speed', 'difficulty', 'stageId', 'stageNumber', 'expedition',
   'metaStats', 'gun', 'learnedSkills', 'upgrades', 'skillCooldowns', 'skillDamage',
-  'rerollsLeft', 'draftRerollsUsed', 'openingDraftPending', 'eliteRoulette', 'pendingRoulettes',
+  'rerollsLeft', 'draftRerollsUsed', 'openingDraftPending', 'pendingDrafts', 'lastDraftAt',
+  'eliteRoulette', 'pendingRoulettes', 'overdrive', 'combo',
   'fence', 'manualAim', 'hero', 'wave', 'waveTime', 'director', 'kills', 'eliteKills',
   'bossKills', 'xp', 'level', 'nextDraftXp', 'draftLevel', 'slots', 'enemies', 'projectiles',
   'hazards', 'clouds', 'effects', 'events', 'draft', 'profileSnapshot', 'settlement',
@@ -58585,13 +58743,23 @@ function validateProfile(raw) {
     lastSweepDay,
   };
 
-  // Crate pity & RNG
+  // Crate pity, open counter, claimed missions & RNG
   const rawPity = isPlain(profile.cratePity) ? profile.cratePity : {};
   const cratePity = {
     ordinary: isInt(rawPity.ordinary, 0, 1000) ? rawPity.ordinary : 0,
     radiant: isInt(rawPity.radiant, 0, 1000) ? rawPity.radiant : 0,
     radiantMythic: isInt(rawPity.radiantMythic, 0, 1000) ? rawPity.radiantMythic : 0,
   };
+  const totalCratesOpened = profile.totalCratesOpened === undefined ? 0 : profile.totalCratesOpened;
+  if (!isInt(totalCratesOpened, 0, MAX_TICK)) return fail('invalid_bounds');
+  const claimedMissions = validateBoolMap(profile.claimedMissions);
+  if (!claimedMissions.ok) return claimedMissions;
+  if (profile.unlimitedDiamonds !== undefined && !isBool(profile.unlimitedDiamonds)) {
+    return fail('invalid_profile');
+  }
+  if (profile.accountCode !== undefined && (typeof profile.accountCode !== 'string' || profile.accountCode.length > 32)) {
+    return fail('invalid_profile');
+  }
   const metaRng = isInt(profile.metaRng, 1, UINT32) ? profile.metaRng : 133791;
 
   // Preferences & stats
@@ -58683,6 +58851,10 @@ function validateProfile(raw) {
     },
     patrol,
     cratePity,
+    totalCratesOpened,
+    claimedMissions: claimedMissions.value,
+    ...(profile.unlimitedDiamonds !== undefined ? { unlimitedDiamonds: profile.unlimitedDiamonds } : {}),
+    ...(profile.accountCode !== undefined ? { accountCode: profile.accountCode } : {}),
     metaRng,
     starterClaimed,
     language,
@@ -59177,6 +59349,8 @@ function validateRun(state) {
     rerollsLeft,
     draftRerollsUsed,
     openingDraftPending: isInt(state.openingDraftPending ?? 0, 0, 20) ? (state.openingDraftPending ?? 0) : 0,
+    pendingDrafts: isInt(state.pendingDrafts ?? 0, 0, 64) ? (state.pendingDrafts ?? 0) : 0,
+    lastDraftAt: isNum(state.lastDraftAt ?? -999, -1e6, MAX_TIME) ? (state.lastDraftAt ?? -999) : -999,
     eliteRoulette: eliteRoulette.value,
     pendingRoulettes: pendingRoulettes.value,
     fence,
@@ -59207,6 +59381,26 @@ function validateRun(state) {
     endless: state.endless,
   };
 
+  if (state.userPaused !== undefined) {
+    if (!isBool(state.userPaused)) return fail('invalid_run');
+    value.userPaused = state.userPaused;
+  }
+  if (state.overdrive !== undefined) {
+    if (!isPlain(state.overdrive)) return fail('invalid_run');
+    const maxCh = isNum(state.overdrive.maxCharge ?? 100, 1, 10000) ? (state.overdrive.maxCharge ?? 100) : 100;
+    const ch = isNum(state.overdrive.charge ?? 0, 0, maxCh) ? (state.overdrive.charge ?? 0) : clamp(Number(state.overdrive.charge) || 0, 0, maxCh);
+    const actT = isNum(state.overdrive.activeTimer ?? 0, 0, 120) ? (state.overdrive.activeTimer ?? 0) : 0;
+    const dur = isNum(state.overdrive.duration ?? 5, 0.1, 120) ? (state.overdrive.duration ?? 5) : 5;
+    const uses = isInt(state.overdrive.uses ?? 0, 0, MAX_UNIT_KILLS) ? (state.overdrive.uses ?? 0) : 0;
+    value.overdrive = { charge: ch, maxCharge: maxCh, activeTimer: actT, duration: dur, uses };
+  }
+  if (state.combo !== undefined) {
+    if (!isPlain(state.combo)) return fail('invalid_run');
+    const cnt = isInt(state.combo.count ?? 0, 0, MAX_UNIT_KILLS) ? (state.combo.count ?? 0) : 0;
+    const tmr = isNum(state.combo.timer ?? 0, 0, 120) ? (state.combo.timer ?? 0) : 0;
+    const bst = isInt(state.combo.best ?? 0, 0, MAX_UNIT_KILLS) ? (state.combo.best ?? 0) : 0;
+    value.combo = { count: cnt, timer: tmr, best: bst };
+  }
   if (state.systems !== undefined) {
     if (!isPlain(state.systems)) return fail('invalid_run');
     const sysClean = sanitizeJson(state.systems);
@@ -59649,11 +59843,40 @@ function addHazard(state, hazard) {
   return item;
 }
 
+const LOW_PRIORITY_PROJ_KINDS = new Set(['gun_bullet', 'split_bullet', 'dry_ice_shard']);
+
 function addProjectile(state, proj) {
   if (!state) return null;
   if (!Array.isArray(state.projectiles)) state.projectiles = [];
-  if (state.projectiles.length > 320) {
-    state.projectiles.shift();
+  if (state.projectiles.length >= 320) {
+    // BUG-02 fix: NEVER let high-ROF player gun bullets evict incoming Enemy/Boss attacks
+    // or heavy player skill warheads (thermobaric, glacier, dry_ice, air_blade, interceptor_missile).
+    const arr = state.projectiles;
+    let evictIdx = -1;
+    for (let i = 0; i < arr.length; i += 1) {
+      const p = arr[i];
+      if (!p || p.life <= 0) {
+        evictIdx = i;
+        break;
+      }
+      if (p.owner !== 'enemy' && LOW_PRIORITY_PROJ_KINDS.has(p.kind)) {
+        evictIdx = i;
+        break;
+      }
+    }
+    if (evictIdx === -1) {
+      for (let i = 0; i < arr.length; i += 1) {
+        if (arr[i]?.owner !== 'enemy') {
+          evictIdx = i;
+          break;
+        }
+      }
+    }
+    if (evictIdx >= 0) {
+      arr.splice(evictIdx, 1);
+    } else if (arr.length >= 440) {
+      arr.shift();
+    }
   }
   const speed = Number.isFinite(proj.speed) ? Math.max(0, proj.speed) : Math.hypot(proj.vx || 0, proj.vy || 0);
   const item = {
@@ -60865,11 +61088,47 @@ function handleGunBulletHit(state, proj, enemy, hitX, hitY) {
   }
 }
 
+// Zero-GC 9x16 Spatial Hash Grid (40x40px cells covering 360x640 arena) for O(1) projectile broadphase
+const SPATIAL_CELL = 40;
+const SPATIAL_COLS = 9;
+const SPATIAL_ROWS = 16;
+const SPATIAL_BUCKETS = Array.from({ length: SPATIAL_COLS * SPATIAL_ROWS }, () => []);
+const PROJ_CAND_SCRATCH = [];
+let spatialQueryStamp = 1;
+const enemyVisitedStamp = new WeakMap();
+
+function buildProjectileSpatialGrid(enemies) {
+  for (let i = 0; i < SPATIAL_BUCKETS.length; i += 1) {
+    SPATIAL_BUCKETS[i].length = 0;
+  }
+  if (!Array.isArray(enemies) || enemies.length === 0) return 0;
+  let active = 0;
+  for (let i = 0; i < enemies.length; i += 1) {
+    const e = enemies[i];
+    if (!isLivingEnemy(e) || e.burrowed) continue;
+    const r = (e.radius || 12) + 2;
+    const c0 = clamp(Math.floor((e.x - r) / SPATIAL_CELL), 0, SPATIAL_COLS - 1);
+    const c1 = clamp(Math.floor((e.x + r) / SPATIAL_CELL), 0, SPATIAL_COLS - 1);
+    const r0 = clamp(Math.floor((e.y - r) / SPATIAL_CELL), 0, SPATIAL_ROWS - 1);
+    const r1 = clamp(Math.floor((e.y + r) / SPATIAL_CELL), 0, SPATIAL_ROWS - 1);
+    for (let row = r0; row <= r1; row += 1) {
+      const rowBase = row * SPATIAL_COLS;
+      for (let col = c0; col <= c1; col += 1) {
+        SPATIAL_BUCKETS[rowBase + col].push(e);
+      }
+    }
+    active += 1;
+  }
+  return active;
+}
+
 function updateProjectiles(state, dt) {
   if (!Array.isArray(state.projectiles) || state.projectiles.length === 0) return;
-  const list = [...state.projectiles];
+  const initialCount = state.projectiles.length;
+  const activeEnemies = buildProjectileSpatialGrid(state.enemies);
 
-  for (const proj of list) {
+  for (let pIdx = 0; pIdx < initialCount; pIdx += 1) {
+    const proj = state.projectiles[pIdx];
     if (!proj || proj.life <= 0) continue;
     proj.life -= dt;
     if (proj.life <= 0) continue;
@@ -60897,25 +61156,55 @@ function updateProjectiles(state, dt) {
       proj.y = y1;
       if (proj.y >= ARENA.fenceY) {
         proj.life = 0;
-        const attacker = (state.enemies || []).find((e) => e && e.id === proj.attackerId) || null;
+        const enemies = state.enemies || [];
+        let attacker = null;
+        for (let i = 0; i < enemies.length; i += 1) {
+          if (enemies[i] && enemies[i].id === proj.attackerId) {
+            attacker = enemies[i];
+            break;
+          }
+        }
         applyWallDamage(state, proj.damage || 10, attacker, { isRanged: true, hitX: proj.x });
       }
       continue;
     }
 
-    // Player projectile: physical segment-to-circle collision sorted by hit order (NO ghosting!)
+    // Player projectile: spatial-grid accelerated segment-to-circle collision sorted by hit order
     const hitIds = Array.isArray(proj.hitIds) ? proj.hitIds : (proj.hitIds = []);
-    const candidates = [];
+    PROJ_CAND_SCRATCH.length = 0;
+    const candidates = PROJ_CAND_SCRATCH;
     const projR = proj.radius || 4;
     const halfWidth = proj.width ? proj.width * 0.5 : projR;
 
-    for (const enemy of state.enemies || []) {
-      if (!isLivingEnemy(enemy) || enemy.burrowed) continue;
-      if (hitIds.includes(enemy.id)) continue;
-      if (proj.hitsAir === false && enemy.layer === 'air') continue;
-      const t = segmentCircleHitT(x0, y0, x1, y1, enemy.x, enemy.y, (enemy.radius || 12) + halfWidth);
-      if (t >= 0) {
-        candidates.push({ enemy, t });
+    if (activeEnemies > 0) {
+      spatialQueryStamp = (spatialQueryStamp + 1) >>> 0 || 1;
+      const stamp = spatialQueryStamp;
+      const minX = Math.min(x0, x1) - halfWidth;
+      const maxX = Math.max(x0, x1) + halfWidth;
+      const minY = Math.min(y0, y1) - halfWidth;
+      const maxY = Math.max(y0, y1) + halfWidth;
+      const c0 = clamp(Math.floor(minX / SPATIAL_CELL), 0, SPATIAL_COLS - 1);
+      const c1 = clamp(Math.floor(maxX / SPATIAL_CELL), 0, SPATIAL_COLS - 1);
+      const r0 = clamp(Math.floor(minY / SPATIAL_CELL), 0, SPATIAL_ROWS - 1);
+      const r1 = clamp(Math.floor(maxY / SPATIAL_CELL), 0, SPATIAL_ROWS - 1);
+
+      for (let row = r0; row <= r1; row += 1) {
+        const rowBase = row * SPATIAL_COLS;
+        for (let col = c0; col <= c1; col += 1) {
+          const bucket = SPATIAL_BUCKETS[rowBase + col];
+          for (let b = 0; b < bucket.length; b += 1) {
+            const enemy = bucket[b];
+            if (enemyVisitedStamp.get(enemy) === stamp) continue;
+            enemyVisitedStamp.set(enemy, stamp);
+            if (!isLivingEnemy(enemy) || enemy.burrowed) continue;
+            if (proj.hitsAir === false && enemy.layer === 'air') continue;
+            if (hitIds.length > 0 && hitIds.includes(enemy.id)) continue;
+            const t = segmentCircleHitT(x0, y0, x1, y1, enemy.x, enemy.y, (enemy.radius || 12) + halfWidth);
+            if (t >= 0) {
+              candidates.push({ enemy, t });
+            }
+          }
+        }
       }
     }
 
@@ -61108,10 +61397,18 @@ function updateEnemyAttacks(state, dt) {
 
 function updateClouds(state, dt) {
   if (!state || !Array.isArray(state.effects)) return;
-  for (const fx of state.effects) {
-    if (fx && typeof fx.timer === 'number') fx.timer -= dt;
+  let write = 0;
+  const arr = state.effects;
+  for (let i = 0; i < arr.length; i += 1) {
+    const fx = arr[i];
+    if (!fx) continue;
+    if (typeof fx.timer === 'number') fx.timer -= dt;
+    if (!(typeof fx.timer === 'number' && fx.timer <= 0)) {
+      if (write !== i) arr[write] = fx;
+      write += 1;
+    }
   }
-  state.effects = state.effects.filter((fx) => fx && fx.timer > 0);
+  if (write !== arr.length) arr.length = write;
 }
 
 /**
@@ -61693,8 +61990,9 @@ function claimEliteRoulette(state) {
     awardedCards: applied,
   };
 
+  const restoreUserPause = roulette.wasUserPaused === true || state.userPaused === true;
   state.eliteRoulette = null;
-  state.paused = false;
+  state.paused = restoreUserPause;
   if (state.phase === 'roulette') state.phase = 'playing';
 
   emit(state, 'ui', {
@@ -62602,7 +62900,9 @@ function pullEnemyToward(enemy, tx, ty, strength, dt) {
   const step = Math.min(dist, strength * mult * dt);
   enemy.x = clamp(enemy.x + (dx / dist) * step, ARENA.enemyMinX, ARENA.enemyMaxX);
   enemy.y = clamp(enemy.y + (dy / dist) * step, 8, getStopY(enemy));
-  enemy.driftAnchor = enemy.x;
+  const amp = Number.isFinite(enemy.driftAmp) ? enemy.driftAmp : 0;
+  const phase = Number.isFinite(enemy.driftPhase) ? enemy.driftPhase : 0;
+  enemy.driftAnchor = clamp(enemy.x - Math.sin(phase) * amp, ARENA.enemyMinX, ARENA.enemyMaxX);
   if (enemy.y < getStopY(enemy) - 1) {
     enemy.attacking = false;
   }
@@ -62618,6 +62918,8 @@ function teleportEnemyToSpawn(state, enemy) {
   const fromY = enemy.y;
   enemy.y = 24;
   enemy.attacking = false;
+  enemy.driftPhase = 0;
+  enemy.driftVelocity = 0;
   enemy.driftAnchor = enemy.x;
   if (state) {
     if (!Array.isArray(state.effects)) state.effects = [];
@@ -62925,6 +63227,7 @@ __ff_exports["toggleGemLock"] = toggleGemLock;
 __ff_exports["synthesizeGems"] = synthesizeGems;
 __ff_exports["autoSynthesizeAllGems"] = autoSynthesizeAllGems;
 __ff_exports["washGem"] = washGem;
+__ff_exports["resolveGemWash"] = resolveGemWash;
 __ff_exports["openSupplyCrate"] = openSupplyCrate;
 __ff_exports["upgradeSkill"] = upgradeSkill;
 __ff_exports["upgradeBastion"] = upgradeBastion;
@@ -62942,6 +63245,7 @@ __ff_exports["performQuickSweep"] = performQuickSweep;
 __ff_exports["claimStarterPack"] = claimStarterPack;
 __ff_exports["getMissionStates"] = getMissionStates;
 __ff_exports["claimMission"] = claimMission;
+__ff_exports["gemAutoScore"] = gemAutoScore;
 __ff_exports["getActionableBadges"] = getActionableBadges;
 __ff_exports["autoEquipBest"] = autoEquipBest;
 const __ff_m0 = __ff_load("src/shared.js");
@@ -63055,7 +63359,11 @@ function round4(n) {
 
 function todayKey(nowMs = Date.now()) {
   const ts = Number.isFinite(nowMs) ? nowMs : Date.now();
-  return new Date(ts).toISOString().slice(0, 10);
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 function ensureCurrencies(profile) {
@@ -63214,6 +63522,9 @@ function ensureProfileMeta(profile) {
   if (!isPlainObject(profile.cratePity)) {
     profile.cratePity = { ordinary: 0, radiant: 0, radiantMythic: 0 };
   }
+  if (!Number.isInteger(profile.totalCratesOpened) || profile.totalCratesOpened < 0) {
+    profile.totalCratesOpened = 0;
+  }
   if (!isPlainObject(profile.claimedMissions)) {
     profile.claimedMissions = {};
   }
@@ -63343,10 +63654,33 @@ function rollGearSubAffixes(rarity, tier, rng, existing = []) {
   return out;
 }
 
+const SUB_AFFIX_SCORE_WEIGHTS = Object.freeze({
+  critChance: 950,
+  gunDmgPct: 680,
+  critDamage: 520,
+  eliteBossDmgPct: 480,
+  elem_fire: 420,
+  elem_ice: 420,
+  elem_electric: 420,
+  elem_wind: 420,
+  elem_energy: 420,
+  elem_physical: 440,
+  baseAtk: 9.5,
+  wallMaxHp: 0.75,
+});
+
 function getGearItemScore(item) {
   if (!isPlainObject(item)) return 0;
   const rIdx = RARITY_INDEX[item.rarity] ?? 0;
-  const subBonus = Array.isArray(item.subAffixes) ? item.subAffixes.length * 45 : 0;
+  let subBonus = 0;
+  if (Array.isArray(item.subAffixes)) {
+    for (const sub of item.subAffixes) {
+      if (!isPlainObject(sub)) continue;
+      const val = Math.max(0, Number(sub.value) || 0);
+      const w = SUB_AFFIX_SCORE_WEIGHTS[sub.stat] ?? 300;
+      subBonus += 35 + val * w;
+    }
+  }
   return Math.round(
     (Number(item.baseAtk) || 0) * 10
     + (Number(item.baseHp) || 0) * 0.8
@@ -63481,8 +63815,10 @@ function salvageAllLowerGear(profile) {
       continue;
     }
     const equippedItem = byId.get(profile.gear.equipped[item.slot]);
+    const itemScore = getGearItemScore(item);
+    const eqScore = equippedItem ? getGearItemScore(equippedItem) : -1;
     const shouldSalvage = equippedItem
-      ? getGearItemScore(item) <= getGearItemScore(equippedItem)
+      ? (itemScore < eqScore || ((item.tier || 1) < (equippedItem.tier || 1) && (RARITY_INDEX[item.rarity] ?? 0) <= (RARITY_INDEX[equippedItem.rarity] ?? 0)))
       : true;
     if (shouldSalvage) {
       const yieldVal = getGearSalvageYield(item.tier, item.rarity);
@@ -63749,8 +64085,24 @@ function washGem(profile, gemId, options = {}) {
   const nextRng = makeRng(profile, options.rng);
   const picked = weightedPick(pool, (a) => a.weight ?? 1, nextRng);
   const oldAffixId = gem.affixId;
+  const oldValue = gem.value;
+  const candidateValue = getGemAffixValue(picked.id, gem.rarity);
+  if (options.previewOnly === true) {
+    gem.pendingWash = { affixId: picked.id, value: candidateValue };
+    return {
+      ok: true,
+      preview: true,
+      gemId: gem.id,
+      oldAffixId,
+      oldValue,
+      newAffixId: picked.id,
+      newValue: candidateValue,
+      cost,
+    };
+  }
+  delete gem.pendingWash;
   gem.affixId = picked.id;
-  gem.value = getGemAffixValue(picked.id, gem.rarity);
+  gem.value = candidateValue;
   return {
     ok: true,
     gemId: gem.id,
@@ -63758,6 +64110,29 @@ function washGem(profile, gemId, options = {}) {
     newAffixId: gem.affixId,
     newValue: gem.value,
     cost,
+  };
+}
+
+function resolveGemWash(profile, gemId, accept = true) {
+  if (!isPlainObject(profile)) return fail('invalidProfile');
+  ensureProfileMeta(profile);
+  const gem = profile.gems.bag.find((g) => g && g.id === gemId);
+  if (!gem) return fail('gemNotFound');
+  if (!isPlainObject(gem.pendingWash)) return fail('noPendingWash');
+  const oldAffixId = gem.affixId;
+  const { affixId: nextAffixId, value: nextValue } = gem.pendingWash;
+  delete gem.pendingWash;
+  if (accept && GEM_AFFIXES[nextAffixId]) {
+    gem.affixId = nextAffixId;
+    gem.value = getGemAffixValue(nextAffixId, gem.rarity);
+  }
+  return {
+    ok: true,
+    accepted: Boolean(accept),
+    gemId: gem.id,
+    oldAffixId,
+    newAffixId: gem.affixId,
+    newValue: gem.value ?? nextValue,
   };
 }
 
@@ -63801,6 +64176,7 @@ function openSupplyCrate(profile, tier = 'ordinary', count = 1, options = {}) {
   }
 
   spendCurrency(profile, paidWith, cost);
+  profile.totalCratesOpened = (Number(profile.totalCratesOpened) || 0) + draws;
   const rng = makeRng(profile, options.rng);
   const baseStage = Math.max(1, profile.campaign.highestCleared || 1);
   const gearTier = clamp(Math.ceil(baseStage / STAGES_PER_CHAPTER), 1, 20);
@@ -65083,11 +65459,11 @@ function computeMissionProgress(profile, missionId) {
       return seen.size;
     }
     case 'op_open_crate': {
+      const opened = Math.max(0, Math.floor(Number(profile.totalCratesOpened) || 0));
       const ord = Math.max(0, Math.floor(Number(profile.cratePity?.ordinary) || 0));
       const rad = Math.max(0, Math.floor(Number(profile.cratePity?.radiant) || 0));
       const radM = Math.max(0, Math.floor(Number(profile.cratePity?.radiantMythic) || 0));
-      const gemCount = Array.isArray(profile.gems?.bag) ? profile.gems.bag.length : 0;
-      return (ord + rad + radM >= 1 || gemCount >= 2) ? 1 : 0;
+      return (opened >= 1 || ord + rad + radM >= 1) ? 1 : 0;
     }
     case 'op_skill_lv2': {
       let maxSkillLv = 1;
@@ -65151,11 +65527,52 @@ function claimMission(profile, missionId) {
   };
 }
 
+const GEM_AFFIX_STRATEGIC_TIER = Object.freeze({
+  gun_volley: 9900,
+  crit_max_hp: 9800,
+  thermo_pct_burn: 9750,
+  wind_pct_burn: 9700,
+  elec_pct_burn: 9650,
+  laser_pct_burn: 9600,
+  hit_max_hp: 9550,
+  instakill: 9500,
+  teleport: 9450,
+  all_pierce: 9400,
+  gun_pierce: 9350,
+  opening_draft: 9300,
+  thermo_burn_zone: 9200,
+  freeze_burn_stacks: 9100,
+  crit_rate: 8800,
+  skill_cdr: 8600,
+  wall_immunity: 8400,
+  ignore_resist: 8200,
+  per_skill_dmg: 8000,
+  crit_dmg: 7800,
+  elite_boss_dmg: 7600,
+  debuff_dmg: 7400,
+  high_hp_dmg: 7200,
+  debuff_duration: 7000,
+  early_5_dmg: 5800,
+  arc_path_paralyze: 5600,
+  elite_kill_heal: 3800,
+  wave_heal: 3600,
+  flat_atk: 3200,
+  kill_heal: 2400,
+});
+
 function gemAutoScore(gem) {
   const rIdx = RARITY_INDEX[gem?.rarity] ?? 0;
-  const val = getGemAffixValue(gem?.affixId, gem?.rarity);
-  const num = Number.isFinite(Number(val)) ? Math.abs(Number(val)) : 0;
-  return rIdx * 10000 + Math.min(9999, num * 100);
+  const affixId = gem?.affixId;
+  const spec = affixId ? GEM_AFFIXES[affixId] : null;
+  let strategic = GEM_AFFIX_STRATEGIC_TIER[affixId];
+  if (strategic === undefined) {
+    if (spec?.startSkill) strategic = 6600;
+    else if (spec?.damageType) strategic = 6200;
+    else strategic = 4500;
+  }
+  const val = getGemAffixValue(affixId, gem?.rarity);
+  const tieBreak = Number.isFinite(Number(val)) ? Math.min(99, Math.round(Math.abs(Number(val)) * 10)) : 0;
+  return rIdx * 10000 + strategic + tieBreak;
 }
 
 function getActionableBadges(profile, nowMs = Date.now()) {
@@ -67523,15 +67940,35 @@ function updateHazards(state, dt) {
 
       if (h.y < -36 || h.timer <= 0) {
         if (h.endShockwave) {
+          const swY = Math.max(24, h.y);
+          const swRad = 75;
           addEffect(state, {
             kind: 'shockwave',
             x: h.x,
-            y: Math.max(24, h.y),
-            radius: 75,
+            y: swY,
+            radius: swRad,
             timer: 0.35,
             maxTimer: 0.35,
             damageType: 'physical',
           });
+          for (const enemy of [...(state.enemies || [])]) {
+            if (!isTargetableEnemy(enemy, false)) continue;
+            if (Math.hypot(enemy.x - h.x, enemy.y - swY) <= swRad + (enemy.radius || 12)) {
+              const dealt = damageEnemy(state, enemy, (h.coeff || 1.35) * 0.85, {
+                usePipeline: true,
+                coeff: (h.coeff || 1.35) * 0.85,
+                inRunAmp: h.inRunAmp || 0,
+                damageType: 'physical',
+                isBallistic: false,
+                hitsAir: false,
+                skillId: 'armored_car',
+                tags: ['explosive', 'heavy'],
+              });
+              if (dealt > 0 && isLivingEnemy(enemy)) {
+                applyKnockback(enemy, Math.round((h.knockback || 30) * 0.6));
+              }
+            }
+          }
         }
         h.timer = 0;
       }
@@ -68536,6 +68973,7 @@ function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
       if (!existing.pctSources || typeof existing.pctSources !== 'object') existing.pctSources = {};
     }
 
+    statuses.burn.fireRemaining = Math.max(statuses.burn.fireRemaining || 0, duration);
     if (finite(spec.truePctHpPerSec) && spec.truePctHpPerSec > 0) {
       const key = spec.pctSourceKey || sourceSkillId || 'burn_pct';
       const dmgType = DAMAGE_TYPES.includes(spec.damageType) ? spec.damageType : 'fire';
@@ -68551,7 +68989,7 @@ function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
 
   if (type === 'freeze') {
     const wasFrozen = Boolean(existing && existing.remaining > 0);
-    if (enemy.isBoss && !wasFrozen && (enemy.bossCcImmuneTimer || 0) > 0) {
+    if (enemy.isBoss && (enemy.bossCcImmuneTimer || 0) > 0) {
       return { ok: false, reason: 'boss_cc_immune' };
     }
     const effDur = enemy.isBoss ? Math.min(1.0, duration * 0.35) : duration;
@@ -68564,8 +69002,18 @@ function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
       existing?.shatterPctHp || 0,
       finite(spec.shatterPctHp) ? spec.shatterPctHp : 0
     );
+    // BUG-03 fix: Bosses cannot have active CC infinitely refreshed by high-ROF cryo bullets;
+    // cap total continuous Boss CC window to 1.25s before mandatory 3.0s bossCcImmuneTimer recovery.
+    if (enemy.isBoss && wasFrozen) {
+      const elapsed = existing.bossElapsed || 0;
+      const maxMore = Math.max(0, 1.25 - elapsed);
+      existing.remaining = Math.min(Math.max(existing.remaining, effDur), maxMore);
+      existing.shatterPctHp = shatterPctHp;
+      return { ok: true, action: 'refresh' };
+    }
     statuses.freeze = {
       remaining: existing ? Math.max(existing.remaining, effDur) : effDur,
+      bossElapsed: 0,
       shatterPctHp,
       skillId: spec.skillId || existing?.skillId || 'ice_storm',
     };
@@ -68577,12 +69025,19 @@ function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
 
   if (type === 'paralyze') {
     const wasParalyzed = Boolean(existing && existing.remaining > 0);
-    if (enemy.isBoss && !wasParalyzed && (enemy.bossCcImmuneTimer || 0) > 0) {
+    if (enemy.isBoss && (enemy.bossCcImmuneTimer || 0) > 0) {
       return { ok: false, reason: 'boss_cc_immune' };
     }
     const effDur = enemy.isBoss ? Math.min(0.9, duration * 0.35) : duration;
+    if (enemy.isBoss && wasParalyzed) {
+      const elapsed = existing.bossElapsed || 0;
+      const maxMore = Math.max(0, 1.15 - elapsed);
+      existing.remaining = Math.min(Math.max(existing.remaining, effDur), maxMore);
+      return { ok: true, action: 'refresh' };
+    }
     statuses.paralyze = {
       remaining: existing ? Math.max(existing.remaining, effDur) : effDur,
+      bossElapsed: 0,
       skillId: spec.skillId || existing?.skillId || 'electro_pierce',
     };
     if (!wasParalyzed && state) {
@@ -68593,12 +69048,19 @@ function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
 
   if (type === 'stun') {
     const wasStunned = Boolean(existing && existing.remaining > 0);
-    if (enemy.isBoss && !wasStunned && (enemy.bossCcImmuneTimer || 0) > 0) {
+    if (enemy.isBoss && (enemy.bossCcImmuneTimer || 0) > 0) {
       return { ok: false, reason: 'boss_cc_immune' };
     }
     const effDur = enemy.isBoss ? Math.min(0.9, duration * 0.35) : duration;
+    if (enemy.isBoss && wasStunned) {
+      const elapsed = existing.bossElapsed || 0;
+      const maxMore = Math.max(0, 1.15 - elapsed);
+      existing.remaining = Math.min(Math.max(existing.remaining, effDur), maxMore);
+      return { ok: true, action: 'refresh' };
+    }
     statuses.stun = {
       remaining: existing ? Math.max(existing.remaining, effDur) : effDur,
+      bossElapsed: 0,
       skillId: spec.skillId || existing?.skillId || 'stun',
     };
     return { ok: true, action: wasStunned ? 'refresh' : 'apply' };
@@ -68690,6 +69152,7 @@ function applyPercentDot(state, enemy, { sourceKey, damageType = 'fire', pctPerS
   if (!statuses.burn) {
     statuses.burn = {
       remaining: scaledDur,
+      fireRemaining: type === 'fire' ? scaledDur : 0,
       dps: 0,
       antiHealPct: type === 'fire' ? 0.75 : 0,
       isSulfur: false,
@@ -68697,6 +69160,9 @@ function applyPercentDot(state, enemy, { sourceKey, damageType = 'fire', pctPerS
       tickTimer: 0,
       pctSources: {},
     };
+  } else if (type === 'fire') {
+    statuses.burn.fireRemaining = Math.max(statuses.burn.fireRemaining || 0, scaledDur);
+    statuses.burn.antiHealPct = Math.max(statuses.burn.antiHealPct || 0, 0.75);
   }
   if (!statuses.burn.pctSources || typeof statuses.burn.pctSources !== 'object') {
     statuses.burn.pctSources = {};
@@ -68742,8 +69208,24 @@ function isIncapacitated(enemy) {
   return isFrozen(enemy) || isParalyzed(enemy) || isStunned(enemy);
 }
 
+function hasActiveFireBurn(b) {
+  if (!b || !(b.remaining > 0)) return false;
+  if ((b.dps || 0) > 0 && (b.fireRemaining === undefined || b.fireRemaining > 0)) return true;
+  if (b.fireRemaining !== undefined && b.fireRemaining > 0) return true;
+  const pct = b.pctSources;
+  if (pct && typeof pct === 'object') {
+    for (const src of Object.values(pct)) {
+      if (src && src.remaining > 0 && (src.damageType || 'fire') === 'fire') return true;
+    }
+  }
+  // Legacy array/plain status without pctSources (e.g. unit tests constructing { type: 'burn', power: 10, remaining: 2 })
+  if (!pct && (b.power || 0) > 0) return true;
+  return false;
+}
+
 function isBurning(enemy) {
-  return Boolean(readStatus(enemy, 'burn'));
+  const b = readStatus(enemy, 'burn');
+  return hasActiveFireBurn(b);
 }
 
 function isFrostbitten(enemy) {
@@ -68788,7 +69270,7 @@ function getDamageTakenFactor(enemy, damageType = 'physical') {
  */
 function getHealMultiplier(enemy) {
   const burn = readStatus(enemy, 'burn');
-  if (burn) {
+  if (burn && hasActiveFireBurn(burn)) {
     const def = getDef(enemy);
     const antiHeal = Math.max(
       burn.antiHealPct || 0,
@@ -68816,10 +69298,14 @@ function updateStatuses(state, dt, damageCallback) {
     if (statuses.burn) {
       const b = statuses.burn;
       b.remaining -= dt;
+      if (b.fireRemaining !== undefined) {
+        b.fireRemaining = Math.max(0, b.fireRemaining - dt);
+      }
       b.tickTimer = (b.tickTimer || 0) + dt;
 
       // Update pctSource durations
       let maxPctRem = 0;
+      let hasFirePct = false;
       const pctSources = b.pctSources && typeof b.pctSources === 'object' ? b.pctSources : null;
       if (pctSources) {
         for (const [key, src] of Object.entries(pctSources)) {
@@ -68829,7 +69315,11 @@ function updateStatuses(state, dt, damageCallback) {
           }
           src.remaining -= dt;
           if (src.remaining > maxPctRem) maxPctRem = src.remaining;
+          if (src.remaining > EPS && (src.damageType || 'fire') === 'fire') hasFirePct = true;
         }
+      }
+      if ((b.dps || 0) <= 0 && !hasFirePct && (b.fireRemaining === undefined || b.fireRemaining <= EPS)) {
+        b.antiHealPct = 0;
       }
 
       if (b.tickTimer >= STATUS_LIMITS.dotTick || b.remaining <= EPS) {
@@ -68872,12 +69362,17 @@ function updateStatuses(state, dt, damageCallback) {
         }
       }
 
+      if (b.fireRemaining !== undefined && b.fireRemaining <= EPS) {
+        b.dps = 0;
+        if (!hasFirePct) b.antiHealPct = 0;
+      }
       const hasLivePct = pctSources && Object.keys(pctSources).length > 0;
       if (b.remaining <= EPS && !hasLivePct) {
         statuses.burn = null;
       } else if (hasLivePct && b.remaining <= EPS) {
         b.remaining = maxPctRem;
         b.dps = 0;
+        if (!hasFirePct) b.antiHealPct = 0;
       }
     }
 
@@ -68890,6 +69385,7 @@ function updateStatuses(state, dt, damageCallback) {
     // 2. Freeze (and Ice Storm Lv.31 Glacial Shatter on expiry)
     if (statuses.freeze) {
       statuses.freeze.remaining -= dt;
+      if (enemy.isBoss) statuses.freeze.bossElapsed = (statuses.freeze.bossElapsed || 0) + dt;
       if (statuses.freeze.remaining <= EPS) {
         const shatterPct = statuses.freeze.shatterPctHp || 0;
         const skillId = statuses.freeze.skillId || 'ice_storm';
@@ -68942,6 +69438,9 @@ function updateStatuses(state, dt, damageCallback) {
     for (const key of ['slow', 'paralyze', 'stun', 'vulnerable']) {
       if (statuses[key]) {
         statuses[key].remaining -= dt;
+        if (enemy.isBoss && (key === 'paralyze' || key === 'stun')) {
+          statuses[key].bossElapsed = (statuses[key].bossElapsed || 0) + dt;
+        }
         if (statuses[key].remaining <= EPS) {
           statuses[key] = null;
           if (enemy.isBoss && (key === 'paralyze' || key === 'stun')) {
@@ -69474,13 +69973,38 @@ function getWaveInfo(state) {
 /**
  * Returns true shortly before or during a Wave 20 Boss encounter.
  */
+function hasLiveOrQueuedBoss(state) {
+  if (Array.isArray(state?.enemies)) {
+    for (let i = 0; i < state.enemies.length; i += 1) {
+      const e = state.enemies[i];
+      if (e && !e.dead && e.hp > 0 && (e.isBoss || String(e.kind || '').startsWith('boss_'))) {
+        return true;
+      }
+    }
+  }
+  if (Array.isArray(state?.director?.queue)) {
+    for (let i = 0; i < state.director.queue.length; i += 1) {
+      const q = state.director.queue[i];
+      if (q && (q.isBoss || String(q.kind || '').startsWith('boss_'))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function bossApproaching(state) {
   if (!state) return false;
   const stageNum = resolveStageNum(state);
   const spec = getStageSpec(stageNum);
   if (!spec?.boss) return false;
-  if (state.wave?.bossSpawned) return true;
   const cur = Number(state.wave?.current) || 1;
+  // BUG-16 fix: Once Endless Waves (21+) begin or Wave 20 Boss is already slain,
+  // release Boss BGM unless a live/queued Boss is actually present!
+  if (state.endless === true || cur > WAVES_PER_STAGE || (Number(state.bossKills) > 0 && state.wave?.bossSpawned)) {
+    return hasLiveOrQueuedBoss(state);
+  }
+  if (state.wave?.bossSpawned) return true;
   if (cur >= WAVES_PER_STAGE - 1) return true;
   return Boolean(state.systems?.waves?.bossWarned);
 }
@@ -69494,8 +70018,9 @@ const __ff_m1 = __ff_load("src/data/skills.js");
 const __ff_m2 = __ff_load("src/data/expeditions.js");
 const __ff_m3 = __ff_load("src/data/enemies.js");
 const __ff_m4 = __ff_load("src/i18n.js");
-const __ff_m5 = __ff_load("src/ui/icons.js");
-const __ff_m6 = __ff_load("src/motion.js");
+const __ff_m5 = __ff_load("src/systems/hero.js");
+const __ff_m6 = __ff_load("src/ui/icons.js");
+const __ff_m7 = __ff_load("src/motion.js");
 const MAX_ACTIVE_SKILLS = __ff_m0["MAX_ACTIVE_SKILLS"];
 const TARGET_MODES = __ff_m0["TARGET_MODES"];
 const DRAFT_CARDS = __ff_m1["DRAFT_CARDS"];
@@ -69506,11 +70031,12 @@ const ENEMIES = __ff_m3["ENEMIES"];
 const formatNum = __ff_m4["formatNum"];
 const localize = __ff_m4["localize"];
 const translate = __ff_m4["t"];
-const catalogIcon = __ff_m5["catalogIcon"];
-const navIcon = __ff_m5["navIcon"];
-const flyIconToTarget = __ff_m6["flyIconToTarget"];
-const readCssPalette = __ff_m6["readCssPalette"];
-const triggerHaptic = __ff_m6["triggerHaptic"];
+const getGunStats = __ff_m5["getGunStats"];
+const catalogIcon = __ff_m6["catalogIcon"];
+const navIcon = __ff_m6["navIcon"];
+const flyIconToTarget = __ff_m7["flyIconToTarget"];
+const readCssPalette = __ff_m7["readCssPalette"];
+const triggerHaptic = __ff_m7["triggerHaptic"];
 /**
  * Fencefall v9 — Bottom Tactical Draft Drawer, Compact Elite Roulette & In-Place Gunner Inspector.
  *
@@ -69526,6 +70052,7 @@ const triggerHaptic = __ff_m6["triggerHaptic"];
  *    - Sleek, less obstructive 3-reel showcase with stacked awards, zero emoji, pure i18n.
  * 3. In-Place Gunner Inspector Bottom Sheet (updates mag/kills/targeting in-place without DOM teardown).
  */
+
 
 
 
@@ -70738,16 +71265,28 @@ function renderGunInspector(container, state, ui, lang, tr) {
     container.replaceChildren(view.sheet);
   }
 
-  // Update dynamic mag/element/stats cleanly in-place
+  // Update dynamic mag/element/stats cleanly in-place using live drafted & manual-aim stats!
   const meta = state.metaStats || {};
   const gun = state.gun || {};
-  const curMag = Math.max(0, Math.floor(Number(gun.mag ?? 30)));
-  const maxMag = Math.max(1, Math.floor(Number(gun.maxMag ?? 30)));
-  setText(view.magPill, `${tr(`elem.${gun.element || 'physical'}`)} · ${curMag}/${maxMag}`);
+  const liveGun = getGunStats(state);
+  const elem = liveGun?.element || gun.element || 'physical';
+  const curMag = Math.max(0, Math.floor(Number(gun.mag ?? liveGun?.maxMag ?? 30)));
+  const maxMag = Math.max(1, Math.floor(Number(gun.maxMag ?? liveGun?.maxMag ?? 30)));
+  setText(view.magPill, `${tr(`elem.${elem}`)} · ${curMag}/${maxMag}`);
 
-  setText(view.statAtk, formatNum(meta.baseAtk || 60, lang));
-  setText(view.statCritRate, `${Math.round((meta.critChance || 0.05) * 100)}%`);
-  setText(view.statCritDmg, `${Math.round((meta.critDamage || 1.5) * 100)}%`);
+  const baseAtk = liveGun ? liveGun.baseAtk : (meta.baseAtk || 60);
+  const elemPct = Number(meta.elemDmg?.[elem]) || 0;
+  const metaDmgBonus = Math.max(0.2, 1 + (Number(meta.gunDmgPct) || 0) + elemPct);
+  const liveAtkVal = liveGun
+    ? Math.round(baseAtk * (liveGun.metaMult || 1) * metaDmgBonus * (liveGun.inRunTotalMult || 1))
+    : baseAtk;
+  const aimCritBonus = state.manualAim?.active ? 0.15 : 0;
+  const liveCritChance = Math.min(1, (liveGun ? liveGun.critChance : (meta.critChance || 0.05)) + aimCritBonus);
+  const liveCritDmg = liveGun ? liveGun.critDamage : (meta.critDamage || 1.5);
+
+  setText(view.statAtk, formatNum(liveAtkVal, lang));
+  setText(view.statCritRate, `${Math.round(liveCritChance * 100)}%`);
+  setText(view.statCritDmg, `${Math.round(liveCritDmg * 100)}%`);
   setText(view.statKills, formatNum(state.kills || 0, lang));
 
   const curTarget = state.hero?.targeting || unit.targeting || 'foremost';
@@ -73899,6 +74438,7 @@ const getSkillUpgradeCost = __ff_m4["getSkillUpgradeCost"];
 const getSlotReinforceAtk = __ff_m4["getSlotReinforceAtk"];
 const getSlotReinforceCost = __ff_m4["getSlotReinforceCost"];
 const getSlotReinforceHp = __ff_m4["getSlotReinforceHp"];
+const gemAutoScore = __ff_m5["gemAutoScore"];
 const computeMetaStats = __ff_m5["computeMetaStats"];
 const findGemSocket = __ff_m5["findGemSocket"];
 const getActionableBadges = __ff_m5["getActionableBadges"];
@@ -74023,11 +74563,27 @@ function findSmartGemSocket(profile, gem, {strictUpgradeOnly = false} = {}) {
     }
   }
   if (sameAffixIdx !== -1) {
+    const existingSame = sockets[sameAffixIdx] ? bagMap.get(sockets[sameAffixIdx]) : null;
+    if (existingSame?.locked && gRank <= sameAffixRank) return -1;
     if (!strictUpgradeOnly || gRank > sameAffixRank) return sameAffixIdx;
     return -1;
   }
   if (emptyIdx !== -1) return emptyIdx;
-  return strictUpgradeOnly ? -1 : 0;
+  if (strictUpgradeOnly) return -1;
+
+  // BUG-19 fix: when all 5 sockets are full, NEVER overwrite a locked gem; replace the weakest unlocked socket
+  let weakestIdx = -1;
+  let weakestScore = Infinity;
+  for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
+    const curGem = sockets[i] ? bagMap.get(sockets[i]) : null;
+    if (curGem?.locked) continue;
+    const sc = curGem ? gemAutoScore(curGem) : -1;
+    if (sc < weakestScore) {
+      weakestScore = sc;
+      weakestIdx = i;
+    }
+  }
+  return weakestIdx;
 }
 
 function h(doc, tag, attrs = {}, children = []) {
@@ -76062,70 +76618,133 @@ function renderArmoryGemBag(ctx, host) {
     return;
   }
 
-  const grid = h(doc, 'div', {className: 'm-grid', 'data-testid': 'gem-bag-grid'});
+  // Collapse identical unequipped, unlocked gems without pending wash into clean ×N stacks!
+  const stackedEntries = [];
+  const stackLookup = new Map();
   for (const gem of filtered) {
     const locSock = findGemSocket(profile, gem.id);
     const isEq = Boolean(locSock);
+    if (!isEq && !gem.locked && !gem.pendingWash) {
+      const sKey = `${gem.slot}|${gem.rarity}|${gem.affixId}`;
+      const existingGroup = stackLookup.get(sKey);
+      if (existingGroup) {
+        existingGroup.count += 1;
+        continue;
+      }
+      const entry = { gem, isEq: false, count: 1 };
+      stackLookup.set(sKey, entry);
+      stackedEntries.push(entry);
+    } else {
+      stackedEntries.push({ gem, isEq, count: 1 });
+    }
+  }
+
+  const grid = h(doc, 'div', {className: 'm-grid', 'data-testid': 'gem-bag-grid'});
+  for (const { gem, isEq, count } of stackedEntries) {
     const canWash = (RARITY_INDEX[gem.rarity] ?? 0) >= RARITY_INDEX.epic;
     const washCost = getGemWashCost(gem.rarity);
+    const pendingWash = gem.pendingWash && typeof gem.pendingWash === 'object' ? gem.pendingWash : null;
+
+    const titleBadges = [
+      h(doc, 'h3', {text: formatGemEffect(gem.affixId, gem.value, lang)}),
+      ...(count > 1 ? [h(doc, 'span', {className: 'badge is-ok', 'data-testid': `gem-stack-${gem.id}`, text: `×${count}`})] : []),
+      h(doc, 'span', {className: `badge is-r-${gem.rarity}`, text: tr(api, lang, `rarity.${gem.rarity}.name`)}),
+      h(doc, 'span', {className: 'badge', text: tr(api, lang, gem.slot)}),
+    ];
+
+    const cardChildren = [
+      h(doc, 'div', {className: 'm-item-head'}, [
+        catalogIcon(doc, `gem_${gem.rarity}`, 40),
+        h(doc, 'div', {className: 'm-item-info'}, [
+          h(doc, 'div', {className: 'm-item-title-row'}, titleBadges),
+          h(doc, 'p', {className: 'm-item-desc', text: formatGemDesc(gem, lang)}),
+        ]),
+      ]),
+    ];
+
+    if (pendingWash) {
+      const candText = formatGemEffect(pendingWash.affixId, pendingWash.value, lang);
+      const previewRow = h(doc, 'div', {className: 'm-wash-preview', 'data-testid': `gem-wash-preview-${gem.id}`}, [
+        h(doc, 'span', {
+          className: 'badge badge-legend',
+          text: lang === 'zh' ? `新词条候选：${candText}` : `New Roll: ${candText}`,
+        }),
+      ]);
+      cardChildren.push(previewRow);
+    }
 
     const card = h(doc, 'article', {
       className: `m-item-card is-r-${gem.rarity}${isEq ? ' is-equipped' : ''}`,
       'data-testid': `gem-item-${gem.id}`,
-    }, [
-      h(doc, 'div', {className: 'm-item-head'}, [
-        catalogIcon(doc, `gem_${gem.rarity}`, 40),
-        h(doc, 'div', {className: 'm-item-info'}, [
-          h(doc, 'div', {className: 'm-item-title-row'}, [
-            h(doc, 'h3', {text: formatGemEffect(gem.affixId, gem.value, lang)}),
-            h(doc, 'span', {className: `badge is-r-${gem.rarity}`, text: tr(api, lang, `rarity.${gem.rarity}.name`)}),
-            h(doc, 'span', {className: 'badge', text: tr(api, lang, gem.slot)}),
-          ]),
-          h(doc, 'p', {className: 'm-item-desc', text: formatGemDesc(gem, lang)}),
-        ]),
-      ]),
-    ]);
+    }, cardChildren);
 
     const actions = h(doc, 'div', {className: 'm-gem-actions'});
-    if (isEq) {
-      const uneqBtn = btn(ctx, {testid: `btn-unequip-gem-${gem.id}`, className: 'm-mini-btn is-active', label: tr(api, lang, 'unequip')});
-      uneqBtn.addEventListener('click', () => act(ctx, 'unequipGem', {gemId: gem.id}));
-      actions.append(uneqBtn);
-    } else {
-      const eqBtn = btn(ctx, {testid: `btn-equip-gem-${gem.id}`, className: 'm-mini-btn btn-emerald', label: tr(api, lang, 'equip')});
-      eqBtn.addEventListener('click', () => {
-        const targetIdx = Math.max(0, findSmartGemSocket(profile, gem));
-        const prevSlot = local.selectedGearSlot;
-        const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: gem.slot, socketIdx: targetIdx, gemId: gem.id});
-        if (res?.ok) {
-          if (prevSlot !== gem.slot) {
-            local.selectedGearSlot = gem.slot;
-            ctx.rerender();
-          }
-          setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(gem.affixId, gem.value, lang)}`, undefined, {powerDelta: deltaPower});
-        }
+    if (pendingWash) {
+      const applyBtn = btn(ctx, {
+        testid: `btn-wash-apply-${gem.id}`,
+        className: 'm-mini-btn btn-emerald',
+        label: lang === 'zh' ? '替换新词条' : 'Apply New',
       });
-      actions.append(eqBtn);
-    }
-
-    const lockBtn = btn(ctx, {
-      testid: `btn-lock-gem-${gem.id}`,
-      className: `m-mini-btn${gem.locked ? ' is-active' : ''}`,
-    }, [navIcon(doc, gem.locked ? 'lock' : 'unlock', 13), tr(api, lang, gem.locked ? 'unlock' : 'lock')]);
-    lockBtn.addEventListener('click', () => act(ctx, 'toggleGemLock', {gemId: gem.id}));
-    actions.append(lockBtn);
-
-    if (canWash) {
-      const wBtn = btn(ctx, {
-        testid: `btn-wash-gem-${gem.id}`,
-        className: 'm-mini-btn',
-        disabled: (cur.washSolvent || 0) < washCost,
-      }, [currencyIcon(doc, 'washSolvent', 13), `${tr(api, lang, 'wash')} (${washCost})`]);
-      wBtn.addEventListener('click', () => {
-        const {res, deltaPower} = actWithPowerDelta(ctx, 'washGem', {gemId: gem.id});
+      applyBtn.addEventListener('click', () => {
+        const {res, deltaPower} = actWithPowerDelta(ctx, 'resolveGemWash', {gemId: gem.id, accept: true});
         if (res?.ok) setFlash(ctx, 'ok', 'washSuccess', undefined, {powerDelta: deltaPower});
       });
-      actions.append(wBtn);
+      const keepBtn = btn(ctx, {
+        testid: `btn-wash-keep-${gem.id}`,
+        className: 'm-mini-btn',
+        label: lang === 'zh' ? '保留原词条' : 'Keep Old',
+      });
+      keepBtn.addEventListener('click', () => {
+        act(ctx, 'resolveGemWash', {gemId: gem.id, accept: false});
+      });
+      actions.append(applyBtn, keepBtn);
+    } else {
+      if (isEq) {
+        const uneqBtn = btn(ctx, {testid: `btn-unequip-gem-${gem.id}`, className: 'm-mini-btn is-active', label: tr(api, lang, 'unequip')});
+        uneqBtn.addEventListener('click', () => act(ctx, 'unequipGem', {gemId: gem.id}));
+        actions.append(uneqBtn);
+      } else {
+        const eqBtn = btn(ctx, {testid: `btn-equip-gem-${gem.id}`, className: 'm-mini-btn btn-emerald', label: tr(api, lang, 'equip')});
+        eqBtn.addEventListener('click', () => {
+          const targetIdx = findSmartGemSocket(profile, gem);
+          if (targetIdx < 0) {
+            setFlash(ctx, 'warn', lang === 'zh' ? '该部位 5 个宝石孔均已锁定，请先解锁或卸下一颗宝石。' : 'All 5 sockets on this slot are locked. Unlock or unequip one first.');
+            return;
+          }
+          const prevSlot = local.selectedGearSlot;
+          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: gem.slot, socketIdx: targetIdx, gemId: gem.id});
+          if (res?.ok) {
+            if (prevSlot !== gem.slot) {
+              local.selectedGearSlot = gem.slot;
+              ctx.rerender();
+            }
+            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(gem.affixId, gem.value, lang)}`, undefined, {powerDelta: deltaPower});
+          }
+        });
+        actions.append(eqBtn);
+      }
+
+      const lockBtn = btn(ctx, {
+        testid: `btn-lock-gem-${gem.id}`,
+        className: `m-mini-btn${gem.locked ? ' is-active' : ''}`,
+      }, [navIcon(doc, gem.locked ? 'lock' : 'unlock', 13), tr(api, lang, gem.locked ? 'unlock' : 'lock')]);
+      lockBtn.addEventListener('click', () => act(ctx, 'toggleGemLock', {gemId: gem.id}));
+      actions.append(lockBtn);
+
+      if (canWash) {
+        const wBtn = btn(ctx, {
+          testid: `btn-wash-gem-${gem.id}`,
+          className: 'm-mini-btn',
+          disabled: (cur.washSolvent || 0) < washCost,
+        }, [currencyIcon(doc, 'washSolvent', 13), `${tr(api, lang, 'wash')} (${washCost})`]);
+        wBtn.addEventListener('click', () => {
+          const res = act(ctx, 'washGem', {gemId: gem.id, previewOnly: true});
+          if (res?.ok && !res.preview) {
+            setFlash(ctx, 'ok', 'washSuccess');
+          }
+        });
+        actions.append(wBtn);
+      }
     }
     card.append(actions);
     grid.append(card);
@@ -77895,18 +78514,25 @@ function mountShell(root, api) {
   const waveValue = el(doc, 'strong', {class: 'hud-wave-val', 'data-testid': 'hud-wave-value'});
   const remainValue = el(doc, 'span', {class: 'hud-rem-val', 'data-testid': 'hud-enemies-left'});
   const waveSegments = [];
+  let waveFinalBossIcoWrap = null;
   const waveSegsTrack = el(doc, 'div', {class: 'hud-wave-segs', 'aria-hidden': 'true'});
   for (let w = 1; w <= WAVES_PER_STAGE; w += 1) {
-    const isMidBoss = w === 10;
-    const isFinalBoss = w === WAVES_PER_STAGE;
+    const isMidMilestone = w === 10;
+    const isFinalMilestone = w === WAVES_PER_STAGE;
     const segChildren = [];
-    if (isMidBoss || isFinalBoss) {
-      segChildren.push(el(doc, 'span', {class: 'hud-wave-boss-ico'}, [
-        navIcon(doc, 'boss_skull', isFinalBoss ? 10 : 9),
+    if (isMidMilestone) {
+      // Wave 10 is an Elite Surge milestone (not a Boss): render tactical star/bolt marker instead of fake boss skull
+      segChildren.push(el(doc, 'span', {class: 'hud-wave-boss-ico is-elite-ico'}, [
+        navIcon(doc, 'synergy', 9),
       ]));
+    } else if (isFinalMilestone) {
+      waveFinalBossIcoWrap = el(doc, 'span', {class: 'hud-wave-boss-ico'}, [
+        navIcon(doc, 'boss_skull', 10),
+      ]);
+      segChildren.push(waveFinalBossIcoWrap);
     }
     const seg = el(doc, 'span', {
-      class: `hud-wave-seg is-upcoming${isMidBoss ? ' is-boss-mark is-mid-boss' : ''}${isFinalBoss ? ' is-boss-mark is-final-boss' : ''}`,
+      class: `hud-wave-seg is-upcoming${isMidMilestone ? ' is-boss-mark is-mid-boss' : ''}${isFinalMilestone ? ' is-boss-mark is-final-boss' : ''}`,
       'data-wave': String(w),
     }, segChildren);
     waveSegsTrack.append(seg);
@@ -78259,8 +78885,16 @@ function mountShell(root, api) {
     const destH = ARENA.height * fit;
     const offsetX = (rect.width - destW) / 2;
     const offsetY = (rect.height - destH) / 2;
-    const sx = Math.max(0, Math.min(ARENA.width, (clientX - rect.left - offsetX) / fit));
-    const sy = Math.max(0, Math.min(ARENA.height, (clientY - rect.top - offsetY) / fit));
+    const rawSx = (clientX - rect.left - offsetX) / fit;
+    const rawSy = (clientY - rect.top - offsetY) / fit;
+    const camTf = canvas.__ffCameraTransform || null;
+    const zoomScale = (camTf && Number.isFinite(camTf.zoomScale) && camTf.zoomScale > 0.5) ? camTf.zoomScale : 1;
+    const shakeX = (camTf && Number.isFinite(camTf.shakeX)) ? camTf.shakeX : 0;
+    const shakeY = (camTf && Number.isFinite(camTf.shakeY)) ? camTf.shakeY : 0;
+    const adjSx = (rawSx - ARENA.width * 0.5) / zoomScale + ARENA.width * 0.5 + shakeX * 0.5;
+    const adjSy = (rawSy - ARENA.height * 0.5) / zoomScale + ARENA.height * 0.5 + shakeY * 0.5;
+    const sx = Math.max(0, Math.min(ARENA.width, adjSx));
+    const sy = Math.max(0, Math.min(ARENA.height, adjSy));
     const mapped = unprojectScreen(sx, sy);
     if (sy <= CAMERA_3D.parapetTopY) {
       return {
@@ -78773,6 +79407,11 @@ function mountShell(root, api) {
     if (allowTextUpdate) {
       setText(remainValue, text('enemiesLeft', {n: remCount}));
     }
+    const stageSpec = getStageSpec(state.stageId || state.expedition || sNum);
+    const stageHasBoss = Boolean(stageSpec?.hasBoss || stageSpec?.boss || state.wave?.bossId || scan.boss);
+    if (waveFinalBossIcoWrap) {
+      waveFinalBossIcoWrap.hidden = !stageHasBoss;
+    }
     for (let i = 0; i < waveSegments.length; i += 1) {
       const seg = waveSegments[i];
       const segWave = i + 1;
@@ -79193,11 +79832,19 @@ function mountShell(root, api) {
     canvas.removeEventListener('pointercancel', onPointerEnd);
     shell.removeEventListener('click', onControl);
     doc.removeEventListener('keydown', onKey);
+    doc.removeEventListener?.('visibilitychange', onVisibilityWake);
     shell.remove();
   }
 
+  const onVisibilityWake = () => {
+    if (!dead && !doc.hidden) render();
+  };
+  doc.addEventListener?.('visibilitychange', onVisibilityWake);
+
   render();
-  timer = setInterval(() => render(), 140);
+  timer = setInterval(() => {
+    if (!dead && !doc.hidden) render();
+  }, 180);
   if (timer && typeof timer.unref === 'function') timer.unref();
 
   return {render, destroy, canvas, hudCanvas, overlayRoot, panelRoot, menuRoot};

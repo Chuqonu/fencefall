@@ -487,8 +487,9 @@ export function claimEliteRoulette(state) {
     awardedCards: applied,
   };
 
+  const restoreUserPause = roulette.wasUserPaused === true || state.userPaused === true;
   state.eliteRoulette = null;
-  state.paused = false;
+  state.paused = restoreUserPause;
   if (state.phase === 'roulette') state.phase = 'playing';
 
   emit(state, 'ui', {

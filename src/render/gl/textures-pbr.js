@@ -3576,7 +3576,7 @@ function normalizeVehicleKind(rawKind) {
 export class ActorAtlasCache {
   constructor(gl, opts = {}) {
     this.gl = gl || null;
-    this.maxEntries = Math.max(32, Math.floor(opts.maxEntries || 240));
+    this.maxEntries = Math.max(32, Math.floor(opts.maxEntries || 512));
     this.enemySizePx = opts.enemySizePx || 128;
     this.bossSizePx = opts.bossSizePx || 256;
     this.heroSizePx = opts.heroSizePx || 256;
@@ -3837,7 +3837,7 @@ export class ActorAtlasCache {
     const overdrive = Boolean(opts.overdrive || opts.overdriveActive);
     const reloading = Boolean(opts.reloading);
     const totalLevels = Number.isFinite(opts.totalLevels) ? Math.min(12, Math.floor(opts.totalLevels / 3) * 3) : 0;
-    const { idx: aimBucket, snapped: snappedAimAngle } = quantizeAimAngle(opts.aimAngle, 15);
+    const { idx: aimBucket, snapped: snappedAimAngle } = quantizeAimAngle(opts.aimAngle, 45);
     const pxSize = opts.size || this.heroSizePx;
 
     const key = `h|${element}|a${aimBucket}|od${overdrive ? 1 : 0}|rl${reloading ? 1 : 0}|lv${totalLevels}|s${pxSize}`;

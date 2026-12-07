@@ -99,7 +99,11 @@ function round4(n) {
 
 function todayKey(nowMs = Date.now()) {
   const ts = Number.isFinite(nowMs) ? nowMs : Date.now();
-  return new Date(ts).toISOString().slice(0, 10);
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 function ensureCurrencies(profile) {
@@ -258,6 +262,9 @@ function ensureProfileMeta(profile) {
   if (!isPlainObject(profile.cratePity)) {
     profile.cratePity = { ordinary: 0, radiant: 0, radiantMythic: 0 };
   }
+  if (!Number.isInteger(profile.totalCratesOpened) || profile.totalCratesOpened < 0) {
+    profile.totalCratesOpened = 0;
+  }
   if (!isPlainObject(profile.claimedMissions)) {
     profile.claimedMissions = {};
   }
@@ -387,10 +394,33 @@ function rollGearSubAffixes(rarity, tier, rng, existing = []) {
   return out;
 }
 
+const SUB_AFFIX_SCORE_WEIGHTS = Object.freeze({
+  critChance: 950,
+  gunDmgPct: 680,
+  critDamage: 520,
+  eliteBossDmgPct: 480,
+  elem_fire: 420,
+  elem_ice: 420,
+  elem_electric: 420,
+  elem_wind: 420,
+  elem_energy: 420,
+  elem_physical: 440,
+  baseAtk: 9.5,
+  wallMaxHp: 0.75,
+});
+
 export function getGearItemScore(item) {
   if (!isPlainObject(item)) return 0;
   const rIdx = RARITY_INDEX[item.rarity] ?? 0;
-  const subBonus = Array.isArray(item.subAffixes) ? item.subAffixes.length * 45 : 0;
+  let subBonus = 0;
+  if (Array.isArray(item.subAffixes)) {
+    for (const sub of item.subAffixes) {
+      if (!isPlainObject(sub)) continue;
+      const val = Math.max(0, Number(sub.value) || 0);
+      const w = SUB_AFFIX_SCORE_WEIGHTS[sub.stat] ?? 300;
+      subBonus += 35 + val * w;
+    }
+  }
   return Math.round(
     (Number(item.baseAtk) || 0) * 10
     + (Number(item.baseHp) || 0) * 0.8
@@ -525,8 +555,10 @@ export function salvageAllLowerGear(profile) {
       continue;
     }
     const equippedItem = byId.get(profile.gear.equipped[item.slot]);
+    const itemScore = getGearItemScore(item);
+    const eqScore = equippedItem ? getGearItemScore(equippedItem) : -1;
     const shouldSalvage = equippedItem
-      ? getGearItemScore(item) <= getGearItemScore(equippedItem)
+      ? (itemScore < eqScore || ((item.tier || 1) < (equippedItem.tier || 1) && (RARITY_INDEX[item.rarity] ?? 0) <= (RARITY_INDEX[equippedItem.rarity] ?? 0)))
       : true;
     if (shouldSalvage) {
       const yieldVal = getGearSalvageYield(item.tier, item.rarity);
@@ -793,8 +825,24 @@ export function washGem(profile, gemId, options = {}) {
   const nextRng = makeRng(profile, options.rng);
   const picked = weightedPick(pool, (a) => a.weight ?? 1, nextRng);
   const oldAffixId = gem.affixId;
+  const oldValue = gem.value;
+  const candidateValue = getGemAffixValue(picked.id, gem.rarity);
+  if (options.previewOnly === true) {
+    gem.pendingWash = { affixId: picked.id, value: candidateValue };
+    return {
+      ok: true,
+      preview: true,
+      gemId: gem.id,
+      oldAffixId,
+      oldValue,
+      newAffixId: picked.id,
+      newValue: candidateValue,
+      cost,
+    };
+  }
+  delete gem.pendingWash;
   gem.affixId = picked.id;
-  gem.value = getGemAffixValue(picked.id, gem.rarity);
+  gem.value = candidateValue;
   return {
     ok: true,
     gemId: gem.id,
@@ -802,6 +850,29 @@ export function washGem(profile, gemId, options = {}) {
     newAffixId: gem.affixId,
     newValue: gem.value,
     cost,
+  };
+}
+
+export function resolveGemWash(profile, gemId, accept = true) {
+  if (!isPlainObject(profile)) return fail('invalidProfile');
+  ensureProfileMeta(profile);
+  const gem = profile.gems.bag.find((g) => g && g.id === gemId);
+  if (!gem) return fail('gemNotFound');
+  if (!isPlainObject(gem.pendingWash)) return fail('noPendingWash');
+  const oldAffixId = gem.affixId;
+  const { affixId: nextAffixId, value: nextValue } = gem.pendingWash;
+  delete gem.pendingWash;
+  if (accept && GEM_AFFIXES[nextAffixId]) {
+    gem.affixId = nextAffixId;
+    gem.value = getGemAffixValue(nextAffixId, gem.rarity);
+  }
+  return {
+    ok: true,
+    accepted: Boolean(accept),
+    gemId: gem.id,
+    oldAffixId,
+    newAffixId: gem.affixId,
+    newValue: gem.value ?? nextValue,
   };
 }
 
@@ -845,6 +916,7 @@ export function openSupplyCrate(profile, tier = 'ordinary', count = 1, options =
   }
 
   spendCurrency(profile, paidWith, cost);
+  profile.totalCratesOpened = (Number(profile.totalCratesOpened) || 0) + draws;
   const rng = makeRng(profile, options.rng);
   const baseStage = Math.max(1, profile.campaign.highestCleared || 1);
   const gearTier = clamp(Math.ceil(baseStage / STAGES_PER_CHAPTER), 1, 20);
@@ -2127,11 +2199,11 @@ function computeMissionProgress(profile, missionId) {
       return seen.size;
     }
     case 'op_open_crate': {
+      const opened = Math.max(0, Math.floor(Number(profile.totalCratesOpened) || 0));
       const ord = Math.max(0, Math.floor(Number(profile.cratePity?.ordinary) || 0));
       const rad = Math.max(0, Math.floor(Number(profile.cratePity?.radiant) || 0));
       const radM = Math.max(0, Math.floor(Number(profile.cratePity?.radiantMythic) || 0));
-      const gemCount = Array.isArray(profile.gems?.bag) ? profile.gems.bag.length : 0;
-      return (ord + rad + radM >= 1 || gemCount >= 2) ? 1 : 0;
+      return (opened >= 1 || ord + rad + radM >= 1) ? 1 : 0;
     }
     case 'op_skill_lv2': {
       let maxSkillLv = 1;
@@ -2195,11 +2267,52 @@ export function claimMission(profile, missionId) {
   };
 }
 
-function gemAutoScore(gem) {
+const GEM_AFFIX_STRATEGIC_TIER = Object.freeze({
+  gun_volley: 9900,
+  crit_max_hp: 9800,
+  thermo_pct_burn: 9750,
+  wind_pct_burn: 9700,
+  elec_pct_burn: 9650,
+  laser_pct_burn: 9600,
+  hit_max_hp: 9550,
+  instakill: 9500,
+  teleport: 9450,
+  all_pierce: 9400,
+  gun_pierce: 9350,
+  opening_draft: 9300,
+  thermo_burn_zone: 9200,
+  freeze_burn_stacks: 9100,
+  crit_rate: 8800,
+  skill_cdr: 8600,
+  wall_immunity: 8400,
+  ignore_resist: 8200,
+  per_skill_dmg: 8000,
+  crit_dmg: 7800,
+  elite_boss_dmg: 7600,
+  debuff_dmg: 7400,
+  high_hp_dmg: 7200,
+  debuff_duration: 7000,
+  early_5_dmg: 5800,
+  arc_path_paralyze: 5600,
+  elite_kill_heal: 3800,
+  wave_heal: 3600,
+  flat_atk: 3200,
+  kill_heal: 2400,
+});
+
+export function gemAutoScore(gem) {
   const rIdx = RARITY_INDEX[gem?.rarity] ?? 0;
-  const val = getGemAffixValue(gem?.affixId, gem?.rarity);
-  const num = Number.isFinite(Number(val)) ? Math.abs(Number(val)) : 0;
-  return rIdx * 10000 + Math.min(9999, num * 100);
+  const affixId = gem?.affixId;
+  const spec = affixId ? GEM_AFFIXES[affixId] : null;
+  let strategic = GEM_AFFIX_STRATEGIC_TIER[affixId];
+  if (strategic === undefined) {
+    if (spec?.startSkill) strategic = 6600;
+    else if (spec?.damageType) strategic = 6200;
+    else strategic = 4500;
+  }
+  const val = getGemAffixValue(affixId, gem?.rarity);
+  const tieBreak = Number.isFinite(Number(val)) ? Math.min(99, Math.round(Math.abs(Number(val)) * 10)) : 0;
+  return rIdx * 10000 + strategic + tieBreak;
 }
 
 export function getActionableBadges(profile, nowMs = Date.now()) {

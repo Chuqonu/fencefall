@@ -183,19 +183,9 @@ void main() {
   vec2 centered = vUv - vec2(0.5);
   float dist2 = dot(centered, centered);
 
-  // 1. Dynamic radial Chromatic Aberration (subtle optical lens dispersion + hit/explosion burst)
-  vec3 sceneCol;
-  if (uChromaticAberration > 0.00005) {
-    vec2 caShift = centered * (uChromaticAberration * (0.45 + 1.65 * dist2));
-    float r = texture(uScene, clamp(vUv + caShift, vec2(0.0005), vec2(0.9995))).r;
-    float g = texture(uScene, vUv).g;
-    float b = texture(uScene, clamp(vUv - caShift, vec2(0.0005), vec2(0.9995))).b;
-    sceneCol = vec3(r, g, b);
-  } else {
-    sceneCol = texture(uScene, vUv).rgb;
-  }
-
-  // 1b. GTA 6 / CAS-inspired Perceptual Micro-Contrast Sharpening (zero neon ringing halos!)
+  // 1. Sample unshifted center texel first so CAS micro-contrast sharpening never amplifies CA color fringes (BUG-12 fix)
+  vec3 centerRaw = texture(uScene, vUv).rgb;
+  float microScale = 1.0;
   if (uSharpness > 0.005) {
     vec2 ts = uSceneTexelSize;
     vec3 nC = texture(uScene, clamp(vUv + vec2(0.0,  ts.y), vec2(0.0005), vec2(0.9995))).rgb;
@@ -203,7 +193,7 @@ void main() {
     vec3 eC = texture(uScene, clamp(vUv + vec2( ts.x, 0.0), vec2(0.0005), vec2(0.9995))).rgb;
     vec3 wC = texture(uScene, clamp(vUv + vec2(-ts.x, 0.0), vec2(0.0005), vec2(0.9995))).rgb;
 
-    vec3 cT = reinhardCompress(max(sceneCol, vec3(0.0)));
+    vec3 cT = reinhardCompress(max(centerRaw, vec3(0.0)));
     vec3 nT = reinhardCompress(max(nC, vec3(0.0)));
     vec3 sT = reinhardCompress(max(sC, vec3(0.0)));
     vec3 eT = reinhardCompress(max(eC, vec3(0.0)));
@@ -211,15 +201,24 @@ void main() {
 
     vec3 mn = min(cT, min(min(nT, sT), min(eT, wT)));
     vec3 mx = max(cT, max(max(nT, sT), max(eT, wT)));
-    // Contrast-adaptive envelope: accentuates asphalt grain, armor bevels & decals while damping extreme neon steps
     vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0));
     const vec3 lumaW = vec3(0.2126, 0.7152, 0.0722);
     float cenL = dot(cT, lumaW);
     float avgL = dot((nT + sT + eT + wT) * 0.25, lumaW);
     float gain = 1.20 + dot(amp, vec3(0.3333)) * 1.15;
     float detail = clamp((cenL - avgL) * gain, -0.16, 0.22);
-    float microScale = clamp(1.0 + detail * uSharpness * 2.45, 0.80, 1.32);
-    sceneCol *= microScale;
+    microScale = clamp(1.0 + detail * uSharpness * 2.45, 0.80, 1.32);
+  }
+
+  // 1b. Dynamic radial Chromatic Aberration applied cleanly after CAS envelope computation
+  vec3 sceneCol;
+  if (uChromaticAberration > 0.00005) {
+    vec2 caShift = centered * (uChromaticAberration * (0.45 + 1.65 * dist2));
+    float r = texture(uScene, clamp(vUv + caShift, vec2(0.0005), vec2(0.9995))).r;
+    float b = texture(uScene, clamp(vUv - caShift, vec2(0.0005), vec2(0.9995))).b;
+    sceneCol = vec3(r, centerRaw.g, b) * microScale;
+  } else {
+    sceneCol = centerRaw * microScale;
   }
 
   // 2. Optical Dual-Kawase Bloom fusion
@@ -417,6 +416,9 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
     gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
 
+    // TBDR optimization: discard scene 24-bit depth buffer in tile SRAM before switching FBOs!
+    sceneTarget.invalidateDepth?.(gl);
+
     // Level 0: Bright-pass prefilter + Karis firefly suppression from HDR scene -> 1/2 res
     const b0 = bloomTargets[0];
     b0.bind(gl);
@@ -465,6 +467,8 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
         gl.bindTexture(gl.TEXTURE_2D, src.texture);
         gl.uniform2f(upProg.uniform('uTexelSize'), 1.0 / src.width, 1.0 / src.height);
         fsVao.draw(gl);
+        // Discard consumed transient bloom mip in tile SRAM
+        src.invalidateColor?.(gl);
         bloomDraws += 1;
       }
 

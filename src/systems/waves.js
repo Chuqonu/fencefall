@@ -491,13 +491,38 @@ export function getWaveInfo(state) {
 /**
  * Returns true shortly before or during a Wave 20 Boss encounter.
  */
+function hasLiveOrQueuedBoss(state) {
+  if (Array.isArray(state?.enemies)) {
+    for (let i = 0; i < state.enemies.length; i += 1) {
+      const e = state.enemies[i];
+      if (e && !e.dead && e.hp > 0 && (e.isBoss || String(e.kind || '').startsWith('boss_'))) {
+        return true;
+      }
+    }
+  }
+  if (Array.isArray(state?.director?.queue)) {
+    for (let i = 0; i < state.director.queue.length; i += 1) {
+      const q = state.director.queue[i];
+      if (q && (q.isBoss || String(q.kind || '').startsWith('boss_'))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function bossApproaching(state) {
   if (!state) return false;
   const stageNum = resolveStageNum(state);
   const spec = getStageSpec(stageNum);
   if (!spec?.boss) return false;
-  if (state.wave?.bossSpawned) return true;
   const cur = Number(state.wave?.current) || 1;
+  // BUG-16 fix: Once Endless Waves (21+) begin or Wave 20 Boss is already slain,
+  // release Boss BGM unless a live/queued Boss is actually present!
+  if (state.endless === true || cur > WAVES_PER_STAGE || (Number(state.bossKills) > 0 && state.wave?.bossSpawned)) {
+    return hasLiveOrQueuedBoss(state);
+  }
+  if (state.wave?.bossSpawned) return true;
   if (cur >= WAVES_PER_STAGE - 1) return true;
   return Boolean(state.systems?.waves?.bossWarned);
 }

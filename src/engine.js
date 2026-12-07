@@ -187,20 +187,48 @@ function computeStars(state) {
   return 1;
 }
 
+function compactInPlace(arr, pred) {
+  let write = 0;
+  const len = arr.length;
+  for (let read = 0; read < len; read += 1) {
+    const item = arr[read];
+    if (pred(item)) {
+      if (write !== read) arr[write] = item;
+      write += 1;
+    }
+  }
+  if (write !== len) arr.length = write;
+}
+
 function cleanup(state) {
   if (!Array.isArray(state.enemies)) state.enemies = [];
   if (!Array.isArray(state.projectiles)) state.projectiles = [];
   if (!Array.isArray(state.hazards)) state.hazards = [];
   if (!Array.isArray(state.effects)) state.effects = [];
 
-  for (const enemy of [...state.enemies]) {
-    if (!enemy || enemy.dead || !(typeof enemy.hp === 'number') || enemy.hp > 0) continue;
-    killEnemy(state, enemy, null);
+  // Only allocate a snapshot when an unkilled <=0 HP enemy actually exists this tick
+  let hasUnprocessedDeath = false;
+  for (let i = 0; i < state.enemies.length; i += 1) {
+    const e = state.enemies[i];
+    if (e && !e.dead && typeof e.hp === 'number' && e.hp <= 0) {
+      hasUnprocessedDeath = true;
+      break;
+    }
   }
-  state.enemies = state.enemies.filter((e) => e && e.dead !== true && typeof e.hp === 'number' && e.hp > 0);
-  state.projectiles = state.projectiles.filter((p) => p && !(typeof p.life === 'number' && p.life <= 0));
-  state.hazards = state.hazards.filter((h) => h && !(typeof h.timer === 'number' && h.timer <= 0));
-  state.effects = state.effects.filter((fx) => fx && !(typeof fx.timer === 'number' && fx.timer <= 0));
+  if (hasUnprocessedDeath) {
+    const snapshot = [...state.enemies];
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const enemy = snapshot[i];
+      if (!enemy || enemy.dead || !(typeof enemy.hp === 'number') || enemy.hp > 0) continue;
+      killEnemy(state, enemy, null);
+    }
+  }
+
+  // Zero-GC in-place compaction (eliminates 4 array allocations every 1/60s tick)
+  compactInPlace(state.enemies, (e) => e && e.dead !== true && typeof e.hp === 'number' && e.hp > 0);
+  compactInPlace(state.projectiles, (p) => p && !(typeof p.life === 'number' && p.life <= 0));
+  compactInPlace(state.hazards, (h) => h && !(typeof h.timer === 'number' && h.timer <= 0));
+  compactInPlace(state.effects, (fx) => fx && !(typeof fx.timer === 'number' && fx.timer <= 0));
 }
 
 function applyFinalWaveClearHeal(state) {

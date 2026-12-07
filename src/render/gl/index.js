@@ -2326,13 +2326,20 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     const cam = buildBattleCamera3D(CAMERA_3D, aspect, reduced ? 0 : camX, reduced ? 0 : camY, reduced ? 0 : pitchRecoil);
 
     // Apply mathematically exact optical focal-length zoom for Overdrive (+5%) & Boss Intro (+6..7%)
-    if (cameraZoom > 0.0005 && cam?.proj && cam?.view && cam?.viewProj) {
-      const zScale = 1 + cameraZoom;
-      cam.proj[0] *= zScale;
-      cam.proj[5] *= zScale;
+    const activeZoomScale = (!reduced && cameraZoom > 0.0005) ? (1 + cameraZoom) : 1;
+    if (activeZoomScale > 1.0005 && cam?.proj && cam?.view && cam?.viewProj) {
+      cam.proj[0] *= activeZoomScale;
+      cam.proj[5] *= activeZoomScale;
       mat4Multiply(cam.viewProj, cam.proj, cam.view);
       if (cam.invViewProj) mat4Invert(cam.invViewProj, cam.viewProj);
     }
+    const camTf = {
+      zoomScale: activeZoomScale,
+      shakeX: reduced ? 0 : camX,
+      shakeY: reduced ? 0 : camY,
+    };
+    if (canvas) canvas.__ffCameraTransform = camTf;
+    if (hudCanvas) hudCanvas.__ffCameraTransform = camTf;
     lastCam = cam;
 
     // Precompute exact Hero 3D anchor & barrel muzzle so dynamic lights, bullets & laser sync 100%

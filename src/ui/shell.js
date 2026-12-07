@@ -164,18 +164,25 @@ export function mountShell(root, api) {
   const waveValue = el(doc, 'strong', {class: 'hud-wave-val', 'data-testid': 'hud-wave-value'});
   const remainValue = el(doc, 'span', {class: 'hud-rem-val', 'data-testid': 'hud-enemies-left'});
   const waveSegments = [];
+  let waveFinalBossIcoWrap = null;
   const waveSegsTrack = el(doc, 'div', {class: 'hud-wave-segs', 'aria-hidden': 'true'});
   for (let w = 1; w <= WAVES_PER_STAGE; w += 1) {
-    const isMidBoss = w === 10;
-    const isFinalBoss = w === WAVES_PER_STAGE;
+    const isMidMilestone = w === 10;
+    const isFinalMilestone = w === WAVES_PER_STAGE;
     const segChildren = [];
-    if (isMidBoss || isFinalBoss) {
-      segChildren.push(el(doc, 'span', {class: 'hud-wave-boss-ico'}, [
-        navIcon(doc, 'boss_skull', isFinalBoss ? 10 : 9),
+    if (isMidMilestone) {
+      // Wave 10 is an Elite Surge milestone (not a Boss): render tactical star/bolt marker instead of fake boss skull
+      segChildren.push(el(doc, 'span', {class: 'hud-wave-boss-ico is-elite-ico'}, [
+        navIcon(doc, 'synergy', 9),
       ]));
+    } else if (isFinalMilestone) {
+      waveFinalBossIcoWrap = el(doc, 'span', {class: 'hud-wave-boss-ico'}, [
+        navIcon(doc, 'boss_skull', 10),
+      ]);
+      segChildren.push(waveFinalBossIcoWrap);
     }
     const seg = el(doc, 'span', {
-      class: `hud-wave-seg is-upcoming${isMidBoss ? ' is-boss-mark is-mid-boss' : ''}${isFinalBoss ? ' is-boss-mark is-final-boss' : ''}`,
+      class: `hud-wave-seg is-upcoming${isMidMilestone ? ' is-boss-mark is-mid-boss' : ''}${isFinalMilestone ? ' is-boss-mark is-final-boss' : ''}`,
       'data-wave': String(w),
     }, segChildren);
     waveSegsTrack.append(seg);
@@ -528,8 +535,16 @@ export function mountShell(root, api) {
     const destH = ARENA.height * fit;
     const offsetX = (rect.width - destW) / 2;
     const offsetY = (rect.height - destH) / 2;
-    const sx = Math.max(0, Math.min(ARENA.width, (clientX - rect.left - offsetX) / fit));
-    const sy = Math.max(0, Math.min(ARENA.height, (clientY - rect.top - offsetY) / fit));
+    const rawSx = (clientX - rect.left - offsetX) / fit;
+    const rawSy = (clientY - rect.top - offsetY) / fit;
+    const camTf = canvas.__ffCameraTransform || null;
+    const zoomScale = (camTf && Number.isFinite(camTf.zoomScale) && camTf.zoomScale > 0.5) ? camTf.zoomScale : 1;
+    const shakeX = (camTf && Number.isFinite(camTf.shakeX)) ? camTf.shakeX : 0;
+    const shakeY = (camTf && Number.isFinite(camTf.shakeY)) ? camTf.shakeY : 0;
+    const adjSx = (rawSx - ARENA.width * 0.5) / zoomScale + ARENA.width * 0.5 + shakeX * 0.5;
+    const adjSy = (rawSy - ARENA.height * 0.5) / zoomScale + ARENA.height * 0.5 + shakeY * 0.5;
+    const sx = Math.max(0, Math.min(ARENA.width, adjSx));
+    const sy = Math.max(0, Math.min(ARENA.height, adjSy));
     const mapped = unprojectScreen(sx, sy);
     if (sy <= CAMERA_3D.parapetTopY) {
       return {
@@ -1042,6 +1057,11 @@ export function mountShell(root, api) {
     if (allowTextUpdate) {
       setText(remainValue, text('enemiesLeft', {n: remCount}));
     }
+    const stageSpec = getStageSpec(state.stageId || state.expedition || sNum);
+    const stageHasBoss = Boolean(stageSpec?.hasBoss || stageSpec?.boss || state.wave?.bossId || scan.boss);
+    if (waveFinalBossIcoWrap) {
+      waveFinalBossIcoWrap.hidden = !stageHasBoss;
+    }
     for (let i = 0; i < waveSegments.length; i += 1) {
       const seg = waveSegments[i];
       const segWave = i + 1;
@@ -1462,11 +1482,19 @@ export function mountShell(root, api) {
     canvas.removeEventListener('pointercancel', onPointerEnd);
     shell.removeEventListener('click', onControl);
     doc.removeEventListener('keydown', onKey);
+    doc.removeEventListener?.('visibilitychange', onVisibilityWake);
     shell.remove();
   }
 
+  const onVisibilityWake = () => {
+    if (!dead && !doc.hidden) render();
+  };
+  doc.addEventListener?.('visibilitychange', onVisibilityWake);
+
   render();
-  timer = setInterval(() => render(), 140);
+  timer = setInterval(() => {
+    if (!dead && !doc.hidden) render();
+  }, 180);
   if (timer && typeof timer.unref === 'function') timer.unref();
 
   return {render, destroy, canvas, hudCanvas, overlayRoot, panelRoot, menuRoot};

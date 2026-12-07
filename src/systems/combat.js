@@ -151,11 +151,40 @@ export function addHazard(state, hazard) {
   return item;
 }
 
+const LOW_PRIORITY_PROJ_KINDS = new Set(['gun_bullet', 'split_bullet', 'dry_ice_shard']);
+
 export function addProjectile(state, proj) {
   if (!state) return null;
   if (!Array.isArray(state.projectiles)) state.projectiles = [];
-  if (state.projectiles.length > 320) {
-    state.projectiles.shift();
+  if (state.projectiles.length >= 320) {
+    // BUG-02 fix: NEVER let high-ROF player gun bullets evict incoming Enemy/Boss attacks
+    // or heavy player skill warheads (thermobaric, glacier, dry_ice, air_blade, interceptor_missile).
+    const arr = state.projectiles;
+    let evictIdx = -1;
+    for (let i = 0; i < arr.length; i += 1) {
+      const p = arr[i];
+      if (!p || p.life <= 0) {
+        evictIdx = i;
+        break;
+      }
+      if (p.owner !== 'enemy' && LOW_PRIORITY_PROJ_KINDS.has(p.kind)) {
+        evictIdx = i;
+        break;
+      }
+    }
+    if (evictIdx === -1) {
+      for (let i = 0; i < arr.length; i += 1) {
+        if (arr[i]?.owner !== 'enemy') {
+          evictIdx = i;
+          break;
+        }
+      }
+    }
+    if (evictIdx >= 0) {
+      arr.splice(evictIdx, 1);
+    } else if (arr.length >= 440) {
+      arr.shift();
+    }
   }
   const speed = Number.isFinite(proj.speed) ? Math.max(0, proj.speed) : Math.hypot(proj.vx || 0, proj.vy || 0);
   const item = {
@@ -1367,11 +1396,47 @@ function handleGunBulletHit(state, proj, enemy, hitX, hitY) {
   }
 }
 
+// Zero-GC 9x16 Spatial Hash Grid (40x40px cells covering 360x640 arena) for O(1) projectile broadphase
+const SPATIAL_CELL = 40;
+const SPATIAL_COLS = 9;
+const SPATIAL_ROWS = 16;
+const SPATIAL_BUCKETS = Array.from({ length: SPATIAL_COLS * SPATIAL_ROWS }, () => []);
+const PROJ_CAND_SCRATCH = [];
+let spatialQueryStamp = 1;
+const enemyVisitedStamp = new WeakMap();
+
+function buildProjectileSpatialGrid(enemies) {
+  for (let i = 0; i < SPATIAL_BUCKETS.length; i += 1) {
+    SPATIAL_BUCKETS[i].length = 0;
+  }
+  if (!Array.isArray(enemies) || enemies.length === 0) return 0;
+  let active = 0;
+  for (let i = 0; i < enemies.length; i += 1) {
+    const e = enemies[i];
+    if (!isLivingEnemy(e) || e.burrowed) continue;
+    const r = (e.radius || 12) + 2;
+    const c0 = clamp(Math.floor((e.x - r) / SPATIAL_CELL), 0, SPATIAL_COLS - 1);
+    const c1 = clamp(Math.floor((e.x + r) / SPATIAL_CELL), 0, SPATIAL_COLS - 1);
+    const r0 = clamp(Math.floor((e.y - r) / SPATIAL_CELL), 0, SPATIAL_ROWS - 1);
+    const r1 = clamp(Math.floor((e.y + r) / SPATIAL_CELL), 0, SPATIAL_ROWS - 1);
+    for (let row = r0; row <= r1; row += 1) {
+      const rowBase = row * SPATIAL_COLS;
+      for (let col = c0; col <= c1; col += 1) {
+        SPATIAL_BUCKETS[rowBase + col].push(e);
+      }
+    }
+    active += 1;
+  }
+  return active;
+}
+
 function updateProjectiles(state, dt) {
   if (!Array.isArray(state.projectiles) || state.projectiles.length === 0) return;
-  const list = [...state.projectiles];
+  const initialCount = state.projectiles.length;
+  const activeEnemies = buildProjectileSpatialGrid(state.enemies);
 
-  for (const proj of list) {
+  for (let pIdx = 0; pIdx < initialCount; pIdx += 1) {
+    const proj = state.projectiles[pIdx];
     if (!proj || proj.life <= 0) continue;
     proj.life -= dt;
     if (proj.life <= 0) continue;
@@ -1399,25 +1464,55 @@ function updateProjectiles(state, dt) {
       proj.y = y1;
       if (proj.y >= ARENA.fenceY) {
         proj.life = 0;
-        const attacker = (state.enemies || []).find((e) => e && e.id === proj.attackerId) || null;
+        const enemies = state.enemies || [];
+        let attacker = null;
+        for (let i = 0; i < enemies.length; i += 1) {
+          if (enemies[i] && enemies[i].id === proj.attackerId) {
+            attacker = enemies[i];
+            break;
+          }
+        }
         applyWallDamage(state, proj.damage || 10, attacker, { isRanged: true, hitX: proj.x });
       }
       continue;
     }
 
-    // Player projectile: physical segment-to-circle collision sorted by hit order (NO ghosting!)
+    // Player projectile: spatial-grid accelerated segment-to-circle collision sorted by hit order
     const hitIds = Array.isArray(proj.hitIds) ? proj.hitIds : (proj.hitIds = []);
-    const candidates = [];
+    PROJ_CAND_SCRATCH.length = 0;
+    const candidates = PROJ_CAND_SCRATCH;
     const projR = proj.radius || 4;
     const halfWidth = proj.width ? proj.width * 0.5 : projR;
 
-    for (const enemy of state.enemies || []) {
-      if (!isLivingEnemy(enemy) || enemy.burrowed) continue;
-      if (hitIds.includes(enemy.id)) continue;
-      if (proj.hitsAir === false && enemy.layer === 'air') continue;
-      const t = segmentCircleHitT(x0, y0, x1, y1, enemy.x, enemy.y, (enemy.radius || 12) + halfWidth);
-      if (t >= 0) {
-        candidates.push({ enemy, t });
+    if (activeEnemies > 0) {
+      spatialQueryStamp = (spatialQueryStamp + 1) >>> 0 || 1;
+      const stamp = spatialQueryStamp;
+      const minX = Math.min(x0, x1) - halfWidth;
+      const maxX = Math.max(x0, x1) + halfWidth;
+      const minY = Math.min(y0, y1) - halfWidth;
+      const maxY = Math.max(y0, y1) + halfWidth;
+      const c0 = clamp(Math.floor(minX / SPATIAL_CELL), 0, SPATIAL_COLS - 1);
+      const c1 = clamp(Math.floor(maxX / SPATIAL_CELL), 0, SPATIAL_COLS - 1);
+      const r0 = clamp(Math.floor(minY / SPATIAL_CELL), 0, SPATIAL_ROWS - 1);
+      const r1 = clamp(Math.floor(maxY / SPATIAL_CELL), 0, SPATIAL_ROWS - 1);
+
+      for (let row = r0; row <= r1; row += 1) {
+        const rowBase = row * SPATIAL_COLS;
+        for (let col = c0; col <= c1; col += 1) {
+          const bucket = SPATIAL_BUCKETS[rowBase + col];
+          for (let b = 0; b < bucket.length; b += 1) {
+            const enemy = bucket[b];
+            if (enemyVisitedStamp.get(enemy) === stamp) continue;
+            enemyVisitedStamp.set(enemy, stamp);
+            if (!isLivingEnemy(enemy) || enemy.burrowed) continue;
+            if (proj.hitsAir === false && enemy.layer === 'air') continue;
+            if (hitIds.length > 0 && hitIds.includes(enemy.id)) continue;
+            const t = segmentCircleHitT(x0, y0, x1, y1, enemy.x, enemy.y, (enemy.radius || 12) + halfWidth);
+            if (t >= 0) {
+              candidates.push({ enemy, t });
+            }
+          }
+        }
       }
     }
 
@@ -1610,10 +1705,18 @@ function updateEnemyAttacks(state, dt) {
 
 export function updateClouds(state, dt) {
   if (!state || !Array.isArray(state.effects)) return;
-  for (const fx of state.effects) {
-    if (fx && typeof fx.timer === 'number') fx.timer -= dt;
+  let write = 0;
+  const arr = state.effects;
+  for (let i = 0; i < arr.length; i += 1) {
+    const fx = arr[i];
+    if (!fx) continue;
+    if (typeof fx.timer === 'number') fx.timer -= dt;
+    if (!(typeof fx.timer === 'number' && fx.timer <= 0)) {
+      if (write !== i) arr[write] = fx;
+      write += 1;
+    }
   }
-  state.effects = state.effects.filter((fx) => fx && fx.timer > 0);
+  if (write !== arr.length) arr.length = write;
 }
 
 /**

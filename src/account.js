@@ -129,12 +129,20 @@ export function applyAccountEntitlements(profile, code) {
     if (isVipCode(norm)) {
       profile.unlimitedDiamonds = true;
       profile.currencies.diamonds = UNLIMITED_DIAMONDS;
-    } else if (profile.unlimitedDiamonds !== true) {
+    } else {
+      const wasUnlimited = profile.unlimitedDiamonds === true;
       profile.unlimitedDiamonds = false;
+      if (wasUnlimited && profile.currencies.diamonds >= UNLIMITED_DIAMONDS) {
+        profile.currencies.diamonds = 0;
+      }
     }
   } else {
+    const wasUnlimited = profile.unlimitedDiamonds === true;
     delete profile.accountCode;
     profile.unlimitedDiamonds = false;
+    if (wasUnlimited && profile.currencies.diamonds >= UNLIMITED_DIAMONDS) {
+      profile.currencies.diamonds = 0;
+    }
   }
   return profile;
 }

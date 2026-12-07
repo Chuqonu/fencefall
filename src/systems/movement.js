@@ -329,7 +329,9 @@ export function pullEnemyToward(enemy, tx, ty, strength, dt) {
   const step = Math.min(dist, strength * mult * dt);
   enemy.x = clamp(enemy.x + (dx / dist) * step, ARENA.enemyMinX, ARENA.enemyMaxX);
   enemy.y = clamp(enemy.y + (dy / dist) * step, 8, getStopY(enemy));
-  enemy.driftAnchor = enemy.x;
+  const amp = Number.isFinite(enemy.driftAmp) ? enemy.driftAmp : 0;
+  const phase = Number.isFinite(enemy.driftPhase) ? enemy.driftPhase : 0;
+  enemy.driftAnchor = clamp(enemy.x - Math.sin(phase) * amp, ARENA.enemyMinX, ARENA.enemyMaxX);
   if (enemy.y < getStopY(enemy) - 1) {
     enemy.attacking = false;
   }
@@ -345,6 +347,8 @@ export function teleportEnemyToSpawn(state, enemy) {
   const fromY = enemy.y;
   enemy.y = 24;
   enemy.attacking = false;
+  enemy.driftPhase = 0;
+  enemy.driftVelocity = 0;
   enemy.driftAnchor = enemy.x;
   if (state) {
     if (!Array.isArray(state.effects)) state.effects = [];

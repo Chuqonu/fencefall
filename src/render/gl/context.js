@@ -514,12 +514,22 @@ export function createRenderTarget(gl, width, height, opts = {}) {
   const filter = opts.filter ?? gl.LINEAR;
   const wrap = opts.wrap ?? gl.CLAMP_TO_EDGE;
 
+  const wantAlpha = Boolean(opts.needAlpha);
   let curW = clampNum(Math.round(width || 1), 1, maxDim);
   let curH = clampNum(Math.round(height || 1), 1, maxDim);
   let useHalfFloat = Boolean(wantHdr && caps?.hdrSupported);
-  let internalFormat = useHalfFloat ? gl.RGBA16F : gl.RGBA8;
-  let format = gl.RGBA;
-  let type = useHalfFloat ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+  // Prefer 32-bit packed HDR R11F_G11F_B10F (4 bytes/px vs 8 bytes/px RGBA16F) to cut mobile TBDR FBO bandwidth by 50%
+  const canPackedHdr = Boolean(
+    useHalfFloat
+    && !wantAlpha
+    && gl.R11F_G11F_B10F
+    && gl.UNSIGNED_INT_10F_11F_11F_REV
+  );
+  let internalFormat = canPackedHdr ? gl.R11F_G11F_B10F : (useHalfFloat ? gl.RGBA16F : gl.RGBA8);
+  let format = canPackedHdr ? gl.RGB : gl.RGBA;
+  let type = canPackedHdr
+    ? gl.UNSIGNED_INT_10F_11F_11F_REV
+    : (useHalfFloat ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE);
 
   const fbo = gl.createFramebuffer();
   const texture = gl.createTexture();
@@ -568,10 +578,20 @@ export function createRenderTarget(gl, width, height, opts = {}) {
 
     let status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
 
-    // Safety fallback: if RGBA16F fails completeness at runtime, cleanly downgrade to RGBA8.
+    // Stepwise HDR fallback: R11F_G11F_B10F -> RGBA16F -> RGBA8
+    if (status !== gl.FRAMEBUFFER_COMPLETE && useHalfFloat && internalFormat === gl.R11F_G11F_B10F) {
+      internalFormat = gl.RGBA16F;
+      format = gl.RGBA;
+      type = gl.HALF_FLOAT;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, w, h, 0, format, type, null);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    }
     if (status !== gl.FRAMEBUFFER_COMPLETE && useHalfFloat) {
       useHalfFloat = false;
       internalFormat = gl.RGBA8;
+      format = gl.RGBA;
       type = gl.UNSIGNED_BYTE;
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, w, h, 0, format, type, null);
@@ -619,6 +639,20 @@ export function createRenderTarget(gl, width, height, opts = {}) {
       if (disposed || !glOverride) return;
       glOverride.bindFramebuffer(glOverride.FRAMEBUFFER, fbo);
       glOverride.viewport(0, 0, target.width, target.height);
+    },
+    invalidateDepth(glOverride = gl) {
+      if (disposed || !glOverride || (!depthBuffer && !depthTex)) return;
+      if (typeof glOverride.invalidateFramebuffer === 'function') {
+        glOverride.bindFramebuffer(glOverride.FRAMEBUFFER, fbo);
+        glOverride.invalidateFramebuffer(glOverride.FRAMEBUFFER, [glOverride.DEPTH_ATTACHMENT]);
+      }
+    },
+    invalidateColor(glOverride = gl) {
+      if (disposed || !glOverride) return;
+      if (typeof glOverride.invalidateFramebuffer === 'function') {
+        glOverride.bindFramebuffer(glOverride.FRAMEBUFFER, fbo);
+        glOverride.invalidateFramebuffer(glOverride.FRAMEBUFFER, [glOverride.COLOR_ATTACHMENT0]);
+      }
     },
     resize(newW, newH) {
       if (disposed) return false;

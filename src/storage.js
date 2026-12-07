@@ -115,16 +115,18 @@ const UID_RE = /^[A-Za-z]{1,8}(\d+)$/;
 
 const PROFILE_KNOWN_KEYS = new Set([
   'version', 'currency', 'commander', 'currencies', 'gear', 'gems', 'skills', 'bastion',
-  'campaign', 'patrol', 'cratePity', 'metaRng', 'starterClaimed', 'language', 'muted',
+  'campaign', 'patrol', 'cratePity', 'totalCratesOpened', 'claimedMissions', 'unlimitedDiamonds',
+  'accountCode', 'metaRng', 'starterClaimed', 'language', 'muted',
   'speed', 'hintDismissed', 'totalRuns', 'totalKills', 'settledRuns', 'settlementLedger',
   'best', 'settings',
 ]);
 const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'difficulty', 'expedition', 'renderer']);
 const RUN_KNOWN_KEYS = new Set([
   'version', 'runId', 'seed', 'rng', 'nextId', 'time', 'tick', 'accumulator', 'phase',
-  'paused', 'hiddenPaused', 'speed', 'difficulty', 'stageId', 'stageNumber', 'expedition',
+  'paused', 'userPaused', 'hiddenPaused', 'speed', 'difficulty', 'stageId', 'stageNumber', 'expedition',
   'metaStats', 'gun', 'learnedSkills', 'upgrades', 'skillCooldowns', 'skillDamage',
-  'rerollsLeft', 'draftRerollsUsed', 'openingDraftPending', 'eliteRoulette', 'pendingRoulettes',
+  'rerollsLeft', 'draftRerollsUsed', 'openingDraftPending', 'pendingDrafts', 'lastDraftAt',
+  'eliteRoulette', 'pendingRoulettes', 'overdrive', 'combo',
   'fence', 'manualAim', 'hero', 'wave', 'waveTime', 'director', 'kills', 'eliteKills',
   'bossKills', 'xp', 'level', 'nextDraftXp', 'draftLevel', 'slots', 'enemies', 'projectiles',
   'hazards', 'clouds', 'effects', 'events', 'draft', 'profileSnapshot', 'settlement',
@@ -635,13 +637,23 @@ export function validateProfile(raw) {
     lastSweepDay,
   };
 
-  // Crate pity & RNG
+  // Crate pity, open counter, claimed missions & RNG
   const rawPity = isPlain(profile.cratePity) ? profile.cratePity : {};
   const cratePity = {
     ordinary: isInt(rawPity.ordinary, 0, 1000) ? rawPity.ordinary : 0,
     radiant: isInt(rawPity.radiant, 0, 1000) ? rawPity.radiant : 0,
     radiantMythic: isInt(rawPity.radiantMythic, 0, 1000) ? rawPity.radiantMythic : 0,
   };
+  const totalCratesOpened = profile.totalCratesOpened === undefined ? 0 : profile.totalCratesOpened;
+  if (!isInt(totalCratesOpened, 0, MAX_TICK)) return fail('invalid_bounds');
+  const claimedMissions = validateBoolMap(profile.claimedMissions);
+  if (!claimedMissions.ok) return claimedMissions;
+  if (profile.unlimitedDiamonds !== undefined && !isBool(profile.unlimitedDiamonds)) {
+    return fail('invalid_profile');
+  }
+  if (profile.accountCode !== undefined && (typeof profile.accountCode !== 'string' || profile.accountCode.length > 32)) {
+    return fail('invalid_profile');
+  }
   const metaRng = isInt(profile.metaRng, 1, UINT32) ? profile.metaRng : 133791;
 
   // Preferences & stats
@@ -733,6 +745,10 @@ export function validateProfile(raw) {
     },
     patrol,
     cratePity,
+    totalCratesOpened,
+    claimedMissions: claimedMissions.value,
+    ...(profile.unlimitedDiamonds !== undefined ? { unlimitedDiamonds: profile.unlimitedDiamonds } : {}),
+    ...(profile.accountCode !== undefined ? { accountCode: profile.accountCode } : {}),
     metaRng,
     starterClaimed,
     language,
@@ -1227,6 +1243,8 @@ export function validateRun(state) {
     rerollsLeft,
     draftRerollsUsed,
     openingDraftPending: isInt(state.openingDraftPending ?? 0, 0, 20) ? (state.openingDraftPending ?? 0) : 0,
+    pendingDrafts: isInt(state.pendingDrafts ?? 0, 0, 64) ? (state.pendingDrafts ?? 0) : 0,
+    lastDraftAt: isNum(state.lastDraftAt ?? -999, -1e6, MAX_TIME) ? (state.lastDraftAt ?? -999) : -999,
     eliteRoulette: eliteRoulette.value,
     pendingRoulettes: pendingRoulettes.value,
     fence,
@@ -1257,6 +1275,26 @@ export function validateRun(state) {
     endless: state.endless,
   };
 
+  if (state.userPaused !== undefined) {
+    if (!isBool(state.userPaused)) return fail('invalid_run');
+    value.userPaused = state.userPaused;
+  }
+  if (state.overdrive !== undefined) {
+    if (!isPlain(state.overdrive)) return fail('invalid_run');
+    const maxCh = isNum(state.overdrive.maxCharge ?? 100, 1, 10000) ? (state.overdrive.maxCharge ?? 100) : 100;
+    const ch = isNum(state.overdrive.charge ?? 0, 0, maxCh) ? (state.overdrive.charge ?? 0) : clamp(Number(state.overdrive.charge) || 0, 0, maxCh);
+    const actT = isNum(state.overdrive.activeTimer ?? 0, 0, 120) ? (state.overdrive.activeTimer ?? 0) : 0;
+    const dur = isNum(state.overdrive.duration ?? 5, 0.1, 120) ? (state.overdrive.duration ?? 5) : 5;
+    const uses = isInt(state.overdrive.uses ?? 0, 0, MAX_UNIT_KILLS) ? (state.overdrive.uses ?? 0) : 0;
+    value.overdrive = { charge: ch, maxCharge: maxCh, activeTimer: actT, duration: dur, uses };
+  }
+  if (state.combo !== undefined) {
+    if (!isPlain(state.combo)) return fail('invalid_run');
+    const cnt = isInt(state.combo.count ?? 0, 0, MAX_UNIT_KILLS) ? (state.combo.count ?? 0) : 0;
+    const tmr = isNum(state.combo.timer ?? 0, 0, 120) ? (state.combo.timer ?? 0) : 0;
+    const bst = isInt(state.combo.best ?? 0, 0, MAX_UNIT_KILLS) ? (state.combo.best ?? 0) : 0;
+    value.combo = { count: cnt, timer: tmr, best: bst };
+  }
   if (state.systems !== undefined) {
     if (!isPlain(state.systems)) return fail('invalid_run');
     const sysClean = sanitizeJson(state.systems);

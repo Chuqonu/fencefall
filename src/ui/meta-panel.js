@@ -79,6 +79,7 @@ import {
   getSlotReinforceHp,
 } from '../data/meta-catalog.js';
 import {
+  gemAutoScore,
   computeMetaStats,
   findGemSocket,
   getActionableBadges,
@@ -177,11 +178,27 @@ function findSmartGemSocket(profile, gem, {strictUpgradeOnly = false} = {}) {
     }
   }
   if (sameAffixIdx !== -1) {
+    const existingSame = sockets[sameAffixIdx] ? bagMap.get(sockets[sameAffixIdx]) : null;
+    if (existingSame?.locked && gRank <= sameAffixRank) return -1;
     if (!strictUpgradeOnly || gRank > sameAffixRank) return sameAffixIdx;
     return -1;
   }
   if (emptyIdx !== -1) return emptyIdx;
-  return strictUpgradeOnly ? -1 : 0;
+  if (strictUpgradeOnly) return -1;
+
+  // BUG-19 fix: when all 5 sockets are full, NEVER overwrite a locked gem; replace the weakest unlocked socket
+  let weakestIdx = -1;
+  let weakestScore = Infinity;
+  for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
+    const curGem = sockets[i] ? bagMap.get(sockets[i]) : null;
+    if (curGem?.locked) continue;
+    const sc = curGem ? gemAutoScore(curGem) : -1;
+    if (sc < weakestScore) {
+      weakestScore = sc;
+      weakestIdx = i;
+    }
+  }
+  return weakestIdx;
 }
 
 function h(doc, tag, attrs = {}, children = []) {
@@ -2216,70 +2233,133 @@ function renderArmoryGemBag(ctx, host) {
     return;
   }
 
-  const grid = h(doc, 'div', {className: 'm-grid', 'data-testid': 'gem-bag-grid'});
+  // Collapse identical unequipped, unlocked gems without pending wash into clean ×N stacks!
+  const stackedEntries = [];
+  const stackLookup = new Map();
   for (const gem of filtered) {
     const locSock = findGemSocket(profile, gem.id);
     const isEq = Boolean(locSock);
+    if (!isEq && !gem.locked && !gem.pendingWash) {
+      const sKey = `${gem.slot}|${gem.rarity}|${gem.affixId}`;
+      const existingGroup = stackLookup.get(sKey);
+      if (existingGroup) {
+        existingGroup.count += 1;
+        continue;
+      }
+      const entry = { gem, isEq: false, count: 1 };
+      stackLookup.set(sKey, entry);
+      stackedEntries.push(entry);
+    } else {
+      stackedEntries.push({ gem, isEq, count: 1 });
+    }
+  }
+
+  const grid = h(doc, 'div', {className: 'm-grid', 'data-testid': 'gem-bag-grid'});
+  for (const { gem, isEq, count } of stackedEntries) {
     const canWash = (RARITY_INDEX[gem.rarity] ?? 0) >= RARITY_INDEX.epic;
     const washCost = getGemWashCost(gem.rarity);
+    const pendingWash = gem.pendingWash && typeof gem.pendingWash === 'object' ? gem.pendingWash : null;
+
+    const titleBadges = [
+      h(doc, 'h3', {text: formatGemEffect(gem.affixId, gem.value, lang)}),
+      ...(count > 1 ? [h(doc, 'span', {className: 'badge is-ok', 'data-testid': `gem-stack-${gem.id}`, text: `×${count}`})] : []),
+      h(doc, 'span', {className: `badge is-r-${gem.rarity}`, text: tr(api, lang, `rarity.${gem.rarity}.name`)}),
+      h(doc, 'span', {className: 'badge', text: tr(api, lang, gem.slot)}),
+    ];
+
+    const cardChildren = [
+      h(doc, 'div', {className: 'm-item-head'}, [
+        catalogIcon(doc, `gem_${gem.rarity}`, 40),
+        h(doc, 'div', {className: 'm-item-info'}, [
+          h(doc, 'div', {className: 'm-item-title-row'}, titleBadges),
+          h(doc, 'p', {className: 'm-item-desc', text: formatGemDesc(gem, lang)}),
+        ]),
+      ]),
+    ];
+
+    if (pendingWash) {
+      const candText = formatGemEffect(pendingWash.affixId, pendingWash.value, lang);
+      const previewRow = h(doc, 'div', {className: 'm-wash-preview', 'data-testid': `gem-wash-preview-${gem.id}`}, [
+        h(doc, 'span', {
+          className: 'badge badge-legend',
+          text: lang === 'zh' ? `新词条候选：${candText}` : `New Roll: ${candText}`,
+        }),
+      ]);
+      cardChildren.push(previewRow);
+    }
 
     const card = h(doc, 'article', {
       className: `m-item-card is-r-${gem.rarity}${isEq ? ' is-equipped' : ''}`,
       'data-testid': `gem-item-${gem.id}`,
-    }, [
-      h(doc, 'div', {className: 'm-item-head'}, [
-        catalogIcon(doc, `gem_${gem.rarity}`, 40),
-        h(doc, 'div', {className: 'm-item-info'}, [
-          h(doc, 'div', {className: 'm-item-title-row'}, [
-            h(doc, 'h3', {text: formatGemEffect(gem.affixId, gem.value, lang)}),
-            h(doc, 'span', {className: `badge is-r-${gem.rarity}`, text: tr(api, lang, `rarity.${gem.rarity}.name`)}),
-            h(doc, 'span', {className: 'badge', text: tr(api, lang, gem.slot)}),
-          ]),
-          h(doc, 'p', {className: 'm-item-desc', text: formatGemDesc(gem, lang)}),
-        ]),
-      ]),
-    ]);
+    }, cardChildren);
 
     const actions = h(doc, 'div', {className: 'm-gem-actions'});
-    if (isEq) {
-      const uneqBtn = btn(ctx, {testid: `btn-unequip-gem-${gem.id}`, className: 'm-mini-btn is-active', label: tr(api, lang, 'unequip')});
-      uneqBtn.addEventListener('click', () => act(ctx, 'unequipGem', {gemId: gem.id}));
-      actions.append(uneqBtn);
-    } else {
-      const eqBtn = btn(ctx, {testid: `btn-equip-gem-${gem.id}`, className: 'm-mini-btn btn-emerald', label: tr(api, lang, 'equip')});
-      eqBtn.addEventListener('click', () => {
-        const targetIdx = Math.max(0, findSmartGemSocket(profile, gem));
-        const prevSlot = local.selectedGearSlot;
-        const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: gem.slot, socketIdx: targetIdx, gemId: gem.id});
-        if (res?.ok) {
-          if (prevSlot !== gem.slot) {
-            local.selectedGearSlot = gem.slot;
-            ctx.rerender();
-          }
-          setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(gem.affixId, gem.value, lang)}`, undefined, {powerDelta: deltaPower});
-        }
+    if (pendingWash) {
+      const applyBtn = btn(ctx, {
+        testid: `btn-wash-apply-${gem.id}`,
+        className: 'm-mini-btn btn-emerald',
+        label: lang === 'zh' ? '替换新词条' : 'Apply New',
       });
-      actions.append(eqBtn);
-    }
-
-    const lockBtn = btn(ctx, {
-      testid: `btn-lock-gem-${gem.id}`,
-      className: `m-mini-btn${gem.locked ? ' is-active' : ''}`,
-    }, [navIcon(doc, gem.locked ? 'lock' : 'unlock', 13), tr(api, lang, gem.locked ? 'unlock' : 'lock')]);
-    lockBtn.addEventListener('click', () => act(ctx, 'toggleGemLock', {gemId: gem.id}));
-    actions.append(lockBtn);
-
-    if (canWash) {
-      const wBtn = btn(ctx, {
-        testid: `btn-wash-gem-${gem.id}`,
-        className: 'm-mini-btn',
-        disabled: (cur.washSolvent || 0) < washCost,
-      }, [currencyIcon(doc, 'washSolvent', 13), `${tr(api, lang, 'wash')} (${washCost})`]);
-      wBtn.addEventListener('click', () => {
-        const {res, deltaPower} = actWithPowerDelta(ctx, 'washGem', {gemId: gem.id});
+      applyBtn.addEventListener('click', () => {
+        const {res, deltaPower} = actWithPowerDelta(ctx, 'resolveGemWash', {gemId: gem.id, accept: true});
         if (res?.ok) setFlash(ctx, 'ok', 'washSuccess', undefined, {powerDelta: deltaPower});
       });
-      actions.append(wBtn);
+      const keepBtn = btn(ctx, {
+        testid: `btn-wash-keep-${gem.id}`,
+        className: 'm-mini-btn',
+        label: lang === 'zh' ? '保留原词条' : 'Keep Old',
+      });
+      keepBtn.addEventListener('click', () => {
+        act(ctx, 'resolveGemWash', {gemId: gem.id, accept: false});
+      });
+      actions.append(applyBtn, keepBtn);
+    } else {
+      if (isEq) {
+        const uneqBtn = btn(ctx, {testid: `btn-unequip-gem-${gem.id}`, className: 'm-mini-btn is-active', label: tr(api, lang, 'unequip')});
+        uneqBtn.addEventListener('click', () => act(ctx, 'unequipGem', {gemId: gem.id}));
+        actions.append(uneqBtn);
+      } else {
+        const eqBtn = btn(ctx, {testid: `btn-equip-gem-${gem.id}`, className: 'm-mini-btn btn-emerald', label: tr(api, lang, 'equip')});
+        eqBtn.addEventListener('click', () => {
+          const targetIdx = findSmartGemSocket(profile, gem);
+          if (targetIdx < 0) {
+            setFlash(ctx, 'warn', lang === 'zh' ? '该部位 5 个宝石孔均已锁定，请先解锁或卸下一颗宝石。' : 'All 5 sockets on this slot are locked. Unlock or unequip one first.');
+            return;
+          }
+          const prevSlot = local.selectedGearSlot;
+          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: gem.slot, socketIdx: targetIdx, gemId: gem.id});
+          if (res?.ok) {
+            if (prevSlot !== gem.slot) {
+              local.selectedGearSlot = gem.slot;
+              ctx.rerender();
+            }
+            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(gem.affixId, gem.value, lang)}`, undefined, {powerDelta: deltaPower});
+          }
+        });
+        actions.append(eqBtn);
+      }
+
+      const lockBtn = btn(ctx, {
+        testid: `btn-lock-gem-${gem.id}`,
+        className: `m-mini-btn${gem.locked ? ' is-active' : ''}`,
+      }, [navIcon(doc, gem.locked ? 'lock' : 'unlock', 13), tr(api, lang, gem.locked ? 'unlock' : 'lock')]);
+      lockBtn.addEventListener('click', () => act(ctx, 'toggleGemLock', {gemId: gem.id}));
+      actions.append(lockBtn);
+
+      if (canWash) {
+        const wBtn = btn(ctx, {
+          testid: `btn-wash-gem-${gem.id}`,
+          className: 'm-mini-btn',
+          disabled: (cur.washSolvent || 0) < washCost,
+        }, [currencyIcon(doc, 'washSolvent', 13), `${tr(api, lang, 'wash')} (${washCost})`]);
+        wBtn.addEventListener('click', () => {
+          const res = act(ctx, 'washGem', {gemId: gem.id, previewOnly: true});
+          if (res?.ok && !res.preview) {
+            setFlash(ctx, 'ok', 'washSuccess');
+          }
+        });
+        actions.append(wBtn);
+      }
     }
     card.append(actions);
     grid.append(card);

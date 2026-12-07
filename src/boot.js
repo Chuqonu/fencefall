@@ -10,6 +10,7 @@ import {
 import {SKILLS} from './data/skills.js';
 import * as engine from './engine.js';
 import * as combat from './systems/combat.js';
+import * as hero from './systems/hero.js';
 import * as drafts from './systems/drafts.js';
 import * as progression from './systems/progression.js';
 import * as storage from './storage.js';
@@ -439,18 +440,29 @@ export function patchGunnerInspectorLive(container, state, api) {
 
   const gun = state.gun || {};
   const metaStats = state.metaStats || {};
-  const curMag = Math.max(0, Math.floor(Number(gun.mag ?? 30)));
-  const maxMag = Math.max(1, Math.floor(Number(gun.maxMag ?? 30)));
-  const nextMag = `${tr(`elem.${gun.element || 'physical'}`)} · ${curMag}/${maxMag}`;
+  const liveGun = typeof hero.getGunStats === 'function' ? hero.getGunStats(state) : null;
+  const curMag = Math.max(0, Math.floor(Number(gun.mag ?? liveGun?.maxMag ?? 30)));
+  const maxMag = Math.max(1, Math.floor(Number(gun.maxMag ?? liveGun?.maxMag ?? 30)));
+  const elem = liveGun?.element || gun.element || 'physical';
+  const nextMag = `${tr(`elem.${elem}`)} · ${curMag}/${maxMag}`;
   if (cached.magPill && cached.magPill.textContent !== nextMag) cached.magPill.textContent = nextMag;
 
-  const nextAtk = i18n.formatNum(metaStats.baseAtk || 60, lang);
+  const baseAtk = liveGun ? liveGun.baseAtk : (metaStats.baseAtk || 60);
+  const elemPct = Number(metaStats.elemDmg?.[elem]) || 0;
+  const metaDmgBonus = Math.max(0.2, 1 + (Number(metaStats.gunDmgPct) || 0) + elemPct);
+  const liveAtkVal = liveGun
+    ? Math.round(baseAtk * (liveGun.metaMult || 1) * metaDmgBonus * (liveGun.inRunTotalMult || 1))
+    : baseAtk;
+  const nextAtk = i18n.formatNum(liveAtkVal, lang);
   if (cached.statAtk && cached.statAtk.textContent !== nextAtk) cached.statAtk.textContent = nextAtk;
 
-  const nextCritRate = `${Math.round((metaStats.critChance || 0.05) * 100)}%`;
+  const aimCritBonus = state.manualAim?.active ? 0.15 : 0;
+  const liveCritChance = Math.min(1, (liveGun ? liveGun.critChance : (metaStats.critChance || 0.05)) + aimCritBonus);
+  const nextCritRate = `${Math.round(liveCritChance * 100)}%`;
   if (cached.statCritRate && cached.statCritRate.textContent !== nextCritRate) cached.statCritRate.textContent = nextCritRate;
 
-  const nextCritDmg = `${Math.round((metaStats.critDamage || 1.5) * 100)}%`;
+  const liveCritDmg = liveGun ? liveGun.critDamage : (metaStats.critDamage || 1.5);
+  const nextCritDmg = `${Math.round(liveCritDmg * 100)}%`;
   if (cached.statCritDmg && cached.statCritDmg.textContent !== nextCritDmg) cached.statCritDmg.textContent = nextCritDmg;
 
   const nextKills = i18n.formatNum(state.kills || 0, lang);
@@ -830,6 +842,7 @@ export async function createController(options = {}) {
         return {ok: true, paused: run.paused === true};
       }
       run.paused = false;
+      run.userPaused = false;
       ui.screen = 'battle';
       saveRun();
       return {ok: true, paused: false};
@@ -840,6 +853,7 @@ export async function createController(options = {}) {
       if (isTerminalPhase(run.phase)) return {ok: false, reason: 'bad-phase'};
       if (typeof engine.togglePause === 'function') engine.togglePause(run);
       else run.paused = run.paused !== true;
+      run.userPaused = run.paused === true;
       saveRun();
       return {ok: true, paused: run.paused};
     }
@@ -1070,7 +1084,8 @@ export async function createController(options = {}) {
     if (action === 'toggleGemLock') return runMeta(progression.toggleGemLock, payload.gemId || payload.id);
     if (action === 'synthesizeGems') return runMeta(progression.synthesizeGems, payload);
     if (action === 'autoSynthesizeGems') return runMeta(progression.autoSynthesizeAllGems);
-    if (action === 'washGem') return runMeta(progression.washGem, payload.gemId || payload.id);
+    if (action === 'washGem') return runMeta(progression.washGem, payload.gemId || payload.id, payload);
+    if (action === 'resolveGemWash') return runMeta(progression.resolveGemWash, payload.gemId || payload.id, payload.accept !== false);
     if (action === 'openSupplyCrate') {
       return runMeta(progression.openSupplyCrate, payload.tier || 'ordinary', payload.count || 1, payload);
     }
@@ -1579,7 +1594,7 @@ export async function createController(options = {}) {
         const loaded = loadProfile();
         if (loaded) profile = loaded;
       }
-      if (activeCode) account.applyAccountEntitlements(profile, activeCode);
+      account.applyAccountEntitlements(profile, activeCode);
       if (profile && typeof profile === 'object') {
         if (!profile.settings || typeof profile.settings !== 'object') profile.settings = {};
         profile.settings.renderer = rendererModeOf(profile);
@@ -1975,6 +1990,16 @@ async function mount() {
     node.style.display = 'block';
     node.style.pointerEvents = 'none';
     node.style.zIndex = '1';
+    if (typeof node.addEventListener === 'function') {
+      node.addEventListener('webglcontextlost', (ev) => {
+        ev?.preventDefault?.();
+      }, false);
+      node.addEventListener('webglcontextrestored', () => {
+        if (api.getProfile()?.settings?.renderer !== 'canvas2d') {
+          activateWebGL2();
+        }
+      }, false);
+    }
     if (hudCanvas && hudCanvas.parentElement === fieldFrame) {
       fieldFrame.insertBefore(node, hudCanvas);
     } else {
@@ -2295,10 +2320,15 @@ async function mount() {
   };
 
   const fallbackFromWebGL2 = (reason, state, uiState) => {
-    try { glRenderer?.dispose?.(); } catch { /* ignore */ }
-    glRenderer = null;
-    resetGlCanvas();
-    activateCanvas2D(reason);
+    if (reason === 'webgl2_context_lost') {
+      // BUG-13 fix: keep glCanvas mounted so transient mobile webglcontextrestored can auto-recover 3D!
+      activateCanvas2D(reason);
+    } else {
+      try { glRenderer?.dispose?.(); } catch { /* ignore */ }
+      glRenderer = null;
+      resetGlCanvas();
+      activateCanvas2D(reason);
+    }
     lastDrawnScreen = 'battle';
     try { activeRenderer?.resize?.(); } catch (e) { console.error(e); }
     renderWithRenderer(activeRenderer, state, uiState);
@@ -2340,6 +2370,9 @@ async function mount() {
         }
         try {
           renderWithRenderer(activeRenderer, state, uiState);
+          if (canvas && hudCanvas?.__ffCameraTransform) {
+            canvas.__ffCameraTransform = hudCanvas.__ffCameraTransform;
+          }
         } catch (error) {
           console.error('[fencefall] webgl2 render failed, falling back to canvas2d', error);
           fallbackFromWebGL2('webgl2_runtime_error', state, uiState);
@@ -2364,7 +2397,7 @@ async function mount() {
 
   const inspectorLiveKeyOf = (state) => {
     const gun = state?.gun || {};
-    return `${Math.floor(Number(gun.mag ?? 0))}|${Math.floor(Number(gun.maxMag ?? 30))}|${Number(gun.reloadTimer) > 0 ? 1 : 0}|${Math.floor(Number(state?.kills ?? 0))}`;
+    return `${Math.floor(Number(gun.mag ?? 0))}|${Math.floor(Number(gun.maxMag ?? 30))}|${Number(gun.reloadTimer) > 0 ? 1 : 0}|${Math.floor(Number(state?.kills ?? 0))}|${state?.manualAim?.active ? 1 : 0}`;
   };
 
   refresh = ({force = false, now = performance.now()} = {}) => {

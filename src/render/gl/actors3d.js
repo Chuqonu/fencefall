@@ -258,6 +258,7 @@ uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform vec3 uCamForward;
 uniform float uTime;
+uniform float uAlphaCutoff;
 
 uniform vec3 uSkyHorizon;
 uniform vec3 uFogColor;
@@ -281,7 +282,8 @@ out vec4 fragColor;
 void main() {
   vec4 albedoSample = texture(uAlbedoTex, vUv);
   float alpha = albedoSample.a * vAura.z;
-  if (alpha < 0.14) discard;
+  float cutoff = uAlphaCutoff > 0.01 ? uAlphaCutoff : 0.44;
+  if (alpha < cutoff) discard;
 
   vec3 albedo = pow(max(albedoSample.rgb, vec3(0.001)), vec3(2.2));
   vec3 nLocal = texture(uNormalTex, vUv).xyz * 2.0 - 1.0;
@@ -455,10 +457,18 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     0, 0,  1, 0,  1, 1,
     0, 0,  1, 1,  0, 1,
   ]);
+  // Ring-allocated streaming VBO (2048 instance capacity) prevents mobile TBDR pipeline sync stalls
+  // caused by repeatedly overwriting byte offset 0 on consecutive drawArraysInstanced batches!
+  const RING_INSTANCE_CAPACITY = MAX_ACTORS * 8;
+  const strideBytes = ACTOR_INSTANCE_FLOATS * 4;
+  const ringBufferByteSize = RING_INSTANCE_CAPACITY * strideBytes;
   const actorVao = gl.createVertexArray();
   const actorQuadVbo = createBuffer(gl, actorQuad, gl.ARRAY_BUFFER, gl.STATIC_DRAW);
   const actorInstData = new Float32Array(MAX_ACTORS * ACTOR_INSTANCE_FLOATS);
-  const actorInstVbo = createBuffer(gl, actorInstData, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+  const actorInstVbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, actorInstVbo);
+  gl.bufferData(gl.ARRAY_BUFFER, ringBufferByteSize, gl.STREAM_DRAW);
+  let ringInstanceCursor = 0;
 
   gl.bindVertexArray(actorVao);
   gl.bindBuffer(gl.ARRAY_BUFFER, actorQuadVbo);
@@ -466,7 +476,6 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
   gl.bindBuffer(gl.ARRAY_BUFFER, actorInstVbo);
-  const strideBytes = ACTOR_INSTANCE_FLOATS * 4;
   for (let loc = 1; loc <= 5; loc += 1) {
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, strideBytes, (loc - 1) * 16);
@@ -509,6 +518,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     gl.uniform1i(actorProg.uniform('uAlbedoTex'), 0);
     gl.uniform1i(actorProg.uniform('uNormalTex'), 1);
     gl.uniform1i(actorProg.uniform('uEmissiveTex'), 2);
+    gl.uniform1f(actorProg.uniform('uAlphaCutoff'), 0.42);
   }
 
   function drawInstancedBatch(sprite, count) {
@@ -521,7 +531,17 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     gl.bindTexture(gl.TEXTURE_2D, sprite.emissiveTex);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, actorInstVbo);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, actorInstData.subarray(0, count * ACTOR_INSTANCE_FLOATS));
+    if (ringInstanceCursor + count > RING_INSTANCE_CAPACITY) {
+      // Orphan streaming buffer cleanly once when ring wraps around (zero driver sync stall!)
+      gl.bufferData(gl.ARRAY_BUFFER, ringBufferByteSize, gl.STREAM_DRAW);
+      ringInstanceCursor = 0;
+    }
+    const baseByteOffset = ringInstanceCursor * strideBytes;
+    gl.bufferSubData(gl.ARRAY_BUFFER, baseByteOffset, actorInstData.subarray(0, count * ACTOR_INSTANCE_FLOATS));
+    for (let loc = 1; loc <= 5; loc += 1) {
+      gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, strideBytes, baseByteOffset + (loc - 1) * 16);
+    }
+    ringInstanceCursor += count;
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
     return 1;
   }
@@ -590,6 +610,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     gl.disable(gl.CULL_FACE);
 
     bindCommonActorUniforms(cam, time, lighting, lightPack);
+    gl.uniform1f(actorProg.uniform('uAlphaCutoff'), depthWrite ? 0.46 : 0.12);
     gl.bindVertexArray(actorVao);
 
     let draws = 0;
@@ -943,15 +964,18 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
         squashY = 1.0 - recoil * (sq * 0.85);
       }
 
-      // 1. Add contact shadow instance (1 single GPU draw call for all 250+ shadows!)
+      // 1. Add contact shadow instance (projected directly onto street Y=0.35 with directional offset for flying units!)
       if (!e.burrowed && shadowCount < MAX_ACTORS) {
         const so = shadowCount * SHADOW_INSTANCE_FLOATS;
-        const shRadX = Math.max(10, sz.width * 0.56) * squashX;
-        const shRadZ = Math.max(14, sz.width * 0.92);
-        const airDim = air ? 0.52 : 1.0;
-        shadowInstData[so] = SCRATCH_GND[0];
+        const airScale = air ? 0.82 : 1.0;
+        const shRadX = Math.max(10, sz.width * 0.56) * squashX * airScale;
+        const shRadZ = Math.max(14, sz.width * 0.92) * airScale;
+        const airDim = air ? 0.56 : 1.0;
+        const airOffX = air ? wz * 0.22 : 0;
+        const airOffZ = air ? wz * 0.15 : 0;
+        shadowInstData[so] = SCRATCH_GND[0] + airOffX;
         shadowInstData[so + 1] = 0.35;
-        shadowInstData[so + 2] = SCRATCH_GND[2] + knockZ * 0.6;
+        shadowInstData[so + 2] = SCRATCH_GND[2] + knockZ * 0.6 + airOffZ;
         shadowInstData[so + 3] = shRadX * (isBoss ? 1.25 : 1.0);
         shadowInstData[so + 4] = shRadZ * (isBoss ? 1.25 : 1.0);
         shadowInstData[so + 5] = 0.68 * airDim * (1 - m.fog * 0.55);
@@ -1136,6 +1160,9 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
       const hx = heroAnchorOut[0] - Math.cos(aimAngle) * recoilKickWorld * 0.4;
       const hy = heroAnchorOut[1] + 0.5;
       const hz = heroAnchorOut[2] + recoilKickWorld * 0.5;
+      // Continuous sub-bucket micro-rotation eliminates any barrel-to-laser quantization gap!
+      const snapped = Number.isFinite(heroSprite.snappedAimAngle) ? heroSprite.snappedAimAngle : aimAngle;
+      const subRot = clamp(-(aimAngle - snapped), -0.09, 0.09);
       pushActorInstance(
         0, hx, hy, hz,
         heroSprite.logicalW * heroGeom.heroScale * heroGeom.pxToWorld,
@@ -1143,7 +1170,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
         heroSprite.footU, heroSprite.footV, 0.0,
         0.0, 0, 0, 0,
         0, 0.0, 1.0, 0,
-        0.0, 0.0, 1.0, 1.0
+        Math.abs(subRot) > 0.0005 ? 2.0 : 0.0, subRot, 1.0, 1.0
       );
       draws += drawInstancedBatch(heroSprite, 1);
       lastActorCount += 1 + turretEntries.length;

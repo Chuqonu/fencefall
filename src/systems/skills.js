@@ -1954,15 +1954,35 @@ function updateHazards(state, dt) {
 
       if (h.y < -36 || h.timer <= 0) {
         if (h.endShockwave) {
+          const swY = Math.max(24, h.y);
+          const swRad = 75;
           addEffect(state, {
             kind: 'shockwave',
             x: h.x,
-            y: Math.max(24, h.y),
-            radius: 75,
+            y: swY,
+            radius: swRad,
             timer: 0.35,
             maxTimer: 0.35,
             damageType: 'physical',
           });
+          for (const enemy of [...(state.enemies || [])]) {
+            if (!isTargetableEnemy(enemy, false)) continue;
+            if (Math.hypot(enemy.x - h.x, enemy.y - swY) <= swRad + (enemy.radius || 12)) {
+              const dealt = damageEnemy(state, enemy, (h.coeff || 1.35) * 0.85, {
+                usePipeline: true,
+                coeff: (h.coeff || 1.35) * 0.85,
+                inRunAmp: h.inRunAmp || 0,
+                damageType: 'physical',
+                isBallistic: false,
+                hitsAir: false,
+                skillId: 'armored_car',
+                tags: ['explosive', 'heavy'],
+              });
+              if (dealt > 0 && isLivingEnemy(enemy)) {
+                applyKnockback(enemy, Math.round((h.knockback || 30) * 0.6));
+              }
+            }
+          }
         }
         h.timer = 0;
       }

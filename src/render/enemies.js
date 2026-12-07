@@ -153,7 +153,20 @@ export function getEnemyStatusValue(enemy, key) {
   if (typeof entry === 'number') return entry > 0 ? entry : 0;
   if (entry && typeof entry === 'object') {
     const rem = entry.remaining ?? entry.timer ?? entry.duration ?? entry.stacks ?? 0;
-    return Number.isFinite(rem) && rem > 0 ? rem : 0;
+    if (!(Number.isFinite(rem) && rem > 0)) return 0;
+    if (key === 'burn') {
+      // Non-fire True %HP DoTs (Wind/Electric/Energy) share statuses.burn.pctSources
+      // and must NOT render orange fire flames unless a real fire burn source is active.
+      if (entry.pctSources && typeof entry.pctSources === 'object') {
+        const hasDpsFire = (entry.dps || 0) > 0 && (entry.fireRemaining === undefined || entry.fireRemaining > 0);
+        if (hasDpsFire || (entry.fireRemaining !== undefined && entry.fireRemaining > 0)) return rem;
+        for (const src of Object.values(entry.pctSources)) {
+          if (src && src.remaining > 0 && (src.damageType || 'fire') === 'fire') return rem;
+        }
+        return 0;
+      }
+    }
+    return rem;
   }
   return entry === true ? 1 : 0;
 }
