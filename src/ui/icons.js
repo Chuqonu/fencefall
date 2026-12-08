@@ -1705,6 +1705,11 @@ const UI_PATHS = {
   boss_skull: 'M4.5 3.5L8.2 6.8A7.6 7.6 0 0 1 15.8 6.8L19.5 3.5L18.4 8.8A7.4 7.4 0 0 1 19.6 12.6C19.6 15.6 18 17.8 16 19V21.5H14V19.6H12.8V21.5H11.2V19.6H10V21.5H8V19C6 17.8 4.4 15.6 4.4 12.6A7.4 7.4 0 0 1 5.6 8.8L4.5 3.5zM6.8 11.4L10.6 12.5L9.8 14.7L7.1 13.8ZM17.2 11.4L13.4 12.5L14.2 14.7L16.9 13.8ZM12 14.6L13.1 16.8H10.9Z',
   info: 'M12 2.5a9.5 9.5 0 1 0 0 19a9.5 9.5 0 0 0 0-19zM10.7 6.8h2.6v2.5h-2.6V6.8zM10.7 10.8h2.6v6.6h-2.6v-6.6z',
   bolt: 'M13.8 2L4.2 13.4h6.3L9.2 22l10.6-12.2h-6.4L13.8 2z',
+  rune: 'M7 2h10l5 5v10l-5 5H7l-5-5V7l5-5zm1.2 3.2L5.2 8.2v7.6l3 3h7.6l3-3V8.2l-3-3H8.2zM12 7.5L16.5 12L12 16.5L7.5 12L12 7.5z',
+  rune_mark: 'M12 2L20 7v4.5L12 22L4 11.5V7l8-5zm0 3.4L7.2 8.4v2.3L12 17l4.8-6.3V8.4L12 5.4z',
+  rune_seal: 'M4 4h16v12l-8 6l-8-6V4zm3 3v7.4l5 3.7l5-3.7V7H7z',
+  rune_glyph: 'M12 2l9 5v10l-9 5l-9-5V7l9-5zm0 3.3L6 8.6v6.8l6 3.3l6-3.3V8.6l-6-3.3zM10.5 9h3v6h-3V9z',
+  rune_quint: 'M8 2h8l6 6v8l-6 6H8l-6-6V8l6-6zm4 4.2L6.2 12L12 17.8L17.8 12L12 6.2zm0 3.1L14.7 12L12 14.7L9.3 12L12 9.3z',
 };
 
 const CURRENCY_TO_NAV = Object.freeze({
@@ -1734,6 +1739,59 @@ export function navIcon(doc, name, size = 20) {
     fill: 'currentColor',
     'fill-rule': 'evenodd',
   }));
+  return svg;
+}
+
+
+const DOCK_LINE_SPECS = Object.freeze({
+  battle: [
+    ['path', {d: 'M5 19L15.5 8.5M14 5l5 5M4.5 15.5l4 4M19 5l-3.5 3.5'}],
+    ['path', {d: 'M19 19L8.5 8.5M10 5L5 10M19.5 15.5l-4 4M5 5l3.5 3.5'}],
+  ],
+  gear: [
+    ['path', {d: 'M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6'}],
+    ['path', {d: 'M6 7.5L8 6h8l2 1.5V19a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V7.5z'}],
+    ['path', {d: 'M9 11h6v4.5H9V11zM6 12H4v4h2M18 12h2v4h-2'}],
+  ],
+  runes: [
+    ['polygon', {points: '12,2.5 20,7.5 18,17.5 12,21.5 6,17.5 4,7.5'}],
+    ['polygon', {points: '12,6.8 16,12 12,17.2 8,12'}],
+    ['path', {d: 'M12 2.5V6.8M12 17.2V21.5'}],
+  ],
+  skills: [
+    ['polygon', {points: '12,2.5 20.2,7.2 20.2,16.8 12,21.5 3.8,16.8 3.8,7.2'}],
+    ['circle', {cx: '12', cy: '12', r: '2.6'}],
+    ['path', {d: 'M12 2.5v6.9M12 14.6v6.9M3.8 7.2l6 3.5M14.2 13.3l6 3.5M20.2 7.2l-6 3.5M9.8 13.3l-6 3.5'}],
+  ],
+  codex: [
+    ['path', {d: 'M3.5 5.5C3.5 4.8 4 4.3 4.7 4.3H9c1.7 0 3 .9 3 2.4v12.8c0-1.1-1.3-1.8-3-1.8H4.7c-.7 0-1.2-.5-1.2-1.2V5.5z'}],
+    ['path', {d: 'M20.5 5.5c0-.7-.5-1.2-1.2-1.2H15c-1.7 0-3 .9-3 2.4v12.8c0-1.1 1.3-1.8 3-1.8h4.3c.7 0 1.2-.5 1.2-1.2V5.5z'}],
+    ['path', {d: 'M6.2 8.5h3M6.2 11.5h3M14.8 8.5h3M14.8 11.5h3'}],
+  ],
+});
+
+/**
+ * Crisp monochrome line SVG icon for the v11 minimal hairline bottom dock.
+ */
+export function dockIcon(doc, name, size = 19) {
+  const key = DOCK_LINE_SPECS[name] ? name : 'battle';
+  const svg = svgElement(doc, 'svg', {
+    class: 'ui-icon dock-line-icon',
+    viewBox: '0 0 24 24',
+    width: String(size),
+    height: String(size),
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': '1.6',
+    'stroke-linecap': 'square',
+    'stroke-linejoin': 'miter',
+    'data-dock-icon': key,
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  for (const [tag, attrs] of DOCK_LINE_SPECS[key]) {
+    svg.appendChild(svgElement(doc, tag, attrs));
+  }
   return svg;
 }
 

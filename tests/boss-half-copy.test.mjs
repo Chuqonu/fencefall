@@ -38,17 +38,17 @@ test('all 11 v6 bosses expose bilingual copy and signature resistances/immunitie
     assert.ok(def.description.en.length > 0 && def.description.zh.length > 0, `${kind} desc`);
   }
 
-  assert.equal(ENEMIES.boss_abyssal.healOnFreeze, 0.04);
-  assert.match(ENEMIES.boss_abyssal.description.zh, /冰冻.*4%/);
-  assert.equal(ENEMIES.boss_harvester.resists.physical, 0);
-  assert.match(ENEMIES.boss_harvester.description.en, /IMMUNE TO PHYSICAL/i);
-  assert.equal(ENEMIES.boss_elem_breaker.resists.fire, 0);
-  assert.equal(ENEMIES.boss_elem_breaker.resists.ice, 0);
-  assert.equal(ENEMIES.boss_elem_breaker.resists.electric, 0);
-  assert.equal(ENEMIES.boss_elem_breaker.resists.wind, 0);
-  assert.equal(ENEMIES.boss_elem_breaker.resists.energy, 0);
-  assert.equal(ENEMIES.boss_flame_overlord.resists.fire, 0);
-  assert.equal(ENEMIES.boss_flame_overlord.resists.ice, 0);
-  assert.equal(ENEMIES.boss_warden.ballisticMult, 0.1);
+  assert.equal(ENEMIES.boss_abyssal.healOnFreeze, 0.008);
+  assert.match(ENEMIES.boss_abyssal.description.zh, /冰冻.*0\.8%/);
+  assert.equal(ENEMIES.boss_harvester.resists.physical, 0.25);
+  assert.match(ENEMIES.boss_harvester.description.en, /75% PHYSICAL ARMOR/i);
+  assert.equal(ENEMIES.boss_elem_breaker.resists.fire, 0.25);
+  assert.equal(ENEMIES.boss_elem_breaker.resists.ice, 0.25);
+  assert.equal(ENEMIES.boss_elem_breaker.resists.electric, 0.25);
+  assert.equal(ENEMIES.boss_elem_breaker.resists.wind, 0.25);
+  assert.equal(ENEMIES.boss_elem_breaker.resists.energy, 0.25);
+  assert.equal(ENEMIES.boss_flame_overlord.resists.fire, 0.25);
+  assert.equal(ENEMIES.boss_flame_overlord.resists.ice, 0.25);
+  assert.equal(ENEMIES.boss_warden.ballisticMult, 0.35);
   assert.equal(ENEMIES.boss_wasp_queen.layer, 'air');
 });

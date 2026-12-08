@@ -61,8 +61,28 @@ import {
   createBiomePBRCache,
   createActorAtlasCache,
 } from './textures-pbr.js';
-import { createPostProcessor } from './postprocess.js';
-import { createWorld3D } from './world3d.js';
+import { createPostProcessor, TONE_MAP_MODES } from './postprocess.js';
+import {
+  MENU_CAMERA_MODES,
+  MENU_CAMERA_PRESETS,
+  isValidMenuCameraMode,
+  createMenuCameraController,
+  applyCameraRigToCamera3D,
+} from './camera.js';
+import {
+  OKABE_ITO_ELEMENT_PALETTE,
+  OKABE_ITO_RARITY_PALETTE,
+  setColorblindMode,
+  isColorblindMode,
+  getElementHudMap,
+  getRarityColor,
+  getActivePalette,
+} from './palette-cvd.js';
+import {
+  createWorld3D,
+  computeWetAsphaltParams,
+  BASTION_ATMOSPHERE_NORTH_STAR,
+} from './world3d.js';
 import { createActors3D, computeHero3DAnchors } from './actors3d.js';
 import { createLightCollector, collectDynamicLights, createVfx3D } from './vfx3d.js';
 import { getFeedback } from '../../feedback-table.js';
@@ -590,7 +610,7 @@ function drawBossIntroOverlay(ctx, intro, now, reduced, lang, palette) {
   const dangerCol = palette?.danger || '#ff3258';
   const goldCol = palette?.gold || '#ffd858';
   const cyanCol = palette?.cyan || '#38f2ff';
-  const elCols = palette?.elements || ELEM_TEXT_COL;
+  const elCols = isColorblindMode() ? getElementHudMap(true) : (palette?.elements || ELEM_TEXT_COL);
 
   // Positioned strictly right of the upper-left 5-slot skill rail (x=5..47) with >=9px gutter
   const cardX = 56;
@@ -1109,6 +1129,9 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   let actors3d = createActors3D(gl, actorAtlasCache, CAMERA_3D);
   let vfx3d = createVfx3D(gl);
   let postprocess = createPostProcessor(gl, Math.max(2, canvas.width || 360), Math.max(2, canvas.height || 640), glBundle.useHalfFloat);
+  const menuCamera = createMenuCameraController('battle');
+  let activeToneMapMode = 'agx';
+  let activeAgxPunch = 1.0;
 
   if (!world3d || !actors3d || !vfx3d || !postprocess) {
     world3d?.dispose();
@@ -1455,6 +1478,10 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     actors3d = createActors3D(gl, actorAtlasCache, CAMERA_3D);
     vfx3d = createVfx3D(gl);
     postprocess = createPostProcessor(gl, Math.max(2, canvas.width || 360), Math.max(2, canvas.height || 640), glBundle.useHalfFloat);
+    if (postprocess) {
+      postprocess.setToneMapMode?.(activeToneMapMode);
+      postprocess.setAgxPunch?.(activeAgxPunch);
+    }
   });
 
   function measureCanvasBox() {
@@ -1618,7 +1645,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
               crit: isCrit,
               pointBlank: isPB,
               farFalloff: ev.farFalloff === true,
-              color: isCrit ? (palette.gold || '#ffe458') : (palette.elements?.[elem] || ELEM_TEXT_COL[elem] || '#f8fafc'),
+              color: isCrit ? (palette.gold || '#ffe458') : ((isColorblindMode() ? getElementHudMap(true)[elem] : palette.elements?.[elem]) || ELEM_TEXT_COL[elem] || '#f8fafc'),
               life: isPB ? 0.78 : ev.farFalloff ? 0.56 : isCrit ? 0.74 : 0.62,
             });
           }
@@ -2323,7 +2350,14 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     const bossActive = hasLiveBoss(state);
     const lighting = getBiomeLighting(state || 1, bossActive);
     const aspect = view.width / Math.max(1, view.height);
+    // Sync optional UI-driven camera staging mode (non-battle brutalist bastion angles)
+    if (ui && typeof ui.cameraMode === 'string' && isValidMenuCameraMode(ui.cameraMode) && ui.cameraMode !== menuCamera.getMenuCameraMode()) {
+      menuCamera.setMenuCameraMode(ui.cameraMode, { reducedMotion: reduced });
+    }
+    const rigPose = menuCamera.update(frameDt, { reducedMotion: reduced, time: visualTime });
+
     const cam = buildBattleCamera3D(CAMERA_3D, aspect, reduced ? 0 : camX, reduced ? 0 : camY, reduced ? 0 : pitchRecoil);
+    applyCameraRigToCamera3D(cam, rigPose);
 
     // Apply mathematically exact optical focal-length zoom for Overdrive (+5%) & Boss Intro (+6..7%)
     const activeZoomScale = (!reduced && cameraZoom > 0.0005) ? (1 + cameraZoom) : 1;
@@ -2405,6 +2439,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       rangePosRad,
       texSize: dynQ.texSize,
       qualityTier: dynQ.tier,
+      menuMode: rigPose.mode,
     });
 
     // 3b. Ground Hazards (Fire Pools, Cryo Perimeter, Razor-Thin frag_mine Laser Ring, Vehicle Headlight Beams & Manual Aim Reticle)
@@ -2481,6 +2516,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       vignetteColor: lighting.vignetteColor || '#03040a',
       damageFlash: clamp(fenceFlash * 0.70 + lowWallPulse + (bossThreatAt != null ? cueStrength(bossThreatAt, now, 1200) * 0.30 : 0), 0, 1),
       time: visualTime,
+      toneMapMode: ui?.toneMapMode ?? activeToneMapMode,
+      agxPunch: Number.isFinite(ui?.agxPunch) ? ui.agxPunch : activeAgxPunch,
       viewportWidth: view.width,
       viewportHeight: view.height,
     };
@@ -2561,14 +2598,52 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       texSize: statQuality?.texSize || 1024,
       dpr: Number(statDpr.toFixed(2)),
       hdr: Boolean(postprocess?.isHalfFloat),
+      toneMapMode: activeToneMapMode,
+      menuCameraMode: menuCamera.getMenuCameraMode(),
+      colorblindMode: isColorblindMode(),
       frameMs: Number(statFrameMs.toFixed(2)),
       cameraReady: Boolean(lastCam),
     };
   }
 
+  function setMenuCameraMode(mode, opts = {}) {
+    return menuCamera.setMenuCameraMode(mode, opts);
+  }
+
+  function getMenuCameraMode() {
+    return menuCamera.getMenuCameraMode();
+  }
+
+  function setMenuPointerParallax(nx, ny) {
+    menuCamera.setPointerParallax(nx, ny);
+  }
+
+  function setToneMapMode(mode) {
+    const resolved = (mode === 1 || mode === 'aces' || mode === 'ACES') ? 'aces' : 'agx';
+    activeToneMapMode = resolved;
+    postprocess?.setToneMapMode?.(resolved);
+    return activeToneMapMode;
+  }
+
+  function setAgxPunch(punch) {
+    if (Number.isFinite(punch)) {
+      activeAgxPunch = clamp(punch, 0.0, 1.5);
+      postprocess?.setAgxPunch?.(activeAgxPunch);
+    }
+    return activeAgxPunch;
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
+    try {
+      if (globalThis.__fencefallGL?.renderer === rendererApi) {
+        delete globalThis.__fencefallGL;
+      }
+      if (globalThis.__ffSetMenuCameraMode === setMenuCameraMode) {
+        delete globalThis.__ffSetMenuCameraMode;
+      }
+    } catch { /* ignore read-only globalThis */ }
     if (typeof canvas.removeEventListener === 'function') {
       canvas.removeEventListener('pointerdown', handleCanvasPointerDown);
     }
@@ -2590,7 +2665,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   // Initial viewport layout
   resize();
 
-  return {
+  const rendererApi = {
     render,
     draw: render,
     ingestEvents,
@@ -2602,7 +2677,55 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     destroy: dispose,
     pointFromClient,
     hitSlot,
+    // v11 Live 3D Bastion Camera Staging, AgX tone map & Okabe-Ito CVD hooks
+    setMenuCameraMode,
+    getMenuCameraMode,
+    setMenuPointerParallax,
+    getMenuCameraRig: () => menuCamera,
+    onCameraModeChange: (fn) => menuCamera.onModeChange(fn),
+    setToneMapMode,
+    getToneMapMode: () => activeToneMapMode,
+    setAgxPunch,
+    setColorblindMode,
+    isColorblindMode,
   };
+
+  // Safe optional browser/UI shell bridge (no-op if host freezes globalThis)
+  try {
+    if (typeof globalThis === 'object' && globalThis !== null) {
+      globalThis.__ffSetMenuCameraMode = setMenuCameraMode;
+      globalThis.__fencefallGL = {
+        renderer: rendererApi,
+        setMenuCameraMode,
+        getMenuCameraMode,
+        setMenuPointerParallax,
+        setToneMapMode,
+        setAgxPunch,
+        setColorblindMode,
+        isColorblindMode,
+        modes: MENU_CAMERA_MODES,
+      };
+    }
+  } catch { /* ignore */ }
+
+  return rendererApi;
 }
 
 export const WebGL2BattleRenderer = createWebGL2BattleRenderer;
+
+export {
+  MENU_CAMERA_MODES,
+  MENU_CAMERA_PRESETS,
+  isValidMenuCameraMode,
+  createMenuCameraController,
+  applyCameraRigToCamera3D,
+  OKABE_ITO_ELEMENT_PALETTE,
+  OKABE_ITO_RARITY_PALETTE,
+  setColorblindMode,
+  isColorblindMode,
+  getRarityColor,
+  getActivePalette,
+  TONE_MAP_MODES,
+  computeWetAsphaltParams,
+  BASTION_ATMOSPHERE_NORTH_STAR,
+};

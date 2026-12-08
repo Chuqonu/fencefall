@@ -413,7 +413,8 @@ export function chooseDraft(state, index) {
  */
 export function rollEliteRoulette(state, entry = null) {
   if (!state || typeof state !== 'object') return fail('invalid_state');
-  const rolls = entry?.rolls || (random(state) < 0.55 ? 1 : random(state) < 0.88 ? 3 : 5);
+  const _roulRoll = entry?.rolls ? 0 : random(state);
+  const rolls = entry?.rolls || (_roulRoll < 0.55 ? 1 : _roulRoll < 0.88 ? 3 : 5);
   const wave = entry?.wave || state.wave?.current || 1;
   const id = entry?.id || uid(state, 'roul');
 

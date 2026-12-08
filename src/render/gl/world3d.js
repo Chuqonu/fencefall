@@ -27,6 +27,104 @@ import { createShaderProgram, createBuffer, createFullscreenVao } from './contex
 import { deriveBattleCameraParams } from './math3d.js';
 import { MAX_DYNAMIC_LIGHTS } from './vfx3d.js';
 
+/**
+ * Locked v11 Dark-Industrial Brutalist Rainy Bastion Visual North Star constants.
+ * Cold storm overcast slate-blue sky/ambient/fog (#232f3a) vs warm sodium-amber
+ * perimeter lamp & floodlight pools (#f5a60a / #d97706).
+ */
+export const BASTION_ATMOSPHERE_NORTH_STAR = Object.freeze({
+  skyTop: '#141d26',
+  skyMid: '#1c2834',
+  skyHorizon: '#232f3a',
+  fogColor: '#232f3a',
+  ambientSlate: '#232f3a',
+  searchlight: '#8ea8bd',
+  sodiumPrimary: '#f5a60a',
+  sodiumSecondary: '#d97706',
+  vignetteColor: '#0b1016',
+  asphaltBase: '#0d0f12',
+});
+
+const WEATHER_WET_PRESETS = Object.freeze({
+  storm: Object.freeze({ roughnessScale: 0.52, sheen: 1.05, atmoMix: 0.68 }),
+  rain: Object.freeze({ roughnessScale: 0.64, sheen: 0.86, atmoMix: 0.58 }),
+  neon_mist: Object.freeze({ roughnessScale: 0.76, sheen: 0.60, atmoMix: 0.42 }),
+  aurora: Object.freeze({ roughnessScale: 0.78, sheen: 0.52, atmoMix: 0.34 }),
+  snow: Object.freeze({ roughnessScale: 0.82, sheen: 0.44, atmoMix: 0.38 }),
+  spores: Object.freeze({ roughnessScale: 0.86, sheen: 0.36, atmoMix: 0.28 }),
+  embers: Object.freeze({ roughnessScale: 1.06, sheen: 0.16, atmoMix: 0.14 }),
+});
+
+/**
+ * Computes weather-, biome-, and camera-mode-reactive wet-asphalt ground shader
+ * parameters (roughnessScale, sheen, bastionAtmoMix, fogDensityScale) with zero
+ * extra FBO passes. Out-of-battle camera staging boosts the brutalist rainy
+ * bastion contrast (#232f3a overcast slate vs #f5a60a / #d97706 sodium pools).
+ */
+export function computeWetAsphaltParams(lighting = null, opts = {}) {
+  const weather = typeof lighting?.weather === 'string' ? lighting.weather.toLowerCase() : 'rain';
+  const biome = typeof lighting?.biome === 'string' ? lighting.biome.toLowerCase() : '';
+  const menuMode = typeof opts.menuMode === 'string' ? opts.menuMode : 'battle';
+  const isMenuShowcase = menuMode !== 'battle';
+  const base = WEATHER_WET_PRESETS[weather] || WEATHER_WET_PRESETS.rain;
+
+  let roughnessScale = base.roughnessScale;
+  let sheen = base.sheen;
+  let bastionAtmoMix = base.atmoMix;
+  let fogDensityScale = 1.0;
+
+  // Stage-theme micro-tuning (coastal harbors / storm towers slicker; scorched magma drier)
+  if (biome.includes('harbor') || biome.includes('storm') || biome.includes('polar')) {
+    roughnessScale -= 0.05;
+    sheen += 0.10;
+    bastionAtmoMix += 0.10;
+  } else if (biome.includes('magma') || biome.includes('scorched') || biome.includes('canyon')) {
+    roughnessScale += 0.06;
+    sheen -= 0.06;
+    bastionAtmoMix -= 0.08;
+  }
+
+  // Out-of-battle Bastion staging reinforces the locked rainy slate-vs-sodium North Star
+  if (isMenuShowcase) {
+    roughnessScale -= 0.06;
+    sheen += 0.16;
+    bastionAtmoMix = Math.max(bastionAtmoMix, menuMode === 'lobby' ? 0.82 : 0.72);
+    fogDensityScale = menuMode === 'lobby' || menuMode === 'codex' || menuMode === 'results' ? 1.18 : 1.08;
+  }
+
+  if (opts.hasBoss) {
+    sheen += 0.08;
+  }
+  if (Number.isFinite(opts.wetRoughnessOverride)) {
+    roughnessScale = opts.wetRoughnessOverride;
+  }
+  if (Number.isFinite(opts.wetSheenOverride)) {
+    sheen = opts.wetSheenOverride;
+  }
+  if (Number.isFinite(opts.bastionAtmoMixOverride)) {
+    bastionAtmoMix = opts.bastionAtmoMixOverride;
+  }
+
+  return {
+    weather,
+    biome,
+    menuMode,
+    roughnessScale: clamp(roughnessScale, 0.35, 1.35),
+    sheen: clamp(sheen, 0.0, 1.25),
+    bastionAtmoMix: clamp(bastionAtmoMix, 0.0, 1.0),
+    fogDensityScale: clamp(fogDensityScale, 0.75, 1.5),
+  };
+}
+
+function mixLinear3(a, b, t) {
+  const k = clamp(t, 0, 1);
+  return [
+    a[0] + (b[0] - a[0]) * k,
+    a[1] + (b[1] - a[1]) * k,
+    a[2] + (b[2] - a[2]) * k,
+  ];
+}
+
 function hexToLinear(input, fallback = [0.08, 0.14, 0.28]) {
   if (Array.isArray(input) && input.length >= 3) {
     const div = (input[0] > 1.01 || input[1] > 1.01 || input[2] > 1.01) ? 255 : 1;
@@ -97,6 +195,7 @@ uniform vec3 uFogColor;
 uniform vec3 uSearchlight;
 uniform float uIsBoss;
 uniform float uIsStorm;
+uniform float uBastionAtmoMix;
 
 in vec2 vNdc;
 out vec4 fragColor;
@@ -252,9 +351,16 @@ void main() {
     col += (uNeonPrimary + vec3(0.5)) * flash * 0.95 * smoothstep(0.0, 0.5, h);
   }
 
-  // Lower atmospheric horizon mist blend
-  float lowMist = smoothstep(0.14, -0.04, h);
-  col = mix(col, uFogColor * 0.95 + uKeyLight * 0.12, lowMist * 0.72);
+  // Cold overcast slate-blue storm mist (#232f3a) softens upper-left sky for bold stencil title contrast
+  if (uBastionAtmoMix > 0.01) {
+    vec3 slateUpper = mix(uSkyTop, uFogColor, smoothstep(0.55, 0.02, h));
+    float upperLeftClean = smoothstep(0.35, -0.55, az) * smoothstep(0.02, 0.36, h);
+    col = mix(col, slateUpper * 1.08, clamp(uBastionAtmoMix * (0.28 + upperLeftClean * 0.34), 0.0, 0.76));
+  }
+
+  // Lower atmospheric exponential-feel horizon mist blend
+  float lowMist = smoothstep(0.18, -0.04, h);
+  col = mix(col, uFogColor * 0.96 + uKeyLight * 0.08, lowMist * mix(0.72, 0.86, clamp(uBastionAtmoMix, 0.0, 1.0)));
 
   fragColor = vec4(max(col, vec3(0.0)), 1.0);
 }
@@ -303,6 +409,11 @@ uniform float uTime;
 uniform float uRoadFarZ;
 uniform float uFogDensity;
 uniform float uWeatherRain;
+uniform float uWetAsphaltRoughness;
+uniform float uWetAsphaltSheen;
+uniform float uBastionAtmoMix;
+uniform vec3 uSodiumAmber;
+uniform vec3 uSodiumAmberDeep;
 uniform float uFireMoatIntensity;
 uniform int uQualityTier;
 uniform vec4 uRangePosRad; // xy = worldXZ center, z = radius, w = active(0|1)
@@ -375,14 +486,31 @@ vec3 evalReflectedEnvironment(vec3 R, vec3 wp, float t) {
   vec3 env = mix(coolSky, uSkyTop * 0.35 + vec3(0.01, 0.02, 0.06), smoothstep(0.0, 0.58, ry));
   env += uKeyLight * exp(-abs(R.x) * 3.4) * exp(-ry * 6.0) * 0.22;
 
-  // 2. Crisp Flanking Building Windows & Vertical Holographic Neon Sign Reflections
+  // 2. Flanking Architecture & Long Vertical Sodium-Amber Perimeter Lamp Puddle Streaks
   float flankBiasL = smoothstep(0.0, -178.0, wp.x);
   float flankBiasR = smoothstep(0.0, 178.0, wp.x);
   float signCols = sin(wp.z * 0.022 + 0.7) * 0.5 + 0.5;
   float signBars = smoothstep(0.38, 0.88, signCols) * (0.74 + 0.26 * sin(wp.z * 0.085 - t * 3.2));
   float winSparkle = smoothstep(0.60, 0.92, sin(wp.z * 0.095) * sin(wp.x * 0.075 + R.x * 4.0));
-  env += uNeonPrimary * flankBiasL * (0.16 + signBars * 0.38 + winSparkle * 0.16);
-  env += uNeonSecondary * flankBiasR * (0.16 + signBars * 0.38 + winSparkle * 0.16);
+  float neonScale = mix(1.0, 0.38, clamp(uBastionAtmoMix, 0.0, 1.0));
+  env += uNeonPrimary * flankBiasL * (0.16 + signBars * 0.38 + winSparkle * 0.16) * neonScale;
+  env += uNeonSecondary * flankBiasR * (0.16 + signBars * 0.38 + winSparkle * 0.16) * neonScale;
+
+  // Periodic warm sodium-vapor lamp poles (#f5a60a core + #d97706 pool) reflecting as long vertical streaks along Z
+  float sheenAmt = clamp(uWetAsphaltSheen, 0.0, 1.25);
+  if (sheenAmt > 0.02) {
+    float zPeriod = fract(wp.z * 0.0052 + 0.25) - 0.5;
+    float longStreakZ = exp(-zPeriod * zPeriod * 5.2);
+    float coreStreakZ = exp(-zPeriod * zPeriod * 22.0);
+    float laneL = exp(-pow((wp.x + 118.0) * 0.038, 2.0));
+    float laneR = exp(-pow((wp.x - 114.0) * 0.036, 2.0));
+    float gateCenter = exp(-pow((wp.x - 18.0) * 0.028, 2.0)) * exp(-max(0.0, -wp.z) * 0.0022);
+    float rippleShimmer = 0.84 + 0.16 * sin(wp.z * 0.32 + wp.x * 0.18 - t * 2.6);
+    float poolMask = (laneL * 0.88 + laneR * 1.05) * longStreakZ + gateCenter * 0.72;
+    float coreMask = (laneL * 0.75 + laneR * 0.95) * coreStreakZ + gateCenter * 0.45;
+    vec3 sodiumPool = uSodiumAmberDeep * poolMask * 0.62 + uSodiumAmber * coreMask * 0.95;
+    env += sodiumPool * rippleShimmer * sheenAmt * (0.35 + 0.65 * clamp(uBastionAtmoMix, 0.0, 1.0));
+  }
 
   // 3. Reflected Fire Moat Flame Curtain glow near Z = 0!
   if (uFireMoatIntensity > 0.01) {
@@ -405,10 +533,20 @@ void main() {
   float ao = rma.b;
   float emissiveCrack = vKind < 0.5 ? rma.a : 0.0;
 
-  // Curb / sidewalk tint slightly darker concrete with glowing curb neon trim near road edge
+  // v11 Weather-reactive wet-asphalt roughness polish (no extra FBO pass)
+  float wetRoughMul = clamp(uWetAsphaltRoughness, 0.35, 1.35);
+  float wetSheen = clamp(uWetAsphaltSheen, 0.0, 1.25);
   if (vKind > 0.5) {
-    albedoLin *= vec3(0.62, 0.70, 0.84);
-    rough = max(rough, 0.36);
+    // Brutalist damp concrete curb / sidewalk (cooler slate, rougher than road lanes)
+    albedoLin *= vec3(0.60, 0.68, 0.78);
+    rough = clamp(max(rough, 0.36) * mix(1.0, wetRoughMul, 0.45), 0.22, 0.96);
+  } else {
+    // Dark rain-soaked moisture absorption + slicker film inside vehicle tire ruts
+    float tireTrack = exp(-pow((abs(vWorldPos.x) - 68.0) * 0.036, 2.0));
+    float rutWet = tireTrack * wetSheen * 0.26;
+    rough = clamp(rough * wetRoughMul * (1.0 - rutWet), 0.042, 0.96);
+    puddle = clamp(puddle + wetSheen * (0.07 + tireTrack * 0.13), 0.0, 1.0);
+    albedoLin *= mix(1.0, 0.76, clamp(wetSheen * 0.55 + puddle * 0.28, 0.0, 0.68));
   }
 
   // Tangent-space normal -> World space (+X right, +Y up, -Z forward)
@@ -480,12 +618,13 @@ void main() {
     vec3 F = F0 + (1.0 - F0) * f5;
     vec3 spec = (D * G * F) / max(4.0 * NdotV * NdotL, 0.001);
 
-    // Anisotropic wet-asphalt vertical grazing reflection streak in puddles!
+    // Elongated anisotropic wet-asphalt vertical grazing reflection streak in puddles
     float wetStreak = 0.0;
-    if (puddle > 0.10 || rough < 0.32) {
-      float dx = abs(vWorldPos.x - pr.x) / max(18.0, rad * 0.13);
-      float dz = abs(vWorldPos.z - pr.z) / max(52.0, rad * 0.58);
-      wetStreak = exp(-(dx * dx * 2.6 + dz * dz * 0.85)) * (0.18 + puddle * 0.58);
+    if (puddle > 0.08 || rough < 0.36) {
+      float streakGain = 1.0 + wetSheen * 0.65;
+      float dx = abs(vWorldPos.x - pr.x) / max(14.0, rad * 0.11);
+      float dz = abs(vWorldPos.z - pr.z) / max(78.0, rad * (0.68 + wetSheen * 0.32));
+      wetStreak = exp(-(dx * dx * 3.1 + dz * dz * 0.62)) * (0.18 + puddle * 0.62) * streakGain;
     }
 
     vec3 diff = (1.0 - F) * albedoLin * (1.0 / PI);
@@ -494,8 +633,8 @@ void main() {
   // Soft-compress stacked dynamic light energy on wet tarmac so massive barrages stay rich & legible
   color += dynAccum / (vec3(1.0) + dynAccum * 0.38);
 
-  // 3. Real-Time Planar Wet Puddle Reflection (Glossy Dark Mirror — capped at 0.56 for crisp horde readability!)
-  float wetness = clamp(puddle * 0.88 + (1.0 - rough) * 0.24, 0.0, 1.0);
+  // 3. Real-Time Planar Wet Puddle Reflection + Cold Slate / Sodium Grazing Sheen (capped for horde readability!)
+  float wetness = clamp(puddle * 0.88 + (1.0 - rough) * (0.24 + wetSheen * 0.24), 0.0, 1.0);
   if (wetness > 0.05) {
     vec3 R = reflect(-V, mix(N, waterN, puddle));
     R.y = abs(R.y);
@@ -503,8 +642,16 @@ void main() {
     float f1v = clamp(1.0 - NdotV, 0.0, 1.0);
     float f2v = f1v * f1v;
     float fresnel = 0.04 + 0.96 * (f2v * f2v * f1v);
-    float reflAmt = clamp(fresnel * (0.24 + puddle * 0.65) + puddle * 0.24, 0.0, 0.56) * wetness;
+    float reflAmt = clamp(fresnel * (0.26 + puddle * 0.66 + wetSheen * 0.14) + puddle * 0.24, 0.0, 0.60) * wetness;
     color = mix(color, envRefl, reflAmt);
+    if (wetSheen > 0.02 && vKind < 0.5) {
+      vec3 coolSlateSheen = mix(uFogColor, uSkyHorizon, 0.55);
+      float edgeWarm = smoothstep(42.0, 156.0, abs(vWorldPos.x));
+      vec3 sheenTint = mix(coolSlateSheen, uSodiumAmberDeep * 0.72, edgeWarm * clamp(uBastionAtmoMix, 0.0, 1.0) * 0.55);
+      float dampMask = smoothstep(0.92, 0.12, rough);
+      float grazing = pow(f1v, 2.8) * dampMask * wetSheen * 0.26;
+      color += sheenTint * grazing * ao;
+    }
   }
 
   // 4. Glowing Curb Safety Strip right along road edge (X ≈ ±180)
@@ -1701,15 +1848,25 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
     const pbr = biomePbrCache ? biomePbrCache.get(lighting, pbrOpts) : null;
     if (!pbr || !pbr.road || !pbr.facade) return 0;
 
-    const skyTop = hexToLinear(lighting.skyTop, [0.005, 0.010, 0.032]);
-    const skyMid = hexToLinear(lighting.skyMid, [0.020, 0.025, 0.068]);
-    const skyHor = hexToLinear(lighting.skyHorizon, [0.16, 0.04, 0.08]);
-    const fogCol = hexToLinear(lighting.fogColor, [0.08, 0.04, 0.08]);
-    const keyCol = hexToLinear(lighting.keyLight, [1.0, 0.56, 0.16]);
-    const neonP = hexToLinear(lighting.neonPrimary, [0.04, 0.88, 1.0]);
-    const neonS = hexToLinear(lighting.neonSecondary, [1.0, 0.08, 0.24]);
-    const pudSky = hexToLinear(lighting.puddleSky, [1.0, 0.14, 0.32]);
-    const searchCol = hexToLinear(lighting.searchlight, [1.0, 0.80, 0.42]);
+    const wetParams = computeWetAsphaltParams(lighting, opts);
+    const atmoMix = wetParams.bastionAtmoMix;
+    const nsSkyTop = hexToLinear(BASTION_ATMOSPHERE_NORTH_STAR.skyTop, [0.008, 0.014, 0.022]);
+    const nsSkyMid = hexToLinear(BASTION_ATMOSPHERE_NORTH_STAR.skyMid, [0.014, 0.024, 0.036]);
+    const nsSlateFog = hexToLinear(BASTION_ATMOSPHERE_NORTH_STAR.fogColor, [0.018, 0.030, 0.045]);
+    const nsSodium = hexToLinear(BASTION_ATMOSPHERE_NORTH_STAR.sodiumPrimary, [0.92, 0.39, 0.003]);
+    const nsSodiumDeep = hexToLinear(BASTION_ATMOSPHERE_NORTH_STAR.sodiumSecondary, [0.70, 0.19, 0.002]);
+    const nsSearch = hexToLinear(BASTION_ATMOSPHERE_NORTH_STAR.searchlight, [0.27, 0.39, 0.51]);
+
+    const skyTop = mixLinear3(hexToLinear(lighting.skyTop, [0.005, 0.010, 0.032]), nsSkyTop, atmoMix * 0.72);
+    const skyMid = mixLinear3(hexToLinear(lighting.skyMid, [0.020, 0.025, 0.068]), nsSkyMid, atmoMix * 0.74);
+    const skyHor = mixLinear3(hexToLinear(lighting.skyHorizon, [0.16, 0.04, 0.08]), nsSlateFog, atmoMix * 0.78);
+    const fogCol = mixLinear3(hexToLinear(lighting.fogColor, [0.08, 0.04, 0.08]), nsSlateFog, atmoMix * 0.80);
+    const keyCol = mixLinear3(hexToLinear(lighting.keyLight, [1.0, 0.56, 0.16]), nsSodium, atmoMix * 0.65);
+    const neonP = mixLinear3(hexToLinear(lighting.neonPrimary, [0.04, 0.88, 1.0]), nsSearch, atmoMix * 0.45);
+    const neonS = mixLinear3(hexToLinear(lighting.neonSecondary, [1.0, 0.08, 0.24]), nsSodiumDeep, atmoMix * 0.62);
+    const pudSky = mixLinear3(hexToLinear(lighting.puddleSky, [1.0, 0.14, 0.32]), nsSlateFog, atmoMix * 0.72);
+    const searchCol = mixLinear3(hexToLinear(lighting.searchlight, [1.0, 0.80, 0.42]), nsSearch, atmoMix * 0.60);
+    const effFogDensity = (lighting.fogDensity || 1.0) * wetParams.fogDensityScale;
 
     const moatStr = fireMoatStrength(state);
     const isBoss = opts.hasBoss ? 1.0 : 0.0;
@@ -1738,6 +1895,7 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
     gl.uniform3fv(skyProg.uniform('uSearchlight'), searchCol);
     gl.uniform1f(skyProg.uniform('uIsBoss'), isBoss);
     gl.uniform1f(skyProg.uniform('uIsStorm'), isStorm);
+    gl.uniform1f(skyProg.uniform('uBastionAtmoMix'), atmoMix);
     fsVao.draw(gl);
     draws += 1;
 
@@ -1752,8 +1910,13 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
     gl.uniform3fv(roadProg.uniform('uCamPos'), cam.eye);
     gl.uniform1f(roadProg.uniform('uTime'), time);
     gl.uniform1f(roadProg.uniform('uRoadFarZ'), cam.roadFarZ);
-    gl.uniform1f(roadProg.uniform('uFogDensity'), lighting.fogDensity || 1.0);
+    gl.uniform1f(roadProg.uniform('uFogDensity'), effFogDensity);
     gl.uniform1f(roadProg.uniform('uWeatherRain'), opts.reduced ? 0.0 : isRain);
+    gl.uniform1f(roadProg.uniform('uWetAsphaltRoughness'), wetParams.roughnessScale);
+    gl.uniform1f(roadProg.uniform('uWetAsphaltSheen'), wetParams.sheen);
+    gl.uniform1f(roadProg.uniform('uBastionAtmoMix'), atmoMix);
+    gl.uniform3fv(roadProg.uniform('uSodiumAmber'), nsSodium);
+    gl.uniform3fv(roadProg.uniform('uSodiumAmberDeep'), nsSodiumDeep);
     gl.uniform1f(roadProg.uniform('uFireMoatIntensity'), moatStr);
     gl.uniform1i(roadProg.uniform('uQualityTier'), qTierInt);
     const rngInfo = opts.rangePosRad;
@@ -1796,7 +1959,7 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
     gl.uniform3fv(cityProg.uniform('uCamPos'), cam.eye);
     gl.uniform1f(cityProg.uniform('uTime'), time);
     gl.uniform1f(cityProg.uniform('uRoadFarZ'), cam.roadFarZ);
-    gl.uniform1f(cityProg.uniform('uFogDensity'), lighting.fogDensity || 1.0);
+    gl.uniform1f(cityProg.uniform('uFogDensity'), effFogDensity);
     gl.uniform3fv(cityProg.uniform('uSkyHorizon'), skyHor);
     gl.uniform3fv(cityProg.uniform('uFogColor'), fogCol);
     gl.uniform3fv(cityProg.uniform('uKeyLight'), keyCol);

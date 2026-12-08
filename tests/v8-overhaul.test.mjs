@@ -406,11 +406,12 @@ test('v8 difficulty curve: S1 walkerHp === 45, S2..S10 jump >= 1.24x each, stric
   assert.equal(walkerDmg(1), 12, 'Stage 1 walkerDmg stays 12');
   assert.equal(recAtk(1), 66, 'Stage 1 recAtk stays 66');
 
+  // v11 smoothed early ramp (Sprint 11): eliminates S2/S5 cliffs while staying brisk (1.13x..1.24x)
   for (let s = 2; s <= 10; s += 1) {
     const ratio = walkerHp(s) / walkerHp(s - 1);
     assert.ok(
-      ratio >= 1.24,
-      `Stage ${s} HP jump (${walkerHp(s - 1)} -> ${walkerHp(s)}, ${ratio.toFixed(3)}x) must be >= 1.24x`
+      ratio >= 1.13 && ratio <= 1.24,
+      `v11 Stage ${s} HP jump (${walkerHp(s - 1)} -> ${walkerHp(s)}, ${ratio.toFixed(3)}x) must stay in [1.13x, 1.24x]`
     );
   }
 

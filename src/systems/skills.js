@@ -97,43 +97,167 @@ function queueDelayedCast(state, skillId, delay, extra = {}) {
   q.push({ skillId, delay: Math.max(0.05, delay), ...extra });
 }
 
+// v11 Zero-GC re-entrant scratch stack & spatial grid for O(N) cluster picking
+const _scratchPool = [];
+function snapshotList(src) {
+  const out = _scratchPool.length > 0 ? _scratchPool.pop() : [];
+  out.length = 0;
+  if (src && src.length) {
+    for (let i = 0; i < src.length; i += 1) out.push(src[i]);
+  }
+  return out;
+}
+function releaseSnapshot(arr) {
+  arr.length = 0;
+  if (_scratchPool.length < 16) _scratchPool.push(arr);
+}
+
+const _GRID_COLS = 18;
+const _GRID_ROWS = 32;
+const _GRID_CELLS = _GRID_COLS * _GRID_ROWS;
+const _gridHead = new Int32Array(_GRID_CELLS);
+let _gridNext = new Int32Array(256);
+const _colDiff = new Int32Array(420);
+
 function pickDensestCluster(state, radius = 64, hitsAir = true, minY = 20) {
-  const targets = (state.enemies || []).filter((e) => isTargetableEnemy(e, hitsAir) && e.y >= minY);
-  if (targets.length === 0) return null;
+  const enemies = state.enemies;
+  if (!enemies || enemies.length === 0) return null;
+  const targets = snapshotList(null);
+  for (let i = 0; i < enemies.length; i += 1) {
+    const e = enemies[i];
+    if (isTargetableEnemy(e, hitsAir) && e.y >= minY) targets.push(e);
+  }
+  const n = targets.length;
+  if (n === 0) {
+    releaseSnapshot(targets);
+    return null;
+  }
+  if (n === 1) {
+    const only = targets[0];
+    releaseSnapshot(targets);
+    return only;
+  }
+
+  const r2 = radius * radius;
   let best = targets[0];
   let bestScore = -Infinity;
-  for (const cand of targets) {
-    let neighbors = 0;
-    for (const other of targets) {
-      if (Math.hypot(other.x - cand.x, other.y - cand.y) <= radius) neighbors += 1;
+
+  if (n <= 28) {
+    for (let i = 0; i < n; i += 1) {
+      const cand = targets[i];
+      let neighbors = 0;
+      const cx = cand.x;
+      const cy = cand.y;
+      for (let j = 0; j < n; j += 1) {
+        const dx = targets[j].x - cx;
+        const dy = targets[j].y - cy;
+        if (dx * dx + dy * dy <= r2) neighbors += 1;
+      }
+      const score = neighbors * 100 + cy * 0.6 + (cand.isBoss ? 150 : cand.isElite ? 80 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = cand;
+      }
     }
-    const score = neighbors * 100 + cand.y * 0.6 + (cand.isBoss ? 150 : cand.isElite ? 80 : 0);
+    releaseSnapshot(targets);
+    return best;
+  }
+
+  // O(N) uniform spatial grid (18x32 cells, 20px pitch — Sprint 0 verified)
+  const invCell = 1 / 20;
+  _gridHead.fill(-1);
+  if (_gridNext.length < n) {
+    _gridNext = new Int32Array(Math.max(n, _gridNext.length * 2));
+  }
+  for (let i = 0; i < n; i += 1) {
+    const e = targets[i];
+    const gx = Math.max(0, Math.min(_GRID_COLS - 1, (e.x * invCell) | 0));
+    const gy = Math.max(0, Math.min(_GRID_ROWS - 1, (e.y * invCell) | 0));
+    const cell = gy * _GRID_COLS + gx;
+    _gridNext[i] = _gridHead[cell];
+    _gridHead[cell] = i;
+  }
+
+  // Deterministic strided candidate check when horde is huge (>180), exact <= 180
+  const stride = n > 180 ? Math.max(1, (n / 120) | 0) : 1;
+  const span = Math.ceil(radius * invCell);
+  for (let i = 0; i < n; i += stride) {
+    const cand = targets[i];
+    const cx = cand.x;
+    const cy = cand.y;
+    const gx0 = Math.max(0, ((cx * invCell) | 0) - span);
+    const gx1 = Math.min(_GRID_COLS - 1, ((cx * invCell) | 0) + span);
+    const gy0 = Math.max(0, ((cy * invCell) | 0) - span);
+    const gy1 = Math.min(_GRID_ROWS - 1, ((cy * invCell) | 0) + span);
+    let neighbors = 0;
+    for (let gy = gy0; gy <= gy1; gy += 1) {
+      const rowOff = gy * _GRID_COLS;
+      for (let gx = gx0; gx <= gx1; gx += 1) {
+        let j = _gridHead[rowOff + gx];
+        while (j !== -1) {
+          const other = targets[j];
+          const dx = other.x - cx;
+          const dy = other.y - cy;
+          if (dx * dx + dy * dy <= r2) neighbors += 1;
+          j = _gridNext[j];
+        }
+      }
+    }
+    const score = neighbors * 100 + cy * 0.6 + (cand.isBoss ? 150 : cand.isElite ? 80 : 0);
     if (score > bestScore) {
       bestScore = score;
       best = cand;
     }
   }
+  releaseSnapshot(targets);
   return best;
 }
 
 function pickDensestColumnX(state, halfWidth = 28, hitsAir = true) {
-  const targets = (state.enemies || []).filter((e) => isTargetableEnemy(e, hitsAir) && e.y >= 16);
-  if (targets.length === 0) return null;
+  const enemies = state.enemies;
+  if (!enemies || enemies.length === 0) return null;
+  const targets = snapshotList(null);
+  for (let i = 0; i < enemies.length; i += 1) {
+    const e = enemies[i];
+    if (isTargetableEnemy(e, hitsAir) && e.y >= 16) targets.push(e);
+  }
+  const n = targets.length;
+  if (n === 0) {
+    releaseSnapshot(targets);
+    return null;
+  }
+
+  // O(N + W) 1D difference-array interval histogram across arena width (zero O(N^2))
+  const W = _colDiff.length - 1;
+  _colDiff.fill(0);
+  for (let i = 0; i < n; i += 1) {
+    const other = targets[i];
+    const w = other.isBoss ? 6 : other.isElite ? 3 : 1;
+    const rad = halfWidth + (other.radius || 12);
+    const lo = Math.max(0, Math.min(W - 1, Math.ceil(other.x - rad)));
+    const hi = Math.max(0, Math.min(W - 1, Math.floor(other.x + rad)));
+    if (lo <= hi) {
+      _colDiff[lo] += w;
+      _colDiff[hi + 1] -= w;
+    }
+  }
+  let acc = 0;
+  for (let x = 0; x < W; x += 1) {
+    acc += _colDiff[x];
+    _colDiff[x] = acc;
+  }
   let bestX = targets[0].x;
   let bestScore = -Infinity;
-  for (const cand of targets) {
-    let score = 0;
-    for (const other of targets) {
-      if (Math.abs(other.x - cand.x) <= halfWidth + (other.radius || 12)) {
-        score += other.isBoss ? 6 : other.isElite ? 3 : 1;
-      }
-    }
-    score += cand.y * 0.004;
+  for (let i = 0; i < n; i += 1) {
+    const cand = targets[i];
+    const xi = Math.max(0, Math.min(W - 1, Math.round(cand.x)));
+    const score = _colDiff[xi] + cand.y * 0.004;
     if (score > bestScore) {
       bestScore = score;
       bestX = cand.x;
     }
   }
+  releaseSnapshot(targets);
   return bestX;
 }
 
@@ -1814,7 +1938,8 @@ function updatePeriodicWallSkills(state, dt) {
 
   // Frag Mines (Lv.9, 30s CD): plant 3 proximity mines ahead of wall
   if (hasWallSkill(state, 'frag_mines') && getWallCd(state, 'frag_mines') <= 0) {
-    const existingMines = (state.hazards || []).filter((h) => h && h.kind === 'frag_mine').length;
+    let existingMines = 0;
+    if (state.hazards) { for (let _mi = 0; _mi < state.hazards.length; _mi += 1) { if (state.hazards[_mi] && state.hazards[_mi].kind === 'frag_mine') existingMines += 1; } }
     if (existingMines < 3) {
       const spec = WALL_SKILL_MAP.frag_mines;
       setWallCd(state, 'frag_mines', spec.cooldown);
@@ -2598,7 +2723,12 @@ function updateHazards(state, dt) {
     }
   }
 
-  state.hazards = state.hazards.filter((h) => h && h.timer > 0);
+  let _hw = 0;
+  for (let _hr = 0; _hr < state.hazards.length; _hr += 1) {
+    const _hz = state.hazards[_hr];
+    if (_hz && _hz.timer > 0) state.hazards[_hw++] = _hz;
+  }
+  state.hazards.length = _hw;
 }
 
 // =============================================================================

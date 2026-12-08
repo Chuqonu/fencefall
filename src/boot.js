@@ -13,6 +13,7 @@ import * as combat from './systems/combat.js';
 import * as hero from './systems/hero.js';
 import * as drafts from './systems/drafts.js';
 import * as progression from './systems/progression.js';
+import * as runes from './systems/runes.js';
 import * as storage from './storage.js';
 import * as i18n from './i18n.js';
 import * as waves from './systems/waves.js';
@@ -275,6 +276,7 @@ export const ACTIONS = Object.freeze([
   'claimEliteRoulette', 'manualAim', 'setTargeting', 'triggerOverdrive', 'dismissHint',
   'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
   'equipGem', 'unequipGem', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'openSupplyCrate',
+  'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
   'upgradeSkill', 'upgradeBastion',
   'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
   'loginCode', 'logoutAccount', 'getSyncLink', 'vipTopUpMats', 'vipUnlockStages', 'vipResetProgress',
@@ -283,7 +285,7 @@ export const ACTIONS = Object.freeze([
 ]);
 
 const MODULES = {
-  engine, combat, drafts, progression, storage, i18n, waves, account, cloudSync,
+  engine, combat, drafts, progression, runes, storage, i18n, waves, account, cloudSync,
   shell: shellMod, build, meta, audio: audioMod, renderer: rendererMod,
   glRenderer: {createWebGL2BattleRenderer},
 };
@@ -1088,6 +1090,23 @@ export async function createController(options = {}) {
     if (action === 'resolveGemWash') return runMeta(progression.resolveGemWash, payload.gemId || payload.id, payload.accept !== false);
     if (action === 'openSupplyCrate') {
       return runMeta(progression.openSupplyCrate, payload.tier || 'ordinary', payload.count || 1, payload);
+    }
+
+    // --- v11 Universal Runes (9/9/9/3) Actions (NO Masteries) ---
+    if (action === 'setRunePage') return runMeta(runes.setRunePage, payload);
+    if (action === 'clearRunePage') return runMeta(runes.clearRunePage, payload);
+    if (action === 'allocateRune') return runMeta(runes.allocateRune, payload);
+    if (action === 'fillRuneCategory') return runMeta(runes.fillRuneCategory, payload);
+    if (action === 'refineRune') return runMeta(runes.refineRune, payload);
+    if (action === 'synthesizeRunes') return runMeta(runes.synthesizeRunes, payload);
+    if (action === 'setRuneWishlist') return runMeta(runes.setRuneWishlist, payload.bucket || payload.category, payload.affixId ?? payload.runeId);
+    if (action === 'migrateToRunes') {
+      const mRes = runes.migrateV4ToV5(api.getProfile(), payload);
+      if (mRes?.ok && mRes.profile) {
+        Object.assign(api.getProfile(), { runes: mRes.profile.runes, migrationV5: mRes.profile.migrationV5 });
+        return runMeta(() => ({ ok: true, report: mRes.report }));
+      }
+      return mRes;
     }
 
     if (action === 'upgradeSkill') return runMeta(progression.upgradeSkill, payload.skillId || payload.id);
@@ -2334,11 +2353,55 @@ async function mount() {
     renderWithRenderer(activeRenderer, state, uiState);
   };
 
+  let lastMenuDrawAt = 0;
+  let menuBackdropState = null;
+  const resolveMenuCamMode = (screen) => {
+    if (screen === 'menu' || screen === 'home') return 'lobby';
+    if (screen === 'armory') return globalThis.__ffArmorySubTab === 'gems' ? 'runes' : (globalThis.__ffArmorySubTab === 'crates' ? 'supply' : 'gear');
+    if (screen === 'runes' || screen === 'skills' || screen === 'bastion' || screen === 'codex' || screen === 'results' || screen === 'supply') return screen;
+    return 'lobby';
+  };
+
   draw = () => {
     const view = api.getUI();
     if (view.screen !== 'battle') {
+      const screenChanged = lastDrawnScreen !== view.screen;
       lastDrawnScreen = view.screen;
+      if (activeBackend === 'webgl2' && activeRenderer) {
+        const prof = api.getProfile();
+        const reducedMotion = Boolean(prof?.settings?.reducedMotion);
+        const nowMs = performance.now();
+        if (!screenChanged && (reducedMotion || nowMs - lastMenuDrawAt < 33)) return;
+        lastMenuDrawAt = nowMs;
+        const camMode = resolveMenuCamMode(view.screen);
+        try {
+          if (screenChanged) activeRenderer.resize?.();
+          activeRenderer.setMenuCameraMode?.(camMode);
+          if (!menuBackdropState) {
+            menuBackdropState = createRunState({
+              stageId: view.selectedStage || prof?.settings?.expedition || 'stage_5',
+              seed: 1105,
+              profile: prof,
+            });
+          }
+          const language = (prof?.settings?.language || prof?.language) === 'zh' ? 'zh' : 'en';
+          renderWithRenderer(activeRenderer, menuBackdropState, {
+            cameraMode: camMode,
+            lang: language,
+            language,
+            reducedMotion,
+            settings: { reducedMotion, language },
+            range: false,
+            isMenuBackdrop: true,
+          });
+        } catch (_err) {
+          // Non-fatal in headless/stub environments
+        }
+      }
       return;
+    }
+    if (activeBackend === 'webgl2' && lastDrawnScreen !== 'battle') {
+      try { activeRenderer?.setMenuCameraMode?.('battle'); } catch (_e) {}
     }
     if (lastDrawnScreen !== 'battle') {
       lastDrawnScreen = 'battle';

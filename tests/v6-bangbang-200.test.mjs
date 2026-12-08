@@ -537,38 +537,41 @@ test('v6 boss mechanics: Abyssal freeze-heal, Harvester phys-immune, Breaker ele
   const ab = spawnEnemy(s, 'boss_abyssal', { x: 180, y: 180, hp: 10000, isBoss: true });
   ab.hp = 6000;
   applyStatus(s, ab, { type: 'freeze', duration: 2 });
-  assert.equal(ab.hp, 6400, 'boss_abyssal heals +4% Max HP when frozen');
+  assert.equal(ab.hp, 6080, 'v11: boss_abyssal damped freeze heal +0.8% Max HP');
 
-  // Boss Harvester: Physical IMMUNE (0), weak to Wind & Ice (1.5x)
+  // v11 Boss Harvester: 75% Physical Armored Resistance (0.25x floor), weak to Wind & Ice (1.5x)
   const harv = spawnEnemy(s, 'boss_harvester', { x: 180, y: 180, hp: 10000, isBoss: true });
   takeEvents(s);
   damageEnemy(s, harv, 1000, { damageType: 'physical', skillId: 'gun', allowCrit: false, allowProcs: false });
-  assert.equal(harv.hp, 10000, 'boss_harvester is immune to physical');
-  assert.ok(takeEvents(s).some((ev) => ev.type === 'popup' && ev.tag === 'immune'));
+  assert.equal(harv.hp, 9750, 'v11: boss_harvester takes 0.25x physical armored floor');
   damageEnemy(s, harv, 1000, { damageType: 'ice', skillId: 'dry_ice', allowCrit: false, allowProcs: false });
-  assert.equal(harv.hp, 8500, 'boss_harvester takes 1.5x ice');
+  assert.equal(harv.hp, 8250, 'boss_harvester takes 1.5x ice');
 
-  // Boss Element Breaker: Immune to ALL 5 elements, weak to Physical (1.5x)
+  // v11 Boss Element Breaker: 75% Armored Resistance to all 5 elements (0.25x), weak to Physical (1.5x)
   const brk = spawnEnemy(s, 'boss_elem_breaker', { x: 180, y: 180, hp: 10000, isBoss: true });
+  let brkHp = 10000;
   for (const el of ['fire', 'ice', 'electric', 'wind', 'energy']) {
     damageEnemy(s, brk, 1000, { damageType: el, skillId: 'thermobaric', allowCrit: false, allowProcs: false });
-    assert.equal(brk.hp, 10000, `boss_elem_breaker immune to ${el}`);
+    brkHp -= 250;
+    assert.equal(brk.hp, brkHp, `v11: boss_elem_breaker takes 0.25x ${el}`);
   }
   damageEnemy(s, brk, 1000, { damageType: 'physical', skillId: 'gun', allowCrit: false, allowProcs: false });
-  assert.equal(brk.hp, 8500, 'boss_elem_breaker takes 1.5x physical');
+  assert.equal(brk.hp, brkHp - 1500, 'boss_elem_breaker takes 1.5x physical');
 
-  // Boss Flame Overlord: Fire + Ice IMMUNE, takes Electric
+  // v11 Boss Flame Overlord: 75% Fire + Ice Armored Resistance (0.25x), takes 1.0x Electric
   const flm = spawnEnemy(s, 'boss_flame_overlord', { x: 180, y: 180, hp: 10000, isBoss: true });
   damageEnemy(s, flm, 1000, { damageType: 'fire', skillId: 'thermobaric', allowCrit: false, allowProcs: false });
+  assert.equal(flm.hp, 9750, 'v11: boss_flame_overlord takes 0.25x fire armored floor');
   damageEnemy(s, flm, 1000, { damageType: 'ice', skillId: 'dry_ice', allowCrit: false, allowProcs: false });
-  assert.equal(flm.hp, 10000, 'boss_flame_overlord immune to fire & ice');
+  assert.equal(flm.hp, 9375, 'v11: boss_flame_overlord takes 0.25x ice (+0.5x combo reaction bonus) on armored floor');
+  const hpBeforeElec = flm.hp;
   damageEnemy(s, flm, 1000, { damageType: 'electric', skillId: 'electro_pierce', allowCrit: false, allowProcs: false });
-  assert.equal(flm.hp, 9000, 'boss_flame_overlord takes normal electric damage');
+  assert.equal(flm.hp, hpBeforeElec - 1000, 'boss_flame_overlord takes normal 1.0x electric damage');
 
-  // Boss Storm Vanguard (electric/energy immune), Warden (0.1x ballistic), Chaos Maker (all CC immune)
-  assert.equal(resolveElementResist(ENEMIES.boss_storm_vanguard, 'electric', false, false), 0);
-  assert.equal(resolveElementResist(ENEMIES.boss_storm_vanguard, 'energy', false, false), 0);
-  assert.equal(ENEMIES.boss_warden.ballisticMult, 0.1);
+  // v11 Boss Storm Vanguard (75% armored resist 0.25x floor), Warden (0.35x ballistic), Chaos Maker (all CC immune)
+  assert.equal(resolveElementResist(ENEMIES.boss_storm_vanguard, 'electric', false, false), 0.25);
+  assert.equal(resolveElementResist(ENEMIES.boss_storm_vanguard, 'energy', false, false), 0.25);
+  assert.equal(ENEMIES.boss_warden.ballisticMult, 0.35);
   assert.equal(ENEMIES.boss_wasp_queen.layer, 'air');
   const chaos = spawnEnemy(s, 'boss_chaos_maker', { x: 180, y: 180, hp: 10000, isBoss: true });
   applyStatus(s, chaos, { type: 'freeze', duration: 3 });

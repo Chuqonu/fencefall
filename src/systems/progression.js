@@ -13,6 +13,7 @@ import {
   createSeededRng,
   hashSeed,
 } from '../shared.js';
+import { computeGearSetBonuses } from './runes.js';
 import {
   ACTIVE_SKILL_UNLOCK_LEVELS,
   BASTION_MAX_LEVEL,
@@ -1311,6 +1312,27 @@ export function computeMetaStats(profile) {
   const finalTeleport = clamp(round4(teleportChance), 0, 0.50);
 
   const unlockedSkills = getUnlockedSkills({ commander: { level: cmdLv } });
+
+  const gearSets = computeGearSetBonuses(profile);
+  if (gearSets.active.length > 0) {
+    const st = gearSets.totals;
+    gunDmgPct += st.gunDmgPct;
+    gunPierceBonus += st.gunPierce;
+    eliteBossDmgPct += st.eliteBossDmgPct;
+    highHpDmgPct += st.highHpDmgPct;
+    debuffDurationPct += st.debuffDurationPct;
+    debuffDmgPct += st.debuffDmgPct;
+    elemDmg.fire += st.fireDmgPct;
+    elemDmg.ice += st.iceDmgPct;
+    elemDmg.electric += st.elecDmgPct;
+    elemDmg.energy += st.energyDmgPct;
+    elemDmg.wind += st.windDmgPct;
+    wallImmunityHits += st.wallImmunityHits;
+    waveHealPct += st.waveHealPct;
+    wallCounterMult = Math.max(wallCounterMult, st.wallCounterMult);
+    if (st.wallHpPct > 0) wallMaxHp = Math.round(wallMaxHp * (1 + st.wallHpPct));
+    if (st.wallPctDr > 0) wallPctDr = Math.min(0.75, wallPctDr + st.wallPctDr);
+  }
 
   const stats = {
     baseAtk: Math.round(baseAtk),

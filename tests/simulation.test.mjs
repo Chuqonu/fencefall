@@ -567,10 +567,10 @@ describe('simulation', {concurrency: 1}, () => {
     nearly(damageEnemy(state, armored, 100, {damageType: 'physical', noCrit: true}), 50, 0.01, 'armored 50% phys resist');
     nearly(damageEnemy(state, armored, 100, {damageType: 'energy', noCrit: true}), 150, 0.01, 'armored +50% energy weak');
 
-    // Harvester Drill Boss is 100% immune to physical
+    // v11: Harvester Drill Boss has 75% Physical Armored Resistance (0.25x floor — no hard brick)
     const harvester = spawnEnemy(state, 'boss_harvester', {x: 180, y: 120, hp: 5000, exactStats: true});
-    assert.equal(damageEnemy(state, harvester, 500, {damageType: 'physical', noCrit: true}), 0);
-    assert.equal(harvester.hp, 5000);
+    assert.equal(damageEnemy(state, harvester, 500, {damageType: 'physical', noCrit: true}), 125);
+    assert.equal(harvester.hp, 4875);
 
     // Kill is credited once across repeated damageEnemy or killEnemy calls
     const kState = fresh(41, {runId: 'kill-once'});

@@ -25,7 +25,7 @@ import {ENEMIES, getEnemyResists, getEnemyWeaknesses} from '../data/enemies.js';
 import {SKILLS, getCard} from '../data/skills.js';
 import {getStageSpec, stageNumber} from '../data/expeditions.js';
 import {computeMetaStats, getActionableBadges} from '../systems/progression.js';
-import {catalogIcon, currencyIcon, navIcon} from './icons.js';
+import {catalogIcon, currencyIcon, dockIcon, navIcon} from './icons.js';
 import {formatNum, localize, t as translate} from '../i18n.js';
 import {readCssPalette, triggerHaptic} from '../motion.js';
 
@@ -34,12 +34,48 @@ const SCREEN_NAMES = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 
 const HUD_TEXT_THROTTLE_MS = 100;
 
 const BOTTOM_TABS = Object.freeze([
-  {name: 'menu', icon: 'battle', labelKey: 'tabBattle'},
-  {name: 'armory', icon: 'armory', labelKey: 'tabArmory'},
-  {name: 'skills', icon: 'skills', labelKey: 'tabSkills'},
-  {name: 'bastion', icon: 'bastion', labelKey: 'tabBastion'},
-  {name: 'codex', icon: 'codex', labelKey: 'tabCodex'},
+  {name: 'menu', screen: 'menu', icon: 'battle', en: 'BATTLE', zh: '战斗', labelKey: 'tabBattle'},
+  {name: 'armory', screen: 'armory', subtab: 'gear', icon: 'gear', en: 'GEAR', zh: '装备', labelKey: 'tabArmory'},
+  {name: 'runes', screen: 'armory', subtab: 'gems', icon: 'runes', en: 'RUNES', zh: '符文', labelKey: 'tabRunes'},
+  {name: 'skills', screen: 'skills', icon: 'skills', en: 'SKILLS', zh: '技能', labelKey: 'tabSkills'},
+  {name: 'codex', screen: 'codex', icon: 'codex', en: 'CODEX', zh: '图鉴', labelKey: 'tabCodex'},
 ]);
+
+
+const SCREEN_CAMERA_MODE = Object.freeze({
+  menu: 'lobby',
+  armory: 'gear',
+  skills: 'skills',
+  bastion: 'bastion',
+  codex: 'codex',
+  settings: 'codex',
+  howto: 'codex',
+  results: 'results',
+  battle: 'battle',
+});
+
+/**
+ * Safely notifies an optional live 3D renderer of the active out-of-battle tab
+ * or battle mode so the Bastion camera can frame open sightlines smoothly.
+ */
+export function emitMenuCameraMode(api, canvas, mode) {
+  const nextMode = String(mode || 'lobby');
+  try {
+    if (typeof api?.setMenuCameraMode === 'function') {
+      api.setMenuCameraMode(nextMode);
+      return true;
+    }
+    const renderer = (typeof api?.getRenderer === 'function' ? api.getRenderer() : null)
+      || api?.renderer
+      || canvas?.__ffRenderer
+      || globalThis.__ffRenderer;
+    if (typeof renderer?.setMenuCameraMode === 'function') {
+      renderer.setMenuCameraMode(nextMode);
+      return true;
+    }
+  } catch { /* optional renderer camera hook */ }
+  return false;
+}
 
 export function mountShell(root, api) {
   if (!root || typeof root.appendChild !== 'function') {
@@ -50,6 +86,12 @@ export function mountShell(root, api) {
   }
 
   const doc = root.ownerDocument || globalThis.document;
+  try {
+    const themeMeta = doc?.querySelector?.('meta[name="theme-color"]');
+    if (themeMeta && typeof themeMeta.setAttribute === 'function') {
+      themeMeta.setAttribute('content', '#0d1014');
+    }
+  } catch { /* ignore headless DOM stubs */ }
   const palette = readCssPalette(doc);
   const bossBarColors = [
     palette.danger,
@@ -69,32 +111,44 @@ export function mountShell(root, api) {
   // 1. NON-BATTLE TOP APP BAR
   // =========================================================================
   const topbar = el(doc, 'header', {class: 'topbar', 'data-testid': 'topbar'});
-  const cmdLvNode = el(doc, 'span', {class: 'top-cmd-lv', 'data-testid': 'topbar-cmd-lv', text: 'Lv.1'});
+  const cmdLvNode = el(doc, 'span', {class: 'top-cmd-lv', 'data-testid': 'topbar-cmd-lv', text: 'LV.1'});
   const powerValNode = el(doc, 'strong', {class: 'top-power-val', 'data-testid': 'topbar-power', text: '0'});
+  const sysPrefixNode = el(doc, 'span', {class: 'top-sys-prefix', text: 'BASTION DEFENSE //'});
   const brand = el(doc, 'div', {class: 'brand'}, [
-    el(doc, 'span', {class: 'brand-crest', 'aria-hidden': 'true'}, [catalogIcon(doc, 'hero', 28)]),
     el(doc, 'div', {class: 'brand-copy'}, [
       el(doc, 'h1', {class: 'brand-title', 'data-testid': 'title'}),
       el(doc, 'div', {class: 'brand-sub-row'}, [
+        sysPrefixNode,
         cmdLvNode,
+        el(doc, 'span', {class: 'top-sys-sep', text: '//', 'aria-hidden': 'true'}),
         el(doc, 'span', {class: 'top-power-chip'}, [
-          navIcon(doc, 'power', 11),
+          el(doc, 'span', {class: 'top-power-k', text: 'PWR'}),
           powerValNode,
         ]),
       ]),
     ]),
   ]);
   const titleNode = brand.querySelector('[data-testid="title"]');
+  const powerKeyNode = brand.querySelector('.top-power-k');
 
   const coinVal = el(doc, 'strong', {'data-testid': 'topbar-currency-value'});
   const diaVal = el(doc, 'strong', {'data-testid': 'topbar-diamonds-value'});
   const keyVal = el(doc, 'strong', {'data-testid': 'topbar-keys-value'});
 
-  const diaChip = el(doc, 'span', {class: 'top-chip is-dia', 'data-testid': 'topbar-diamonds'}, [currencyIcon(doc, 'diamonds', 13), diaVal]);
+  const diaChip = el(doc, 'span', {class: 'top-chip is-dia', 'data-testid': 'topbar-diamonds'}, [
+    el(doc, 'span', {class: 'top-res-code', text: 'EN:'}),
+    diaVal,
+  ]);
   const currenciesBar = el(doc, 'div', {class: 'top-currencies'}, [
-    el(doc, 'span', {class: 'top-chip is-coin', 'data-testid': 'topbar-currency'}, [currencyIcon(doc, 'coins', 13), coinVal]),
+    el(doc, 'span', {class: 'top-chip is-coin', 'data-testid': 'topbar-currency'}, [
+      el(doc, 'span', {class: 'top-res-code', text: 'CR:'}),
+      coinVal,
+    ]),
     diaChip,
-    el(doc, 'span', {class: 'top-chip is-key', 'data-testid': 'topbar-keys'}, [currencyIcon(doc, 'keys', 13), keyVal]),
+    el(doc, 'span', {class: 'top-chip is-key', 'data-testid': 'topbar-keys'}, [
+      el(doc, 'span', {class: 'top-res-code', text: 'CELL:'}),
+      keyVal,
+    ]),
   ]);
 
   const langGroup = el(doc, 'div', {class: 'lang-seg', role: 'group'});
@@ -106,14 +160,18 @@ export function mountShell(root, api) {
   langEn.dataset.value = 'en';
   langGroup.append(langZh, langEn);
 
+  const telemetryNode = el(doc, 'span', {class: 'top-ping-tag', 'data-testid': 'topbar-telemetry', text: '60 FPS'});
   const soundButton = controlButton(doc, 'btn-sound', 'sound');
   soundButton.className = 'btn icon-btn';
   const settingsBtn = controlButton(doc, 'btn-topbar-settings', 'screen');
   settingsBtn.className = 'btn icon-btn';
   settingsBtn.dataset.name = 'settings';
-  settingsBtn.append(navIcon(doc, 'settings', 16));
+  settingsBtn.append(navIcon(doc, 'settings', 13));
 
-  const tools = el(doc, 'div', {class: 'top-tools'}, [currenciesBar, soundButton, langGroup, settingsBtn]);
+  const tools = el(doc, 'div', {class: 'top-tools ff-bracket', 'data-testid': 'topbar-resource-hud'}, [
+    currenciesBar,
+    el(doc, 'div', {class: 'top-util-row'}, [telemetryNode, soundButton, langGroup, settingsBtn]),
+  ]);
   topbar.append(brand, tools);
 
   // =========================================================================
@@ -193,16 +251,18 @@ export function mountShell(root, api) {
     waveSegsTrack,
   ]);
 
-  // Zone 3 (Right): 2 spacious >=44px controls (Speed Cycle + Pause)
+  // Zone 3 (Right): Low-frequency Pause control only (Speed moved to lower thumb reach!)
   const speedButton = controlButton(doc, 'btn-speed-cycle', 'speedCycle');
-  speedButton.className = 'btn hud-ctrl-btn is-speed';
+  speedButton.className = 'btn hud-ctrl-btn is-speed is-thumb-speed';
+  speedButton.setAttribute('data-thumb-zone', 'lower-right');
+  speedButton.hidden = true;
   const pauseButton = controlButton(doc, 'btn-pause', 'pause');
   pauseButton.className = 'btn hud-ctrl-btn is-pause';
 
   const hudRow1 = el(doc, 'div', {class: 'hud-row-main'}, [
     el(doc, 'div', {class: 'hud-left'}, [stageChip]),
     el(doc, 'div', {class: 'hud-center'}, [waveProgress]),
-    el(doc, 'div', {class: 'hud-right'}, [speedButton, pauseButton]),
+    el(doc, 'div', {class: 'hud-right'}, [pauseButton]),
   ]);
 
   // Lightweight screen-reader-only Wall HP / Immunity status mirror
@@ -434,8 +494,9 @@ export function mountShell(root, api) {
   for (const tab of BOTTOM_TABS) {
     const button = controlButton(doc, `btn-screen-${tab.name}`, 'screen');
     button.className = 'tab-btn';
-    button.dataset.name = tab.name;
-    const iconWrap = el(doc, 'span', {class: 'tab-icon'}, [navIcon(doc, tab.icon, 21)]);
+    button.dataset.name = tab.screen;
+    if (tab.subtab) button.dataset.subtab = tab.subtab;
+    const iconWrap = el(doc, 'span', {class: 'tab-icon'}, [dockIcon(doc, tab.icon, 19)]);
     const dot = el(doc, 'span', {class: 'tab-dot', hidden: true});
     const countPill = el(doc, 'span', {
       class: 'tab-count',
@@ -444,9 +505,10 @@ export function mountShell(root, api) {
     });
     iconWrap.append(dot, countPill);
     const labelNode = el(doc, 'span', {class: 'tab-label'});
-    button.append(iconWrap, labelNode);
+    const activeBar = el(doc, 'span', {class: 'tab-active-bar', 'aria-hidden': 'true'});
+    button.append(iconWrap, labelNode, activeBar);
     bottomNav.append(button);
-    screenButtons.set(tab.name, {button, labelNode, dot, countPill, labelKey: tab.labelKey});
+    screenButtons.set(tab.name, {button, labelNode, dot, countPill, tab});
   }
 
   const overlayRoot = el(doc, 'div', {
@@ -466,6 +528,7 @@ export function mountShell(root, api) {
     topbar,
     body,
     hud,
+    speedButton,
     overdriveBtn,
     ftueCoach,
     skillBar,
@@ -488,6 +551,7 @@ export function mountShell(root, api) {
   let lastPaint = 0;
   let lastTextPaint = -HUD_TEXT_THROTTLE_MS;
   let lastBossId = '';
+  let lastCameraMode = '';
   let lastOdPctCss = '';
   let lastDswLang = '';
   let lastDswSkillsKey = '';
@@ -766,7 +830,24 @@ export function mountShell(root, api) {
       return;
     }
     if (action === 'screen') {
-      api.act('screen', {name: button.dataset.name});
+      const targetScreen = button.dataset.name;
+      const targetSubtab = button.dataset.subtab || '';
+      if (targetScreen === 'armory' && targetSubtab) {
+        globalThis.__ffArmoryTabIntent = targetSubtab;
+        const curScreen = screenName(readUI(), readState());
+        if (curScreen === 'armory') {
+          const innerBtn = menuRoot.querySelector?.(`[data-testid="armory-tab-${targetSubtab}"]`);
+          if (innerBtn && typeof innerBtn.click === 'function') {
+            innerBtn.click();
+          }
+          emitMenuCameraMode(api, canvas, targetSubtab === 'gems' ? 'runes' : targetSubtab);
+          lastMenuKey = '';
+          render();
+          return;
+        }
+        emitMenuCameraMode(api, canvas, targetSubtab === 'gems' ? 'runes' : targetSubtab);
+      }
+      api.act('screen', {name: targetScreen});
       return;
     }
     if (action === 'restart') {
@@ -916,6 +997,12 @@ export function mountShell(root, api) {
     if (doc.title !== nextDocTitle) doc.title = nextDocTitle;
 
     shell.dataset.screen = screen;
+    const camMode = SCREEN_CAMERA_MODE[screen] || 'lobby';
+    shell.dataset.cameraMode = camMode;
+    if (camMode !== lastCameraMode) {
+      lastCameraMode = camMode;
+      emitMenuCameraMode(api, canvas, camMode);
+    }
     shell.dataset.phase = phaseName;
     shell.dataset.paused = paused ? 'true' : 'false';
     shell.classList.toggle('is-menu', screen !== 'battle');
@@ -962,7 +1049,9 @@ export function mountShell(root, api) {
     if (menuOpen) {
       const metaStats = profile ? computeMetaStats(profile) : null;
       const cur = profile?.currencies || {};
-      setText(cmdLvNode, `Lv.${profile?.commander?.level || 1}`);
+      setText(sysPrefixNode, lang === 'zh' ? '壁垒防御 //' : 'BASTION SYS //');
+      setText(cmdLvNode, `LV.${profile?.commander?.level || 1}`);
+      if (powerKeyNode) setText(powerKeyNode, lang === 'zh' ? '战力' : 'PWR');
       setText(powerValNode, formatNum(metaStats?.combatPower || 0, lang));
       const unlimitedDia = profile?.unlimitedDiamonds === true;
       diaChip.classList.toggle('is-unlimited', unlimitedDia);
@@ -991,14 +1080,21 @@ export function mountShell(root, api) {
       const badges = profile ? getActionableBadges(profile) : null;
       const badgeCounts = {
         menu: badges?.menu || 0,
-        armory: badges?.armory || 0,
+        armory: (badges?.armoryGear || 0) + (badges?.armorySlots || 0) + (badges?.armoryCrates || 0),
+        runes: badges?.armoryGems || 0,
         skills: badges?.skills || 0,
-        bastion: badges?.bastion || 0,
         codex: 0,
       };
-      const activeTab = screen === 'results' ? 'menu' : (screen === 'settings' || screen === 'howto') ? 'codex' : screen;
+      const activeArmorySub = menuRoot.dataset?.armorySubtab || globalThis.__ffArmorySubTab || 'gear';
+      const activeTab = screen === 'results' || screen === 'bastion'
+        ? 'menu'
+        : (screen === 'settings' || screen === 'howto')
+          ? 'codex'
+          : screen === 'armory'
+            ? (activeArmorySub === 'gems' ? 'runes' : 'armory')
+            : screen;
       for (const [name, entry] of screenButtons) {
-        setText(entry.labelNode, text(entry.labelKey));
+        setText(entry.labelNode, lang === 'zh' ? entry.tab.zh : entry.tab.en);
         const isCurrent = name === activeTab;
         entry.button.classList.toggle('is-active', isCurrent);
         if (isCurrent) entry.button.setAttribute('aria-current', 'page');
@@ -1019,6 +1115,8 @@ export function mountShell(root, api) {
 
     if (menuOpen || !state) {
       shell.classList.toggle('has-boss', false);
+      speedButton.hidden = true;
+      speedButton.inert = true;
       overdriveBtn.hidden = true;
       overdriveBtn.inert = true;
       ftueCoach.hidden = true;
@@ -1092,10 +1190,15 @@ export function mountShell(root, api) {
     immunityBadge.hidden = immHits <= 0;
     if (immHits > 0) setText(immunityText, `×${immHits}`);
 
-    // Top-right 2-button controls (Speed Cycle + Pause)
+    // Lower-right mobile thumb-zone Speed Cycle (1×/2×/3×) & top-right Pause
     const spd = Number(state.speed) || 1;
+    speedButton.hidden = false;
+    speedButton.inert = overlayOpen || showPauseModal;
     setText(speedButton, `${spd}×`);
     speedButton.disabled = isTerminalPhase(phaseName);
+    speedButton.classList.toggle('is-spd-1', spd === 1);
+    speedButton.classList.toggle('is-spd-2', spd === 2);
+    speedButton.classList.toggle('is-spd-3', spd >= 3);
     speedButton.setAttribute('aria-label', `${text('pauseSpeed')}: ${spd}×`);
 
     pauseButton.disabled = isTerminalPhase(phaseName);

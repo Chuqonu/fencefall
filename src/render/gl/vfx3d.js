@@ -31,6 +31,7 @@ import { CAMERA_3D, getBiomeLighting } from '../camera3d.js';
 import { isAirEnemy, enemyAltitude } from '../enemies.js';
 import { createShaderProgram, createBuffer } from './context.js';
 import { deriveBattleCameraParams, worldTo3DInto } from './math3d.js';
+import { isColorblindMode, getElementLinearRgb } from './palette-cvd.js';
 
 export const MAX_DYNAMIC_LIGHTS = 48;
 
@@ -104,6 +105,7 @@ function hexToLinearRgb(input, fallback = [0.2, 0.9, 1.0]) {
 }
 
 function elemRgbOf(name) {
+  if (isColorblindMode()) return getElementLinearRgb(name, true);
   if (!name) return ELEM_RGB.physical;
   const k = String(name).toLowerCase();
   if (ELEM_RGB[k]) return ELEM_RGB[k];

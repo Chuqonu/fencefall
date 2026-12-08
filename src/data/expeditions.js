@@ -105,64 +105,64 @@ const REC_ATK_TABLE = [0, 66];
 const REC_POWER_TABLE = [0, 120];
 
 {
+  // v11 Rebalanced Piecewise Curve (Sprint 11 Monte Carlo verified):
+  // - Eliminates S2 (1.53x -> 1.15x) & S5 (1.35x -> 1.19x) early difficulty cliffs
+  // - Tames S200 walkerHp/recAtk from 1,275.14x -> ~20.52x (strictly monotonic S1..S200)
+  // - Aligns cleanly with uncapped 3-pillar scaling (Gear + Universal Runes + Skills)
   let rawHp = 45;
   let rawDmg = 12;
+  let rawAtk = 66;
   for (let s = 2; s <= TOTAL_STAGES; s += 1) {
     const isBoss5 = s % 5 === 0;
     let hpStep;
-    if (s <= 5) {
-      // Early Ch.1 (S2-S5): +29-35% per stage, extra step on S5 Boss milestone
-      hpStep = 1.31 - (s - 2) * 0.006 + (isBoss5 ? 0.060 : 0);
-    } else if (s <= 10) {
-      // Late Ch.1 (S6-S10): +26-32% per stage, extra step on S10 Boss milestone
-      hpStep = 1.285 - (s - 6) * 0.008 + (isBoss5 ? 0.065 : 0);
-    } else if (s <= 15) {
-      // Early Ch.2 (S11-S15): brisk ramp + S15 Boss milestone step
-      hpStep = 1.105 - (s - 11) * 0.006 + (isBoss5 ? 0.050 : 0);
+    if (s <= 10) {
+      hpStep = 1.175 - (s - 2) * 0.004 + (isBoss5 ? 0.030 : 0);
     } else if (s <= 20) {
-      // Late Ch.2 (S16-S20): steady ramp + S20 Landmark Boss step
-      hpStep = 1.072 - (s - 16) * 0.004 + (isBoss5 ? 0.045 : 0);
-    } else if (s <= 35) {
-      // Smooth transition into Era 2
-      hpStep = 1.038 + (isBoss5 ? 0.020 : 0);
-    } else if (s <= 45) {
-      hpStep = 1.057 + (isBoss5 ? 0.018 : 0);
+      hpStep = 1.118 - (s - 11) * 0.002 + (isBoss5 ? 0.024 : 0);
     } else if (s <= 50) {
-      hpStep = 1.074 + (isBoss5 ? 0.024 : 0);
+      hpStep = 1.068 + (isBoss5 ? 0.015 : 0);
     } else if (s <= 100) {
-      hpStep = 1.0555 + (isBoss5 ? 0.017 : 0);
+      hpStep = 1.036 + (isBoss5 ? 0.012 : 0);
     } else if (s <= 150) {
-      hpStep = 1.0545 + (isBoss5 ? 0.016 : 0);
+      hpStep = 1.028 + (isBoss5 ? 0.010 : 0);
     } else {
-      hpStep = 1.049 + (isBoss5 ? 0.014 : 0);
+      hpStep = 1.019 + (isBoss5 ? 0.008 : 0);
     }
     rawHp *= hpStep;
     WALKER_HP_TABLE[s] = Math.max(WALKER_HP_TABLE[s - 1] + 1, Math.round(rawHp));
 
     let dmgStep;
     if (s <= 10) {
-      dmgStep = 1.165 - (s - 2) * 0.004 + (isBoss5 ? 0.045 : 0);
+      dmgStep = 1.145 - (s - 2) * 0.004 + (isBoss5 ? 0.025 : 0);
     } else if (s <= 20) {
-      dmgStep = 1.076 - (s - 11) * 0.002 + (isBoss5 ? 0.032 : 0);
+      dmgStep = 1.085 - (s - 11) * 0.002 + (isBoss5 ? 0.020 : 0);
     } else if (s <= 50) {
-      dmgStep = 1.039 + (isBoss5 ? 0.013 : 0);
+      dmgStep = 1.044 + (isBoss5 ? 0.010 : 0);
     } else if (s <= 100) {
-      dmgStep = 1.0345 + (isBoss5 ? 0.010 : 0);
+      dmgStep = 1.0285 + (isBoss5 ? 0.008 : 0);
     } else if (s <= 150) {
-      dmgStep = 1.029 + (isBoss5 ? 0.008 : 0);
+      dmgStep = 1.0185 + (isBoss5 ? 0.005 : 0);
     } else {
-      dmgStep = 1.0155 + (isBoss5 ? 0.005 : 0);
+      dmgStep = 1.0125 + (isBoss5 ? 0.004 : 0);
     }
     rawDmg *= dmgStep;
     WALKER_DMG_TABLE[s] = Math.max(WALKER_DMG_TABLE[s - 1] + 1, Math.round(rawDmg));
 
-    // Recommended ATK mirrors the steeper S2-20 progression & blends smoothly across S21-200
-    const earlyRamp = 255 * Math.pow(Math.min(1, (s - 1) / 19), 0.92);
-    const tailDecay = s > 20 ? Math.max(0, 1 - (s - 20) / 180) * 65 : 0;
-    const bossBump = isBoss5 && s <= 20 ? 12 : 0;
-    const rawAtk = 66 + 17.5 * (s - 1) + 0.282 * (s - 1) * (s - 1)
-      + (s <= 20 ? earlyRamp : 255 - (65 - tailDecay))
-      + bossBump;
+    let atkStep;
+    if (s <= 10) {
+      atkStep = 1.155 - (s - 2) * 0.0035 + (isBoss5 ? 0.016 : 0);
+    } else if (s <= 20) {
+      atkStep = 1.106 - (s - 11) * 0.0025 + (isBoss5 ? 0.014 : 0);
+    } else if (s <= 50) {
+      atkStep = 1.0335 + (isBoss5 ? 0.006 : 0);
+    } else if (s <= 100) {
+      atkStep = 1.0195 + (isBoss5 ? 0.004 : 0);
+    } else if (s <= 150) {
+      atkStep = 1.0140 + (isBoss5 ? 0.003 : 0);
+    } else {
+      atkStep = 1.0115 + (isBoss5 ? 0.002 : 0);
+    }
+    rawAtk *= atkStep;
     REC_ATK_TABLE[s] = Math.max(REC_ATK_TABLE[s - 1] + 1, Math.round(rawAtk));
     REC_POWER_TABLE[s] = Math.max(
       REC_POWER_TABLE[s - 1] + 1,

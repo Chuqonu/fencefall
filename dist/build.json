@@ -8,6 +8,7 @@
     "src/data/enemies.js",
     "src/data/expeditions.js",
     "src/data/meta-catalog.js",
+    "src/data/runes.js",
     "src/data/skills.js",
     "src/data/towers.js",
     "src/engine.js",
@@ -19,9 +20,11 @@
     "src/render/effects.js",
     "src/render/enemies.js",
     "src/render/gl/actors3d.js",
+    "src/render/gl/camera.js",
     "src/render/gl/context.js",
     "src/render/gl/index.js",
     "src/render/gl/math3d.js",
+    "src/render/gl/palette-cvd.js",
     "src/render/gl/postprocess.js",
     "src/render/gl/textures-pbr.js",
     "src/render/gl/vfx3d.js",
@@ -37,6 +40,7 @@
     "src/systems/hero.js",
     "src/systems/movement.js",
     "src/systems/progression.js",
+    "src/systems/runes.js",
     "src/systems/skills.js",
     "src/systems/status.js",
     "src/systems/waves.js",
@@ -58,8 +62,8 @@
     "css": "dist/static/assets/app.css"
   },
   "bytes": {
-    "standalone": 3362188,
-    "script": 3191853,
-    "css": 169511
+    "standalone": 3563295,
+    "script": 3347516,
+    "css": 214955
   }
 }

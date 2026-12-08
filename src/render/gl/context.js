@@ -625,6 +625,25 @@ export function createRenderTarget(gl, width, height, opts = {}) {
     return null;
   }
 
+  // Pre-allocated attachment tuples avoid per-frame GC inside TBDR invalidation calls
+  const depthOnlyAttach = [gl.DEPTH_ATTACHMENT];
+  const colorOnlyAttach = [gl.COLOR_ATTACHMENT0];
+  const colorAndDepthAttach = [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT];
+
+  function safeInvalidate(glOverride, attachments, restoreFbo) {
+    if (disposed || !glOverride || typeof glOverride.invalidateFramebuffer !== 'function') return false;
+    try {
+      glOverride.bindFramebuffer(glOverride.FRAMEBUFFER, fbo);
+      glOverride.invalidateFramebuffer(glOverride.FRAMEBUFFER, attachments);
+      if (restoreFbo !== undefined) {
+        glOverride.bindFramebuffer(glOverride.FRAMEBUFFER, restoreFbo);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   const target = {
     fbo,
     texture,
@@ -640,19 +659,20 @@ export function createRenderTarget(gl, width, height, opts = {}) {
       glOverride.bindFramebuffer(glOverride.FRAMEBUFFER, fbo);
       glOverride.viewport(0, 0, target.width, target.height);
     },
-    invalidateDepth(glOverride = gl) {
-      if (disposed || !glOverride || (!depthBuffer && !depthTex)) return;
-      if (typeof glOverride.invalidateFramebuffer === 'function') {
-        glOverride.bindFramebuffer(glOverride.FRAMEBUFFER, fbo);
-        glOverride.invalidateFramebuffer(glOverride.FRAMEBUFFER, [glOverride.DEPTH_ATTACHMENT]);
-      }
+    invalidateDepth(glOverride = gl, restoreFbo = undefined) {
+      if (!depthBuffer && !depthTex) return false;
+      return safeInvalidate(glOverride, depthOnlyAttach, restoreFbo);
     },
-    invalidateColor(glOverride = gl) {
-      if (disposed || !glOverride) return;
-      if (typeof glOverride.invalidateFramebuffer === 'function') {
-        glOverride.bindFramebuffer(glOverride.FRAMEBUFFER, fbo);
-        glOverride.invalidateFramebuffer(glOverride.FRAMEBUFFER, [glOverride.COLOR_ATTACHMENT0]);
-      }
+    invalidateColor(glOverride = gl, restoreFbo = undefined) {
+      return safeInvalidate(glOverride, colorOnlyAttach, restoreFbo);
+    },
+    invalidateDepthStencil(glOverride = gl, restoreFbo = undefined) {
+      if (!depthBuffer && !depthTex) return false;
+      return safeInvalidate(glOverride, depthOnlyAttach, restoreFbo);
+    },
+    invalidateAll(glOverride = gl, restoreFbo = undefined) {
+      const att = (depthBuffer || depthTex) ? colorAndDepthAttach : colorOnlyAttach;
+      return safeInvalidate(glOverride, att, restoreFbo);
     },
     resize(newW, newH) {
       if (disposed) return false;
@@ -683,6 +703,33 @@ export function createRenderTarget(gl, width, height, opts = {}) {
   };
 
   return target;
+}
+
+const DEFAULT_FBO_DEPTH_CACHE = new WeakMap();
+
+/**
+ * Mobile TBDR optimization: safely invalidates transient DEPTH (and optional STENCIL)
+ * attachments on the default WebGL 2 framebuffer (null) after final composite so
+ * tile-based GPUs (Apple Metal, Adreno, Mali) skip unnecessary DRAM depth/stencil stores.
+ * Uses WebGL 2 default-framebuffer attachment enums (gl.DEPTH, gl.STENCIL).
+ */
+export function invalidateDefaultFramebuffer(gl, includeStencil = false) {
+  if (!gl || typeof gl.invalidateFramebuffer !== 'function' || !gl.DEPTH) return false;
+  let cached = DEFAULT_FBO_DEPTH_CACHE.get(gl);
+  if (!cached) {
+    cached = {
+      depth: [gl.DEPTH],
+      depthStencil: gl.STENCIL ? [gl.DEPTH, gl.STENCIL] : [gl.DEPTH],
+    };
+    DEFAULT_FBO_DEPTH_CACHE.set(gl, cached);
+  }
+  try {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.invalidateFramebuffer(gl.FRAMEBUFFER, includeStencil ? cached.depthStencil : cached.depth);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // =========================================================================

@@ -50,6 +50,106 @@
  */
 import { collectFeedback } from './render/effects.js';
 
+
+// ============================================================================
+// v11 SAFE HAPTICS GUARD (iOS 26.5+ hidden <input switch> .click() mitigation)
+// ============================================================================
+const HAPTIC_PATTERNS = Object.freeze({
+  light: 8,
+  tick: 6,
+  medium: 16,
+  heavy: [22, 18, 28],
+  upgrade: [12, 16, 20],
+  error: [18, 24, 18],
+});
+
+/**
+ * Returns true when running on iOS/iPadOS 26.5+ where WebKit patches/blocks
+ * programmatic `.click()` calls on hidden `<input type="checkbox" switch>` haptics.
+ */
+export function detectIosSwitchHapticBlocked(uaInput, navInput) {
+  const nav = navInput ?? (typeof navigator !== 'undefined' ? navigator : null);
+  const ua = String(uaInput ?? nav?.userAgent ?? '');
+  if (!ua) return false;
+  const isIosUa = /iPhone|iPad|iPod/i.test(ua);
+  const isIpadDesktop = /Macintosh/i.test(ua) && Number(nav?.maxTouchPoints || 0) > 1;
+  if (!isIosUa && !isIpadDesktop) return false;
+
+  // Match `OS 26_5`, `OS 26_5_1`, or Safari `Version/26.5`
+  const osMatch = ua.match(/(?:CPU(?: iPhone)? OS|iPad; CPU OS)\s+(\d+)[_.](\d+)/i);
+  const verMatch = ua.match(/Version\/(\d+)\.(\d+)/i);
+  const pick = osMatch || verMatch;
+  if (!pick) return false;
+  const major = Number(pick[1]);
+  const minor = Number(pick[2]);
+  if (!Number.isFinite(major) || !Number.isFinite(minor)) return false;
+  return major > 26 || (major === 26 && minor >= 5);
+}
+
+function isHiddenElement(node) {
+  if (!node) return true;
+  if (node.hidden === true) return true;
+  const st = node.style;
+  if (st && (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0')) return true;
+  if (node.getAttribute?.('aria-hidden') === 'true' && st?.pointerEvents === 'none') return true;
+  return false;
+}
+
+/**
+ * Cross-platform haptic trigger with strict iOS 26.5+ protection:
+ * 1. Respects reducedMotion & enabled=false.
+ * 2. Prefers standard navigator.vibrate().
+ * 3. NEVER fires programmatic `.click()` on hidden `<input switch>` on iOS 26.5+,
+ *    or outside a trusted/active user gesture.
+ * 4. Degrades cleanly to optional Web Audio tactile micro-tick or silent no-op.
+ */
+export function triggerSafeHaptic(kindOrPattern = 'light', opts = {}) {
+  if (opts?.enabled === false || opts?.reducedMotion === true) {
+    return { ok: false, method: 'disabled' };
+  }
+  const nav = opts?.navigator ?? (typeof navigator !== 'undefined' ? navigator : null);
+  const ua = opts?.userAgent ?? nav?.userAgent ?? '';
+  const pattern = typeof kindOrPattern === 'string'
+    ? (HAPTIC_PATTERNS[kindOrPattern] ?? HAPTIC_PATTERNS.light)
+    : kindOrPattern;
+
+  // Path A: Standard Vibration API (Android / supported browsers)
+  if (nav && typeof nav.vibrate === 'function') {
+    try {
+      const ok = Boolean(nav.vibrate(pattern));
+      if (ok) return { ok: true, method: 'vibrate' };
+    } catch { /* fall through safely */ }
+  }
+
+  // Path B: Legacy pre-26.5 iOS Safari <input type="checkbox" switch> fallback
+  // Strictly blocked on iOS 26.5+ and when element is hidden or outside user gesture!
+  const iosSwitchBlocked = detectIosSwitchHapticBlocked(ua, nav);
+  const switchEl = opts?.switchElement || null;
+  const hasGesture = opts?.isTrusted === true || Boolean(nav?.userActivation?.isActive);
+  if (
+    !iosSwitchBlocked
+    && switchEl
+    && hasGesture
+    && typeof switchEl.click === 'function'
+    && !isHiddenElement(switchEl)
+  ) {
+    try {
+      switchEl.click();
+      return { ok: true, method: 'ios-switch' };
+    } catch { /* fall through to audio micro-tick or noop */ }
+  }
+
+  // Path C: Optional subtle Web Audio micro-tick fallback when audio is unlocked & enabled
+  if (typeof opts?.audioFallback === 'function') {
+    try {
+      const played = opts.audioFallback();
+      if (played) return { ok: true, method: 'audio-fallback', iosSwitchBlocked };
+    } catch { /* ignore */ }
+  }
+
+  return { ok: false, method: iosSwitchBlocked ? 'ios-26.5-guarded' : 'noop', iosSwitchBlocked };
+}
+
 const MASTER = 1;
 const MAX_SFX_VOICES = 24;
 const MAX_BGM_VOICES = 56;
@@ -3134,6 +3234,24 @@ export function createAudio(options) {
     playCrateOpen,
     playMissionClaim,
     playEquip,
+    supportsIosSwitchHaptic(ua, nav) {
+      return !detectIosSwitchHapticBlocked(ua, nav);
+    },
+    playHaptic(kind = 'light', hOpts = {}) {
+      return triggerSafeHaptic(kind, {
+        ...hOpts,
+        audioFallback: hOpts?.allowAudioFallback === true && enabled && context && !muted
+          ? () => Boolean(safe(() => tone({
+              freq: kind === 'heavy' ? 110 : 165,
+              dur: 0.018,
+              type: 'triangle',
+              gain: 0.045,
+              attack: 0.001,
+              lpf: 360,
+            })))
+          : undefined,
+      });
+    },
     destroy,
   };
 }

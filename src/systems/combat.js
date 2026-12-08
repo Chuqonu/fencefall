@@ -987,7 +987,8 @@ export function applyWallDamage(state, rawDamage, attacker = null, opts = {}) {
   }
   const flatDr = Math.max(0, Number(state.fence.flatDr) || 0);
   const afterPct = rawDamage * (1 - pctDr);
-  const finalDmg = Math.max(1, Math.round(afterPct - flatDr));
+  const appliedFlatDr = Math.min(flatDr, afterPct * 0.65);
+  const finalDmg = Math.max(1, Math.round(afterPct - appliedFlatDr));
 
   state.fence.hp = Math.max(0, state.fence.hp - finalDmg);
   state.fence.flashTimer = 0.22;

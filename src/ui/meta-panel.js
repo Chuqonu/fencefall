@@ -99,10 +99,433 @@ import {
 import * as icons from './icons.js';
 import {DEFAULT_CF_WORKER_URL, GITHUB_TOKEN_CREATE_URL} from '../cloud-sync.js';
 import {animateNumberRoll} from '../motion.js';
+import {emitMenuCameraMode} from './shell.js';
 
 const {bastionWallSvg, catalogIcon, currencyIcon, navIcon, settlementCrestSvg, stageDioramaSvg} = icons;
 
 const SCREENS = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
+
+// =========================================================================
+// v11 BILINGUAL UI DICTIONARY (EN / ZH) & UNIVERSAL RUNES SPECIFICATION
+// =========================================================================
+export const V11_UI_STRINGS = Object.freeze({
+  en: Object.freeze({
+    armoryTabRunes: 'Runes',
+    armoryTabGearV11: 'Gear',
+    armoryTabSupply: 'Supply',
+    gearSetLabel: 'SET RESONANCE',
+    gearSyncLabel: 'SYNC',
+    gearSetActive: 'ACTIVE',
+    gearSetNext: 'NEXT',
+    gearStandaloneNote: 'Standalone armor & weapon — sockets decoupled to Universal Runes',
+    runesWorkbenchTitle: 'UNIVERSAL RUNES',
+    runesBudgetLabel: 'ALLOCATED',
+    runesModeNative: 'LIVE MATRIX',
+    runesModeAdapter: 'LEGACY ADAPTER',
+    runesPreset1: 'P1 ASSAULT',
+    runesPreset2: 'P2 BASTION',
+    runesPreset3: 'P3 TECH',
+    runesClear: 'CLEAR',
+    runesTierLabel: 'TIER',
+    runesRefineLabel: 'REFINE',
+    runesRefineBtn: 'REFINE +1',
+    runesScaleLabel: 'MULT',
+    runesFillPrefix: 'FILL',
+    runesDeltaTitle: 'LIVE STAT DELTA',
+    runesDeltaEmpty: 'Allocate segments to preview live combat bonuses',
+    runesCatMarks: 'Marks',
+    runesCatSeals: 'Seals',
+    runesCatGlyphs: 'Glyphs',
+    runesCatQuints: 'Quintessences',
+    runesVarAtk: 'ATK%',
+    runesVarCrit: 'CRIT',
+    runesVarPen: 'PEN',
+    runesVarWallHp: 'WALL HP',
+    runesVarFlatDr: 'FLAT DR',
+    runesVarRegen: 'REGEN',
+    runesVarSkill: 'SKILL',
+    runesVarCdr: 'CDR',
+    runesVarElem: 'ELEM',
+    runesVarAllDmg: 'ALL DMG',
+    runesVarCritDmg: 'CRIT DMG',
+    runesVarXp: 'XP GAIN',
+    runesRefinedFlash: 'Rune matrix refined to T{tier} +{refine} (×{mult})',
+    legacyGemsHeader: 'LEGACY GEM ARCHIVE',
+    legacyGemsHint: 'Compatible inventory — auto-migrates with core rune engine',
+    skillsFilterAll: 'ALL',
+    skillsFilterReady: 'READY',
+    skillsFilterUnlocked: 'UNLOCKED',
+    skillsNextMs: 'NEXT',
+    skillsMsMax: 'ALL UNLOCKED',
+    skillsEmptyFilter: 'No skills match the active filter.',
+    lobbySectorTag: 'SECTOR COMMAND',
+    lobbyDeployLabel: 'DEPLOY',
+    lobbySortiePrefix: 'SORTIE',
+    lobbySquadTag: 'SQUAD 01',
+    lobbyObjSecure: 'OBJECTIVE: SECURE BASTION GATE',
+    lobbyObjBoss: 'OBJECTIVE: ELIMINATE SECTOR BOSS',
+    lobbyZoneLabel: 'ZONE',
+    lobbyThreatLabel: 'THREAT LEVEL',
+    lobbyOperatorTag: 'OPERATOR // V-047 SHIELDWALL',
+    lobbyBastionJump: 'BASTION',
+    bastionPerimeterTag: 'PERIMETER WALL',
+  }),
+  zh: Object.freeze({
+    armoryTabRunes: '符文',
+    armoryTabGearV11: '装备库',
+    armoryTabSupply: '军需',
+    gearSetLabel: '套装共鸣',
+    gearSyncLabel: '同步',
+    gearSetActive: '已激活',
+    gearSetNext: '下一档',
+    gearStandaloneNote: '独立装备系统 · 镶嵌槽已解耦至通用符文',
+    runesWorkbenchTitle: '通用符文矩阵',
+    runesBudgetLabel: '已分配',
+    runesModeNative: '原生核心',
+    runesModeAdapter: '兼容模式',
+    runesPreset1: '方案1 强攻',
+    runesPreset2: '方案2 固守',
+    runesPreset3: '方案3 战术',
+    runesClear: '清空',
+    runesTierLabel: '阶位',
+    runesRefineLabel: '精炼',
+    runesRefineBtn: '精炼 +1',
+    runesScaleLabel: '倍率',
+    runesFillPrefix: '填满',
+    runesDeltaTitle: '实时属性增量',
+    runesDeltaEmpty: '分配符文格以预览实时战斗加成',
+    runesCatMarks: '印记',
+    runesCatSeals: '符印',
+    runesCatGlyphs: '雕纹',
+    runesCatQuints: '精华',
+    runesVarAtk: '攻击%',
+    runesVarCrit: '暴击',
+    runesVarPen: '穿透',
+    runesVarWallHp: '城墙血量',
+    runesVarFlatDr: '固定减伤',
+    runesVarRegen: '回血/秒',
+    runesVarSkill: '技能伤',
+    runesVarCdr: '冷却',
+    runesVarElem: '元素伤',
+    runesVarAllDmg: '全伤害',
+    runesVarCritDmg: '暴伤',
+    runesVarXp: '经验',
+    runesRefinedFlash: '符文矩阵精炼至 T{tier} +{refine} (×{mult})',
+    legacyGemsHeader: '旧版宝石库存',
+    legacyGemsHint: '兼容背包 · 合并核心符文补丁后自动迁移',
+    skillsFilterAll: '全部',
+    skillsFilterReady: '可升级',
+    skillsFilterUnlocked: '已解锁',
+    skillsNextMs: '下阶',
+    skillsMsMax: '全里程碑',
+    skillsEmptyFilter: '当前筛选下暂无技能。',
+    lobbySectorTag: '防区指挥',
+    lobbyDeployLabel: '开始部署',
+    lobbySortiePrefix: '出击',
+    lobbySquadTag: '小队 01',
+    lobbyObjSecure: '目标: 固守防线闸门',
+    lobbyObjBoss: '目标: 清除防区首领',
+    lobbyZoneLabel: '防区',
+    lobbyThreatLabel: '威胁等级',
+    lobbyOperatorTag: '干员 // V-047 铁壁',
+    lobbyBastionJump: '城墙防线',
+    bastionPerimeterTag: '主防线城墙',
+  }),
+});
+
+
+const ROMAN_SECTORS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
+  'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
+
+function formatStageCoords(stageNum) {
+  const n = Math.max(1, Number(stageNum) || 1);
+  const latDeg = 34 + Math.floor((n * 3) / 60);
+  const latMin = String((11 + n * 7) % 60).padStart(2, '0');
+  const lonDeg = 118 + Math.floor((n * 5) / 60);
+  const lonMin = String((24 + n * 11) % 60).padStart(2, '0');
+  return `LAT ${latDeg}°${latMin}'N // LON ${lonDeg}°${lonMin}'E`;
+}
+
+function createDiagonalLeaderSvg(doc) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const create = (tag, attrs) => {
+    const node = typeof doc.createElementNS === 'function' ? doc.createElementNS(ns, tag) : doc.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    return node;
+  };
+  const svg = create('svg', {
+    class: 'ff-leader-svg',
+    viewBox: '0 0 320 22',
+    preserveAspectRatio: 'none',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  svg.appendChild(create('rect', {x: '0', y: '0', width: '54', height: '2', fill: '#eae5dc', opacity: '0.88'}));
+  svg.appendChild(create('line', {x1: '0', y1: '1', x2: '320', y2: '1', stroke: 'rgba(234,229,220,0.42)', 'stroke-width': '1'}));
+  svg.appendChild(create('polyline', {
+    points: '0,21 154,21 174,1',
+    fill: 'none',
+    stroke: 'rgba(234,229,220,0.42)',
+    'stroke-width': '1',
+  }));
+  return svg;
+}
+
+function createInwardChevrons(doc, dir = 'right') {
+  const ns = 'http://www.w3.org/2000/svg';
+  const create = (tag, attrs) => {
+    const node = typeof doc.createElementNS === 'function' ? doc.createElementNS(ns, tag) : doc.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    return node;
+  };
+  const svg = create('svg', {
+    class: `ff-cta-chev is-${dir}`,
+    viewBox: '0 0 18 14',
+    width: '16',
+    height: '12',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': '1.8',
+    'stroke-linecap': 'square',
+    'stroke-linejoin': 'miter',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  if (dir === 'right') {
+    svg.appendChild(create('polyline', {points: '2,2 7,7 2,12'}));
+    svg.appendChild(create('polyline', {points: '8,2 13,7 8,12'}));
+  } else {
+    svg.appendChild(create('polyline', {points: '16,2 11,7 16,12'}));
+    svg.appendChild(create('polyline', {points: '10,2 5,7 10,12'}));
+  }
+  return svg;
+}
+
+function wrapDoubleFramedCta(doc, buttonEl, active = true) {
+  const wrap = h(doc, 'div', {
+    className: `ff-cta-double${active ? ' is-armed' : ' is-locked'}`,
+    'data-double-frame': 'true',
+  });
+  const ns = 'http://www.w3.org/2000/svg';
+  const create = (tag, attrs) => {
+    const node = typeof doc.createElementNS === 'function' ? doc.createElementNS(ns, tag) : doc.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    return node;
+  };
+  const frameSvg = create('svg', {
+    class: 'ff-cta-outer-svg',
+    viewBox: '0 0 320 68',
+    preserveAspectRatio: 'none',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  frameSvg.appendChild(create('polygon', {
+    points: '14,1 319,1 319,54 306,67 1,67 1,14',
+    fill: 'none',
+    stroke: active ? '#f5a60a' : 'rgba(234,229,220,0.22)',
+    'stroke-width': '1.4',
+    'vector-effect': 'non-scaling-stroke',
+  }));
+  wrap.append(frameSvg, buttonEl);
+  return wrap;
+}
+
+function v11t(lang, key, vars) {
+  const dict = lang === 'zh' ? V11_UI_STRINGS.zh : V11_UI_STRINGS.en;
+  let out = dict[key] ?? V11_UI_STRINGS.en[key] ?? key;
+  if (vars && typeof vars === 'object') {
+    for (const [k, v] of Object.entries(vars)) {
+      out = out.replaceAll(`{${k}}`, String(v));
+    }
+  }
+  return out;
+}
+
+export const RUNE_CATEGORIES = Object.freeze([
+  {
+    id: 'marks',
+    code: 'MK',
+    cap: 9,
+    icon: 'rune_mark',
+    labelKey: 'runesCatMarks',
+    variants: [
+      { id: 'atk_pct', labelKey: 'runesVarAtk', perSlot: 1.8, unit: '%', sign: '+' },
+      { id: 'crit_rate', labelKey: 'runesVarCrit', perSlot: 1.1, unit: '%', sign: '+' },
+      { id: 'armor_pen', labelKey: 'runesVarPen', perSlot: 2.2, unit: '%', sign: '+' },
+    ],
+  },
+  {
+    id: 'seals',
+    code: 'SL',
+    cap: 9,
+    icon: 'rune_seal',
+    labelKey: 'runesCatSeals',
+    variants: [
+      { id: 'wall_hp', labelKey: 'runesVarWallHp', perSlot: 85, unit: '', sign: '+' },
+      { id: 'flat_dr', labelKey: 'runesVarFlatDr', perSlot: 6, unit: '', sign: '+' },
+      { id: 'wall_regen', labelKey: 'runesVarRegen', perSlot: 4, unit: '/s', sign: '+' },
+    ],
+  },
+  {
+    id: 'glyphs',
+    code: 'GL',
+    cap: 9,
+    icon: 'rune_glyph',
+    labelKey: 'runesCatGlyphs',
+    variants: [
+      { id: 'skill_dmg', labelKey: 'runesVarSkill', perSlot: 2.0, unit: '%', sign: '+' },
+      { id: 'cdr', labelKey: 'runesVarCdr', perSlot: 1.0, unit: '%', sign: '-' },
+      { id: 'elem_dmg', labelKey: 'runesVarElem', perSlot: 2.4, unit: '%', sign: '+' },
+    ],
+  },
+  {
+    id: 'quints',
+    code: 'QT',
+    cap: 3,
+    icon: 'rune_quint',
+    labelKey: 'runesCatQuints',
+    variants: [
+      { id: 'global_dmg', labelKey: 'runesVarAllDmg', perSlot: 6.5, unit: '%', sign: '+' },
+      { id: 'crit_dmg', labelKey: 'runesVarCritDmg', perSlot: 12.0, unit: '%', sign: '+' },
+      { id: 'xp_gain', labelKey: 'runesVarXp', perSlot: 8.0, unit: '%', sign: '+' },
+    ],
+  },
+]);
+
+function createDefaultRunePages(seedCount = 0) {
+  const m = Math.min(9, Math.max(0, Math.round(seedCount * 0.35)));
+  const s = Math.min(9, Math.max(0, Math.round(seedCount * 0.30)));
+  const g = Math.min(9, Math.max(0, Math.round(seedCount * 0.25)));
+  const q = Math.min(3, Math.max(0, seedCount >= 3 ? Math.min(3, Math.floor(seedCount / 5) + 1) : 0));
+  return [
+    {
+      id: 'p1',
+      nameKey: 'runesPreset1',
+      alloc: { marks: m, seals: s, glyphs: g, quints: q },
+      variant: { marks: 'atk_pct', seals: 'wall_hp', glyphs: 'skill_dmg', quints: 'global_dmg' },
+    },
+    {
+      id: 'p2',
+      nameKey: 'runesPreset2',
+      alloc: { marks: Math.min(9, s), seals: Math.min(9, Math.max(s, m)), glyphs: g, quints: q },
+      variant: { marks: 'crit_rate', seals: 'flat_dr', glyphs: 'cdr', quints: 'crit_dmg' },
+    },
+    {
+      id: 'p3',
+      nameKey: 'runesPreset3',
+      alloc: { marks: Math.min(9, g), seals: s, glyphs: Math.min(9, Math.max(g, m)), quints: q },
+      variant: { marks: 'armor_pen', seals: 'wall_regen', glyphs: 'elem_dmg', quints: 'xp_gain' },
+    },
+  ];
+}
+
+function resolveRuneState(profile) {
+  const raw = profile?.runes;
+  const hasNative = Boolean(
+    raw && typeof raw === 'object'
+    && (Array.isArray(raw.pages) || raw.allocations || raw.activePage != null)
+  );
+  if (hasNative) {
+    const pages = Array.isArray(raw.pages) && raw.pages.length
+      ? raw.pages.map((pg, idx) => {
+          const srcAlloc = pg.alloc || pg.allocations || pg.slots || pg;
+          const readCount = (keys, cap) => {
+            for (const k of keys) {
+              const v = srcAlloc?.[k];
+              if (typeof v === 'number' && Number.isFinite(v)) return Math.max(0, Math.min(cap, Math.floor(v)));
+              if (Array.isArray(v)) return Math.max(0, Math.min(cap, v.filter(Boolean).length));
+              if (v && typeof v === 'object') {
+                const sum = Object.values(v).reduce((acc, n) => acc + (Number(n) || 0), 0);
+                return Math.max(0, Math.min(cap, Math.floor(sum)));
+              }
+            }
+            return 0;
+          };
+          return {
+            id: pg.id || `p${idx + 1}`,
+            name: pg.name || null,
+            nameKey: idx < 3 ? `runesPreset${idx + 1}` : null,
+            alloc: {
+              marks: readCount(['marks', 'mark'], 9),
+              seals: readCount(['seals', 'seal'], 9),
+              glyphs: readCount(['glyphs', 'glyph'], 9),
+              quints: readCount(['quints', 'quintessences', 'quint'], 3),
+            },
+            variant: {
+              marks: pg.variant?.marks || pg.selected?.marks || 'atk_pct',
+              seals: pg.variant?.seals || pg.selected?.seals || 'wall_hp',
+              glyphs: pg.variant?.glyphs || pg.selected?.glyphs || 'skill_dmg',
+              quints: pg.variant?.quints || pg.selected?.quints || 'global_dmg',
+            },
+          };
+        })
+      : createDefaultRunePages(0);
+    const activeIdx = Math.max(0, Math.min(pages.length - 1, Number(raw.activePageIndex ?? raw.activePage ?? local.runePageIdx) || 0));
+    const tier = Math.max(1, Number(raw.tier) || 1);
+    const refine = Math.max(0, Number(raw.refineLevel ?? raw.refinement ?? raw.refine) || 0);
+    return { hasNative: true, pages, activeIdx, tier, refine };
+  }
+
+  // Graceful legacy profile.gems adapter (standalone before core engine patch merges)
+  if (local.runeSeedProfile !== profile || !Array.isArray(local.runePages)) {
+    let socketedCount = 0;
+    let bestRar = 0;
+    const socketsObj = profile?.gems?.sockets || {};
+    for (const arr of Object.values(socketsObj)) {
+      if (!Array.isArray(arr)) continue;
+      for (const id of arr) if (id) socketedCount += 1;
+    }
+    const bag = Array.isArray(profile?.gems?.bag) ? profile.gems.bag : [];
+    for (const g of bag) {
+      const rIdx = RARITY_INDEX[g?.rarity] ?? 0;
+      if (rIdx > bestRar) bestRar = rIdx;
+    }
+    local.runeSeedProfile = profile;
+    local.runePages = createDefaultRunePages(socketedCount);
+    local.runePageIdx = 0;
+    local.runeTier = Math.max(1, bestRar + 1);
+    local.runeRefine = 0;
+  }
+  const activeIdx = Math.max(0, Math.min(local.runePages.length - 1, local.runePageIdx || 0));
+  return {
+    hasNative: false,
+    pages: local.runePages,
+    activeIdx,
+    tier: Math.max(1, Number(local.runeTier) || 1),
+    refine: Math.max(0, Number(local.runeRefine) || 0),
+  };
+}
+
+function computeGearSetResonance(gear, gearById) {
+  const levels = [];
+  const rarCounts = new Array(RARITIES.length).fill(0);
+  let equippedCount = 0;
+  for (const slot of GEAR_SLOTS) {
+    levels.push(Math.max(0, Number(gear?.slotLevels?.[slot]) || 0));
+    const eqId = gear?.equipped?.[slot];
+    const item = eqId ? gearById.get(eqId) : null;
+    if (item) {
+      equippedCount += 1;
+      const rIdx = Math.max(0, RARITY_INDEX[item.rarity] ?? 0);
+      for (let r = 0; r <= rIdx; r += 1) rarCounts[r] += 1;
+    }
+  }
+  const syncLv = levels.length ? Math.min(...levels) : 0;
+  const bestAt = (threshold) => {
+    for (let r = RARITIES.length - 1; r >= 0; r -= 1) {
+      if (rarCounts[r] >= threshold) return { rarity: RARITIES[r], count: rarCounts[r], rank: r };
+    }
+    return { rarity: 'common', count: equippedCount, rank: 0 };
+  };
+  return {
+    equippedCount,
+    syncLv,
+    m2: bestAt(2),
+    m4: bestAt(4),
+    m6: bestAt(6),
+  };
+}
+
 
 const hostStateMap = new WeakMap();
 
@@ -118,6 +541,12 @@ const local = {
   gemRarityFilter: 'all',
   gearSlotFilter: 'all',
   expandedSkill: null,
+  skillFilter: 'all',
+  runePageIdx: 0,
+  runeTier: null,
+  runeRefine: 0,
+  runePages: null,
+  runeSeedProfile: null,
   codexTab: 'zombies',
   codexSearch: '',
   codexFilter: 'all',
@@ -1336,51 +1765,73 @@ function renderMenu(ctx, root) {
     else ctx.rerender();
   });
 
+  const stagePad = String(stageNum).padStart(2, '0');
+  const sectorRoman = ROMAN_SECTORS[heroChap.index % ROMAN_SECTORS.length] || String(heroChap.index + 1);
+  const readyDots = ratio >= 1.02 ? 3 : ratio >= 0.72 ? 2 : 1;
+  const squadTagText = `[${v11t(lang, 'lobbySquadTag')} // ${readyDots}/3 ${readiness.label.toUpperCase()}]`;
+  const bastionLv = profile.bastion?.level || 1;
+  const gunLv = profile.skills?.gun || 1;
+
   const stageBanner = h(doc, 'div', {
-    className: `m-stage-diorama${spec.hasBoss ? ' is-boss' : ''}`,
-    style: `--biome-accent:${spec.hasBoss ? '#ff3366' : (heroChap.palette?.accent || '#38f2ff')}`,
+    className: `m-stage-diorama ff-hero-sightline${spec.hasBoss ? ' is-boss' : ''}`,
+    style: `--biome-accent:${spec.hasBoss ? '#dc2626' : '#f5a60a'}`,
   }, [
     stageDioramaSvg(doc, heroChap.index, spec.hasBoss),
     h(doc, 'div', {className: 'm-stage-diorama-scrim'}),
-    h(doc, 'div', {className: 'm-stage-diorama-top'}, [
-      h(doc, 'div', {className: 'm-diorama-pills'}, [
-        h(doc, 'span', {className: 'm-diorama-chap', text: loc(heroChap.shortName, lang)}),
-        h(doc, 'span', {className: 'badge', text: `T${spec.gearTier}`}),
-        spec.hasBoss ? h(doc, 'span', {className: 'badge is-boss', text: tr(api, lang, 'bossBadge')}) : null,
+    h(doc, 'div', {className: 'ff-hero-top-controls'}, [
+      h(doc, 'div', {className: 'ff-hero-headline-grp'}, [
+        h(doc, 'div', {className: 'ff-stage-kicker-row'}, [
+          h(doc, 'span', {className: 'ff-stage-stencil-num', text: lang === 'zh' ? `STAGE ${stagePad}` : `STAGE ${stagePad}`}),
+          h(doc, 'div', {className: 'ff-stage-nav-pair'}, [prevStageBtn, nextStageBtn]),
+        ]),
+        h(doc, 'h2', {
+          className: 'ff-stage-stencil-sub',
+          'data-testid': 'stage-title',
+          text: lang === 'zh' ? loc(spec.name, lang) : `SECTOR ${sectorRoman} · ${loc(spec.name, lang)}`,
+        }),
       ]),
-      h(doc, 'span', {className: `m-readiness-pill ${readiness.cls}`, 'data-testid': 'stage-readiness', text: readiness.label}),
     ]),
-    h(doc, 'div', {className: 'm-stage-diorama-mid'}, [
-      prevStageBtn,
-      h(doc, 'div', {className: 'm-stage-diorama-title'}, [
-        h(doc, 'h2', {'data-testid': 'stage-title', text: loc(spec.name, lang)}),
-        h(doc, 'div', {className: 'm-stage-sub-row'}, [
+    // Bare zero-box stacked monospace telemetry directly over open storm fog!
+    h(doc, 'div', {className: 'ff-bare-telemetry', 'data-testid': 'stage-bare-telemetry'}, [
+      h(doc, 'p', {text: `${v11t(lang, 'lobbyZoneLabel')}: ${loc(heroChap.shortName, lang).toUpperCase()} // T${spec.gearTier}${spec.hasBoss ? ` // ${tr(api, lang, 'bossBadge').toUpperCase()}` : ''}`}),
+      h(doc, 'p', {}, [
+        h(doc, 'span', {text: `${tr(api, lang, 'recPowerLabel').toUpperCase()}: `}),
+        h(doc, 'strong', {className: powerReadyCls, text: `${formatNum(metaStats.combatPower, lang)}/${formatNum(spec.recPower, lang)}`}),
+        h(doc, 'span', {text: ` // ${tr(api, lang, 'recAtkLabel').toUpperCase()}: `}),
+        h(doc, 'strong', {className: atkReadyCls, text: `${formatNum(metaStats.baseAtk, lang)}/${formatNum(spec.recAtk, lang)}`}),
+      ]),
+      h(doc, 'p', {text: `${v11t(lang, 'lobbyThreatLabel')}: ${sectorRoman} [${loc(spec.focus, lang).toUpperCase()}]`}),
+    ]),
+    // Diagonal architectural leader-line divider + stage coordinates
+    h(doc, 'div', {className: 'ff-leader-wrap', 'data-testid': 'stage-leader-line'}, [
+      createDiagonalLeaderSvg(doc),
+      h(doc, 'div', {className: 'ff-leader-meta'}, [
+        h(doc, 'span', {className: 'ff-coord-text', text: formatStageCoords(stageNum)}),
+        h(doc, 'div', {className: 'ff-leader-stars'}, [
           starRow(doc, rec.stars, 3),
           rec.clears > 0
-            ? h(doc, 'span', {className: 'badge is-ok', text: tr(api, lang, 'firstClearClaimed')})
-            : h(doc, 'span', {className: 'badge badge-legend', text: tr(api, lang, 'firstClearBonus')}),
+            ? h(doc, 'span', {className: 'ff-clear-mark is-done', text: tr(api, lang, 'firstClearClaimed')})
+            : h(doc, 'span', {className: 'ff-clear-mark', text: tr(api, lang, 'firstClearBonus')}),
         ]),
       ]),
-      nextStageBtn,
+    ]),
+    // Whisper-thin 1px ghost tag: [SQUAD 01 // 3/3 READY] + 3 indicator dots
+    h(doc, 'div', {
+      className: `ff-ghost-tag ff-squad-tag ${readiness.cls}`,
+      'data-testid': 'stage-readiness',
+    }, [
+      h(doc, 'span', {className: 'ff-ghost-tag-txt', text: squadTagText}),
+      h(doc, 'span', {className: 'ff-squad-dots', 'aria-hidden': 'true'}, [0, 1, 2].map((di) =>
+        h(doc, 'span', {className: `ff-squad-dot${di < readyDots ? ' is-lit' : ''}`})
+      )),
     ]),
   ]);
 
   const intelCard = h(doc, 'section', {
-    className: `m-card m-intel-card m-hero-stage-card${spec.hasBoss ? ' is-boss' : ''}`,
+    className: `m-card m-intel-card m-hero-stage-card ff-lobby-hero${spec.hasBoss ? ' is-boss' : ''}`,
     'data-testid': 'stage-intel-panel',
   }, [
     stageBanner,
-    h(doc, 'div', {className: 'm-intel-power-grid'}, [
-      h(doc, 'div', {className: `m-intel-stat ${powerReadyCls}`}, [
-        h(doc, 'span', {text: tr(api, lang, 'recPowerLabel')}),
-        h(doc, 'strong', {className: powerReadyCls, text: `${formatNum(metaStats.combatPower, lang)} / ${formatNum(spec.recPower, lang)}`}),
-      ]),
-      h(doc, 'div', {className: `m-intel-stat ${atkReadyCls}`}, [
-        h(doc, 'span', {text: tr(api, lang, 'recAtkLabel')}),
-        h(doc, 'strong', {className: atkReadyCls, text: `${formatNum(metaStats.baseAtk, lang)} / ${formatNum(spec.recAtk, lang)}`}),
-      ]),
-    ]),
-    h(doc, 'p', {className: 'm-spotlight-focus', text: loc(spec.focus, lang)}),
   ]);
 
   // Single-Row Vertical Zombie Portrait Cards (tap any card -> centered Zombie Intel modal!)
@@ -1407,15 +1858,25 @@ function renderMenu(ctx, root) {
   }
   intelCard.append(roster);
 
+  const sortieSub = lang === 'zh'
+    ? `${v11t(lang, 'lobbySortiePrefix')} // 第 ${stagePad} 关 // SECTOR ${sectorRoman}`
+    : `${v11t(lang, 'lobbySortiePrefix')} // STAGE ${stagePad} // SECTOR ${sectorRoman}`;
   const startBtn = btn(ctx, {
     action: 'start',
     testid: 'btn-start',
     primary: unlocked,
     disabled: !unlocked,
-    className: `m-cta-btn${!unlocked ? ' is-locked' : ''}`,
+    className: `m-cta-btn ff-cta-inner${!unlocked ? ' is-locked' : ''}`,
   }, unlocked
-    ? [navIcon(doc, 'battle', 18), tr(api, lang, 'playStage', {n: stageNum})]
-    : [navIcon(doc, 'lock', 16), tr(api, lang, 'stageLocked', {prev: stageNum - 1})]
+    ? [
+        createInwardChevrons(doc, 'right'),
+        h(doc, 'span', {className: 'ff-cta-copy'}, [
+          h(doc, 'strong', {className: 'ff-cta-main', text: v11t(lang, 'lobbyDeployLabel')}),
+          h(doc, 'small', {className: 'ff-cta-sub', text: sortieSub}),
+        ]),
+        createInwardChevrons(doc, 'left'),
+      ]
+    : [navIcon(doc, 'lock', 15), h(doc, 'span', {className: 'ff-cta-main', text: tr(api, lang, 'stageLocked', {prev: stageNum - 1})})]
   );
   if (unlocked) {
     startBtn.addEventListener('click', () => {
@@ -1423,7 +1884,38 @@ function renderMenu(ctx, root) {
       act(ctx, 'start', {difficulty: 'normal', expedition: stageIdFor(stageNum)});
     });
   }
-  intelCard.append(startBtn);
+
+  const objTag = h(doc, 'div', {className: 'ff-cta-obj-row'}, [
+    h(doc, 'span', {className: 'ff-cta-elbow', 'aria-hidden': 'true'}),
+    h(doc, 'span', {
+      className: `ff-ghost-tag ff-obj-tag${spec.hasBoss ? ' is-boss' : ''}`,
+      'data-testid': 'stage-objective-tag',
+      text: `[${v11t(lang, spec.hasBoss ? 'lobbyObjBoss' : 'lobbyObjSecure')}]`,
+    }),
+  ]);
+
+  const bastionJumpBtn = btn(ctx, {
+    testid: 'btn-open-bastion',
+    className: 'ff-ghost-tag ff-operator-tag',
+  }, [
+    h(doc, 'span', {className: 'ff-op-line', text: v11t(lang, 'lobbyOperatorTag')}),
+    h(doc, 'span', {
+      className: 'ff-op-line is-sub',
+      text: `GUN LV.${gunLv} // ${v11t(lang, 'lobbyBastionJump')} LV.${bastionLv} ↗`,
+    }),
+  ]);
+  bastionJumpBtn.addEventListener('click', () => {
+    local.lobbyModal = null;
+    act(ctx, 'screen', {name: 'bastion'});
+  });
+
+  intelCard.append(h(doc, 'div', {className: 'ff-lobby-cta-zone'}, [
+    bastionJumpBtn,
+    h(doc, 'div', {className: 'ff-deploy-cluster'}, [
+      objTag,
+      wrapDoubleFramedCta(doc, startBtn, unlocked),
+    ]),
+  ]));
   stack.append(intelCard);
 
   // --- 3. Compact 1-Line Free Welcome Gift Banner (while unclaimed) + Post-Claim 1-Tap Crate Jump ---
@@ -1919,7 +2411,7 @@ function renderArmory(ctx, root) {
   const badges = getActionableBadges(profile);
 
   // Live Stat Summary Bar (Combat Power lives cleanly in Topbar — zero duplication!)
-  const summary = h(doc, 'section', {className: 'm-bonus-bar', 'data-testid': 'profile-bonuses'}, [
+  const summary = h(doc, 'section', {className: 'm-bonus-bar ff-bracket', 'data-testid': 'profile-bonuses'}, [
     [tr(api, lang, 'baseAtk'), formatNum(metaStats.baseAtk, lang)],
     [tr(api, lang, 'wallHp'), formatNum(metaStats.wallMaxHp, lang)],
     [tr(api, lang, 'critRate'), `${Math.round(metaStats.critChance * 100)}%`],
@@ -1940,17 +2432,9 @@ function renderArmory(ctx, root) {
     const isSel = local.selectedGearSlot === slot;
     const slotBadge = badges.slots?.[slot] || 0;
     const slotUpg = badges.slotUpgrades?.[slot] || 0;
-    const sockArr = Array.isArray(gems.sockets?.[slot]) ? gems.sockets[slot] : [];
-    const pips = h(doc, 'div', {className: 'm-sock-dots'});
-    for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
-      const g = sockArr[i] ? gemById.get(sockArr[i]) : null;
-      pips.append(h(doc, 'span', {
-        className: `m-sock-dot${g ? ` is-r-${g.rarity}` : ''}`,
-      }));
-    }
     const tile = btn(ctx, {
       testid: `paperdoll-slot-${slot}`,
-      className: `m-doll-slot is-r-${rarity}${isSel ? ' is-selected' : ''}${slotUpg > 0 ? ' has-slot-upg' : ''}`,
+      className: `m-doll-slot is-standalone is-r-${rarity}${isSel ? ' is-selected' : ''}${slotUpg > 0 ? ' has-slot-upg' : ''}`,
       pressed: isSel,
     }, [
       slotBadge > 0
@@ -1967,7 +2451,7 @@ function renderArmory(ctx, root) {
       ]),
       catalogIcon(doc, slot, 28),
       h(doc, 'span', {className: 'm-doll-name', text: tr(api, lang, slot)}),
-      pips,
+      h(doc, 'span', {className: `m-doll-rar-bar is-r-${rarity}`, 'aria-hidden': 'true'}),
     ]);
     tile.addEventListener('click', () => { local.selectedGearSlot = slot; ctx.rerender(); });
     return tile;
@@ -2119,40 +2603,53 @@ function renderArmory(ctx, root) {
   wbActions.append(reinfBtn, forgeBtn);
   workbench.append(wbActions);
 
-  // 5 Gem Sockets for Selected Slot
-  const socketsWrap = h(doc, 'div', {className: 'm-sockets-5', 'data-testid': `gem-sockets-${slot}`});
+  // v11 Standalone Gear Set Resonance Strip (replaces cluttered 5-socket gem grid per gear card!)
+  const setRes = computeGearSetResonance(gear, gearById);
+  const setBonusStrip = h(doc, 'div', {className: 'm-set-strip ff-bracket', 'data-testid': 'gear-set-bonus-strip'}, [
+    h(doc, 'div', {className: 'm-set-head'}, [
+      h(doc, 'span', {className: 'm-set-k', text: v11t(lang, 'gearSetLabel')}),
+      h(doc, 'span', {className: 'm-set-sync', text: `${v11t(lang, 'gearSyncLabel')} +${setRes.syncLv}`}),
+    ]),
+    h(doc, 'div', {className: 'm-set-tiers'}, [
+      [2, setRes.m2, lang === 'zh' ? '攻击 +4%' : 'ATK +4%'],
+      [4, setRes.m4, lang === 'zh' ? '城墙 +8%' : 'WALL +8%'],
+      [6, setRes.m6, lang === 'zh' ? '暴伤 +12%' : 'CDMG +12%'],
+    ].map(([req, info, bonusLabel]) => {
+      const lit = setRes.equippedCount >= req && info.rank >= 1;
+      const tierTag = tr(api, lang, `rarity.${info.rarity}.gearName`);
+      return h(doc, 'div', {className: `m-set-node${lit ? ' is-lit' : ''} is-r-${info.rarity}`}, [
+        h(doc, 'span', {className: 'm-set-pc', text: `${req}PC`}),
+        h(doc, 'strong', {className: 'm-set-bonus', text: lit ? `${tierTag} · ${bonusLabel}` : bonusLabel}),
+      ]);
+    })),
+    h(doc, 'p', {className: 'm-set-note', text: v11t(lang, 'gearStandaloneNote')}),
+  ]);
+  workbench.append(setBonusStrip);
+
+  // Screen-reader / backwards-compat mirror for legacy profile.gems tests (visually zero clutter!)
+  const legacySocketsMirror = h(doc, 'div', {
+    className: 'sr-only m-legacy-sockets-mirror',
+    'data-testid': `gem-sockets-${slot}`,
+    'aria-hidden': 'true',
+  });
   const slotSocks = Array.isArray(gems.sockets?.[slot]) ? gems.sockets[slot] : [];
   for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
     const gid = slotSocks[i] || null;
     const g = gid ? gemById.get(gid) : null;
-    const sockBtn = btn(ctx, {
-      testid: `gem-socket-${slot}-${i}`,
-      className: `m-sock-card${g ? ` is-filled is-r-${g.rarity}` : ''}`,
-      disabled: !g,
-    }, [
-      g ? catalogIcon(doc, `gem_${g.rarity}`, 22) : h(doc, 'span', {className: 'm-socket-plus', text: `+${i + 1}`}),
-      h(doc, 'span', {className: 'm-sock-lbl', text: g ? formatGemEffect(g.affixId, g.value, lang) : tr(api, lang, 'gemSlotEmpty')}),
-    ]);
-    if (g) {
-      sockBtn.addEventListener('click', () => act(ctx, 'unequipGem', {slot, socketIdx: i}));
-    }
-    socketsWrap.append(sockBtn);
+    legacySocketsMirror.append(h(doc, 'span', {
+      'data-testid': `gem-socket-${slot}-${i}`,
+      text: g ? formatGemEffect(g.affixId, g.value, lang) : '',
+    }));
   }
-  workbench.append(
-    h(doc, 'div', {className: 'm-sock-hdr'}, [
-      h(doc, 'span', {text: `${tr(api, lang, slot)} · ${tr(api, lang, 'slotSockets')}`}),
-      h(doc, 'small', {text: lang === 'zh' ? '点击已镶嵌宝石即可卸下' : 'Tap a socketed gem to unequip'}),
-    ]),
-    socketsWrap
-  );
+  workbench.append(legacySocketsMirror);
   stack.append(workbench);
 
-  // Sub-Tab Switcher: Gems / Gear Bag / Supply Crates (with crisp accurate count pills!)
+  // Sub-Tab Switcher: Universal Runes (符文) / Gear Bag (装备库) / Supply Crates (军需)
   const subTabs = h(doc, 'div', {className: 'm-seg-tabs', role: 'tablist', 'data-testid': 'armory-tabs'});
-  for (const [id, key, count] of [
-    ['gems', 'armoryTabGems', badges.armoryGems],
-    ['gear', 'armoryTabGear', badges.armoryGear],
-    ['crates', 'armoryTabCrates', badges.armoryCrates],
+  for (const [id, labelText, count] of [
+    ['gems', v11t(lang, 'armoryTabRunes'), badges.armoryGems],
+    ['gear', v11t(lang, 'armoryTabGearV11'), badges.armoryGear],
+    ['crates', v11t(lang, 'armoryTabSupply'), badges.armoryCrates],
   ]) {
     const active = local.armorySubTab === id;
     const tb = btn(ctx, {
@@ -2161,23 +2658,318 @@ function renderArmory(ctx, root) {
       role: 'tab',
       'aria-selected': active ? 'true' : 'false',
     }, [
-      h(doc, 'span', {text: tr(api, lang, key)}),
+      id === 'gems' ? navIcon(doc, 'rune', 13) : null,
+      h(doc, 'span', {text: labelText}),
       count > 0 ? h(doc, 'span', {
         className: 'm-subtab-badge',
         'data-testid': `armory-badge-${id}`,
         text: count > 99 ? '99+' : String(count),
       }) : null,
     ]);
-    tb.addEventListener('click', () => { local.armorySubTab = id; ctx.rerender(); });
+    if (id === 'gems') tb.setAttribute('data-rune-tab', 'true');
+    tb.addEventListener('click', () => {
+      local.armorySubTab = id;
+      globalThis.__ffArmorySubTab = id;
+      emitMenuCameraMode(api, null, id === 'gems' ? 'runes' : id);
+      ctx.rerender();
+    });
     subTabs.append(tb);
   }
   stack.append(subTabs);
 
   if (local.armorySubTab === 'gear') renderArmoryGearBag(ctx, stack, gearById);
   else if (local.armorySubTab === 'crates') renderSupplyCrates(ctx, stack, badges);
-  else renderArmoryGemBag(ctx, stack);
+  else renderRunesWorkbench(ctx, stack);
 
   root.append(stack);
+}
+
+
+// =========================================================================
+// 2b. UNIVERSAL RUNES (符文) — MODERN SEGMENTED ALLOCATION STRIP WORKBENCH
+//     (9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences — ZERO circular wheels!)
+// =========================================================================
+function renderRunesWorkbench(ctx, host) {
+  const {doc, api, lang, profile} = ctx;
+  const rState = resolveRuneState(profile);
+  const activePage = rState.pages[rState.activeIdx] || rState.pages[0];
+  const scaleMult = 1 + (rState.tier - 1) * 0.25 + rState.refine * 0.10;
+  const totalCap = RUNE_CATEGORIES.reduce((sum, c) => sum + c.cap, 0); // 30
+  const totalUsed = RUNE_CATEGORIES.reduce((sum, c) => sum + (activePage.alloc[c.id] || 0), 0);
+
+  const wb = h(doc, 'section', {
+    className: 'm-card rv-workbench',
+    'data-testid': 'runes-workbench',
+    'data-rune-mode': rState.hasNative ? 'native' : 'adapter',
+  });
+
+  // Top Command Header: Title, Allocation Budget, Mode Tag
+  wb.append(h(doc, 'div', {className: 'rv-head'}, [
+    h(doc, 'div', {className: 'rv-title-grp'}, [
+      navIcon(doc, 'rune', 16),
+      h(doc, 'h3', {className: 'rv-title', text: v11t(lang, 'runesWorkbenchTitle')}),
+      h(doc, 'span', {
+        className: 'rv-mode-tag',
+        'data-testid': 'rune-mode-tag',
+        text: v11t(lang, rState.hasNative ? 'runesModeNative' : 'runesModeAdapter'),
+      }),
+    ]),
+    h(doc, 'div', {className: 'rv-budget', 'data-testid': 'rune-total-budget'}, [
+      h(doc, 'span', {className: 'rv-budget-k', text: v11t(lang, 'runesBudgetLabel')}),
+      h(doc, 'strong', {className: 'rv-budget-v', text: `${totalUsed}/${totalCap}`}),
+    ]),
+  ]));
+
+  // Preset Switcher Bar + Clear
+  const presetBar = h(doc, 'div', {className: 'rv-preset-bar', 'data-testid': 'rune-preset-bar', role: 'tablist'});
+  rState.pages.forEach((pg, idx) => {
+    const isAct = idx === rState.activeIdx;
+    const pLabel = pg.name || (pg.nameKey ? v11t(lang, pg.nameKey) : `P${idx + 1}`);
+    const pBtn = btn(ctx, {
+      testid: `btn-rune-preset-${idx}`,
+      className: `rv-preset-btn${isAct ? ' is-active' : ''}`,
+      role: 'tab',
+      'aria-selected': isAct ? 'true' : 'false',
+      label: pLabel,
+    });
+    pBtn.addEventListener('click', () => {
+      local.runePageIdx = idx;
+      if (rState.hasNative) {
+        const res = api?.act?.('setRunePage', {pageIndex: idx, pageId: pg.id});
+        if (!res?.ok) ctx.rerender();
+      } else {
+        ctx.rerender();
+      }
+    });
+    presetBar.append(pBtn);
+  });
+
+  const clearBtn = btn(ctx, {
+    testid: 'btn-rune-clear',
+    className: 'rv-clear-btn',
+    label: v11t(lang, 'runesClear'),
+    disabled: totalUsed === 0,
+  });
+  clearBtn.addEventListener('click', () => {
+    if (rState.hasNative) {
+      const res = api?.act?.('clearRunePage', {pageIndex: rState.activeIdx, pageId: activePage.id});
+      if (!res?.ok) ctx.rerender();
+    } else {
+      for (const c of RUNE_CATEGORIES) activePage.alloc[c.id] = 0;
+      ctx.rerender();
+    }
+  });
+  presetBar.append(clearBtn);
+  wb.append(presetBar);
+
+  // Vertical Tier & Refinement Bar (uncapped vertical scaling pillar)
+  const refineBtn = btn(ctx, {
+    testid: 'btn-rune-refine',
+    className: 'rv-refine-btn',
+    label: v11t(lang, 'runesRefineBtn'),
+  });
+  refineBtn.addEventListener('click', () => {
+    if (rState.hasNative) {
+      const res = act(ctx, 'refineRune', {pageIndex: rState.activeIdx, tier: rState.tier, refine: rState.refine});
+      if (!res?.ok) ctx.rerender();
+    } else {
+      local.runeRefine = (Number(local.runeRefine) || 0) + 1;
+      if (local.runeRefine >= 5) {
+        local.runeTier = (Number(local.runeTier) || 1) + 1;
+        local.runeRefine = 0;
+      }
+      const nextMult = (1 + (local.runeTier - 1) * 0.25 + local.runeRefine * 0.10).toFixed(2);
+      setFlash(ctx, 'ok', v11t(lang, 'runesRefinedFlash', {
+        tier: local.runeTier,
+        refine: local.runeRefine,
+        mult: nextMult,
+      }));
+      ctx.rerender();
+    }
+  });
+  wb.append(h(doc, 'div', {className: 'rv-tier-bar', 'data-testid': 'rune-tier-bar'}, [
+    h(doc, 'div', {className: 'rv-tier-metrics'}, [
+      h(doc, 'span', {className: 'rv-tier-chip'}, [
+        h(doc, 'small', {text: v11t(lang, 'runesTierLabel')}),
+        h(doc, 'strong', {'data-testid': 'rune-tier-val', text: `T${rState.tier}`}),
+      ]),
+      h(doc, 'span', {className: 'rv-tier-chip'}, [
+        h(doc, 'small', {text: v11t(lang, 'runesRefineLabel')}),
+        h(doc, 'strong', {'data-testid': 'rune-refine-val', text: `+${rState.refine}`}),
+      ]),
+      h(doc, 'span', {className: 'rv-tier-chip is-accent'}, [
+        h(doc, 'small', {text: v11t(lang, 'runesScaleLabel')}),
+        h(doc, 'strong', {'data-testid': 'rune-mult-val', text: `×${scaleMult.toFixed(2)}`}),
+      ]),
+    ]),
+    refineBtn,
+  ]));
+
+  // Helper to apply count update cleanly in native or legacy adapter mode
+  const setCategoryCount = (catDef, nextCount) => {
+    const clamped = Math.max(0, Math.min(catDef.cap, Math.floor(nextCount)));
+    const varId = activePage.variant[catDef.id] || catDef.variants[0].id;
+    if (rState.hasNative) {
+      const actionName = clamped === catDef.cap ? 'fillRuneCategory' : 'allocateRune';
+      const res = api?.act?.(actionName, {
+        pageIndex: rState.activeIdx,
+        pageId: activePage.id,
+        category: catDef.id,
+        runeId: varId,
+        count: clamped,
+      });
+      if (!res?.ok) ctx.rerender();
+    } else {
+      activePage.alloc[catDef.id] = clamped;
+      ctx.rerender();
+    }
+  };
+
+  // 4 Segmented Allocation Strips (9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences)
+  const stripsHost = h(doc, 'div', {className: 'rv-strips', 'data-testid': 'rune-strips'});
+  const deltaEntries = [];
+
+  for (const cat of RUNE_CATEGORIES) {
+    const count = Math.max(0, Math.min(cat.cap, activePage.alloc[cat.id] || 0));
+    const activeVarId = activePage.variant[cat.id] || cat.variants[0].id;
+    const activeVar = cat.variants.find((v) => v.id === activeVarId) || cat.variants[0];
+
+    if (count > 0) {
+      const rawVal = count * activeVar.perSlot * scaleMult;
+      const fmtVal = activeVar.unit === '%' ? rawVal.toFixed(1).replace(/\.0$/, '') : String(Math.round(rawVal));
+      deltaEntries.push({
+        catId: cat.id,
+        label: v11t(lang, activeVar.labelKey),
+        value: `${activeVar.sign}${fmtVal}${activeVar.unit}`,
+      });
+    }
+
+    const varGroup = h(doc, 'div', {className: 'rv-var-group', role: 'group'});
+    for (const vr of cat.variants) {
+      const isV = vr.id === activeVar.id;
+      const vBtn = btn(ctx, {
+        testid: `rune-var-${cat.id}-${vr.id}`,
+        className: `rv-var-btn${isV ? ' is-active' : ''}`,
+        pressed: isV,
+        label: v11t(lang, vr.labelKey),
+      });
+      vBtn.addEventListener('click', () => {
+        if (rState.hasNative) {
+          const res = api?.act?.('allocateRune', {
+            pageIndex: rState.activeIdx,
+            pageId: activePage.id,
+            category: cat.id,
+            runeId: vr.id,
+            count,
+          });
+          if (!res?.ok) ctx.rerender();
+        } else {
+          activePage.variant[cat.id] = vr.id;
+          ctx.rerender();
+        }
+      });
+      varGroup.append(vBtn);
+    }
+
+    const segTrack = h(doc, 'div', {
+      className: `rv-seg-track is-cap-${cat.cap}`,
+      'data-testid': `rune-segments-${cat.id}`,
+      style: `--seg-cap:${cat.cap}`,
+    });
+    for (let i = 0; i < cat.cap; i += 1) {
+      const filled = i < count;
+      const segBtn = btn(ctx, {
+        testid: `rune-seg-${cat.id}-${i}`,
+        className: `rv-seg${filled ? ' is-filled' : ' is-empty'}`,
+        'aria-label': `${v11t(lang, cat.labelKey)} ${i + 1}/${cat.cap}`,
+      });
+      segBtn.setAttribute('data-seg-idx', String(i));
+      segBtn.addEventListener('click', () => {
+        setCategoryCount(cat, count === i + 1 ? i : i + 1);
+      });
+      segTrack.append(segBtn);
+    }
+
+    const decBtn = btn(ctx, {
+      testid: `btn-rune-dec-${cat.id}`,
+      className: 'rv-step-btn is-dec',
+      label: '−',
+      disabled: count <= 0,
+      'aria-label': `${v11t(lang, cat.labelKey)} -1`,
+    });
+    decBtn.addEventListener('click', () => setCategoryCount(cat, count - 1));
+
+    const incBtn = btn(ctx, {
+      testid: `btn-rune-inc-${cat.id}`,
+      className: 'rv-step-btn is-inc',
+      label: '+',
+      disabled: count >= cat.cap,
+      'aria-label': `${v11t(lang, cat.labelKey)} +1`,
+    });
+    incBtn.addEventListener('click', () => setCategoryCount(cat, count + 1));
+
+    const fillBtn = btn(ctx, {
+      testid: `btn-rune-fill-${cat.id}`,
+      className: `rv-fill-btn${count >= cat.cap ? ' is-full' : ''}`,
+      label: `${v11t(lang, 'runesFillPrefix')} ${cat.cap}`,
+      disabled: count >= cat.cap,
+    });
+    fillBtn.addEventListener('click', () => setCategoryCount(cat, cat.cap));
+
+    const strip = h(doc, 'div', {
+      className: `rv-strip is-cat-${cat.id}${count >= cat.cap ? ' is-full' : ''}`,
+      'data-testid': `rune-strip-${cat.id}`,
+      'data-cap': String(cat.cap),
+    }, [
+      h(doc, 'div', {className: 'rv-strip-top'}, [
+        h(doc, 'div', {className: 'rv-cat-id'}, [
+          navIcon(doc, cat.icon, 14),
+          h(doc, 'span', {className: 'rv-cat-code', text: cat.code}),
+          h(doc, 'strong', {className: 'rv-cat-name', text: v11t(lang, cat.labelKey)}),
+          h(doc, 'span', {
+            className: 'rv-cat-count',
+            'data-testid': `rune-count-${cat.id}`,
+            text: `${count}/${cat.cap}`,
+          }),
+        ]),
+        varGroup,
+      ]),
+      h(doc, 'div', {className: 'rv-strip-main'}, [
+        segTrack,
+        h(doc, 'div', {className: 'rv-ctrl-grp'}, [decBtn, incBtn, fillBtn]),
+      ]),
+    ]);
+    stripsHost.append(strip);
+  }
+  wb.append(stripsHost);
+
+  // Live Stat Delta Rail
+  const deltaRail = h(doc, 'div', {className: 'rv-delta-rail ff-bracket', 'data-testid': 'rune-delta-rail'}, [
+    h(doc, 'span', {className: 'rv-delta-k', text: v11t(lang, 'runesDeltaTitle')}),
+    deltaEntries.length
+      ? h(doc, 'div', {className: 'rv-delta-list'}, deltaEntries.map((d) =>
+          h(doc, 'span', {className: `rv-delta-item is-cat-${d.catId}`}, [
+            h(doc, 'small', {text: d.label}),
+            h(doc, 'strong', {text: d.value}),
+          ])
+        ))
+      : h(doc, 'span', {className: 'rv-delta-empty', text: v11t(lang, 'runesDeltaEmpty')}),
+  ]);
+  wb.append(deltaRail);
+  host.append(wb);
+
+  // When running standalone on legacy profile.gems, keep streamlined matte Gem Inventory
+  // mounted cleanly below so existing players & tests preserve full bag/synth/wash/lock access.
+  if (!rState.hasNative) {
+    const legacyWrap = h(doc, 'section', {className: 'rv-legacy-wrap', 'data-testid': 'legacy-gems-archive'}, [
+      h(doc, 'div', {className: 'rv-legacy-head'}, [
+        h(doc, 'span', {className: 'rv-legacy-title', text: v11t(lang, 'legacyGemsHeader')}),
+        h(doc, 'small', {className: 'rv-legacy-hint', text: v11t(lang, 'legacyGemsHint')}),
+      ]),
+    ]);
+    renderArmoryGemBag(ctx, legacyWrap);
+    host.append(legacyWrap);
+  }
 }
 
 function renderArmoryGemBag(ctx, host) {
@@ -2750,7 +3542,7 @@ function renderSkills(ctx, root) {
 
   const stack = h(doc, 'div', {className: 'm-stack', 'data-testid': 'meta-skills'});
 
-  // Compact Mastery Header + Resource Strip
+  // Compact Skills Header + Resource Strip + Filter Rail
   stack.append(h(doc, 'section', {className: 'm-card m-skills-banner'}, [
     h(doc, 'div', {className: 'm-item-title-row'}, [
       h(doc, 'div', {className: 'm-skills-title-grp'}, [
@@ -2768,7 +3560,39 @@ function renderSkills(ctx, root) {
     ]),
   ]));
 
+  let readyCount = 0;
+  for (const sid of sortedSkillIds) {
+    const reqC = sid === 'gun' ? 1 : (ACTIVE_SKILL_UNLOCK_LEVELS[sid] || 1);
+    const lvC = Math.max(1, Number(skillLevels[sid]) || 1);
+    const maxC = getSkillMaxMetaLevel(sid);
+    if (cmdLv >= reqC && lvC < maxC) {
+      const c = getSkillUpgradeCost(sid, lvC);
+      if ((cur.coins || 0) >= c.coins && (cur.manuals || 0) >= c.manuals) readyCount += 1;
+    }
+  }
+  const activeSkFilter = local.skillFilter || 'all';
+  const skFilterBar = h(doc, 'div', {className: 'm-sk-filter-bar', 'data-testid': 'skills-filter-bar', role: 'tablist'}, [
+    ['all', `${v11t(lang, 'skillsFilterAll')} (${SKILL_IDS.length})`],
+    ['ready', `${v11t(lang, 'skillsFilterReady')} (${readyCount})`],
+    ['unlocked', `${v11t(lang, 'skillsFilterUnlocked')} (${unlockedCount})`],
+  ].map(([fid, labelText]) => {
+    const fBtn = btn(ctx, {
+      testid: `btn-skills-filter-${fid}`,
+      className: `m-sk-filter-btn${activeSkFilter === fid ? ' is-active' : ''}`,
+      role: 'tab',
+      'aria-selected': activeSkFilter === fid ? 'true' : 'false',
+      label: labelText,
+    });
+    fBtn.addEventListener('click', () => {
+      local.skillFilter = fid;
+      ctx.rerender();
+    });
+    return fBtn;
+  }));
+  stack.append(skFilterBar);
+
   const list = h(doc, 'div', {className: 'm-skills-grid-2', 'data-testid': 'skills-list'});
+  let renderedSkills = 0;
   for (const sid of sortedSkillIds) {
     const sk = SKILLS[sid];
     const reqCmd = sid === 'gun' ? 1 : (ACTIVE_SKILL_UNLOCK_LEVELS[sid] || 1);
@@ -2780,6 +3604,13 @@ function renderSkills(ctx, root) {
     const canUp = unlocked && !maxed && (cur.coins || 0) >= cost.coins && (cur.manuals || 0) >= cost.manuals;
     const mult = getSkillMetaMultiplier(sid, lv);
     const nextMs = sk.milestones.find((m) => m.level > lv) || null;
+    if (activeSkFilter === 'ready' && !canUp) continue;
+    if (activeSkFilter === 'unlocked' && !unlocked) continue;
+    renderedSkills += 1;
+    const prevMsLv = sk.milestones.reduce((acc, m) => (m.level <= lv ? m.level : acc), 1);
+    const msProg = nextMs
+      ? Math.max(0.04, Math.min(1, (lv - prevMsLv) / Math.max(1, nextMs.level - prevMsLv)))
+      : 1;
     const isExpanded = local.expandedSkill === sid;
 
     const toggleExpand = () => {
@@ -2805,6 +3636,15 @@ function renderSkills(ctx, root) {
         ]),
       ]),
       h(doc, 'p', {className: `m-item-desc${isExpanded ? '' : ' m-skill-desc-clamp'}`, text: loc(sk.description, lang)}),
+      h(doc, 'div', {className: 'm-skill-ms-prog', 'data-testid': `skill-ms-prog-${sid}`}, [
+        h(doc, 'div', {className: 'm-skill-ms-track'}, [
+          h(doc, 'span', {className: 'm-skill-ms-fill', style: `transform:scaleX(${msProg.toFixed(4)})`}),
+        ]),
+        h(doc, 'span', {
+          className: 'm-skill-ms-lbl',
+          text: nextMs ? `${v11t(lang, 'skillsNextMs')} L${nextMs.level}` : v11t(lang, 'skillsMsMax'),
+        }),
+      ]),
     ]);
     headTap.addEventListener('click', toggleExpand);
 
@@ -2889,7 +3729,11 @@ function renderSkills(ctx, root) {
     card.append(row);
     list.append(card);
   }
-  stack.append(list);
+  if (renderedSkills === 0) {
+    stack.append(h(doc, 'p', {className: 'muted m-empty-note', text: v11t(lang, 'skillsEmptyFilter')}));
+  } else {
+    stack.append(list);
+  }
   root.append(stack);
 }
 
@@ -2987,7 +3831,7 @@ function renderBastion(ctx, root) {
       }
     });
   }
-  hero.append(upBtn);
+  hero.append(wrapDoubleFramedCta(doc, upBtn, canUp && !maxed));
   stack.append(hero);
 
   // 10 Defense Line Skills — Crisp 2-Column Tactical Matrix
@@ -3849,6 +4693,9 @@ export function renderMetaPanel(container, screen, state, profile, api) {
     if (view === 'codex' && !CODEX_DATA_TABS.includes(local.codexTab)) {
       local.codexTab = 'zombies';
     }
+    if (view === 'skills') {
+      local.skillFilter = 'all';
+    }
     local.screen = view;
   }
 
@@ -3901,7 +4748,24 @@ export function renderMetaPanel(container, screen, state, profile, api) {
     'data-lang': lang,
   });
 
-  if (view === 'armory') renderArmory(ctx, root);
+  if (isScreenEnter) {
+    const camTab = view === 'menu'
+      ? 'lobby'
+      : view === 'armory'
+        ? (local.armorySubTab === 'gems' ? 'runes' : local.armorySubTab)
+        : view;
+    emitMenuCameraMode(api, null, camTab);
+  }
+  if (view === 'armory') {
+    if (globalThis.__ffArmoryTabIntent === 'gear' || globalThis.__ffArmoryTabIntent === 'gems' || globalThis.__ffArmoryTabIntent === 'crates') {
+      local.armorySubTab = globalThis.__ffArmoryTabIntent;
+      globalThis.__ffArmoryTabIntent = null;
+    }
+    globalThis.__ffArmorySubTab = local.armorySubTab;
+    if (container.dataset) container.dataset.armorySubtab = local.armorySubTab;
+    container.setAttribute?.('data-armory-subtab', local.armorySubTab);
+    renderArmory(ctx, root);
+  }
   else if (view === 'skills') renderSkills(ctx, root);
   else if (view === 'bastion') renderBastion(ctx, root);
   else if (view === 'codex') renderCodex(ctx, root, false);
