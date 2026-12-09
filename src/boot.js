@@ -1935,13 +1935,17 @@ async function mount() {
     void api.syncCloud('auto');
   }
 
-  // iOS 26/27 standalone Home Screen Web App guard: suppress Liquid Glass top-edge blur
-  // even on already-installed shortcuts that cached the old black-translucent meta tag.
+  // iOS 26/27 standalone Home Screen Web App guard: suppress Liquid Glass progressive top-edge blur
+  // by keeping a top-most opaque position:fixed strip at y=0..safe-area-inset-top (min 12px)
+  // and pulsing 5px -> 0px across 2 rAFs so WebKit's y=4px sampler locks onto #0d1014 immediately.
   try {
     const nav = globalThis.navigator;
     const isStandalone = nav?.standalone === true
-      || globalThis.matchMedia?.('(display-mode: standalone)')?.matches === true;
-    const isIos = /iPhone|iPad|iPod/i.test(String(nav?.userAgent || ''));
+      || globalThis.matchMedia?.('(display-mode: standalone)')?.matches === true
+      || globalThis.matchMedia?.('(display-mode: fullscreen)')?.matches === true;
+    const ua = String(nav?.userAgent || '');
+    const isIos = /iPhone|iPad|iPod/i.test(ua)
+      || (/Macintosh/i.test(ua) && Number(nav?.maxTouchPoints || 0) > 1);
     if (isStandalone && isIos && document.documentElement && document.body) {
       document.documentElement.classList.add('is-ios-standalone');
       let guard = document.getElementById('ff-ios-statusbar-guard');

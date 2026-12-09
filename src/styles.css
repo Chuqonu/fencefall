@@ -168,19 +168,6 @@ body {
     linear-gradient(180deg, #1c252f 0%, #11161c 46%, #0d1014 100%);
 }
 
-.ios-statusbar-guard {
-  display: none;
-  position: fixed;
-  top: 5px;
-  left: 0;
-  right: 0;
-  height: 36px;
-  z-index: 1;
-  background: #0d1014;
-  pointer-events: none;
-}
-html.is-ios-standalone .ios-statusbar-guard { display: block; }
-
 #app {
   position: fixed;
   inset: 0;
@@ -189,6 +176,30 @@ html.is-ios-standalone .ios-statusbar-guard { display: block; }
   height: 100%;
   overflow: hidden;
 }
+.ios-statusbar-guard {
+  display: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: max(env(safe-area-inset-top, 0px), 12px);
+  z-index: 9999;
+  background-color: #0d1014;
+  background: #0d1014;
+  pointer-events: none;
+}
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html, body { height: 100vh; }
+  #app { height: 100vh; }
+  .ios-statusbar-guard { display: block; }
+}
+html.is-ios-standalone,
+html.is-ios-standalone body,
+html.is-ios-standalone #app {
+  height: 100vh;
+}
+html.is-ios-standalone .ios-statusbar-guard { display: block; }
 h1, h2, h3, h4 { margin: 0; font-weight: 800; line-height: 1.24; letter-spacing: 0.015em; }
 p { margin: 0; overflow-wrap: break-word; }
 small { color: var(--muted); }
@@ -4271,35 +4282,56 @@ html.is-ios-standalone .topbar {
   border-bottom: 1px solid rgba(234, 229, 220, 0.20);
   box-shadow: none;
 }
-/* Guaranteed iPhone Home Screen Web App (Standalone) top clearance below Dynamic Island / Notch */
-@media (display-mode: standalone) {
+/* Guaranteed iPhone Home Screen Web App (Standalone / Fullscreen) top clearance & fixed topbar for iOS 26/27 Liquid Glass blur suppression */
+@media (display-mode: standalone), (display-mode: fullscreen) {
   .topbar {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 10px), 28px);
+    padding-top: max(calc(env(safe-area-inset-top, 0px) + 10px), 24px);
+    background-color: #0d1014;
+    background: #0d1014;
   }
   .hud.battle-top {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 8px), 26px);
+    padding-top: max(calc(env(safe-area-inset-top, 0px) + 8px), 22px);
   }
 }
-@media (display-mode: standalone) and (min-height: 700px) and (max-width: 520px) {
+@media (display-mode: standalone) and (max-width: 520px), (display-mode: fullscreen) and (max-width: 520px) {
   .topbar {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 12px), 62px);
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+  }
+}
+@media (display-mode: standalone) and (min-height: 700px) and (max-width: 520px),
+       (display-mode: fullscreen) and (min-height: 700px) and (max-width: 520px) {
+  .topbar {
+    padding-top: max(calc(env(safe-area-inset-top, 0px) + 10px), 62px);
   }
   .hud.battle-top {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 10px), 58px);
+    padding-top: max(calc(env(safe-area-inset-top, 0px) + 8px), 58px);
   }
 }
 html.is-ios-standalone .topbar {
-  padding-top: max(calc(env(safe-area-inset-top, 0px) + 10px), 28px);
+  padding-top: max(calc(env(safe-area-inset-top, 0px) + 10px), 24px);
+  background-color: #0d1014;
+  background: #0d1014;
 }
 html.is-ios-standalone .hud.battle-top {
-  padding-top: max(calc(env(safe-area-inset-top, 0px) + 8px), 26px);
+  padding-top: max(calc(env(safe-area-inset-top, 0px) + 8px), 22px);
+}
+@media (max-width: 520px) {
+  html.is-ios-standalone .topbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+  }
 }
 @media (min-height: 700px) and (max-width: 520px) {
   html.is-ios-standalone .topbar {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 12px), 62px);
+    padding-top: max(calc(env(safe-area-inset-top, 0px) + 10px), 62px);
   }
   html.is-ios-standalone .hud.battle-top {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 10px), 58px);
+    padding-top: max(calc(env(safe-area-inset-top, 0px) + 8px), 58px);
   }
 }
 
@@ -4660,7 +4692,7 @@ html.is-ios-standalone .hud.battle-top {
 .m-card.ff-lobby-hero {
   background: transparent;
   border: none;
-  padding: 2px 0 4px;
+  padding: 6px 0 4px;
   display: flex;
   flex-direction: column;
   gap: 8px;

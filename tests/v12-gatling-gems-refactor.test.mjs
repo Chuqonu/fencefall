@@ -684,6 +684,7 @@ test('v13 UX & Readability Overhaul: halved ranged enemy ranges, shape=category 
   assert.ok(indexHtml.includes('manifest.webmanifest'), 'index.html links manifest.webmanifest');
   assert.ok(indexHtml.includes('assets/apple-touch-icon.png'), 'index.html links M-61 apple-touch-icon.png');
   assert.ok(indexHtml.includes('black-translucent'), 'index.html sets black-translucent iOS status bar style');
+  assert.ok(indexHtml.includes('id="ff-ios-statusbar-guard"'), 'index.html mounts #ff-ios-statusbar-guard at frame 0');
 
   for (const iconFile of ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'favicon-32.png']) {
     const buf = fs.readFileSync(path.join(rootDir, 'assets', iconFile));
@@ -694,7 +695,16 @@ test('v13 UX & Readability Overhaul: halved ranged enemy ranges, shape=category 
   }
 
   const css = fs.readFileSync(path.join(rootDir, 'src', 'styles.css'), 'utf8');
-  assert.match(css, /\.ios-statusbar-guard\s*\{[^}]*z-index:\s*1\b/, '.ios-statusbar-guard must stay at z-index: 1 behind #app so it never covers topbar');
+  assert.match(
+    css,
+    /\.ios-statusbar-guard\s*\{[^}]*position:\s*fixed;[^}]*top:\s*0;[^}]*height:\s*max\(env\(safe-area-inset-top,\s*0px\),\s*12px\);[^}]*z-index:\s*9999\b/s,
+    '.ios-statusbar-guard must be top-most position:fixed at y=0 with height >= 12px so iOS 26/27 WebKit disables Liquid Glass top blur',
+  );
+  assert.match(
+    css,
+    /@media\s*\(display-mode:\s*standalone\),\s*\(display-mode:\s*fullscreen\)\s*\{[^}]*html,\s*body\s*\{\s*height:\s*100vh;\s*\}/s,
+    'Installed iOS PWA uses height: 100vh on html/body to eliminate the 59pt bottom chin gap',
+  );
   assert.ok(css.includes('html.is-ios-standalone .topbar'), 'styles.css defines explicit iOS standalone topbar safe-area clearance');
 });
 
