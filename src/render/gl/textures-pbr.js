@@ -35,6 +35,7 @@ import { clamp } from '../../shared.js';
 import { getBiomeLighting } from '../camera3d.js';
 import { drawEnemy, enemySize } from '../enemies.js';
 import { drawDefender, defenderSize } from '../defenders.js';
+import { getGatlingAssetRev } from '../gatling-assets.js';
 import { uploadTexture2D, getGLCaps } from './context.js';
 
 const DEFAULT_HW_SURFACE_SIZE = 1024;
@@ -3851,8 +3852,9 @@ export class ActorAtlasCache {
     const spinBlur = spinSpeedVal > 24 ? 2 : (spinSpeedVal > 14 ? 1 : 0);
     const { idx: aimBucket, snapped: snappedAimAngle } = quantizeAimAngle(opts.aimAngle, 36);
     const pxSize = opts.size || this.heroSizePx;
+    const assetRev = getGatlingAssetRev();
 
-    const key = `h2|${element}|a${aimBucket}|v${volleyTier}|sp${spinFrame}|sb${spinBlur}|od${overdrive ? 1 : 0}|rl${reloading ? 1 : 0}|lv${totalLevels}|s${pxSize}`;
+    const key = `h3|r${assetRev}|${element}|a${aimBucket}|v${volleyTier}|sp${spinFrame}|sb${spinBlur}|od${overdrive ? 1 : 0}|rl${reloading ? 1 : 0}|lv${totalLevels}|s${pxSize}`;
     const cached = this._touch(key);
     if (cached) return cached;
 
@@ -3864,12 +3866,12 @@ export class ActorAtlasCache {
     ctx.clearRect(0, 0, pxSize, pxSize);
 
     const sz = defenderSize({ kind: 'hero', type: 'hero' });
-    const logicalSpanW = 132;
-    const logicalSpanH = 132;
+    const logicalSpanW = 140;
+    const logicalSpanH = 140;
     const bakeScale = Math.min((pxSize * 0.94) / logicalSpanW, (pxSize * 0.94) / logicalSpanH);
 
     const footU = 0.5;
-    const footV = 0.80;
+    const footV = 0.79;
     const cx = pxSize * footU;
     const footY = pxSize * footV;
 

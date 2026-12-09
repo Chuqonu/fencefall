@@ -5067,20 +5067,21 @@ html.is-ios-standalone .topbar {
 }
 .m-doll-stage .m-gatling-stage-svg {
   width: 100%;
-  max-width: 158px;
+  max-width: 176px;
   height: auto;
-  filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.88)) drop-shadow(0 0 10px rgba(56, 189, 248, 0.16));
+  filter: drop-shadow(0 12px 16px rgba(0, 0, 0, 0.92)) drop-shadow(0 0 12px rgba(56, 189, 248, 0.14));
 }
 .m-doll-spotlight {
-  opacity: 0.18;
-  inset: 4px 2px 6px;
-  background: radial-gradient(circle at 50% 52%, rgba(56, 189, 248, 0.24) 0%, rgba(245, 166, 10, 0.12) 48%, transparent 72%);
+  opacity: 0.20;
+  inset: 2px 0 4px;
+  background: radial-gradient(circle at 50% 54%, rgba(56, 189, 248, 0.22) 0%, rgba(245, 166, 10, 0.12) 48%, transparent 72%);
 }
 .m-doll-pedestal {
   display: none;
 }
 @media (max-width: 390px) {
-  .m-paperdoll { grid-template-columns: 1fr 1.24fr 1fr; gap: 4px; }
+  .m-paperdoll { grid-template-columns: 1fr 1.28fr 1fr; gap: 4px; }
+  .m-doll-stage .m-gatling-stage-svg { max-width: 148px; }
 }
 .m-doll-slot.is-standalone {
   position: relative;

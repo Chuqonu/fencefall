@@ -6716,6 +6716,9 @@ export function createEffects() {
     if (ux === 0 && uy === 0) return;
     const len = particle.length | 0;
     if (isRich(ctx)) {
+      // Hero Gatling renders continuous-angle 3D optical muzzle flash & sparks at the elevated barrel tip;
+      // skip the legacy low-altitude deck-floor octant streak that otherwise overlaps the turret's rear hull.
+      if (particle.y > CAMERA_3D.worldFenceY + 10 && Math.abs(particle.x - ARENA.width * 0.5) < 28) return;
       const mag = Math.hypot(ux, uy) || 1;
       const nx = ux / mag;
       const ny = uy / mag;
@@ -6771,6 +6774,7 @@ export function createEffects() {
     if (ux === 0 && uy === 0) return;
     const len = particle.length | 0;
     if (isRich(ctx)) {
+      if (particle.y > CAMERA_3D.worldFenceY + 10 && Math.abs(particle.x - ARENA.width * 0.5) < 28) return;
       const mag = Math.hypot(ux, uy) || 1;
       const nx = ux / mag;
       const ny = uy / mag;

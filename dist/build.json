@@ -19,6 +19,7 @@
     "src/render/defenders.js",
     "src/render/effects.js",
     "src/render/enemies.js",
+    "src/render/gatling-assets.js",
     "src/render/gl/actors3d.js",
     "src/render/gl/camera.js",
     "src/render/gl/context.js",
@@ -62,8 +63,8 @@
     "css": "dist/static/assets/app.css"
   },
   "bytes": {
-    "standalone": 3608834,
-    "script": 3389516,
-    "css": 218494
+    "standalone": 3714388,
+    "script": 3495013,
+    "css": 218551
   }
 }
