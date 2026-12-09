@@ -683,7 +683,7 @@ test('v13 UX & Readability Overhaul: halved ranged enemy ranges, shape=category 
   const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.ok(indexHtml.includes('manifest.webmanifest'), 'index.html links manifest.webmanifest');
   assert.ok(indexHtml.includes('assets/apple-touch-icon.png'), 'index.html links M-61 apple-touch-icon.png');
-  assert.ok(indexHtml.includes('black-translucent'), 'index.html sets black-translucent iOS status bar style');
+  assert.equal(indexHtml.includes('black-translucent'), false, 'index.html must omit deprecated black-translucent meta tag (Apple WebKit Bug 317153 forces undisableable top blur)');
   assert.ok(indexHtml.includes('id="ff-ios-statusbar-guard"'), 'index.html mounts #ff-ios-statusbar-guard at frame 0');
 
   for (const iconFile of ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'favicon-32.png']) {
@@ -702,8 +702,8 @@ test('v13 UX & Readability Overhaul: halved ranged enemy ranges, shape=category 
   );
   assert.match(
     css,
-    /@media\s*\(display-mode:\s*standalone\),\s*\(display-mode:\s*fullscreen\)\s*\{[^}]*html,\s*body\s*\{\s*height:\s*100vh;\s*\}/s,
-    'Installed iOS PWA uses height: 100vh on html/body to eliminate the 59pt bottom chin gap',
+    /html\.is-ios-translucent-pwa[^{]*\{\s*height:\s*100vh;\s*\}/s,
+    'Legacy cached black-translucent icons apply height: 100vh to cure the 59pt chin gap without hitting WebKit Bug 316008 on clean installs',
   );
   assert.ok(css.includes('html.is-ios-standalone .topbar'), 'styles.css defines explicit iOS standalone topbar safe-area clearance');
 });

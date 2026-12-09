@@ -1935,9 +1935,12 @@ async function mount() {
     void api.syncCloud('auto');
   }
 
-  // iOS 26/27 standalone Home Screen Web App guard: suppress Liquid Glass progressive top-edge blur
-  // by keeping a top-most opaque position:fixed strip at y=0..safe-area-inset-top (min 12px)
-  // and pulsing 5px -> 0px across 2 rAFs so WebKit's y=4px sampler locks onto #0d1014 immediately.
+  // iOS 26/27 standalone Home Screen Web App guard:
+  // - Fresh installs (no deprecated black-translucent meta tag): safe-area-inset-top is 0px,
+  //   #ff-ios-statusbar-guard (12px solid #0d1014 at top:0 z-index:9999) + fixed topbar trigger
+  //   WebKit's top-edge color sampling -> solid #0d1014 status bar with ZERO blur & ZERO chin gap.
+  // - Legacy cached black-translucent shortcuts: safe-area-inset-top > 20px (~47-62px), so we add
+  //   `is-ios-translucent-pwa` to apply 100vh chin-gap cure and push header clear below the ~86pt blur.
   try {
     const nav = globalThis.navigator;
     const isStandalone = nav?.standalone === true
@@ -1956,16 +1959,26 @@ async function mount() {
         guard.setAttribute('aria-hidden', 'true');
         document.body.appendChild(guard);
       }
+      const syncTranslucentClass = () => {
+        if (!guard || !document.documentElement) return;
+        const gh = guard.getBoundingClientRect ? guard.getBoundingClientRect().height : 0;
+        document.documentElement.classList.toggle('is-ios-translucent-pwa', gh > 20);
+      };
       const armGuard = () => {
         if (!guard) return;
+        syncTranslucentClass();
         guard.style.top = '5px';
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
-            if (guard) guard.style.top = '0px';
+            if (guard) {
+              guard.style.top = '0px';
+              syncTranslucentClass();
+            }
           });
         });
       };
       armGuard();
+      window.addEventListener?.('resize', syncTranslucentClass, {passive: true});
       window.addEventListener?.('pageshow', armGuard);
       document.addEventListener?.('visibilitychange', () => {
         if (!document.hidden) armGuard();

@@ -191,16 +191,15 @@ body {
   pointer-events: none;
 }
 @media (display-mode: standalone), (display-mode: fullscreen) {
-  html, body { height: 100vh; }
-  #app { height: 100vh; }
   .ios-statusbar-guard { display: block; }
 }
-html.is-ios-standalone,
-html.is-ios-standalone body,
-html.is-ios-standalone #app {
+html.is-ios-standalone .ios-statusbar-guard { display: block; }
+/* Legacy cached black-translucent icons only: cure iOS 59pt bottom chin gap without hitting WebKit Bug 316008 on clean icons */
+html.is-ios-translucent-pwa,
+html.is-ios-translucent-pwa body,
+html.is-ios-translucent-pwa #app {
   height: 100vh;
 }
-html.is-ios-standalone .ios-statusbar-guard { display: block; }
 h1, h2, h3, h4 { margin: 0; font-weight: 800; line-height: 1.24; letter-spacing: 0.015em; }
 p { margin: 0; overflow-wrap: break-word; }
 small { color: var(--muted); }
@@ -4283,15 +4282,17 @@ html.is-ios-standalone .topbar {
   border-bottom: 1px solid rgba(234, 229, 220, 0.20);
   box-shadow: none;
 }
-/* Guaranteed iPhone Home Screen Web App (Standalone / Fullscreen) top clearance & fixed topbar for iOS 26/27 Liquid Glass blur suppression */
+/* Guaranteed iPhone Home Screen Web App (Standalone / Fullscreen) top clearance & fixed topbar:
+ * - Clean install (no black-translucent meta, safe-area-inset-top = 0px): 14px below the 12px solid #0d1014 guard -> solid status bar, ZERO blur!
+ * - Legacy cached black-translucent icon (safe-area-inset-top ~ 59px): 59*1.48 + 14 = 101px -> pushes topbar 100% BELOW the ~86pt iOS system blur! */
 @media (display-mode: standalone), (display-mode: fullscreen) {
   .topbar {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 10px), 24px);
+    padding-top: calc(env(safe-area-inset-top, 0px) * 1.48 + 14px);
     background-color: #0d1014;
     background: #0d1014;
   }
   .hud.battle-top {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 8px), 22px);
+    padding-top: calc(env(safe-area-inset-top, 0px) * 1.48 + 14px);
   }
 }
 @media (display-mode: standalone) and (max-width: 520px), (display-mode: fullscreen) and (max-width: 520px) {
@@ -4302,22 +4303,13 @@ html.is-ios-standalone .topbar {
     right: 0;
   }
 }
-@media (display-mode: standalone) and (min-height: 700px) and (max-width: 520px),
-       (display-mode: fullscreen) and (min-height: 700px) and (max-width: 520px) {
-  .topbar {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 10px), 62px);
-  }
-  .hud.battle-top {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 8px), 58px);
-  }
-}
 html.is-ios-standalone .topbar {
-  padding-top: max(calc(env(safe-area-inset-top, 0px) + 10px), 24px);
+  padding-top: calc(env(safe-area-inset-top, 0px) * 1.48 + 14px);
   background-color: #0d1014;
   background: #0d1014;
 }
 html.is-ios-standalone .hud.battle-top {
-  padding-top: max(calc(env(safe-area-inset-top, 0px) + 8px), 22px);
+  padding-top: calc(env(safe-area-inset-top, 0px) * 1.48 + 14px);
 }
 @media (max-width: 520px) {
   html.is-ios-standalone .topbar {
@@ -4325,14 +4317,6 @@ html.is-ios-standalone .hud.battle-top {
     top: 0;
     left: 0;
     right: 0;
-  }
-}
-@media (min-height: 700px) and (max-width: 520px) {
-  html.is-ios-standalone .topbar {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 10px), 62px);
-  }
-  html.is-ios-standalone .hud.battle-top {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 8px), 58px);
   }
 }
 
