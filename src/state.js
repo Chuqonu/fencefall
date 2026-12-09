@@ -12,6 +12,7 @@ import {
 } from './shared.js';
 import {
   GEM_SOCKETS_PER_SLOT,
+  createDefaultGemPages,
   createStarterGearBag,
 } from './data/meta-catalog.js';
 import {
@@ -79,6 +80,8 @@ export function createDefaultProfile(language = 'en', options = {}) {
     },
     gems: {
       sockets,
+      pages: createDefaultGemPages(),
+      activePageIndex: 0,
       bag: [],
       nextGemId: 1,
     },

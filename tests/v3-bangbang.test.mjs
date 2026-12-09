@@ -386,7 +386,14 @@ test('v4 gems, starterClaimed, skills, UI panels, VFX, and audio cues all integr
 
   renderMetaPanel(armoryBox, 'armory', null, freshProf, api);
   assert.ok(findTestId(armoryBox, 'paperdoll-grid'));
-  assert.ok(findTestId(armoryBox, 'gem-sockets-helmet'));
+  assert.ok(findTestId(armoryBox, 'gatling-turret-stage'));
+  assert.ok(findTestId(armoryBox, 'turret-assembly-bonuses'));
+  assert.equal(findTestId(armoryBox, 'gem-sockets-helmet'), null);
+
+  const gemsBox = doc.createElement('div');
+  renderMetaPanel(gemsBox, 'gems', null, freshProf, api);
+  assert.ok(findTestId(gemsBox, 'gem-page-board'));
+  assert.ok(findTestId(gemsBox, 'gem-sockets-mark'));
 
   claimStarterPack(freshProf);
   renderMetaPanel(menuBox, 'menu', null, freshProf, api);

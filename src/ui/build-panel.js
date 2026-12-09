@@ -804,7 +804,7 @@ function renderDraft(state, lang, tr) {
     const primaryDelta = extractPrimaryStatDelta(info, lang, tr);
     const elemType = info.card?.effects?.convertElement || info.skill.damageType || 'physical';
     const rankLabel = info.kind === 'learn'
-      ? 'NEW'
+      ? ''
       : info.curRank <= 0
         ? (tInfo.isTier3 && info.maxRank === 1 ? 'MAX' : `Lv.${info.nextRank}`)
         : info.maxRank > 1
@@ -824,21 +824,23 @@ function renderDraft(state, lang, tr) {
       'aria-label': `${rawName}. ${tInfo.label}. ${primaryDelta}. ${cardDesc}`,
     });
 
-    // Top Tier Ribbon Banner
+    // Top Tier Ribbon Banner (Tier + Element pill + Rank, keeping icon artwork unobstructed)
     const ribbon = el('span', {class: `ff-choice-ribbon ${tInfo.tierCls}`}, [
       el('span', {class: 'ff-choice-tag-txt', 'data-testid': `draft-choice-${index}-tag`, text: tInfo.label}),
-      el('span', {class: 'ff-choice-rank', text: rankLabel}),
-    ]);
-
-    // Centered Hero Skill Icon + Corner Element Badge (`is-el-*` ONLY here)
-    const iconStage = el('span', {class: 'ff-choice-icon-stage', 'aria-hidden': 'true'}, [
-      el('span', {class: 'ff-choice-halo'}),
-      el('span', {class: 'ff-choice-icon'}, [
-        catalogIcon(doc, info.skillId, 44),
+      el('span', {class: 'ff-choice-ribbon-meta'}, [
         el('span', {
           class: `ff-choice-el is-el-${elemType}`,
           text: tr(`elemShort.${elemType}`),
         }),
+        rankLabel ? el('span', {class: 'ff-choice-rank', text: rankLabel}) : null,
+      ]),
+    ]);
+
+    // Centered Hero Skill Icon (clean, zero corner badge overlap)
+    const iconStage = el('span', {class: 'ff-choice-icon-stage', 'aria-hidden': 'true'}, [
+      el('span', {class: 'ff-choice-halo'}),
+      el('span', {class: 'ff-choice-icon'}, [
+        catalogIcon(doc, info.skillId, 42),
       ]),
     ]);
 

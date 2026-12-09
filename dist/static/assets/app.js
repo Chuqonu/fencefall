@@ -3737,11 +3737,11 @@ const getFeedback = __ff_m23["getFeedback"];
 
 
 
-const SCREENS = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
+const SCREENS = ['menu', 'battle', 'armory', 'gems', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
 const PERMITTED_SPEEDS = [1, 1.5, 2, 3, 10];
 const TERMINAL_CHOREO_MS = 1050;
 const INSPECTOR_LIVE_THROTTLE_MS = 100;
-const TAB_ORDER = Object.freeze(['menu', 'armory', 'skills', 'bastion', 'codex']);
+const TAB_ORDER = Object.freeze(['menu', 'armory', 'gems', 'skills', 'bastion', 'codex']);
 const TAB_ALIASES = Object.freeze({
   lobby: 'menu',
   fortress: 'bastion',
@@ -3982,8 +3982,8 @@ const ACTIONS = Object.freeze([
   'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion', 'setRenderer',
   'screen', 'selectStage', 'selectSlot', 'move', 'dragDrop', 'chooseDraft', 'rerollDraft',
   'claimEliteRoulette', 'manualAim', 'setTargeting', 'triggerOverdrive', 'dismissHint',
-  'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
-  'equipGem', 'unequipGem', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'openSupplyCrate',
+  'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
+  'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'resolveGemWash', 'openSupplyCrate',
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
   'upgradeSkill', 'upgradeBastion',
   'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
@@ -4041,9 +4041,14 @@ function profileHash(p) {
   let mSig = mBag.length;
   for (let i = 0; i < mBag.length; i += 1) {
     const gm = mBag[i];
-    if (gm) mSig = (mSig * 31 + (gm.affixId?.length || 0) * 13 + (gm.affixId?.charCodeAt(0) || 0) + (gm.rarity?.charCodeAt(0) || 0) + (gm.locked ? 5 : 0)) | 0;
+    if (gm) mSig = (mSig * 31 + (gm.affixId?.length || 0) * 13 + (gm.affixId?.charCodeAt(0) || 0) + (gm.rarity?.charCodeAt(0) || 0) + (gm.locked ? 5 : 0) + (gm.pendingWash ? 11 : 0)) | 0;
   }
   const socks = GEAR_SLOTS.map((s) => (p.gems?.sockets?.[s] || []).join('.')).join(';');
+  const activePgIdx = Number.isInteger(p.gems?.activePageIndex) ? p.gems.activePageIndex : 0;
+  const activePg = Array.isArray(p.gems?.pages) ? p.gems.pages[activePgIdx] : null;
+  const pageSocks = activePg?.sockets
+    ? ['mark', 'seal', 'glyph', 'quint'].map((b) => (activePg.sockets[b] || []).join('.')).join(';')
+    : '';
   const slotLvs = GEAR_SLOTS.map((s) => p.gear?.slotLevels?.[s] ?? 0).join(',');
   const eqGear = GEAR_SLOTS.map((s) => p.gear?.equipped?.[s] || '').join(',');
   const skLvs = SKILL_IDS.map((s) => p.skills?.[s] ?? 1).join(',');
@@ -4070,6 +4075,8 @@ function profileHash(p) {
     eqGear,
     gSig,
     socks,
+    activePgIdx,
+    pageSocks,
     mSig,
     skLvs,
     p.bastion?.level ?? 1,
@@ -4779,23 +4786,29 @@ async function createController(options = {}) {
     if (action === 'reinforceSlot') return runMeta(progression.reinforceGearSlot, payload.slot);
     if (action === 'equipGear' || action === 'equip') return runMeta(progression.equipGearItem, payload.itemId || payload.id);
     if (action === 'autoEquipBest') return runMeta(progression.autoEquipBest);
+    if (action === 'autoEquipBestGear') return runMeta(progression.autoEquipBestGear);
     if (action === 'toggleGearLock') return runMeta(progression.toggleGearLock, payload.itemId || payload.id);
     if (action === 'salvageGear') return runMeta(progression.salvageGearItem, payload.itemId || payload.id);
     if (action === 'salvageAllLowerGear') return runMeta(progression.salvageAllLowerGear);
     if (action === 'forgeSlot') return runMeta(progression.forgeGearSlot, payload.slot);
 
     if (action === 'equipGem') {
-      return runMeta(progression.equipGem, payload.slot, payload.socketIdx, payload.gemId || payload.id);
+      const target = payload.bucket || payload.slot;
+      return runMeta(progression.equipGem, target, payload.socketIdx, payload.gemId || payload.id, payload.pageIndex);
     }
     if (action === 'unequipGem') {
-      if (payload.slot != null && Number.isInteger(payload.socketIdx)) {
-        return runMeta(progression.unequipGem, payload.slot, payload.socketIdx);
+      const target = payload.bucket || payload.slot;
+      if (target != null && Number.isInteger(payload.socketIdx)) {
+        return runMeta(progression.unequipGem, target, payload.socketIdx, payload.pageIndex);
       }
-      return runMeta(progression.unequipGem, payload.gemId || payload.id);
+      return runMeta(progression.unequipGem, payload.gemId || payload.id, undefined, payload.pageIndex);
     }
+    if (action === 'setGemPage') return runMeta(progression.setActiveGemPage, payload.pageIndex ?? payload.index);
+    if (action === 'clearGemPage') return runMeta(progression.clearGemPage, payload.pageIndex);
+    if (action === 'autoFillGemPage') return runMeta(progression.autoFillGemPage, payload.pageIndex);
     if (action === 'toggleGemLock') return runMeta(progression.toggleGemLock, payload.gemId || payload.id);
     if (action === 'synthesizeGems') return runMeta(progression.synthesizeGems, payload);
-    if (action === 'autoSynthesizeGems') return runMeta(progression.autoSynthesizeAllGems);
+    if (action === 'autoSynthesizeGems') return runMeta(progression.autoSynthesizeAllGems, payload);
     if (action === 'washGem') return runMeta(progression.washGem, payload.gemId || payload.id, payload);
     if (action === 'resolveGemWash') return runMeta(progression.resolveGemWash, payload.gemId || payload.id, payload.accept !== false);
     if (action === 'openSupplyCrate') {
@@ -5352,7 +5365,7 @@ async function createController(options = {}) {
     'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
   ]);
   const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem']);
-  const EQUIP_SFX_ACTIONS = new Set(['autoEquipBest', 'equipGear', 'equip', 'equipGem']);
+  const EQUIP_SFX_ACTIONS = new Set(['autoEquipBest', 'autoEquipBestGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
   const RARITY_RANK = ['common', 'fine', 'rare', 'epic', 'legendary', 'mythic', 'supreme'];
 
   function bestLootRarity(outcome) {
@@ -5973,11 +5986,7 @@ async function mount() {
       lastInspectorLiveKey = '';
       try { shell?.render?.(); } catch (error) { console.error(error); }
       refresh({force: true, now: performance.now()});
-      if (api.getUI().screen === 'battle') {
-        try { draw(); } catch (error) { console.error(error); }
-      } else {
-        lastDrawnScreen = api.getUI().screen;
-      }
+      try { draw(); } catch (error) { console.error(error); }
     };
     const vt = runViewTransition(vtDir, doSwap, {reducedMotion: isReducedMotion()});
     if (!vt) {
@@ -5997,10 +6006,8 @@ async function mount() {
     const desired = requestedMode === 'canvas2d' ? 'canvas2d' : 'webgl2';
     if (desired === 'webgl2') activateWebGL2();
     else activateCanvas2D('');
-    if (api.getUI().screen === 'battle') {
-      try { activeRenderer?.resize?.(); } catch (error) { console.error(error); }
-      try { draw(); } catch (error) { console.error(error); }
-    }
+    try { activeRenderer?.resize?.(); } catch (error) { console.error(error); }
+    try { draw(); } catch (error) { console.error(error); }
   };
 
   api.setRendererBridge?.({
@@ -6067,7 +6074,8 @@ async function mount() {
   let menuBackdropState = null;
   const resolveMenuCamMode = (screen) => {
     if (screen === 'menu' || screen === 'home') return 'lobby';
-    if (screen === 'armory') return globalThis.__ffArmorySubTab === 'gems' ? 'runes' : (globalThis.__ffArmorySubTab === 'crates' ? 'supply' : 'gear');
+    if (screen === 'armory') return globalThis.__ffArmorySubTab === 'crates' ? 'supply' : 'gear';
+    if (screen === 'gems') return 'runes';
     if (screen === 'runes' || screen === 'skills' || screen === 'bastion' || screen === 'codex' || screen === 'results' || screen === 'supply') return screen;
     return 'lobby';
   };
@@ -6076,23 +6084,38 @@ async function mount() {
     const view = api.getUI();
     if (view.screen !== 'battle') {
       const screenChanged = lastDrawnScreen !== view.screen;
+      const leftBattle = lastDrawnScreen === 'battle';
       lastDrawnScreen = view.screen;
-      if (activeBackend === 'webgl2' && activeRenderer) {
+      // Always wipe combat 2D HUD canvas when outside battle so spree/popups/wall HP never bleed through menus
+      if (hudCanvas && (screenChanged || leftBattle)) {
+        clearCanvas2D(hudCanvas);
+      }
+      if (activeRenderer) {
         const prof = api.getProfile();
         const reducedMotion = Boolean(prof?.settings?.reducedMotion);
         const nowMs = performance.now();
-        if (!screenChanged && (reducedMotion || nowMs - lastMenuDrawAt < 33)) return;
+        const minInterval = activeBackend === 'webgl2' ? 33 : 200;
+        if (!screenChanged && (reducedMotion || nowMs - lastMenuDrawAt < minInterval)) return;
         lastMenuDrawAt = nowMs;
         const camMode = resolveMenuCamMode(view.screen);
         try {
           if (screenChanged) activeRenderer.resize?.();
-          activeRenderer.setMenuCameraMode?.(camMode);
+          if (activeBackend === 'webgl2') activeRenderer.setMenuCameraMode?.(camMode);
           if (!menuBackdropState) {
             menuBackdropState = createRunState({
-              stageId: view.selectedStage || prof?.settings?.expedition || 'stage_5',
+              stageId: prof?.settings?.expedition || 'stage_5',
               seed: 1105,
               profile: prof,
             });
+            menuBackdropState.enemies = [];
+            menuBackdropState.projectiles = [];
+            menuBackdropState.hazards = [];
+            menuBackdropState.clouds = [];
+            menuBackdropState.effects = [];
+            menuBackdropState.phase = 'playing';
+            menuBackdropState.paused = false;
+          } else {
+            menuBackdropState.metaStats = progression.computeMetaStats(prof);
           }
           const language = (prof?.settings?.language || prof?.language) === 'zh' ? 'zh' : 'en';
           renderWithRenderer(activeRenderer, menuBackdropState, {
@@ -6104,6 +6127,7 @@ async function mount() {
             range: false,
             isMenuBackdrop: true,
           });
+          if (hudCanvas) clearCanvas2D(hudCanvas);
         } catch (_err) {
           // Non-fatal in headless/stub environments
         }
@@ -6313,11 +6337,7 @@ async function mount() {
     }
     if (!vtPending) {
       try { shell?.render?.(); } catch (error) { console.error(error); }
-      if (api.getUI().screen === 'battle') {
-        try { draw(); } catch (error) { console.error(error); }
-      } else {
-        lastDrawnScreen = api.getUI().screen;
-      }
+      try { draw(); } catch (error) { console.error(error); }
       refresh({now});
     }
     requestAnimationFrame(frame);
@@ -9133,9 +9153,14 @@ __ff_exports["getRarityColor"] = getRarityColor;
 __ff_exports["getGearBaseStats"] = getGearBaseStats;
 __ff_exports["getSlotReinforceAtk"] = getSlotReinforceAtk;
 __ff_exports["getSlotReinforceHp"] = getSlotReinforceHp;
+__ff_exports["getSlotReinforceBonus"] = getSlotReinforceBonus;
 __ff_exports["getSlotReinforceCost"] = getSlotReinforceCost;
 __ff_exports["getGearForgeCost"] = getGearForgeCost;
 __ff_exports["getGearSalvageYield"] = getGearSalvageYield;
+__ff_exports["getGemBucketForAffix"] = getGemBucketForAffix;
+__ff_exports["getEligibleGemAffixesByBucket"] = getEligibleGemAffixesByBucket;
+__ff_exports["createEmptyGemPageSockets"] = createEmptyGemPageSockets;
+__ff_exports["createDefaultGemPages"] = createDefaultGemPages;
 __ff_exports["getGemAffixValue"] = getGemAffixValue;
 __ff_exports["getGemAffixCapMult"] = getGemAffixCapMult;
 __ff_exports["getEligibleGemAffixes"] = getEligibleGemAffixes;
@@ -9213,6 +9238,57 @@ const RIGHT_GEAR_SLOTS = Object.freeze(['bracer', 'gloves', 'pants']);
 __ff_exports["RIGHT_GEAR_SLOTS"] = RIGHT_GEAR_SLOTS;
 
 
+const GEM_BUCKET_ORDER = Object.freeze(['mark', 'seal', 'glyph', 'quint']);
+__ff_exports["GEM_BUCKET_ORDER"] = GEM_BUCKET_ORDER;
+
+const GEM_PAGE_COUNT = 3;
+__ff_exports["GEM_PAGE_COUNT"] = GEM_PAGE_COUNT;
+
+const TOTAL_GEM_PAGE_SOCKETS = 30;
+__ff_exports["TOTAL_GEM_PAGE_SOCKETS"] = TOTAL_GEM_PAGE_SOCKETS;
+
+
+const GEM_BUCKET_INFO = freezeDeep({
+  mark: {
+    id: 'mark',
+    cap: 9,
+    code: 'MK',
+    color: '#ef4444',
+    name: { en: 'Marks', zh: '红色印记' },
+    shortName: { en: 'Mark', zh: '印记' },
+    role: { en: 'ATK · Crit', zh: '攻击 · 暴击 · 穿透' },
+  },
+  seal: {
+    id: 'seal',
+    cap: 9,
+    code: 'SL',
+    color: '#f59e0b',
+    name: { en: 'Seals', zh: '黄色符印' },
+    shortName: { en: 'Seal', zh: '符印' },
+    role: { en: 'Wall · Heal', zh: '防线 · 回复 · 控制' },
+  },
+  glyph: {
+    id: 'glyph',
+    cap: 9,
+    code: 'GL',
+    color: '#38bdf8',
+    name: { en: 'Glyphs', zh: '蓝色雕纹' },
+    shortName: { en: 'Glyph', zh: '雕纹' },
+    role: { en: 'CDR · Elem', zh: '冷却 · 技能 · 元素' },
+  },
+  quint: {
+    id: 'quint',
+    cap: 3,
+    code: 'QN',
+    color: '#c084fc',
+    name: { en: 'Quintessences', zh: '核心大精华' },
+    shortName: { en: 'Quint', zh: '大精华' },
+    role: { en: 'Volley · %HP · Execute', zh: '齐射 · 百分比 · 秒杀' },
+  },
+});
+__ff_exports["GEM_BUCKET_INFO"] = GEM_BUCKET_INFO;
+
+
 const GEAR_SLOT_INFO = freezeDeep({
   helmet: {
     id: 'helmet',
@@ -9220,7 +9296,12 @@ const GEAR_SLOT_INFO = freezeDeep({
     atkWeight: 5 / 24,
     hpWeight: 0,
     hasWallHp: false,
-    name: { en: 'Helmet', zh: '头盔' },
+    specialtyStat: 'critChance',
+    specialtyPerLv: 0.001,
+    specialtyUnit: '%',
+    name: { en: 'Fire-Control Optics', zh: '火控瞄具' },
+    role: { en: 'Precision optics & weakpoint tracking', zh: '精密弱点索敌，强化额外提升暴击率' },
+    specialtyLabel: { en: 'Crit Rate', zh: '暴击率' },
   },
   armor: {
     id: 'armor',
@@ -9228,7 +9309,12 @@ const GEAR_SLOT_INFO = freezeDeep({
     atkWeight: 3 / 24,
     hpWeight: 45 / 120,
     hasWallHp: true,
-    name: { en: 'Armor', zh: '护甲' },
+    specialtyStat: 'wallFlatDr',
+    specialtyPerLv: 2,
+    specialtyUnit: 'flat',
+    name: { en: 'Armored Gunshield', zh: '装甲护盾架' },
+    role: { en: 'Heavy sloped turret armor & blast shield', zh: '重型防爆炮盾，强化额外提升防线减伤' },
+    specialtyLabel: { en: 'Flat DR', zh: '固定减伤' },
   },
   bracer: {
     id: 'bracer',
@@ -9236,7 +9322,12 @@ const GEAR_SLOT_INFO = freezeDeep({
     atkWeight: 5 / 24,
     hpWeight: 0,
     hasWallHp: false,
-    name: { en: 'Bracer', zh: '护臂' },
+    specialtyStat: 'gunDmgPct',
+    specialtyPerLv: 0.004,
+    specialtyUnit: '%',
+    name: { en: 'Rotary Barrels', zh: '旋转枪管组' },
+    role: { en: 'Rifled multi-barrel Gatling cluster', zh: '多管重型枪管，强化额外提升枪械伤害' },
+    specialtyLabel: { en: 'Gun DMG', zh: '枪械伤害' },
   },
   gloves: {
     id: 'gloves',
@@ -9244,7 +9335,12 @@ const GEAR_SLOT_INFO = freezeDeep({
     atkWeight: 6 / 24,
     hpWeight: 0,
     hasWallHp: false,
-    name: { en: 'Gloves', zh: '手套' },
+    specialtyStat: 'cdr',
+    specialtyPerLv: 0.0015,
+    specialtyUnit: '%',
+    name: { en: 'Rotary Drive Motor', zh: '电机驱动器' },
+    role: { en: 'High-torque rotary motor & fire-rate servo', zh: '高扭矩转速电机，强化额外提升射速与冷却缩减' },
+    specialtyLabel: { en: 'Fire Rate / CDR', zh: '射速/冷却' },
   },
   pants: {
     id: 'pants',
@@ -9252,7 +9348,13 @@ const GEAR_SLOT_INFO = freezeDeep({
     atkWeight: 3 / 24,
     hpWeight: 40 / 120,
     hasWallHp: true,
-    name: { en: 'Pants', zh: '裤子' },
+    specialtyStat: 'eliteBossDmgPct',
+    specialtyPerLv: 0.004,
+    specialtyUnit: '%',
+    magPerLevels: 5,
+    name: { en: 'Belt Ammo Drum', zh: '弹链供弹箱' },
+    role: { en: 'Armor-piercing linked ammo hopper', zh: '高容穿甲弹链箱，强化提升首领增伤与弹匣容量' },
+    specialtyLabel: { en: 'Elite/Boss DMG', zh: '首领增伤' },
   },
   boots: {
     id: 'boots',
@@ -9260,7 +9362,12 @@ const GEAR_SLOT_INFO = freezeDeep({
     atkWeight: 2 / 24,
     hpWeight: 35 / 120,
     hasWallHp: true,
-    name: { en: 'Boots', zh: '足具' },
+    specialtyStat: 'critDamage',
+    specialtyPerLv: 0.005,
+    specialtyUnit: '%',
+    name: { en: 'Hydraulic Stabilizer', zh: '液压稳座' },
+    role: { en: 'Recoil-damping turret pedestal', zh: '液压制退基座，强化额外提升暴击伤害' },
+    specialtyLabel: { en: 'Crit DMG', zh: '暴击伤害' },
   },
 });
 __ff_exports["GEAR_SLOT_INFO"] = GEAR_SLOT_INFO;
@@ -9524,6 +9631,31 @@ function getSlotReinforceHp(slot, level) {
   if (!GEAR_SLOT_INFO[slot]?.hasWallHp) return 0;
   const lv = clamp(Math.floor(Number(level) || 0), 0, GEAR_SLOT_MAX_LEVEL);
   return Math.round(lv * (18 + 0.35 * lv));
+}
+
+function getSlotReinforceBonus(slot, level) {
+  const lv = clamp(Math.floor(Number(level) || 0), 0, GEAR_SLOT_MAX_LEVEL);
+  const info = GEAR_SLOT_INFO[slot];
+  const bonus = {
+    atk: getSlotReinforceAtk(lv),
+    hp: getSlotReinforceHp(slot, lv),
+    critChance: 0,
+    critDamage: 0,
+    gunDmgPct: 0,
+    cdr: 0,
+    wallFlatDr: 0,
+    eliteBossDmgPct: 0,
+    gunMagBonus: 0,
+  };
+  if (!info || lv <= 0) return bonus;
+  const raw = Math.round(lv * info.specialtyPerLv * 10000) / 10000;
+  if (info.specialtyStat && Object.hasOwn(bonus, info.specialtyStat)) {
+    bonus[info.specialtyStat] = info.specialtyUnit === 'flat' ? Math.round(raw) : raw;
+  }
+  if (info.magPerLevels > 0) {
+    bonus.gunMagBonus = Math.floor(lv / info.magPerLevels);
+  }
+  return bonus;
 }
 
 function getSlotReinforceCost(currentLevel) {
@@ -10031,6 +10163,85 @@ const GEM_AFFIX_IDS = Object.freeze(Object.keys(GEM_AFFIXES));
 __ff_exports["GEM_AFFIX_IDS"] = GEM_AFFIX_IDS;
 
 
+const GEM_AFFIX_TO_BUCKET = freezeDeep({
+  // Marks (9 slots — Offense, Crit & Penetration)
+  flat_atk: 'mark',
+  crit_rate: 'mark',
+  crit_dmg: 'mark',
+  elite_boss_dmg: 'mark',
+  high_hp_dmg: 'mark',
+  early_5_dmg: 'mark',
+  debuff_dmg: 'mark',
+  ignore_resist: 'mark',
+  gun_pierce: 'mark',
+  all_pierce: 'mark',
+  elem_phys_dmg: 'mark',
+  // Seals (9 slots — Bastion, Recovery & Control)
+  wall_immunity: 'seal',
+  elite_kill_heal: 'seal',
+  kill_heal: 'seal',
+  wave_heal: 'seal',
+  teleport: 'seal',
+  thermo_burn_zone: 'seal',
+  arc_path_paralyze: 'seal',
+  freeze_burn_stacks: 'seal',
+  // Glyphs (9 slots — CDR, Skill Tempo & Elemental Mastery)
+  skill_cdr: 'glyph',
+  debuff_duration: 'glyph',
+  per_skill_dmg: 'glyph',
+  opening_draft: 'glyph',
+  elem_fire_dmg: 'glyph',
+  elem_ice_dmg: 'glyph',
+  elem_elec_dmg: 'glyph',
+  elem_wind_dmg: 'glyph',
+  elem_energy_dmg: 'glyph',
+  // Quintessences (3 slots — Core Build-Defining Mechanics)
+  gun_volley: 'quint',
+  crit_max_hp: 'quint',
+  hit_max_hp: 'quint',
+  instakill: 'quint',
+  wind_pct_burn: 'quint',
+  thermo_pct_burn: 'quint',
+  elec_pct_burn: 'quint',
+  laser_pct_burn: 'quint',
+});
+__ff_exports["GEM_AFFIX_TO_BUCKET"] = GEM_AFFIX_TO_BUCKET;
+
+
+function getGemBucketForAffix(affixId) {
+  return GEM_AFFIX_TO_BUCKET[affixId] || 'mark';
+}
+
+function getEligibleGemAffixesByBucket(bucket, rarity) {
+  const idx = RARITY_INDEX[rarity];
+  if (idx == null || !GEM_BUCKET_INFO[bucket]) return [];
+  const out = [];
+  for (const id of GEM_AFFIX_IDS) {
+    if (getGemBucketForAffix(id) !== bucket) continue;
+    const spec = GEM_AFFIXES[id];
+    if (spec.values[idx] === null || spec.values[idx] === undefined) continue;
+    out.push(spec);
+  }
+  return out;
+}
+
+function createEmptyGemPageSockets() {
+  return {
+    mark: Array.from({ length: GEM_BUCKET_INFO.mark.cap }, () => null),
+    seal: Array.from({ length: GEM_BUCKET_INFO.seal.cap }, () => null),
+    glyph: Array.from({ length: GEM_BUCKET_INFO.glyph.cap }, () => null),
+    quint: Array.from({ length: GEM_BUCKET_INFO.quint.cap }, () => null),
+  };
+}
+
+function createDefaultGemPages() {
+  return [
+    { id: 'page_1', name: '', sockets: createEmptyGemPageSockets() },
+    { id: 'page_2', name: '', sockets: createEmptyGemPageSockets() },
+    { id: 'page_3', name: '', sockets: createEmptyGemPageSockets() },
+  ];
+}
+
 function getGemAffixValue(affixId, rarity) {
   const spec = GEM_AFFIXES[affixId];
   const idx = RARITY_INDEX[rarity];
@@ -10369,6 +10580,7 @@ const STARTER_PACK = freezeDeep({
   },
   starterGem: {
     slot: 'helmet',
+    bucket: 'mark',
     rarity: 'rare',
     affixId: 'crit_rate',
   },
@@ -10396,24 +10608,24 @@ const ROOKIE_MISSIONS = freezeDeep([
   },
   {
     id: 'op_reinforce',
-    title: { en: 'Reinforce Any Gear Slot to Lv.2+', zh: '任意装备部位强化至 Lv.2+' },
-    desc: { en: 'Upgrade any of your 6 gear slots to Lv.2 in Armory.', zh: '在装备页将任意部位强化至 Lv.2 及以上。' },
+    title: { en: 'Reinforce Any Turret Part to Lv.2+', zh: '任意机枪部件强化至 Lv.2+' },
+    desc: { en: 'Upgrade any of your 6 Gatling parts to Lv.2 in Gear.', zh: '在装备页将任意重机枪部件强化至 Lv.2 及以上。' },
     targetScreen: 'armory',
     target: 2,
     rewards: { coins: 120, blueprints: 4 },
   },
   {
     id: 'op_socket_gem',
-    title: { en: 'Socket 2+ Gems on Gear', zh: '镶嵌 2 颗及以上宝石' },
-    desc: { en: 'Equip at least 2 gems across your 6 gear slots.', zh: '在装备宝石槽中累计镶嵌至少 2 颗宝石。' },
-    targetScreen: 'armory',
+    title: { en: 'Socket 2+ Gems on Gem Page', zh: '在宝石页镶嵌 2 颗及以上宝石' },
+    desc: { en: 'Socket at least 2 gems on your active Gem Page.', zh: '在宝石页中累计镶嵌至少 2 颗宝石。' },
+    targetScreen: 'gems',
     target: 2,
     rewards: { coins: 150, diamonds: 30 },
   },
   {
     id: 'op_open_crate',
     title: { en: 'Open 1+ Supply Crate', zh: '开启 1 次补给宝箱' },
-    desc: { en: 'Open an Ordinary or Radiant Supply Crate in Armory.', zh: '前往「装备 → 补给宝箱」开启任意 1 次补给箱。' },
+    desc: { en: 'Open an Ordinary or Radiant Supply Crate in Gear.', zh: '前往「装备 → 军需补给」开启任意 1 次补给箱。' },
     targetScreen: 'armory',
     targetSubTab: 'crates',
     target: 1,
@@ -13540,6 +13752,7 @@ const CHAPTERS = __ff_m3["CHAPTERS"];
 const GEAR_SLOT_INFO = __ff_m4["GEAR_SLOT_INFO"];
 const GEAR_SUB_AFFIX_MAP = __ff_m4["GEAR_SUB_AFFIX_MAP"];
 const GEM_AFFIXES = __ff_m4["GEM_AFFIXES"];
+const GEM_BUCKET_INFO = __ff_m4["GEM_BUCKET_INFO"];
 const RARITY_INFO = __ff_m4["RARITY_INFO"];
 const ROOKIE_MISSION_MAP = __ff_m4["ROOKIE_MISSION_MAP"];
 const SUPPLY_CRATES = __ff_m4["SUPPLY_CRATES"];
@@ -13566,14 +13779,22 @@ const ROWS = [
   // Brand & Navigation (5-Tab Bottom Bar + Settings)
   ['title', 'Fencefall', '最后一道防线'],
   ['titleLockup', 'Fencefall · 最后一道防线', 'Fencefall · 最后一道防线'],
-  ['subtitle', '200-Stage Bastion Survivor', '200 关向僵尸开炮防线'],
-  ['tagline', 'Hold the wall across 200 stages. Master gems, skills, and roguelike evolutions.', '死守 200 关末日防线，构筑枪械进化、核心宝石与百变技能连携！'],
+  ['subtitle', '200-Stage Gatling Bastion Defense', '200 关加特林重机枪防线'],
+  ['tagline', 'Hold the wall across 200 stages. Upgrade Gatling turret parts, socket LoL-style gem pages, and stack roguelike evolutions.', '死守 200 关末日防线，改装加特林六大部件、镶嵌独立宝石页与百变技能连携！'],
   ['tabBattle', 'Battle', '战斗'],
-  ['tabArmory', 'Armory', '装备'],
+  ['tabArmory', 'Parts', '部件'],
+  ['tabGems', 'Gems', '宝石'],
   ['tabSkills', 'Skills', '技能'],
   ['tabBastion', 'Bastion', '防线'],
   ['tabCodex', 'Codex', '图鉴'],
   ['tabSettings', 'Settings', '设置'],
+  ['resCodeCoins', 'CR', '金币'],
+  ['resCodeDiamonds', 'EN', '钻石'],
+  ['resCodeKeys', 'KEY', '钥匙'],
+  ['sectorLabel', 'SECTOR {roman}', '第 {num} 战区'],
+  ['backToLobby', '← Lobby', '← 返回大厅'],
+  ['resultsLobbyBtn', 'Lobby', '返回大厅'],
+  ['cmdExpLabel', 'Cmd EXP', '指挥官经验'],
 
   // Common Buttons & Labels
   ['play', 'Deploy', '出击'],
@@ -13591,7 +13812,7 @@ const ROWS = [
   ['off', 'Off', '关'],
   ['menu', 'Menu', '菜单'],
   ['battle', 'Battle', '战斗'],
-  ['armory', 'Armory', '装备'],
+  ['armory', 'Parts', '部件'],
   ['codex', 'Codex', '图鉴'],
   ['settings', 'Settings', '设置'],
   ['howto', 'Guide', '玩法说明'],
@@ -13613,9 +13834,9 @@ const ROWS = [
   ['claim', 'Claim', '领取'],
   ['upgrade', 'Upgrade', '升级'],
   ['buy', 'Buy', '购买'],
-  ['equip', 'Equip', '装备'],
-  ['equipped', 'Equipped', '已装备'],
-  ['unequip', 'Unequip', '卸下'],
+  ['equip', 'Install', '装配'],
+  ['equipped', 'Installed', '已装配'],
+  ['unequip', 'Remove', '卸下'],
   ['lock', 'Lock', '锁定'],
   ['unlock', 'Unlock', '解锁'],
   ['salvage', 'Salvage', '分解'],
@@ -13624,7 +13845,7 @@ const ROWS = [
   ['wash', 'Wash', '洗练'],
   ['synth', 'Synthesize', '合成'],
   ['autoSynth', 'Auto 5→1 Synth', '一键合成 (5合1)'],
-  ['salvageLower', 'Salvage Lower Gear', '一键分解低阶装备'],
+  ['salvageLower', 'Salvage Lower Parts', '一键分解低阶部件'],
 
   // Commander & Combat Power
   ['commander', 'Commander', '指挥官'],
@@ -13645,7 +13866,7 @@ const ROWS = [
   // 8 Currencies
   ['currency', 'Coins', '金币'],
   ['currency.coins', 'Coins', '金币'],
-  ['currency.blueprints', 'Blueprints', '装备图纸'],
+  ['currency.blueprints', 'Blueprints', '部件图纸'],
   ['currency.manuals', 'Manuals', '技能手册'],
   ['currency.forgingStones', 'Forge Stones', '锻造石'],
   ['currency.washSolvent', 'Solvent', '洗练试剂'],
@@ -13661,13 +13882,13 @@ const ROWS = [
   ['keys', 'Keys', '钥匙'],
   ['diamonds', 'Diamonds', '钻石'],
 
-  // 6 Gear Slots
-  ['helmet', 'Helmet', '头盔'],
-  ['armor', 'Armor', '护甲'],
-  ['bracer', 'Bracer', '护臂'],
-  ['gloves', 'Gloves', '手套'],
-  ['pants', 'Pants', '裤子'],
-  ['boots', 'Boots', '足具'],
+  // 6 Gatling Heavy Machine Gun Part Slots (internal IDs helmet..boots preserved for save compatibility)
+  ['helmet', 'Fire-Control Optics', '火控瞄具'],
+  ['armor', 'Armored Gunshield', '装甲护盾架'],
+  ['bracer', 'Rotary Barrels', '旋转枪管组'],
+  ['gloves', 'Rotary Drive Motor', '电机驱动器'],
+  ['pants', 'Belt Ammo Drum', '弹链供弹箱'],
+  ['boots', 'Hydraulic Stabilizer', '液压稳座'],
 
   // 7 Rarities
   ['rarity.common', 'Common', '普通'],
@@ -13731,7 +13952,7 @@ const ROWS = [
   ['stageIntel', 'Stage Intel', '关卡情报'],
   ['recPowerLabel', 'Rec. Power', '推荐战力'],
   ['recAtkLabel', 'Rec. ATK', '推荐攻击'],
-  ['dropTierLabel', 'Gear Drop', '装备掉落'],
+  ['dropTierLabel', 'Part Drop', '部件掉落'],
   ['readinessReady', 'Strong', '战力充足'],
   ['readinessFair', 'Even Match', '势均力敌'],
   ['readinessLow', 'Danger · Upgrade!', '战力不足 · 建议强化'],
@@ -13751,22 +13972,55 @@ const ROWS = [
 
   // Day-1 Starter Pack
   ['starterPackTitle', 'Day-1 Commander Supply Pack', '新人开荒补给包'],
-  ['starterPackDesc', 'Free 500 Coins, 15 Manuals, 10 Blueprints, 8 Wall Mats, 2 Keys, 60 Diamonds + Rare Crit +3% Helmet Gem!', '免费领 500 金币、15 手册、10 图纸、8 城墙建材、2 钥匙、60 钻石 + 稀有暴击 +3% 头盔宝石！'],
+  ['starterPackDesc', 'Free 500 Coins, 15 Manuals, 10 Blueprints, 8 Wall Mats, 2 Keys, 60 Diamonds + Rare Crit +3% Mark Gem!', '免费领 500 金币、15 手册、10 图纸、8 城墙建材、2 钥匙、60 钻石 + 稀有暴击 +3% 红色印记宝石！'],
   ['claimStarterPack', 'Claim Welcome Gift', '免费领取开荒礼包'],
-  ['starterClaimed', 'Welcome Supply Pack claimed & Crit Gem equipped!', '开荒礼包已领取，暴击宝石已自动镶嵌！'],
+  ['starterClaimed', 'Welcome Supply Pack claimed & Crit Mark Gem socketed!', '开荒礼包已领取，暴击印记宝石已自动镶嵌至宝石页！'],
   ['starterOpenCratesCta', 'Open 2 Free Crates →', '开启 2 个免费宝箱 →'],
   ['starterKeysReadyTitle', '2 Free Crate Keys Ready!', '2 把补给钥匙已到账！'],
-  ['starterKeysReadyDesc', 'Open supply crates now for instant gems & gear', '立即开箱抽取高阶宝石与装备'],
+  ['starterKeysReadyDesc', 'Open supply crates now for instant gems & turret parts', '立即开箱抽取高阶宝石与机枪部件'],
 
-  // Armory (Paper Doll, Gear Bag, Gems, Supply Crates)
-  ['armoryTabGems', 'Gems', '宝石库'],
-  ['armoryTabGear', 'Gear Bag', '装备背包'],
-  ['armoryTabCrates', 'Supply Crates', '补给宝箱'],
-  ['slotReinforce', 'Slot Reinforce +Lv.{lv}', '部位强化 +{lv} 级'],
-  ['slotSockets', '5 Gem Sockets', '5 宝石槽位'],
+  // Gatling Turret Parts (Armory) & Standalone S3/S4 LoL Gem Page
+  ['armoryTabGems', 'Gem Page', '宝石页'],
+  ['armoryTabGear', 'Parts Bag', '部件背包'],
+  ['armoryTabCrates', 'Supply Crates', '军需补给'],
+  ['armoryTitle', 'GATLING TURRET PARTS', '加特林重机枪部件'],
+  ['armorySubParts', 'Parts Bag', '部件背包'],
+  ['armorySubCrates', 'Supply Crates', '军需补给'],
+  ['autoEquipParts', 'Auto-Equip Best Parts', '一键装配最优部件'],
+  ['autoEquipPartsDone', 'Installed {gear} upgraded Gatling part(s)!', '已一键换装 {gear} 件更高战力重机枪部件！'],
+  ['autoEquipPartsAlready', 'Best Gatling parts are already installed!', '当前已是最高战力重机枪部件配置！'],
+  ['partSpecialty', 'Part Specialty', '部件强化专精'],
+  ['partSpecsTitle', '6-PART ASSEMBLY BONUSES', '六大部件强化专属总览'],
+  ['partSpecsEmpty', 'Reinforce any Gatling part to unlock its dedicated specialty stat bonus.', '强化任意重机枪部件即可激活对应专属属性加成。'],
+  ['magCapBonus', 'Mag Cap', '弹匣容量'],
+  ['turretDesignation', 'M-61 ROTARY GATLING', 'M-61 旋转重机枪'],
+  ['turretSpecHint', 'Volley widens barrel cluster · Burst & Fire Rate accelerate spin', '齐射增粗枪管组 · 连射与攻速提升转速'],
+  ['slotReinforce', 'Reinforce +Lv.{lv}', '部件强化 +{lv} 级'],
+  ['slotSockets', 'Gem Sockets', '宝石槽位'],
   ['gemSlotEmpty', 'Empty', '空槽'],
+  ['gemPageTitle', 'GEM RUNE PAGE', '独立宝石符文页'],
+  ['gemPageSub', '30 Sockets · 9 Marks · 9 Seals · 9 Glyphs · 3 Quints', '30 槽经典符文页 · 9印记 · 9符印 · 9雕纹 · 3大精华'],
+  ['gemPageName0', 'Page 1 · Assault', '第1页 · 强攻'],
+  ['gemPageName1', 'Page 2 · Bastion', '第2页 · 固守'],
+  ['gemPageName2', 'Page 3 · Elemental', '第3页 · 元素'],
+  ['gemAutoFill', 'Auto-Fill Page', '一键镶嵌最优'],
+  ['gemAutoFillDone', 'Socketed {count} optimal gem(s) into active page!', '已为当前宝石页自动镶嵌 {count} 颗最优宝石！'],
+  ['gemAutoFillAlready', 'Active gem page is already optimally filled!', '当前宝石页已是库存最优镶嵌方案！'],
+  ['gemClearPage', 'Clear Page', '清空本页'],
+  ['gemClearDone', 'Removed {count} gem(s) from active page.', '已卸下当前页 {count} 颗宝石。'],
+  ['gemStatsTitle', 'ACTIVE PAGE STAT TOTALS', '当前宝石页属性总计'],
+  ['gemStatsEmpty', 'Tap any gem below to socket into Marks, Seals, Glyphs, or Quintessences.', '点击下方库存宝石即可镶嵌至印记 / 符印 / 雕纹 / 大精华槽位。'],
+  ['gemFilterRarity', 'Rarity', '品质'],
+  ['gemSocketBtn', 'Socket', '镶嵌'],
+  ['gemSocketedTag', 'In Page', '本页已装'],
+  ['gemSocketedOther', 'Page {n}', '第{n}页已装'],
+  ['gemBucketFull', 'All {cap} {bucket} sockets are full. Tap a filled socket above to remove one first.', '当前页【{bucket}】槽位已满（{cap}/{cap}），请先点击上方已装槽位卸下一颗。'],
+  ['gemTapToRemove', 'Tap to remove', '点击卸下'],
+  ['gemTapToFilter', 'Tap to filter {bucket}', '点击筛选{bucket}'],
+  ['gemBagTitle', 'GEM INVENTORY', '宝石仓库'],
+  ['gemPageEquippedCount', '{used}/{total} Socketed', '已镶嵌 {used}/{total}'],
   ['gemBagEmpty', 'No gems match this filter. Clear stages or open Supply Crates!', '暂无符合条件的宝石，通关或开启补给箱获取！'],
-  ['gearBagEmpty', 'Gear bag is empty. Clear stages to loot higher-tier gear!', '装备背包为空，通关掉落更高阶装备！'],
+  ['gearBagEmpty', 'Parts bag is empty. Clear stages to loot higher-tier Gatling parts!', '部件背包为空，通关掉落更高阶重机枪部件！'],
   ['upgradeArrow', 'UPGRADE ▲', '更高战力 ▲'],
   ['slotCapTip', 'Cap: Cmd Lv.{lv}', '上限：指挥官 Lv.{lv}'],
   ['crateOrdinary', 'Ordinary Crate', '普通补给箱'],
@@ -13776,10 +14030,10 @@ const ROWS = [
   ['pityProgress', 'Pity: {cur}/{max}', '保底进度：{cur}/{max}'],
   ['crateResultTitle', 'Supply Drop Results', '补给箱收获'],
   ['synthSuccess', 'Synthesized {count} higher-tier gem(s)!', '成功合成 {count} 颗更高品质宝石！'],
-  ['salvageSuccess', 'Salvaged {count} gear for +{stones} Forge Stones & +{coins} Coins.', '分解 {count} 件低阶装备，获得 {stones} 锻造石与 {coins} 金币。'],
+  ['salvageSuccess', 'Salvaged {count} spare part(s) for +{stones} Forge Stones & +{coins} Coins.', '分解 {count} 件低阶部件，获得 {stones} 锻造石与 {coins} 金币。'],
   ['washSuccess', 'Gem washed into a new affix!', '洗练成功！已刷新为全新词条！'],
-  ['forgeSuccess', 'Equipment ascended to {rarity}!', '装备升品成功！晋升为【{rarity}】！'],
-  ['reinforceSuccess', 'Slot reinforced to +Lv.{lv}!', '部位强化至 +{lv} 级！'],
+  ['forgeSuccess', 'Part ascended to {rarity}!', '部件升品成功！晋升为【{rarity}】！'],
+  ['reinforceSuccess', 'Part reinforced to +Lv.{lv}!', '部件强化至 +{lv} 级！'],
 
   // Skills Tab
   ['skillsTitle', 'Skill Research & Milestones', '技能研发与里程碑'],
@@ -13824,7 +14078,7 @@ const ROWS = [
   ['kills', 'Kills', '击杀'],
   ['time', 'Time', '耗时'],
   ['damage', 'Damage', '伤害'],
-  ['gunnerTitle', 'Wall Gunner', '防线枪手'],
+  ['gunnerTitle', 'Gatling Turret', '加特林重机枪'],
   ['targeting', 'Target', '索敌'],
   ['foremost', 'Closest', '最前'],
   ['priority', 'Specials', '高危'],
@@ -13861,16 +14115,16 @@ const ROWS = [
   ['settlementPending', 'Calculating rewards…', '正在结算奖励…'],
   ['earnedAmount', 'Earned +{amount} Coins.', '获得 +{amount} 金币。'],
   ['freshAbandon', 'Instant retreat grants no loot.', '开局立即撤退无奖励。'],
-  ['defeatNext', 'Upgrade Gear, Gems & Skills to surge past this stage wall!', '前往强化装备、镶嵌宝石或升级技能，轻松突破卡点！'],
-  ['defeatNextEasy', 'Upgrade Gear & Skills in the Armory to grow stronger.', '强化装备与技能即可大幅提升战力！'],
-  ['defeatEquip', 'Equip {name}', '装备 {name}'],
+  ['defeatNext', 'Upgrade Gatling Parts, Gem Page & Skills to surge past this stage wall!', '前往强化机枪部件、装配宝石页或升级技能，轻松突破卡点！'],
+  ['defeatNextEasy', 'Upgrade Gatling Parts & Skills to grow stronger.', '强化机枪部件与技能即可大幅提升战力！'],
+  ['defeatEquip', 'Install {name}', '装配 {name}'],
   ['defeatBuy', 'Buy {name} ({cost})', '购买 {name} ({cost})'],
   ['defeatShort', 'Need {short} more for {name}', '距 {name} 还差 {short}'],
   ['rewardsTitle', 'Battle Loot', '战斗收获'],
-  ['lootDropsTitle', 'Gear & Gem Drops', '掉落装备与宝石'],
+  ['lootDropsTitle', 'Part & Gem Drops', '掉落部件与宝石'],
   ['damageBreakdown', 'Damage Breakdown', '伤害统计'],
   ['totalDamage', 'Total {val}', '总计 {val}'],
-  ['goUpgradeBtn', 'Upgrade Gear & Skills', '前往强化装备与技能'],
+  ['goUpgradeBtn', 'Upgrade Parts & Skills', '前往强化部件与技能'],
   ['endlessEnter', 'Continue Endless', '继续无尽挑战'],
 
   // Codex & Settings
@@ -13889,19 +14143,19 @@ const ROWS = [
   ['soundOff', 'Sound Off', '音效关'],
   ['reducedMotion', 'Reduced Motion', '减少动效'],
   ['saveData', 'Save Backup (Export / Import)', '存档备份（导出 / 导入）'],
-  ['saveHelp', 'Export a JSON backup of your 200-stage campaign, gear, gems, and skills, or paste one to restore.', '导出包含 200 关进度、装备、宝石与技能的完整 JSON 存档，或粘贴恢复。'],
+  ['saveHelp', 'Export a JSON backup of your 200-stage campaign, parts, gems, and skills, or paste one to restore.', '导出包含 200 关进度、重机枪部件、宝石与技能的完整 JSON 存档，或粘贴恢复。'],
   ['exportSave', 'Export Save', '导出存档'],
   ['copySave', 'Copy', '复制存档'],
   ['importSave', 'Import Save', '导入恢复'],
   ['pasteHere', 'Paste exported save JSON here…', '在此粘贴导出的存档 JSON…'],
   ['exportHint', 'Save exported below — tap Copy to keep a backup.', '存档已生成，点击「复制存档」保存。'],
   ['copyUnavailable', 'Clipboard unavailable; copy manually from the box.', '剪贴板不可用，请手动全选复制。'],
-  ['howtoLead', 'Master 《向僵尸开炮》 combat & growth in 5 rules:', '5 步玩转《向僵尸开炮》防线构筑与养成：'],
-  ['helpOverview', 'Hold & drag on the battlefield to manually aim your gun at ranged zombies, healers, or bosses!', '战斗中按住屏幕拖动即可「手动控枪」，优先点杀远程篮球/网球僵尸与医疗僵尸保三星！'],
+  ['howtoLead', 'Master Fencefall combat & progression in 5 rules:', '5 步玩转末日防线构筑与养成：'],
+  ['helpOverview', 'Hold & drag on the battlefield to aim the Gatling turret at ranged zombies, healers, or bosses!', '战斗中按住战场拖动即可手动控制加特林重机枪，优先点杀远程与医疗僵尸保三星！'],
   ['helpDraft', 'Stack Gun mods (Burst, Volley, Split, Explosive) + 4 Active Skills to trigger Tier-3 Evolutions & Combos.', '局内叠加枪械连发/齐射/分裂/爆炸，搭配 4 个自动技能解锁金色三阶进阶与连携！'],
   ['helpRange', 'Defeat Wave 5/10/15 Elites for 1/3/5-draw Supply Crate Roulettes.', '击杀第 5/10/15 波精英掉落转盘补给箱，抽取 1 连/3 连/5 连大满贯局内强化！'],
   ['helpFence', 'Check Stage Intel before deploying: Flying mobs ignore Ground skills; swap elements against Immune bosses!', '战前必看「关卡情报」：空中怪免地，抗性/免疫首领需切换对应弱点元素！'],
-  ['helpPlacement', 'Reinforce 6 Gear Slots, 5-to-1 Synthesize & Wash Gems, upgrade Skills (+2% Crit DMG/lv) & Bastion Lv.1–120.', '局外强化六部位装备、宝石 5 合 1 与洗练、技能升级（每级+2%暴伤）及城墙技能！'],
+  ['helpPlacement', 'Upgrade 6 Gatling Parts for distinct specialties, socket 30-slot Gem Pages (Marks/Seals/Glyphs/Quints), upgrade Skills (+2% Crit DMG/lv) & Bastion Lv.1–120.', '局外强化加特林六大部件获得专属属性、在 30 槽独立宝石页镶嵌/合成/洗练宝石、升级技能（每级+2%暴伤）与防线城墙！'],
 
   // Rookie Ops & Milestone Bounties
   ['rookieOpsTitle', 'Rookie Ops · Day-1 Bounties', '新人行动 · 开荒赏金'],
@@ -14043,31 +14297,31 @@ const ROWS = [
   ['already_optimal', 'Best gear & gems are already equipped!', '当前已是最高战力穿戴方案！'],
   ['not_ready', 'Overdrive is still charging — eliminate zombies to fill 100%!', '超载能量尚未充满，继续击杀僵尸充能！'],
   ['already_active', 'Overdrive is already active!', '超载狂热正在生效中！'],
-  ['duplicateAffixInSlot', 'Duplicate affix cannot be socketed on the same gear slot!', '同一装备部位不可镶嵌两条相同词条的宝石！'],
-  ['commanderLevelCap', 'Slot level cannot exceed Commander Level. Gain EXP in stages!', '强化等级不可超过指挥官等级，请先通关升级指挥官！'],
+  ['duplicateAffixInSlot', 'This gem is already socketed on the active page.', '该宝石已在当前页镶嵌。'],
+  ['commanderLevelCap', 'Part reinforce level cannot exceed Commander Level. Gain EXP in stages!', '部件强化等级不可超过指挥官等级，请先通关升级指挥官！'],
   ['insufficientCoins', 'Not enough Coins.', '金币不足。'],
-  ['insufficientBlueprints', 'Not enough Equipment Blueprints.', '装备图纸不足。'],
+  ['insufficientBlueprints', 'Not enough Part Blueprints.', '部件图纸不足。'],
   ['insufficientManuals', 'Not enough Skill Manuals.', '技能手册不足。'],
-  ['insufficientForgingStones', 'Not enough Forge Stones. Salvage spare gear!', '锻造石不足，请先分解多余装备！'],
+  ['insufficientForgingStones', 'Not enough Forge Stones. Salvage spare parts!', '锻造石不足，请先分解多余部件！'],
   ['insufficientWashSolvent', 'Not enough Wash Solvent.', '洗练试剂不足。'],
   ['insufficientWallMats', 'Not enough Wall Materials.', '城墙材料不足。'],
   ['insufficientKeys', 'Not enough Supply Keys.', '宝箱钥匙不足。'],
   ['insufficientDiamonds', 'Not enough Diamonds.', '钻石不足。'],
   ['insufficientCurrency', 'Not enough Keys or Diamonds.', '钥匙或钻石不足。'],
-  ['insufficientGems', 'Need 5 unlocked, unequipped gems of the same slot & rarity to synthesize.', '需至少 5 颗同部位、同品质、未锁定且未镶嵌的宝石才可合成。'],
+  ['insufficientGems', 'Need 5 unlocked, unequipped gems of the same category & rarity to synthesize.', '需至少 5 颗同分类、同品质、未锁定且未镶嵌的宝石才可合成。'],
   ['rarityTooLow', 'Only Epic (Purple) or higher gems can be washed.', '仅史诗（紫）及以上品质宝石支持洗练。'],
-  ['noAlternativeAffix', 'No alternative affix available for this slot.', '该部位暂无其他可洗练词条。'],
+  ['noAlternativeAffix', 'No alternative affix available for this category.', '该分类暂无其他可洗练词条。'],
   ['noClearedStage', 'Clear Stage 1 first to unlock Quick Sweep!', '请先通关第 1 关解锁快速巡逻！'],
   ['noSweepsLeft', 'Daily Quick Sweeps exhausted (resets tomorrow).', '今日快速巡逻次数已用完，明日重置。'],
   ['nothingToClaim', 'Patrol is still gathering loot — check back soon!', '巡逻车正在收集战利品，稍后再来领取！'],
   ['alreadyClaimed', 'Reward already claimed.', '该奖励已领取过。'],
   ['insufficientStars', 'Earn more stars in this chapter to unlock this chest.', '本章节累计星数不足，继续三星通关吧！'],
   ['milestoneNotReached', 'Clear the required stage to unlock this milestone.', '尚未通关目标关卡，无法领取。'],
-  ['itemLocked', 'Unlock this item first before salvaging.', '该装备已锁定，请先解锁再分解。'],
-  ['itemEquipped', 'Cannot salvage currently equipped gear.', '已穿戴的装备无法分解。'],
+  ['itemLocked', 'Unlock this part first before salvaging.', '该部件已锁定，请先解锁再分解。'],
+  ['itemEquipped', 'Cannot salvage currently installed part.', '已装配的部件无法分解。'],
   ['maxRarity', 'Already at Supreme (max) rarity!', '已达到最高至尊品质！'],
   ['maxLevel', 'Already at maximum level!', '已达到满级！'],
-  ['slotMismatch', 'Gem belongs to a different gear slot.', '该宝石属于其他装备部位。'],
+  ['slotMismatch', 'Gem belongs to a different gem category.', '该宝石属于其他宝石分类槽位。'],
   ['noRerolls', 'No rerolls remaining this run.', '本局刷新次数已用完。'],
   ['noSave', 'No active battle to resume.', '当前没有可继续的战斗。'],
   ['invalidSave', 'Invalid save format. Check your JSON backup.', '存档格式无效，请检查粘贴内容。'],
@@ -14088,7 +14342,7 @@ const ROWS = [
   ['vipUnlimited', 'VIP · Unlimited Diamonds', 'VIP · 无限钻石'],
   ['switchAccount', 'Switch / Sync', '切换 / 同步'],
   ['collapseAccount', 'Hide', '收起'],
-  ['loginCodePlaceholder', 'Enter code (or paste sync link)', '输入登录 Code（或粘贴同步链接）'],
+  ['loginCodePlaceholder', 'Code or sync link', '账号 Code 或同步链接'],
   ['loginBtn', 'Login', '登录'],
   ['logoutGuest', 'Guest', '切回游客'],
   ['copySyncLink', 'Copy Cross-Device Sync Link', '复制多端同步链接'],
@@ -14138,9 +14392,9 @@ const ROWS = [
   ['gistTab', 'GitHub Gist', 'GitHub Gist'],
   ['cfTitle', 'Cloudflare Workers + KV Auto-Sync', 'Cloudflare Workers + KV 自动云同步'],
   ['cfHint', 'Sign in once with Account + PIN (auto-registers on first use) to auto-sync across phone & PC.', '只需输入账号名 + 4位以上 PIN 码（首次自动注册），手机与电脑即刻全自动云同步！'],
-  ['cfEndpointPlaceholder', 'Worker URL (e.g. https://fencefall-sync.xxx.workers.dev)', 'Worker 地址（如 https://fencefall-sync.xxx.workers.dev）'],
-  ['cfCodePlaceholder', 'Account Code (e.g. CHUQONU)', '同步账号名（如 CHUQONU）'],
-  ['cfPinPlaceholder', 'PIN / Password (4-32 chars)', 'PIN 码 / 密码（4-32位）'],
+  ['cfEndpointPlaceholder', 'Worker HTTPS URL', 'Worker HTTPS 地址'],
+  ['cfCodePlaceholder', 'Account Code', '同步账号名'],
+  ['cfPinPlaceholder', 'PIN (4–32 chars)', 'PIN 码（4–32位）'],
   ['cfConnectBtn', 'Sign In & Sync', '登录并开启云同步'],
   ['cfConnectedAs', 'CF Cloud · {user}', 'CF 云同步 · {user}'],
   ['cfConnectedMsg', 'Cloudflare Cloud Sync connected & uploaded!', 'Cloudflare 云同步已连接并上传存档！'],
@@ -14268,7 +14522,14 @@ function catalogLookup(lang, key) {
     }
   }
   if (ns === 'slot' && GEAR_SLOT_INFO[id]) {
+    if (field === 'role') return localize(GEAR_SLOT_INFO[id].role, lang);
+    if (field === 'specialty') return localize(GEAR_SLOT_INFO[id].specialtyLabel, lang);
     return localize(GEAR_SLOT_INFO[id].name, lang);
+  }
+  if (ns === 'bucket' && GEM_BUCKET_INFO[id]) {
+    if (field === 'short') return localize(GEM_BUCKET_INFO[id].shortName, lang);
+    if (field === 'role') return localize(GEM_BUCKET_INFO[id].role, lang);
+    return localize(GEM_BUCKET_INFO[id].name, lang);
   }
   if (ns === 'rarity' && RARITY_INFO[id]) {
     return localize(field === 'gearName' ? RARITY_INFO[id].gearName : RARITY_INFO[id].name, lang);
@@ -15648,6 +15909,7 @@ function getBiomeLighting(chapterOrBiomeOrState = 1, isBoss = false) {
 __ff_factories["src/render/defenders.js"] = function(__ff_exports, __ff_load) {
 "use strict";
 __ff_exports["heroMuzzleOffset"] = heroMuzzleOffset;
+__ff_exports["computeGatlingVisualParams"] = computeGatlingVisualParams;
 __ff_exports["defenderSize"] = defenderSize;
 __ff_exports["drawManualAim"] = drawManualAim;
 __ff_exports["drawDefender"] = drawDefender;
@@ -15661,43 +15923,38 @@ const rgba = __ff_m1["rgba"];
 const lerpColor = __ff_m1["lerpColor"];
 const getGlowSprite = __ff_m2["getGlowSprite"];
 /**
- * Fencefall — v2 Photorealistic Pseudo-3D Elevated-Rampart Cyberpunk 2077 × GTA 6
- * Special-Ops Mercenary Hero, Optical Laser Designator & Militech/Arasaka Sentry Turrets.
+ * Fencefall — Industrial-Military Elevated-Rampart Rotary Gatling Heavy Machine Gun Turret,
+ * Optical Laser Designator & Automated Rampart Sentry Turrets.
  *
  * Coordinate & Contract Convention (synced with `camera3d.js`, `renderer.js`, `textures.js`):
- * - Hero stands on the compressed elevated fortress command deck (`deckHeroY = 604`,
- *   `anchorX = 180`, `anchorY = deckHeroY + HERO_ANCHOR_Y_OFFSET = 598`, `scale = 1.12`).
- * - Boots plant firmly at `sy ≈ 596..604` (cleanly above the bottom Wall HP Bar at `y = 626`),
- *   while upper torso, shoulders (`sy ≈ 544.5`), helmet crown (`sy ≈ 530`), and rifle barrel
- *   (`sy ≈ 506..518`) rise naturally ABOVE `parapetTopY = 546` and overlap the lower zombie
- *   road edge (`fenceBaseY = 530`) for authentic 3D foreground-over-midground parallax!
- * - Weapon pivot & barrel muzzle tip contract in Hero local unscaled space:
+ * - Heavy Rotary Gatling Turret mounts on the compressed elevated fortress command deck
+ *   (`deckHeroY = 604`, `anchorX = 180`, `anchorY = deckHeroY + HERO_ANCHOR_Y_OFFSET = 598`, `scale = 1.12`).
+ * - Hydraulic stabilizer outriggers bolt cleanly at `sy ≈ 596..604` (above the bottom Wall HP Bar at `y = 626`),
+ *   while armored gunshield, electro-optic sight pod, and rotating multi-barrel Gatling cluster
+ *   (`sy ≈ 506..518`) rise naturally ABOVE `parapetTopY = 546` and overlap the lower zombie road edge!
+ * - Physical scaling:
+ *     - Volley (`齐射`) increases barrel count (`4 -> 6 -> 8 -> 10 -> 12`), barrel cluster thickness (`clusterRadius`),
+ *       and individual barrel gauge (`barrelGauge`) + breech/gunshield housing width.
+ *     - Burst (`连射`) + Fire Rate / Attack Speed (`攻速` / Rapid / CDR / Overdrive) increase
+ *       rotational barrel spin velocity (`targetSpinRate` rad/s) with flywheel spin-up/coast-down inertia.
+ * - Weapon pivot & barrel muzzle tip contract in local unscaled space:
  *     `heroMuzzleOffset(aimAngle, recoil, reloadProg)`
- *   matching `renderer.js` `muzzleSx / muzzleSy` to the exact pixel at every aim angle & recoil.
- * - `drawManualAim` renders a collimated 3D descending optical laser designator with atmospheric
- *   dust scatter, distance attenuation, wet-asphalt reflection streaks (`drawWetStreak`), and a
- *   foreshortened 3D holographic lock-on reticle on the street plane.
- * - All 6 automated rampart turrets (`bolt`, `fire`, `frost`, `lightning`, `poison`, `support`)
- *   render as Militech/Arasaka-grade open-frame hydraulic tripod automated sentry mounts with
- *   metallic bevels, optical sensors, recoil, cooling fins & cached optical bloom.
- *
- * Preserves `defenderSize`, `drawDefender`, `drawManualAim` exports, `!isRichCtx` fallback,
- * and mock-context guards (`drawImage`, `setLineDash`, `fillText`).
+ *   matching `renderer.js` & `actors3d.js` to the exact pixel at every aim angle & recoil.
  */
 
 
 
 
-const HERO_W = 50;
-const HERO_H = 54;
-const GUN_PIVOT_Y = -46;
-const MUZZLE_BASE_REACH = 36;
+const HERO_W = 52;
+const HERO_H = 56;
+const GUN_PIVOT_Y = -44;
+const MUZZLE_BASE_REACH = 38;
 const MUZZLE_RECOIL_SHIFT = 3.2;
 
 /**
  * Canonical vertical anchor offset relative to `CAMERA_3D.deckHeroY` (604):
- * places Hero's boots right on `sy ≈ 596..604`, helmet crown at `sy ≈ 530`
- * overlapping `parapetTopY` (546) & lower road (`fenceBaseY` = 530), and
+ * plants the hydraulic stabilizer tripod on `sy ≈ 596..604`, elevates the rotary breech &
+ * multi-barrel cluster above `parapetTopY` (546) & lower road (`fenceBaseY` = 530), and
  * leaves clean clearance above the bottom Wall HP Bar at `y = 626`.
  */
 const HERO_ANCHOR_Y_OFFSET = -6;
@@ -15705,27 +15962,87 @@ __ff_exports["HERO_ANCHOR_Y_OFFSET"] = HERO_ANCHOR_Y_OFFSET;
 
 
 /**
- * Single-source-of-truth Hero barrel muzzle coordinates in Hero local unscaled space.
- * Places the muzzle cleanly ABOVE the parapet lip (`sy ≈ 506` straight up) and beside
- * the helmet so muzzle flash & tracers sync pixel-for-pixel with `renderer.js` at all
- * aim angles, recoil values, and reload frames.
+ * Single-source-of-truth Gatling turret barrel muzzle coordinates in local unscaled space.
+ * Centered on the turret swivel cradle (`pivotX = 0`) so rotary barrels, tracers, laser sight,
+ * and muzzle flash align pixel-for-pixel across Canvas2D & WebGL2 at every aim angle & recoil.
  */
 function heroMuzzleOffset(aimAngle = -Math.PI / 2, recoil = 0, reloadProg = 0) {
   const ang = Number.isFinite(aimAngle) ? aimAngle : -Math.PI / 2;
   const rec = clamp(Number.isFinite(recoil) ? recoil : 0, 0, 1);
   const cos = Math.cos(ang);
   const sin = Math.sin(ang);
-  const leftT = clamp(-cos, 0, 1);
-  const leftS = leftT * leftT * (3 - 2 * leftT);
-  const pivotX = 7.0 * (1 - 1.75 * leftS);
+  const pivotX = 0;
   const reach = MUZZLE_BASE_REACH - rec * MUZZLE_RECOIL_SHIFT;
   const rProg = Number.isFinite(reloadProg) && reloadProg > 0 && reloadProg < 1 ? reloadProg : 0;
   const reloadDip = rProg > 0 ? Math.sin(rProg * Math.PI) : 0;
   return {
     pivotX,
     pivotY: GUN_PIVOT_Y,
-    x: pivotX + cos * reach - reloadDip * 3.5,
-    y: GUN_PIVOT_Y + sin * reach + reloadDip * 5.2,
+    x: pivotX + cos * reach,
+    y: GUN_PIVOT_Y + sin * reach + reloadDip * 3.2,
+  };
+}
+
+/**
+ * Computes physically coherent Gatling turret geometry & rotational kinematics:
+ * - Volley (`齐射`) scales barrel count (4..12), cluster thickness (`clusterRadius`), barrel gauge & housing width.
+ * - Burst (`连射`) + Fire Rate (`攻速`: rapid fire, CDR, Overdrive) scale rotational spin speed (`targetSpinRate` rad/s).
+ */
+function computeGatlingVisualParams(opts = {}) {
+  const gun = opts?.gun && typeof opts.gun === 'object' ? opts.gun : null;
+  const mods = gun?.mods && typeof gun.mods === 'object' ? gun.mods : {};
+  const upg = opts?.upgrades && typeof opts.upgrades === 'object' ? opts.upgrades : {};
+  const metaStats = opts?.metaStats && typeof opts.metaStats === 'object' ? opts.metaStats : null;
+  const overdriveActive = Boolean(opts?.overdriveActive || opts?.overdrive);
+
+  const rawVolley = Number.isFinite(opts?.volleyCount)
+    ? opts.volleyCount
+    : (1
+      + Math.max(Number(mods.volley) || 0, Number(upg.gun_volley) || 0, Number(upg.volley) || 0)
+      + Math.max(0, Math.floor(Number(metaStats?.gunVolleyBonus) || 0)));
+  const volleyCount = clamp(Math.floor(rawVolley || 1), 1, 6);
+
+  const rawBurst = Number.isFinite(opts?.burstCount)
+    ? opts.burstCount
+    : (1 + Math.max(Number(mods.burst) || 0, Number(upg.gun_burst) || 0));
+  const burstCount = clamp(Math.floor(rawBurst || 1), 1, 6);
+
+  let fireInterval = Number.isFinite(opts?.fireInterval) && opts.fireInterval > 0
+    ? opts.fireInterval
+    : null;
+  if (fireInterval == null) {
+    const rapidLv = Math.max(Number(mods.rapid) || 0, Number(upg.gun_rapid) || 0);
+    const cdr = clamp(Number(metaStats?.cdr) || 0, 0, 0.70);
+    const baseInt = 0.36 / (1 + 0.25 * rapidLv);
+    fireInterval = clamp(baseInt * (1 - cdr * 0.45) * (overdriveActive ? 0.78 : 1), 0.05, 1.2);
+  } else {
+    fireInterval = clamp(fireInterval, 0.04, 1.5);
+  }
+
+  // Volley (`齐射`) -> thicker multi-barrel cluster & heavier breech/shield housing
+  const tier = volleyCount - 1; // 0..5
+  const barrelCount = 4 + tier * 2; // 4, 6, 8, 10, 12, 14 barrels
+  const clusterRadius = Number((2.75 + tier * 1.15).toFixed(3));
+  const barrelGauge = Number((1.30 + tier * 0.16).toFixed(3));
+  const housingHalf = Number((5.6 + tier * 0.92).toFixed(3));
+  const brakeRadius = Number((clusterRadius + barrelGauge * 0.65).toFixed(3));
+
+  // Burst (`连射`) + Attack Speed (`1 / fireInterval`) + Overdrive -> rotational spin velocity (rad/s)
+  const fireRate = 1 / fireInterval;
+  const burstFactor = 1 + Math.max(0, burstCount - 1) * 0.68;
+  const overdriveFactor = overdriveActive ? 1.45 : 1.0;
+  const targetSpinRate = Number(clamp(fireRate * burstFactor * overdriveFactor * 2.55, 2.2, 62).toFixed(3));
+
+  return {
+    volleyCount,
+    burstCount,
+    fireInterval: Number(fireInterval.toFixed(4)),
+    barrelCount,
+    clusterRadius,
+    barrelGauge,
+    housingHalf,
+    brakeRadius,
+    targetSpinRate,
   };
 }
 
@@ -16029,20 +16346,21 @@ function defenderSize(unit) {
 // =========================================================================
 // 1. REFINED DIEGETIC HOLOGRAPHIC DECK HUD & WET-STEEL REFLECTIONS
 // =========================================================================
-function drawStaticDeckBase(ctx, lighting, stance) {
+function drawStaticDeckBase(ctx, lighting) {
   const rx = 26.2;
   const ry = 10.6;
   const cy = 0.2;
 
-  // Grounded inverted dark boot reflection smear on rain-slicked steel pad
-  const smearGrad = ctx.createLinearGradient(0, -2, 0, 13);
-  smearGrad.addColorStop(0, 'rgba(3, 6, 12, 0.46)');
+  // Grounded hydraulic tripod stabilizer pad reflections on rain-slicked deck steel
+  const smearGrad = ctx.createLinearGradient(0, -4, 0, 12);
+  smearGrad.addColorStop(0, 'rgba(3, 6, 12, 0.50)');
   smearGrad.addColorStop(0.55, rgba(lighting.rimColor, 0.08));
   smearGrad.addColorStop(1, 'rgba(3, 6, 12, 0)');
   ctx.fillStyle = smearGrad;
   ctx.beginPath();
-  ctx.ellipse(stance.leftFootX + 0.4, stance.leftFootY + 4.4, 4.6, 4.6, 0, 0, Math.PI * 2);
-  ctx.ellipse(stance.rightFootX - 0.4, stance.rightFootY + 4.0, 5.0, 4.4, 0, 0, Math.PI * 2);
+  ctx.ellipse(-15.5, 2.2, 5.2, 3.0, 0, 0, Math.PI * 2);
+  ctx.ellipse(15.5, 2.2, 5.2, 3.0, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 5.8, 6.2, 3.2, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // Ultra-sleek holographic outer perimeter dial (razor hairline + 24 degree ticks)
@@ -16067,14 +16385,14 @@ function drawStaticDeckBase(ctx, lighting, stance) {
   }
   ctx.stroke();
 
-  // Grounded contact ambient occlusion shadow beneath Hero's wide combat stance
-  const aoGrad = ctx.createRadialGradient(-3.0, 0.8, 2, -3.0, 0.8, 19.2);
-  aoGrad.addColorStop(0, 'rgba(2, 4, 9, 0.84)');
-  aoGrad.addColorStop(0.58, 'rgba(2, 4, 9, 0.44)');
+  // Grounded contact ambient occlusion shadow beneath heavy turret tripod mount
+  const aoGrad = ctx.createRadialGradient(0, 0.6, 2, 0, 0.6, 21.5);
+  aoGrad.addColorStop(0, 'rgba(2, 4, 9, 0.88)');
+  aoGrad.addColorStop(0.58, 'rgba(2, 4, 9, 0.46)');
   aoGrad.addColorStop(1, 'rgba(2, 4, 9, 0)');
   ctx.fillStyle = aoGrad;
   ctx.beginPath();
-  ctx.ellipse(-3.0, 0.8, 19.2, 7.4, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0.6, 21.5, 8.2, 0, 0, Math.PI * 2);
   ctx.fill();
 }
 
@@ -16239,1072 +16557,533 @@ function drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels,
 }
 
 // =========================================================================
-// 2. REALISTIC ANATOMICAL HERO PARTS (CYBERPUNK 2077 SPECIAL-OPS MERCENARY)
+// 2. INDUSTRIAL-MILITARY ROTARY GATLING HEAVY MACHINE GUN TURRET
+//    6 Mechanical Parts: Hydraulic Stabilizer, Belt Ammo Drum, Armored Gunshield,
+//    Rotary Drive Motor, Rotating Multi-Barrel Cluster, Fire-Control Optics.
+//    - Volley (齐射) physically widens barrel count, cluster radius & breech bulk.
+//    - Burst (连射) + Attack Speed (攻速) physically accelerate barrel spin RPM.
 // =========================================================================
-function renderTacticalLegsGeometry(ctx, stance, lighting, style, eliteTrim) {
-  const {
-    hipX, hipY,
-    leftKneeX, leftKneeY, leftFootX, leftFootY,
-    rightKneeX, rightKneeY, rightFootX, rightFootY,
-  } = stance;
+function renderStaticGatlingPedestal(ctx, lighting, style, eliteTrim) {
+  const steelHi = lerpColor("#8aa4bc", lighting.keyLight, 0.22);
+  const steelMid = lerpColor("#364656", lighting.rimColor, 0.10);
+  const steelDark = "#121922";
+  const trimCol = eliteTrim ? "#f5c24a" : style.accent;
 
-  const steelHi = lerpColor('#829cb4', lighting.keyLight, 0.18);
-  const steelMid = lerpColor('#2d3e50', lighting.rimColor, 0.10);
-  const kevlarTop = lerpColor('#2c384a', lighting.rimColor, 0.10);
-
-  // Subtle dark pelvic seat / Kevlar under-suit bridge joining hips naturally
-  ctx.fillStyle = '#121822';
-  tracePoly(ctx, [
-    [hipX - 6.2, hipY - 2.4],
-    [hipX + 6.4, hipY - 2.2],
-    [hipX + 5.8, hipY + 3.2],
-    [hipX, hipY + 4.4],
-    [hipX - 5.8, hipY + 3.0],
-  ]);
-  ctx.fill();
-
+  // 1. Splayed 3-point Hydraulic Stabilizer Outrigger Legs (boots / 液压稳座)
   const legs = [
-    {
-      hx: hipX - 3.6, hy: hipY,
-      kx: leftKneeX, ky: leftKneeY,
-      fx: leftFootX, fy: leftFootY,
-      side: -1,
-    },
-    {
-      hx: hipX + 3.8, hy: hipY + 0.5,
-      kx: rightKneeX, ky: rightKneeY,
-      fx: rightFootX, fy: rightFootY,
-      side: 1,
-    },
+    { bx: -5.5, by: -12.5, fx: -16.8, fy: 1.4, side: -1 },
+    { bx: 5.5, by: -12.5, fx: 16.8, fy: 1.4, side: 1 },
+    { bx: 0, by: -10.0, fx: 0, fy: 4.8, side: 0 },
   ];
 
   for (let i = 0; i < legs.length; i += 1) {
     const leg = legs[i];
-    const dir = leg.side;
-    ctx.save();
-
-    // Tight grounded boot contact AO directly under heavy sole
-    ctx.fillStyle = 'rgba(2, 4, 8, 0.90)';
+    // Ground contact AO pad under footplate
+    ctx.fillStyle = "rgba(2, 4, 9, 0.90)";
     ctx.beginPath();
-    ctx.ellipse(leg.fx + dir * 0.5, leg.fy + 0.8, 5.4, 2.0, dir * 0.14, 0, Math.PI * 2);
+    ctx.ellipse(leg.fx, leg.fy + 0.9, leg.side === 0 ? 6.2 : 5.2, 2.1, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 1. Muscular sculpted athletic thigh in dark matte ballistic cargo/Kevlar pants
-    const thighGrad = ctx.createLinearGradient(leg.hx - 4.0, leg.hy, leg.kx + 3.6, leg.ky);
-    thighGrad.addColorStop(0, kevlarTop);
-    thighGrad.addColorStop(0.48, '#192230');
-    thighGrad.addColorStop(1, '#0b0f17');
-    ctx.fillStyle = thighGrad;
-    ctx.beginPath();
-    ctx.moveTo(leg.hx - 3.7, leg.hy - 1.0);
-    ctx.lineTo(leg.hx + 3.7, leg.hy - 0.8);
-    ctx.quadraticCurveTo((leg.hx + leg.kx) * 0.5 + 3.8, (leg.hy + leg.ky) * 0.5, leg.kx + 2.7, leg.ky + 0.8);
-    ctx.lineTo(leg.kx - 2.7, leg.ky + 0.8);
-    ctx.quadraticCurveTo((leg.hx + leg.kx) * 0.5 - 3.8, (leg.hy + leg.ky) * 0.5, leg.hx - 3.7, leg.hy - 1.0);
-    ctx.closePath();
+    // Heavy bolted steel footplate
+    const padGrad = ctx.createLinearGradient(leg.fx - 4.8, leg.fy - 2.2, leg.fx + 4.8, leg.fy + 1.5);
+    padGrad.addColorStop(0, steelHi);
+    padGrad.addColorStop(0.5, steelMid);
+    padGrad.addColorStop(1, "#0b1017");
+    ctx.fillStyle = padGrad;
+    chamferRect(ctx, leg.fx - (leg.side === 0 ? 5.2 : 4.4), leg.fy - 2.1, leg.side === 0 ? 10.4 : 8.8, 3.0, 1.0);
     ctx.fill();
-
-    const midTx = (leg.hx + leg.kx) * 0.5;
-    const midTy = (leg.hy + leg.ky) * 0.5;
-    ctx.strokeStyle = 'rgba(5, 8, 14, 0.58)';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.moveTo(leg.hx + dir * 0.6, leg.hy + 1.5);
-    ctx.lineTo(leg.kx + dir * 0.3, leg.ky - 1.2);
+    ctx.strokeStyle = rgba(lighting.rimColor, 0.35);
+    ctx.lineWidth = 0.6;
     ctx.stroke();
 
-    // Tactical drop-leg harness: right thigh combat sidearm holster, left thigh dual mag pouches
-    ctx.strokeStyle = '#090d14';
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.moveTo(midTx - 3.2, midTy - 1.6);
-    ctx.lineTo(midTx + 3.2, midTy - 1.1);
-    ctx.moveTo(midTx - 3.0, midTy + 1.6);
-    ctx.lineTo(midTx + 3.0, midTy + 2.0);
-    ctx.stroke();
+    // Anchor bolts
+    ctx.fillStyle = "#b8cde0";
+    ctx.fillRect(leg.fx - 3.2, leg.fy - 1.1, 1.1, 1.1);
+    ctx.fillRect(leg.fx + 2.1, leg.fy - 1.1, 1.1, 1.1);
 
-    if (dir > 0) {
-      const holGrad = ctx.createLinearGradient(midTx + 1.4, midTy - 3.0, midTx + 4.8, midTy + 3.4);
-      holGrad.addColorStop(0, '#44576c');
-      holGrad.addColorStop(0.5, '#202b38');
-      holGrad.addColorStop(1, '#0e141d');
-      ctx.fillStyle = holGrad;
+    // Armored hydraulic strut arm connecting footplate to central swivel pedestal
+    const strutGrad = ctx.createLinearGradient(leg.bx, leg.by, leg.fx, leg.fy);
+    strutGrad.addColorStop(0, steelHi);
+    strutGrad.addColorStop(0.45, steelMid);
+    strutGrad.addColorStop(1, steelDark);
+    ctx.fillStyle = strutGrad;
+    if (leg.side === 0) {
       tracePoly(ctx, [
-        [midTx + 1.4, midTy - 3.0],
-        [midTx + 4.8, midTy - 2.3],
-        [midTx + 4.0, midTy + 3.8],
-        [midTx + 1.2, midTy + 3.0],
+        [-4.2, leg.by],
+        [4.2, leg.by],
+        [3.4, leg.fy - 1.4],
+        [-3.4, leg.fy - 1.4],
       ]);
       ctx.fill();
-      ctx.fillStyle = '#7c94aa';
-      ctx.fillRect(midTx + 2.1, midTy - 2.6, 2.0, 1.2);
-      ctx.strokeStyle = rgba(lighting.keyLight, 0.45);
-      ctx.lineWidth = 0.65;
-      ctx.beginPath();
-      ctx.moveTo(midTx + 4.6, midTy - 2.1);
-      ctx.lineTo(midTx + 3.9, midTy + 3.4);
-      ctx.stroke();
+      // Chrome hydraulic recoil piston rod
+      ctx.fillStyle = "#c8d9e8";
+      ctx.fillRect(-1.05, leg.by + 1.2, 2.1, leg.fy - leg.by - 3.2);
+      ctx.fillStyle = "#1d2633";
+      ctx.fillRect(-2.1, leg.by + 1.4, 4.2, 5.4);
+      ctx.fillStyle = trimCol;
+      ctx.fillRect(-1.5, leg.by + 3.2, 3.0, 1.0);
     } else {
-      ctx.fillStyle = '#24303e';
-      rRect(ctx, midTx - 4.4, midTy - 2.4, 2.9, 4.8, 0.7);
+      const s = leg.side;
+      tracePoly(ctx, [
+        [leg.bx - s * 1.4, leg.by - 2.0],
+        [leg.bx + s * 2.6, leg.by + 1.0],
+        [leg.fx + s * 2.4, leg.fy - 1.6],
+        [leg.fx - s * 2.4, leg.fy - 1.6],
+      ]);
       ctx.fill();
-      ctx.fillStyle = rgba(style.accent, 0.72);
-      ctx.fillRect(midTx - 3.8, midTy - 1.7, 1.6, 0.85);
-    }
-
-    // 2. Sculpted muscular calf & tapered composite-titanium combat greave + heavy tactical boot
-    const calfX = leg.kx * 0.56 + leg.fx * 0.44 + dir * 0.7;
-    const calfY = leg.ky * 0.56 + leg.fy * 0.44;
-    const greaveGrad = ctx.createLinearGradient(leg.kx - 3.5, leg.ky, leg.fx + 4.2, leg.fy);
-    greaveGrad.addColorStop(0, steelHi);
-    greaveGrad.addColorStop(0.36, steelMid);
-    greaveGrad.addColorStop(0.76, '#151f2b');
-    greaveGrad.addColorStop(1, '#080c13');
-    ctx.fillStyle = greaveGrad;
-    ctx.beginPath();
-    ctx.moveTo(leg.kx - 2.6, leg.ky + 0.6);
-    ctx.lineTo(leg.kx + 2.6, leg.ky + 0.6);
-    ctx.quadraticCurveTo(calfX + 3.1, calfY, leg.fx + 2.6, leg.fy - 3.6);
-    ctx.lineTo(leg.fx + (dir > 0 ? 4.8 : 3.0), leg.fy - 0.6);
-    ctx.lineTo(leg.fx + (dir > 0 ? 4.6 : 2.8), leg.fy + 0.6);
-    ctx.lineTo(leg.fx - (dir < 0 ? 4.6 : 3.0), leg.fy + 0.6);
-    ctx.lineTo(leg.fx - (dir < 0 ? 4.4 : 2.8), leg.fy - 1.0);
-    ctx.lineTo(leg.fx - 2.5, leg.fy - 3.8);
-    ctx.quadraticCurveTo(calfX - 3.1, calfY, leg.kx - 2.6, leg.ky + 0.6);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = '#0c1118';
-    tracePoly(ctx, [
-      [leg.kx - 1.0, leg.ky + 2.4],
-      [leg.kx + 1.0, leg.ky + 2.4],
-      [leg.fx + 1.15, leg.fy - 3.5],
-      [leg.fx - 1.15, leg.fy - 3.5],
-    ]);
-    ctx.fill();
-    ctx.strokeStyle = rgba(lighting.keyLight, 0.42);
-    ctx.lineWidth = 0.75;
-    ctx.beginPath();
-    ctx.moveTo(leg.kx, leg.ky + 2.5);
-    ctx.lineTo(leg.fx, leg.fy - 3.6);
-    ctx.stroke();
-
-    ctx.fillStyle = '#090e15';
-    ctx.beginPath();
-    ctx.ellipse(leg.kx, leg.ky + 0.3, 3.0, 2.0, 0, 0, Math.PI * 2);
-    ctx.fill();
-    const kneeGrad = ctx.createLinearGradient(leg.kx - 2.6, leg.ky - 1.8, leg.kx + 2.6, leg.ky + 2.0);
-    kneeGrad.addColorStop(0, eliteTrim ? '#edd078' : lerpColor('#88a4be', lighting.keyLight, 0.2));
-    kneeGrad.addColorStop(0.52, eliteTrim ? '#8f6b28' : '#324456');
-    kneeGrad.addColorStop(1, '#111822');
-    ctx.fillStyle = kneeGrad;
-    tracePoly(ctx, [
-      [leg.kx - 2.5, leg.ky - 1.6],
-      [leg.kx + 2.5, leg.ky - 1.6],
-      [leg.kx + 2.0, leg.ky + 1.7],
-      [leg.kx, leg.ky + 2.4],
-      [leg.kx - 2.0, leg.ky + 1.7],
-    ]);
-    ctx.fill();
-
-    ctx.fillStyle = '#070b11';
-    rRect(ctx, leg.fx - (dir < 0 ? 4.6 : 3.1), leg.fy - 1.2, 7.7, 2.0, 0.8);
-    ctx.fill();
-    ctx.fillStyle = eliteTrim ? style.accent : lighting.neonPrimary;
-    rRect(ctx, leg.fx - 1.3, leg.fy - 3.2, 2.6, 0.9, 0.35);
-    ctx.fill();
-
-    ctx.strokeStyle = rgba(dir < 0 ? lighting.rimColor : lighting.keyLight, dir < 0 ? 0.64 : 0.38);
-    ctx.lineWidth = 0.85;
-    ctx.beginPath();
-    if (dir < 0) {
-      ctx.moveTo(leg.hx - 3.6, leg.hy);
-      ctx.quadraticCurveTo(midTx - 3.6, midTy, leg.kx - 2.6, leg.ky + 0.4);
-      ctx.lineTo(leg.fx - 2.6, leg.fy - 3.8);
-      ctx.lineTo(leg.fx - 4.4, leg.fy - 0.6);
-    } else {
-      ctx.moveTo(leg.hx + 3.6, leg.hy);
-      ctx.quadraticCurveTo(midTx + 3.6, midTy, leg.kx + 2.6, leg.ky + 0.4);
-      ctx.lineTo(leg.fx + 2.7, leg.fy - 3.8);
-      ctx.lineTo(leg.fx + 4.6, leg.fy - 0.6);
-    }
-    ctx.stroke();
-
-    ctx.restore();
-  }
-}
-
-function drawTacticalLegs(ctx, stance, lighting, style, eliteTrim) {
-  // Quantize hip lateral stance into 2 clean buckets so legs blit from 2× cache at 0.05ms!
-  const hipBucket = stance.hipX > -2.0 ? 1 : 0;
-  const key = `legs|${hipBucket}|${lighting.keyLight}|${lighting.rimColor}|${style.accent}|${eliteTrim ? 1 : 0}`;
-  drawCachedPart(ctx, key, 46, 46, 23, 36, (octx) => {
-    const bakedHipX = hipBucket ? -0.4 : -4.2;
-    const bakedHipY = -29.2;
-    const lfx = -12.6;
-    const lfy = -2.2;
-    const rfx = 6.4;
-    const rfy = 4.2;
-    renderTacticalLegsGeometry(octx, {
-      hipX: bakedHipX,
-      hipY: bakedHipY,
-      leftFootX: lfx,
-      leftFootY: lfy,
-      rightFootX: rfx,
-      rightFootY: rfy,
-      leftKneeX: (bakedHipX - 3.6) * 0.46 + lfx * 0.54 - 0.8,
-      leftKneeY: bakedHipY * 0.48 + lfy * 0.52 - 1.1,
-      rightKneeX: (bakedHipX + 3.8) * 0.46 + rfx * 0.54 + 0.8,
-      rightKneeY: bakedHipY * 0.48 + rfy * 0.52 - 1.0,
-    }, lighting, style, eliteTrim);
-  });
-}
-
-function drawWindsweptCoatTails(ctx, stance, bob, kickX, kickY, time, reduced, style, lighting, eliteTrim) {
-  // High-altitude rooftop crosswind blowing organically LEFTWARD — gradient-free layered cloth!
-  const w1 = reduced ? 0.6 : Math.sin(time * 4.4) * 2.4 + Math.sin(time * 2.0 + 0.6) * 0.9;
-  const w2 = reduced ? -0.2 : Math.cos(time * 6.0 + 1.2) * 1.8 + Math.sin(time * 3.1) * 0.6;
-  const w3 = reduced ? 0.1 : Math.sin(time * 7.6 + 2.1) * 1.2;
-
-  const wx = stance.waistX + kickX * 0.35;
-  const wy = stance.waistY + bob * 0.45 + kickY * 0.3;
-
-  ctx.save();
-  ctx.translate(wx, wy);
-
-  // 1. Deep shadowed crimson/burgundy ballistic silk inner coat lining fluttering behind left edge
-  ctx.fillStyle = eliteTrim ? '#701b32' : '#4a1424';
-  ctx.beginPath();
-  ctx.moveTo(-5.2, 0.4);
-  ctx.bezierCurveTo(-11.5 + w1 * 0.42, 7.2, -16.2 + w1 * 0.92, 15.8, -19.0 + w1 * 1.25, 22.8 + w2 * 0.35);
-  ctx.quadraticCurveTo(-13.8 + w2 * 0.8, 25.0 + w3 * 0.3, -9.6 + w2 * 0.65, 23.6 + w3 * 0.25);
-  ctx.bezierCurveTo(-7.2 + w2 * 0.3, 15.6, -4.4, 8.4, -1.2, 1.0);
-  ctx.closePath();
-  ctx.fill();
-
-  // 2. Main Long Windswept Left Duster Panel (rain-slicked dark charcoal tactical leather)
-  ctx.fillStyle = '#151d2b';
-  ctx.beginPath();
-  ctx.moveTo(-5.8, -0.4);
-  ctx.bezierCurveTo(-10.4 + w1 * 0.35, 7.6, -14.8 + w1 * 0.85, 16.0, -17.4 + w1 * 1.15, 22.4 + w2 * 0.32);
-  ctx.bezierCurveTo(-12.6 + w2 * 0.72, 24.4 + w3 * 0.32, -8.0 + w2 * 0.52, 23.6 + w3 * 0.24, -4.2 + w2 * 0.38, 21.0 + w3 * 0.20);
-  ctx.bezierCurveTo(-2.6 + w2 * 0.18, 13.8, -1.2, 7.2, 0.2, 0.2);
-  ctx.closePath();
-  ctx.fill();
-
-  // Subtle wet cloth sheen panel on upper-left duster face
-  ctx.fillStyle = 'rgba(72, 102, 134, 0.22)';
-  ctx.beginPath();
-  ctx.moveTo(-5.6, 0);
-  ctx.bezierCurveTo(-9.2 + w1 * 0.34, 7.2, -12.6 + w1 * 0.72, 14.4, -14.6 + w2 * 0.8, 20.6);
-  ctx.lineTo(-9.4 + w2 * 0.58, 19.6);
-  ctx.bezierCurveTo(-7.4 + w1 * 0.28, 12.8, -4.4, 6.8, -2.0, 0.4);
-  ctx.closePath();
-  ctx.fill();
-
-  // Organic deep cloth fold valleys & rain-slicked specular ridge highlights
-  ctx.strokeStyle = 'rgba(4, 7, 13, 0.76)';
-  ctx.lineWidth = 1.45;
-  ctx.beginPath();
-  ctx.moveTo(-4.0, 1.0);
-  ctx.bezierCurveTo(-7.2 + w1 * 0.32, 8.6, -10.2 + w1 * 0.65, 15.6, -12.4 + w2 * 0.72, 22.8);
-  ctx.moveTo(-1.5, 1.4);
-  ctx.bezierCurveTo(-3.4 + w2 * 0.25, 8.8, -5.0 + w2 * 0.45, 15.2, -6.4 + w2 * 0.50, 21.4);
-  ctx.stroke();
-
-  ctx.strokeStyle = rgba(lighting.rimColor, 0.34);
-  ctx.lineWidth = 1.0;
-  ctx.beginPath();
-  ctx.moveTo(-4.8, 1.0);
-  ctx.bezierCurveTo(-8.2 + w1 * 0.36, 8.4, -11.4 + w1 * 0.72, 15.4, -13.8 + w2 * 0.78, 22.4);
-  ctx.stroke();
-
-  // 3. Swept-Back Asymmetric Right Split Tail
-  ctx.fillStyle = '#182130';
-  ctx.beginPath();
-  ctx.moveTo(1.2, -0.2);
-  ctx.bezierCurveTo(2.0 + w2 * 0.22, 6.2, 1.0 + w2 * 0.45, 11.8, -0.4 + w2 * 0.55, 16.4 + w3 * 0.20);
-  ctx.quadraticCurveTo(3.4 + w1 * 0.25, 16.8 + w2 * 0.18, 6.0 + w1 * 0.30, 12.6 + w2 * 0.18);
-  ctx.bezierCurveTo(6.4 + w1 * 0.15, 7.6, 6.2, 3.6, 5.4, -0.4);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.strokeStyle = rgba(lighting.keyLight, 0.30);
-  ctx.lineWidth = 0.85;
-  ctx.beginPath();
-  ctx.moveTo(3.6, 0.8);
-  ctx.quadraticCurveTo(4.4 + w1 * 0.18, 7.2, 3.2 + w1 * 0.28, 14.8);
-  ctx.stroke();
-
-  // Crisp neon skyline rim catch tracing the windswept leading edge of the trenchcoat
-  ctx.strokeStyle = rgba(lighting.rimColor, 0.74);
-  ctx.lineWidth = 0.9;
-  ctx.beginPath();
-  ctx.moveTo(-5.8, -0.2);
-  ctx.bezierCurveTo(-10.4 + w1 * 0.35, 7.6, -14.8 + w1 * 0.85, 16.0, -17.4 + w1 * 1.15, 22.4 + w2 * 0.32);
-  ctx.stroke();
-
-  // Subtle metallic/crimson weighted hem piping
-  ctx.strokeStyle = rgba(eliteTrim ? style.accent : '#dc3a5a', 0.72);
-  ctx.lineWidth = 0.8;
-  ctx.beginPath();
-  ctx.moveTo(-16.8 + w1 * 1.1, 21.8 + w2 * 0.3);
-  ctx.bezierCurveTo(-12.4 + w2 * 0.7, 23.6 + w3 * 0.3, -8.0 + w2 * 0.5, 22.9 + w3 * 0.24, -4.6 + w2 * 0.36, 20.5 + w3 * 0.2);
-  ctx.moveTo(0.1 + w2 * 0.52, 15.7 + w3 * 0.18);
-  ctx.quadraticCurveTo(3.2 + w1 * 0.24, 16.0 + w2 * 0.16, 5.6 + w1 * 0.28, 12.1 + w2 * 0.16);
-  ctx.stroke();
-
-  ctx.restore();
-}
-
-function renderStaticTorsoChassis(ctx, style, lighting, eliteTrim) {
-  const coatTop = lerpColor('#3f4f63', lighting.rimColor, 0.12);
-  const plateTop = lerpColor('#7692ac', lighting.keyLight, 0.18);
-  const plateMid = lerpColor('#283749', lighting.rimColor, 0.10);
-
-  // 1. Tailored Tactical Trenchcoat Upper Jacket & Broad Sculpted Trapezius Yoke
-  const jacketGrad = ctx.createLinearGradient(-9.5, -10.5, 9.5, 10.5);
-  jacketGrad.addColorStop(0, coatTop);
-  jacketGrad.addColorStop(0.32, '#1f2a38');
-  jacketGrad.addColorStop(0.74, '#131a24');
-  jacketGrad.addColorStop(1, '#090d14');
-  ctx.fillStyle = jacketGrad;
-  ctx.beginPath();
-  ctx.moveTo(-4.6, -10.4);
-  ctx.lineTo(4.6, -10.4);
-  ctx.quadraticCurveTo(8.4, -9.2, 9.0, -5.8);
-  ctx.lineTo(7.4, 1.4);
-  ctx.lineTo(5.4, 9.6);
-  ctx.lineTo(-5.4, 9.6);
-  ctx.lineTo(-7.4, 1.4);
-  ctx.lineTo(-9.0, -5.8);
-  ctx.quadraticCurveTo(-8.4, -9.2, -4.6, -10.4);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.strokeStyle = 'rgba(6, 10, 16, 0.72)';
-  ctx.lineWidth = 1.05;
-  ctx.beginPath();
-  ctx.moveTo(-7.6, -6.2);
-  ctx.lineTo(-4.8, 7.6);
-  ctx.moveTo(7.6, -6.2);
-  ctx.lineTo(4.8, 7.6);
-  ctx.stroke();
-
-  // 2. Sculpted Layered Brushed-Titanium Scapulae Armor Rig Over Coat Yoke
-  for (const side of [-1, 1]) {
-    const pGrad = ctx.createLinearGradient(side * 1.8, -8.4, side * 8.4, 2.6);
-    pGrad.addColorStop(0, side < 0 ? lerpColor('#7a98b4', lighting.rimColor, 0.20) : plateTop);
-    pGrad.addColorStop(0.46, plateMid);
-    pGrad.addColorStop(1, '#101721');
-    ctx.fillStyle = pGrad;
-    tracePoly(ctx, [
-      [side * 1.9, -8.4],
-      [side * 5.6, -8.2],
-      [side * 8.2, -5.8],
-      [side * 6.8, 0.4],
-      [side * 2.2, 2.4],
-    ]);
-    ctx.fill();
-
-    ctx.strokeStyle = 'rgba(6, 10, 16, 0.68)';
-    ctx.lineWidth = 0.7;
-    ctx.beginPath();
-    ctx.moveTo(side * 2.2, -3.4);
-    ctx.lineTo(side * 7.2, -2.6);
-    ctx.stroke();
-
-    ctx.strokeStyle = rgba(lighting.keyLight, side < 0 ? 0.56 : 0.44);
-    ctx.lineWidth = 0.75;
-    ctx.beginPath();
-    ctx.moveTo(side * 2.0, -8.2);
-    ctx.lineTo(side * 5.5, -8.0);
-    ctx.lineTo(side * 7.9, -5.8);
-    ctx.stroke();
-
-    if (eliteTrim) {
-      ctx.strokeStyle = rgba(style.accent, 0.85);
-      ctx.lineWidth = 0.8;
+      // Parallel chrome hydraulic damper piston
+      ctx.strokeStyle = "#b8d0e4";
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.moveTo(side * 2.9, -6.0);
-      ctx.lineTo(side * 6.4, -5.2);
-      ctx.lineTo(side * 5.6, -1.6);
+      ctx.moveTo(leg.bx + s * 1.2, leg.by - 0.8);
+      ctx.lineTo(leg.fx - s * 1.0, leg.fy - 2.2);
       ctx.stroke();
+      // Amber hazard stripe badge
+      ctx.fillStyle = "#f5a60a";
+      ctx.fillRect((leg.bx + leg.fx) * 0.5 - 1.4, (leg.by + leg.fy) * 0.5 - 1.0, 2.8, 1.3);
     }
   }
 
-  // 3. Cinched Modular Tactical Utility Belt, Lumbar Pouches & Coat-Clasp
-  const beltGrad = ctx.createLinearGradient(-6.0, 7.2, 6.0, 10.8);
-  beltGrad.addColorStop(0, '#3a4654');
-  beltGrad.addColorStop(0.5, '#1b222c');
-  beltGrad.addColorStop(1, '#0b0f16');
-  ctx.fillStyle = beltGrad;
-  rRect(ctx, -5.8, 7.2, 11.6, 3.0, 0.9);
-  ctx.fill();
-
-  ctx.fillStyle = '#334150';
-  rRect(ctx, -5.2, 6.8, 2.6, 3.5, 0.7);
-  ctx.fill();
-  rRect(ctx, 2.6, 6.8, 2.6, 3.5, 0.7);
-  ctx.fill();
-  ctx.fillStyle = eliteTrim ? '#f4cc5e' : '#7e96ac';
-  rRect(ctx, -1.55, 7.6, 3.1, 2.2, 0.55);
-  ctx.fill();
-  ctx.fillStyle = style.flash;
-  ctx.fillRect(-0.7, 8.4, 1.4, 0.55);
-
-  // 4. Static Sandevistan Cyber-Spine Chassis Channel & Titanium Vertebrae
-  ctx.fillStyle = '#060a12';
-  rRect(ctx, -1.65, -8.4, 3.3, 15.2, 1.2);
-  ctx.fill();
-  for (let n = 0; n < 6; n += 1) {
-    const ny = -7.2 + n * 2.35;
-    const nw = n === 1 ? 2.8 : n === 0 || n === 2 ? 2.5 : n === 3 ? 2.15 : 1.8;
-    ctx.fillStyle = '#485d72';
-    tracePoly(ctx, [
-      [-nw * 0.54, ny - 0.55],
-      [0, ny - 0.9],
-      [nw * 0.54, ny - 0.55],
-      [nw * 0.42, ny + 0.85],
-      [0, ny + 0.55],
-      [-nw * 0.42, ny + 0.85],
-    ]);
-    ctx.fill();
-  }
-
-  // 5. High Upturned Samurai / Cyberpunk Armored Trenchcoat Collar with Inner Neon Neural Rim
-  const collarGrad = ctx.createLinearGradient(-5.6, -12.6, 5.6, -8.2);
-  collarGrad.addColorStop(0, '#4f657c');
-  collarGrad.addColorStop(0.45, '#1f2b3a');
-  collarGrad.addColorStop(1, '#0d131c');
-  ctx.fillStyle = collarGrad;
-  tracePoly(ctx, [
-    [-5.8, -8.6],
-    [-4.8, -12.2],
-    [0, -11.6],
-    [4.8, -12.2],
-    [5.8, -8.6],
-    [3.8, -7.6],
-    [-3.8, -7.6],
-  ]);
-  ctx.fill();
-
-  ctx.strokeStyle = rgba(eliteTrim ? style.accent : lighting.neonPrimary, 0.92);
-  ctx.lineWidth = 0.9;
+  // 2. Heavy Azimuth Turret Ring & Gear-Toothed Swivel Pedestal Column
+  const ringGrad = ctx.createLinearGradient(-12, -16, 12, -10);
+  ringGrad.addColorStop(0, "#19222d");
+  ringGrad.addColorStop(0.32, steelHi);
+  ringGrad.addColorStop(0.68, steelMid);
+  ringGrad.addColorStop(1, "#0b1018");
+  ctx.fillStyle = ringGrad;
   ctx.beginPath();
-  ctx.moveTo(-4.3, -11.7);
-  ctx.lineTo(0, -11.15);
-  ctx.lineTo(4.3, -11.7);
-  ctx.stroke();
-
-  ctx.strokeStyle = rgba(lighting.rimColor, 0.72);
-  ctx.lineWidth = 0.85;
-  ctx.beginPath();
-  ctx.moveTo(-4.8, -10.3);
-  ctx.quadraticCurveTo(-8.3, -9.0, -8.9, -5.8);
-  ctx.lineTo(-7.3, 1.4);
-  ctx.lineTo(-5.4, 9.2);
-  ctx.stroke();
-}
-
-function drawMercenaryTorso(ctx, stance, aimCos, style, lighting, time, reduced, eliteTrim) {
-  const { torsoX, torsoY, leanAngle = 0 } = stance;
-
-  ctx.save();
-  ctx.translate(torsoX, torsoY);
-  if (leanAngle) ctx.rotate(leanAngle);
-
-  // Blit 2× Retina cached armored torso rig (replaces 5 per-frame gradients!)
-  const torsoKey = `torso|${lighting.keyLight}|${lighting.rimColor}|${lighting.neonPrimary}|${style.flash}|${eliteTrim ? 1 : 0}`;
-  drawCachedPart(ctx, torsoKey, 28, 30, 14, 16, (octx) => {
-    renderStaticTorsoChassis(octx, style, lighting, eliteTrim);
-  });
-
-  // Live Sandevistan neural spine LED pulse
-  const spineShift = aimCos * 0.35;
-  const corePulse = reduced ? 0.90 : 0.74 + 0.26 * Math.sin(time * 5.2);
-  stampGlow(ctx, spineShift, -1.4, 5.2, 8.6, style.flash, 0.38 * corePulse, 'lighter');
-  for (let n = 0; n < 6; n += 1) {
-    const ny = -7.2 + n * 2.35;
-    const nw = n === 1 ? 2.8 : n === 0 || n === 2 ? 2.5 : n === 3 ? 2.15 : 1.8;
-    const wave = reduced ? 0.92 : 0.62 + 0.38 * Math.sin(time * 6.8 - n * 0.72);
-    ctx.fillStyle = rgba(n === 1 ? style.core : style.flash, wave);
-    ctx.fillRect(spineShift - nw * 0.30, ny - 0.2, nw * 0.60, 0.72);
-  }
-
-  ctx.restore();
-}
-
-function drawArticulatedArm(ctx, sx, sy, ex, ey, hx, hy, lighting, style, eliteTrim, isForeHand) {
-  // Gradient-free layered ballistic sleeve + brushed titanium forearm bracer
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  // Dark silhouette outline for upper + forearm combined
-  ctx.strokeStyle = '#0b1018';
-  ctx.lineWidth = 4.6;
-  ctx.beginPath();
-  ctx.moveTo(sx, sy);
-  ctx.lineTo(ex, ey);
-  ctx.lineTo(hx, hy);
-  ctx.stroke();
-
-  // Tactical sleeve upper arm
-  ctx.strokeStyle = '#2c3b4d';
-  ctx.lineWidth = 3.2;
-  ctx.beginPath();
-  ctx.moveTo(sx, sy);
-  ctx.lineTo(ex, ey);
-  ctx.stroke();
-
-  // Brushed composite-titanium forearm bracer
-  ctx.strokeStyle = '#475e74';
-  ctx.lineWidth = 2.7;
-  ctx.beginPath();
-  ctx.moveTo(ex, ey);
-  ctx.lineTo(hx, hy);
-  ctx.stroke();
-
-  // Neon rim highlight along arm edge
-  ctx.strokeStyle = rgba(lighting.rimColor, 0.56);
+  ctx.ellipse(0, -11.5, 11.4, 4.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = rgba(lighting.keyLight, 0.42);
   ctx.lineWidth = 0.75;
-  ctx.beginPath();
-  ctx.moveTo(sx, sy - 0.8);
-  ctx.lineTo(ex, ey - 0.8);
-  ctx.lineTo(hx, hy - 0.6);
   ctx.stroke();
 
-  // Contoured elbow armor cap
-  ctx.fillStyle = '#5a748e';
-  ctx.beginPath();
-  ctx.arc(ex, ey, 1.75, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Articulated carbon-knuckle tactical glove actively gripping weapon
-  ctx.fillStyle = '#111720';
-  ctx.beginPath();
-  ctx.arc(hx, hy, 2.25, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = eliteTrim ? '#cfa54c' : '#3a4e62';
-  ctx.beginPath();
-  ctx.arc(hx, hy, 1.75, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = rgba(isForeHand ? lighting.rimColor : style.coil, 0.78);
-  ctx.lineWidth = 0.72;
-  ctx.stroke();
-
-  ctx.restore();
-}
-
-function drawContouredShoulderPlate(ctx, px, py, side, lighting, style, eliteTrim) {
-  // Sleek layered titanium deltoid shell (gradient-free multi-facet shading!)
-  ctx.save();
-  ctx.translate(px, py);
-  ctx.rotate(side * 0.46);
-
-  ctx.fillStyle = '#151f2c';
-  tracePoly(ctx, [
-    [-3.3, 0.4],
-    [3.3, 0.4],
-    [3.6, 3.6],
-    [1.4, 4.4],
-    [-1.4, 4.4],
-    [-3.6, 3.6],
-  ]);
-  ctx.fill();
-
-  ctx.fillStyle = eliteTrim ? '#8c6928' : '#32465a';
-  tracePoly(ctx, [
-    [-3.9, -1.6],
-    [-1.6, -3.2],
-    [1.8, -3.0],
-    [4.0, -0.8],
-    [3.2, 2.4],
-    [-3.2, 2.4],
-  ]);
-  ctx.fill();
-
-  // Upper beveled metallic facet catching horizon key light
-  ctx.fillStyle = eliteTrim ? '#e8ca74' : '#738fa8';
-  tracePoly(ctx, [
-    [-3.4, -1.5],
-    [-1.5, -2.9],
-    [1.7, -2.7],
-    [1.2, -0.5],
-    [-2.6, -0.3],
-  ]);
-  ctx.fill();
-
-  ctx.strokeStyle = rgba(side < 0 ? lighting.rimColor : style.rim, 0.90);
-  ctx.lineWidth = 0.95;
-  ctx.beginPath();
-  if (side < 0) {
-    ctx.moveTo(-3.8, -1.5);
-    ctx.lineTo(-1.6, -3.1);
-    ctx.lineTo(1.6, -2.9);
-  } else {
-    ctx.moveTo(1.7, -2.8);
-    ctx.lineTo(3.9, -0.8);
-    ctx.lineTo(3.1, 2.2);
+  // Gear teeth around swivel turret ring
+  ctx.fillStyle = "#0a0f16";
+  for (let t = -9; t <= 9; t += 3) {
+    ctx.fillRect(t - 0.8, -11.8, 1.6, 2.3);
   }
+
+  // Central Armored Elevation Column rising from ring (y=-13) to swivel cradle (y=-37)
+  const colGrad = ctx.createLinearGradient(-7.8, -36, 7.8, -12);
+  colGrad.addColorStop(0, steelHi);
+  colGrad.addColorStop(0.36, steelMid);
+  colGrad.addColorStop(0.76, "#1a2430");
+  colGrad.addColorStop(1, "#0b1017");
+  ctx.fillStyle = colGrad;
+  tracePoly(ctx, [
+    [-7.4, -12.5],
+    [7.4, -12.5],
+    [5.8, -34.5],
+    [-5.8, -34.5],
+  ]);
+  ctx.fill();
+  ctx.strokeStyle = rgba(lighting.rimColor, 0.34);
+  ctx.lineWidth = 0.7;
   ctx.stroke();
 
-  ctx.fillStyle = style.flash;
-  ctx.fillRect(-1.4, 0.35, 2.8, 0.8);
+  // Structural vertical ribs + twin elevation hydraulic rams
+  ctx.fillStyle = "#0d131b";
+  ctx.fillRect(-3.6, -32.0, 1.6, 18.0);
+  ctx.fillRect(2.0, -32.0, 1.6, 18.0);
+  ctx.fillStyle = "#a2bcd4";
+  ctx.fillRect(-6.8, -31.5, 1.4, 15.5);
+  ctx.fillRect(5.4, -31.5, 1.4, 15.5);
 
-  ctx.restore();
+  // Turret armored yoke cradle arms embracing the Gatling breech
+  const yokeGrad = ctx.createLinearGradient(-11, -44, 11, -33);
+  yokeGrad.addColorStop(0, steelHi);
+  yokeGrad.addColorStop(0.5, steelMid);
+  yokeGrad.addColorStop(1, steelDark);
+  ctx.fillStyle = yokeGrad;
+  tracePoly(ctx, [
+    [-9.6, -33.0],
+    [9.6, -33.0],
+    [11.0, -42.5],
+    [7.6, -42.5],
+    [6.6, -36.0],
+    [-6.6, -36.0],
+    [-7.6, -42.5],
+    [-11.0, -42.5],
+  ]);
+  ctx.fill();
+
+  // Center hazard chevron plate on pedestal chest
+  ctx.fillStyle = "#141c26";
+  rRect(ctx, -4.4, -27.5, 8.8, 9.2, 1.2);
+  ctx.fill();
+  ctx.fillStyle = trimCol;
+  ctx.fillRect(-3.2, -25.8, 6.4, 1.5);
+  ctx.fillStyle = "#f5a60a";
+  ctx.fillRect(-3.2, -23.0, 2.2, 1.2);
+  ctx.fillRect(0.2, -23.0, 3.0, 1.2);
 }
 
-function renderStaticHelmetShell(ctx, lighting, eliteTrim) {
-  const crownHi = lerpColor('#9cb8d2', lighting.keyLight, 0.20);
-  const shellMid = lerpColor('#465f78', lighting.rimColor, 0.10);
-
-  // Fitted ballistic Kevlar neck-shroud
-  ctx.fillStyle = '#0a0f18';
-  tracePoly(ctx, [
-    [-3.8, 2.6],
-    [3.8, 2.6],
-    [4.4, 5.4],
-    [-4.4, 5.4],
-  ]);
-  ctx.fill();
-
-  // Sculpted angular Spec-Ops / MaxTac composite helmet dome
-  const helmGrad = ctx.createRadialGradient(-1.4, -2.8, 0.6, 0, 0, 6.1);
-  helmGrad.addColorStop(0, crownHi);
-  helmGrad.addColorStop(0.36, shellMid);
-  helmGrad.addColorStop(0.74, '#1b2636');
-  helmGrad.addColorStop(1, '#090e16');
-  ctx.fillStyle = helmGrad;
-  tracePoly(ctx, [
-    [-2.9, -4.3],
-    [0, -4.9],
-    [2.9, -4.3],
-    [4.4, -1.4],
-    [4.0, 1.9],
-    [2.6, 4.2],
-    [-2.6, 4.2],
-    [-4.0, 1.9],
-    [-4.4, -1.4],
-  ]);
-  ctx.fill();
-
-  ctx.strokeStyle = 'rgba(6, 10, 16, 0.68)';
-  ctx.lineWidth = 0.65;
-  ctx.beginPath();
-  ctx.moveTo(-4.0, -0.5);
-  ctx.lineTo(-1.7, 1.4);
-  ctx.lineTo(1.7, 1.4);
-  ctx.lineTo(4.0, -0.5);
-  ctx.stroke();
-
-  ctx.strokeStyle = rgba(lighting.keyLight, 0.80);
-  ctx.lineWidth = 0.95;
-  ctx.beginPath();
-  ctx.moveTo(-3.7, -2.9);
-  ctx.lineTo(-2.7, -4.2);
-  ctx.lineTo(0, -4.7);
-  ctx.lineTo(2.7, -4.2);
-  ctx.lineTo(3.7, -2.9);
-  ctx.stroke();
-
-  // Brushed-titanium occipital dorsal crest plate
-  const crestGrad = ctx.createLinearGradient(0, -4.8, 0, 4.0);
-  crestGrad.addColorStop(0, eliteTrim ? '#fde492' : '#a8c4dc');
-  crestGrad.addColorStop(0.45, eliteTrim ? '#c48f32' : '#4a627a');
-  crestGrad.addColorStop(1, '#16202c');
-  ctx.fillStyle = crestGrad;
-  tracePoly(ctx, [
-    [-1.1, -4.7],
-    [1.1, -4.7],
-    [1.45, 0.4],
-    [0.95, 4.0],
-    [-0.95, 4.0],
-    [-1.45, 0.4],
-  ]);
-  ctx.fill();
-
-  ctx.fillStyle = '#070b12';
-  rRect(ctx, -0.9, 0.7, 1.8, 0.85, 0.35);
-  ctx.fill();
-  rRect(ctx, -0.75, 2.0, 1.5, 0.72, 0.3);
-  ctx.fill();
-
-  ctx.strokeStyle = rgba(lighting.rimColor, 0.72);
-  ctx.lineWidth = 0.8;
-  ctx.beginPath();
-  ctx.moveTo(-4.3, -1.2);
-  ctx.lineTo(-3.95, 1.9);
-  ctx.lineTo(-2.6, 4.0);
-  ctx.stroke();
-
-  // Left-ear compact Militech tactical comms pod & micro-antenna
-  const earX = -4.45;
-  ctx.fillStyle = '#223040';
-  rRect(ctx, earX - 0.7, -1.25, 1.4, 2.9, 0.55);
-  ctx.fill();
-  ctx.strokeStyle = '#8aa4bc';
-  ctx.lineWidth = 0.68;
-  ctx.beginPath();
-  ctx.moveTo(earX - 0.1, -1.25);
-  ctx.lineTo(earX - 0.85, -5.0);
-  ctx.stroke();
-}
-
-function drawTacticalHelmet(ctx, hx, hy, aimCos, aimSin, lighting, style, time, reduced, eliteTrim) {
-  ctx.save();
-  ctx.translate(hx, hy);
-
-  // Blit 2× Retina cached Spec-Ops helmet shell
-  const helmKey = `helm|${lighting.keyLight}|${lighting.rimColor}|${eliteTrim ? 1 : 0}`;
-  drawCachedPart(ctx, helmKey, 16, 16, 8, 8, (octx) => {
-    renderStaticHelmetShell(octx, lighting, eliteTrim);
+function drawGatlingPedestalBase(ctx, lighting, style, eliteTrim) {
+  const key = `gatling_ped|${lighting.keyLight}|${lighting.rimColor}|${style.accent}|${eliteTrim ? 1 : 0}`;
+  drawCachedPart(ctx, key, 48, 56, 24, 46, (octx) => {
+    renderStaticGatlingPedestal(octx, lighting, style, eliteTrim);
   });
+}
 
-  // Live glowing neural link slit, wrap-around cyan cheek visor slivers & antenna LED
-  const linkPulse = reduced ? 0.9 : 0.72 + 0.28 * Math.sin(time * 5.6);
-  ctx.fillStyle = rgba(style.flash, linkPulse);
-  ctx.fillRect(-0.6, 0.9, 1.2, 0.45);
+function drawGatlingAmmoFeed(ctx, gun, style, lighting, barrelAngle, reduced, overdriveActive) {
+  const hasGun = Boolean(gun && typeof gun === "object");
+  const maxMag = hasGun && Number.isFinite(gun.maxMag) && gun.maxMag > 0 ? gun.maxMag : 30;
+  const mag = hasGun && Number.isFinite(gun.mag) ? clamp(gun.mag, 0, maxMag) : maxMag;
+  const magRatio = clamp(mag / maxMag, 0, 1);
 
-  const visorGlow = reduced ? 0.92 : 0.82 + 0.18 * Math.sin(time * 4.4);
-  for (const side of [-1, 1]) {
-    const visibleFactor = clamp(0.66 + side * aimCos * 0.44, 0.28, 1.0);
-    const vx = side * 4.25;
-    const vy = -1.1 + aimSin * 0.35;
-    ctx.strokeStyle = rgba('#48f2ff', 0.92 * visibleFactor * visorGlow);
-    ctx.lineWidth = 1.4;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(vx * 0.86, vy - 1.65);
-    ctx.quadraticCurveTo(vx * 1.10, vy, vx * 0.90, vy + 1.55);
-    ctx.stroke();
-  }
+  // Left-flank Heavy Belt Ammo Drum (pants / 弹链供弹箱) bolted to pedestal
+  const dx = -14.2;
+  const dy = -26.5;
+  ctx.save();
 
-  const browX = aimCos * 1.1;
-  ctx.strokeStyle = rgba('#62f6ff', 0.78 * visorGlow);
-  ctx.lineWidth = 0.85;
+  // Articulated brass cartridge feed belt curving from drum into rotary breech
+  const beltPhase = reduced ? 0 : ((barrelAngle * 1.4) % 1);
+  ctx.strokeStyle = "#18202c";
+  ctx.lineWidth = 4.2;
+  ctx.lineCap = "round";
   ctx.beginPath();
-  ctx.moveTo(browX - 2.3, -3.5);
-  ctx.quadraticCurveTo(browX, -4.3, browX + 2.3, -3.5);
+  ctx.moveTo(dx + 3.8, dy - 3.5);
+  ctx.quadraticCurveTo(-11.5, -39.5, -4.5, GUN_PIVOT_Y + 2.0);
   ctx.stroke();
 
-  const blink = reduced ? 0.9 : (Math.sin(time * 5.0) > 0.15 ? 1 : 0.26);
-  ctx.fillStyle = rgba(lighting.neonSecondary, blink);
-  ctx.fillRect(-5.95, -5.8, 1.35, 1.35);
+  // Advancing golden brass / elemental cartridge links along the belt
+  const linkCol = overdriveActive ? "#58f6ff" : style.shell;
+  for (let i = 0; i < 6; i += 1) {
+    const t = clamp((i + beltPhase) / 6, 0.04, 0.96);
+    const inv = 1 - t;
+    const lx = inv * inv * (dx + 3.8) + 2 * inv * t * (-11.5) + t * t * (-4.5);
+    const ly = inv * inv * (dy - 3.5) + 2 * inv * t * (-39.5) + t * t * (GUN_PIVOT_Y + 2.0);
+    ctx.fillStyle = linkCol;
+    ctx.fillRect(lx - 1.5, ly - 0.9, 3.0, 1.5);
+    ctx.fillStyle = "#fff6d6";
+    ctx.fillRect(lx - 0.8, ly - 0.7, 1.2, 0.6);
+  }
+
+  // Heavy cylindrical ammo drum canister
+  const drumGrad = ctx.createLinearGradient(dx - 5.2, dy - 6.0, dx + 5.2, dy + 6.5);
+  drumGrad.addColorStop(0, lerpColor("#6d8296", lighting.keyLight, 0.16));
+  drumGrad.addColorStop(0.45, "#2b3744");
+  drumGrad.addColorStop(1, "#0d121a");
+  ctx.fillStyle = drumGrad;
+  chamferRect(ctx, dx - 5.2, dy - 6.2, 10.4, 12.6, 2.0);
+  ctx.fill();
+  ctx.strokeStyle = rgba(lighting.rimColor, 0.42);
+  ctx.lineWidth = 0.7;
+  ctx.stroke();
+
+  // Stamped reinforcing drum ribs + hazard amber stencil
+  ctx.fillStyle = "#101720";
+  ctx.fillRect(dx - 4.2, dy - 2.6, 8.4, 1.3);
+  ctx.fillRect(dx - 4.2, dy + 1.8, 8.4, 1.3);
+  ctx.fillStyle = "#f5a60a";
+  ctx.fillRect(dx - 3.6, dy - 4.8, 3.8, 1.2);
+
+  // Live ammo gauge LED bar on drum flank
+  const ledCol = magRatio <= 0.25 ? "#ff4242" : (overdriveActive ? "#4cf6ff" : style.accent);
+  ctx.fillStyle = "#080d14";
+  ctx.fillRect(dx + 1.4, dy - 4.6, 2.2, 9.2);
+  const fillH = Math.max(1.2, 8.4 * magRatio);
+  ctx.fillStyle = ledCol;
+  ctx.fillRect(dx + 1.7, dy + 4.2 - fillH, 1.6, fillH);
 
   ctx.restore();
 }
 
-// =========================================================================
-// 3. HEAVY CYBER-RAILGUN / TACTICAL ASSAULT RIFLE, SHELLS, SMOKE & OPTICAL FLASH
-// =========================================================================
-/**
- * Renders the static extended Cyber-Railgun (`x = -31.5 .. 0`, muzzle brake tip at `x = 0`)
- * once into a 2× Retina cached offscreen sprite — zero per-frame gradient allocations!
- */
-function renderStaticRailgun(ctx, element, style, lighting, weaponOpts, s) {
-  const { hasMulti, hasFire, hasFrost, hasArc, dmgAmp, totalLevels, eliteTrim } = weaponOpts;
-  const gunmetalTop = lerpColor('#a2bcd4', lighting.keyLight, 0.20);
+function drawGatlingRotaryAssembly(ctx, weapon, gatling, element, style, lighting, time, reduced, weaponOpts) {
+  const { hasFire, hasFrost, hasArc, eliteTrim, reloading, overdriveActive, barrelAngle, spinSpeed } = weaponOpts;
+  const { muzzleX, muzzleY, weaponAngle, recoil } = weapon;
+  const { barrelCount, clusterRadius, barrelGauge, housingHalf, brakeRadius } = gatling;
 
-  // 1. Skeletonized Adjustable Tactical Buttstock (`x = -31.2 .. -24.6`)
-  const stockGrad = ctx.createLinearGradient(-31.2, -2.5 * s, -31.2, 2.8 * s);
-  stockGrad.addColorStop(0, '#4e6378');
-  stockGrad.addColorStop(0.5, '#1f2936');
-  stockGrad.addColorStop(1, '#0c1118');
-  ctx.fillStyle = stockGrad;
-  tracePoly(ctx, [
-    [-31.2, -1.8 * s],
-    [-24.6, -2.2 * s],
-    [-24.6, 2.0 * s],
-    [-31.2, 2.7 * s],
-  ]);
-  ctx.fill();
-  ctx.fillStyle = '#070b12';
-  rRect(ctx, -29.4, -0.45 * s - (s < 0 ? 1.1 : 0), 3.4, 1.1, 0.35);
-  ctx.fill();
-  ctx.fillStyle = '#121822';
-  ctx.fillRect(-31.6, -1.9, 0.9, 4.2);
-
-  // 2. Angled Ergonomic Pistol Grip & Curved Tactical Magazine (`+Y * s` underside)
-  ctx.fillStyle = '#18212d';
-  tracePoly(ctx, [
-    [-24.8, 1.5 * s],
-    [-22.4, 1.5 * s],
-    [-23.8, 5.4 * s],
-    [-25.6, 5.1 * s],
-  ]);
-  ctx.fill();
-  ctx.fillStyle = '#1c2734';
-  tracePoly(ctx, [
-    [-19.6, 1.7 * s],
-    [-16.8, 1.7 * s],
-    [-15.8, 5.6 * s],
-    [-18.2, 5.9 * s],
-  ]);
-  ctx.fill();
-  ctx.fillStyle = rgba(style.coil, 0.78);
-  ctx.fillRect(-18.1, s > 0 ? 2.7 : -4.6, 1.0, 1.9);
-
-  // 3. Contoured Carbon & Brushed-Titanium Receiver (`x = -25.0 .. -13.6`)
-  const recGrad = ctx.createLinearGradient(-25.0, -3.0 * s, -25.0, 3.0 * s);
-  recGrad.addColorStop(0, gunmetalTop);
-  recGrad.addColorStop(0.24, '#52697e');
-  recGrad.addColorStop(0.62, '#202d3c');
-  recGrad.addColorStop(1, '#0b1018');
-  ctx.fillStyle = recGrad;
-  tracePoly(ctx, [
-    [-25.0, -2.5 * s],
-    [-14.4, -2.7 * s],
-    [-13.4, -1.9 * s],
-    [-13.4, 2.2 * s],
-    [-15.2, 2.7 * s],
-    [-25.0, 2.4 * s],
-  ]);
-  ctx.fill();
-
-  ctx.strokeStyle = rgba(lighting.keyLight, 0.72);
-  ctx.lineWidth = 0.8;
-  ctx.beginPath();
-  ctx.moveTo(-24.6, -2.3 * s);
-  ctx.lineTo(-14.6, -2.5 * s);
-  ctx.stroke();
-
-  // Recessed Brass Ejection Port (`x = -21.6 .. -18.6`)
-  ctx.fillStyle = '#070b11';
-  rRect(ctx, -21.6, -1.7, 3.0, 1.15, 0.3);
-  ctx.fill();
-
-  // Luminous Elemental Capacitor Chamber inside Receiver
-  ctx.fillStyle = '#080d16';
-  rRect(ctx, -22.0, -0.35, 6.4, 2.15, 0.65);
-  ctx.fill();
-  const cellGrad = ctx.createLinearGradient(-21.6, 0, -15.8, 0);
-  cellGrad.addColorStop(0, style.deep);
-  cellGrad.addColorStop(0.45, style.flash);
-  cellGrad.addColorStop(1, style.core);
-  ctx.fillStyle = cellGrad;
-  rRect(ctx, -21.4, 0.05, 5.2, 1.35, 0.45);
-  ctx.fill();
-  ctx.fillStyle = '#141d28';
-  ctx.fillRect(-19.8, -0.1, 0.6, 1.75);
-  ctx.fillRect(-17.8, -0.1, 0.6, 1.75);
-
-  // 4. Picatinny Rail & Elevated Holographic Reflex Optic Sight (`-Y * s` topside!)
-  ctx.fillStyle = '#18222e';
-  ctx.fillRect(-23.6, s > 0 ? -3.2 : 2.35, 9.8, 0.85);
-  const optY = s > 0 ? -5.3 : 3.0;
-  ctx.fillStyle = '#111923';
-  rRect(ctx, -22.0, optY, 5.6, 2.3, 0.55);
-  ctx.fill();
-  ctx.strokeStyle = '#68829a';
-  ctx.lineWidth = 0.65;
-  ctx.stroke();
-  ctx.fillStyle = rgba(totalLevels >= 2 || dmgAmp > 0 ? style.laser : '#4cf4ff', 0.56);
-  ctx.fillRect(-21.2, optY + 0.45, 4.0, 1.35);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(-19.0, optY + 0.85, 0.9, 0.58);
-
-  // 5. Sleek Extended Heat-Shrouded Twin/Quad Rail Barrel Assembly (`x = -14.2 .. -3.4`)
-  const barrelHalf = hasMulti ? 2.55 : 1.9 + Math.min(0.45, dmgAmp * 0.14);
-  if (hasMulti) {
-    for (const by of [-2.4, 0.55]) {
-      const bGrad = ctx.createLinearGradient(0, by, 0, by + 1.85);
-      bGrad.addColorStop(0, gunmetalTop);
-      bGrad.addColorStop(0.48, '#465c70');
-      bGrad.addColorStop(1, '#141e2a');
-      ctx.fillStyle = bGrad;
-      rRect(ctx, -14.2, by, 11.2, 1.85, 0.55);
-      ctx.fill();
-    }
-    ctx.fillStyle = style.flash;
-    ctx.fillRect(-13.6, -0.45, 10.6, 0.9);
-    ctx.fillStyle = style.core;
-    ctx.fillRect(-13.0, -0.2, 9.6, 0.4);
-  } else {
-    const bGrad = ctx.createLinearGradient(0, -barrelHalf, 0, barrelHalf);
-    bGrad.addColorStop(0, gunmetalTop);
-    bGrad.addColorStop(0.28, '#50687e');
-    bGrad.addColorStop(0.72, '#1b2735');
-    bGrad.addColorStop(1, '#0b111a');
-    ctx.fillStyle = bGrad;
-    rRect(ctx, -14.4, -barrelHalf, 11.4, barrelHalf * 2, 0.75);
-    ctx.fill();
-
-    ctx.fillStyle = rgba(style.flash, 0.94);
-    ctx.fillRect(-13.8, -0.68, 10.4, 1.36);
-    ctx.fillStyle = style.core;
-    ctx.fillRect(-13.0, -0.3, 9.4, 0.6);
-  }
-
-  // Barrel shroud cooling vents & heat ribs
-  ctx.fillStyle = eliteTrim ? '#ddb456' : '#3c5064';
-  for (let i = 0; i < 4; i += 1) {
-    const rx = -12.8 + i * 2.45;
-    ctx.fillRect(rx, -barrelHalf - 0.35, 0.85, (barrelHalf + 0.35) * 2);
-  }
-
-  // Angled tactical vertical foregrip mounted under barrel handguard
-  ctx.fillStyle = '#1b2430';
-  rRect(ctx, -13.2, s > 0 ? barrelHalf - 0.2 : -barrelHalf - 2.6, 1.85, 2.8, 0.45);
-  ctx.fill();
-
-  // 6. Elemental Tactical Barrel Attachments
-  if (hasFire) {
-    ctx.fillStyle = 'rgba(255, 88, 22, 0.86)';
-    ctx.fillRect(-12.8, -barrelHalf - 0.85, 8.6, 0.9);
-    ctx.fillRect(-12.8, barrelHalf - 0.05, 8.6, 0.9);
-    ctx.fillStyle = '#ffe896';
-    ctx.fillRect(-11.4, -barrelHalf - 0.6, 5.2, 0.45);
-    ctx.fillRect(-11.4, barrelHalf + 0.15, 5.2, 0.45);
-  }
-  if (hasFrost) {
-    for (const side of [-1, 1]) {
-      const fGrad = ctx.createLinearGradient(-12.2, side * 1.8, -4.2, side * 4.4);
-      fGrad.addColorStop(0, '#ccfaff');
-      fGrad.addColorStop(0.55, '#4ee2ff');
-      fGrad.addColorStop(1, '#125c84');
-      ctx.fillStyle = fGrad;
-      tracePoly(ctx, [
-        [-12.6, side * (barrelHalf + 0.1)],
-        [-6.2, side * (barrelHalf + 2.4)],
-        [-3.8, side * (barrelHalf + 0.2)],
-      ]);
-      ctx.fill();
-    }
-  }
-  if (hasArc) {
-    const arcCol = element === 'electric' ? '#ffe850' : '#58f2ff';
-    ctx.strokeStyle = arcCol;
-    ctx.lineWidth = 1.0;
-    ctx.beginPath();
-    ctx.moveTo(-11.8, -barrelHalf - 1.0);
-    ctx.lineTo(-1.2, -barrelHalf - 1.0);
-    ctx.moveTo(-11.8, barrelHalf + 1.0);
-    ctx.lineTo(-1.2, barrelHalf + 1.0);
-    ctx.stroke();
-  }
-
-  // 7. Precision Slotted Side-Vent Muzzle Brake (terminating EXACTLY at `x = 0`!)
-  const brakeGrad = ctx.createLinearGradient(0, -2.5, 0, 2.5);
-  brakeGrad.addColorStop(0, '#829eb6');
-  brakeGrad.addColorStop(0.48, '#2b3948');
-  brakeGrad.addColorStop(1, '#0e151e');
-  ctx.fillStyle = brakeGrad;
-  tracePoly(ctx, [
-    [-3.6, -2.35],
-    [-0.5, -2.15],
-    [0, -1.45],
-    [0, 1.45],
-    [-0.5, 2.15],
-    [-3.6, 2.35],
-  ]);
-  ctx.fill();
-
-  ctx.fillStyle = rgba(style.flash, 0.56);
-  ctx.fillRect(-2.6, -1.75, 0.75, 3.5);
-  ctx.fillRect(-1.4, -1.65, 0.65, 3.3);
-  ctx.fillStyle = rgba(style.core, 0.65);
-  ctx.fillRect(-0.55, -0.95, 0.6, 1.9);
-}
-
-function drawCyberRailgunBody(ctx, weapon, element, style, lighting, time, reduced, weaponOpts) {
-  const { hasMulti, hasFire, hasFrost, hasArc, dmgAmp, totalLevels, eliteTrim, reloading, overdriveActive } = weaponOpts;
-  const { muzzleX, muzzleY, weaponAngle, sideFlip, recoil } = weapon;
-  const s = sideFlip;
+  const steelTop = lerpColor("#9db4c8", lighting.keyLight, 0.22);
+  const steelMid = lerpColor("#425466", lighting.rimColor, 0.08);
+  const steelDark = "#121a24";
+  const spinNorm = clamp((spinSpeed - 5) / 34, 0, 1);
+  const heatGlow = clamp(spinNorm * 0.65 + recoil * 0.55 + (overdriveActive ? 0.45 : 0), 0, 1);
 
   ctx.save();
   ctx.translate(muzzleX, muzzleY);
   ctx.rotate(weaponAngle);
 
-  // 1. Blit 2× Retina cached Cyber-Railgun chassis (replaces 8 per-frame gradients!)
-  const gunKey = `gun|${element}|${s}|${hasMulti ? 1 : 0}${hasFire ? 1 : 0}${hasFrost ? 1 : 0}${hasArc ? 1 : 0}${eliteTrim ? 1 : 0}|${dmgAmp > 0 ? 1 : 0}${totalLevels >= 2 ? 1 : 0}|${lighting.keyLight}`;
-  drawCachedPart(ctx, gunKey, 38, 18, 34, 9, (octx) => {
-    renderStaticRailgun(octx, element, style, lighting, weaponOpts, s);
-  });
+  // Coordinate frame: x = 0 is EXACT muzzle tip; breech sits around x = -38..-23; barrels span x = -23..-2.2!
+  const breechBack = -41.5;
+  const breechFront = -22.5;
+  const barrelStart = breechFront;
+  const barrelEnd = -2.4;
+  const barrelLen = barrelEnd - barrelStart;
 
-  // 2. Lightweight live recoil/arc/reload weapon telemetry
-  if (recoil > 0.12) {
-    ctx.fillStyle = rgba(overdriveActive ? '#4cf6ff' : style.flash, recoil * 0.82);
-    ctx.fillRect(-21.2, -1.45, 2.2, 0.65);
-    ctx.fillStyle = rgba(overdriveActive ? '#fff2a0' : style.core, recoil * 0.85);
-    ctx.fillRect(-2.6, -1.6, 2.4, 3.2);
+  // 1. Brushless Rotary Electric Drive Motor (gloves / 电机驱动器) mounted on right flank of breech
+  const motorY = housingHalf + 1.8;
+  const motorGrad = ctx.createLinearGradient(0, motorY - 2.6, 0, motorY + 3.6);
+  motorGrad.addColorStop(0, "#7c94aa");
+  motorGrad.addColorStop(0.45, "#283544");
+  motorGrad.addColorStop(1, "#0c121a");
+  ctx.fillStyle = motorGrad;
+  rRect(ctx, -36.5, motorY - 2.2, 13.5, 5.2, 1.6);
+  ctx.fill();
+  ctx.strokeStyle = rgba(overdriveActive ? "#4cf6ff" : style.coil, 0.45 + spinNorm * 0.45);
+  ctx.lineWidth = 0.7;
+  ctx.stroke();
+
+  // Cooling fins + spinning copper/elemental stator coils glowing brighter at higher RPM!
+  const coilCol = overdriveActive ? "#58f6ff" : (spinNorm > 0.45 ? style.flash : "#d98b34");
+  for (let f = 0; f < 5; f += 1) {
+    const fx = -34.8 + f * 2.25;
+    ctx.fillStyle = "#101720";
+    ctx.fillRect(fx, motorY - 1.9, 1.0, 4.6);
+    ctx.fillStyle = rgba(coilCol, 0.42 + spinNorm * 0.54);
+    ctx.fillRect(fx + 1.0, motorY - 1.2, 0.9, 3.2);
   }
-  if (reloading) {
-    const pulse = reduced ? 0.8 : 0.45 + 0.55 * Math.sin(time * 12);
-    ctx.fillStyle = rgba('#5ceeff', 0.85 * pulse);
-    ctx.fillRect(-19.0, s > 0 ? 2.2 : -5.0, 2.8, 2.8);
-  }
-  if (hasArc && !reduced && (Math.sin(time * 24) > 0.25 || recoil > 0.15)) {
-    const barrelHalf = hasMulti ? 2.55 : 2.1;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 0.75;
-    ctx.beginPath();
-    ctx.moveTo(-2.6, -barrelHalf - 1.0);
-    ctx.lineTo(-0.6, Math.sin(time * 62) * 1.0);
-    ctx.lineTo(-2.6, barrelHalf + 1.0);
-    ctx.stroke();
+  if (spinNorm > 0.25 || overdriveActive) {
+    stampGlow(ctx, -29.8, motorY + 0.4, 8.5, 4.0, overdriveActive ? "#48f6ff" : style.flash, 0.26 * (spinNorm + (overdriveActive ? 0.35 : 0)), "lighter");
   }
 
-  // 3. Overdrive electrified hyper-cyan/gold railgun coil overload shimmer (zero CanvasGradients!)
-  if (overdriveActive) {
-    const barrelHalf = hasMulti ? 2.55 : 2.1;
-    const odPulse = reduced ? 0.88 : 0.72 + 0.28 * Math.sin(time * 20);
-    stampGlow(ctx, -9.2, 0, 10.5, 4.8, '#42f6ff', 0.46 * odPulse, 'lighter');
-    stampGlow(ctx, -18.6, 0.4, 5.2, 3.4, '#ffd84d', 0.44 * odPulse, 'lighter');
+  // 2. Heavy Armored Rotary Breech Receiver Block (scales cleanly with volley housingHalf!)
+  const breechGrad = ctx.createLinearGradient(0, -housingHalf, 0, housingHalf);
+  breechGrad.addColorStop(0, steelTop);
+  breechGrad.addColorStop(0.28, steelMid);
+  breechGrad.addColorStop(0.75, "#1b2532");
+  breechGrad.addColorStop(1, "#0b1018");
+  ctx.fillStyle = breechGrad;
+  chamferRect(ctx, breechBack, -housingHalf, breechFront - breechBack + 1.0, housingHalf * 2, 2.6);
+  ctx.fill();
+  ctx.strokeStyle = rgba(lighting.keyLight, 0.36);
+  ctx.lineWidth = 0.75;
+  ctx.stroke();
 
-    // Overcharged receiver capacitor core + luminous accelerator rail strip
-    ctx.fillStyle = rgba('#5cf8ff', 0.90 * odPulse);
-    ctx.fillRect(-21.2, 0.05, 5.0, 1.35);
-    ctx.fillStyle = rgba('#ffe866', 0.92 * odPulse);
-    ctx.fillRect(-13.8, -0.52, 10.6, 1.04);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(-13.0, -0.22, 9.6, 0.44);
+  // Rear heavy counterweight / hydraulic recoil buffer block
+  ctx.fillStyle = "#131b26";
+  rRect(ctx, breechBack - 2.6, -housingHalf * 0.68, 3.4, housingHalf * 1.36, 1.1);
+  ctx.fill();
+  ctx.fillStyle = eliteTrim ? "#f5c24a" : "#4b5e72";
+  ctx.fillRect(breechBack + 2.2, -housingHalf + 1.2, 1.4, housingHalf * 2 - 2.4);
 
-    if (!reduced) {
-      // Racing golden-white plasma surge pulse gliding down the accelerator coils
-      const phase = (time * 5.2) % 1;
-      const pulseX = -13.6 + phase * 10.2;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(pulseX, -0.85, 2.2, 1.7);
+  // Receiver ejection chute + live capacitor energy cell strip
+  ctx.fillStyle = "#080c12";
+  rRect(ctx, -31.8, -housingHalf + 1.5, 6.2, 2.4, 0.6);
+  ctx.fill();
+  ctx.fillStyle = reloading
+    ? rgba("#5ceeff", reduced ? 0.8 : 0.45 + 0.55 * Math.sin(time * 12))
+    : rgba(overdriveActive ? "#58f6ff" : style.flash, 0.72 + recoil * 0.28);
+  ctx.fillRect(-35.2, -1.25, 9.6, 2.5);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(-34.2, -0.5, 7.6, 1.0);
 
-      // Crackling electric cyan/gold micro-arcs hugging upper & lower railgun coils
-      const j1 = Math.sin(time * 56) * 0.95;
-      const j2 = Math.cos(time * 64 + 1.3) * 0.95;
-      ctx.strokeStyle = rgba('#58f8ff', 0.92 * odPulse);
-      ctx.lineWidth = 0.85;
+  // 3. Armored Ballistic Gunshield (armor / 装甲护盾架) — sloped V-wings framing the breech front
+  const shieldHalf = housingHalf + 3.8;
+  const shieldGrad = ctx.createLinearGradient(-25, -shieldHalf, -18, shieldHalf);
+  shieldGrad.addColorStop(0, lerpColor("#98b0c4", lighting.keyLight, 0.24));
+  shieldGrad.addColorStop(0.45, "#324354");
+  shieldGrad.addColorStop(1, "#0e151f");
+  ctx.fillStyle = shieldGrad;
+  tracePoly(ctx, [
+    [-25.8, -shieldHalf],
+    [-20.6, -shieldHalf + 1.8],
+    [-19.2, -clusterRadius - 1.2],
+    [-19.2, clusterRadius + 1.2],
+    [-20.6, shieldHalf - 1.8],
+    [-25.8, shieldHalf],
+    [-27.8, shieldHalf - 2.4],
+    [-27.8, -shieldHalf + 2.4],
+  ]);
+  ctx.fill();
+  ctx.strokeStyle = rgba(overdriveActive ? "#58f8ff" : lighting.rimColor, 0.55);
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+
+  // Ballistic shield hazard stripes & structural rivets
+  ctx.fillStyle = eliteTrim ? "#f5c24a" : "#f5a60a";
+  ctx.fillRect(-25.4, -shieldHalf + 1.6, 2.8, 1.5);
+  ctx.fillRect(-25.4, shieldHalf - 3.1, 2.8, 1.5);
+  ctx.fillStyle = "#b8cee2";
+  ctx.fillRect(-22.2, -shieldHalf + 2.8, 1.0, 1.0);
+  ctx.fillRect(-22.2, shieldHalf - 3.8, 1.0, 1.0);
+
+  // 4. TRUE 3D-PROJECTED ROTATING MULTI-BARREL GATLING CLUSTER (bracer / 旋转枪管组)
+  //    Each +Volley adds barrels & widens clusterRadius; Burst + Attack Speed spin barrelAngle faster!
+  const barrelSlots = [];
+  for (let i = 0; i < barrelCount; i += 1) {
+    const theta = barrelAngle + (i * Math.PI * 2) / barrelCount;
+    barrelSlots.push({
+      i,
+      theta,
+      lat: Math.sin(theta) * clusterRadius,
+      depth: Math.cos(theta), // -1 = back, +1 = front
+    });
+  }
+  barrelSlots.sort((a, b) => a.depth - b.depth);
+
+  // Central rotary drive shaft visible inside barrel cluster
+  ctx.fillStyle = "#090e15";
+  ctx.fillRect(barrelStart, -clusterRadius * 0.55, barrelLen, clusterRadius * 1.1);
+
+  // High-RPM thermal core glow radiating from inside spinning barrel assembly
+  if (heatGlow > 0.14) {
+    stampGlow(ctx, barrelStart + barrelLen * 0.52, 0, barrelLen * 0.52, clusterRadius * 1.35, overdriveActive ? "#4cf6ff" : style.flash, 0.34 * heatGlow, "lighter");
+  }
+
+  // Draw individual steel barrels back-to-front with depth shading + specular ridge
+  for (let k = 0; k < barrelSlots.length; k += 1) {
+    const b = barrelSlots[k];
+    const dNorm = (b.depth + 1) * 0.5; // 0 (back) -> 1 (front)
+    const tubeH = barrelGauge * (0.86 + dNorm * 0.24);
+    const by = b.lat - tubeH * 0.5;
+
+    // Depth-shaded steel barrel tube
+    const topCol = dNorm > 0.65 ? steelTop : (dNorm > 0.32 ? "#62788e" : "#2b3847");
+    const botCol = dNorm > 0.55 ? "#243140" : "#0b1017";
+    ctx.fillStyle = topCol;
+    rRect(ctx, barrelStart, by, barrelLen, tubeH, tubeH * 0.35);
+    ctx.fill();
+
+    // Lower shadow edge on barrel cylinder
+    ctx.fillStyle = botCol;
+    ctx.fillRect(barrelStart + 0.4, by + tubeH * 0.58, barrelLen - 0.8, tubeH * 0.42);
+
+    // Crisp specular steel highlight along front-facing barrels
+    if (dNorm > 0.45) {
+      ctx.fillStyle = rgba("#e8f4ff", 0.24 + dNorm * 0.48);
+      ctx.fillRect(barrelStart + 0.6, by + tubeH * 0.16, barrelLen - 1.2, Math.max(0.35, tubeH * 0.24));
+    }
+
+    // Incandescent barrel heat/elemental glow along muzzle half when spinning fast or firing
+    if (heatGlow > 0.20 && dNorm > 0.30) {
+      ctx.fillStyle = rgba(overdriveActive ? "#5cf8ff" : style.flash, heatGlow * dNorm * 0.45);
+      ctx.fillRect(barrelEnd - barrelLen * 0.48, by + tubeH * 0.22, barrelLen * 0.46, tubeH * 0.52);
+    }
+  }
+
+  // High-RPM rotary motion-blur streaks when spinSpeed > 15 rad/s (unmistakable physical spin!)
+  if (!reduced && spinSpeed > 15) {
+    const blurA = clamp((spinSpeed - 15) / 28, 0.08, 0.42);
+    ctx.fillStyle = rgba("#d8ecff", blurA * 0.55);
+    ctx.fillRect(barrelStart + 1.2, -clusterRadius * 0.88, barrelLen - 2.4, clusterRadius * 1.76);
+    ctx.strokeStyle = rgba(overdriveActive ? "#5cf8ff" : style.core, blurA * 0.75);
+    ctx.lineWidth = 0.7;
+    for (let s = 0; s < 3; s += 1) {
+      const sy = Math.sin(barrelAngle * 2.1 + s * 2.1) * clusterRadius * 0.85;
       ctx.beginPath();
-      ctx.moveTo(-13.2, -barrelHalf - 0.5);
-      ctx.lineTo(-9.2, -barrelHalf - 1.55 + j1);
-      ctx.lineTo(-5.2, -barrelHalf - 0.85 - j2);
-      ctx.lineTo(-1.4, -barrelHalf - 0.55);
-      ctx.stroke();
-
-      ctx.strokeStyle = rgba('#ffe45c', 0.88 * odPulse);
-      ctx.lineWidth = 0.82;
-      ctx.beginPath();
-      ctx.moveTo(-13.2, barrelHalf + 0.5);
-      ctx.lineTo(-8.8, barrelHalf + 1.55 - j2);
-      ctx.lineTo(-4.8, barrelHalf + 0.85 + j1);
-      ctx.lineTo(-1.4, barrelHalf + 0.55);
+      ctx.moveTo(barrelStart + 2.0, sy);
+      ctx.lineTo(barrelEnd - 1.5, sy);
       ctx.stroke();
     }
   }
+
+  // 3 Rotating Fluted Heavy Barrel Clamp Rings (notches physically rotate with barrelAngle!)
+  const clampXs = [barrelStart + 3.2, barrelStart + barrelLen * 0.54, barrelEnd - 1.6];
+  const clampHalf = brakeRadius + 0.55;
+  for (let c = 0; c < clampXs.length; c += 1) {
+    const cx = clampXs[c];
+    const cw = c === 2 ? 2.4 : 2.0;
+    const cGrad = ctx.createLinearGradient(0, -clampHalf, 0, clampHalf);
+    cGrad.addColorStop(0, eliteTrim ? "#f2cc6c" : steelTop);
+    cGrad.addColorStop(0.5, eliteTrim ? "#9c7426" : steelMid);
+    cGrad.addColorStop(1, steelDark);
+    ctx.fillStyle = cGrad;
+    rRect(ctx, cx - cw * 0.5, -clampHalf, cw, clampHalf * 2, 0.65);
+    ctx.fill();
+
+    // Rotating fluted dark grooves & bright machined ribs across clamp face
+    for (let k = 0; k < barrelSlots.length; k += 1) {
+      const b = barrelSlots[k];
+      if (b.depth < -0.15) continue;
+      ctx.fillStyle = b.depth > 0.55 ? "#eaf6ff" : "#0b111a";
+      ctx.fillRect(cx - cw * 0.38, b.lat - 0.45, cw * 0.76, 0.9);
+    }
+  }
+
+  // 5. Elemental Barrel Shroud Attachments (Fire / Frost / Electric / Overdrive)
+  if (hasFire) {
+    ctx.fillStyle = "rgba(255, 92, 22, 0.86)";
+    ctx.fillRect(barrelStart + 2.0, -clampHalf - 0.9, barrelLen * 0.62, 0.95);
+    ctx.fillRect(barrelStart + 2.0, clampHalf - 0.05, barrelLen * 0.62, 0.95);
+    ctx.fillStyle = "#ffe896";
+    ctx.fillRect(barrelStart + 3.6, -clampHalf - 0.65, barrelLen * 0.36, 0.45);
+    ctx.fillRect(barrelStart + 3.6, clampHalf + 0.15, barrelLen * 0.36, 0.45);
+  }
+  if (hasFrost) {
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = "#5eeeff";
+      tracePoly(ctx, [
+        [barrelStart + 2.6, side * (clampHalf + 0.1)],
+        [barrelStart + 9.2, side * (clampHalf + 2.3)],
+        [barrelStart + 12.6, side * (clampHalf + 0.2)],
+      ]);
+      ctx.fill();
+    }
+  }
+  if (hasArc || overdriveActive) {
+    const arcCol = overdriveActive ? "#58f8ff" : (element === "electric" ? "#ffe850" : "#58f2ff");
+    ctx.strokeStyle = arcCol;
+    ctx.lineWidth = overdriveActive ? 1.1 : 0.9;
+    const j1 = reduced ? 0 : Math.sin(time * 54) * 0.95;
+    const j2 = reduced ? 0 : Math.cos(time * 62 + 1.2) * 0.95;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(barrelStart + 2.2, side * (clampHalf + 0.8));
+      ctx.lineTo(barrelStart + barrelLen * 0.48, side * (clampHalf + 1.5) + j1 * side);
+      ctx.lineTo(barrelEnd - 0.4, side * (clampHalf + 0.8) - j2 * side);
+      ctx.stroke();
+    }
+  }
+
+  // 6. Heavy Slotted Rotary Muzzle Brake / Flash Hider (terminating EXACTLY at x = 0!)
+  const mbHalf = Math.max(2.6, brakeRadius * 0.94);
+  const brakeGrad = ctx.createLinearGradient(0, -mbHalf, 0, mbHalf);
+  brakeGrad.addColorStop(0, steelTop);
+  brakeGrad.addColorStop(0.5, "#2b3948");
+  brakeGrad.addColorStop(1, "#0d141d");
+  ctx.fillStyle = brakeGrad;
+  tracePoly(ctx, [
+    [-2.8, -mbHalf],
+    [-0.5, -mbHalf * 0.90],
+    [0, -mbHalf * 0.68],
+    [0, mbHalf * 0.68],
+    [-0.5, mbHalf * 0.90],
+    [-2.8, mbHalf],
+  ]);
+  ctx.fill();
+  ctx.fillStyle = rgba(overdriveActive ? "#4cf6ff" : style.flash, 0.56 + recoil * 0.40);
+  ctx.fillRect(-2.1, -mbHalf * 0.72, 0.75, mbHalf * 1.44);
+  ctx.fillStyle = rgba(overdriveActive ? "#fff4a8" : style.core, 0.72 + recoil * 0.28);
+  ctx.fillRect(-0.8, -mbHalf * 0.50, 0.75, mbHalf * 1.0);
+
+  // 7. Top-Mounted Fire-Control Electro-Optic Targeting Pod (helmet / 火控瞄具)
+  const optX = -32.2;
+  const optY = -housingHalf - 2.6;
+  const optGrad = ctx.createLinearGradient(optX, optY - 2.6, optX + 10, optY + 2.6);
+  optGrad.addColorStop(0, steelTop);
+  optGrad.addColorStop(0.5, "#2c3c4c");
+  optGrad.addColorStop(1, "#0e151f");
+  ctx.fillStyle = optGrad;
+  chamferRect(ctx, optX, optY - 2.4, 10.2, 4.8, 1.2);
+  ctx.fill();
+  ctx.strokeStyle = rgba(lighting.keyLight, 0.45);
+  ctx.lineWidth = 0.65;
+  ctx.stroke();
+
+  // Luminous forward electro-optic targeting aperture lens
+  const lensCol = overdriveActive ? "#58f8ff" : style.laser;
+  ctx.fillStyle = lensCol;
+  ctx.fillRect(optX + 8.6, optY - 1.5, 1.8, 3.0);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(optX + 9.2, optY - 0.8, 0.9, 1.6);
+  stampGlow(ctx, optX + 9.8, optY, 4.2, 3.2, lensCol, 0.46 + recoil * 0.34, "lighter");
 
   ctx.restore();
 }
 
 function drawEjectedShellsAndSmoke(ctx, weapon, recoil, flash, style, time, reduced) {
   if (reduced) return;
-  const { muzzleX, muzzleY, weaponAngle, sideFlip } = weapon;
+  const { muzzleX, muzzleY, weaponAngle } = weapon;
   const cosW = Math.cos(weaponAngle);
   const sinW = Math.sin(weaponAngle);
 
-  // 1. Rising translucent gunsmoke wisps via cached `stampGlow` (zero per-frame radial gradients!)
+  // 1. Rising translucent barrel heat smoke wisps via cached stampGlow
   const smokePower = Math.max(recoil * 0.85, flash * 0.95);
   if (smokePower > 0.06) {
-    const portX = muzzleX - cosW * 20.0;
-    const portY = muzzleY - sinW * 20.0;
+    const portX = muzzleX - cosW * 26.0;
+    const portY = muzzleY - sinW * 26.0;
     for (let i = 0; i < 3; i += 1) {
       const phase = ((time * 1.9 + i * 0.33) % 1);
       const fromMuzzle = i < 2;
@@ -17315,31 +17094,31 @@ function drawEjectedShellsAndSmoke(ctx, weapon, recoil, flash, style, time, redu
       const r = (2.4 + phase * 4.4) * (fromMuzzle ? 1.0 : 0.8);
       const a = Math.sin(phase * Math.PI) * smokePower * (fromMuzzle ? 0.22 : 0.16);
       if (a <= 0.01) continue;
-      stampGlow(ctx, ox + driftX, oy + driftY, r, r, style.smoke, a, 'screen');
+      stampGlow(ctx, ox + driftX, oy + driftY, r, r, style.smoke, a, "screen");
     }
   }
 
-  // 2. Tumbling hot glowing brass / energy shell casings arcing out of ejection port
+  // 2. High-cadence stream of hot brass shell casings ejecting from right breech chute
   if (recoil < 0.05) return;
   const prog = clamp(1 - recoil, 0, 1);
-  const ejectX = muzzleX - cosW * 20.0;
-  const ejectY = muzzleY - sinW * 20.0;
-  const ejDirX = -sinW * sideFlip;
-  const ejDirY = cosW * sideFlip;
-  const spinSeed = (Math.floor(time * 20) % 9) * 0.52;
+  const ejectX = muzzleX - cosW * 28.0;
+  const ejectY = muzzleY - sinW * 28.0;
+  const ejDirX = -sinW;
+  const ejDirY = cosW;
+  const spinSeed = (Math.floor(time * 24) % 9) * 0.52;
 
   ctx.save();
-  for (let i = 0; i < 3; i += 1) {
-    const p = clamp(prog + i * 0.22, 0, 1);
+  for (let i = 0; i < 4; i += 1) {
+    const p = clamp(prog + i * 0.18, 0, 1);
     if (p <= 0.02 || p >= 0.98) continue;
     const spread = 1 + i * 0.14;
-    const sx = ejectX + ejDirX * (2.2 + p * 13.2 * spread) - cosW * (p * 3.8);
-    const sy = ejectY + ejDirY * (1.2 + p * 4.5) - p * 4.6 + p * p * 14.5;
+    const sx = ejectX + ejDirX * (3.0 + p * 14.5 * spread) - cosW * (p * 4.2);
+    const sy = ejectY + ejDirY * (1.2 + p * 4.8) - p * 5.0 + p * p * 15.0;
     const alpha = clamp((1 - p) * 1.4, 0, 1);
 
-    const prevP = Math.max(0, p - 0.11);
-    const px = ejectX + ejDirX * (2.2 + prevP * 13.2 * spread) - cosW * (prevP * 3.8);
-    const py = ejectY + ejDirY * (1.2 + prevP * 4.5) - prevP * 4.6 + prevP * prevP * 14.5;
+    const prevP = Math.max(0, p - 0.10);
+    const px = ejectX + ejDirX * (3.0 + prevP * 14.5 * spread) - cosW * (prevP * 4.2);
+    const py = ejectY + ejDirY * (1.2 + prevP * 4.8) - prevP * 5.0 + prevP * prevP * 15.0;
     ctx.strokeStyle = rgba(style.shell, alpha * 0.42);
     ctx.lineWidth = 0.8;
     ctx.beginPath();
@@ -17349,68 +17128,64 @@ function drawEjectedShellsAndSmoke(ctx, weapon, recoil, flash, style, time, redu
 
     ctx.save();
     ctx.translate(sx, sy);
-    ctx.rotate(spinSeed + p * 9.5 + i * 2.1);
+    ctx.rotate(spinSeed + p * 10.5 + i * 2.1);
     ctx.fillStyle = rgba(style.shell, alpha);
     ctx.fillRect(-1.6, -0.6, 3.2, 1.2);
-    ctx.fillStyle = rgba('#ffffff', alpha * 0.85);
+    ctx.fillStyle = rgba("#ffffff", alpha * 0.85);
     ctx.fillRect(-0.9, -0.35, 1.6, 0.42);
     ctx.restore();
   }
   ctx.restore();
 }
 
-function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time, reduced, overdriveActive = false) {
+function drawOpticalMuzzleFlash(ctx, weapon, gatling, recoil, flash, element, style, time, reduced, overdriveActive = false) {
   const intensity = Math.min(1, Math.max(recoil, flash * 0.88) * (overdriveActive ? 1.12 : 1));
   if (intensity < 0.12) return;
 
   const { muzzleX, muzzleY, weaponAngle } = weapon;
-  const radius = 4.8 + intensity * 5.6;
+  const caliberScale = 1 + (gatling.volleyCount - 1) * 0.13;
+  const radius = (4.8 + intensity * 5.6) * caliberScale;
 
   ctx.save();
   ctx.translate(muzzleX, muzzleY);
   ctx.rotate(weaponAngle);
 
-  // 1. Forward-projected optical bloom (`getGlowSprite` — shifted cleanly forward along barrel
-  //    so flash jets ABOVE the parapet lip & NEVER obscures the Hero's helmet or Wall strip!)
-  stampGlow(ctx, 4.6, 0, radius * 1.85, radius * 1.65, overdriveActive ? '#46f6ff' : style.flash, 0.56 * intensity, 'lighter');
-  stampGlow(ctx, 2.8, 0, radius * 0.95, radius * 0.95, overdriveActive ? '#fff4a8' : style.core, 0.76 * intensity, 'lighter');
-  stampGlow(ctx, 2.2, 0, radius * 0.38, radius * 2.20, overdriveActive ? '#ffd84d' : style.flash, 0.40 * intensity, 'lighter');
+  stampGlow(ctx, 4.6, 0, radius * 1.85, radius * 1.65, overdriveActive ? "#46f6ff" : style.flash, 0.56 * intensity, "lighter");
+  stampGlow(ctx, 2.8, 0, radius * 0.95, radius * 0.95, overdriveActive ? "#fff4a8" : style.core, 0.76 * intensity, "lighter");
+  stampGlow(ctx, 2.2, 0, radius * 0.38, radius * 2.20, overdriveActive ? "#ffd84d" : style.flash, 0.40 * intensity, "lighter");
 
-  // 2. Twin angled supersonic muzzle-brake side gas jets (gradient-free layered plasma!)
   const ventLen = radius * (overdriveActive ? 1.08 : 0.96);
-  ctx.fillStyle = rgba(overdriveActive ? '#4cf6ff' : style.flash, 0.72 * intensity);
+  ctx.fillStyle = rgba(overdriveActive ? "#4cf6ff" : style.flash, 0.72 * intensity);
   for (const side of [-1, 1]) {
     tracePoly(ctx, [
-      [-1.8, side * 1.0],
-      [1.0, side * 1.2],
+      [-1.8, side * 1.2],
+      [1.0, side * 1.4],
       [-1.4, side * ventLen],
       [-3.4, side * ventLen * 0.58],
     ]);
     ctx.fill();
   }
 
-  // 3. Forward supersonic plasma / shock-cone lance (gradient-free layered plasma!)
   const coneLen = radius * (overdriveActive ? 2.08 : 1.85);
-  ctx.fillStyle = rgba(overdriveActive ? '#48f6ff' : style.flash, 0.76 * intensity);
+  ctx.fillStyle = rgba(overdriveActive ? "#48f6ff" : style.flash, 0.76 * intensity);
   ctx.beginPath();
-  ctx.moveTo(0, -radius * 0.24);
-  ctx.quadraticCurveTo(coneLen * 0.42, -radius * 0.34, coneLen, 0);
-  ctx.quadraticCurveTo(coneLen * 0.42, radius * 0.34, 0, radius * 0.24);
+  ctx.moveTo(0, -radius * 0.26);
+  ctx.quadraticCurveTo(coneLen * 0.42, -radius * 0.36, coneLen, 0);
+  ctx.quadraticCurveTo(coneLen * 0.42, radius * 0.36, 0, radius * 0.26);
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = rgba(overdriveActive ? '#ffe868' : style.core, 0.92 * intensity);
+  ctx.fillStyle = rgba(overdriveActive ? "#ffe868" : style.core, 0.92 * intensity);
   ctx.beginPath();
-  ctx.moveTo(0, -radius * 0.14);
-  ctx.quadraticCurveTo(coneLen * 0.36, -radius * 0.20, coneLen * 0.74, 0);
-  ctx.quadraticCurveTo(coneLen * 0.36, radius * 0.20, 0, radius * 0.14);
+  ctx.moveTo(0, -radius * 0.15);
+  ctx.quadraticCurveTo(coneLen * 0.36, -radius * 0.22, coneLen * 0.74, 0);
+  ctx.quadraticCurveTo(coneLen * 0.36, radius * 0.22, 0, radius * 0.15);
   ctx.closePath();
   ctx.fill();
 
-  // 4. Elemental signature flare
-  if (element === 'electric' || overdriveActive) {
+  if (element === "electric" || overdriveActive) {
     const jag = reduced ? 0 : Math.sin(time * 90) * 1.2;
-    ctx.strokeStyle = overdriveActive ? '#ffe85c' : '#ffe954';
+    ctx.strokeStyle = overdriveActive ? "#ffe85c" : "#ffe954";
     ctx.lineWidth = 1.05;
     for (const k of [-1, 0, 1]) {
       ctx.beginPath();
@@ -17420,8 +17195,8 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
       ctx.lineTo(radius * 1.65, k * radius * 0.30);
       ctx.stroke();
     }
-  } else if (element === 'ice') {
-    ctx.fillStyle = 'rgba(220, 253, 255, 0.94)';
+  } else if (element === "ice") {
+    ctx.fillStyle = "rgba(220, 253, 255, 0.94)";
     tracePoly(ctx, [
       [radius * 1.56, 0],
       [radius * 0.42, -radius * 0.34],
@@ -17429,8 +17204,8 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
       [radius * 0.42, radius * 0.34],
     ]);
     ctx.fill();
-  } else if (element === 'fire') {
-    ctx.fillStyle = 'rgba(255, 92, 24, 0.64)';
+  } else if (element === "fire") {
+    ctx.fillStyle = "rgba(255, 92, 24, 0.64)";
     ctx.beginPath();
     ctx.moveTo(0, -radius * 0.36);
     ctx.quadraticCurveTo(radius * 0.92, -radius * 0.42, radius * 1.92, 0);
@@ -17439,8 +17214,7 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
     ctx.fill();
   }
 
-  // 5. Incandescent white-hot inner Mach shock diamond
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = "#ffffff";
   tracePoly(ctx, [
     [radius * 1.05, 0],
     [radius * 0.28, -radius * 0.16],
@@ -17449,11 +17223,10 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
   ]);
   ctx.fill();
 
-  // 6. High-velocity streaming spark streaks
   if (!reduced) {
-    ctx.strokeStyle = rgba(overdriveActive ? '#68f8ff' : style.core, 0.86 * intensity);
+    ctx.strokeStyle = rgba(overdriveActive ? "#68f8ff" : style.core, 0.86 * intensity);
     ctx.lineWidth = 0.82;
-    ctx.lineCap = 'round';
+    ctx.lineCap = "round";
     const phase = (time * 24) % 1;
     ctx.beginPath();
     for (let s = 0; s < 4; s += 1) {
@@ -17469,60 +17242,32 @@ function drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time
   ctx.restore();
 }
 
-// =========================================================================
-// 4. LIVE COLORED MUZZLE RIM-BOUNCE ACROSS HELMET, SHOULDERS & TRENCHCOAT
-// =========================================================================
-function drawMuzzleBounceLight(ctx, stance, weapon, recoil, flash, style) {
+function drawGatlingMuzzleBounce(ctx, weapon, gatling, recoil, flash, style) {
   const power = Math.max(recoil * 0.95, flash * 0.85);
   if (power < 0.06) return;
-
-  const {
-    leftShoulderX, leftShoulderY, rightShoulderX, rightShoulderY,
-    headX, headY, waistX, waistY,
-  } = stance;
-  const { muzzleX, muzzleY } = weapon;
-
+  const { muzzleX, muzzleY, weaponAngle } = weapon;
+  const cosW = Math.cos(weaponAngle);
+  const sinW = Math.sin(weaponAngle);
+  const shieldX = muzzleX - cosW * 22;
+  const shieldY = muzzleY - sinW * 22;
   ctx.save();
-
-  const midX = (muzzleX + headX) * 0.5;
-  const midY = (muzzleY + headY) * 0.5;
-  stampGlow(ctx, midX, midY, 22, 20, style.flash, 0.20 * power, 'lighter');
-
-  // Hot specular rim-bounce tracing helmet cheek & brow
-  ctx.strokeStyle = rgba(style.core, 0.78 * power);
-  ctx.lineWidth = 1.1;
-  ctx.lineCap = 'round';
+  stampGlow(ctx, (muzzleX + shieldX) * 0.5, (muzzleY + shieldY) * 0.5, 22, 20, style.flash, 0.22 * power, "lighter");
+  ctx.translate(muzzleX, muzzleY);
+  ctx.rotate(weaponAngle);
+  const sh = gatling.housingHalf + 3.6;
+  ctx.strokeStyle = rgba(style.core, 0.80 * power);
+  ctx.lineWidth = 1.25;
   ctx.beginPath();
-  ctx.moveTo(headX - 3.4, headY - 3.0);
-  ctx.lineTo(headX - 2.5, headY - 4.2);
-  ctx.lineTo(headX, headY - 4.7);
-  ctx.lineTo(headX + 2.7, headY - 4.1);
-  ctx.lineTo(headX + 4.1, headY - 1.5);
+  ctx.moveTo(-20.4, -sh + 2.0);
+  ctx.lineTo(-19.2, -gatling.clusterRadius - 1.0);
+  ctx.moveTo(-19.2, gatling.clusterRadius + 1.0);
+  ctx.lineTo(-20.4, sh - 2.0);
   ctx.stroke();
-
-  // Live bounce rim-glint across right & left contoured titanium shoulder armor
-  ctx.strokeStyle = rgba(style.flash, 0.78 * power);
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(leftShoulderX - 3.2, leftShoulderY - 1.5);
-  ctx.quadraticCurveTo(leftShoulderX - 0.6, leftShoulderY - 3.4, leftShoulderX + 2.2, leftShoulderY - 2.2);
-  ctx.moveTo(rightShoulderX - 2.0, rightShoulderY - 2.6);
-  ctx.quadraticCurveTo(rightShoulderX + 1.2, rightShoulderY - 3.4, rightShoulderX + 3.6, rightShoulderY - 0.6);
-  ctx.stroke();
-
-  // Subtle colored bounce glint along wet trenchcoat ridge
-  ctx.strokeStyle = rgba(style.flash, 0.36 * power);
-  ctx.lineWidth = 0.9;
-  ctx.beginPath();
-  ctx.moveTo(waistX + 2.8, waistY + 0.8);
-  ctx.quadraticCurveTo(waistX + 4.4, waistY + 7.2, waistX + 3.4, waistY + 14.0);
-  ctx.stroke();
-
   ctx.restore();
 }
 
 // =========================================================================
-// 5. MAIN ELEVATED RAMPART SPECIAL-OPS HERO COMPOSITOR
+// 5. MAIN ELEVATED RAMPART ROTARY GATLING HEAVY TURRET COMPOSITOR
 // =========================================================================
 function drawHeroGunner(ctx, unit, x, y, opts) {
   const time = Number.isFinite(opts.time) ? opts.time : 0;
@@ -17531,11 +17276,11 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
   const recoil = Number.isFinite(opts.recoil) ? Math.max(0, Math.min(1, opts.recoil)) : 0;
   const aimAngle = Number.isFinite(opts.aimAngle) ? opts.aimAngle : -Math.PI / 2;
   const reduced = Boolean(opts.reducedMotion);
-  const lang = opts.lang === 'zh' ? 'zh' : 'en';
+  const lang = opts.lang === "zh" ? "zh" : "en";
   const overdriveActive = Boolean(opts.overdriveActive);
-  const gun = opts.gun && typeof opts.gun === 'object' ? opts.gun : null;
-  const mods = gun?.mods && typeof gun.mods === 'object' ? gun.mods : {};
-  const upg = (opts.upgrades && typeof opts.upgrades === 'object') ? opts.upgrades : (unit.upgrades || {});
+  const gun = opts.gun && typeof opts.gun === "object" ? opts.gun : null;
+  const mods = gun?.mods && typeof gun.mods === "object" ? gun.mods : {};
+  const upg = (opts.upgrades && typeof opts.upgrades === "object") ? opts.upgrades : (unit.upgrades || {});
   const learned = Array.isArray(opts.learnedSkills) ? opts.learnedSkills : [];
 
   const reloadTime = gun && Number.isFinite(gun.reloadTime) && gun.reloadTime > 0 ? gun.reloadTime : 1.5;
@@ -17544,146 +17289,69 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
   const reloadProg = reloading ? clamp(1 - reloadTimer / reloadTime, 0, 1) : 0;
 
   const element = gun?.element || (
-    (upg.gun_fire_bullet || upg.shrapnel || upg.napalm) ? 'fire'
-    : (upg.gun_cryo_bullet || upg.frostbite || upg.cryo_barrage) ? 'ice'
-    : (upg.gun_electro_bullet || upg.ricochet || upg.orbital_beam) ? 'electric'
-    : 'physical'
+    (upg.gun_fire_bullet || upg.shrapnel || upg.napalm) ? "fire"
+    : (upg.gun_cryo_bullet || upg.frostbite || upg.cryo_barrage) ? "ice"
+    : (upg.gun_electro_bullet || upg.ricochet || upg.orbital_beam) ? "electric"
+    : "physical"
   );
   const style = elementStyle(element);
   const lighting = resolveLighting(opts);
 
-  const hasMulti = (mods.volley || 0) > 0 || (mods.split || 0) > 0 || (mods.burst || 0) > 0
-    || (upg.gun_volley || 0) > 0 || (upg.gun_split_2 || 0) > 0
-    || (upg.volley || 0) > 0 || (upg.split_shot || 0) > 0;
-  const hasFire = element === 'fire' || (mods.explosive || 0) > 0 || (upg.shrapnel || 0) > 0 || (upg.napalm || 0) > 0 || learned.includes('thermobaric');
-  const hasFrost = element === 'ice' || (upg.frostbite || 0) > 0 || (upg.cryo_barrage || 0) > 0 || learned.includes('dry_ice');
-  const hasArc = element === 'electric' || (mods.ricochet || 0) > 0 || (upg.ricochet || 0) > 0 || (upg.orbital_beam || 0) > 0 || learned.includes('electro_pierce');
+  const hasFire = element === "fire" || (mods.explosive || 0) > 0 || (upg.shrapnel || 0) > 0 || (upg.napalm || 0) > 0 || learned.includes("thermobaric");
+  const hasFrost = element === "ice" || (upg.frostbite || 0) > 0 || (upg.cryo_barrage || 0) > 0 || learned.includes("dry_ice");
+  const hasArc = element === "electric" || (mods.ricochet || 0) > 0 || (upg.ricochet || 0) > 0 || (upg.orbital_beam || 0) > 0 || learned.includes("electro_pierce");
 
   const modLevels = Object.values(mods).reduce((acc, v) => acc + (Number.isFinite(v) ? v : 0), 0);
   const upgLevels = Object.values(upg).reduce((acc, v) => acc + (Number.isFinite(v) ? v : 0), 0);
-  const totalLevels = Math.max(modLevels + learned.length, upgLevels);
+  const totalLevels = Math.max(Number(opts.totalLevels) || 0, modLevels + learned.length, upgLevels);
   const eliteTrim = totalLevels >= 6;
-  const dmgAmp = Number(mods.damageAmp) || Number(upg.gun_dmg_amp) || 0;
 
-  const aimCos = Math.cos(aimAngle);
-  const aimSin = Math.sin(aimAngle);
-  const bob = reduced ? 0 : Math.sin(time * 2.9) * 0.65;
-  // Tactile recoil kickback & upper-body lean into the rifle stock
-  const kickX = -aimCos * recoil * 2.6;
-  const kickY = -aimSin * recoil * 2.2;
-  const leanAngle = reduced ? 0 : recoil * (aimCos >= 0 ? -0.072 : 0.064) + (reloading ? Math.sin(reloadProg * Math.PI) * 0.06 : 0);
+  // Physical Gatling geometry (volley -> barrel cluster thickness) & spin kinematics (burst/fireRate -> RPM)
+  const gatling = computeGatlingVisualParams({
+    volleyCount: opts.volleyCount,
+    burstCount: opts.burstCount,
+    fireInterval: opts.fireInterval,
+    overdriveActive,
+    gun,
+    upgrades: upg,
+    metaStats: opts.metaStats,
+  });
+  const spinSpeed = Number.isFinite(opts.spinSpeed) ? Math.max(0, opts.spinSpeed) : (reloading ? 0.5 : gatling.targetSpinRate * 0.35);
+  const barrelAngle = Number.isFinite(opts.barrelAngle)
+    ? opts.barrelAngle
+    : (reduced ? 0 : (time * spinSpeed) % (Math.PI * 2));
 
-  // EXACT muzzle coordinate locked to `renderer.js` via `heroMuzzleOffset`!
-  const reloadDip = reloading && !reduced ? Math.sin(reloadProg * Math.PI) : 0;
+  // EXACT muzzle coordinate locked to renderer.js & actors3d.js via heroMuzzleOffset!
   const muz = heroMuzzleOffset(aimAngle, recoil, reloading && !reduced ? reloadProg : 0);
-  const muzzleX = muz.x;
-  const muzzleY = muz.y;
-
-  // Dynamic rear-3/4 bladed combat stance (total height ~65.4 units, ~1:7 adult head-to-body ratio)
-  const leftT = clamp(-aimCos, 0, 1);
-  const leftS = leftT * leftT * (3 - 2 * leftT);
-
-  const torsoX = -7.0 - aimCos * 1.4 + leftS * 10.4 + kickX * 0.65;
-  const torsoY = -40.5 + bob + kickY * 0.55;
-  const waistX = torsoX * 0.72 - 0.6;
-  const waistY = torsoY + 8.6;
-  const hipX = waistX * 0.65 - 1.0;
-  const hipY = -29.2 + bob * 0.32;
-
-  const leftFootX = -12.6;
-  const leftFootY = -2.2;
-  const rightFootX = 6.4;
-  const rightFootY = 4.2;
-  const leftKneeX = (hipX - 3.6) * 0.46 + leftFootX * 0.54 - 0.8;
-  const leftKneeY = hipY * 0.48 + leftFootY * 0.52 - 1.1;
-  const rightKneeX = (hipX + 3.8) * 0.46 + rightFootX * 0.54 + 0.8;
-  const rightKneeY = hipY * 0.48 + rightFootY * 0.52 - 1.0;
-
-  // Shoulders & head rotate slightly with recoil lean so shots feel physically weighty!
-  const sinL = Math.sin(leanAngle);
-  const cosL = Math.cos(leanAngle);
-  const leftShoulderX = torsoX - 7.8 * cosL + 7.3 * sinL;
-  const leftShoulderY = torsoY - 7.3 * cosL - 7.8 * sinL;
-  const rightShoulderX = torsoX + 7.6 * cosL + 7.0 * sinL;
-  const rightShoulderY = torsoY - 7.0 * cosL + 7.6 * sinL;
-
-  const headX = torsoX + (0.45 + aimCos * 1.0) * cosL + 15.3 * sinL;
-  const headY = torsoY - 15.3 * cosL + aimSin * 0.32 + recoil * 0.65;
-
-  // Over-the-shoulder realistic rifle axis passing from braced right flank directly to EXACT `(muzzleX, muzzleY)`!
-  const braceX = rightShoulderX + 4.8 - leftS * 7.2 + kickX * 0.35;
-  const braceY = rightShoulderY + 3.6 + (1 + aimSin) * 3.2 + kickY * 0.40;
-  const wDx = muzzleX - braceX;
-  const wDy = muzzleY - braceY;
-  const baseAngle = (Math.hypot(wDx, wDy) > 2.5) ? Math.atan2(wDy, wDx) : aimAngle;
-  const sideFlip = Math.cos(baseAngle) < -0.42 ? -1 : 1;
-  // Subtle dynamic barrel recoil climb + reload cant
-  const weaponAngle = baseAngle + (reduced ? 0 : recoil * 0.045 * sideFlip - reloadDip * 0.16 * sideFlip);
-  const cosW = Math.cos(weaponAngle);
-  const sinW = Math.sin(weaponAngle);
-
-  // Exact articulated hand grips on extended rifle foregrip (`u = -12.6`) & pistol grip (`u = -23.4`)
-  const foreHandX = muzzleX - cosW * 12.6 - sinW * (2.3 * sideFlip);
-  const foreHandY = muzzleY - sinW * 12.6 + cosW * (2.3 * sideFlip);
-  const trigHandX = muzzleX - cosW * 23.4 - sinW * (2.7 * sideFlip);
-  const trigHandY = muzzleY - sinW * 23.4 + cosW * (2.7 * sideFlip);
-
-  const leftElbowX = (leftShoulderX + foreHandX) * 0.5 - 2.2 + leftS * 1.2;
-  const leftElbowY = (leftShoulderY + foreHandY) * 0.5 + 2.6;
-  const rightElbowX = (rightShoulderX + trigHandX) * 0.5 + 2.8 - leftS * 1.4;
-  const rightElbowY = (rightShoulderY + trigHandY) * 0.5 + 3.0;
-
-  const stance = {
-    torsoX, torsoY, leanAngle, waistX, waistY, hipX, hipY,
-    leftFootX, leftFootY, rightFootX, rightFootY,
-    leftKneeX, leftKneeY, rightKneeX, rightKneeY,
-    leftShoulderX, leftShoulderY, rightShoulderX, rightShoulderY,
-    headX, headY,
-  };
   const weapon = {
-    muzzleX, muzzleY, weaponAngle, sideFlip, recoil,
+    muzzleX: muz.x,
+    muzzleY: muz.y,
+    weaponAngle: aimAngle,
+    recoil,
   };
 
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
 
-  // Pass 1: Sleek Holographic Deck Ring, Live Magazine/Reload Arc (localized ZH/EN!), Overdrive Overload & Cached Contact AO
-  drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels, flash, recoil, stance, lang, overdriveActive);
+  // Pass 1: Holographic Deck Pad Ring, Live Magazine/Reload Arc & Contact AO
+  drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels, flash, recoil, null, lang, overdriveActive);
 
-  // Pass 2: Left Support Arm reaching forward across torso to grip rifle handguard
-  drawArticulatedArm(ctx, leftShoulderX, leftShoulderY, leftElbowX, leftElbowY, foreHandX, foreHandY, lighting, style, eliteTrim, true);
+  // Pass 2: Bolted Hydraulic Stabilizer Tripod, Azimuth Gear Ring & Elevation Pedestal
+  drawGatlingPedestalBase(ctx, lighting, style, eliteTrim);
 
-  // Pass 3: 2× Cached Muscular Armored Legs, Drop-Leg Holster, Kneepads & Heavy Combat Boots
-  drawTacticalLegs(ctx, stance, lighting, style, eliteTrim);
+  // Pass 3: Left-Flank Armored Belt Ammo Drum & Advancing Cartridge Feed Belt
+  drawGatlingAmmoFeed(ctx, gun, style, lighting, barrelAngle, reduced, overdriveActive);
 
-  // Pass 4: Windswept Asymmetric Rain-Slicked Tactical Trenchcoat Tails billowing leftward in rooftop wind
-  drawWindsweptCoatTails(ctx, stance, bob, kickX, kickY, time, reduced, style, lighting, eliteTrim);
-
-  // Pass 5: 2× Cached Tailored Armored Trenchcoat Upper Back (with recoil lean!) & Sandevistan Cyber-Spine
-  drawMercenaryTorso(ctx, stance, aimCos, style, lighting, time, reduced, eliteTrim);
-
-  // Pass 6: 2× Cached Extended Heavy Cyber-Railgun (clears parapet lip cleanly!) + Overdrive Coil Overload
-  drawCyberRailgunBody(ctx, weapon, element, style, lighting, time, reduced, {
-    hasMulti, hasFire, hasFrost, hasArc, dmgAmp, totalLevels, eliteTrim, reloading, overdriveActive,
+  // Pass 4: Armored Gunshield, Brushless Drive Motor, Fire-Control Optics & 3D Rotating Multi-Barrel Gatling Cluster
+  drawGatlingRotaryAssembly(ctx, weapon, gatling, element, style, lighting, time, reduced, {
+    hasFire, hasFrost, hasArc, eliteTrim, reloading, overdriveActive, barrelAngle, spinSpeed,
   });
 
-  // Pass 7: Right Firing Arm & Gloved Hand actively gripping pistol grip / bracing buttstock
-  drawArticulatedArm(ctx, rightShoulderX, rightShoulderY, rightElbowX, rightElbowY, trigHandX, trigHandY, lighting, style, eliteTrim, false);
-
-  // Pass 8: Low-Profile Contoured Composite-Titanium Deltoid Armor Plates
-  drawContouredShoulderPlate(ctx, leftShoulderX, leftShoulderY, -1, lighting, style, eliteTrim);
-  drawContouredShoulderPlate(ctx, rightShoulderX, rightShoulderY, 1, lighting, style, eliteTrim);
-
-  // Pass 9: 2× Cached Angular Tactical Helmet & Wrap-Around Holo-Visor
-  drawTacticalHelmet(ctx, headX, headY, aimCos, aimSin, lighting, style, time, reduced, eliteTrim);
-
-  // Pass 10: Tumbling Glowing Shell Casings, Rising Gunsmoke Wisps & Forward-Clear Optical Muzzle Flash
+  // Pass 5: High-Cadence Ejected Brass Shells, Barrel Heat Smoke, Caliber-Scaled Muzzle Flash & Specular Shield Bounce
   drawEjectedShellsAndSmoke(ctx, weapon, recoil, flash, style, time, reduced);
-  drawOpticalMuzzleFlash(ctx, weapon, recoil, flash, element, style, time, reduced, overdriveActive);
-
-  // Pass 11: Live Colored Muzzle Rim-Bounce Light across Helmet, Pauldrons & Wet Trenchcoat
-  drawMuzzleBounceLight(ctx, stance, weapon, recoil, flash, style);
+  drawOpticalMuzzleFlash(ctx, weapon, gatling, recoil, flash, element, style, time, reduced, overdriveActive);
+  drawGatlingMuzzleBounce(ctx, weapon, gatling, recoil, flash, style);
 
   ctx.restore();
 }
@@ -33566,6 +33234,9 @@ function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
       overdrive,
       reloading,
       totalLevels,
+      volleyCount: opts.volleyCount,
+      barrelAngle: opts.barrelAngle,
+      spinSpeed: opts.spinSpeed,
     });
     if (heroSprite) {
       const recoilKickWorld = recoil * 2.2 * heroGeom.pxToWorld;
@@ -35479,19 +35150,20 @@ const __ff_m0 = __ff_load("src/shared.js");
 const __ff_m1 = __ff_load("src/render/camera3d.js");
 const __ff_m2 = __ff_load("src/render/enemies.js");
 const __ff_m3 = __ff_load("src/render/defenders.js");
-const __ff_m4 = __ff_load("src/data/towers.js");
-const __ff_m5 = __ff_load("src/render/gl/context.js");
-const __ff_m6 = __ff_load("src/render/gl/math3d.js");
-const __ff_m7 = __ff_load("src/render/gl/textures-pbr.js");
-const __ff_m8 = __ff_load("src/render/gl/postprocess.js");
-const __ff_m9 = __ff_load("src/render/gl/camera.js");
-const __ff_m10 = __ff_load("src/render/gl/palette-cvd.js");
-const __ff_m11 = __ff_load("src/render/gl/world3d.js");
-const __ff_m12 = __ff_load("src/render/gl/actors3d.js");
-const __ff_m13 = __ff_load("src/render/gl/vfx3d.js");
-const __ff_m14 = __ff_load("src/feedback-table.js");
-const __ff_m15 = __ff_load("src/motion.js");
-const __ff_m16 = __ff_load("src/i18n.js");
+const __ff_m4 = __ff_load("src/systems/hero.js");
+const __ff_m5 = __ff_load("src/data/towers.js");
+const __ff_m6 = __ff_load("src/render/gl/context.js");
+const __ff_m7 = __ff_load("src/render/gl/math3d.js");
+const __ff_m8 = __ff_load("src/render/gl/textures-pbr.js");
+const __ff_m9 = __ff_load("src/render/gl/postprocess.js");
+const __ff_m10 = __ff_load("src/render/gl/camera.js");
+const __ff_m11 = __ff_load("src/render/gl/palette-cvd.js");
+const __ff_m12 = __ff_load("src/render/gl/world3d.js");
+const __ff_m13 = __ff_load("src/render/gl/actors3d.js");
+const __ff_m14 = __ff_load("src/render/gl/vfx3d.js");
+const __ff_m15 = __ff_load("src/feedback-table.js");
+const __ff_m16 = __ff_load("src/motion.js");
+const __ff_m17 = __ff_load("src/i18n.js");
 const ARENA = __ff_m0["ARENA"];
 const HERO_POS = __ff_m0["HERO_POS"];
 const clamp = __ff_m0["clamp"];
@@ -35509,44 +35181,46 @@ const isAirEnemy = __ff_m2["isAirEnemy"];
 const getEnemyStatusValue = __ff_m2["getEnemyStatusValue"];
 const HERO_ANCHOR_Y_OFFSET = __ff_m3["HERO_ANCHOR_Y_OFFSET"];
 const heroMuzzleOffset = __ff_m3["heroMuzzleOffset"];
-const getUnitStats = __ff_m4["getUnitStats"];
-const createGLContext = __ff_m5["createGLContext"];
-const resizeCanvasAdaptive = __ff_m5["resizeCanvasAdaptive"];
-const recordFrameTime = __ff_m5["recordFrameTime"];
-const getDynamicQuality = __ff_m5["getDynamicQuality"];
-const buildBattleCamera3D = __ff_m6["buildBattleCamera3D"];
-const worldTo3DInto = __ff_m6["worldTo3DInto"];
-const mat4Multiply = __ff_m6["mat4Multiply"];
-const mat4Invert = __ff_m6["mat4Invert"];
-const createBiomePBRCache = __ff_m7["createBiomePBRCache"];
-const createActorAtlasCache = __ff_m7["createActorAtlasCache"];
-const createPostProcessor = __ff_m8["createPostProcessor"];
-const TONE_MAP_MODES = __ff_m8["TONE_MAP_MODES"];
-const MENU_CAMERA_MODES = __ff_m9["MENU_CAMERA_MODES"];
-const MENU_CAMERA_PRESETS = __ff_m9["MENU_CAMERA_PRESETS"];
-const isValidMenuCameraMode = __ff_m9["isValidMenuCameraMode"];
-const createMenuCameraController = __ff_m9["createMenuCameraController"];
-const applyCameraRigToCamera3D = __ff_m9["applyCameraRigToCamera3D"];
-const OKABE_ITO_ELEMENT_PALETTE = __ff_m10["OKABE_ITO_ELEMENT_PALETTE"];
-const OKABE_ITO_RARITY_PALETTE = __ff_m10["OKABE_ITO_RARITY_PALETTE"];
-const setColorblindMode = __ff_m10["setColorblindMode"];
-const isColorblindMode = __ff_m10["isColorblindMode"];
-const getElementHudMap = __ff_m10["getElementHudMap"];
-const getRarityColor = __ff_m10["getRarityColor"];
-const getActivePalette = __ff_m10["getActivePalette"];
-const createWorld3D = __ff_m11["createWorld3D"];
-const computeWetAsphaltParams = __ff_m11["computeWetAsphaltParams"];
-const BASTION_ATMOSPHERE_NORTH_STAR = __ff_m11["BASTION_ATMOSPHERE_NORTH_STAR"];
-const createActors3D = __ff_m12["createActors3D"];
-const computeHero3DAnchors = __ff_m12["computeHero3DAnchors"];
-const createLightCollector = __ff_m13["createLightCollector"];
-const collectDynamicLights = __ff_m13["collectDynamicLights"];
-const createVfx3D = __ff_m13["createVfx3D"];
-const getFeedback = __ff_m14["getFeedback"];
-const MOTION = __ff_m15["MOTION"];
-const readCssPalette = __ff_m15["readCssPalette"];
-const triggerHaptic = __ff_m15["triggerHaptic"];
-const translate = __ff_m16["t"];
+const computeGatlingVisualParams = __ff_m3["computeGatlingVisualParams"];
+const getGunStats = __ff_m4["getGunStats"];
+const getUnitStats = __ff_m5["getUnitStats"];
+const createGLContext = __ff_m6["createGLContext"];
+const resizeCanvasAdaptive = __ff_m6["resizeCanvasAdaptive"];
+const recordFrameTime = __ff_m6["recordFrameTime"];
+const getDynamicQuality = __ff_m6["getDynamicQuality"];
+const buildBattleCamera3D = __ff_m7["buildBattleCamera3D"];
+const worldTo3DInto = __ff_m7["worldTo3DInto"];
+const mat4Multiply = __ff_m7["mat4Multiply"];
+const mat4Invert = __ff_m7["mat4Invert"];
+const createBiomePBRCache = __ff_m8["createBiomePBRCache"];
+const createActorAtlasCache = __ff_m8["createActorAtlasCache"];
+const createPostProcessor = __ff_m9["createPostProcessor"];
+const TONE_MAP_MODES = __ff_m9["TONE_MAP_MODES"];
+const MENU_CAMERA_MODES = __ff_m10["MENU_CAMERA_MODES"];
+const MENU_CAMERA_PRESETS = __ff_m10["MENU_CAMERA_PRESETS"];
+const isValidMenuCameraMode = __ff_m10["isValidMenuCameraMode"];
+const createMenuCameraController = __ff_m10["createMenuCameraController"];
+const applyCameraRigToCamera3D = __ff_m10["applyCameraRigToCamera3D"];
+const OKABE_ITO_ELEMENT_PALETTE = __ff_m11["OKABE_ITO_ELEMENT_PALETTE"];
+const OKABE_ITO_RARITY_PALETTE = __ff_m11["OKABE_ITO_RARITY_PALETTE"];
+const setColorblindMode = __ff_m11["setColorblindMode"];
+const isColorblindMode = __ff_m11["isColorblindMode"];
+const getElementHudMap = __ff_m11["getElementHudMap"];
+const getRarityColor = __ff_m11["getRarityColor"];
+const getActivePalette = __ff_m11["getActivePalette"];
+const createWorld3D = __ff_m12["createWorld3D"];
+const computeWetAsphaltParams = __ff_m12["computeWetAsphaltParams"];
+const BASTION_ATMOSPHERE_NORTH_STAR = __ff_m12["BASTION_ATMOSPHERE_NORTH_STAR"];
+const createActors3D = __ff_m13["createActors3D"];
+const computeHero3DAnchors = __ff_m13["computeHero3DAnchors"];
+const createLightCollector = __ff_m14["createLightCollector"];
+const collectDynamicLights = __ff_m14["collectDynamicLights"];
+const createVfx3D = __ff_m14["createVfx3D"];
+const getFeedback = __ff_m15["getFeedback"];
+const MOTION = __ff_m16["MOTION"];
+const readCssPalette = __ff_m16["readCssPalette"];
+const triggerHaptic = __ff_m16["triggerHaptic"];
+const translate = __ff_m17["t"];
 /**
  * Fencefall — Unified AAA WebGL 2 Battle Renderer (`WebGL2BattleRenderer`)
  * & Aligned Retina 2D Tactical HUD Overlay (Zero-Dependency Pure ESM).
@@ -35569,6 +35243,7 @@ const translate = __ff_m16["t"];
  *   Returns `null` cleanly if WebGL 2 is unavailable (Node.js headless tests, legacy browsers,
  *   broken drivers, or shader/FBO failure) so `boot.js` seamlessly falls back to Canvas2D.
  */
+
 
 
 
@@ -36703,6 +36378,8 @@ function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   let heroShotElem = 'physical';
   let heroAimAngle = -Math.PI / 2;
   let heroAimTarget = -Math.PI / 2;
+  let gatlingSpinVel = 1.4;
+  let gatlingBarrelAngle = 0;
   let camX = 0, camY = 0, camVx = 0, camVy = 0;
   let pitchRecoil = 0;
   let caSpike = 0;
@@ -37450,7 +37127,7 @@ function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     const ctx = overlayCtx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
-    if (!state) return;
+    if (!state || ui?.isMenuBackdrop) return;
 
     // Map logical 360x640 directly onto the exact 3D arenaViewport!
     ctx.setTransform(view.destW / ARENA.width, 0, 0, view.destH / ARENA.height, view.offsetX, view.offsetY);
@@ -37581,7 +37258,9 @@ function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     drawBossCornerBrackets(ctx, bossThreatAt, now, reduced);
     drawBossIntroOverlay(ctx, bossIntro, now, reduced, lang, palette);
     drawKillStreakHud(ctx, state, comboPop, reduced, lang);
-    drawBannerHud(ctx, activeBanner, now, reduced, lang);
+    if (state.phase !== 'draft') {
+      drawBannerHud(ctx, activeBanner, now, reduced, lang);
+    }
     drawBottomWallHpBar(ctx, state, visualTime, fenceFlash, aegisFlash, wallGhostRatio, reduced, lang, palette);
 
     ctx.restore();
@@ -37972,13 +37651,41 @@ function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       texSize: dynQ.texSize,
     });
 
-    // 3e. Elevated Rampart Turrets & Foreground Hero overlapping parapet with true 3D depth!
+    // 3e. Elevated Rampart Turrets & Foreground Rotary Gatling Turret overlapping parapet with true 3D depth!
+    const liveGunStats = state?.gun ? (() => { try { return getGunStats(state); } catch { return null; } })() : null;
+    const gatlingVis = computeGatlingVisualParams({
+      volleyCount: liveGunStats?.volleyCount,
+      burstCount: liveGunStats?.burstCount,
+      fireInterval: liveGunStats?.fireInterval,
+      overdriveActive,
+      gun: state?.gun,
+      upgrades: state?.upgrades,
+      metaStats: state?.metaStats,
+    });
+    const isReloading = Boolean(state?.gun?.reloadTimer > 0);
+    const isFiringGatling = !ui.isMenuBackdrop && (
+      heroMuzzleStr > 0.05
+      || (state?.gun?.burstQueue || 0) > 0
+      || (recentlyShot && !isReloading)
+    );
+    if (reduced) {
+      gatlingSpinVel = 0;
+    } else {
+      const idleSpin = ui.isMenuBackdrop ? 1.2 : (isReloading ? 0.45 : 1.0);
+      const goalSpin = isFiringGatling ? gatlingVis.targetSpinRate : idleSpin;
+      const rate = isFiringGatling ? 12.0 : 2.8;
+      gatlingSpinVel += (goalSpin - gatlingSpinVel) * clamp(frameDt * rate, 0, 1);
+      gatlingBarrelAngle = (gatlingBarrelAngle + gatlingSpinVel * (visualDt > 0 ? visualDt : frameDt)) % (Math.PI * 2);
+    }
     const defRes = actors3d.renderDefenders(cam, state, visualTime, lights, {
       lighting,
       hasBoss: bossActive,
       aimAngle: heroAimAngle,
       recoil: heroRecoil,
       muzzleStr: heroMuzzleStr,
+      volleyCount: gatlingVis.volleyCount,
+      barrelAngle: gatlingBarrelAngle,
+      spinSpeed: gatlingSpinVel,
       getUnitFlash: (uid) => unitFlashOf(uid, now, flashSpan),
     });
     draws += defRes.draws;
@@ -44210,7 +43917,9 @@ class ActorAtlasCache {
   }
 
   /**
-   * Returns (or bakes & caches) the 256x256 supersampled 3-channel PBR sprite trio for the Rampart Hero.
+   * Returns (or bakes & caches) the 256x256 supersampled 3-channel PBR sprite trio for the Rotary Gatling Turret.
+   * Uses rotational symmetry (`2π / barrelCount`) quantized to 6 smooth frames + `volleyTier` (1..5) + `spinBlur`
+   * so Volley physically widens the barrel cluster and Burst/Attack Speed visibly spin the 3D PBR barrels faster!
    */
   getHeroSprite(opts = {}) {
     if (this._disposed || !this.gl) return null;
@@ -44218,10 +43927,19 @@ class ActorAtlasCache {
     const overdrive = Boolean(opts.overdrive || opts.overdriveActive);
     const reloading = Boolean(opts.reloading);
     const totalLevels = Number.isFinite(opts.totalLevels) ? Math.min(12, Math.floor(opts.totalLevels / 3) * 3) : 0;
-    const { idx: aimBucket, snapped: snappedAimAngle } = quantizeAimAngle(opts.aimAngle, 45);
+    const volleyTier = clamp(Math.floor(Number(opts.volleyCount) || 1), 1, 5);
+    const barrelCount = 4 + (volleyTier - 1) * 2;
+    const pitchStep = (Math.PI * 2) / barrelCount;
+    const rawAngle = Number.isFinite(opts.barrelAngle) ? opts.barrelAngle : 0;
+    const normPhase = (((rawAngle % pitchStep) + pitchStep) % pitchStep) / pitchStep;
+    const spinFrame = Math.floor(normPhase * 6) % 6;
+    const bakedBarrelAngle = (spinFrame / 6) * pitchStep;
+    const spinSpeedVal = Number.isFinite(opts.spinSpeed) ? opts.spinSpeed : 0;
+    const spinBlur = spinSpeedVal > 24 ? 2 : (spinSpeedVal > 14 ? 1 : 0);
+    const { idx: aimBucket, snapped: snappedAimAngle } = quantizeAimAngle(opts.aimAngle, 36);
     const pxSize = opts.size || this.heroSizePx;
 
-    const key = `h|${element}|a${aimBucket}|od${overdrive ? 1 : 0}|rl${reloading ? 1 : 0}|lv${totalLevels}|s${pxSize}`;
+    const key = `h|${element}|a${aimBucket}|v${volleyTier}|sp${spinFrame}|sb${spinBlur}|od${overdrive ? 1 : 0}|rl${reloading ? 1 : 0}|lv${totalLevels}|s${pxSize}`;
     const cached = this._touch(key);
     if (cached) return cached;
 
@@ -44233,8 +43951,8 @@ class ActorAtlasCache {
     ctx.clearRect(0, 0, pxSize, pxSize);
 
     const sz = defenderSize({ kind: 'hero', type: 'hero' });
-    const logicalSpanW = 108;
-    const logicalSpanH = 114;
+    const logicalSpanW = 114;
+    const logicalSpanH = 118;
     const bakeScale = Math.min((pxSize * 0.94) / logicalSpanW, (pxSize * 0.94) / logicalSpanH);
 
     const footU = 0.5;
@@ -44259,9 +43977,12 @@ class ActorAtlasCache {
         scale: bakeScale,
         time: 0,
         gun: reloading ? { mag: 0, maxMag: 30, reloadTimer: 0.75, reloadTime: 1.5 } : null,
+        volleyCount: volleyTier,
+        barrelAngle: bakedBarrelAngle,
+        spinSpeed: spinBlur === 2 ? 32 : (spinBlur === 1 ? 18 : 6),
         overdriveActive: overdrive,
         totalLevels,
-        reducedMotion: true,
+        reducedMotion: spinBlur === 0,
         lighting: NEUTRAL_HERO_LIGHTING,
       });
     } finally {
@@ -44279,6 +44000,8 @@ class ActorAtlasCache {
       element,
       snappedAimAngle,
       overdrive,
+      volleyTier,
+      spinFrame,
     });
   }
 
@@ -48845,59 +48568,62 @@ __ff_exports["projectileColors"] = projectileColors;
 __ff_exports["createRenderer"] = createRenderer;
 const __ff_m0 = __ff_load("src/render/world.js");
 const __ff_m1 = __ff_load("src/render/defenders.js");
-const __ff_m2 = __ff_load("src/render/enemies.js");
-const __ff_m3 = __ff_load("src/render/effects.js");
-const __ff_m4 = __ff_load("src/render/camera3d.js");
-const __ff_m5 = __ff_load("src/render/textures.js");
-const __ff_m6 = __ff_load("src/data/towers.js");
-const __ff_m7 = __ff_load("src/data/enemies.js");
-const __ff_m8 = __ff_load("src/feedback-table.js");
-const __ff_m9 = __ff_load("src/motion.js");
-const __ff_m10 = __ff_load("src/shared.js");
+const __ff_m2 = __ff_load("src/systems/hero.js");
+const __ff_m3 = __ff_load("src/render/enemies.js");
+const __ff_m4 = __ff_load("src/render/effects.js");
+const __ff_m5 = __ff_load("src/render/camera3d.js");
+const __ff_m6 = __ff_load("src/render/textures.js");
+const __ff_m7 = __ff_load("src/data/towers.js");
+const __ff_m8 = __ff_load("src/data/enemies.js");
+const __ff_m9 = __ff_load("src/feedback-table.js");
+const __ff_m10 = __ff_load("src/motion.js");
+const __ff_m11 = __ff_load("src/shared.js");
 const worldRender = __ff_m0;
 const drawDefender = __ff_m1["drawDefender"];
 const defenderSize = __ff_m1["defenderSize"];
 const drawManualAim = __ff_m1["drawManualAim"];
 const heroMuzzleOffset = __ff_m1["heroMuzzleOffset"];
 const HERO_ANCHOR_Y_OFFSET = __ff_m1["HERO_ANCHOR_Y_OFFSET"];
-const drawEnemy = __ff_m2["drawEnemy"];
-const drawAirShadow = __ff_m2["drawAirShadow"];
-const drawEnemyStatusOverlays = __ff_m2["drawEnemyStatusOverlays"];
-const enemySize = __ff_m2["enemySize"];
-const enemyAltitude = __ff_m2["enemyAltitude"];
-const isAirEnemy = __ff_m2["isAirEnemy"];
-const getEnemyStatusValue = __ff_m2["getEnemyStatusValue"];
-const createEffects = __ff_m3["createEffects"];
-const drawHazardsGround = __ff_m3["drawHazardsGround"];
-const drawHazardsOverhead = __ff_m3["drawHazardsOverhead"];
-const drawRunEffects = __ff_m3["drawRunEffects"];
-const formatDamageNumber = __ff_m3["formatDamageNumber"];
-const CAMERA_3D = __ff_m4["CAMERA_3D"];
-const projectPoint = __ff_m4["projectPoint"];
-const unprojectScreen = __ff_m4["unprojectScreen"];
-const roadEdgesAtWorldY = __ff_m4["roadEdgesAtWorldY"];
-const projectSpan = __ff_m4["projectSpan"];
-const projectVelocityAngle = __ff_m4["projectVelocityAngle"];
-const cameraParallaxOffset = __ff_m4["cameraParallaxOffset"];
-const getBiomeLighting = __ff_m4["getBiomeLighting"];
-const rgba = __ff_m4["rgba"];
-const lerpColor = __ff_m4["lerpColor"];
-const createBloomPass = __ff_m5["createBloomPass"];
-const drawGlowSprite = __ff_m5["drawGlowSprite"];
-const drawWetStreak = __ff_m5["drawWetStreak"];
-const getConcreteTexture = __ff_m5["getConcreteTexture"];
-const getMetalDeckTexture = __ff_m5["getMetalDeckTexture"];
-const getUnitStats = __ff_m6["getUnitStats"];
-const ENEMIES = __ff_m7["ENEMIES"];
-const getFeedback = __ff_m8["getFeedback"];
-const MOTION = __ff_m9["MOTION"];
-const readCssPalette = __ff_m9["readCssPalette"];
-const triggerHaptic = __ff_m9["triggerHaptic"];
-const ARENA = __ff_m10["ARENA"];
-const HERO_POS = __ff_m10["HERO_POS"];
-const clamp = __ff_m10["clamp"];
-const hitSlotAt = __ff_m10["hitSlot"];
-const slotGeometry = __ff_m10["slotGeometry"];
+const computeGatlingVisualParams = __ff_m1["computeGatlingVisualParams"];
+const getGunStats = __ff_m2["getGunStats"];
+const drawEnemy = __ff_m3["drawEnemy"];
+const drawAirShadow = __ff_m3["drawAirShadow"];
+const drawEnemyStatusOverlays = __ff_m3["drawEnemyStatusOverlays"];
+const enemySize = __ff_m3["enemySize"];
+const enemyAltitude = __ff_m3["enemyAltitude"];
+const isAirEnemy = __ff_m3["isAirEnemy"];
+const getEnemyStatusValue = __ff_m3["getEnemyStatusValue"];
+const createEffects = __ff_m4["createEffects"];
+const drawHazardsGround = __ff_m4["drawHazardsGround"];
+const drawHazardsOverhead = __ff_m4["drawHazardsOverhead"];
+const drawRunEffects = __ff_m4["drawRunEffects"];
+const formatDamageNumber = __ff_m4["formatDamageNumber"];
+const CAMERA_3D = __ff_m5["CAMERA_3D"];
+const projectPoint = __ff_m5["projectPoint"];
+const unprojectScreen = __ff_m5["unprojectScreen"];
+const roadEdgesAtWorldY = __ff_m5["roadEdgesAtWorldY"];
+const projectSpan = __ff_m5["projectSpan"];
+const projectVelocityAngle = __ff_m5["projectVelocityAngle"];
+const cameraParallaxOffset = __ff_m5["cameraParallaxOffset"];
+const getBiomeLighting = __ff_m5["getBiomeLighting"];
+const rgba = __ff_m5["rgba"];
+const lerpColor = __ff_m5["lerpColor"];
+const createBloomPass = __ff_m6["createBloomPass"];
+const drawGlowSprite = __ff_m6["drawGlowSprite"];
+const drawWetStreak = __ff_m6["drawWetStreak"];
+const getConcreteTexture = __ff_m6["getConcreteTexture"];
+const getMetalDeckTexture = __ff_m6["getMetalDeckTexture"];
+const getUnitStats = __ff_m7["getUnitStats"];
+const ENEMIES = __ff_m8["ENEMIES"];
+const getFeedback = __ff_m9["getFeedback"];
+const MOTION = __ff_m10["MOTION"];
+const readCssPalette = __ff_m10["readCssPalette"];
+const triggerHaptic = __ff_m10["triggerHaptic"];
+const ARENA = __ff_m11["ARENA"];
+const HERO_POS = __ff_m11["HERO_POS"];
+const clamp = __ff_m11["clamp"];
+const hitSlotAt = __ff_m11["hitSlot"];
+const slotGeometry = __ff_m11["slotGeometry"];
 /**
  * Fencefall — Pseudo-3D (2.5D) Elevated-Rampart Battlefield Renderer (360×640 logical space).
  * v2 AAA GTA 6 Vice-Noir × Cyberpunk 2077 Optical Realism & Emissive Bloom Pipeline.
@@ -48924,6 +48650,7 @@ const slotGeometry = __ff_m10["slotGeometry"];
  *
  * Simulation state and gameplay RNG are strictly read-only.
  */
+
 
 
 
@@ -52182,6 +51909,8 @@ function createRenderer(canvas) {
   let heroShotElem = 'physical';
   let heroAimAngle = -Math.PI / 2;
   let heroAimTarget = -Math.PI / 2;
+  let gatlingSpinVel = 1.4;
+  let gatlingBarrelAngle = 0;
   // Directional spring-mass camera kick & smooth zoom (strictly zeroed under reducedMotion!)
   let camX = 0;
   let camY = 0;
@@ -53342,6 +53071,31 @@ function createRenderer(canvas) {
         });
       }
 
+      const liveGunStats = state?.gun ? (() => { try { return getGunStats(state); } catch { return null; } })() : null;
+      const gatlingVis = computeGatlingVisualParams({
+        volleyCount: liveGunStats?.volleyCount,
+        burstCount: liveGunStats?.burstCount,
+        fireInterval: liveGunStats?.fireInterval,
+        overdriveActive,
+        gun: state.gun,
+        upgrades: state.upgrades,
+        metaStats: state.metaStats,
+      });
+      const isFiringGatling = !ui.isMenuBackdrop && (
+        heroMuzzleStr > 0.05
+        || (state?.gun?.burstQueue || 0) > 0
+        || (recentlyShot && !(gunReloadTimer > 0))
+      );
+      if (reduced) {
+        gatlingSpinVel = 0;
+      } else {
+        const idleSpin = ui.isMenuBackdrop ? 1.15 : (gunReloadTimer > 0 ? 0.45 : 1.0);
+        const goalSpin = isFiringGatling ? gatlingVis.targetSpinRate : idleSpin;
+        const rate = isFiringGatling ? 12.0 : 2.8;
+        gatlingSpinVel += (goalSpin - gatlingSpinVel) * clamp(frameDt * rate, 0, 1);
+        gatlingBarrelAngle = (gatlingBarrelAngle + gatlingSpinVel * frameDt) % (Math.PI * 2);
+      }
+
       const slots = Array.isArray(state.slots) ? state.slots : [];
       let drewHero = false;
       for (let index = 0; index < slots.length; index++) {
@@ -53366,6 +53120,12 @@ function createRenderer(canvas) {
           aimAngle: isHero ? heroAimAngle : -Math.PI / 2,
           recoil: isHero ? heroRecoil : 0,
           gun: isHero ? state.gun : null,
+          metaStats: isHero ? state.metaStats : null,
+          volleyCount: isHero ? gatlingVis.volleyCount : 1,
+          burstCount: isHero ? gatlingVis.burstCount : 1,
+          fireInterval: isHero ? gatlingVis.fireInterval : 0.36,
+          barrelAngle: isHero ? gatlingBarrelAngle : 0,
+          spinSpeed: isHero ? gatlingSpinVel : 0,
           learnedSkills: isHero ? state.learnedSkills : null,
           upgrades: state.upgrades || unit.upgrades,
           lighting,
@@ -53384,6 +53144,12 @@ function createRenderer(canvas) {
           aimAngle: heroAimAngle,
           recoil: heroRecoil,
           gun: state.gun,
+          metaStats: state.metaStats,
+          volleyCount: gatlingVis.volleyCount,
+          burstCount: gatlingVis.burstCount,
+          fireInterval: gatlingVis.fireInterval,
+          barrelAngle: gatlingBarrelAngle,
+          spinSpeed: gatlingSpinVel,
           learnedSkills: state.learnedSkills,
           upgrades: state.upgrades,
           lighting,
@@ -53558,6 +53324,7 @@ function createRenderer(canvas) {
     }
 
     // 21. Stabilized Screen-Space Bottom Wall HP Bar (with 300ms white ghost bar), Vignettes & Choreographed Banners!
+    if (ui.isMenuBackdrop) return;
     const wallRatio = (state.fence && Number.isFinite(state.fence.maxHp) && state.fence.maxHp > 0 && Number.isFinite(state.fence.hp))
       ? clamp(state.fence.hp / state.fence.maxHp, 0, 1)
       : 1;
@@ -53569,7 +53336,9 @@ function createRenderer(canvas) {
     drawBossThreatFrame(ctx, bossThreatAt, now, reduced);
     drawBossIntroOverlay(ctx, bossIntro, now, reduced, lang, cssPalette);
     drawKillStreakHud(ctx, state, comboPop, visualTime, reduced, lang);
-    drawAwakeningBanner(ctx, activeBanner, now, reduced, lang);
+    if (state.phase !== 'draft') {
+      drawAwakeningBanner(ctx, activeBanner, now, reduced, lang);
+    }
     if (!hasEverDragged && !(manualAim && manualAim.active === true)) {
       drawFirstDragTutorialCue(ctx, state, visualTime, reduced, lang, cssPalette);
     }
@@ -59996,6 +59765,7 @@ const clone = __ff_m0["clone"];
 const createUnit = __ff_m0["createUnit"];
 const slotGeometry = __ff_m0["slotGeometry"];
 const GEM_SOCKETS_PER_SLOT = __ff_m1["GEM_SOCKETS_PER_SLOT"];
+const createDefaultGemPages = __ff_m1["createDefaultGemPages"];
 const createStarterGearBag = __ff_m1["createStarterGearBag"];
 const computeMetaStats = __ff_m2["computeMetaStats"];
 const parseStageNumber = __ff_m2["parseStageNumber"];
@@ -60064,6 +59834,8 @@ function createDefaultProfile(language = 'en', options = {}) {
     },
     gems: {
       sockets,
+      pages: createDefaultGemPages(),
+      activePageIndex: 0,
       bag: [],
       nextGemId: 1,
     },
@@ -60358,9 +60130,15 @@ const BASTION_MAX_LEVEL = __ff_m2["BASTION_MAX_LEVEL"];
 const COMMANDER_MAX_LEVEL = __ff_m2["COMMANDER_MAX_LEVEL"];
 const GEAR_SLOT_MAX_LEVEL = __ff_m2["GEAR_SLOT_MAX_LEVEL"];
 const GEM_AFFIXES = __ff_m2["GEM_AFFIXES"];
+const GEM_BUCKET_INFO = __ff_m2["GEM_BUCKET_INFO"];
+const GEM_BUCKET_ORDER = __ff_m2["GEM_BUCKET_ORDER"];
+const GEM_PAGE_COUNT = __ff_m2["GEM_PAGE_COUNT"];
 const GEM_SOCKETS_PER_SLOT = __ff_m2["GEM_SOCKETS_PER_SLOT"];
+const createDefaultGemPages = __ff_m2["createDefaultGemPages"];
+const createEmptyGemPageSockets = __ff_m2["createEmptyGemPageSockets"];
 const getGearBaseStats = __ff_m2["getGearBaseStats"];
 const getGemAffixValue = __ff_m2["getGemAffixValue"];
+const getGemBucketForAffix = __ff_m2["getGemBucketForAffix"];
 const getSkillMaxMetaLevel = __ff_m2["getSkillMaxMetaLevel"];
 const createDefaultProfile = __ff_m3["createDefaultProfile"];
 const addCommanderExp = __ff_m4["addCommanderExp"];
@@ -60799,6 +60577,8 @@ function validateGemItem(gem, seenIds) {
   if (!RARITY_SET.has(gem.rarity)) return fail('invalid_enum');
   const spec = typeof gem.affixId === 'string' ? GEM_AFFIXES[gem.affixId] : null;
   if (!spec || !spec.eligibleSlots.includes(gem.slot)) return fail('invalid_enum');
+  const canonicalBucket = getGemBucketForAffix(gem.affixId);
+  if (gem.bucket !== undefined && !GEM_BUCKET_ORDER.includes(gem.bucket)) return fail('invalid_enum');
   const canonicalVal = getGemAffixValue(gem.affixId, gem.rarity);
   if (canonicalVal === null) return fail('invalid_enum');
   const locked = gem.locked === undefined ? false : gem.locked;
@@ -60806,6 +60586,7 @@ function validateGemItem(gem, seenIds) {
   seenIds.add(gem.id);
   return pass({
     id: gem.id,
+    bucket: canonicalBucket,
     slot: gem.slot,
     rarity: gem.rarity,
     affixId: gem.affixId,
@@ -60883,7 +60664,7 @@ function validateProfile(raw) {
     ? profile.gear.nextGearId
     : gearBag.length + 1;
 
-  // Gems
+  // Gems (legacy sockets + standalone S3/S4 LoL 30-socket Gem Pages)
   if (!isPlain(profile.gems)) return fail('invalid_profile');
   if (!isPlain(profile.gems.sockets) || !Array.isArray(profile.gems.bag)) return fail('invalid_profile');
   if (profile.gems.bag.length > MAX_GEMS) return fail('invalid_bounds');
@@ -60918,6 +60699,68 @@ function validateProfile(raw) {
     }
     sockets[slot] = cleanSockets;
   }
+
+  let gemPages = null;
+  if (profile.gems.pages !== undefined) {
+    if (!Array.isArray(profile.gems.pages) || profile.gems.pages.length < 1 || profile.gems.pages.length > 8) {
+      return fail('invalid_profile');
+    }
+    gemPages = [];
+    for (let p = 0; p < profile.gems.pages.length; p += 1) {
+      const rawPg = profile.gems.pages[p];
+      if (!isPlain(rawPg) || !isPlain(rawPg.sockets)) return fail('invalid_profile');
+      const pgId = typeof rawPg.id === 'string' && rawPg.id.length >= 1 && rawPg.id.length <= 32
+        ? rawPg.id
+        : `page_${p + 1}`;
+      const pgName = typeof rawPg.name === 'string' && rawPg.name.length <= 48 ? rawPg.name : '';
+      const cleanPgSockets = {};
+      const usedOnPage = new Set();
+      for (const bucket of GEM_BUCKET_ORDER) {
+        const cap = GEM_BUCKET_INFO[bucket].cap;
+        const arr = rawPg.sockets[bucket];
+        if (!Array.isArray(arr) || arr.length !== cap) return fail('invalid_profile');
+        const cleanArr = [];
+        for (const id of arr) {
+          if (id === null) {
+            cleanArr.push(null);
+            continue;
+          }
+          if (typeof id !== 'string' || !gemById.has(id) || usedOnPage.has(id)) return fail('invalid_profile');
+          const g = gemById.get(id);
+          if (g.bucket !== bucket) return fail('invalid_profile');
+          usedOnPage.add(id);
+          cleanArr.push(id);
+        }
+        cleanPgSockets[bucket] = cleanArr;
+      }
+      gemPages.push({ id: pgId, name: pgName, sockets: cleanPgSockets });
+    }
+    while (gemPages.length < GEM_PAGE_COUNT) {
+      const idx = gemPages.length;
+      gemPages.push({ id: `page_${idx + 1}`, name: '', sockets: createEmptyGemPageSockets() });
+    }
+  } else {
+    // Migrate legacy v4 profile without gem pages: copy legacy socketed gems onto Page 1
+    gemPages = createDefaultGemPages();
+    const migratedIds = new Set();
+    for (const slot of GEAR_SLOTS) {
+      for (const id of sockets[slot]) {
+        if (!id || migratedIds.has(id)) continue;
+        const g = gemById.get(id);
+        if (!g) continue;
+        const arr = gemPages[0].sockets[g.bucket];
+        const emptyIdx = arr.indexOf(null);
+        if (emptyIdx !== -1) {
+          arr[emptyIdx] = id;
+          migratedIds.add(id);
+        }
+      }
+    }
+  }
+  const activePageIndex = isInt(profile.gems.activePageIndex, 0, gemPages.length - 1)
+    ? profile.gems.activePageIndex
+    : 0;
+
   const nextGemId = isInt(profile.gems.nextGemId, 1, MAX_NEXT_ID)
     ? profile.gems.nextGemId
     : gemBag.length + 1;
@@ -61078,6 +60921,8 @@ function validateProfile(raw) {
     },
     gems: {
       sockets,
+      pages: gemPages,
+      activePageIndex,
       bag: gemBag,
       nextGemId,
     },
@@ -64555,7 +64400,7 @@ function getGunStats(state) {
 
   // Magazine & Reload
   const baseParams = SKILLS.gun.baseParams;
-  const maxMag = baseParams.magSize + (perks.magAdd || 0);
+  const maxMag = baseParams.magSize + (perks.magAdd || 0) + Math.max(0, Math.floor(num(meta.gunMagBonus, 0)));
   const reloadTime = round4(baseParams.reloadTime * (perks.reloadMult || 1));
   const idleRefillTime = baseParams.idleRefillTime;
 
@@ -65463,10 +65308,15 @@ __ff_exports["toggleGearLock"] = toggleGearLock;
 __ff_exports["salvageGearItem"] = salvageGearItem;
 __ff_exports["salvageAllLowerGear"] = salvageAllLowerGear;
 __ff_exports["forgeGearSlot"] = forgeGearSlot;
+__ff_exports["getActiveGemPage"] = getActiveGemPage;
+__ff_exports["isGemEquippedAnyPage"] = isGemEquippedAnyPage;
 __ff_exports["findGemSocket"] = findGemSocket;
 __ff_exports["createGemItem"] = createGemItem;
 __ff_exports["equipGem"] = equipGem;
 __ff_exports["unequipGem"] = unequipGem;
+__ff_exports["setActiveGemPage"] = setActiveGemPage;
+__ff_exports["clearGemPage"] = clearGemPage;
+__ff_exports["autoFillGemPage"] = autoFillGemPage;
 __ff_exports["toggleGemLock"] = toggleGemLock;
 __ff_exports["synthesizeGems"] = synthesizeGems;
 __ff_exports["autoSynthesizeAllGems"] = autoSynthesizeAllGems;
@@ -65476,6 +65326,7 @@ __ff_exports["openSupplyCrate"] = openSupplyCrate;
 __ff_exports["upgradeSkill"] = upgradeSkill;
 __ff_exports["upgradeBastion"] = upgradeBastion;
 __ff_exports["computeMetaStats"] = computeMetaStats;
+__ff_exports["computeGemPageStats"] = computeGemPageStats;
 __ff_exports["computeCombatPower"] = computeCombatPower;
 __ff_exports["getProfileBonuses"] = getProfileBonuses;
 __ff_exports["getStageBaseRewards"] = getStageBaseRewards;
@@ -65491,6 +65342,7 @@ __ff_exports["getMissionStates"] = getMissionStates;
 __ff_exports["claimMission"] = claimMission;
 __ff_exports["gemAutoScore"] = gemAutoScore;
 __ff_exports["getActionableBadges"] = getActionableBadges;
+__ff_exports["autoEquipBestGear"] = autoEquipBestGear;
 __ff_exports["autoEquipBest"] = autoEquipBest;
 const __ff_m0 = __ff_load("src/shared.js");
 const __ff_m1 = __ff_load("src/systems/runes.js");
@@ -65519,6 +65371,9 @@ const GEAR_SLOT_MAX_LEVEL = __ff_m2["GEAR_SLOT_MAX_LEVEL"];
 const GEAR_SUB_AFFIXES = __ff_m2["GEAR_SUB_AFFIXES"];
 const GEAR_SUB_AFFIX_MAP = __ff_m2["GEAR_SUB_AFFIX_MAP"];
 const GEM_AFFIXES = __ff_m2["GEM_AFFIXES"];
+const GEM_BUCKET_INFO = __ff_m2["GEM_BUCKET_INFO"];
+const GEM_BUCKET_ORDER = __ff_m2["GEM_BUCKET_ORDER"];
+const GEM_PAGE_COUNT = __ff_m2["GEM_PAGE_COUNT"];
 const GEM_SOCKETS_PER_SLOT = __ff_m2["GEM_SOCKETS_PER_SLOT"];
 const MAX_SWEEPS_PER_DAY = __ff_m2["MAX_SWEEPS_PER_DAY"];
 const NEXT_RARITY = __ff_m2["NEXT_RARITY"];
@@ -65532,20 +65387,25 @@ const STARTER_PACK = __ff_m2["STARTER_PACK"];
 const SUPPLY_CRATES = __ff_m2["SUPPLY_CRATES"];
 const SYNTHESIS_COUNT = __ff_m2["SYNTHESIS_COUNT"];
 const WALL_SKILLS = __ff_m2["WALL_SKILLS"];
+const createDefaultGemPages = __ff_m2["createDefaultGemPages"];
+const createEmptyGemPageSockets = __ff_m2["createEmptyGemPageSockets"];
 const getBastionStats = __ff_m2["getBastionStats"];
 const getBastionUpgradeCost = __ff_m2["getBastionUpgradeCost"];
 const getCommanderBaseStats = __ff_m2["getCommanderBaseStats"];
 const getCommanderExpNeeded = __ff_m2["getCommanderExpNeeded"];
 const getEligibleGemAffixes = __ff_m2["getEligibleGemAffixes"];
+const getEligibleGemAffixesByBucket = __ff_m2["getEligibleGemAffixesByBucket"];
 const getGearBaseStats = __ff_m2["getGearBaseStats"];
 const getGearForgeCost = __ff_m2["getGearForgeCost"];
 const getGearSalvageYield = __ff_m2["getGearSalvageYield"];
 const getGemAffixCapMult = __ff_m2["getGemAffixCapMult"];
 const getGemAffixValue = __ff_m2["getGemAffixValue"];
+const getGemBucketForAffix = __ff_m2["getGemBucketForAffix"];
 const getGemWashCost = __ff_m2["getGemWashCost"];
 const getSkillMaxMetaLevel = __ff_m2["getSkillMaxMetaLevel"];
 const getSkillUpgradeCost = __ff_m2["getSkillUpgradeCost"];
 const getSlotReinforceAtk = __ff_m2["getSlotReinforceAtk"];
+const getSlotReinforceBonus = __ff_m2["getSlotReinforceBonus"];
 const getSlotReinforceCost = __ff_m2["getSlotReinforceCost"];
 const getSlotReinforceHp = __ff_m2["getSlotReinforceHp"];
 const getStageDropRarityWeights = __ff_m2["getStageDropRarityWeights"];
@@ -65718,12 +65578,17 @@ function ensureProfileMeta(profile) {
   }
 
   if (!isPlainObject(profile.gems)) {
-    profile.gems = { sockets: {}, bag: [], nextGemId: 1 };
+    profile.gems = { sockets: {}, pages: createDefaultGemPages(), activePageIndex: 0, bag: [], nextGemId: 1 };
   }
   if (!isPlainObject(profile.gems.sockets)) profile.gems.sockets = {};
   if (!Array.isArray(profile.gems.bag)) profile.gems.bag = [];
   if (!Number.isInteger(profile.gems.nextGemId) || profile.gems.nextGemId < 1) {
     profile.gems.nextGemId = profile.gems.bag.length + 1;
+  }
+  for (const gem of profile.gems.bag) {
+    if (isPlainObject(gem) && typeof gem.affixId === 'string') {
+      gem.bucket = getGemBucketForAffix(gem.affixId);
+    }
   }
   for (const slot of GEAR_SLOTS) {
     if (!Array.isArray(profile.gems.sockets[slot]) || profile.gems.sockets[slot].length !== GEM_SOCKETS_PER_SLOT) {
@@ -65731,6 +65596,48 @@ function ensureProfileMeta(profile) {
       profile.gems.sockets[slot] = Array.from({ length: GEM_SOCKETS_PER_SLOT }, (_, i) => existing[i] ?? null);
     }
   }
+  const hadPages = Array.isArray(profile.gems.pages) && profile.gems.pages.length > 0;
+  if (!hadPages) {
+    profile.gems.pages = createDefaultGemPages();
+    // Seamlessly migrate any legacy slot-bound socketed gems into Page 1's LoL buckets!
+    const bagById = new Map(profile.gems.bag.filter((g) => isPlainObject(g) && g.id).map((g) => [g.id, g]));
+    const migrated = new Set();
+    for (const slot of GEAR_SLOTS) {
+      for (const gid of profile.gems.sockets[slot]) {
+        if (typeof gid !== 'string' || migrated.has(gid)) continue;
+        const g = bagById.get(gid);
+        if (!g) continue;
+        const b = getGemBucketForAffix(g.affixId);
+        const arr = profile.gems.pages[0].sockets[b];
+        const emptyIdx = arr.indexOf(null);
+        if (emptyIdx !== -1) {
+          arr[emptyIdx] = gid;
+          migrated.add(gid);
+        }
+      }
+    }
+  }
+  while (profile.gems.pages.length < GEM_PAGE_COUNT) {
+    const idx = profile.gems.pages.length;
+    profile.gems.pages.push({ id: `page_${idx + 1}`, name: '', sockets: createEmptyGemPageSockets() });
+  }
+  for (let p = 0; p < profile.gems.pages.length; p += 1) {
+    const pg = profile.gems.pages[p];
+    if (!isPlainObject(pg)) {
+      profile.gems.pages[p] = { id: `page_${p + 1}`, name: '', sockets: createEmptyGemPageSockets() };
+      continue;
+    }
+    if (typeof pg.id !== 'string' || !pg.id) pg.id = `page_${p + 1}`;
+    if (typeof pg.name !== 'string') pg.name = '';
+    if (!isPlainObject(pg.sockets)) pg.sockets = createEmptyGemPageSockets();
+    for (const b of GEM_BUCKET_ORDER) {
+      const cap = GEM_BUCKET_INFO[b].cap;
+      const prev = Array.isArray(pg.sockets[b]) ? pg.sockets[b] : [];
+      pg.sockets[b] = Array.from({ length: cap }, (_, i) => (typeof prev[i] === 'string' ? prev[i] : null));
+    }
+  }
+  const activePg = Number.isInteger(profile.gems.activePageIndex) ? profile.gems.activePageIndex : 0;
+  profile.gems.activePageIndex = clamp(activePg, 0, profile.gems.pages.length - 1);
 
   if (!isPlainObject(profile.skills)) profile.skills = {};
   for (const id of SKILL_IDS) {
@@ -65980,14 +65887,20 @@ function reinforceGearSlot(profile, slot) {
   if ((profile.currencies.blueprints || 0) < cost.blueprints) return fail('insufficientBlueprints');
   spendCurrency(profile, 'coins', cost.coins);
   spendCurrency(profile, 'blueprints', cost.blueprints);
-  profile.gear.slotLevels[slot] = currentLv + 1;
+  const prevBonus = getSlotReinforceBonus(slot, currentLv);
+  const nextLv = currentLv + 1;
+  profile.gear.slotLevels[slot] = nextLv;
+  const nextBonus = getSlotReinforceBonus(slot, nextLv);
   return {
     ok: true,
     slot,
-    level: currentLv + 1,
+    level: nextLv,
     cost,
-    atkGain: getSlotReinforceAtk(currentLv + 1) - getSlotReinforceAtk(currentLv),
-    hpGain: getSlotReinforceHp(slot, currentLv + 1) - getSlotReinforceHp(slot, currentLv),
+    atkGain: nextBonus.atk - prevBonus.atk,
+    hpGain: nextBonus.hp - prevBonus.hp,
+    specialty: nextBonus.specialty,
+    specialtyGain: round4((nextBonus.specialtyValue || 0) - (prevBonus.specialtyValue || 0)),
+    bonus: nextBonus,
   };
 }
 
@@ -66122,9 +66035,73 @@ function forgeGearSlot(profile, slot, options = {}) {
 }
 
 // =============================================================================
-// 3. 30-Socket Gem System (Equip, Unequip, Lock, 5-to-1 Synth, Wash, Crates)
+// 3. Standalone S3/S4 LoL-Style 30-Socket Gem Page System
+//    9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences x 3 Preset Pages
+//    (Plus backward-compatible legacy gear-slot API syncing into active page)
 // =============================================================================
-function findGemSocket(profile, gemId) {
+function isGemBucket(value) {
+  return typeof value === 'string' && GEM_BUCKET_ORDER.includes(value);
+}
+
+function getActiveGemPage(profile) {
+  if (!isPlainObject(profile?.gems)) return null;
+  const pages = Array.isArray(profile.gems.pages) ? profile.gems.pages : [];
+  if (!pages.length) return null;
+  const idx = clamp(Math.floor(Number(profile.gems.activePageIndex) || 0), 0, pages.length - 1);
+  return pages[idx] || null;
+}
+
+function getGemPageAt(profile, pageIdx) {
+  const pages = Array.isArray(profile?.gems?.pages) ? profile.gems.pages : [];
+  if (!pages.length) return { pageIndex: 0, page: null };
+  const rawIdx = Number.isInteger(pageIdx) ? pageIdx : (Number(profile?.gems?.activePageIndex) || 0);
+  const idx = clamp(Math.floor(rawIdx), 0, pages.length - 1);
+  return { pageIndex: idx, page: pages[idx] || null };
+}
+
+function isGemEquippedAnyPage(profile, gemId) {
+  if (!isPlainObject(profile?.gems) || typeof gemId !== 'string') return false;
+  if (Array.isArray(profile.gems.pages)) {
+    for (const pg of profile.gems.pages) {
+      if (!isPlainObject(pg?.sockets)) continue;
+      for (const b of GEM_BUCKET_ORDER) {
+        const arr = pg.sockets[b];
+        if (Array.isArray(arr) && arr.includes(gemId)) return true;
+      }
+    }
+  }
+  if (isPlainObject(profile.gems.sockets)) {
+    for (const slot of GEAR_SLOTS) {
+      const arr = profile.gems.sockets[slot];
+      if (Array.isArray(arr) && arr.includes(gemId)) return true;
+    }
+  }
+  return false;
+}
+
+function findGemSocket(profile, gemId, pageIdx) {
+  if (!isPlainObject(profile?.gems) || typeof gemId !== 'string') return null;
+  const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+  if (page && isPlainObject(page.sockets)) {
+    for (const bucket of GEM_BUCKET_ORDER) {
+      const arr = page.sockets[bucket];
+      if (!Array.isArray(arr)) continue;
+      const idx = arr.indexOf(gemId);
+      if (idx !== -1) return { pageIndex, bucket, socketIdx: idx };
+    }
+  }
+  if (isPlainObject(profile.gems.sockets)) {
+    for (const slot of GEAR_SLOTS) {
+      const arr = profile.gems.sockets[slot];
+      if (!Array.isArray(arr)) continue;
+      const idx = arr.indexOf(gemId);
+      if (idx !== -1) return { slot, socketIdx: idx };
+    }
+  }
+  return null;
+}
+
+function findLegacyGemSocket(profile, gemId) {
   if (!isPlainObject(profile?.gems?.sockets) || typeof gemId !== 'string') return null;
   for (const slot of GEAR_SLOTS) {
     const arr = profile.gems.sockets[slot];
@@ -66135,31 +66112,65 @@ function findGemSocket(profile, gemId) {
   return null;
 }
 
-function createGemItem(profile, { slot, rarity = 'common', affixId, rng } = {}) {
+function removeGemFromPage(page, gemId) {
+  if (!page || !isPlainObject(page.sockets) || typeof gemId !== 'string') return null;
+  for (const bucket of GEM_BUCKET_ORDER) {
+    const arr = page.sockets[bucket];
+    if (!Array.isArray(arr)) continue;
+    const idx = arr.indexOf(gemId);
+    if (idx !== -1) {
+      arr[idx] = null;
+      return { bucket, socketIdx: idx };
+    }
+  }
+  return null;
+}
+
+function createGemItem(profile, { bucket, slot, rarity = 'common', affixId, rng } = {}) {
   if (!isPlainObject(profile)) return null;
   ensureProfileMeta(profile);
   const nextRng = makeRng(profile, rng);
-  const chosenSlot = GEAR_SLOTS.includes(slot)
-    ? slot
-    : GEAR_SLOTS[Math.floor(nextRng() * GEAR_SLOTS.length)];
   const chosenRarity = RARITY_INFO[rarity] ? rarity : 'common';
+  const requestedBucket = isGemBucket(bucket) ? bucket : null;
+  const requestedSlot = GEAR_SLOTS.includes(slot) ? slot : null;
 
   let chosenAffixId = null;
   if (affixId && GEM_AFFIXES[affixId]) {
     const spec = GEM_AFFIXES[affixId];
     const val = getGemAffixValue(affixId, chosenRarity);
-    if (spec.eligibleSlots.includes(chosenSlot) && val !== null) {
+    const slotOk = !requestedSlot || spec.eligibleSlots.includes(requestedSlot);
+    const bucketOk = !requestedBucket || getGemBucketForAffix(affixId) === requestedBucket;
+    if (val !== null && slotOk && bucketOk) {
       chosenAffixId = affixId;
     }
   }
+
+  if (!chosenAffixId && requestedBucket) {
+    let pool = getEligibleGemAffixesByBucket(requestedBucket, chosenRarity);
+    if (requestedSlot) {
+      const slotPool = pool.filter((a) => a.eligibleSlots.includes(requestedSlot));
+      if (slotPool.length > 0) pool = slotPool;
+    }
+    const picked = weightedPick(pool, (a) => a.weight ?? 1, nextRng);
+    chosenAffixId = picked ? picked.id : null;
+  }
+
   if (!chosenAffixId) {
-    const pool = getEligibleGemAffixes(chosenSlot, chosenRarity);
+    const fallbackSlot = requestedSlot || GEAR_SLOTS[Math.floor(nextRng() * GEAR_SLOTS.length)];
+    const pool = getEligibleGemAffixes(fallbackSlot, chosenRarity);
     const picked = weightedPick(pool, (a) => a.weight ?? 1, nextRng);
     chosenAffixId = picked ? picked.id : 'flat_atk';
   }
+
+  const spec = GEM_AFFIXES[chosenAffixId] || GEM_AFFIXES.flat_atk;
+  const chosenBucket = getGemBucketForAffix(chosenAffixId);
+  const chosenSlot = (requestedSlot && spec.eligibleSlots.includes(requestedSlot))
+    ? requestedSlot
+    : (spec.eligibleSlots[0] || 'helmet');
   const value = getGemAffixValue(chosenAffixId, chosenRarity);
   const gem = {
     id: `gem_${profile.gems.nextGemId++}`,
+    bucket: chosenBucket,
     slot: chosenSlot,
     rarity: chosenRarity,
     affixId: chosenAffixId,
@@ -66176,13 +66187,42 @@ function createGemItem(profile, { slot, rarity = 'common', affixId, rng } = {}) 
   return gem;
 }
 
-function equipGem(profile, slot, socketIdx, gemId) {
+function equipGem(profile, target, socketIdx, gemId, pageIdx) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
+  ensureProfileMeta(profile);
+
+  // Mode A: Standalone S3/S4 LoL Gem Page socketing (mark / seal / glyph / quint)
+  if (isGemBucket(target)) {
+    const cap = GEM_BUCKET_INFO[target].cap;
+    if (!Number.isInteger(socketIdx) || socketIdx < 0 || socketIdx >= cap) {
+      return fail('invalidSocket');
+    }
+    const gem = profile.gems.bag.find((g) => g && g.id === gemId);
+    if (!gem) return fail('gemNotFound');
+    const gemBucket = getGemBucketForAffix(gem.affixId);
+    if (gemBucket !== target) return fail('bucketMismatch');
+
+    const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+    const sockets = page.sockets[target];
+    if (sockets[socketIdx] === gemId) {
+      return { ok: true, pageIndex, bucket: target, socketIdx, gemId, replacedGemId: null, alreadyEquipped: true };
+    }
+
+    // Move gem if it was already socketed elsewhere on this same page
+    const prevIdx = sockets.indexOf(gemId);
+    if (prevIdx !== -1) sockets[prevIdx] = null;
+
+    const replacedGemId = sockets[socketIdx] ?? null;
+    sockets[socketIdx] = gemId;
+    return { ok: true, pageIndex, bucket: target, socketIdx, gemId, replacedGemId };
+  }
+
+  // Mode B: Backward-compatible legacy gear-slot socketing (also syncs into active Gem Page)
+  const slot = target;
   if (!GEAR_SLOTS.includes(slot)) return fail('invalidSlot');
   if (!Number.isInteger(socketIdx) || socketIdx < 0 || socketIdx >= GEM_SOCKETS_PER_SLOT) {
     return fail('invalidSocket');
   }
-  ensureProfileMeta(profile);
   const gem = profile.gems.bag.find((g) => g && g.id === gemId);
   if (!gem) return fail('gemNotFound');
   if (gem.slot !== slot) return fail('slotMismatch');
@@ -66192,7 +66232,7 @@ function equipGem(profile, slot, socketIdx, gemId) {
     return { ok: true, slot, socketIdx, gemId, replacedGemId: null, alreadyEquipped: true };
   }
 
-  // Anti-duplicate affix rule: same affixId CANNOT be socketed twice on the same gear slot.
+  // Anti-duplicate affix rule for legacy gear-slot calls
   const gemById = new Map(profile.gems.bag.map((g) => [g.id, g]));
   for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
     if (i === socketIdx) continue;
@@ -66204,33 +66244,176 @@ function equipGem(profile, slot, socketIdx, gemId) {
     }
   }
 
-  // If this gem is already in another socket of this slot, clear its prior socket.
-  const prevLoc = findGemSocket(profile, gemId);
-  if (prevLoc) {
-    profile.gems.sockets[prevLoc.slot][prevLoc.socketIdx] = null;
+  const prevLegacy = findLegacyGemSocket(profile, gemId);
+  if (prevLegacy) {
+    profile.gems.sockets[prevLegacy.slot][prevLegacy.socketIdx] = null;
   }
 
   const replacedGemId = sockets[socketIdx] ?? null;
   sockets[socketIdx] = gemId;
+
+  // Keep active Gem Page synced so computeMetaStats reflects legacy calls transparently
+  const activePage = getActiveGemPage(profile);
+  if (activePage) {
+    if (replacedGemId) removeGemFromPage(activePage, replacedGemId);
+    const b = getGemBucketForAffix(gem.affixId);
+    const pageArr = activePage.sockets[b];
+    if (Array.isArray(pageArr) && !pageArr.includes(gemId)) {
+      const emptyIdx = pageArr.indexOf(null);
+      if (emptyIdx !== -1) pageArr[emptyIdx] = gemId;
+    }
+  }
+
   return { ok: true, slot, socketIdx, gemId, replacedGemId };
 }
 
-function unequipGem(profile, slotOrGemId, socketIdx) {
+function unequipGem(profile, targetOrGemId, socketIdx, pageIdx) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
   ensureProfileMeta(profile);
-  if (GEAR_SLOTS.includes(slotOrGemId) && Number.isInteger(socketIdx)) {
+
+  // Mode A: Standalone Gem Page bucket + socketIdx
+  if (isGemBucket(targetOrGemId) && Number.isInteger(socketIdx)) {
+    const cap = GEM_BUCKET_INFO[targetOrGemId].cap;
+    if (socketIdx < 0 || socketIdx >= cap) return fail('invalidSocket');
+    const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+    const removedGemId = page.sockets[targetOrGemId][socketIdx] ?? null;
+    page.sockets[targetOrGemId][socketIdx] = null;
+    if (removedGemId && pageIndex === profile.gems.activePageIndex) {
+      const leg = findLegacyGemSocket(profile, removedGemId);
+      if (leg) profile.gems.sockets[leg.slot][leg.socketIdx] = null;
+    }
+    return { ok: true, pageIndex, bucket: targetOrGemId, socketIdx, removedGemId };
+  }
+
+  // Mode B: Legacy gear slot + socketIdx
+  if (GEAR_SLOTS.includes(targetOrGemId) && Number.isInteger(socketIdx)) {
     if (socketIdx < 0 || socketIdx >= GEM_SOCKETS_PER_SLOT) return fail('invalidSocket');
-    const removedGemId = profile.gems.sockets[slotOrGemId][socketIdx] ?? null;
-    profile.gems.sockets[slotOrGemId][socketIdx] = null;
-    return { ok: true, slot: slotOrGemId, socketIdx, removedGemId };
+    const removedGemId = profile.gems.sockets[targetOrGemId][socketIdx] ?? null;
+    profile.gems.sockets[targetOrGemId][socketIdx] = null;
+    if (removedGemId) {
+      removeGemFromPage(getActiveGemPage(profile), removedGemId);
+    }
+    return { ok: true, slot: targetOrGemId, socketIdx, removedGemId };
   }
-  if (typeof slotOrGemId === 'string' && socketIdx === undefined) {
-    const loc = findGemSocket(profile, slotOrGemId);
-    if (!loc) return { ok: true, slot: null, socketIdx: -1, removedGemId: null };
-    profile.gems.sockets[loc.slot][loc.socketIdx] = null;
-    return { ok: true, slot: loc.slot, socketIdx: loc.socketIdx, removedGemId: slotOrGemId };
+
+  // Mode C: By gemId directly (clears from active/specified page + legacy slot)
+  if (typeof targetOrGemId === 'string' && socketIdx === undefined) {
+    const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+    const removedFromPage = removeGemFromPage(page, targetOrGemId);
+    const leg = findLegacyGemSocket(profile, targetOrGemId);
+    if (leg) profile.gems.sockets[leg.slot][leg.socketIdx] = null;
+    if (removedFromPage) {
+      return {
+        ok: true,
+        pageIndex,
+        bucket: removedFromPage.bucket,
+        socketIdx: removedFromPage.socketIdx,
+        removedGemId: targetOrGemId,
+      };
+    }
+    if (leg) {
+      return { ok: true, slot: leg.slot, socketIdx: leg.socketIdx, removedGemId: targetOrGemId };
+    }
+    return { ok: true, bucket: null, slot: null, socketIdx: -1, removedGemId: null };
   }
+
   return fail('invalidSocket');
+}
+
+function setActiveGemPage(profile, pageIndex) {
+  if (!isPlainObject(profile)) return fail('invalidProfile');
+  ensureProfileMeta(profile);
+  const idx = Math.floor(Number(pageIndex));
+  if (!Number.isInteger(idx) || idx < 0 || idx >= profile.gems.pages.length) {
+    return fail('invalidPage');
+  }
+  profile.gems.activePageIndex = idx;
+  return { ok: true, pageIndex: idx, page: profile.gems.pages[idx] };
+}
+
+function clearGemPage(profile, pageIdx) {
+  if (!isPlainObject(profile)) return fail('invalidProfile');
+  ensureProfileMeta(profile);
+  const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+  if (!page) return fail('invalidPage');
+  let cleared = 0;
+  for (const bucket of GEM_BUCKET_ORDER) {
+    const arr = page.sockets[bucket];
+    for (let i = 0; i < arr.length; i += 1) {
+      if (arr[i] !== null) {
+        if (pageIndex === profile.gems.activePageIndex) {
+          const leg = findLegacyGemSocket(profile, arr[i]);
+          if (leg) profile.gems.sockets[leg.slot][leg.socketIdx] = null;
+        }
+        arr[i] = null;
+        cleared += 1;
+      }
+    }
+  }
+  return { ok: true, pageIndex, cleared };
+}
+
+function autoFillGemPage(profile, pageIdx) {
+  if (!isPlainObject(profile)) return fail('invalidProfile');
+  ensureProfileMeta(profile);
+  const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+  if (!page) return fail('invalidPage');
+
+  const gemById = new Map(profile.gems.bag.filter((g) => isPlainObject(g) && g.id).map((g) => [g.id, g]));
+  let gemsChanged = 0;
+
+  for (const bucket of GEM_BUCKET_ORDER) {
+    const cap = GEM_BUCKET_INFO[bucket].cap;
+    const arr = page.sockets[bucket];
+    const lockedIds = new Set();
+    const lockedSlots = new Set();
+
+    // Preserve any valid locked gems already sitting in sockets on this page
+    for (let i = 0; i < cap; i += 1) {
+      const gid = arr[i];
+      const g = typeof gid === 'string' ? gemById.get(gid) : null;
+      if (g && getGemBucketForAffix(g.affixId) === bucket && g.locked === true) {
+        lockedIds.add(g.id);
+        lockedSlots.add(i);
+      }
+    }
+
+    const candidates = profile.gems.bag
+      .filter((g) => isPlainObject(g)
+        && getGemBucketForAffix(g.affixId) === bucket
+        && !lockedIds.has(g.id)
+        && getGemAffixValue(g.affixId, g.rarity) !== null)
+      .sort((a, b) => gemAutoScore(b) - gemAutoScore(a) || String(a.id).localeCompare(String(b.id)));
+
+    const openIndices = [];
+    for (let i = 0; i < cap; i += 1) {
+      if (!lockedSlots.has(i)) openIndices.push(i);
+    }
+
+    const desiredIds = candidates.slice(0, openIndices.length).map((g) => g.id);
+    const currentOpenIds = openIndices.map((i) => arr[i]).filter((id) => typeof id === 'string' && gemById.has(id));
+    const currentSet = new Set(currentOpenIds);
+    const desiredSet = new Set(desiredIds);
+    const alreadySameSet = currentOpenIds.length === desiredIds.length
+      && desiredIds.every((id) => currentSet.has(id));
+    if (alreadySameSet) continue;
+
+    // Keep gems that stay in desiredSet in place, then fill remaining slots with upgrades
+    const toPlace = desiredIds.filter((id) => !currentSet.has(id));
+    let nextPlace = 0;
+    for (const idx of openIndices) {
+      const curId = arr[idx];
+      if (typeof curId === 'string' && desiredSet.has(curId)) continue;
+      const replacement = nextPlace < toPlace.length ? toPlace[nextPlace++] : null;
+      if (arr[idx] !== replacement) {
+        arr[idx] = replacement;
+        gemsChanged += 1;
+      }
+    }
+  }
+
+  if (gemsChanged === 0) return fail('already_optimal');
+  return { ok: true, pageIndex, gemsChanged };
 }
 
 function toggleGemLock(profile, gemId) {
@@ -66242,8 +66425,9 @@ function toggleGemLock(profile, gemId) {
   return { ok: true, gemId: gem.id, locked: gem.locked };
 }
 
-function synthesizeGems(profile, { slot, rarity, all = false, rng } = {}) {
+function synthesizeGems(profile, { bucket, slot, rarity, all = false, rng } = {}) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
+  if (bucket !== undefined && !isGemBucket(bucket)) return fail('invalidBucket');
   if (slot !== undefined && !GEAR_SLOTS.includes(slot)) return fail('invalidSlot');
   if (rarity !== undefined && !RARITY_INFO[rarity]) return fail('invalidRarity');
   if (rarity === 'supreme') return fail('maxRarity');
@@ -66251,31 +66435,38 @@ function synthesizeGems(profile, { slot, rarity, all = false, rng } = {}) {
 
   const nextRng = makeRng(profile, rng);
   const equippedIds = new Set();
+  for (const pg of profile.gems.pages) {
+    for (const b of GEM_BUCKET_ORDER) {
+      for (const id of pg.sockets[b]) {
+        if (id) equippedIds.add(id);
+      }
+    }
+  }
   for (const s of GEAR_SLOTS) {
     for (const id of profile.gems.sockets[s]) {
       if (id) equippedIds.add(id);
     }
   }
 
-  const slotsToCheck = slot ? [slot] : GEAR_SLOTS;
   const raritiesToCheck = rarity ? [rarity] : RARITIES.slice(0, RARITIES.length - 1);
   const consumed = [];
   const created = [];
 
-  for (const r of raritiesToCheck) {
-    const nextRarity = NEXT_RARITY[r];
-    if (!nextRarity) continue;
-    for (const s of slotsToCheck) {
+  if (slot !== undefined && bucket === undefined) {
+    // Explicit legacy gear-slot grouping
+    for (const r of raritiesToCheck) {
+      const nextRarity = NEXT_RARITY[r];
+      if (!nextRarity) continue;
       while (true) {
         const eligible = profile.gems.bag.filter(
-          (g) => g && g.slot === s && g.rarity === r && !g.locked && !equippedIds.has(g.id)
+          (g) => g && g.slot === slot && g.rarity === r && !g.locked && !equippedIds.has(g.id)
         );
-        if (eligible.length < 5) break;
-        const batch = eligible.slice(0, 5);
+        if (eligible.length < SYNTHESIS_COUNT) break;
+        const batch = eligible.slice(0, SYNTHESIS_COUNT);
         const batchIds = new Set(batch.map((g) => g.id));
         profile.gems.bag = profile.gems.bag.filter((g) => !batchIds.has(g.id));
         for (const g of batch) consumed.push(g.id);
-        const fresh = createGemItem(profile, { slot: s, rarity: nextRarity, rng: nextRng });
+        const fresh = createGemItem(profile, { slot, rarity: nextRarity, rng: nextRng });
         if (fresh) created.push(fresh);
         if (!all) {
           return {
@@ -66285,6 +66476,46 @@ function synthesizeGems(profile, { slot, rarity, all = false, rng } = {}) {
             consumed,
             created,
           };
+        }
+      }
+    }
+  } else {
+    // Primary S3/S4 LoL category (bucket) grouping: 5 Marks -> 1 higher-rarity Mark, etc.
+    const bucketsToCheck = bucket ? [bucket] : GEM_BUCKET_ORDER;
+    for (const r of raritiesToCheck) {
+      const nextRarity = NEXT_RARITY[r];
+      if (!nextRarity) continue;
+      for (const b of bucketsToCheck) {
+        while (true) {
+          const eligible = profile.gems.bag.filter(
+            (g) => g
+              && getGemBucketForAffix(g.affixId) === b
+              && g.rarity === r
+              && !g.locked
+              && !equippedIds.has(g.id)
+          );
+          if (eligible.length < SYNTHESIS_COUNT) break;
+          const batch = eligible.slice(0, SYNTHESIS_COUNT);
+          const batchIds = new Set(batch.map((g) => g.id));
+          const commonSlot = batch.every((g) => g.slot === batch[0].slot) ? batch[0].slot : undefined;
+          profile.gems.bag = profile.gems.bag.filter((g) => !batchIds.has(g.id));
+          for (const g of batch) consumed.push(g.id);
+          const fresh = createGemItem(profile, {
+            bucket: b,
+            slot: commonSlot,
+            rarity: nextRarity,
+            rng: nextRng,
+          });
+          if (fresh) created.push(fresh);
+          if (!all) {
+            return {
+              ok: true,
+              count: created.length,
+              consumedCount: consumed.length,
+              consumed,
+              created,
+            };
+          }
         }
       }
     }
@@ -66301,7 +66532,7 @@ function synthesizeGems(profile, { slot, rarity, all = false, rng } = {}) {
 }
 
 function autoSynthesizeAllGems(profile, options = {}) {
-  return synthesizeGems(profile, { all: true, rng: options.rng });
+  return synthesizeGems(profile, { all: true, bucket: options.bucket, rng: options.rng });
 }
 
 function washGem(profile, gemId, options = {}) {
@@ -66315,17 +66546,25 @@ function washGem(profile, gemId, options = {}) {
   if ((profile.currencies.washSolvent || 0) < cost) return fail('insufficientWashSolvent');
 
   const blockedAffixes = new Set([gem.affixId]);
-  const loc = findGemSocket(profile, gem.id);
-  if (loc) {
+  const legLoc = findLegacyGemSocket(profile, gem.id);
+  if (legLoc) {
     const byId = new Map(profile.gems.bag.map((g) => [g.id, g]));
     for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
-      if (i === loc.socketIdx) continue;
-      const other = byId.get(profile.gems.sockets[loc.slot][i]);
+      if (i === legLoc.socketIdx) continue;
+      const other = byId.get(profile.gems.sockets[legLoc.slot][i]);
       if (other) blockedAffixes.add(other.affixId);
     }
   }
 
-  const pool = getEligibleGemAffixes(gem.slot, gem.rarity).filter((a) => !blockedAffixes.has(a.id));
+  const bucket = getGemBucketForAffix(gem.affixId);
+  let pool = getEligibleGemAffixesByBucket(bucket, gem.rarity).filter((a) => !blockedAffixes.has(a.id));
+  if (legLoc) {
+    const slotCompatible = pool.filter((a) => a.eligibleSlots.includes(legLoc.slot));
+    if (slotCompatible.length > 0) pool = slotCompatible;
+  }
+  if (!pool.length) {
+    pool = getEligibleGemAffixes(gem.slot, gem.rarity).filter((a) => !blockedAffixes.has(a.id));
+  }
   if (!pool.length) return fail('noAlternativeAffix');
 
   spendCurrency(profile, 'washSolvent', cost);
@@ -66349,6 +66588,10 @@ function washGem(profile, gemId, options = {}) {
   }
   delete gem.pendingWash;
   gem.affixId = picked.id;
+  gem.bucket = getGemBucketForAffix(picked.id);
+  if (!picked.eligibleSlots.includes(gem.slot)) {
+    gem.slot = picked.eligibleSlots[0] || gem.slot;
+  }
   gem.value = candidateValue;
   return {
     ok: true,
@@ -66371,6 +66614,11 @@ function resolveGemWash(profile, gemId, accept = true) {
   delete gem.pendingWash;
   if (accept && GEM_AFFIXES[nextAffixId]) {
     gem.affixId = nextAffixId;
+    gem.bucket = getGemBucketForAffix(nextAffixId);
+    const nextSpec = GEM_AFFIXES[nextAffixId];
+    if (!nextSpec.eligibleSlots.includes(gem.slot)) {
+      gem.slot = nextSpec.eligibleSlots[0] || gem.slot;
+    }
     gem.value = getGemAffixValue(nextAffixId, gem.rarity);
   }
   return {
@@ -66583,8 +66831,8 @@ function computeMetaStats(profile) {
 
   let baseAtk = cmdBase.baseAtk;
   let wallMaxHp = cmdBase.baseWallHp + bastionStats.wallHpBonus;
-  const wallFlatDr = bastionStats.flatDr;
-  const wallPctDr = bastionStats.pctDr;
+  let wallFlatDr = bastionStats.flatDr;
+  let wallPctDr = bastionStats.pctDr;
   const wallSkills = [...bastionStats.unlockedSkills];
 
   let critChance = 0.05;
@@ -66593,6 +66841,7 @@ function computeMetaStats(profile) {
   let gunVolleyBonus = 0;
   let gunPierceBonus = 0;
   let allPierceBonus = 0;
+  let gunMagBonus = 0;
   let openingExtraDrafts = 0;
   const startSkills = [];
   let gunDmgPct = 0;
@@ -66628,7 +66877,7 @@ function computeMetaStats(profile) {
   }
   critDamage += totalSkillUpgrades * 0.02;
 
-  // 2) 6-Slot Gear: Slot Reinforcements + Equipped Gear Base Stats + Sub-Affixes
+  // 2) 6-Part Gatling Assembly: Part Reinforcements (distinct part specialties!) + Equipped Parts + Sub-Affixes
   const rawGear = isPlainObject(profile?.gear) ? profile.gear : {};
   const slotLevels = isPlainObject(rawGear.slotLevels) ? rawGear.slotLevels : {};
   const equippedGear = isPlainObject(rawGear.equipped) ? rawGear.equipped : {};
@@ -66640,8 +66889,16 @@ function computeMetaStats(profile) {
 
   for (const slot of GEAR_SLOTS) {
     const sLv = clamp(Math.floor(Number(slotLevels[slot]) || 0), 0, GEAR_SLOT_MAX_LEVEL);
-    baseAtk += getSlotReinforceAtk(sLv);
-    wallMaxHp += getSlotReinforceHp(slot, sLv);
+    const rBonus = getSlotReinforceBonus(slot, sLv);
+    baseAtk += rBonus.atk;
+    wallMaxHp += rBonus.hp;
+    critChance += rBonus.critChance;
+    wallFlatDr += rBonus.wallFlatDr;
+    gunDmgPct += rBonus.gunDmgPct;
+    cdr += rBonus.cdr;
+    eliteBossDmgPct += rBonus.eliteBossDmgPct;
+    gunMagBonus += rBonus.gunMagBonus;
+    critDamage += rBonus.critDamage;
 
     const itemId = equippedGear[slot];
     const item = typeof itemId === 'string' ? gearById.get(itemId) : null;
@@ -66671,139 +66928,166 @@ function computeMetaStats(profile) {
     }
   }
 
-  // 3) 30-Socket Gems (anti-duplicate affix enforced per slot)
+  // 3) Standalone S3/S4 LoL-Style 30-Socket Gem Page (active page: 9 Marks / 9 Seals / 9 Glyphs / 3 Quints)
+  //    Falls back cleanly to legacy profile.gems.sockets only if pages array is absent on a raw object.
   const rawGems = isPlainObject(profile?.gems) ? profile.gems : {};
-  const gemSockets = isPlainObject(rawGems.sockets) ? rawGems.sockets : {};
   const gemBag = Array.isArray(rawGems.bag) ? rawGems.bag : [];
   const gemById = new Map();
   for (const gem of gemBag) {
     if (isPlainObject(gem) && typeof gem.id === 'string') gemById.set(gem.id, gem);
   }
 
+  const activeGemsToApply = [];
   const seenGemIds = new Set();
-  for (const slot of GEAR_SLOTS) {
-    const arr = Array.isArray(gemSockets[slot]) ? gemSockets[slot] : [];
-    const seenAffixInSlot = new Set();
-    for (let i = 0; i < Math.min(arr.length, GEM_SOCKETS_PER_SLOT); i += 1) {
-      const gemId = arr[i];
-      if (typeof gemId !== 'string' || seenGemIds.has(gemId)) continue;
-      const gem = gemById.get(gemId);
-      if (!gem || gem.slot !== slot) continue;
-      const spec = GEM_AFFIXES[gem.affixId];
-      if (!spec || !spec.eligibleSlots.includes(slot)) continue;
-      if (seenAffixInSlot.has(gem.affixId)) continue;
-      const val = getGemAffixValue(gem.affixId, gem.rarity);
-      if (val === null) continue;
-
-      seenGemIds.add(gemId);
-      seenAffixInSlot.add(gem.affixId);
-
-      switch (gem.affixId) {
-        case 'gun_volley':
-          gunVolleyBonus += spec.volleyAdd || 1;
-          gunDmgPct += val;
-          break;
-        case 'gun_pierce':
-          gunPierceBonus += spec.pierceAdd || 1;
-          gunDmgPct += val;
-          break;
-        case 'all_pierce':
-          allPierceBonus += val;
-          break;
-        case 'opening_draft':
-          openingExtraDrafts += val;
-          break;
-        case 'crit_rate':
-          critChance += val;
-          break;
-        case 'crit_dmg':
-          critDamage += val;
-          break;
-        case 'crit_max_hp':
-          critMaxHpPct += val;
-          critMaxHpCapMult = Math.max(critMaxHpCapMult, getGemAffixCapMult(gem.affixId, gem.rarity));
-          break;
-        case 'hit_max_hp':
-          hitMaxHpPct += val;
-          hitMaxHpCapMult = Math.max(hitMaxHpCapMult, getGemAffixCapMult(gem.affixId, gem.rarity));
-          break;
-        case 'instakill':
-          instakillChance += val;
-          instakillCapMult = Math.max(instakillCapMult, getGemAffixCapMult(gem.affixId, gem.rarity));
-          break;
-        case 'teleport':
-          teleportChance += val;
-          break;
-        case 'wall_immunity':
-          wallImmunityHits += val;
-          wallCounterMult = Math.max(wallCounterMult, spec.counterMult || 0.70);
-          break;
-        case 'skill_cdr':
-          cdr += val;
-          break;
-        case 'elite_kill_heal':
-          eliteKillHealPct += val;
-          break;
-        case 'kill_heal':
-          killHealFlat += val;
-          break;
-        case 'wave_heal':
-          waveHealPct += val;
-          break;
-        case 'elite_boss_dmg':
-          eliteBossDmgPct += val;
-          break;
-        case 'early_5_dmg':
-          early5WaveDmgPct += val;
-          break;
-        case 'high_hp_dmg':
-          highHpDmgPct += val;
-          break;
-        case 'per_skill_dmg':
-          perLearnedSkillDmgPct += val;
-          break;
-        case 'debuff_duration':
-          debuffDurationPct += val;
-          break;
-        case 'debuff_dmg':
-          debuffDmgPct += val;
-          break;
-        case 'ignore_resist':
-          ignoreResistChance += val;
-          break;
-        case 'thermo_burn_zone':
-          specialGems.thermoBurnSec += val;
-          break;
-        case 'arc_path_paralyze':
-          specialGems.arcPathParalyzeAtk = Math.max(specialGems.arcPathParalyzeAtk, val);
-          break;
-        case 'wind_pct_burn':
-          specialGems.windPctBurn += val;
-          break;
-        case 'thermo_pct_burn':
-          specialGems.thermoPctBurn += val;
-          break;
-        case 'elec_pct_burn':
-          specialGems.elecPctBurn += val;
-          break;
-        case 'laser_pct_burn':
-          specialGems.laserPctBurn += val;
-          break;
-        case 'freeze_burn_stacks':
-          specialGems.freezeBurnStacks += val;
-          break;
-        case 'flat_atk':
-          baseAtk += val;
-          break;
-        default:
-          if (spec.damageType && Object.hasOwn(elemDmg, spec.damageType)) {
-            elemDmg[spec.damageType] += val;
-          }
-          if (spec.startSkill && !startSkills.includes(spec.startSkill)) {
-            startSkills.push(spec.startSkill);
-          }
-          break;
+  const hasPages = Array.isArray(rawGems.pages) && rawGems.pages.length > 0;
+  if (hasPages) {
+    const pgIdx = clamp(Math.floor(Number(rawGems.activePageIndex) || 0), 0, rawGems.pages.length - 1);
+    const pg = rawGems.pages[pgIdx];
+    const pgSockets = isPlainObject(pg?.sockets) ? pg.sockets : {};
+    for (const bucket of GEM_BUCKET_ORDER) {
+      const cap = GEM_BUCKET_INFO[bucket].cap;
+      const arr = Array.isArray(pgSockets[bucket]) ? pgSockets[bucket] : [];
+      for (let i = 0; i < Math.min(arr.length, cap); i += 1) {
+        const gemId = arr[i];
+        if (typeof gemId !== 'string' || seenGemIds.has(gemId)) continue;
+        const gem = gemById.get(gemId);
+        if (!gem) continue;
+        const spec = GEM_AFFIXES[gem.affixId];
+        if (!spec || getGemBucketForAffix(gem.affixId) !== bucket) continue;
+        const val = getGemAffixValue(gem.affixId, gem.rarity);
+        if (val === null) continue;
+        seenGemIds.add(gemId);
+        activeGemsToApply.push({ gem, spec, val });
       }
+    }
+  } else {
+    const gemSockets = isPlainObject(rawGems.sockets) ? rawGems.sockets : {};
+    for (const slot of GEAR_SLOTS) {
+      const arr = Array.isArray(gemSockets[slot]) ? gemSockets[slot] : [];
+      const seenAffixInSlot = new Set();
+      for (let i = 0; i < Math.min(arr.length, GEM_SOCKETS_PER_SLOT); i += 1) {
+        const gemId = arr[i];
+        if (typeof gemId !== 'string' || seenGemIds.has(gemId)) continue;
+        const gem = gemById.get(gemId);
+        if (!gem || gem.slot !== slot) continue;
+        const spec = GEM_AFFIXES[gem.affixId];
+        if (!spec || !spec.eligibleSlots.includes(slot)) continue;
+        if (seenAffixInSlot.has(gem.affixId)) continue;
+        const val = getGemAffixValue(gem.affixId, gem.rarity);
+        if (val === null) continue;
+        seenGemIds.add(gemId);
+        seenAffixInSlot.add(gem.affixId);
+        activeGemsToApply.push({ gem, spec, val });
+      }
+    }
+  }
+
+  for (const { gem, spec, val } of activeGemsToApply) {
+    switch (gem.affixId) {
+      case 'gun_volley':
+        gunVolleyBonus += spec.volleyAdd || 1;
+        gunDmgPct += val;
+        break;
+      case 'gun_pierce':
+        gunPierceBonus += spec.pierceAdd || 1;
+        gunDmgPct += val;
+        break;
+      case 'all_pierce':
+        allPierceBonus += val;
+        break;
+      case 'opening_draft':
+        openingExtraDrafts += val;
+        break;
+      case 'crit_rate':
+        critChance += val;
+        break;
+      case 'crit_dmg':
+        critDamage += val;
+        break;
+      case 'crit_max_hp':
+        critMaxHpPct += val;
+        critMaxHpCapMult = Math.max(critMaxHpCapMult, getGemAffixCapMult(gem.affixId, gem.rarity));
+        break;
+      case 'hit_max_hp':
+        hitMaxHpPct += val;
+        hitMaxHpCapMult = Math.max(hitMaxHpCapMult, getGemAffixCapMult(gem.affixId, gem.rarity));
+        break;
+      case 'instakill':
+        instakillChance += val;
+        instakillCapMult = Math.max(instakillCapMult, getGemAffixCapMult(gem.affixId, gem.rarity));
+        break;
+      case 'teleport':
+        teleportChance += val;
+        break;
+      case 'wall_immunity':
+        wallImmunityHits += val;
+        wallCounterMult = Math.max(wallCounterMult, spec.counterMult || 0.70);
+        break;
+      case 'skill_cdr':
+        cdr += val;
+        break;
+      case 'elite_kill_heal':
+        eliteKillHealPct += val;
+        break;
+      case 'kill_heal':
+        killHealFlat += val;
+        break;
+      case 'wave_heal':
+        waveHealPct += val;
+        break;
+      case 'elite_boss_dmg':
+        eliteBossDmgPct += val;
+        break;
+      case 'early_5_dmg':
+        early5WaveDmgPct += val;
+        break;
+      case 'high_hp_dmg':
+        highHpDmgPct += val;
+        break;
+      case 'per_skill_dmg':
+        perLearnedSkillDmgPct += val;
+        break;
+      case 'debuff_duration':
+        debuffDurationPct += val;
+        break;
+      case 'debuff_dmg':
+        debuffDmgPct += val;
+        break;
+      case 'ignore_resist':
+        ignoreResistChance += val;
+        break;
+      case 'thermo_burn_zone':
+        specialGems.thermoBurnSec += val;
+        break;
+      case 'arc_path_paralyze':
+        specialGems.arcPathParalyzeAtk = Math.max(specialGems.arcPathParalyzeAtk, val);
+        break;
+      case 'wind_pct_burn':
+        specialGems.windPctBurn += val;
+        break;
+      case 'thermo_pct_burn':
+        specialGems.thermoPctBurn += val;
+        break;
+      case 'elec_pct_burn':
+        specialGems.elecPctBurn += val;
+        break;
+      case 'laser_pct_burn':
+        specialGems.laserPctBurn += val;
+        break;
+      case 'freeze_burn_stacks':
+        specialGems.freezeBurnStacks += val;
+        break;
+      case 'flat_atk':
+        baseAtk += val;
+        break;
+      default:
+        if (spec.damageType && Object.hasOwn(elemDmg, spec.damageType)) {
+          elemDmg[spec.damageType] += val;
+        }
+        if (spec.startSkill && !startSkills.includes(spec.startSkill)) {
+          startSkills.push(spec.startSkill);
+        }
+        break;
     }
   }
 
@@ -66849,10 +67133,11 @@ function computeMetaStats(profile) {
     critChance: finalCritChance,
     critDamage: finalCritDamage,
     cdr: finalCdr,
-    gunVolleyBonus: Math.floor(gunVolleyBonus),
+    gunVolleyBonus: clamp(Math.floor(gunVolleyBonus), 0, 4),
     gunPierceBonus: Math.floor(gunPierceBonus),
     allPierceBonus: Math.floor(allPierceBonus),
-    openingExtraDrafts: Math.floor(openingExtraDrafts),
+    gunMagBonus: Math.floor(gunMagBonus),
+    openingExtraDrafts: clamp(Math.floor(openingExtraDrafts), 0, 3),
     startSkills,
     elemDmg,
     gunDmgPct: round4(gunDmgPct),
@@ -66883,6 +67168,45 @@ function computeMetaStats(profile) {
 
   stats.combatPower = computePowerFromStats(stats, totalSkillUpgrades);
   return stats;
+}
+
+function computeGemPageStats(profile, pageIdx) {
+  const summary = {
+    socketedCount: 0,
+    byBucket: { mark: 0, seal: 0, glyph: 0, quint: 0 },
+    totals: {},
+  };
+  if (!isPlainObject(profile?.gems)) return summary;
+  const { page } = getGemPageAt(profile, pageIdx);
+  if (!page || !isPlainObject(page.sockets)) return summary;
+  const gemBag = Array.isArray(profile.gems.bag) ? profile.gems.bag : [];
+  const gemById = new Map(gemBag.filter((g) => isPlainObject(g) && g.id).map((g) => [g.id, g]));
+  const seen = new Set();
+
+  for (const bucket of GEM_BUCKET_ORDER) {
+    const cap = GEM_BUCKET_INFO[bucket].cap;
+    const arr = Array.isArray(page.sockets[bucket]) ? page.sockets[bucket] : [];
+    for (let i = 0; i < Math.min(arr.length, cap); i += 1) {
+      const gid = arr[i];
+      if (typeof gid !== 'string' || seen.has(gid)) continue;
+      const gem = gemById.get(gid);
+      if (!gem) continue;
+      const spec = GEM_AFFIXES[gem.affixId];
+      if (!spec || getGemBucketForAffix(gem.affixId) !== bucket) continue;
+      const val = getGemAffixValue(gem.affixId, gem.rarity);
+      if (val === null) continue;
+      seen.add(gid);
+      summary.socketedCount += 1;
+      summary.byBucket[bucket] += 1;
+      const cur = summary.totals[gem.affixId] || { affixId: gem.affixId, count: 0, value: 0, extra: 0, unit: spec.unit || '' };
+      cur.count += 1;
+      cur.value = round4(cur.value + val);
+      if (gem.affixId === 'gun_volley') cur.extra += spec.volleyAdd || 1;
+      if (gem.affixId === 'gun_pierce') cur.extra += spec.pierceAdd || 1;
+      summary.totals[gem.affixId] = cur;
+    }
+  }
+  return summary;
 }
 
 function computePowerFromStats(stats, totalSkillUpgrades = 0) {
@@ -67673,6 +67997,7 @@ function claimStarterPack(profile) {
   }
 
   const gem = createGemItem(profile, {
+    bucket: STARTER_PACK.starterGem.bucket,
     slot: STARTER_PACK.starterGem.slot,
     rarity: STARTER_PACK.starterGem.rarity,
     affixId: STARTER_PACK.starterGem.affixId,
@@ -67682,7 +68007,13 @@ function claimStarterPack(profile) {
     const slotSockets = profile.gems.sockets[gem.slot];
     const emptyIdx = slotSockets.indexOf(null);
     if (emptyIdx !== -1) {
+      // Equip via legacy slot helper so BOTH legacy sockets AND Page 1 bucket socket stay synced!
       equipGem(profile, gem.slot, emptyIdx, gem.id);
+    } else {
+      const b = getGemBucketForAffix(gem.affixId);
+      const activePage = getActiveGemPage(profile);
+      const bEmpty = activePage?.sockets?.[b]?.indexOf(null) ?? -1;
+      if (bEmpty !== -1) equipGem(profile, b, bEmpty, gem.id);
     }
   }
 
@@ -67715,13 +68046,23 @@ function computeMissionProgress(profile, missionId) {
       return maxLv;
     }
     case 'op_socket_gem': {
-      const sockets = isPlainObject(profile.gems?.sockets) ? profile.gems.sockets : {};
       const seen = new Set();
-      for (const slot of GEAR_SLOTS) {
-        const arr = Array.isArray(sockets[slot]) ? sockets[slot] : [];
-        for (let i = 0; i < Math.min(arr.length, GEM_SOCKETS_PER_SLOT); i += 1) {
-          const id = arr[i];
-          if (typeof id === 'string' && id.length > 0) seen.add(id);
+      const activePage = getActiveGemPage(profile);
+      if (activePage && isPlainObject(activePage.sockets)) {
+        for (const b of GEM_BUCKET_ORDER) {
+          const arr = Array.isArray(activePage.sockets[b]) ? activePage.sockets[b] : [];
+          for (const id of arr) {
+            if (typeof id === 'string' && id.length > 0) seen.add(id);
+          }
+        }
+      } else {
+        const sockets = isPlainObject(profile.gems?.sockets) ? profile.gems.sockets : {};
+        for (const slot of GEAR_SLOTS) {
+          const arr = Array.isArray(sockets[slot]) ? sockets[slot] : [];
+          for (let i = 0; i < Math.min(arr.length, GEM_SOCKETS_PER_SLOT); i += 1) {
+            const id = arr[i];
+            if (typeof id === 'string' && id.length > 0) seen.add(id);
+          }
         }
       }
       return seen.size;
@@ -67852,6 +68193,14 @@ function getActionableBadges(profile, nowMs = Date.now()) {
     pants: 0,
     boots: 0,
   };
+  const gearSlots = {
+    helmet: 0,
+    armor: 0,
+    bracer: 0,
+    gloves: 0,
+    pants: 0,
+    boots: 0,
+  };
   const slotUpgrades = {
     helmet: 0,
     armor: 0,
@@ -67860,6 +68209,8 @@ function getActionableBadges(profile, nowMs = Date.now()) {
     pants: 0,
     boots: 0,
   };
+  const gemBuckets = { mark: 0, seal: 0, glyph: 0, quint: 0 };
+
   if (!isPlainObject(profile)) {
     return {
       menu: 0,
@@ -67872,6 +68223,8 @@ function getActionableBadges(profile, nowMs = Date.now()) {
         sweepsLeft: 0,
       },
       armory: 0,
+      gearOnly: 0,
+      gems: 0,
       armoryGems: 0,
       armoryGear: 0,
       armorySlots: 0,
@@ -67885,7 +68238,9 @@ function getActionableBadges(profile, nowMs = Date.now()) {
       patrol: 0,
       total: 0,
       slots,
+      gearSlots,
       slotUpgrades,
+      gemBuckets,
     };
   }
 
@@ -67941,7 +68296,7 @@ function getActionableBadges(profile, nowMs = Date.now()) {
   const crateRadiantKeyPulls = radiantKeyCost > 0 ? Math.floor(keys / radiantKeyCost) : 0;
   const armoryCrates = Math.min(99, keyPulls);
 
-  // 3. Armory — Gear Bag (better unequipped gear) & Paper-Doll Workbench Slots (Reinforce + Forge)
+  // 3. Armory — Gatling Parts Bag (better unequipped parts) & Workbench Slots (Reinforce + Forge)
   const gearBag = Array.isArray(profile.gear?.bag) ? profile.gear.bag : [];
   const equippedGear = isPlainObject(profile.gear?.equipped) ? profile.gear.equipped : {};
   const slotLevels = isPlainObject(profile.gear?.slotLevels) ? profile.gear.slotLevels : {};
@@ -67969,6 +68324,7 @@ function getActionableBadges(profile, nowMs = Date.now()) {
     }
     if (hasBetterGear) {
       armoryGear += 1;
+      gearSlots[slot] += 1;
       slots[slot] += 1;
     }
 
@@ -67978,6 +68334,7 @@ function getActionableBadges(profile, nowMs = Date.now()) {
       if (coins >= rCost.coins && blueprints >= rCost.blueprints) {
         armorySlots += 1;
         slotUpgrades[slot] += 1;
+        gearSlots[slot] += 1;
         slots[slot] += 1;
       }
     }
@@ -67987,89 +68344,99 @@ function getActionableBadges(profile, nowMs = Date.now()) {
       if (fCost && coins >= fCost.coins && forgingStones >= fCost.forgingStones) {
         armorySlots += 1;
         slotUpgrades[slot] += 1;
+        gearSlots[slot] += 1;
         slots[slot] += 1;
       }
     }
   }
 
-  // 4. Armory — Gems (Empty sockets fillable + Higher-rarity same-affix upgrades + 5-to-1 Synth ready)
+  // 4. Standalone Gem Page — Empty fillable sockets + Higher-score replacements + 5-to-1 Category Synth ready
   const gemBag = Array.isArray(profile.gems?.bag) ? profile.gems.bag : [];
-  const gemSockets = isPlainObject(profile.gems?.sockets) ? profile.gems.sockets : {};
   const gemById = new Map();
   for (const gem of gemBag) {
     if (isPlainObject(gem) && typeof gem.id === 'string') gemById.set(gem.id, gem);
   }
-  const equippedGemIds = new Set();
-  for (const slot of GEAR_SLOTS) {
-    const arr = Array.isArray(gemSockets[slot]) ? gemSockets[slot] : [];
-    for (let i = 0; i < Math.min(arr.length, GEM_SOCKETS_PER_SLOT); i += 1) {
-      if (typeof arr[i] === 'string' && gemById.has(arr[i])) equippedGemIds.add(arr[i]);
-    }
-  }
 
   let armoryGems = 0;
-  for (const slot of GEAR_SLOTS) {
-    const arr = Array.isArray(gemSockets[slot]) ? gemSockets[slot] : [];
-    const socketedAffixes = new Map(); // affixId -> rarityIndex
-    let emptySockets = 0;
-    for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
-      const gid = arr[i];
-      const gem = typeof gid === 'string' ? gemById.get(gid) : null;
-      if (gem && gem.slot === slot) {
-        socketedAffixes.set(gem.affixId, RARITY_INDEX[gem.rarity] ?? 0);
-      } else {
-        emptySockets += 1;
-      }
-    }
-
-    const unequippedSlotGems = gemBag.filter(
-      (g) => isPlainObject(g)
-        && g.slot === slot
-        && !equippedGemIds.has(g.id)
-        && GEM_AFFIXES[g.affixId]?.eligibleSlots.includes(slot)
-        && getGemAffixValue(g.affixId, g.rarity) !== null
-    );
-
-    if (emptySockets > 0) {
-      const newAffixes = new Set();
-      for (const g of unequippedSlotGems) {
-        if (!socketedAffixes.has(g.affixId)) newAffixes.add(g.affixId);
-      }
-      const fillable = Math.min(emptySockets, newAffixes.size);
-      if (fillable > 0) {
-        armoryGems += fillable;
-        slots[slot] += fillable;
-      }
-    }
-
-    const upgradedAffixes = new Set();
-    for (const g of unequippedSlotGems) {
-      if (socketedAffixes.has(g.affixId) && (RARITY_INDEX[g.rarity] ?? 0) > socketedAffixes.get(g.affixId)) {
-        upgradedAffixes.add(g.affixId);
-      }
-    }
-    if (upgradedAffixes.size > 0) {
-      armoryGems += upgradedAffixes.size;
-      slots[slot] += upgradedAffixes.size;
-    }
-
-    // 5-to-1 synthesis ready (unlocked, unequipped, rarity < supreme)
-    const synthCounts = Object.create(null);
-    for (const g of gemBag) {
-      if (!isPlainObject(g) || g.slot !== slot || g.locked || equippedGemIds.has(g.id)) continue;
-      if (!NEXT_RARITY[g.rarity]) continue;
-      synthCounts[g.rarity] = (synthCounts[g.rarity] || 0) + 1;
-    }
-    for (const count of Object.values(synthCounts)) {
-      const batches = Math.floor(count / SYNTHESIS_COUNT);
-      if (batches > 0) {
-        armoryGems += batches;
-        slots[slot] += batches;
+  const activePage = getActiveGemPage(profile);
+  const equippedAnyPageIds = new Set();
+  if (Array.isArray(profile.gems?.pages)) {
+    for (const pg of profile.gems.pages) {
+      if (!isPlainObject(pg?.sockets)) continue;
+      for (const b of GEM_BUCKET_ORDER) {
+        const arr = Array.isArray(pg.sockets[b]) ? pg.sockets[b] : [];
+        for (const id of arr) {
+          if (typeof id === 'string' && gemById.has(id)) equippedAnyPageIds.add(id);
+        }
       }
     }
   }
 
-  const armory = armoryGems + armoryGear + armorySlots + armoryCrates;
+  if (activePage && isPlainObject(activePage.sockets)) {
+    for (const bucket of GEM_BUCKET_ORDER) {
+      const cap = GEM_BUCKET_INFO[bucket].cap;
+      const arr = Array.isArray(activePage.sockets[bucket]) ? activePage.sockets[bucket] : [];
+      const activeIds = new Set();
+      let emptySockets = 0;
+      let weakestUnlockedScore = Infinity;
+      for (let i = 0; i < cap; i += 1) {
+        const gid = arr[i];
+        const g = typeof gid === 'string' ? gemById.get(gid) : null;
+        if (g && getGemBucketForAffix(g.affixId) === bucket) {
+          activeIds.add(g.id);
+          if (!g.locked) {
+            const sc = gemAutoScore(g);
+            if (sc < weakestUnlockedScore) weakestUnlockedScore = sc;
+          }
+        } else {
+          emptySockets += 1;
+        }
+      }
+
+      const unequippedBucketGems = gemBag.filter(
+        (g) => isPlainObject(g)
+          && getGemBucketForAffix(g.affixId) === bucket
+          && !activeIds.has(g.id)
+          && getGemAffixValue(g.affixId, g.rarity) !== null
+      );
+
+      if (emptySockets > 0 && unequippedBucketGems.length > 0) {
+        const fillable = Math.min(emptySockets, unequippedBucketGems.length);
+        armoryGems += fillable;
+        gemBuckets[bucket] += fillable;
+        for (let k = 0; k < fillable; k += 1) {
+          const gSlot = unequippedBucketGems[k]?.slot;
+          if (gSlot && Object.hasOwn(slots, gSlot)) slots[gSlot] += 1;
+        }
+      } else if (emptySockets === 0 && Number.isFinite(weakestUnlockedScore)) {
+        const hasUpgrade = unequippedBucketGems.some((g) => gemAutoScore(g) > weakestUnlockedScore);
+        if (hasUpgrade) {
+          armoryGems += 1;
+          gemBuckets[bucket] += 1;
+        }
+      }
+
+      // 5-to-1 category synthesis ready (unlocked, not equipped on any preset page, rarity < supreme)
+      const synthCounts = Object.create(null);
+      for (const g of gemBag) {
+        if (!isPlainObject(g) || getGemBucketForAffix(g.affixId) !== bucket || g.locked || equippedAnyPageIds.has(g.id)) {
+          continue;
+        }
+        if (!NEXT_RARITY[g.rarity]) continue;
+        synthCounts[g.rarity] = (synthCounts[g.rarity] || 0) + 1;
+      }
+      for (const count of Object.values(synthCounts)) {
+        const batches = Math.floor(count / SYNTHESIS_COUNT);
+        if (batches > 0) {
+          armoryGems += batches;
+          gemBuckets[bucket] += batches;
+        }
+      }
+    }
+  }
+
+  const gearOnly = armoryGear + armorySlots + armoryCrates;
+  const armory = armoryGems + gearOnly;
 
   // 5. Skills (affordable upgrades on Commander-unlocked skills)
   let skills = 0;
@@ -68105,6 +68472,8 @@ function getActionableBadges(profile, nowMs = Date.now()) {
       sweepsLeft,
     },
     armory,
+    gearOnly,
+    gems: armoryGems,
     armoryGems,
     armoryGear,
     armorySlots,
@@ -68118,18 +68487,17 @@ function getActionableBadges(profile, nowMs = Date.now()) {
     patrol,
     total,
     slots,
+    gearSlots,
     slotUpgrades,
+    gemBuckets,
   };
 }
 
-function autoEquipBest(profile) {
+function autoEquipBestGear(profile) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
   ensureProfileMeta(profile);
 
   let gearChanged = 0;
-  let gemsChanged = 0;
-
-  // 1. Equip strictly highest-score gear item per slot
   const gearById = new Map(profile.gear.bag.map((g) => [g.id, g]));
   for (const slot of GEAR_SLOTS) {
     const curId = profile.gear.equipped[slot];
@@ -68153,8 +68521,20 @@ function autoEquipBest(profile) {
     }
   }
 
-  // 2. Upgrade strictly higher-rarity same-affix gems, then fill empty sockets
-  //    with highest-rarity available gems while strictly respecting anti-duplicate affix rules.
+  if (gearChanged === 0) return fail('already_optimal');
+  return { ok: true, gearChanged };
+}
+
+function autoEquipBest(profile) {
+  if (!isPlainObject(profile)) return fail('invalidProfile');
+  ensureProfileMeta(profile);
+
+  const gearRes = autoEquipBestGear(profile);
+  const gearChanged = gearRes.ok ? gearRes.gearChanged : 0;
+  let gemsChanged = 0;
+
+  // Upgrade strictly higher-rarity same-affix gems, then fill empty sockets
+  // respecting anti-duplicate affix rules on legacy sockets while syncing into active Gem Page.
   const gemById = new Map(profile.gems.bag.map((g) => [g.id, g]));
   const equippedGemIds = new Set();
   for (const slot of GEAR_SLOTS) {
@@ -68167,7 +68547,6 @@ function autoEquipBest(profile) {
   for (const slot of GEAR_SLOTS) {
     const sockets = profile.gems.sockets[slot];
 
-    // Pass A: Upgrade socketed gems if a strictly higher-rarity gem with the same affix exists
     for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
       const curId = sockets[i];
       const curGem = typeof curId === 'string' ? gemById.get(curId) : null;
@@ -68193,7 +68572,6 @@ function autoEquipBest(profile) {
       }
     }
 
-    // Pass B: Fill empty sockets with highest-rarity non-duplicate-affix gems
     const usedAffixes = new Set();
     for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
       const gid = sockets[i];
@@ -73971,7 +74349,7 @@ function renderDraft(state, lang, tr) {
     const primaryDelta = extractPrimaryStatDelta(info, lang, tr);
     const elemType = info.card?.effects?.convertElement || info.skill.damageType || 'physical';
     const rankLabel = info.kind === 'learn'
-      ? 'NEW'
+      ? ''
       : info.curRank <= 0
         ? (tInfo.isTier3 && info.maxRank === 1 ? 'MAX' : `Lv.${info.nextRank}`)
         : info.maxRank > 1
@@ -73991,21 +74369,23 @@ function renderDraft(state, lang, tr) {
       'aria-label': `${rawName}. ${tInfo.label}. ${primaryDelta}. ${cardDesc}`,
     });
 
-    // Top Tier Ribbon Banner
+    // Top Tier Ribbon Banner (Tier + Element pill + Rank, keeping icon artwork unobstructed)
     const ribbon = el('span', {class: `ff-choice-ribbon ${tInfo.tierCls}`}, [
       el('span', {class: 'ff-choice-tag-txt', 'data-testid': `draft-choice-${index}-tag`, text: tInfo.label}),
-      el('span', {class: 'ff-choice-rank', text: rankLabel}),
-    ]);
-
-    // Centered Hero Skill Icon + Corner Element Badge (`is-el-*` ONLY here)
-    const iconStage = el('span', {class: 'ff-choice-icon-stage', 'aria-hidden': 'true'}, [
-      el('span', {class: 'ff-choice-halo'}),
-      el('span', {class: 'ff-choice-icon'}, [
-        catalogIcon(doc, info.skillId, 44),
+      el('span', {class: 'ff-choice-ribbon-meta'}, [
         el('span', {
           class: `ff-choice-el is-el-${elemType}`,
           text: tr(`elemShort.${elemType}`),
         }),
+        rankLabel ? el('span', {class: 'ff-choice-rank', text: rankLabel}) : null,
+      ]),
+    ]);
+
+    // Centered Hero Skill Icon (clean, zero corner badge overlap)
+    const iconStage = el('span', {class: 'ff-choice-icon-stage', 'aria-hidden': 'true'}, [
+      el('span', {class: 'ff-choice-halo'}),
+      el('span', {class: 'ff-choice-icon'}, [
+        catalogIcon(doc, info.skillId, 42),
       ]),
     ]);
 
@@ -74651,6 +75031,7 @@ __ff_exports["currencyIcon"] = currencyIcon;
 __ff_exports["stageDioramaSvg"] = stageDioramaSvg;
 __ff_exports["bastionWallSvg"] = bastionWallSvg;
 __ff_exports["settlementCrestSvg"] = settlementCrestSvg;
+__ff_exports["gatlingTurretSvg"] = gatlingTurretSvg;
 __ff_exports["heroStandingSvg"] = heroStandingSvg;
 /**
  * Fencefall v2 — AAA Cyberpunk 2077 × GTA 6 Vice-Noir Parametric SVG Art Library.
@@ -74908,45 +75289,34 @@ function gemCut3D(sh, {
 
 const MARKS = {
   // =========================================================================
-  // HERO PORTRAIT (v2 Realistic Hooded/Armored Cyberpunk Mercenary + Railgun)
+  // PROTAGONIST EMBLEM (Heavy Rotary Gatling Turret — Non-Humanoid)
   // =========================================================================
   hero: {
     theme: 'hero',
-    draw: (sh) => {
-      const hoodG = sh.lin('hhood', 0, 0, 1, 1, [[0, '#4a6482'], [38, '#203048'], [82, '#0c1524'], [100, '#1e344e']]);
-      const helmG = sh.lin('hhelm', 0.1, 0, 0.9, 1, [[0, '#bcd8ee'], [34, '#4e7698'], [78, '#1a2f46'], [100, '#0b1624']]);
-      const visorG = sh.lin('hvis', 0, 0, 1, 0.8, [[0, '#e6feff'], [30, '#38f2ff'], [72, '#008eb8'], [100, '#083454']]);
-      const scarfG = sh.lin('hscf', 0, 0, 1, 1, [[0, '#ff567e'], [48, '#cc1842'], [100, '#5a071c']]);
-      return [
-        // Backlit neon rim halo
-        C(24, 21, 17.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.48'}),
-        // Slung heavy cyber-railgun barrel & optic peeking behind right shoulder
-        P('M29 10 L40.5 5.5 L42.5 8.5 L31.5 14 Z', sh.u('titanium'), INK, 1.3),
-        L(31.2, 11.2, 40.5, 7.2, '#38f2ff', 1.2),
-        // Broad athletic armored trenchcoat shoulders & composite pauldrons
-        P('M6.5 43 L9.5 31.5 L16 27.5 H32 L38.5 31.5 L41.5 43 Z', sh.u('trench'), INK, 1.6),
-        // Sculpted titanium chestplate & glowing Sandevistan collar core
-        P('M15 29.5 H33 L30.5 42.5 H17.5 Z', sh.u('metalDark'), INK, 1.3),
-        P('M17.5 30.8 H30.5 L29 36.8 H19 Z', sh.u('titanium'), INK, 1.1),
-        G('24,33 27.2,36.2 24,39.4 20.8,36.2', sh.u('cyan'), INK, 1.0),
-        // Angled beveled amber-titanium shoulder pauldrons
-        P('M7.5 33.5 L15.5 28.5 L16.2 34.8 L9.5 38.2 Z', sh.u('gold'), INK, 1.4),
-        P('M40.5 33.5 L32.5 28.5 L31.8 34.8 L38.5 38.2 Z', sh.u('gold'), INK, 1.4),
-        // High windswept Vice-crimson collar scarf
-        P('M14.5 27.5 Q24 32 33.5 27.5 L34.8 31.2 Q24 35.2 12.2 31.8 L8.5 36.5 L12.5 29 Z', scarfG, INK, 1.3),
-        // Tactical rain-slicked mercenary hood framing the helmet
-        P('M11.5 26.5 L13.2 12.5 L20 6.8 H28 L34.8 12.5 L36.5 26.5 L32 29 H16 Z', hoodG, INK, 1.7),
-        // Angular contoured ballistic face-helmet inside hood (realistic adult proportion!)
-        P('M16.2 13.5 L20.8 9.2 H27.2 L31.8 13.5 L30.8 24.5 L24 28.2 L17.2 24.5 Z', helmG, INK, 1.5),
-        P('M22.2 9.2 H25.8 L25.2 15.5 H22.8 Z', sh.u('gold'), INK, 1.0),
-        // Sharp angular tactical wraparound HUD visor slit + diagonal specular glass glint
-        G('16.6,17.2 24,15.6 31.4,17.2 30.2,21.4 24,22.4 17.8,21.4', visorG, INK, 1.4),
-        P('M18.2 17.8 L22.8 16.9 L20.8 20.8 L18.4 20.4 Z', 'rgba(255,255,255,0.88)', 'none'),
-        C(28.4, 19.2, 1.0, '#ffb347', 'none'),
-        // Dual key-vs-rim edge highlights on hood silhouette
-        P('M13.5 13 L19.8 7.6 M34.2 13.2 L35.6 24.8', 'none', '#6ef6ff', 1.1, {opacity: '0.78'}),
-      ];
-    },
+    draw: (sh) => [
+      C(24, 24, 17.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.44'}),
+      // Heavy hydraulic stabilizer tripod legs & swivel pedestal base
+      P('M9 42 L17.5 32.5 H30.5 L39 42 H32.5 L26.5 35.5 H21.5 L15.5 42 Z', sh.u('obsidian'), INK, 1.5),
+      R(18.5, 29, 11, 5, sh.u('titanium'), INK, 1.0, 1.4),
+      // Sloped armored ballistic gunshield
+      P('M9.5 18.5 L16 14.5 H32 L38.5 18.5 L35.5 29.5 H12.5 Z', sh.u('titanium'), INK, 1.7),
+      // Multi-barrel rotary Gatling cluster pointing up-right
+      ['g', {transform: 'rotate(-24 26 20)'}, [
+        R(19, 14.5, 21.5, 2.5, sh.u('chrome'), INK, 0.7, 1.1),
+        R(19, 18.2, 22.5, 2.8, sh.u('titanium'), INK, 0.7, 1.1),
+        R(19, 22.2, 21.5, 2.5, sh.u('metalDark'), INK, 0.7, 1.1),
+        R(27.5, 13.5, 3.2, 12.2, sh.u('gold'), INK, 0.7, 1.2),
+        R(35.8, 13.8, 3.0, 11.6, sh.u('gold'), INK, 0.7, 1.2),
+      ]],
+      // Side armored belt ammo drum
+      R(8.5, 22.5, 8.2, 9.8, sh.u('goldDeep'), INK, 1.6, 1.4),
+      L(10.5, 25.5, 14.8, 25.5, '#ffe866', 1.3),
+      L(10.5, 28.5, 14.8, 28.5, '#ffe866', 1.3),
+      // Top fire-control electro-optic targeting pod + glowing cyan aperture
+      P('M15.5 14.5 L18 9.2 H28.5 L30.5 14.5 Z', sh.u('metalDark'), INK, 1.4),
+      C(26.5, 11.8, 2.3, sh.u('cyan'), INK, 1.0),
+      C(26.1, 11.4, 0.8, WHITE, 'none'),
+    ],
   },
 
   // =========================================================================
@@ -75185,70 +75555,121 @@ const MARKS = {
   },
 
   // =========================================================================
-  // 6 GEAR SLOTS (Angular Militech Composite-Titanium Tactical Armor)
+  // 6 GATLING TURRET MECHANICAL PARTS (Optics, Gunshield, Rotary Barrels,
+  // Drive Motor, Belt Ammo Drum, Hydraulic Stabilizer)
   // =========================================================================
   helmet: {
+    // Fire-Control Optics (火控瞄具): armored electro-optic sight pod + targeting lens + crosshair
     theme: 'steel',
     draw: (sh) => [
-      C(24, 24, 16.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.38'}),
-      // Angular faceted ballistic combat helmet
-      P('M9.5 25 L12.5 11.5 L19.5 7.2 H28.5 L35.5 11.5 L38.5 25 L34.2 38.5 L24 41.2 L13.8 38.5 Z', sh.u('titanium'), INK, 1.8),
-      P('M21.2 7.5 H26.8 L25.8 19 H22.2 Z', sh.u('gold'), INK, 1.3),
-      G('13.2,20.8 24,18.2 34.8,20.8 32.8,28.5 24,30.2 15.2,28.5', sh.u('cyan'), INK, 1.6),
-      P('M15.8 21.8 L23.5 20 L20.8 27.2 L16.4 26.4 Z', 'rgba(255,255,255,0.86)', 'none'),
-      P('M17.5 34.2 H30.5 M19.5 37 H28.5', 'none', '#070e1a', 1.5),
+      C(24, 23, 16.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.42'}),
+      // Picatinny rail mount clamp base
+      P('M12 34.5 H36 L34 40.5 H14 Z', sh.u('obsidian'), INK, 1.6),
+      // Armored cylindrical electro-optic scope housing
+      P('M8.5 16.5 L14 11.5 H34 L39.5 16.5 V30.5 L34 34.5 H14 L8.5 30.5 Z', sh.u('titanium'), INK, 1.8),
+      R(16, 8.2, 16, 4.0, sh.u('gold'), INK, 1.0, 1.3),
+      // Luminous precision targeting optic lens + crosshair reticle
+      C(24, 23, 9.2, sh.u('obsidian'), INK, 1.5),
+      C(24, 23, 6.8, sh.u('cyan'), INK, 1.2),
+      L(24, 15.2, 24, 19.2, '#ffffff', 1.2),
+      L(24, 26.8, 24, 30.8, '#ffffff', 1.2),
+      L(16.2, 23, 20.2, 23, '#ffffff', 1.2),
+      L(27.8, 23, 31.8, 23, '#ffffff', 1.2),
+      C(24, 23, 2.0, '#ff4858', 'none'),
+      C(21.2, 19.8, 1.5, WHITE, 'none', 0, {opacity: '0.88'}),
     ],
   },
   armor: {
+    // Armored Gunshield (装甲护盾架): sloped heavy bolted ballistic turret shield + barrel embrasure
     theme: 'steel',
     draw: (sh) => [
-      P('M12.5 8 L19.8 12.2 H28.2 L35.5 8 L42 16.5 L36.5 24 L34 40 H14 L11.5 24 L6 16.5 Z', sh.u('titanium'), INK, 1.8),
-      P('M15.8 14.8 H32.2 L30 31.5 H18 Z', sh.u('obsidian'), INK, 1.3),
-      G('24,16 31,23 24,31.2 17,23', sh.u('cyan'), INK, 1.4),
-      G('24,18.8 27.6,23 24,27.6 20.4,23', WHITE, 'none', 0, {opacity: '0.78'}),
-      P('M15.2 33.5 H32.8 L31.6 37.8 H16.4 Z', sh.u('gold'), INK, 1.3),
+      // Heavy V-angled composite turret ballistic shield
+      P('M6.5 13 L15 7.5 H33 L41.5 13 L39 38.5 L24 42.5 L9 38.5 Z', sh.u('titanium'), INK, 1.8),
+      P('M11 14.5 H37 L35 35 L24 38 L13 35 Z', sh.u('metalDark'), INK, 1.3),
+      // Central armored rotary-barrel embrasure port
+      G('19,17 29,17 31,24 29,31 19,31 17,24', sh.u('obsidian'), '#38f2ff', 1.4),
+      C(24, 24, 3.6, sh.u('cyan'), INK, 1.1),
+      // Top amber hazard bar + side anchor rivets
+      R(14.5, 10.2, 19, 3.2, sh.u('gold'), INK, 0.8, 1.1),
+      C(12.2, 19, 1.3, '#cfe2f2', INK, 0.8),
+      C(35.8, 19, 1.3, '#cfe2f2', INK, 0.8),
+      C(13.2, 33, 1.3, '#cfe2f2', INK, 0.8),
+      C(34.8, 33, 1.3, '#cfe2f2', INK, 0.8),
     ],
   },
   bracer: {
+    // Rotary Barrels (旋转枪管组): multi-barrel Gatling cluster with twin fluted steel clamp discs
     theme: 'gold',
     draw: (sh) => [
-      P('M13.5 9.8 H34.5 L38 38.2 H10 Z', sh.u('titanium'), INK, 1.8),
-      P('M12.4 13.8 H35.6 L36.2 19.2 H11.8 Z', sh.u('gold'), INK, 1.4),
-      P('M11.2 28.2 H36.8 L37.4 33.6 H10.6 Z', sh.u('gold'), INK, 1.4),
-      G('24,19.8 28.4,23.8 24,27.8 19.6,23.8', sh.u('cyan'), INK, 1.3),
-      C(23.2, 23, 1.2, WHITE, 'none'),
+      C(37, 13, 10.5, sh.u('fireBloom'), 'none', 0, {opacity: '0.52'}),
+      ['g', {transform: 'rotate(-32 24 24)'}, [
+        // 4 layered precision steel rotary barrels
+        R(5.5, 15.2, 34, 3.2, sh.u('chrome'), INK, 0.9, 1.2),
+        R(5.5, 19.6, 36.5, 3.6, sh.u('titanium'), INK, 0.9, 1.2),
+        R(5.5, 24.4, 36.5, 3.6, sh.u('metalDark'), INK, 0.9, 1.2),
+        R(5.5, 29.0, 34, 3.2, sh.u('obsidian'), INK, 0.9, 1.2),
+        // Rear receiver collar + twin fluted golden barrel clamp rings
+        R(4.2, 13.8, 6.2, 20.2, sh.u('obsidian'), INK, 1.4, 1.5),
+        R(16.5, 13.4, 4.4, 21.0, sh.u('gold'), INK, 1.0, 1.4),
+        R(30.2, 13.6, 4.4, 20.6, sh.u('gold'), INK, 1.0, 1.4),
+        // Incandescent muzzle tip flare
+        R(39.2, 17.5, 3.2, 13.0, sh.u('fire'), INK, 0.8, 1.1),
+      ]],
     ],
   },
   gloves: {
+    // Rotary Drive Motor (电机驱动器): finned brushless electric servo motor + copper stator coils + drive gear
     theme: 'physical',
     draw: (sh) => [
-      P('M12.5 19.5 H35.5 L34.2 34.8 H13.8 Z', sh.u('copper'), INK, 1.7),
-      G('13.5,10 18.2,10 18.6,21.5 13.2,21.5', sh.u('gold'), INK, 1.4),
-      G('19.6,8 24.4,8 24.6,21.5 19.4,21.5', sh.u('gold'), INK, 1.4),
-      G('25.6,9 30.4,9 30.6,21.5 25.4,21.5', sh.u('gold'), INK, 1.4),
-      G('31.6,12.2 36.2,12.2 36.2,22 31.4,22', sh.u('gold'), INK, 1.4),
-      P('M14.5 34.2 H33.5 L32.5 40.5 H15.5 Z', sh.u('obsidian'), INK, 1.5),
-      R(18.5, 36, 11, 2.4, sh.u('cyan'), 'none', 0.8),
+      C(24, 24, 16, sh.u('voltBloom'), 'none', 0, {opacity: '0.42'}),
+      // Cylindrical finned brushless servo housing
+      R(8.5, 13.5, 23, 21, sh.u('titanium'), INK, 3.2, 1.8),
+      // Copper/gold electromagnetic stator cooling fins
+      R(12.2, 14.5, 3.2, 19, sh.u('copper'), INK, 0.6, 1.1),
+      R(17.4, 14.5, 3.2, 19, sh.u('gold'), INK, 0.6, 1.1),
+      R(22.6, 14.5, 3.2, 19, sh.u('copper'), INK, 0.6, 1.1),
+      // High-torque output rotor shaft & toothed drive pinion gear
+      R(31.2, 19.5, 5.2, 9.0, sh.u('chrome'), INK, 0.8, 1.4),
+      G('36.2,14.5 41.2,17 41.2,31 36.2,33.5', sh.u('gold'), INK, 1.4),
+      // Electric power bolt indicator badge
+      G('20.8,17.2 14.6,24.8 18.8,24.8 16.5,31.2 24.4,22.8 20.0,22.8', '#38f2ff', INK, 0.9),
     ],
   },
   pants: {
+    // Belt Ammo Drum (弹链供弹箱): heavy cylindrical rotary ammo drum + advancing brass cartridge belt
     theme: 'steel',
     draw: (sh) => [
-      P('M11.5 8.5 H36.5 L39 40 H27.2 L24 22.8 L20.8 40 H9 Z', sh.u('obsidian'), INK, 1.8),
-      R(11.5, 8.5, 25, 5.2, sh.u('gold'), INK, 1.0, 1.4),
-      G('11.2,23 19.8,23 19,29.5 10.6,29.5', sh.u('titanium'), INK, 1.3),
-      G('28.2,23 36.8,23 37.4,29.5 29,29.5', sh.u('titanium'), INK, 1.3),
-      L(12.8, 26.2, 17.8, 26.2, '#38f2ff', 1.4),
-      L(30.2, 26.2, 35.2, 26.2, '#38f2ff', 1.4),
+      // Heavy bolted cylindrical rotary ammunition drum
+      C(19.5, 26.5, 12.8, sh.u('metalDark'), INK, 1.8),
+      C(19.5, 26.5, 8.6, sh.u('titanium'), INK, 1.4),
+      C(19.5, 26.5, 3.4, sh.u('obsidian'), '#ffb347', 1.3),
+      // Advancing golden brass cartridge belt looping upward to feed chute
+      P('M23.5 14.5 Q31.5 8.5 39.5 11.5 L38.5 23.5 Q33 20.5 29.5 24.5 Z', sh.u('obsidian'), INK, 1.5),
+      R(28.2, 10.6, 3.2, 9.6, sh.u('gold'), INK, 0.8, 1.1),
+      R(32.4, 10.4, 3.2, 9.8, sh.u('gold'), INK, 0.8, 1.1),
+      R(36.4, 11.2, 3.2, 9.6, sh.u('fire'), INK, 0.8, 1.1),
+      // Hazard stencil stripe on drum front
+      R(12.2, 33.4, 14.6, 3.0, '#ffb347', INK, 0.7, 0.9),
     ],
   },
   boots: {
+    // Hydraulic Stabilizer (液压稳座): splayed steel tripod outrigger legs + chrome pistons + swivel ring
     theme: 'physical',
     draw: (sh) => [
-      P('M14.2 8.2 H27.5 L28.5 27.2 L40 31.2 L38.5 39.2 H11.2 L12.5 27.2 Z', sh.u('copper'), INK, 1.8),
-      R(13.4, 11.4, 14.8, 4.6, sh.u('gold'), INK, 1.0, 1.3),
-      G('27,29.2 38.2,32.2 36.8,35.6 26.8,35.6', sh.u('titanium'), INK, 1.2),
-      R(11.2, 35.4, 27.5, 4.4, sh.u('obsidian'), INK, 1.0, 1.4),
+      // Upper toothed azimuth turret ring & central column
+      E(24, 12.5, 11.5, 4.4, sh.u('titanium'), INK, 1.6),
+      R(18.5, 14.5, 11, 10.5, sh.u('metalDark'), INK, 1.2, 1.5),
+      // Left, right & center splayed hydraulic outrigger legs
+      P('M18.5 22 L6.5 36.5 H14.5 L22 25.5 Z', sh.u('titanium'), INK, 1.6),
+      P('M29.5 22 L41.5 36.5 H33.5 L26 25.5 Z', sh.u('titanium'), INK, 1.6),
+      P('M21.2 24.5 H26.8 L28.2 40.5 H19.8 Z', sh.u('chrome'), INK, 1.5),
+      // Chrome hydraulic stabilizer pistons
+      L(16.8, 19.5, 10.2, 32.5, '#e8f6ff', 2.0),
+      L(31.2, 19.5, 37.8, 32.5, '#e8f6ff', 2.0),
+      // Heavy bolted anchor footplates with amber caution trim
+      R(5.5, 35.5, 10, 4.2, sh.u('gold'), INK, 0.9, 1.3),
+      R(32.5, 35.5, 10, 4.2, sh.u('gold'), INK, 0.9, 1.3),
+      R(18.5, 38.2, 11, 4.2, sh.u('gold'), INK, 0.9, 1.3),
     ],
   },
 
@@ -76926,81 +77347,57 @@ function stageDioramaSvg(doc, chapterIdx = 0, hasBoss = false) {
     }));
   }
 
-  // 8. Grounded Realistic Cyberpunk Mercenary Hero on the Elevated Rampart
+  // 8. Grounded Industrial-Military Heavy Rotary Gatling Turret on the Elevated Rampart
   const heroGroup = svgElement(doc, 'g', {
     class: 'diorama-hero',
-    transform: 'translate(78 138) scale(1.18) translate(-73 -138)',
+    transform: 'translate(78 138) scale(1.14) translate(-73 -138)',
   });
-  // Backlit atmospheric rim aura separating the Hero silhouette cleanly from skyline
-  heroGroup.appendChild(svgElement(doc, 'ellipse', {cx: '74', cy: '104', rx: '30', ry: '34', fill: `url(#${g('bloomN')})`, opacity: '0.42'}));
+  // Backlit atmospheric rim aura separating the Gatling turret silhouette cleanly from skyline
+  heroGroup.appendChild(svgElement(doc, 'ellipse', {cx: '74', cy: '104', rx: '30', ry: '30', fill: `url(#${g('bloomN')})`, opacity: '0.40'}));
   // Grounded contact shadow on rampart steel pad
-  heroGroup.appendChild(svgElement(doc, 'ellipse', {cx: '73', cy: '137', rx: '20', ry: '4.4', fill: '#02040a', opacity: '0.86'}));
-  // Braced armored combat legs & greaves
+  heroGroup.appendChild(svgElement(doc, 'ellipse', {cx: '73', cy: '137', rx: '22', ry: '4.6', fill: '#02040a', opacity: '0.88'}));
+  // Heavy splayed hydraulic stabilizer tripod legs & central azimuth pedestal column
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M65.5 111 L61 138 H68 L72.5 118.5 L77 138 H84 L79.5 111 Z',
-    fill: '#132034', stroke: '#03060e', 'stroke-width': '1.0',
+    d: 'M65 114 L52 137 H61 L69 121 H77 L85 137 H94 L81 114 Z',
+    fill: `url(#${g('armor')})`, stroke: '#03060e', 'stroke-width': '1.0',
   }));
-  // Billowing crimson inner silk lining behind split coat tail
+  heroGroup.appendChild(svgElement(doc, 'rect', {x: '66', y: '101', width: '14', height: '19', rx: '1.5', fill: `url(#${g('coat')})`, stroke: '#040710', 'stroke-width': '1.0'}));
+  heroGroup.appendChild(svgElement(doc, 'ellipse', {cx: '73', cy: '117', rx: '11', ry: '3.2', fill: `url(#${g('armor')})`, stroke: '#040710', 'stroke-width': '0.9'}));
+  // Side cylindrical armored belt ammo drum & brass feed belt
+  heroGroup.appendChild(svgElement(doc, 'rect', {x: '51', y: '100', width: '12', height: '14', rx: '2.5', fill: '#222d3d', stroke: '#040710', 'stroke-width': '1.0'}));
+  heroGroup.appendChild(svgElement(doc, 'rect', {x: '53', y: '103', width: '8', height: '2', fill: '#ffb347', opacity: '0.88'}));
+  heroGroup.appendChild(svgElement(doc, 'path', {d: 'M61 102 Q66 94 72 95', fill: 'none', stroke: '#f5b838', 'stroke-width': '2.4', 'stroke-dasharray': '2.2 1.2'}));
+  // Sloped armored ballistic gunshield & heavy rotary breech block
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M64 108 L50 135 L62 137 L69 116 L77 116 L85 136 L93 132 L82 108 Z',
-    fill: '#7c1632',
-  }));
-  // Windswept dark tactical trenchcoat outer shell
-  heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M65 108 L52 133.5 L62.5 135.5 L70 116 L76 116 L84 134.5 L91.5 130.5 L81 108 Z',
-    fill: `url(#${g('coat')})`, stroke: '#040710', 'stroke-width': '1.1',
-  }));
-  // V-tapered armored torso & sculpted titanium pauldrons
-  heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M59.5 94 L66 87.2 H80 L86.5 94 L80 109.5 H66 Z',
-    fill: `url(#${g('coat')})`, stroke: '#040710', 'stroke-width': '1.1',
-  }));
-  heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M58 94.5 L65.5 87.5 L67.2 94.8 L60.8 98.2 Z M88 94.5 L80.5 87.5 L78.8 94.8 L85.2 98.2 Z',
-    fill: `url(#${g('armor')})`, stroke: '#040710', 'stroke-width': '1.0',
-  }));
-  heroGroup.appendChild(svgElement(doc, 'rect', {x: '65.5', y: '106.8', width: '15', height: '3.2', rx: '0.8', fill: '#0b1322', stroke: '#ffb347', 'stroke-width': '0.75'}));
-  // Compact adult-proportioned angular stealth helmet + high Samurai neural collar
-  heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M68.2 88 L69 78.2 L73 75.2 L77 78.2 L77.8 88 Z',
+    d: 'M60 88 L72 84 H86 L90 100 L74 103 L60 99 Z',
     fill: `url(#${g('armor')})`, stroke: '#040710', 'stroke-width': '1.1',
   }));
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M67.2 88 Q73 90.6 78.8 88', fill: 'none', stroke: '#38f2ff', 'stroke-width': '1.7', 'stroke-linecap': 'round',
+    d: 'M60.5 88.5 L72 84.5 H85.5', fill: 'none', stroke: b.neon, 'stroke-width': '1.1', opacity: '0.86',
   }));
-  // Glowing Sandevistan segmented cyber-spine along athletic back
-  for (const ny of [91.8, 95.3, 98.8, 102.3]) {
-    heroGroup.appendChild(svgElement(doc, 'rect', {x: '71.7', y: String(ny), width: '2.6', height: '2.1', rx: '0.4', fill: '#38f2ff', opacity: '0.96'}));
-  }
-  // Dual Vice-Noir directional key (sun) vs rim (neon) silhouette highlights
+  // Top-mounted Fire-Control Electro-Optic Targeting Pod + glowing lens
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M76.6 78.4 L87 94 L91.8 130', fill: 'none', stroke: b.sun, 'stroke-width': '1.25', opacity: '0.92', 'stroke-linecap': 'round',
+    d: 'M67 84 L70 77.5 H82 L84 84 Z',
+    fill: '#182436', stroke: '#040710', 'stroke-width': '1.0',
   }));
-  heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M69 78.4 L58.6 94.4 L52.2 133', fill: 'none', stroke: b.neon, 'stroke-width': '1.2', opacity: '0.9', 'stroke-linecap': 'round',
-  }));
-  // Heavy Scoped Cyber-Railgun braced over right shoulder pointing downrange!
-  heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M77.5 92.8 L113 80.5 L115 83.8 L79.5 96.8 Z',
-    fill: `url(#${g('armor')})`, stroke: '#040710', 'stroke-width': '1.0',
-  }));
-  heroGroup.appendChild(svgElement(doc, 'rect', {
-    x: '86.5', y: '85.2', width: '9.5', height: '2.8', rx: '0.6',
-    transform: 'rotate(-19 91 86.5)', fill: '#ffb347', stroke: '#040710', 'stroke-width': '0.7',
-  }));
-  // Glowing cyan electromagnetic coil rail + luminous golden rifle optic glint + muzzle bloom
-  heroGroup.appendChild(svgElement(doc, 'line', {
-    x1: '83.5', y1: '92.4', x2: '112.5', y2: '82.4', stroke: '#38f2ff', 'stroke-width': '1.35', opacity: '0.98',
-  }));
-  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '95.2', cy: '85.2', r: '4.5', fill: `url(#${g('bloomN')})`, opacity: '0.92'}));
-  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '95.2', cy: '85.2', r: '1.3', fill: '#fff8c8'}));
-  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '113.5', cy: '82.1', r: '4.0', fill: `url(#${g('bloomN')})`, opacity: '0.72'}));
+  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '81.5', cy: '80.8', r: '3.8', fill: `url(#${g('bloomN')})`, opacity: '0.88'}));
+  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '81.5', cy: '80.8', r: '1.4', fill: '#fff8c8'}));
+  // Heavy 6-barrel rotating Gatling barrel cluster pointing downrange over the parapet!
+  const barrelG = svgElement(doc, 'g', {transform: 'rotate(-16 88 90)'});
+  barrelG.appendChild(svgElement(doc, 'rect', {x: '82', y: '84.5', width: '34', height: '2.3', rx: '0.6', fill: '#a8c2d8', stroke: '#040710', 'stroke-width': '0.65'}));
+  barrelG.appendChild(svgElement(doc, 'rect', {x: '82', y: '87.6', width: '36', height: '2.5', rx: '0.6', fill: `url(#${g('armor')})`, stroke: '#040710', 'stroke-width': '0.65'}));
+  barrelG.appendChild(svgElement(doc, 'rect', {x: '82', y: '91.0', width: '36', height: '2.5', rx: '0.6', fill: '#3c5068', stroke: '#040710', 'stroke-width': '0.65'}));
+  barrelG.appendChild(svgElement(doc, 'rect', {x: '82', y: '94.2', width: '34', height: '2.2', rx: '0.6', fill: '#182434', stroke: '#040710', 'stroke-width': '0.65'}));
+  barrelG.appendChild(svgElement(doc, 'rect', {x: '94', y: '83.5', width: '3.2', height: '13.8', rx: '0.6', fill: '#ffb347', stroke: '#040710', 'stroke-width': '0.7'}));
+  barrelG.appendChild(svgElement(doc, 'rect', {x: '108', y: '83.8', width: '3.2', height: '13.2', rx: '0.6', fill: '#ffb347', stroke: '#040710', 'stroke-width': '0.7'}));
+  barrelG.appendChild(svgElement(doc, 'circle', {cx: '118', cy: '90', r: '4.2', fill: `url(#${g('bloomN')})`, opacity: '0.76'}));
+  heroGroup.appendChild(barrelG);
   // Collimated optical tactical laser sightline locking downrange onto the horde
   heroGroup.appendChild(svgElement(doc, 'line', {
-    x1: '114', y1: '82', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '1.8', opacity: '0.22',
+    x1: '116', y1: '82', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '1.8', opacity: '0.22',
   }));
   heroGroup.appendChild(svgElement(doc, 'line', {
-    x1: '114', y1: '82', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '0.9', opacity: '0.72', 'stroke-dasharray': '5 3',
+    x1: '116', y1: '82', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '0.9', opacity: '0.72', 'stroke-dasharray': '5 3',
   }));
   svg.appendChild(heroGroup);
 
@@ -77293,20 +77690,22 @@ function settlementCrestSvg(doc, isWin = true) {
 }
 
 // =========================================================================
-// v2 FULL-BODY STANDING CYBERPUNK MERCENARY HERO (ARMORY PAPER-DOLL STAGE)
+// HEAVY ROTARY GATLING TURRET SHOWCASE SVG (ARMORY 6-PART ASSEMBLY STAGE)
+// Displays all 6 upgradeable mechanical assemblies: Fire-Control Optics,
+// Armored Gunshield, Rotary Barrels, Drive Motor, Belt Ammo Drum, Stabilizer.
 // =========================================================================
-function heroStandingSvg(doc, size = 76) {
-  const px = Math.max(48, Math.round(Number(size) || 76));
-  const h = Math.round((px * 122) / 88);
+function gatlingTurretSvg(doc, size = 92) {
+  const px = Math.max(54, Math.round(Number(size) || 92));
+  const h = Math.round((px * 124) / 100);
   const inst = ++gradSeq;
-  const g = (slot) => `g_hs_${inst}_${slot}`;
+  const g = (slot) => `g_gt_${inst}_${slot}`;
 
   const svg = svgElement(doc, 'svg', {
-    class: 'm-hero-standing-svg',
-    viewBox: '0 0 88 122',
+    class: 'm-hero-standing-svg m-gatling-stage-svg',
+    viewBox: '0 0 100 124',
     width: String(px),
     height: String(h),
-    'data-icon': 'hero_standing',
+    'data-icon': 'gatling_turret',
     'aria-hidden': 'true',
     focusable: 'false',
   });
@@ -77314,248 +77713,114 @@ function heroStandingSvg(doc, size = 76) {
   const defs = svgElement(doc, 'defs');
   appendGradientDef(doc, defs, g('holo'), {
     type: 'radial', cx: 50, cy: 50, r: 50,
-    stops: [[0, '#38f2ff', 0.42], [48, '#38f2ff', 0.14], [100, '#38f2ff', 0]],
+    stops: [[0, '#f5a60a', 0.34], [52, '#38f2ff', 0.14], [100, '#38f2ff', 0]],
   });
-  appendGradientDef(doc, defs, g('coat'), {
+  appendGradientDef(doc, defs, g('steel'), {
     type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#465e7e'], [35, '#1c2a3e'], [78, '#0c1322'], [100, '#060a14']],
+    stops: [[0, '#d2e4f4'], [28, '#6e88a2'], [68, '#28384a'], [100, '#0f1722']],
   });
-  appendGradientDef(doc, defs, g('crimson'), {
-    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
-    stops: [[0, '#b82048'], [55, '#68122b'], [100, '#2a0614']],
-  });
-  appendGradientDef(doc, defs, g('armor'), {
+  appendGradientDef(doc, defs, g('steelDark'), {
     type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#cce2f6'], [28, '#6a8aa8'], [68, '#253850'], [100, '#0e1828']],
-  });
-  appendGradientDef(doc, defs, g('armorDark'), {
-    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#4f6884'], [45, '#1e2c40'], [100, '#0a111e']],
+    stops: [[0, '#4c6076'], [45, '#1d2836'], [100, '#090e16']],
   });
   appendGradientDef(doc, defs, g('gold'), {
     type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#fff7ca'], [35, '#ffb84a'], [75, '#c8600e'], [100, '#5a2006']],
+    stops: [[0, '#fff4bf'], [34, '#f5a60a'], [76, '#b85c0c'], [100, '#4d2006']],
   });
-  appendGradientDef(doc, defs, g('visor'), {
-    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 0.7,
-    stops: [[0, '#e8feff'], [30, '#38f2ff'], [72, '#008eb8'], [100, '#083254']],
-  });
-  appendGradientDef(doc, defs, g('rail'), {
+  appendGradientDef(doc, defs, g('cyan'), {
     type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#d6eafc'], [34, '#64829e'], [72, '#223248'], [100, '#0d1522']],
+    stops: [[0, '#ebfeff'], [32, '#38f2ff'], [74, '#008cb8'], [100, '#072e4c']],
+  });
+  appendGradientDef(doc, defs, g('copper'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, '#f8d29c'], [42, '#c07834'], [100, '#3e1e0a']],
   });
   svg.appendChild(defs);
 
-  // 1. Subtle Holographic Pedestal Uplight & Grounded Boot Contact Shadow
-  svg.appendChild(svgElement(doc, 'ellipse', {cx: '42', cy: '112', rx: '30', ry: '9', fill: `url(#${g('holo')})`}));
-  svg.appendChild(svgElement(doc, 'ellipse', {cx: '42', cy: '115.5', rx: '22', ry: '3.8', fill: '#02040a', opacity: '0.88'}));
+  // 1. Deck Pad Uplight & Grounded Contact Shadow
+  svg.appendChild(svgElement(doc, 'ellipse', {cx: '50', cy: '112', rx: '36', ry: '9.5', fill: `url(#${g('holo')})`}));
+  svg.appendChild(svgElement(doc, 'ellipse', {cx: '50', cy: '115.5', rx: '30', ry: '4.2', fill: '#02040a', opacity: '0.88'}));
 
-  // 2. Windswept Split Tactical Trenchcoat Back Flaps + Ballistic Crimson Lining
-  // Inner crimson silk lining catching under-glow
+  // 2. Hydraulic Stabilizer Tripod Base & Swivel Pedestal (boots / 液压稳座)
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M33 56 L10 99 L25 103 L38 72 L46 72 L59 98 L72 93 L52 56 Z',
-    fill: `url(#${g('crimson')})`,
-  }));
-  // Outer dark rain-slicked charcoal leather trenchcoat tails flaring asymmetrically
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M33 55 L13 96 L24 99 L37 68 L39 60 Z',
-    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.2', 'stroke-linejoin': 'round',
+    d: 'M42 84 L16 112 H28 L45 92 H55 L72 112 H84 L58 84 Z',
+    fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.3', 'stroke-linejoin': 'round',
   }));
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M51 55 L69 91 L58 95 L47 68 L45 60 Z',
-    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.2', 'stroke-linejoin': 'round',
+    d: 'M46 88 H54 L56 116 H44 Z',
+    fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.2',
   }));
-  // Crisp cyan rim catch on left windswept duster edge & amber rim on right hem
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M32.5 56 L13.5 95.5', fill: 'none', stroke: '#38f2ff', 'stroke-width': '1.0', opacity: '0.78', 'stroke-linecap': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M51.5 56 L68.5 90.5', fill: 'none', stroke: '#ffb347', 'stroke-width': '0.9', opacity: '0.62', 'stroke-linecap': 'round',
-  }));
-
-  // 3. Athletic Braced Combat Legs, Drop-Leg Holster, Titanium Kneepads & Heavy Boots
-  // Pelvic Kevlar bridge
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M33 56 H51 L49 67 L42 70 L35 67 Z',
-    fill: '#101826', stroke: INK, 'stroke-width': '1.1',
-  }));
-  // Left & Right sculpted ballistic cargo thighs
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M34 59 L41 64 L36 83 L27 83 L28 65 Z',
-    fill: `url(#${g('armorDark')})`, stroke: INK, 'stroke-width': '1.2', 'stroke-linejoin': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M50 59 L43 64 L48 83 L57 83 L56 65 Z',
-    fill: `url(#${g('armorDark')})`, stroke: INK, 'stroke-width': '1.2', 'stroke-linejoin': 'round',
-  }));
-  // Viewer-left thigh dual mag pouches with cyan ammo strip; viewer-right thigh drop-leg sidearm holster
-  svg.appendChild(svgElement(doc, 'rect', {x: '26.2', y: '67.5', width: '4.4', height: '7.5', rx: '1', fill: '#223248', stroke: INK, 'stroke-width': '0.9'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '27.2', y: '69.2', width: '2.4', height: '1.3', rx: '0.4', fill: '#38f2ff'}));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M54 66.5 L60.2 67.8 L59 77 L53.4 75.5 Z',
-    fill: '#26384e', stroke: INK, 'stroke-width': '0.95',
-  }));
-  svg.appendChild(svgElement(doc, 'rect', {x: '55.4', y: '67.5', width: '3.2', height: '1.8', rx: '0.5', fill: '#94b2ce'}));
-
-  // Tapered composite-titanium shin greaves & heavy tactical boots
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M27 83 H36 L34.5 107 L35.5 113.5 L21.5 114 L22.5 108.5 L26 105 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.3', 'stroke-linejoin': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M48 83 H57 L58 105 L61.5 108.5 L62.5 114 L48.5 113.5 L49.5 107 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.3', 'stroke-linejoin': 'round',
-  }));
-  // Heavy dark rubber boot soles & glowing cyan toe trim strips
-  svg.appendChild(svgElement(doc, 'rect', {x: '21.2', y: '112.4', width: '14.5', height: '2.6', rx: '0.8', fill: '#060a12'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '48.3', y: '112.4', width: '14.5', height: '2.6', rx: '0.8', fill: '#060a12'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '24.5', y: '109.5', width: '5', height: '1.3', rx: '0.4', fill: '#38f2ff'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '54.5', y: '109.5', width: '5', height: '1.3', rx: '0.4', fill: '#38f2ff'}));
-
-  // Angular beveled titanium kneepads with gold trim
-  svg.appendChild(svgElement(doc, 'polygon', {
-    points: '27,80.5 35.8,80.5 34.8,86 31.4,87.8 28,86',
-    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.1',
-  }));
-  svg.appendChild(svgElement(doc, 'polygon', {
-    points: '48.2,80.5 57,80.5 56,86 52.6,87.8 49.2,86',
-    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.1',
-  }));
-
-  // 4. V-Tapered Athletic Armored Torso, Sandevistan Collar & Pauldrons
-  // High upturned Samurai armored collar + Sandevistan glowing cyan neural conduit
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M32.5 29.5 L34 21.5 L42 23 L50 21.5 L51.5 29.5 Z',
-    fill: `url(#${g('armorDark')})`, stroke: INK, 'stroke-width': '1.2',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M34.6 22.8 Q42 26 49.4 22.8', fill: 'none', stroke: '#38f2ff', 'stroke-width': '1.5', 'stroke-linecap': 'round',
-  }));
-  // Subtle glowing Sandevistan cyber-spine tabs flanking neck/collar
-  for (const sx of [36.5, 45.5]) {
-    svg.appendChild(svgElement(doc, 'rect', {x: String(sx), y: '24.2', width: '2.0', height: '3.2', rx: '0.4', fill: '#38f2ff', opacity: '0.88'}));
+  // Chrome hydraulic recoil cylinders on outrigger struts
+  svg.appendChild(svgElement(doc, 'line', {x1: '40', y1: '89', x2: '24', y2: '108', stroke: '#d8eeff', 'stroke-width': '2.0', 'stroke-linecap': 'round'}));
+  svg.appendChild(svgElement(doc, 'line', {x1: '60', y1: '89', x2: '76', y2: '108', stroke: '#d8eeff', 'stroke-width': '2.0', 'stroke-linecap': 'round'}));
+  // Bolted amber-trimmed footplates
+  for (const [fx, fy, fw] of [[14, 110, 15], [71, 110, 15], [42.5, 113.5, 15]]) {
+    svg.appendChild(svgElement(doc, 'rect', {x: String(fx), y: String(fy), width: String(fw), height: '4.4', rx: '1', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.0'}));
   }
+  // Toothed Azimuth Ring & Elevation Pedestal Column
+  svg.appendChild(svgElement(doc, 'ellipse', {cx: '50', cy: '86', rx: '17', ry: '5.5', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.3'}));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M41 85 L43 58 H57 L59 85 Z',
+    fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.3',
+  }));
+  svg.appendChild(svgElement(doc, 'rect', {x: '46', y: '66', width: '8', height: '12', rx: '1', fill: '#0b111b', stroke: '#f5a60a', 'stroke-width': '0.9'}));
 
-  // Broad tailored tactical jacket torso tapering cleanly into waist
+  // 3. Left-Flank Belt Ammo Drum & Brass Feed Chute (pants / 弹链供弹箱)
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M25.5 30 L34 26.5 H50 L58.5 30 L55.5 44 L51 55.5 H33 L28.5 44 Z',
-    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.35', 'stroke-linejoin': 'round',
+    d: 'M24 62 Q30 48 42 49',
+    fill: 'none', stroke: '#f5b838', 'stroke-width': '4.4', 'stroke-dasharray': '3 1.8', 'stroke-linecap': 'round',
   }));
-  // Sculpted brushed-titanium split chestplate rig + glowing cyan core reactor
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M31 30.5 H53 L50.5 44.5 L42 47.5 L33.5 44.5 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.15', 'stroke-linejoin': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'polygon', {
-    points: '42,34.2 46,38.4 42,42.6 38,38.4',
-    fill: `url(#${g('visor')})`, stroke: INK, 'stroke-width': '1.0',
-  }));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '41.4', cy: '37.6', r: '1.1', fill: WHITE, opacity: '0.9'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '24', cy: '68', r: '12.5', fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.4'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '24', cy: '68', r: '8.2', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.1'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '24', cy: '68', r: '3.2', fill: '#0c121b', stroke: '#f5a60a', 'stroke-width': '1.1'}));
+  svg.appendChild(svgElement(doc, 'rect', {x: '17', y: '74', width: '14', height: '2.8', rx: '0.6', fill: '#f5a60a', stroke: INK, 'stroke-width': '0.7'}));
 
-  // Layered beveled titanium & gold shoulder pauldrons
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M20 34.5 L26.5 27.5 L33.5 29.5 L31.5 37.5 L22.5 39.5 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.25', 'stroke-linejoin': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M64 34.5 L57.5 27.5 L50.5 29.5 L52.5 37.5 L61.5 39.5 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.25', 'stroke-linejoin': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'line', {x1: '23', y1: '32.5', x2: '31.5', y2: '31.5', stroke: '#ffb347', 'stroke-width': '1.5', 'stroke-linecap': 'round'}));
-  svg.appendChild(svgElement(doc, 'line', {x1: '61', y1: '32.5', x2: '52.5', y2: '31.5', stroke: '#ffb347', 'stroke-width': '1.5', 'stroke-linecap': 'round'}));
+  // 4. Right-Flank Brushless Rotary Drive Motor (gloves / 电机驱动器)
+  svg.appendChild(svgElement(doc, 'rect', {x: '61', y: '53', width: '19', height: '14', rx: '3', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.3'}));
+  for (const fx of [64.5, 68.5, 72.5, 76.0]) {
+    svg.appendChild(svgElement(doc, 'rect', {x: String(fx), y: '54.5', width: '2.2', height: '11', rx: '0.5', fill: `url(#${g('copper')})`, stroke: INK, 'stroke-width': '0.6'}));
+  }
+  svg.appendChild(svgElement(doc, 'rect', {x: '64', y: '58.8', width: '13', height: '2.2', rx: '0.6', fill: '#38f2ff'}));
 
-  // Cinched modular utility belt with side pouches & warm gold clasp
-  svg.appendChild(svgElement(doc, 'rect', {x: '32', y: '51.5', width: '20', height: '4.8', rx: '1.1', fill: '#141e2e', stroke: INK, 'stroke-width': '1.1'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '33', y: '50.8', width: '4.5', height: '5.8', rx: '0.8', fill: '#28384e', stroke: INK, 'stroke-width': '0.9'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '46.5', y: '50.8', width: '4.5', height: '5.8', rx: '0.8', fill: '#28384e', stroke: INK, 'stroke-width': '0.9'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '39.4', y: '52', width: '5.2', height: '3.8', rx: '0.7', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '0.9'}));
+  // 5. Armored Ballistic Gunshield & Breech Receiver (armor / 装甲护盾架)
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M30 40 L40 34 H60 L70 40 L67 62 L50 67 L33 62 Z',
+    fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.5', 'stroke-linejoin': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M36 42 H64 L61 59 L50 62 L39 59 Z',
+    fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.1',
+  }));
+  svg.appendChild(svgElement(doc, 'rect', {x: '38', y: '36.5', width: '24', height: '2.8', rx: '0.8', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '0.8'}));
 
-  // 5. Compact Realistic Adult-Proportioned Angular Ballistic Helmet & HUD Visor
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M34.5 14 L37.8 8 H46.2 L49.5 14 L48.6 22.8 L42 25.6 L35.4 22.8 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.35', 'stroke-linejoin': 'round',
-  }));
-  // Gold central helmet crest strip
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M40.3 8 H43.7 L43.2 14.5 H40.8 Z',
-    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '0.8',
-  }));
-  // Luminous cyan wraparound HUD visor + diagonal glass glint + amber optic dot
-  svg.appendChild(svgElement(doc, 'polygon', {
-    points: '35.2,15.5 42,14.1 48.8,15.5 47.6,19.4 42,20.3 36.4,19.4',
-    fill: `url(#${g('visor')})`, stroke: INK, 'stroke-width': '1.15',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M36.8 16.1 L41.2 15.2 L39.5 18.8 L37 18.4 Z',
-    fill: WHITE, opacity: '0.86',
-  }));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '46.2', cy: '17.3', r: '0.9', fill: '#ffb347'}));
+  // 6. Elevated 6-Barrel Rotary Gatling Cluster (bracer / 旋转枪管组)
+  const bGroup = svgElement(doc, 'g', {transform: 'rotate(-24 55 44)'});
+  bGroup.appendChild(svgElement(doc, 'rect', {x: '46', y: '34.5', width: '44', height: '3.4', rx: '0.9', fill: '#d6e8f8', stroke: INK, 'stroke-width': '1.0'}));
+  bGroup.appendChild(svgElement(doc, 'rect', {x: '46', y: '39.0', width: '46.5', height: '3.8', rx: '0.9', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.0'}));
+  bGroup.appendChild(svgElement(doc, 'rect', {x: '46', y: '44.0', width: '46.5', height: '3.8', rx: '0.9', fill: '#394b5e', stroke: INK, 'stroke-width': '1.0'}));
+  bGroup.appendChild(svgElement(doc, 'rect', {x: '46', y: '48.8', width: '44', height: '3.4', rx: '0.9', fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.0'}));
+  // Twin fluted golden steel barrel clamps + heavy rotary muzzle brake
+  bGroup.appendChild(svgElement(doc, 'rect', {x: '61', y: '33', width: '4.8', height: '20.6', rx: '1', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.1'}));
+  bGroup.appendChild(svgElement(doc, 'rect', {x: '77', y: '33.2', width: '4.8', height: '20.2', rx: '1', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.1'}));
+  bGroup.appendChild(svgElement(doc, 'rect', {x: '89.5', y: '35.5', width: '4.2', height: '15.8', rx: '0.9', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.0'}));
+  bGroup.appendChild(svgElement(doc, 'circle', {cx: '95', cy: '43.4', r: '6', fill: `url(#${g('holo')})`, opacity: '0.78'}));
+  svg.appendChild(bGroup);
 
-  // 6. Armored Arms Bracing the Heavy Scoped Militech Cyber-Railgun
-  // Rear arm segments connecting pauldrons to elbows
+  // 7. Top-Mounted Fire-Control Electro-Optic Targeting Pod (helmet / 火控瞄具)
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M22 38 L28 37 L27 49 L20.5 48.5 Z',
-    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.15',
+    d: 'M39 34 L43 22 H59 L63 34 Z',
+    fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.4', 'stroke-linejoin': 'round',
   }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M56 37 L62 38 L64 47.5 L57.5 48 Z',
-    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.15',
-  }));
-
-  // Heavy Scoped Militech Cyber-Railgun angled cleanly up-right across waist/chest
-  const gunG = svgElement(doc, 'g', {transform: 'rotate(-16 52 43)'});
-  // Soft cyan muzzle energy aura
-  gunG.appendChild(svgElement(doc, 'circle', {cx: '82', cy: '41.5', r: '6.5', fill: `url(#${g('holo')})`, opacity: '0.85'}));
-  // Slanted extended magazine & tactical stock
-  gunG.appendChild(svgElement(doc, 'path', {
-    d: 'M46 46 L49 55.5 L54 54.5 L51 46 Z',
-    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.05',
-  }));
-  gunG.appendChild(svgElement(doc, 'path', {
-    d: 'M24 41.5 L34 40.5 V46.5 L24 48.5 Z',
-    fill: `url(#${g('armorDark')})`, stroke: INK, 'stroke-width': '1.15',
-  }));
-  // Main angular titanium receiver + twin slotted accelerator barrel shroud
-  gunG.appendChild(svgElement(doc, 'path', {
-    d: 'M33 39.5 H67 L70 41.5 V45.8 H33 Z',
-    fill: `url(#${g('rail')})`, stroke: INK, 'stroke-width': '1.25', 'stroke-linejoin': 'round',
-  }));
-  gunG.appendChild(svgElement(doc, 'rect', {x: '66.5', y: '40.1', width: '15.5', height: '4.1', rx: '0.8', fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.15'}));
-  // Luminous cyan electromagnetic coil strip along barrel
-  gunG.appendChild(svgElement(doc, 'rect', {x: '38', y: '41.6', width: '41.5', height: '1.5', rx: '0.6', fill: '#38f2ff'}));
-  // Gold precision holo-optic scope on top picatinny rail + bright cyan lens glint
-  gunG.appendChild(svgElement(doc, 'path', {
-    d: 'M40 39.5 L42.2 35.4 H54.8 L56.5 39.5 Z',
-    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.05',
-  }));
-  gunG.appendChild(svgElement(doc, 'line', {x1: '43.5', y1: '37.4', x2: '53.5', y2: '37.4', stroke: '#38f2ff', 'stroke-width': '1.2', 'stroke-linecap': 'round'}));
-  gunG.appendChild(svgElement(doc, 'circle', {cx: '54.2', cy: '37.4', r: '1.1', fill: WHITE}));
-  svg.appendChild(gunG);
-
-  // Armored tactical gauntlets & forearms firmly bracing grip & foregrip over rifle
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M21 47.5 L35.5 46.5 L36.5 52 L22.5 53 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.15', 'stroke-linejoin': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M63.5 45 L53.5 42.5 L52 47.5 L61.5 50.2 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.15', 'stroke-linejoin': 'round',
-  }));
-  // Glowing cyan gauntlet cuff trims
-  svg.appendChild(svgElement(doc, 'line', {x1: '32', y1: '47.5', x2: '32.6', y2: '51.4', stroke: '#38f2ff', 'stroke-width': '1.2'}));
-  svg.appendChild(svgElement(doc, 'line', {x1: '56.2', y1: '43.8', x2: '55.2', y2: '47.6', stroke: '#ffb347', 'stroke-width': '1.2'}));
-
-  // 7. Crisp Vice-Noir Dual Edge Rim Highlights (Cyan Left Rim / Gold Right Key)
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M34.8 13.8 L37.6 8.4 M20.5 34.4 L26.4 28',
-    fill: 'none', stroke: '#6ef6ff', 'stroke-width': '1.05', opacity: '0.84', 'stroke-linecap': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M49.2 13.8 L46.4 8.4 M63.5 34.4 L57.6 28',
-    fill: 'none', stroke: '#ffe08a', 'stroke-width': '1.0', opacity: '0.78', 'stroke-linecap': 'round',
-  }));
+  svg.appendChild(svgElement(doc, 'rect', {x: '46', y: '18.5', width: '10', height: '3.8', rx: '0.9', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '0.9'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '52', cy: '28', r: '5.2', fill: '#09101a', stroke: INK, 'stroke-width': '1.1'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '52', cy: '28', r: '3.6', fill: `url(#${g('cyan')})`, stroke: INK, 'stroke-width': '0.8'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '50.8', cy: '26.8', r: '1.2', fill: WHITE, opacity: '0.92'}));
 
   return svg;
+}
+
+function heroStandingSvg(doc, size = 92) {
+  return gatlingTurretSvg(doc, size);
 }
 
 
@@ -77574,12 +77839,10 @@ const __ff_m7 = __ff_load("src/ui/icons.js");
 const __ff_m8 = __ff_load("src/cloud-sync.js");
 const __ff_m9 = __ff_load("src/motion.js");
 const __ff_m10 = __ff_load("src/ui/shell.js");
-const ACTIVE_SKILL_IDS = __ff_m0["ACTIVE_SKILL_IDS"];
 const CONTRACT_VERSION = __ff_m0["CONTRACT_VERSION"];
 const GEAR_SLOTS = __ff_m0["GEAR_SLOTS"];
 const RARITIES = __ff_m0["RARITIES"];
 const SKILL_IDS = __ff_m0["SKILL_IDS"];
-const STAGES_PER_CHAPTER = __ff_m0["STAGES_PER_CHAPTER"];
 const TOTAL_STAGES = __ff_m0["TOTAL_STAGES"];
 const WAVES_PER_STAGE = __ff_m0["WAVES_PER_STAGE"];
 const BOSS_KINDS = __ff_m1["BOSS_KINDS"];
@@ -77607,33 +77870,40 @@ const BASTION_MAX_LEVEL = __ff_m4["BASTION_MAX_LEVEL"];
 const CHAPTER_CHEST_MILESTONES = __ff_m4["CHAPTER_CHEST_MILESTONES"];
 const GEAR_SLOT_INFO = __ff_m4["GEAR_SLOT_INFO"];
 const GEM_AFFIXES = __ff_m4["GEM_AFFIXES"];
-const GEM_SOCKETS_PER_SLOT = __ff_m4["GEM_SOCKETS_PER_SLOT"];
+const GEM_BUCKET_INFO = __ff_m4["GEM_BUCKET_INFO"];
+const GEM_BUCKET_ORDER = __ff_m4["GEM_BUCKET_ORDER"];
+const GEM_PAGE_COUNT = __ff_m4["GEM_PAGE_COUNT"];
 const LEFT_GEAR_SLOTS = __ff_m4["LEFT_GEAR_SLOTS"];
 const MAX_SWEEPS_PER_DAY = __ff_m4["MAX_SWEEPS_PER_DAY"];
 const NEXT_RARITY = __ff_m4["NEXT_RARITY"];
 const RARITY_INDEX = __ff_m4["RARITY_INDEX"];
-const RARITY_INFO = __ff_m4["RARITY_INFO"];
 const RIGHT_GEAR_SLOTS = __ff_m4["RIGHT_GEAR_SLOTS"];
 const STAGE_KEY_MILESTONE_STEP = __ff_m4["STAGE_KEY_MILESTONE_STEP"];
 const SUPPLY_CRATES = __ff_m4["SUPPLY_CRATES"];
+const TOTAL_GEM_PAGE_SOCKETS = __ff_m4["TOTAL_GEM_PAGE_SOCKETS"];
 const WALL_SKILLS = __ff_m4["WALL_SKILLS"];
 const getBastionStats = __ff_m4["getBastionStats"];
 const getBastionUpgradeCost = __ff_m4["getBastionUpgradeCost"];
 const getGearForgeCost = __ff_m4["getGearForgeCost"];
+const getGemBucketForAffix = __ff_m4["getGemBucketForAffix"];
 const getGemWashCost = __ff_m4["getGemWashCost"];
 const getSkillMaxMetaLevel = __ff_m4["getSkillMaxMetaLevel"];
 const getSkillUpgradeCost = __ff_m4["getSkillUpgradeCost"];
 const getSlotReinforceAtk = __ff_m4["getSlotReinforceAtk"];
+const getSlotReinforceBonus = __ff_m4["getSlotReinforceBonus"];
 const getSlotReinforceCost = __ff_m4["getSlotReinforceCost"];
 const getSlotReinforceHp = __ff_m4["getSlotReinforceHp"];
-const gemAutoScore = __ff_m5["gemAutoScore"];
+const computeGemPageStats = __ff_m5["computeGemPageStats"];
 const computeMetaStats = __ff_m5["computeMetaStats"];
 const findGemSocket = __ff_m5["findGemSocket"];
+const gemAutoScore = __ff_m5["gemAutoScore"];
 const getActionableBadges = __ff_m5["getActionableBadges"];
+const getActiveGemPage = __ff_m5["getActiveGemPage"];
 const getChapterStars = __ff_m5["getChapterStars"];
 const getGearItemScore = __ff_m5["getGearItemScore"];
 const getMissionStates = __ff_m5["getMissionStates"];
 const getPatrolPendingRewards = __ff_m5["getPatrolPendingRewards"];
+const isGemEquippedAnyPage = __ff_m5["isGemEquippedAnyPage"];
 const formatDuration = __ff_m6["formatDuration"];
 const formatGemEffect = __ff_m6["formatGemEffect"];
 const formatNum = __ff_m6["formatNum"];
@@ -77646,22 +77916,22 @@ const GITHUB_TOKEN_CREATE_URL = __ff_m8["GITHUB_TOKEN_CREATE_URL"];
 const animateNumberRoll = __ff_m9["animateNumberRoll"];
 const emitMenuCameraMode = __ff_m10["emitMenuCameraMode"];
 /**
- * Fencefall v6 (1:1 《向僵尸开炮》) — Meta-Progression Screens & Post-Battle Settlement.
+ * Fencefall v12 — Meta-Progression Screens & Post-Battle Settlement.
  *
  * Screens:
- * 1. Lobby (`menu`): Commander Lv/EXP/Power + Currencies, 200-Stage Paginated Chapter Selector
- *    (Ch.1–20, 10 stages/chapter), Chapter Star Chests (10★/20★/30★), Stage Key Milestones,
- *    Pre-Stage Intel Panel (Power Readiness + Enemy Air/Ground/Weakness/Immunity), Patrol & Quick Sweep.
- * 2. Armory (`armory`): 6-Slot Paper-Doll Grid, Slot Reinforcement & Forge/Ascend, 5 Gem Sockets,
- *    Gem Bag (filter, equip/unequip, lock, 5→1 auto-synth, Epic+ wash), Gear Bag (equip, lock,
- *    salvage, salvage all lower), and Supply Crates (Ordinary/Radiant 1×/10× with Pity).
- * 3. Skills (`skills`): Gun Research (Lv.1–30) + 13 Active Skills (Lv.1–31), +2% Global Crit DMG/lv,
- *    visual Milestone Timeline (Lv.2/6/10/14/18/22/26/31) showing unlocked evolution/combo cards.
- * 4. Bastion (`bastion`): Bastion Lv.1–120 upgrade (Wall HP, Flat DR, % DR) + 10 Defense Line Skills.
- * 5. Codex & Settings (`codex`, `settings`, `howto`): Searchable/filterable 18 Zombies + 11 Bosses,
- *    14 Skills reference, Audio/Language/Motion settings, Save Export/Import.
- * 6. Post-Battle Settlement (`results`): 1★–3★ Victory or Fail-safe Defeat Loot, Multi-Currency +
- *    Gear/Gem Drop Showcase, Sorted Skill Damage Breakdown Horizontal Bar Chart, Direct CTAs.
+ * 1. Lobby (`menu`): 200-Stage Campaign Diorama, Quick-Action Modals (Ops/Stages/Chests/Patrol/Sync),
+ *    Pre-Stage Intel & Deploy CTA.
+ * 2. Gatling Parts (`armory`): 6-Part Rotary Gatling Showcase (Fire-Control Optics, Armored Gunshield,
+ *    Rotary Barrels, Rotary Drive Motor, Belt Ammo Drum, Hydraulic Stabilizer) with distinct per-part
+ *    reinforce specialties, Parts Bag, and Supply Crates. Strictly ZERO gems/runes.
+ * 3. Standalone Gem Page (`gems`): S3/S4 LoL-Style 30-Socket Rune Page (9 Marks / 9 Seals / 9 Glyphs /
+ *    3 Quintessences) × 3 swappable preset pages, live stat totals, stacked Gem Inventory, 5→1 category
+ *    synthesis, lock, and Epic+ wash. Strictly ZERO equipment.
+ * 4. Skills (`skills`): Gun Research (Lv.1–30) + 13 Active Skills (Lv.1–31), +2% Global Crit DMG/lv,
+ *    expandable Milestone Timeline.
+ * 5. Bastion (`bastion`): Bastion Lv.1–120 upgrade (Wall HP, Flat DR, % DR) + 10 Defense Line Skills.
+ * 6. Codex & Settings (`codex`, `settings`, `howto`): 18 Zombies + 11 Bosses + 14 Skills + Settings/Sync.
+ * 7. Post-Battle Settlement (`results`): 1★–3★ Victory or Fail-safe Defeat Loot & Damage Breakdown.
  */
 
 
@@ -77677,55 +77947,20 @@ const emitMenuCameraMode = __ff_m10["emitMenuCameraMode"];
 
 const {bastionWallSvg, catalogIcon, currencyIcon, navIcon, settlementCrestSvg, stageDioramaSvg} = icons;
 
-const SCREENS = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
+const SCREENS = ['menu', 'battle', 'armory', 'gems', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
+
+const BUCKET_ICON_KEY = Object.freeze({
+  mark: 'rune_mark',
+  seal: 'rune_seal',
+  glyph: 'rune_glyph',
+  quint: 'rune_quint',
+});
 
 // =========================================================================
-// v11 BILINGUAL UI DICTIONARY (EN / ZH) & UNIVERSAL RUNES SPECIFICATION
+// BILINGUAL TACTICAL UI STRINGS (EN / ZH)
 // =========================================================================
 const V11_UI_STRINGS = Object.freeze({
   en: Object.freeze({
-    armoryTabRunes: 'Runes',
-    armoryTabGearV11: 'Gear',
-    armoryTabSupply: 'Supply',
-    gearSetLabel: 'SET RESONANCE',
-    gearSyncLabel: 'SYNC',
-    gearSetActive: 'ACTIVE',
-    gearSetNext: 'NEXT',
-    gearStandaloneNote: 'Standalone armor & weapon — sockets decoupled to Universal Runes',
-    runesWorkbenchTitle: 'UNIVERSAL RUNES',
-    runesBudgetLabel: 'ALLOCATED',
-    runesModeNative: 'LIVE MATRIX',
-    runesModeAdapter: 'LEGACY ADAPTER',
-    runesPreset1: 'P1 ASSAULT',
-    runesPreset2: 'P2 BASTION',
-    runesPreset3: 'P3 TECH',
-    runesClear: 'CLEAR',
-    runesTierLabel: 'TIER',
-    runesRefineLabel: 'REFINE',
-    runesRefineBtn: 'REFINE +1',
-    runesScaleLabel: 'MULT',
-    runesFillPrefix: 'FILL',
-    runesDeltaTitle: 'LIVE STAT DELTA',
-    runesDeltaEmpty: 'Allocate segments to preview live combat bonuses',
-    runesCatMarks: 'Marks',
-    runesCatSeals: 'Seals',
-    runesCatGlyphs: 'Glyphs',
-    runesCatQuints: 'Quintessences',
-    runesVarAtk: 'ATK%',
-    runesVarCrit: 'CRIT',
-    runesVarPen: 'PEN',
-    runesVarWallHp: 'WALL HP',
-    runesVarFlatDr: 'FLAT DR',
-    runesVarRegen: 'REGEN',
-    runesVarSkill: 'SKILL',
-    runesVarCdr: 'CDR',
-    runesVarElem: 'ELEM',
-    runesVarAllDmg: 'ALL DMG',
-    runesVarCritDmg: 'CRIT DMG',
-    runesVarXp: 'XP GAIN',
-    runesRefinedFlash: 'Rune matrix refined to T{tier} +{refine} (×{mult})',
-    legacyGemsHeader: 'LEGACY GEM ARCHIVE',
-    legacyGemsHint: 'Compatible inventory — auto-migrates with core rune engine',
     skillsFilterAll: 'ALL',
     skillsFilterReady: 'READY',
     skillsFilterUnlocked: 'UNLOCKED',
@@ -77735,58 +77970,16 @@ const V11_UI_STRINGS = Object.freeze({
     lobbySectorTag: 'SECTOR COMMAND',
     lobbyDeployLabel: 'DEPLOY',
     lobbySortiePrefix: 'SORTIE',
-    lobbySquadTag: 'SQUAD 01',
+    lobbySquadTag: 'TURRET 01',
     lobbyObjSecure: 'OBJECTIVE: SECURE BASTION GATE',
     lobbyObjBoss: 'OBJECTIVE: ELIMINATE SECTOR BOSS',
     lobbyZoneLabel: 'ZONE',
     lobbyThreatLabel: 'THREAT LEVEL',
-    lobbyOperatorTag: 'OPERATOR // V-047 SHIELDWALL',
+    lobbyOperatorTag: 'TURRET // M-61 GATLING',
     lobbyBastionJump: 'BASTION',
     bastionPerimeterTag: 'PERIMETER WALL',
   }),
   zh: Object.freeze({
-    armoryTabRunes: '符文',
-    armoryTabGearV11: '装备库',
-    armoryTabSupply: '军需',
-    gearSetLabel: '套装共鸣',
-    gearSyncLabel: '同步',
-    gearSetActive: '已激活',
-    gearSetNext: '下一档',
-    gearStandaloneNote: '独立装备系统 · 镶嵌槽已解耦至通用符文',
-    runesWorkbenchTitle: '通用符文矩阵',
-    runesBudgetLabel: '已分配',
-    runesModeNative: '原生核心',
-    runesModeAdapter: '兼容模式',
-    runesPreset1: '方案1 强攻',
-    runesPreset2: '方案2 固守',
-    runesPreset3: '方案3 战术',
-    runesClear: '清空',
-    runesTierLabel: '阶位',
-    runesRefineLabel: '精炼',
-    runesRefineBtn: '精炼 +1',
-    runesScaleLabel: '倍率',
-    runesFillPrefix: '填满',
-    runesDeltaTitle: '实时属性增量',
-    runesDeltaEmpty: '分配符文格以预览实时战斗加成',
-    runesCatMarks: '印记',
-    runesCatSeals: '符印',
-    runesCatGlyphs: '雕纹',
-    runesCatQuints: '精华',
-    runesVarAtk: '攻击%',
-    runesVarCrit: '暴击',
-    runesVarPen: '穿透',
-    runesVarWallHp: '城墙血量',
-    runesVarFlatDr: '固定减伤',
-    runesVarRegen: '回血/秒',
-    runesVarSkill: '技能伤',
-    runesVarCdr: '冷却',
-    runesVarElem: '元素伤',
-    runesVarAllDmg: '全伤害',
-    runesVarCritDmg: '暴伤',
-    runesVarXp: '经验',
-    runesRefinedFlash: '符文矩阵精炼至 T{tier} +{refine} (×{mult})',
-    legacyGemsHeader: '旧版宝石库存',
-    legacyGemsHint: '兼容背包 · 合并核心符文补丁后自动迁移',
     skillsFilterAll: '全部',
     skillsFilterReady: '可升级',
     skillsFilterUnlocked: '已解锁',
@@ -77796,18 +77989,17 @@ const V11_UI_STRINGS = Object.freeze({
     lobbySectorTag: '防区指挥',
     lobbyDeployLabel: '开始部署',
     lobbySortiePrefix: '出击',
-    lobbySquadTag: '小队 01',
+    lobbySquadTag: '机枪炮台 01',
     lobbyObjSecure: '目标: 固守防线闸门',
     lobbyObjBoss: '目标: 清除防区首领',
     lobbyZoneLabel: '防区',
     lobbyThreatLabel: '威胁等级',
-    lobbyOperatorTag: '干员 // V-047 铁壁',
+    lobbyOperatorTag: '炮台 // M-61 重机枪',
     lobbyBastionJump: '城墙防线',
     bastionPerimeterTag: '主防线城墙',
   }),
 });
 __ff_exports["V11_UI_STRINGS"] = V11_UI_STRINGS;
-
 
 
 const ROMAN_SECTORS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
@@ -77831,7 +78023,7 @@ function createDiagonalLeaderSvg(doc) {
   };
   const svg = create('svg', {
     class: 'ff-leader-svg',
-    viewBox: '0 0 320 22',
+    viewBox: '0 0 320 14',
     preserveAspectRatio: 'none',
     'aria-hidden': 'true',
     focusable: 'false',
@@ -77839,7 +78031,7 @@ function createDiagonalLeaderSvg(doc) {
   svg.appendChild(create('rect', {x: '0', y: '0', width: '54', height: '2', fill: '#eae5dc', opacity: '0.88'}));
   svg.appendChild(create('line', {x1: '0', y1: '1', x2: '320', y2: '1', stroke: 'rgba(234,229,220,0.42)', 'stroke-width': '1'}));
   svg.appendChild(create('polyline', {
-    points: '0,21 154,21 174,1',
+    points: '0,13 154,13 166,1',
     fill: 'none',
     stroke: 'rgba(234,229,220,0.42)',
     'stroke-width': '1',
@@ -77917,194 +78109,6 @@ function v11t(lang, key, vars) {
   return out;
 }
 
-const RUNE_CATEGORIES = Object.freeze([
-  {
-    id: 'marks',
-    code: 'MK',
-    cap: 9,
-    icon: 'rune_mark',
-    labelKey: 'runesCatMarks',
-    variants: [
-      { id: 'atk_pct', labelKey: 'runesVarAtk', perSlot: 1.8, unit: '%', sign: '+' },
-      { id: 'crit_rate', labelKey: 'runesVarCrit', perSlot: 1.1, unit: '%', sign: '+' },
-      { id: 'armor_pen', labelKey: 'runesVarPen', perSlot: 2.2, unit: '%', sign: '+' },
-    ],
-  },
-  {
-    id: 'seals',
-    code: 'SL',
-    cap: 9,
-    icon: 'rune_seal',
-    labelKey: 'runesCatSeals',
-    variants: [
-      { id: 'wall_hp', labelKey: 'runesVarWallHp', perSlot: 85, unit: '', sign: '+' },
-      { id: 'flat_dr', labelKey: 'runesVarFlatDr', perSlot: 6, unit: '', sign: '+' },
-      { id: 'wall_regen', labelKey: 'runesVarRegen', perSlot: 4, unit: '/s', sign: '+' },
-    ],
-  },
-  {
-    id: 'glyphs',
-    code: 'GL',
-    cap: 9,
-    icon: 'rune_glyph',
-    labelKey: 'runesCatGlyphs',
-    variants: [
-      { id: 'skill_dmg', labelKey: 'runesVarSkill', perSlot: 2.0, unit: '%', sign: '+' },
-      { id: 'cdr', labelKey: 'runesVarCdr', perSlot: 1.0, unit: '%', sign: '-' },
-      { id: 'elem_dmg', labelKey: 'runesVarElem', perSlot: 2.4, unit: '%', sign: '+' },
-    ],
-  },
-  {
-    id: 'quints',
-    code: 'QT',
-    cap: 3,
-    icon: 'rune_quint',
-    labelKey: 'runesCatQuints',
-    variants: [
-      { id: 'global_dmg', labelKey: 'runesVarAllDmg', perSlot: 6.5, unit: '%', sign: '+' },
-      { id: 'crit_dmg', labelKey: 'runesVarCritDmg', perSlot: 12.0, unit: '%', sign: '+' },
-      { id: 'xp_gain', labelKey: 'runesVarXp', perSlot: 8.0, unit: '%', sign: '+' },
-    ],
-  },
-]);
-__ff_exports["RUNE_CATEGORIES"] = RUNE_CATEGORIES;
-
-
-function createDefaultRunePages(seedCount = 0) {
-  const m = Math.min(9, Math.max(0, Math.round(seedCount * 0.35)));
-  const s = Math.min(9, Math.max(0, Math.round(seedCount * 0.30)));
-  const g = Math.min(9, Math.max(0, Math.round(seedCount * 0.25)));
-  const q = Math.min(3, Math.max(0, seedCount >= 3 ? Math.min(3, Math.floor(seedCount / 5) + 1) : 0));
-  return [
-    {
-      id: 'p1',
-      nameKey: 'runesPreset1',
-      alloc: { marks: m, seals: s, glyphs: g, quints: q },
-      variant: { marks: 'atk_pct', seals: 'wall_hp', glyphs: 'skill_dmg', quints: 'global_dmg' },
-    },
-    {
-      id: 'p2',
-      nameKey: 'runesPreset2',
-      alloc: { marks: Math.min(9, s), seals: Math.min(9, Math.max(s, m)), glyphs: g, quints: q },
-      variant: { marks: 'crit_rate', seals: 'flat_dr', glyphs: 'cdr', quints: 'crit_dmg' },
-    },
-    {
-      id: 'p3',
-      nameKey: 'runesPreset3',
-      alloc: { marks: Math.min(9, g), seals: s, glyphs: Math.min(9, Math.max(g, m)), quints: q },
-      variant: { marks: 'armor_pen', seals: 'wall_regen', glyphs: 'elem_dmg', quints: 'xp_gain' },
-    },
-  ];
-}
-
-function resolveRuneState(profile) {
-  const raw = profile?.runes;
-  const hasNative = Boolean(
-    raw && typeof raw === 'object'
-    && (Array.isArray(raw.pages) || raw.allocations || raw.activePage != null)
-  );
-  if (hasNative) {
-    const pages = Array.isArray(raw.pages) && raw.pages.length
-      ? raw.pages.map((pg, idx) => {
-          const srcAlloc = pg.alloc || pg.allocations || pg.slots || pg;
-          const readCount = (keys, cap) => {
-            for (const k of keys) {
-              const v = srcAlloc?.[k];
-              if (typeof v === 'number' && Number.isFinite(v)) return Math.max(0, Math.min(cap, Math.floor(v)));
-              if (Array.isArray(v)) return Math.max(0, Math.min(cap, v.filter(Boolean).length));
-              if (v && typeof v === 'object') {
-                const sum = Object.values(v).reduce((acc, n) => acc + (Number(n) || 0), 0);
-                return Math.max(0, Math.min(cap, Math.floor(sum)));
-              }
-            }
-            return 0;
-          };
-          return {
-            id: pg.id || `p${idx + 1}`,
-            name: pg.name || null,
-            nameKey: idx < 3 ? `runesPreset${idx + 1}` : null,
-            alloc: {
-              marks: readCount(['marks', 'mark'], 9),
-              seals: readCount(['seals', 'seal'], 9),
-              glyphs: readCount(['glyphs', 'glyph'], 9),
-              quints: readCount(['quints', 'quintessences', 'quint'], 3),
-            },
-            variant: {
-              marks: pg.variant?.marks || pg.selected?.marks || 'atk_pct',
-              seals: pg.variant?.seals || pg.selected?.seals || 'wall_hp',
-              glyphs: pg.variant?.glyphs || pg.selected?.glyphs || 'skill_dmg',
-              quints: pg.variant?.quints || pg.selected?.quints || 'global_dmg',
-            },
-          };
-        })
-      : createDefaultRunePages(0);
-    const activeIdx = Math.max(0, Math.min(pages.length - 1, Number(raw.activePageIndex ?? raw.activePage ?? local.runePageIdx) || 0));
-    const tier = Math.max(1, Number(raw.tier) || 1);
-    const refine = Math.max(0, Number(raw.refineLevel ?? raw.refinement ?? raw.refine) || 0);
-    return { hasNative: true, pages, activeIdx, tier, refine };
-  }
-
-  // Graceful legacy profile.gems adapter (standalone before core engine patch merges)
-  if (local.runeSeedProfile !== profile || !Array.isArray(local.runePages)) {
-    let socketedCount = 0;
-    let bestRar = 0;
-    const socketsObj = profile?.gems?.sockets || {};
-    for (const arr of Object.values(socketsObj)) {
-      if (!Array.isArray(arr)) continue;
-      for (const id of arr) if (id) socketedCount += 1;
-    }
-    const bag = Array.isArray(profile?.gems?.bag) ? profile.gems.bag : [];
-    for (const g of bag) {
-      const rIdx = RARITY_INDEX[g?.rarity] ?? 0;
-      if (rIdx > bestRar) bestRar = rIdx;
-    }
-    local.runeSeedProfile = profile;
-    local.runePages = createDefaultRunePages(socketedCount);
-    local.runePageIdx = 0;
-    local.runeTier = Math.max(1, bestRar + 1);
-    local.runeRefine = 0;
-  }
-  const activeIdx = Math.max(0, Math.min(local.runePages.length - 1, local.runePageIdx || 0));
-  return {
-    hasNative: false,
-    pages: local.runePages,
-    activeIdx,
-    tier: Math.max(1, Number(local.runeTier) || 1),
-    refine: Math.max(0, Number(local.runeRefine) || 0),
-  };
-}
-
-function computeGearSetResonance(gear, gearById) {
-  const levels = [];
-  const rarCounts = new Array(RARITIES.length).fill(0);
-  let equippedCount = 0;
-  for (const slot of GEAR_SLOTS) {
-    levels.push(Math.max(0, Number(gear?.slotLevels?.[slot]) || 0));
-    const eqId = gear?.equipped?.[slot];
-    const item = eqId ? gearById.get(eqId) : null;
-    if (item) {
-      equippedCount += 1;
-      const rIdx = Math.max(0, RARITY_INDEX[item.rarity] ?? 0);
-      for (let r = 0; r <= rIdx; r += 1) rarCounts[r] += 1;
-    }
-  }
-  const syncLv = levels.length ? Math.min(...levels) : 0;
-  const bestAt = (threshold) => {
-    for (let r = RARITIES.length - 1; r >= 0; r -= 1) {
-      if (rarCounts[r] >= threshold) return { rarity: RARITIES[r], count: rarCounts[r], rank: r };
-    }
-    return { rarity: 'common', count: equippedCount, rank: 0 };
-  };
-  return {
-    equippedCount,
-    syncLv,
-    m2: bestAt(2),
-    m4: bestAt(4),
-    m6: bestAt(6),
-  };
-}
-
-
 const hostStateMap = new WeakMap();
 
 const local = {
@@ -78114,17 +78118,12 @@ const local = {
   lastSyncedSelected: null,
   lastProfileRef: null,
   selectedGearSlot: 'helmet',
-  armorySubTab: 'gems',
-  gemSlotFilter: 'all',
+  armorySubTab: 'gear',
+  gemBucketFilter: 'all',
   gemRarityFilter: 'all',
   gearSlotFilter: 'all',
   expandedSkill: null,
   skillFilter: 'all',
-  runePageIdx: 0,
-  runeTier: null,
-  runeRefine: 0,
-  runePages: null,
-  runeSeedProfile: null,
   codexTab: 'zombies',
   codexSearch: '',
   codexFilter: 'all',
@@ -78148,11 +78147,22 @@ const local = {
   flashTimer: null,
 };
 
-function renderHeroStanding(doc, size = 76) {
-  if (typeof icons.heroStandingSvg === 'function') {
-    return icons.heroStandingSvg(doc, size);
+function renderGatlingShowcase(doc, size = 84) {
+  if (typeof icons.gatlingTurretSvg === 'function') {
+    return icons.gatlingTurretSvg(doc, size);
   }
-  return catalogIcon(doc, 'hero', 54);
+  return catalogIcon(doc, 'hero', 58);
+}
+
+function formatSpecialtyStatValue(slot, bonus, lang) {
+  const info = GEAR_SLOT_INFO[slot];
+  if (!info || !bonus) return '';
+  const val = Number(bonus[info.specialtyStat]) || 0;
+  if (info.specialtyUnit === 'flat') {
+    return `+${formatNum(Math.round(val), lang)}`;
+  }
+  const pct = Math.round(val * 1000) / 10;
+  return `+${pct}%`;
 }
 
 function compactChapterOption(ch, chStars, chUnlocked, lang) {
@@ -78166,37 +78176,33 @@ function compactChapterOption(ch, chStars, chUnlocked, lang) {
   return `${lock}${loc(ch.name, lang)} (${ch.stageStart}-${ch.stageEnd}) ★${chStars}/30`;
 }
 
-function findSmartGemSocket(profile, gem, {strictUpgradeOnly = false} = {}) {
-  if (!gem || !profile?.gems?.sockets) return -1;
-  const sockets = Array.isArray(profile.gems.sockets[gem.slot]) ? profile.gems.sockets[gem.slot] : [];
-  const bagMap = new Map((profile.gems.bag || []).map((x) => [x.id, x]));
-  const gRank = RARITY_INDEX[gem.rarity] ?? 0;
-  let emptyIdx = -1;
-  let sameAffixIdx = -1;
-  let sameAffixRank = -1;
-  for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
-    const curId = sockets[i];
-    const curGem = curId ? bagMap.get(curId) : null;
-    if (!curGem) {
-      if (emptyIdx === -1) emptyIdx = i;
-    } else if (curGem.affixId === gem.affixId) {
-      sameAffixIdx = i;
-      sameAffixRank = RARITY_INDEX[curGem.rarity] ?? 0;
-    }
-  }
-  if (sameAffixIdx !== -1) {
-    const existingSame = sockets[sameAffixIdx] ? bagMap.get(sockets[sameAffixIdx]) : null;
-    if (existingSame?.locked && gRank <= sameAffixRank) return -1;
-    if (!strictUpgradeOnly || gRank > sameAffixRank) return sameAffixIdx;
-    return -1;
-  }
-  if (emptyIdx !== -1) return emptyIdx;
-  if (strictUpgradeOnly) return -1;
+function gemBucketOf(gem) {
+  if (!gem) return 'mark';
+  if (gem.bucket && GEM_BUCKET_INFO[gem.bucket]) return gem.bucket;
+  return getGemBucketForAffix(gem.affixId);
+}
 
-  // BUG-19 fix: when all 5 sockets are full, NEVER overwrite a locked gem; replace the weakest unlocked socket
+/**
+ * Finds the best socket index in the active S3/S4 LoL Gem Page for a gem's category bucket:
+ * 1. First empty socket in `activePage.sockets[bucket]`.
+ * 2. If full and `!strictUpgradeOnly`, replaces weakest unlocked socket in that bucket.
+ * 3. If `strictUpgradeOnly`, only replaces weakest unlocked socket if `gemAutoScore(gem)` is strictly higher.
+ */
+function findSmartGemPageSocket(profile, gem, {strictUpgradeOnly = false} = {}) {
+  if (!gem || !profile?.gems) return { bucket: 'mark', socketIdx: -1 };
+  const bucket = gemBucketOf(gem);
+  const cap = GEM_BUCKET_INFO[bucket]?.cap || 9;
+  const page = getActiveGemPage(profile);
+  const sockets = Array.isArray(page?.sockets?.[bucket]) ? page.sockets[bucket] : [];
+  const bagMap = new Map((profile.gems.bag || []).map((x) => [x.id, x]));
+
+  for (let i = 0; i < cap; i += 1) {
+    if (!sockets[i]) return { bucket, socketIdx: i };
+  }
+
   let weakestIdx = -1;
   let weakestScore = Infinity;
-  for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
+  for (let i = 0; i < cap; i += 1) {
     const curGem = sockets[i] ? bagMap.get(sockets[i]) : null;
     if (curGem?.locked) continue;
     const sc = curGem ? gemAutoScore(curGem) : -1;
@@ -78205,7 +78211,11 @@ function findSmartGemSocket(profile, gem, {strictUpgradeOnly = false} = {}) {
       weakestIdx = i;
     }
   }
-  return weakestIdx;
+  if (weakestIdx < 0) return { bucket, socketIdx: -1 };
+  if (strictUpgradeOnly && gemAutoScore(gem) <= weakestScore) {
+    return { bucket, socketIdx: -1 };
+  }
+  return { bucket, socketIdx: weakestIdx };
 }
 
 function h(doc, tag, attrs = {}, children = []) {
@@ -79096,9 +79106,13 @@ function renderRookieOpsCard(ctx, root, {asModal = false, isOpen = false, onClos
           try { focusTarget?.focus?.({preventScroll: true}); } catch { focusTarget?.focus?.(); }
           return;
         }
-        if (m.targetScreen === 'armory') {
-          if (m.targetSubTab) local.armorySubTab = m.targetSubTab;
-          else if (m.id === 'op_socket_gem') local.armorySubTab = 'gems';
+        if (m.id === 'op_socket_gem' || m.targetScreen === 'gems') {
+          local.lobbyModal = null;
+          act(ctx, 'screen', {name: 'gems'});
+          return;
+        }
+        if (m.targetScreen === 'armory' && (m.targetSubTab === 'gear' || m.targetSubTab === 'crates')) {
+          local.armorySubTab = m.targetSubTab;
         }
         local.lobbyModal = null;
         act(ctx, 'screen', {name: m.targetScreen});
@@ -79283,7 +79297,7 @@ function renderMenu(ctx, root) {
     ]);
     const contBtn = btn(ctx, {action: 'resume', testid: 'btn-continue', label: tr(api, lang, 'continue'), primary: true, className: 'm-cta-btn'});
     contBtn.addEventListener('click', () => act(ctx, 'resume'));
-    const subRow = h(doc, 'div', {className: 'm-row-2'});
+    const subRow = h(doc, 'div', {className: local.confirmAbandon ? 'm-row-3-confirm' : 'm-row-2'});
     const restartBtn = btn(ctx, {testid: 'btn-restart', label: tr(api, lang, 'restart')});
     restartBtn.addEventListener('click', () => act(ctx, 'restart'));
     subRow.append(restartBtn);
@@ -79436,9 +79450,10 @@ function renderMenu(ctx, root) {
   }
   intelCard.append(roster);
 
+  const sectorText = tr(api, lang, 'sectorLabel', {roman: sectorRoman, num: heroChap.index + 1});
   const sortieSub = lang === 'zh'
-    ? `${v11t(lang, 'lobbySortiePrefix')} // 第 ${stagePad} 关 // SECTOR ${sectorRoman}`
-    : `${v11t(lang, 'lobbySortiePrefix')} // STAGE ${stagePad} // SECTOR ${sectorRoman}`;
+    ? `${v11t(lang, 'lobbySortiePrefix')} // 第 ${stagePad} 关 // ${sectorText}`
+    : `${v11t(lang, 'lobbySortiePrefix')} // STAGE ${stagePad} // ${sectorText}`;
   const startBtn = btn(ctx, {
     action: 'start',
     testid: 'btn-start',
@@ -79976,19 +79991,19 @@ function formatGemDesc(gem, lang) {
 }
 
 // =========================================================================
-// 2. ARMORY TAB — 6-SLOT PAPER DOLL, GEAR BAG, 30-SOCKET GEMS, SUPPLY CRATES
+// 2. GATLING PARTS TAB (`armory`) — 6 TURRET PARTS, PARTS BAG & SUPPLY CRATES
+//    (Strictly ZERO gems or runes — decoupled to standalone `gems` screen!)
 // =========================================================================
 function renderArmory(ctx, root) {
   const {doc, api, lang, profile, metaStats} = ctx;
   const stack = h(doc, 'div', {className: 'm-stack', 'data-testid': 'meta-armory'});
   const cur = profile.currencies || {};
   const gear = profile.gear || {slotLevels: {}, equipped: {}, bag: []};
-  const gems = profile.gems || {sockets: {}, bag: []};
   const gearById = new Map((gear.bag || []).map((g) => [g.id, g]));
-  const gemById = new Map((gems.bag || []).map((g) => [g.id, g]));
   const badges = getActionableBadges(profile);
+  const gearSlotBadges = badges.gearSlots || badges.slotUpgrades || {};
 
-  // Live Stat Summary Bar (Combat Power lives cleanly in Topbar — zero duplication!)
+  // Live Turret Stat Summary Bar (Combat Power lives cleanly in Topbar — zero duplication)
   const summary = h(doc, 'section', {className: 'm-bonus-bar ff-bracket', 'data-testid': 'profile-bonuses'}, [
     [tr(api, lang, 'baseAtk'), formatNum(metaStats.baseAtk, lang)],
     [tr(api, lang, 'wallHp'), formatNum(metaStats.wallMaxHp, lang)],
@@ -80000,15 +80015,15 @@ function renderArmory(ctx, root) {
   ])));
   stack.append(summary);
 
-  // 6-Slot Paper-Doll Grid (Compact Left 3 · Standing Hero Stage · Right 3)
-  const renderSlotTile = (slot) => {
+  // 6-Part Gatling Assembly Diagram (Left 3 · Rotary Gatling Turret Stage · Right 3)
+  const renderPartTile = (slot) => {
     const eqId = gear.equipped?.[slot];
     const item = eqId ? gearById.get(eqId) : null;
     const rarity = item?.rarity || 'common';
     const tier = item?.tier || 1;
     const sLv = gear.slotLevels?.[slot] || 0;
     const isSel = local.selectedGearSlot === slot;
-    const slotBadge = badges.slots?.[slot] || 0;
+    const slotBadge = gearSlotBadges[slot] || 0;
     const slotUpg = badges.slotUpgrades?.[slot] || 0;
     const tile = btn(ctx, {
       testid: `paperdoll-slot-${slot}`,
@@ -80035,40 +80050,47 @@ function renderArmory(ctx, root) {
     return tile;
   };
 
+  const gunMagBonus = Math.max(0, Number(metaStats.gunMagBonus) || 0);
   const dollCard = h(doc, 'section', {className: 'm-card m-paperdoll', 'data-testid': 'paperdoll-grid'}, [
-    h(doc, 'div', {className: 'm-doll-col'}, LEFT_GEAR_SLOTS.map(renderSlotTile)),
+    h(doc, 'div', {className: 'm-doll-col'}, LEFT_GEAR_SLOTS.map(renderPartTile)),
     h(doc, 'div', {className: 'm-doll-center'}, [
-      h(doc, 'div', {className: 'm-doll-stage'}, [
+      h(doc, 'div', {className: 'm-doll-stage', 'data-testid': 'gatling-turret-stage'}, [
         h(doc, 'div', {className: 'm-doll-spotlight'}),
-        renderHeroStanding(doc, 60),
+        renderGatlingShowcase(doc, 88),
         h(doc, 'div', {className: 'm-doll-pedestal'}),
       ]),
+      h(doc, 'span', {className: 'm-turret-code', text: tr(api, lang, 'turretDesignation')}),
       h(doc, 'div', {className: 'm-doll-extra-tags'}, [
-        metaStats.gunVolleyBonus > 0 ? h(doc, 'span', {className: 'badge badge-legend', text: lang === 'zh' ? `齐射+${metaStats.gunVolleyBonus}` : `Volley+${metaStats.gunVolleyBonus}`}) : null,
-        metaStats.gunPierceBonus > 0 ? h(doc, 'span', {className: 'badge badge-epic', text: lang === 'zh' ? `穿透+${metaStats.gunPierceBonus}` : `Pierce+${metaStats.gunPierceBonus}`}) : null,
-        metaStats.wallImmunityHits > 0 ? h(doc, 'span', {className: 'badge is-ok', text: `${tr(api, lang, 'wallImmunity')}×${metaStats.wallImmunityHits}`}) : null,
+        gunMagBonus > 0 ? h(doc, 'span', {className: 'badge is-ok', text: `${tr(api, lang, 'magCapBonus')} +${gunMagBonus}`}) : null,
+        metaStats.cdr > 0 ? h(doc, 'span', {className: 'badge', text: `${tr(api, lang, 'cdr')} -${Math.round(metaStats.cdr * 1000) / 10}%`}) : null,
+        metaStats.gunDmgPct > 0 ? h(doc, 'span', {className: 'badge badge-legend', text: `${tr(api, lang, 'slot.bracer.specialty')} +${Math.round(metaStats.gunDmgPct * 1000) / 10}%`}) : null,
       ]),
     ]),
-    h(doc, 'div', {className: 'm-doll-col'}, RIGHT_GEAR_SLOTS.map(renderSlotTile)),
+    h(doc, 'div', {className: 'm-doll-col'}, RIGHT_GEAR_SLOTS.map(renderPartTile)),
   ]);
   stack.append(dollCard);
 
-  // 1-Tap Auto-Equip Best Action Strip
-  const hasAutoEquipHints = badges.armoryGear > 0 || badges.armoryGems > 0;
+  // 1-Tap Auto-Equip Best Parts Action Strip (Parts ONLY — never touches Gem Page)
+  const hasGearUpgrade = (badges.armoryGear || 0) > 0;
   const autoEquipBtn = btn(ctx, {
     testid: 'btn-auto-equip',
-    className: `m-full-btn m-auto-equip-btn${hasAutoEquipHints ? ' btn-emerald' : ''}`,
-  }, [navIcon(doc, 'armory', 14), h(doc, 'span', {text: tr(api, lang, 'autoEquipBtn')})]);
+    className: `m-full-btn m-auto-equip-btn${hasGearUpgrade ? ' btn-emerald' : ''}`,
+  }, [navIcon(doc, 'armory', 14), h(doc, 'span', {text: tr(api, lang, 'autoEquipParts')})]);
   autoEquipBtn.addEventListener('click', () => {
-    const {res, deltaPower} = actWithPowerDelta(ctx, 'autoEquipBest');
+    const {res, deltaPower} = actWithPowerDelta(ctx, 'autoEquipBestGear');
     if (res?.ok) {
-      setFlash(ctx, 'ok', 'autoEquipDone', {gear: res.gearChanged || 0, gems: res.gemsChanged || 0}, {powerDelta: deltaPower});
+      if ((res.gearChanged || 0) > 0) {
+        setFlash(ctx, 'ok', 'autoEquipPartsDone', {gear: res.gearChanged}, {powerDelta: deltaPower});
+      } else {
+        setFlash(ctx, 'ok', 'autoEquipPartsAlready');
+      }
     }
   });
   stack.append(h(doc, 'div', {className: 'm-armory-actions'}, [autoEquipBtn]));
 
-  // Selected Slot Workbench (Compact 2-Row SVG Cost Reinforce/Forge + 5 Gem Sockets + Slot Upgrade Badges)
+  // Selected Gatling Part Upgrade Workbench (Core ATK/HP + Dedicated Part Specialty Bonus!)
   const slot = local.selectedGearSlot;
+  const slotInfo = GEAR_SLOT_INFO[slot] || GEAR_SLOT_INFO.helmet;
   const eqItem = gear.equipped?.[slot] ? gearById.get(gear.equipped[slot]) : null;
   const sLv = gear.slotLevels?.[slot] || 0;
   const cmdLv = profile.commander?.level || 1;
@@ -80077,20 +80099,31 @@ function renderArmory(ctx, root) {
   const nextRar = eqItem ? NEXT_RARITY[eqItem.rarity] : null;
   const forgeCost = eqItem && nextRar ? getGearForgeCost(eqItem.tier, eqItem.rarity) : null;
   const canForge = Boolean(forgeCost && (cur.forgingStones || 0) >= forgeCost.forgingStones && (cur.coins || 0) >= forgeCost.coins);
-  const reinfAtkGain = getSlotReinforceAtk(sLv + 1) - getSlotReinforceAtk(sLv);
-  const reinfHpGain = getSlotReinforceHp(slot, sLv + 1) - getSlotReinforceHp(slot, sLv);
+  const curBonus = getSlotReinforceBonus(slot, sLv);
+  const nextBonus = getSlotReinforceBonus(slot, sLv + 1);
+  const reinfAtkGain = nextBonus.atk - curBonus.atk;
+  const reinfHpGain = nextBonus.hp - curBonus.hp;
   const armorySlotsCount = badges.armorySlots ?? 0;
   const slotUpgMap = badges.slotUpgrades || {};
   const curSlotUpgrades = (canReinf ? 1 : 0) + (canForge ? 1 : 0);
   const otherSlotUpgrades = Math.max(0, armorySlotsCount - curSlotUpgrades);
   const nextOtherSlot = GEAR_SLOTS.find((s) => s !== slot && (slotUpgMap[s] || 0) > 0) || null;
 
+  const curSpecText = formatSpecialtyStatValue(slot, curBonus, lang);
+  const nextSpecText = formatSpecialtyStatValue(slot, nextBonus, lang);
+  const specLabel = tr(api, lang, `slot.${slot}.specialty`);
+  const magNote = slotInfo.magPerLevels > 0
+    ? (lang === 'zh'
+        ? ` · ${tr(api, lang, 'magCapBonus')} +${curBonus.gunMagBonus} (每${slotInfo.magPerLevels}级+1)`
+        : ` · ${tr(api, lang, 'magCapBonus')} +${curBonus.gunMagBonus} (+1/${slotInfo.magPerLevels} lv)`)
+    : '';
+
   const workbench = h(doc, 'section', {
     className: `m-card m-workbench is-r-${eqItem?.rarity || 'common'}`,
     'data-testid': 'slot-workbench',
   }, [
     h(doc, 'div', {className: 'm-item-head'}, [
-      catalogIcon(doc, slot, 36),
+      catalogIcon(doc, slot, 38),
       h(doc, 'div', {className: 'm-item-info'}, [
         h(doc, 'div', {className: 'm-item-title-row'}, [
           h(doc, 'h3', {text: `${tr(api, lang, slot)} · T${eqItem?.tier || 1}`}),
@@ -80105,9 +80138,17 @@ function renderArmory(ctx, root) {
             : null,
         ]),
         h(doc, 'p', {
-          className: 'm-item-desc',
-          text: `${tr(api, lang, 'baseAtk')} +${formatNum((eqItem?.baseAtk || 0) + getSlotReinforceAtk(sLv), lang)}${(eqItem?.baseHp || 0) + getSlotReinforceHp(slot, sLv) > 0 ? ` · ${tr(api, lang, 'wallHp')} +${formatNum((eqItem?.baseHp || 0) + getSlotReinforceHp(slot, sLv), lang)}` : ''} · ${tr(api, lang, 'slotCapTip', {lv: cmdLv})}`,
+          className: 'm-part-role',
+          text: tr(api, lang, `slot.${slot}.role`),
         }),
+        h(doc, 'p', {
+          className: 'm-item-desc',
+          text: `${tr(api, lang, 'baseAtk')} +${formatNum((eqItem?.baseAtk || 0) + curBonus.atk, lang)}${(eqItem?.baseHp || 0) + curBonus.hp > 0 ? ` · ${tr(api, lang, 'wallHp')} +${formatNum((eqItem?.baseHp || 0) + curBonus.hp, lang)}` : ''} · ${tr(api, lang, 'slotCapTip', {lv: cmdLv})}`,
+        }),
+        h(doc, 'div', {className: 'm-part-spec-line', 'data-testid': `part-specialty-${slot}`}, [
+          h(doc, 'span', {className: 'm-part-spec-tag', text: tr(api, lang, 'partSpecialty')}),
+          h(doc, 'strong', {text: `${specLabel} ${curSpecText} → ${nextSpecText}${magNote}`}),
+        ]),
         eqItem?.subAffixes?.length ? h(doc, 'div', {className: 'm-sub-affixes'},
           eqItem.subAffixes.map((s) => h(doc, 'span', {className: 'm-sub-pill', text: formatSubAffix(s, lang)}))
         ) : null,
@@ -80181,53 +80222,40 @@ function renderArmory(ctx, root) {
   wbActions.append(reinfBtn, forgeBtn);
   workbench.append(wbActions);
 
-  // v11 Standalone Gear Set Resonance Strip (replaces cluttered 5-socket gem grid per gear card!)
-  const setRes = computeGearSetResonance(gear, gearById);
-  const setBonusStrip = h(doc, 'div', {className: 'm-set-strip ff-bracket', 'data-testid': 'gear-set-bonus-strip'}, [
-    h(doc, 'div', {className: 'm-set-head'}, [
-      h(doc, 'span', {className: 'm-set-k', text: v11t(lang, 'gearSetLabel')}),
-      h(doc, 'span', {className: 'm-set-sync', text: `${v11t(lang, 'gearSyncLabel')} +${setRes.syncLv}`}),
-    ]),
-    h(doc, 'div', {className: 'm-set-tiers'}, [
-      [2, setRes.m2, lang === 'zh' ? '攻击 +4%' : 'ATK +4%'],
-      [4, setRes.m4, lang === 'zh' ? '城墙 +8%' : 'WALL +8%'],
-      [6, setRes.m6, lang === 'zh' ? '暴伤 +12%' : 'CDMG +12%'],
-    ].map(([req, info, bonusLabel]) => {
-      const lit = setRes.equippedCount >= req && info.rank >= 1;
-      const tierTag = tr(api, lang, `rarity.${info.rarity}.gearName`);
-      return h(doc, 'div', {className: `m-set-node${lit ? ' is-lit' : ''} is-r-${info.rarity}`}, [
-        h(doc, 'span', {className: 'm-set-pc', text: `${req}PC`}),
-        h(doc, 'strong', {className: 'm-set-bonus', text: lit ? `${tierTag} · ${bonusLabel}` : bonusLabel}),
-      ]);
-    })),
-    h(doc, 'p', {className: 'm-set-note', text: v11t(lang, 'gearStandaloneNote')}),
-  ]);
-  workbench.append(setBonusStrip);
-
-  // Screen-reader / backwards-compat mirror for legacy profile.gems tests (visually zero clutter!)
-  const legacySocketsMirror = h(doc, 'div', {
-    className: 'sr-only m-legacy-sockets-mirror',
-    'data-testid': `gem-sockets-${slot}`,
-    'aria-hidden': 'true',
+  // Real 6-Part Gatling Assembly Specialty Overview Strip (computed directly from slot reinforce levels!)
+  const partSpecCells = GEAR_SLOTS.map((s) => {
+    const lv = gear.slotLevels?.[s] || 0;
+    const b = getSlotReinforceBonus(s, lv);
+    const valStr = formatSpecialtyStatValue(s, b, lang);
+    const cell = btn(ctx, {
+      testid: `assembly-spec-${s}`,
+      className: `m-part-spec-cell${lv > 0 ? ' is-lit' : ''}${s === slot ? ' is-selected' : ''}`,
+    }, [
+      h(doc, 'span', {className: 'm-part-spec-name', text: tr(api, lang, `slot.${s}.specialty`)}),
+      h(doc, 'strong', {className: 'm-part-spec-val', text: valStr}),
+      h(doc, 'small', {className: 'm-part-spec-lv', text: `${tr(api, lang, s)} +${lv}`}),
+    ]);
+    cell.addEventListener('click', () => { local.selectedGearSlot = s; ctx.rerender(); });
+    return cell;
   });
-  const slotSocks = Array.isArray(gems.sockets?.[slot]) ? gems.sockets[slot] : [];
-  for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
-    const gid = slotSocks[i] || null;
-    const g = gid ? gemById.get(gid) : null;
-    legacySocketsMirror.append(h(doc, 'span', {
-      'data-testid': `gem-socket-${slot}-${i}`,
-      text: g ? formatGemEffect(g.affixId, g.value, lang) : '',
-    }));
-  }
-  workbench.append(legacySocketsMirror);
+
+  workbench.append(h(doc, 'div', {className: 'm-set-strip ff-bracket', 'data-testid': 'turret-assembly-bonuses'}, [
+    h(doc, 'div', {className: 'm-set-head'}, [
+      h(doc, 'span', {className: 'm-set-k', text: tr(api, lang, 'partSpecsTitle')}),
+      h(doc, 'span', {className: 'm-set-sync', text: tr(api, lang, 'turretSpecHint')}),
+    ]),
+    h(doc, 'div', {className: 'm-part-spec-grid'}, partSpecCells),
+  ]));
   stack.append(workbench);
 
-  // Sub-Tab Switcher: Universal Runes (符文) / Gear Bag (装备库) / Supply Crates (军需)
-  const subTabs = h(doc, 'div', {className: 'm-seg-tabs', role: 'tablist', 'data-testid': 'armory-tabs'});
+  // Sub-Tab Switcher: Strictly 2 Tabs — Parts Bag (部件背包) | Supply Crates (军需补给)
+  if (local.armorySubTab !== 'gear' && local.armorySubTab !== 'crates') {
+    local.armorySubTab = 'gear';
+  }
+  const subTabs = h(doc, 'div', {className: 'm-seg-tabs is-2col', role: 'tablist', 'data-testid': 'armory-tabs'});
   for (const [id, labelText, count] of [
-    ['gems', v11t(lang, 'armoryTabRunes'), badges.armoryGems],
-    ['gear', v11t(lang, 'armoryTabGearV11'), badges.armoryGear],
-    ['crates', v11t(lang, 'armoryTabSupply'), badges.armoryCrates],
+    ['gear', tr(api, lang, 'armorySubParts'), badges.armoryGear],
+    ['crates', tr(api, lang, 'armorySubCrates'), badges.armoryCrates],
   ]) {
     const active = local.armorySubTab === id;
     const tb = btn(ctx, {
@@ -80236,7 +80264,6 @@ function renderArmory(ctx, root) {
       role: 'tab',
       'aria-selected': active ? 'true' : 'false',
     }, [
-      id === 'gems' ? navIcon(doc, 'rune', 13) : null,
       h(doc, 'span', {text: labelText}),
       count > 0 ? h(doc, 'span', {
         className: 'm-subtab-badge',
@@ -80244,334 +80271,311 @@ function renderArmory(ctx, root) {
         text: count > 99 ? '99+' : String(count),
       }) : null,
     ]);
-    if (id === 'gems') tb.setAttribute('data-rune-tab', 'true');
     tb.addEventListener('click', () => {
       local.armorySubTab = id;
-      globalThis.__ffArmorySubTab = id;
-      emitMenuCameraMode(api, null, id === 'gems' ? 'runes' : id);
+      emitMenuCameraMode(api, null, id);
       ctx.rerender();
     });
     subTabs.append(tb);
   }
   stack.append(subTabs);
 
-  if (local.armorySubTab === 'gear') renderArmoryGearBag(ctx, stack, gearById);
-  else if (local.armorySubTab === 'crates') renderSupplyCrates(ctx, stack, badges);
-  else renderRunesWorkbench(ctx, stack);
+  if (local.armorySubTab === 'crates') renderSupplyCrates(ctx, stack, badges);
+  else renderArmoryGearBag(ctx, stack, gearById);
 
   root.append(stack);
 }
 
+// =========================================================================
+// 2b. STANDALONE S3/S4 LoL-STYLE GEM PAGE (`gems`) — ZERO EQUIPMENT!
+//     30 Sockets (9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences) × 3 Pages
+//     + Live Stat Totals + Stacked Gem Inventory (Socket / Synth / Wash)
+// =========================================================================
+function formatCompactSocketValue(gem, lang) {
+  const spec = GEM_AFFIXES[gem?.affixId];
+  if (!spec) return '';
+  const numVal = Number(gem.value);
+  if (spec.unit === 'volley') return lang === 'zh' ? '齐射+1' : 'Volley+1';
+  if (spec.unit === 'pierce') return lang === 'zh' ? '穿透+1' : 'Pierce+1';
+  if (spec.unit === 'hits') return lang === 'zh' ? `免伤×${numVal}` : `Blk×${numVal}`;
+  if (spec.unit === 'stacks') return lang === 'zh' ? `冻伤×${numVal}` : `Frost×${numVal}`;
+  if (spec.unit === 'int') return lang === 'zh' ? `开局+${numVal}` : `Drop+${numVal}`;
+  if (spec.unit === 's') return `+${numVal}s`;
+  if (spec.unit === '%') return `+${Math.round(numVal * 1000) / 10}%`;
+  if (spec.unit === '%hp') return `${Math.round(numVal * 1000) / 10}%HP`;
+  if (spec.unit === '%atk') return `${Math.round(numVal * 100)}%ATK`;
+  return `+${formatNum(numVal, lang)}`;
+}
 
-// =========================================================================
-// 2b. UNIVERSAL RUNES (符文) — MODERN SEGMENTED ALLOCATION STRIP WORKBENCH
-//     (9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences — ZERO circular wheels!)
-// =========================================================================
-function renderRunesWorkbench(ctx, host) {
+function formatGemStatTotalPill(entry, lang) {
+  const spec = GEM_AFFIXES[entry.affixId];
+  if (!spec) return `${entry.affixId} ${entry.value}`;
+  const name = loc(spec.name, lang);
+  if (spec.unit === 'volley') {
+    const pctMod = Math.round(entry.value * 100);
+    const modTxt = pctMod === 0 ? '' : (lang === 'zh' ? ` (枪伤${pctMod > 0 ? '+' : ''}${pctMod}%)` : ` (Gun ${pctMod > 0 ? '+' : ''}${pctMod}%)`);
+    return `${lang === 'zh' ? '齐射' : 'Volley'} +${entry.extra || entry.count}${modTxt}`;
+  }
+  if (spec.unit === 'pierce') {
+    const pctMod = Math.round(entry.value * 100);
+    const modTxt = pctMod === 0 ? '' : (lang === 'zh' ? ` (枪伤${pctMod > 0 ? '+' : ''}${pctMod}%)` : ` (Gun ${pctMod > 0 ? '+' : ''}${pctMod}%)`);
+    return `${lang === 'zh' ? '穿透' : 'Pierce'} +${entry.extra || entry.count}${modTxt}`;
+  }
+  if (spec.unit === '%') return `${name} +${Math.round(entry.value * 1000) / 10}%`;
+  if (spec.unit === '%hp') return `${name} ${Math.round(entry.value * 1000) / 10}%HP`;
+  if (spec.unit === '%atk') return `${name} ${Math.round(entry.value * 100)}%ATK`;
+  if (spec.unit === 's') return `${name} +${Math.round(entry.value * 10) / 10}s`;
+  if (spec.unit === 'hits') return lang === 'zh' ? `免疫伤害 ×${entry.value}` : `Block Hits ×${entry.value}`;
+  if (spec.unit === 'stacks') return lang === 'zh' ? `冻伤叠层 ×${entry.value}` : `Frostburn ×${entry.value}`;
+  if (spec.unit === 'int') return `${name.replace(/X|\+X/g, '')} +${entry.value}`;
+  return `${name} +${formatNum(entry.value, lang)}`;
+}
+
+function renderGemsPage(ctx, root) {
   const {doc, api, lang, profile} = ctx;
-  const rState = resolveRuneState(profile);
-  const activePage = rState.pages[rState.activeIdx] || rState.pages[0];
-  const scaleMult = 1 + (rState.tier - 1) * 0.25 + rState.refine * 0.10;
-  const totalCap = RUNE_CATEGORIES.reduce((sum, c) => sum + c.cap, 0); // 30
-  const totalUsed = RUNE_CATEGORIES.reduce((sum, c) => sum + (activePage.alloc[c.id] || 0), 0);
+  const stack = h(doc, 'div', {className: 'm-stack gp-stack', 'data-testid': 'meta-gems'});
+  const gemsBag = Array.isArray(profile.gems?.bag) ? profile.gems.bag : [];
+  const gemById = new Map(gemsBag.map((g) => [g.id, g]));
+  const cur = profile.currencies || {};
+  const badges = getActionableBadges(profile);
 
-  const wb = h(doc, 'section', {
-    className: 'm-card rv-workbench',
-    'data-testid': 'runes-workbench',
-    'data-rune-mode': rState.hasNative ? 'native' : 'adapter',
-  });
+  const activePageIdx = Math.max(0, Math.min(GEM_PAGE_COUNT - 1, Number(profile.gems?.activePageIndex) || 0));
+  const activePage = getActiveGemPage(profile);
+  const pageStats = computeGemPageStats(profile, activePageIdx);
+  const pages = Array.isArray(profile.gems?.pages) ? profile.gems.pages : [];
 
-  // Top Command Header: Title, Allocation Budget, Mode Tag
-  wb.append(h(doc, 'div', {className: 'rv-head'}, [
-    h(doc, 'div', {className: 'rv-title-grp'}, [
-      navIcon(doc, 'rune', 16),
-      h(doc, 'h3', {className: 'rv-title', text: v11t(lang, 'runesWorkbenchTitle')}),
-      h(doc, 'span', {
-        className: 'rv-mode-tag',
-        'data-testid': 'rune-mode-tag',
-        text: v11t(lang, rState.hasNative ? 'runesModeNative' : 'runesModeAdapter'),
-      }),
+  // Map every gem ID to which page(s) have it socketed so inventory badges stay crystal clear
+  const gemPageMap = new Map();
+  for (let p = 0; p < pages.length; p += 1) {
+    const pg = pages[p];
+    if (!pg?.sockets) continue;
+    for (const bucket of GEM_BUCKET_ORDER) {
+      const arr = Array.isArray(pg.sockets[bucket]) ? pg.sockets[bucket] : [];
+      for (let i = 0; i < arr.length; i += 1) {
+        const gid = arr[i];
+        if (!gid) continue;
+        if (!gemPageMap.has(gid)) gemPageMap.set(gid, []);
+        gemPageMap.get(gid).push({pageIndex: p, bucket, socketIdx: i});
+      }
+    }
+  }
+
+  // --- 1. Gem Rune Page Header + 3 Preset Page Tabs + Auto-Fill / Clear ---
+  const headCard = h(doc, 'section', {className: 'm-card gp-head-card ff-bracket', 'data-testid': 'gem-page-header'});
+  headCard.append(h(doc, 'div', {className: 'gp-head-top'}, [
+    h(doc, 'div', {className: 'gp-title-grp'}, [
+      navIcon(doc, 'rune', 18),
+      h(doc, 'div', {}, [
+        h(doc, 'h2', {className: 'gp-title', text: tr(api, lang, 'gemPageTitle')}),
+        h(doc, 'p', {className: 'gp-sub', text: tr(api, lang, 'gemPageSub')}),
+      ]),
     ]),
-    h(doc, 'div', {className: 'rv-budget', 'data-testid': 'rune-total-budget'}, [
-      h(doc, 'span', {className: 'rv-budget-k', text: v11t(lang, 'runesBudgetLabel')}),
-      h(doc, 'strong', {className: 'rv-budget-v', text: `${totalUsed}/${totalCap}`}),
-    ]),
+    h(doc, 'span', {
+      className: 'badge badge-legend gp-count-pill',
+      'data-testid': 'gem-page-count',
+      text: tr(api, lang, 'gemPageEquippedCount', {used: pageStats.socketedCount, total: TOTAL_GEM_PAGE_SOCKETS}),
+    }),
   ]));
 
-  // Preset Switcher Bar + Clear
-  const presetBar = h(doc, 'div', {className: 'rv-preset-bar', 'data-testid': 'rune-preset-bar', role: 'tablist'});
-  rState.pages.forEach((pg, idx) => {
-    const isAct = idx === rState.activeIdx;
-    const pLabel = pg.name || (pg.nameKey ? v11t(lang, pg.nameKey) : `P${idx + 1}`);
+  const presetTabs = h(doc, 'div', {className: 'gp-preset-tabs', role: 'tablist', 'data-testid': 'gem-page-tabs'});
+  for (let i = 0; i < GEM_PAGE_COUNT; i += 1) {
+    const isAct = i === activePageIdx;
     const pBtn = btn(ctx, {
-      testid: `btn-rune-preset-${idx}`,
-      className: `rv-preset-btn${isAct ? ' is-active' : ''}`,
+      testid: `btn-gem-page-${i}`,
+      className: `gp-preset-btn${isAct ? ' is-active' : ''}`,
       role: 'tab',
       'aria-selected': isAct ? 'true' : 'false',
-      label: pLabel,
+      label: tr(api, lang, `gemPageName${i}`),
     });
     pBtn.addEventListener('click', () => {
-      local.runePageIdx = idx;
-      if (rState.hasNative) {
-        const res = api?.act?.('setRunePage', {pageIndex: idx, pageId: pg.id});
-        if (!res?.ok) ctx.rerender();
-      } else {
-        ctx.rerender();
-      }
+      if (i !== activePageIdx) act(ctx, 'setGemPage', {pageIndex: i});
     });
-    presetBar.append(pBtn);
+    presetTabs.append(pBtn);
+  }
+  headCard.append(presetTabs);
+
+  const pageActRow = h(doc, 'div', {className: 'gp-page-actions'});
+  const autoFillBtn = btn(ctx, {
+    testid: 'btn-gem-autofill',
+    className: `m-mini-btn gp-autofill-btn${(badges.gems || 0) > 0 ? ' btn-emerald' : ''}`,
+  }, [navIcon(doc, 'rune', 13), h(doc, 'span', {text: tr(api, lang, 'gemAutoFill')})]);
+  autoFillBtn.addEventListener('click', () => {
+    const {res, deltaPower} = actWithPowerDelta(ctx, 'autoFillGemPage', {pageIndex: activePageIdx});
+    if (res?.ok) {
+      const changed = res.gemsChanged ?? res.changed ?? 0;
+      if (changed > 0) {
+        setFlash(ctx, 'ok', 'gemAutoFillDone', {count: changed}, {powerDelta: deltaPower});
+      } else {
+        setFlash(ctx, 'ok', 'gemAutoFillAlready');
+      }
+    } else if (res?.reason === 'already_optimal') {
+      setFlash(ctx, 'ok', 'gemAutoFillAlready');
+    }
   });
 
   const clearBtn = btn(ctx, {
-    testid: 'btn-rune-clear',
-    className: 'rv-clear-btn',
-    label: v11t(lang, 'runesClear'),
-    disabled: totalUsed === 0,
+    testid: 'btn-gem-clear',
+    className: 'm-mini-btn gp-clear-btn',
+    label: tr(api, lang, 'gemClearPage'),
+    disabled: pageStats.socketedCount <= 0,
   });
   clearBtn.addEventListener('click', () => {
-    if (rState.hasNative) {
-      const res = api?.act?.('clearRunePage', {pageIndex: rState.activeIdx, pageId: activePage.id});
-      if (!res?.ok) ctx.rerender();
-    } else {
-      for (const c of RUNE_CATEGORIES) activePage.alloc[c.id] = 0;
-      ctx.rerender();
-    }
+    const res = act(ctx, 'clearGemPage', {pageIndex: activePageIdx});
+    if (res?.ok) setFlash(ctx, 'ok', 'gemClearDone', {count: res.cleared ?? res.removed ?? 0});
   });
-  presetBar.append(clearBtn);
-  wb.append(presetBar);
 
-  // Vertical Tier & Refinement Bar (uncapped vertical scaling pillar)
-  const refineBtn = btn(ctx, {
-    testid: 'btn-rune-refine',
-    className: 'rv-refine-btn',
-    label: v11t(lang, 'runesRefineBtn'),
-  });
-  refineBtn.addEventListener('click', () => {
-    if (rState.hasNative) {
-      const res = act(ctx, 'refineRune', {pageIndex: rState.activeIdx, tier: rState.tier, refine: rState.refine});
-      if (!res?.ok) ctx.rerender();
-    } else {
-      local.runeRefine = (Number(local.runeRefine) || 0) + 1;
-      if (local.runeRefine >= 5) {
-        local.runeTier = (Number(local.runeTier) || 1) + 1;
-        local.runeRefine = 0;
-      }
-      const nextMult = (1 + (local.runeTier - 1) * 0.25 + local.runeRefine * 0.10).toFixed(2);
-      setFlash(ctx, 'ok', v11t(lang, 'runesRefinedFlash', {
-        tier: local.runeTier,
-        refine: local.runeRefine,
-        mult: nextMult,
-      }));
-      ctx.rerender();
-    }
-  });
-  wb.append(h(doc, 'div', {className: 'rv-tier-bar', 'data-testid': 'rune-tier-bar'}, [
-    h(doc, 'div', {className: 'rv-tier-metrics'}, [
-      h(doc, 'span', {className: 'rv-tier-chip'}, [
-        h(doc, 'small', {text: v11t(lang, 'runesTierLabel')}),
-        h(doc, 'strong', {'data-testid': 'rune-tier-val', text: `T${rState.tier}`}),
-      ]),
-      h(doc, 'span', {className: 'rv-tier-chip'}, [
-        h(doc, 'small', {text: v11t(lang, 'runesRefineLabel')}),
-        h(doc, 'strong', {'data-testid': 'rune-refine-val', text: `+${rState.refine}`}),
-      ]),
-      h(doc, 'span', {className: 'rv-tier-chip is-accent'}, [
-        h(doc, 'small', {text: v11t(lang, 'runesScaleLabel')}),
-        h(doc, 'strong', {'data-testid': 'rune-mult-val', text: `×${scaleMult.toFixed(2)}`}),
-      ]),
-    ]),
-    refineBtn,
-  ]));
+  pageActRow.append(autoFillBtn, clearBtn);
+  headCard.append(pageActRow);
 
-  // Helper to apply count update cleanly in native or legacy adapter mode
-  const setCategoryCount = (catDef, nextCount) => {
-    const clamped = Math.max(0, Math.min(catDef.cap, Math.floor(nextCount)));
-    const varId = activePage.variant[catDef.id] || catDef.variants[0].id;
-    if (rState.hasNative) {
-      const actionName = clamped === catDef.cap ? 'fillRuneCategory' : 'allocateRune';
-      const res = api?.act?.(actionName, {
-        pageIndex: rState.activeIdx,
-        pageId: activePage.id,
-        category: catDef.id,
-        runeId: varId,
-        count: clamped,
-      });
-      if (!res?.ok) ctx.rerender();
-    } else {
-      activePage.alloc[catDef.id] = clamped;
-      ctx.rerender();
-    }
-  };
-
-  // 4 Segmented Allocation Strips (9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences)
-  const stripsHost = h(doc, 'div', {className: 'rv-strips', 'data-testid': 'rune-strips'});
-  const deltaEntries = [];
-
-  for (const cat of RUNE_CATEGORIES) {
-    const count = Math.max(0, Math.min(cat.cap, activePage.alloc[cat.id] || 0));
-    const activeVarId = activePage.variant[cat.id] || cat.variants[0].id;
-    const activeVar = cat.variants.find((v) => v.id === activeVarId) || cat.variants[0];
-
-    if (count > 0) {
-      const rawVal = count * activeVar.perSlot * scaleMult;
-      const fmtVal = activeVar.unit === '%' ? rawVal.toFixed(1).replace(/\.0$/, '') : String(Math.round(rawVal));
-      deltaEntries.push({
-        catId: cat.id,
-        label: v11t(lang, activeVar.labelKey),
-        value: `${activeVar.sign}${fmtVal}${activeVar.unit}`,
-      });
-    }
-
-    const varGroup = h(doc, 'div', {className: 'rv-var-group', role: 'group'});
-    for (const vr of cat.variants) {
-      const isV = vr.id === activeVar.id;
-      const vBtn = btn(ctx, {
-        testid: `rune-var-${cat.id}-${vr.id}`,
-        className: `rv-var-btn${isV ? ' is-active' : ''}`,
-        pressed: isV,
-        label: v11t(lang, vr.labelKey),
-      });
-      vBtn.addEventListener('click', () => {
-        if (rState.hasNative) {
-          const res = api?.act?.('allocateRune', {
-            pageIndex: rState.activeIdx,
-            pageId: activePage.id,
-            category: cat.id,
-            runeId: vr.id,
-            count,
-          });
-          if (!res?.ok) ctx.rerender();
-        } else {
-          activePage.variant[cat.id] = vr.id;
-          ctx.rerender();
-        }
-      });
-      varGroup.append(vBtn);
-    }
-
-    const segTrack = h(doc, 'div', {
-      className: `rv-seg-track is-cap-${cat.cap}`,
-      'data-testid': `rune-segments-${cat.id}`,
-      style: `--seg-cap:${cat.cap}`,
-    });
-    for (let i = 0; i < cat.cap; i += 1) {
-      const filled = i < count;
-      const segBtn = btn(ctx, {
-        testid: `rune-seg-${cat.id}-${i}`,
-        className: `rv-seg${filled ? ' is-filled' : ' is-empty'}`,
-        'aria-label': `${v11t(lang, cat.labelKey)} ${i + 1}/${cat.cap}`,
-      });
-      segBtn.setAttribute('data-seg-idx', String(i));
-      segBtn.addEventListener('click', () => {
-        setCategoryCount(cat, count === i + 1 ? i : i + 1);
-      });
-      segTrack.append(segBtn);
-    }
-
-    const decBtn = btn(ctx, {
-      testid: `btn-rune-dec-${cat.id}`,
-      className: 'rv-step-btn is-dec',
-      label: '−',
-      disabled: count <= 0,
-      'aria-label': `${v11t(lang, cat.labelKey)} -1`,
-    });
-    decBtn.addEventListener('click', () => setCategoryCount(cat, count - 1));
-
-    const incBtn = btn(ctx, {
-      testid: `btn-rune-inc-${cat.id}`,
-      className: 'rv-step-btn is-inc',
-      label: '+',
-      disabled: count >= cat.cap,
-      'aria-label': `${v11t(lang, cat.labelKey)} +1`,
-    });
-    incBtn.addEventListener('click', () => setCategoryCount(cat, count + 1));
-
-    const fillBtn = btn(ctx, {
-      testid: `btn-rune-fill-${cat.id}`,
-      className: `rv-fill-btn${count >= cat.cap ? ' is-full' : ''}`,
-      label: `${v11t(lang, 'runesFillPrefix')} ${cat.cap}`,
-      disabled: count >= cat.cap,
-    });
-    fillBtn.addEventListener('click', () => setCategoryCount(cat, cat.cap));
-
-    const strip = h(doc, 'div', {
-      className: `rv-strip is-cat-${cat.id}${count >= cat.cap ? ' is-full' : ''}`,
-      'data-testid': `rune-strip-${cat.id}`,
-      'data-cap': String(cat.cap),
-    }, [
-      h(doc, 'div', {className: 'rv-strip-top'}, [
-        h(doc, 'div', {className: 'rv-cat-id'}, [
-          navIcon(doc, cat.icon, 14),
-          h(doc, 'span', {className: 'rv-cat-code', text: cat.code}),
-          h(doc, 'strong', {className: 'rv-cat-name', text: v11t(lang, cat.labelKey)}),
-          h(doc, 'span', {
-            className: 'rv-cat-count',
-            'data-testid': `rune-count-${cat.id}`,
-            text: `${count}/${cat.cap}`,
-          }),
-        ]),
-        varGroup,
-      ]),
-      h(doc, 'div', {className: 'rv-strip-main'}, [
-        segTrack,
-        h(doc, 'div', {className: 'rv-ctrl-grp'}, [decBtn, incBtn, fillBtn]),
-      ]),
-    ]);
-    stripsHost.append(strip);
-  }
-  wb.append(stripsHost);
-
-  // Live Stat Delta Rail
-  const deltaRail = h(doc, 'div', {className: 'rv-delta-rail ff-bracket', 'data-testid': 'rune-delta-rail'}, [
-    h(doc, 'span', {className: 'rv-delta-k', text: v11t(lang, 'runesDeltaTitle')}),
-    deltaEntries.length
-      ? h(doc, 'div', {className: 'rv-delta-list'}, deltaEntries.map((d) =>
-          h(doc, 'span', {className: `rv-delta-item is-cat-${d.catId}`}, [
-            h(doc, 'small', {text: d.label}),
-            h(doc, 'strong', {text: d.value}),
-          ])
-        ))
-      : h(doc, 'span', {className: 'rv-delta-empty', text: v11t(lang, 'runesDeltaEmpty')}),
+  // Live Active Page Stat Totals Rail
+  const statEntries = Object.values(pageStats.totals || {});
+  const statsRail = h(doc, 'div', {className: 'gp-stats-rail', 'data-testid': 'gem-page-stats'}, [
+    h(doc, 'span', {className: 'gp-stats-k', text: tr(api, lang, 'gemStatsTitle')}),
+    statEntries.length > 0
+      ? h(doc, 'div', {className: 'gp-stats-list'}, statEntries.map((entry) => {
+          const b = getGemBucketForAffix(entry.affixId);
+          return h(doc, 'span', {className: `gp-stat-pill is-bucket-${b}`, text: formatGemStatTotalPill(entry, lang)});
+        }))
+      : h(doc, 'p', {className: 'gp-stats-empty', text: tr(api, lang, 'gemStatsEmpty')}),
   ]);
-  wb.append(deltaRail);
-  host.append(wb);
+  headCard.append(statsRail);
+  stack.append(headCard);
 
-  // When running standalone on legacy profile.gems, keep streamlined matte Gem Inventory
-  // mounted cleanly below so existing players & tests preserve full bag/synth/wash/lock access.
-  if (!rState.hasNative) {
-    const legacyWrap = h(doc, 'section', {className: 'rv-legacy-wrap', 'data-testid': 'legacy-gems-archive'}, [
-      h(doc, 'div', {className: 'rv-legacy-head'}, [
-        h(doc, 'span', {className: 'rv-legacy-title', text: v11t(lang, 'legacyGemsHeader')}),
-        h(doc, 'small', {className: 'rv-legacy-hint', text: v11t(lang, 'legacyGemsHint')}),
+  // --- 2. S3/S4 LoL 4-Category 30-Socket Board (9 Marks / 9 Seals / 9 Glyphs / 3 Quints) ---
+  const board = h(doc, 'section', {className: 'gp-board', 'data-testid': 'gem-page-board'});
+  for (const bucket of GEM_BUCKET_ORDER) {
+    const bInfo = GEM_BUCKET_INFO[bucket];
+    const cap = bInfo.cap;
+    const arr = Array.isArray(activePage?.sockets?.[bucket]) ? activePage.sockets[bucket] : [];
+    const filledCount = pageStats.byBucket[bucket] || 0;
+    const isFocused = local.gemBucketFilter === bucket;
+    const bucketAlert = badges.gemBuckets?.[bucket] || 0;
+
+    const bCard = h(doc, 'div', {
+      className: `m-card gp-bucket-card is-bucket-${bucket}${isFocused ? ' is-focused' : ''}`,
+      'data-testid': `gem-bucket-${bucket}`,
+      'data-cap': String(cap),
+      style: `--bucket-color:${bInfo.color}`,
+    });
+
+    const bHead = btn(ctx, {
+      testid: `btn-focus-bucket-${bucket}`,
+      className: 'gp-bucket-head',
+      title: tr(api, lang, 'gemTapToFilter', {bucket: loc(bInfo.name, lang)}),
+    }, [
+      h(doc, 'div', {className: 'gp-bucket-id'}, [
+        h(doc, 'span', {className: `gp-bucket-ico is-bucket-${bucket}`}, [navIcon(doc, BUCKET_ICON_KEY[bucket], 14)]),
+        h(doc, 'div', {className: 'gp-bucket-copy'}, [
+          h(doc, 'strong', {text: loc(bInfo.name, lang)}),
+          h(doc, 'small', {text: loc(bInfo.role, lang)}),
+        ]),
+      ]),
+      h(doc, 'div', {className: 'gp-bucket-meta'}, [
+        bucketAlert > 0 ? h(doc, 'span', {className: 'm-subtab-badge', text: String(bucketAlert)}) : null,
+        h(doc, 'span', {
+          className: 'gp-bucket-count',
+          'data-testid': `gem-bucket-count-${bucket}`,
+          text: `${filledCount}/${cap}`,
+        }),
       ]),
     ]);
-    renderArmoryGemBag(ctx, legacyWrap);
-    host.append(legacyWrap);
+    bHead.addEventListener('click', () => {
+      local.gemBucketFilter = local.gemBucketFilter === bucket ? 'all' : bucket;
+      ctx.rerender();
+    });
+    bCard.append(bHead);
+
+    const sockGrid = h(doc, 'div', {
+      className: `gp-socket-grid is-cap-${cap}`,
+      'data-testid': `gem-sockets-${bucket}`,
+    });
+    for (let i = 0; i < cap; i += 1) {
+      const gid = arr[i] || null;
+      const g = gid ? gemById.get(gid) : null;
+      const sockBtn = btn(ctx, {
+        testid: `gem-page-socket-${bucket}-${i}`,
+        className: `gp-socket is-bucket-${bucket}${g ? ` is-filled is-r-${g.rarity}` : ' is-empty'}`,
+        title: g
+          ? `${formatGemEffect(g.affixId, g.value, lang)} · ${tr(api, lang, 'gemTapToRemove')}`
+          : tr(api, lang, 'gemTapToFilter', {bucket: loc(bInfo.name, lang)}),
+      }, g
+        ? [
+            h(doc, 'span', {className: 'gp-sock-ico'}, [catalogIcon(doc, `gem_${g.rarity}`, bucket === 'quint' ? 28 : 22)]),
+            h(doc, 'span', {className: 'gp-sock-val', text: formatCompactSocketValue(g, lang)}),
+            bucket === 'quint'
+              ? h(doc, 'small', {className: 'gp-sock-sub', text: loc(GEM_AFFIXES[g.affixId]?.name, lang)})
+              : null,
+            g.locked ? h(doc, 'span', {className: 'gp-sock-lock', 'aria-hidden': 'true'}, [navIcon(doc, 'lock', 9)]) : null,
+          ]
+        : [
+            h(doc, 'span', {className: 'gp-sock-plus', text: '+'}),
+            h(doc, 'span', {className: 'gp-sock-idx', text: `${bInfo.code}${i + 1}`}),
+          ]
+      );
+      if (g) {
+        sockBtn.addEventListener('click', () => {
+          act(ctx, 'unequipGem', {bucket, socketIdx: i, pageIndex: activePageIdx});
+        });
+      } else {
+        sockBtn.addEventListener('click', () => {
+          local.gemBucketFilter = bucket;
+          ctx.rerender();
+        });
+      }
+      sockGrid.append(sockBtn);
+    }
+    bCard.append(sockGrid);
+    board.append(bCard);
   }
-}
+  stack.append(board);
 
-function renderArmoryGemBag(ctx, host) {
-  const {doc, api, lang, profile} = ctx;
-  const gemsBag = Array.isArray(profile.gems?.bag) ? profile.gems.bag : [];
-  const cur = profile.currencies || {};
-  const selSlot = local.selectedGearSlot;
+  // --- 3. Gem Inventory Bag (Category Pills + Labeled Rarity Select + 5→1 Category Synth) ---
+  const bagSec = h(doc, 'section', {className: 'gp-bag-section', 'data-testid': 'gem-bag-section'});
 
-  // Filter Bar + Auto 5->1 Synth CTA (defaults to 'all' so looted gems are immediately visible!)
-  const filterRow = h(doc, 'div', {className: 'm-filter-row'});
-  const slotToggle = btn(ctx, {
-    testid: 'btn-gem-filter-slot',
-    className: `m-mini-btn${local.gemSlotFilter === 'selected' ? ' is-active' : ''}`,
-    label: local.gemSlotFilter === 'selected' ? `${tr(api, lang, selSlot)} (${lang === 'zh' ? '当前' : 'Slot'})` : tr(api, lang, 'all'),
+  // Count gems per bucket for clean labeled filter pills
+  const bucketTotals = {all: gemsBag.length, mark: 0, seal: 0, glyph: 0, quint: 0};
+  for (const g of gemsBag) {
+    const b = gemBucketOf(g);
+    if (bucketTotals[b] != null) bucketTotals[b] += 1;
+  }
+
+  const catPills = h(doc, 'div', {className: 'gp-cat-pills', role: 'tablist', 'data-testid': 'gem-bucket-filters'});
+  for (const id of ['all', ...GEM_BUCKET_ORDER]) {
+    const active = local.gemBucketFilter === id;
+    const lbl = id === 'all' ? tr(api, lang, 'all') : loc(GEM_BUCKET_INFO[id].shortName, lang);
+    const pBtn = btn(ctx, {
+      testid: `btn-gem-bucket-filter-${id}`,
+      className: `m-mini-btn gp-cat-pill${id !== 'all' ? ` is-bucket-${id}` : ''}${active ? ' is-active' : ''}`,
+      role: 'tab',
+      'aria-selected': active ? 'true' : 'false',
+      label: `${lbl} (${bucketTotals[id] || 0})`,
+    });
+    pBtn.addEventListener('click', () => {
+      local.gemBucketFilter = id;
+      ctx.rerender();
+    });
+    catPills.append(pBtn);
+  }
+  bagSec.append(catPills);
+
+  // Labeled Rarity Filter + Solvent Pill + 5→1 Category Synth CTA (Fixes Bug #17: zero duplicate "All"!)
+  const rarLabelPrefix = tr(api, lang, 'gemFilterRarity');
+  const rarSelect = h(doc, 'select', {
+    className: 'm-mini-select',
+    'data-testid': 'gem-rarity-filter',
+    'aria-label': rarLabelPrefix,
   });
-  slotToggle.addEventListener('click', () => {
-    local.gemSlotFilter = local.gemSlotFilter === 'selected' ? 'all' : 'selected';
-    ctx.rerender();
-  });
-
-  const rarSelect = h(doc, 'select', {className: 'm-mini-select', 'data-testid': 'gem-rarity-filter'});
-  rarSelect.append(h(doc, 'option', {value: 'all', selected: local.gemRarityFilter === 'all', text: tr(api, lang, 'all')}));
+  rarSelect.append(h(doc, 'option', {
+    value: 'all',
+    selected: local.gemRarityFilter === 'all',
+    text: `${rarLabelPrefix}: ${tr(api, lang, 'all')}`,
+  }));
   for (const r of RARITIES) {
-    rarSelect.append(h(doc, 'option', {value: r, selected: local.gemRarityFilter === r, text: tr(api, lang, `rarity.${r}.name`)}));
+    rarSelect.append(h(doc, 'option', {
+      value: r,
+      selected: local.gemRarityFilter === r,
+      text: `${rarLabelPrefix}: ${tr(api, lang, `rarity.${r}.name`)}`,
+    }));
   }
   rarSelect.addEventListener('change', (e) => { local.gemRarityFilter = e.target.value; ctx.rerender(); });
 
@@ -80579,53 +80583,64 @@ function renderArmoryGemBag(ctx, host) {
     testid: 'btn-auto-synth-gems',
     primary: true,
     className: 'm-mini-btn',
-  }, [navIcon(doc, 'armory', 13), tr(api, lang, 'autoSynth')]);
+  }, [navIcon(doc, 'rune', 13), tr(api, lang, 'autoSynth')]);
   synthBtn.addEventListener('click', () => {
     const res = act(ctx, 'autoSynthesizeGems');
     if (res?.ok) setFlash(ctx, 'ok', 'synthSuccess', {count: res.count});
   });
 
-  filterRow.append(
-    slotToggle,
+  bagSec.append(h(doc, 'div', {className: 'm-filter-row gp-bag-toolbar'}, [
     rarSelect,
     h(doc, 'span', {className: 'badge m-res-pill'}, [currencyIcon(doc, 'washSolvent', 13), formatNum(cur.washSolvent || 0, lang)]),
-    synthBtn
-  );
-  host.append(filterRow);
+    synthBtn,
+  ]));
 
   const filtered = gemsBag
-    .filter((g) => g && (local.gemSlotFilter === 'all' || g.slot === selSlot))
+    .filter((g) => g && (local.gemBucketFilter === 'all' || gemBucketOf(g) === local.gemBucketFilter))
     .filter((g) => local.gemRarityFilter === 'all' || g.rarity === local.gemRarityFilter)
-    .sort((a, b) => (RARITY_INDEX[b.rarity] - RARITY_INDEX[a.rarity]) || (b.locked ? 1 : 0) - (a.locked ? 1 : 0));
+    .sort((a, b) => {
+      const aInCur = (gemPageMap.get(a.id) || []).some((x) => x.pageIndex === activePageIdx) ? 1 : 0;
+      const bInCur = (gemPageMap.get(b.id) || []).some((x) => x.pageIndex === activePageIdx) ? 1 : 0;
+      if (bInCur !== aInCur) return bInCur - aInCur;
+      return (RARITY_INDEX[b.rarity] - RARITY_INDEX[a.rarity]) || (b.locked ? 1 : 0) - (a.locked ? 1 : 0);
+    });
 
   if (!filtered.length) {
-    host.append(h(doc, 'p', {className: 'muted m-empty-note', text: tr(api, lang, 'gemBagEmpty')}));
+    bagSec.append(h(doc, 'p', {className: 'muted m-empty-note', text: tr(api, lang, 'gemBagEmpty')}));
+    stack.append(bagSec);
+    root.append(stack);
     return;
   }
 
-  // Collapse identical unequipped, unlocked gems without pending wash into clean ×N stacks!
+  // Collapse identical unequipped (on ANY page), unlocked, non-washing gems into clean ×N stacks
   const stackedEntries = [];
   const stackLookup = new Map();
   for (const gem of filtered) {
-    const locSock = findGemSocket(profile, gem.id);
-    const isEq = Boolean(locSock);
-    if (!isEq && !gem.locked && !gem.pendingWash) {
-      const sKey = `${gem.slot}|${gem.rarity}|${gem.affixId}`;
+    const placements = gemPageMap.get(gem.id) || [];
+    const curPlacement = placements.find((x) => x.pageIndex === activePageIdx) || null;
+    const anyEquipped = placements.length > 0 || isGemEquippedAnyPage(profile, gem.id);
+    if (!anyEquipped && !gem.locked && !gem.pendingWash) {
+      const b = gemBucketOf(gem);
+      const sKey = `${b}|${gem.rarity}|${gem.affixId}`;
       const existingGroup = stackLookup.get(sKey);
       if (existingGroup) {
         existingGroup.count += 1;
         continue;
       }
-      const entry = { gem, isEq: false, count: 1 };
+      const entry = {gem, curPlacement: null, otherPages: [], count: 1};
       stackLookup.set(sKey, entry);
       stackedEntries.push(entry);
     } else {
-      stackedEntries.push({ gem, isEq, count: 1 });
+      const otherPages = placements.filter((x) => x.pageIndex !== activePageIdx).map((x) => x.pageIndex + 1);
+      stackedEntries.push({gem, curPlacement, otherPages, count: 1});
     }
   }
 
   const grid = h(doc, 'div', {className: 'm-grid', 'data-testid': 'gem-bag-grid'});
-  for (const { gem, isEq, count } of stackedEntries) {
+  for (const {gem, curPlacement, otherPages, count} of stackedEntries) {
+    const bucket = gemBucketOf(gem);
+    const bInfo = GEM_BUCKET_INFO[bucket];
+    const isEqHere = Boolean(curPlacement);
     const canWash = (RARITY_INDEX[gem.rarity] ?? 0) >= RARITY_INDEX.epic;
     const washCost = getGemWashCost(gem.rarity);
     const pendingWash = gem.pendingWash && typeof gem.pendingWash === 'object' ? gem.pendingWash : null;
@@ -80634,7 +80649,11 @@ function renderArmoryGemBag(ctx, host) {
       h(doc, 'h3', {text: formatGemEffect(gem.affixId, gem.value, lang)}),
       ...(count > 1 ? [h(doc, 'span', {className: 'badge is-ok', 'data-testid': `gem-stack-${gem.id}`, text: `×${count}`})] : []),
       h(doc, 'span', {className: `badge is-r-${gem.rarity}`, text: tr(api, lang, `rarity.${gem.rarity}.name`)}),
-      h(doc, 'span', {className: 'badge', text: tr(api, lang, gem.slot)}),
+      h(doc, 'span', {className: `badge gp-bucket-tag is-bucket-${bucket}`, text: loc(bInfo.shortName, lang)}),
+      isEqHere ? h(doc, 'span', {className: 'badge is-ok', text: tr(api, lang, 'gemSocketedTag')}) : null,
+      !isEqHere && otherPages.length > 0
+        ? h(doc, 'span', {className: 'badge', text: tr(api, lang, 'gemSocketedOther', {n: otherPages[0]})})
+        : null,
     ];
 
     const cardChildren = [
@@ -80649,17 +80668,16 @@ function renderArmoryGemBag(ctx, host) {
 
     if (pendingWash) {
       const candText = formatGemEffect(pendingWash.affixId, pendingWash.value, lang);
-      const previewRow = h(doc, 'div', {className: 'm-wash-preview', 'data-testid': `gem-wash-preview-${gem.id}`}, [
+      cardChildren.push(h(doc, 'div', {className: 'm-wash-preview', 'data-testid': `gem-wash-preview-${gem.id}`}, [
         h(doc, 'span', {
           className: 'badge badge-legend',
           text: lang === 'zh' ? `新词条候选：${candText}` : `New Roll: ${candText}`,
         }),
-      ]);
-      cardChildren.push(previewRow);
+      ]));
     }
 
     const card = h(doc, 'article', {
-      className: `m-item-card is-r-${gem.rarity}${isEq ? ' is-equipped' : ''}`,
+      className: `m-item-card is-r-${gem.rarity}${isEqHere ? ' is-equipped' : ''}`,
       'data-testid': `gem-item-${gem.id}`,
     }, cardChildren);
 
@@ -80684,25 +80702,35 @@ function renderArmoryGemBag(ctx, host) {
       });
       actions.append(applyBtn, keepBtn);
     } else {
-      if (isEq) {
-        const uneqBtn = btn(ctx, {testid: `btn-unequip-gem-${gem.id}`, className: 'm-mini-btn is-active', label: tr(api, lang, 'unequip')});
-        uneqBtn.addEventListener('click', () => act(ctx, 'unequipGem', {gemId: gem.id}));
+      if (isEqHere) {
+        const uneqBtn = btn(ctx, {
+          testid: `btn-unequip-gem-${gem.id}`,
+          className: 'm-mini-btn is-active',
+          label: tr(api, lang, 'unequip'),
+        });
+        uneqBtn.addEventListener('click', () => {
+          act(ctx, 'unequipGem', {bucket, socketIdx: curPlacement.socketIdx, pageIndex: activePageIdx});
+        });
         actions.append(uneqBtn);
       } else {
-        const eqBtn = btn(ctx, {testid: `btn-equip-gem-${gem.id}`, className: 'm-mini-btn btn-emerald', label: tr(api, lang, 'equip')});
+        const eqBtn = btn(ctx, {
+          testid: `btn-equip-gem-${gem.id}`,
+          className: 'm-mini-btn btn-emerald',
+          label: tr(api, lang, 'gemSocketBtn'),
+        });
         eqBtn.addEventListener('click', () => {
-          const targetIdx = findSmartGemSocket(profile, gem);
-          if (targetIdx < 0) {
-            setFlash(ctx, 'warn', lang === 'zh' ? '该部位 5 个宝石孔均已锁定，请先解锁或卸下一颗宝石。' : 'All 5 sockets on this slot are locked. Unlock or unequip one first.');
+          const target = findSmartGemPageSocket(profile, gem);
+          if (target.socketIdx < 0) {
+            setFlash(ctx, 'warn', 'gemBucketFull', {cap: bInfo.cap, bucket: loc(bInfo.name, lang)});
             return;
           }
-          const prevSlot = local.selectedGearSlot;
-          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: gem.slot, socketIdx: targetIdx, gemId: gem.id});
+          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {
+            bucket: target.bucket,
+            socketIdx: target.socketIdx,
+            gemId: gem.id,
+            pageIndex: activePageIdx,
+          });
           if (res?.ok) {
-            if (prevSlot !== gem.slot) {
-              local.selectedGearSlot = gem.slot;
-              ctx.rerender();
-            }
             setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(gem.affixId, gem.value, lang)}`, undefined, {powerDelta: deltaPower});
           }
         });
@@ -80734,7 +80762,9 @@ function renderArmoryGemBag(ctx, host) {
     card.append(actions);
     grid.append(card);
   }
-  host.append(grid);
+  bagSec.append(grid);
+  stack.append(bagSec);
+  root.append(stack);
 }
 
 function renderArmoryGearBag(ctx, host, gearById) {
@@ -80928,6 +80958,8 @@ function renderSupplyCrates(ctx, host, badges = null) {
 
     const itemNodes = [];
     for (const g of pullGems) {
+      const bucket = gemBucketOf(g);
+      const bInfo = GEM_BUCKET_INFO[bucket];
       const isEq = Boolean(findGemSocket(profile, g.id));
       const eqBtn = btn(ctx, {
         testid: `btn-crate-equip-gem-${g.id}`,
@@ -80937,14 +80969,17 @@ function renderSupplyCrates(ctx, host, badges = null) {
       });
       if (!isEq) {
         eqBtn.addEventListener('click', () => {
-          const targetIdx = Math.max(0, findSmartGemSocket(profile, g));
-          const prevSlot = local.selectedGearSlot;
-          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: g.slot, socketIdx: targetIdx, gemId: g.id});
+          const target = findSmartGemPageSocket(profile, g);
+          if (target.socketIdx < 0) {
+            setFlash(ctx, 'warn', 'gemBucketFull', {cap: bInfo.cap, bucket: loc(bInfo.name, lang)});
+            return;
+          }
+          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {
+            bucket: target.bucket,
+            socketIdx: target.socketIdx,
+            gemId: g.id,
+          });
           if (res?.ok) {
-            if (prevSlot !== g.slot) {
-              local.selectedGearSlot = g.slot;
-              ctx.rerender();
-            }
             setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`, undefined, {powerDelta: deltaPower});
           }
         });
@@ -80955,7 +80990,7 @@ function renderSupplyCrates(ctx, host, badges = null) {
       }, [
         catalogIcon(doc, `gem_${g.rarity}`, 32),
         h(doc, 'div', {className: 'm-drop-copy'}, [
-          h(doc, 'span', {className: 'm-drop-slot', text: `${tr(api, lang, g.slot)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
+          h(doc, 'span', {className: 'm-drop-slot', text: `${loc(bInfo.shortName, lang)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
           h(doc, 'strong', {className: 'm-drop-eff', text: formatGemEffect(g.affixId, g.value, lang)}),
         ]),
         eqBtn,
@@ -81331,6 +81366,17 @@ function renderBastion(ctx, root) {
   const flatDrVal = Math.max(0, Number(metaStats.wallFlatDr) || 0);
 
   const stack = h(doc, 'div', {className: 'm-stack', 'data-testid': 'meta-bastion'});
+
+  const backBtn = btn(ctx, {
+    testid: 'btn-bastion-back',
+    className: 'm-mini-btn m-bastion-back-btn',
+    label: tr(api, lang, 'backToLobby'),
+  });
+  backBtn.addEventListener('click', () => act(ctx, 'screen', {name: 'menu'}));
+  stack.append(h(doc, 'div', {className: 'm-bastion-nav-row'}, [
+    backBtn,
+    h(doc, 'span', {className: 'm-eyebrow', text: v11t(lang, 'bastionPerimeterTag')}),
+  ]));
 
   const hero = h(doc, 'section', {className: 'm-card m-bastion-hero'}, [
     h(doc, 'div', {className: 'm-bastion-stage'}, [
@@ -81875,13 +81921,13 @@ function renderResults(ctx, root) {
               k === 'exp' ? h(doc, 'span', {className: 'm-loot-exp', text: 'EXP'}) : currencyIcon(doc, k, 20),
             ]),
             amtNode,
-            h(doc, 'small', {className: 'm-loot-name', text: k === 'exp' ? (lang === 'zh' ? '经验' : 'EXP') : tr(api, lang, k)}),
+            h(doc, 'small', {className: 'm-loot-name', text: k === 'exp' ? tr(api, lang, 'cmdExpLabel') : tr(api, lang, k)}),
           ]);
         }))
       );
     }
 
-    // Dropped Gear & Gems Showcase (with inline 1-Tap Equip for upgrades!)
+    // Dropped Parts & Gems Showcase (with inline 1-Tap Install/Socket for upgrades!)
     const gearDrops = Array.isArray(s.gearDrops) ? s.gearDrops : [];
     const gemDrops = Array.isArray(s.gemDrops) ? s.gemDrops : [];
     if (gearDrops.length || gemDrops.length) {
@@ -81919,19 +81965,21 @@ function renderResults(ctx, root) {
         ]));
       }
       for (const g of gemDrops) {
+        const bucket = gemBucketOf(g);
+        const bInfo = GEM_BUCKET_INFO[bucket];
         const isEq = Boolean(findGemSocket(profile, g.id));
-        const targetSock = !isEq && gemById.has(g.id) ? findSmartGemSocket(profile, g, {strictUpgradeOnly: true}) : -1;
+        const target = !isEq && gemById.has(g.id) ? findSmartGemPageSocket(profile, g, {strictUpgradeOnly: true}) : {bucket, socketIdx: -1};
         let eqBtn = null;
-        if (isEq || targetSock >= 0) {
+        if (isEq || target.socketIdx >= 0) {
           eqBtn = btn(ctx, {
             testid: `btn-drop-equip-gem-${g.id}`,
             className: `m-mini-btn m-crate-equip-btn${isEq ? ' is-equipped' : ' btn-emerald'}`,
             disabled: isEq,
             label: tr(api, lang, isEq ? 'equippedTag' : 'equipNow'),
           });
-          if (!isEq && targetSock >= 0) {
+          if (!isEq && target.socketIdx >= 0) {
             eqBtn.addEventListener('click', () => {
-              const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: g.slot, socketIdx: targetSock, gemId: g.id});
+              const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {bucket: target.bucket, socketIdx: target.socketIdx, gemId: g.id});
               if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`, undefined, {powerDelta: deltaPower});
             });
           }
@@ -81942,7 +81990,7 @@ function renderResults(ctx, root) {
         }, [
           catalogIcon(doc, `gem_${g.rarity}`, 30),
           h(doc, 'div', {className: 'm-drop-copy'}, [
-            h(doc, 'span', {className: 'm-drop-slot', text: `${tr(api, lang, g.slot)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
+            h(doc, 'span', {className: 'm-drop-slot', text: `${loc(bInfo.shortName, lang)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
             h(doc, 'strong', {className: 'm-drop-eff', text: formatGemEffect(g.affixId, g.value, lang)}),
           ]),
           eqBtn,
@@ -82093,7 +82141,11 @@ function renderResults(ctx, root) {
   const hasQuickUpgrade = isWin && upgradeTotal > 0;
   const subRow = h(doc, 'div', {className: `m-settle-subrow${hasQuickUpgrade ? ' is-3col' : ''}`});
   if (hasQuickUpgrade) {
-    const targetUpgradeScreen = badges.armory > 0 ? 'armory' : (badges.skills > 0 ? 'skills' : 'bastion');
+    const targetUpgradeScreen = (badges.gearOnly || 0) > 0
+      ? 'armory'
+      : (badges.gems || 0) > 0
+        ? 'gems'
+        : (badges.skills > 0 ? 'skills' : 'bastion');
     const quickUpgBtn = btn(ctx, {
       testid: 'btn-results-armory-quick',
       className: 'm-results-quick-btn',
@@ -82104,7 +82156,7 @@ function renderResults(ctx, root) {
   }
   const retryBtn = btn(ctx, {testid: 'btn-replay', label: tr(api, lang, 'retryStage', {n: stageNum}), primary: isWin && !nextId});
   retryBtn.addEventListener('click', () => act(ctx, 'restart'));
-  const lobbyBtn = btn(ctx, {testid: 'btn-results-menu', label: tr(api, lang, 'tabBattle')});
+  const lobbyBtn = btn(ctx, {testid: 'btn-results-menu', label: tr(api, lang, 'resultsLobbyBtn')});
   lobbyBtn.addEventListener('click', () => {
     if (isWin && nextNum > 0) {
       local.stageNum = nextNum;
@@ -82329,21 +82381,22 @@ function renderMetaPanel(container, screen, state, profile, api) {
   if (isScreenEnter) {
     const camTab = view === 'menu'
       ? 'lobby'
-      : view === 'armory'
-        ? (local.armorySubTab === 'gems' ? 'runes' : local.armorySubTab)
-        : view;
+      : view === 'gems'
+        ? 'runes'
+        : view === 'armory'
+          ? local.armorySubTab
+          : view;
     emitMenuCameraMode(api, null, camTab);
   }
   if (view === 'armory') {
-    if (globalThis.__ffArmoryTabIntent === 'gear' || globalThis.__ffArmoryTabIntent === 'gems' || globalThis.__ffArmoryTabIntent === 'crates') {
-      local.armorySubTab = globalThis.__ffArmoryTabIntent;
-      globalThis.__ffArmoryTabIntent = null;
+    if (local.armorySubTab !== 'gear' && local.armorySubTab !== 'crates') {
+      local.armorySubTab = 'gear';
     }
-    globalThis.__ffArmorySubTab = local.armorySubTab;
     if (container.dataset) container.dataset.armorySubtab = local.armorySubTab;
     container.setAttribute?.('data-armory-subtab', local.armorySubTab);
     renderArmory(ctx, root);
   }
+  else if (view === 'gems') renderGemsPage(ctx, root);
   else if (view === 'skills') renderSkills(ctx, root);
   else if (view === 'bastion') renderBastion(ctx, root);
   else if (view === 'codex') renderCodex(ctx, root, false);
@@ -82439,13 +82492,13 @@ const triggerHaptic = __ff_m8["triggerHaptic"];
 
 
 const CYCLE_SPEEDS = [1, 2, 3];
-const SCREEN_NAMES = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
+const SCREEN_NAMES = ['menu', 'battle', 'armory', 'gems', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
 const HUD_TEXT_THROTTLE_MS = 100;
 
 const BOTTOM_TABS = Object.freeze([
   {name: 'menu', screen: 'menu', icon: 'battle', en: 'BATTLE', zh: '战斗', labelKey: 'tabBattle'},
-  {name: 'armory', screen: 'armory', subtab: 'gear', icon: 'gear', en: 'GEAR', zh: '装备', labelKey: 'tabArmory'},
-  {name: 'runes', screen: 'armory', subtab: 'gems', icon: 'runes', en: 'RUNES', zh: '符文', labelKey: 'tabRunes'},
+  {name: 'armory', screen: 'armory', icon: 'gear', en: 'PARTS', zh: '部件', labelKey: 'tabArmory'},
+  {name: 'gems', screen: 'gems', icon: 'runes', en: 'GEMS', zh: '宝石', labelKey: 'tabGems'},
   {name: 'skills', screen: 'skills', icon: 'skills', en: 'SKILLS', zh: '技能', labelKey: 'tabSkills'},
   {name: 'codex', screen: 'codex', icon: 'codex', en: 'CODEX', zh: '图鉴', labelKey: 'tabCodex'},
 ]);
@@ -82454,6 +82507,7 @@ const BOTTOM_TABS = Object.freeze([
 const SCREEN_CAMERA_MODE = Object.freeze({
   menu: 'lobby',
   armory: 'gear',
+  gems: 'runes',
   skills: 'skills',
   bastion: 'bastion',
   codex: 'codex',
@@ -82540,22 +82594,25 @@ function mountShell(root, api) {
   const titleNode = brand.querySelector('[data-testid="title"]');
   const powerKeyNode = brand.querySelector('.top-power-k');
 
+  const coinCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'CR'});
+  const diaCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'EN'});
+  const keyCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'KEY'});
   const coinVal = el(doc, 'strong', {'data-testid': 'topbar-currency-value'});
   const diaVal = el(doc, 'strong', {'data-testid': 'topbar-diamonds-value'});
   const keyVal = el(doc, 'strong', {'data-testid': 'topbar-keys-value'});
 
   const diaChip = el(doc, 'span', {class: 'top-chip is-dia', 'data-testid': 'topbar-diamonds'}, [
-    el(doc, 'span', {class: 'top-res-code', text: 'EN:'}),
+    diaCodeNode,
     diaVal,
   ]);
   const currenciesBar = el(doc, 'div', {class: 'top-currencies'}, [
     el(doc, 'span', {class: 'top-chip is-coin', 'data-testid': 'topbar-currency'}, [
-      el(doc, 'span', {class: 'top-res-code', text: 'CR:'}),
+      coinCodeNode,
       coinVal,
     ]),
     diaChip,
     el(doc, 'span', {class: 'top-chip is-key', 'data-testid': 'topbar-keys'}, [
-      el(doc, 'span', {class: 'top-res-code', text: 'CELL:'}),
+      keyCodeNode,
       keyVal,
     ]),
   ]);
@@ -83240,23 +83297,10 @@ function mountShell(root, api) {
     }
     if (action === 'screen') {
       const targetScreen = button.dataset.name;
-      const targetSubtab = button.dataset.subtab || '';
-      if (targetScreen === 'armory' && targetSubtab) {
-        globalThis.__ffArmoryTabIntent = targetSubtab;
-        const curScreen = screenName(readUI(), readState());
-        if (curScreen === 'armory') {
-          const innerBtn = menuRoot.querySelector?.(`[data-testid="armory-tab-${targetSubtab}"]`);
-          if (innerBtn && typeof innerBtn.click === 'function') {
-            innerBtn.click();
-          }
-          emitMenuCameraMode(api, canvas, targetSubtab === 'gems' ? 'runes' : targetSubtab);
-          lastMenuKey = '';
-          render();
-          return;
-        }
-        emitMenuCameraMode(api, canvas, targetSubtab === 'gems' ? 'runes' : targetSubtab);
+      if (targetScreen) {
+        emitMenuCameraMode(api, canvas, SCREEN_CAMERA_MODE[targetScreen] || 'lobby');
+        api.act('screen', {name: targetScreen});
       }
-      api.act('screen', {name: targetScreen});
       return;
     }
     if (action === 'restart') {
@@ -83462,6 +83506,9 @@ function mountShell(root, api) {
       setText(cmdLvNode, `LV.${profile?.commander?.level || 1}`);
       if (powerKeyNode) setText(powerKeyNode, lang === 'zh' ? '战力' : 'PWR');
       setText(powerValNode, formatNum(metaStats?.combatPower || 0, lang));
+      setText(coinCodeNode, `${text('resCodeCoins')}:`);
+      setText(diaCodeNode, `${text('resCodeDiamonds')}:`);
+      setText(keyCodeNode, `${text('resCodeKeys')}:`);
       const unlimitedDia = profile?.unlimitedDiamonds === true;
       diaChip.classList.toggle('is-unlimited', unlimitedDia);
       setText(coinVal, formatNum(cur.coins ?? profile?.currency ?? 0, lang));
@@ -83489,19 +83536,16 @@ function mountShell(root, api) {
       const badges = profile ? getActionableBadges(profile) : null;
       const badgeCounts = {
         menu: badges?.menu || 0,
-        armory: (badges?.armoryGear || 0) + (badges?.armorySlots || 0) + (badges?.armoryCrates || 0),
-        runes: badges?.armoryGems || 0,
+        armory: badges?.gearOnly ?? ((badges?.armoryGear || 0) + (badges?.armorySlots || 0) + (badges?.armoryCrates || 0)),
+        gems: badges?.gems ?? badges?.armoryGems ?? 0,
         skills: badges?.skills || 0,
         codex: 0,
       };
-      const activeArmorySub = menuRoot.dataset?.armorySubtab || globalThis.__ffArmorySubTab || 'gear';
       const activeTab = screen === 'results' || screen === 'bastion'
         ? 'menu'
         : (screen === 'settings' || screen === 'howto')
           ? 'codex'
-          : screen === 'armory'
-            ? (activeArmorySub === 'gems' ? 'runes' : 'armory')
-            : screen;
+          : screen;
       for (const [name, entry] of screenButtons) {
         setText(entry.labelNode, lang === 'zh' ? entry.tab.zh : entry.tab.en);
         const isCurrent = name === activeTab;
@@ -83643,7 +83687,9 @@ function mountShell(root, api) {
     const xpRatio = clamp01(xp / nextXp);
     setText(xpLabel, `Lv.${runLv}`);
     if (allowTextUpdate) {
-      setText(xpValue, `${Math.floor(xp)}/${Math.ceil(nextXp)}`);
+      const nextXpCeil = Math.ceil(nextXp);
+      const shownXp = Math.min(Math.max(0, Math.floor(xp)), nextXpCeil);
+      setText(xpValue, `${shownXp}/${nextXpCeil}`);
     }
 
     if (lastXpLevel > 0 && runLv > lastXpLevel) {
@@ -84138,6 +84184,11 @@ function menuStructuralKey(state, profile, ui, screen) {
   const eq = profile?.gear?.equipped ? Object.values(profile.gear.equipped).join(',') : '';
   const sl = profile?.gear?.slotLevels ? Object.values(profile.gear.slotLevels).join(',') : '';
   const sk = profile?.skills ? Object.values(profile.skills).join(',') : '';
+  const activeGemPageIdx = Number(profile?.gems?.activePageIndex) || 0;
+  const activeGemPage = Array.isArray(profile?.gems?.pages) ? profile.gems.pages[activeGemPageIdx] : null;
+  const pageSocks = activeGemPage?.sockets
+    ? Object.values(activeGemPage.sockets).map((arr) => (Array.isArray(arr) ? arr.join('.') : '')).join(';')
+    : '';
   const sock = profile?.gems?.sockets
     ? Object.values(profile.gems.sockets).map((arr) => (Array.isArray(arr) ? arr.join('.') : '')).join(';')
     : '';
@@ -84165,6 +84216,8 @@ function menuStructuralKey(state, profile, ui, screen) {
     eq,
     sl,
     profile?.gems?.bag?.length ?? 0,
+    activeGemPageIdx,
+    pageSocks,
     sock,
     sk,
     profile?.campaign?.highestCleared ?? 0,

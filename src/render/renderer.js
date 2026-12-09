@@ -26,7 +26,15 @@
  */
 
 import * as worldRender from './world.js';
-import { drawDefender, defenderSize, drawManualAim, heroMuzzleOffset, HERO_ANCHOR_Y_OFFSET } from './defenders.js';
+import {
+  drawDefender,
+  defenderSize,
+  drawManualAim,
+  heroMuzzleOffset,
+  HERO_ANCHOR_Y_OFFSET,
+  computeGatlingVisualParams,
+} from './defenders.js';
+import { getGunStats } from '../systems/hero.js';
 import {
   drawEnemy,
   drawAirShadow,
@@ -3313,6 +3321,8 @@ export function createRenderer(canvas) {
   let heroShotElem = 'physical';
   let heroAimAngle = -Math.PI / 2;
   let heroAimTarget = -Math.PI / 2;
+  let gatlingSpinVel = 1.4;
+  let gatlingBarrelAngle = 0;
   // Directional spring-mass camera kick & smooth zoom (strictly zeroed under reducedMotion!)
   let camX = 0;
   let camY = 0;
@@ -4473,6 +4483,31 @@ export function createRenderer(canvas) {
         });
       }
 
+      const liveGunStats = state?.gun ? (() => { try { return getGunStats(state); } catch { return null; } })() : null;
+      const gatlingVis = computeGatlingVisualParams({
+        volleyCount: liveGunStats?.volleyCount,
+        burstCount: liveGunStats?.burstCount,
+        fireInterval: liveGunStats?.fireInterval,
+        overdriveActive,
+        gun: state.gun,
+        upgrades: state.upgrades,
+        metaStats: state.metaStats,
+      });
+      const isFiringGatling = !ui.isMenuBackdrop && (
+        heroMuzzleStr > 0.05
+        || (state?.gun?.burstQueue || 0) > 0
+        || (recentlyShot && !(gunReloadTimer > 0))
+      );
+      if (reduced) {
+        gatlingSpinVel = 0;
+      } else {
+        const idleSpin = ui.isMenuBackdrop ? 1.15 : (gunReloadTimer > 0 ? 0.45 : 1.0);
+        const goalSpin = isFiringGatling ? gatlingVis.targetSpinRate : idleSpin;
+        const rate = isFiringGatling ? 12.0 : 2.8;
+        gatlingSpinVel += (goalSpin - gatlingSpinVel) * clamp(frameDt * rate, 0, 1);
+        gatlingBarrelAngle = (gatlingBarrelAngle + gatlingSpinVel * frameDt) % (Math.PI * 2);
+      }
+
       const slots = Array.isArray(state.slots) ? state.slots : [];
       let drewHero = false;
       for (let index = 0; index < slots.length; index++) {
@@ -4497,6 +4532,12 @@ export function createRenderer(canvas) {
           aimAngle: isHero ? heroAimAngle : -Math.PI / 2,
           recoil: isHero ? heroRecoil : 0,
           gun: isHero ? state.gun : null,
+          metaStats: isHero ? state.metaStats : null,
+          volleyCount: isHero ? gatlingVis.volleyCount : 1,
+          burstCount: isHero ? gatlingVis.burstCount : 1,
+          fireInterval: isHero ? gatlingVis.fireInterval : 0.36,
+          barrelAngle: isHero ? gatlingBarrelAngle : 0,
+          spinSpeed: isHero ? gatlingSpinVel : 0,
           learnedSkills: isHero ? state.learnedSkills : null,
           upgrades: state.upgrades || unit.upgrades,
           lighting,
@@ -4515,6 +4556,12 @@ export function createRenderer(canvas) {
           aimAngle: heroAimAngle,
           recoil: heroRecoil,
           gun: state.gun,
+          metaStats: state.metaStats,
+          volleyCount: gatlingVis.volleyCount,
+          burstCount: gatlingVis.burstCount,
+          fireInterval: gatlingVis.fireInterval,
+          barrelAngle: gatlingBarrelAngle,
+          spinSpeed: gatlingSpinVel,
           learnedSkills: state.learnedSkills,
           upgrades: state.upgrades,
           lighting,
@@ -4689,6 +4736,7 @@ export function createRenderer(canvas) {
     }
 
     // 21. Stabilized Screen-Space Bottom Wall HP Bar (with 300ms white ghost bar), Vignettes & Choreographed Banners!
+    if (ui.isMenuBackdrop) return;
     const wallRatio = (state.fence && Number.isFinite(state.fence.maxHp) && state.fence.maxHp > 0 && Number.isFinite(state.fence.hp))
       ? clamp(state.fence.hp / state.fence.maxHp, 0, 1)
       : 1;
@@ -4700,7 +4748,9 @@ export function createRenderer(canvas) {
     drawBossThreatFrame(ctx, bossThreatAt, now, reduced);
     drawBossIntroOverlay(ctx, bossIntro, now, reduced, lang, cssPalette);
     drawKillStreakHud(ctx, state, comboPop, visualTime, reduced, lang);
-    drawAwakeningBanner(ctx, activeBanner, now, reduced, lang);
+    if (state.phase !== 'draft') {
+      drawAwakeningBanner(ctx, activeBanner, now, reduced, lang);
+    }
     if (!hasEverDragged && !(manualAim && manualAim.active === true)) {
       drawFirstDragTutorialCue(ctx, state, visualTime, reduced, lang, cssPalette);
     }

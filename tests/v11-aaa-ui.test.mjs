@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { createProfile } from '../src/state.js';
 import { createRun } from '../src/engine.js';
 import { t as translate } from '../src/i18n.js';
-import { createGemItem } from '../src/systems/progression.js';
+import { createGemItem, setActiveGemPage, autoFillGemPage, clearGemPage, equipGem } from '../src/systems/progression.js';
 import { mountShell, emitMenuCameraMode } from '../src/ui/shell.js';
-import { renderMetaPanel, V11_UI_STRINGS, RUNE_CATEGORIES } from '../src/ui/meta-panel.js';
+import { renderMetaPanel, V11_UI_STRINGS } from '../src/ui/meta-panel.js';
 import { dockIcon } from '../src/ui/icons.js';
 import { createAudio, detectIosSwitchHapticBlocked, triggerSafeHaptic } from '../src/audio.js';
 
@@ -337,10 +337,10 @@ test('v11 zero Masteries (天赋) tab/copy anywhere across source & rendered EN/
       const shell = mountShell(shellRoot, api);
       shell.render();
 
-      // Verify exact 5-tab hairline bottom dock: BATTLE · GEAR · RUNES · SKILLS · CODEX
+      // Verify exact 5-tab hairline bottom dock: BATTLE · PARTS · GEMS · SKILLS · CODEX
       const expected = lang === 'zh'
-        ? ['战斗', '装备', '符文', '技能', '图鉴']
-        : ['BATTLE', 'GEAR', 'RUNES', 'SKILLS', 'CODEX'];
+        ? ['战斗', '部件', '宝石', '技能', '图鉴']
+        : ['BATTLE', 'PARTS', 'GEMS', 'SKILLS', 'CODEX'];
       const tabBtns = shellRoot.querySelectorAll('.tab-btn');
       assert.equal(tabBtns.length, 5, 'Bottom dock renders exactly 5 tabs');
       assert.deepEqual(tabBtns.map((b) => b.querySelector('.tab-label').textContent), expected);
@@ -358,7 +358,7 @@ test('v11 zero Masteries (天赋) tab/copy anywhere across source & rendered EN/
 
       // Check all non-battle screens for zero Masteries / 天赋 text
       const host = doc.createElement('div');
-      for (const scr of ['menu', 'armory', 'skills', 'bastion', 'codex', 'settings']) {
+      for (const scr of ['menu', 'armory', 'gems', 'skills', 'bastion', 'codex', 'settings']) {
         renderMetaPanel(host, scr, null, profile, api);
         const txt = host.textContent;
         assert.equal(/\bmasteries\b/i.test(txt), false, `${scr} (${lang}) contains 'Masteries'`);
@@ -398,12 +398,12 @@ test('v11 locked brutalist Lobby & Topbar components + optional setMenuCameraMod
     const shell = mountShell(root, api);
     shell.render();
 
-    // Topbar corner-bracketed resource HUD with CR / EN / CELL
+    // Topbar corner-bracketed resource HUD with CR / EN / KEY
     const resHud = findTestId(root, 'topbar-resource-hud');
     assert.ok(resHud && resHud.classList.contains('ff-bracket'), 'Topbar resource HUD uses .ff-bracket corner ticks');
     assert.ok(resHud.textContent.includes('CR:'));
     assert.ok(resHud.textContent.includes('EN:'));
-    assert.ok(resHud.textContent.includes('CELL:'));
+    assert.ok(resHud.textContent.includes('KEY:'));
 
     // Safe optional camera mode hook emitted on screen transitions
     assert.ok(cameraCalls.includes('lobby'));
@@ -435,109 +435,102 @@ test('v11 locked brutalist Lobby & Topbar components + optional setMenuCameraMod
   }
 });
 
-test('v11 Universal Runes (9/9/9/3 segmented allocation strips) in BOTH legacy adapter & native profile.runes modes + Standalone Gear + Skills', () => {
+test('v11/v12 Standalone Gatling Parts + Standalone S3/S4 LoL 30-socket Gem Page + Skills separation', () => {
   const prevDoc = globalThis.document;
   const doc = createDomStub();
   globalThis.document = doc;
   try {
-    // 1. Legacy adapter mode (profile.gems only)
-    const legacyProf = createProfile('en');
-    createGemItem(legacyProf, { slot: 'helmet', rarity: 'rare', affixId: 'flat_atk' });
-    const legacyApi = {
-      act: () => ({ ok: true }),
-      t: (k, v) => translate('en', k, v),
-      getProfile: () => legacyProf,
-      getState: () => null,
-      getUI: () => ({ screen: 'armory' }),
-    };
+    const prof = createProfile('en');
+    createGemItem(prof, { bucket: 'mark', rarity: 'rare', affixId: 'flat_atk' });
+    createGemItem(prof, { bucket: 'seal', rarity: 'rare', affixId: 'wall_hp_flat' });
+    createGemItem(prof, { bucket: 'glyph', rarity: 'rare', affixId: 'cdr' });
+    createGemItem(prof, { bucket: 'quint', rarity: 'epic', affixId: 'all_dmg' });
+
+    let screen = 'armory';
     const host = doc.createElement('div');
-    renderMetaPanel(host, 'armory', null, legacyProf, legacyApi);
-
-    // Standalone Gear: ZERO cluttered 5-socket gem dots on gear cards + Set Resonance strip!
-    assert.equal(host.querySelectorAll('.m-sock-dots').length, 0, 'Gear slot cards must have ZERO 5-socket gem dots');
-    assert.ok(findTestId(host, 'gear-set-bonus-strip'), 'Gear set resonance strip rendered');
-    assert.ok(findTestId(host, 'gem-sockets-helmet').classList.contains('sr-only'), 'Legacy socket mirror is visually hidden (sr-only)');
-
-    // Universal Runes workbench: 9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences = 30 segments
-    const rwb = findTestId(host, 'runes-workbench');
-    assert.ok(rwb, 'runes-workbench rendered');
-    assert.equal(rwb.getAttribute('data-rune-mode'), 'adapter');
-    const expectedCaps = { marks: 9, seals: 9, glyphs: 9, quints: 3 };
-    let totalSegs = 0;
-    for (const [cat, cap] of Object.entries(expectedCaps)) {
-      const track = findTestId(rwb, `rune-segments-${cat}`);
-      assert.ok(track, `rune-segments-${cat} present`);
-      assert.equal(track.children.length, cap, `${cat} must render exactly ${cap} discrete segments`);
-      totalSegs += track.children.length;
-    }
-    assert.equal(totalSegs, 30, 'Total rune segments must equal 30 (9+9+9+3)');
-
-    // Zero circular glowing rune wheel markup
-    assert.equal(/rune-wheel|circle-wheel|parchment/i.test(rwb.className), false);
-
-    // Interactive FILL 9, +/- , preset switcher, vertical refine & live stat delta rail
-    findTestId(host, 'btn-rune-fill-marks').click();
-    assert.equal(findTestId(host, 'rune-count-marks').textContent, '9/9');
-    findTestId(host, 'btn-rune-dec-marks').click();
-    assert.equal(findTestId(host, 'rune-count-marks').textContent, '8/9');
-    findTestId(host, 'btn-rune-inc-marks').click();
-    assert.equal(findTestId(host, 'rune-count-marks').textContent, '9/9');
-    findTestId(host, 'btn-rune-fill-quints').click();
-    assert.equal(findTestId(host, 'rune-count-quints').textContent, '3/3');
-
-    const deltaBefore = findTestId(host, 'rune-delta-rail').textContent;
-    assert.ok(deltaBefore.includes('ATK%') && deltaBefore.includes('ALL DMG'), `Delta rail reflects active bonuses: ${deltaBefore}`);
-
-    // Refine +1 bumps multiplier & live delta rail
-    const multBefore = findTestId(host, 'rune-mult-val').textContent;
-    findTestId(host, 'btn-rune-refine').click();
-    const multAfter = findTestId(host, 'rune-mult-val').textContent;
-    assert.notEqual(multAfter, multBefore, 'Refine button scales multiplier live');
-
-    // Preset switch changes active page cleanly
-    findTestId(host, 'btn-rune-preset-1').click();
-    assert.equal(findTestId(host, 'btn-rune-preset-1').classList.contains('is-active'), true);
-
-    // 2. Native profile.runes mode (forward-compatible with core patch)
-    const nativeProf = createProfile('zh');
-    nativeProf.runes = {
-      activePageIndex: 0,
-      tier: 3,
-      refineLevel: 2,
-      pages: [
-        { id: 'alpha', name: '主力爆发', alloc: { marks: 9, seals: 6, glyphs: 9, quints: 3 } },
-        { id: 'beta', name: '极限防线', alloc: { marks: 3, seals: 9, glyphs: 6, quints: 3 } },
-      ],
-    };
-    const dispatched = [];
-    const nativeApi = {
-      act: (action, payload) => { dispatched.push({ action, payload }); return { ok: true }; },
-      t: (k, v) => translate('zh', k, v),
-      getProfile: () => nativeProf,
+    const api = {
+      act: (action, payload = {}) => {
+        if (action === 'setGemPage') {
+          const r = setActiveGemPage(prof, payload.pageIndex);
+          renderMetaPanel(host, screen, null, prof, api);
+          return r;
+        }
+        if (action === 'autoFillGemPage') {
+          const r = autoFillGemPage(prof, payload.pageIndex);
+          renderMetaPanel(host, screen, null, prof, api);
+          return r;
+        }
+        if (action === 'clearGemPage') {
+          const r = clearGemPage(prof, payload.pageIndex);
+          renderMetaPanel(host, screen, null, prof, api);
+          return r;
+        }
+        if (action === 'equipGem') {
+          const r = equipGem(prof, payload.bucket, payload.socketIdx, payload.gemId, payload.pageIndex);
+          renderMetaPanel(host, screen, null, prof, api);
+          return r;
+        }
+        return { ok: true };
+      },
+      t: (k, v) => translate('en', k, v),
+      getProfile: () => prof,
       getState: () => null,
-      getUI: () => ({ screen: 'armory' }),
+      getUI: () => ({ screen }),
     };
-    const nativeHost = doc.createElement('div');
-    renderMetaPanel(nativeHost, 'armory', null, nativeProf, nativeApi);
-    assert.equal(findTestId(nativeHost, 'runes-workbench').getAttribute('data-rune-mode'), 'native');
-    assert.equal(findTestId(nativeHost, 'rune-total-budget').textContent.includes('27/30'), true);
-    assert.equal(findTestId(nativeHost, 'rune-tier-val').textContent, 'T3');
-    assert.equal(findTestId(nativeHost, 'rune-refine-val').textContent, '+2');
-    assert.equal(findTestId(nativeHost, 'legacy-gems-archive'), null, 'Legacy gem archive hides when native profile.runes is active');
 
-    findTestId(nativeHost, 'btn-rune-fill-seals').click();
-    assert.equal(dispatched.some((d) => d.action === 'fillRuneCategory' && d.payload.category === 'seals' && d.payload.count === 9), true);
-    findTestId(nativeHost, 'btn-rune-refine').click();
-    assert.equal(dispatched.some((d) => d.action === 'refineRune'), true);
+    // 1. Standalone Gatling Parts page: 6 parts, Gatling showcase, Assembly strip, ZERO gems/runes
+    renderMetaPanel(host, 'armory', null, prof, api);
+    assert.equal(host.querySelectorAll('.m-sock-dots').length, 0, 'Part cards must have ZERO gem dots');
+    assert.ok(findTestId(host, 'gatling-turret-stage'), 'Gatling turret showcase rendered');
+    assert.ok(findTestId(host, 'turret-assembly-bonuses'), 'Turret 6-part assembly strip rendered');
+    assert.equal(findTestId(host, 'gem-sockets-helmet'), null, 'Parts page must not render gem sockets');
+    assert.equal(findTestId(host, 'runes-workbench'), null, 'Universal Runes Matrix is completely removed');
+    assert.equal(findTestId(host, 'armory-tab-gems'), null, 'Parts page has no Gems sub-tab');
+    assert.ok(findTestId(host, 'armory-tab-gear'));
+    assert.ok(findTestId(host, 'armory-tab-crates'));
+
+    // 2. Standalone S3/S4 LoL Gem Page: 9 Marks / 9 Seals / 9 Glyphs / 3 Quints = 30 real sockets, ZERO equipment
+    screen = 'gems';
+    renderMetaPanel(host, 'gems', null, prof, api);
+    const board = findTestId(host, 'gem-page-board');
+    assert.ok(board, 'gem-page-board rendered');
+    assert.equal(findTestId(host, 'paperdoll-grid'), null, 'Gems page must NOT render equipment');
+    assert.equal(findTestId(host, 'runes-workbench'), null, 'Universal Runes Matrix must NOT exist');
+
+    const expectedCaps = { mark: 9, seal: 9, glyph: 9, quint: 3 };
+    let totalSockets = 0;
+    for (const [bucket, cap] of Object.entries(expectedCaps)) {
+      const grid = findTestId(board, `gem-sockets-${bucket}`);
+      assert.ok(grid, `gem-sockets-${bucket} present`);
+      assert.equal(grid.children.length, cap, `${bucket} must render exactly ${cap} sockets`);
+      totalSockets += grid.children.length;
+    }
+    assert.equal(totalSockets, 30, 'Total gem page sockets must equal 30 (9+9+9+3)');
+
+    // Interactive Auto-Fill, Live Stat Summary, Preset Switch, Clear
+    findTestId(host, 'btn-gem-autofill').click();
+    assert.equal(findTestId(host, 'gem-bucket-count-mark').textContent, '1/9');
+    assert.equal(findTestId(host, 'gem-bucket-count-seal').textContent, '1/9');
+    assert.equal(findTestId(host, 'gem-bucket-count-glyph').textContent, '1/9');
+    assert.equal(findTestId(host, 'gem-bucket-count-quint').textContent, '1/3');
+    const statsText = findTestId(host, 'gem-page-stats').textContent;
+    assert.ok(statsText.includes('+') || statsText.includes('%'), `Live stat rail displays active totals: ${statsText}`);
+
+    findTestId(host, 'btn-gem-page-1').click();
+    assert.equal(prof.gems.activePageIndex, 1);
+    assert.equal(findTestId(host, 'btn-gem-page-1').classList.contains('is-active'), true);
+
+    findTestId(host, 'btn-gem-page-0').click();
+    findTestId(host, 'btn-gem-clear').click();
+    assert.equal(findTestId(host, 'gem-bucket-count-mark').textContent, '0/9');
 
     // 3. Elevated Skills view: filter rail & next-milestone progress hairline bar
     const skHost = doc.createElement('div');
-    renderMetaPanel(skHost, 'skills', null, legacyProf, legacyApi);
+    renderMetaPanel(skHost, 'skills', null, prof, api);
     assert.ok(findTestId(skHost, 'skills-filter-bar'));
     assert.ok(findTestId(skHost, 'skill-ms-prog-gun'));
     findTestId(skHost, 'btn-skills-filter-unlocked').click();
     assert.equal(findTestId(skHost, 'btn-skills-filter-unlocked').classList.contains('is-active'), true);
-    assert.ok(RUNE_CATEGORIES.length === 4);
   } finally {
     if (prevDoc === undefined) delete globalThis.document;
     else globalThis.document = prevDoc;
@@ -603,7 +596,7 @@ test('v11 bilingual EN/ZH i18n coverage: V11_UI_STRINGS parity and non-empty lab
   const enKeys = Object.keys(V11_UI_STRINGS.en).sort();
   const zhKeys = Object.keys(V11_UI_STRINGS.zh).sort();
   assert.deepEqual(enKeys, zhKeys, 'EN and ZH v11 string key sets must match 1:1');
-  assert.ok(enKeys.length >= 35, `Expected >= 35 bilingual v11 keys, found ${enKeys.length}`);
+  assert.ok(enKeys.length >= 15, `Expected >= 15 bilingual v11 keys, found ${enKeys.length}`);
   for (const k of enKeys) {
     assert.ok(V11_UI_STRINGS.en[k].trim().length > 0, `Empty EN string for ${k}`);
     assert.ok(V11_UI_STRINGS.zh[k].trim().length > 0, `Empty ZH string for ${k}`);
@@ -688,7 +681,7 @@ test('v11 audio.js iOS 26.5 hidden <input switch> haptic guard & safe fallback',
   audio.destroy();
 });
 
-test('v11 bottom dock GEAR <-> RUNES tab routing switches armory sub-tab cleanly & emits camera mode', () => {
+test('v11/v12 bottom dock PARTS <-> GEMS tab routing switches dedicated top-level screens & emits camera mode', () => {
   const prevDoc = globalThis.document;
   const doc = createDomStub();
   globalThis.document = doc;
@@ -718,22 +711,22 @@ test('v11 bottom dock GEAR <-> RUNES tab routing switches armory sub-tab cleanly
     shellRef = mountShell(root, api);
     shellRef.render();
 
-    // Click GEAR tab -> switches to armory with gear sub-tab active
+    // Click PARTS tab -> switches to armory with Gatling Parts & zero gems
     findTestId(root, 'btn-screen-armory').click();
     assert.equal(ui.screen, 'armory');
+    assert.ok(findTestId(shellRef.menuRoot, 'gatling-turret-stage'));
     assert.equal(findTestId(shellRef.menuRoot, 'armory-tab-gear').classList.contains('is-active'), true);
     assert.equal(findTestId(root, 'btn-screen-armory').classList.contains('is-active'), true);
     assert.ok(camModes.includes('gear'));
 
-    // Click RUNES tab while already on armory -> switches directly to segmented Runes workbench!
-    findTestId(root, 'btn-screen-runes').click();
-    assert.equal(ui.screen, 'armory');
-    assert.ok(findTestId(shellRef.menuRoot, 'runes-workbench'));
-    assert.equal(findTestId(root, 'btn-screen-runes').classList.contains('is-active'), true);
+    // Click GEMS tab -> switches directly to standalone S3/S4 LoL Gem Page screen!
+    findTestId(root, 'btn-screen-gems').click();
+    assert.equal(ui.screen, 'gems');
+    assert.ok(findTestId(shellRef.menuRoot, 'gem-page-board'));
+    assert.equal(findTestId(shellRef.menuRoot, 'paperdoll-grid'), null);
+    assert.equal(findTestId(root, 'btn-screen-gems').classList.contains('is-active'), true);
     assert.ok(camModes.includes('runes'));
 
-    // Reset armory intent cleanly
-    globalThis.__ffArmoryTabIntent = null;
     shellRef.destroy();
   } finally {
     if (prevDoc === undefined) delete globalThis.document;

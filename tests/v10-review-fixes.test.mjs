@@ -565,36 +565,33 @@ test('v10 BUG-19 & 穿帮-02/03: Gem Bag ×N stacking, locked-socket protection,
   const store = memoryStorage();
   const ctrl = await createController({storage: store});
   const prof = ctrl.getProfile();
-  const g1 = createGemItem(prof, {slot: 'helmet', rarity: 'rare', affixId: 'flat_atk'});
-  createGemItem(prof, {slot: 'helmet', rarity: 'rare', affixId: 'flat_atk'});
-  createGemItem(prof, {slot: 'helmet', rarity: 'rare', affixId: 'flat_atk'});
+  const g1 = createGemItem(prof, {bucket: 'mark', rarity: 'rare', affixId: 'flat_atk'});
+  createGemItem(prof, {bucket: 'mark', rarity: 'rare', affixId: 'flat_atk'});
+  createGemItem(prof, {bucket: 'mark', rarity: 'rare', affixId: 'flat_atk'});
 
-  // Fill all 5 helmet sockets with distinct locked gems so equipping a 6th refuses to overwrite locked gems
+  // Fill all 9 mark sockets on Page 1 with locked gems so equipping another refuses to overwrite locked gems
   const lockedIds = [];
-  const lockAffixes = ['crit_rate', 'gun_dmg', 'cdr', 'crit_dmg', 'wall_hp_flat'];
-  for (let i = 0; i < 5; i += 1) {
-    const lg = createGemItem(prof, {slot: 'helmet', rarity: 'epic', affixId: lockAffixes[i]});
+  const lockAffixes = ['crit_rate', 'gun_dmg', 'crit_dmg', 'flat_atk', 'elite_boss_dmg', 'penetration', 'crit_rate', 'gun_dmg', 'crit_dmg'];
+  for (let i = 0; i < 9; i += 1) {
+    const lg = createGemItem(prof, {bucket: 'mark', rarity: 'epic', affixId: lockAffixes[i]});
     lg.locked = true;
-    assert.equal(equipGem(prof, 'helmet', i, lg.id).ok, true);
+    assert.equal(equipGem(prof, 'mark', i, lg.id).ok, true);
     lockedIds.push(lg.id);
   }
 
   const metaHost = doc.createElement('div');
   doc.body.append(metaHost);
-  renderMetaPanel(metaHost, 'armory', null, prof, ctrl);
-  const gemsTabBtn = metaHost.querySelector('[data-testid="armory-tab-gems"]');
-  assert.ok(gemsTabBtn, 'armory-tab-gems button must exist');
-  gemsTabBtn.click();
+  renderMetaPanel(metaHost, 'gems', null, prof, ctrl);
 
   const gemGrid = metaHost.querySelector('[data-testid="gem-bag-grid"]');
-  assert.ok(gemGrid, 'gem-bag-grid should render when Gems sub-tab is active');
+  assert.ok(gemGrid, 'gem-bag-grid should render on standalone Gems page');
   const stackBadge = gemGrid.querySelector(`[data-testid="gem-stack-${g1.id}"]`);
   assert.ok(stackBadge && stackBadge.textContent.includes('×3'), '3 identical unequipped gems must collapse into ×3 stack');
 
   const eqBtn = gemGrid.querySelector(`[data-testid="btn-equip-gem-${g1.id}"]`);
   assert.ok(eqBtn);
   eqBtn.click();
-  assert.deepEqual(prof.gems.sockets.helmet, lockedIds, 'clicking Equip when all 5 sockets are locked must NEVER overwrite a locked gem');
+  assert.deepEqual(prof.gems.pages[0].sockets.mark, lockedIds, 'clicking Socket when all 9 mark sockets are locked must NEVER overwrite a locked gem');
 
   // 2. Non-boss Stage 1 hides Wave 20 boss_skull while Boss Stage 5 shows it
   const docHud = createDomStub();

@@ -35,6 +35,49 @@ export const STAGE_KEY_MILESTONE_STEP = 5;
 export const LEFT_GEAR_SLOTS = Object.freeze(['helmet', 'armor', 'boots']);
 export const RIGHT_GEAR_SLOTS = Object.freeze(['bracer', 'gloves', 'pants']);
 
+export const GEM_BUCKET_ORDER = Object.freeze(['mark', 'seal', 'glyph', 'quint']);
+export const GEM_PAGE_COUNT = 3;
+export const TOTAL_GEM_PAGE_SOCKETS = 30;
+
+export const GEM_BUCKET_INFO = freezeDeep({
+  mark: {
+    id: 'mark',
+    cap: 9,
+    code: 'MK',
+    color: '#ef4444',
+    name: { en: 'Marks', zh: '红色印记' },
+    shortName: { en: 'Mark', zh: '印记' },
+    role: { en: 'ATK · Crit', zh: '攻击 · 暴击 · 穿透' },
+  },
+  seal: {
+    id: 'seal',
+    cap: 9,
+    code: 'SL',
+    color: '#f59e0b',
+    name: { en: 'Seals', zh: '黄色符印' },
+    shortName: { en: 'Seal', zh: '符印' },
+    role: { en: 'Wall · Heal', zh: '防线 · 回复 · 控制' },
+  },
+  glyph: {
+    id: 'glyph',
+    cap: 9,
+    code: 'GL',
+    color: '#38bdf8',
+    name: { en: 'Glyphs', zh: '蓝色雕纹' },
+    shortName: { en: 'Glyph', zh: '雕纹' },
+    role: { en: 'CDR · Elem', zh: '冷却 · 技能 · 元素' },
+  },
+  quint: {
+    id: 'quint',
+    cap: 3,
+    code: 'QN',
+    color: '#c084fc',
+    name: { en: 'Quintessences', zh: '核心大精华' },
+    shortName: { en: 'Quint', zh: '大精华' },
+    role: { en: 'Volley · %HP · Execute', zh: '齐射 · 百分比 · 秒杀' },
+  },
+});
+
 export const GEAR_SLOT_INFO = freezeDeep({
   helmet: {
     id: 'helmet',
@@ -42,7 +85,12 @@ export const GEAR_SLOT_INFO = freezeDeep({
     atkWeight: 5 / 24,
     hpWeight: 0,
     hasWallHp: false,
-    name: { en: 'Helmet', zh: '头盔' },
+    specialtyStat: 'critChance',
+    specialtyPerLv: 0.001,
+    specialtyUnit: '%',
+    name: { en: 'Fire-Control Optics', zh: '火控瞄具' },
+    role: { en: 'Precision optics & weakpoint tracking', zh: '精密弱点索敌，强化额外提升暴击率' },
+    specialtyLabel: { en: 'Crit Rate', zh: '暴击率' },
   },
   armor: {
     id: 'armor',
@@ -50,7 +98,12 @@ export const GEAR_SLOT_INFO = freezeDeep({
     atkWeight: 3 / 24,
     hpWeight: 45 / 120,
     hasWallHp: true,
-    name: { en: 'Armor', zh: '护甲' },
+    specialtyStat: 'wallFlatDr',
+    specialtyPerLv: 2,
+    specialtyUnit: 'flat',
+    name: { en: 'Armored Gunshield', zh: '装甲护盾架' },
+    role: { en: 'Heavy sloped turret armor & blast shield', zh: '重型防爆炮盾，强化额外提升防线减伤' },
+    specialtyLabel: { en: 'Flat DR', zh: '固定减伤' },
   },
   bracer: {
     id: 'bracer',
@@ -58,7 +111,12 @@ export const GEAR_SLOT_INFO = freezeDeep({
     atkWeight: 5 / 24,
     hpWeight: 0,
     hasWallHp: false,
-    name: { en: 'Bracer', zh: '护臂' },
+    specialtyStat: 'gunDmgPct',
+    specialtyPerLv: 0.004,
+    specialtyUnit: '%',
+    name: { en: 'Rotary Barrels', zh: '旋转枪管组' },
+    role: { en: 'Rifled multi-barrel Gatling cluster', zh: '多管重型枪管，强化额外提升枪械伤害' },
+    specialtyLabel: { en: 'Gun DMG', zh: '枪械伤害' },
   },
   gloves: {
     id: 'gloves',
@@ -66,7 +124,12 @@ export const GEAR_SLOT_INFO = freezeDeep({
     atkWeight: 6 / 24,
     hpWeight: 0,
     hasWallHp: false,
-    name: { en: 'Gloves', zh: '手套' },
+    specialtyStat: 'cdr',
+    specialtyPerLv: 0.0015,
+    specialtyUnit: '%',
+    name: { en: 'Rotary Drive Motor', zh: '电机驱动器' },
+    role: { en: 'High-torque rotary motor & fire-rate servo', zh: '高扭矩转速电机，强化额外提升射速与冷却缩减' },
+    specialtyLabel: { en: 'Fire Rate / CDR', zh: '射速/冷却' },
   },
   pants: {
     id: 'pants',
@@ -74,7 +137,13 @@ export const GEAR_SLOT_INFO = freezeDeep({
     atkWeight: 3 / 24,
     hpWeight: 40 / 120,
     hasWallHp: true,
-    name: { en: 'Pants', zh: '裤子' },
+    specialtyStat: 'eliteBossDmgPct',
+    specialtyPerLv: 0.004,
+    specialtyUnit: '%',
+    magPerLevels: 5,
+    name: { en: 'Belt Ammo Drum', zh: '弹链供弹箱' },
+    role: { en: 'Armor-piercing linked ammo hopper', zh: '高容穿甲弹链箱，强化提升首领增伤与弹匣容量' },
+    specialtyLabel: { en: 'Elite/Boss DMG', zh: '首领增伤' },
   },
   boots: {
     id: 'boots',
@@ -82,7 +151,12 @@ export const GEAR_SLOT_INFO = freezeDeep({
     atkWeight: 2 / 24,
     hpWeight: 35 / 120,
     hasWallHp: true,
-    name: { en: 'Boots', zh: '足具' },
+    specialtyStat: 'critDamage',
+    specialtyPerLv: 0.005,
+    specialtyUnit: '%',
+    name: { en: 'Hydraulic Stabilizer', zh: '液压稳座' },
+    role: { en: 'Recoil-damping turret pedestal', zh: '液压制退基座，强化额外提升暴击伤害' },
+    specialtyLabel: { en: 'Crit DMG', zh: '暴击伤害' },
   },
 });
 
@@ -330,6 +404,31 @@ export function getSlotReinforceHp(slot, level) {
   if (!GEAR_SLOT_INFO[slot]?.hasWallHp) return 0;
   const lv = clamp(Math.floor(Number(level) || 0), 0, GEAR_SLOT_MAX_LEVEL);
   return Math.round(lv * (18 + 0.35 * lv));
+}
+
+export function getSlotReinforceBonus(slot, level) {
+  const lv = clamp(Math.floor(Number(level) || 0), 0, GEAR_SLOT_MAX_LEVEL);
+  const info = GEAR_SLOT_INFO[slot];
+  const bonus = {
+    atk: getSlotReinforceAtk(lv),
+    hp: getSlotReinforceHp(slot, lv),
+    critChance: 0,
+    critDamage: 0,
+    gunDmgPct: 0,
+    cdr: 0,
+    wallFlatDr: 0,
+    eliteBossDmgPct: 0,
+    gunMagBonus: 0,
+  };
+  if (!info || lv <= 0) return bonus;
+  const raw = Math.round(lv * info.specialtyPerLv * 10000) / 10000;
+  if (info.specialtyStat && Object.hasOwn(bonus, info.specialtyStat)) {
+    bonus[info.specialtyStat] = info.specialtyUnit === 'flat' ? Math.round(raw) : raw;
+  }
+  if (info.magPerLevels > 0) {
+    bonus.gunMagBonus = Math.floor(lv / info.magPerLevels);
+  }
+  return bonus;
 }
 
 export function getSlotReinforceCost(currentLevel) {
@@ -833,6 +932,83 @@ export const GEM_AFFIXES = freezeDeep({
 
 export const GEM_AFFIX_IDS = Object.freeze(Object.keys(GEM_AFFIXES));
 
+export const GEM_AFFIX_TO_BUCKET = freezeDeep({
+  // Marks (9 slots — Offense, Crit & Penetration)
+  flat_atk: 'mark',
+  crit_rate: 'mark',
+  crit_dmg: 'mark',
+  elite_boss_dmg: 'mark',
+  high_hp_dmg: 'mark',
+  early_5_dmg: 'mark',
+  debuff_dmg: 'mark',
+  ignore_resist: 'mark',
+  gun_pierce: 'mark',
+  all_pierce: 'mark',
+  elem_phys_dmg: 'mark',
+  // Seals (9 slots — Bastion, Recovery & Control)
+  wall_immunity: 'seal',
+  elite_kill_heal: 'seal',
+  kill_heal: 'seal',
+  wave_heal: 'seal',
+  teleport: 'seal',
+  thermo_burn_zone: 'seal',
+  arc_path_paralyze: 'seal',
+  freeze_burn_stacks: 'seal',
+  // Glyphs (9 slots — CDR, Skill Tempo & Elemental Mastery)
+  skill_cdr: 'glyph',
+  debuff_duration: 'glyph',
+  per_skill_dmg: 'glyph',
+  opening_draft: 'glyph',
+  elem_fire_dmg: 'glyph',
+  elem_ice_dmg: 'glyph',
+  elem_elec_dmg: 'glyph',
+  elem_wind_dmg: 'glyph',
+  elem_energy_dmg: 'glyph',
+  // Quintessences (3 slots — Core Build-Defining Mechanics)
+  gun_volley: 'quint',
+  crit_max_hp: 'quint',
+  hit_max_hp: 'quint',
+  instakill: 'quint',
+  wind_pct_burn: 'quint',
+  thermo_pct_burn: 'quint',
+  elec_pct_burn: 'quint',
+  laser_pct_burn: 'quint',
+});
+
+export function getGemBucketForAffix(affixId) {
+  return GEM_AFFIX_TO_BUCKET[affixId] || 'mark';
+}
+
+export function getEligibleGemAffixesByBucket(bucket, rarity) {
+  const idx = RARITY_INDEX[rarity];
+  if (idx == null || !GEM_BUCKET_INFO[bucket]) return [];
+  const out = [];
+  for (const id of GEM_AFFIX_IDS) {
+    if (getGemBucketForAffix(id) !== bucket) continue;
+    const spec = GEM_AFFIXES[id];
+    if (spec.values[idx] === null || spec.values[idx] === undefined) continue;
+    out.push(spec);
+  }
+  return out;
+}
+
+export function createEmptyGemPageSockets() {
+  return {
+    mark: Array.from({ length: GEM_BUCKET_INFO.mark.cap }, () => null),
+    seal: Array.from({ length: GEM_BUCKET_INFO.seal.cap }, () => null),
+    glyph: Array.from({ length: GEM_BUCKET_INFO.glyph.cap }, () => null),
+    quint: Array.from({ length: GEM_BUCKET_INFO.quint.cap }, () => null),
+  };
+}
+
+export function createDefaultGemPages() {
+  return [
+    { id: 'page_1', name: '', sockets: createEmptyGemPageSockets() },
+    { id: 'page_2', name: '', sockets: createEmptyGemPageSockets() },
+    { id: 'page_3', name: '', sockets: createEmptyGemPageSockets() },
+  ];
+}
+
 export function getGemAffixValue(affixId, rarity) {
   const spec = GEM_AFFIXES[affixId];
   const idx = RARITY_INDEX[rarity];
@@ -1159,6 +1335,7 @@ export const STARTER_PACK = freezeDeep({
   },
   starterGem: {
     slot: 'helmet',
+    bucket: 'mark',
     rarity: 'rare',
     affixId: 'crit_rate',
   },
@@ -1184,24 +1361,24 @@ export const ROOKIE_MISSIONS = freezeDeep([
   },
   {
     id: 'op_reinforce',
-    title: { en: 'Reinforce Any Gear Slot to Lv.2+', zh: '任意装备部位强化至 Lv.2+' },
-    desc: { en: 'Upgrade any of your 6 gear slots to Lv.2 in Armory.', zh: '在装备页将任意部位强化至 Lv.2 及以上。' },
+    title: { en: 'Reinforce Any Turret Part to Lv.2+', zh: '任意机枪部件强化至 Lv.2+' },
+    desc: { en: 'Upgrade any of your 6 Gatling parts to Lv.2 in Gear.', zh: '在装备页将任意重机枪部件强化至 Lv.2 及以上。' },
     targetScreen: 'armory',
     target: 2,
     rewards: { coins: 120, blueprints: 4 },
   },
   {
     id: 'op_socket_gem',
-    title: { en: 'Socket 2+ Gems on Gear', zh: '镶嵌 2 颗及以上宝石' },
-    desc: { en: 'Equip at least 2 gems across your 6 gear slots.', zh: '在装备宝石槽中累计镶嵌至少 2 颗宝石。' },
-    targetScreen: 'armory',
+    title: { en: 'Socket 2+ Gems on Gem Page', zh: '在宝石页镶嵌 2 颗及以上宝石' },
+    desc: { en: 'Socket at least 2 gems on your active Gem Page.', zh: '在宝石页中累计镶嵌至少 2 颗宝石。' },
+    targetScreen: 'gems',
     target: 2,
     rewards: { coins: 150, diamonds: 30 },
   },
   {
     id: 'op_open_crate',
     title: { en: 'Open 1+ Supply Crate', zh: '开启 1 次补给宝箱' },
-    desc: { en: 'Open an Ordinary or Radiant Supply Crate in Armory.', zh: '前往「装备 → 补给宝箱」开启任意 1 次补给箱。' },
+    desc: { en: 'Open an Ordinary or Radiant Supply Crate in Gear.', zh: '前往「装备 → 军需补给」开启任意 1 次补给箱。' },
     targetScreen: 'armory',
     targetSubTab: 'crates',
     target: 1,

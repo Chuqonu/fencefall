@@ -291,15 +291,25 @@ test('mobile-first v6 UI renders 200-Stage Lobby, Armory, Skills, Bastion, Codex
   assert.ok(findTestId(home, 'btn-start'), 'Primary Deploy CTA rendered');
   assert.equal(findTestId(home, 'difficulty-bar'), null, 'No redundant difficulty bar on Lobby');
 
-  // 2. Armory (6-Slot Paper Doll + Workbench + 5 Gem Sockets + 3 Sub-Tabs)
+  // 2. Gatling Parts (6-Slot Turret Assembly + Workbench + 2 Sub-Tabs: Parts Bag & Crates, zero gems)
   const armory = doc.createElement('div');
   renderMetaPanel(armory, 'armory', null, profile, api);
   assert.ok(findTestId(armory, 'paperdoll-grid'));
   assert.ok(findTestId(armory, 'slot-workbench'));
-  assert.ok(findTestId(armory, 'gem-sockets-helmet'));
-  assert.ok(findTestId(armory, 'armory-tab-gems'));
+  assert.ok(findTestId(armory, 'turret-assembly-bonuses'));
+  assert.equal(findTestId(armory, 'gem-sockets-helmet'), null);
+  assert.equal(findTestId(armory, 'armory-tab-gems'), null);
   assert.ok(findTestId(armory, 'armory-tab-gear'));
   assert.ok(findTestId(armory, 'armory-tab-crates'));
+
+  // 2b. Standalone S3/S4 LoL Gem Page (9 Marks / 9 Seals / 9 Glyphs / 3 Quints)
+  const gemsEl = doc.createElement('div');
+  renderMetaPanel(gemsEl, 'gems', null, profile, api);
+  assert.ok(findTestId(gemsEl, 'gem-page-board'));
+  assert.ok(findTestId(gemsEl, 'gem-sockets-mark'));
+  assert.ok(findTestId(gemsEl, 'gem-sockets-seal'));
+  assert.ok(findTestId(gemsEl, 'gem-sockets-glyph'));
+  assert.ok(findTestId(gemsEl, 'gem-sockets-quint'));
 
   // 3. Skills Tab (14 Skills + Global Crit DMG banner)
   const skillsEl = doc.createElement('div');

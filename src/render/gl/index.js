@@ -42,7 +42,8 @@ import {
   isAirEnemy,
   getEnemyStatusValue,
 } from '../enemies.js';
-import { HERO_ANCHOR_Y_OFFSET, heroMuzzleOffset } from '../defenders.js';
+import { HERO_ANCHOR_Y_OFFSET, heroMuzzleOffset, computeGatlingVisualParams } from '../defenders.js';
+import { getGunStats } from '../../systems/hero.js';
 import { getUnitStats } from '../../data/towers.js';
 
 import {
@@ -1203,6 +1204,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   let heroShotElem = 'physical';
   let heroAimAngle = -Math.PI / 2;
   let heroAimTarget = -Math.PI / 2;
+  let gatlingSpinVel = 1.4;
+  let gatlingBarrelAngle = 0;
   let camX = 0, camY = 0, camVx = 0, camVy = 0;
   let pitchRecoil = 0;
   let caSpike = 0;
@@ -1950,7 +1953,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     const ctx = overlayCtx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
-    if (!state) return;
+    if (!state || ui?.isMenuBackdrop) return;
 
     // Map logical 360x640 directly onto the exact 3D arenaViewport!
     ctx.setTransform(view.destW / ARENA.width, 0, 0, view.destH / ARENA.height, view.offsetX, view.offsetY);
@@ -2081,7 +2084,9 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     drawBossCornerBrackets(ctx, bossThreatAt, now, reduced);
     drawBossIntroOverlay(ctx, bossIntro, now, reduced, lang, palette);
     drawKillStreakHud(ctx, state, comboPop, reduced, lang);
-    drawBannerHud(ctx, activeBanner, now, reduced, lang);
+    if (state.phase !== 'draft') {
+      drawBannerHud(ctx, activeBanner, now, reduced, lang);
+    }
     drawBottomWallHpBar(ctx, state, visualTime, fenceFlash, aegisFlash, wallGhostRatio, reduced, lang, palette);
 
     ctx.restore();
@@ -2472,13 +2477,41 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       texSize: dynQ.texSize,
     });
 
-    // 3e. Elevated Rampart Turrets & Foreground Hero overlapping parapet with true 3D depth!
+    // 3e. Elevated Rampart Turrets & Foreground Rotary Gatling Turret overlapping parapet with true 3D depth!
+    const liveGunStats = state?.gun ? (() => { try { return getGunStats(state); } catch { return null; } })() : null;
+    const gatlingVis = computeGatlingVisualParams({
+      volleyCount: liveGunStats?.volleyCount,
+      burstCount: liveGunStats?.burstCount,
+      fireInterval: liveGunStats?.fireInterval,
+      overdriveActive,
+      gun: state?.gun,
+      upgrades: state?.upgrades,
+      metaStats: state?.metaStats,
+    });
+    const isReloading = Boolean(state?.gun?.reloadTimer > 0);
+    const isFiringGatling = !ui.isMenuBackdrop && (
+      heroMuzzleStr > 0.05
+      || (state?.gun?.burstQueue || 0) > 0
+      || (recentlyShot && !isReloading)
+    );
+    if (reduced) {
+      gatlingSpinVel = 0;
+    } else {
+      const idleSpin = ui.isMenuBackdrop ? 1.2 : (isReloading ? 0.45 : 1.0);
+      const goalSpin = isFiringGatling ? gatlingVis.targetSpinRate : idleSpin;
+      const rate = isFiringGatling ? 12.0 : 2.8;
+      gatlingSpinVel += (goalSpin - gatlingSpinVel) * clamp(frameDt * rate, 0, 1);
+      gatlingBarrelAngle = (gatlingBarrelAngle + gatlingSpinVel * (visualDt > 0 ? visualDt : frameDt)) % (Math.PI * 2);
+    }
     const defRes = actors3d.renderDefenders(cam, state, visualTime, lights, {
       lighting,
       hasBoss: bossActive,
       aimAngle: heroAimAngle,
       recoil: heroRecoil,
       muzzleStr: heroMuzzleStr,
+      volleyCount: gatlingVis.volleyCount,
+      barrelAngle: gatlingBarrelAngle,
+      spinSpeed: gatlingSpinVel,
       getUnitFlash: (uid) => unitFlashOf(uid, now, flashSpan),
     });
     draws += defRes.draws;

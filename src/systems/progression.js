@@ -25,6 +25,9 @@ import {
   GEAR_SUB_AFFIXES,
   GEAR_SUB_AFFIX_MAP,
   GEM_AFFIXES,
+  GEM_BUCKET_INFO,
+  GEM_BUCKET_ORDER,
+  GEM_PAGE_COUNT,
   GEM_SOCKETS_PER_SLOT,
   MAX_SWEEPS_PER_DAY,
   NEXT_RARITY,
@@ -38,20 +41,25 @@ import {
   SUPPLY_CRATES,
   SYNTHESIS_COUNT,
   WALL_SKILLS,
+  createDefaultGemPages,
+  createEmptyGemPageSockets,
   getBastionStats,
   getBastionUpgradeCost,
   getCommanderBaseStats,
   getCommanderExpNeeded,
   getEligibleGemAffixes,
+  getEligibleGemAffixesByBucket,
   getGearBaseStats,
   getGearForgeCost,
   getGearSalvageYield,
   getGemAffixCapMult,
   getGemAffixValue,
+  getGemBucketForAffix,
   getGemWashCost,
   getSkillMaxMetaLevel,
   getSkillUpgradeCost,
   getSlotReinforceAtk,
+  getSlotReinforceBonus,
   getSlotReinforceCost,
   getSlotReinforceHp,
   getStageDropRarityWeights,
@@ -212,12 +220,17 @@ function ensureProfileMeta(profile) {
   }
 
   if (!isPlainObject(profile.gems)) {
-    profile.gems = { sockets: {}, bag: [], nextGemId: 1 };
+    profile.gems = { sockets: {}, pages: createDefaultGemPages(), activePageIndex: 0, bag: [], nextGemId: 1 };
   }
   if (!isPlainObject(profile.gems.sockets)) profile.gems.sockets = {};
   if (!Array.isArray(profile.gems.bag)) profile.gems.bag = [];
   if (!Number.isInteger(profile.gems.nextGemId) || profile.gems.nextGemId < 1) {
     profile.gems.nextGemId = profile.gems.bag.length + 1;
+  }
+  for (const gem of profile.gems.bag) {
+    if (isPlainObject(gem) && typeof gem.affixId === 'string') {
+      gem.bucket = getGemBucketForAffix(gem.affixId);
+    }
   }
   for (const slot of GEAR_SLOTS) {
     if (!Array.isArray(profile.gems.sockets[slot]) || profile.gems.sockets[slot].length !== GEM_SOCKETS_PER_SLOT) {
@@ -225,6 +238,48 @@ function ensureProfileMeta(profile) {
       profile.gems.sockets[slot] = Array.from({ length: GEM_SOCKETS_PER_SLOT }, (_, i) => existing[i] ?? null);
     }
   }
+  const hadPages = Array.isArray(profile.gems.pages) && profile.gems.pages.length > 0;
+  if (!hadPages) {
+    profile.gems.pages = createDefaultGemPages();
+    // Seamlessly migrate any legacy slot-bound socketed gems into Page 1's LoL buckets!
+    const bagById = new Map(profile.gems.bag.filter((g) => isPlainObject(g) && g.id).map((g) => [g.id, g]));
+    const migrated = new Set();
+    for (const slot of GEAR_SLOTS) {
+      for (const gid of profile.gems.sockets[slot]) {
+        if (typeof gid !== 'string' || migrated.has(gid)) continue;
+        const g = bagById.get(gid);
+        if (!g) continue;
+        const b = getGemBucketForAffix(g.affixId);
+        const arr = profile.gems.pages[0].sockets[b];
+        const emptyIdx = arr.indexOf(null);
+        if (emptyIdx !== -1) {
+          arr[emptyIdx] = gid;
+          migrated.add(gid);
+        }
+      }
+    }
+  }
+  while (profile.gems.pages.length < GEM_PAGE_COUNT) {
+    const idx = profile.gems.pages.length;
+    profile.gems.pages.push({ id: `page_${idx + 1}`, name: '', sockets: createEmptyGemPageSockets() });
+  }
+  for (let p = 0; p < profile.gems.pages.length; p += 1) {
+    const pg = profile.gems.pages[p];
+    if (!isPlainObject(pg)) {
+      profile.gems.pages[p] = { id: `page_${p + 1}`, name: '', sockets: createEmptyGemPageSockets() };
+      continue;
+    }
+    if (typeof pg.id !== 'string' || !pg.id) pg.id = `page_${p + 1}`;
+    if (typeof pg.name !== 'string') pg.name = '';
+    if (!isPlainObject(pg.sockets)) pg.sockets = createEmptyGemPageSockets();
+    for (const b of GEM_BUCKET_ORDER) {
+      const cap = GEM_BUCKET_INFO[b].cap;
+      const prev = Array.isArray(pg.sockets[b]) ? pg.sockets[b] : [];
+      pg.sockets[b] = Array.from({ length: cap }, (_, i) => (typeof prev[i] === 'string' ? prev[i] : null));
+    }
+  }
+  const activePg = Number.isInteger(profile.gems.activePageIndex) ? profile.gems.activePageIndex : 0;
+  profile.gems.activePageIndex = clamp(activePg, 0, profile.gems.pages.length - 1);
 
   if (!isPlainObject(profile.skills)) profile.skills = {};
   for (const id of SKILL_IDS) {
@@ -474,14 +529,20 @@ export function reinforceGearSlot(profile, slot) {
   if ((profile.currencies.blueprints || 0) < cost.blueprints) return fail('insufficientBlueprints');
   spendCurrency(profile, 'coins', cost.coins);
   spendCurrency(profile, 'blueprints', cost.blueprints);
-  profile.gear.slotLevels[slot] = currentLv + 1;
+  const prevBonus = getSlotReinforceBonus(slot, currentLv);
+  const nextLv = currentLv + 1;
+  profile.gear.slotLevels[slot] = nextLv;
+  const nextBonus = getSlotReinforceBonus(slot, nextLv);
   return {
     ok: true,
     slot,
-    level: currentLv + 1,
+    level: nextLv,
     cost,
-    atkGain: getSlotReinforceAtk(currentLv + 1) - getSlotReinforceAtk(currentLv),
-    hpGain: getSlotReinforceHp(slot, currentLv + 1) - getSlotReinforceHp(slot, currentLv),
+    atkGain: nextBonus.atk - prevBonus.atk,
+    hpGain: nextBonus.hp - prevBonus.hp,
+    specialty: nextBonus.specialty,
+    specialtyGain: round4((nextBonus.specialtyValue || 0) - (prevBonus.specialtyValue || 0)),
+    bonus: nextBonus,
   };
 }
 
@@ -616,9 +677,73 @@ export function forgeGearSlot(profile, slot, options = {}) {
 }
 
 // =============================================================================
-// 3. 30-Socket Gem System (Equip, Unequip, Lock, 5-to-1 Synth, Wash, Crates)
+// 3. Standalone S3/S4 LoL-Style 30-Socket Gem Page System
+//    9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences x 3 Preset Pages
+//    (Plus backward-compatible legacy gear-slot API syncing into active page)
 // =============================================================================
-export function findGemSocket(profile, gemId) {
+function isGemBucket(value) {
+  return typeof value === 'string' && GEM_BUCKET_ORDER.includes(value);
+}
+
+export function getActiveGemPage(profile) {
+  if (!isPlainObject(profile?.gems)) return null;
+  const pages = Array.isArray(profile.gems.pages) ? profile.gems.pages : [];
+  if (!pages.length) return null;
+  const idx = clamp(Math.floor(Number(profile.gems.activePageIndex) || 0), 0, pages.length - 1);
+  return pages[idx] || null;
+}
+
+function getGemPageAt(profile, pageIdx) {
+  const pages = Array.isArray(profile?.gems?.pages) ? profile.gems.pages : [];
+  if (!pages.length) return { pageIndex: 0, page: null };
+  const rawIdx = Number.isInteger(pageIdx) ? pageIdx : (Number(profile?.gems?.activePageIndex) || 0);
+  const idx = clamp(Math.floor(rawIdx), 0, pages.length - 1);
+  return { pageIndex: idx, page: pages[idx] || null };
+}
+
+export function isGemEquippedAnyPage(profile, gemId) {
+  if (!isPlainObject(profile?.gems) || typeof gemId !== 'string') return false;
+  if (Array.isArray(profile.gems.pages)) {
+    for (const pg of profile.gems.pages) {
+      if (!isPlainObject(pg?.sockets)) continue;
+      for (const b of GEM_BUCKET_ORDER) {
+        const arr = pg.sockets[b];
+        if (Array.isArray(arr) && arr.includes(gemId)) return true;
+      }
+    }
+  }
+  if (isPlainObject(profile.gems.sockets)) {
+    for (const slot of GEAR_SLOTS) {
+      const arr = profile.gems.sockets[slot];
+      if (Array.isArray(arr) && arr.includes(gemId)) return true;
+    }
+  }
+  return false;
+}
+
+export function findGemSocket(profile, gemId, pageIdx) {
+  if (!isPlainObject(profile?.gems) || typeof gemId !== 'string') return null;
+  const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+  if (page && isPlainObject(page.sockets)) {
+    for (const bucket of GEM_BUCKET_ORDER) {
+      const arr = page.sockets[bucket];
+      if (!Array.isArray(arr)) continue;
+      const idx = arr.indexOf(gemId);
+      if (idx !== -1) return { pageIndex, bucket, socketIdx: idx };
+    }
+  }
+  if (isPlainObject(profile.gems.sockets)) {
+    for (const slot of GEAR_SLOTS) {
+      const arr = profile.gems.sockets[slot];
+      if (!Array.isArray(arr)) continue;
+      const idx = arr.indexOf(gemId);
+      if (idx !== -1) return { slot, socketIdx: idx };
+    }
+  }
+  return null;
+}
+
+function findLegacyGemSocket(profile, gemId) {
   if (!isPlainObject(profile?.gems?.sockets) || typeof gemId !== 'string') return null;
   for (const slot of GEAR_SLOTS) {
     const arr = profile.gems.sockets[slot];
@@ -629,31 +754,65 @@ export function findGemSocket(profile, gemId) {
   return null;
 }
 
-export function createGemItem(profile, { slot, rarity = 'common', affixId, rng } = {}) {
+function removeGemFromPage(page, gemId) {
+  if (!page || !isPlainObject(page.sockets) || typeof gemId !== 'string') return null;
+  for (const bucket of GEM_BUCKET_ORDER) {
+    const arr = page.sockets[bucket];
+    if (!Array.isArray(arr)) continue;
+    const idx = arr.indexOf(gemId);
+    if (idx !== -1) {
+      arr[idx] = null;
+      return { bucket, socketIdx: idx };
+    }
+  }
+  return null;
+}
+
+export function createGemItem(profile, { bucket, slot, rarity = 'common', affixId, rng } = {}) {
   if (!isPlainObject(profile)) return null;
   ensureProfileMeta(profile);
   const nextRng = makeRng(profile, rng);
-  const chosenSlot = GEAR_SLOTS.includes(slot)
-    ? slot
-    : GEAR_SLOTS[Math.floor(nextRng() * GEAR_SLOTS.length)];
   const chosenRarity = RARITY_INFO[rarity] ? rarity : 'common';
+  const requestedBucket = isGemBucket(bucket) ? bucket : null;
+  const requestedSlot = GEAR_SLOTS.includes(slot) ? slot : null;
 
   let chosenAffixId = null;
   if (affixId && GEM_AFFIXES[affixId]) {
     const spec = GEM_AFFIXES[affixId];
     const val = getGemAffixValue(affixId, chosenRarity);
-    if (spec.eligibleSlots.includes(chosenSlot) && val !== null) {
+    const slotOk = !requestedSlot || spec.eligibleSlots.includes(requestedSlot);
+    const bucketOk = !requestedBucket || getGemBucketForAffix(affixId) === requestedBucket;
+    if (val !== null && slotOk && bucketOk) {
       chosenAffixId = affixId;
     }
   }
+
+  if (!chosenAffixId && requestedBucket) {
+    let pool = getEligibleGemAffixesByBucket(requestedBucket, chosenRarity);
+    if (requestedSlot) {
+      const slotPool = pool.filter((a) => a.eligibleSlots.includes(requestedSlot));
+      if (slotPool.length > 0) pool = slotPool;
+    }
+    const picked = weightedPick(pool, (a) => a.weight ?? 1, nextRng);
+    chosenAffixId = picked ? picked.id : null;
+  }
+
   if (!chosenAffixId) {
-    const pool = getEligibleGemAffixes(chosenSlot, chosenRarity);
+    const fallbackSlot = requestedSlot || GEAR_SLOTS[Math.floor(nextRng() * GEAR_SLOTS.length)];
+    const pool = getEligibleGemAffixes(fallbackSlot, chosenRarity);
     const picked = weightedPick(pool, (a) => a.weight ?? 1, nextRng);
     chosenAffixId = picked ? picked.id : 'flat_atk';
   }
+
+  const spec = GEM_AFFIXES[chosenAffixId] || GEM_AFFIXES.flat_atk;
+  const chosenBucket = getGemBucketForAffix(chosenAffixId);
+  const chosenSlot = (requestedSlot && spec.eligibleSlots.includes(requestedSlot))
+    ? requestedSlot
+    : (spec.eligibleSlots[0] || 'helmet');
   const value = getGemAffixValue(chosenAffixId, chosenRarity);
   const gem = {
     id: `gem_${profile.gems.nextGemId++}`,
+    bucket: chosenBucket,
     slot: chosenSlot,
     rarity: chosenRarity,
     affixId: chosenAffixId,
@@ -670,13 +829,42 @@ export function createGemItem(profile, { slot, rarity = 'common', affixId, rng }
   return gem;
 }
 
-export function equipGem(profile, slot, socketIdx, gemId) {
+export function equipGem(profile, target, socketIdx, gemId, pageIdx) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
+  ensureProfileMeta(profile);
+
+  // Mode A: Standalone S3/S4 LoL Gem Page socketing (mark / seal / glyph / quint)
+  if (isGemBucket(target)) {
+    const cap = GEM_BUCKET_INFO[target].cap;
+    if (!Number.isInteger(socketIdx) || socketIdx < 0 || socketIdx >= cap) {
+      return fail('invalidSocket');
+    }
+    const gem = profile.gems.bag.find((g) => g && g.id === gemId);
+    if (!gem) return fail('gemNotFound');
+    const gemBucket = getGemBucketForAffix(gem.affixId);
+    if (gemBucket !== target) return fail('bucketMismatch');
+
+    const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+    const sockets = page.sockets[target];
+    if (sockets[socketIdx] === gemId) {
+      return { ok: true, pageIndex, bucket: target, socketIdx, gemId, replacedGemId: null, alreadyEquipped: true };
+    }
+
+    // Move gem if it was already socketed elsewhere on this same page
+    const prevIdx = sockets.indexOf(gemId);
+    if (prevIdx !== -1) sockets[prevIdx] = null;
+
+    const replacedGemId = sockets[socketIdx] ?? null;
+    sockets[socketIdx] = gemId;
+    return { ok: true, pageIndex, bucket: target, socketIdx, gemId, replacedGemId };
+  }
+
+  // Mode B: Backward-compatible legacy gear-slot socketing (also syncs into active Gem Page)
+  const slot = target;
   if (!GEAR_SLOTS.includes(slot)) return fail('invalidSlot');
   if (!Number.isInteger(socketIdx) || socketIdx < 0 || socketIdx >= GEM_SOCKETS_PER_SLOT) {
     return fail('invalidSocket');
   }
-  ensureProfileMeta(profile);
   const gem = profile.gems.bag.find((g) => g && g.id === gemId);
   if (!gem) return fail('gemNotFound');
   if (gem.slot !== slot) return fail('slotMismatch');
@@ -686,7 +874,7 @@ export function equipGem(profile, slot, socketIdx, gemId) {
     return { ok: true, slot, socketIdx, gemId, replacedGemId: null, alreadyEquipped: true };
   }
 
-  // Anti-duplicate affix rule: same affixId CANNOT be socketed twice on the same gear slot.
+  // Anti-duplicate affix rule for legacy gear-slot calls
   const gemById = new Map(profile.gems.bag.map((g) => [g.id, g]));
   for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
     if (i === socketIdx) continue;
@@ -698,33 +886,176 @@ export function equipGem(profile, slot, socketIdx, gemId) {
     }
   }
 
-  // If this gem is already in another socket of this slot, clear its prior socket.
-  const prevLoc = findGemSocket(profile, gemId);
-  if (prevLoc) {
-    profile.gems.sockets[prevLoc.slot][prevLoc.socketIdx] = null;
+  const prevLegacy = findLegacyGemSocket(profile, gemId);
+  if (prevLegacy) {
+    profile.gems.sockets[prevLegacy.slot][prevLegacy.socketIdx] = null;
   }
 
   const replacedGemId = sockets[socketIdx] ?? null;
   sockets[socketIdx] = gemId;
+
+  // Keep active Gem Page synced so computeMetaStats reflects legacy calls transparently
+  const activePage = getActiveGemPage(profile);
+  if (activePage) {
+    if (replacedGemId) removeGemFromPage(activePage, replacedGemId);
+    const b = getGemBucketForAffix(gem.affixId);
+    const pageArr = activePage.sockets[b];
+    if (Array.isArray(pageArr) && !pageArr.includes(gemId)) {
+      const emptyIdx = pageArr.indexOf(null);
+      if (emptyIdx !== -1) pageArr[emptyIdx] = gemId;
+    }
+  }
+
   return { ok: true, slot, socketIdx, gemId, replacedGemId };
 }
 
-export function unequipGem(profile, slotOrGemId, socketIdx) {
+export function unequipGem(profile, targetOrGemId, socketIdx, pageIdx) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
   ensureProfileMeta(profile);
-  if (GEAR_SLOTS.includes(slotOrGemId) && Number.isInteger(socketIdx)) {
+
+  // Mode A: Standalone Gem Page bucket + socketIdx
+  if (isGemBucket(targetOrGemId) && Number.isInteger(socketIdx)) {
+    const cap = GEM_BUCKET_INFO[targetOrGemId].cap;
+    if (socketIdx < 0 || socketIdx >= cap) return fail('invalidSocket');
+    const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+    const removedGemId = page.sockets[targetOrGemId][socketIdx] ?? null;
+    page.sockets[targetOrGemId][socketIdx] = null;
+    if (removedGemId && pageIndex === profile.gems.activePageIndex) {
+      const leg = findLegacyGemSocket(profile, removedGemId);
+      if (leg) profile.gems.sockets[leg.slot][leg.socketIdx] = null;
+    }
+    return { ok: true, pageIndex, bucket: targetOrGemId, socketIdx, removedGemId };
+  }
+
+  // Mode B: Legacy gear slot + socketIdx
+  if (GEAR_SLOTS.includes(targetOrGemId) && Number.isInteger(socketIdx)) {
     if (socketIdx < 0 || socketIdx >= GEM_SOCKETS_PER_SLOT) return fail('invalidSocket');
-    const removedGemId = profile.gems.sockets[slotOrGemId][socketIdx] ?? null;
-    profile.gems.sockets[slotOrGemId][socketIdx] = null;
-    return { ok: true, slot: slotOrGemId, socketIdx, removedGemId };
+    const removedGemId = profile.gems.sockets[targetOrGemId][socketIdx] ?? null;
+    profile.gems.sockets[targetOrGemId][socketIdx] = null;
+    if (removedGemId) {
+      removeGemFromPage(getActiveGemPage(profile), removedGemId);
+    }
+    return { ok: true, slot: targetOrGemId, socketIdx, removedGemId };
   }
-  if (typeof slotOrGemId === 'string' && socketIdx === undefined) {
-    const loc = findGemSocket(profile, slotOrGemId);
-    if (!loc) return { ok: true, slot: null, socketIdx: -1, removedGemId: null };
-    profile.gems.sockets[loc.slot][loc.socketIdx] = null;
-    return { ok: true, slot: loc.slot, socketIdx: loc.socketIdx, removedGemId: slotOrGemId };
+
+  // Mode C: By gemId directly (clears from active/specified page + legacy slot)
+  if (typeof targetOrGemId === 'string' && socketIdx === undefined) {
+    const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+    const removedFromPage = removeGemFromPage(page, targetOrGemId);
+    const leg = findLegacyGemSocket(profile, targetOrGemId);
+    if (leg) profile.gems.sockets[leg.slot][leg.socketIdx] = null;
+    if (removedFromPage) {
+      return {
+        ok: true,
+        pageIndex,
+        bucket: removedFromPage.bucket,
+        socketIdx: removedFromPage.socketIdx,
+        removedGemId: targetOrGemId,
+      };
+    }
+    if (leg) {
+      return { ok: true, slot: leg.slot, socketIdx: leg.socketIdx, removedGemId: targetOrGemId };
+    }
+    return { ok: true, bucket: null, slot: null, socketIdx: -1, removedGemId: null };
   }
+
   return fail('invalidSocket');
+}
+
+export function setActiveGemPage(profile, pageIndex) {
+  if (!isPlainObject(profile)) return fail('invalidProfile');
+  ensureProfileMeta(profile);
+  const idx = Math.floor(Number(pageIndex));
+  if (!Number.isInteger(idx) || idx < 0 || idx >= profile.gems.pages.length) {
+    return fail('invalidPage');
+  }
+  profile.gems.activePageIndex = idx;
+  return { ok: true, pageIndex: idx, page: profile.gems.pages[idx] };
+}
+
+export function clearGemPage(profile, pageIdx) {
+  if (!isPlainObject(profile)) return fail('invalidProfile');
+  ensureProfileMeta(profile);
+  const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+  if (!page) return fail('invalidPage');
+  let cleared = 0;
+  for (const bucket of GEM_BUCKET_ORDER) {
+    const arr = page.sockets[bucket];
+    for (let i = 0; i < arr.length; i += 1) {
+      if (arr[i] !== null) {
+        if (pageIndex === profile.gems.activePageIndex) {
+          const leg = findLegacyGemSocket(profile, arr[i]);
+          if (leg) profile.gems.sockets[leg.slot][leg.socketIdx] = null;
+        }
+        arr[i] = null;
+        cleared += 1;
+      }
+    }
+  }
+  return { ok: true, pageIndex, cleared };
+}
+
+export function autoFillGemPage(profile, pageIdx) {
+  if (!isPlainObject(profile)) return fail('invalidProfile');
+  ensureProfileMeta(profile);
+  const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+  if (!page) return fail('invalidPage');
+
+  const gemById = new Map(profile.gems.bag.filter((g) => isPlainObject(g) && g.id).map((g) => [g.id, g]));
+  let gemsChanged = 0;
+
+  for (const bucket of GEM_BUCKET_ORDER) {
+    const cap = GEM_BUCKET_INFO[bucket].cap;
+    const arr = page.sockets[bucket];
+    const lockedIds = new Set();
+    const lockedSlots = new Set();
+
+    // Preserve any valid locked gems already sitting in sockets on this page
+    for (let i = 0; i < cap; i += 1) {
+      const gid = arr[i];
+      const g = typeof gid === 'string' ? gemById.get(gid) : null;
+      if (g && getGemBucketForAffix(g.affixId) === bucket && g.locked === true) {
+        lockedIds.add(g.id);
+        lockedSlots.add(i);
+      }
+    }
+
+    const candidates = profile.gems.bag
+      .filter((g) => isPlainObject(g)
+        && getGemBucketForAffix(g.affixId) === bucket
+        && !lockedIds.has(g.id)
+        && getGemAffixValue(g.affixId, g.rarity) !== null)
+      .sort((a, b) => gemAutoScore(b) - gemAutoScore(a) || String(a.id).localeCompare(String(b.id)));
+
+    const openIndices = [];
+    for (let i = 0; i < cap; i += 1) {
+      if (!lockedSlots.has(i)) openIndices.push(i);
+    }
+
+    const desiredIds = candidates.slice(0, openIndices.length).map((g) => g.id);
+    const currentOpenIds = openIndices.map((i) => arr[i]).filter((id) => typeof id === 'string' && gemById.has(id));
+    const currentSet = new Set(currentOpenIds);
+    const desiredSet = new Set(desiredIds);
+    const alreadySameSet = currentOpenIds.length === desiredIds.length
+      && desiredIds.every((id) => currentSet.has(id));
+    if (alreadySameSet) continue;
+
+    // Keep gems that stay in desiredSet in place, then fill remaining slots with upgrades
+    const toPlace = desiredIds.filter((id) => !currentSet.has(id));
+    let nextPlace = 0;
+    for (const idx of openIndices) {
+      const curId = arr[idx];
+      if (typeof curId === 'string' && desiredSet.has(curId)) continue;
+      const replacement = nextPlace < toPlace.length ? toPlace[nextPlace++] : null;
+      if (arr[idx] !== replacement) {
+        arr[idx] = replacement;
+        gemsChanged += 1;
+      }
+    }
+  }
+
+  if (gemsChanged === 0) return fail('already_optimal');
+  return { ok: true, pageIndex, gemsChanged };
 }
 
 export function toggleGemLock(profile, gemId) {
@@ -736,8 +1067,9 @@ export function toggleGemLock(profile, gemId) {
   return { ok: true, gemId: gem.id, locked: gem.locked };
 }
 
-export function synthesizeGems(profile, { slot, rarity, all = false, rng } = {}) {
+export function synthesizeGems(profile, { bucket, slot, rarity, all = false, rng } = {}) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
+  if (bucket !== undefined && !isGemBucket(bucket)) return fail('invalidBucket');
   if (slot !== undefined && !GEAR_SLOTS.includes(slot)) return fail('invalidSlot');
   if (rarity !== undefined && !RARITY_INFO[rarity]) return fail('invalidRarity');
   if (rarity === 'supreme') return fail('maxRarity');
@@ -745,31 +1077,38 @@ export function synthesizeGems(profile, { slot, rarity, all = false, rng } = {})
 
   const nextRng = makeRng(profile, rng);
   const equippedIds = new Set();
+  for (const pg of profile.gems.pages) {
+    for (const b of GEM_BUCKET_ORDER) {
+      for (const id of pg.sockets[b]) {
+        if (id) equippedIds.add(id);
+      }
+    }
+  }
   for (const s of GEAR_SLOTS) {
     for (const id of profile.gems.sockets[s]) {
       if (id) equippedIds.add(id);
     }
   }
 
-  const slotsToCheck = slot ? [slot] : GEAR_SLOTS;
   const raritiesToCheck = rarity ? [rarity] : RARITIES.slice(0, RARITIES.length - 1);
   const consumed = [];
   const created = [];
 
-  for (const r of raritiesToCheck) {
-    const nextRarity = NEXT_RARITY[r];
-    if (!nextRarity) continue;
-    for (const s of slotsToCheck) {
+  if (slot !== undefined && bucket === undefined) {
+    // Explicit legacy gear-slot grouping
+    for (const r of raritiesToCheck) {
+      const nextRarity = NEXT_RARITY[r];
+      if (!nextRarity) continue;
       while (true) {
         const eligible = profile.gems.bag.filter(
-          (g) => g && g.slot === s && g.rarity === r && !g.locked && !equippedIds.has(g.id)
+          (g) => g && g.slot === slot && g.rarity === r && !g.locked && !equippedIds.has(g.id)
         );
-        if (eligible.length < 5) break;
-        const batch = eligible.slice(0, 5);
+        if (eligible.length < SYNTHESIS_COUNT) break;
+        const batch = eligible.slice(0, SYNTHESIS_COUNT);
         const batchIds = new Set(batch.map((g) => g.id));
         profile.gems.bag = profile.gems.bag.filter((g) => !batchIds.has(g.id));
         for (const g of batch) consumed.push(g.id);
-        const fresh = createGemItem(profile, { slot: s, rarity: nextRarity, rng: nextRng });
+        const fresh = createGemItem(profile, { slot, rarity: nextRarity, rng: nextRng });
         if (fresh) created.push(fresh);
         if (!all) {
           return {
@@ -779,6 +1118,46 @@ export function synthesizeGems(profile, { slot, rarity, all = false, rng } = {})
             consumed,
             created,
           };
+        }
+      }
+    }
+  } else {
+    // Primary S3/S4 LoL category (bucket) grouping: 5 Marks -> 1 higher-rarity Mark, etc.
+    const bucketsToCheck = bucket ? [bucket] : GEM_BUCKET_ORDER;
+    for (const r of raritiesToCheck) {
+      const nextRarity = NEXT_RARITY[r];
+      if (!nextRarity) continue;
+      for (const b of bucketsToCheck) {
+        while (true) {
+          const eligible = profile.gems.bag.filter(
+            (g) => g
+              && getGemBucketForAffix(g.affixId) === b
+              && g.rarity === r
+              && !g.locked
+              && !equippedIds.has(g.id)
+          );
+          if (eligible.length < SYNTHESIS_COUNT) break;
+          const batch = eligible.slice(0, SYNTHESIS_COUNT);
+          const batchIds = new Set(batch.map((g) => g.id));
+          const commonSlot = batch.every((g) => g.slot === batch[0].slot) ? batch[0].slot : undefined;
+          profile.gems.bag = profile.gems.bag.filter((g) => !batchIds.has(g.id));
+          for (const g of batch) consumed.push(g.id);
+          const fresh = createGemItem(profile, {
+            bucket: b,
+            slot: commonSlot,
+            rarity: nextRarity,
+            rng: nextRng,
+          });
+          if (fresh) created.push(fresh);
+          if (!all) {
+            return {
+              ok: true,
+              count: created.length,
+              consumedCount: consumed.length,
+              consumed,
+              created,
+            };
+          }
         }
       }
     }
@@ -795,7 +1174,7 @@ export function synthesizeGems(profile, { slot, rarity, all = false, rng } = {})
 }
 
 export function autoSynthesizeAllGems(profile, options = {}) {
-  return synthesizeGems(profile, { all: true, rng: options.rng });
+  return synthesizeGems(profile, { all: true, bucket: options.bucket, rng: options.rng });
 }
 
 export function washGem(profile, gemId, options = {}) {
@@ -809,17 +1188,25 @@ export function washGem(profile, gemId, options = {}) {
   if ((profile.currencies.washSolvent || 0) < cost) return fail('insufficientWashSolvent');
 
   const blockedAffixes = new Set([gem.affixId]);
-  const loc = findGemSocket(profile, gem.id);
-  if (loc) {
+  const legLoc = findLegacyGemSocket(profile, gem.id);
+  if (legLoc) {
     const byId = new Map(profile.gems.bag.map((g) => [g.id, g]));
     for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
-      if (i === loc.socketIdx) continue;
-      const other = byId.get(profile.gems.sockets[loc.slot][i]);
+      if (i === legLoc.socketIdx) continue;
+      const other = byId.get(profile.gems.sockets[legLoc.slot][i]);
       if (other) blockedAffixes.add(other.affixId);
     }
   }
 
-  const pool = getEligibleGemAffixes(gem.slot, gem.rarity).filter((a) => !blockedAffixes.has(a.id));
+  const bucket = getGemBucketForAffix(gem.affixId);
+  let pool = getEligibleGemAffixesByBucket(bucket, gem.rarity).filter((a) => !blockedAffixes.has(a.id));
+  if (legLoc) {
+    const slotCompatible = pool.filter((a) => a.eligibleSlots.includes(legLoc.slot));
+    if (slotCompatible.length > 0) pool = slotCompatible;
+  }
+  if (!pool.length) {
+    pool = getEligibleGemAffixes(gem.slot, gem.rarity).filter((a) => !blockedAffixes.has(a.id));
+  }
   if (!pool.length) return fail('noAlternativeAffix');
 
   spendCurrency(profile, 'washSolvent', cost);
@@ -843,6 +1230,10 @@ export function washGem(profile, gemId, options = {}) {
   }
   delete gem.pendingWash;
   gem.affixId = picked.id;
+  gem.bucket = getGemBucketForAffix(picked.id);
+  if (!picked.eligibleSlots.includes(gem.slot)) {
+    gem.slot = picked.eligibleSlots[0] || gem.slot;
+  }
   gem.value = candidateValue;
   return {
     ok: true,
@@ -865,6 +1256,11 @@ export function resolveGemWash(profile, gemId, accept = true) {
   delete gem.pendingWash;
   if (accept && GEM_AFFIXES[nextAffixId]) {
     gem.affixId = nextAffixId;
+    gem.bucket = getGemBucketForAffix(nextAffixId);
+    const nextSpec = GEM_AFFIXES[nextAffixId];
+    if (!nextSpec.eligibleSlots.includes(gem.slot)) {
+      gem.slot = nextSpec.eligibleSlots[0] || gem.slot;
+    }
     gem.value = getGemAffixValue(nextAffixId, gem.rarity);
   }
   return {
@@ -1077,8 +1473,8 @@ export function computeMetaStats(profile) {
 
   let baseAtk = cmdBase.baseAtk;
   let wallMaxHp = cmdBase.baseWallHp + bastionStats.wallHpBonus;
-  const wallFlatDr = bastionStats.flatDr;
-  const wallPctDr = bastionStats.pctDr;
+  let wallFlatDr = bastionStats.flatDr;
+  let wallPctDr = bastionStats.pctDr;
   const wallSkills = [...bastionStats.unlockedSkills];
 
   let critChance = 0.05;
@@ -1087,6 +1483,7 @@ export function computeMetaStats(profile) {
   let gunVolleyBonus = 0;
   let gunPierceBonus = 0;
   let allPierceBonus = 0;
+  let gunMagBonus = 0;
   let openingExtraDrafts = 0;
   const startSkills = [];
   let gunDmgPct = 0;
@@ -1122,7 +1519,7 @@ export function computeMetaStats(profile) {
   }
   critDamage += totalSkillUpgrades * 0.02;
 
-  // 2) 6-Slot Gear: Slot Reinforcements + Equipped Gear Base Stats + Sub-Affixes
+  // 2) 6-Part Gatling Assembly: Part Reinforcements (distinct part specialties!) + Equipped Parts + Sub-Affixes
   const rawGear = isPlainObject(profile?.gear) ? profile.gear : {};
   const slotLevels = isPlainObject(rawGear.slotLevels) ? rawGear.slotLevels : {};
   const equippedGear = isPlainObject(rawGear.equipped) ? rawGear.equipped : {};
@@ -1134,8 +1531,16 @@ export function computeMetaStats(profile) {
 
   for (const slot of GEAR_SLOTS) {
     const sLv = clamp(Math.floor(Number(slotLevels[slot]) || 0), 0, GEAR_SLOT_MAX_LEVEL);
-    baseAtk += getSlotReinforceAtk(sLv);
-    wallMaxHp += getSlotReinforceHp(slot, sLv);
+    const rBonus = getSlotReinforceBonus(slot, sLv);
+    baseAtk += rBonus.atk;
+    wallMaxHp += rBonus.hp;
+    critChance += rBonus.critChance;
+    wallFlatDr += rBonus.wallFlatDr;
+    gunDmgPct += rBonus.gunDmgPct;
+    cdr += rBonus.cdr;
+    eliteBossDmgPct += rBonus.eliteBossDmgPct;
+    gunMagBonus += rBonus.gunMagBonus;
+    critDamage += rBonus.critDamage;
 
     const itemId = equippedGear[slot];
     const item = typeof itemId === 'string' ? gearById.get(itemId) : null;
@@ -1165,139 +1570,166 @@ export function computeMetaStats(profile) {
     }
   }
 
-  // 3) 30-Socket Gems (anti-duplicate affix enforced per slot)
+  // 3) Standalone S3/S4 LoL-Style 30-Socket Gem Page (active page: 9 Marks / 9 Seals / 9 Glyphs / 3 Quints)
+  //    Falls back cleanly to legacy profile.gems.sockets only if pages array is absent on a raw object.
   const rawGems = isPlainObject(profile?.gems) ? profile.gems : {};
-  const gemSockets = isPlainObject(rawGems.sockets) ? rawGems.sockets : {};
   const gemBag = Array.isArray(rawGems.bag) ? rawGems.bag : [];
   const gemById = new Map();
   for (const gem of gemBag) {
     if (isPlainObject(gem) && typeof gem.id === 'string') gemById.set(gem.id, gem);
   }
 
+  const activeGemsToApply = [];
   const seenGemIds = new Set();
-  for (const slot of GEAR_SLOTS) {
-    const arr = Array.isArray(gemSockets[slot]) ? gemSockets[slot] : [];
-    const seenAffixInSlot = new Set();
-    for (let i = 0; i < Math.min(arr.length, GEM_SOCKETS_PER_SLOT); i += 1) {
-      const gemId = arr[i];
-      if (typeof gemId !== 'string' || seenGemIds.has(gemId)) continue;
-      const gem = gemById.get(gemId);
-      if (!gem || gem.slot !== slot) continue;
-      const spec = GEM_AFFIXES[gem.affixId];
-      if (!spec || !spec.eligibleSlots.includes(slot)) continue;
-      if (seenAffixInSlot.has(gem.affixId)) continue;
-      const val = getGemAffixValue(gem.affixId, gem.rarity);
-      if (val === null) continue;
-
-      seenGemIds.add(gemId);
-      seenAffixInSlot.add(gem.affixId);
-
-      switch (gem.affixId) {
-        case 'gun_volley':
-          gunVolleyBonus += spec.volleyAdd || 1;
-          gunDmgPct += val;
-          break;
-        case 'gun_pierce':
-          gunPierceBonus += spec.pierceAdd || 1;
-          gunDmgPct += val;
-          break;
-        case 'all_pierce':
-          allPierceBonus += val;
-          break;
-        case 'opening_draft':
-          openingExtraDrafts += val;
-          break;
-        case 'crit_rate':
-          critChance += val;
-          break;
-        case 'crit_dmg':
-          critDamage += val;
-          break;
-        case 'crit_max_hp':
-          critMaxHpPct += val;
-          critMaxHpCapMult = Math.max(critMaxHpCapMult, getGemAffixCapMult(gem.affixId, gem.rarity));
-          break;
-        case 'hit_max_hp':
-          hitMaxHpPct += val;
-          hitMaxHpCapMult = Math.max(hitMaxHpCapMult, getGemAffixCapMult(gem.affixId, gem.rarity));
-          break;
-        case 'instakill':
-          instakillChance += val;
-          instakillCapMult = Math.max(instakillCapMult, getGemAffixCapMult(gem.affixId, gem.rarity));
-          break;
-        case 'teleport':
-          teleportChance += val;
-          break;
-        case 'wall_immunity':
-          wallImmunityHits += val;
-          wallCounterMult = Math.max(wallCounterMult, spec.counterMult || 0.70);
-          break;
-        case 'skill_cdr':
-          cdr += val;
-          break;
-        case 'elite_kill_heal':
-          eliteKillHealPct += val;
-          break;
-        case 'kill_heal':
-          killHealFlat += val;
-          break;
-        case 'wave_heal':
-          waveHealPct += val;
-          break;
-        case 'elite_boss_dmg':
-          eliteBossDmgPct += val;
-          break;
-        case 'early_5_dmg':
-          early5WaveDmgPct += val;
-          break;
-        case 'high_hp_dmg':
-          highHpDmgPct += val;
-          break;
-        case 'per_skill_dmg':
-          perLearnedSkillDmgPct += val;
-          break;
-        case 'debuff_duration':
-          debuffDurationPct += val;
-          break;
-        case 'debuff_dmg':
-          debuffDmgPct += val;
-          break;
-        case 'ignore_resist':
-          ignoreResistChance += val;
-          break;
-        case 'thermo_burn_zone':
-          specialGems.thermoBurnSec += val;
-          break;
-        case 'arc_path_paralyze':
-          specialGems.arcPathParalyzeAtk = Math.max(specialGems.arcPathParalyzeAtk, val);
-          break;
-        case 'wind_pct_burn':
-          specialGems.windPctBurn += val;
-          break;
-        case 'thermo_pct_burn':
-          specialGems.thermoPctBurn += val;
-          break;
-        case 'elec_pct_burn':
-          specialGems.elecPctBurn += val;
-          break;
-        case 'laser_pct_burn':
-          specialGems.laserPctBurn += val;
-          break;
-        case 'freeze_burn_stacks':
-          specialGems.freezeBurnStacks += val;
-          break;
-        case 'flat_atk':
-          baseAtk += val;
-          break;
-        default:
-          if (spec.damageType && Object.hasOwn(elemDmg, spec.damageType)) {
-            elemDmg[spec.damageType] += val;
-          }
-          if (spec.startSkill && !startSkills.includes(spec.startSkill)) {
-            startSkills.push(spec.startSkill);
-          }
-          break;
+  const hasPages = Array.isArray(rawGems.pages) && rawGems.pages.length > 0;
+  if (hasPages) {
+    const pgIdx = clamp(Math.floor(Number(rawGems.activePageIndex) || 0), 0, rawGems.pages.length - 1);
+    const pg = rawGems.pages[pgIdx];
+    const pgSockets = isPlainObject(pg?.sockets) ? pg.sockets : {};
+    for (const bucket of GEM_BUCKET_ORDER) {
+      const cap = GEM_BUCKET_INFO[bucket].cap;
+      const arr = Array.isArray(pgSockets[bucket]) ? pgSockets[bucket] : [];
+      for (let i = 0; i < Math.min(arr.length, cap); i += 1) {
+        const gemId = arr[i];
+        if (typeof gemId !== 'string' || seenGemIds.has(gemId)) continue;
+        const gem = gemById.get(gemId);
+        if (!gem) continue;
+        const spec = GEM_AFFIXES[gem.affixId];
+        if (!spec || getGemBucketForAffix(gem.affixId) !== bucket) continue;
+        const val = getGemAffixValue(gem.affixId, gem.rarity);
+        if (val === null) continue;
+        seenGemIds.add(gemId);
+        activeGemsToApply.push({ gem, spec, val });
       }
+    }
+  } else {
+    const gemSockets = isPlainObject(rawGems.sockets) ? rawGems.sockets : {};
+    for (const slot of GEAR_SLOTS) {
+      const arr = Array.isArray(gemSockets[slot]) ? gemSockets[slot] : [];
+      const seenAffixInSlot = new Set();
+      for (let i = 0; i < Math.min(arr.length, GEM_SOCKETS_PER_SLOT); i += 1) {
+        const gemId = arr[i];
+        if (typeof gemId !== 'string' || seenGemIds.has(gemId)) continue;
+        const gem = gemById.get(gemId);
+        if (!gem || gem.slot !== slot) continue;
+        const spec = GEM_AFFIXES[gem.affixId];
+        if (!spec || !spec.eligibleSlots.includes(slot)) continue;
+        if (seenAffixInSlot.has(gem.affixId)) continue;
+        const val = getGemAffixValue(gem.affixId, gem.rarity);
+        if (val === null) continue;
+        seenGemIds.add(gemId);
+        seenAffixInSlot.add(gem.affixId);
+        activeGemsToApply.push({ gem, spec, val });
+      }
+    }
+  }
+
+  for (const { gem, spec, val } of activeGemsToApply) {
+    switch (gem.affixId) {
+      case 'gun_volley':
+        gunVolleyBonus += spec.volleyAdd || 1;
+        gunDmgPct += val;
+        break;
+      case 'gun_pierce':
+        gunPierceBonus += spec.pierceAdd || 1;
+        gunDmgPct += val;
+        break;
+      case 'all_pierce':
+        allPierceBonus += val;
+        break;
+      case 'opening_draft':
+        openingExtraDrafts += val;
+        break;
+      case 'crit_rate':
+        critChance += val;
+        break;
+      case 'crit_dmg':
+        critDamage += val;
+        break;
+      case 'crit_max_hp':
+        critMaxHpPct += val;
+        critMaxHpCapMult = Math.max(critMaxHpCapMult, getGemAffixCapMult(gem.affixId, gem.rarity));
+        break;
+      case 'hit_max_hp':
+        hitMaxHpPct += val;
+        hitMaxHpCapMult = Math.max(hitMaxHpCapMult, getGemAffixCapMult(gem.affixId, gem.rarity));
+        break;
+      case 'instakill':
+        instakillChance += val;
+        instakillCapMult = Math.max(instakillCapMult, getGemAffixCapMult(gem.affixId, gem.rarity));
+        break;
+      case 'teleport':
+        teleportChance += val;
+        break;
+      case 'wall_immunity':
+        wallImmunityHits += val;
+        wallCounterMult = Math.max(wallCounterMult, spec.counterMult || 0.70);
+        break;
+      case 'skill_cdr':
+        cdr += val;
+        break;
+      case 'elite_kill_heal':
+        eliteKillHealPct += val;
+        break;
+      case 'kill_heal':
+        killHealFlat += val;
+        break;
+      case 'wave_heal':
+        waveHealPct += val;
+        break;
+      case 'elite_boss_dmg':
+        eliteBossDmgPct += val;
+        break;
+      case 'early_5_dmg':
+        early5WaveDmgPct += val;
+        break;
+      case 'high_hp_dmg':
+        highHpDmgPct += val;
+        break;
+      case 'per_skill_dmg':
+        perLearnedSkillDmgPct += val;
+        break;
+      case 'debuff_duration':
+        debuffDurationPct += val;
+        break;
+      case 'debuff_dmg':
+        debuffDmgPct += val;
+        break;
+      case 'ignore_resist':
+        ignoreResistChance += val;
+        break;
+      case 'thermo_burn_zone':
+        specialGems.thermoBurnSec += val;
+        break;
+      case 'arc_path_paralyze':
+        specialGems.arcPathParalyzeAtk = Math.max(specialGems.arcPathParalyzeAtk, val);
+        break;
+      case 'wind_pct_burn':
+        specialGems.windPctBurn += val;
+        break;
+      case 'thermo_pct_burn':
+        specialGems.thermoPctBurn += val;
+        break;
+      case 'elec_pct_burn':
+        specialGems.elecPctBurn += val;
+        break;
+      case 'laser_pct_burn':
+        specialGems.laserPctBurn += val;
+        break;
+      case 'freeze_burn_stacks':
+        specialGems.freezeBurnStacks += val;
+        break;
+      case 'flat_atk':
+        baseAtk += val;
+        break;
+      default:
+        if (spec.damageType && Object.hasOwn(elemDmg, spec.damageType)) {
+          elemDmg[spec.damageType] += val;
+        }
+        if (spec.startSkill && !startSkills.includes(spec.startSkill)) {
+          startSkills.push(spec.startSkill);
+        }
+        break;
     }
   }
 
@@ -1343,10 +1775,11 @@ export function computeMetaStats(profile) {
     critChance: finalCritChance,
     critDamage: finalCritDamage,
     cdr: finalCdr,
-    gunVolleyBonus: Math.floor(gunVolleyBonus),
+    gunVolleyBonus: clamp(Math.floor(gunVolleyBonus), 0, 4),
     gunPierceBonus: Math.floor(gunPierceBonus),
     allPierceBonus: Math.floor(allPierceBonus),
-    openingExtraDrafts: Math.floor(openingExtraDrafts),
+    gunMagBonus: Math.floor(gunMagBonus),
+    openingExtraDrafts: clamp(Math.floor(openingExtraDrafts), 0, 3),
     startSkills,
     elemDmg,
     gunDmgPct: round4(gunDmgPct),
@@ -1377,6 +1810,45 @@ export function computeMetaStats(profile) {
 
   stats.combatPower = computePowerFromStats(stats, totalSkillUpgrades);
   return stats;
+}
+
+export function computeGemPageStats(profile, pageIdx) {
+  const summary = {
+    socketedCount: 0,
+    byBucket: { mark: 0, seal: 0, glyph: 0, quint: 0 },
+    totals: {},
+  };
+  if (!isPlainObject(profile?.gems)) return summary;
+  const { page } = getGemPageAt(profile, pageIdx);
+  if (!page || !isPlainObject(page.sockets)) return summary;
+  const gemBag = Array.isArray(profile.gems.bag) ? profile.gems.bag : [];
+  const gemById = new Map(gemBag.filter((g) => isPlainObject(g) && g.id).map((g) => [g.id, g]));
+  const seen = new Set();
+
+  for (const bucket of GEM_BUCKET_ORDER) {
+    const cap = GEM_BUCKET_INFO[bucket].cap;
+    const arr = Array.isArray(page.sockets[bucket]) ? page.sockets[bucket] : [];
+    for (let i = 0; i < Math.min(arr.length, cap); i += 1) {
+      const gid = arr[i];
+      if (typeof gid !== 'string' || seen.has(gid)) continue;
+      const gem = gemById.get(gid);
+      if (!gem) continue;
+      const spec = GEM_AFFIXES[gem.affixId];
+      if (!spec || getGemBucketForAffix(gem.affixId) !== bucket) continue;
+      const val = getGemAffixValue(gem.affixId, gem.rarity);
+      if (val === null) continue;
+      seen.add(gid);
+      summary.socketedCount += 1;
+      summary.byBucket[bucket] += 1;
+      const cur = summary.totals[gem.affixId] || { affixId: gem.affixId, count: 0, value: 0, extra: 0, unit: spec.unit || '' };
+      cur.count += 1;
+      cur.value = round4(cur.value + val);
+      if (gem.affixId === 'gun_volley') cur.extra += spec.volleyAdd || 1;
+      if (gem.affixId === 'gun_pierce') cur.extra += spec.pierceAdd || 1;
+      summary.totals[gem.affixId] = cur;
+    }
+  }
+  return summary;
 }
 
 function computePowerFromStats(stats, totalSkillUpgrades = 0) {
@@ -2167,6 +2639,7 @@ export function claimStarterPack(profile) {
   }
 
   const gem = createGemItem(profile, {
+    bucket: STARTER_PACK.starterGem.bucket,
     slot: STARTER_PACK.starterGem.slot,
     rarity: STARTER_PACK.starterGem.rarity,
     affixId: STARTER_PACK.starterGem.affixId,
@@ -2176,7 +2649,13 @@ export function claimStarterPack(profile) {
     const slotSockets = profile.gems.sockets[gem.slot];
     const emptyIdx = slotSockets.indexOf(null);
     if (emptyIdx !== -1) {
+      // Equip via legacy slot helper so BOTH legacy sockets AND Page 1 bucket socket stay synced!
       equipGem(profile, gem.slot, emptyIdx, gem.id);
+    } else {
+      const b = getGemBucketForAffix(gem.affixId);
+      const activePage = getActiveGemPage(profile);
+      const bEmpty = activePage?.sockets?.[b]?.indexOf(null) ?? -1;
+      if (bEmpty !== -1) equipGem(profile, b, bEmpty, gem.id);
     }
   }
 
@@ -2209,13 +2688,23 @@ function computeMissionProgress(profile, missionId) {
       return maxLv;
     }
     case 'op_socket_gem': {
-      const sockets = isPlainObject(profile.gems?.sockets) ? profile.gems.sockets : {};
       const seen = new Set();
-      for (const slot of GEAR_SLOTS) {
-        const arr = Array.isArray(sockets[slot]) ? sockets[slot] : [];
-        for (let i = 0; i < Math.min(arr.length, GEM_SOCKETS_PER_SLOT); i += 1) {
-          const id = arr[i];
-          if (typeof id === 'string' && id.length > 0) seen.add(id);
+      const activePage = getActiveGemPage(profile);
+      if (activePage && isPlainObject(activePage.sockets)) {
+        for (const b of GEM_BUCKET_ORDER) {
+          const arr = Array.isArray(activePage.sockets[b]) ? activePage.sockets[b] : [];
+          for (const id of arr) {
+            if (typeof id === 'string' && id.length > 0) seen.add(id);
+          }
+        }
+      } else {
+        const sockets = isPlainObject(profile.gems?.sockets) ? profile.gems.sockets : {};
+        for (const slot of GEAR_SLOTS) {
+          const arr = Array.isArray(sockets[slot]) ? sockets[slot] : [];
+          for (let i = 0; i < Math.min(arr.length, GEM_SOCKETS_PER_SLOT); i += 1) {
+            const id = arr[i];
+            if (typeof id === 'string' && id.length > 0) seen.add(id);
+          }
         }
       }
       return seen.size;
@@ -2346,6 +2835,14 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
     pants: 0,
     boots: 0,
   };
+  const gearSlots = {
+    helmet: 0,
+    armor: 0,
+    bracer: 0,
+    gloves: 0,
+    pants: 0,
+    boots: 0,
+  };
   const slotUpgrades = {
     helmet: 0,
     armor: 0,
@@ -2354,6 +2851,8 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
     pants: 0,
     boots: 0,
   };
+  const gemBuckets = { mark: 0, seal: 0, glyph: 0, quint: 0 };
+
   if (!isPlainObject(profile)) {
     return {
       menu: 0,
@@ -2366,6 +2865,8 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
         sweepsLeft: 0,
       },
       armory: 0,
+      gearOnly: 0,
+      gems: 0,
       armoryGems: 0,
       armoryGear: 0,
       armorySlots: 0,
@@ -2379,7 +2880,9 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
       patrol: 0,
       total: 0,
       slots,
+      gearSlots,
       slotUpgrades,
+      gemBuckets,
     };
   }
 
@@ -2435,7 +2938,7 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
   const crateRadiantKeyPulls = radiantKeyCost > 0 ? Math.floor(keys / radiantKeyCost) : 0;
   const armoryCrates = Math.min(99, keyPulls);
 
-  // 3. Armory — Gear Bag (better unequipped gear) & Paper-Doll Workbench Slots (Reinforce + Forge)
+  // 3. Armory — Gatling Parts Bag (better unequipped parts) & Workbench Slots (Reinforce + Forge)
   const gearBag = Array.isArray(profile.gear?.bag) ? profile.gear.bag : [];
   const equippedGear = isPlainObject(profile.gear?.equipped) ? profile.gear.equipped : {};
   const slotLevels = isPlainObject(profile.gear?.slotLevels) ? profile.gear.slotLevels : {};
@@ -2463,6 +2966,7 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
     }
     if (hasBetterGear) {
       armoryGear += 1;
+      gearSlots[slot] += 1;
       slots[slot] += 1;
     }
 
@@ -2472,6 +2976,7 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
       if (coins >= rCost.coins && blueprints >= rCost.blueprints) {
         armorySlots += 1;
         slotUpgrades[slot] += 1;
+        gearSlots[slot] += 1;
         slots[slot] += 1;
       }
     }
@@ -2481,89 +2986,99 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
       if (fCost && coins >= fCost.coins && forgingStones >= fCost.forgingStones) {
         armorySlots += 1;
         slotUpgrades[slot] += 1;
+        gearSlots[slot] += 1;
         slots[slot] += 1;
       }
     }
   }
 
-  // 4. Armory — Gems (Empty sockets fillable + Higher-rarity same-affix upgrades + 5-to-1 Synth ready)
+  // 4. Standalone Gem Page — Empty fillable sockets + Higher-score replacements + 5-to-1 Category Synth ready
   const gemBag = Array.isArray(profile.gems?.bag) ? profile.gems.bag : [];
-  const gemSockets = isPlainObject(profile.gems?.sockets) ? profile.gems.sockets : {};
   const gemById = new Map();
   for (const gem of gemBag) {
     if (isPlainObject(gem) && typeof gem.id === 'string') gemById.set(gem.id, gem);
   }
-  const equippedGemIds = new Set();
-  for (const slot of GEAR_SLOTS) {
-    const arr = Array.isArray(gemSockets[slot]) ? gemSockets[slot] : [];
-    for (let i = 0; i < Math.min(arr.length, GEM_SOCKETS_PER_SLOT); i += 1) {
-      if (typeof arr[i] === 'string' && gemById.has(arr[i])) equippedGemIds.add(arr[i]);
-    }
-  }
 
   let armoryGems = 0;
-  for (const slot of GEAR_SLOTS) {
-    const arr = Array.isArray(gemSockets[slot]) ? gemSockets[slot] : [];
-    const socketedAffixes = new Map(); // affixId -> rarityIndex
-    let emptySockets = 0;
-    for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
-      const gid = arr[i];
-      const gem = typeof gid === 'string' ? gemById.get(gid) : null;
-      if (gem && gem.slot === slot) {
-        socketedAffixes.set(gem.affixId, RARITY_INDEX[gem.rarity] ?? 0);
-      } else {
-        emptySockets += 1;
-      }
-    }
-
-    const unequippedSlotGems = gemBag.filter(
-      (g) => isPlainObject(g)
-        && g.slot === slot
-        && !equippedGemIds.has(g.id)
-        && GEM_AFFIXES[g.affixId]?.eligibleSlots.includes(slot)
-        && getGemAffixValue(g.affixId, g.rarity) !== null
-    );
-
-    if (emptySockets > 0) {
-      const newAffixes = new Set();
-      for (const g of unequippedSlotGems) {
-        if (!socketedAffixes.has(g.affixId)) newAffixes.add(g.affixId);
-      }
-      const fillable = Math.min(emptySockets, newAffixes.size);
-      if (fillable > 0) {
-        armoryGems += fillable;
-        slots[slot] += fillable;
-      }
-    }
-
-    const upgradedAffixes = new Set();
-    for (const g of unequippedSlotGems) {
-      if (socketedAffixes.has(g.affixId) && (RARITY_INDEX[g.rarity] ?? 0) > socketedAffixes.get(g.affixId)) {
-        upgradedAffixes.add(g.affixId);
-      }
-    }
-    if (upgradedAffixes.size > 0) {
-      armoryGems += upgradedAffixes.size;
-      slots[slot] += upgradedAffixes.size;
-    }
-
-    // 5-to-1 synthesis ready (unlocked, unequipped, rarity < supreme)
-    const synthCounts = Object.create(null);
-    for (const g of gemBag) {
-      if (!isPlainObject(g) || g.slot !== slot || g.locked || equippedGemIds.has(g.id)) continue;
-      if (!NEXT_RARITY[g.rarity]) continue;
-      synthCounts[g.rarity] = (synthCounts[g.rarity] || 0) + 1;
-    }
-    for (const count of Object.values(synthCounts)) {
-      const batches = Math.floor(count / SYNTHESIS_COUNT);
-      if (batches > 0) {
-        armoryGems += batches;
-        slots[slot] += batches;
+  const activePage = getActiveGemPage(profile);
+  const equippedAnyPageIds = new Set();
+  if (Array.isArray(profile.gems?.pages)) {
+    for (const pg of profile.gems.pages) {
+      if (!isPlainObject(pg?.sockets)) continue;
+      for (const b of GEM_BUCKET_ORDER) {
+        const arr = Array.isArray(pg.sockets[b]) ? pg.sockets[b] : [];
+        for (const id of arr) {
+          if (typeof id === 'string' && gemById.has(id)) equippedAnyPageIds.add(id);
+        }
       }
     }
   }
 
-  const armory = armoryGems + armoryGear + armorySlots + armoryCrates;
+  if (activePage && isPlainObject(activePage.sockets)) {
+    for (const bucket of GEM_BUCKET_ORDER) {
+      const cap = GEM_BUCKET_INFO[bucket].cap;
+      const arr = Array.isArray(activePage.sockets[bucket]) ? activePage.sockets[bucket] : [];
+      const activeIds = new Set();
+      let emptySockets = 0;
+      let weakestUnlockedScore = Infinity;
+      for (let i = 0; i < cap; i += 1) {
+        const gid = arr[i];
+        const g = typeof gid === 'string' ? gemById.get(gid) : null;
+        if (g && getGemBucketForAffix(g.affixId) === bucket) {
+          activeIds.add(g.id);
+          if (!g.locked) {
+            const sc = gemAutoScore(g);
+            if (sc < weakestUnlockedScore) weakestUnlockedScore = sc;
+          }
+        } else {
+          emptySockets += 1;
+        }
+      }
+
+      const unequippedBucketGems = gemBag.filter(
+        (g) => isPlainObject(g)
+          && getGemBucketForAffix(g.affixId) === bucket
+          && !activeIds.has(g.id)
+          && getGemAffixValue(g.affixId, g.rarity) !== null
+      );
+
+      if (emptySockets > 0 && unequippedBucketGems.length > 0) {
+        const fillable = Math.min(emptySockets, unequippedBucketGems.length);
+        armoryGems += fillable;
+        gemBuckets[bucket] += fillable;
+        for (let k = 0; k < fillable; k += 1) {
+          const gSlot = unequippedBucketGems[k]?.slot;
+          if (gSlot && Object.hasOwn(slots, gSlot)) slots[gSlot] += 1;
+        }
+      } else if (emptySockets === 0 && Number.isFinite(weakestUnlockedScore)) {
+        const hasUpgrade = unequippedBucketGems.some((g) => gemAutoScore(g) > weakestUnlockedScore);
+        if (hasUpgrade) {
+          armoryGems += 1;
+          gemBuckets[bucket] += 1;
+        }
+      }
+
+      // 5-to-1 category synthesis ready (unlocked, not equipped on any preset page, rarity < supreme)
+      const synthCounts = Object.create(null);
+      for (const g of gemBag) {
+        if (!isPlainObject(g) || getGemBucketForAffix(g.affixId) !== bucket || g.locked || equippedAnyPageIds.has(g.id)) {
+          continue;
+        }
+        if (!NEXT_RARITY[g.rarity]) continue;
+        synthCounts[g.rarity] = (synthCounts[g.rarity] || 0) + 1;
+      }
+      for (const count of Object.values(synthCounts)) {
+        const batches = Math.floor(count / SYNTHESIS_COUNT);
+        if (batches > 0) {
+          armoryGems += batches;
+          gemBuckets[bucket] += batches;
+        }
+      }
+    }
+  }
+
+  const gearOnly = armoryGear + armorySlots + armoryCrates;
+  const armory = armoryGems + gearOnly;
 
   // 5. Skills (affordable upgrades on Commander-unlocked skills)
   let skills = 0;
@@ -2599,6 +3114,8 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
       sweepsLeft,
     },
     armory,
+    gearOnly,
+    gems: armoryGems,
     armoryGems,
     armoryGear,
     armorySlots,
@@ -2612,18 +3129,17 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
     patrol,
     total,
     slots,
+    gearSlots,
     slotUpgrades,
+    gemBuckets,
   };
 }
 
-export function autoEquipBest(profile) {
+export function autoEquipBestGear(profile) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
   ensureProfileMeta(profile);
 
   let gearChanged = 0;
-  let gemsChanged = 0;
-
-  // 1. Equip strictly highest-score gear item per slot
   const gearById = new Map(profile.gear.bag.map((g) => [g.id, g]));
   for (const slot of GEAR_SLOTS) {
     const curId = profile.gear.equipped[slot];
@@ -2647,8 +3163,20 @@ export function autoEquipBest(profile) {
     }
   }
 
-  // 2. Upgrade strictly higher-rarity same-affix gems, then fill empty sockets
-  //    with highest-rarity available gems while strictly respecting anti-duplicate affix rules.
+  if (gearChanged === 0) return fail('already_optimal');
+  return { ok: true, gearChanged };
+}
+
+export function autoEquipBest(profile) {
+  if (!isPlainObject(profile)) return fail('invalidProfile');
+  ensureProfileMeta(profile);
+
+  const gearRes = autoEquipBestGear(profile);
+  const gearChanged = gearRes.ok ? gearRes.gearChanged : 0;
+  let gemsChanged = 0;
+
+  // Upgrade strictly higher-rarity same-affix gems, then fill empty sockets
+  // respecting anti-duplicate affix rules on legacy sockets while syncing into active Gem Page.
   const gemById = new Map(profile.gems.bag.map((g) => [g.id, g]));
   const equippedGemIds = new Set();
   for (const slot of GEAR_SLOTS) {
@@ -2661,7 +3189,6 @@ export function autoEquipBest(profile) {
   for (const slot of GEAR_SLOTS) {
     const sockets = profile.gems.sockets[slot];
 
-    // Pass A: Upgrade socketed gems if a strictly higher-rarity gem with the same affix exists
     for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
       const curId = sockets[i];
       const curGem = typeof curId === 'string' ? gemById.get(curId) : null;
@@ -2687,7 +3214,6 @@ export function autoEquipBest(profile) {
       }
     }
 
-    // Pass B: Fill empty sockets with highest-rarity non-duplicate-affix gems
     const usedAffixes = new Set();
     for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
       const gid = sockets[i];

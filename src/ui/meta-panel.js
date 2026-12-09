@@ -1,28 +1,26 @@
 /**
- * Fencefall v6 (1:1 《向僵尸开炮》) — Meta-Progression Screens & Post-Battle Settlement.
+ * Fencefall v12 — Meta-Progression Screens & Post-Battle Settlement.
  *
  * Screens:
- * 1. Lobby (`menu`): Commander Lv/EXP/Power + Currencies, 200-Stage Paginated Chapter Selector
- *    (Ch.1–20, 10 stages/chapter), Chapter Star Chests (10★/20★/30★), Stage Key Milestones,
- *    Pre-Stage Intel Panel (Power Readiness + Enemy Air/Ground/Weakness/Immunity), Patrol & Quick Sweep.
- * 2. Armory (`armory`): 6-Slot Paper-Doll Grid, Slot Reinforcement & Forge/Ascend, 5 Gem Sockets,
- *    Gem Bag (filter, equip/unequip, lock, 5→1 auto-synth, Epic+ wash), Gear Bag (equip, lock,
- *    salvage, salvage all lower), and Supply Crates (Ordinary/Radiant 1×/10× with Pity).
- * 3. Skills (`skills`): Gun Research (Lv.1–30) + 13 Active Skills (Lv.1–31), +2% Global Crit DMG/lv,
- *    visual Milestone Timeline (Lv.2/6/10/14/18/22/26/31) showing unlocked evolution/combo cards.
- * 4. Bastion (`bastion`): Bastion Lv.1–120 upgrade (Wall HP, Flat DR, % DR) + 10 Defense Line Skills.
- * 5. Codex & Settings (`codex`, `settings`, `howto`): Searchable/filterable 18 Zombies + 11 Bosses,
- *    14 Skills reference, Audio/Language/Motion settings, Save Export/Import.
- * 6. Post-Battle Settlement (`results`): 1★–3★ Victory or Fail-safe Defeat Loot, Multi-Currency +
- *    Gear/Gem Drop Showcase, Sorted Skill Damage Breakdown Horizontal Bar Chart, Direct CTAs.
+ * 1. Lobby (`menu`): 200-Stage Campaign Diorama, Quick-Action Modals (Ops/Stages/Chests/Patrol/Sync),
+ *    Pre-Stage Intel & Deploy CTA.
+ * 2. Gatling Parts (`armory`): 6-Part Rotary Gatling Showcase (Fire-Control Optics, Armored Gunshield,
+ *    Rotary Barrels, Rotary Drive Motor, Belt Ammo Drum, Hydraulic Stabilizer) with distinct per-part
+ *    reinforce specialties, Parts Bag, and Supply Crates. Strictly ZERO gems/runes.
+ * 3. Standalone Gem Page (`gems`): S3/S4 LoL-Style 30-Socket Rune Page (9 Marks / 9 Seals / 9 Glyphs /
+ *    3 Quintessences) × 3 swappable preset pages, live stat totals, stacked Gem Inventory, 5→1 category
+ *    synthesis, lock, and Epic+ wash. Strictly ZERO equipment.
+ * 4. Skills (`skills`): Gun Research (Lv.1–30) + 13 Active Skills (Lv.1–31), +2% Global Crit DMG/lv,
+ *    expandable Milestone Timeline.
+ * 5. Bastion (`bastion`): Bastion Lv.1–120 upgrade (Wall HP, Flat DR, % DR) + 10 Defense Line Skills.
+ * 6. Codex & Settings (`codex`, `settings`, `howto`): 18 Zombies + 11 Bosses + 14 Skills + Settings/Sync.
+ * 7. Post-Battle Settlement (`results`): 1★–3★ Victory or Fail-safe Defeat Loot & Damage Breakdown.
  */
 import {
-  ACTIVE_SKILL_IDS,
   CONTRACT_VERSION,
   GEAR_SLOTS,
   RARITIES,
   SKILL_IDS,
-  STAGES_PER_CHAPTER,
   TOTAL_STAGES,
   WAVES_PER_STAGE,
 } from '../shared.js';
@@ -58,35 +56,42 @@ import {
   CHAPTER_CHEST_MILESTONES,
   GEAR_SLOT_INFO,
   GEM_AFFIXES,
-  GEM_SOCKETS_PER_SLOT,
+  GEM_BUCKET_INFO,
+  GEM_BUCKET_ORDER,
+  GEM_PAGE_COUNT,
   LEFT_GEAR_SLOTS,
   MAX_SWEEPS_PER_DAY,
   NEXT_RARITY,
   RARITY_INDEX,
-  RARITY_INFO,
   RIGHT_GEAR_SLOTS,
   STAGE_KEY_MILESTONE_STEP,
   SUPPLY_CRATES,
+  TOTAL_GEM_PAGE_SOCKETS,
   WALL_SKILLS,
   getBastionStats,
   getBastionUpgradeCost,
   getGearForgeCost,
+  getGemBucketForAffix,
   getGemWashCost,
   getSkillMaxMetaLevel,
   getSkillUpgradeCost,
   getSlotReinforceAtk,
+  getSlotReinforceBonus,
   getSlotReinforceCost,
   getSlotReinforceHp,
 } from '../data/meta-catalog.js';
 import {
-  gemAutoScore,
+  computeGemPageStats,
   computeMetaStats,
   findGemSocket,
+  gemAutoScore,
   getActionableBadges,
+  getActiveGemPage,
   getChapterStars,
   getGearItemScore,
   getMissionStates,
   getPatrolPendingRewards,
+  isGemEquippedAnyPage,
 } from '../systems/progression.js';
 import {
   formatDuration,
@@ -103,55 +108,20 @@ import {emitMenuCameraMode} from './shell.js';
 
 const {bastionWallSvg, catalogIcon, currencyIcon, navIcon, settlementCrestSvg, stageDioramaSvg} = icons;
 
-const SCREENS = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
+const SCREENS = ['menu', 'battle', 'armory', 'gems', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
+
+const BUCKET_ICON_KEY = Object.freeze({
+  mark: 'rune_mark',
+  seal: 'rune_seal',
+  glyph: 'rune_glyph',
+  quint: 'rune_quint',
+});
 
 // =========================================================================
-// v11 BILINGUAL UI DICTIONARY (EN / ZH) & UNIVERSAL RUNES SPECIFICATION
+// BILINGUAL TACTICAL UI STRINGS (EN / ZH)
 // =========================================================================
 export const V11_UI_STRINGS = Object.freeze({
   en: Object.freeze({
-    armoryTabRunes: 'Runes',
-    armoryTabGearV11: 'Gear',
-    armoryTabSupply: 'Supply',
-    gearSetLabel: 'SET RESONANCE',
-    gearSyncLabel: 'SYNC',
-    gearSetActive: 'ACTIVE',
-    gearSetNext: 'NEXT',
-    gearStandaloneNote: 'Standalone armor & weapon — sockets decoupled to Universal Runes',
-    runesWorkbenchTitle: 'UNIVERSAL RUNES',
-    runesBudgetLabel: 'ALLOCATED',
-    runesModeNative: 'LIVE MATRIX',
-    runesModeAdapter: 'LEGACY ADAPTER',
-    runesPreset1: 'P1 ASSAULT',
-    runesPreset2: 'P2 BASTION',
-    runesPreset3: 'P3 TECH',
-    runesClear: 'CLEAR',
-    runesTierLabel: 'TIER',
-    runesRefineLabel: 'REFINE',
-    runesRefineBtn: 'REFINE +1',
-    runesScaleLabel: 'MULT',
-    runesFillPrefix: 'FILL',
-    runesDeltaTitle: 'LIVE STAT DELTA',
-    runesDeltaEmpty: 'Allocate segments to preview live combat bonuses',
-    runesCatMarks: 'Marks',
-    runesCatSeals: 'Seals',
-    runesCatGlyphs: 'Glyphs',
-    runesCatQuints: 'Quintessences',
-    runesVarAtk: 'ATK%',
-    runesVarCrit: 'CRIT',
-    runesVarPen: 'PEN',
-    runesVarWallHp: 'WALL HP',
-    runesVarFlatDr: 'FLAT DR',
-    runesVarRegen: 'REGEN',
-    runesVarSkill: 'SKILL',
-    runesVarCdr: 'CDR',
-    runesVarElem: 'ELEM',
-    runesVarAllDmg: 'ALL DMG',
-    runesVarCritDmg: 'CRIT DMG',
-    runesVarXp: 'XP GAIN',
-    runesRefinedFlash: 'Rune matrix refined to T{tier} +{refine} (×{mult})',
-    legacyGemsHeader: 'LEGACY GEM ARCHIVE',
-    legacyGemsHint: 'Compatible inventory — auto-migrates with core rune engine',
     skillsFilterAll: 'ALL',
     skillsFilterReady: 'READY',
     skillsFilterUnlocked: 'UNLOCKED',
@@ -161,58 +131,16 @@ export const V11_UI_STRINGS = Object.freeze({
     lobbySectorTag: 'SECTOR COMMAND',
     lobbyDeployLabel: 'DEPLOY',
     lobbySortiePrefix: 'SORTIE',
-    lobbySquadTag: 'SQUAD 01',
+    lobbySquadTag: 'TURRET 01',
     lobbyObjSecure: 'OBJECTIVE: SECURE BASTION GATE',
     lobbyObjBoss: 'OBJECTIVE: ELIMINATE SECTOR BOSS',
     lobbyZoneLabel: 'ZONE',
     lobbyThreatLabel: 'THREAT LEVEL',
-    lobbyOperatorTag: 'OPERATOR // V-047 SHIELDWALL',
+    lobbyOperatorTag: 'TURRET // M-61 GATLING',
     lobbyBastionJump: 'BASTION',
     bastionPerimeterTag: 'PERIMETER WALL',
   }),
   zh: Object.freeze({
-    armoryTabRunes: '符文',
-    armoryTabGearV11: '装备库',
-    armoryTabSupply: '军需',
-    gearSetLabel: '套装共鸣',
-    gearSyncLabel: '同步',
-    gearSetActive: '已激活',
-    gearSetNext: '下一档',
-    gearStandaloneNote: '独立装备系统 · 镶嵌槽已解耦至通用符文',
-    runesWorkbenchTitle: '通用符文矩阵',
-    runesBudgetLabel: '已分配',
-    runesModeNative: '原生核心',
-    runesModeAdapter: '兼容模式',
-    runesPreset1: '方案1 强攻',
-    runesPreset2: '方案2 固守',
-    runesPreset3: '方案3 战术',
-    runesClear: '清空',
-    runesTierLabel: '阶位',
-    runesRefineLabel: '精炼',
-    runesRefineBtn: '精炼 +1',
-    runesScaleLabel: '倍率',
-    runesFillPrefix: '填满',
-    runesDeltaTitle: '实时属性增量',
-    runesDeltaEmpty: '分配符文格以预览实时战斗加成',
-    runesCatMarks: '印记',
-    runesCatSeals: '符印',
-    runesCatGlyphs: '雕纹',
-    runesCatQuints: '精华',
-    runesVarAtk: '攻击%',
-    runesVarCrit: '暴击',
-    runesVarPen: '穿透',
-    runesVarWallHp: '城墙血量',
-    runesVarFlatDr: '固定减伤',
-    runesVarRegen: '回血/秒',
-    runesVarSkill: '技能伤',
-    runesVarCdr: '冷却',
-    runesVarElem: '元素伤',
-    runesVarAllDmg: '全伤害',
-    runesVarCritDmg: '暴伤',
-    runesVarXp: '经验',
-    runesRefinedFlash: '符文矩阵精炼至 T{tier} +{refine} (×{mult})',
-    legacyGemsHeader: '旧版宝石库存',
-    legacyGemsHint: '兼容背包 · 合并核心符文补丁后自动迁移',
     skillsFilterAll: '全部',
     skillsFilterReady: '可升级',
     skillsFilterUnlocked: '已解锁',
@@ -222,17 +150,16 @@ export const V11_UI_STRINGS = Object.freeze({
     lobbySectorTag: '防区指挥',
     lobbyDeployLabel: '开始部署',
     lobbySortiePrefix: '出击',
-    lobbySquadTag: '小队 01',
+    lobbySquadTag: '机枪炮台 01',
     lobbyObjSecure: '目标: 固守防线闸门',
     lobbyObjBoss: '目标: 清除防区首领',
     lobbyZoneLabel: '防区',
     lobbyThreatLabel: '威胁等级',
-    lobbyOperatorTag: '干员 // V-047 铁壁',
+    lobbyOperatorTag: '炮台 // M-61 重机枪',
     lobbyBastionJump: '城墙防线',
     bastionPerimeterTag: '主防线城墙',
   }),
 });
-
 
 const ROMAN_SECTORS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
   'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
@@ -255,7 +182,7 @@ function createDiagonalLeaderSvg(doc) {
   };
   const svg = create('svg', {
     class: 'ff-leader-svg',
-    viewBox: '0 0 320 22',
+    viewBox: '0 0 320 14',
     preserveAspectRatio: 'none',
     'aria-hidden': 'true',
     focusable: 'false',
@@ -263,7 +190,7 @@ function createDiagonalLeaderSvg(doc) {
   svg.appendChild(create('rect', {x: '0', y: '0', width: '54', height: '2', fill: '#eae5dc', opacity: '0.88'}));
   svg.appendChild(create('line', {x1: '0', y1: '1', x2: '320', y2: '1', stroke: 'rgba(234,229,220,0.42)', 'stroke-width': '1'}));
   svg.appendChild(create('polyline', {
-    points: '0,21 154,21 174,1',
+    points: '0,13 154,13 166,1',
     fill: 'none',
     stroke: 'rgba(234,229,220,0.42)',
     'stroke-width': '1',
@@ -341,192 +268,6 @@ function v11t(lang, key, vars) {
   return out;
 }
 
-export const RUNE_CATEGORIES = Object.freeze([
-  {
-    id: 'marks',
-    code: 'MK',
-    cap: 9,
-    icon: 'rune_mark',
-    labelKey: 'runesCatMarks',
-    variants: [
-      { id: 'atk_pct', labelKey: 'runesVarAtk', perSlot: 1.8, unit: '%', sign: '+' },
-      { id: 'crit_rate', labelKey: 'runesVarCrit', perSlot: 1.1, unit: '%', sign: '+' },
-      { id: 'armor_pen', labelKey: 'runesVarPen', perSlot: 2.2, unit: '%', sign: '+' },
-    ],
-  },
-  {
-    id: 'seals',
-    code: 'SL',
-    cap: 9,
-    icon: 'rune_seal',
-    labelKey: 'runesCatSeals',
-    variants: [
-      { id: 'wall_hp', labelKey: 'runesVarWallHp', perSlot: 85, unit: '', sign: '+' },
-      { id: 'flat_dr', labelKey: 'runesVarFlatDr', perSlot: 6, unit: '', sign: '+' },
-      { id: 'wall_regen', labelKey: 'runesVarRegen', perSlot: 4, unit: '/s', sign: '+' },
-    ],
-  },
-  {
-    id: 'glyphs',
-    code: 'GL',
-    cap: 9,
-    icon: 'rune_glyph',
-    labelKey: 'runesCatGlyphs',
-    variants: [
-      { id: 'skill_dmg', labelKey: 'runesVarSkill', perSlot: 2.0, unit: '%', sign: '+' },
-      { id: 'cdr', labelKey: 'runesVarCdr', perSlot: 1.0, unit: '%', sign: '-' },
-      { id: 'elem_dmg', labelKey: 'runesVarElem', perSlot: 2.4, unit: '%', sign: '+' },
-    ],
-  },
-  {
-    id: 'quints',
-    code: 'QT',
-    cap: 3,
-    icon: 'rune_quint',
-    labelKey: 'runesCatQuints',
-    variants: [
-      { id: 'global_dmg', labelKey: 'runesVarAllDmg', perSlot: 6.5, unit: '%', sign: '+' },
-      { id: 'crit_dmg', labelKey: 'runesVarCritDmg', perSlot: 12.0, unit: '%', sign: '+' },
-      { id: 'xp_gain', labelKey: 'runesVarXp', perSlot: 8.0, unit: '%', sign: '+' },
-    ],
-  },
-]);
-
-function createDefaultRunePages(seedCount = 0) {
-  const m = Math.min(9, Math.max(0, Math.round(seedCount * 0.35)));
-  const s = Math.min(9, Math.max(0, Math.round(seedCount * 0.30)));
-  const g = Math.min(9, Math.max(0, Math.round(seedCount * 0.25)));
-  const q = Math.min(3, Math.max(0, seedCount >= 3 ? Math.min(3, Math.floor(seedCount / 5) + 1) : 0));
-  return [
-    {
-      id: 'p1',
-      nameKey: 'runesPreset1',
-      alloc: { marks: m, seals: s, glyphs: g, quints: q },
-      variant: { marks: 'atk_pct', seals: 'wall_hp', glyphs: 'skill_dmg', quints: 'global_dmg' },
-    },
-    {
-      id: 'p2',
-      nameKey: 'runesPreset2',
-      alloc: { marks: Math.min(9, s), seals: Math.min(9, Math.max(s, m)), glyphs: g, quints: q },
-      variant: { marks: 'crit_rate', seals: 'flat_dr', glyphs: 'cdr', quints: 'crit_dmg' },
-    },
-    {
-      id: 'p3',
-      nameKey: 'runesPreset3',
-      alloc: { marks: Math.min(9, g), seals: s, glyphs: Math.min(9, Math.max(g, m)), quints: q },
-      variant: { marks: 'armor_pen', seals: 'wall_regen', glyphs: 'elem_dmg', quints: 'xp_gain' },
-    },
-  ];
-}
-
-function resolveRuneState(profile) {
-  const raw = profile?.runes;
-  const hasNative = Boolean(
-    raw && typeof raw === 'object'
-    && (Array.isArray(raw.pages) || raw.allocations || raw.activePage != null)
-  );
-  if (hasNative) {
-    const pages = Array.isArray(raw.pages) && raw.pages.length
-      ? raw.pages.map((pg, idx) => {
-          const srcAlloc = pg.alloc || pg.allocations || pg.slots || pg;
-          const readCount = (keys, cap) => {
-            for (const k of keys) {
-              const v = srcAlloc?.[k];
-              if (typeof v === 'number' && Number.isFinite(v)) return Math.max(0, Math.min(cap, Math.floor(v)));
-              if (Array.isArray(v)) return Math.max(0, Math.min(cap, v.filter(Boolean).length));
-              if (v && typeof v === 'object') {
-                const sum = Object.values(v).reduce((acc, n) => acc + (Number(n) || 0), 0);
-                return Math.max(0, Math.min(cap, Math.floor(sum)));
-              }
-            }
-            return 0;
-          };
-          return {
-            id: pg.id || `p${idx + 1}`,
-            name: pg.name || null,
-            nameKey: idx < 3 ? `runesPreset${idx + 1}` : null,
-            alloc: {
-              marks: readCount(['marks', 'mark'], 9),
-              seals: readCount(['seals', 'seal'], 9),
-              glyphs: readCount(['glyphs', 'glyph'], 9),
-              quints: readCount(['quints', 'quintessences', 'quint'], 3),
-            },
-            variant: {
-              marks: pg.variant?.marks || pg.selected?.marks || 'atk_pct',
-              seals: pg.variant?.seals || pg.selected?.seals || 'wall_hp',
-              glyphs: pg.variant?.glyphs || pg.selected?.glyphs || 'skill_dmg',
-              quints: pg.variant?.quints || pg.selected?.quints || 'global_dmg',
-            },
-          };
-        })
-      : createDefaultRunePages(0);
-    const activeIdx = Math.max(0, Math.min(pages.length - 1, Number(raw.activePageIndex ?? raw.activePage ?? local.runePageIdx) || 0));
-    const tier = Math.max(1, Number(raw.tier) || 1);
-    const refine = Math.max(0, Number(raw.refineLevel ?? raw.refinement ?? raw.refine) || 0);
-    return { hasNative: true, pages, activeIdx, tier, refine };
-  }
-
-  // Graceful legacy profile.gems adapter (standalone before core engine patch merges)
-  if (local.runeSeedProfile !== profile || !Array.isArray(local.runePages)) {
-    let socketedCount = 0;
-    let bestRar = 0;
-    const socketsObj = profile?.gems?.sockets || {};
-    for (const arr of Object.values(socketsObj)) {
-      if (!Array.isArray(arr)) continue;
-      for (const id of arr) if (id) socketedCount += 1;
-    }
-    const bag = Array.isArray(profile?.gems?.bag) ? profile.gems.bag : [];
-    for (const g of bag) {
-      const rIdx = RARITY_INDEX[g?.rarity] ?? 0;
-      if (rIdx > bestRar) bestRar = rIdx;
-    }
-    local.runeSeedProfile = profile;
-    local.runePages = createDefaultRunePages(socketedCount);
-    local.runePageIdx = 0;
-    local.runeTier = Math.max(1, bestRar + 1);
-    local.runeRefine = 0;
-  }
-  const activeIdx = Math.max(0, Math.min(local.runePages.length - 1, local.runePageIdx || 0));
-  return {
-    hasNative: false,
-    pages: local.runePages,
-    activeIdx,
-    tier: Math.max(1, Number(local.runeTier) || 1),
-    refine: Math.max(0, Number(local.runeRefine) || 0),
-  };
-}
-
-function computeGearSetResonance(gear, gearById) {
-  const levels = [];
-  const rarCounts = new Array(RARITIES.length).fill(0);
-  let equippedCount = 0;
-  for (const slot of GEAR_SLOTS) {
-    levels.push(Math.max(0, Number(gear?.slotLevels?.[slot]) || 0));
-    const eqId = gear?.equipped?.[slot];
-    const item = eqId ? gearById.get(eqId) : null;
-    if (item) {
-      equippedCount += 1;
-      const rIdx = Math.max(0, RARITY_INDEX[item.rarity] ?? 0);
-      for (let r = 0; r <= rIdx; r += 1) rarCounts[r] += 1;
-    }
-  }
-  const syncLv = levels.length ? Math.min(...levels) : 0;
-  const bestAt = (threshold) => {
-    for (let r = RARITIES.length - 1; r >= 0; r -= 1) {
-      if (rarCounts[r] >= threshold) return { rarity: RARITIES[r], count: rarCounts[r], rank: r };
-    }
-    return { rarity: 'common', count: equippedCount, rank: 0 };
-  };
-  return {
-    equippedCount,
-    syncLv,
-    m2: bestAt(2),
-    m4: bestAt(4),
-    m6: bestAt(6),
-  };
-}
-
-
 const hostStateMap = new WeakMap();
 
 const local = {
@@ -536,17 +277,12 @@ const local = {
   lastSyncedSelected: null,
   lastProfileRef: null,
   selectedGearSlot: 'helmet',
-  armorySubTab: 'gems',
-  gemSlotFilter: 'all',
+  armorySubTab: 'gear',
+  gemBucketFilter: 'all',
   gemRarityFilter: 'all',
   gearSlotFilter: 'all',
   expandedSkill: null,
   skillFilter: 'all',
-  runePageIdx: 0,
-  runeTier: null,
-  runeRefine: 0,
-  runePages: null,
-  runeSeedProfile: null,
   codexTab: 'zombies',
   codexSearch: '',
   codexFilter: 'all',
@@ -570,11 +306,22 @@ const local = {
   flashTimer: null,
 };
 
-function renderHeroStanding(doc, size = 76) {
-  if (typeof icons.heroStandingSvg === 'function') {
-    return icons.heroStandingSvg(doc, size);
+function renderGatlingShowcase(doc, size = 84) {
+  if (typeof icons.gatlingTurretSvg === 'function') {
+    return icons.gatlingTurretSvg(doc, size);
   }
-  return catalogIcon(doc, 'hero', 54);
+  return catalogIcon(doc, 'hero', 58);
+}
+
+function formatSpecialtyStatValue(slot, bonus, lang) {
+  const info = GEAR_SLOT_INFO[slot];
+  if (!info || !bonus) return '';
+  const val = Number(bonus[info.specialtyStat]) || 0;
+  if (info.specialtyUnit === 'flat') {
+    return `+${formatNum(Math.round(val), lang)}`;
+  }
+  const pct = Math.round(val * 1000) / 10;
+  return `+${pct}%`;
 }
 
 function compactChapterOption(ch, chStars, chUnlocked, lang) {
@@ -588,37 +335,33 @@ function compactChapterOption(ch, chStars, chUnlocked, lang) {
   return `${lock}${loc(ch.name, lang)} (${ch.stageStart}-${ch.stageEnd}) ★${chStars}/30`;
 }
 
-function findSmartGemSocket(profile, gem, {strictUpgradeOnly = false} = {}) {
-  if (!gem || !profile?.gems?.sockets) return -1;
-  const sockets = Array.isArray(profile.gems.sockets[gem.slot]) ? profile.gems.sockets[gem.slot] : [];
-  const bagMap = new Map((profile.gems.bag || []).map((x) => [x.id, x]));
-  const gRank = RARITY_INDEX[gem.rarity] ?? 0;
-  let emptyIdx = -1;
-  let sameAffixIdx = -1;
-  let sameAffixRank = -1;
-  for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
-    const curId = sockets[i];
-    const curGem = curId ? bagMap.get(curId) : null;
-    if (!curGem) {
-      if (emptyIdx === -1) emptyIdx = i;
-    } else if (curGem.affixId === gem.affixId) {
-      sameAffixIdx = i;
-      sameAffixRank = RARITY_INDEX[curGem.rarity] ?? 0;
-    }
-  }
-  if (sameAffixIdx !== -1) {
-    const existingSame = sockets[sameAffixIdx] ? bagMap.get(sockets[sameAffixIdx]) : null;
-    if (existingSame?.locked && gRank <= sameAffixRank) return -1;
-    if (!strictUpgradeOnly || gRank > sameAffixRank) return sameAffixIdx;
-    return -1;
-  }
-  if (emptyIdx !== -1) return emptyIdx;
-  if (strictUpgradeOnly) return -1;
+function gemBucketOf(gem) {
+  if (!gem) return 'mark';
+  if (gem.bucket && GEM_BUCKET_INFO[gem.bucket]) return gem.bucket;
+  return getGemBucketForAffix(gem.affixId);
+}
 
-  // BUG-19 fix: when all 5 sockets are full, NEVER overwrite a locked gem; replace the weakest unlocked socket
+/**
+ * Finds the best socket index in the active S3/S4 LoL Gem Page for a gem's category bucket:
+ * 1. First empty socket in `activePage.sockets[bucket]`.
+ * 2. If full and `!strictUpgradeOnly`, replaces weakest unlocked socket in that bucket.
+ * 3. If `strictUpgradeOnly`, only replaces weakest unlocked socket if `gemAutoScore(gem)` is strictly higher.
+ */
+function findSmartGemPageSocket(profile, gem, {strictUpgradeOnly = false} = {}) {
+  if (!gem || !profile?.gems) return { bucket: 'mark', socketIdx: -1 };
+  const bucket = gemBucketOf(gem);
+  const cap = GEM_BUCKET_INFO[bucket]?.cap || 9;
+  const page = getActiveGemPage(profile);
+  const sockets = Array.isArray(page?.sockets?.[bucket]) ? page.sockets[bucket] : [];
+  const bagMap = new Map((profile.gems.bag || []).map((x) => [x.id, x]));
+
+  for (let i = 0; i < cap; i += 1) {
+    if (!sockets[i]) return { bucket, socketIdx: i };
+  }
+
   let weakestIdx = -1;
   let weakestScore = Infinity;
-  for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
+  for (let i = 0; i < cap; i += 1) {
     const curGem = sockets[i] ? bagMap.get(sockets[i]) : null;
     if (curGem?.locked) continue;
     const sc = curGem ? gemAutoScore(curGem) : -1;
@@ -627,7 +370,11 @@ function findSmartGemSocket(profile, gem, {strictUpgradeOnly = false} = {}) {
       weakestIdx = i;
     }
   }
-  return weakestIdx;
+  if (weakestIdx < 0) return { bucket, socketIdx: -1 };
+  if (strictUpgradeOnly && gemAutoScore(gem) <= weakestScore) {
+    return { bucket, socketIdx: -1 };
+  }
+  return { bucket, socketIdx: weakestIdx };
 }
 
 function h(doc, tag, attrs = {}, children = []) {
@@ -1518,9 +1265,13 @@ function renderRookieOpsCard(ctx, root, {asModal = false, isOpen = false, onClos
           try { focusTarget?.focus?.({preventScroll: true}); } catch { focusTarget?.focus?.(); }
           return;
         }
-        if (m.targetScreen === 'armory') {
-          if (m.targetSubTab) local.armorySubTab = m.targetSubTab;
-          else if (m.id === 'op_socket_gem') local.armorySubTab = 'gems';
+        if (m.id === 'op_socket_gem' || m.targetScreen === 'gems') {
+          local.lobbyModal = null;
+          act(ctx, 'screen', {name: 'gems'});
+          return;
+        }
+        if (m.targetScreen === 'armory' && (m.targetSubTab === 'gear' || m.targetSubTab === 'crates')) {
+          local.armorySubTab = m.targetSubTab;
         }
         local.lobbyModal = null;
         act(ctx, 'screen', {name: m.targetScreen});
@@ -1705,7 +1456,7 @@ function renderMenu(ctx, root) {
     ]);
     const contBtn = btn(ctx, {action: 'resume', testid: 'btn-continue', label: tr(api, lang, 'continue'), primary: true, className: 'm-cta-btn'});
     contBtn.addEventListener('click', () => act(ctx, 'resume'));
-    const subRow = h(doc, 'div', {className: 'm-row-2'});
+    const subRow = h(doc, 'div', {className: local.confirmAbandon ? 'm-row-3-confirm' : 'm-row-2'});
     const restartBtn = btn(ctx, {testid: 'btn-restart', label: tr(api, lang, 'restart')});
     restartBtn.addEventListener('click', () => act(ctx, 'restart'));
     subRow.append(restartBtn);
@@ -1858,9 +1609,10 @@ function renderMenu(ctx, root) {
   }
   intelCard.append(roster);
 
+  const sectorText = tr(api, lang, 'sectorLabel', {roman: sectorRoman, num: heroChap.index + 1});
   const sortieSub = lang === 'zh'
-    ? `${v11t(lang, 'lobbySortiePrefix')} // 第 ${stagePad} 关 // SECTOR ${sectorRoman}`
-    : `${v11t(lang, 'lobbySortiePrefix')} // STAGE ${stagePad} // SECTOR ${sectorRoman}`;
+    ? `${v11t(lang, 'lobbySortiePrefix')} // 第 ${stagePad} 关 // ${sectorText}`
+    : `${v11t(lang, 'lobbySortiePrefix')} // STAGE ${stagePad} // ${sectorText}`;
   const startBtn = btn(ctx, {
     action: 'start',
     testid: 'btn-start',
@@ -2398,19 +2150,19 @@ function formatGemDesc(gem, lang) {
 }
 
 // =========================================================================
-// 2. ARMORY TAB — 6-SLOT PAPER DOLL, GEAR BAG, 30-SOCKET GEMS, SUPPLY CRATES
+// 2. GATLING PARTS TAB (`armory`) — 6 TURRET PARTS, PARTS BAG & SUPPLY CRATES
+//    (Strictly ZERO gems or runes — decoupled to standalone `gems` screen!)
 // =========================================================================
 function renderArmory(ctx, root) {
   const {doc, api, lang, profile, metaStats} = ctx;
   const stack = h(doc, 'div', {className: 'm-stack', 'data-testid': 'meta-armory'});
   const cur = profile.currencies || {};
   const gear = profile.gear || {slotLevels: {}, equipped: {}, bag: []};
-  const gems = profile.gems || {sockets: {}, bag: []};
   const gearById = new Map((gear.bag || []).map((g) => [g.id, g]));
-  const gemById = new Map((gems.bag || []).map((g) => [g.id, g]));
   const badges = getActionableBadges(profile);
+  const gearSlotBadges = badges.gearSlots || badges.slotUpgrades || {};
 
-  // Live Stat Summary Bar (Combat Power lives cleanly in Topbar — zero duplication!)
+  // Live Turret Stat Summary Bar (Combat Power lives cleanly in Topbar — zero duplication)
   const summary = h(doc, 'section', {className: 'm-bonus-bar ff-bracket', 'data-testid': 'profile-bonuses'}, [
     [tr(api, lang, 'baseAtk'), formatNum(metaStats.baseAtk, lang)],
     [tr(api, lang, 'wallHp'), formatNum(metaStats.wallMaxHp, lang)],
@@ -2422,15 +2174,15 @@ function renderArmory(ctx, root) {
   ])));
   stack.append(summary);
 
-  // 6-Slot Paper-Doll Grid (Compact Left 3 · Standing Hero Stage · Right 3)
-  const renderSlotTile = (slot) => {
+  // 6-Part Gatling Assembly Diagram (Left 3 · Rotary Gatling Turret Stage · Right 3)
+  const renderPartTile = (slot) => {
     const eqId = gear.equipped?.[slot];
     const item = eqId ? gearById.get(eqId) : null;
     const rarity = item?.rarity || 'common';
     const tier = item?.tier || 1;
     const sLv = gear.slotLevels?.[slot] || 0;
     const isSel = local.selectedGearSlot === slot;
-    const slotBadge = badges.slots?.[slot] || 0;
+    const slotBadge = gearSlotBadges[slot] || 0;
     const slotUpg = badges.slotUpgrades?.[slot] || 0;
     const tile = btn(ctx, {
       testid: `paperdoll-slot-${slot}`,
@@ -2457,40 +2209,47 @@ function renderArmory(ctx, root) {
     return tile;
   };
 
+  const gunMagBonus = Math.max(0, Number(metaStats.gunMagBonus) || 0);
   const dollCard = h(doc, 'section', {className: 'm-card m-paperdoll', 'data-testid': 'paperdoll-grid'}, [
-    h(doc, 'div', {className: 'm-doll-col'}, LEFT_GEAR_SLOTS.map(renderSlotTile)),
+    h(doc, 'div', {className: 'm-doll-col'}, LEFT_GEAR_SLOTS.map(renderPartTile)),
     h(doc, 'div', {className: 'm-doll-center'}, [
-      h(doc, 'div', {className: 'm-doll-stage'}, [
+      h(doc, 'div', {className: 'm-doll-stage', 'data-testid': 'gatling-turret-stage'}, [
         h(doc, 'div', {className: 'm-doll-spotlight'}),
-        renderHeroStanding(doc, 60),
+        renderGatlingShowcase(doc, 88),
         h(doc, 'div', {className: 'm-doll-pedestal'}),
       ]),
+      h(doc, 'span', {className: 'm-turret-code', text: tr(api, lang, 'turretDesignation')}),
       h(doc, 'div', {className: 'm-doll-extra-tags'}, [
-        metaStats.gunVolleyBonus > 0 ? h(doc, 'span', {className: 'badge badge-legend', text: lang === 'zh' ? `齐射+${metaStats.gunVolleyBonus}` : `Volley+${metaStats.gunVolleyBonus}`}) : null,
-        metaStats.gunPierceBonus > 0 ? h(doc, 'span', {className: 'badge badge-epic', text: lang === 'zh' ? `穿透+${metaStats.gunPierceBonus}` : `Pierce+${metaStats.gunPierceBonus}`}) : null,
-        metaStats.wallImmunityHits > 0 ? h(doc, 'span', {className: 'badge is-ok', text: `${tr(api, lang, 'wallImmunity')}×${metaStats.wallImmunityHits}`}) : null,
+        gunMagBonus > 0 ? h(doc, 'span', {className: 'badge is-ok', text: `${tr(api, lang, 'magCapBonus')} +${gunMagBonus}`}) : null,
+        metaStats.cdr > 0 ? h(doc, 'span', {className: 'badge', text: `${tr(api, lang, 'cdr')} -${Math.round(metaStats.cdr * 1000) / 10}%`}) : null,
+        metaStats.gunDmgPct > 0 ? h(doc, 'span', {className: 'badge badge-legend', text: `${tr(api, lang, 'slot.bracer.specialty')} +${Math.round(metaStats.gunDmgPct * 1000) / 10}%`}) : null,
       ]),
     ]),
-    h(doc, 'div', {className: 'm-doll-col'}, RIGHT_GEAR_SLOTS.map(renderSlotTile)),
+    h(doc, 'div', {className: 'm-doll-col'}, RIGHT_GEAR_SLOTS.map(renderPartTile)),
   ]);
   stack.append(dollCard);
 
-  // 1-Tap Auto-Equip Best Action Strip
-  const hasAutoEquipHints = badges.armoryGear > 0 || badges.armoryGems > 0;
+  // 1-Tap Auto-Equip Best Parts Action Strip (Parts ONLY — never touches Gem Page)
+  const hasGearUpgrade = (badges.armoryGear || 0) > 0;
   const autoEquipBtn = btn(ctx, {
     testid: 'btn-auto-equip',
-    className: `m-full-btn m-auto-equip-btn${hasAutoEquipHints ? ' btn-emerald' : ''}`,
-  }, [navIcon(doc, 'armory', 14), h(doc, 'span', {text: tr(api, lang, 'autoEquipBtn')})]);
+    className: `m-full-btn m-auto-equip-btn${hasGearUpgrade ? ' btn-emerald' : ''}`,
+  }, [navIcon(doc, 'armory', 14), h(doc, 'span', {text: tr(api, lang, 'autoEquipParts')})]);
   autoEquipBtn.addEventListener('click', () => {
-    const {res, deltaPower} = actWithPowerDelta(ctx, 'autoEquipBest');
+    const {res, deltaPower} = actWithPowerDelta(ctx, 'autoEquipBestGear');
     if (res?.ok) {
-      setFlash(ctx, 'ok', 'autoEquipDone', {gear: res.gearChanged || 0, gems: res.gemsChanged || 0}, {powerDelta: deltaPower});
+      if ((res.gearChanged || 0) > 0) {
+        setFlash(ctx, 'ok', 'autoEquipPartsDone', {gear: res.gearChanged}, {powerDelta: deltaPower});
+      } else {
+        setFlash(ctx, 'ok', 'autoEquipPartsAlready');
+      }
     }
   });
   stack.append(h(doc, 'div', {className: 'm-armory-actions'}, [autoEquipBtn]));
 
-  // Selected Slot Workbench (Compact 2-Row SVG Cost Reinforce/Forge + 5 Gem Sockets + Slot Upgrade Badges)
+  // Selected Gatling Part Upgrade Workbench (Core ATK/HP + Dedicated Part Specialty Bonus!)
   const slot = local.selectedGearSlot;
+  const slotInfo = GEAR_SLOT_INFO[slot] || GEAR_SLOT_INFO.helmet;
   const eqItem = gear.equipped?.[slot] ? gearById.get(gear.equipped[slot]) : null;
   const sLv = gear.slotLevels?.[slot] || 0;
   const cmdLv = profile.commander?.level || 1;
@@ -2499,20 +2258,31 @@ function renderArmory(ctx, root) {
   const nextRar = eqItem ? NEXT_RARITY[eqItem.rarity] : null;
   const forgeCost = eqItem && nextRar ? getGearForgeCost(eqItem.tier, eqItem.rarity) : null;
   const canForge = Boolean(forgeCost && (cur.forgingStones || 0) >= forgeCost.forgingStones && (cur.coins || 0) >= forgeCost.coins);
-  const reinfAtkGain = getSlotReinforceAtk(sLv + 1) - getSlotReinforceAtk(sLv);
-  const reinfHpGain = getSlotReinforceHp(slot, sLv + 1) - getSlotReinforceHp(slot, sLv);
+  const curBonus = getSlotReinforceBonus(slot, sLv);
+  const nextBonus = getSlotReinforceBonus(slot, sLv + 1);
+  const reinfAtkGain = nextBonus.atk - curBonus.atk;
+  const reinfHpGain = nextBonus.hp - curBonus.hp;
   const armorySlotsCount = badges.armorySlots ?? 0;
   const slotUpgMap = badges.slotUpgrades || {};
   const curSlotUpgrades = (canReinf ? 1 : 0) + (canForge ? 1 : 0);
   const otherSlotUpgrades = Math.max(0, armorySlotsCount - curSlotUpgrades);
   const nextOtherSlot = GEAR_SLOTS.find((s) => s !== slot && (slotUpgMap[s] || 0) > 0) || null;
 
+  const curSpecText = formatSpecialtyStatValue(slot, curBonus, lang);
+  const nextSpecText = formatSpecialtyStatValue(slot, nextBonus, lang);
+  const specLabel = tr(api, lang, `slot.${slot}.specialty`);
+  const magNote = slotInfo.magPerLevels > 0
+    ? (lang === 'zh'
+        ? ` · ${tr(api, lang, 'magCapBonus')} +${curBonus.gunMagBonus} (每${slotInfo.magPerLevels}级+1)`
+        : ` · ${tr(api, lang, 'magCapBonus')} +${curBonus.gunMagBonus} (+1/${slotInfo.magPerLevels} lv)`)
+    : '';
+
   const workbench = h(doc, 'section', {
     className: `m-card m-workbench is-r-${eqItem?.rarity || 'common'}`,
     'data-testid': 'slot-workbench',
   }, [
     h(doc, 'div', {className: 'm-item-head'}, [
-      catalogIcon(doc, slot, 36),
+      catalogIcon(doc, slot, 38),
       h(doc, 'div', {className: 'm-item-info'}, [
         h(doc, 'div', {className: 'm-item-title-row'}, [
           h(doc, 'h3', {text: `${tr(api, lang, slot)} · T${eqItem?.tier || 1}`}),
@@ -2527,9 +2297,17 @@ function renderArmory(ctx, root) {
             : null,
         ]),
         h(doc, 'p', {
-          className: 'm-item-desc',
-          text: `${tr(api, lang, 'baseAtk')} +${formatNum((eqItem?.baseAtk || 0) + getSlotReinforceAtk(sLv), lang)}${(eqItem?.baseHp || 0) + getSlotReinforceHp(slot, sLv) > 0 ? ` · ${tr(api, lang, 'wallHp')} +${formatNum((eqItem?.baseHp || 0) + getSlotReinforceHp(slot, sLv), lang)}` : ''} · ${tr(api, lang, 'slotCapTip', {lv: cmdLv})}`,
+          className: 'm-part-role',
+          text: tr(api, lang, `slot.${slot}.role`),
         }),
+        h(doc, 'p', {
+          className: 'm-item-desc',
+          text: `${tr(api, lang, 'baseAtk')} +${formatNum((eqItem?.baseAtk || 0) + curBonus.atk, lang)}${(eqItem?.baseHp || 0) + curBonus.hp > 0 ? ` · ${tr(api, lang, 'wallHp')} +${formatNum((eqItem?.baseHp || 0) + curBonus.hp, lang)}` : ''} · ${tr(api, lang, 'slotCapTip', {lv: cmdLv})}`,
+        }),
+        h(doc, 'div', {className: 'm-part-spec-line', 'data-testid': `part-specialty-${slot}`}, [
+          h(doc, 'span', {className: 'm-part-spec-tag', text: tr(api, lang, 'partSpecialty')}),
+          h(doc, 'strong', {text: `${specLabel} ${curSpecText} → ${nextSpecText}${magNote}`}),
+        ]),
         eqItem?.subAffixes?.length ? h(doc, 'div', {className: 'm-sub-affixes'},
           eqItem.subAffixes.map((s) => h(doc, 'span', {className: 'm-sub-pill', text: formatSubAffix(s, lang)}))
         ) : null,
@@ -2603,53 +2381,40 @@ function renderArmory(ctx, root) {
   wbActions.append(reinfBtn, forgeBtn);
   workbench.append(wbActions);
 
-  // v11 Standalone Gear Set Resonance Strip (replaces cluttered 5-socket gem grid per gear card!)
-  const setRes = computeGearSetResonance(gear, gearById);
-  const setBonusStrip = h(doc, 'div', {className: 'm-set-strip ff-bracket', 'data-testid': 'gear-set-bonus-strip'}, [
-    h(doc, 'div', {className: 'm-set-head'}, [
-      h(doc, 'span', {className: 'm-set-k', text: v11t(lang, 'gearSetLabel')}),
-      h(doc, 'span', {className: 'm-set-sync', text: `${v11t(lang, 'gearSyncLabel')} +${setRes.syncLv}`}),
-    ]),
-    h(doc, 'div', {className: 'm-set-tiers'}, [
-      [2, setRes.m2, lang === 'zh' ? '攻击 +4%' : 'ATK +4%'],
-      [4, setRes.m4, lang === 'zh' ? '城墙 +8%' : 'WALL +8%'],
-      [6, setRes.m6, lang === 'zh' ? '暴伤 +12%' : 'CDMG +12%'],
-    ].map(([req, info, bonusLabel]) => {
-      const lit = setRes.equippedCount >= req && info.rank >= 1;
-      const tierTag = tr(api, lang, `rarity.${info.rarity}.gearName`);
-      return h(doc, 'div', {className: `m-set-node${lit ? ' is-lit' : ''} is-r-${info.rarity}`}, [
-        h(doc, 'span', {className: 'm-set-pc', text: `${req}PC`}),
-        h(doc, 'strong', {className: 'm-set-bonus', text: lit ? `${tierTag} · ${bonusLabel}` : bonusLabel}),
-      ]);
-    })),
-    h(doc, 'p', {className: 'm-set-note', text: v11t(lang, 'gearStandaloneNote')}),
-  ]);
-  workbench.append(setBonusStrip);
-
-  // Screen-reader / backwards-compat mirror for legacy profile.gems tests (visually zero clutter!)
-  const legacySocketsMirror = h(doc, 'div', {
-    className: 'sr-only m-legacy-sockets-mirror',
-    'data-testid': `gem-sockets-${slot}`,
-    'aria-hidden': 'true',
+  // Real 6-Part Gatling Assembly Specialty Overview Strip (computed directly from slot reinforce levels!)
+  const partSpecCells = GEAR_SLOTS.map((s) => {
+    const lv = gear.slotLevels?.[s] || 0;
+    const b = getSlotReinforceBonus(s, lv);
+    const valStr = formatSpecialtyStatValue(s, b, lang);
+    const cell = btn(ctx, {
+      testid: `assembly-spec-${s}`,
+      className: `m-part-spec-cell${lv > 0 ? ' is-lit' : ''}${s === slot ? ' is-selected' : ''}`,
+    }, [
+      h(doc, 'span', {className: 'm-part-spec-name', text: tr(api, lang, `slot.${s}.specialty`)}),
+      h(doc, 'strong', {className: 'm-part-spec-val', text: valStr}),
+      h(doc, 'small', {className: 'm-part-spec-lv', text: `${tr(api, lang, s)} +${lv}`}),
+    ]);
+    cell.addEventListener('click', () => { local.selectedGearSlot = s; ctx.rerender(); });
+    return cell;
   });
-  const slotSocks = Array.isArray(gems.sockets?.[slot]) ? gems.sockets[slot] : [];
-  for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
-    const gid = slotSocks[i] || null;
-    const g = gid ? gemById.get(gid) : null;
-    legacySocketsMirror.append(h(doc, 'span', {
-      'data-testid': `gem-socket-${slot}-${i}`,
-      text: g ? formatGemEffect(g.affixId, g.value, lang) : '',
-    }));
-  }
-  workbench.append(legacySocketsMirror);
+
+  workbench.append(h(doc, 'div', {className: 'm-set-strip ff-bracket', 'data-testid': 'turret-assembly-bonuses'}, [
+    h(doc, 'div', {className: 'm-set-head'}, [
+      h(doc, 'span', {className: 'm-set-k', text: tr(api, lang, 'partSpecsTitle')}),
+      h(doc, 'span', {className: 'm-set-sync', text: tr(api, lang, 'turretSpecHint')}),
+    ]),
+    h(doc, 'div', {className: 'm-part-spec-grid'}, partSpecCells),
+  ]));
   stack.append(workbench);
 
-  // Sub-Tab Switcher: Universal Runes (符文) / Gear Bag (装备库) / Supply Crates (军需)
-  const subTabs = h(doc, 'div', {className: 'm-seg-tabs', role: 'tablist', 'data-testid': 'armory-tabs'});
+  // Sub-Tab Switcher: Strictly 2 Tabs — Parts Bag (部件背包) | Supply Crates (军需补给)
+  if (local.armorySubTab !== 'gear' && local.armorySubTab !== 'crates') {
+    local.armorySubTab = 'gear';
+  }
+  const subTabs = h(doc, 'div', {className: 'm-seg-tabs is-2col', role: 'tablist', 'data-testid': 'armory-tabs'});
   for (const [id, labelText, count] of [
-    ['gems', v11t(lang, 'armoryTabRunes'), badges.armoryGems],
-    ['gear', v11t(lang, 'armoryTabGearV11'), badges.armoryGear],
-    ['crates', v11t(lang, 'armoryTabSupply'), badges.armoryCrates],
+    ['gear', tr(api, lang, 'armorySubParts'), badges.armoryGear],
+    ['crates', tr(api, lang, 'armorySubCrates'), badges.armoryCrates],
   ]) {
     const active = local.armorySubTab === id;
     const tb = btn(ctx, {
@@ -2658,7 +2423,6 @@ function renderArmory(ctx, root) {
       role: 'tab',
       'aria-selected': active ? 'true' : 'false',
     }, [
-      id === 'gems' ? navIcon(doc, 'rune', 13) : null,
       h(doc, 'span', {text: labelText}),
       count > 0 ? h(doc, 'span', {
         className: 'm-subtab-badge',
@@ -2666,334 +2430,311 @@ function renderArmory(ctx, root) {
         text: count > 99 ? '99+' : String(count),
       }) : null,
     ]);
-    if (id === 'gems') tb.setAttribute('data-rune-tab', 'true');
     tb.addEventListener('click', () => {
       local.armorySubTab = id;
-      globalThis.__ffArmorySubTab = id;
-      emitMenuCameraMode(api, null, id === 'gems' ? 'runes' : id);
+      emitMenuCameraMode(api, null, id);
       ctx.rerender();
     });
     subTabs.append(tb);
   }
   stack.append(subTabs);
 
-  if (local.armorySubTab === 'gear') renderArmoryGearBag(ctx, stack, gearById);
-  else if (local.armorySubTab === 'crates') renderSupplyCrates(ctx, stack, badges);
-  else renderRunesWorkbench(ctx, stack);
+  if (local.armorySubTab === 'crates') renderSupplyCrates(ctx, stack, badges);
+  else renderArmoryGearBag(ctx, stack, gearById);
 
   root.append(stack);
 }
 
+// =========================================================================
+// 2b. STANDALONE S3/S4 LoL-STYLE GEM PAGE (`gems`) — ZERO EQUIPMENT!
+//     30 Sockets (9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences) × 3 Pages
+//     + Live Stat Totals + Stacked Gem Inventory (Socket / Synth / Wash)
+// =========================================================================
+function formatCompactSocketValue(gem, lang) {
+  const spec = GEM_AFFIXES[gem?.affixId];
+  if (!spec) return '';
+  const numVal = Number(gem.value);
+  if (spec.unit === 'volley') return lang === 'zh' ? '齐射+1' : 'Volley+1';
+  if (spec.unit === 'pierce') return lang === 'zh' ? '穿透+1' : 'Pierce+1';
+  if (spec.unit === 'hits') return lang === 'zh' ? `免伤×${numVal}` : `Blk×${numVal}`;
+  if (spec.unit === 'stacks') return lang === 'zh' ? `冻伤×${numVal}` : `Frost×${numVal}`;
+  if (spec.unit === 'int') return lang === 'zh' ? `开局+${numVal}` : `Drop+${numVal}`;
+  if (spec.unit === 's') return `+${numVal}s`;
+  if (spec.unit === '%') return `+${Math.round(numVal * 1000) / 10}%`;
+  if (spec.unit === '%hp') return `${Math.round(numVal * 1000) / 10}%HP`;
+  if (spec.unit === '%atk') return `${Math.round(numVal * 100)}%ATK`;
+  return `+${formatNum(numVal, lang)}`;
+}
 
-// =========================================================================
-// 2b. UNIVERSAL RUNES (符文) — MODERN SEGMENTED ALLOCATION STRIP WORKBENCH
-//     (9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences — ZERO circular wheels!)
-// =========================================================================
-function renderRunesWorkbench(ctx, host) {
+function formatGemStatTotalPill(entry, lang) {
+  const spec = GEM_AFFIXES[entry.affixId];
+  if (!spec) return `${entry.affixId} ${entry.value}`;
+  const name = loc(spec.name, lang);
+  if (spec.unit === 'volley') {
+    const pctMod = Math.round(entry.value * 100);
+    const modTxt = pctMod === 0 ? '' : (lang === 'zh' ? ` (枪伤${pctMod > 0 ? '+' : ''}${pctMod}%)` : ` (Gun ${pctMod > 0 ? '+' : ''}${pctMod}%)`);
+    return `${lang === 'zh' ? '齐射' : 'Volley'} +${entry.extra || entry.count}${modTxt}`;
+  }
+  if (spec.unit === 'pierce') {
+    const pctMod = Math.round(entry.value * 100);
+    const modTxt = pctMod === 0 ? '' : (lang === 'zh' ? ` (枪伤${pctMod > 0 ? '+' : ''}${pctMod}%)` : ` (Gun ${pctMod > 0 ? '+' : ''}${pctMod}%)`);
+    return `${lang === 'zh' ? '穿透' : 'Pierce'} +${entry.extra || entry.count}${modTxt}`;
+  }
+  if (spec.unit === '%') return `${name} +${Math.round(entry.value * 1000) / 10}%`;
+  if (spec.unit === '%hp') return `${name} ${Math.round(entry.value * 1000) / 10}%HP`;
+  if (spec.unit === '%atk') return `${name} ${Math.round(entry.value * 100)}%ATK`;
+  if (spec.unit === 's') return `${name} +${Math.round(entry.value * 10) / 10}s`;
+  if (spec.unit === 'hits') return lang === 'zh' ? `免疫伤害 ×${entry.value}` : `Block Hits ×${entry.value}`;
+  if (spec.unit === 'stacks') return lang === 'zh' ? `冻伤叠层 ×${entry.value}` : `Frostburn ×${entry.value}`;
+  if (spec.unit === 'int') return `${name.replace(/X|\+X/g, '')} +${entry.value}`;
+  return `${name} +${formatNum(entry.value, lang)}`;
+}
+
+function renderGemsPage(ctx, root) {
   const {doc, api, lang, profile} = ctx;
-  const rState = resolveRuneState(profile);
-  const activePage = rState.pages[rState.activeIdx] || rState.pages[0];
-  const scaleMult = 1 + (rState.tier - 1) * 0.25 + rState.refine * 0.10;
-  const totalCap = RUNE_CATEGORIES.reduce((sum, c) => sum + c.cap, 0); // 30
-  const totalUsed = RUNE_CATEGORIES.reduce((sum, c) => sum + (activePage.alloc[c.id] || 0), 0);
+  const stack = h(doc, 'div', {className: 'm-stack gp-stack', 'data-testid': 'meta-gems'});
+  const gemsBag = Array.isArray(profile.gems?.bag) ? profile.gems.bag : [];
+  const gemById = new Map(gemsBag.map((g) => [g.id, g]));
+  const cur = profile.currencies || {};
+  const badges = getActionableBadges(profile);
 
-  const wb = h(doc, 'section', {
-    className: 'm-card rv-workbench',
-    'data-testid': 'runes-workbench',
-    'data-rune-mode': rState.hasNative ? 'native' : 'adapter',
-  });
+  const activePageIdx = Math.max(0, Math.min(GEM_PAGE_COUNT - 1, Number(profile.gems?.activePageIndex) || 0));
+  const activePage = getActiveGemPage(profile);
+  const pageStats = computeGemPageStats(profile, activePageIdx);
+  const pages = Array.isArray(profile.gems?.pages) ? profile.gems.pages : [];
 
-  // Top Command Header: Title, Allocation Budget, Mode Tag
-  wb.append(h(doc, 'div', {className: 'rv-head'}, [
-    h(doc, 'div', {className: 'rv-title-grp'}, [
-      navIcon(doc, 'rune', 16),
-      h(doc, 'h3', {className: 'rv-title', text: v11t(lang, 'runesWorkbenchTitle')}),
-      h(doc, 'span', {
-        className: 'rv-mode-tag',
-        'data-testid': 'rune-mode-tag',
-        text: v11t(lang, rState.hasNative ? 'runesModeNative' : 'runesModeAdapter'),
-      }),
+  // Map every gem ID to which page(s) have it socketed so inventory badges stay crystal clear
+  const gemPageMap = new Map();
+  for (let p = 0; p < pages.length; p += 1) {
+    const pg = pages[p];
+    if (!pg?.sockets) continue;
+    for (const bucket of GEM_BUCKET_ORDER) {
+      const arr = Array.isArray(pg.sockets[bucket]) ? pg.sockets[bucket] : [];
+      for (let i = 0; i < arr.length; i += 1) {
+        const gid = arr[i];
+        if (!gid) continue;
+        if (!gemPageMap.has(gid)) gemPageMap.set(gid, []);
+        gemPageMap.get(gid).push({pageIndex: p, bucket, socketIdx: i});
+      }
+    }
+  }
+
+  // --- 1. Gem Rune Page Header + 3 Preset Page Tabs + Auto-Fill / Clear ---
+  const headCard = h(doc, 'section', {className: 'm-card gp-head-card ff-bracket', 'data-testid': 'gem-page-header'});
+  headCard.append(h(doc, 'div', {className: 'gp-head-top'}, [
+    h(doc, 'div', {className: 'gp-title-grp'}, [
+      navIcon(doc, 'rune', 18),
+      h(doc, 'div', {}, [
+        h(doc, 'h2', {className: 'gp-title', text: tr(api, lang, 'gemPageTitle')}),
+        h(doc, 'p', {className: 'gp-sub', text: tr(api, lang, 'gemPageSub')}),
+      ]),
     ]),
-    h(doc, 'div', {className: 'rv-budget', 'data-testid': 'rune-total-budget'}, [
-      h(doc, 'span', {className: 'rv-budget-k', text: v11t(lang, 'runesBudgetLabel')}),
-      h(doc, 'strong', {className: 'rv-budget-v', text: `${totalUsed}/${totalCap}`}),
-    ]),
+    h(doc, 'span', {
+      className: 'badge badge-legend gp-count-pill',
+      'data-testid': 'gem-page-count',
+      text: tr(api, lang, 'gemPageEquippedCount', {used: pageStats.socketedCount, total: TOTAL_GEM_PAGE_SOCKETS}),
+    }),
   ]));
 
-  // Preset Switcher Bar + Clear
-  const presetBar = h(doc, 'div', {className: 'rv-preset-bar', 'data-testid': 'rune-preset-bar', role: 'tablist'});
-  rState.pages.forEach((pg, idx) => {
-    const isAct = idx === rState.activeIdx;
-    const pLabel = pg.name || (pg.nameKey ? v11t(lang, pg.nameKey) : `P${idx + 1}`);
+  const presetTabs = h(doc, 'div', {className: 'gp-preset-tabs', role: 'tablist', 'data-testid': 'gem-page-tabs'});
+  for (let i = 0; i < GEM_PAGE_COUNT; i += 1) {
+    const isAct = i === activePageIdx;
     const pBtn = btn(ctx, {
-      testid: `btn-rune-preset-${idx}`,
-      className: `rv-preset-btn${isAct ? ' is-active' : ''}`,
+      testid: `btn-gem-page-${i}`,
+      className: `gp-preset-btn${isAct ? ' is-active' : ''}`,
       role: 'tab',
       'aria-selected': isAct ? 'true' : 'false',
-      label: pLabel,
+      label: tr(api, lang, `gemPageName${i}`),
     });
     pBtn.addEventListener('click', () => {
-      local.runePageIdx = idx;
-      if (rState.hasNative) {
-        const res = api?.act?.('setRunePage', {pageIndex: idx, pageId: pg.id});
-        if (!res?.ok) ctx.rerender();
-      } else {
-        ctx.rerender();
-      }
+      if (i !== activePageIdx) act(ctx, 'setGemPage', {pageIndex: i});
     });
-    presetBar.append(pBtn);
+    presetTabs.append(pBtn);
+  }
+  headCard.append(presetTabs);
+
+  const pageActRow = h(doc, 'div', {className: 'gp-page-actions'});
+  const autoFillBtn = btn(ctx, {
+    testid: 'btn-gem-autofill',
+    className: `m-mini-btn gp-autofill-btn${(badges.gems || 0) > 0 ? ' btn-emerald' : ''}`,
+  }, [navIcon(doc, 'rune', 13), h(doc, 'span', {text: tr(api, lang, 'gemAutoFill')})]);
+  autoFillBtn.addEventListener('click', () => {
+    const {res, deltaPower} = actWithPowerDelta(ctx, 'autoFillGemPage', {pageIndex: activePageIdx});
+    if (res?.ok) {
+      const changed = res.gemsChanged ?? res.changed ?? 0;
+      if (changed > 0) {
+        setFlash(ctx, 'ok', 'gemAutoFillDone', {count: changed}, {powerDelta: deltaPower});
+      } else {
+        setFlash(ctx, 'ok', 'gemAutoFillAlready');
+      }
+    } else if (res?.reason === 'already_optimal') {
+      setFlash(ctx, 'ok', 'gemAutoFillAlready');
+    }
   });
 
   const clearBtn = btn(ctx, {
-    testid: 'btn-rune-clear',
-    className: 'rv-clear-btn',
-    label: v11t(lang, 'runesClear'),
-    disabled: totalUsed === 0,
+    testid: 'btn-gem-clear',
+    className: 'm-mini-btn gp-clear-btn',
+    label: tr(api, lang, 'gemClearPage'),
+    disabled: pageStats.socketedCount <= 0,
   });
   clearBtn.addEventListener('click', () => {
-    if (rState.hasNative) {
-      const res = api?.act?.('clearRunePage', {pageIndex: rState.activeIdx, pageId: activePage.id});
-      if (!res?.ok) ctx.rerender();
-    } else {
-      for (const c of RUNE_CATEGORIES) activePage.alloc[c.id] = 0;
-      ctx.rerender();
-    }
+    const res = act(ctx, 'clearGemPage', {pageIndex: activePageIdx});
+    if (res?.ok) setFlash(ctx, 'ok', 'gemClearDone', {count: res.cleared ?? res.removed ?? 0});
   });
-  presetBar.append(clearBtn);
-  wb.append(presetBar);
 
-  // Vertical Tier & Refinement Bar (uncapped vertical scaling pillar)
-  const refineBtn = btn(ctx, {
-    testid: 'btn-rune-refine',
-    className: 'rv-refine-btn',
-    label: v11t(lang, 'runesRefineBtn'),
-  });
-  refineBtn.addEventListener('click', () => {
-    if (rState.hasNative) {
-      const res = act(ctx, 'refineRune', {pageIndex: rState.activeIdx, tier: rState.tier, refine: rState.refine});
-      if (!res?.ok) ctx.rerender();
-    } else {
-      local.runeRefine = (Number(local.runeRefine) || 0) + 1;
-      if (local.runeRefine >= 5) {
-        local.runeTier = (Number(local.runeTier) || 1) + 1;
-        local.runeRefine = 0;
-      }
-      const nextMult = (1 + (local.runeTier - 1) * 0.25 + local.runeRefine * 0.10).toFixed(2);
-      setFlash(ctx, 'ok', v11t(lang, 'runesRefinedFlash', {
-        tier: local.runeTier,
-        refine: local.runeRefine,
-        mult: nextMult,
-      }));
-      ctx.rerender();
-    }
-  });
-  wb.append(h(doc, 'div', {className: 'rv-tier-bar', 'data-testid': 'rune-tier-bar'}, [
-    h(doc, 'div', {className: 'rv-tier-metrics'}, [
-      h(doc, 'span', {className: 'rv-tier-chip'}, [
-        h(doc, 'small', {text: v11t(lang, 'runesTierLabel')}),
-        h(doc, 'strong', {'data-testid': 'rune-tier-val', text: `T${rState.tier}`}),
-      ]),
-      h(doc, 'span', {className: 'rv-tier-chip'}, [
-        h(doc, 'small', {text: v11t(lang, 'runesRefineLabel')}),
-        h(doc, 'strong', {'data-testid': 'rune-refine-val', text: `+${rState.refine}`}),
-      ]),
-      h(doc, 'span', {className: 'rv-tier-chip is-accent'}, [
-        h(doc, 'small', {text: v11t(lang, 'runesScaleLabel')}),
-        h(doc, 'strong', {'data-testid': 'rune-mult-val', text: `×${scaleMult.toFixed(2)}`}),
-      ]),
-    ]),
-    refineBtn,
-  ]));
+  pageActRow.append(autoFillBtn, clearBtn);
+  headCard.append(pageActRow);
 
-  // Helper to apply count update cleanly in native or legacy adapter mode
-  const setCategoryCount = (catDef, nextCount) => {
-    const clamped = Math.max(0, Math.min(catDef.cap, Math.floor(nextCount)));
-    const varId = activePage.variant[catDef.id] || catDef.variants[0].id;
-    if (rState.hasNative) {
-      const actionName = clamped === catDef.cap ? 'fillRuneCategory' : 'allocateRune';
-      const res = api?.act?.(actionName, {
-        pageIndex: rState.activeIdx,
-        pageId: activePage.id,
-        category: catDef.id,
-        runeId: varId,
-        count: clamped,
-      });
-      if (!res?.ok) ctx.rerender();
-    } else {
-      activePage.alloc[catDef.id] = clamped;
-      ctx.rerender();
-    }
-  };
-
-  // 4 Segmented Allocation Strips (9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences)
-  const stripsHost = h(doc, 'div', {className: 'rv-strips', 'data-testid': 'rune-strips'});
-  const deltaEntries = [];
-
-  for (const cat of RUNE_CATEGORIES) {
-    const count = Math.max(0, Math.min(cat.cap, activePage.alloc[cat.id] || 0));
-    const activeVarId = activePage.variant[cat.id] || cat.variants[0].id;
-    const activeVar = cat.variants.find((v) => v.id === activeVarId) || cat.variants[0];
-
-    if (count > 0) {
-      const rawVal = count * activeVar.perSlot * scaleMult;
-      const fmtVal = activeVar.unit === '%' ? rawVal.toFixed(1).replace(/\.0$/, '') : String(Math.round(rawVal));
-      deltaEntries.push({
-        catId: cat.id,
-        label: v11t(lang, activeVar.labelKey),
-        value: `${activeVar.sign}${fmtVal}${activeVar.unit}`,
-      });
-    }
-
-    const varGroup = h(doc, 'div', {className: 'rv-var-group', role: 'group'});
-    for (const vr of cat.variants) {
-      const isV = vr.id === activeVar.id;
-      const vBtn = btn(ctx, {
-        testid: `rune-var-${cat.id}-${vr.id}`,
-        className: `rv-var-btn${isV ? ' is-active' : ''}`,
-        pressed: isV,
-        label: v11t(lang, vr.labelKey),
-      });
-      vBtn.addEventListener('click', () => {
-        if (rState.hasNative) {
-          const res = api?.act?.('allocateRune', {
-            pageIndex: rState.activeIdx,
-            pageId: activePage.id,
-            category: cat.id,
-            runeId: vr.id,
-            count,
-          });
-          if (!res?.ok) ctx.rerender();
-        } else {
-          activePage.variant[cat.id] = vr.id;
-          ctx.rerender();
-        }
-      });
-      varGroup.append(vBtn);
-    }
-
-    const segTrack = h(doc, 'div', {
-      className: `rv-seg-track is-cap-${cat.cap}`,
-      'data-testid': `rune-segments-${cat.id}`,
-      style: `--seg-cap:${cat.cap}`,
-    });
-    for (let i = 0; i < cat.cap; i += 1) {
-      const filled = i < count;
-      const segBtn = btn(ctx, {
-        testid: `rune-seg-${cat.id}-${i}`,
-        className: `rv-seg${filled ? ' is-filled' : ' is-empty'}`,
-        'aria-label': `${v11t(lang, cat.labelKey)} ${i + 1}/${cat.cap}`,
-      });
-      segBtn.setAttribute('data-seg-idx', String(i));
-      segBtn.addEventListener('click', () => {
-        setCategoryCount(cat, count === i + 1 ? i : i + 1);
-      });
-      segTrack.append(segBtn);
-    }
-
-    const decBtn = btn(ctx, {
-      testid: `btn-rune-dec-${cat.id}`,
-      className: 'rv-step-btn is-dec',
-      label: '−',
-      disabled: count <= 0,
-      'aria-label': `${v11t(lang, cat.labelKey)} -1`,
-    });
-    decBtn.addEventListener('click', () => setCategoryCount(cat, count - 1));
-
-    const incBtn = btn(ctx, {
-      testid: `btn-rune-inc-${cat.id}`,
-      className: 'rv-step-btn is-inc',
-      label: '+',
-      disabled: count >= cat.cap,
-      'aria-label': `${v11t(lang, cat.labelKey)} +1`,
-    });
-    incBtn.addEventListener('click', () => setCategoryCount(cat, count + 1));
-
-    const fillBtn = btn(ctx, {
-      testid: `btn-rune-fill-${cat.id}`,
-      className: `rv-fill-btn${count >= cat.cap ? ' is-full' : ''}`,
-      label: `${v11t(lang, 'runesFillPrefix')} ${cat.cap}`,
-      disabled: count >= cat.cap,
-    });
-    fillBtn.addEventListener('click', () => setCategoryCount(cat, cat.cap));
-
-    const strip = h(doc, 'div', {
-      className: `rv-strip is-cat-${cat.id}${count >= cat.cap ? ' is-full' : ''}`,
-      'data-testid': `rune-strip-${cat.id}`,
-      'data-cap': String(cat.cap),
-    }, [
-      h(doc, 'div', {className: 'rv-strip-top'}, [
-        h(doc, 'div', {className: 'rv-cat-id'}, [
-          navIcon(doc, cat.icon, 14),
-          h(doc, 'span', {className: 'rv-cat-code', text: cat.code}),
-          h(doc, 'strong', {className: 'rv-cat-name', text: v11t(lang, cat.labelKey)}),
-          h(doc, 'span', {
-            className: 'rv-cat-count',
-            'data-testid': `rune-count-${cat.id}`,
-            text: `${count}/${cat.cap}`,
-          }),
-        ]),
-        varGroup,
-      ]),
-      h(doc, 'div', {className: 'rv-strip-main'}, [
-        segTrack,
-        h(doc, 'div', {className: 'rv-ctrl-grp'}, [decBtn, incBtn, fillBtn]),
-      ]),
-    ]);
-    stripsHost.append(strip);
-  }
-  wb.append(stripsHost);
-
-  // Live Stat Delta Rail
-  const deltaRail = h(doc, 'div', {className: 'rv-delta-rail ff-bracket', 'data-testid': 'rune-delta-rail'}, [
-    h(doc, 'span', {className: 'rv-delta-k', text: v11t(lang, 'runesDeltaTitle')}),
-    deltaEntries.length
-      ? h(doc, 'div', {className: 'rv-delta-list'}, deltaEntries.map((d) =>
-          h(doc, 'span', {className: `rv-delta-item is-cat-${d.catId}`}, [
-            h(doc, 'small', {text: d.label}),
-            h(doc, 'strong', {text: d.value}),
-          ])
-        ))
-      : h(doc, 'span', {className: 'rv-delta-empty', text: v11t(lang, 'runesDeltaEmpty')}),
+  // Live Active Page Stat Totals Rail
+  const statEntries = Object.values(pageStats.totals || {});
+  const statsRail = h(doc, 'div', {className: 'gp-stats-rail', 'data-testid': 'gem-page-stats'}, [
+    h(doc, 'span', {className: 'gp-stats-k', text: tr(api, lang, 'gemStatsTitle')}),
+    statEntries.length > 0
+      ? h(doc, 'div', {className: 'gp-stats-list'}, statEntries.map((entry) => {
+          const b = getGemBucketForAffix(entry.affixId);
+          return h(doc, 'span', {className: `gp-stat-pill is-bucket-${b}`, text: formatGemStatTotalPill(entry, lang)});
+        }))
+      : h(doc, 'p', {className: 'gp-stats-empty', text: tr(api, lang, 'gemStatsEmpty')}),
   ]);
-  wb.append(deltaRail);
-  host.append(wb);
+  headCard.append(statsRail);
+  stack.append(headCard);
 
-  // When running standalone on legacy profile.gems, keep streamlined matte Gem Inventory
-  // mounted cleanly below so existing players & tests preserve full bag/synth/wash/lock access.
-  if (!rState.hasNative) {
-    const legacyWrap = h(doc, 'section', {className: 'rv-legacy-wrap', 'data-testid': 'legacy-gems-archive'}, [
-      h(doc, 'div', {className: 'rv-legacy-head'}, [
-        h(doc, 'span', {className: 'rv-legacy-title', text: v11t(lang, 'legacyGemsHeader')}),
-        h(doc, 'small', {className: 'rv-legacy-hint', text: v11t(lang, 'legacyGemsHint')}),
+  // --- 2. S3/S4 LoL 4-Category 30-Socket Board (9 Marks / 9 Seals / 9 Glyphs / 3 Quints) ---
+  const board = h(doc, 'section', {className: 'gp-board', 'data-testid': 'gem-page-board'});
+  for (const bucket of GEM_BUCKET_ORDER) {
+    const bInfo = GEM_BUCKET_INFO[bucket];
+    const cap = bInfo.cap;
+    const arr = Array.isArray(activePage?.sockets?.[bucket]) ? activePage.sockets[bucket] : [];
+    const filledCount = pageStats.byBucket[bucket] || 0;
+    const isFocused = local.gemBucketFilter === bucket;
+    const bucketAlert = badges.gemBuckets?.[bucket] || 0;
+
+    const bCard = h(doc, 'div', {
+      className: `m-card gp-bucket-card is-bucket-${bucket}${isFocused ? ' is-focused' : ''}`,
+      'data-testid': `gem-bucket-${bucket}`,
+      'data-cap': String(cap),
+      style: `--bucket-color:${bInfo.color}`,
+    });
+
+    const bHead = btn(ctx, {
+      testid: `btn-focus-bucket-${bucket}`,
+      className: 'gp-bucket-head',
+      title: tr(api, lang, 'gemTapToFilter', {bucket: loc(bInfo.name, lang)}),
+    }, [
+      h(doc, 'div', {className: 'gp-bucket-id'}, [
+        h(doc, 'span', {className: `gp-bucket-ico is-bucket-${bucket}`}, [navIcon(doc, BUCKET_ICON_KEY[bucket], 14)]),
+        h(doc, 'div', {className: 'gp-bucket-copy'}, [
+          h(doc, 'strong', {text: loc(bInfo.name, lang)}),
+          h(doc, 'small', {text: loc(bInfo.role, lang)}),
+        ]),
+      ]),
+      h(doc, 'div', {className: 'gp-bucket-meta'}, [
+        bucketAlert > 0 ? h(doc, 'span', {className: 'm-subtab-badge', text: String(bucketAlert)}) : null,
+        h(doc, 'span', {
+          className: 'gp-bucket-count',
+          'data-testid': `gem-bucket-count-${bucket}`,
+          text: `${filledCount}/${cap}`,
+        }),
       ]),
     ]);
-    renderArmoryGemBag(ctx, legacyWrap);
-    host.append(legacyWrap);
+    bHead.addEventListener('click', () => {
+      local.gemBucketFilter = local.gemBucketFilter === bucket ? 'all' : bucket;
+      ctx.rerender();
+    });
+    bCard.append(bHead);
+
+    const sockGrid = h(doc, 'div', {
+      className: `gp-socket-grid is-cap-${cap}`,
+      'data-testid': `gem-sockets-${bucket}`,
+    });
+    for (let i = 0; i < cap; i += 1) {
+      const gid = arr[i] || null;
+      const g = gid ? gemById.get(gid) : null;
+      const sockBtn = btn(ctx, {
+        testid: `gem-page-socket-${bucket}-${i}`,
+        className: `gp-socket is-bucket-${bucket}${g ? ` is-filled is-r-${g.rarity}` : ' is-empty'}`,
+        title: g
+          ? `${formatGemEffect(g.affixId, g.value, lang)} · ${tr(api, lang, 'gemTapToRemove')}`
+          : tr(api, lang, 'gemTapToFilter', {bucket: loc(bInfo.name, lang)}),
+      }, g
+        ? [
+            h(doc, 'span', {className: 'gp-sock-ico'}, [catalogIcon(doc, `gem_${g.rarity}`, bucket === 'quint' ? 28 : 22)]),
+            h(doc, 'span', {className: 'gp-sock-val', text: formatCompactSocketValue(g, lang)}),
+            bucket === 'quint'
+              ? h(doc, 'small', {className: 'gp-sock-sub', text: loc(GEM_AFFIXES[g.affixId]?.name, lang)})
+              : null,
+            g.locked ? h(doc, 'span', {className: 'gp-sock-lock', 'aria-hidden': 'true'}, [navIcon(doc, 'lock', 9)]) : null,
+          ]
+        : [
+            h(doc, 'span', {className: 'gp-sock-plus', text: '+'}),
+            h(doc, 'span', {className: 'gp-sock-idx', text: `${bInfo.code}${i + 1}`}),
+          ]
+      );
+      if (g) {
+        sockBtn.addEventListener('click', () => {
+          act(ctx, 'unequipGem', {bucket, socketIdx: i, pageIndex: activePageIdx});
+        });
+      } else {
+        sockBtn.addEventListener('click', () => {
+          local.gemBucketFilter = bucket;
+          ctx.rerender();
+        });
+      }
+      sockGrid.append(sockBtn);
+    }
+    bCard.append(sockGrid);
+    board.append(bCard);
   }
-}
+  stack.append(board);
 
-function renderArmoryGemBag(ctx, host) {
-  const {doc, api, lang, profile} = ctx;
-  const gemsBag = Array.isArray(profile.gems?.bag) ? profile.gems.bag : [];
-  const cur = profile.currencies || {};
-  const selSlot = local.selectedGearSlot;
+  // --- 3. Gem Inventory Bag (Category Pills + Labeled Rarity Select + 5→1 Category Synth) ---
+  const bagSec = h(doc, 'section', {className: 'gp-bag-section', 'data-testid': 'gem-bag-section'});
 
-  // Filter Bar + Auto 5->1 Synth CTA (defaults to 'all' so looted gems are immediately visible!)
-  const filterRow = h(doc, 'div', {className: 'm-filter-row'});
-  const slotToggle = btn(ctx, {
-    testid: 'btn-gem-filter-slot',
-    className: `m-mini-btn${local.gemSlotFilter === 'selected' ? ' is-active' : ''}`,
-    label: local.gemSlotFilter === 'selected' ? `${tr(api, lang, selSlot)} (${lang === 'zh' ? '当前' : 'Slot'})` : tr(api, lang, 'all'),
+  // Count gems per bucket for clean labeled filter pills
+  const bucketTotals = {all: gemsBag.length, mark: 0, seal: 0, glyph: 0, quint: 0};
+  for (const g of gemsBag) {
+    const b = gemBucketOf(g);
+    if (bucketTotals[b] != null) bucketTotals[b] += 1;
+  }
+
+  const catPills = h(doc, 'div', {className: 'gp-cat-pills', role: 'tablist', 'data-testid': 'gem-bucket-filters'});
+  for (const id of ['all', ...GEM_BUCKET_ORDER]) {
+    const active = local.gemBucketFilter === id;
+    const lbl = id === 'all' ? tr(api, lang, 'all') : loc(GEM_BUCKET_INFO[id].shortName, lang);
+    const pBtn = btn(ctx, {
+      testid: `btn-gem-bucket-filter-${id}`,
+      className: `m-mini-btn gp-cat-pill${id !== 'all' ? ` is-bucket-${id}` : ''}${active ? ' is-active' : ''}`,
+      role: 'tab',
+      'aria-selected': active ? 'true' : 'false',
+      label: `${lbl} (${bucketTotals[id] || 0})`,
+    });
+    pBtn.addEventListener('click', () => {
+      local.gemBucketFilter = id;
+      ctx.rerender();
+    });
+    catPills.append(pBtn);
+  }
+  bagSec.append(catPills);
+
+  // Labeled Rarity Filter + Solvent Pill + 5→1 Category Synth CTA (Fixes Bug #17: zero duplicate "All"!)
+  const rarLabelPrefix = tr(api, lang, 'gemFilterRarity');
+  const rarSelect = h(doc, 'select', {
+    className: 'm-mini-select',
+    'data-testid': 'gem-rarity-filter',
+    'aria-label': rarLabelPrefix,
   });
-  slotToggle.addEventListener('click', () => {
-    local.gemSlotFilter = local.gemSlotFilter === 'selected' ? 'all' : 'selected';
-    ctx.rerender();
-  });
-
-  const rarSelect = h(doc, 'select', {className: 'm-mini-select', 'data-testid': 'gem-rarity-filter'});
-  rarSelect.append(h(doc, 'option', {value: 'all', selected: local.gemRarityFilter === 'all', text: tr(api, lang, 'all')}));
+  rarSelect.append(h(doc, 'option', {
+    value: 'all',
+    selected: local.gemRarityFilter === 'all',
+    text: `${rarLabelPrefix}: ${tr(api, lang, 'all')}`,
+  }));
   for (const r of RARITIES) {
-    rarSelect.append(h(doc, 'option', {value: r, selected: local.gemRarityFilter === r, text: tr(api, lang, `rarity.${r}.name`)}));
+    rarSelect.append(h(doc, 'option', {
+      value: r,
+      selected: local.gemRarityFilter === r,
+      text: `${rarLabelPrefix}: ${tr(api, lang, `rarity.${r}.name`)}`,
+    }));
   }
   rarSelect.addEventListener('change', (e) => { local.gemRarityFilter = e.target.value; ctx.rerender(); });
 
@@ -3001,53 +2742,64 @@ function renderArmoryGemBag(ctx, host) {
     testid: 'btn-auto-synth-gems',
     primary: true,
     className: 'm-mini-btn',
-  }, [navIcon(doc, 'armory', 13), tr(api, lang, 'autoSynth')]);
+  }, [navIcon(doc, 'rune', 13), tr(api, lang, 'autoSynth')]);
   synthBtn.addEventListener('click', () => {
     const res = act(ctx, 'autoSynthesizeGems');
     if (res?.ok) setFlash(ctx, 'ok', 'synthSuccess', {count: res.count});
   });
 
-  filterRow.append(
-    slotToggle,
+  bagSec.append(h(doc, 'div', {className: 'm-filter-row gp-bag-toolbar'}, [
     rarSelect,
     h(doc, 'span', {className: 'badge m-res-pill'}, [currencyIcon(doc, 'washSolvent', 13), formatNum(cur.washSolvent || 0, lang)]),
-    synthBtn
-  );
-  host.append(filterRow);
+    synthBtn,
+  ]));
 
   const filtered = gemsBag
-    .filter((g) => g && (local.gemSlotFilter === 'all' || g.slot === selSlot))
+    .filter((g) => g && (local.gemBucketFilter === 'all' || gemBucketOf(g) === local.gemBucketFilter))
     .filter((g) => local.gemRarityFilter === 'all' || g.rarity === local.gemRarityFilter)
-    .sort((a, b) => (RARITY_INDEX[b.rarity] - RARITY_INDEX[a.rarity]) || (b.locked ? 1 : 0) - (a.locked ? 1 : 0));
+    .sort((a, b) => {
+      const aInCur = (gemPageMap.get(a.id) || []).some((x) => x.pageIndex === activePageIdx) ? 1 : 0;
+      const bInCur = (gemPageMap.get(b.id) || []).some((x) => x.pageIndex === activePageIdx) ? 1 : 0;
+      if (bInCur !== aInCur) return bInCur - aInCur;
+      return (RARITY_INDEX[b.rarity] - RARITY_INDEX[a.rarity]) || (b.locked ? 1 : 0) - (a.locked ? 1 : 0);
+    });
 
   if (!filtered.length) {
-    host.append(h(doc, 'p', {className: 'muted m-empty-note', text: tr(api, lang, 'gemBagEmpty')}));
+    bagSec.append(h(doc, 'p', {className: 'muted m-empty-note', text: tr(api, lang, 'gemBagEmpty')}));
+    stack.append(bagSec);
+    root.append(stack);
     return;
   }
 
-  // Collapse identical unequipped, unlocked gems without pending wash into clean ×N stacks!
+  // Collapse identical unequipped (on ANY page), unlocked, non-washing gems into clean ×N stacks
   const stackedEntries = [];
   const stackLookup = new Map();
   for (const gem of filtered) {
-    const locSock = findGemSocket(profile, gem.id);
-    const isEq = Boolean(locSock);
-    if (!isEq && !gem.locked && !gem.pendingWash) {
-      const sKey = `${gem.slot}|${gem.rarity}|${gem.affixId}`;
+    const placements = gemPageMap.get(gem.id) || [];
+    const curPlacement = placements.find((x) => x.pageIndex === activePageIdx) || null;
+    const anyEquipped = placements.length > 0 || isGemEquippedAnyPage(profile, gem.id);
+    if (!anyEquipped && !gem.locked && !gem.pendingWash) {
+      const b = gemBucketOf(gem);
+      const sKey = `${b}|${gem.rarity}|${gem.affixId}`;
       const existingGroup = stackLookup.get(sKey);
       if (existingGroup) {
         existingGroup.count += 1;
         continue;
       }
-      const entry = { gem, isEq: false, count: 1 };
+      const entry = {gem, curPlacement: null, otherPages: [], count: 1};
       stackLookup.set(sKey, entry);
       stackedEntries.push(entry);
     } else {
-      stackedEntries.push({ gem, isEq, count: 1 });
+      const otherPages = placements.filter((x) => x.pageIndex !== activePageIdx).map((x) => x.pageIndex + 1);
+      stackedEntries.push({gem, curPlacement, otherPages, count: 1});
     }
   }
 
   const grid = h(doc, 'div', {className: 'm-grid', 'data-testid': 'gem-bag-grid'});
-  for (const { gem, isEq, count } of stackedEntries) {
+  for (const {gem, curPlacement, otherPages, count} of stackedEntries) {
+    const bucket = gemBucketOf(gem);
+    const bInfo = GEM_BUCKET_INFO[bucket];
+    const isEqHere = Boolean(curPlacement);
     const canWash = (RARITY_INDEX[gem.rarity] ?? 0) >= RARITY_INDEX.epic;
     const washCost = getGemWashCost(gem.rarity);
     const pendingWash = gem.pendingWash && typeof gem.pendingWash === 'object' ? gem.pendingWash : null;
@@ -3056,7 +2808,11 @@ function renderArmoryGemBag(ctx, host) {
       h(doc, 'h3', {text: formatGemEffect(gem.affixId, gem.value, lang)}),
       ...(count > 1 ? [h(doc, 'span', {className: 'badge is-ok', 'data-testid': `gem-stack-${gem.id}`, text: `×${count}`})] : []),
       h(doc, 'span', {className: `badge is-r-${gem.rarity}`, text: tr(api, lang, `rarity.${gem.rarity}.name`)}),
-      h(doc, 'span', {className: 'badge', text: tr(api, lang, gem.slot)}),
+      h(doc, 'span', {className: `badge gp-bucket-tag is-bucket-${bucket}`, text: loc(bInfo.shortName, lang)}),
+      isEqHere ? h(doc, 'span', {className: 'badge is-ok', text: tr(api, lang, 'gemSocketedTag')}) : null,
+      !isEqHere && otherPages.length > 0
+        ? h(doc, 'span', {className: 'badge', text: tr(api, lang, 'gemSocketedOther', {n: otherPages[0]})})
+        : null,
     ];
 
     const cardChildren = [
@@ -3071,17 +2827,16 @@ function renderArmoryGemBag(ctx, host) {
 
     if (pendingWash) {
       const candText = formatGemEffect(pendingWash.affixId, pendingWash.value, lang);
-      const previewRow = h(doc, 'div', {className: 'm-wash-preview', 'data-testid': `gem-wash-preview-${gem.id}`}, [
+      cardChildren.push(h(doc, 'div', {className: 'm-wash-preview', 'data-testid': `gem-wash-preview-${gem.id}`}, [
         h(doc, 'span', {
           className: 'badge badge-legend',
           text: lang === 'zh' ? `新词条候选：${candText}` : `New Roll: ${candText}`,
         }),
-      ]);
-      cardChildren.push(previewRow);
+      ]));
     }
 
     const card = h(doc, 'article', {
-      className: `m-item-card is-r-${gem.rarity}${isEq ? ' is-equipped' : ''}`,
+      className: `m-item-card is-r-${gem.rarity}${isEqHere ? ' is-equipped' : ''}`,
       'data-testid': `gem-item-${gem.id}`,
     }, cardChildren);
 
@@ -3106,25 +2861,35 @@ function renderArmoryGemBag(ctx, host) {
       });
       actions.append(applyBtn, keepBtn);
     } else {
-      if (isEq) {
-        const uneqBtn = btn(ctx, {testid: `btn-unequip-gem-${gem.id}`, className: 'm-mini-btn is-active', label: tr(api, lang, 'unequip')});
-        uneqBtn.addEventListener('click', () => act(ctx, 'unequipGem', {gemId: gem.id}));
+      if (isEqHere) {
+        const uneqBtn = btn(ctx, {
+          testid: `btn-unequip-gem-${gem.id}`,
+          className: 'm-mini-btn is-active',
+          label: tr(api, lang, 'unequip'),
+        });
+        uneqBtn.addEventListener('click', () => {
+          act(ctx, 'unequipGem', {bucket, socketIdx: curPlacement.socketIdx, pageIndex: activePageIdx});
+        });
         actions.append(uneqBtn);
       } else {
-        const eqBtn = btn(ctx, {testid: `btn-equip-gem-${gem.id}`, className: 'm-mini-btn btn-emerald', label: tr(api, lang, 'equip')});
+        const eqBtn = btn(ctx, {
+          testid: `btn-equip-gem-${gem.id}`,
+          className: 'm-mini-btn btn-emerald',
+          label: tr(api, lang, 'gemSocketBtn'),
+        });
         eqBtn.addEventListener('click', () => {
-          const targetIdx = findSmartGemSocket(profile, gem);
-          if (targetIdx < 0) {
-            setFlash(ctx, 'warn', lang === 'zh' ? '该部位 5 个宝石孔均已锁定，请先解锁或卸下一颗宝石。' : 'All 5 sockets on this slot are locked. Unlock or unequip one first.');
+          const target = findSmartGemPageSocket(profile, gem);
+          if (target.socketIdx < 0) {
+            setFlash(ctx, 'warn', 'gemBucketFull', {cap: bInfo.cap, bucket: loc(bInfo.name, lang)});
             return;
           }
-          const prevSlot = local.selectedGearSlot;
-          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: gem.slot, socketIdx: targetIdx, gemId: gem.id});
+          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {
+            bucket: target.bucket,
+            socketIdx: target.socketIdx,
+            gemId: gem.id,
+            pageIndex: activePageIdx,
+          });
           if (res?.ok) {
-            if (prevSlot !== gem.slot) {
-              local.selectedGearSlot = gem.slot;
-              ctx.rerender();
-            }
             setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(gem.affixId, gem.value, lang)}`, undefined, {powerDelta: deltaPower});
           }
         });
@@ -3156,7 +2921,9 @@ function renderArmoryGemBag(ctx, host) {
     card.append(actions);
     grid.append(card);
   }
-  host.append(grid);
+  bagSec.append(grid);
+  stack.append(bagSec);
+  root.append(stack);
 }
 
 function renderArmoryGearBag(ctx, host, gearById) {
@@ -3350,6 +3117,8 @@ function renderSupplyCrates(ctx, host, badges = null) {
 
     const itemNodes = [];
     for (const g of pullGems) {
+      const bucket = gemBucketOf(g);
+      const bInfo = GEM_BUCKET_INFO[bucket];
       const isEq = Boolean(findGemSocket(profile, g.id));
       const eqBtn = btn(ctx, {
         testid: `btn-crate-equip-gem-${g.id}`,
@@ -3359,14 +3128,17 @@ function renderSupplyCrates(ctx, host, badges = null) {
       });
       if (!isEq) {
         eqBtn.addEventListener('click', () => {
-          const targetIdx = Math.max(0, findSmartGemSocket(profile, g));
-          const prevSlot = local.selectedGearSlot;
-          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: g.slot, socketIdx: targetIdx, gemId: g.id});
+          const target = findSmartGemPageSocket(profile, g);
+          if (target.socketIdx < 0) {
+            setFlash(ctx, 'warn', 'gemBucketFull', {cap: bInfo.cap, bucket: loc(bInfo.name, lang)});
+            return;
+          }
+          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {
+            bucket: target.bucket,
+            socketIdx: target.socketIdx,
+            gemId: g.id,
+          });
           if (res?.ok) {
-            if (prevSlot !== g.slot) {
-              local.selectedGearSlot = g.slot;
-              ctx.rerender();
-            }
             setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`, undefined, {powerDelta: deltaPower});
           }
         });
@@ -3377,7 +3149,7 @@ function renderSupplyCrates(ctx, host, badges = null) {
       }, [
         catalogIcon(doc, `gem_${g.rarity}`, 32),
         h(doc, 'div', {className: 'm-drop-copy'}, [
-          h(doc, 'span', {className: 'm-drop-slot', text: `${tr(api, lang, g.slot)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
+          h(doc, 'span', {className: 'm-drop-slot', text: `${loc(bInfo.shortName, lang)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
           h(doc, 'strong', {className: 'm-drop-eff', text: formatGemEffect(g.affixId, g.value, lang)}),
         ]),
         eqBtn,
@@ -3753,6 +3525,17 @@ function renderBastion(ctx, root) {
   const flatDrVal = Math.max(0, Number(metaStats.wallFlatDr) || 0);
 
   const stack = h(doc, 'div', {className: 'm-stack', 'data-testid': 'meta-bastion'});
+
+  const backBtn = btn(ctx, {
+    testid: 'btn-bastion-back',
+    className: 'm-mini-btn m-bastion-back-btn',
+    label: tr(api, lang, 'backToLobby'),
+  });
+  backBtn.addEventListener('click', () => act(ctx, 'screen', {name: 'menu'}));
+  stack.append(h(doc, 'div', {className: 'm-bastion-nav-row'}, [
+    backBtn,
+    h(doc, 'span', {className: 'm-eyebrow', text: v11t(lang, 'bastionPerimeterTag')}),
+  ]));
 
   const hero = h(doc, 'section', {className: 'm-card m-bastion-hero'}, [
     h(doc, 'div', {className: 'm-bastion-stage'}, [
@@ -4297,13 +4080,13 @@ function renderResults(ctx, root) {
               k === 'exp' ? h(doc, 'span', {className: 'm-loot-exp', text: 'EXP'}) : currencyIcon(doc, k, 20),
             ]),
             amtNode,
-            h(doc, 'small', {className: 'm-loot-name', text: k === 'exp' ? (lang === 'zh' ? '经验' : 'EXP') : tr(api, lang, k)}),
+            h(doc, 'small', {className: 'm-loot-name', text: k === 'exp' ? tr(api, lang, 'cmdExpLabel') : tr(api, lang, k)}),
           ]);
         }))
       );
     }
 
-    // Dropped Gear & Gems Showcase (with inline 1-Tap Equip for upgrades!)
+    // Dropped Parts & Gems Showcase (with inline 1-Tap Install/Socket for upgrades!)
     const gearDrops = Array.isArray(s.gearDrops) ? s.gearDrops : [];
     const gemDrops = Array.isArray(s.gemDrops) ? s.gemDrops : [];
     if (gearDrops.length || gemDrops.length) {
@@ -4341,19 +4124,21 @@ function renderResults(ctx, root) {
         ]));
       }
       for (const g of gemDrops) {
+        const bucket = gemBucketOf(g);
+        const bInfo = GEM_BUCKET_INFO[bucket];
         const isEq = Boolean(findGemSocket(profile, g.id));
-        const targetSock = !isEq && gemById.has(g.id) ? findSmartGemSocket(profile, g, {strictUpgradeOnly: true}) : -1;
+        const target = !isEq && gemById.has(g.id) ? findSmartGemPageSocket(profile, g, {strictUpgradeOnly: true}) : {bucket, socketIdx: -1};
         let eqBtn = null;
-        if (isEq || targetSock >= 0) {
+        if (isEq || target.socketIdx >= 0) {
           eqBtn = btn(ctx, {
             testid: `btn-drop-equip-gem-${g.id}`,
             className: `m-mini-btn m-crate-equip-btn${isEq ? ' is-equipped' : ' btn-emerald'}`,
             disabled: isEq,
             label: tr(api, lang, isEq ? 'equippedTag' : 'equipNow'),
           });
-          if (!isEq && targetSock >= 0) {
+          if (!isEq && target.socketIdx >= 0) {
             eqBtn.addEventListener('click', () => {
-              const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {slot: g.slot, socketIdx: targetSock, gemId: g.id});
+              const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {bucket: target.bucket, socketIdx: target.socketIdx, gemId: g.id});
               if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`, undefined, {powerDelta: deltaPower});
             });
           }
@@ -4364,7 +4149,7 @@ function renderResults(ctx, root) {
         }, [
           catalogIcon(doc, `gem_${g.rarity}`, 30),
           h(doc, 'div', {className: 'm-drop-copy'}, [
-            h(doc, 'span', {className: 'm-drop-slot', text: `${tr(api, lang, g.slot)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
+            h(doc, 'span', {className: 'm-drop-slot', text: `${loc(bInfo.shortName, lang)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
             h(doc, 'strong', {className: 'm-drop-eff', text: formatGemEffect(g.affixId, g.value, lang)}),
           ]),
           eqBtn,
@@ -4515,7 +4300,11 @@ function renderResults(ctx, root) {
   const hasQuickUpgrade = isWin && upgradeTotal > 0;
   const subRow = h(doc, 'div', {className: `m-settle-subrow${hasQuickUpgrade ? ' is-3col' : ''}`});
   if (hasQuickUpgrade) {
-    const targetUpgradeScreen = badges.armory > 0 ? 'armory' : (badges.skills > 0 ? 'skills' : 'bastion');
+    const targetUpgradeScreen = (badges.gearOnly || 0) > 0
+      ? 'armory'
+      : (badges.gems || 0) > 0
+        ? 'gems'
+        : (badges.skills > 0 ? 'skills' : 'bastion');
     const quickUpgBtn = btn(ctx, {
       testid: 'btn-results-armory-quick',
       className: 'm-results-quick-btn',
@@ -4526,7 +4315,7 @@ function renderResults(ctx, root) {
   }
   const retryBtn = btn(ctx, {testid: 'btn-replay', label: tr(api, lang, 'retryStage', {n: stageNum}), primary: isWin && !nextId});
   retryBtn.addEventListener('click', () => act(ctx, 'restart'));
-  const lobbyBtn = btn(ctx, {testid: 'btn-results-menu', label: tr(api, lang, 'tabBattle')});
+  const lobbyBtn = btn(ctx, {testid: 'btn-results-menu', label: tr(api, lang, 'resultsLobbyBtn')});
   lobbyBtn.addEventListener('click', () => {
     if (isWin && nextNum > 0) {
       local.stageNum = nextNum;
@@ -4751,21 +4540,22 @@ export function renderMetaPanel(container, screen, state, profile, api) {
   if (isScreenEnter) {
     const camTab = view === 'menu'
       ? 'lobby'
-      : view === 'armory'
-        ? (local.armorySubTab === 'gems' ? 'runes' : local.armorySubTab)
-        : view;
+      : view === 'gems'
+        ? 'runes'
+        : view === 'armory'
+          ? local.armorySubTab
+          : view;
     emitMenuCameraMode(api, null, camTab);
   }
   if (view === 'armory') {
-    if (globalThis.__ffArmoryTabIntent === 'gear' || globalThis.__ffArmoryTabIntent === 'gems' || globalThis.__ffArmoryTabIntent === 'crates') {
-      local.armorySubTab = globalThis.__ffArmoryTabIntent;
-      globalThis.__ffArmoryTabIntent = null;
+    if (local.armorySubTab !== 'gear' && local.armorySubTab !== 'crates') {
+      local.armorySubTab = 'gear';
     }
-    globalThis.__ffArmorySubTab = local.armorySubTab;
     if (container.dataset) container.dataset.armorySubtab = local.armorySubTab;
     container.setAttribute?.('data-armory-subtab', local.armorySubTab);
     renderArmory(ctx, root);
   }
+  else if (view === 'gems') renderGemsPage(ctx, root);
   else if (view === 'skills') renderSkills(ctx, root);
   else if (view === 'bastion') renderBastion(ctx, root);
   else if (view === 'codex') renderCodex(ctx, root, false);

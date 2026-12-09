@@ -3829,7 +3829,9 @@ export class ActorAtlasCache {
   }
 
   /**
-   * Returns (or bakes & caches) the 256x256 supersampled 3-channel PBR sprite trio for the Rampart Hero.
+   * Returns (or bakes & caches) the 256x256 supersampled 3-channel PBR sprite trio for the Rotary Gatling Turret.
+   * Uses rotational symmetry (`2π / barrelCount`) quantized to 6 smooth frames + `volleyTier` (1..5) + `spinBlur`
+   * so Volley physically widens the barrel cluster and Burst/Attack Speed visibly spin the 3D PBR barrels faster!
    */
   getHeroSprite(opts = {}) {
     if (this._disposed || !this.gl) return null;
@@ -3837,10 +3839,19 @@ export class ActorAtlasCache {
     const overdrive = Boolean(opts.overdrive || opts.overdriveActive);
     const reloading = Boolean(opts.reloading);
     const totalLevels = Number.isFinite(opts.totalLevels) ? Math.min(12, Math.floor(opts.totalLevels / 3) * 3) : 0;
-    const { idx: aimBucket, snapped: snappedAimAngle } = quantizeAimAngle(opts.aimAngle, 45);
+    const volleyTier = clamp(Math.floor(Number(opts.volleyCount) || 1), 1, 5);
+    const barrelCount = 4 + (volleyTier - 1) * 2;
+    const pitchStep = (Math.PI * 2) / barrelCount;
+    const rawAngle = Number.isFinite(opts.barrelAngle) ? opts.barrelAngle : 0;
+    const normPhase = (((rawAngle % pitchStep) + pitchStep) % pitchStep) / pitchStep;
+    const spinFrame = Math.floor(normPhase * 6) % 6;
+    const bakedBarrelAngle = (spinFrame / 6) * pitchStep;
+    const spinSpeedVal = Number.isFinite(opts.spinSpeed) ? opts.spinSpeed : 0;
+    const spinBlur = spinSpeedVal > 24 ? 2 : (spinSpeedVal > 14 ? 1 : 0);
+    const { idx: aimBucket, snapped: snappedAimAngle } = quantizeAimAngle(opts.aimAngle, 36);
     const pxSize = opts.size || this.heroSizePx;
 
-    const key = `h|${element}|a${aimBucket}|od${overdrive ? 1 : 0}|rl${reloading ? 1 : 0}|lv${totalLevels}|s${pxSize}`;
+    const key = `h|${element}|a${aimBucket}|v${volleyTier}|sp${spinFrame}|sb${spinBlur}|od${overdrive ? 1 : 0}|rl${reloading ? 1 : 0}|lv${totalLevels}|s${pxSize}`;
     const cached = this._touch(key);
     if (cached) return cached;
 
@@ -3852,8 +3863,8 @@ export class ActorAtlasCache {
     ctx.clearRect(0, 0, pxSize, pxSize);
 
     const sz = defenderSize({ kind: 'hero', type: 'hero' });
-    const logicalSpanW = 108;
-    const logicalSpanH = 114;
+    const logicalSpanW = 114;
+    const logicalSpanH = 118;
     const bakeScale = Math.min((pxSize * 0.94) / logicalSpanW, (pxSize * 0.94) / logicalSpanH);
 
     const footU = 0.5;
@@ -3878,9 +3889,12 @@ export class ActorAtlasCache {
         scale: bakeScale,
         time: 0,
         gun: reloading ? { mag: 0, maxMag: 30, reloadTimer: 0.75, reloadTime: 1.5 } : null,
+        volleyCount: volleyTier,
+        barrelAngle: bakedBarrelAngle,
+        spinSpeed: spinBlur === 2 ? 32 : (spinBlur === 1 ? 18 : 6),
         overdriveActive: overdrive,
         totalLevels,
-        reducedMotion: true,
+        reducedMotion: spinBlur === 0,
         lighting: NEUTRAL_HERO_LIGHTING,
       });
     } finally {
@@ -3898,6 +3912,8 @@ export class ActorAtlasCache {
       element,
       snappedAimAngle,
       overdrive,
+      volleyTier,
+      spinFrame,
     });
   }
 

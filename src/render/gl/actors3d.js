@@ -1154,6 +1154,9 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
       overdrive,
       reloading,
       totalLevels,
+      volleyCount: opts.volleyCount,
+      barrelAngle: opts.barrelAngle,
+      spinSpeed: opts.spinSpeed,
     });
     if (heroSprite) {
       const recoilKickWorld = recoil * 2.2 * heroGeom.pxToWorld;

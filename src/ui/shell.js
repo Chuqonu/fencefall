@@ -30,13 +30,13 @@ import {formatNum, localize, t as translate} from '../i18n.js';
 import {readCssPalette, triggerHaptic} from '../motion.js';
 
 const CYCLE_SPEEDS = [1, 2, 3];
-const SCREEN_NAMES = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
+const SCREEN_NAMES = ['menu', 'battle', 'armory', 'gems', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
 const HUD_TEXT_THROTTLE_MS = 100;
 
 const BOTTOM_TABS = Object.freeze([
   {name: 'menu', screen: 'menu', icon: 'battle', en: 'BATTLE', zh: '战斗', labelKey: 'tabBattle'},
-  {name: 'armory', screen: 'armory', subtab: 'gear', icon: 'gear', en: 'GEAR', zh: '装备', labelKey: 'tabArmory'},
-  {name: 'runes', screen: 'armory', subtab: 'gems', icon: 'runes', en: 'RUNES', zh: '符文', labelKey: 'tabRunes'},
+  {name: 'armory', screen: 'armory', icon: 'gear', en: 'PARTS', zh: '部件', labelKey: 'tabArmory'},
+  {name: 'gems', screen: 'gems', icon: 'runes', en: 'GEMS', zh: '宝石', labelKey: 'tabGems'},
   {name: 'skills', screen: 'skills', icon: 'skills', en: 'SKILLS', zh: '技能', labelKey: 'tabSkills'},
   {name: 'codex', screen: 'codex', icon: 'codex', en: 'CODEX', zh: '图鉴', labelKey: 'tabCodex'},
 ]);
@@ -45,6 +45,7 @@ const BOTTOM_TABS = Object.freeze([
 const SCREEN_CAMERA_MODE = Object.freeze({
   menu: 'lobby',
   armory: 'gear',
+  gems: 'runes',
   skills: 'skills',
   bastion: 'bastion',
   codex: 'codex',
@@ -131,22 +132,25 @@ export function mountShell(root, api) {
   const titleNode = brand.querySelector('[data-testid="title"]');
   const powerKeyNode = brand.querySelector('.top-power-k');
 
+  const coinCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'CR'});
+  const diaCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'EN'});
+  const keyCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'KEY'});
   const coinVal = el(doc, 'strong', {'data-testid': 'topbar-currency-value'});
   const diaVal = el(doc, 'strong', {'data-testid': 'topbar-diamonds-value'});
   const keyVal = el(doc, 'strong', {'data-testid': 'topbar-keys-value'});
 
   const diaChip = el(doc, 'span', {class: 'top-chip is-dia', 'data-testid': 'topbar-diamonds'}, [
-    el(doc, 'span', {class: 'top-res-code', text: 'EN:'}),
+    diaCodeNode,
     diaVal,
   ]);
   const currenciesBar = el(doc, 'div', {class: 'top-currencies'}, [
     el(doc, 'span', {class: 'top-chip is-coin', 'data-testid': 'topbar-currency'}, [
-      el(doc, 'span', {class: 'top-res-code', text: 'CR:'}),
+      coinCodeNode,
       coinVal,
     ]),
     diaChip,
     el(doc, 'span', {class: 'top-chip is-key', 'data-testid': 'topbar-keys'}, [
-      el(doc, 'span', {class: 'top-res-code', text: 'CELL:'}),
+      keyCodeNode,
       keyVal,
     ]),
   ]);
@@ -831,23 +835,10 @@ export function mountShell(root, api) {
     }
     if (action === 'screen') {
       const targetScreen = button.dataset.name;
-      const targetSubtab = button.dataset.subtab || '';
-      if (targetScreen === 'armory' && targetSubtab) {
-        globalThis.__ffArmoryTabIntent = targetSubtab;
-        const curScreen = screenName(readUI(), readState());
-        if (curScreen === 'armory') {
-          const innerBtn = menuRoot.querySelector?.(`[data-testid="armory-tab-${targetSubtab}"]`);
-          if (innerBtn && typeof innerBtn.click === 'function') {
-            innerBtn.click();
-          }
-          emitMenuCameraMode(api, canvas, targetSubtab === 'gems' ? 'runes' : targetSubtab);
-          lastMenuKey = '';
-          render();
-          return;
-        }
-        emitMenuCameraMode(api, canvas, targetSubtab === 'gems' ? 'runes' : targetSubtab);
+      if (targetScreen) {
+        emitMenuCameraMode(api, canvas, SCREEN_CAMERA_MODE[targetScreen] || 'lobby');
+        api.act('screen', {name: targetScreen});
       }
-      api.act('screen', {name: targetScreen});
       return;
     }
     if (action === 'restart') {
@@ -1053,6 +1044,9 @@ export function mountShell(root, api) {
       setText(cmdLvNode, `LV.${profile?.commander?.level || 1}`);
       if (powerKeyNode) setText(powerKeyNode, lang === 'zh' ? '战力' : 'PWR');
       setText(powerValNode, formatNum(metaStats?.combatPower || 0, lang));
+      setText(coinCodeNode, `${text('resCodeCoins')}:`);
+      setText(diaCodeNode, `${text('resCodeDiamonds')}:`);
+      setText(keyCodeNode, `${text('resCodeKeys')}:`);
       const unlimitedDia = profile?.unlimitedDiamonds === true;
       diaChip.classList.toggle('is-unlimited', unlimitedDia);
       setText(coinVal, formatNum(cur.coins ?? profile?.currency ?? 0, lang));
@@ -1080,19 +1074,16 @@ export function mountShell(root, api) {
       const badges = profile ? getActionableBadges(profile) : null;
       const badgeCounts = {
         menu: badges?.menu || 0,
-        armory: (badges?.armoryGear || 0) + (badges?.armorySlots || 0) + (badges?.armoryCrates || 0),
-        runes: badges?.armoryGems || 0,
+        armory: badges?.gearOnly ?? ((badges?.armoryGear || 0) + (badges?.armorySlots || 0) + (badges?.armoryCrates || 0)),
+        gems: badges?.gems ?? badges?.armoryGems ?? 0,
         skills: badges?.skills || 0,
         codex: 0,
       };
-      const activeArmorySub = menuRoot.dataset?.armorySubtab || globalThis.__ffArmorySubTab || 'gear';
       const activeTab = screen === 'results' || screen === 'bastion'
         ? 'menu'
         : (screen === 'settings' || screen === 'howto')
           ? 'codex'
-          : screen === 'armory'
-            ? (activeArmorySub === 'gems' ? 'runes' : 'armory')
-            : screen;
+          : screen;
       for (const [name, entry] of screenButtons) {
         setText(entry.labelNode, lang === 'zh' ? entry.tab.zh : entry.tab.en);
         const isCurrent = name === activeTab;
@@ -1234,7 +1225,9 @@ export function mountShell(root, api) {
     const xpRatio = clamp01(xp / nextXp);
     setText(xpLabel, `Lv.${runLv}`);
     if (allowTextUpdate) {
-      setText(xpValue, `${Math.floor(xp)}/${Math.ceil(nextXp)}`);
+      const nextXpCeil = Math.ceil(nextXp);
+      const shownXp = Math.min(Math.max(0, Math.floor(xp)), nextXpCeil);
+      setText(xpValue, `${shownXp}/${nextXpCeil}`);
     }
 
     if (lastXpLevel > 0 && runLv > lastXpLevel) {
@@ -1729,6 +1722,11 @@ function menuStructuralKey(state, profile, ui, screen) {
   const eq = profile?.gear?.equipped ? Object.values(profile.gear.equipped).join(',') : '';
   const sl = profile?.gear?.slotLevels ? Object.values(profile.gear.slotLevels).join(',') : '';
   const sk = profile?.skills ? Object.values(profile.skills).join(',') : '';
+  const activeGemPageIdx = Number(profile?.gems?.activePageIndex) || 0;
+  const activeGemPage = Array.isArray(profile?.gems?.pages) ? profile.gems.pages[activeGemPageIdx] : null;
+  const pageSocks = activeGemPage?.sockets
+    ? Object.values(activeGemPage.sockets).map((arr) => (Array.isArray(arr) ? arr.join('.') : '')).join(';')
+    : '';
   const sock = profile?.gems?.sockets
     ? Object.values(profile.gems.sockets).map((arr) => (Array.isArray(arr) ? arr.join('.') : '')).join(';')
     : '';
@@ -1756,6 +1754,8 @@ function menuStructuralKey(state, profile, ui, screen) {
     eq,
     sl,
     profile?.gems?.bag?.length ?? 0,
+    activeGemPageIdx,
+    pageSocks,
     sock,
     sk,
     profile?.campaign?.highestCleared ?? 0,

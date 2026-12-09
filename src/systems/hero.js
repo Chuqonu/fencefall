@@ -146,7 +146,7 @@ export function getGunStats(state) {
 
   // Magazine & Reload
   const baseParams = SKILLS.gun.baseParams;
-  const maxMag = baseParams.magSize + (perks.magAdd || 0);
+  const maxMag = baseParams.magSize + (perks.magAdd || 0) + Math.max(0, Math.floor(num(meta.gunMagBonus, 0)));
   const reloadTime = round4(baseParams.reloadTime * (perks.reloadMult || 1));
   const idleRefillTime = baseParams.idleRefillTime;
 

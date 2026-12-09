@@ -1553,16 +1553,21 @@ test('v7 Wave-2 UI (meta-panel): Lobby hierarchy & Rookie Ops, Armory all-slots 
   renderMetaPanel(host, 'menu', null, profile, api);
   assert.ok(findByTestId(host, 'btn-claim-mission-op_starter'), 'op_starter shows Claim CTA right after starter pack');
 
-  // 2. Armory: defaults to gemSlotFilter === 'all' (gems from non-selected slots visible!), btn-auto-equip, standing Hero SVG
-  const bootsGem = createGemItem(profile, { slot: 'boots', rarity: 'epic', affixId: 'crit_rate' });
+  // 2. Gatling Parts & Standalone Gems Page separation: Parts renders Gatling turret SVG + Auto-Equip + Crates badge (zero gems); Gems page defaults to gemBucketFilter === 'all'
+  const critGem = createGemItem(profile, { bucket: 'mark', rarity: 'epic', affixId: 'crit_rate' });
   screen = 'armory';
   renderMetaPanel(host, 'armory', null, profile, api);
 
-  assert.ok(findByTestId(host, 'btn-auto-equip'), 'Armory renders 1-tap Auto-Equip Best button');
-  assert.ok(findByTestId(host, `gem-item-${bootsGem.id}`), 'Armory defaults to showing all slots gems (boots gem visible while helmet selected)');
-  assert.ok(host.querySelector('.m-hero-standing-svg'), 'Armory Paper-Doll center renders standing Hero SVG');
-  assert.ok(findByTestId(host, 'armory-badge-gems'), 'Armory Gems sub-tab displays actionable count pill');
-  assert.ok(findByTestId(host, 'armory-badge-crates'), 'Armory Crates sub-tab displays actionable count pill');
+  assert.ok(findByTestId(host, 'btn-auto-equip'), 'Parts page renders 1-tap Auto-Equip Best button');
+  assert.equal(findByTestId(host, `gem-item-${critGem.id}`), null, 'Parts page must NOT render gems');
+  assert.ok(host.querySelector('.m-gatling-stage-svg'), 'Parts center stage renders rotary Gatling Turret SVG');
+  assert.equal(findByTestId(host, 'armory-badge-gems'), null, 'Parts page has no Gems sub-tab');
+  assert.ok(findByTestId(host, 'armory-badge-crates'), 'Parts Crates sub-tab displays actionable count pill');
+
+  screen = 'gems';
+  renderMetaPanel(host, 'gems', null, profile, api);
+  assert.ok(findByTestId(host, 'gem-page-board'), 'Standalone Gems page renders S3/S4 LoL socket board');
+  assert.ok(findByTestId(host, `gem-item-${critGem.id}`), 'Gems page defaults to showing all category buckets');
 
   // 3. Codex resets cleanly out of Settings tab when switching back to screen='codex'
   screen = 'settings';

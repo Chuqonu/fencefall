@@ -140,8 +140,8 @@ test('a defeat result shows an Armory/Skills upgrade CTA and partial loot in bot
   const en = render('en', 'defeat', 'stage_5');
   assert.equal(findByTestId(zh, 'btn-next-stage'), null);
   assert.equal(findByTestId(en, 'btn-next-stage'), null);
-  assert.match(findByTestId(zh, 'btn-results-upgrade')?.textContent || '', /前往强化装备与技能/);
-  assert.match(findByTestId(en, 'btn-results-upgrade')?.textContent || '', /Upgrade Gear & Skills/);
+  assert.match(findByTestId(zh, 'btn-results-upgrade')?.textContent || '', /前往强化部件与技能/);
+  assert.match(findByTestId(en, 'btn-results-upgrade')?.textContent || '', /Upgrade Parts & Skills/);
   assert.ok(findByTestId(zh, 'result-loot-grid'), 'defeat displays fail-safe partial loot');
   assert.ok(findByTestId(en, 'result-loot-grid'), 'defeat displays fail-safe partial loot');
 });

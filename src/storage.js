@@ -38,9 +38,15 @@ import {
   COMMANDER_MAX_LEVEL,
   GEAR_SLOT_MAX_LEVEL,
   GEM_AFFIXES,
+  GEM_BUCKET_INFO,
+  GEM_BUCKET_ORDER,
+  GEM_PAGE_COUNT,
   GEM_SOCKETS_PER_SLOT,
+  createDefaultGemPages,
+  createEmptyGemPageSockets,
   getGearBaseStats,
   getGemAffixValue,
+  getGemBucketForAffix,
   getSkillMaxMetaLevel,
 } from './data/meta-catalog.js';
 import { createDefaultProfile } from './state.js';
@@ -451,6 +457,8 @@ function validateGemItem(gem, seenIds) {
   if (!RARITY_SET.has(gem.rarity)) return fail('invalid_enum');
   const spec = typeof gem.affixId === 'string' ? GEM_AFFIXES[gem.affixId] : null;
   if (!spec || !spec.eligibleSlots.includes(gem.slot)) return fail('invalid_enum');
+  const canonicalBucket = getGemBucketForAffix(gem.affixId);
+  if (gem.bucket !== undefined && !GEM_BUCKET_ORDER.includes(gem.bucket)) return fail('invalid_enum');
   const canonicalVal = getGemAffixValue(gem.affixId, gem.rarity);
   if (canonicalVal === null) return fail('invalid_enum');
   const locked = gem.locked === undefined ? false : gem.locked;
@@ -458,6 +466,7 @@ function validateGemItem(gem, seenIds) {
   seenIds.add(gem.id);
   return pass({
     id: gem.id,
+    bucket: canonicalBucket,
     slot: gem.slot,
     rarity: gem.rarity,
     affixId: gem.affixId,
@@ -535,7 +544,7 @@ export function validateProfile(raw) {
     ? profile.gear.nextGearId
     : gearBag.length + 1;
 
-  // Gems
+  // Gems (legacy sockets + standalone S3/S4 LoL 30-socket Gem Pages)
   if (!isPlain(profile.gems)) return fail('invalid_profile');
   if (!isPlain(profile.gems.sockets) || !Array.isArray(profile.gems.bag)) return fail('invalid_profile');
   if (profile.gems.bag.length > MAX_GEMS) return fail('invalid_bounds');
@@ -570,6 +579,68 @@ export function validateProfile(raw) {
     }
     sockets[slot] = cleanSockets;
   }
+
+  let gemPages = null;
+  if (profile.gems.pages !== undefined) {
+    if (!Array.isArray(profile.gems.pages) || profile.gems.pages.length < 1 || profile.gems.pages.length > 8) {
+      return fail('invalid_profile');
+    }
+    gemPages = [];
+    for (let p = 0; p < profile.gems.pages.length; p += 1) {
+      const rawPg = profile.gems.pages[p];
+      if (!isPlain(rawPg) || !isPlain(rawPg.sockets)) return fail('invalid_profile');
+      const pgId = typeof rawPg.id === 'string' && rawPg.id.length >= 1 && rawPg.id.length <= 32
+        ? rawPg.id
+        : `page_${p + 1}`;
+      const pgName = typeof rawPg.name === 'string' && rawPg.name.length <= 48 ? rawPg.name : '';
+      const cleanPgSockets = {};
+      const usedOnPage = new Set();
+      for (const bucket of GEM_BUCKET_ORDER) {
+        const cap = GEM_BUCKET_INFO[bucket].cap;
+        const arr = rawPg.sockets[bucket];
+        if (!Array.isArray(arr) || arr.length !== cap) return fail('invalid_profile');
+        const cleanArr = [];
+        for (const id of arr) {
+          if (id === null) {
+            cleanArr.push(null);
+            continue;
+          }
+          if (typeof id !== 'string' || !gemById.has(id) || usedOnPage.has(id)) return fail('invalid_profile');
+          const g = gemById.get(id);
+          if (g.bucket !== bucket) return fail('invalid_profile');
+          usedOnPage.add(id);
+          cleanArr.push(id);
+        }
+        cleanPgSockets[bucket] = cleanArr;
+      }
+      gemPages.push({ id: pgId, name: pgName, sockets: cleanPgSockets });
+    }
+    while (gemPages.length < GEM_PAGE_COUNT) {
+      const idx = gemPages.length;
+      gemPages.push({ id: `page_${idx + 1}`, name: '', sockets: createEmptyGemPageSockets() });
+    }
+  } else {
+    // Migrate legacy v4 profile without gem pages: copy legacy socketed gems onto Page 1
+    gemPages = createDefaultGemPages();
+    const migratedIds = new Set();
+    for (const slot of GEAR_SLOTS) {
+      for (const id of sockets[slot]) {
+        if (!id || migratedIds.has(id)) continue;
+        const g = gemById.get(id);
+        if (!g) continue;
+        const arr = gemPages[0].sockets[g.bucket];
+        const emptyIdx = arr.indexOf(null);
+        if (emptyIdx !== -1) {
+          arr[emptyIdx] = id;
+          migratedIds.add(id);
+        }
+      }
+    }
+  }
+  const activePageIndex = isInt(profile.gems.activePageIndex, 0, gemPages.length - 1)
+    ? profile.gems.activePageIndex
+    : 0;
+
   const nextGemId = isInt(profile.gems.nextGemId, 1, MAX_NEXT_ID)
     ? profile.gems.nextGemId
     : gemBag.length + 1;
@@ -730,6 +801,8 @@ export function validateProfile(raw) {
     },
     gems: {
       sockets,
+      pages: gemPages,
+      activePageIndex,
       bag: gemBag,
       nextGemId,
     },

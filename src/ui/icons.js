@@ -254,45 +254,34 @@ function gemCut3D(sh, {
 
 const MARKS = {
   // =========================================================================
-  // HERO PORTRAIT (v2 Realistic Hooded/Armored Cyberpunk Mercenary + Railgun)
+  // PROTAGONIST EMBLEM (Heavy Rotary Gatling Turret — Non-Humanoid)
   // =========================================================================
   hero: {
     theme: 'hero',
-    draw: (sh) => {
-      const hoodG = sh.lin('hhood', 0, 0, 1, 1, [[0, '#4a6482'], [38, '#203048'], [82, '#0c1524'], [100, '#1e344e']]);
-      const helmG = sh.lin('hhelm', 0.1, 0, 0.9, 1, [[0, '#bcd8ee'], [34, '#4e7698'], [78, '#1a2f46'], [100, '#0b1624']]);
-      const visorG = sh.lin('hvis', 0, 0, 1, 0.8, [[0, '#e6feff'], [30, '#38f2ff'], [72, '#008eb8'], [100, '#083454']]);
-      const scarfG = sh.lin('hscf', 0, 0, 1, 1, [[0, '#ff567e'], [48, '#cc1842'], [100, '#5a071c']]);
-      return [
-        // Backlit neon rim halo
-        C(24, 21, 17.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.48'}),
-        // Slung heavy cyber-railgun barrel & optic peeking behind right shoulder
-        P('M29 10 L40.5 5.5 L42.5 8.5 L31.5 14 Z', sh.u('titanium'), INK, 1.3),
-        L(31.2, 11.2, 40.5, 7.2, '#38f2ff', 1.2),
-        // Broad athletic armored trenchcoat shoulders & composite pauldrons
-        P('M6.5 43 L9.5 31.5 L16 27.5 H32 L38.5 31.5 L41.5 43 Z', sh.u('trench'), INK, 1.6),
-        // Sculpted titanium chestplate & glowing Sandevistan collar core
-        P('M15 29.5 H33 L30.5 42.5 H17.5 Z', sh.u('metalDark'), INK, 1.3),
-        P('M17.5 30.8 H30.5 L29 36.8 H19 Z', sh.u('titanium'), INK, 1.1),
-        G('24,33 27.2,36.2 24,39.4 20.8,36.2', sh.u('cyan'), INK, 1.0),
-        // Angled beveled amber-titanium shoulder pauldrons
-        P('M7.5 33.5 L15.5 28.5 L16.2 34.8 L9.5 38.2 Z', sh.u('gold'), INK, 1.4),
-        P('M40.5 33.5 L32.5 28.5 L31.8 34.8 L38.5 38.2 Z', sh.u('gold'), INK, 1.4),
-        // High windswept Vice-crimson collar scarf
-        P('M14.5 27.5 Q24 32 33.5 27.5 L34.8 31.2 Q24 35.2 12.2 31.8 L8.5 36.5 L12.5 29 Z', scarfG, INK, 1.3),
-        // Tactical rain-slicked mercenary hood framing the helmet
-        P('M11.5 26.5 L13.2 12.5 L20 6.8 H28 L34.8 12.5 L36.5 26.5 L32 29 H16 Z', hoodG, INK, 1.7),
-        // Angular contoured ballistic face-helmet inside hood (realistic adult proportion!)
-        P('M16.2 13.5 L20.8 9.2 H27.2 L31.8 13.5 L30.8 24.5 L24 28.2 L17.2 24.5 Z', helmG, INK, 1.5),
-        P('M22.2 9.2 H25.8 L25.2 15.5 H22.8 Z', sh.u('gold'), INK, 1.0),
-        // Sharp angular tactical wraparound HUD visor slit + diagonal specular glass glint
-        G('16.6,17.2 24,15.6 31.4,17.2 30.2,21.4 24,22.4 17.8,21.4', visorG, INK, 1.4),
-        P('M18.2 17.8 L22.8 16.9 L20.8 20.8 L18.4 20.4 Z', 'rgba(255,255,255,0.88)', 'none'),
-        C(28.4, 19.2, 1.0, '#ffb347', 'none'),
-        // Dual key-vs-rim edge highlights on hood silhouette
-        P('M13.5 13 L19.8 7.6 M34.2 13.2 L35.6 24.8', 'none', '#6ef6ff', 1.1, {opacity: '0.78'}),
-      ];
-    },
+    draw: (sh) => [
+      C(24, 24, 17.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.44'}),
+      // Heavy hydraulic stabilizer tripod legs & swivel pedestal base
+      P('M9 42 L17.5 32.5 H30.5 L39 42 H32.5 L26.5 35.5 H21.5 L15.5 42 Z', sh.u('obsidian'), INK, 1.5),
+      R(18.5, 29, 11, 5, sh.u('titanium'), INK, 1.0, 1.4),
+      // Sloped armored ballistic gunshield
+      P('M9.5 18.5 L16 14.5 H32 L38.5 18.5 L35.5 29.5 H12.5 Z', sh.u('titanium'), INK, 1.7),
+      // Multi-barrel rotary Gatling cluster pointing up-right
+      ['g', {transform: 'rotate(-24 26 20)'}, [
+        R(19, 14.5, 21.5, 2.5, sh.u('chrome'), INK, 0.7, 1.1),
+        R(19, 18.2, 22.5, 2.8, sh.u('titanium'), INK, 0.7, 1.1),
+        R(19, 22.2, 21.5, 2.5, sh.u('metalDark'), INK, 0.7, 1.1),
+        R(27.5, 13.5, 3.2, 12.2, sh.u('gold'), INK, 0.7, 1.2),
+        R(35.8, 13.8, 3.0, 11.6, sh.u('gold'), INK, 0.7, 1.2),
+      ]],
+      // Side armored belt ammo drum
+      R(8.5, 22.5, 8.2, 9.8, sh.u('goldDeep'), INK, 1.6, 1.4),
+      L(10.5, 25.5, 14.8, 25.5, '#ffe866', 1.3),
+      L(10.5, 28.5, 14.8, 28.5, '#ffe866', 1.3),
+      // Top fire-control electro-optic targeting pod + glowing cyan aperture
+      P('M15.5 14.5 L18 9.2 H28.5 L30.5 14.5 Z', sh.u('metalDark'), INK, 1.4),
+      C(26.5, 11.8, 2.3, sh.u('cyan'), INK, 1.0),
+      C(26.1, 11.4, 0.8, WHITE, 'none'),
+    ],
   },
 
   // =========================================================================
@@ -531,70 +520,121 @@ const MARKS = {
   },
 
   // =========================================================================
-  // 6 GEAR SLOTS (Angular Militech Composite-Titanium Tactical Armor)
+  // 6 GATLING TURRET MECHANICAL PARTS (Optics, Gunshield, Rotary Barrels,
+  // Drive Motor, Belt Ammo Drum, Hydraulic Stabilizer)
   // =========================================================================
   helmet: {
+    // Fire-Control Optics (火控瞄具): armored electro-optic sight pod + targeting lens + crosshair
     theme: 'steel',
     draw: (sh) => [
-      C(24, 24, 16.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.38'}),
-      // Angular faceted ballistic combat helmet
-      P('M9.5 25 L12.5 11.5 L19.5 7.2 H28.5 L35.5 11.5 L38.5 25 L34.2 38.5 L24 41.2 L13.8 38.5 Z', sh.u('titanium'), INK, 1.8),
-      P('M21.2 7.5 H26.8 L25.8 19 H22.2 Z', sh.u('gold'), INK, 1.3),
-      G('13.2,20.8 24,18.2 34.8,20.8 32.8,28.5 24,30.2 15.2,28.5', sh.u('cyan'), INK, 1.6),
-      P('M15.8 21.8 L23.5 20 L20.8 27.2 L16.4 26.4 Z', 'rgba(255,255,255,0.86)', 'none'),
-      P('M17.5 34.2 H30.5 M19.5 37 H28.5', 'none', '#070e1a', 1.5),
+      C(24, 23, 16.5, sh.u('cyanBloom'), 'none', 0, {opacity: '0.42'}),
+      // Picatinny rail mount clamp base
+      P('M12 34.5 H36 L34 40.5 H14 Z', sh.u('obsidian'), INK, 1.6),
+      // Armored cylindrical electro-optic scope housing
+      P('M8.5 16.5 L14 11.5 H34 L39.5 16.5 V30.5 L34 34.5 H14 L8.5 30.5 Z', sh.u('titanium'), INK, 1.8),
+      R(16, 8.2, 16, 4.0, sh.u('gold'), INK, 1.0, 1.3),
+      // Luminous precision targeting optic lens + crosshair reticle
+      C(24, 23, 9.2, sh.u('obsidian'), INK, 1.5),
+      C(24, 23, 6.8, sh.u('cyan'), INK, 1.2),
+      L(24, 15.2, 24, 19.2, '#ffffff', 1.2),
+      L(24, 26.8, 24, 30.8, '#ffffff', 1.2),
+      L(16.2, 23, 20.2, 23, '#ffffff', 1.2),
+      L(27.8, 23, 31.8, 23, '#ffffff', 1.2),
+      C(24, 23, 2.0, '#ff4858', 'none'),
+      C(21.2, 19.8, 1.5, WHITE, 'none', 0, {opacity: '0.88'}),
     ],
   },
   armor: {
+    // Armored Gunshield (装甲护盾架): sloped heavy bolted ballistic turret shield + barrel embrasure
     theme: 'steel',
     draw: (sh) => [
-      P('M12.5 8 L19.8 12.2 H28.2 L35.5 8 L42 16.5 L36.5 24 L34 40 H14 L11.5 24 L6 16.5 Z', sh.u('titanium'), INK, 1.8),
-      P('M15.8 14.8 H32.2 L30 31.5 H18 Z', sh.u('obsidian'), INK, 1.3),
-      G('24,16 31,23 24,31.2 17,23', sh.u('cyan'), INK, 1.4),
-      G('24,18.8 27.6,23 24,27.6 20.4,23', WHITE, 'none', 0, {opacity: '0.78'}),
-      P('M15.2 33.5 H32.8 L31.6 37.8 H16.4 Z', sh.u('gold'), INK, 1.3),
+      // Heavy V-angled composite turret ballistic shield
+      P('M6.5 13 L15 7.5 H33 L41.5 13 L39 38.5 L24 42.5 L9 38.5 Z', sh.u('titanium'), INK, 1.8),
+      P('M11 14.5 H37 L35 35 L24 38 L13 35 Z', sh.u('metalDark'), INK, 1.3),
+      // Central armored rotary-barrel embrasure port
+      G('19,17 29,17 31,24 29,31 19,31 17,24', sh.u('obsidian'), '#38f2ff', 1.4),
+      C(24, 24, 3.6, sh.u('cyan'), INK, 1.1),
+      // Top amber hazard bar + side anchor rivets
+      R(14.5, 10.2, 19, 3.2, sh.u('gold'), INK, 0.8, 1.1),
+      C(12.2, 19, 1.3, '#cfe2f2', INK, 0.8),
+      C(35.8, 19, 1.3, '#cfe2f2', INK, 0.8),
+      C(13.2, 33, 1.3, '#cfe2f2', INK, 0.8),
+      C(34.8, 33, 1.3, '#cfe2f2', INK, 0.8),
     ],
   },
   bracer: {
+    // Rotary Barrels (旋转枪管组): multi-barrel Gatling cluster with twin fluted steel clamp discs
     theme: 'gold',
     draw: (sh) => [
-      P('M13.5 9.8 H34.5 L38 38.2 H10 Z', sh.u('titanium'), INK, 1.8),
-      P('M12.4 13.8 H35.6 L36.2 19.2 H11.8 Z', sh.u('gold'), INK, 1.4),
-      P('M11.2 28.2 H36.8 L37.4 33.6 H10.6 Z', sh.u('gold'), INK, 1.4),
-      G('24,19.8 28.4,23.8 24,27.8 19.6,23.8', sh.u('cyan'), INK, 1.3),
-      C(23.2, 23, 1.2, WHITE, 'none'),
+      C(37, 13, 10.5, sh.u('fireBloom'), 'none', 0, {opacity: '0.52'}),
+      ['g', {transform: 'rotate(-32 24 24)'}, [
+        // 4 layered precision steel rotary barrels
+        R(5.5, 15.2, 34, 3.2, sh.u('chrome'), INK, 0.9, 1.2),
+        R(5.5, 19.6, 36.5, 3.6, sh.u('titanium'), INK, 0.9, 1.2),
+        R(5.5, 24.4, 36.5, 3.6, sh.u('metalDark'), INK, 0.9, 1.2),
+        R(5.5, 29.0, 34, 3.2, sh.u('obsidian'), INK, 0.9, 1.2),
+        // Rear receiver collar + twin fluted golden barrel clamp rings
+        R(4.2, 13.8, 6.2, 20.2, sh.u('obsidian'), INK, 1.4, 1.5),
+        R(16.5, 13.4, 4.4, 21.0, sh.u('gold'), INK, 1.0, 1.4),
+        R(30.2, 13.6, 4.4, 20.6, sh.u('gold'), INK, 1.0, 1.4),
+        // Incandescent muzzle tip flare
+        R(39.2, 17.5, 3.2, 13.0, sh.u('fire'), INK, 0.8, 1.1),
+      ]],
     ],
   },
   gloves: {
+    // Rotary Drive Motor (电机驱动器): finned brushless electric servo motor + copper stator coils + drive gear
     theme: 'physical',
     draw: (sh) => [
-      P('M12.5 19.5 H35.5 L34.2 34.8 H13.8 Z', sh.u('copper'), INK, 1.7),
-      G('13.5,10 18.2,10 18.6,21.5 13.2,21.5', sh.u('gold'), INK, 1.4),
-      G('19.6,8 24.4,8 24.6,21.5 19.4,21.5', sh.u('gold'), INK, 1.4),
-      G('25.6,9 30.4,9 30.6,21.5 25.4,21.5', sh.u('gold'), INK, 1.4),
-      G('31.6,12.2 36.2,12.2 36.2,22 31.4,22', sh.u('gold'), INK, 1.4),
-      P('M14.5 34.2 H33.5 L32.5 40.5 H15.5 Z', sh.u('obsidian'), INK, 1.5),
-      R(18.5, 36, 11, 2.4, sh.u('cyan'), 'none', 0.8),
+      C(24, 24, 16, sh.u('voltBloom'), 'none', 0, {opacity: '0.42'}),
+      // Cylindrical finned brushless servo housing
+      R(8.5, 13.5, 23, 21, sh.u('titanium'), INK, 3.2, 1.8),
+      // Copper/gold electromagnetic stator cooling fins
+      R(12.2, 14.5, 3.2, 19, sh.u('copper'), INK, 0.6, 1.1),
+      R(17.4, 14.5, 3.2, 19, sh.u('gold'), INK, 0.6, 1.1),
+      R(22.6, 14.5, 3.2, 19, sh.u('copper'), INK, 0.6, 1.1),
+      // High-torque output rotor shaft & toothed drive pinion gear
+      R(31.2, 19.5, 5.2, 9.0, sh.u('chrome'), INK, 0.8, 1.4),
+      G('36.2,14.5 41.2,17 41.2,31 36.2,33.5', sh.u('gold'), INK, 1.4),
+      // Electric power bolt indicator badge
+      G('20.8,17.2 14.6,24.8 18.8,24.8 16.5,31.2 24.4,22.8 20.0,22.8', '#38f2ff', INK, 0.9),
     ],
   },
   pants: {
+    // Belt Ammo Drum (弹链供弹箱): heavy cylindrical rotary ammo drum + advancing brass cartridge belt
     theme: 'steel',
     draw: (sh) => [
-      P('M11.5 8.5 H36.5 L39 40 H27.2 L24 22.8 L20.8 40 H9 Z', sh.u('obsidian'), INK, 1.8),
-      R(11.5, 8.5, 25, 5.2, sh.u('gold'), INK, 1.0, 1.4),
-      G('11.2,23 19.8,23 19,29.5 10.6,29.5', sh.u('titanium'), INK, 1.3),
-      G('28.2,23 36.8,23 37.4,29.5 29,29.5', sh.u('titanium'), INK, 1.3),
-      L(12.8, 26.2, 17.8, 26.2, '#38f2ff', 1.4),
-      L(30.2, 26.2, 35.2, 26.2, '#38f2ff', 1.4),
+      // Heavy bolted cylindrical rotary ammunition drum
+      C(19.5, 26.5, 12.8, sh.u('metalDark'), INK, 1.8),
+      C(19.5, 26.5, 8.6, sh.u('titanium'), INK, 1.4),
+      C(19.5, 26.5, 3.4, sh.u('obsidian'), '#ffb347', 1.3),
+      // Advancing golden brass cartridge belt looping upward to feed chute
+      P('M23.5 14.5 Q31.5 8.5 39.5 11.5 L38.5 23.5 Q33 20.5 29.5 24.5 Z', sh.u('obsidian'), INK, 1.5),
+      R(28.2, 10.6, 3.2, 9.6, sh.u('gold'), INK, 0.8, 1.1),
+      R(32.4, 10.4, 3.2, 9.8, sh.u('gold'), INK, 0.8, 1.1),
+      R(36.4, 11.2, 3.2, 9.6, sh.u('fire'), INK, 0.8, 1.1),
+      // Hazard stencil stripe on drum front
+      R(12.2, 33.4, 14.6, 3.0, '#ffb347', INK, 0.7, 0.9),
     ],
   },
   boots: {
+    // Hydraulic Stabilizer (液压稳座): splayed steel tripod outrigger legs + chrome pistons + swivel ring
     theme: 'physical',
     draw: (sh) => [
-      P('M14.2 8.2 H27.5 L28.5 27.2 L40 31.2 L38.5 39.2 H11.2 L12.5 27.2 Z', sh.u('copper'), INK, 1.8),
-      R(13.4, 11.4, 14.8, 4.6, sh.u('gold'), INK, 1.0, 1.3),
-      G('27,29.2 38.2,32.2 36.8,35.6 26.8,35.6', sh.u('titanium'), INK, 1.2),
-      R(11.2, 35.4, 27.5, 4.4, sh.u('obsidian'), INK, 1.0, 1.4),
+      // Upper toothed azimuth turret ring & central column
+      E(24, 12.5, 11.5, 4.4, sh.u('titanium'), INK, 1.6),
+      R(18.5, 14.5, 11, 10.5, sh.u('metalDark'), INK, 1.2, 1.5),
+      // Left, right & center splayed hydraulic outrigger legs
+      P('M18.5 22 L6.5 36.5 H14.5 L22 25.5 Z', sh.u('titanium'), INK, 1.6),
+      P('M29.5 22 L41.5 36.5 H33.5 L26 25.5 Z', sh.u('titanium'), INK, 1.6),
+      P('M21.2 24.5 H26.8 L28.2 40.5 H19.8 Z', sh.u('chrome'), INK, 1.5),
+      // Chrome hydraulic stabilizer pistons
+      L(16.8, 19.5, 10.2, 32.5, '#e8f6ff', 2.0),
+      L(31.2, 19.5, 37.8, 32.5, '#e8f6ff', 2.0),
+      // Heavy bolted anchor footplates with amber caution trim
+      R(5.5, 35.5, 10, 4.2, sh.u('gold'), INK, 0.9, 1.3),
+      R(32.5, 35.5, 10, 4.2, sh.u('gold'), INK, 0.9, 1.3),
+      R(18.5, 38.2, 11, 4.2, sh.u('gold'), INK, 0.9, 1.3),
     ],
   },
 
@@ -2272,81 +2312,57 @@ export function stageDioramaSvg(doc, chapterIdx = 0, hasBoss = false) {
     }));
   }
 
-  // 8. Grounded Realistic Cyberpunk Mercenary Hero on the Elevated Rampart
+  // 8. Grounded Industrial-Military Heavy Rotary Gatling Turret on the Elevated Rampart
   const heroGroup = svgElement(doc, 'g', {
     class: 'diorama-hero',
-    transform: 'translate(78 138) scale(1.18) translate(-73 -138)',
+    transform: 'translate(78 138) scale(1.14) translate(-73 -138)',
   });
-  // Backlit atmospheric rim aura separating the Hero silhouette cleanly from skyline
-  heroGroup.appendChild(svgElement(doc, 'ellipse', {cx: '74', cy: '104', rx: '30', ry: '34', fill: `url(#${g('bloomN')})`, opacity: '0.42'}));
+  // Backlit atmospheric rim aura separating the Gatling turret silhouette cleanly from skyline
+  heroGroup.appendChild(svgElement(doc, 'ellipse', {cx: '74', cy: '104', rx: '30', ry: '30', fill: `url(#${g('bloomN')})`, opacity: '0.40'}));
   // Grounded contact shadow on rampart steel pad
-  heroGroup.appendChild(svgElement(doc, 'ellipse', {cx: '73', cy: '137', rx: '20', ry: '4.4', fill: '#02040a', opacity: '0.86'}));
-  // Braced armored combat legs & greaves
+  heroGroup.appendChild(svgElement(doc, 'ellipse', {cx: '73', cy: '137', rx: '22', ry: '4.6', fill: '#02040a', opacity: '0.88'}));
+  // Heavy splayed hydraulic stabilizer tripod legs & central azimuth pedestal column
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M65.5 111 L61 138 H68 L72.5 118.5 L77 138 H84 L79.5 111 Z',
-    fill: '#132034', stroke: '#03060e', 'stroke-width': '1.0',
+    d: 'M65 114 L52 137 H61 L69 121 H77 L85 137 H94 L81 114 Z',
+    fill: `url(#${g('armor')})`, stroke: '#03060e', 'stroke-width': '1.0',
   }));
-  // Billowing crimson inner silk lining behind split coat tail
+  heroGroup.appendChild(svgElement(doc, 'rect', {x: '66', y: '101', width: '14', height: '19', rx: '1.5', fill: `url(#${g('coat')})`, stroke: '#040710', 'stroke-width': '1.0'}));
+  heroGroup.appendChild(svgElement(doc, 'ellipse', {cx: '73', cy: '117', rx: '11', ry: '3.2', fill: `url(#${g('armor')})`, stroke: '#040710', 'stroke-width': '0.9'}));
+  // Side cylindrical armored belt ammo drum & brass feed belt
+  heroGroup.appendChild(svgElement(doc, 'rect', {x: '51', y: '100', width: '12', height: '14', rx: '2.5', fill: '#222d3d', stroke: '#040710', 'stroke-width': '1.0'}));
+  heroGroup.appendChild(svgElement(doc, 'rect', {x: '53', y: '103', width: '8', height: '2', fill: '#ffb347', opacity: '0.88'}));
+  heroGroup.appendChild(svgElement(doc, 'path', {d: 'M61 102 Q66 94 72 95', fill: 'none', stroke: '#f5b838', 'stroke-width': '2.4', 'stroke-dasharray': '2.2 1.2'}));
+  // Sloped armored ballistic gunshield & heavy rotary breech block
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M64 108 L50 135 L62 137 L69 116 L77 116 L85 136 L93 132 L82 108 Z',
-    fill: '#7c1632',
-  }));
-  // Windswept dark tactical trenchcoat outer shell
-  heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M65 108 L52 133.5 L62.5 135.5 L70 116 L76 116 L84 134.5 L91.5 130.5 L81 108 Z',
-    fill: `url(#${g('coat')})`, stroke: '#040710', 'stroke-width': '1.1',
-  }));
-  // V-tapered armored torso & sculpted titanium pauldrons
-  heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M59.5 94 L66 87.2 H80 L86.5 94 L80 109.5 H66 Z',
-    fill: `url(#${g('coat')})`, stroke: '#040710', 'stroke-width': '1.1',
-  }));
-  heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M58 94.5 L65.5 87.5 L67.2 94.8 L60.8 98.2 Z M88 94.5 L80.5 87.5 L78.8 94.8 L85.2 98.2 Z',
-    fill: `url(#${g('armor')})`, stroke: '#040710', 'stroke-width': '1.0',
-  }));
-  heroGroup.appendChild(svgElement(doc, 'rect', {x: '65.5', y: '106.8', width: '15', height: '3.2', rx: '0.8', fill: '#0b1322', stroke: '#ffb347', 'stroke-width': '0.75'}));
-  // Compact adult-proportioned angular stealth helmet + high Samurai neural collar
-  heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M68.2 88 L69 78.2 L73 75.2 L77 78.2 L77.8 88 Z',
+    d: 'M60 88 L72 84 H86 L90 100 L74 103 L60 99 Z',
     fill: `url(#${g('armor')})`, stroke: '#040710', 'stroke-width': '1.1',
   }));
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M67.2 88 Q73 90.6 78.8 88', fill: 'none', stroke: '#38f2ff', 'stroke-width': '1.7', 'stroke-linecap': 'round',
+    d: 'M60.5 88.5 L72 84.5 H85.5', fill: 'none', stroke: b.neon, 'stroke-width': '1.1', opacity: '0.86',
   }));
-  // Glowing Sandevistan segmented cyber-spine along athletic back
-  for (const ny of [91.8, 95.3, 98.8, 102.3]) {
-    heroGroup.appendChild(svgElement(doc, 'rect', {x: '71.7', y: String(ny), width: '2.6', height: '2.1', rx: '0.4', fill: '#38f2ff', opacity: '0.96'}));
-  }
-  // Dual Vice-Noir directional key (sun) vs rim (neon) silhouette highlights
+  // Top-mounted Fire-Control Electro-Optic Targeting Pod + glowing lens
   heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M76.6 78.4 L87 94 L91.8 130', fill: 'none', stroke: b.sun, 'stroke-width': '1.25', opacity: '0.92', 'stroke-linecap': 'round',
+    d: 'M67 84 L70 77.5 H82 L84 84 Z',
+    fill: '#182436', stroke: '#040710', 'stroke-width': '1.0',
   }));
-  heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M69 78.4 L58.6 94.4 L52.2 133', fill: 'none', stroke: b.neon, 'stroke-width': '1.2', opacity: '0.9', 'stroke-linecap': 'round',
-  }));
-  // Heavy Scoped Cyber-Railgun braced over right shoulder pointing downrange!
-  heroGroup.appendChild(svgElement(doc, 'path', {
-    d: 'M77.5 92.8 L113 80.5 L115 83.8 L79.5 96.8 Z',
-    fill: `url(#${g('armor')})`, stroke: '#040710', 'stroke-width': '1.0',
-  }));
-  heroGroup.appendChild(svgElement(doc, 'rect', {
-    x: '86.5', y: '85.2', width: '9.5', height: '2.8', rx: '0.6',
-    transform: 'rotate(-19 91 86.5)', fill: '#ffb347', stroke: '#040710', 'stroke-width': '0.7',
-  }));
-  // Glowing cyan electromagnetic coil rail + luminous golden rifle optic glint + muzzle bloom
-  heroGroup.appendChild(svgElement(doc, 'line', {
-    x1: '83.5', y1: '92.4', x2: '112.5', y2: '82.4', stroke: '#38f2ff', 'stroke-width': '1.35', opacity: '0.98',
-  }));
-  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '95.2', cy: '85.2', r: '4.5', fill: `url(#${g('bloomN')})`, opacity: '0.92'}));
-  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '95.2', cy: '85.2', r: '1.3', fill: '#fff8c8'}));
-  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '113.5', cy: '82.1', r: '4.0', fill: `url(#${g('bloomN')})`, opacity: '0.72'}));
+  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '81.5', cy: '80.8', r: '3.8', fill: `url(#${g('bloomN')})`, opacity: '0.88'}));
+  heroGroup.appendChild(svgElement(doc, 'circle', {cx: '81.5', cy: '80.8', r: '1.4', fill: '#fff8c8'}));
+  // Heavy 6-barrel rotating Gatling barrel cluster pointing downrange over the parapet!
+  const barrelG = svgElement(doc, 'g', {transform: 'rotate(-16 88 90)'});
+  barrelG.appendChild(svgElement(doc, 'rect', {x: '82', y: '84.5', width: '34', height: '2.3', rx: '0.6', fill: '#a8c2d8', stroke: '#040710', 'stroke-width': '0.65'}));
+  barrelG.appendChild(svgElement(doc, 'rect', {x: '82', y: '87.6', width: '36', height: '2.5', rx: '0.6', fill: `url(#${g('armor')})`, stroke: '#040710', 'stroke-width': '0.65'}));
+  barrelG.appendChild(svgElement(doc, 'rect', {x: '82', y: '91.0', width: '36', height: '2.5', rx: '0.6', fill: '#3c5068', stroke: '#040710', 'stroke-width': '0.65'}));
+  barrelG.appendChild(svgElement(doc, 'rect', {x: '82', y: '94.2', width: '34', height: '2.2', rx: '0.6', fill: '#182434', stroke: '#040710', 'stroke-width': '0.65'}));
+  barrelG.appendChild(svgElement(doc, 'rect', {x: '94', y: '83.5', width: '3.2', height: '13.8', rx: '0.6', fill: '#ffb347', stroke: '#040710', 'stroke-width': '0.7'}));
+  barrelG.appendChild(svgElement(doc, 'rect', {x: '108', y: '83.8', width: '3.2', height: '13.2', rx: '0.6', fill: '#ffb347', stroke: '#040710', 'stroke-width': '0.7'}));
+  barrelG.appendChild(svgElement(doc, 'circle', {cx: '118', cy: '90', r: '4.2', fill: `url(#${g('bloomN')})`, opacity: '0.76'}));
+  heroGroup.appendChild(barrelG);
   // Collimated optical tactical laser sightline locking downrange onto the horde
   heroGroup.appendChild(svgElement(doc, 'line', {
-    x1: '114', y1: '82', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '1.8', opacity: '0.22',
+    x1: '116', y1: '82', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '1.8', opacity: '0.22',
   }));
   heroGroup.appendChild(svgElement(doc, 'line', {
-    x1: '114', y1: '82', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '0.9', opacity: '0.72', 'stroke-dasharray': '5 3',
+    x1: '116', y1: '82', x2: '176', y2: '94', stroke: b.neon, 'stroke-width': '0.9', opacity: '0.72', 'stroke-dasharray': '5 3',
   }));
   svg.appendChild(heroGroup);
 
@@ -2639,20 +2655,22 @@ export function settlementCrestSvg(doc, isWin = true) {
 }
 
 // =========================================================================
-// v2 FULL-BODY STANDING CYBERPUNK MERCENARY HERO (ARMORY PAPER-DOLL STAGE)
+// HEAVY ROTARY GATLING TURRET SHOWCASE SVG (ARMORY 6-PART ASSEMBLY STAGE)
+// Displays all 6 upgradeable mechanical assemblies: Fire-Control Optics,
+// Armored Gunshield, Rotary Barrels, Drive Motor, Belt Ammo Drum, Stabilizer.
 // =========================================================================
-export function heroStandingSvg(doc, size = 76) {
-  const px = Math.max(48, Math.round(Number(size) || 76));
-  const h = Math.round((px * 122) / 88);
+export function gatlingTurretSvg(doc, size = 92) {
+  const px = Math.max(54, Math.round(Number(size) || 92));
+  const h = Math.round((px * 124) / 100);
   const inst = ++gradSeq;
-  const g = (slot) => `g_hs_${inst}_${slot}`;
+  const g = (slot) => `g_gt_${inst}_${slot}`;
 
   const svg = svgElement(doc, 'svg', {
-    class: 'm-hero-standing-svg',
-    viewBox: '0 0 88 122',
+    class: 'm-hero-standing-svg m-gatling-stage-svg',
+    viewBox: '0 0 100 124',
     width: String(px),
     height: String(h),
-    'data-icon': 'hero_standing',
+    'data-icon': 'gatling_turret',
     'aria-hidden': 'true',
     focusable: 'false',
   });
@@ -2660,247 +2678,113 @@ export function heroStandingSvg(doc, size = 76) {
   const defs = svgElement(doc, 'defs');
   appendGradientDef(doc, defs, g('holo'), {
     type: 'radial', cx: 50, cy: 50, r: 50,
-    stops: [[0, '#38f2ff', 0.42], [48, '#38f2ff', 0.14], [100, '#38f2ff', 0]],
+    stops: [[0, '#f5a60a', 0.34], [52, '#38f2ff', 0.14], [100, '#38f2ff', 0]],
   });
-  appendGradientDef(doc, defs, g('coat'), {
+  appendGradientDef(doc, defs, g('steel'), {
     type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#465e7e'], [35, '#1c2a3e'], [78, '#0c1322'], [100, '#060a14']],
+    stops: [[0, '#d2e4f4'], [28, '#6e88a2'], [68, '#28384a'], [100, '#0f1722']],
   });
-  appendGradientDef(doc, defs, g('crimson'), {
-    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
-    stops: [[0, '#b82048'], [55, '#68122b'], [100, '#2a0614']],
-  });
-  appendGradientDef(doc, defs, g('armor'), {
+  appendGradientDef(doc, defs, g('steelDark'), {
     type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#cce2f6'], [28, '#6a8aa8'], [68, '#253850'], [100, '#0e1828']],
-  });
-  appendGradientDef(doc, defs, g('armorDark'), {
-    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#4f6884'], [45, '#1e2c40'], [100, '#0a111e']],
+    stops: [[0, '#4c6076'], [45, '#1d2836'], [100, '#090e16']],
   });
   appendGradientDef(doc, defs, g('gold'), {
     type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#fff7ca'], [35, '#ffb84a'], [75, '#c8600e'], [100, '#5a2006']],
+    stops: [[0, '#fff4bf'], [34, '#f5a60a'], [76, '#b85c0c'], [100, '#4d2006']],
   });
-  appendGradientDef(doc, defs, g('visor'), {
-    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 0.7,
-    stops: [[0, '#e8feff'], [30, '#38f2ff'], [72, '#008eb8'], [100, '#083254']],
-  });
-  appendGradientDef(doc, defs, g('rail'), {
+  appendGradientDef(doc, defs, g('cyan'), {
     type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#d6eafc'], [34, '#64829e'], [72, '#223248'], [100, '#0d1522']],
+    stops: [[0, '#ebfeff'], [32, '#38f2ff'], [74, '#008cb8'], [100, '#072e4c']],
+  });
+  appendGradientDef(doc, defs, g('copper'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, '#f8d29c'], [42, '#c07834'], [100, '#3e1e0a']],
   });
   svg.appendChild(defs);
 
-  // 1. Subtle Holographic Pedestal Uplight & Grounded Boot Contact Shadow
-  svg.appendChild(svgElement(doc, 'ellipse', {cx: '42', cy: '112', rx: '30', ry: '9', fill: `url(#${g('holo')})`}));
-  svg.appendChild(svgElement(doc, 'ellipse', {cx: '42', cy: '115.5', rx: '22', ry: '3.8', fill: '#02040a', opacity: '0.88'}));
+  // 1. Deck Pad Uplight & Grounded Contact Shadow
+  svg.appendChild(svgElement(doc, 'ellipse', {cx: '50', cy: '112', rx: '36', ry: '9.5', fill: `url(#${g('holo')})`}));
+  svg.appendChild(svgElement(doc, 'ellipse', {cx: '50', cy: '115.5', rx: '30', ry: '4.2', fill: '#02040a', opacity: '0.88'}));
 
-  // 2. Windswept Split Tactical Trenchcoat Back Flaps + Ballistic Crimson Lining
-  // Inner crimson silk lining catching under-glow
+  // 2. Hydraulic Stabilizer Tripod Base & Swivel Pedestal (boots / 液压稳座)
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M33 56 L10 99 L25 103 L38 72 L46 72 L59 98 L72 93 L52 56 Z',
-    fill: `url(#${g('crimson')})`,
-  }));
-  // Outer dark rain-slicked charcoal leather trenchcoat tails flaring asymmetrically
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M33 55 L13 96 L24 99 L37 68 L39 60 Z',
-    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.2', 'stroke-linejoin': 'round',
+    d: 'M42 84 L16 112 H28 L45 92 H55 L72 112 H84 L58 84 Z',
+    fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.3', 'stroke-linejoin': 'round',
   }));
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M51 55 L69 91 L58 95 L47 68 L45 60 Z',
-    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.2', 'stroke-linejoin': 'round',
+    d: 'M46 88 H54 L56 116 H44 Z',
+    fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.2',
   }));
-  // Crisp cyan rim catch on left windswept duster edge & amber rim on right hem
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M32.5 56 L13.5 95.5', fill: 'none', stroke: '#38f2ff', 'stroke-width': '1.0', opacity: '0.78', 'stroke-linecap': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M51.5 56 L68.5 90.5', fill: 'none', stroke: '#ffb347', 'stroke-width': '0.9', opacity: '0.62', 'stroke-linecap': 'round',
-  }));
-
-  // 3. Athletic Braced Combat Legs, Drop-Leg Holster, Titanium Kneepads & Heavy Boots
-  // Pelvic Kevlar bridge
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M33 56 H51 L49 67 L42 70 L35 67 Z',
-    fill: '#101826', stroke: INK, 'stroke-width': '1.1',
-  }));
-  // Left & Right sculpted ballistic cargo thighs
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M34 59 L41 64 L36 83 L27 83 L28 65 Z',
-    fill: `url(#${g('armorDark')})`, stroke: INK, 'stroke-width': '1.2', 'stroke-linejoin': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M50 59 L43 64 L48 83 L57 83 L56 65 Z',
-    fill: `url(#${g('armorDark')})`, stroke: INK, 'stroke-width': '1.2', 'stroke-linejoin': 'round',
-  }));
-  // Viewer-left thigh dual mag pouches with cyan ammo strip; viewer-right thigh drop-leg sidearm holster
-  svg.appendChild(svgElement(doc, 'rect', {x: '26.2', y: '67.5', width: '4.4', height: '7.5', rx: '1', fill: '#223248', stroke: INK, 'stroke-width': '0.9'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '27.2', y: '69.2', width: '2.4', height: '1.3', rx: '0.4', fill: '#38f2ff'}));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M54 66.5 L60.2 67.8 L59 77 L53.4 75.5 Z',
-    fill: '#26384e', stroke: INK, 'stroke-width': '0.95',
-  }));
-  svg.appendChild(svgElement(doc, 'rect', {x: '55.4', y: '67.5', width: '3.2', height: '1.8', rx: '0.5', fill: '#94b2ce'}));
-
-  // Tapered composite-titanium shin greaves & heavy tactical boots
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M27 83 H36 L34.5 107 L35.5 113.5 L21.5 114 L22.5 108.5 L26 105 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.3', 'stroke-linejoin': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M48 83 H57 L58 105 L61.5 108.5 L62.5 114 L48.5 113.5 L49.5 107 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.3', 'stroke-linejoin': 'round',
-  }));
-  // Heavy dark rubber boot soles & glowing cyan toe trim strips
-  svg.appendChild(svgElement(doc, 'rect', {x: '21.2', y: '112.4', width: '14.5', height: '2.6', rx: '0.8', fill: '#060a12'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '48.3', y: '112.4', width: '14.5', height: '2.6', rx: '0.8', fill: '#060a12'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '24.5', y: '109.5', width: '5', height: '1.3', rx: '0.4', fill: '#38f2ff'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '54.5', y: '109.5', width: '5', height: '1.3', rx: '0.4', fill: '#38f2ff'}));
-
-  // Angular beveled titanium kneepads with gold trim
-  svg.appendChild(svgElement(doc, 'polygon', {
-    points: '27,80.5 35.8,80.5 34.8,86 31.4,87.8 28,86',
-    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.1',
-  }));
-  svg.appendChild(svgElement(doc, 'polygon', {
-    points: '48.2,80.5 57,80.5 56,86 52.6,87.8 49.2,86',
-    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.1',
-  }));
-
-  // 4. V-Tapered Athletic Armored Torso, Sandevistan Collar & Pauldrons
-  // High upturned Samurai armored collar + Sandevistan glowing cyan neural conduit
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M32.5 29.5 L34 21.5 L42 23 L50 21.5 L51.5 29.5 Z',
-    fill: `url(#${g('armorDark')})`, stroke: INK, 'stroke-width': '1.2',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M34.6 22.8 Q42 26 49.4 22.8', fill: 'none', stroke: '#38f2ff', 'stroke-width': '1.5', 'stroke-linecap': 'round',
-  }));
-  // Subtle glowing Sandevistan cyber-spine tabs flanking neck/collar
-  for (const sx of [36.5, 45.5]) {
-    svg.appendChild(svgElement(doc, 'rect', {x: String(sx), y: '24.2', width: '2.0', height: '3.2', rx: '0.4', fill: '#38f2ff', opacity: '0.88'}));
+  // Chrome hydraulic recoil cylinders on outrigger struts
+  svg.appendChild(svgElement(doc, 'line', {x1: '40', y1: '89', x2: '24', y2: '108', stroke: '#d8eeff', 'stroke-width': '2.0', 'stroke-linecap': 'round'}));
+  svg.appendChild(svgElement(doc, 'line', {x1: '60', y1: '89', x2: '76', y2: '108', stroke: '#d8eeff', 'stroke-width': '2.0', 'stroke-linecap': 'round'}));
+  // Bolted amber-trimmed footplates
+  for (const [fx, fy, fw] of [[14, 110, 15], [71, 110, 15], [42.5, 113.5, 15]]) {
+    svg.appendChild(svgElement(doc, 'rect', {x: String(fx), y: String(fy), width: String(fw), height: '4.4', rx: '1', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.0'}));
   }
+  // Toothed Azimuth Ring & Elevation Pedestal Column
+  svg.appendChild(svgElement(doc, 'ellipse', {cx: '50', cy: '86', rx: '17', ry: '5.5', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.3'}));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M41 85 L43 58 H57 L59 85 Z',
+    fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.3',
+  }));
+  svg.appendChild(svgElement(doc, 'rect', {x: '46', y: '66', width: '8', height: '12', rx: '1', fill: '#0b111b', stroke: '#f5a60a', 'stroke-width': '0.9'}));
 
-  // Broad tailored tactical jacket torso tapering cleanly into waist
+  // 3. Left-Flank Belt Ammo Drum & Brass Feed Chute (pants / 弹链供弹箱)
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M25.5 30 L34 26.5 H50 L58.5 30 L55.5 44 L51 55.5 H33 L28.5 44 Z',
-    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.35', 'stroke-linejoin': 'round',
+    d: 'M24 62 Q30 48 42 49',
+    fill: 'none', stroke: '#f5b838', 'stroke-width': '4.4', 'stroke-dasharray': '3 1.8', 'stroke-linecap': 'round',
   }));
-  // Sculpted brushed-titanium split chestplate rig + glowing cyan core reactor
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M31 30.5 H53 L50.5 44.5 L42 47.5 L33.5 44.5 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.15', 'stroke-linejoin': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'polygon', {
-    points: '42,34.2 46,38.4 42,42.6 38,38.4',
-    fill: `url(#${g('visor')})`, stroke: INK, 'stroke-width': '1.0',
-  }));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '41.4', cy: '37.6', r: '1.1', fill: WHITE, opacity: '0.9'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '24', cy: '68', r: '12.5', fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.4'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '24', cy: '68', r: '8.2', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.1'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '24', cy: '68', r: '3.2', fill: '#0c121b', stroke: '#f5a60a', 'stroke-width': '1.1'}));
+  svg.appendChild(svgElement(doc, 'rect', {x: '17', y: '74', width: '14', height: '2.8', rx: '0.6', fill: '#f5a60a', stroke: INK, 'stroke-width': '0.7'}));
 
-  // Layered beveled titanium & gold shoulder pauldrons
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M20 34.5 L26.5 27.5 L33.5 29.5 L31.5 37.5 L22.5 39.5 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.25', 'stroke-linejoin': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M64 34.5 L57.5 27.5 L50.5 29.5 L52.5 37.5 L61.5 39.5 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.25', 'stroke-linejoin': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'line', {x1: '23', y1: '32.5', x2: '31.5', y2: '31.5', stroke: '#ffb347', 'stroke-width': '1.5', 'stroke-linecap': 'round'}));
-  svg.appendChild(svgElement(doc, 'line', {x1: '61', y1: '32.5', x2: '52.5', y2: '31.5', stroke: '#ffb347', 'stroke-width': '1.5', 'stroke-linecap': 'round'}));
+  // 4. Right-Flank Brushless Rotary Drive Motor (gloves / 电机驱动器)
+  svg.appendChild(svgElement(doc, 'rect', {x: '61', y: '53', width: '19', height: '14', rx: '3', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.3'}));
+  for (const fx of [64.5, 68.5, 72.5, 76.0]) {
+    svg.appendChild(svgElement(doc, 'rect', {x: String(fx), y: '54.5', width: '2.2', height: '11', rx: '0.5', fill: `url(#${g('copper')})`, stroke: INK, 'stroke-width': '0.6'}));
+  }
+  svg.appendChild(svgElement(doc, 'rect', {x: '64', y: '58.8', width: '13', height: '2.2', rx: '0.6', fill: '#38f2ff'}));
 
-  // Cinched modular utility belt with side pouches & warm gold clasp
-  svg.appendChild(svgElement(doc, 'rect', {x: '32', y: '51.5', width: '20', height: '4.8', rx: '1.1', fill: '#141e2e', stroke: INK, 'stroke-width': '1.1'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '33', y: '50.8', width: '4.5', height: '5.8', rx: '0.8', fill: '#28384e', stroke: INK, 'stroke-width': '0.9'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '46.5', y: '50.8', width: '4.5', height: '5.8', rx: '0.8', fill: '#28384e', stroke: INK, 'stroke-width': '0.9'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '39.4', y: '52', width: '5.2', height: '3.8', rx: '0.7', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '0.9'}));
+  // 5. Armored Ballistic Gunshield & Breech Receiver (armor / 装甲护盾架)
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M30 40 L40 34 H60 L70 40 L67 62 L50 67 L33 62 Z',
+    fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.5', 'stroke-linejoin': 'round',
+  }));
+  svg.appendChild(svgElement(doc, 'path', {
+    d: 'M36 42 H64 L61 59 L50 62 L39 59 Z',
+    fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.1',
+  }));
+  svg.appendChild(svgElement(doc, 'rect', {x: '38', y: '36.5', width: '24', height: '2.8', rx: '0.8', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '0.8'}));
 
-  // 5. Compact Realistic Adult-Proportioned Angular Ballistic Helmet & HUD Visor
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M34.5 14 L37.8 8 H46.2 L49.5 14 L48.6 22.8 L42 25.6 L35.4 22.8 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.35', 'stroke-linejoin': 'round',
-  }));
-  // Gold central helmet crest strip
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M40.3 8 H43.7 L43.2 14.5 H40.8 Z',
-    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '0.8',
-  }));
-  // Luminous cyan wraparound HUD visor + diagonal glass glint + amber optic dot
-  svg.appendChild(svgElement(doc, 'polygon', {
-    points: '35.2,15.5 42,14.1 48.8,15.5 47.6,19.4 42,20.3 36.4,19.4',
-    fill: `url(#${g('visor')})`, stroke: INK, 'stroke-width': '1.15',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M36.8 16.1 L41.2 15.2 L39.5 18.8 L37 18.4 Z',
-    fill: WHITE, opacity: '0.86',
-  }));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '46.2', cy: '17.3', r: '0.9', fill: '#ffb347'}));
+  // 6. Elevated 6-Barrel Rotary Gatling Cluster (bracer / 旋转枪管组)
+  const bGroup = svgElement(doc, 'g', {transform: 'rotate(-24 55 44)'});
+  bGroup.appendChild(svgElement(doc, 'rect', {x: '46', y: '34.5', width: '44', height: '3.4', rx: '0.9', fill: '#d6e8f8', stroke: INK, 'stroke-width': '1.0'}));
+  bGroup.appendChild(svgElement(doc, 'rect', {x: '46', y: '39.0', width: '46.5', height: '3.8', rx: '0.9', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.0'}));
+  bGroup.appendChild(svgElement(doc, 'rect', {x: '46', y: '44.0', width: '46.5', height: '3.8', rx: '0.9', fill: '#394b5e', stroke: INK, 'stroke-width': '1.0'}));
+  bGroup.appendChild(svgElement(doc, 'rect', {x: '46', y: '48.8', width: '44', height: '3.4', rx: '0.9', fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.0'}));
+  // Twin fluted golden steel barrel clamps + heavy rotary muzzle brake
+  bGroup.appendChild(svgElement(doc, 'rect', {x: '61', y: '33', width: '4.8', height: '20.6', rx: '1', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.1'}));
+  bGroup.appendChild(svgElement(doc, 'rect', {x: '77', y: '33.2', width: '4.8', height: '20.2', rx: '1', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.1'}));
+  bGroup.appendChild(svgElement(doc, 'rect', {x: '89.5', y: '35.5', width: '4.2', height: '15.8', rx: '0.9', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.0'}));
+  bGroup.appendChild(svgElement(doc, 'circle', {cx: '95', cy: '43.4', r: '6', fill: `url(#${g('holo')})`, opacity: '0.78'}));
+  svg.appendChild(bGroup);
 
-  // 6. Armored Arms Bracing the Heavy Scoped Militech Cyber-Railgun
-  // Rear arm segments connecting pauldrons to elbows
+  // 7. Top-Mounted Fire-Control Electro-Optic Targeting Pod (helmet / 火控瞄具)
   svg.appendChild(svgElement(doc, 'path', {
-    d: 'M22 38 L28 37 L27 49 L20.5 48.5 Z',
-    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.15',
+    d: 'M39 34 L43 22 H59 L63 34 Z',
+    fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.4', 'stroke-linejoin': 'round',
   }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M56 37 L62 38 L64 47.5 L57.5 48 Z',
-    fill: `url(#${g('coat')})`, stroke: INK, 'stroke-width': '1.15',
-  }));
-
-  // Heavy Scoped Militech Cyber-Railgun angled cleanly up-right across waist/chest
-  const gunG = svgElement(doc, 'g', {transform: 'rotate(-16 52 43)'});
-  // Soft cyan muzzle energy aura
-  gunG.appendChild(svgElement(doc, 'circle', {cx: '82', cy: '41.5', r: '6.5', fill: `url(#${g('holo')})`, opacity: '0.85'}));
-  // Slanted extended magazine & tactical stock
-  gunG.appendChild(svgElement(doc, 'path', {
-    d: 'M46 46 L49 55.5 L54 54.5 L51 46 Z',
-    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.05',
-  }));
-  gunG.appendChild(svgElement(doc, 'path', {
-    d: 'M24 41.5 L34 40.5 V46.5 L24 48.5 Z',
-    fill: `url(#${g('armorDark')})`, stroke: INK, 'stroke-width': '1.15',
-  }));
-  // Main angular titanium receiver + twin slotted accelerator barrel shroud
-  gunG.appendChild(svgElement(doc, 'path', {
-    d: 'M33 39.5 H67 L70 41.5 V45.8 H33 Z',
-    fill: `url(#${g('rail')})`, stroke: INK, 'stroke-width': '1.25', 'stroke-linejoin': 'round',
-  }));
-  gunG.appendChild(svgElement(doc, 'rect', {x: '66.5', y: '40.1', width: '15.5', height: '4.1', rx: '0.8', fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.15'}));
-  // Luminous cyan electromagnetic coil strip along barrel
-  gunG.appendChild(svgElement(doc, 'rect', {x: '38', y: '41.6', width: '41.5', height: '1.5', rx: '0.6', fill: '#38f2ff'}));
-  // Gold precision holo-optic scope on top picatinny rail + bright cyan lens glint
-  gunG.appendChild(svgElement(doc, 'path', {
-    d: 'M40 39.5 L42.2 35.4 H54.8 L56.5 39.5 Z',
-    fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.05',
-  }));
-  gunG.appendChild(svgElement(doc, 'line', {x1: '43.5', y1: '37.4', x2: '53.5', y2: '37.4', stroke: '#38f2ff', 'stroke-width': '1.2', 'stroke-linecap': 'round'}));
-  gunG.appendChild(svgElement(doc, 'circle', {cx: '54.2', cy: '37.4', r: '1.1', fill: WHITE}));
-  svg.appendChild(gunG);
-
-  // Armored tactical gauntlets & forearms firmly bracing grip & foregrip over rifle
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M21 47.5 L35.5 46.5 L36.5 52 L22.5 53 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.15', 'stroke-linejoin': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M63.5 45 L53.5 42.5 L52 47.5 L61.5 50.2 Z',
-    fill: `url(#${g('armor')})`, stroke: INK, 'stroke-width': '1.15', 'stroke-linejoin': 'round',
-  }));
-  // Glowing cyan gauntlet cuff trims
-  svg.appendChild(svgElement(doc, 'line', {x1: '32', y1: '47.5', x2: '32.6', y2: '51.4', stroke: '#38f2ff', 'stroke-width': '1.2'}));
-  svg.appendChild(svgElement(doc, 'line', {x1: '56.2', y1: '43.8', x2: '55.2', y2: '47.6', stroke: '#ffb347', 'stroke-width': '1.2'}));
-
-  // 7. Crisp Vice-Noir Dual Edge Rim Highlights (Cyan Left Rim / Gold Right Key)
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M34.8 13.8 L37.6 8.4 M20.5 34.4 L26.4 28',
-    fill: 'none', stroke: '#6ef6ff', 'stroke-width': '1.05', opacity: '0.84', 'stroke-linecap': 'round',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M49.2 13.8 L46.4 8.4 M63.5 34.4 L57.6 28',
-    fill: 'none', stroke: '#ffe08a', 'stroke-width': '1.0', opacity: '0.78', 'stroke-linecap': 'round',
-  }));
+  svg.appendChild(svgElement(doc, 'rect', {x: '46', y: '18.5', width: '10', height: '3.8', rx: '0.9', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '0.9'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '52', cy: '28', r: '5.2', fill: '#09101a', stroke: INK, 'stroke-width': '1.1'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '52', cy: '28', r: '3.6', fill: `url(#${g('cyan')})`, stroke: INK, 'stroke-width': '0.8'}));
+  svg.appendChild(svgElement(doc, 'circle', {cx: '50.8', cy: '26.8', r: '1.2', fill: WHITE, opacity: '0.92'}));
 
   return svg;
+}
+
+export function heroStandingSvg(doc, size = 92) {
+  return gatlingTurretSvg(doc, size);
 }
 

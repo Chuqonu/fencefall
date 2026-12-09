@@ -29,11 +29,11 @@ import * as cloudSync from './cloud-sync.js';
 import {flyIconToTarget, readCssPalette, triggerHaptic} from './motion.js';
 import {getFeedback} from './feedback-table.js';
 
-const SCREENS = ['menu', 'battle', 'armory', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
+const SCREENS = ['menu', 'battle', 'armory', 'gems', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
 const PERMITTED_SPEEDS = [1, 1.5, 2, 3, 10];
 const TERMINAL_CHOREO_MS = 1050;
 const INSPECTOR_LIVE_THROTTLE_MS = 100;
-const TAB_ORDER = Object.freeze(['menu', 'armory', 'skills', 'bastion', 'codex']);
+const TAB_ORDER = Object.freeze(['menu', 'armory', 'gems', 'skills', 'bastion', 'codex']);
 const TAB_ALIASES = Object.freeze({
   lobby: 'menu',
   fortress: 'bastion',
@@ -274,8 +274,8 @@ export const ACTIONS = Object.freeze([
   'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion', 'setRenderer',
   'screen', 'selectStage', 'selectSlot', 'move', 'dragDrop', 'chooseDraft', 'rerollDraft',
   'claimEliteRoulette', 'manualAim', 'setTargeting', 'triggerOverdrive', 'dismissHint',
-  'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
-  'equipGem', 'unequipGem', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'openSupplyCrate',
+  'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
+  'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'resolveGemWash', 'openSupplyCrate',
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
   'upgradeSkill', 'upgradeBastion',
   'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
@@ -331,9 +331,14 @@ function profileHash(p) {
   let mSig = mBag.length;
   for (let i = 0; i < mBag.length; i += 1) {
     const gm = mBag[i];
-    if (gm) mSig = (mSig * 31 + (gm.affixId?.length || 0) * 13 + (gm.affixId?.charCodeAt(0) || 0) + (gm.rarity?.charCodeAt(0) || 0) + (gm.locked ? 5 : 0)) | 0;
+    if (gm) mSig = (mSig * 31 + (gm.affixId?.length || 0) * 13 + (gm.affixId?.charCodeAt(0) || 0) + (gm.rarity?.charCodeAt(0) || 0) + (gm.locked ? 5 : 0) + (gm.pendingWash ? 11 : 0)) | 0;
   }
   const socks = GEAR_SLOTS.map((s) => (p.gems?.sockets?.[s] || []).join('.')).join(';');
+  const activePgIdx = Number.isInteger(p.gems?.activePageIndex) ? p.gems.activePageIndex : 0;
+  const activePg = Array.isArray(p.gems?.pages) ? p.gems.pages[activePgIdx] : null;
+  const pageSocks = activePg?.sockets
+    ? ['mark', 'seal', 'glyph', 'quint'].map((b) => (activePg.sockets[b] || []).join('.')).join(';')
+    : '';
   const slotLvs = GEAR_SLOTS.map((s) => p.gear?.slotLevels?.[s] ?? 0).join(',');
   const eqGear = GEAR_SLOTS.map((s) => p.gear?.equipped?.[s] || '').join(',');
   const skLvs = SKILL_IDS.map((s) => p.skills?.[s] ?? 1).join(',');
@@ -360,6 +365,8 @@ function profileHash(p) {
     eqGear,
     gSig,
     socks,
+    activePgIdx,
+    pageSocks,
     mSig,
     skLvs,
     p.bastion?.level ?? 1,
@@ -1069,23 +1076,29 @@ export async function createController(options = {}) {
     if (action === 'reinforceSlot') return runMeta(progression.reinforceGearSlot, payload.slot);
     if (action === 'equipGear' || action === 'equip') return runMeta(progression.equipGearItem, payload.itemId || payload.id);
     if (action === 'autoEquipBest') return runMeta(progression.autoEquipBest);
+    if (action === 'autoEquipBestGear') return runMeta(progression.autoEquipBestGear);
     if (action === 'toggleGearLock') return runMeta(progression.toggleGearLock, payload.itemId || payload.id);
     if (action === 'salvageGear') return runMeta(progression.salvageGearItem, payload.itemId || payload.id);
     if (action === 'salvageAllLowerGear') return runMeta(progression.salvageAllLowerGear);
     if (action === 'forgeSlot') return runMeta(progression.forgeGearSlot, payload.slot);
 
     if (action === 'equipGem') {
-      return runMeta(progression.equipGem, payload.slot, payload.socketIdx, payload.gemId || payload.id);
+      const target = payload.bucket || payload.slot;
+      return runMeta(progression.equipGem, target, payload.socketIdx, payload.gemId || payload.id, payload.pageIndex);
     }
     if (action === 'unequipGem') {
-      if (payload.slot != null && Number.isInteger(payload.socketIdx)) {
-        return runMeta(progression.unequipGem, payload.slot, payload.socketIdx);
+      const target = payload.bucket || payload.slot;
+      if (target != null && Number.isInteger(payload.socketIdx)) {
+        return runMeta(progression.unequipGem, target, payload.socketIdx, payload.pageIndex);
       }
-      return runMeta(progression.unequipGem, payload.gemId || payload.id);
+      return runMeta(progression.unequipGem, payload.gemId || payload.id, undefined, payload.pageIndex);
     }
+    if (action === 'setGemPage') return runMeta(progression.setActiveGemPage, payload.pageIndex ?? payload.index);
+    if (action === 'clearGemPage') return runMeta(progression.clearGemPage, payload.pageIndex);
+    if (action === 'autoFillGemPage') return runMeta(progression.autoFillGemPage, payload.pageIndex);
     if (action === 'toggleGemLock') return runMeta(progression.toggleGemLock, payload.gemId || payload.id);
     if (action === 'synthesizeGems') return runMeta(progression.synthesizeGems, payload);
-    if (action === 'autoSynthesizeGems') return runMeta(progression.autoSynthesizeAllGems);
+    if (action === 'autoSynthesizeGems') return runMeta(progression.autoSynthesizeAllGems, payload);
     if (action === 'washGem') return runMeta(progression.washGem, payload.gemId || payload.id, payload);
     if (action === 'resolveGemWash') return runMeta(progression.resolveGemWash, payload.gemId || payload.id, payload.accept !== false);
     if (action === 'openSupplyCrate') {
@@ -1642,7 +1655,7 @@ export async function createController(options = {}) {
     'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
   ]);
   const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem']);
-  const EQUIP_SFX_ACTIONS = new Set(['autoEquipBest', 'equipGear', 'equip', 'equipGem']);
+  const EQUIP_SFX_ACTIONS = new Set(['autoEquipBest', 'autoEquipBestGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
   const RARITY_RANK = ['common', 'fine', 'rare', 'epic', 'legendary', 'mythic', 'supreme'];
 
   function bestLootRarity(outcome) {
@@ -2263,11 +2276,7 @@ async function mount() {
       lastInspectorLiveKey = '';
       try { shell?.render?.(); } catch (error) { console.error(error); }
       refresh({force: true, now: performance.now()});
-      if (api.getUI().screen === 'battle') {
-        try { draw(); } catch (error) { console.error(error); }
-      } else {
-        lastDrawnScreen = api.getUI().screen;
-      }
+      try { draw(); } catch (error) { console.error(error); }
     };
     const vt = runViewTransition(vtDir, doSwap, {reducedMotion: isReducedMotion()});
     if (!vt) {
@@ -2287,10 +2296,8 @@ async function mount() {
     const desired = requestedMode === 'canvas2d' ? 'canvas2d' : 'webgl2';
     if (desired === 'webgl2') activateWebGL2();
     else activateCanvas2D('');
-    if (api.getUI().screen === 'battle') {
-      try { activeRenderer?.resize?.(); } catch (error) { console.error(error); }
-      try { draw(); } catch (error) { console.error(error); }
-    }
+    try { activeRenderer?.resize?.(); } catch (error) { console.error(error); }
+    try { draw(); } catch (error) { console.error(error); }
   };
 
   api.setRendererBridge?.({
@@ -2357,7 +2364,8 @@ async function mount() {
   let menuBackdropState = null;
   const resolveMenuCamMode = (screen) => {
     if (screen === 'menu' || screen === 'home') return 'lobby';
-    if (screen === 'armory') return globalThis.__ffArmorySubTab === 'gems' ? 'runes' : (globalThis.__ffArmorySubTab === 'crates' ? 'supply' : 'gear');
+    if (screen === 'armory') return globalThis.__ffArmorySubTab === 'crates' ? 'supply' : 'gear';
+    if (screen === 'gems') return 'runes';
     if (screen === 'runes' || screen === 'skills' || screen === 'bastion' || screen === 'codex' || screen === 'results' || screen === 'supply') return screen;
     return 'lobby';
   };
@@ -2366,23 +2374,38 @@ async function mount() {
     const view = api.getUI();
     if (view.screen !== 'battle') {
       const screenChanged = lastDrawnScreen !== view.screen;
+      const leftBattle = lastDrawnScreen === 'battle';
       lastDrawnScreen = view.screen;
-      if (activeBackend === 'webgl2' && activeRenderer) {
+      // Always wipe combat 2D HUD canvas when outside battle so spree/popups/wall HP never bleed through menus
+      if (hudCanvas && (screenChanged || leftBattle)) {
+        clearCanvas2D(hudCanvas);
+      }
+      if (activeRenderer) {
         const prof = api.getProfile();
         const reducedMotion = Boolean(prof?.settings?.reducedMotion);
         const nowMs = performance.now();
-        if (!screenChanged && (reducedMotion || nowMs - lastMenuDrawAt < 33)) return;
+        const minInterval = activeBackend === 'webgl2' ? 33 : 200;
+        if (!screenChanged && (reducedMotion || nowMs - lastMenuDrawAt < minInterval)) return;
         lastMenuDrawAt = nowMs;
         const camMode = resolveMenuCamMode(view.screen);
         try {
           if (screenChanged) activeRenderer.resize?.();
-          activeRenderer.setMenuCameraMode?.(camMode);
+          if (activeBackend === 'webgl2') activeRenderer.setMenuCameraMode?.(camMode);
           if (!menuBackdropState) {
             menuBackdropState = createRunState({
-              stageId: view.selectedStage || prof?.settings?.expedition || 'stage_5',
+              stageId: prof?.settings?.expedition || 'stage_5',
               seed: 1105,
               profile: prof,
             });
+            menuBackdropState.enemies = [];
+            menuBackdropState.projectiles = [];
+            menuBackdropState.hazards = [];
+            menuBackdropState.clouds = [];
+            menuBackdropState.effects = [];
+            menuBackdropState.phase = 'playing';
+            menuBackdropState.paused = false;
+          } else {
+            menuBackdropState.metaStats = progression.computeMetaStats(prof);
           }
           const language = (prof?.settings?.language || prof?.language) === 'zh' ? 'zh' : 'en';
           renderWithRenderer(activeRenderer, menuBackdropState, {
@@ -2394,6 +2417,7 @@ async function mount() {
             range: false,
             isMenuBackdrop: true,
           });
+          if (hudCanvas) clearCanvas2D(hudCanvas);
         } catch (_err) {
           // Non-fatal in headless/stub environments
         }
@@ -2603,11 +2627,7 @@ async function mount() {
     }
     if (!vtPending) {
       try { shell?.render?.(); } catch (error) { console.error(error); }
-      if (api.getUI().screen === 'battle') {
-        try { draw(); } catch (error) { console.error(error); }
-      } else {
-        lastDrawnScreen = api.getUI().screen;
-      }
+      try { draw(); } catch (error) { console.error(error); }
       refresh({now});
     }
     requestAnimationFrame(frame);
