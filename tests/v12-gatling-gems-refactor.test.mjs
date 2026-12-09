@@ -1,11 +1,16 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createProfile } from '../src/state.js';
 import { createRun, prepare } from '../src/engine.js';
 import { t as translate } from '../src/i18n.js';
+import { ENEMIES } from '../src/data/enemies.js';
 import {
   GEAR_SLOTS,
+  GEM_AFFIXES,
+  GEM_AFFIX_SHORT_NAMES,
   GEM_BUCKET_ORDER,
   GEM_BUCKET_INFO,
   TOTAL_GEM_PAGE_SOCKETS,
@@ -33,7 +38,7 @@ import { migrateProfile, validateProfile, exportSave, importSave } from '../src/
 import { mountShell } from '../src/ui/shell.js';
 import { renderMetaPanel } from '../src/ui/meta-panel.js';
 import { renderBuildPanel } from '../src/ui/build-panel.js';
-import { gatlingTurretSvg } from '../src/ui/icons.js';
+import { catalogIcon, gatlingTurretSvg, gemShapeIcon } from '../src/ui/icons.js';
 
 function createDomStub() {
   class ClassList {
@@ -558,3 +563,138 @@ test('v12 3d & UI Bug Regressions: strict Parts/Gems separation, zero Universal 
     else globalThis.document = prevDoc;
   }
 });
+
+test('v13 UX & Readability Overhaul: halved ranged enemy ranges, shape=category & color=rarity gems with explicit stat labels, frameless part icons, clean topbar, iOS PWA icon & safe-area', () => {
+  // 1. ALL ranged enemies have attack distance halved (<= 120px)
+  const rangedEnemies = Object.entries(ENEMIES).filter(([, def]) => def && def.special?.ranged === true);
+  assert.ok(rangedEnemies.length >= 7, `Expected >= 7 ranged enemies, got ${rangedEnemies.length}`);
+  for (const [id, def] of rangedEnemies) {
+    assert.ok(
+      Number.isFinite(def.range) && def.range > 0 && def.range <= 120,
+      `Ranged enemy "${id}" range must be halved (<= 120), got ${def.range}`,
+    );
+  }
+
+  // 2. Gem categories are distinguished by SHAPE (neutral color); color is strictly rarity
+  const shapes = new Set();
+  for (const bucket of GEM_BUCKET_ORDER) {
+    const info = GEM_BUCKET_INFO[bucket];
+    assert.ok(info && info.shape && info.glyph, `Bucket ${bucket} must define shape & glyph`);
+    shapes.add(info.shape);
+    assert.equal(info.color, '#cbd5e1', `Bucket ${bucket} accent must be neutral steel (color = rarity only)`);
+  }
+  assert.equal(shapes.size, 4, 'All 4 gem buckets must have distinct geometric shapes');
+
+  // Every gem affix must have crisp short labels in BOTH en & zh
+  for (const affix of Object.values(GEM_AFFIXES)) {
+    const short = GEM_AFFIX_SHORT_NAMES[affix.id];
+    assert.ok(short && short.en && short.zh, `Affix ${affix.id} must define en & zh short labels`);
+  }
+
+  const prevDoc = globalThis.document;
+  const doc = createDomStub();
+  globalThis.document = doc;
+  try {
+    // 3. Frameless equipment part icons (zero outer frame inside rarity cards) & shape-coded gem icons
+    for (const slot of GEAR_SLOTS) {
+      const icon = catalogIcon(doc, slot, 32);
+      assert.ok(icon.classList.contains('is-bare'), `Part icon "${slot}" must render frameless (is-bare)`);
+      assert.equal(icon.getAttribute('viewBox'), '3 3 42 42', `Part icon "${slot}" uses tight frameless crop`);
+    }
+    for (const bucket of GEM_BUCKET_ORDER) {
+      const gSvg = gemShapeIcon(doc, bucket, 'epic', 26);
+      assert.equal(gSvg.getAttribute('data-gem-shape'), bucket);
+      assert.equal(gSvg.getAttribute('data-gem-rarity'), 'epic');
+    }
+
+    // 4. Gem Page renders shape+rarity legend and EXPLICIT stat names on every filled socket (never lonely "+10%")
+    for (const lang of ['zh', 'en']) {
+      const prof = createProfile(lang);
+      const gMark = createGemItem(prof, { bucket: 'mark', rarity: 'legendary', affixId: 'crit_rate' });
+      const gSeal = createGemItem(prof, { bucket: 'seal', rarity: 'epic', affixId: 'wall_immunity' });
+      const gGlyph = createGemItem(prof, { bucket: 'glyph', rarity: 'rare', affixId: 'skill_cdr' });
+      const gQuint = createGemItem(prof, { bucket: 'quint', rarity: 'mythic', affixId: 'gun_volley' });
+      assert.equal(equipGem(prof, 'mark', 0, gMark.id, 0).ok, true);
+      assert.equal(equipGem(prof, 'seal', 0, gSeal.id, 0).ok, true);
+      assert.equal(equipGem(prof, 'glyph', 0, gGlyph.id, 0).ok, true);
+      assert.equal(equipGem(prof, 'quint', 0, gQuint.id, 0).ok, true);
+
+      const api = {
+        act: () => ({ ok: true }),
+        t: (k, v) => translate(lang, k, v),
+        getProfile: () => prof,
+        getState: () => null,
+        getUI: () => ({ screen: 'gems' }),
+        getAccount: () => ({ code: null, vip: false, recentCodes: [] }),
+      };
+
+      const gemsHost = doc.createElement('div');
+      renderMetaPanel(gemsHost, 'gems', null, prof, api);
+      assert.ok(findTestId(gemsHost, 'gem-visual-legend'), `${lang} Gem Page must render shape+rarity visual legend`);
+
+      const filledSockets = [
+        [findTestId(gemsHost, 'gem-sockets-mark')?.children?.[0], GEM_AFFIX_SHORT_NAMES.crit_rate[lang]],
+        [findTestId(gemsHost, 'gem-sockets-seal')?.children?.[0], GEM_AFFIX_SHORT_NAMES.wall_immunity[lang]],
+        [findTestId(gemsHost, 'gem-sockets-glyph')?.children?.[0], GEM_AFFIX_SHORT_NAMES.skill_cdr[lang]],
+        [findTestId(gemsHost, 'gem-sockets-quint')?.children?.[0], GEM_AFFIX_SHORT_NAMES.gun_volley[lang]],
+      ];
+      for (const [sockEl, expectedLabel] of filledSockets) {
+        assert.ok(sockEl, 'Filled gem socket must exist');
+        const labelEl = sockEl.querySelector('.gp-sock-label');
+        const valEl = sockEl.querySelector('.gp-sock-val');
+        assert.ok(labelEl && labelEl.textContent.includes(expectedLabel), `${lang} filled socket must show explicit stat name "${expectedLabel}", got "${labelEl?.textContent}"`);
+        assert.ok(valEl && valEl.textContent.trim().length > 0, `${lang} filled socket must show stat value`);
+        assert.ok(sockEl.querySelector('.gem-shape-icon'), `${lang} filled socket must show frameless shape-coded crystal icon`);
+      }
+
+      // 5. De-cluttered Top Banner: Gatling avatar + LV + PWR + ATK + HP left; 3 currencies + Settings gear right
+      const shellRoot = doc.createElement('div');
+      doc.body.appendChild(shellRoot);
+      const shell = mountShell(shellRoot, {
+        ...api,
+        getUI: () => ({ screen: 'menu' }),
+      });
+      shell.render();
+      const profileArea = findTestId(shellRoot, 'topbar-profile');
+      assert.ok(profileArea && profileArea.querySelector('.turret-avatar-svg'), 'Topbar left renders M-61 Gatling avatar');
+      assert.ok(findTestId(shellRoot, 'topbar-cmd-lv'), 'Topbar left renders LV');
+      assert.ok(findTestId(shellRoot, 'topbar-power'), 'Topbar left renders PWR');
+      assert.ok(findTestId(shellRoot, 'topbar-atk'), 'Topbar left renders ATK');
+      assert.ok(findTestId(shellRoot, 'topbar-hp'), 'Topbar left renders HP');
+      assert.ok(findTestId(shellRoot, 'title').classList.contains('sr-only'), 'Topbar omits visible game title text');
+      assert.ok(findTestId(shellRoot, 'btn-topbar-settings'), 'Topbar right keeps Settings gear');
+      assert.equal(findTestId(shellRoot, 'topbar-telemetry'), null, 'Topbar right removes FPS telemetry clutter');
+      assert.equal(findTestId(shellRoot, 'btn-topbar-audio'), null, 'Topbar right removes speaker clutter');
+      assert.equal(findTestId(shellRoot, 'btn-language-en'), null, 'Topbar right removes language switch clutter');
+      shell.destroy();
+    }
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+
+  // 6. PWA Manifest, Nano Banana M-61 App Icons, and iOS standalone safe-area CSS
+  const rootDir = path.resolve(process.cwd());
+  const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.webmanifest'), 'utf8'));
+  assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.theme_color, '#0d1014');
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.some((i) => i.sizes === '512x512'));
+
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('manifest.webmanifest'), 'index.html links manifest.webmanifest');
+  assert.ok(indexHtml.includes('assets/apple-touch-icon.png'), 'index.html links M-61 apple-touch-icon.png');
+  assert.ok(indexHtml.includes('black-translucent'), 'index.html sets black-translucent iOS status bar style');
+
+  for (const iconFile of ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'favicon-32.png']) {
+    const buf = fs.readFileSync(path.join(rootDir, 'assets', iconFile));
+    assert.equal(buf[0], 0x89, `${iconFile} must be a valid PNG`);
+    assert.equal(buf[1], 0x50, `${iconFile} must be a valid PNG`);
+    assert.equal(buf[2], 0x4e, `${iconFile} must be a valid PNG`);
+    assert.equal(buf[3], 0x47, `${iconFile} must be a valid PNG`);
+  }
+
+  const css = fs.readFileSync(path.join(rootDir, 'src', 'styles.css'), 'utf8');
+  assert.match(css, /\.ios-statusbar-guard\s*\{[^}]*z-index:\s*1\b/, '.ios-statusbar-guard must stay at z-index: 1 behind #app so it never covers topbar');
+  assert.ok(css.includes('html.is-ios-standalone .topbar'), 'styles.css defines explicit iOS standalone topbar safe-area clearance');
+});
+

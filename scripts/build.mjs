@@ -1124,10 +1124,14 @@ function assembleHtml(html, {css, js, mode}) {
   let next = html.replace(/<link\b[^>]*>/gi, tag => {
     const attrs = tagAttrs(tag);
     const rel = (attrs.rel || '').toLowerCase();
-    if (rel.split(/\s+/).includes('stylesheet')) {
+    const rels = rel.split(/\s+/);
+    if (rels.includes('stylesheet')) {
       const ref = localUrl(attrs.href || '');
       if (!ref) return tag;
       if (ref.external) fail(`External stylesheet is not allowed: ${attrs.href}`);
+      return '';
+    }
+    if (mode === 'standalone') {
       return '';
     }
     return tag;
@@ -1364,6 +1368,19 @@ function writeBuild(root, outDir) {
   fs.writeFileSync(path.join(outDir, 'static', 'index.html'), staticHtml);
   fs.writeFileSync(path.join(outDir, 'static', 'assets', 'app.js'), built.js);
   fs.writeFileSync(path.join(outDir, 'static', 'assets', 'app.css'), built.css);
+  const manifestSrc = path.join(root, 'manifest.webmanifest');
+  if (fs.existsSync(manifestSrc)) {
+    fs.copyFileSync(manifestSrc, path.join(outDir, 'static', 'manifest.webmanifest'));
+  }
+  const assetsDir = path.join(root, 'assets');
+  if (fs.existsSync(assetsDir)) {
+    for (const file of fs.readdirSync(assetsDir)) {
+      const srcFile = path.join(assetsDir, file);
+      if (fs.statSync(srcFile).isFile()) {
+        fs.copyFileSync(srcFile, path.join(outDir, 'static', 'assets', file));
+      }
+    }
+  }
   const report = {
     entry,
     modules: Object.keys(built.graph.factories).sort(),

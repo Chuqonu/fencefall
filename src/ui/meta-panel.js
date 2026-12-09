@@ -56,6 +56,7 @@ import {
   CHAPTER_CHEST_MILESTONES,
   GEAR_SLOT_INFO,
   GEM_AFFIXES,
+  GEM_AFFIX_SHORT_NAMES,
   GEM_BUCKET_INFO,
   GEM_BUCKET_ORDER,
   GEM_PAGE_COUNT,
@@ -106,7 +107,7 @@ import {DEFAULT_CF_WORKER_URL, GITHUB_TOKEN_CREATE_URL} from '../cloud-sync.js';
 import {animateNumberRoll} from '../motion.js';
 import {emitMenuCameraMode} from './shell.js';
 
-const {bastionWallSvg, catalogIcon, currencyIcon, navIcon, settlementCrestSvg, stageDioramaSvg} = icons;
+const {bastionWallSvg, catalogIcon, currencyIcon, gemBucketShapeSvg, gemShapeIcon, navIcon, settlementCrestSvg, stageDioramaSvg} = icons;
 
 const SCREENS = ['menu', 'battle', 'armory', 'gems', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
 
@@ -2450,44 +2451,47 @@ function renderArmory(ctx, root) {
 //     30 Sockets (9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences) × 3 Pages
 //     + Live Stat Totals + Stacked Gem Inventory (Socket / Synth / Wash)
 // =========================================================================
-function formatCompactSocketValue(gem, lang) {
+function getGemShortStatLabel(affixId, lang) {
+  const entry = GEM_AFFIX_SHORT_NAMES[affixId];
+  if (entry) return lang === 'zh' ? entry.zh : entry.en;
+  const spec = GEM_AFFIXES[affixId];
+  return spec ? loc(spec.name, lang) : String(affixId || '');
+}
+
+function formatCompactSocketParts(gem, lang) {
   const spec = GEM_AFFIXES[gem?.affixId];
-  if (!spec) return '';
+  if (!spec) return {label: '', value: ''};
+  const label = getGemShortStatLabel(gem.affixId, lang);
   const numVal = Number(gem.value);
-  if (spec.unit === 'volley') return lang === 'zh' ? '齐射+1' : 'Volley+1';
-  if (spec.unit === 'pierce') return lang === 'zh' ? '穿透+1' : 'Pierce+1';
-  if (spec.unit === 'hits') return lang === 'zh' ? `免伤×${numVal}` : `Blk×${numVal}`;
-  if (spec.unit === 'stacks') return lang === 'zh' ? `冻伤×${numVal}` : `Frost×${numVal}`;
-  if (spec.unit === 'int') return lang === 'zh' ? `开局+${numVal}` : `Drop+${numVal}`;
-  if (spec.unit === 's') return `+${numVal}s`;
-  if (spec.unit === '%') return `+${Math.round(numVal * 1000) / 10}%`;
-  if (spec.unit === '%hp') return `${Math.round(numVal * 1000) / 10}%HP`;
-  if (spec.unit === '%atk') return `${Math.round(numVal * 100)}%ATK`;
-  return `+${formatNum(numVal, lang)}`;
+  let value = '';
+  if (spec.unit === 'volley' || spec.unit === 'pierce') value = '+1';
+  else if (spec.unit === 'hits') value = `×${numVal}`;
+  else if (spec.unit === 'stacks') value = `×${numVal}`;
+  else if (spec.unit === 'int') value = `+${numVal}`;
+  else if (spec.unit === 's') value = `+${numVal}s`;
+  else if (spec.unit === '%') value = `+${Math.round(numVal * 1000) / 10}%`;
+  else if (spec.unit === '%hp') value = `${Math.round(numVal * 1000) / 10}%`;
+  else if (spec.unit === '%atk') value = `${Math.round(numVal * 100)}%`;
+  else value = `+${formatNum(numVal, lang)}`;
+  return {label, value};
 }
 
 function formatGemStatTotalPill(entry, lang) {
   const spec = GEM_AFFIXES[entry.affixId];
-  if (!spec) return `${entry.affixId} ${entry.value}`;
-  const name = loc(spec.name, lang);
-  if (spec.unit === 'volley') {
+  if (!spec) return {label: String(entry.affixId || ''), value: String(entry.value || '')};
+  const label = getGemShortStatLabel(entry.affixId, lang);
+  if (spec.unit === 'volley' || spec.unit === 'pierce') {
     const pctMod = Math.round(entry.value * 100);
-    const modTxt = pctMod === 0 ? '' : (lang === 'zh' ? ` (枪伤${pctMod > 0 ? '+' : ''}${pctMod}%)` : ` (Gun ${pctMod > 0 ? '+' : ''}${pctMod}%)`);
-    return `${lang === 'zh' ? '齐射' : 'Volley'} +${entry.extra || entry.count}${modTxt}`;
+    const modTxt = pctMod === 0 ? '' : ` (${pctMod > 0 ? '+' : ''}${pctMod}%)`;
+    return {label, value: `+${entry.extra || entry.count}${modTxt}`};
   }
-  if (spec.unit === 'pierce') {
-    const pctMod = Math.round(entry.value * 100);
-    const modTxt = pctMod === 0 ? '' : (lang === 'zh' ? ` (枪伤${pctMod > 0 ? '+' : ''}${pctMod}%)` : ` (Gun ${pctMod > 0 ? '+' : ''}${pctMod}%)`);
-    return `${lang === 'zh' ? '穿透' : 'Pierce'} +${entry.extra || entry.count}${modTxt}`;
-  }
-  if (spec.unit === '%') return `${name} +${Math.round(entry.value * 1000) / 10}%`;
-  if (spec.unit === '%hp') return `${name} ${Math.round(entry.value * 1000) / 10}%HP`;
-  if (spec.unit === '%atk') return `${name} ${Math.round(entry.value * 100)}%ATK`;
-  if (spec.unit === 's') return `${name} +${Math.round(entry.value * 10) / 10}s`;
-  if (spec.unit === 'hits') return lang === 'zh' ? `免疫伤害 ×${entry.value}` : `Block Hits ×${entry.value}`;
-  if (spec.unit === 'stacks') return lang === 'zh' ? `冻伤叠层 ×${entry.value}` : `Frostburn ×${entry.value}`;
-  if (spec.unit === 'int') return `${name.replace(/X|\+X/g, '')} +${entry.value}`;
-  return `${name} +${formatNum(entry.value, lang)}`;
+  if (spec.unit === '%') return {label, value: `+${Math.round(entry.value * 1000) / 10}%`};
+  if (spec.unit === '%hp') return {label, value: `${Math.round(entry.value * 1000) / 10}%HP`};
+  if (spec.unit === '%atk') return {label, value: `${Math.round(entry.value * 100)}%ATK`};
+  if (spec.unit === 's') return {label, value: `+${Math.round(entry.value * 10) / 10}s`};
+  if (spec.unit === 'hits' || spec.unit === 'stacks') return {label, value: `×${entry.value}`};
+  if (spec.unit === 'int') return {label, value: `+${entry.value}`};
+  return {label, value: `+${formatNum(entry.value, lang)}`};
 }
 
 function renderGemsPage(ctx, root) {
@@ -2519,11 +2523,11 @@ function renderGemsPage(ctx, root) {
     }
   }
 
-  // --- 1. Gem Rune Page Header + 3 Preset Page Tabs + Auto-Fill / Clear ---
+  // --- 1. Gem Rune Page Header + Shape/Rarity Legend + 3 Preset Page Tabs + Active Totals ---
   const headCard = h(doc, 'section', {className: 'm-card gp-head-card ff-bracket', 'data-testid': 'gem-page-header'});
   headCard.append(h(doc, 'div', {className: 'gp-head-top'}, [
     h(doc, 'div', {className: 'gp-title-grp'}, [
-      navIcon(doc, 'rune', 18),
+      gemBucketShapeSvg(doc, 'quint', 20),
       h(doc, 'div', {}, [
         h(doc, 'h2', {className: 'gp-title', text: tr(api, lang, 'gemPageTitle')}),
         h(doc, 'p', {className: 'gp-sub', text: tr(api, lang, 'gemPageSub')}),
@@ -2535,6 +2539,29 @@ function renderGemsPage(ctx, root) {
       text: tr(api, lang, 'gemPageEquippedCount', {used: pageStats.socketedCount, total: TOTAL_GEM_PAGE_SOCKETS}),
     }),
   ]));
+
+  // Ultra-scannable 2-line Rule Legend: Shape = Category (monochrome) | Color = Rarity ONLY
+  const legendBar = h(doc, 'div', {className: 'gp-legend-bar', 'data-testid': 'gem-visual-legend'}, [
+    h(doc, 'div', {className: 'gp-legend-row'}, [
+      h(doc, 'span', {className: 'gp-legend-k', text: tr(api, lang, 'gemLegendShape')}),
+      h(doc, 'div', {className: 'gp-legend-items'}, GEM_BUCKET_ORDER.map((b) => (
+        h(doc, 'span', {className: 'gp-legend-shape-chip'}, [
+          gemBucketShapeSvg(doc, b, 12),
+          h(doc, 'span', {text: loc(GEM_BUCKET_INFO[b].shortName, lang)}),
+        ])
+      ))),
+    ]),
+    h(doc, 'div', {className: 'gp-legend-row'}, [
+      h(doc, 'span', {className: 'gp-legend-k', text: tr(api, lang, 'gemLegendRarity')}),
+      h(doc, 'div', {className: 'gp-legend-items'}, RARITIES.map((r) => (
+        h(doc, 'span', {className: `gp-legend-rar-chip is-r-${r}`}, [
+          h(doc, 'i', {className: `gp-rar-dot is-r-${r}`, 'aria-hidden': 'true'}),
+          h(doc, 'span', {text: tr(api, lang, `rarity.${r}.name`)}),
+        ])
+      ))),
+    ]),
+  ]);
+  headCard.append(legendBar);
 
   const presetTabs = h(doc, 'div', {className: 'gp-preset-tabs', role: 'tablist', 'data-testid': 'gem-page-tabs'});
   for (let i = 0; i < GEM_PAGE_COUNT; i += 1) {
@@ -2586,21 +2613,27 @@ function renderGemsPage(ctx, root) {
   pageActRow.append(autoFillBtn, clearBtn);
   headCard.append(pageActRow);
 
-  // Live Active Page Stat Totals Rail
+  // Live Active Page Stat Totals Rail (Neutral framing + monochrome shape + explicit stat name + bold value!)
   const statEntries = Object.values(pageStats.totals || {});
   const statsRail = h(doc, 'div', {className: 'gp-stats-rail', 'data-testid': 'gem-page-stats'}, [
     h(doc, 'span', {className: 'gp-stats-k', text: tr(api, lang, 'gemStatsTitle')}),
     statEntries.length > 0
       ? h(doc, 'div', {className: 'gp-stats-list'}, statEntries.map((entry) => {
           const b = getGemBucketForAffix(entry.affixId);
-          return h(doc, 'span', {className: `gp-stat-pill is-bucket-${b}`, text: formatGemStatTotalPill(entry, lang)});
+          const {label, value} = formatGemStatTotalPill(entry, lang);
+          return h(doc, 'span', {className: 'gp-stat-pill'}, [
+            gemBucketShapeSvg(doc, b, 11),
+            h(doc, 'span', {className: 'gp-stat-name', text: label}),
+            h(doc, 'strong', {className: 'gp-stat-num', text: value}),
+          ]);
         }))
       : h(doc, 'p', {className: 'gp-stats-empty', text: tr(api, lang, 'gemStatsEmpty')}),
   ]);
   headCard.append(statsRail);
   stack.append(headCard);
 
-  // --- 2. S3/S4 LoL 4-Category 30-Socket Board (9 Marks / 9 Seals / 9 Glyphs / 3 Quints) ---
+  // --- 2. Shape-Coded 30-Socket Board (9 Diamond / 9 Shield / 9 Prism / 3 Star Core) ---
+  //     Neutral steel borders for categories; COLOR strictly encodes equipped gem RARITY!
   const board = h(doc, 'section', {className: 'gp-board', 'data-testid': 'gem-page-board'});
   for (const bucket of GEM_BUCKET_ORDER) {
     const bInfo = GEM_BUCKET_INFO[bucket];
@@ -2614,7 +2647,6 @@ function renderGemsPage(ctx, root) {
       className: `m-card gp-bucket-card is-bucket-${bucket}${isFocused ? ' is-focused' : ''}`,
       'data-testid': `gem-bucket-${bucket}`,
       'data-cap': String(cap),
-      style: `--bucket-color:${bInfo.color}`,
     });
 
     const bHead = btn(ctx, {
@@ -2623,7 +2655,7 @@ function renderGemsPage(ctx, root) {
       title: tr(api, lang, 'gemTapToFilter', {bucket: loc(bInfo.name, lang)}),
     }, [
       h(doc, 'div', {className: 'gp-bucket-id'}, [
-        h(doc, 'span', {className: `gp-bucket-ico is-bucket-${bucket}`}, [navIcon(doc, BUCKET_ICON_KEY[bucket], 14)]),
+        h(doc, 'span', {className: 'gp-bucket-ico'}, [gemBucketShapeSvg(doc, bucket, 18)]),
         h(doc, 'div', {className: 'gp-bucket-copy'}, [
           h(doc, 'strong', {text: loc(bInfo.name, lang)}),
           h(doc, 'small', {text: loc(bInfo.role, lang)}),
@@ -2651,6 +2683,7 @@ function renderGemsPage(ctx, root) {
     for (let i = 0; i < cap; i += 1) {
       const gid = arr[i] || null;
       const g = gid ? gemById.get(gid) : null;
+      const parts = g ? formatCompactSocketParts(g, lang) : null;
       const sockBtn = btn(ctx, {
         testid: `gem-page-socket-${bucket}-${i}`,
         className: `gp-socket is-bucket-${bucket}${g ? ` is-filled is-r-${g.rarity}` : ' is-empty'}`,
@@ -2659,16 +2692,17 @@ function renderGemsPage(ctx, root) {
           : tr(api, lang, 'gemTapToFilter', {bucket: loc(bInfo.name, lang)}),
       }, g
         ? [
-            h(doc, 'span', {className: 'gp-sock-ico'}, [catalogIcon(doc, `gem_${g.rarity}`, bucket === 'quint' ? 28 : 22)]),
-            h(doc, 'span', {className: 'gp-sock-val', text: formatCompactSocketValue(g, lang)}),
-            bucket === 'quint'
-              ? h(doc, 'small', {className: 'gp-sock-sub', text: loc(GEM_AFFIXES[g.affixId]?.name, lang)})
-              : null,
+            h(doc, 'span', {className: 'gp-sock-ico'}, [gemShapeIcon(doc, bucket, g.rarity, bucket === 'quint' ? 28 : 24)]),
+            h(doc, 'span', {className: 'gp-sock-label', text: parts.label}),
+            h(doc, 'strong', {className: 'gp-sock-val', text: parts.value}),
             g.locked ? h(doc, 'span', {className: 'gp-sock-lock', 'aria-hidden': 'true'}, [navIcon(doc, 'lock', 9)]) : null,
           ]
         : [
-            h(doc, 'span', {className: 'gp-sock-plus', text: '+'}),
-            h(doc, 'span', {className: 'gp-sock-idx', text: `${bInfo.code}${i + 1}`}),
+            h(doc, 'span', {className: 'gp-sock-ghost'}, [
+              gemBucketShapeSvg(doc, bucket, bucket === 'quint' ? 26 : 20, true),
+              h(doc, 'span', {className: 'gp-sock-plus', text: '+'}),
+            ]),
+            h(doc, 'span', {className: 'gp-sock-idx', text: loc(bInfo.shortName, lang)}),
           ]
       );
       if (g) {
@@ -2688,10 +2722,9 @@ function renderGemsPage(ctx, root) {
   }
   stack.append(board);
 
-  // --- 3. Gem Inventory Bag (Category Pills + Labeled Rarity Select + 5→1 Category Synth) ---
+  // --- 3. Gem Inventory Bag (Shape Filter Pills + Rarity Filter + 5→1 Category Synth) ---
   const bagSec = h(doc, 'section', {className: 'gp-bag-section', 'data-testid': 'gem-bag-section'});
 
-  // Count gems per bucket for clean labeled filter pills
   const bucketTotals = {all: gemsBag.length, mark: 0, seal: 0, glyph: 0, quint: 0};
   for (const g of gemsBag) {
     const b = gemBucketOf(g);
@@ -2704,11 +2737,13 @@ function renderGemsPage(ctx, root) {
     const lbl = id === 'all' ? tr(api, lang, 'all') : loc(GEM_BUCKET_INFO[id].shortName, lang);
     const pBtn = btn(ctx, {
       testid: `btn-gem-bucket-filter-${id}`,
-      className: `m-mini-btn gp-cat-pill${id !== 'all' ? ` is-bucket-${id}` : ''}${active ? ' is-active' : ''}`,
+      className: `m-mini-btn gp-cat-pill${active ? ' is-active' : ''}`,
       role: 'tab',
       'aria-selected': active ? 'true' : 'false',
-      label: `${lbl} (${bucketTotals[id] || 0})`,
-    });
+    }, [
+      id !== 'all' ? gemBucketShapeSvg(doc, id, 12) : null,
+      h(doc, 'span', {text: `${lbl} (${bucketTotals[id] || 0})`}),
+    ]);
     pBtn.addEventListener('click', () => {
       local.gemBucketFilter = id;
       ctx.rerender();
@@ -2717,7 +2752,6 @@ function renderGemsPage(ctx, root) {
   }
   bagSec.append(catPills);
 
-  // Labeled Rarity Filter + Solvent Pill + 5→1 Category Synth CTA (Fixes Bug #17: zero duplicate "All"!)
   const rarLabelPrefix = tr(api, lang, 'gemFilterRarity');
   const rarSelect = h(doc, 'select', {
     className: 'm-mini-select',
@@ -2808,7 +2842,10 @@ function renderGemsPage(ctx, root) {
       h(doc, 'h3', {text: formatGemEffect(gem.affixId, gem.value, lang)}),
       ...(count > 1 ? [h(doc, 'span', {className: 'badge is-ok', 'data-testid': `gem-stack-${gem.id}`, text: `×${count}`})] : []),
       h(doc, 'span', {className: `badge is-r-${gem.rarity}`, text: tr(api, lang, `rarity.${gem.rarity}.name`)}),
-      h(doc, 'span', {className: `badge gp-bucket-tag is-bucket-${bucket}`, text: loc(bInfo.shortName, lang)}),
+      h(doc, 'span', {className: 'badge gp-shape-tag'}, [
+        gemBucketShapeSvg(doc, bucket, 11),
+        h(doc, 'span', {text: loc(bInfo.shortName, lang)}),
+      ]),
       isEqHere ? h(doc, 'span', {className: 'badge is-ok', text: tr(api, lang, 'gemSocketedTag')}) : null,
       !isEqHere && otherPages.length > 0
         ? h(doc, 'span', {className: 'badge', text: tr(api, lang, 'gemSocketedOther', {n: otherPages[0]})})
@@ -2817,7 +2854,7 @@ function renderGemsPage(ctx, root) {
 
     const cardChildren = [
       h(doc, 'div', {className: 'm-item-head'}, [
-        catalogIcon(doc, `gem_${gem.rarity}`, 40),
+        gemShapeIcon(doc, bucket, gem.rarity, 38),
         h(doc, 'div', {className: 'm-item-info'}, [
           h(doc, 'div', {className: 'm-item-title-row'}, titleBadges),
           h(doc, 'p', {className: 'm-item-desc', text: formatGemDesc(gem, lang)}),
@@ -3147,9 +3184,9 @@ function renderSupplyCrates(ctx, host, badges = null) {
         className: `m-drop-chip m-crate-item is-r-${g.rarity}`,
         style: `--pop-delay:${(idx++) * 32}ms`,
       }, [
-        catalogIcon(doc, `gem_${g.rarity}`, 32),
+        gemShapeIcon(doc, bucket, g.rarity, 32),
         h(doc, 'div', {className: 'm-drop-copy'}, [
-          h(doc, 'span', {className: 'm-drop-slot', text: `${loc(bInfo.shortName, lang)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
+          h(doc, 'span', {className: 'm-drop-slot', text: `${bInfo.glyph} ${loc(bInfo.shortName, lang)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
           h(doc, 'strong', {className: 'm-drop-eff', text: formatGemEffect(g.affixId, g.value, lang)}),
         ]),
         eqBtn,
@@ -4147,9 +4184,9 @@ function renderResults(ctx, root) {
           className: `m-drop-chip m-crate-item is-r-${g.rarity}`,
           style: `--pop-delay:${(dropIdx++) * 30}ms`,
         }, [
-          catalogIcon(doc, `gem_${g.rarity}`, 30),
+          gemShapeIcon(doc, bucket, g.rarity, 30),
           h(doc, 'div', {className: 'm-drop-copy'}, [
-            h(doc, 'span', {className: 'm-drop-slot', text: `${loc(bInfo.shortName, lang)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
+            h(doc, 'span', {className: 'm-drop-slot', text: `${bInfo.glyph} ${loc(bInfo.shortName, lang)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
             h(doc, 'strong', {className: 'm-drop-eff', text: formatGemEffect(g.affixId, g.value, lang)}),
           ]),
           eqBtn,

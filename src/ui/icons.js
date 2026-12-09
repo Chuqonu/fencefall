@@ -1590,7 +1590,12 @@ function appendParts(doc, parent, parts, sigOut) {
   }
 }
 
-export function catalogIcon(doc, id, size = 44) {
+const FRAMELESS_ICON_IDS = new Set([
+  'helmet', 'armor', 'bracer', 'gloves', 'pants', 'boots',
+  'gem_common', 'gem_fine', 'gem_rare', 'gem_epic', 'gem_legendary', 'gem_mythic', 'gem_supreme',
+]);
+
+export function catalogIcon(doc, id, size = 44, opts = null) {
   const key = typeof id === 'string' && id ? id : 'mark';
   const entry = Object.prototype.hasOwnProperty.call(MARKS, key) ? MARKS[key] : fallback(key);
   const theme = THEMES[entry.theme] || THEMES.gold;
@@ -1598,6 +1603,7 @@ export function catalogIcon(doc, id, size = 44) {
   const inst = ++gradSeq;
   const gid = (slot) => `g_${safe}_${inst}_${slot}`;
   const px = Number.isFinite(size) ? size : 44;
+  const bare = Boolean(opts?.bare ?? FRAMELESS_ICON_IDS.has(key));
 
   const usedPresets = new Set();
   const customGrads = [];
@@ -1621,8 +1627,8 @@ export function catalogIcon(doc, id, size = 44) {
   const parts = entry.draw(sh);
 
   const svg = svgElement(doc, 'svg', {
-    class: 'catalog-icon',
-    viewBox: '0 0 48 48',
+    class: bare ? 'catalog-icon is-bare' : 'catalog-icon',
+    viewBox: bare ? '3 3 42 42' : '0 0 48 48',
     width: String(px),
     height: String(px),
     style: `width:${px}px;height:${px}px;min-width:${px}px;min-height:${px}px;flex:0 0 ${px}px;display:block`,
@@ -1633,23 +1639,25 @@ export function catalogIcon(doc, id, size = 44) {
   });
 
   const defs = svgElement(doc, 'defs');
-  // Core 3D Tactical Frame Gradients (scoped uniquely to this icon ID + instance)
-  appendGradientDef(doc, defs, gid('bg'), {
-    type: 'radial', cx: 30, cy: 20, r: 86,
-    stops: [[0, theme.top], [54, theme.mid], [100, theme.bot]],
-  });
-  appendGradientDef(doc, defs, gid('rim'), {
-    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, theme.hi], [34, theme.border], [68, '#1a2a42'], [100, theme.rim2]],
-  });
-  appendGradientDef(doc, defs, gid('sheen'), {
-    type: 'linear', x1: 0, y1: 0, x2: 0.55, y2: 1,
-    stops: [[0, 'rgba(255,255,255,0.24)'], [44, 'rgba(56,242,255,0.06)'], [100, 'rgba(255,255,255,0)']],
-  });
-  appendGradientDef(doc, defs, gid('floor'), {
-    type: 'radial', cx: 50, cy: 50, r: 50,
-    stops: [[0, 'rgba(3,6,14,0.78)'], [68, 'rgba(3,6,14,0.3)'], [100, 'rgba(3,6,14,0)']],
-  });
+  if (!bare) {
+    // Core 3D Tactical Frame Gradients (skills, enemies, crates)
+    appendGradientDef(doc, defs, gid('bg'), {
+      type: 'radial', cx: 30, cy: 20, r: 86,
+      stops: [[0, theme.top], [54, theme.mid], [100, theme.bot]],
+    });
+    appendGradientDef(doc, defs, gid('rim'), {
+      type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+      stops: [[0, theme.hi], [34, theme.border], [68, '#1a2a42'], [100, theme.rim2]],
+    });
+    appendGradientDef(doc, defs, gid('sheen'), {
+      type: 'linear', x1: 0, y1: 0, x2: 0.55, y2: 1,
+      stops: [[0, 'rgba(255,255,255,0.24)'], [44, 'rgba(56,242,255,0.06)'], [100, 'rgba(255,255,255,0)']],
+    });
+    appendGradientDef(doc, defs, gid('floor'), {
+      type: 'radial', cx: 50, cy: 50, r: 50,
+      stops: [[0, 'rgba(3,6,14,0.78)'], [68, 'rgba(3,6,14,0.3)'], [100, 'rgba(3,6,14,0)']],
+    });
+  }
 
   for (const preset of usedPresets) {
     appendGradientDef(doc, defs, gid(preset), SHADERS[preset]);
@@ -1659,47 +1667,236 @@ export function catalogIcon(doc, id, size = 44) {
   }
   svg.appendChild(defs);
 
-  // 1. Chamfered Deep Obsidian Outer Housing
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M8.5 0.8 H39.5 L47.2 8.5 V39.5 L39.5 47.2 H8.5 L0.8 39.5 V8.5 Z',
-    fill: '#03060e',
-  }));
-  // 2. Recessed 3D-Lit Atmospheric Chamber + Metallic Bevel Border
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M9.2 2.2 H38.8 L45.8 9.2 V38.8 L38.8 45.8 H9.2 L2.2 38.8 V9.2 Z',
-    fill: `url(#${gid('bg')})`,
-    stroke: `url(#${gid('rim')})`,
-    'stroke-width': '1.75',
-  }));
-  // 3. Sharp Inner Specular Rim + Cyber Corner Reticles + Diagonal Glass Glint
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M10 3.6 H38 M3.6 10 V18',
-    fill: 'none',
-    stroke: '#ffffff',
-    'stroke-width': '0.75',
-    opacity: '0.32',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M6 12 V8.4 L8.4 6 H12 M36 6 H39.6 L42 8.4 V12 M42 36 V39.6 L39.6 42 H36 M12 42 H8.4 L6 39.6 V36',
-    fill: 'none',
-    stroke: theme.accent,
-    'stroke-width': '0.95',
-    opacity: '0.48',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M9.8 3.2 H38.2 L44.6 9.6 V15.5 L3.4 20.5 V9.6 Z',
-    fill: `url(#${gid('sheen')})`,
-  }));
-  // 4. Grounded 3D Ambient Occlusion Floor Shadow
-  svg.appendChild(svgElement(doc, 'ellipse', {
-    cx: '24', cy: '41', rx: '14.5', ry: '3.4',
-    fill: `url(#${gid('floor')})`,
-  }));
+  if (!bare) {
+    // 1. Chamfered Deep Obsidian Outer Housing
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M8.5 0.8 H39.5 L47.2 8.5 V39.5 L39.5 47.2 H8.5 L0.8 39.5 V8.5 Z',
+      fill: '#03060e',
+    }));
+    // 2. Recessed 3D-Lit Atmospheric Chamber + Metallic Bevel Border
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M9.2 2.2 H38.8 L45.8 9.2 V38.8 L38.8 45.8 H9.2 L2.2 38.8 V9.2 Z',
+      fill: `url(#${gid('bg')})`,
+      stroke: `url(#${gid('rim')})`,
+      'stroke-width': '1.75',
+    }));
+    // 3. Sharp Inner Specular Rim + Cyber Corner Reticles + Diagonal Glass Glint
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M10 3.6 H38 M3.6 10 V18',
+      fill: 'none',
+      stroke: '#ffffff',
+      'stroke-width': '0.75',
+      opacity: '0.32',
+    }));
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M6 12 V8.4 L8.4 6 H12 M36 6 H39.6 L42 8.4 V12 M42 36 V39.6 L39.6 42 H36 M12 42 H8.4 L6 39.6 V36',
+      fill: 'none',
+      stroke: theme.accent,
+      'stroke-width': '0.95',
+      opacity: '0.48',
+    }));
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M9.8 3.2 H38.2 L44.6 9.6 V15.5 L3.4 20.5 V9.6 Z',
+      fill: `url(#${gid('sheen')})`,
+    }));
+    // 4. Grounded 3D Ambient Occlusion Floor Shadow
+    svg.appendChild(svgElement(doc, 'ellipse', {
+      cx: '24', cy: '41', rx: '14.5', ry: '3.4',
+      fill: `url(#${gid('floor')})`,
+    }));
+  }
 
   // 5. Layered 3D Subject Artwork + Deterministic `data-paths` Signature
   const sig = [entry.theme];
   appendParts(doc, svg, parts, sig);
   svg.setAttribute('data-paths', sig.join('|'));
+  return svg;
+}
+
+const GEM_RARITY_PALETTE = Object.freeze({
+  common:    { hi: '#f8fafc', main: '#cbd5e1', mid: '#94a3b8', dark: '#475569', rim: '#e2e8f0' },
+  fine:      { hi: '#d1fae5', main: '#34d399', mid: '#10b981', dark: '#065f46', rim: '#6ee7b7' },
+  rare:      { hi: '#e0f2fe', main: '#38bdf8', mid: '#0284c7', dark: '#075985', rim: '#7dd3fc' },
+  epic:      { hi: '#f3e8ff', main: '#c084fc', mid: '#9333ea', dark: '#581c87', rim: '#d8b4fe' },
+  legendary: { hi: '#ffedd5', main: '#fb923c', mid: '#ea580c', dark: '#7c2d12', rim: '#fdba74' },
+  mythic:    { hi: '#ffe4e6', main: '#fb7185', mid: '#e11d48', dark: '#881337', rim: '#fda4af' },
+  supreme:   { hi: '#fef9c3', main: '#facc15', mid: '#d97706', dark: '#78350f', rim: '#fef08a' },
+});
+
+const GEM_SHAPE_GEOMETRY = Object.freeze({
+  // Tall Sharp 4-Point Diamond / Spearhead (mark / 菱形印记)
+  mark: {
+    outer: '24,3 38,24 24,45 10,24',
+    table: '24,12 31.5,24 24,36 16.5,24',
+    topFacet: '24,3 31.5,24 24,12 16.5,24',
+    leftFacet: '10,24 16.5,24 24,45',
+    rightFacet: '38,24 31.5,24 24,45',
+    outlinePath: 'M24 3 L38 24 L24 45 L10 24 Z',
+  },
+  // Broad Heavy 5-Point Heater Shield (seal / 盾形符印)
+  seal: {
+    outer: '9,7 39,7 41,25 24,44 7,25',
+    table: '15,13 33,13 34,24 24,35 14,24',
+    topFacet: '9,7 39,7 33,13 15,13',
+    leftFacet: '7,25 9,7 15,13 14,24 24,44',
+    rightFacet: '41,25 39,7 33,13 34,24 24,44',
+    outlinePath: 'M9 7 H39 L41 25 L24 44 L7 25 Z',
+  },
+  // Razor-Sharp Equilateral Upward Triangle Prism (glyph / 三角雕纹)
+  glyph: {
+    outer: '24,4 44,40 4,40',
+    table: '24,16 34.5,34.5 13.5,34.5',
+    topFacet: '24,4 34.5,34.5 24,16 13.5,34.5',
+    leftFacet: '4,40 24,4 13.5,34.5',
+    rightFacet: '44,40 24,4 34.5,34.5',
+    outlinePath: 'M24 4 L44 40 H4 Z',
+  },
+  // Grand 8-Point Radiant Star Core (quint / 星核精华)
+  quint: {
+    outer: '24,2 30.5,11 41,7 37,17.5 46,24 37,30.5 41,41 30.5,37 24,46 17.5,37 7,41 11,30.5 2,24 11,17.5 7,7 17.5,11',
+    table: '24,13 31.8,16.2 35,24 31.8,31.8 24,35 16.2,31.8 13,24 16.2,16.2',
+    topFacet: '24,2 30.5,11 31.8,16.2 24,13 16.2,16.2 17.5,11',
+    leftFacet: '2,24 11,17.5 16.2,16.2 13,24 16.2,31.8 11,30.5',
+    rightFacet: '46,24 37,17.5 31.8,16.2 35,24 31.8,31.8 37,30.5',
+    outlinePath: 'M24 3 L30 12 L40 8 L36 18 L45 24 L36 30 L40 40 L30 36 L24 45 L18 36 L8 40 L12 30 L3 24 L12 18 L8 8 L18 12 Z',
+  },
+});
+
+/**
+ * Frameless 3D faceted gem crystal icon:
+ * - Geometric SHAPE strictly identifies gem category (`mark` Diamond, `seal` Shield, `glyph` Triangle, `quint` Star Core).
+ * - COLOR strictly identifies rarity (`common`..`supreme`).
+ * - ZERO outer frame box so it never clashes with card borders.
+ */
+export function gemShapeIcon(doc, bucket = 'mark', rarity = 'common', size = 30) {
+  const bKey = Object.prototype.hasOwnProperty.call(GEM_SHAPE_GEOMETRY, bucket) ? bucket : 'mark';
+  const rKey = Object.prototype.hasOwnProperty.call(GEM_RARITY_PALETTE, rarity) ? rarity : 'common';
+  const geom = GEM_SHAPE_GEOMETRY[bKey];
+  const pal = GEM_RARITY_PALETTE[rKey];
+  const px = Number.isFinite(size) ? size : 30;
+  const inst = ++gradSeq;
+  const gid = (s) => `gemsh_${bKey}_${rKey}_${inst}_${s}`;
+
+  const svg = svgElement(doc, 'svg', {
+    class: `gem-shape-icon is-shape-${bKey} is-r-${rKey}`,
+    viewBox: '0 0 48 48',
+    width: String(px),
+    height: String(px),
+    style: `width:${px}px;height:${px}px;min-width:${px}px;min-height:${px}px;flex:0 0 ${px}px;display:block`,
+    'data-gem-shape': bKey,
+    'data-gem-rarity': rKey,
+    'data-icon': `gem_${rKey}`,
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+
+  const defs = svgElement(doc, 'defs');
+  appendGradientDef(doc, defs, gid('body'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+    stops: [[0, pal.hi], [36, pal.main], [72, pal.mid], [100, pal.dark]],
+  });
+  appendGradientDef(doc, defs, gid('tbl'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0.9, y2: 1,
+    stops: [[0, '#ffffff'], [48, pal.hi], [100, pal.main]],
+  });
+  svg.appendChild(defs);
+
+  // Main faceted crystal body
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: geom.outer,
+    fill: `url(#${gid('body')})`,
+    stroke: '#070a10',
+    'stroke-width': '2.2',
+    'stroke-linejoin': 'round',
+  }));
+  // Upper lit crown facet
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: geom.topFacet,
+    fill: pal.hi,
+    opacity: '0.52',
+  }));
+  // Left bevel shadow
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: geom.leftFacet,
+    fill: pal.dark,
+    opacity: '0.32',
+  }));
+  // Right bevel reflection
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: geom.rightFacet,
+    fill: pal.mid,
+    opacity: '0.38',
+  }));
+  // Bright central table facet
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: geom.table,
+    fill: `url(#${gid('tbl')})`,
+    stroke: pal.rim,
+    'stroke-width': '1.0',
+    opacity: '0.90',
+  }));
+  // Subtle pinpoint specular star on high rarities
+  if (rKey === 'legendary' || rKey === 'mythic' || rKey === 'supreme') {
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M24 17.5 L25.4 22.6 L30.5 24 L25.4 25.4 L24 30.5 L22.6 25.4 L17.5 24 L22.6 22.6 Z',
+      fill: '#ffffff',
+      opacity: rKey === 'supreme' ? '0.96' : '0.82',
+    }));
+  }
+  return svg;
+}
+
+/**
+ * Monochrome geometric shape outline icon for gem category headers, empty sockets, and shape filters.
+ * Uses `currentColor` so it NEVER introduces competing category colors!
+ */
+export function gemBucketShapeSvg(doc, bucket = 'mark', size = 16, dashed = false) {
+  const bKey = Object.prototype.hasOwnProperty.call(GEM_SHAPE_GEOMETRY, bucket) ? bucket : 'mark';
+  const geom = GEM_SHAPE_GEOMETRY[bKey];
+  const px = Number.isFinite(size) ? size : 16;
+  const svg = svgElement(doc, 'svg', {
+    class: `gem-bucket-shape is-shape-${bKey}`,
+    viewBox: '0 0 48 48',
+    width: String(px),
+    height: String(px),
+    style: `width:${px}px;height:${px}px;min-width:${px}px;min-height:${px}px;flex:0 0 ${px}px;display:block`,
+    'data-gem-shape': bKey,
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  svg.appendChild(svgElement(doc, 'path', {
+    d: geom.outlinePath,
+    fill: dashed ? 'rgba(148, 163, 184, 0.06)' : 'rgba(203, 213, 225, 0.14)',
+    stroke: 'currentColor',
+    'stroke-width': dashed ? '2.4' : '3.0',
+    'stroke-dasharray': dashed ? '5 4' : 'none',
+    'stroke-linejoin': 'round',
+  }));
+  return svg;
+}
+
+/**
+ * Photorealistic M-61 Gatling Turret Commander Avatar (for Topbar Profile Crest).
+ */
+export function turretAvatarIcon(doc, size = 34) {
+  const px = Number.isFinite(size) ? size : 34;
+  const svg = svgElement(doc, 'svg', {
+    class: 'ui-icon turret-avatar-svg',
+    viewBox: '0 0 48 48',
+    width: String(px),
+    height: String(px),
+    style: `width:${px}px;height:${px}px;min-width:${px}px;min-height:${px}px;display:block`,
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  svg.appendChild(svgElement(doc, 'image', {
+    href: GATLING_HERO_DATA_URI,
+    x: '-3',
+    y: '-2',
+    width: '54',
+    height: '54',
+    preserveAspectRatio: 'xMidYMid meet',
+  }));
   return svg;
 }
 

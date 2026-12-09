@@ -7436,9 +7436,9 @@ const ENEMIES = {
     id: 'wasp',
     en: 'Mutant Wasp', zh: '异化毒蜂',
     roleEn: 'Air Ranged', roleZh: '空射',
-    descEn: 'AIRBORNE + RANGED: Immune to ground skills; hovers mid-lane firing venom stingers. Weak to Fire & Ice (+50%).',
-    descZh: '【空中远程】免疫地面技能，悬停中场齐射毒刺消耗城墙。弱点：火系与冰系 +50%。',
-    layer: 'air', firstStage: 21, hpMult: 1.1, speed: 36, damageMult: 1.1, range: 220, attackCooldown: 1.6, radius: 11, xp: 4, threat: 4,
+    descEn: 'AIRBORNE + RANGED: Immune to ground skills; hovers near the wall firing venom stingers. Weak to Fire & Ice (+50%).',
+    descZh: '【空中远程】免疫地面技能，逼近防线悬停齐射毒刺。弱点：火系与冰系 +50%。',
+    layer: 'air', firstStage: 21, hpMult: 1.1, speed: 36, damageMult: 1.1, range: 105, attackCooldown: 1.6, radius: 11, xp: 4, threat: 4,
     priority: true,
     resists: { fire: 1.5, ice: 1.5 },
     special: { flying: true, groundImmune: true, ranged: true, projectileSpeed: 210, projectileKind: 'stinger' },
@@ -7447,9 +7447,9 @@ const ENEMIES = {
     id: 'basketball',
     en: 'Basketball Zombie', zh: '篮球僵尸',
     roleEn: 'Ranged', roleZh: '远程',
-    descEn: 'Stops at 60% lane range and lobs basketballs at the wall. Weak to Fire & Ice (+50%).',
-    descZh: '在中远距离停步向城墙投掷篮球，三星满血头号隐患。弱点：火系与冰系 +50%。',
-    firstStage: 4, hpMult: 1.25, speed: 29, damageMult: 1.2, range: 200, attackCooldown: 1.7, radius: 13, xp: 3, threat: 3,
+    descEn: 'Stops at mid-close range to lob basketballs at the wall. Weak to Fire & Ice (+50%).',
+    descZh: '逼近防线中近距离停步投掷篮球，三星满血头号隐患。弱点：火系与冰系 +50%。',
+    firstStage: 4, hpMult: 1.25, speed: 29, damageMult: 1.2, range: 95, attackCooldown: 1.7, radius: 13, xp: 3, threat: 3,
     priority: true,
     resists: { fire: 1.5, ice: 1.5 },
     special: { ranged: true, projectileSpeed: 195, projectileKind: 'basketball' },
@@ -7460,7 +7460,7 @@ const ENEMIES = {
     roleEn: 'Anti-Gun', roleZh: '抗弹远程',
     descEn: 'Ranged rapid server taking -50% Gun/Ballistic damage! Counter with Electric (+50%).',
     descZh: '高频发球远程僵尸，承受枪械/弹道伤害 -50%！弱点：电系伤害 +50%。',
-    firstStage: 14, hpMult: 1.35, speed: 32, damageMult: 1.1, range: 205, attackCooldown: 1.2, radius: 12, xp: 4, threat: 4,
+    firstStage: 14, hpMult: 1.35, speed: 32, damageMult: 1.1, range: 100, attackCooldown: 1.2, radius: 12, xp: 4, threat: 4,
     priority: true,
     ballisticMult: 0.5,
     resists: { electric: 1.5 },
@@ -7470,9 +7470,9 @@ const ENEMIES = {
     id: 'antenna',
     en: 'Antenna Zombie', zh: '天线僵尸',
     roleEn: 'Shock Ranged', roleZh: '电击远程',
-    descEn: 'Long-range electric zapper resisting -50% Electric DMG. Weak to Fire & Physical (+50%).',
-    descZh: '超远距离发射电击攻击防线，电系减伤 50%。弱点：火系与物理伤害 +50%。',
-    firstStage: 17, hpMult: 1.3, speed: 27, damageMult: 1.3, range: 250, attackCooldown: 1.8, radius: 13, xp: 4, threat: 4,
+    descEn: 'Mid-range electric zapper resisting -50% Electric DMG. Weak to Fire & Physical (+50%).',
+    descZh: '中距离发射电击攻击防线，电系减伤 50%。弱点：火系与物理伤害 +50%。',
+    firstStage: 17, hpMult: 1.3, speed: 27, damageMult: 1.3, range: 120, attackCooldown: 1.8, radius: 13, xp: 4, threat: 4,
     priority: true,
     resists: { electric: 0.5, fire: 1.5, physical: 1.5 },
     special: { ranged: true, projectileSpeed: 280, projectileKind: 'zap' },
@@ -7644,7 +7644,7 @@ const ENEMIES = {
     descEn: 'Ranged 3-hit tentacle burst! Immune to Burn and recovers 0.8% HP when Frozen! Counter with Electric (+50%)!',
     descZh: '远程 3 段触手连击！免疫灼烧，且【被冰冻时反回 0.8% 血量】！推荐切电系（+50%）猛攻！',
     isBoss: true, bossTier: 'A', firstStage: 20,
-    hpMult: 70, speed: 16, damageMult: 3.6, range: 210, attackCooldown: 2.2, radius: 29, xp: 55, threat: 9,
+    hpMult: 70, speed: 16, damageMult: 3.6, range: 105, attackCooldown: 2.2, radius: 29, xp: 55, threat: 9,
     priority: true,
     resists: { electric: 1.5 },
     healOnFreeze: 0.008,
@@ -7737,7 +7737,7 @@ const ENEMIES = {
     descEn: 'Apex S+ Boss (S100/150/200): Immune to ALL CC, -30% Elemental DMG, summons minions on hit & fires chaos bolts!',
     descZh: '终极 S+ 首领（100/150/200 关）：免疫全部控制，五系元素减伤 30%，受击召唤尸群并齐射混沌魔弹！',
     isBoss: true, bossTier: 'S+', firstStage: 100,
-    hpMult: 135, speed: 17, damageMult: 5.8, range: 190, attackCooldown: 1.9, radius: 32, xp: 100, threat: 12,
+    hpMult: 135, speed: 17, damageMult: 5.8, range: 95, attackCooldown: 1.9, radius: 32, xp: 100, threat: 12,
     priority: true,
     resists: { fire: 0.7, ice: 0.7, electric: 0.7, wind: 0.7, energy: 0.7 },
     statusImmune: ['burn', 'freeze', 'paralyze', 'stun', 'slow', 'knockback'],
@@ -7758,7 +7758,7 @@ const ENEMIES = {
     descEn: 'AIRBORNE + RANGED Boss! 100% immune to ground skills, fires twin stinger volleys & summons Mutant Wasps. Weak to Fire & Ice (+50%).',
     descZh: '【空中远程首领】完全免疫地面技能，双发毒刺齐射并召唤毒蜂群！弱点：火系与冰系 +50%。',
     layer: 'air', isBoss: true, bossTier: 'A', firstStage: 28,
-    hpMult: 75, speed: 22, damageMult: 4.0, range: 225, attackCooldown: 1.8, radius: 27, xp: 60, threat: 9,
+    hpMult: 75, speed: 22, damageMult: 4.0, range: 110, attackCooldown: 1.8, radius: 27, xp: 60, threat: 9,
     priority: true,
     resists: { wind: 0.7, fire: 1.5, ice: 1.5 },
     statusImmune: ['knockback'],
@@ -9253,36 +9253,44 @@ const GEM_BUCKET_INFO = freezeDeep({
     id: 'mark',
     cap: 9,
     code: 'MK',
-    color: '#ef4444',
-    name: { en: 'Marks', zh: '红色印记' },
-    shortName: { en: 'Mark', zh: '印记' },
-    role: { en: 'ATK · Crit', zh: '攻击 · 暴击 · 穿透' },
+    shape: 'diamond',
+    glyph: '◆',
+    color: '#cbd5e1',
+    name: { en: 'Diamond Marks', zh: '菱形印记' },
+    shortName: { en: 'Diamond', zh: '菱形' },
+    role: { en: 'ATK · Crit · Pierce', zh: '攻击 · 暴击 · 穿透' },
   },
   seal: {
     id: 'seal',
     cap: 9,
     code: 'SL',
-    color: '#f59e0b',
-    name: { en: 'Seals', zh: '黄色符印' },
-    shortName: { en: 'Seal', zh: '符印' },
-    role: { en: 'Wall · Heal', zh: '防线 · 回复 · 控制' },
+    shape: 'shield',
+    glyph: '⬡',
+    color: '#cbd5e1',
+    name: { en: 'Shield Seals', zh: '盾形符印' },
+    shortName: { en: 'Shield', zh: '盾形' },
+    role: { en: 'Wall · Heal · Control', zh: '防线 · 回复 · 控制' },
   },
   glyph: {
     id: 'glyph',
     cap: 9,
     code: 'GL',
-    color: '#38bdf8',
-    name: { en: 'Glyphs', zh: '蓝色雕纹' },
-    shortName: { en: 'Glyph', zh: '雕纹' },
-    role: { en: 'CDR · Elem', zh: '冷却 · 技能 · 元素' },
+    shape: 'triangle',
+    glyph: '▲',
+    color: '#cbd5e1',
+    name: { en: 'Prism Glyphs', zh: '三角雕纹' },
+    shortName: { en: 'Prism', zh: '三角' },
+    role: { en: 'CDR/ASPD · Elem · Skill', zh: '冷却攻速 · 元素 · 技能' },
   },
   quint: {
     id: 'quint',
     cap: 3,
     code: 'QN',
-    color: '#c084fc',
-    name: { en: 'Quintessences', zh: '核心大精华' },
-    shortName: { en: 'Quint', zh: '大精华' },
+    shape: 'star',
+    glyph: '✦',
+    color: '#cbd5e1',
+    name: { en: 'Star Cores', zh: '星核精华' },
+    shortName: { en: 'Star Core', zh: '星核' },
     role: { en: 'Volley · %HP · Execute', zh: '齐射 · 百分比 · 秒杀' },
   },
 });
@@ -10206,6 +10214,47 @@ const GEM_AFFIX_TO_BUCKET = freezeDeep({
   laser_pct_burn: 'quint',
 });
 __ff_exports["GEM_AFFIX_TO_BUCKET"] = GEM_AFFIX_TO_BUCKET;
+
+
+const GEM_AFFIX_SHORT_NAMES = freezeDeep({
+  gun_volley: { en: 'Volley', zh: '齐射' },
+  gun_pierce: { en: 'Pierce', zh: '穿透' },
+  all_pierce: { en: 'All Pen', zh: '全穿透' },
+  opening_draft: { en: 'Start Pick', zh: '开局选技' },
+  crit_rate: { en: 'Crit%', zh: '暴击率' },
+  crit_dmg: { en: 'Crit DMG', zh: '爆伤' },
+  crit_max_hp: { en: 'Crit %HP', zh: '暴百' },
+  hit_max_hp: { en: 'Hit %HP', zh: '命中%血' },
+  instakill: { en: 'Execute', zh: '秒杀' },
+  teleport: { en: 'Teleport', zh: '传送' },
+  wall_immunity: { en: 'Wall Block', zh: '防线免伤' },
+  skill_cdr: { en: 'CDR/ASPD', zh: '冷却攻速' },
+  elite_kill_heal: { en: 'Boss Heal', zh: '精英回血' },
+  kill_heal: { en: 'Kill Heal', zh: '杀怪回血' },
+  wave_heal: { en: 'Wave Heal', zh: '每波回血' },
+  elite_boss_dmg: { en: 'Boss DMG', zh: '精英增伤' },
+  early_5_dmg: { en: 'W1-5 DMG', zh: '前5波伤' },
+  high_hp_dmg: { en: 'HP>70%', zh: '高血增伤' },
+  per_skill_dmg: { en: 'Per Skill', zh: '学技增伤' },
+  debuff_duration: { en: 'Debuff+', zh: '控制延长' },
+  debuff_dmg: { en: 'vs Debuff', zh: '异常增伤' },
+  ignore_resist: { en: 'Pen Res', zh: '无视减伤' },
+  thermo_burn_zone: { en: 'Burn Zone', zh: '温压燃烧' },
+  arc_path_paralyze: { en: 'Arc Stun', zh: '跃迁麻痹' },
+  wind_pct_burn: { en: 'Wind %HP', zh: '风百真伤' },
+  thermo_pct_burn: { en: 'Fire %HP', zh: '温百真伤' },
+  elec_pct_burn: { en: 'Elec %HP', zh: '电百真伤' },
+  laser_pct_burn: { en: 'Laser %HP', zh: '激百真伤' },
+  freeze_burn_stacks: { en: 'Frostburn', zh: '冰冻灼烧' },
+  elem_fire_dmg: { en: 'Fire DMG', zh: '火伤' },
+  elem_ice_dmg: { en: 'Ice DMG', zh: '冰伤' },
+  elem_elec_dmg: { en: 'Elec DMG', zh: '电伤' },
+  elem_wind_dmg: { en: 'Wind DMG', zh: '风伤' },
+  elem_energy_dmg: { en: 'Energy', zh: '能量伤' },
+  elem_phys_dmg: { en: 'Phys DMG', zh: '物理伤' },
+  flat_atk: { en: 'ATK', zh: '攻击力' },
+});
+__ff_exports["GEM_AFFIX_SHORT_NAMES"] = GEM_AFFIX_SHORT_NAMES;
 
 
 function getGemBucketForAffix(affixId) {
@@ -13972,7 +14021,7 @@ const ROWS = [
 
   // Day-1 Starter Pack
   ['starterPackTitle', 'Day-1 Commander Supply Pack', '新人开荒补给包'],
-  ['starterPackDesc', 'Free 500 Coins, 15 Manuals, 10 Blueprints, 8 Wall Mats, 2 Keys, 60 Diamonds + Rare Crit +3% Mark Gem!', '免费领 500 金币、15 手册、10 图纸、8 城墙建材、2 钥匙、60 钻石 + 稀有暴击 +3% 红色印记宝石！'],
+  ['starterPackDesc', 'Free 500 Coins, 15 Manuals, 10 Blueprints, 8 Wall Mats, 2 Keys, 60 Diamonds + Rare Crit +3% Diamond Mark Gem!', '免费领 500 金币、15 手册、10 图纸、8 城墙建材、2 钥匙、60 钻石 + 稀有暴击 +3% 菱形印记宝石！'],
   ['claimStarterPack', 'Claim Welcome Gift', '免费领取开荒礼包'],
   ['starterClaimed', 'Welcome Supply Pack claimed & Crit Mark Gem socketed!', '开荒礼包已领取，暴击印记宝石已自动镶嵌至宝石页！'],
   ['starterOpenCratesCta', 'Open 2 Free Crates →', '开启 2 个免费宝箱 →'],
@@ -13999,7 +14048,9 @@ const ROWS = [
   ['slotSockets', 'Gem Sockets', '宝石槽位'],
   ['gemSlotEmpty', 'Empty', '空槽'],
   ['gemPageTitle', 'GEM RUNE PAGE', '独立宝石符文页'],
-  ['gemPageSub', '30 Sockets · 9 Marks · 9 Seals · 9 Glyphs · 3 Quints', '30 槽经典符文页 · 9印记 · 9符印 · 9雕纹 · 3大精华'],
+  ['gemPageSub', 'Shape = Category · Color = Rarity', '形状区分种类 · 颜色仅代表稀有度'],
+  ['gemLegendShape', 'SHAPE', '形状分类'],
+  ['gemLegendRarity', 'RARITY', '品质颜色'],
   ['gemPageName0', 'Page 1 · Assault', '第1页 · 强攻'],
   ['gemPageName1', 'Page 2 · Bastion', '第2页 · 固守'],
   ['gemPageName2', 'Page 3 · Elemental', '第3页 · 元素'],
@@ -14009,7 +14060,7 @@ const ROWS = [
   ['gemClearPage', 'Clear Page', '清空本页'],
   ['gemClearDone', 'Removed {count} gem(s) from active page.', '已卸下当前页 {count} 颗宝石。'],
   ['gemStatsTitle', 'ACTIVE PAGE STAT TOTALS', '当前宝石页属性总计'],
-  ['gemStatsEmpty', 'Tap any gem below to socket into Marks, Seals, Glyphs, or Quintessences.', '点击下方库存宝石即可镶嵌至印记 / 符印 / 雕纹 / 大精华槽位。'],
+  ['gemStatsEmpty', 'Tap any gem below to socket by matching shape (◆ Diamond · ⬡ Shield · ▲ Prism · ✦ Star Core).', '点击下方库存宝石即可按对应形状镶嵌（◆菱形 · ⬡盾形 · ▲三角 · ✦星核）。'],
   ['gemFilterRarity', 'Rarity', '品质'],
   ['gemSocketBtn', 'Socket', '镶嵌'],
   ['gemSocketedTag', 'In Page', '本页已装'],
@@ -75488,6 +75539,9 @@ function renderBuildPanel(container, state, api) {
 __ff_factories["src/ui/icons.js"] = function(__ff_exports, __ff_load) {
 "use strict";
 __ff_exports["catalogIcon"] = catalogIcon;
+__ff_exports["gemShapeIcon"] = gemShapeIcon;
+__ff_exports["gemBucketShapeSvg"] = gemBucketShapeSvg;
+__ff_exports["turretAvatarIcon"] = turretAvatarIcon;
 __ff_exports["hasCatalogIcon"] = hasCatalogIcon;
 __ff_exports["navIcon"] = navIcon;
 __ff_exports["dockIcon"] = dockIcon;
@@ -77092,7 +77146,12 @@ function appendParts(doc, parent, parts, sigOut) {
   }
 }
 
-function catalogIcon(doc, id, size = 44) {
+const FRAMELESS_ICON_IDS = new Set([
+  'helmet', 'armor', 'bracer', 'gloves', 'pants', 'boots',
+  'gem_common', 'gem_fine', 'gem_rare', 'gem_epic', 'gem_legendary', 'gem_mythic', 'gem_supreme',
+]);
+
+function catalogIcon(doc, id, size = 44, opts = null) {
   const key = typeof id === 'string' && id ? id : 'mark';
   const entry = Object.prototype.hasOwnProperty.call(MARKS, key) ? MARKS[key] : fallback(key);
   const theme = THEMES[entry.theme] || THEMES.gold;
@@ -77100,6 +77159,7 @@ function catalogIcon(doc, id, size = 44) {
   const inst = ++gradSeq;
   const gid = (slot) => `g_${safe}_${inst}_${slot}`;
   const px = Number.isFinite(size) ? size : 44;
+  const bare = Boolean(opts?.bare ?? FRAMELESS_ICON_IDS.has(key));
 
   const usedPresets = new Set();
   const customGrads = [];
@@ -77123,8 +77183,8 @@ function catalogIcon(doc, id, size = 44) {
   const parts = entry.draw(sh);
 
   const svg = svgElement(doc, 'svg', {
-    class: 'catalog-icon',
-    viewBox: '0 0 48 48',
+    class: bare ? 'catalog-icon is-bare' : 'catalog-icon',
+    viewBox: bare ? '3 3 42 42' : '0 0 48 48',
     width: String(px),
     height: String(px),
     style: `width:${px}px;height:${px}px;min-width:${px}px;min-height:${px}px;flex:0 0 ${px}px;display:block`,
@@ -77135,23 +77195,25 @@ function catalogIcon(doc, id, size = 44) {
   });
 
   const defs = svgElement(doc, 'defs');
-  // Core 3D Tactical Frame Gradients (scoped uniquely to this icon ID + instance)
-  appendGradientDef(doc, defs, gid('bg'), {
-    type: 'radial', cx: 30, cy: 20, r: 86,
-    stops: [[0, theme.top], [54, theme.mid], [100, theme.bot]],
-  });
-  appendGradientDef(doc, defs, gid('rim'), {
-    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, theme.hi], [34, theme.border], [68, '#1a2a42'], [100, theme.rim2]],
-  });
-  appendGradientDef(doc, defs, gid('sheen'), {
-    type: 'linear', x1: 0, y1: 0, x2: 0.55, y2: 1,
-    stops: [[0, 'rgba(255,255,255,0.24)'], [44, 'rgba(56,242,255,0.06)'], [100, 'rgba(255,255,255,0)']],
-  });
-  appendGradientDef(doc, defs, gid('floor'), {
-    type: 'radial', cx: 50, cy: 50, r: 50,
-    stops: [[0, 'rgba(3,6,14,0.78)'], [68, 'rgba(3,6,14,0.3)'], [100, 'rgba(3,6,14,0)']],
-  });
+  if (!bare) {
+    // Core 3D Tactical Frame Gradients (skills, enemies, crates)
+    appendGradientDef(doc, defs, gid('bg'), {
+      type: 'radial', cx: 30, cy: 20, r: 86,
+      stops: [[0, theme.top], [54, theme.mid], [100, theme.bot]],
+    });
+    appendGradientDef(doc, defs, gid('rim'), {
+      type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+      stops: [[0, theme.hi], [34, theme.border], [68, '#1a2a42'], [100, theme.rim2]],
+    });
+    appendGradientDef(doc, defs, gid('sheen'), {
+      type: 'linear', x1: 0, y1: 0, x2: 0.55, y2: 1,
+      stops: [[0, 'rgba(255,255,255,0.24)'], [44, 'rgba(56,242,255,0.06)'], [100, 'rgba(255,255,255,0)']],
+    });
+    appendGradientDef(doc, defs, gid('floor'), {
+      type: 'radial', cx: 50, cy: 50, r: 50,
+      stops: [[0, 'rgba(3,6,14,0.78)'], [68, 'rgba(3,6,14,0.3)'], [100, 'rgba(3,6,14,0)']],
+    });
+  }
 
   for (const preset of usedPresets) {
     appendGradientDef(doc, defs, gid(preset), SHADERS[preset]);
@@ -77161,47 +77223,236 @@ function catalogIcon(doc, id, size = 44) {
   }
   svg.appendChild(defs);
 
-  // 1. Chamfered Deep Obsidian Outer Housing
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M8.5 0.8 H39.5 L47.2 8.5 V39.5 L39.5 47.2 H8.5 L0.8 39.5 V8.5 Z',
-    fill: '#03060e',
-  }));
-  // 2. Recessed 3D-Lit Atmospheric Chamber + Metallic Bevel Border
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M9.2 2.2 H38.8 L45.8 9.2 V38.8 L38.8 45.8 H9.2 L2.2 38.8 V9.2 Z',
-    fill: `url(#${gid('bg')})`,
-    stroke: `url(#${gid('rim')})`,
-    'stroke-width': '1.75',
-  }));
-  // 3. Sharp Inner Specular Rim + Cyber Corner Reticles + Diagonal Glass Glint
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M10 3.6 H38 M3.6 10 V18',
-    fill: 'none',
-    stroke: '#ffffff',
-    'stroke-width': '0.75',
-    opacity: '0.32',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M6 12 V8.4 L8.4 6 H12 M36 6 H39.6 L42 8.4 V12 M42 36 V39.6 L39.6 42 H36 M12 42 H8.4 L6 39.6 V36',
-    fill: 'none',
-    stroke: theme.accent,
-    'stroke-width': '0.95',
-    opacity: '0.48',
-  }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M9.8 3.2 H38.2 L44.6 9.6 V15.5 L3.4 20.5 V9.6 Z',
-    fill: `url(#${gid('sheen')})`,
-  }));
-  // 4. Grounded 3D Ambient Occlusion Floor Shadow
-  svg.appendChild(svgElement(doc, 'ellipse', {
-    cx: '24', cy: '41', rx: '14.5', ry: '3.4',
-    fill: `url(#${gid('floor')})`,
-  }));
+  if (!bare) {
+    // 1. Chamfered Deep Obsidian Outer Housing
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M8.5 0.8 H39.5 L47.2 8.5 V39.5 L39.5 47.2 H8.5 L0.8 39.5 V8.5 Z',
+      fill: '#03060e',
+    }));
+    // 2. Recessed 3D-Lit Atmospheric Chamber + Metallic Bevel Border
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M9.2 2.2 H38.8 L45.8 9.2 V38.8 L38.8 45.8 H9.2 L2.2 38.8 V9.2 Z',
+      fill: `url(#${gid('bg')})`,
+      stroke: `url(#${gid('rim')})`,
+      'stroke-width': '1.75',
+    }));
+    // 3. Sharp Inner Specular Rim + Cyber Corner Reticles + Diagonal Glass Glint
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M10 3.6 H38 M3.6 10 V18',
+      fill: 'none',
+      stroke: '#ffffff',
+      'stroke-width': '0.75',
+      opacity: '0.32',
+    }));
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M6 12 V8.4 L8.4 6 H12 M36 6 H39.6 L42 8.4 V12 M42 36 V39.6 L39.6 42 H36 M12 42 H8.4 L6 39.6 V36',
+      fill: 'none',
+      stroke: theme.accent,
+      'stroke-width': '0.95',
+      opacity: '0.48',
+    }));
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M9.8 3.2 H38.2 L44.6 9.6 V15.5 L3.4 20.5 V9.6 Z',
+      fill: `url(#${gid('sheen')})`,
+    }));
+    // 4. Grounded 3D Ambient Occlusion Floor Shadow
+    svg.appendChild(svgElement(doc, 'ellipse', {
+      cx: '24', cy: '41', rx: '14.5', ry: '3.4',
+      fill: `url(#${gid('floor')})`,
+    }));
+  }
 
   // 5. Layered 3D Subject Artwork + Deterministic `data-paths` Signature
   const sig = [entry.theme];
   appendParts(doc, svg, parts, sig);
   svg.setAttribute('data-paths', sig.join('|'));
+  return svg;
+}
+
+const GEM_RARITY_PALETTE = Object.freeze({
+  common:    { hi: '#f8fafc', main: '#cbd5e1', mid: '#94a3b8', dark: '#475569', rim: '#e2e8f0' },
+  fine:      { hi: '#d1fae5', main: '#34d399', mid: '#10b981', dark: '#065f46', rim: '#6ee7b7' },
+  rare:      { hi: '#e0f2fe', main: '#38bdf8', mid: '#0284c7', dark: '#075985', rim: '#7dd3fc' },
+  epic:      { hi: '#f3e8ff', main: '#c084fc', mid: '#9333ea', dark: '#581c87', rim: '#d8b4fe' },
+  legendary: { hi: '#ffedd5', main: '#fb923c', mid: '#ea580c', dark: '#7c2d12', rim: '#fdba74' },
+  mythic:    { hi: '#ffe4e6', main: '#fb7185', mid: '#e11d48', dark: '#881337', rim: '#fda4af' },
+  supreme:   { hi: '#fef9c3', main: '#facc15', mid: '#d97706', dark: '#78350f', rim: '#fef08a' },
+});
+
+const GEM_SHAPE_GEOMETRY = Object.freeze({
+  // Tall Sharp 4-Point Diamond / Spearhead (mark / 菱形印记)
+  mark: {
+    outer: '24,3 38,24 24,45 10,24',
+    table: '24,12 31.5,24 24,36 16.5,24',
+    topFacet: '24,3 31.5,24 24,12 16.5,24',
+    leftFacet: '10,24 16.5,24 24,45',
+    rightFacet: '38,24 31.5,24 24,45',
+    outlinePath: 'M24 3 L38 24 L24 45 L10 24 Z',
+  },
+  // Broad Heavy 5-Point Heater Shield (seal / 盾形符印)
+  seal: {
+    outer: '9,7 39,7 41,25 24,44 7,25',
+    table: '15,13 33,13 34,24 24,35 14,24',
+    topFacet: '9,7 39,7 33,13 15,13',
+    leftFacet: '7,25 9,7 15,13 14,24 24,44',
+    rightFacet: '41,25 39,7 33,13 34,24 24,44',
+    outlinePath: 'M9 7 H39 L41 25 L24 44 L7 25 Z',
+  },
+  // Razor-Sharp Equilateral Upward Triangle Prism (glyph / 三角雕纹)
+  glyph: {
+    outer: '24,4 44,40 4,40',
+    table: '24,16 34.5,34.5 13.5,34.5',
+    topFacet: '24,4 34.5,34.5 24,16 13.5,34.5',
+    leftFacet: '4,40 24,4 13.5,34.5',
+    rightFacet: '44,40 24,4 34.5,34.5',
+    outlinePath: 'M24 4 L44 40 H4 Z',
+  },
+  // Grand 8-Point Radiant Star Core (quint / 星核精华)
+  quint: {
+    outer: '24,2 30.5,11 41,7 37,17.5 46,24 37,30.5 41,41 30.5,37 24,46 17.5,37 7,41 11,30.5 2,24 11,17.5 7,7 17.5,11',
+    table: '24,13 31.8,16.2 35,24 31.8,31.8 24,35 16.2,31.8 13,24 16.2,16.2',
+    topFacet: '24,2 30.5,11 31.8,16.2 24,13 16.2,16.2 17.5,11',
+    leftFacet: '2,24 11,17.5 16.2,16.2 13,24 16.2,31.8 11,30.5',
+    rightFacet: '46,24 37,17.5 31.8,16.2 35,24 31.8,31.8 37,30.5',
+    outlinePath: 'M24 3 L30 12 L40 8 L36 18 L45 24 L36 30 L40 40 L30 36 L24 45 L18 36 L8 40 L12 30 L3 24 L12 18 L8 8 L18 12 Z',
+  },
+});
+
+/**
+ * Frameless 3D faceted gem crystal icon:
+ * - Geometric SHAPE strictly identifies gem category (`mark` Diamond, `seal` Shield, `glyph` Triangle, `quint` Star Core).
+ * - COLOR strictly identifies rarity (`common`..`supreme`).
+ * - ZERO outer frame box so it never clashes with card borders.
+ */
+function gemShapeIcon(doc, bucket = 'mark', rarity = 'common', size = 30) {
+  const bKey = Object.prototype.hasOwnProperty.call(GEM_SHAPE_GEOMETRY, bucket) ? bucket : 'mark';
+  const rKey = Object.prototype.hasOwnProperty.call(GEM_RARITY_PALETTE, rarity) ? rarity : 'common';
+  const geom = GEM_SHAPE_GEOMETRY[bKey];
+  const pal = GEM_RARITY_PALETTE[rKey];
+  const px = Number.isFinite(size) ? size : 30;
+  const inst = ++gradSeq;
+  const gid = (s) => `gemsh_${bKey}_${rKey}_${inst}_${s}`;
+
+  const svg = svgElement(doc, 'svg', {
+    class: `gem-shape-icon is-shape-${bKey} is-r-${rKey}`,
+    viewBox: '0 0 48 48',
+    width: String(px),
+    height: String(px),
+    style: `width:${px}px;height:${px}px;min-width:${px}px;min-height:${px}px;flex:0 0 ${px}px;display:block`,
+    'data-gem-shape': bKey,
+    'data-gem-rarity': rKey,
+    'data-icon': `gem_${rKey}`,
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+
+  const defs = svgElement(doc, 'defs');
+  appendGradientDef(doc, defs, gid('body'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+    stops: [[0, pal.hi], [36, pal.main], [72, pal.mid], [100, pal.dark]],
+  });
+  appendGradientDef(doc, defs, gid('tbl'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0.9, y2: 1,
+    stops: [[0, '#ffffff'], [48, pal.hi], [100, pal.main]],
+  });
+  svg.appendChild(defs);
+
+  // Main faceted crystal body
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: geom.outer,
+    fill: `url(#${gid('body')})`,
+    stroke: '#070a10',
+    'stroke-width': '2.2',
+    'stroke-linejoin': 'round',
+  }));
+  // Upper lit crown facet
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: geom.topFacet,
+    fill: pal.hi,
+    opacity: '0.52',
+  }));
+  // Left bevel shadow
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: geom.leftFacet,
+    fill: pal.dark,
+    opacity: '0.32',
+  }));
+  // Right bevel reflection
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: geom.rightFacet,
+    fill: pal.mid,
+    opacity: '0.38',
+  }));
+  // Bright central table facet
+  svg.appendChild(svgElement(doc, 'polygon', {
+    points: geom.table,
+    fill: `url(#${gid('tbl')})`,
+    stroke: pal.rim,
+    'stroke-width': '1.0',
+    opacity: '0.90',
+  }));
+  // Subtle pinpoint specular star on high rarities
+  if (rKey === 'legendary' || rKey === 'mythic' || rKey === 'supreme') {
+    svg.appendChild(svgElement(doc, 'path', {
+      d: 'M24 17.5 L25.4 22.6 L30.5 24 L25.4 25.4 L24 30.5 L22.6 25.4 L17.5 24 L22.6 22.6 Z',
+      fill: '#ffffff',
+      opacity: rKey === 'supreme' ? '0.96' : '0.82',
+    }));
+  }
+  return svg;
+}
+
+/**
+ * Monochrome geometric shape outline icon for gem category headers, empty sockets, and shape filters.
+ * Uses `currentColor` so it NEVER introduces competing category colors!
+ */
+function gemBucketShapeSvg(doc, bucket = 'mark', size = 16, dashed = false) {
+  const bKey = Object.prototype.hasOwnProperty.call(GEM_SHAPE_GEOMETRY, bucket) ? bucket : 'mark';
+  const geom = GEM_SHAPE_GEOMETRY[bKey];
+  const px = Number.isFinite(size) ? size : 16;
+  const svg = svgElement(doc, 'svg', {
+    class: `gem-bucket-shape is-shape-${bKey}`,
+    viewBox: '0 0 48 48',
+    width: String(px),
+    height: String(px),
+    style: `width:${px}px;height:${px}px;min-width:${px}px;min-height:${px}px;flex:0 0 ${px}px;display:block`,
+    'data-gem-shape': bKey,
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  svg.appendChild(svgElement(doc, 'path', {
+    d: geom.outlinePath,
+    fill: dashed ? 'rgba(148, 163, 184, 0.06)' : 'rgba(203, 213, 225, 0.14)',
+    stroke: 'currentColor',
+    'stroke-width': dashed ? '2.4' : '3.0',
+    'stroke-dasharray': dashed ? '5 4' : 'none',
+    'stroke-linejoin': 'round',
+  }));
+  return svg;
+}
+
+/**
+ * Photorealistic M-61 Gatling Turret Commander Avatar (for Topbar Profile Crest).
+ */
+function turretAvatarIcon(doc, size = 34) {
+  const px = Number.isFinite(size) ? size : 34;
+  const svg = svgElement(doc, 'svg', {
+    class: 'ui-icon turret-avatar-svg',
+    viewBox: '0 0 48 48',
+    width: String(px),
+    height: String(px),
+    style: `width:${px}px;height:${px}px;min-width:${px}px;min-height:${px}px;display:block`,
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  svg.appendChild(svgElement(doc, 'image', {
+    href: GATLING_HERO_DATA_URI,
+    x: '-3',
+    y: '-2',
+    width: '54',
+    height: '54',
+    preserveAspectRatio: 'xMidYMid meet',
+  }));
   return svg;
 }
 
@@ -78283,6 +78534,7 @@ const BASTION_MAX_LEVEL = __ff_m4["BASTION_MAX_LEVEL"];
 const CHAPTER_CHEST_MILESTONES = __ff_m4["CHAPTER_CHEST_MILESTONES"];
 const GEAR_SLOT_INFO = __ff_m4["GEAR_SLOT_INFO"];
 const GEM_AFFIXES = __ff_m4["GEM_AFFIXES"];
+const GEM_AFFIX_SHORT_NAMES = __ff_m4["GEM_AFFIX_SHORT_NAMES"];
 const GEM_BUCKET_INFO = __ff_m4["GEM_BUCKET_INFO"];
 const GEM_BUCKET_ORDER = __ff_m4["GEM_BUCKET_ORDER"];
 const GEM_PAGE_COUNT = __ff_m4["GEM_PAGE_COUNT"];
@@ -78358,7 +78610,7 @@ const emitMenuCameraMode = __ff_m10["emitMenuCameraMode"];
 
 
 
-const {bastionWallSvg, catalogIcon, currencyIcon, navIcon, settlementCrestSvg, stageDioramaSvg} = icons;
+const {bastionWallSvg, catalogIcon, currencyIcon, gemBucketShapeSvg, gemShapeIcon, navIcon, settlementCrestSvg, stageDioramaSvg} = icons;
 
 const SCREENS = ['menu', 'battle', 'armory', 'gems', 'skills', 'bastion', 'codex', 'settings', 'howto', 'results'];
 
@@ -80704,44 +80956,47 @@ function renderArmory(ctx, root) {
 //     30 Sockets (9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences) × 3 Pages
 //     + Live Stat Totals + Stacked Gem Inventory (Socket / Synth / Wash)
 // =========================================================================
-function formatCompactSocketValue(gem, lang) {
+function getGemShortStatLabel(affixId, lang) {
+  const entry = GEM_AFFIX_SHORT_NAMES[affixId];
+  if (entry) return lang === 'zh' ? entry.zh : entry.en;
+  const spec = GEM_AFFIXES[affixId];
+  return spec ? loc(spec.name, lang) : String(affixId || '');
+}
+
+function formatCompactSocketParts(gem, lang) {
   const spec = GEM_AFFIXES[gem?.affixId];
-  if (!spec) return '';
+  if (!spec) return {label: '', value: ''};
+  const label = getGemShortStatLabel(gem.affixId, lang);
   const numVal = Number(gem.value);
-  if (spec.unit === 'volley') return lang === 'zh' ? '齐射+1' : 'Volley+1';
-  if (spec.unit === 'pierce') return lang === 'zh' ? '穿透+1' : 'Pierce+1';
-  if (spec.unit === 'hits') return lang === 'zh' ? `免伤×${numVal}` : `Blk×${numVal}`;
-  if (spec.unit === 'stacks') return lang === 'zh' ? `冻伤×${numVal}` : `Frost×${numVal}`;
-  if (spec.unit === 'int') return lang === 'zh' ? `开局+${numVal}` : `Drop+${numVal}`;
-  if (spec.unit === 's') return `+${numVal}s`;
-  if (spec.unit === '%') return `+${Math.round(numVal * 1000) / 10}%`;
-  if (spec.unit === '%hp') return `${Math.round(numVal * 1000) / 10}%HP`;
-  if (spec.unit === '%atk') return `${Math.round(numVal * 100)}%ATK`;
-  return `+${formatNum(numVal, lang)}`;
+  let value = '';
+  if (spec.unit === 'volley' || spec.unit === 'pierce') value = '+1';
+  else if (spec.unit === 'hits') value = `×${numVal}`;
+  else if (spec.unit === 'stacks') value = `×${numVal}`;
+  else if (spec.unit === 'int') value = `+${numVal}`;
+  else if (spec.unit === 's') value = `+${numVal}s`;
+  else if (spec.unit === '%') value = `+${Math.round(numVal * 1000) / 10}%`;
+  else if (spec.unit === '%hp') value = `${Math.round(numVal * 1000) / 10}%`;
+  else if (spec.unit === '%atk') value = `${Math.round(numVal * 100)}%`;
+  else value = `+${formatNum(numVal, lang)}`;
+  return {label, value};
 }
 
 function formatGemStatTotalPill(entry, lang) {
   const spec = GEM_AFFIXES[entry.affixId];
-  if (!spec) return `${entry.affixId} ${entry.value}`;
-  const name = loc(spec.name, lang);
-  if (spec.unit === 'volley') {
+  if (!spec) return {label: String(entry.affixId || ''), value: String(entry.value || '')};
+  const label = getGemShortStatLabel(entry.affixId, lang);
+  if (spec.unit === 'volley' || spec.unit === 'pierce') {
     const pctMod = Math.round(entry.value * 100);
-    const modTxt = pctMod === 0 ? '' : (lang === 'zh' ? ` (枪伤${pctMod > 0 ? '+' : ''}${pctMod}%)` : ` (Gun ${pctMod > 0 ? '+' : ''}${pctMod}%)`);
-    return `${lang === 'zh' ? '齐射' : 'Volley'} +${entry.extra || entry.count}${modTxt}`;
+    const modTxt = pctMod === 0 ? '' : ` (${pctMod > 0 ? '+' : ''}${pctMod}%)`;
+    return {label, value: `+${entry.extra || entry.count}${modTxt}`};
   }
-  if (spec.unit === 'pierce') {
-    const pctMod = Math.round(entry.value * 100);
-    const modTxt = pctMod === 0 ? '' : (lang === 'zh' ? ` (枪伤${pctMod > 0 ? '+' : ''}${pctMod}%)` : ` (Gun ${pctMod > 0 ? '+' : ''}${pctMod}%)`);
-    return `${lang === 'zh' ? '穿透' : 'Pierce'} +${entry.extra || entry.count}${modTxt}`;
-  }
-  if (spec.unit === '%') return `${name} +${Math.round(entry.value * 1000) / 10}%`;
-  if (spec.unit === '%hp') return `${name} ${Math.round(entry.value * 1000) / 10}%HP`;
-  if (spec.unit === '%atk') return `${name} ${Math.round(entry.value * 100)}%ATK`;
-  if (spec.unit === 's') return `${name} +${Math.round(entry.value * 10) / 10}s`;
-  if (spec.unit === 'hits') return lang === 'zh' ? `免疫伤害 ×${entry.value}` : `Block Hits ×${entry.value}`;
-  if (spec.unit === 'stacks') return lang === 'zh' ? `冻伤叠层 ×${entry.value}` : `Frostburn ×${entry.value}`;
-  if (spec.unit === 'int') return `${name.replace(/X|\+X/g, '')} +${entry.value}`;
-  return `${name} +${formatNum(entry.value, lang)}`;
+  if (spec.unit === '%') return {label, value: `+${Math.round(entry.value * 1000) / 10}%`};
+  if (spec.unit === '%hp') return {label, value: `${Math.round(entry.value * 1000) / 10}%HP`};
+  if (spec.unit === '%atk') return {label, value: `${Math.round(entry.value * 100)}%ATK`};
+  if (spec.unit === 's') return {label, value: `+${Math.round(entry.value * 10) / 10}s`};
+  if (spec.unit === 'hits' || spec.unit === 'stacks') return {label, value: `×${entry.value}`};
+  if (spec.unit === 'int') return {label, value: `+${entry.value}`};
+  return {label, value: `+${formatNum(entry.value, lang)}`};
 }
 
 function renderGemsPage(ctx, root) {
@@ -80773,11 +81028,11 @@ function renderGemsPage(ctx, root) {
     }
   }
 
-  // --- 1. Gem Rune Page Header + 3 Preset Page Tabs + Auto-Fill / Clear ---
+  // --- 1. Gem Rune Page Header + Shape/Rarity Legend + 3 Preset Page Tabs + Active Totals ---
   const headCard = h(doc, 'section', {className: 'm-card gp-head-card ff-bracket', 'data-testid': 'gem-page-header'});
   headCard.append(h(doc, 'div', {className: 'gp-head-top'}, [
     h(doc, 'div', {className: 'gp-title-grp'}, [
-      navIcon(doc, 'rune', 18),
+      gemBucketShapeSvg(doc, 'quint', 20),
       h(doc, 'div', {}, [
         h(doc, 'h2', {className: 'gp-title', text: tr(api, lang, 'gemPageTitle')}),
         h(doc, 'p', {className: 'gp-sub', text: tr(api, lang, 'gemPageSub')}),
@@ -80789,6 +81044,29 @@ function renderGemsPage(ctx, root) {
       text: tr(api, lang, 'gemPageEquippedCount', {used: pageStats.socketedCount, total: TOTAL_GEM_PAGE_SOCKETS}),
     }),
   ]));
+
+  // Ultra-scannable 2-line Rule Legend: Shape = Category (monochrome) | Color = Rarity ONLY
+  const legendBar = h(doc, 'div', {className: 'gp-legend-bar', 'data-testid': 'gem-visual-legend'}, [
+    h(doc, 'div', {className: 'gp-legend-row'}, [
+      h(doc, 'span', {className: 'gp-legend-k', text: tr(api, lang, 'gemLegendShape')}),
+      h(doc, 'div', {className: 'gp-legend-items'}, GEM_BUCKET_ORDER.map((b) => (
+        h(doc, 'span', {className: 'gp-legend-shape-chip'}, [
+          gemBucketShapeSvg(doc, b, 12),
+          h(doc, 'span', {text: loc(GEM_BUCKET_INFO[b].shortName, lang)}),
+        ])
+      ))),
+    ]),
+    h(doc, 'div', {className: 'gp-legend-row'}, [
+      h(doc, 'span', {className: 'gp-legend-k', text: tr(api, lang, 'gemLegendRarity')}),
+      h(doc, 'div', {className: 'gp-legend-items'}, RARITIES.map((r) => (
+        h(doc, 'span', {className: `gp-legend-rar-chip is-r-${r}`}, [
+          h(doc, 'i', {className: `gp-rar-dot is-r-${r}`, 'aria-hidden': 'true'}),
+          h(doc, 'span', {text: tr(api, lang, `rarity.${r}.name`)}),
+        ])
+      ))),
+    ]),
+  ]);
+  headCard.append(legendBar);
 
   const presetTabs = h(doc, 'div', {className: 'gp-preset-tabs', role: 'tablist', 'data-testid': 'gem-page-tabs'});
   for (let i = 0; i < GEM_PAGE_COUNT; i += 1) {
@@ -80840,21 +81118,27 @@ function renderGemsPage(ctx, root) {
   pageActRow.append(autoFillBtn, clearBtn);
   headCard.append(pageActRow);
 
-  // Live Active Page Stat Totals Rail
+  // Live Active Page Stat Totals Rail (Neutral framing + monochrome shape + explicit stat name + bold value!)
   const statEntries = Object.values(pageStats.totals || {});
   const statsRail = h(doc, 'div', {className: 'gp-stats-rail', 'data-testid': 'gem-page-stats'}, [
     h(doc, 'span', {className: 'gp-stats-k', text: tr(api, lang, 'gemStatsTitle')}),
     statEntries.length > 0
       ? h(doc, 'div', {className: 'gp-stats-list'}, statEntries.map((entry) => {
           const b = getGemBucketForAffix(entry.affixId);
-          return h(doc, 'span', {className: `gp-stat-pill is-bucket-${b}`, text: formatGemStatTotalPill(entry, lang)});
+          const {label, value} = formatGemStatTotalPill(entry, lang);
+          return h(doc, 'span', {className: 'gp-stat-pill'}, [
+            gemBucketShapeSvg(doc, b, 11),
+            h(doc, 'span', {className: 'gp-stat-name', text: label}),
+            h(doc, 'strong', {className: 'gp-stat-num', text: value}),
+          ]);
         }))
       : h(doc, 'p', {className: 'gp-stats-empty', text: tr(api, lang, 'gemStatsEmpty')}),
   ]);
   headCard.append(statsRail);
   stack.append(headCard);
 
-  // --- 2. S3/S4 LoL 4-Category 30-Socket Board (9 Marks / 9 Seals / 9 Glyphs / 3 Quints) ---
+  // --- 2. Shape-Coded 30-Socket Board (9 Diamond / 9 Shield / 9 Prism / 3 Star Core) ---
+  //     Neutral steel borders for categories; COLOR strictly encodes equipped gem RARITY!
   const board = h(doc, 'section', {className: 'gp-board', 'data-testid': 'gem-page-board'});
   for (const bucket of GEM_BUCKET_ORDER) {
     const bInfo = GEM_BUCKET_INFO[bucket];
@@ -80868,7 +81152,6 @@ function renderGemsPage(ctx, root) {
       className: `m-card gp-bucket-card is-bucket-${bucket}${isFocused ? ' is-focused' : ''}`,
       'data-testid': `gem-bucket-${bucket}`,
       'data-cap': String(cap),
-      style: `--bucket-color:${bInfo.color}`,
     });
 
     const bHead = btn(ctx, {
@@ -80877,7 +81160,7 @@ function renderGemsPage(ctx, root) {
       title: tr(api, lang, 'gemTapToFilter', {bucket: loc(bInfo.name, lang)}),
     }, [
       h(doc, 'div', {className: 'gp-bucket-id'}, [
-        h(doc, 'span', {className: `gp-bucket-ico is-bucket-${bucket}`}, [navIcon(doc, BUCKET_ICON_KEY[bucket], 14)]),
+        h(doc, 'span', {className: 'gp-bucket-ico'}, [gemBucketShapeSvg(doc, bucket, 18)]),
         h(doc, 'div', {className: 'gp-bucket-copy'}, [
           h(doc, 'strong', {text: loc(bInfo.name, lang)}),
           h(doc, 'small', {text: loc(bInfo.role, lang)}),
@@ -80905,6 +81188,7 @@ function renderGemsPage(ctx, root) {
     for (let i = 0; i < cap; i += 1) {
       const gid = arr[i] || null;
       const g = gid ? gemById.get(gid) : null;
+      const parts = g ? formatCompactSocketParts(g, lang) : null;
       const sockBtn = btn(ctx, {
         testid: `gem-page-socket-${bucket}-${i}`,
         className: `gp-socket is-bucket-${bucket}${g ? ` is-filled is-r-${g.rarity}` : ' is-empty'}`,
@@ -80913,16 +81197,17 @@ function renderGemsPage(ctx, root) {
           : tr(api, lang, 'gemTapToFilter', {bucket: loc(bInfo.name, lang)}),
       }, g
         ? [
-            h(doc, 'span', {className: 'gp-sock-ico'}, [catalogIcon(doc, `gem_${g.rarity}`, bucket === 'quint' ? 28 : 22)]),
-            h(doc, 'span', {className: 'gp-sock-val', text: formatCompactSocketValue(g, lang)}),
-            bucket === 'quint'
-              ? h(doc, 'small', {className: 'gp-sock-sub', text: loc(GEM_AFFIXES[g.affixId]?.name, lang)})
-              : null,
+            h(doc, 'span', {className: 'gp-sock-ico'}, [gemShapeIcon(doc, bucket, g.rarity, bucket === 'quint' ? 28 : 24)]),
+            h(doc, 'span', {className: 'gp-sock-label', text: parts.label}),
+            h(doc, 'strong', {className: 'gp-sock-val', text: parts.value}),
             g.locked ? h(doc, 'span', {className: 'gp-sock-lock', 'aria-hidden': 'true'}, [navIcon(doc, 'lock', 9)]) : null,
           ]
         : [
-            h(doc, 'span', {className: 'gp-sock-plus', text: '+'}),
-            h(doc, 'span', {className: 'gp-sock-idx', text: `${bInfo.code}${i + 1}`}),
+            h(doc, 'span', {className: 'gp-sock-ghost'}, [
+              gemBucketShapeSvg(doc, bucket, bucket === 'quint' ? 26 : 20, true),
+              h(doc, 'span', {className: 'gp-sock-plus', text: '+'}),
+            ]),
+            h(doc, 'span', {className: 'gp-sock-idx', text: loc(bInfo.shortName, lang)}),
           ]
       );
       if (g) {
@@ -80942,10 +81227,9 @@ function renderGemsPage(ctx, root) {
   }
   stack.append(board);
 
-  // --- 3. Gem Inventory Bag (Category Pills + Labeled Rarity Select + 5→1 Category Synth) ---
+  // --- 3. Gem Inventory Bag (Shape Filter Pills + Rarity Filter + 5→1 Category Synth) ---
   const bagSec = h(doc, 'section', {className: 'gp-bag-section', 'data-testid': 'gem-bag-section'});
 
-  // Count gems per bucket for clean labeled filter pills
   const bucketTotals = {all: gemsBag.length, mark: 0, seal: 0, glyph: 0, quint: 0};
   for (const g of gemsBag) {
     const b = gemBucketOf(g);
@@ -80958,11 +81242,13 @@ function renderGemsPage(ctx, root) {
     const lbl = id === 'all' ? tr(api, lang, 'all') : loc(GEM_BUCKET_INFO[id].shortName, lang);
     const pBtn = btn(ctx, {
       testid: `btn-gem-bucket-filter-${id}`,
-      className: `m-mini-btn gp-cat-pill${id !== 'all' ? ` is-bucket-${id}` : ''}${active ? ' is-active' : ''}`,
+      className: `m-mini-btn gp-cat-pill${active ? ' is-active' : ''}`,
       role: 'tab',
       'aria-selected': active ? 'true' : 'false',
-      label: `${lbl} (${bucketTotals[id] || 0})`,
-    });
+    }, [
+      id !== 'all' ? gemBucketShapeSvg(doc, id, 12) : null,
+      h(doc, 'span', {text: `${lbl} (${bucketTotals[id] || 0})`}),
+    ]);
     pBtn.addEventListener('click', () => {
       local.gemBucketFilter = id;
       ctx.rerender();
@@ -80971,7 +81257,6 @@ function renderGemsPage(ctx, root) {
   }
   bagSec.append(catPills);
 
-  // Labeled Rarity Filter + Solvent Pill + 5→1 Category Synth CTA (Fixes Bug #17: zero duplicate "All"!)
   const rarLabelPrefix = tr(api, lang, 'gemFilterRarity');
   const rarSelect = h(doc, 'select', {
     className: 'm-mini-select',
@@ -81062,7 +81347,10 @@ function renderGemsPage(ctx, root) {
       h(doc, 'h3', {text: formatGemEffect(gem.affixId, gem.value, lang)}),
       ...(count > 1 ? [h(doc, 'span', {className: 'badge is-ok', 'data-testid': `gem-stack-${gem.id}`, text: `×${count}`})] : []),
       h(doc, 'span', {className: `badge is-r-${gem.rarity}`, text: tr(api, lang, `rarity.${gem.rarity}.name`)}),
-      h(doc, 'span', {className: `badge gp-bucket-tag is-bucket-${bucket}`, text: loc(bInfo.shortName, lang)}),
+      h(doc, 'span', {className: 'badge gp-shape-tag'}, [
+        gemBucketShapeSvg(doc, bucket, 11),
+        h(doc, 'span', {text: loc(bInfo.shortName, lang)}),
+      ]),
       isEqHere ? h(doc, 'span', {className: 'badge is-ok', text: tr(api, lang, 'gemSocketedTag')}) : null,
       !isEqHere && otherPages.length > 0
         ? h(doc, 'span', {className: 'badge', text: tr(api, lang, 'gemSocketedOther', {n: otherPages[0]})})
@@ -81071,7 +81359,7 @@ function renderGemsPage(ctx, root) {
 
     const cardChildren = [
       h(doc, 'div', {className: 'm-item-head'}, [
-        catalogIcon(doc, `gem_${gem.rarity}`, 40),
+        gemShapeIcon(doc, bucket, gem.rarity, 38),
         h(doc, 'div', {className: 'm-item-info'}, [
           h(doc, 'div', {className: 'm-item-title-row'}, titleBadges),
           h(doc, 'p', {className: 'm-item-desc', text: formatGemDesc(gem, lang)}),
@@ -81401,9 +81689,9 @@ function renderSupplyCrates(ctx, host, badges = null) {
         className: `m-drop-chip m-crate-item is-r-${g.rarity}`,
         style: `--pop-delay:${(idx++) * 32}ms`,
       }, [
-        catalogIcon(doc, `gem_${g.rarity}`, 32),
+        gemShapeIcon(doc, bucket, g.rarity, 32),
         h(doc, 'div', {className: 'm-drop-copy'}, [
-          h(doc, 'span', {className: 'm-drop-slot', text: `${loc(bInfo.shortName, lang)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
+          h(doc, 'span', {className: 'm-drop-slot', text: `${bInfo.glyph} ${loc(bInfo.shortName, lang)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
           h(doc, 'strong', {className: 'm-drop-eff', text: formatGemEffect(g.affixId, g.value, lang)}),
         ]),
         eqBtn,
@@ -82401,9 +82689,9 @@ function renderResults(ctx, root) {
           className: `m-drop-chip m-crate-item is-r-${g.rarity}`,
           style: `--pop-delay:${(dropIdx++) * 30}ms`,
         }, [
-          catalogIcon(doc, `gem_${g.rarity}`, 30),
+          gemShapeIcon(doc, bucket, g.rarity, 30),
           h(doc, 'div', {className: 'm-drop-copy'}, [
-            h(doc, 'span', {className: 'm-drop-slot', text: `${loc(bInfo.shortName, lang)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
+            h(doc, 'span', {className: 'm-drop-slot', text: `${bInfo.glyph} ${loc(bInfo.shortName, lang)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
             h(doc, 'strong', {className: 'm-drop-eff', text: formatGemEffect(g.affixId, g.value, lang)}),
           ]),
           eqBtn,
@@ -82868,6 +83156,7 @@ const catalogIcon = __ff_m6["catalogIcon"];
 const currencyIcon = __ff_m6["currencyIcon"];
 const dockIcon = __ff_m6["dockIcon"];
 const navIcon = __ff_m6["navIcon"];
+const turretAvatarIcon = __ff_m6["turretAvatarIcon"];
 const formatNum = __ff_m7["formatNum"];
 const localize = __ff_m7["localize"];
 const translate = __ff_m7["t"];
@@ -82984,72 +83273,63 @@ function mountShell(root, api) {
   const shell = el(doc, 'div', {class: 'shell', 'data-testid': 'shell-root'});
 
   // =========================================================================
-  // 1. NON-BATTLE TOP APP BAR
+  // 1. NON-BATTLE TOP APP BAR (Left: Avatar + LV + Core Stats | Right: Currencies + Settings)
   // =========================================================================
   const topbar = el(doc, 'header', {class: 'topbar', 'data-testid': 'topbar'});
+  const titleNode = el(doc, 'h1', {class: 'sr-only', 'data-testid': 'title'});
   const cmdLvNode = el(doc, 'span', {class: 'top-cmd-lv', 'data-testid': 'topbar-cmd-lv', text: 'LV.1'});
+  const powerKeyNode = el(doc, 'span', {class: 'top-power-k', text: 'PWR'});
   const powerValNode = el(doc, 'strong', {class: 'top-power-val', 'data-testid': 'topbar-power', text: '0'});
-  const sysPrefixNode = el(doc, 'span', {class: 'top-sys-prefix', text: 'BASTION DEFENSE //'});
-  const brand = el(doc, 'div', {class: 'brand'}, [
+  const topAtkNode = el(doc, 'span', {class: 'top-stat-item', 'data-testid': 'topbar-atk', text: 'ATK 0'});
+  const topHpNode = el(doc, 'span', {class: 'top-stat-item', 'data-testid': 'topbar-hp', text: 'HP 0'});
+
+  const brand = el(doc, 'div', {class: 'brand', 'data-testid': 'topbar-profile'}, [
+    titleNode,
+    el(doc, 'div', {class: 'brand-crest', 'aria-hidden': 'true'}, [turretAvatarIcon(doc, 36)]),
     el(doc, 'div', {class: 'brand-copy'}, [
-      el(doc, 'h1', {class: 'brand-title', 'data-testid': 'title'}),
-      el(doc, 'div', {class: 'brand-sub-row'}, [
-        sysPrefixNode,
+      el(doc, 'div', {class: 'brand-main-row'}, [
         cmdLvNode,
-        el(doc, 'span', {class: 'top-sys-sep', text: '//', 'aria-hidden': 'true'}),
-        el(doc, 'span', {class: 'top-power-chip'}, [
-          el(doc, 'span', {class: 'top-power-k', text: 'PWR'}),
-          powerValNode,
-        ]),
+        el(doc, 'span', {class: 'top-power-chip'}, [powerKeyNode, powerValNode]),
+      ]),
+      el(doc, 'div', {class: 'brand-sub-row'}, [
+        topAtkNode,
+        el(doc, 'span', {class: 'top-stat-dot', text: '·', 'aria-hidden': 'true'}),
+        topHpNode,
       ]),
     ]),
   ]);
-  const titleNode = brand.querySelector('[data-testid="title"]');
-  const powerKeyNode = brand.querySelector('.top-power-k');
 
-  const coinCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'CR'});
-  const diaCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'EN'});
-  const keyCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'KEY'});
+  const coinCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'CR:'});
+  const diaCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'EN:'});
+  const keyCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'KEY:'});
   const coinVal = el(doc, 'strong', {'data-testid': 'topbar-currency-value'});
   const diaVal = el(doc, 'strong', {'data-testid': 'topbar-diamonds-value'});
   const keyVal = el(doc, 'strong', {'data-testid': 'topbar-keys-value'});
 
   const diaChip = el(doc, 'span', {class: 'top-chip is-dia', 'data-testid': 'topbar-diamonds'}, [
-    diaCodeNode,
-    diaVal,
+    currencyIcon(doc, 'diamonds', 13),
+    el(doc, 'span', {class: 'top-chip-txt'}, [diaCodeNode, diaVal]),
   ]);
   const currenciesBar = el(doc, 'div', {class: 'top-currencies'}, [
     el(doc, 'span', {class: 'top-chip is-coin', 'data-testid': 'topbar-currency'}, [
-      coinCodeNode,
-      coinVal,
+      currencyIcon(doc, 'coins', 13),
+      el(doc, 'span', {class: 'top-chip-txt'}, [coinCodeNode, coinVal]),
     ]),
     diaChip,
     el(doc, 'span', {class: 'top-chip is-key', 'data-testid': 'topbar-keys'}, [
-      keyCodeNode,
-      keyVal,
+      currencyIcon(doc, 'keys', 13),
+      el(doc, 'span', {class: 'top-chip-txt'}, [keyCodeNode, keyVal]),
     ]),
   ]);
 
-  const langGroup = el(doc, 'div', {class: 'lang-seg', role: 'group'});
-  const langZh = controlButton(doc, 'btn-language-zh', 'language');
-  langZh.className = 'btn seg-btn';
-  langZh.dataset.value = 'zh';
-  const langEn = controlButton(doc, 'btn-language-en', 'language');
-  langEn.className = 'btn seg-btn';
-  langEn.dataset.value = 'en';
-  langGroup.append(langZh, langEn);
-
-  const telemetryNode = el(doc, 'span', {class: 'top-ping-tag', 'data-testid': 'topbar-telemetry', text: '60 FPS'});
-  const soundButton = controlButton(doc, 'btn-sound', 'sound');
-  soundButton.className = 'btn icon-btn';
   const settingsBtn = controlButton(doc, 'btn-topbar-settings', 'screen');
-  settingsBtn.className = 'btn icon-btn';
+  settingsBtn.className = 'btn icon-btn top-settings-btn';
   settingsBtn.dataset.name = 'settings';
-  settingsBtn.append(navIcon(doc, 'settings', 13));
+  settingsBtn.append(navIcon(doc, 'settings', 16));
 
   const tools = el(doc, 'div', {class: 'top-tools ff-bracket', 'data-testid': 'topbar-resource-hud'}, [
     currenciesBar,
-    el(doc, 'div', {class: 'top-util-row'}, [telemetryNode, soundButton, langGroup, settingsBtn]),
+    settingsBtn,
   ]);
   topbar.append(brand, tools);
 
@@ -83915,10 +84195,11 @@ function mountShell(root, api) {
     if (menuOpen) {
       const metaStats = profile ? computeMetaStats(profile) : null;
       const cur = profile?.currencies || {};
-      setText(sysPrefixNode, lang === 'zh' ? '壁垒防御 //' : 'BASTION SYS //');
       setText(cmdLvNode, `LV.${profile?.commander?.level || 1}`);
-      if (powerKeyNode) setText(powerKeyNode, lang === 'zh' ? '战力' : 'PWR');
+      setText(powerKeyNode, lang === 'zh' ? '战力' : 'PWR');
       setText(powerValNode, formatNum(metaStats?.combatPower || 0, lang));
+      setText(topAtkNode, `${lang === 'zh' ? '攻' : 'ATK'} ${formatNum(metaStats?.baseAtk || 0, lang)}`);
+      setText(topHpNode, `${lang === 'zh' ? '血' : 'HP'} ${formatNum(metaStats?.wallMaxHp || 0, lang)}`);
       setText(coinCodeNode, `${text('resCodeCoins')}:`);
       setText(diaCodeNode, `${text('resCodeDiamonds')}:`);
       setText(keyCodeNode, `${text('resCodeKeys')}:`);
@@ -83928,21 +84209,6 @@ function mountShell(root, api) {
       setText(diaVal, unlimitedDia ? '∞' : formatNum(cur.diamonds ?? 0, lang));
       setText(keyVal, formatNum(cur.keys ?? 0, lang));
 
-      const soundOn = profile?.settings?.sound === true;
-      setText(langZh, '中');
-      setText(langEn, 'EN');
-      langZh.classList.toggle('is-active', lang === 'zh');
-      langEn.classList.toggle('is-active', lang === 'en');
-      langZh.setAttribute('aria-pressed', lang === 'zh' ? 'true' : 'false');
-      langEn.setAttribute('aria-pressed', lang === 'en' ? 'true' : 'false');
-
-      const soundIconKey = soundOn ? 'soundOn' : 'soundOff';
-      if (soundButton.dataset.iconKey !== soundIconKey) {
-        soundButton.dataset.iconKey = soundIconKey;
-        soundButton.replaceChildren(navIcon(doc, soundIconKey, 16));
-      }
-      soundButton.classList.toggle('is-active', soundOn);
-      soundButton.setAttribute('aria-label', soundOn ? text('soundOn') : text('soundOff'));
       settingsBtn.classList.toggle('is-active', screen === 'settings');
       settingsBtn.setAttribute('aria-label', text('settings'));
 

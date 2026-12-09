@@ -222,7 +222,7 @@ const ROWS = [
 
   // Day-1 Starter Pack
   ['starterPackTitle', 'Day-1 Commander Supply Pack', '新人开荒补给包'],
-  ['starterPackDesc', 'Free 500 Coins, 15 Manuals, 10 Blueprints, 8 Wall Mats, 2 Keys, 60 Diamonds + Rare Crit +3% Mark Gem!', '免费领 500 金币、15 手册、10 图纸、8 城墙建材、2 钥匙、60 钻石 + 稀有暴击 +3% 红色印记宝石！'],
+  ['starterPackDesc', 'Free 500 Coins, 15 Manuals, 10 Blueprints, 8 Wall Mats, 2 Keys, 60 Diamonds + Rare Crit +3% Diamond Mark Gem!', '免费领 500 金币、15 手册、10 图纸、8 城墙建材、2 钥匙、60 钻石 + 稀有暴击 +3% 菱形印记宝石！'],
   ['claimStarterPack', 'Claim Welcome Gift', '免费领取开荒礼包'],
   ['starterClaimed', 'Welcome Supply Pack claimed & Crit Mark Gem socketed!', '开荒礼包已领取，暴击印记宝石已自动镶嵌至宝石页！'],
   ['starterOpenCratesCta', 'Open 2 Free Crates →', '开启 2 个免费宝箱 →'],
@@ -249,7 +249,9 @@ const ROWS = [
   ['slotSockets', 'Gem Sockets', '宝石槽位'],
   ['gemSlotEmpty', 'Empty', '空槽'],
   ['gemPageTitle', 'GEM RUNE PAGE', '独立宝石符文页'],
-  ['gemPageSub', '30 Sockets · 9 Marks · 9 Seals · 9 Glyphs · 3 Quints', '30 槽经典符文页 · 9印记 · 9符印 · 9雕纹 · 3大精华'],
+  ['gemPageSub', 'Shape = Category · Color = Rarity', '形状区分种类 · 颜色仅代表稀有度'],
+  ['gemLegendShape', 'SHAPE', '形状分类'],
+  ['gemLegendRarity', 'RARITY', '品质颜色'],
   ['gemPageName0', 'Page 1 · Assault', '第1页 · 强攻'],
   ['gemPageName1', 'Page 2 · Bastion', '第2页 · 固守'],
   ['gemPageName2', 'Page 3 · Elemental', '第3页 · 元素'],
@@ -259,7 +261,7 @@ const ROWS = [
   ['gemClearPage', 'Clear Page', '清空本页'],
   ['gemClearDone', 'Removed {count} gem(s) from active page.', '已卸下当前页 {count} 颗宝石。'],
   ['gemStatsTitle', 'ACTIVE PAGE STAT TOTALS', '当前宝石页属性总计'],
-  ['gemStatsEmpty', 'Tap any gem below to socket into Marks, Seals, Glyphs, or Quintessences.', '点击下方库存宝石即可镶嵌至印记 / 符印 / 雕纹 / 大精华槽位。'],
+  ['gemStatsEmpty', 'Tap any gem below to socket by matching shape (◆ Diamond · ⬡ Shield · ▲ Prism · ✦ Star Core).', '点击下方库存宝石即可按对应形状镶嵌（◆菱形 · ⬡盾形 · ▲三角 · ✦星核）。'],
   ['gemFilterRarity', 'Rarity', '品质'],
   ['gemSocketBtn', 'Socket', '镶嵌'],
   ['gemSocketedTag', 'In Page', '本页已装'],

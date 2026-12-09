@@ -25,7 +25,7 @@ import {ENEMIES, getEnemyResists, getEnemyWeaknesses} from '../data/enemies.js';
 import {SKILLS, getCard} from '../data/skills.js';
 import {getStageSpec, stageNumber} from '../data/expeditions.js';
 import {computeMetaStats, getActionableBadges} from '../systems/progression.js';
-import {catalogIcon, currencyIcon, dockIcon, navIcon} from './icons.js';
+import {catalogIcon, currencyIcon, dockIcon, navIcon, turretAvatarIcon} from './icons.js';
 import {formatNum, localize, t as translate} from '../i18n.js';
 import {readCssPalette, triggerHaptic} from '../motion.js';
 
@@ -109,72 +109,63 @@ export function mountShell(root, api) {
   const shell = el(doc, 'div', {class: 'shell', 'data-testid': 'shell-root'});
 
   // =========================================================================
-  // 1. NON-BATTLE TOP APP BAR
+  // 1. NON-BATTLE TOP APP BAR (Left: Avatar + LV + Core Stats | Right: Currencies + Settings)
   // =========================================================================
   const topbar = el(doc, 'header', {class: 'topbar', 'data-testid': 'topbar'});
+  const titleNode = el(doc, 'h1', {class: 'sr-only', 'data-testid': 'title'});
   const cmdLvNode = el(doc, 'span', {class: 'top-cmd-lv', 'data-testid': 'topbar-cmd-lv', text: 'LV.1'});
+  const powerKeyNode = el(doc, 'span', {class: 'top-power-k', text: 'PWR'});
   const powerValNode = el(doc, 'strong', {class: 'top-power-val', 'data-testid': 'topbar-power', text: '0'});
-  const sysPrefixNode = el(doc, 'span', {class: 'top-sys-prefix', text: 'BASTION DEFENSE //'});
-  const brand = el(doc, 'div', {class: 'brand'}, [
+  const topAtkNode = el(doc, 'span', {class: 'top-stat-item', 'data-testid': 'topbar-atk', text: 'ATK 0'});
+  const topHpNode = el(doc, 'span', {class: 'top-stat-item', 'data-testid': 'topbar-hp', text: 'HP 0'});
+
+  const brand = el(doc, 'div', {class: 'brand', 'data-testid': 'topbar-profile'}, [
+    titleNode,
+    el(doc, 'div', {class: 'brand-crest', 'aria-hidden': 'true'}, [turretAvatarIcon(doc, 36)]),
     el(doc, 'div', {class: 'brand-copy'}, [
-      el(doc, 'h1', {class: 'brand-title', 'data-testid': 'title'}),
-      el(doc, 'div', {class: 'brand-sub-row'}, [
-        sysPrefixNode,
+      el(doc, 'div', {class: 'brand-main-row'}, [
         cmdLvNode,
-        el(doc, 'span', {class: 'top-sys-sep', text: '//', 'aria-hidden': 'true'}),
-        el(doc, 'span', {class: 'top-power-chip'}, [
-          el(doc, 'span', {class: 'top-power-k', text: 'PWR'}),
-          powerValNode,
-        ]),
+        el(doc, 'span', {class: 'top-power-chip'}, [powerKeyNode, powerValNode]),
+      ]),
+      el(doc, 'div', {class: 'brand-sub-row'}, [
+        topAtkNode,
+        el(doc, 'span', {class: 'top-stat-dot', text: '·', 'aria-hidden': 'true'}),
+        topHpNode,
       ]),
     ]),
   ]);
-  const titleNode = brand.querySelector('[data-testid="title"]');
-  const powerKeyNode = brand.querySelector('.top-power-k');
 
-  const coinCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'CR'});
-  const diaCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'EN'});
-  const keyCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'KEY'});
+  const coinCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'CR:'});
+  const diaCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'EN:'});
+  const keyCodeNode = el(doc, 'span', {class: 'top-res-code', text: 'KEY:'});
   const coinVal = el(doc, 'strong', {'data-testid': 'topbar-currency-value'});
   const diaVal = el(doc, 'strong', {'data-testid': 'topbar-diamonds-value'});
   const keyVal = el(doc, 'strong', {'data-testid': 'topbar-keys-value'});
 
   const diaChip = el(doc, 'span', {class: 'top-chip is-dia', 'data-testid': 'topbar-diamonds'}, [
-    diaCodeNode,
-    diaVal,
+    currencyIcon(doc, 'diamonds', 13),
+    el(doc, 'span', {class: 'top-chip-txt'}, [diaCodeNode, diaVal]),
   ]);
   const currenciesBar = el(doc, 'div', {class: 'top-currencies'}, [
     el(doc, 'span', {class: 'top-chip is-coin', 'data-testid': 'topbar-currency'}, [
-      coinCodeNode,
-      coinVal,
+      currencyIcon(doc, 'coins', 13),
+      el(doc, 'span', {class: 'top-chip-txt'}, [coinCodeNode, coinVal]),
     ]),
     diaChip,
     el(doc, 'span', {class: 'top-chip is-key', 'data-testid': 'topbar-keys'}, [
-      keyCodeNode,
-      keyVal,
+      currencyIcon(doc, 'keys', 13),
+      el(doc, 'span', {class: 'top-chip-txt'}, [keyCodeNode, keyVal]),
     ]),
   ]);
 
-  const langGroup = el(doc, 'div', {class: 'lang-seg', role: 'group'});
-  const langZh = controlButton(doc, 'btn-language-zh', 'language');
-  langZh.className = 'btn seg-btn';
-  langZh.dataset.value = 'zh';
-  const langEn = controlButton(doc, 'btn-language-en', 'language');
-  langEn.className = 'btn seg-btn';
-  langEn.dataset.value = 'en';
-  langGroup.append(langZh, langEn);
-
-  const telemetryNode = el(doc, 'span', {class: 'top-ping-tag', 'data-testid': 'topbar-telemetry', text: '60 FPS'});
-  const soundButton = controlButton(doc, 'btn-sound', 'sound');
-  soundButton.className = 'btn icon-btn';
   const settingsBtn = controlButton(doc, 'btn-topbar-settings', 'screen');
-  settingsBtn.className = 'btn icon-btn';
+  settingsBtn.className = 'btn icon-btn top-settings-btn';
   settingsBtn.dataset.name = 'settings';
-  settingsBtn.append(navIcon(doc, 'settings', 13));
+  settingsBtn.append(navIcon(doc, 'settings', 16));
 
   const tools = el(doc, 'div', {class: 'top-tools ff-bracket', 'data-testid': 'topbar-resource-hud'}, [
     currenciesBar,
-    el(doc, 'div', {class: 'top-util-row'}, [telemetryNode, soundButton, langGroup, settingsBtn]),
+    settingsBtn,
   ]);
   topbar.append(brand, tools);
 
@@ -1040,10 +1031,11 @@ export function mountShell(root, api) {
     if (menuOpen) {
       const metaStats = profile ? computeMetaStats(profile) : null;
       const cur = profile?.currencies || {};
-      setText(sysPrefixNode, lang === 'zh' ? '壁垒防御 //' : 'BASTION SYS //');
       setText(cmdLvNode, `LV.${profile?.commander?.level || 1}`);
-      if (powerKeyNode) setText(powerKeyNode, lang === 'zh' ? '战力' : 'PWR');
+      setText(powerKeyNode, lang === 'zh' ? '战力' : 'PWR');
       setText(powerValNode, formatNum(metaStats?.combatPower || 0, lang));
+      setText(topAtkNode, `${lang === 'zh' ? '攻' : 'ATK'} ${formatNum(metaStats?.baseAtk || 0, lang)}`);
+      setText(topHpNode, `${lang === 'zh' ? '血' : 'HP'} ${formatNum(metaStats?.wallMaxHp || 0, lang)}`);
       setText(coinCodeNode, `${text('resCodeCoins')}:`);
       setText(diaCodeNode, `${text('resCodeDiamonds')}:`);
       setText(keyCodeNode, `${text('resCodeKeys')}:`);
@@ -1053,21 +1045,6 @@ export function mountShell(root, api) {
       setText(diaVal, unlimitedDia ? '∞' : formatNum(cur.diamonds ?? 0, lang));
       setText(keyVal, formatNum(cur.keys ?? 0, lang));
 
-      const soundOn = profile?.settings?.sound === true;
-      setText(langZh, '中');
-      setText(langEn, 'EN');
-      langZh.classList.toggle('is-active', lang === 'zh');
-      langEn.classList.toggle('is-active', lang === 'en');
-      langZh.setAttribute('aria-pressed', lang === 'zh' ? 'true' : 'false');
-      langEn.setAttribute('aria-pressed', lang === 'en' ? 'true' : 'false');
-
-      const soundIconKey = soundOn ? 'soundOn' : 'soundOff';
-      if (soundButton.dataset.iconKey !== soundIconKey) {
-        soundButton.dataset.iconKey = soundIconKey;
-        soundButton.replaceChildren(navIcon(doc, soundIconKey, 16));
-      }
-      soundButton.classList.toggle('is-active', soundOn);
-      soundButton.setAttribute('aria-label', soundOn ? text('soundOn') : text('soundOff'));
       settingsBtn.classList.toggle('is-active', screen === 'settings');
       settingsBtn.setAttribute('aria-label', text('settings'));
 

@@ -37,7 +37,7 @@ jobs:
           rm -rf _site
           cp -r dist/static _site
           VERSION="${GITHUB_SHA::12}"
-          sed -i "s|./assets/app.css|./assets/app.css?v=${VERSION}|g; s|./assets/app.js|./assets/app.js?v=${VERSION}|g" _site/index.html
+          sed -i "s|./assets/app.css|./assets/app.css?v=${VERSION}|g; s|./assets/app.js|./assets/app.js?v=${VERSION}|g; s|./assets/apple-touch-icon.png|./assets/apple-touch-icon.png?v=${VERSION}|g; s|./assets/icon-192.png|./assets/icon-192.png?v=${VERSION}|g; s|./assets/favicon-32.png|./assets/favicon-32.png?v=${VERSION}|g; s|./manifest.webmanifest|./manifest.webmanifest?v=${VERSION}|g" _site/index.html
           touch _site/.nojekyll
 
       - name: Setup Pages
