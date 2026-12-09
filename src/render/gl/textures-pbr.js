@@ -3577,9 +3577,10 @@ export class ActorAtlasCache {
   constructor(gl, opts = {}) {
     this.gl = gl || null;
     this.maxEntries = Math.max(32, Math.floor(opts.maxEntries || 512));
+    const glCaps = this.gl ? getGLCaps(this.gl) : null;
     this.enemySizePx = opts.enemySizePx || 128;
     this.bossSizePx = opts.bossSizePx || 256;
-    this.heroSizePx = opts.heroSizePx || 256;
+    this.heroSizePx = opts.heroSizePx || (glCaps?.isSoftwareRenderer ? 256 : 384);
     this.turretSizePx = opts.turretSizePx || 160;
     this.assetSizePx = opts.assetSizePx || 256;
 
@@ -3840,7 +3841,7 @@ export class ActorAtlasCache {
     const reloading = Boolean(opts.reloading);
     const totalLevels = Number.isFinite(opts.totalLevels) ? Math.min(12, Math.floor(opts.totalLevels / 3) * 3) : 0;
     const volleyTier = clamp(Math.floor(Number(opts.volleyCount) || 1), 1, 5);
-    const barrelCount = 4 + (volleyTier - 1) * 2;
+    const barrelCount = 6 + (volleyTier - 1) * 2;
     const pitchStep = (Math.PI * 2) / barrelCount;
     const rawAngle = Number.isFinite(opts.barrelAngle) ? opts.barrelAngle : 0;
     const normPhase = (((rawAngle % pitchStep) + pitchStep) % pitchStep) / pitchStep;
@@ -3851,7 +3852,7 @@ export class ActorAtlasCache {
     const { idx: aimBucket, snapped: snappedAimAngle } = quantizeAimAngle(opts.aimAngle, 36);
     const pxSize = opts.size || this.heroSizePx;
 
-    const key = `h|${element}|a${aimBucket}|v${volleyTier}|sp${spinFrame}|sb${spinBlur}|od${overdrive ? 1 : 0}|rl${reloading ? 1 : 0}|lv${totalLevels}|s${pxSize}`;
+    const key = `h2|${element}|a${aimBucket}|v${volleyTier}|sp${spinFrame}|sb${spinBlur}|od${overdrive ? 1 : 0}|rl${reloading ? 1 : 0}|lv${totalLevels}|s${pxSize}`;
     const cached = this._touch(key);
     if (cached) return cached;
 
@@ -3863,12 +3864,12 @@ export class ActorAtlasCache {
     ctx.clearRect(0, 0, pxSize, pxSize);
 
     const sz = defenderSize({ kind: 'hero', type: 'hero' });
-    const logicalSpanW = 114;
-    const logicalSpanH = 118;
+    const logicalSpanW = 132;
+    const logicalSpanH = 132;
     const bakeScale = Math.min((pxSize * 0.94) / logicalSpanW, (pxSize * 0.94) / logicalSpanH);
 
     const footU = 0.5;
-    const footV = 0.82;
+    const footV = 0.80;
     const cx = pxSize * footU;
     const footY = pxSize * footV;
 

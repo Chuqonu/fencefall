@@ -2659,132 +2659,559 @@ export function settlementCrestSvg(doc, isWin = true) {
 // Displays all 6 upgradeable mechanical assemblies: Fire-Control Optics,
 // Armored Gunshield, Rotary Barrels, Drive Motor, Belt Ammo Drum, Stabilizer.
 // =========================================================================
-export function gatlingTurretSvg(doc, size = 92) {
-  const px = Math.max(54, Math.round(Number(size) || 92));
-  const h = Math.round((px * 124) / 100);
+export function gatlingTurretSvg(doc, size = 140, opts = {}) {
+  const px = Math.max(64, Math.round(Number(size) || 140));
+  const h = Math.round(px);
   const inst = ++gradSeq;
-  const g = (slot) => `g_gt_${inst}_${slot}`;
+  const g = (slot) => `g_gt2_${inst}_${slot}`;
+  const selectedSlot = opts && typeof opts === 'object' ? String(opts.selectedSlot || '') : '';
 
   const svg = svgElement(doc, 'svg', {
     class: 'm-hero-standing-svg m-gatling-stage-svg',
-    viewBox: '0 0 100 124',
+    viewBox: '0 0 240 240',
     width: String(px),
     height: String(h),
     'data-icon': 'gatling_turret',
+    'data-selected-part': selectedSlot || 'none',
     'aria-hidden': 'true',
     focusable: 'false',
   });
 
   const defs = svgElement(doc, 'defs');
-  appendGradientDef(doc, defs, g('holo'), {
+  // Tactical hangar lighting & realistic hard-surface PBR-style metallic gradients
+  appendGradientDef(doc, defs, g('deckGlow'), {
     type: 'radial', cx: 50, cy: 50, r: 50,
-    stops: [[0, '#f5a60a', 0.34], [52, '#38f2ff', 0.14], [100, '#38f2ff', 0]],
+    stops: [[0, '#f59e0b', 0.24], [48, '#38bdf8', 0.12], [100, '#070a10', 0]],
   });
-  appendGradientDef(doc, defs, g('steel'), {
+  appendGradientDef(doc, defs, g('steelBright'), {
     type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#d2e4f4'], [28, '#6e88a2'], [68, '#28384a'], [100, '#0f1722']],
+    stops: [[0, '#d8e6f4'], [26, '#8da2b8'], [62, '#3d4c5e'], [100, '#161e28']],
   });
-  appendGradientDef(doc, defs, g('steelDark'), {
+  appendGradientDef(doc, defs, g('steelPlate'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0.9, y2: 1,
+    stops: [[0, '#6a7d91'], [34, '#344150'], [74, '#1b232e'], [100, '#0b1016']],
+  });
+  appendGradientDef(doc, defs, g('steelDeep'), {
     type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#4c6076'], [45, '#1d2836'], [100, '#090e16']],
+    stops: [[0, '#364352'], [48, '#171f29'], [100, '#080c12']],
   });
-  appendGradientDef(doc, defs, g('gold'), {
-    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#fff4bf'], [34, '#f5a60a'], [76, '#b85c0c'], [100, '#4d2006']],
-  });
-  appendGradientDef(doc, defs, g('cyan'), {
-    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
-    stops: [[0, '#ebfeff'], [32, '#38f2ff'], [74, '#008cb8'], [100, '#072e4c']],
-  });
-  appendGradientDef(doc, defs, g('copper'), {
+  appendGradientDef(doc, defs, g('chrome'), {
     type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
-    stops: [[0, '#f8d29c'], [42, '#c07834'], [100, '#3e1e0a']],
+    stops: [[0, '#eff7ff'], [32, '#9db4ca'], [68, '#415264'], [100, '#c6daec']],
+  });
+  appendGradientDef(doc, defs, g('barrelHeat'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 0,
+    stops: [[0, '#5a6d80'], [48, '#7e93a8'], [74, '#6d5e66'], [88, '#a66b3c'], [96, '#d98a38'], [100, '#5a6776']],
+  });
+  appendGradientDef(doc, defs, g('barrelMid'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 0,
+    stops: [[0, '#2e3a48'], [56, '#48596c'], [84, '#6b5140'], [100, '#2b3542']],
+  });
+  appendGradientDef(doc, defs, g('barrelDark'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 0,
+    stops: [[0, '#141b24'], [65, '#222d3a'], [100, '#121820']],
+  });
+  appendGradientDef(doc, defs, g('amber'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+    stops: [[0, '#fbbf24'], [45, '#d98212'], [100, '#6e3406']],
+  });
+  appendGradientDef(doc, defs, g('brass'), {
+    type: 'linear', x1: 0, y1: 0, x2: 0, y2: 1,
+    stops: [[0, '#fff2bc'], [36, '#e2a93b'], [78, '#965d14'], [100, '#442407']],
+  });
+  appendGradientDef(doc, defs, g('flirGlass'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 1,
+    stops: [[0, '#aef6ff'], [28, '#1cc8e8'], [68, '#074e72'], [100, '#031929']],
+  });
+  appendGradientDef(doc, defs, g('ember'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 0,
+    stops: [[0, '#ff6b1a'], [52, '#ffb338'], [100, '#ff4d14']],
+  });
+  appendGradientDef(doc, defs, g('laserBeam'), {
+    type: 'linear', x1: 0, y1: 0, x2: 1, y2: 0,
+    stops: [[0, '#38f2ff', 0.85], [55, '#38f2ff', 0.28], [100, '#38f2ff', 0]],
+  });
+  appendGradientDef(doc, defs, g('muzzleGlow'), {
+    type: 'radial', cx: 50, cy: 50, r: 50,
+    stops: [[0, '#ffbe55', 0.42], [45, '#f97316', 0.14], [100, '#f97316', 0]],
   });
   svg.appendChild(defs);
 
-  // 1. Deck Pad Uplight & Grounded Contact Shadow
-  svg.appendChild(svgElement(doc, 'ellipse', {cx: '50', cy: '112', rx: '36', ry: '9.5', fill: `url(#${g('holo')})`}));
-  svg.appendChild(svgElement(doc, 'ellipse', {cx: '50', cy: '115.5', rx: '30', ry: '4.2', fill: '#02040a', opacity: '0.88'}));
+  const SEAM = '#070b10';
+  const RIM = 'rgba(208, 228, 248, 0.42)';
+  const partHighlight = (slot) => selectedSlot === slot;
 
-  // 2. Hydraulic Stabilizer Tripod Base & Swivel Pedestal (boots / 液压稳座)
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M42 84 L16 112 H28 L45 92 H55 L72 112 H84 L58 84 Z',
-    fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.3', 'stroke-linejoin': 'round',
+  // =========================================================================
+  // 1. TACTICAL HANGAR CALIBRATION DECK & GROUND CONTACT SHADOW
+  // =========================================================================
+  svg.appendChild(svgElement(doc, 'ellipse', {cx: '108', cy: '198', rx: '96', ry: '26', fill: `url(#${g('deckGlow')})`}));
+  svg.appendChild(svgElement(doc, 'ellipse', {cx: '108', cy: '201', rx: '86', ry: '20', fill: '#030509', opacity: '0.86'}));
+  svg.appendChild(svgElement(doc, 'ellipse', {
+    cx: '108', cy: '197', rx: '84', ry: '20', fill: 'none',
+    stroke: 'rgba(148, 178, 206, 0.22)', 'stroke-width': '0.75', 'stroke-dasharray': '10 6',
   }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M46 88 H54 L56 116 H44 Z',
-    fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.2',
+  svg.appendChild(svgElement(doc, 'ellipse', {
+    cx: '108', cy: '197', rx: '64', ry: '14.5', fill: 'none',
+    stroke: partHighlight('boots') ? 'rgba(245, 166, 10, 0.72)' : 'rgba(245, 166, 10, 0.24)', 'stroke-width': '0.8',
   }));
-  // Chrome hydraulic recoil cylinders on outrigger struts
-  svg.appendChild(svgElement(doc, 'line', {x1: '40', y1: '89', x2: '24', y2: '108', stroke: '#d8eeff', 'stroke-width': '2.0', 'stroke-linecap': 'round'}));
-  svg.appendChild(svgElement(doc, 'line', {x1: '60', y1: '89', x2: '76', y2: '108', stroke: '#d8eeff', 'stroke-width': '2.0', 'stroke-linecap': 'round'}));
-  // Bolted amber-trimmed footplates
-  for (const [fx, fy, fw] of [[14, 110, 15], [71, 110, 15], [42.5, 113.5, 15]]) {
-    svg.appendChild(svgElement(doc, 'rect', {x: String(fx), y: String(fy), width: String(fw), height: '4.4', rx: '1', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.0'}));
+
+  // =========================================================================
+  // 2. HEAVY 4-LEG HYDRAULIC SIEGE STABILIZER BASE (boots / 液压稳座)
+  // =========================================================================
+  const baseGroup = svgElement(doc, 'g', {'data-part': 'boots'});
+
+  // Rear outrigger legs (receding perspective, darker value for atmospheric depth)
+  baseGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M78 168 L36 184 L28 190 L50 192 L84 176 Z',
+    fill: `url(#${g('steelDeep')})`, stroke: SEAM, 'stroke-width': '0.65',
+  }));
+  baseGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M134 166 L176 182 L184 188 L162 190 L128 175 Z',
+    fill: `url(#${g('steelDeep')})`, stroke: SEAM, 'stroke-width': '0.65',
+  }));
+
+  // Heavy Cast-Steel Octagonal Azimuth Slew Ring & Armored Turntable Skirt
+  baseGroup.appendChild(svgElement(doc, 'ellipse', {
+    cx: '106', cy: '176', rx: '46', ry: '15.5',
+    fill: `url(#${g('steelDeep')})`, stroke: SEAM, 'stroke-width': '0.7',
+  }));
+  baseGroup.appendChild(svgElement(doc, 'ellipse', {
+    cx: '106', cy: '170', rx: '43', ry: '13.5',
+    fill: '#080c12', stroke: SEAM, 'stroke-width': '0.6',
+  }));
+  // Machined individual azimuth gear teeth along front perimeter
+  for (let i = 0; i < 13; i += 1) {
+    const a = 0.14 + (i / 12) * (Math.PI - 0.28);
+    const gx = (106 + Math.cos(a) * 41.5).toFixed(1);
+    const gy = (170.5 + Math.sin(a) * 12.6).toFixed(1);
+    baseGroup.appendChild(svgElement(doc, 'rect', {
+      x: String(Number(gx) - 2.1), y: String(Number(gy) - 2.2), width: '4.2', height: '4.6', rx: '0.5',
+      fill: i % 2 === 0 ? '#5c6f82' : '#3a4959', stroke: SEAM, 'stroke-width': '0.4',
+    }));
   }
-  // Toothed Azimuth Ring & Elevation Pedestal Column
-  svg.appendChild(svgElement(doc, 'ellipse', {cx: '50', cy: '86', rx: '17', ry: '5.5', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.3'}));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M41 85 L43 58 H57 L59 85 Z',
-    fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.3',
+  baseGroup.appendChild(svgElement(doc, 'ellipse', {
+    cx: '106', cy: '166', rx: '38', ry: '11.5',
+    fill: `url(#${g('steelPlate')})`, stroke: RIM, 'stroke-width': '0.7',
   }));
-  svg.appendChild(svgElement(doc, 'rect', {x: '46', y: '66', width: '8', height: '12', rx: '1', fill: '#0b111b', stroke: '#f5a60a', 'stroke-width': '0.9'}));
 
-  // 3. Left-Flank Belt Ammo Drum & Brass Feed Chute (pants / 弹链供弹箱)
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M24 62 Q30 48 42 49',
-    fill: 'none', stroke: '#f5b838', 'stroke-width': '4.4', 'stroke-dasharray': '3 1.8', 'stroke-linecap': 'round',
+  // Foreground Left & Right Armored Hydraulic Outrigger A-Frame Legs + Chrome Pistons
+  // Left front outrigger
+  baseGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M78 167 L32 198 L24 205 L50 208 L64 198 L88 176 Z',
+    fill: `url(#${g('steelPlate')})`, stroke: SEAM, 'stroke-width': '0.7',
   }));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '24', cy: '68', r: '12.5', fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.4'}));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '24', cy: '68', r: '8.2', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.1'}));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '24', cy: '68', r: '3.2', fill: '#0c121b', stroke: '#f5a60a', 'stroke-width': '1.1'}));
-  svg.appendChild(svgElement(doc, 'rect', {x: '17', y: '74', width: '14', height: '2.8', rx: '0.6', fill: '#f5a60a', stroke: INK, 'stroke-width': '0.7'}));
+  baseGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M78 167 L32 198 L40 200 L82 172 Z',
+    fill: `url(#${g('steelBright')})`, opacity: '0.78',
+  }));
+  // Left hydraulic cylinder jacket + gleaming chrome rod
+  baseGroup.appendChild(svgElement(doc, 'line', {
+    x1: '72', y1: '176', x2: '52', y2: '191', stroke: '#151c25', 'stroke-width': '5.8', 'stroke-linecap': 'round',
+  }));
+  baseGroup.appendChild(svgElement(doc, 'line', {
+    x1: '54', y1: '189.5', x2: '37', y2: '201', stroke: `url(#${g('chrome')})`, 'stroke-width': '3.0', 'stroke-linecap': 'round',
+  }));
+  // Left bolted deck anchor spade
+  baseGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M18 202 L48 200 L56 208 L46 213 L20 212 Z',
+    fill: `url(#${g('steelPlate')})`, stroke: RIM, 'stroke-width': '0.6',
+  }));
+  baseGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M24 205 L44 204 L46 207.5 L25 208.5 Z', fill: `url(#${g('amber')})`,
+  }));
 
-  // 4. Right-Flank Brushless Rotary Drive Motor (gloves / 电机驱动器)
-  svg.appendChild(svgElement(doc, 'rect', {x: '61', y: '53', width: '19', height: '14', rx: '3', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.3'}));
-  for (const fx of [64.5, 68.5, 72.5, 76.0]) {
-    svg.appendChild(svgElement(doc, 'rect', {x: String(fx), y: '54.5', width: '2.2', height: '11', rx: '0.5', fill: `url(#${g('copper')})`, stroke: INK, 'stroke-width': '0.6'}));
+  // Right front outrigger
+  baseGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M134 167 L180 198 L188 205 L162 208 L148 198 L124 176 Z',
+    fill: `url(#${g('steelPlate')})`, stroke: SEAM, 'stroke-width': '0.7',
+  }));
+  baseGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M134 167 L180 198 L172 200 L130 172 Z',
+    fill: `url(#${g('steelBright')})`, opacity: '0.62',
+  }));
+  // Right hydraulic cylinder jacket + gleaming chrome rod
+  baseGroup.appendChild(svgElement(doc, 'line', {
+    x1: '140', y1: '176', x2: '160', y2: '191', stroke: '#151c25', 'stroke-width': '5.8', 'stroke-linecap': 'round',
+  }));
+  baseGroup.appendChild(svgElement(doc, 'line', {
+    x1: '158', y1: '189.5', x2: '175', y2: '201', stroke: `url(#${g('chrome')})`, 'stroke-width': '3.0', 'stroke-linecap': 'round',
+  }));
+  // Right bolted deck anchor spade
+  baseGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M194 202 L164 200 L156 208 L166 213 L192 212 Z',
+    fill: `url(#${g('steelPlate')})`, stroke: RIM, 'stroke-width': '0.6',
+  }));
+  baseGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M188 205 L168 204 L166 207.5 L187 208.5 Z', fill: `url(#${g('amber')})`,
+  }));
+
+  // Center front stabilizer strut & footplate
+  baseGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M95 174 L117 174 L122 208 L90 208 Z',
+    fill: `url(#${g('steelDeep')})`, stroke: SEAM, 'stroke-width': '0.65',
+  }));
+  baseGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M86 206 L126 206 L130 215 L82 215 Z',
+    fill: `url(#${g('steelPlate')})`, stroke: RIM, 'stroke-width': '0.6',
+  }));
+  baseGroup.appendChild(svgElement(doc, 'rect', {
+    x: '96', y: '208.5', width: '20', height: '3.2', rx: '0.6', fill: `url(#${g('amber')})`,
+  }));
+
+  // Squat Armored Elevation Trunnion Pedestal Hull (thick, planted, muscular)
+  baseGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M74 166 L80 124 L132 124 L138 166 Z',
+    fill: `url(#${g('steelPlate')})`, stroke: SEAM, 'stroke-width': '0.75',
+  }));
+  baseGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M84 164 L88 128 L124 128 L128 164 Z',
+    fill: `url(#${g('steelDeep')})`, stroke: RIM, 'stroke-width': '0.5',
+  }));
+  // Recessed armored radiator grille with warm internal turbine glow
+  baseGroup.appendChild(svgElement(doc, 'rect', {
+    x: '93', y: '136', width: '26', height: '20', rx: '1.5', fill: '#06090e', stroke: SEAM, 'stroke-width': '0.6',
+  }));
+  for (let row = 0; row < 4; row += 1) {
+    baseGroup.appendChild(svgElement(doc, 'rect', {
+      x: '96', y: String(139 + row * 4.2), width: '20', height: '2.0', rx: '0.4',
+      fill: row === 1 || row === 2 ? `url(#${g('ember')})` : '#25313e', opacity: row === 1 || row === 2 ? '0.78' : '1',
+    }));
   }
-  svg.appendChild(svgElement(doc, 'rect', {x: '64', y: '58.8', width: '13', height: '2.2', rx: '0.6', fill: '#38f2ff'}));
+  // Flanking chrome elevation hydraulic actuators
+  for (const hx of [76, 130]) {
+    baseGroup.appendChild(svgElement(doc, 'rect', {
+      x: String(hx), y: '132', width: '6', height: '28', rx: '1.5', fill: '#121922', stroke: SEAM, 'stroke-width': '0.5',
+    }));
+    baseGroup.appendChild(svgElement(doc, 'rect', {
+      x: String(hx + 1.6), y: '122', width: '2.8', height: '16', rx: '0.8', fill: `url(#${g('chrome')})`,
+    }));
+  }
+  svg.appendChild(baseGroup);
 
-  // 5. Armored Ballistic Gunshield & Breech Receiver (armor / 装甲护盾架)
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M30 40 L40 34 H60 L70 40 L67 62 L50 67 L33 62 Z',
-    fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.5', 'stroke-linejoin': 'round',
+  // =========================================================================
+  // 3. LEFT-FLANK ARMORED 20MM AMMO DRUM & ARTICULATED BRASS BELT (pants / 弹链供弹箱)
+  // =========================================================================
+  const ammoGroup = svgElement(doc, 'g', {'data-part': 'pants'});
+  // Armored curved steel ammo feed chute track
+  ammoGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M52 124 C50 96, 66 88, 92 92',
+    fill: 'none', stroke: '#10161f', 'stroke-width': '13.5', 'stroke-linecap': 'round',
   }));
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M36 42 H64 L61 59 L50 62 L39 59 Z',
-    fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.1',
+  ammoGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M52 124 C50 96, 66 88, 92 92',
+    fill: 'none', stroke: '#3a4959', 'stroke-width': '10.8', 'stroke-linecap': 'round', 'stroke-dasharray': '1.5 5.5',
   }));
-  svg.appendChild(svgElement(doc, 'rect', {x: '38', y: '36.5', width: '24', height: '2.8', rx: '0.8', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '0.8'}));
+  // 9 individually detailed brass 20mm Vulcan cartridges advancing along the curve
+  const beltPts = [
+    [51, 121, -76], [52, 114, -68], [54.5, 107.5, -56], [58.5, 101.5, -42],
+    [64, 96.5, -28], [70.5, 93, -15], [77.5, 91.5, -4], [84.5, 91.2, 4], [91, 92, 10],
+  ];
+  for (const [bx, by, ang] of beltPts) {
+    const cg = svgElement(doc, 'g', {transform: `translate(${bx} ${by}) rotate(${ang})`});
+    cg.appendChild(svgElement(doc, 'rect', {x: '-5.5', y: '-1.8', width: '8.2', height: '3.6', rx: '0.6', fill: `url(#${g('brass')})`}));
+    cg.appendChild(svgElement(doc, 'path', {d: 'M2.7 -1.5 L6.2 0 L2.7 1.5 Z', fill: '#c87c42'}));
+    cg.appendChild(svgElement(doc, 'rect', {x: '-2.2', y: '-2.1', width: '2.2', height: '4.2', rx: '0.3', fill: '#18202a'}));
+    ammoGroup.appendChild(cg);
+  }
+  // Faceted heavy cylindrical 20mm armored drum housing
+  ammoGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M24 128 L34 114 L64 114 L74 128 L72 152 L60 162 L34 162 L24 150 Z',
+    fill: `url(#${g('steelPlate')})`, stroke: partHighlight('pants') ? '#f5a60a' : SEAM, 'stroke-width': partHighlight('pants') ? '1.2' : '0.75',
+  }));
+  ammoGroup.appendChild(svgElement(doc, 'circle', {
+    cx: '49', cy: '138', r: '18.5', fill: `url(#${g('steelDeep')})`, stroke: RIM, 'stroke-width': '0.65',
+  }));
+  ammoGroup.appendChild(svgElement(doc, 'circle', {
+    cx: '49', cy: '138', r: '12.5', fill: `url(#${g('steelPlate')})`, stroke: SEAM, 'stroke-width': '0.6',
+  }));
+  ammoGroup.appendChild(svgElement(doc, 'circle', {
+    cx: '49', cy: '138', r: '5.0', fill: '#090e15', stroke: `url(#${g('amber')})`, 'stroke-width': '1.2',
+  }));
+  // Stamped radial drum ribs & vertical live ammo LED indicator
+  for (let a = 0; a < 6; a += 1) {
+    const rad = (a * Math.PI) / 3;
+    ammoGroup.appendChild(svgElement(doc, 'line', {
+      x1: (49 + Math.cos(rad) * 6.4).toFixed(1), y1: (138 + Math.sin(rad) * 6.4).toFixed(1),
+      x2: (49 + Math.cos(rad) * 16.5).toFixed(1), y2: (138 + Math.sin(rad) * 16.5).toFixed(1),
+      stroke: 'rgba(12, 18, 26, 0.72)', 'stroke-width': '1.8',
+    }));
+  }
+  ammoGroup.appendChild(svgElement(doc, 'rect', {x: '36', y: '155', width: '26', height: '3.2', rx: '0.6', fill: `url(#${g('amber')})`}));
+  svg.appendChild(ammoGroup);
 
-  // 6. Elevated 6-Barrel Rotary Gatling Cluster (bracer / 旋转枪管组)
-  const bGroup = svgElement(doc, 'g', {transform: 'rotate(-24 55 44)'});
-  bGroup.appendChild(svgElement(doc, 'rect', {x: '46', y: '34.5', width: '44', height: '3.4', rx: '0.9', fill: '#d6e8f8', stroke: INK, 'stroke-width': '1.0'}));
-  bGroup.appendChild(svgElement(doc, 'rect', {x: '46', y: '39.0', width: '46.5', height: '3.8', rx: '0.9', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.0'}));
-  bGroup.appendChild(svgElement(doc, 'rect', {x: '46', y: '44.0', width: '46.5', height: '3.8', rx: '0.9', fill: '#394b5e', stroke: INK, 'stroke-width': '1.0'}));
-  bGroup.appendChild(svgElement(doc, 'rect', {x: '46', y: '48.8', width: '44', height: '3.4', rx: '0.9', fill: `url(#${g('steelDark')})`, stroke: INK, 'stroke-width': '1.0'}));
-  // Twin fluted golden steel barrel clamps + heavy rotary muzzle brake
-  bGroup.appendChild(svgElement(doc, 'rect', {x: '61', y: '33', width: '4.8', height: '20.6', rx: '1', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.1'}));
-  bGroup.appendChild(svgElement(doc, 'rect', {x: '77', y: '33.2', width: '4.8', height: '20.2', rx: '1', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '1.1'}));
-  bGroup.appendChild(svgElement(doc, 'rect', {x: '89.5', y: '35.5', width: '4.2', height: '15.8', rx: '0.9', fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.0'}));
-  bGroup.appendChild(svgElement(doc, 'circle', {cx: '95', cy: '43.4', r: '6', fill: `url(#${g('holo')})`, opacity: '0.78'}));
-  svg.appendChild(bGroup);
-
-  // 7. Top-Mounted Fire-Control Electro-Optic Targeting Pod (helmet / 火控瞄具)
-  svg.appendChild(svgElement(doc, 'path', {
-    d: 'M39 34 L43 22 H59 L63 34 Z',
-    fill: `url(#${g('steel')})`, stroke: INK, 'stroke-width': '1.4', 'stroke-linejoin': 'round',
+  // =========================================================================
+  // 4. RIGHT-UNDER-FLANK BRUSHLESS HIGH-TORQUE SERVO DRIVE MOTOR (gloves / 电机驱动器)
+  // =========================================================================
+  const motorGroup = svgElement(doc, 'g', {'data-part': 'gloves'});
+  // Braided armored power conduit curving into pedestal
+  motorGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M136 138 Q144 156 126 162',
+    fill: 'none', stroke: '#141c26', 'stroke-width': '4.4', 'stroke-linecap': 'round',
   }));
-  svg.appendChild(svgElement(doc, 'rect', {x: '46', y: '18.5', width: '10', height: '3.8', rx: '0.9', fill: `url(#${g('gold')})`, stroke: INK, 'stroke-width': '0.9'}));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '52', cy: '28', r: '5.2', fill: '#09101a', stroke: INK, 'stroke-width': '1.1'}));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '52', cy: '28', r: '3.6', fill: `url(#${g('cyan')})`, stroke: INK, 'stroke-width': '0.8'}));
-  svg.appendChild(svgElement(doc, 'circle', {cx: '50.8', cy: '26.8', r: '1.2', fill: WHITE, opacity: '0.92'}));
+  motorGroup.appendChild(svgElement(doc, 'path', {
+    d: 'M136 138 Q144 156 126 162',
+    fill: 'none', stroke: '#5c7288', 'stroke-width': '2.0', 'stroke-dasharray': '2.4 2.4',
+  }));
+  const mg = svgElement(doc, 'g', {transform: 'translate(136 124) rotate(-24.5)'});
+  mg.appendChild(svgElement(doc, 'rect', {
+    x: '-18', y: '-11', width: '38', height: '22', rx: '3.5',
+    fill: `url(#${g('steelPlate')})`, stroke: partHighlight('gloves') ? '#38f2ff' : SEAM, 'stroke-width': partHighlight('gloves') ? '1.2' : '0.7',
+  }));
+  // Machined radial heatsink fins + glowing copper/cyan induction coils
+  for (let f = 0; f < 6; f += 1) {
+    const fx = -13 + f * 5.4;
+    mg.appendChild(svgElement(doc, 'rect', {x: String(fx), y: '-10', width: '2.4', height: '20', rx: '0.5', fill: '#0b1017'}));
+    mg.appendChild(svgElement(doc, 'rect', {x: String(fx + 2.4), y: '-7.5', width: '2.0', height: '15', rx: '0.4', fill: `url(#${g('ember')})`, opacity: '0.78'}));
+  }
+  mg.appendChild(svgElement(doc, 'rect', {x: '-14', y: '-1.5', width: '30', height: '3.0', rx: '0.8', fill: '#38f2ff', opacity: '0.88'}));
+  motorGroup.appendChild(mg);
+  svg.appendChild(motorGroup);
+
+  // =========================================================================
+  // 5. SCULPTED STEALTH-ARMOR TURRET HULL & SWEPT V-WING GUNSHIELD (armor / 装甲护盾架)
+  // =========================================================================
+  const armorGroup = svgElement(doc, 'g', {'data-part': 'armor'});
+  const ag = svgElement(doc, 'g', {transform: 'translate(110 106) rotate(-24.5)'});
+
+  // Heavy rear counterweight bustle + twin chrome recoil damper rods
+  ag.appendChild(svgElement(doc, 'path', {
+    d: 'M-64 -16 L-44 -22 L-44 22 L-64 16 L-68 10 L-68 -10 Z',
+    fill: `url(#${g('steelDeep')})`, stroke: SEAM, 'stroke-width': '0.7',
+  }));
+  ag.appendChild(svgElement(doc, 'rect', {x: '-62', y: '-11', width: '16', height: '3.2', rx: '0.8', fill: `url(#${g('chrome')})`}));
+  ag.appendChild(svgElement(doc, 'rect', {x: '-62', y: '7.8', width: '16', height: '3.2', rx: '0.8', fill: `url(#${g('chrome')})`}));
+
+  // Main faceted stealth-armor breech receiver housing
+  ag.appendChild(svgElement(doc, 'path', {
+    d: 'M-46 -26 L4 -28 L16 -20 L16 20 L4 28 L-46 26 L-50 18 L-50 -18 Z',
+    fill: `url(#${g('steelPlate')})`, stroke: partHighlight('armor') ? '#f5a60a' : SEAM, 'stroke-width': partHighlight('armor') ? '1.3' : '0.75',
+  }));
+  // Sunlit top bevel plane & dark shadowed lower plane for true 3D volume
+  ag.appendChild(svgElement(doc, 'path', {
+    d: 'M-44 -25 L3 -27 L13 -19 L-42 -16 Z',
+    fill: `url(#${g('steelBright')})`, opacity: '0.72',
+  }));
+  ag.appendChild(svgElement(doc, 'path', {
+    d: 'M-44 16 L13 19 L3 27 L-44 25 Z',
+    fill: '#080c12', opacity: '0.72',
+  }));
+  // Recessed side armored inspection plate, ejection chute & spine heat core
+  ag.appendChild(svgElement(doc, 'path', {
+    d: 'M-36 -13 L-4 -13 L2 -7 L2 7 L-4 13 L-36 13 Z',
+    fill: `url(#${g('steelDeep')})`, stroke: RIM, 'stroke-width': '0.55',
+  }));
+  ag.appendChild(svgElement(doc, 'rect', {x: '-30', y: '-3.2', width: '24', height: '6.4', rx: '1.2', fill: '#05080d'}));
+  ag.appendChild(svgElement(doc, 'rect', {x: '-28', y: '-1.6', width: '20', height: '3.2', rx: '0.6', fill: `url(#${g('ember')})`}));
+  ag.appendChild(svgElement(doc, 'rect', {x: '-24', y: '8.5', width: '14', height: '3.0', rx: '0.6', fill: '#06090e'}));
+
+  // Swept Composite V-Wing Ballistic Blast Shield framing the rotary collar
+  ag.appendChild(svgElement(doc, 'path', {
+    d: 'M-8 -35 L14 -31 L22 -18 L22 18 L14 31 L-8 35 L-14 27 L0 19 L0 -19 L-14 -27 Z',
+    fill: `url(#${g('steelBright')})`, stroke: SEAM, 'stroke-width': '0.75',
+  }));
+  ag.appendChild(svgElement(doc, 'path', {
+    d: 'M-4 -31 L12 -28 L18 -17 L18 17 L12 28 L-4 31 L4 18 L4 -18 Z',
+    fill: `url(#${g('steelPlate')})`, stroke: RIM, 'stroke-width': '0.6',
+  }));
+  // Matte coyote-amber tactical chevron trim & micro-rivets on blast shield
+  ag.appendChild(svgElement(doc, 'rect', {x: '-6', y: '-31.5', width: '11', height: '3.2', rx: '0.5', fill: `url(#${g('amber')})`}));
+  ag.appendChild(svgElement(doc, 'rect', {x: '-6', y: '28.3', width: '11', height: '3.2', rx: '0.5', fill: `url(#${g('amber')})`}));
+  for (const [rx, ry] of [[8, -24], [8, 24], [-38, -18], [-38, 18]]) {
+    ag.appendChild(svgElement(doc, 'circle', {cx: String(rx), cy: String(ry), r: '1.35', fill: '#bcd2e6'}));
+  }
+  armorGroup.appendChild(ag);
+  svg.appendChild(armorGroup);
+
+  // =========================================================================
+  // 6. MASSIVE 6-BARREL ROTARY VULCAN CANNON + 3D ELLIPTICAL MUZZLE CROWN (bracer / 旋转枪管组)
+  // =========================================================================
+  const barrelGroup = svgElement(doc, 'g', {'data-part': 'bracer'});
+  const bg = svgElement(doc, 'g', {transform: 'translate(110 106) rotate(-24.5)'});
+
+  // Subtle ambient thermal glow halo around barrel muzzle crown
+  bg.appendChild(svgElement(doc, 'ellipse', {cx: '114', cy: '0', rx: '22', ry: '26', fill: `url(#${g('muzzleGlow')})`}));
+
+  // Dark inner rotary central drive spindle
+  bg.appendChild(svgElement(doc, 'rect', {x: '14', y: '-12', width: '98', height: '24', fill: '#060a10'}));
+
+  // 6 Individually Depth-Shaded Blued-Steel Vulcan Barrels (back-to-front ordering)
+  const bSpecs = [
+    {y: -14.2, h: 4.8, grad: g('barrelDark'), spec: 0.16},
+    {y: 9.4, h: 4.8, grad: g('barrelDark'), spec: 0.16},
+    {y: -11.4, h: 5.8, grad: g('barrelMid'), spec: 0.36},
+    {y: 5.6, h: 5.8, grad: g('barrelMid'), spec: 0.32},
+    {y: -6.8, h: 6.4, grad: g('barrelHeat'), spec: 0.72},
+    {y: 0.4, h: 6.4, grad: g('barrelHeat'), spec: 0.64},
+  ];
+  for (const b of bSpecs) {
+    bg.appendChild(svgElement(doc, 'rect', {
+      x: '14', y: String(b.y - 0.5), width: '99', height: String(b.h + 1.0), rx: '1.2', fill: '#05080d',
+    }));
+    bg.appendChild(svgElement(doc, 'rect', {
+      x: '14', y: String(b.y), width: '98', height: String(b.h), rx: '1.0', fill: `url(#${b.grad})`,
+    }));
+    // Razor-sharp cylindrical specular metal ridge
+    bg.appendChild(svgElement(doc, 'rect', {
+      x: '16', y: String(b.y + b.h * 0.18), width: '94', height: String(Math.max(0.8, b.h * 0.22)), rx: '0.4',
+      fill: '#eef7ff', opacity: String(b.spec),
+    }));
+  }
+
+  // Perforated Ventilated Steel Rear Cooling Shroud wrapping rear 34px of barrels
+  bg.appendChild(svgElement(doc, 'path', {
+    d: 'M12 -20 L46 -18.5 L49 -15 L49 15 L46 18.5 L12 20 Z',
+    fill: `url(#${g('steelPlate')})`, stroke: partHighlight('bracer') ? '#f5a60a' : RIM, 'stroke-width': partHighlight('bracer') ? '1.2' : '0.65',
+  }));
+  bg.appendChild(svgElement(doc, 'path', {
+    d: 'M14 -19 L45 -17.5 L45 -11 L14 -11 Z', fill: `url(#${g('steelBright')})`, opacity: '0.55',
+  }));
+  // Machined cooling slots punched through shroud showing hot interior glow
+  for (let row = 0; row < 3; row += 1) {
+    const sy = -11.5 + row * 9.5;
+    for (let col = 0; col < 3; col += 1) {
+      const sx = 18 + col * 9.5;
+      bg.appendChild(svgElement(doc, 'rect', {
+        x: String(sx), y: String(sy), width: '6.8', height: '4.0', rx: '1.8',
+        fill: '#06090e', stroke: 'rgba(180, 206, 232, 0.22)', 'stroke-width': '0.45',
+      }));
+      if (row === 1) {
+        bg.appendChild(svgElement(doc, 'rect', {
+          x: String(sx + 1.0), y: String(sy + 1.1), width: '4.8', height: '1.8', rx: '0.8',
+          fill: `url(#${g('ember')})`, opacity: '0.62',
+        }));
+      }
+    }
+  }
+
+  // 2 Heavy Machined Octagonal Rotary Barrel Clamp Collars with Fluted Grooves
+  for (const cx of [66, 94]) {
+    bg.appendChild(svgElement(doc, 'path', {
+      d: `M${cx} -19.5 L${cx + 8.5} -18.5 L${cx + 10} -15 L${cx + 10} 15 L${cx + 8.5} 18.5 L${cx} 19.5 L${cx - 1.5} 15 L${cx - 1.5} -15 Z`,
+      fill: `url(#${g('steelBright')})`, stroke: SEAM, 'stroke-width': '0.7',
+    }));
+    bg.appendChild(svgElement(doc, 'rect', {
+      x: String(cx + 1.4), y: '-17.5', width: '5.8', height: '35', rx: '0.8',
+      fill: `url(#${g('steelPlate')})`,
+    }));
+    // Fluted cooling notches + matte tactical amber indexing band on forward clamp
+    for (const ny of [-13, -5, 3, 11]) {
+      bg.appendChild(svgElement(doc, 'rect', {
+        x: String(cx + 2.4), y: String(ny), width: '3.8', height: '2.2', rx: '0.4', fill: '#070b10',
+      }));
+    }
+    if (cx === 94) {
+      bg.appendChild(svgElement(doc, 'rect', {
+        x: String(cx + 0.5), y: '-17', width: '1.8', height: '34', fill: `url(#${g('amber')})`, opacity: '0.92',
+      }));
+    }
+  }
+
+  // TRUE 3D PERSPECTIVE ELLIPTICAL 6-BORE ROTARY MUZZLE CROWN (x = 112)
+  bg.appendChild(svgElement(doc, 'ellipse', {
+    cx: '112.5', cy: '0', rx: '6.8', ry: '17.2',
+    fill: `url(#${g('steelPlate')})`, stroke: RIM, 'stroke-width': '0.8',
+  }));
+  bg.appendChild(svgElement(doc, 'ellipse', {
+    cx: '113.0', cy: '0', rx: '5.6', ry: '15.2',
+    fill: '#111822', stroke: SEAM, 'stroke-width': '0.5',
+  }));
+  // 6 radially arranged dark rifled barrel bores + crisp metallic muzzle lips
+  for (let i = 0; i < 6; i += 1) {
+    const a = (i * Math.PI) / 3 + 0.25;
+    const bx = 113.2 + Math.cos(a) * 3.1;
+    const by = Math.sin(a) * 10.6;
+    bg.appendChild(svgElement(doc, 'ellipse', {
+      cx: bx.toFixed(1), cy: by.toFixed(1), rx: '1.9', ry: '3.1',
+      fill: '#04060a', stroke: '#9ab4cc', 'stroke-width': '0.65',
+    }));
+    bg.appendChild(svgElement(doc, 'ellipse', {
+      cx: (bx - 0.3).toFixed(1), cy: by.toFixed(1), rx: '0.8', ry: '1.4',
+      fill: '#ff9638', opacity: '0.42',
+    }));
+  }
+  // Central machined rotary drive spindle nut
+  bg.appendChild(svgElement(doc, 'ellipse', {
+    cx: '113.2', cy: '0', rx: '1.8', ry: '3.2', fill: `url(#${g('chrome')})`, stroke: SEAM, 'stroke-width': '0.5',
+  }));
+  barrelGroup.appendChild(bg);
+  svg.appendChild(barrelGroup);
+
+  // =========================================================================
+  // 7. ASYMMETRIC MILITARY MULTI-SPECTRAL FLIR / LASER OPTICS POD (helmet / 火控瞄具)
+  //    Low-profile angular armored targeting sight + translucent laser beam — ZERO cartoon eyeballs!
+  // =========================================================================
+  const optGroup = svgElement(doc, 'g', {'data-part': 'helmet'});
+  const og = svgElement(doc, 'g', {transform: 'translate(102 74) rotate(-24.5)'});
+
+  // Subtle razor-thin tactical laser targeter beam extending parallel to barrels
+  og.appendChild(svgElement(doc, 'line', {
+    x1: '24', y1: '-2', x2: '132', y2: '-2',
+    stroke: `url(#${g('laserBeam')})`, 'stroke-width': '1.25',
+  }));
+
+  // Cantilevered Picatinny mounting riser rail
+  og.appendChild(svgElement(doc, 'path', {
+    d: 'M-22 10 L14 10 L10 18 L-18 18 Z',
+    fill: `url(#${g('steelDeep')})`, stroke: SEAM, 'stroke-width': '0.6',
+  }));
+  // Angular armored FLIR / electro-optic sight housing with overhanging glare sun-hood
+  og.appendChild(svgElement(doc, 'path', {
+    d: 'M-26 -8 L16 -10 L26 -4 L22 10 L-22 11 L-28 4 Z',
+    fill: `url(#${g('steelPlate')})`, stroke: partHighlight('helmet') ? '#38f2ff' : SEAM, 'stroke-width': partHighlight('helmet') ? '1.3' : '0.75',
+  }));
+  // Top sunlit beveled lid + low-profile tactical antenna stub
+  og.appendChild(svgElement(doc, 'path', {
+    d: 'M-24 -7.5 L15 -9.4 L23 -4.5 L-22 -3 Z',
+    fill: `url(#${g('steelBright')})`, opacity: '0.74',
+  }));
+  og.appendChild(svgElement(doc, 'rect', {x: '-18', y: '-15', width: '2.2', height: '7', rx: '0.5', fill: '#8ba2b8'}));
+  og.appendChild(svgElement(doc, 'rect', {x: '-12', y: '-11.5', width: '16', height: '2.6', rx: '0.5', fill: `url(#${g('amber')})`}));
+
+  // Recessed armored front bezel holding rectangular FLIR sapphire glass + ruby laser rangefinder
+  og.appendChild(svgElement(doc, 'path', {
+    d: 'M12 -6.5 L23 -4.2 L20.5 8.2 L10.5 8.2 Z',
+    fill: '#050910', stroke: RIM, 'stroke-width': '0.55',
+  }));
+  og.appendChild(svgElement(doc, 'rect', {
+    x: '12.5', y: '-4.4', width: '7.4', height: '6.6', rx: '0.9',
+    fill: `url(#${g('flirGlass')})`, stroke: '#7af4ff', 'stroke-width': '0.45',
+  }));
+  // Diagonal optical glass glare streak
+  og.appendChild(svgElement(doc, 'line', {
+    x1: '13.6', y1: '1.0', x2: '18.2', y2: '-3.4', stroke: WHITE, 'stroke-width': '1.0', opacity: '0.82',
+  }));
+  // Secondary recessed ruby rangefinder lens
+  og.appendChild(svgElement(doc, 'rect', {
+    x: '12.5', y: '3.6', width: '7.0', height: '3.2', rx: '0.7', fill: '#ef4444', stroke: '#fca5a5', 'stroke-width': '0.35',
+  }));
+  og.appendChild(svgElement(doc, 'circle', {cx: '14.6', cy: '5.2', r: '0.8', fill: WHITE, opacity: '0.88'}));
+  optGroup.appendChild(og);
+  svg.appendChild(optGroup);
+
+  // =========================================================================
+  // 8. PRECISION TACTICAL CALLOUT RETICLE FOR CURRENTLY SELECTED PART
+  // =========================================================================
+  const calloutCoords = {
+    helmet: [108, 72, 26],
+    armor: [110, 108, 34],
+    bracer: [176, 80, 32],
+    gloves: [138, 126, 24],
+    pants: [52, 134, 28],
+    boots: [106, 186, 36],
+  };
+  if (selectedSlot && calloutCoords[selectedSlot]) {
+    const [cx, cy, r] = calloutCoords[selectedSlot];
+    const col = selectedSlot === 'helmet' || selectedSlot === 'gloves' ? '#38f2ff' : '#f5a60a';
+    svg.appendChild(svgElement(doc, 'circle', {
+      cx: String(cx), cy: String(cy), r: String(r),
+      fill: 'none', stroke: col, 'stroke-width': '0.95', 'stroke-dasharray': '5 4', opacity: '0.78',
+    }));
+  }
 
   return svg;
 }
 
-export function heroStandingSvg(doc, size = 92) {
-  return gatlingTurretSvg(doc, size);
+export function heroStandingSvg(doc, size = 140, opts = {}) {
+  return gatlingTurretSvg(doc, size, opts);
 }
 

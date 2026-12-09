@@ -4129,7 +4129,7 @@ html.is-ios-standalone .topbar {
   }
 }
 @media (max-width: 390px) {
-  .m-paperdoll { grid-template-columns: 1fr 0.95fr 1fr; gap: 4px; }
+  .m-paperdoll { grid-template-columns: 1fr 1.24fr 1fr; gap: 4px; }
   .m-doll-slot { min-height: 56px; padding: 3px 3px; }
   .m-sockets-5 { gap: 3px; }
   .m-bonus-tile { padding: 4px 2px; }
@@ -5051,16 +5051,36 @@ html.is-ios-standalone .topbar {
 }
 
 .m-paperdoll {
-  background: rgba(13, 16, 20, 0.42);
+  grid-template-columns: 1fr 1.32fr 1fr;
+  background:
+    radial-gradient(190px 160px at 50% 48%, rgba(56, 189, 248, 0.08), rgba(245, 166, 10, 0.05) 48%, transparent 74%),
+    rgba(13, 16, 20, 0.56);
   border: var(--hairline);
   border-left: none;
   border-right: none;
   border-radius: 0;
-  padding: 8px 2px;
+  padding: 10px 4px;
 }
-.m-doll-spotlight, .m-doll-pedestal {
-  opacity: 0.25;
-  background: linear-gradient(90deg, transparent, rgba(245, 166, 10, 0.35), transparent);
+.m-doll-stage {
+  padding: 0;
+  width: 100%;
+}
+.m-doll-stage .m-gatling-stage-svg {
+  width: 100%;
+  max-width: 158px;
+  height: auto;
+  filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.88)) drop-shadow(0 0 10px rgba(56, 189, 248, 0.16));
+}
+.m-doll-spotlight {
+  opacity: 0.18;
+  inset: 4px 2px 6px;
+  background: radial-gradient(circle at 50% 52%, rgba(56, 189, 248, 0.24) 0%, rgba(245, 166, 10, 0.12) 48%, transparent 72%);
+}
+.m-doll-pedestal {
+  display: none;
+}
+@media (max-width: 390px) {
+  .m-paperdoll { grid-template-columns: 1fr 1.24fr 1fr; gap: 4px; }
 }
 .m-doll-slot.is-standalone {
   position: relative;

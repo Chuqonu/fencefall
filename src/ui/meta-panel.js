@@ -306,9 +306,9 @@ const local = {
   flashTimer: null,
 };
 
-function renderGatlingShowcase(doc, size = 84) {
+function renderGatlingShowcase(doc, size = 148, opts = {}) {
   if (typeof icons.gatlingTurretSvg === 'function') {
-    return icons.gatlingTurretSvg(doc, size);
+    return icons.gatlingTurretSvg(doc, size, opts);
   }
   return catalogIcon(doc, 'hero', 58);
 }
@@ -2215,7 +2215,7 @@ function renderArmory(ctx, root) {
     h(doc, 'div', {className: 'm-doll-center'}, [
       h(doc, 'div', {className: 'm-doll-stage', 'data-testid': 'gatling-turret-stage'}, [
         h(doc, 'div', {className: 'm-doll-spotlight'}),
-        renderGatlingShowcase(doc, 88),
+        renderGatlingShowcase(doc, 148, {selectedSlot: local.selectedGearSlot}),
         h(doc, 'div', {className: 'm-doll-pedestal'}),
       ]),
       h(doc, 'span', {className: 'm-turret-code', text: tr(api, lang, 'turretDesignation')}),

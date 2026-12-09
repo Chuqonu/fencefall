@@ -21,17 +21,17 @@ import { clamp } from '../shared.js';
 import { CAMERA_3D, projectPoint, rgba, lerpColor } from './camera3d.js';
 import { getGlowSprite } from './textures.js';
 
-const HERO_W = 52;
-const HERO_H = 56;
-const GUN_PIVOT_Y = -44;
-const MUZZLE_BASE_REACH = 38;
-const MUZZLE_RECOIL_SHIFT = 3.2;
+const HERO_W = 62;
+const HERO_H = 60;
+const GUN_PIVOT_Y = -38;
+const MUZZLE_BASE_REACH = 44;
+const MUZZLE_RECOIL_SHIFT = 3.4;
 
 /**
  * Canonical vertical anchor offset relative to `CAMERA_3D.deckHeroY` (604):
- * plants the hydraulic stabilizer tripod on `sy ≈ 596..604`, elevates the rotary breech &
- * multi-barrel cluster above `parapetTopY` (546) & lower road (`fenceBaseY` = 530), and
- * leaves clean clearance above the bottom Wall HP Bar at `y = 626`.
+ * plants the wide quad-outrigger hydraulic stabilizer plinth on `sy ≈ 594..605`, elevates
+ * the armored breech & heavy 6..16-barrel rotary cluster above `parapetTopY` (546) & lower
+ * road (`fenceBaseY` = 530), and leaves clean clearance above the bottom Wall HP Bar (`y = 626`).
  */
 export const HERO_ANCHOR_Y_OFFSET = -6;
 
@@ -58,8 +58,8 @@ export function heroMuzzleOffset(aimAngle = -Math.PI / 2, recoil = 0, reloadProg
 }
 
 /**
- * Computes physically coherent Gatling turret geometry & rotational kinematics:
- * - Volley (`齐射`) scales barrel count (4..12), cluster thickness (`clusterRadius`), barrel gauge & housing width.
+ * Computes physically coherent heavy Gatling turret geometry & rotational kinematics:
+ * - Volley (`齐射`) scales barrel count (6..16), cluster thickness (`clusterRadius`), barrel gauge & armored breech width.
  * - Burst (`连射`) + Fire Rate (`攻速`: rapid fire, CDR, Overdrive) scale rotational spin speed (`targetSpinRate` rad/s).
  */
 export function computeGatlingVisualParams(opts = {}) {
@@ -93,13 +93,13 @@ export function computeGatlingVisualParams(opts = {}) {
     fireInterval = clamp(fireInterval, 0.04, 1.5);
   }
 
-  // Volley (`齐射`) -> thicker multi-barrel cluster & heavier breech/shield housing
+  // Volley (`齐射`) -> thicker multi-barrel Vulcan cluster & heavier armored breech/gunshield
   const tier = volleyCount - 1; // 0..5
-  const barrelCount = 4 + tier * 2; // 4, 6, 8, 10, 12, 14 barrels
-  const clusterRadius = Number((2.75 + tier * 1.15).toFixed(3));
-  const barrelGauge = Number((1.30 + tier * 0.16).toFixed(3));
-  const housingHalf = Number((5.6 + tier * 0.92).toFixed(3));
-  const brakeRadius = Number((clusterRadius + barrelGauge * 0.65).toFixed(3));
+  const barrelCount = 6 + tier * 2; // 6, 8, 10, 12, 14, 16 heavy barrels
+  const clusterRadius = Number((3.85 + tier * 1.18).toFixed(3));
+  const barrelGauge = Number((1.55 + tier * 0.16).toFixed(3));
+  const housingHalf = Number((8.2 + tier * 1.05).toFixed(3));
+  const brakeRadius = Number((clusterRadius + barrelGauge * 0.72).toFixed(3));
 
   // Burst (`连射`) + Attack Speed (`1 / fireInterval`) + Overdrive -> rotational spin velocity (rad/s)
   const fireRate = 1 / fireInterval;
@@ -352,7 +352,7 @@ function stampGlow(ctx, x, y, rx, ry, color, alpha = 1, composite = 'lighter') {
 
 const PART_CACHE = new Map();
 const MAX_PART_CACHE = 48;
-const PART_SCALE = 2;
+const PART_SCALE = 3;
 
 function createOffscreenPart(w, h) {
   const pw = Math.max(4, Math.ceil(w * PART_SCALE));
@@ -631,350 +631,518 @@ function drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels,
 }
 
 // =========================================================================
-// 2. INDUSTRIAL-MILITARY ROTARY GATLING HEAVY MACHINE GUN TURRET
-//    6 Mechanical Parts: Hydraulic Stabilizer, Belt Ammo Drum, Armored Gunshield,
-//    Rotary Drive Motor, Rotating Multi-Barrel Cluster, Fire-Control Optics.
-//    - Volley (齐射) physically widens barrel count, cluster radius & breech bulk.
-//    - Burst (连射) + Attack Speed (攻速) physically accelerate barrel spin RPM.
+// 2. AAA HARD-SURFACE INDUSTRIAL-MILITARY HEAVY SIEGE GATLING EMPLACEMENT
+//    Inspired by Phalanx CIWS / Titanfall / Helldivers / GAU-8 Rotary Turrets:
+//    - Wide 4-outrigger hydraulic siege plinth (low center of gravity, zero stick legs)
+//    - Heavy cast-gunmetal azimuth slew gear ring + armored trunnion mantlet
+//    - Cohesive pivoting weapon superstructure: flush-mounted 20mm belt drum &
+//      servo drive motor, swept V-wing composite blast shields, perforated heat
+//      shroud, 6..16 blued-steel rotating Vulcan barrels with incandescent heat-bluing,
+//      and asymmetric military multi-spectral FLIR/laser optics pod.
+//    - Volley (`齐射`) physically widens barrel count (6..16), cluster radius & breech bulk.
+//    - Burst (`连射`) + Fire Rate (`攻速`) + Overdrive physically accelerate barrel RPM.
 // =========================================================================
 function renderStaticGatlingPedestal(ctx, lighting, style, eliteTrim) {
-  const steelHi = lerpColor("#8aa4bc", lighting.keyLight, 0.22);
-  const steelMid = lerpColor("#364656", lighting.rimColor, 0.10);
-  const steelDark = "#121922";
-  const trimCol = eliteTrim ? "#f5c24a" : style.accent;
+  const gunmetalTop = lerpColor("#7d8e9e", lighting.keyLight, 0.16);
+  const gunmetalMid = lerpColor("#2e3946", lighting.rimColor, 0.08);
+  const gunmetalDark = "#121820";
+  const obsidian = "#080c12";
+  const armorRim = rgba(lerpColor("#c8ddf0", lighting.keyLight, 0.25), 0.44);
+  const trimAmber = eliteTrim ? "#f2b840" : "#d48a18";
+  const accentGlow = eliteTrim ? "#f5c24a" : style.accent;
 
-  // 1. Splayed 3-point Hydraulic Stabilizer Outrigger Legs (boots / 液压稳座)
-  const legs = [
-    { bx: -5.5, by: -12.5, fx: -16.8, fy: 1.4, side: -1 },
-    { bx: 5.5, by: -12.5, fx: 16.8, fy: 1.4, side: 1 },
-    { bx: 0, by: -10.0, fx: 0, fy: 4.8, side: 0 },
+  // 1. Wide 4-Corner Armored Hydraulic Outrigger Spades (boots / 液压稳座)
+  //    Back pair drawn first, front pair drawn in foreground for grounded 3D perspective.
+  const outriggers = [
+    { bx: -9.5, by: -16.0, fx: -23.5, fy: -7.5, side: -1, front: false },
+    { bx: 9.5, by: -16.0, fx: 23.5, fy: -7.5, side: 1, front: false },
+    { bx: -10.5, by: -11.5, fx: -26.5, fy: 2.2, side: -1, front: true },
+    { bx: 10.5, by: -11.5, fx: 26.5, fy: 2.2, side: 1, front: true },
   ];
 
-  for (let i = 0; i < legs.length; i += 1) {
-    const leg = legs[i];
-    // Ground contact AO pad under footplate
-    ctx.fillStyle = "rgba(2, 4, 9, 0.90)";
+  // Deep central bastion anchor pit & contact ambient occlusion
+  ctx.fillStyle = "rgba(2, 4, 9, 0.92)";
+  ctx.beginPath();
+  ctx.ellipse(0, -1.5, 29.5, 9.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  for (let i = 0; i < outriggers.length; i += 1) {
+    const leg = outriggers[i];
+    const s = leg.side;
+    const scaleF = leg.front ? 1.0 : 0.84;
+
+    // Grounded spade AO shadow
+    ctx.fillStyle = "rgba(2, 4, 8, 0.92)";
     ctx.beginPath();
-    ctx.ellipse(leg.fx, leg.fy + 0.9, leg.side === 0 ? 6.2 : 5.2, 2.1, 0, 0, Math.PI * 2);
+    ctx.ellipse(leg.fx + s * 1.0, leg.fy + 1.5, 7.6 * scaleF, 2.7 * scaleF, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Heavy bolted steel footplate
-    const padGrad = ctx.createLinearGradient(leg.fx - 4.8, leg.fy - 2.2, leg.fx + 4.8, leg.fy + 1.5);
-    padGrad.addColorStop(0, steelHi);
-    padGrad.addColorStop(0.5, steelMid);
-    padGrad.addColorStop(1, "#0b1017");
+    // Heavy bolted deck anchor spade (chamfered armored claw plate)
+    const padW = 11.4 * scaleF;
+    const padH = 4.2 * scaleF;
+    const padGrad = ctx.createLinearGradient(leg.fx - padW * 0.5, leg.fy - padH, leg.fx + padW * 0.5, leg.fy + 1.5);
+    padGrad.addColorStop(0, gunmetalTop);
+    padGrad.addColorStop(0.42, gunmetalMid);
+    padGrad.addColorStop(1, obsidian);
     ctx.fillStyle = padGrad;
-    chamferRect(ctx, leg.fx - (leg.side === 0 ? 5.2 : 4.4), leg.fy - 2.1, leg.side === 0 ? 10.4 : 8.8, 3.0, 1.0);
+    tracePoly(ctx, [
+      [leg.fx - padW * 0.48, leg.fy - padH * 0.55],
+      [leg.fx + padW * 0.48, leg.fy - padH * 0.55],
+      [leg.fx + padW * 0.58, leg.fy + padH * 0.25],
+      [leg.fx + padW * 0.36, leg.fy + padH * 0.55],
+      [leg.fx - padW * 0.36, leg.fy + padH * 0.55],
+      [leg.fx - padW * 0.58, leg.fy + padH * 0.25],
+    ]);
     ctx.fill();
-    ctx.strokeStyle = rgba(lighting.rimColor, 0.35);
-    ctx.lineWidth = 0.6;
+    ctx.strokeStyle = rgba("#9bb4cc", leg.front ? 0.34 : 0.22);
+    ctx.lineWidth = 0.55;
     ctx.stroke();
 
-    // Anchor bolts
+    // Recessed matte amber safety cleat + machined anchor bolts on spade
+    ctx.fillStyle = trimAmber;
+    ctx.fillRect(leg.fx - padW * 0.28, leg.fy - padH * 0.15, padW * 0.56, 1.15 * scaleF);
     ctx.fillStyle = "#b8cde0";
-    ctx.fillRect(leg.fx - 3.2, leg.fy - 1.1, 1.1, 1.1);
-    ctx.fillRect(leg.fx + 2.1, leg.fy - 1.1, 1.1, 1.1);
+    ctx.fillRect(leg.fx - padW * 0.38, leg.fy - padH * 0.4, 1.1, 1.1);
+    ctx.fillRect(leg.fx + padW * 0.28, leg.fy - padH * 0.4, 1.1, 1.1);
 
-    // Armored hydraulic strut arm connecting footplate to central swivel pedestal
-    const strutGrad = ctx.createLinearGradient(leg.bx, leg.by, leg.fx, leg.fy);
-    strutGrad.addColorStop(0, steelHi);
-    strutGrad.addColorStop(0.45, steelMid);
-    strutGrad.addColorStop(1, steelDark);
-    ctx.fillStyle = strutGrad;
-    if (leg.side === 0) {
-      tracePoly(ctx, [
-        [-4.2, leg.by],
-        [4.2, leg.by],
-        [3.4, leg.fy - 1.4],
-        [-3.4, leg.fy - 1.4],
-      ]);
-      ctx.fill();
-      // Chrome hydraulic recoil piston rod
-      ctx.fillStyle = "#c8d9e8";
-      ctx.fillRect(-1.05, leg.by + 1.2, 2.1, leg.fy - leg.by - 3.2);
-      ctx.fillStyle = "#1d2633";
-      ctx.fillRect(-2.1, leg.by + 1.4, 4.2, 5.4);
-      ctx.fillStyle = trimCol;
-      ctx.fillRect(-1.5, leg.by + 3.2, 3.0, 1.0);
-    } else {
-      const s = leg.side;
-      tracePoly(ctx, [
-        [leg.bx - s * 1.4, leg.by - 2.0],
-        [leg.bx + s * 2.6, leg.by + 1.0],
-        [leg.fx + s * 2.4, leg.fy - 1.6],
-        [leg.fx - s * 2.4, leg.fy - 1.6],
-      ]);
-      ctx.fill();
-      // Parallel chrome hydraulic damper piston
-      ctx.strokeStyle = "#b8d0e4";
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(leg.bx + s * 1.2, leg.by - 0.8);
-      ctx.lineTo(leg.fx - s * 1.0, leg.fy - 2.2);
-      ctx.stroke();
-      // Amber hazard stripe badge
-      ctx.fillStyle = "#f5a60a";
-      ctx.fillRect((leg.bx + leg.fx) * 0.5 - 1.4, (leg.by + leg.fy) * 0.5 - 1.0, 2.8, 1.3);
+    // Wide armored A-frame outrigger box-beam strut
+    const beamGrad = ctx.createLinearGradient(leg.bx, leg.by - 4, leg.fx, leg.fy + 2);
+    beamGrad.addColorStop(0, leg.front ? gunmetalTop : "#4b5a6a");
+    beamGrad.addColorStop(0.48, gunmetalMid);
+    beamGrad.addColorStop(1, gunmetalDark);
+    ctx.fillStyle = beamGrad;
+    tracePoly(ctx, [
+      [leg.bx, leg.by - 3.6 * scaleF],
+      [leg.bx + s * 3.8 * scaleF, leg.by + 1.8 * scaleF],
+      [leg.fx + s * 2.8 * scaleF, leg.fy - 1.2 * scaleF],
+      [leg.fx - s * 3.2 * scaleF, leg.fy - 1.8 * scaleF],
+    ]);
+    ctx.fill();
+
+    // Crisp sunlit top bevel along armored box-beam
+    ctx.strokeStyle = armorRim;
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(leg.bx, leg.by - 3.5 * scaleF);
+    ctx.lineTo(leg.fx - s * 3.0 * scaleF, leg.fy - 1.9 * scaleF);
+    ctx.stroke();
+
+    // Exposed twin machined chrome hydraulic recoil piston cylinder
+    const px0 = leg.bx + s * 1.4 * scaleF;
+    const py0 = leg.by - 0.8 * scaleF;
+    const px1 = leg.fx - s * 1.0 * scaleF;
+    const py1 = leg.fy - 2.3 * scaleF;
+    const mx = px0 + (px1 - px0) * 0.48;
+    const my = py0 + (py1 - py0) * 0.48;
+    ctx.strokeStyle = "#18202a";
+    ctx.lineWidth = 2.8 * scaleF;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(px0, py0);
+    ctx.lineTo(mx, my);
+    ctx.stroke();
+    ctx.strokeStyle = "#cbdce9";
+    ctx.lineWidth = 1.45 * scaleF;
+    ctx.beginPath();
+    ctx.moveTo(mx, my);
+    ctx.lineTo(px1, py1);
+    ctx.stroke();
+  }
+
+  // Front armored center bumper footplate anchoring the forward bastion edge
+  const frontPadGrad = ctx.createLinearGradient(-9, 1.5, 9, 6.2);
+  frontPadGrad.addColorStop(0, gunmetalTop);
+  frontPadGrad.addColorStop(0.5, gunmetalMid);
+  frontPadGrad.addColorStop(1, obsidian);
+  ctx.fillStyle = frontPadGrad;
+  chamferRect(ctx, -8.5, 0.8, 17.0, 4.4, 1.4);
+  ctx.fill();
+  ctx.fillStyle = trimAmber;
+  ctx.fillRect(-5.4, 2.3, 3.0, 1.2);
+  ctx.fillRect(2.4, 2.3, 3.0, 1.2);
+
+  // 2. Heavy Cast-Steel Octagonal Azimuth Slew Ring & Armored Turret Skirt (y = -18 .. -4)
+  const skirtGrad = ctx.createLinearGradient(-20, -18, 20, -4);
+  skirtGrad.addColorStop(0, "#141b24");
+  skirtGrad.addColorStop(0.28, gunmetalTop);
+  skirtGrad.addColorStop(0.56, gunmetalMid);
+  skirtGrad.addColorStop(0.84, "#161e28");
+  skirtGrad.addColorStop(1, obsidian);
+  ctx.fillStyle = skirtGrad;
+  ctx.beginPath();
+  ctx.ellipse(0, -8.8, 19.2, 7.6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = armorRim;
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+
+  // Machined outer azimuth ring gear teeth + dark mechanical groove
+  ctx.fillStyle = "#090d13";
+  ctx.beginPath();
+  ctx.ellipse(0, -11.4, 16.4, 5.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#5a6d80";
+  for (let i = 0; i < 14; i += 1) {
+    const a = (i / 14) * Math.PI * 2;
+    const gx = Math.cos(a) * 16.0;
+    const gy = -11.2 + Math.sin(a) * 5.4;
+    if (Math.sin(a) > -0.2) {
+      ctx.fillRect(gx - 0.95, gy - 0.8, 1.9, 1.8);
     }
   }
 
-  // 2. Heavy Azimuth Turret Ring & Gear-Toothed Swivel Pedestal Column
-  const ringGrad = ctx.createLinearGradient(-12, -16, 12, -10);
-  ringGrad.addColorStop(0, "#19222d");
-  ringGrad.addColorStop(0.32, steelHi);
-  ringGrad.addColorStop(0.68, steelMid);
-  ringGrad.addColorStop(1, "#0b1018");
-  ctx.fillStyle = ringGrad;
+  // Upper beveled turntable deck collar
+  const collarGrad = ctx.createLinearGradient(-15, -17, 15, -10);
+  collarGrad.addColorStop(0, gunmetalTop);
+  collarGrad.addColorStop(0.5, gunmetalMid);
+  collarGrad.addColorStop(1, gunmetalDark);
+  ctx.fillStyle = collarGrad;
   ctx.beginPath();
-  ctx.ellipse(0, -11.5, 11.4, 4.4, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, -13.4, 14.8, 5.0, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = rgba(lighting.keyLight, 0.42);
+  ctx.strokeStyle = rgba(lighting.rimColor, 0.34);
+  ctx.lineWidth = 0.65;
+  ctx.stroke();
+
+  // 3. Muscular Squat Armored Turret Hull & Twin Trunnion Elevation Cradle (y = -13 .. -41)
+  //    Wide faceted armored pedestal bulk — ZERO skinny pole!
+  const hullGrad = ctx.createLinearGradient(-15, -36, 15, -12);
+  hullGrad.addColorStop(0, "#19222d");
+  hullGrad.addColorStop(0.26, gunmetalTop);
+  hullGrad.addColorStop(0.54, gunmetalMid);
+  hullGrad.addColorStop(0.82, "#19222d");
+  hullGrad.addColorStop(1, obsidian);
+  ctx.fillStyle = hullGrad;
+  tracePoly(ctx, [
+    [-14.6, -13.2],
+    [14.6, -13.2],
+    [12.4, -27.5],
+    [15.2, -37.2],
+    [9.4, -39.6],
+    [7.4, -31.0],
+    [-7.4, -31.0],
+    [-9.4, -39.6],
+    [-15.2, -37.2],
+    [-12.4, -27.5],
+  ]);
+  ctx.fill();
+  ctx.strokeStyle = armorRim;
   ctx.lineWidth = 0.75;
   ctx.stroke();
 
-  // Gear teeth around swivel turret ring
-  ctx.fillStyle = "#0a0f16";
-  for (let t = -9; t <= 9; t += 3) {
-    ctx.fillRect(t - 0.8, -11.8, 1.6, 2.3);
-  }
-
-  // Central Armored Elevation Column rising from ring (y=-13) to swivel cradle (y=-37)
-  const colGrad = ctx.createLinearGradient(-7.8, -36, 7.8, -12);
-  colGrad.addColorStop(0, steelHi);
-  colGrad.addColorStop(0.36, steelMid);
-  colGrad.addColorStop(0.76, "#1a2430");
-  colGrad.addColorStop(1, "#0b1017");
-  ctx.fillStyle = colGrad;
+  // Dark inner trunnion cavity shadow between the dual armored cradle forks
+  ctx.fillStyle = "#080c12";
   tracePoly(ctx, [
-    [-7.4, -12.5],
-    [7.4, -12.5],
-    [5.8, -34.5],
-    [-5.8, -34.5],
+    [-8.4, -30.6],
+    [8.4, -30.6],
+    [10.2, -38.8],
+    [-10.2, -38.8],
   ]);
   ctx.fill();
-  ctx.strokeStyle = rgba(lighting.rimColor, 0.34);
-  ctx.lineWidth = 0.7;
+
+  // Sloped armored front glacis chest plate with recessed cooling louvers
+  const glacisGrad = ctx.createLinearGradient(-9.5, -29, 9.5, -14);
+  glacisGrad.addColorStop(0, gunmetalTop);
+  glacisGrad.addColorStop(0.45, "#283340");
+  glacisGrad.addColorStop(1, "#0f151d");
+  ctx.fillStyle = glacisGrad;
+  tracePoly(ctx, [
+    [-9.2, -14.8],
+    [9.2, -14.8],
+    [7.6, -28.4],
+    [-7.6, -28.4],
+  ]);
+  ctx.fill();
+  ctx.strokeStyle = rgba("#b4cce2", 0.35);
+  ctx.lineWidth = 0.6;
   ctx.stroke();
 
-  // Structural vertical ribs + twin elevation hydraulic rams
-  ctx.fillStyle = "#0d131b";
-  ctx.fillRect(-3.6, -32.0, 1.6, 18.0);
-  ctx.fillRect(2.0, -32.0, 1.6, 18.0);
-  ctx.fillStyle = "#a2bcd4";
-  ctx.fillRect(-6.8, -31.5, 1.4, 15.5);
-  ctx.fillRect(5.4, -31.5, 1.4, 15.5);
-
-  // Turret armored yoke cradle arms embracing the Gatling breech
-  const yokeGrad = ctx.createLinearGradient(-11, -44, 11, -33);
-  yokeGrad.addColorStop(0, steelHi);
-  yokeGrad.addColorStop(0.5, steelMid);
-  yokeGrad.addColorStop(1, steelDark);
-  ctx.fillStyle = yokeGrad;
-  tracePoly(ctx, [
-    [-9.6, -33.0],
-    [9.6, -33.0],
-    [11.0, -42.5],
-    [7.6, -42.5],
-    [6.6, -36.0],
-    [-6.6, -36.0],
-    [-7.6, -42.5],
-    [-11.0, -42.5],
-  ]);
+  // Recessed armored radiator louvers with warm internal turbine glow
+  ctx.fillStyle = "#080c11";
+  rRect(ctx, -5.8, -26.4, 11.6, 8.2, 1.0);
   ctx.fill();
+  for (let row = 0; row < 3; row += 1) {
+    const ry = -25.1 + row * 2.4;
+    ctx.fillStyle = row === 1 ? rgba(accentGlow, 0.55) : "#222d3a";
+    ctx.fillRect(-4.8, ry, 9.6, 1.15);
+  }
 
-  // Center hazard chevron plate on pedestal chest
-  ctx.fillStyle = "#141c26";
-  rRect(ctx, -4.4, -27.5, 8.8, 9.2, 1.2);
-  ctx.fill();
-  ctx.fillStyle = trimCol;
-  ctx.fillRect(-3.2, -25.8, 6.4, 1.5);
-  ctx.fillStyle = "#f5a60a";
-  ctx.fillRect(-3.2, -23.0, 2.2, 1.2);
-  ctx.fillRect(0.2, -23.0, 3.0, 1.2);
+  // Twin heavy vertical hydraulic elevation actuators flanking the glacis
+  for (const side of [-1, 1]) {
+    const hx = side * 10.6;
+    ctx.fillStyle = "#141b24";
+    rRect(ctx, hx - 1.9, -29.5, 3.8, 12.8, 0.9);
+    ctx.fill();
+    ctx.fillStyle = "#bfd4e8";
+    ctx.fillRect(hx - 0.75, -34.2, 1.5, 7.2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(hx - 0.35, -33.8, 0.55, 6.2);
+    // Trunnion pivot axle cap
+    ctx.fillStyle = gunmetalTop;
+    ctx.beginPath();
+    ctx.arc(side * 11.8, -36.6, 2.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#0c121a";
+    ctx.beginPath();
+    ctx.arc(side * 11.8, -36.6, 1.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle industrial amber warning chevrons & bolted rivets along lower skirt
+  ctx.fillStyle = trimAmber;
+  ctx.fillRect(-6.2, -16.8, 3.6, 1.25);
+  ctx.fillRect(2.6, -16.8, 3.6, 1.25);
+  ctx.fillStyle = "#9fb6cc";
+  for (const [rx, ry] of [[-7.4, -27.2], [6.4, -27.2], [-8.0, -16.0], [7.0, -16.0]]) {
+    ctx.fillRect(rx, ry, 1.0, 1.0);
+  }
 }
 
 function drawGatlingPedestalBase(ctx, lighting, style, eliteTrim) {
-  const key = `gatling_ped|${lighting.keyLight}|${lighting.rimColor}|${style.accent}|${eliteTrim ? 1 : 0}`;
-  drawCachedPart(ctx, key, 48, 56, 24, 46, (octx) => {
+  const key = `gatling_siege_ped_v2|${lighting.keyLight}|${lighting.rimColor}|${style.accent}|${eliteTrim ? 1 : 0}`;
+  drawCachedPart(ctx, key, 68, 56, 34, 44, (octx) => {
     renderStaticGatlingPedestal(octx, lighting, style, eliteTrim);
   });
 }
 
-function drawGatlingAmmoFeed(ctx, gun, style, lighting, barrelAngle, reduced, overdriveActive) {
+function drawGatlingRotaryAssembly(ctx, weapon, gatling, element, style, lighting, time, reduced, weaponOpts) {
+  const { hasFire, hasFrost, hasArc, eliteTrim, reloading, overdriveActive, barrelAngle, spinSpeed, gun } = weaponOpts;
+  const { muzzleX, muzzleY, weaponAngle, recoil } = weapon;
+  const { barrelCount, clusterRadius, barrelGauge, housingHalf, brakeRadius } = gatling;
+
+  const steelSpec = lerpColor("#b4c8dc", lighting.keyLight, 0.20);
+  const steelTop = lerpColor("#8599ad", lighting.keyLight, 0.16);
+  const steelMid = lerpColor("#364352", lighting.rimColor, 0.08);
+  const steelDark = "#121821";
+  const obsidian = "#070b10";
+  const trimAmber = eliteTrim ? "#f2b840" : "#d48a18";
+  const spinNorm = clamp((spinSpeed - 5) / 34, 0, 1);
+  const heatGlow = clamp(spinNorm * 0.72 + recoil * 0.58 + (overdriveActive ? 0.50 : 0), 0, 1);
+
   const hasGun = Boolean(gun && typeof gun === "object");
   const maxMag = hasGun && Number.isFinite(gun.maxMag) && gun.maxMag > 0 ? gun.maxMag : 30;
   const mag = hasGun && Number.isFinite(gun.mag) ? clamp(gun.mag, 0, maxMag) : maxMag;
   const magRatio = clamp(mag / maxMag, 0, 1);
 
-  // Left-flank Heavy Belt Ammo Drum (pants / 弹链供弹箱) bolted to pedestal
-  const dx = -14.2;
-  const dy = -26.5;
-  ctx.save();
-
-  // Articulated brass cartridge feed belt curving from drum into rotary breech
-  const beltPhase = reduced ? 0 : ((barrelAngle * 1.4) % 1);
-  ctx.strokeStyle = "#18202c";
-  ctx.lineWidth = 4.2;
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.moveTo(dx + 3.8, dy - 3.5);
-  ctx.quadraticCurveTo(-11.5, -39.5, -4.5, GUN_PIVOT_Y + 2.0);
-  ctx.stroke();
-
-  // Advancing golden brass / elemental cartridge links along the belt
-  const linkCol = overdriveActive ? "#58f6ff" : style.shell;
-  for (let i = 0; i < 6; i += 1) {
-    const t = clamp((i + beltPhase) / 6, 0.04, 0.96);
-    const inv = 1 - t;
-    const lx = inv * inv * (dx + 3.8) + 2 * inv * t * (-11.5) + t * t * (-4.5);
-    const ly = inv * inv * (dy - 3.5) + 2 * inv * t * (-39.5) + t * t * (GUN_PIVOT_Y + 2.0);
-    ctx.fillStyle = linkCol;
-    ctx.fillRect(lx - 1.5, ly - 0.9, 3.0, 1.5);
-    ctx.fillStyle = "#fff6d6";
-    ctx.fillRect(lx - 0.8, ly - 0.7, 1.2, 0.6);
-  }
-
-  // Heavy cylindrical ammo drum canister
-  const drumGrad = ctx.createLinearGradient(dx - 5.2, dy - 6.0, dx + 5.2, dy + 6.5);
-  drumGrad.addColorStop(0, lerpColor("#6d8296", lighting.keyLight, 0.16));
-  drumGrad.addColorStop(0.45, "#2b3744");
-  drumGrad.addColorStop(1, "#0d121a");
-  ctx.fillStyle = drumGrad;
-  chamferRect(ctx, dx - 5.2, dy - 6.2, 10.4, 12.6, 2.0);
-  ctx.fill();
-  ctx.strokeStyle = rgba(lighting.rimColor, 0.42);
-  ctx.lineWidth = 0.7;
-  ctx.stroke();
-
-  // Stamped reinforcing drum ribs + hazard amber stencil
-  ctx.fillStyle = "#101720";
-  ctx.fillRect(dx - 4.2, dy - 2.6, 8.4, 1.3);
-  ctx.fillRect(dx - 4.2, dy + 1.8, 8.4, 1.3);
-  ctx.fillStyle = "#f5a60a";
-  ctx.fillRect(dx - 3.6, dy - 4.8, 3.8, 1.2);
-
-  // Live ammo gauge LED bar on drum flank
-  const ledCol = magRatio <= 0.25 ? "#ff4242" : (overdriveActive ? "#4cf6ff" : style.accent);
-  ctx.fillStyle = "#080d14";
-  ctx.fillRect(dx + 1.4, dy - 4.6, 2.2, 9.2);
-  const fillH = Math.max(1.2, 8.4 * magRatio);
-  ctx.fillStyle = ledCol;
-  ctx.fillRect(dx + 1.7, dy + 4.2 - fillH, 1.6, fillH);
-
-  ctx.restore();
-}
-
-function drawGatlingRotaryAssembly(ctx, weapon, gatling, element, style, lighting, time, reduced, weaponOpts) {
-  const { hasFire, hasFrost, hasArc, eliteTrim, reloading, overdriveActive, barrelAngle, spinSpeed } = weaponOpts;
-  const { muzzleX, muzzleY, weaponAngle, recoil } = weapon;
-  const { barrelCount, clusterRadius, barrelGauge, housingHalf, brakeRadius } = gatling;
-
-  const steelTop = lerpColor("#9db4c8", lighting.keyLight, 0.22);
-  const steelMid = lerpColor("#425466", lighting.rimColor, 0.08);
-  const steelDark = "#121a24";
-  const spinNorm = clamp((spinSpeed - 5) / 34, 0, 1);
-  const heatGlow = clamp(spinNorm * 0.65 + recoil * 0.55 + (overdriveActive ? 0.45 : 0), 0, 1);
-
   ctx.save();
   ctx.translate(muzzleX, muzzleY);
   ctx.rotate(weaponAngle);
 
-  // Coordinate frame: x = 0 is EXACT muzzle tip; breech sits around x = -38..-23; barrels span x = -23..-2.2!
-  const breechBack = -41.5;
-  const breechFront = -22.5;
+  // Local frame: x = 0 is EXACT muzzle tip; pivot sits around x = -44;
+  // Rear recoil bustle: -54..-46 | Armored receiver: -47..-28 | Perforated heat shroud: -28..-18 | Barrels: -28..-2.6
+  const breechBack = -47.5;
+  const breechFront = -27.5;
   const barrelStart = breechFront;
-  const barrelEnd = -2.4;
+  const barrelEnd = -2.6;
   const barrelLen = barrelEnd - barrelStart;
 
-  // 1. Brushless Rotary Electric Drive Motor (gloves / 电机驱动器) mounted on right flank of breech
-  const motorY = housingHalf + 1.8;
-  const motorGrad = ctx.createLinearGradient(0, motorY - 2.6, 0, motorY + 3.6);
-  motorGrad.addColorStop(0, "#7c94aa");
-  motorGrad.addColorStop(0.45, "#283544");
-  motorGrad.addColorStop(1, "#0c121a");
+  // =========================================================================
+  // 1. INTEGRATED LEFT-FLANK 20MM BELT AMMO DRUM & ARTICULATED BRASS CHUTE (pants / 弹链供弹箱)
+  //    Bolted flush to turret cheek so it sweeps cleanly WITH the cannon!
+  // =========================================================================
+  const drumY = -(housingHalf + 5.8);
+  const beltPhase = reduced ? 0 : ((barrelAngle * 1.45) % 1);
+
+  // Armored articulated feed chute curving from drum into receiver breech
+  ctx.strokeStyle = "#141b24";
+  ctx.lineWidth = 4.6;
+  ctx.lineCap = "butt";
+  ctx.beginPath();
+  ctx.moveTo(-36.5, drumY + 2.8);
+  ctx.quadraticCurveTo(-34.0, -housingHalf - 1.2, -33.5, -housingHalf + 1.5);
+  ctx.stroke();
+
+  // Advancing gleaming 20mm brass / elemental cartridges along feed chute
+  const linkCol = overdriveActive ? "#58f6ff" : style.shell;
+  for (let i = 0; i < 4; i += 1) {
+    const t = clamp((i + beltPhase) / 4, 0.08, 0.92);
+    const lx = -36.2 + t * 2.6;
+    const ly = (drumY + 2.6) + t * (-housingHalf + 1.0 - (drumY + 2.6));
+    ctx.fillStyle = linkCol;
+    ctx.fillRect(lx - 2.1, ly - 0.75, 4.2, 1.35);
+    ctx.fillStyle = "#fff5d2";
+    ctx.fillRect(lx - 1.2, ly - 0.55, 2.0, 0.55);
+  }
+
+  // Faceted heavy armored 20mm cylindrical ammo canister bolted to left flank
+  const drumGrad = ctx.createLinearGradient(-46, drumY - 5, -31, drumY + 5);
+  drumGrad.addColorStop(0, steelTop);
+  drumGrad.addColorStop(0.42, "#283340");
+  drumGrad.addColorStop(1, obsidian);
+  ctx.fillStyle = drumGrad;
+  chamferRect(ctx, -46.8, drumY - 4.4, 15.6, 8.8, 2.2);
+  ctx.fill();
+  ctx.strokeStyle = rgba("#a4bed6", 0.36);
+  ctx.lineWidth = 0.65;
+  ctx.stroke();
+
+  // Reinforcing drum ribs, hazard micro-bar & live LED ammo level strip
+  ctx.fillStyle = "#0b1017";
+  ctx.fillRect(-42.5, drumY - 4.0, 1.3, 8.0);
+  ctx.fillRect(-37.0, drumY - 4.0, 1.3, 8.0);
+  ctx.fillStyle = trimAmber;
+  ctx.fillRect(-45.4, drumY - 3.0, 1.8, 2.6);
+  const ledCol = magRatio <= 0.25 ? "#ff4242" : (overdriveActive ? "#4cf6ff" : style.accent);
+  ctx.fillStyle = "#06090e";
+  ctx.fillRect(-45.2, drumY + 1.2, 12.2, 1.8);
+  ctx.fillStyle = ledCol;
+  ctx.fillRect(-44.8, drumY + 1.5, Math.max(1.2, 11.4 * magRatio), 1.2);
+
+  // =========================================================================
+  // 2. INTEGRATED RIGHT-FLANK BRUSHLESS ROTARY SERVO DRIVE MOTOR (gloves / 电机驱动器)
+  // =========================================================================
+  const motorY = housingHalf + 4.4;
+  const motorGrad = ctx.createLinearGradient(-45, motorY - 3.6, -29, motorY + 3.8);
+  motorGrad.addColorStop(0, steelTop);
+  motorGrad.addColorStop(0.45, "#25303d");
+  motorGrad.addColorStop(1, obsidian);
   ctx.fillStyle = motorGrad;
-  rRect(ctx, -36.5, motorY - 2.2, 13.5, 5.2, 1.6);
+  chamferRect(ctx, -45.5, motorY - 3.4, 16.5, 6.8, 1.8);
   ctx.fill();
-  ctx.strokeStyle = rgba(overdriveActive ? "#4cf6ff" : style.coil, 0.45 + spinNorm * 0.45);
-  ctx.lineWidth = 0.7;
+  ctx.strokeStyle = rgba(overdriveActive ? "#4cf6ff" : style.coil, 0.44 + spinNorm * 0.48);
+  ctx.lineWidth = 0.65;
   ctx.stroke();
 
-  // Cooling fins + spinning copper/elemental stator coils glowing brighter at higher RPM!
-  const coilCol = overdriveActive ? "#58f6ff" : (spinNorm > 0.45 ? style.flash : "#d98b34");
-  for (let f = 0; f < 5; f += 1) {
-    const fx = -34.8 + f * 2.25;
-    ctx.fillStyle = "#101720";
-    ctx.fillRect(fx, motorY - 1.9, 1.0, 4.6);
-    ctx.fillStyle = rgba(coilCol, 0.42 + spinNorm * 0.54);
-    ctx.fillRect(fx + 1.0, motorY - 1.2, 0.9, 3.2);
+  // Anodized dark radiator fins + incandescent copper/elemental stator core
+  const coilCol = overdriveActive ? "#58f6ff" : (spinNorm > 0.40 ? style.flash : "#d4852c");
+  for (let f = 0; f < 6; f += 1) {
+    const fx = -43.8 + f * 2.35;
+    ctx.fillStyle = "#0b1017";
+    ctx.fillRect(fx, motorY - 3.0, 1.15, 6.0);
+    ctx.fillStyle = rgba(coilCol, 0.44 + spinNorm * 0.54);
+    ctx.fillRect(fx + 1.15, motorY - 1.8, 0.95, 3.6);
   }
-  if (spinNorm > 0.25 || overdriveActive) {
-    stampGlow(ctx, -29.8, motorY + 0.4, 8.5, 4.0, overdriveActive ? "#48f6ff" : style.flash, 0.26 * (spinNorm + (overdriveActive ? 0.35 : 0)), "lighter");
+  if (spinNorm > 0.22 || overdriveActive) {
+    stampGlow(ctx, -37.2, motorY, 10.5, 4.8, overdriveActive ? "#48f6ff" : style.flash, 0.28 * (spinNorm + (overdriveActive ? 0.35 : 0)), "lighter");
   }
 
-  // 2. Heavy Armored Rotary Breech Receiver Block (scales cleanly with volley housingHalf!)
-  const breechGrad = ctx.createLinearGradient(0, -housingHalf, 0, housingHalf);
-  breechGrad.addColorStop(0, steelTop);
-  breechGrad.addColorStop(0.28, steelMid);
-  breechGrad.addColorStop(0.75, "#1b2532");
-  breechGrad.addColorStop(1, "#0b1018");
-  ctx.fillStyle = breechGrad;
-  chamferRect(ctx, breechBack, -housingHalf, breechFront - breechBack + 1.0, housingHalf * 2, 2.6);
-  ctx.fill();
-  ctx.strokeStyle = rgba(lighting.keyLight, 0.36);
-  ctx.lineWidth = 0.75;
-  ctx.stroke();
-
-  // Rear heavy counterweight / hydraulic recoil buffer block
-  ctx.fillStyle = "#131b26";
-  rRect(ctx, breechBack - 2.6, -housingHalf * 0.68, 3.4, housingHalf * 1.36, 1.1);
-  ctx.fill();
-  ctx.fillStyle = eliteTrim ? "#f5c24a" : "#4b5e72";
-  ctx.fillRect(breechBack + 2.2, -housingHalf + 1.2, 1.4, housingHalf * 2 - 2.4);
-
-  // Receiver ejection chute + live capacitor energy cell strip
-  ctx.fillStyle = "#080c12";
-  rRect(ctx, -31.8, -housingHalf + 1.5, 6.2, 2.4, 0.6);
-  ctx.fill();
-  ctx.fillStyle = reloading
-    ? rgba("#5ceeff", reduced ? 0.8 : 0.45 + 0.55 * Math.sin(time * 12))
-    : rgba(overdriveActive ? "#58f6ff" : style.flash, 0.72 + recoil * 0.28);
-  ctx.fillRect(-35.2, -1.25, 9.6, 2.5);
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(-34.2, -0.5, 7.6, 1.0);
-
-  // 3. Armored Ballistic Gunshield (armor / 装甲护盾架) — sloped V-wings framing the breech front
-  const shieldHalf = housingHalf + 3.8;
-  const shieldGrad = ctx.createLinearGradient(-25, -shieldHalf, -18, shieldHalf);
-  shieldGrad.addColorStop(0, lerpColor("#98b0c4", lighting.keyLight, 0.24));
-  shieldGrad.addColorStop(0.45, "#324354");
-  shieldGrad.addColorStop(1, "#0e151f");
-  ctx.fillStyle = shieldGrad;
+  // =========================================================================
+  // 3. HEAVY REAR ARMORED COUNTERWEIGHT BUSTLE & TWIN RECOIL DAMPER PISTONS
+  // =========================================================================
+  const recoilShift = recoil * 2.4;
+  const bustleGrad = ctx.createLinearGradient(-56, -housingHalf * 0.72, -46, housingHalf * 0.72);
+  bustleGrad.addColorStop(0, steelMid);
+  bustleGrad.addColorStop(0.5, "#1b2430");
+  bustleGrad.addColorStop(1, obsidian);
+  ctx.fillStyle = bustleGrad;
   tracePoly(ctx, [
-    [-25.8, -shieldHalf],
-    [-20.6, -shieldHalf + 1.8],
-    [-19.2, -clusterRadius - 1.2],
-    [-19.2, clusterRadius + 1.2],
-    [-20.6, shieldHalf - 1.8],
-    [-25.8, shieldHalf],
-    [-27.8, shieldHalf - 2.4],
-    [-27.8, -shieldHalf + 2.4],
+    [breechBack - 7.0 + recoilShift * 0.45, -housingHalf * 0.56],
+    [breechBack + 0.6, -housingHalf * 0.78],
+    [breechBack + 0.6, housingHalf * 0.78],
+    [breechBack - 7.0 + recoilShift * 0.45, housingHalf * 0.56],
   ]);
   ctx.fill();
-  ctx.strokeStyle = rgba(overdriveActive ? "#58f8ff" : lighting.rimColor, 0.55);
-  ctx.lineWidth = 0.85;
+  ctx.strokeStyle = rgba("#9bb4cc", 0.32);
+  ctx.lineWidth = 0.6;
   ctx.stroke();
 
-  // Ballistic shield hazard stripes & structural rivets
-  ctx.fillStyle = eliteTrim ? "#f5c24a" : "#f5a60a";
-  ctx.fillRect(-25.4, -shieldHalf + 1.6, 2.8, 1.5);
-  ctx.fillRect(-25.4, shieldHalf - 3.1, 2.8, 1.5);
-  ctx.fillStyle = "#b8cee2";
-  ctx.fillRect(-22.2, -shieldHalf + 2.8, 1.0, 1.0);
-  ctx.fillRect(-22.2, shieldHalf - 3.8, 1.0, 1.0);
+  // Dual machined chrome recoil buffer rods visibly compressing during fire
+  ctx.fillStyle = "#c8ddf0";
+  ctx.fillRect(breechBack - 5.2 + recoilShift * 0.5, -housingHalf * 0.42, 5.4 - recoilShift * 0.4, 1.3);
+  ctx.fillRect(breechBack - 5.2 + recoilShift * 0.5, housingHalf * 0.42 - 1.3, 5.4 - recoilShift * 0.4, 1.3);
 
-  // 4. TRUE 3D-PROJECTED ROTATING MULTI-BARREL GATLING CLUSTER (bracer / 旋转枪管组)
-  //    Each +Volley adds barrels & widens clusterRadius; Burst + Attack Speed spin barrelAngle faster!
+  // =========================================================================
+  // 4. SCULPTED FACETED STEALTH-ARMOR BREECH RECEIVER COWLING
+  // =========================================================================
+  const breechGrad = ctx.createLinearGradient(0, -housingHalf, 0, housingHalf);
+  breechGrad.addColorStop(0, steelSpec);
+  breechGrad.addColorStop(0.22, steelTop);
+  breechGrad.addColorStop(0.52, steelMid);
+  breechGrad.addColorStop(0.84, "#17202b");
+  breechGrad.addColorStop(1, obsidian);
+  ctx.fillStyle = breechGrad;
+  tracePoly(ctx, [
+    [breechBack + 2.4, -housingHalf],
+    [breechFront - 1.5, -housingHalf * 0.94],
+    [breechFront + 1.4, -housingHalf * 0.68],
+    [breechFront + 1.4, housingHalf * 0.68],
+    [breechFront - 1.5, housingHalf * 0.94],
+    [breechBack + 2.4, housingHalf],
+    [breechBack, housingHalf * 0.74],
+    [breechBack, -housingHalf * 0.74],
+  ]);
+  ctx.fill();
+
+  // Multi-plane armored top bevel plate + dark recessed mechanical seams
+  const topFacetGrad = ctx.createLinearGradient(breechBack, -housingHalf * 0.62, breechFront, housingHalf * 0.62);
+  topFacetGrad.addColorStop(0, "#435364");
+  topFacetGrad.addColorStop(0.45, "#232e3b");
+  topFacetGrad.addColorStop(1, "#111720");
+  ctx.fillStyle = topFacetGrad;
+  chamferRect(ctx, breechBack + 3.2, -housingHalf * 0.62, 16.4, housingHalf * 1.24, 2.0);
+  ctx.fill();
+  ctx.strokeStyle = rgba(lighting.keyLight, 0.34);
+  ctx.lineWidth = 0.65;
+  ctx.stroke();
+
+  // Right-flank dark armored brass shell ejection port + recessed thermal exhaust slots
+  ctx.fillStyle = "#06090e";
+  rRect(ctx, -37.2, housingHalf * 0.42, 7.6, 2.4, 0.6);
+  ctx.fill();
+  ctx.fillStyle = "#0a0f16";
+  for (let v = 0; v < 4; v += 1) {
+    ctx.fillRect(breechBack + 4.4 + v * 2.2, -housingHalf * 0.44, 1.2, 2.0);
+  }
+
+  // Spine capacitor / heat telemetry core bar along turret centerline
+  const coreCol = reloading
+    ? rgba("#5ceeff", reduced ? 0.8 : 0.45 + 0.55 * Math.sin(time * 12))
+    : rgba(overdriveActive ? "#58f6ff" : style.flash, 0.76 + recoil * 0.24);
+  ctx.fillStyle = "#070b11";
+  rRect(ctx, -43.2, -2.0, 12.6, 4.0, 0.9);
+  ctx.fill();
+  ctx.fillStyle = coreCol;
+  ctx.fillRect(-42.2, -1.2, 10.6, 2.4);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(-41.2, -0.45, 8.6, 0.9);
+
+  // =========================================================================
+  // 5. SWEPT V-WING COMPOSITE BALLISTIC GUNSHIELD (armor / 装甲护盾架)
+  // =========================================================================
+  const shieldHalf = housingHalf + 5.4;
+  const shieldGrad = ctx.createLinearGradient(-32, -shieldHalf, -22, shieldHalf);
+  shieldGrad.addColorStop(0, steelSpec);
+  shieldGrad.addColorStop(0.28, steelTop);
+  shieldGrad.addColorStop(0.56, "#2c3a49");
+  shieldGrad.addColorStop(1, obsidian);
+  ctx.fillStyle = shieldGrad;
+  tracePoly(ctx, [
+    [-32.5, -shieldHalf],
+    [-25.4, -shieldHalf + 2.2],
+    [-22.2, -clusterRadius - 2.0],
+    [-22.2, clusterRadius + 2.0],
+    [-25.4, shieldHalf - 2.2],
+    [-32.5, shieldHalf],
+    [-35.2, shieldHalf - 3.2],
+    [-30.6, clusterRadius + 3.2],
+    [-30.6, -clusterRadius - 3.2],
+    [-35.2, -shieldHalf + 3.2],
+  ]);
+  ctx.fill();
+
+  // Sharp beveled metallic leading edge along swept blast-shield wings
+  ctx.strokeStyle = rgba(overdriveActive ? "#58f8ff" : "#cce0f5", 0.58);
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(-32.2, -shieldHalf + 0.4);
+  ctx.lineTo(-25.4, -shieldHalf + 2.4);
+  ctx.lineTo(-22.4, -clusterRadius - 2.0);
+  ctx.moveTo(-22.4, clusterRadius + 2.0);
+  ctx.lineTo(-25.4, shieldHalf - 2.4);
+  ctx.lineTo(-32.2, shieldHalf - 0.4);
+  ctx.stroke();
+
+  // Matte tactical amber chevron accents & structural armor rivets on wings
+  ctx.fillStyle = trimAmber;
+  ctx.fillRect(-31.8, -shieldHalf + 2.0, 3.6, 1.5);
+  ctx.fillRect(-31.8, shieldHalf - 3.5, 3.6, 1.5);
+  ctx.fillStyle = "#bfd4e8";
+  ctx.fillRect(-27.2, -shieldHalf + 3.4, 1.05, 1.05);
+  ctx.fillRect(-27.2, shieldHalf - 4.4, 1.05, 1.05);
+
+  // =========================================================================
+  // 6. TRUE 3D-PROJECTED 6..16-BARREL BLUED-STEEL ROTARY VULCAN CLUSTER (bracer / 旋转枪管组)
+  // =========================================================================
   const barrelSlots = [];
   for (let i = 0; i < barrelCount; i += 1) {
     const theta = barrelAngle + (i * Math.PI * 2) / barrelCount;
@@ -987,101 +1155,144 @@ function drawGatlingRotaryAssembly(ctx, weapon, gatling, element, style, lightin
   }
   barrelSlots.sort((a, b) => a.depth - b.depth);
 
-  // Central rotary drive shaft visible inside barrel cluster
-  ctx.fillStyle = "#090e15";
-  ctx.fillRect(barrelStart, -clusterRadius * 0.55, barrelLen, clusterRadius * 1.1);
+  // Deep machined dark central rotary drive spindle inside barrel bundle
+  ctx.fillStyle = "#070b10";
+  ctx.fillRect(barrelStart, -clusterRadius * 0.65, barrelLen, clusterRadius * 1.3);
 
-  // High-RPM thermal core glow radiating from inside spinning barrel assembly
-  if (heatGlow > 0.14) {
-    stampGlow(ctx, barrelStart + barrelLen * 0.52, 0, barrelLen * 0.52, clusterRadius * 1.35, overdriveActive ? "#4cf6ff" : style.flash, 0.34 * heatGlow, "lighter");
+  // Incandescent thermal core radiating from inside high-RPM barrel bundle
+  if (heatGlow > 0.12) {
+    stampGlow(ctx, barrelStart + barrelLen * 0.56, 0, barrelLen * 0.54, clusterRadius * 1.48, overdriveActive ? "#4cf6ff" : style.flash, 0.42 * heatGlow, "lighter");
   }
 
-  // Draw individual steel barrels back-to-front with depth shading + specular ridge
+  // Draw 6..16 individual heavy blued-steel barrels back-to-front with anisotropic metallic sheen
   for (let k = 0; k < barrelSlots.length; k += 1) {
     const b = barrelSlots[k];
     const dNorm = (b.depth + 1) * 0.5; // 0 (back) -> 1 (front)
-    const tubeH = barrelGauge * (0.86 + dNorm * 0.24);
+    const tubeH = barrelGauge * (0.86 + dNorm * 0.26);
     const by = b.lat - tubeH * 0.5;
 
-    // Depth-shaded steel barrel tube
-    const topCol = dNorm > 0.65 ? steelTop : (dNorm > 0.32 ? "#62788e" : "#2b3847");
-    const botCol = dNorm > 0.55 ? "#243140" : "#0b1017";
-    ctx.fillStyle = topCol;
-    rRect(ctx, barrelStart, by, barrelLen, tubeH, tubeH * 0.35);
+    // Dark recessed inter-barrel shadow outline for unmistakable individual barrel separation
+    ctx.fillStyle = "#05080d";
+    ctx.fillRect(barrelStart, by - 0.35, barrelLen, tubeH + 0.7);
+
+    // Anisotropic gunmetal barrel body with subtle forward heat-bluing patina
+    const bGrad = ctx.createLinearGradient(barrelStart, 0, barrelEnd, 0);
+    if (dNorm > 0.62) {
+      bGrad.addColorStop(0, steelTop);
+      bGrad.addColorStop(0.68, "#7e95ab");
+      bGrad.addColorStop(0.88, "#8c7258"); // Heat-blued gunmetal bronze near muzzle
+      bGrad.addColorStop(1, "#526275");
+    } else if (dNorm > 0.32) {
+      bGrad.addColorStop(0, "#4c5f73");
+      bGrad.addColorStop(0.75, "#3a4a5c");
+      bGrad.addColorStop(1, "#4e4648");
+    } else {
+      bGrad.addColorStop(0, "#1d2632");
+      bGrad.addColorStop(1, "#121821");
+    }
+    ctx.fillStyle = bGrad;
+    rRect(ctx, barrelStart, by, barrelLen, tubeH, tubeH * 0.32);
     ctx.fill();
 
-    // Lower shadow edge on barrel cylinder
-    ctx.fillStyle = botCol;
-    ctx.fillRect(barrelStart + 0.4, by + tubeH * 0.58, barrelLen - 0.8, tubeH * 0.42);
+    // Lower cylindrical shadow lip
+    ctx.fillStyle = dNorm > 0.55 ? "#1b2430" : "#090d13";
+    ctx.fillRect(barrelStart + 0.4, by + tubeH * 0.60, barrelLen - 0.8, tubeH * 0.40);
 
-    // Crisp specular steel highlight along front-facing barrels
-    if (dNorm > 0.45) {
-      ctx.fillStyle = rgba("#e8f4ff", 0.24 + dNorm * 0.48);
-      ctx.fillRect(barrelStart + 0.6, by + tubeH * 0.16, barrelLen - 1.2, Math.max(0.35, tubeH * 0.24));
+    // Razor-sharp machined specular ridge along front barrels
+    if (dNorm > 0.42) {
+      ctx.fillStyle = rgba("#eef7ff", 0.28 + dNorm * 0.56);
+      ctx.fillRect(barrelStart + 0.6, by + tubeH * 0.14, barrelLen - 1.2, Math.max(0.4, tubeH * 0.24));
     }
 
-    // Incandescent barrel heat/elemental glow along muzzle half when spinning fast or firing
-    if (heatGlow > 0.20 && dNorm > 0.30) {
-      ctx.fillStyle = rgba(overdriveActive ? "#5cf8ff" : style.flash, heatGlow * dNorm * 0.45);
-      ctx.fillRect(barrelEnd - barrelLen * 0.48, by + tubeH * 0.22, barrelLen * 0.46, tubeH * 0.52);
+    // Incandescent orange-gold / plasma barrel heat glow near muzzle tip when spinning fast
+    if (heatGlow > 0.18 && dNorm > 0.28) {
+      ctx.fillStyle = rgba(overdriveActive ? "#5cf8ff" : style.flash, heatGlow * dNorm * 0.55);
+      ctx.fillRect(barrelEnd - barrelLen * 0.46, by + tubeH * 0.18, barrelLen * 0.44, tubeH * 0.56);
     }
   }
 
-  // High-RPM rotary motion-blur streaks when spinSpeed > 15 rad/s (unmistakable physical spin!)
+  // Perforated Ventilated Steel Rear Cooling Shroud wrapping the rear third of the barrels!
+  const shroudLen = 8.4;
+  const shroudHalf = brakeRadius + 1.35;
+  const shroudGrad = ctx.createLinearGradient(0, -shroudHalf, 0, shroudHalf);
+  shroudGrad.addColorStop(0, steelTop);
+  shroudGrad.addColorStop(0.35, "#2b3745");
+  shroudGrad.addColorStop(0.75, "#141b24");
+  shroudGrad.addColorStop(1, obsidian);
+  ctx.fillStyle = shroudGrad;
+  chamferRect(ctx, barrelStart - 0.8, -shroudHalf, shroudLen, shroudHalf * 2, 1.3);
+  ctx.fill();
+  ctx.strokeStyle = rgba("#b4cce2", 0.40);
+  ctx.lineWidth = 0.6;
+  ctx.stroke();
+
+  // Machined cooling ventilation ports punched through shroud (glowing subtly with barrel heat!)
+  const portRows = Math.max(2, Math.min(4, Math.floor(shroudHalf / 2.2)));
+  for (let r = 0; r < portRows; r += 1) {
+    const py = -shroudHalf + 2.0 + (r + 0.5) * ((shroudHalf * 2 - 4.0) / portRows);
+    for (let c = 0; c < 2; c += 1) {
+      const px = barrelStart + 1.0 + c * 3.1;
+      ctx.fillStyle = heatGlow > 0.25 ? rgba(overdriveActive ? "#4cf6ff" : style.flash, 0.32 + heatGlow * 0.45) : "#06090e";
+      rRect(ctx, px, py - 0.7, 2.2, 1.4, 0.45);
+      ctx.fill();
+    }
+  }
+
+  // High-RPM rotary metallic motion-blur sheen when spinSpeed > 15 rad/s
   if (!reduced && spinSpeed > 15) {
-    const blurA = clamp((spinSpeed - 15) / 28, 0.08, 0.42);
-    ctx.fillStyle = rgba("#d8ecff", blurA * 0.55);
-    ctx.fillRect(barrelStart + 1.2, -clusterRadius * 0.88, barrelLen - 2.4, clusterRadius * 1.76);
-    ctx.strokeStyle = rgba(overdriveActive ? "#5cf8ff" : style.core, blurA * 0.75);
-    ctx.lineWidth = 0.7;
+    const blurA = clamp((spinSpeed - 15) / 28, 0.08, 0.44);
+    ctx.fillStyle = rgba("#d8ecff", blurA * 0.48);
+    ctx.fillRect(barrelStart + shroudLen, -clusterRadius * 0.90, barrelLen - shroudLen - 1.5, clusterRadius * 1.80);
+    ctx.strokeStyle = rgba(overdriveActive ? "#5cf8ff" : style.core, blurA * 0.82);
+    ctx.lineWidth = 0.75;
     for (let s = 0; s < 3; s += 1) {
-      const sy = Math.sin(barrelAngle * 2.1 + s * 2.1) * clusterRadius * 0.85;
+      const sy = Math.sin(barrelAngle * 2.2 + s * 2.1) * clusterRadius * 0.88;
       ctx.beginPath();
-      ctx.moveTo(barrelStart + 2.0, sy);
-      ctx.lineTo(barrelEnd - 1.5, sy);
+      ctx.moveTo(barrelStart + shroudLen + 1.0, sy);
+      ctx.lineTo(barrelEnd - 1.2, sy);
       ctx.stroke();
     }
   }
 
-  // 3 Rotating Fluted Heavy Barrel Clamp Rings (notches physically rotate with barrelAngle!)
-  const clampXs = [barrelStart + 3.2, barrelStart + barrelLen * 0.54, barrelEnd - 1.6];
-  const clampHalf = brakeRadius + 0.55;
+  // 2 Heavy Machined Octagonal Rotary Barrel Clamp Collars (fluted ribs physically rotate!)
+  const clampXs = [barrelStart + shroudLen + (barrelLen - shroudLen) * 0.38, barrelEnd - 2.2];
+  const clampHalf = brakeRadius + 0.85;
   for (let c = 0; c < clampXs.length; c += 1) {
     const cx = clampXs[c];
-    const cw = c === 2 ? 2.4 : 2.0;
+    const cw = c === 1 ? 2.8 : 2.4;
     const cGrad = ctx.createLinearGradient(0, -clampHalf, 0, clampHalf);
-    cGrad.addColorStop(0, eliteTrim ? "#f2cc6c" : steelTop);
-    cGrad.addColorStop(0.5, eliteTrim ? "#9c7426" : steelMid);
-    cGrad.addColorStop(1, steelDark);
+    cGrad.addColorStop(0, eliteTrim ? "#f0c862" : steelSpec);
+    cGrad.addColorStop(0.42, eliteTrim ? "#9c7022" : steelMid);
+    cGrad.addColorStop(1, obsidian);
     ctx.fillStyle = cGrad;
-    rRect(ctx, cx - cw * 0.5, -clampHalf, cw, clampHalf * 2, 0.65);
+    chamferRect(ctx, cx - cw * 0.5, -clampHalf, cw, clampHalf * 2, 0.7);
     ctx.fill();
 
-    // Rotating fluted dark grooves & bright machined ribs across clamp face
+    // Rotating fluted dark grooves & bright machined ribs across collar face
     for (let k = 0; k < barrelSlots.length; k += 1) {
       const b = barrelSlots[k];
       if (b.depth < -0.15) continue;
-      ctx.fillStyle = b.depth > 0.55 ? "#eaf6ff" : "#0b111a";
-      ctx.fillRect(cx - cw * 0.38, b.lat - 0.45, cw * 0.76, 0.9);
+      ctx.fillStyle = b.depth > 0.55 ? "#eef7ff" : "#080c12";
+      ctx.fillRect(cx - cw * 0.36, b.lat - 0.5, cw * 0.72, 1.0);
     }
   }
 
-  // 5. Elemental Barrel Shroud Attachments (Fire / Frost / Electric / Overdrive)
+  // 7. Elemental Barrel Rail Attachments (Fire / Frost / Electric / Overdrive)
   if (hasFire) {
-    ctx.fillStyle = "rgba(255, 92, 22, 0.86)";
-    ctx.fillRect(barrelStart + 2.0, -clampHalf - 0.9, barrelLen * 0.62, 0.95);
-    ctx.fillRect(barrelStart + 2.0, clampHalf - 0.05, barrelLen * 0.62, 0.95);
+    ctx.fillStyle = "rgba(255, 86, 20, 0.88)";
+    ctx.fillRect(barrelStart + shroudLen, -clampHalf - 1.05, (barrelLen - shroudLen) * 0.76, 1.05);
+    ctx.fillRect(barrelStart + shroudLen, clampHalf, (barrelLen - shroudLen) * 0.76, 1.05);
     ctx.fillStyle = "#ffe896";
-    ctx.fillRect(barrelStart + 3.6, -clampHalf - 0.65, barrelLen * 0.36, 0.45);
-    ctx.fillRect(barrelStart + 3.6, clampHalf + 0.15, barrelLen * 0.36, 0.45);
+    ctx.fillRect(barrelStart + shroudLen + 1.5, -clampHalf - 0.75, (barrelLen - shroudLen) * 0.44, 0.48);
+    ctx.fillRect(barrelStart + shroudLen + 1.5, clampHalf + 0.25, (barrelLen - shroudLen) * 0.44, 0.48);
   }
   if (hasFrost) {
     for (const side of [-1, 1]) {
       ctx.fillStyle = "#5eeeff";
       tracePoly(ctx, [
-        [barrelStart + 2.6, side * (clampHalf + 0.1)],
-        [barrelStart + 9.2, side * (clampHalf + 2.3)],
-        [barrelStart + 12.6, side * (clampHalf + 0.2)],
+        [barrelStart + shroudLen, side * (clampHalf + 0.1)],
+        [barrelStart + shroudLen + 7.4, side * (clampHalf + 2.6)],
+        [barrelStart + shroudLen + 11.4, side * (clampHalf + 0.2)],
       ]);
       ctx.fill();
     }
@@ -1089,60 +1300,72 @@ function drawGatlingRotaryAssembly(ctx, weapon, gatling, element, style, lightin
   if (hasArc || overdriveActive) {
     const arcCol = overdriveActive ? "#58f8ff" : (element === "electric" ? "#ffe850" : "#58f2ff");
     ctx.strokeStyle = arcCol;
-    ctx.lineWidth = overdriveActive ? 1.1 : 0.9;
-    const j1 = reduced ? 0 : Math.sin(time * 54) * 0.95;
-    const j2 = reduced ? 0 : Math.cos(time * 62 + 1.2) * 0.95;
+    ctx.lineWidth = overdriveActive ? 1.15 : 0.95;
+    const j1 = reduced ? 0 : Math.sin(time * 54) * 1.05;
+    const j2 = reduced ? 0 : Math.cos(time * 62 + 1.2) * 1.05;
     for (const side of [-1, 1]) {
       ctx.beginPath();
-      ctx.moveTo(barrelStart + 2.2, side * (clampHalf + 0.8));
-      ctx.lineTo(barrelStart + barrelLen * 0.48, side * (clampHalf + 1.5) + j1 * side);
-      ctx.lineTo(barrelEnd - 0.4, side * (clampHalf + 0.8) - j2 * side);
+      ctx.moveTo(barrelStart + shroudLen, side * (clampHalf + 0.9));
+      ctx.lineTo(barrelStart + barrelLen * 0.66, side * (clampHalf + 1.7) + j1 * side);
+      ctx.lineTo(barrelEnd - 0.2, side * (clampHalf + 0.9) - j2 * side);
       ctx.stroke();
     }
   }
 
-  // 6. Heavy Slotted Rotary Muzzle Brake / Flash Hider (terminating EXACTLY at x = 0!)
-  const mbHalf = Math.max(2.6, brakeRadius * 0.94);
+  // 8. Heavy Multi-Port Slotted Rotary Muzzle Crown / Flash Hider (terminating EXACTLY at x = 0!)
+  const mbHalf = Math.max(3.6, brakeRadius * 1.02);
   const brakeGrad = ctx.createLinearGradient(0, -mbHalf, 0, mbHalf);
-  brakeGrad.addColorStop(0, steelTop);
-  brakeGrad.addColorStop(0.5, "#2b3948");
-  brakeGrad.addColorStop(1, "#0d141d");
+  brakeGrad.addColorStop(0, steelSpec);
+  brakeGrad.addColorStop(0.45, "#2b3746");
+  brakeGrad.addColorStop(1, obsidian);
   ctx.fillStyle = brakeGrad;
   tracePoly(ctx, [
-    [-2.8, -mbHalf],
-    [-0.5, -mbHalf * 0.90],
-    [0, -mbHalf * 0.68],
-    [0, mbHalf * 0.68],
-    [-0.5, mbHalf * 0.90],
-    [-2.8, mbHalf],
+    [-3.4, -mbHalf],
+    [-0.6, -mbHalf * 0.92],
+    [0, -mbHalf * 0.72],
+    [0, mbHalf * 0.72],
+    [-0.6, mbHalf * 0.92],
+    [-3.4, mbHalf],
   ]);
   ctx.fill();
-  ctx.fillStyle = rgba(overdriveActive ? "#4cf6ff" : style.flash, 0.56 + recoil * 0.40);
-  ctx.fillRect(-2.1, -mbHalf * 0.72, 0.75, mbHalf * 1.44);
-  ctx.fillStyle = rgba(overdriveActive ? "#fff4a8" : style.core, 0.72 + recoil * 0.28);
-  ctx.fillRect(-0.8, -mbHalf * 0.50, 0.75, mbHalf * 1.0);
+  ctx.fillStyle = rgba(overdriveActive ? "#4cf6ff" : style.flash, 0.56 + recoil * 0.42);
+  ctx.fillRect(-2.5, -mbHalf * 0.76, 0.85, mbHalf * 1.52);
+  ctx.fillStyle = rgba(overdriveActive ? "#fff4a8" : style.core, 0.76 + recoil * 0.24);
+  ctx.fillRect(-0.9, -mbHalf * 0.54, 0.8, mbHalf * 1.08);
 
-  // 7. Top-Mounted Fire-Control Electro-Optic Targeting Pod (helmet / 火控瞄具)
-  const optX = -32.2;
-  const optY = -housingHalf - 2.6;
-  const optGrad = ctx.createLinearGradient(optX, optY - 2.6, optX + 10, optY + 2.6);
-  optGrad.addColorStop(0, steelTop);
-  optGrad.addColorStop(0.5, "#2c3c4c");
-  optGrad.addColorStop(1, "#0e151f");
+  // 9. Low-Profile Asymmetric Military Electro-Optic FLIR / Laser Targeter Pod (helmet / 火控瞄具)
+  //    Tucked sleekly onto upper-left armored shoulder — ZERO cartoon round eyes!
+  const optX = -41.5;
+  const optY = -housingHalf * 0.76;
+  const optGrad = ctx.createLinearGradient(optX, optY - 2.6, optX + 12.5, optY + 2.6);
+  optGrad.addColorStop(0, steelSpec);
+  optGrad.addColorStop(0.45, "#24303e");
+  optGrad.addColorStop(1, obsidian);
   ctx.fillStyle = optGrad;
-  chamferRect(ctx, optX, optY - 2.4, 10.2, 4.8, 1.2);
+  tracePoly(ctx, [
+    [optX, optY - 2.2],
+    [optX + 11.4, optY - 2.6],
+    [optX + 13.0, optY - 1.4],
+    [optX + 13.0, optY + 1.8],
+    [optX + 10.8, optY + 2.6],
+    [optX, optY + 2.0],
+  ]);
   ctx.fill();
-  ctx.strokeStyle = rgba(lighting.keyLight, 0.45);
-  ctx.lineWidth = 0.65;
+  ctx.strokeStyle = rgba("#c4dcf2", 0.42);
+  ctx.lineWidth = 0.6;
   ctx.stroke();
 
-  // Luminous forward electro-optic targeting aperture lens
+  // Dual recessed multi-coated FLIR sapphire/amber optical lenses + subtle collimator glint
   const lensCol = overdriveActive ? "#58f8ff" : style.laser;
+  ctx.fillStyle = "#060c14";
+  ctx.fillRect(optX + 10.6, optY - 1.8, 2.2, 3.6);
   ctx.fillStyle = lensCol;
-  ctx.fillRect(optX + 8.6, optY - 1.5, 1.8, 3.0);
+  ctx.fillRect(optX + 11.1, optY - 1.4, 1.5, 1.8);
+  ctx.fillStyle = "#ff4455";
+  ctx.fillRect(optX + 11.1, optY + 0.65, 1.5, 0.9);
   ctx.fillStyle = "#ffffff";
-  ctx.fillRect(optX + 9.2, optY - 0.8, 0.9, 1.6);
-  stampGlow(ctx, optX + 9.8, optY, 4.2, 3.2, lensCol, 0.46 + recoil * 0.34, "lighter");
+  ctx.fillRect(optX + 11.7, optY - 1.0, 0.7, 0.8);
+  stampGlow(ctx, optX + 12.6, optY - 0.3, 4.4, 3.0, lensCol, 0.46 + recoil * 0.34, "lighter");
 
   ctx.restore();
 }
@@ -1156,27 +1379,27 @@ function drawEjectedShellsAndSmoke(ctx, weapon, recoil, flash, style, time, redu
   // 1. Rising translucent barrel heat smoke wisps via cached stampGlow
   const smokePower = Math.max(recoil * 0.85, flash * 0.95);
   if (smokePower > 0.06) {
-    const portX = muzzleX - cosW * 26.0;
-    const portY = muzzleY - sinW * 26.0;
+    const portX = muzzleX - cosW * 31.0;
+    const portY = muzzleY - sinW * 31.0;
     for (let i = 0; i < 3; i += 1) {
       const phase = ((time * 1.9 + i * 0.33) % 1);
       const fromMuzzle = i < 2;
       const ox = fromMuzzle ? muzzleX + cosW * 1.5 : portX;
       const oy = fromMuzzle ? muzzleY + sinW * 1.5 : portY;
       const driftX = Math.sin(time * 3.8 + i * 1.9) * (2.0 + phase * 3.8) + phase * 2.2;
-      const driftY = -phase * (fromMuzzle ? 13.5 : 10.5);
-      const r = (2.4 + phase * 4.4) * (fromMuzzle ? 1.0 : 0.8);
-      const a = Math.sin(phase * Math.PI) * smokePower * (fromMuzzle ? 0.22 : 0.16);
+      const driftY = -phase * (fromMuzzle ? 14.5 : 11.0);
+      const r = (2.6 + phase * 4.6) * (fromMuzzle ? 1.0 : 0.82);
+      const a = Math.sin(phase * Math.PI) * smokePower * (fromMuzzle ? 0.24 : 0.18);
       if (a <= 0.01) continue;
       stampGlow(ctx, ox + driftX, oy + driftY, r, r, style.smoke, a, "screen");
     }
   }
 
-  // 2. High-cadence stream of hot brass shell casings ejecting from right breech chute
+  // 2. High-cadence stream of hot 20mm brass shell casings ejecting from right breech chute
   if (recoil < 0.05) return;
   const prog = clamp(1 - recoil, 0, 1);
-  const ejectX = muzzleX - cosW * 28.0;
-  const ejectY = muzzleY - sinW * 28.0;
+  const ejectX = muzzleX - cosW * 33.5;
+  const ejectY = muzzleY - sinW * 33.5;
   const ejDirX = -sinW;
   const ejDirY = cosW;
   const spinSeed = (Math.floor(time * 24) % 9) * 0.52;
@@ -1186,15 +1409,15 @@ function drawEjectedShellsAndSmoke(ctx, weapon, recoil, flash, style, time, redu
     const p = clamp(prog + i * 0.18, 0, 1);
     if (p <= 0.02 || p >= 0.98) continue;
     const spread = 1 + i * 0.14;
-    const sx = ejectX + ejDirX * (3.0 + p * 14.5 * spread) - cosW * (p * 4.2);
-    const sy = ejectY + ejDirY * (1.2 + p * 4.8) - p * 5.0 + p * p * 15.0;
-    const alpha = clamp((1 - p) * 1.4, 0, 1);
+    const sx = ejectX + ejDirX * (5.5 + p * 16.5 * spread) - cosW * (p * 4.6);
+    const sy = ejectY + ejDirY * (1.8 + p * 5.2) - p * 5.4 + p * p * 16.0;
+    const alpha = clamp((1 - p) * 1.45, 0, 1);
 
     const prevP = Math.max(0, p - 0.10);
-    const px = ejectX + ejDirX * (3.0 + prevP * 14.5 * spread) - cosW * (prevP * 4.2);
-    const py = ejectY + ejDirY * (1.2 + prevP * 4.8) - prevP * 5.0 + prevP * prevP * 15.0;
-    ctx.strokeStyle = rgba(style.shell, alpha * 0.42);
-    ctx.lineWidth = 0.8;
+    const px = ejectX + ejDirX * (5.5 + prevP * 16.5 * spread) - cosW * (prevP * 4.6);
+    const py = ejectY + ejDirY * (1.8 + prevP * 5.2) - prevP * 5.4 + prevP * prevP * 16.0;
+    ctx.strokeStyle = rgba(style.shell, alpha * 0.45);
+    ctx.lineWidth = 0.85;
     ctx.beginPath();
     ctx.moveTo(px, py);
     ctx.lineTo(sx, sy);
@@ -1204,109 +1427,111 @@ function drawEjectedShellsAndSmoke(ctx, weapon, recoil, flash, style, time, redu
     ctx.translate(sx, sy);
     ctx.rotate(spinSeed + p * 10.5 + i * 2.1);
     ctx.fillStyle = rgba(style.shell, alpha);
-    ctx.fillRect(-1.6, -0.6, 3.2, 1.2);
-    ctx.fillStyle = rgba("#ffffff", alpha * 0.85);
-    ctx.fillRect(-0.9, -0.35, 1.6, 0.42);
+    ctx.fillRect(-1.8, -0.65, 3.6, 1.3);
+    ctx.fillStyle = rgba("#ffffff", alpha * 0.88);
+    ctx.fillRect(-1.0, -0.4, 1.8, 0.45);
     ctx.restore();
   }
   ctx.restore();
 }
 
 function drawOpticalMuzzleFlash(ctx, weapon, gatling, recoil, flash, element, style, time, reduced, overdriveActive = false) {
-  const intensity = Math.min(1, Math.max(recoil, flash * 0.88) * (overdriveActive ? 1.12 : 1));
+  const intensity = Math.min(1, Math.max(recoil, flash * 0.88) * (overdriveActive ? 1.14 : 1));
   if (intensity < 0.12) return;
 
   const { muzzleX, muzzleY, weaponAngle } = weapon;
-  const caliberScale = 1 + (gatling.volleyCount - 1) * 0.13;
-  const radius = (4.8 + intensity * 5.6) * caliberScale;
+  const caliberScale = 1 + (gatling.volleyCount - 1) * 0.14;
+  const radius = (5.6 + intensity * 6.4) * caliberScale;
 
   ctx.save();
   ctx.translate(muzzleX, muzzleY);
   ctx.rotate(weaponAngle);
 
-  stampGlow(ctx, 4.6, 0, radius * 1.85, radius * 1.65, overdriveActive ? "#46f6ff" : style.flash, 0.56 * intensity, "lighter");
-  stampGlow(ctx, 2.8, 0, radius * 0.95, radius * 0.95, overdriveActive ? "#fff4a8" : style.core, 0.76 * intensity, "lighter");
-  stampGlow(ctx, 2.2, 0, radius * 0.38, radius * 2.20, overdriveActive ? "#ffd84d" : style.flash, 0.40 * intensity, "lighter");
+  stampGlow(ctx, 5.2, 0, radius * 2.0, radius * 1.75, overdriveActive ? "#46f6ff" : style.flash, 0.60 * intensity, "lighter");
+  stampGlow(ctx, 3.0, 0, radius * 1.0, radius * 1.0, overdriveActive ? "#fff4a8" : style.core, 0.80 * intensity, "lighter");
+  stampGlow(ctx, 2.4, 0, radius * 0.40, radius * 2.45, overdriveActive ? "#ffd84d" : style.flash, 0.44 * intensity, "lighter");
 
-  const ventLen = radius * (overdriveActive ? 1.08 : 0.96);
-  ctx.fillStyle = rgba(overdriveActive ? "#4cf6ff" : style.flash, 0.72 * intensity);
+  // Swept lateral Vulcan muzzle-brake blast vents
+  const ventLen = radius * (overdriveActive ? 1.18 : 1.04);
+  ctx.fillStyle = rgba(overdriveActive ? "#4cf6ff" : style.flash, 0.76 * intensity);
   for (const side of [-1, 1]) {
     tracePoly(ctx, [
-      [-1.8, side * 1.2],
-      [1.0, side * 1.4],
-      [-1.4, side * ventLen],
-      [-3.4, side * ventLen * 0.58],
+      [-2.2, side * 1.4],
+      [1.2, side * 1.6],
+      [-1.5, side * ventLen],
+      [-3.8, side * ventLen * 0.56],
     ]);
     ctx.fill();
   }
 
-  const coneLen = radius * (overdriveActive ? 2.08 : 1.85);
-  ctx.fillStyle = rgba(overdriveActive ? "#48f6ff" : style.flash, 0.76 * intensity);
+  // Forward ballistic supersonic shock cone
+  const coneLen = radius * (overdriveActive ? 2.25 : 2.0);
+  ctx.fillStyle = rgba(overdriveActive ? "#48f6ff" : style.flash, 0.80 * intensity);
   ctx.beginPath();
-  ctx.moveTo(0, -radius * 0.26);
-  ctx.quadraticCurveTo(coneLen * 0.42, -radius * 0.36, coneLen, 0);
-  ctx.quadraticCurveTo(coneLen * 0.42, radius * 0.36, 0, radius * 0.26);
+  ctx.moveTo(0, -radius * 0.28);
+  ctx.quadraticCurveTo(coneLen * 0.42, -radius * 0.38, coneLen, 0);
+  ctx.quadraticCurveTo(coneLen * 0.42, radius * 0.38, 0, radius * 0.28);
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = rgba(overdriveActive ? "#ffe868" : style.core, 0.92 * intensity);
+  ctx.fillStyle = rgba(overdriveActive ? "#ffe868" : style.core, 0.94 * intensity);
   ctx.beginPath();
-  ctx.moveTo(0, -radius * 0.15);
-  ctx.quadraticCurveTo(coneLen * 0.36, -radius * 0.22, coneLen * 0.74, 0);
-  ctx.quadraticCurveTo(coneLen * 0.36, radius * 0.22, 0, radius * 0.15);
+  ctx.moveTo(0, -radius * 0.16);
+  ctx.quadraticCurveTo(coneLen * 0.36, -radius * 0.24, coneLen * 0.78, 0);
+  ctx.quadraticCurveTo(coneLen * 0.36, radius * 0.24, 0, radius * 0.16);
   ctx.closePath();
   ctx.fill();
 
   if (element === "electric" || overdriveActive) {
-    const jag = reduced ? 0 : Math.sin(time * 90) * 1.2;
+    const jag = reduced ? 0 : Math.sin(time * 90) * 1.25;
     ctx.strokeStyle = overdriveActive ? "#ffe85c" : "#ffe954";
-    ctx.lineWidth = 1.05;
+    ctx.lineWidth = 1.1;
     for (const k of [-1, 0, 1]) {
       ctx.beginPath();
       ctx.moveTo(0.8, 0);
-      ctx.lineTo(radius * 0.62, k * radius * 0.34 + jag * 0.45);
-      ctx.lineTo(radius * 1.22, k * radius * 0.18 - jag * 0.65);
-      ctx.lineTo(radius * 1.65, k * radius * 0.30);
+      ctx.lineTo(radius * 0.65, k * radius * 0.35 + jag * 0.45);
+      ctx.lineTo(radius * 1.28, k * radius * 0.18 - jag * 0.65);
+      ctx.lineTo(radius * 1.75, k * radius * 0.32);
       ctx.stroke();
     }
   } else if (element === "ice") {
     ctx.fillStyle = "rgba(220, 253, 255, 0.94)";
     tracePoly(ctx, [
-      [radius * 1.56, 0],
-      [radius * 0.42, -radius * 0.34],
+      [radius * 1.65, 0],
+      [radius * 0.44, -radius * 0.36],
       [0, 0],
-      [radius * 0.42, radius * 0.34],
+      [radius * 0.44, radius * 0.36],
     ]);
     ctx.fill();
   } else if (element === "fire") {
-    ctx.fillStyle = "rgba(255, 92, 24, 0.64)";
+    ctx.fillStyle = "rgba(255, 92, 24, 0.68)";
     ctx.beginPath();
-    ctx.moveTo(0, -radius * 0.36);
-    ctx.quadraticCurveTo(radius * 0.92, -radius * 0.42, radius * 1.92, 0);
-    ctx.quadraticCurveTo(radius * 0.92, radius * 0.42, 0, radius * 0.36);
+    ctx.moveTo(0, -radius * 0.38);
+    ctx.quadraticCurveTo(radius * 0.95, -radius * 0.44, radius * 2.02, 0);
+    ctx.quadraticCurveTo(radius * 0.95, radius * 0.44, 0, radius * 0.38);
     ctx.closePath();
     ctx.fill();
   }
 
   ctx.fillStyle = "#ffffff";
   tracePoly(ctx, [
-    [radius * 1.05, 0],
-    [radius * 0.28, -radius * 0.16],
+    [radius * 1.12, 0],
+    [radius * 0.30, -radius * 0.18],
     [0, 0],
-    [radius * 0.28, radius * 0.16],
+    [radius * 0.30, radius * 0.18],
   ]);
   ctx.fill();
 
   if (!reduced) {
-    ctx.strokeStyle = rgba(overdriveActive ? "#68f8ff" : style.core, 0.86 * intensity);
-    ctx.lineWidth = 0.82;
+    ctx.strokeStyle = rgba(overdriveActive ? "#68f8ff" : style.core, 0.88 * intensity);
+    ctx.lineWidth = 0.86;
     ctx.lineCap = "round";
     const phase = (time * 24) % 1;
     ctx.beginPath();
-    for (let s = 0; s < 4; s += 1) {
-      const ang = (s - 1.5) * 0.24 + Math.sin(time * 42 + s * 2.3) * 0.07;
-      const d0 = radius * (0.60 + ((s * 0.23 + phase) % 0.65));
-      const d1 = d0 + 3.6 + intensity * 2.8;
+    for (let s = 0; s < 5; s += 1) {
+      const ang = (s - 2) * 0.22 + Math.sin(time * 42 + s * 2.3) * 0.07;
+      const d0 = radius * (0.58 + ((s * 0.21 + phase) % 0.65));
+      const d1 = d0 + 4.0 + intensity * 3.2;
       ctx.moveTo(Math.cos(ang) * d0, Math.sin(ang) * d0);
       ctx.lineTo(Math.cos(ang) * d1, Math.sin(ang) * d1);
     }
@@ -1322,26 +1547,26 @@ function drawGatlingMuzzleBounce(ctx, weapon, gatling, recoil, flash, style) {
   const { muzzleX, muzzleY, weaponAngle } = weapon;
   const cosW = Math.cos(weaponAngle);
   const sinW = Math.sin(weaponAngle);
-  const shieldX = muzzleX - cosW * 22;
-  const shieldY = muzzleY - sinW * 22;
+  const shieldX = muzzleX - cosW * 26;
+  const shieldY = muzzleY - sinW * 26;
   ctx.save();
-  stampGlow(ctx, (muzzleX + shieldX) * 0.5, (muzzleY + shieldY) * 0.5, 22, 20, style.flash, 0.22 * power, "lighter");
+  stampGlow(ctx, (muzzleX + shieldX) * 0.5, (muzzleY + shieldY) * 0.5, 25, 22, style.flash, 0.24 * power, "lighter");
   ctx.translate(muzzleX, muzzleY);
   ctx.rotate(weaponAngle);
-  const sh = gatling.housingHalf + 3.6;
-  ctx.strokeStyle = rgba(style.core, 0.80 * power);
-  ctx.lineWidth = 1.25;
+  const sh = gatling.housingHalf + 5.2;
+  ctx.strokeStyle = rgba(style.core, 0.86 * power);
+  ctx.lineWidth = 1.35;
   ctx.beginPath();
-  ctx.moveTo(-20.4, -sh + 2.0);
-  ctx.lineTo(-19.2, -gatling.clusterRadius - 1.0);
-  ctx.moveTo(-19.2, gatling.clusterRadius + 1.0);
-  ctx.lineTo(-20.4, sh - 2.0);
+  ctx.moveTo(-25.4, -sh + 2.4);
+  ctx.lineTo(-22.4, -gatling.clusterRadius - 2.0);
+  ctx.moveTo(-22.4, gatling.clusterRadius + 2.0);
+  ctx.lineTo(-25.4, sh - 2.4);
   ctx.stroke();
   ctx.restore();
 }
 
 // =========================================================================
-// 5. MAIN ELEVATED RAMPART ROTARY GATLING HEAVY TURRET COMPOSITOR
+// 5. MAIN ELEVATED RAMPART HEAVY SIEGE GATLING TURRET COMPOSITOR
 // =========================================================================
 function drawHeroGunner(ctx, unit, x, y, opts) {
   const time = Number.isFinite(opts.time) ? opts.time : 0;
@@ -1380,7 +1605,7 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
   const totalLevels = Math.max(Number(opts.totalLevels) || 0, modLevels + learned.length, upgLevels);
   const eliteTrim = totalLevels >= 6;
 
-  // Physical Gatling geometry (volley -> barrel cluster thickness) & spin kinematics (burst/fireRate -> RPM)
+  // Physical Gatling geometry (volley -> 6..16 barrel cluster thickness) & spin kinematics (burst/fireRate -> RPM)
   const gatling = computeGatlingVisualParams({
     volleyCount: opts.volleyCount,
     burstCount: opts.burstCount,
@@ -1411,18 +1636,15 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
   // Pass 1: Holographic Deck Pad Ring, Live Magazine/Reload Arc & Contact AO
   drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels, flash, recoil, null, lang, overdriveActive);
 
-  // Pass 2: Bolted Hydraulic Stabilizer Tripod, Azimuth Gear Ring & Elevation Pedestal
+  // Pass 2: Wide 4-Outrigger Hydraulic Siege Stabilizer Plinth, Azimuth Gear Ring & Squat Armored Trunnion Hull
   drawGatlingPedestalBase(ctx, lighting, style, eliteTrim);
 
-  // Pass 3: Left-Flank Armored Belt Ammo Drum & Advancing Cartridge Feed Belt
-  drawGatlingAmmoFeed(ctx, gun, style, lighting, barrelAngle, reduced, overdriveActive);
-
-  // Pass 4: Armored Gunshield, Brushless Drive Motor, Fire-Control Optics & 3D Rotating Multi-Barrel Gatling Cluster
+  // Pass 3: Pivoting Heavy Vulcan Superstructure (Flush 20mm Drum + Servo Motor + V-Wing Blast Shield + Perforated Shroud + 6..16 Barrels + FLIR Optics)
   drawGatlingRotaryAssembly(ctx, weapon, gatling, element, style, lighting, time, reduced, {
-    hasFire, hasFrost, hasArc, eliteTrim, reloading, overdriveActive, barrelAngle, spinSpeed,
+    hasFire, hasFrost, hasArc, eliteTrim, reloading, overdriveActive, barrelAngle, spinSpeed, gun,
   });
 
-  // Pass 5: High-Cadence Ejected Brass Shells, Barrel Heat Smoke, Caliber-Scaled Muzzle Flash & Specular Shield Bounce
+  // Pass 4: High-Cadence 20mm Brass Shell Storm, Barrel Heat Smoke, Caliber-Scaled Muzzle Shockwave & Shield Bounce
   drawEjectedShellsAndSmoke(ctx, weapon, recoil, flash, style, time, reduced);
   drawOpticalMuzzleFlash(ctx, weapon, gatling, recoil, flash, element, style, time, reduced, overdriveActive);
   drawGatlingMuzzleBounce(ctx, weapon, gatling, recoil, flash, style);
