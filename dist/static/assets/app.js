@@ -9261,14 +9261,14 @@ __ff_exports["GEM_BUCKET_ORDER"] = GEM_BUCKET_ORDER;
 const GEM_PAGE_COUNT = 3;
 __ff_exports["GEM_PAGE_COUNT"] = GEM_PAGE_COUNT;
 
-const TOTAL_GEM_PAGE_SOCKETS = 30;
+const TOTAL_GEM_PAGE_SOCKETS = 18;
 __ff_exports["TOTAL_GEM_PAGE_SOCKETS"] = TOTAL_GEM_PAGE_SOCKETS;
 
 
 const GEM_BUCKET_INFO = freezeDeep({
   mark: {
     id: 'mark',
-    cap: 9,
+    cap: 5,
     code: 'MK',
     shape: 'diamond',
     glyph: '◆',
@@ -9279,7 +9279,7 @@ const GEM_BUCKET_INFO = freezeDeep({
   },
   seal: {
     id: 'seal',
-    cap: 9,
+    cap: 5,
     code: 'SL',
     shape: 'shield',
     glyph: '⬡',
@@ -9290,7 +9290,7 @@ const GEM_BUCKET_INFO = freezeDeep({
   },
   glyph: {
     id: 'glyph',
-    cap: 9,
+    cap: 5,
     code: 'GL',
     shape: 'triangle',
     glyph: '▲',
@@ -9413,7 +9413,7 @@ const RARITY_INFO = freezeDeep({
   fine: {
     id: 'fine',
     index: 1,
-    mult: 1.2,
+    mult: 1.35,
     color: '#4ade80',
     bg: 'rgba(74, 222, 128, 0.16)',
     subAffixCount: 1,
@@ -9424,7 +9424,7 @@ const RARITY_INFO = freezeDeep({
   rare: {
     id: 'rare',
     index: 2,
-    mult: 1.45,
+    mult: 1.8,
     color: '#38bdf8',
     bg: 'rgba(56, 189, 248, 0.16)',
     subAffixCount: 1,
@@ -9435,7 +9435,7 @@ const RARITY_INFO = freezeDeep({
   epic: {
     id: 'epic',
     index: 3,
-    mult: 1.75,
+    mult: 2.45,
     color: '#c084fc',
     bg: 'rgba(192, 132, 252, 0.18)',
     subAffixCount: 2,
@@ -9446,7 +9446,7 @@ const RARITY_INFO = freezeDeep({
   legendary: {
     id: 'legendary',
     index: 4,
-    mult: 2.15,
+    mult: 3.35,
     color: '#fb923c',
     bg: 'rgba(251, 146, 60, 0.18)',
     subAffixCount: 2,
@@ -9457,7 +9457,7 @@ const RARITY_INFO = freezeDeep({
   mythic: {
     id: 'mythic',
     index: 5,
-    mult: 2.65,
+    mult: 4.6,
     color: '#f43f5e',
     bg: 'rgba(244, 63, 94, 0.2)',
     subAffixCount: 3,
@@ -9468,7 +9468,7 @@ const RARITY_INFO = freezeDeep({
   supreme: {
     id: 'supreme',
     index: 6,
-    mult: 3.3,
+    mult: 6.4,
     color: '#fbbf24',
     bg: 'linear-gradient(135deg, rgba(251,191,36,0.28), rgba(244,63,94,0.24), rgba(56,189,248,0.28))',
     subAffixCount: 3,
@@ -9512,21 +9512,22 @@ function getRarityColor(rarity) {
   return RARITY_INFO[rarity]?.color ?? '#cbd5e1';
 }
 
-// T1–T20 gear tiers calibrated to the 200-stage Recommended ATK / Wall HP curves.
+// Tier-free parts progression: part base stats scale strictly by Rarity + Slot Reinforcement.
+// Kept as a uniform flat baseline (24 ATK / 120 HP across 6 Common parts) for legacy callers.
+const BASE_GEAR_TOTAL_ATK = 24;
+const BASE_GEAR_TOTAL_HP = 120;
 const gearTierMap = {};
 const gearTierList = [];
 for (let tier = 1; tier <= 20; tier += 1) {
   const t = tier - 1;
-  const totalBaseAtk = Math.round(24 + 18 * t + 4.0 * t * t);
-  const totalBaseHp = Math.round(120 + 110 * t + 28 * t * t);
   const entry = {
-    tier,
-    code: `T${tier}`,
-    name: { en: `Tier ${tier}`, zh: `${tier}阶` },
+    tier: 1,
+    code: '',
+    name: { en: '', zh: '' },
     minStage: t * 10 + 1,
     maxStage: tier * 10,
-    totalBaseAtk,
-    totalBaseHp,
+    totalBaseAtk: BASE_GEAR_TOTAL_ATK,
+    totalBaseHp: BASE_GEAR_TOTAL_HP,
   };
   gearTierMap[tier] = entry;
   gearTierList.push(entry);
@@ -9538,14 +9539,13 @@ const GEAR_TIER_LIST = freezeDeep(gearTierList);
 __ff_exports["GEAR_TIER_LIST"] = GEAR_TIER_LIST;
 
 
-function getGearBaseStats(slot, tier, rarity = 'common') {
+function getGearBaseStats(slot, _tierIgnored = 1, rarity = 'common') {
   const slotInfo = GEAR_SLOT_INFO[slot];
-  const tierInfo = GEAR_TIERS[clamp(Math.floor(Number(tier) || 1), 1, 20)];
   const mult = getRarityMultiplier(rarity);
-  if (!slotInfo || !tierInfo) return { baseAtk: 0, baseHp: 0 };
-  const baseAtk = Math.max(1, Math.round(tierInfo.totalBaseAtk * slotInfo.atkWeight * mult));
+  if (!slotInfo) return { baseAtk: 0, baseHp: 0 };
+  const baseAtk = Math.max(1, Math.round(BASE_GEAR_TOTAL_ATK * slotInfo.atkWeight * mult));
   const baseHp = slotInfo.hasWallHp
-    ? Math.max(10, Math.round(tierInfo.totalBaseHp * slotInfo.hpWeight * mult))
+    ? Math.max(10, Math.round(BASE_GEAR_TOTAL_HP * slotInfo.hpWeight * mult))
     : 0;
   return { baseAtk, baseHp };
 }
@@ -9646,16 +9646,16 @@ __ff_exports["GEAR_SUB_AFFIX_MAP"] = GEAR_SUB_AFFIX_MAP;
 
 
 // Slot-bound reinforcement (Lv.0–150, capped at Commander Lv).
-// Lv.150 × 6 slots = +5,400 ATK.
+// Carries the full vertical stat curve cleanly now that T1–T20 gear tiers are eliminated.
 function getSlotReinforceAtk(level) {
   const lv = clamp(Math.floor(Number(level) || 0), 0, GEAR_SLOT_MAX_LEVEL);
-  return Math.round(lv * (3 + 0.02 * lv));
+  return Math.round(lv * (4 + 0.045 * lv));
 }
 
 function getSlotReinforceHp(slot, level) {
   if (!GEAR_SLOT_INFO[slot]?.hasWallHp) return 0;
   const lv = clamp(Math.floor(Number(level) || 0), 0, GEAR_SLOT_MAX_LEVEL);
-  return Math.round(lv * (18 + 0.35 * lv));
+  return Math.round(lv * (24 + 0.55 * lv));
 }
 
 function getSlotReinforceBonus(slot, level) {
@@ -9691,26 +9691,26 @@ function getSlotReinforceCost(currentLevel) {
   };
 }
 
-function getGearForgeCost(tier, currentRarity) {
-  const idx = RARITY_INDEX[currentRarity];
+function getGearForgeCost(_tierIgnored, currentRarity) {
+  const rar = typeof _tierIgnored === 'string' && RARITY_INDEX[_tierIgnored] != null ? _tierIgnored : currentRarity;
+  const idx = RARITY_INDEX[rar];
   if (idx == null || idx >= RARITIES.length - 1) return null;
-  const t = clamp(Math.floor(Number(tier) || 1), 1, 20);
   const stoneBase = [4, 10, 22, 45, 90, 180][idx];
   const coinBase = [120, 320, 750, 1800, 4200, 9600][idx];
   return {
-    forgingStones: Math.round(stoneBase * (1 + (t - 1) * 0.15)),
-    coins: Math.round(coinBase * (1 + (t - 1) * 0.25)),
+    forgingStones: stoneBase,
+    coins: coinBase,
   };
 }
 
-function getGearSalvageYield(tier, rarity) {
-  const idx = RARITY_INDEX[rarity] ?? 0;
-  const t = clamp(Math.floor(Number(tier) || 1), 1, 20);
+function getGearSalvageYield(_tierIgnored, rarity) {
+  const rar = typeof _tierIgnored === 'string' && RARITY_INDEX[_tierIgnored] != null ? _tierIgnored : rarity;
+  const idx = RARITY_INDEX[rar] ?? 0;
   const stoneBase = [1, 2, 4, 8, 16, 32, 64][idx];
   const coinBase = [25, 55, 110, 240, 520, 1100, 2400][idx];
   return {
-    forgingStones: Math.max(1, Math.round(stoneBase * (1 + (t - 1) * 0.12))),
-    coins: Math.round(coinBase * (1 + (t - 1) * 0.2)),
+    forgingStones: Math.max(1, stoneBase),
+    coins: coinBase,
   };
 }
 
@@ -13911,7 +13911,7 @@ const ROWS = [
   ['wash', 'Wash', '洗练'],
   ['synth', 'Synthesize', '合成'],
   ['autoSynth', 'Auto 5→1 Synth', '一键合成 (5合1)'],
-  ['salvageLower', 'Salvage Lower Parts', '一键分解低阶部件'],
+  ['salvageLower', 'Salvage Spare', '一键分解多余'],
 
   // Commander & Combat Power
   ['commander', 'Commander', '指挥官'],
@@ -14052,16 +14052,21 @@ const ROWS = [
   ['armoryTitle', 'GATLING TURRET PARTS', '加特林重机枪部件'],
   ['armorySubParts', 'Parts Bag', '部件背包'],
   ['armorySubCrates', 'Supply Crates', '军需补给'],
-  ['autoEquipParts', 'Auto-Equip Best Parts', '一键装配最优部件'],
+  ['autoEquipParts', 'Auto-Equip', '一键最优'],
   ['autoEquipPartsDone', 'Installed {gear} upgraded Gatling part(s)!', '已一键换装 {gear} 件更高战力重机枪部件！'],
   ['autoEquipPartsAlready', 'Best Gatling parts are already installed!', '当前已是最高战力重机枪部件配置！'],
+  ['partSpecsBtn', '6-Part Specs', '六件专精'],
+  ['partDetailTitle', 'PART DETAILS', '部件详情'],
+  ['gemDetailTitle', 'GEM DETAILS', '宝石详情'],
+  ['gemStatsBtn', 'Stats & Legend', '总属性 / 图例'],
+  ['compareEquipped', 'vs Installed', '对比当前已装'],
   ['partSpecialty', 'Part Specialty', '部件强化专精'],
   ['partSpecsTitle', '6-PART ASSEMBLY BONUSES', '六大部件强化专属总览'],
   ['partSpecsEmpty', 'Reinforce any Gatling part to unlock its dedicated specialty stat bonus.', '强化任意重机枪部件即可激活对应专属属性加成。'],
   ['magCapBonus', 'Mag Cap', '弹匣容量'],
   ['turretDesignation', 'M-61 ROTARY GATLING', 'M-61 旋转重机枪'],
   ['turretSpecHint', 'Volley widens barrel cluster · Burst & Fire Rate accelerate spin', '齐射增粗枪管组 · 连射与攻速提升转速'],
-  ['slotReinforce', 'Reinforce +Lv.{lv}', '部件强化 +{lv} 级'],
+  ['slotReinforce', 'Reinforce +{lv}', '部件强化 +{lv}'],
   ['slotSockets', 'Gem Sockets', '宝石槽位'],
   ['gemSlotEmpty', 'Empty', '空槽'],
   ['gemPageTitle', 'GEM RUNE PAGE', '独立宝石符文页'],
@@ -14071,24 +14076,24 @@ const ROWS = [
   ['gemPageName0', 'Page 1 · Assault', '第1页 · 强攻'],
   ['gemPageName1', 'Page 2 · Bastion', '第2页 · 固守'],
   ['gemPageName2', 'Page 3 · Elemental', '第3页 · 元素'],
-  ['gemAutoFill', 'Auto-Fill Page', '一键镶嵌最优'],
+  ['gemAutoFill', 'Auto-Fill', '一键最优'],
   ['gemAutoFillDone', 'Socketed {count} optimal gem(s) into active page!', '已为当前宝石页自动镶嵌 {count} 颗最优宝石！'],
   ['gemAutoFillAlready', 'Active gem page is already optimally filled!', '当前宝石页已是库存最优镶嵌方案！'],
-  ['gemClearPage', 'Clear Page', '清空本页'],
+  ['gemClearPage', 'Clear', '清空'],
   ['gemClearDone', 'Removed {count} gem(s) from active page.', '已卸下当前页 {count} 颗宝石。'],
   ['gemStatsTitle', 'ACTIVE PAGE STAT TOTALS', '当前宝石页属性总计'],
   ['gemStatsEmpty', 'Tap any gem below to socket by matching shape (◆ Diamond · ⬡ Shield · ▲ Prism · ✦ Star Core).', '点击下方库存宝石即可按对应形状镶嵌（◆菱形 · ⬡盾形 · ▲三角 · ✦星核）。'],
   ['gemFilterRarity', 'Rarity', '品质'],
   ['gemSocketBtn', 'Socket', '镶嵌'],
-  ['gemSocketedTag', 'In Page', '本页已装'],
-  ['gemSocketedOther', 'Page {n}', '第{n}页已装'],
+  ['gemSocketedTag', 'In Page', '已装'],
+  ['gemSocketedOther', 'P{n}', '第{n}页'],
   ['gemBucketFull', 'All {cap} {bucket} sockets are full. Tap a filled socket above to remove one first.', '当前页【{bucket}】槽位已满（{cap}/{cap}），请先点击上方已装槽位卸下一颗。'],
-  ['gemTapToRemove', 'Tap to remove', '点击卸下'],
+  ['gemTapToRemove', 'Tap to inspect / remove', '点击查看详情或卸下'],
   ['gemTapToFilter', 'Tap to filter {bucket}', '点击筛选{bucket}'],
   ['gemBagTitle', 'GEM INVENTORY', '宝石仓库'],
-  ['gemPageEquippedCount', '{used}/{total} Socketed', '已镶嵌 {used}/{total}'],
+  ['gemPageEquippedCount', '{used}/{total}', '已装 {used}/{total}'],
   ['gemBagEmpty', 'No gems match this filter. Clear stages or open Supply Crates!', '暂无符合条件的宝石，通关或开启补给箱获取！'],
-  ['gearBagEmpty', 'Parts bag is empty. Clear stages to loot higher-tier Gatling parts!', '部件背包为空，通关掉落更高阶重机枪部件！'],
+  ['gearBagEmpty', 'Parts bag is empty. Clear stages to loot higher-rarity Gatling parts!', '部件背包为空，通关掉落更高品质重机枪部件！'],
   ['upgradeArrow', 'UPGRADE ▲', '更高战力 ▲'],
   ['slotCapTip', 'Cap: Cmd Lv.{lv}', '上限：指挥官 Lv.{lv}'],
   ['crateOrdinary', 'Ordinary Crate', '普通补给箱'],
@@ -14097,8 +14102,8 @@ const ROWS = [
   ['open10x', 'Open 10×', '十连开启'],
   ['pityProgress', 'Pity: {cur}/{max}', '保底进度：{cur}/{max}'],
   ['crateResultTitle', 'Supply Drop Results', '补给箱收获'],
-  ['synthSuccess', 'Synthesized {count} higher-tier gem(s)!', '成功合成 {count} 颗更高品质宝石！'],
-  ['salvageSuccess', 'Salvaged {count} spare part(s) for +{stones} Forge Stones & +{coins} Coins.', '分解 {count} 件低阶部件，获得 {stones} 锻造石与 {coins} 金币。'],
+  ['synthSuccess', 'Synthesized {count} higher-rarity gem(s)!', '成功合成 {count} 颗更高品质宝石！'],
+  ['salvageSuccess', 'Salvaged {count} spare part(s) for +{stones} Forge Stones & +{coins} Coins.', '分解 {count} 件多余部件，获得 {stones} 锻造石与 {coins} 金币。'],
   ['washSuccess', 'Gem washed into a new affix!', '洗练成功！已刷新为全新词条！'],
   ['forgeSuccess', 'Part ascended to {rarity}!', '部件升品成功！晋升为【{rarity}】！'],
   ['reinforceSuccess', 'Part reinforced to +Lv.{lv}!', '部件强化至 +{lv} 级！'],
@@ -14223,7 +14228,7 @@ const ROWS = [
   ['helpDraft', 'Stack Gun mods (Burst, Volley, Split, Explosive) + 4 Active Skills to trigger Tier-3 Evolutions & Combos.', '局内叠加枪械连发/齐射/分裂/爆炸，搭配 4 个自动技能解锁金色三阶进阶与连携！'],
   ['helpRange', 'Defeat Wave 5/10/15 Elites for 1/3/5-draw Supply Crate Roulettes.', '击杀第 5/10/15 波精英掉落转盘补给箱，抽取 1 连/3 连/5 连大满贯局内强化！'],
   ['helpFence', 'Check Stage Intel before deploying: Flying mobs ignore Ground skills; swap elements against Immune bosses!', '战前必看「关卡情报」：空中怪免地，抗性/免疫首领需切换对应弱点元素！'],
-  ['helpPlacement', 'Upgrade 6 Gatling Parts for distinct specialties, socket 30-slot Gem Pages (Marks/Seals/Glyphs/Quints), upgrade Skills (+2% Crit DMG/lv) & Bastion Lv.1–120.', '局外强化加特林六大部件获得专属属性、在 30 槽独立宝石页镶嵌/合成/洗练宝石、升级技能（每级+2%暴伤）与防线城墙！'],
+  ['helpPlacement', 'Upgrade 6 Gatling Parts for distinct specialties, socket 18-slot Gem Pages (5+5+5+3 Marks/Seals/Glyphs/Star Cores), upgrade Skills (+2% Crit DMG/lv) & Bastion Lv.1–120.', '局外强化加特林六大部件获得专属属性、在 18 槽独立宝石页（5+5+5+3）镶嵌/合成/洗练宝石、升级技能（每级+2%暴伤）与防线城墙！'],
 
   // Rookie Ops & Milestone Bounties
   ['rookieOpsTitle', 'Rookie Ops · Day-1 Bounties', '新人行动 · 开荒赏金'],
@@ -14300,7 +14305,7 @@ const ROWS = [
   ['slotUpgradeReady', 'Upgrade Ready', '可强化'],
   ['freeKeyPulls', 'Free ×{n}', '免费 ×{n}'],
   ['gearUpgradeBadge', 'Upgrade', '可换装'],
-  ['workbenchReadyHint', '{n} slot upgrades ready above', '上方有 {n} 项槽位可强化/锻造'],
+  ['workbenchReadyHint', '{n} other part(s) ready to upgrade', '另有 {n} 项部件可强化/升品'],
 
   // v8 Graphics Engine Setting
   ['graphicsTitle', 'Graphics Engine', '画面引擎'],
@@ -32576,6 +32581,17 @@ function getGatlingBattleSprites() {
     rev: spriteRev,
   };
 }
+
+const GATLING_PART_DATA_URIS = Object.freeze({
+  helmet: "data:image/webp;base64,UklGRuAoAABXRUJQVlA4WAoAAAAQAAAAvwAAvwAAQUxQSBEKAAABoEVtmyFJ+v7/j+q1bdu2bdu2bdu2bdu2bXt3PLs9FRH/d1HtyozLPRExAfg/8WKiWmYiGoIKWs1MVFXKSUMI6Lpj3Ylnmg3dqhSSAMA4E8+09943fvApv/tnyBVn7Tb2jAvPOR6gJuWjhin3vuzqX4Z2sjWxy89/y823l54WgEi5qLUCq/7DLmNMOTO7p+hsjb/cue3YgEoBiEhPRCQ0ArqdfvFfGGN0d/Y4u3smyc8uHQewOhMzCwFAUABqFgK6nXrNNa54+PFRpLOv3VMmP759IWg9aQiq6FInByCiaG1MPtl2hx71zpeD2KU7+zUn8pPlAK0fFbR2LL3ULjff+Pa/rx85H4BZl1r35ps+6PyXXaZWZ7/nyP+enxOhbgyYf5fdn3znC3bv77z7zn/sOjVjzs4Bm8lPZ0aoF8OyzyS25pxizJ4TW3OKMbtzoHuTP82KUCcBu5OMMeXM7j3n7GzbxB9nBkzrwrABU3JWauL3i44OWJA6UJ36h5xZtZn88IKlAUgwqbqAexlZvU6SV+49NQBYtQUczSYrOScn/33q4qUDtMoMi4xIXk0kYyTJT7ZHMAtSTRI63mNihXuKmTwcXQaroIDrGVn1KfO5x3Zcf2IAolVj2MojazCT5J9vHrMiYNoiolIJKlOO8FwHTClGkrxxTkBDUAAw07aTgBeZWJueY2bntXMAwAQTTTM+AA3aXgEHM7JeM9l84LIr7xk2/L9/bt1mWgASVNpGscCI7DVDT+zpkKd3mBYAzNpDVL9mYv16ijG6u8dEctgzh80GAMFk4AVcz8h69xRJ8o0zlhUAwWRgGTZmYv17iiT5xSlrTgJAg8qAUZlyRM4F0JqTkxx060ZTAkDQgYInmViOOTrJvx7eZVoAMJP+C9iBiWXpMZEc8doJ8wGAmfTbXR4Lg6SnSJJvnbpKBwAz7QfBWH/Sy4Ok5+gkf7xs00kBSNC+G2dwobTmmEn+fc/mMwNQ6auOr5mLhaTHTHLE8/tNA2ifQPAMU8mQ9JRI/vfA9LA+MVzHWDgkPUXy6+lU+6KBK0qodRTfhUkfBGzHVEaMPA/WB4r56YXkicvAehdwHFMhMedvxzDpVQMXM5YSI69F6IMLCorR14L17qySyv7NJCq9MOzAVE6MvBWNXq3BXFBscnuE3ixJL6mcfp8W1iPFvGXFxPtCb+YqLEZuiFB2+UG1onMOHhtSdn/3ZrbM0vqnN1P8Qy85QccnzCUHwStMhfV3LxSvF9eQcXpmuKKwMr/q6M2yzF5SiS+i54qFnIX1CKRHAZsysaQjL0LokeGJ0vJz0OjFc4WVuDi0Fw+VVeR1MPTi6qLK/vEEoj0L2MtjOXniojD03LA4CypyDwT0VnEbm6UUeQ8MvRYd63k2yyjz+zFVewfB6E+xWUKeRiwKQ18qRn+azQJK3AMBfasY/Sk2iyfxQTTQ14rRHmMsHff5xPoMisb9jD3KXhyJb6iiHxV2F2MPnMzl8SisP6AitzJ25c5Td2P00niinyBqlzN1kXkI8ARzLozH+wsiOJ3Ru7gcNsY5zlQWT/QbxHAEPZLMvNAUS7zCWBR39x8kYPfInMjEM9HAmE8wlsTJAwAwLHYfyeSR12qQsZ5jKobIvQYEDFjxDpIp8ZZgMsYRzF4MmyIMBJgCy92d6f/xbhPFviyHdQcIoAYscifZ5MMd1sBLzc5SWG/AAGbA0veSvF0tzLDOv+6lBagCSz1M3gtD4wOmMlh3QAGqwApP8UkRXXwUvQg2GmCAKbDcq09OCKx88t/udec+dFboAANUgK2Om7kBLNeZveayf422NIVNNd5ohiMZvd4ij5LQDoABEBhOouc6y/x9ItH2AASAGI6OzLm+IjeDoa1Fsdw3rO/EO2Fod8MkR7zSWVPZf55Epe1gwMTPMNVS4oYwtLmaKYC9Geso8RYY2lwBYNo1TnmRXkM5/zaeaZspZlrtxCc7WdORm8DQ3oozh5GkN3MdJd6PgPY2OZtMKTlrOedfphBpL8M6bDprO3IzGNpbZcoPmGsr8R4EtLtg+l/ca8rzHxOqtFtQw+vMNRW5MQwVuMBX7vXU5G0wtLcAuzz+UaKzhj01+ePkqm1mejNJOuvWc8wk354JivY2bM3OlJ31mlMiyX8f3SVA0d6CGUcmZ616jk5y2FsnbDQZAEWbB+zAyBrNKZLkD3dsMgMAqAna3bA2vS48Jic55O1TlxsPgAQTVKBi4UyvBXeS/PK2raYEADNFRapN/W9NkL/fdPgCYwBAMEGVTjCyFrJ/t8K4AGBBUKUi4576gbMGfVR6HbCggopt4BDWYI6J5MtmqOAGjk+d1UcyP3/c9JBqOoLNqvP/Xrxkt5lQ1QEHMFac50FHAujo0Gpq4KDKa70ArVZJhpXpledNnnHsBeuMDulOpDoU8zF51ZGZJD/f1RrBFGoBCFIZMlUmk1cdc4yZ3AsABMAEHYBWBBQbvNFJ5qprTfG/bdbbb2osuMfdP3148hSwimhd8Oy/mGqg60GfsMuvpoNWhQow0wts1oGnlEim6HkUv51etSIADZjgRdalZ2drky+iOgCD7j7UvQvP1dbDJjdDqA6I4MnUdJJOej1kvtNQqQ4EO50k3TnqFyavAzoXhlaI6LiXfP4fmX/fp+NFptSNe4VFnoVGhbSOPtM8888xCTDZpWTOpGcnU66wSxAqRQxdqgArPEZGJ/ndrWTyikq8C1opgKiqCiAKbP4x2fnOoXOE3b8kk1dS5P2V01NTjHbILjMbAIxz6Hes5sRHKgwwtJoiABMcNLKijkaoMEgwFQAQAy5mqiDnXNAq63GwQxmrJ/E+UdQF9q8g9z8ngtTHgRWU+Q3qM2Bvr6LvtE52Zqe3n/fqW6kPw/wkk7dVjpnem09Ro4LV7hlEpnbxlDLJYUw9SnwIUh8QYN7LhjC3Q45Oku+fufa8g5iTdxd5LkKNwBSY4WY2B1qOmeTwRw5cFMBoKz9EMneVm74arE4ADZCXmXwgRSf5zeXrTAIAZgCWvz/RnTk6eR0MdWsy/hWkDyDym+tWHg2ABgUAFdjaT5KJ5HdXjytSOxBg5W+zd5P7ybOfu9Q4AMwE3augY/NB/OHC1cdDPUsHjvNOd5LuzP0TeQAAM0HPRYF51m4AMKklmK1Nkjkn8jtG74fE57TDBH0oCiCYoK4F6zz7fZNkum6lL8nk3Xjuhfu/c0DRx2qCOhdgvDlWWGmpuYGJjv6LTC2eSM89SulQBBSqKbpUBaY7MzOnlMjOJ8jo3bkPnqFcAFEzU0AMWPYpkvzrppWww3dk9K6Y+cvs0GLpqRqw5lMP7DQZoBj/qD/J1BUzf5xTpHwARZemMGDaU34nM0lPsclnEUoIMNEgACAGTH66M8ZEsvnOiqJl1GMNwKKvkRz62F7zKopcDI2Nr99tegDQIgMUrRpUUOpiwRT/Gx4AVlA4IKgeAABwZgCdASrAAMAAPkkgjEQioiEWCq3cKASEsoBqJHvWh9QUgPLPhIAu5YfI/4nqs/T29B80XnAemP/C76F+2/sAdKZ/bf+p6TPUAcI3/WvQJ32fffBfx0+9P3391/Xixl9gep98y/FH7//Begvfb8N/9D1C/yP+ff6n0hPku0o3L/E+gX7PfXf+F/dPyn+E36zzU+zn/Y9wD9Zf+T5X3hF+mewJ/SP7p/3f8Z+QH00f2n/t/1v5me339F/zX/s/zvwD/zD+wf9T/Ee3J7P/239lj9m21rWta1rWtaf2atPdfFpUGTbzXPh0L8LxSaVZh8wnrGDsL0p5KoX+y3Uj1lf9c3B5fIf97wOwwFyToZ9sORbGK0oZ3kfohcCOJLFBj01sCiLA34c754EMptYqAHQQiLLumDx5qHYhrFKz1nus5iQRy9T5K2aEVDBAfsLHolpPUoDzi/CJjXh+Wob0Ysn5HR0rUMaQdss6W6XFm2y1xsfVoE/PTyhztsJdHAbVuWpmcnacTjMXfzm1PZxvmQUwEAZNqfNMo413WWBpzEbPb2ugyt5Uvrzio6aXbvpzb5emOBPE8tstYslhd/qN2mihvVSZ7q8k0p+3qXGbiUx5zE/e0Pjl8GZflYLJfb/iTkJmtGrgiTouUMQI6YQ4xiZ8aCwqKes9p9pb9SdIxPVcvJY/4qkSfnTmiae/wney5dTGuO3lgkQtOnFRphoGxgTDG4fEF3P+wDxdkCkob2wDZD1eulN60lDMI02WEG2UJ2NczPioEmugVQ2nlDDspZ7eh8DC8r553sVJa8xSwOxLu+fYIwTsWL1ZD+hoLc5pfrNdoSQbDLQzhQ7tTLj0qNnBNsn6/jebk3t5hdVhlXNMk7uwZsSPeO2GIQ3qaZuqBezdXMd6wFrdBbEjWx9xokO9O3VBsejkgWb1/2nFbj+ZMlMPIg/DttQBFbxWxeAatsiuJkJ8Ml992G+StaxE2eS3pdaSdfeStLhXMJGRVuvM/i9MgrDdRYuZE/ZXz5NTCcjKehC98CNUPoGIT7DjjqXfe97n0txURPI1WqVHi5yjoSpbpOyStZBY0bWPCHckBa1rW22BF/IttkP4hgAA/v8NZQUMtm2FmNxg84NSADb/804QnQKclLBNKQs+DYQvzJNpgkr45AbyEAvy6QlcbGjKLKtfNA1Yn0GWsC0K0YSJZ10nnhN0TQtSdwhJKt9m+NCumsYwq3RXbZGgOyfcfI8/+cBxt5KflcbDr8A5eq+PmgA8rtVq9n31EYn3GtVU7/XdfB2/HtI56+5QnOQae3OTXTj0QujFCmKowVZtwMh9trxD/emIqRFJ3gVW/MBb1gW42f1bpug0MQtRLD+Xq3aeOXmB2SuDGaYPKOUvZe2s5JoQ3Jokt5/pMMmPQK+OId7daVVxbPq6/Uu/0WPrwayFWSvLnusRZxVUpCd/8CrYLnIn6x0AWvsbmZZDO+iYaSYp6ya/4BdCtJ4cC5olJ7s5QL2S8Xx5btYdtsO37q3myNGueMDoQcpA71L3XHyiX20nNc+Tb5g3z0FEgFry0ZYT61cTryM/0uk8eEJ8h6zEIcf+1EfmJm9ULb0YjkkAJONxTyB+ontO51bJ5CStyELy6te1bPoScwLuv4XPEk/3b3uLncMRJ4+IwIo9UXfiI9OgNm3sY9GyWpnBFVvmHi7ShYbR6IGHMqoSZXNS7SzaFFZik4UyjgjeAjiHb7N266vejtXGlldR1txxxLmxILvkf+SNSX+63DT0dfearbcgau2707HawCY/cNGke9+HuBCZfcH0K74w938wGIQ2eVkixcRs1Qo3cIu3kogEoAxKdgIHWxzoV1qBoo/E3hOtr6TQMFX8j7GIJBH+iwDLtGrPTjJxilmpJJYjHvmlsdc+G7lObn8brBLVTjw+hJsKLvSBY+R1Hzq8fyH+/GQCnz1oUCKPU350dMLBAc0C+zJ0mKxIvymztPouhERNDvj0nIpW+4x0ZaNwuWaNwGVrQKTaAVVpEqzxWfv/UpsMCJQFO/n/eSkfc+U/C5FR+v/Nx7vP9lqMokqxMThl5TRxL3vX+WVm0IeBp/xF20esLnmpwOERmaoqv/sG69qfInoId38Iby/UfdqQKLoMMNBk3A4JeutOv/+tIfWb9zfMFMmVPUL1BMdFxGfxO73midR1mZcZHAvS5OP09JolJA8QUABDfoVk9Y2KXWA+ECVd/Q2SYuJQCu+pufzBw9QtSvyuOyPZrKjOtwROAE6vdogKZnjN89a5d3q738P4s4HCE67WiFtvCPT/XgTTFR0CR9gbGybeIv9yB6SGh+lp3apr4UOzv45uEiAdH/LfH6PsSon4mvbPTH8TL20zR61utUKzEoah3nSynbpZaWN+0Tq8r/i7Dc+i6gPtelFbbYM7kDvAED62Lk9oWmCKSFkF+5pU9AE1CXgdYwZuZFpSswUQIJhv0bpHQEHQo528kdno8QipoRgWicMtupzmhL45G/0Bxfuw61Jinr6NkcfocXdoj5X51K4IaY0sktGgykbvrp0aojaK1+BYk3xLTMr+VDYzvLd74i9mx1l1/Qk1efXRVLC/rlJSrj82cTrQaUKNdi51ziqnnpIfuFe19xa0GDSW7a9D5zgSz/0FFPGvSJFWaUK51t0kYvVwl01OkIBqXi7yeQ5Frh3AWqElqUEHaSvvz/1te5vbHkBzRZB8fd8YJOCfLTJCBjNMvGN0v5pwgL2VJNG8BpL7PP8A3U7ghhamd1lBdGjrEImLKHzcJSxOdaqWI1myw3IXFtPADMVPVNZgBeX6aYUV1KkkrCt+4IibjiZ0DO+hHQi9UceLei/Gz1C+30fOfzCfB1N6K2yxezeVOg8jVJgV4UbzmgPEH8CZt/dgpVuFvH6rd6YGzYXBg9IkOCt6Oj/4C28osrbJ6yugEV3upNDXsPBp/eODJzOpDgpuowqztAZ18boFfbqWEXph/hMFmxRRVjkO4Emy/QrstNipkY0zSJ4zLHl+WcWLynKDYlVSRIiGxx/v8uPFBNyOFKRW+FVMzK/DxRfh510FXHeFxyqp30aKJ7RF58+X5dDqgjEsQqQk8QGJvOXttkx6BA+7W3+GaF16+JQYMEoVJe9doCY1PPs6IZVkuVf2tABfIZtlgPQP8qgcVCXS0FpzrlmhJCNkNKRQE7kF+5TT2gx3/J5UODvqkNJj6LT6iKfrzq0COKvLd/Z0IgwaFlN6iZraRmjuxYzsE6OnSMMvBAiojmljzP7ocq0UTGLE+9aUpSVswKDDmHLATrXQkoZnl7keXOWb5PnFIUJktuC7lsFFGp9q0be09qZSsCWw/P3dfJSrrG3V4q3V7tZIXxD50K8kjzlafUbnMrjdwshy5LV9iOT7O6YAaAjsEaLfs73zUEVHhaa5Wo9SQXsPyF7ilP2/HQ2bY6JFkUUA0UEYXmuka5H9QQbGby1qv9Im7inCRRYGJVhK+BKR2AjMksf0CqCVQyW1Nb6CBFVvy8SNIrpJ5R/hNEl+HtmRcszcmnyjxhygxzO2aarjhZXDQrX56dyjtwYX9Kkb46cR7vt/hT65Dd3LllbgKa7j0GFgUnulLHdsqfs2PermkanXy5YWipsTOVSBZHT4vNmi92m88w4AnzyJbXe6BMBTVnbnktTUMbSYIDaD340Z/ivDy0KNPrs2OUOYZx95dd9IP6Ymk3SMaWs/QYjUyXQU+QN4mOCYEfAtdfJ8votgYJ3OYB5J8926KNuESwh3PEMiUJWd2IzPbvX4gciBEAxfNuydiz1ITNoctOypmn36Q8dO75CIMSEgmyTkT+PkxsbErbWBxjX2HZ3/+wrnHL0ajdl4l24/X9TKOuNQ1xqvNE3YH6ICcBMuKouahr2+hXlNMx+8CQtWIQMogdAZudsW+JV4A0pSHd5z0bWRYpmI+sNJiJFeLWFr+HXjpld+EZJEYB7BqDF5x+dcsfUC31GXpSxkvU4yMbPTe8LbZ7ZLK2nI2/VqHY0ySQ7yYG/+yadYDy9lmrzoXnQAP7x0JfrmklO9z3aWpulbD/auMGbLsLmrcHhh67BHD5W3uGtZnI9Xa4XCojUtO2s9JR1xhwjC6qxMZLHfJQIWSkZJRL6FGp/lktxFGTdLsVVZmP0L+0tfoz0KkR9SqeoIErUaZAWNZVykGoJkt9jVP0WY98gka8m0cT5wGAXBsrP+3UacfMz/SjFR8/1+XAhhVdZP3VwTtv4L4fGNGAAc44abqqxpigYd8T+2P+Xhhd87GMTfO458mXvS3VIIh76+H0fkX9KfJ6sm97fw+tNz1Qv7P0SBkowwxJ9rZpOaQAzzYVIvW8LtCmwz0dcBpYLaqQWk3Ntx6m+ejy1dn3HvO5ttYuianltiXURVGyH7tcEXAIT48WBSaSni2idBkggCavM5FALo+0mfJFxU95sKY5WqKob031ytOPOrUEgYfWaxlzpQLWnGQiiYzLkbt3XiW+Yb3Eqhqyt86Lzv+kSukWW49D2Z6CXlRRpJSdPFxVfw9gCcOJ01WpcXmpFsaXC8hNOHyApHPxwN/UXc9ff/pq/m8cVI0/YN9ApQMDSddYF3pWuvZPFYGGLch9mpL1p57rvQAAtz0PCi7jTu/BnwMGqV8ebLNoFWicSiTlbNN6w13mW5eiFFs9CDAxL7j59b56532ZHWWAUc8IuXbO+5J54+A72RxyI51oUHrA5ayf0yIaEnOx3vslOegDRq3CLS/Kg+Y/8dq4NAD0RafgYe5e+Rxv89QQRbQu+ihSlL5g/FG3jLaJD18YeuPlqNU3gN4zvAny82DYHlPt2yI0UjGBvpTdfdoSRWeEZcTXzBH+FYpTxvdvtagPjQsF7/2w2P0f7ETOO/VzhP5ptY8qnzmqJsrPT86iHn24QMCxDeAFUrv4Zqe/8Oz9nDdbHlQazdIQwe399Fs/X2mwsw/PDIA/rHLWWcYetXGEFxEgz/ldk6zDciyG8XgL4J2ajLnEqVZYZHZAGbyNV+mXU2ZR3lBjynCea8IimvGOP2ntlKoowu8Uf0Nq9U60dr78nQ/kKoHbM948aSPn0lU/BkqaVZ6mNYv0yr5SVWTDdTtGQQMsQp8qYp5IkWxYjIVgXuID3Kfus//Jk0a0prV/GwqlXXJoEhcbROge3kdXsvuDYxKLJ2MSsev0u85sMv9LqkHIszoymIDHFTLStw0gEo5fiI+wgklgHnpRooAkaSbjNx5ssFt6YyFQOjk6LubyyIfJ4XJ1XwotALlC45oHMdSefx0wy16638Zoi5SKOIixQvWQt49eBq22UbXeF6DOkJlsPJ/5EcuquXPKHuSRGOf+YpYv9Jxp187K5QvxPnpMQEZAVZEkl36S+YtvPdBpqbkxf74KWA/gxoO9PBckTBk7+B5X5Hg75QNXo2e0EJ9lukoZFvrOVZyaKZJd2MAs5W8cf592tbdgQAf1wjpegjQVWKiiR8Gc8/EQV5Jc3g6ZLJTPW+HbWyruOb0aJoj+DwlDYznEa3R6aqNziAdsP5P25b9UmUX/G8ydiOZ0hsMKXDfObwOg6sfoNsKAYj+Gfgjd0VAgyqpbENNMWpSJPl2fCtTP6uM273O5nqTccmjeMTivFLh9qBb3FF/4W+wCC1czcXpySK385sor1XBSi5PwMlr18SOI85S9UlsOOmezVthX0lzbpbfB9lEyd8+dZf3d5UCHzjfGRhAvjA170u9g3cAQu/CCZFHrSVWDOE8wkkxMe0ONgRkxh+EF1/XAeEA5H+9IL5svmL1s8Pib3jg+xP+9ZJyFvzOCmo/nP+rURS4GZZXpQvB/FJxI+Nh2Fd/lQIb1WGin45K9god1bESrUmLcTgO4KunIqM/TOXW67rJBtxbPYP3JYcvj3FuxIgTDc893ySD8IAgcgXu0U3/PVfF00rVpMnebAg3UGZuxf6fsOw/X6uDZQKL0Cr77we+oqeFJdvuC8xXUbtEDb1Kl9fGJAG179JMYwsQC0j8UAuGZe4Bu2DEkl4C5sTfHz36bHVR/lgsEFTaazq6FEWyxBh46391qfakTL/q+mBLvYdqyss1jac+lgVMCjRGOmofsyXuoUlSKo7bMlfFwsLZxQOezczD8P891ATIoee8dQfvtwAO/1neMQ2zgQJ77JdjYu2b++pXgbJT/yUc7A5fx9s0uM/ErtkPXRMzkfAuXZJ5Mj6Z5j+8oZpW3wNVcyBl14iKdS8+1+A4No3eFcU+ZJlT/fNmJGInlwv+AuhONh32BNqlpWAlSIvMhvb0N/qrNeWTpLL+/Cs8bWUVmedjAkG7s0sxvBE8nqeXBn9UXng7fCG6xnTgXR745WnmHExkaexHELF/SLcm33OU9fDL4Z4mJFnphhJSCoY9SUgsUj0MbhQF4DSUOhUYXDEQk1Zatwmd5SikRAYwB4faB0/dvaqISuqmvRXpKAHeJBSLG0ljfUYaNZy35BBM+mw6DrVNIIouKQ9j2tKUcddoYzmpqK4bV+MoVzpuiGrCmxVLO3HqQ8oP5AGhgqIUiejzHy754UUC3/K6OVNiJsV/wwNHDeJvOWb8ryey4Zf4sMLyfJnx7OWF3p8oZoDWb9sWWVIUnOSwFScGfzeRhJj8YqiEHZ+9aK/igz5uWBjLLIvV62WRMOpfDasIMtYQAJjUXgw9N13GCE8UADlGeByOYv+RWTRZGr5pmCYRUNT64ugLye3vMOdVTwwkY0AmkADEz36eCF0tn2ukf7AJsZ0YTTfD+gV3vYSKEDTKih1cgApEvOFTQWfP0lRX+sLCrIzYQuNxarMBetIOEJticMBeMFTXi0dR+5j6hjYGprphHkDt9cK2RtsPrIwf6xqpf3rrUnWcJMmo26yUGobXWegYdKUjLjZyR/dCdUYYMYZ0FbujZxupItI7JJHAh8/Lt0jVH5ZM9VZYsT22m62ZOrcagQYeehqt8vRAACHOfQADnQ2J3/PBfOC6ITNYhUV/cujCegU7Sujeef6uYIsSxIlYQPFDpLWI1Ks1PLzTWXlx7SXrEK3WUdBEnBwYo2cexpTqmfpKNlsBi7wnxGGXyH1wWgnJsByScV+lNESFW54/4B2YFjbT/teTxhD92PBYGmwIaLBxI6jLLJD2jayMCCZKnZipuHQVn5QssFIysNLrZmfLdazaxN98ACaGBhfq8dB+3hU6itprHWMlqXHgW4K3HYd1PaXaC53Gl5L2tf0kFotrqM/C1IAaX4013EbE7gkANssCshgzXCOlw6k+kGxI/Don5pCf7/9/0B02uk9bJvNhqnOQ2k/fjhzKTov80nBKwMejkwpfB1eFf5KyWmwcdaVQLwzmD0WX+UTw5ett9OX5BR3x7MlT6GUC/5pt2pFAL7u6KCtASkc6NTaAnTJkzw7mmj1bTosH7FbmsZD+rOeRkO5sL14GgAua75HnhSFXdFwDFScEjjjVkLDpEadPQuRCifRnk4O9mo6l0Mtp3udqg33TTJE9QmXwrE6ifBhz9GptM//pVWLzM2z0pSk7jJU3r8D+rkrXfpWxAkMnKfKbUZFKmFs1tTeoecoAAAbFj/bSWZUNW19HnK5UJP6Cjc74uh609x98EUy30cwGFYetaum2PXKsxQUZ09eYtuQadFw+aW4GUfAZpa1q4LBe5Ibic+lnQhK8SNprBd643bfo5I0wjaHClWpFuMKuOMln2CKnMT9aQVRO1q8UM4GEiYXjQFLEf8uaAPxRMcw5YwUW1r+0F80Ea5cStjANfzpUERcP1kPQj8tFYR4xRMUrXPLDhc0AWCDQDE4xujuUpUhY7xW/1XrQ+45Ysbu7tcZv1cOBcf8zSvFhEBXBFmPYiLwOcLLOEifsQWN2cmgLz5bOv0C8A+7MCtJgH/+cUpKUkb2SAf29yu7AyFbjLXh5TBeb0DVtF54ksQu9m8XUQdfht/gBk+tEFrTjQBSXvABbNZrUMZ7tGMYZbA1YMO9DEnU/YNyaqG5VHySuPQlKlQxdVZuelVq23l2ItNioZguTtz1SvvH8Nt5t0348DgWeseO8vLRfPdbHH0pt4Lau5uC2M98cvya1K0bjJo6PtcGaVF+bhVxJ78ZPsCYLL3S+VKHOduIieKGuaWkglqr3+yZUOFmGTXIv9XSmMA3l4lfVIAScv3gXeE9Pe55BUbPsZYd1Lk6+zxXxyKoAB9MevlVxhOX4IVfvTkiE/Ax0EXNfrmlp5kMC+OkYrOpMVAXM6NbhxoimAmcZRMWKOJ7fBEGjpk0hjCvPF9t3A7F1veVfwlAp3zN1aaQG28x854zpSpsIjFnb+qOq7jm1QNgB/LVHi/0S5Gm93Kx2klbIGtRGaiQvQELC29x1aLe0RG9sWfBT51MgGXG8JgrGNaeq6be161GQO61KYK3MVeRzIY0V/nDyyG8V90rczBXdJAmkJQurgJhV656vvRHPlP+i5q4vO+L5aAJCpULzqqpEBHRNubIo3tapT1YT9sGsN4js0wr+hb3F+zdiwCGrBJ2ORvN+0Fbhv8DTjVsNl9LKDCFKlIwy7XKwP7powxKtqkqVnd4Rk2xoKijtYV2aLStUz7ap9G6CHHXbKzF4TMbBtcwGNT0/uzLB6hBYPE8GvbraG4JTQlTfv3A0m/CuFLu64gwhk/n9igE212yjCrS8nV9jlbiW65FA5Tg8VNwKKMh+W8yo0fyVo80EfmtKLcmsIid3+UTrTPfEPH+v2MvvygAVVGrS/xoH2awYD6QeNgR4Go57mBOSD6TKj+/wsgjPnvuhFo357fvpQymTp8bhC7IZJj1lORzSsqLcETsmlfD1CR9Brzfbhw8VeAjA8jlUWJ/oIn+Nzsi6t7BxqIb6ZVGD5nOagyWMA6TUlT9NgwukI+EsIGnTIbPF9dWIbjT56fcB0yw5V7vg6sAcYR+/XkncxeD6mF0sJjYRTAKLvDEzXejAuNKZ6sJEFl2hY+frXqKkvezHtnmRcUPdRQouCO7I9sHX9bmZNQiQKbLyF+0c05vnrig98mztOnIKgbg75YB1yJMCilkc8ghQohbT6cKchK/B53yG7t7s4ML27T2LxbeZ5PRC1LzomN1CWUCQAsf0nIXW5eQhJS+yG/DZJMTx6odXJlpGRKi0FmY4i3YXFPjUsdR3dXB0bjuQdC4jzT8dJqWIgdzjVNZjKkmT3Jn3LZLx36Th3h4Jpo3jETPOOKm5F1qepVanzE51xTvPtthTecYBpbqs/lRpbSxwvDcpCFEIA4gweoocxdtVoGZuaMHeen26THENqQT8rl7vTpr8MetHorJEzzBY41Aw6KJZyy9E4AQLApW7w1nkGXKPsYFvAy6aj/wQTJ8zH+1eUV/h5AAA0ZZnwBNVOt8Txb7yK/tiuVs/CRYehy32F36Pb8YlJ9uSsFmwpYGLTXTHSzyHKPV44LnXkJGrQQKApOnQ11qQmf0ifclh47hgNfPt3Wd0Ew6eqRn+UFvDDplNS5VfitfuPkYdPPfujtAJ6x715FvECttLloZtyTrDSOYe9fJ987WVWjMZbN7zpgJjOq03YizeEfYIyHCLitHNb9df22okqMoC1HeoUI9Aaf1bBiSeF1InR0u7pSnzM6A3h7HbxOuljZEf0twF/BCBiaKTBQ+LgbB4LchKRAB5Rb4JU2FTd94Ctl3NykGdU/AMp+c2i65jm2SEtAwB0qwlBRv7qa7w8B3neN8pJ5MSj8mAFQb9t8nWyRtv6bPYtSGDhVyPamXCpmJi+c/jnmED0HQsCh4Ms1giHA+qYlOjlGOc/ZKl5HdBqftnwVJYaZle9Rlql0u7GY+oC3vZDnz/SoUBe3gSVdfwAoGLb34RLxsd9GUy5P+OkbbbEk0qEUVd/R672STbN6N7nOTp3SNLfs0u3+yBnolqRKi/8GdDzMLjERhpK91fdwTQDykOs96qhqzf/B7TJkPM6Cau2UM5EHzo1inF+jcmh4JELQsRf9Ej0586hd421ip8JZ8iSjHSNYzRKfl8e8aKdyLvnvctdFCiHB3QWw+aLbDSIXEymhqNttr0O1CajCexusQinO/5ZJr8RecPWy3G+JxpAASCiICy5mkcf6huVHQMOmL6ARBAZlNSXOgRhc99H59PwV4UxVdJcxReki1+CDm9xWDwLfYATAkIHEa4Gy+zTM5VUJ4BtjSzY+a7O60PI8fqA/5YRL8ObD1YgXqXXXpq+6wFNN9tZSEQ0mElfR0z4EgzUs5oC0vh5V62fPBl45qIUEVEhHsTsdaPWELwdfNtRxIIod8YYphsxtlN97uSfXtjGugIJgkC7HzRAOaTG6qeo0Vx91VCcM8liJ3xSrNJ1AU466lFDBb+IBE++v2uMoOa+o6hprq2r31T72T+IPjKSkmj6mwrmJ9w9yu+WfKIAhBxRfNAPB5MObT+xVUejzYAvJDXgU1n7ymUJqieHgzu3GHWJSp9XctPrzIN6QqUb0X2mTDRLpCPdoFHnIiefy59QsYHF4Y7AABK1hKLwYlV7hVGGSQZ1hgAAAAAAA=",
+  armor: "data:image/webp;base64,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",
+  bracer: "data:image/webp;base64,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",
+  gloves: "data:image/webp;base64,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",
+  pants: "data:image/webp;base64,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",
+  boots: "data:image/webp;base64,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",
+});
+__ff_exports["GATLING_PART_DATA_URIS"] = GATLING_PART_DATA_URIS;
+
 
 };
 __ff_factories["src/render/gl/actors3d.js"] = function(__ff_exports, __ff_load) {
@@ -61071,11 +61087,12 @@ function validateGearItem(item, seenIds) {
   if (!isPlain(item)) return fail('invalid_profile');
   if (!isId(item.id, 64) || seenIds.has(item.id)) return fail('invalid_profile');
   if (!GEAR_SLOT_SET.has(item.slot)) return fail('invalid_enum');
-  if (!isInt(item.tier, 1, 20)) return fail('invalid_bounds');
+  if (item.tier !== undefined && !isInt(item.tier, 1, 20)) return fail('invalid_bounds');
   if (!RARITY_SET.has(item.rarity)) return fail('invalid_enum');
-  const fallback = getGearBaseStats(item.slot, item.tier, item.rarity);
-  const baseAtk = item.baseAtk === undefined ? fallback.baseAtk : item.baseAtk;
-  const baseHp = item.baseHp === undefined ? fallback.baseHp : item.baseHp;
+  const fallback = getGearBaseStats(item.slot, 1, item.rarity);
+  const isLegacyTiered = typeof item.tier === 'number' && item.tier > 1;
+  const baseAtk = (item.baseAtk === undefined || isLegacyTiered) ? fallback.baseAtk : item.baseAtk;
+  const baseHp = (item.baseHp === undefined || isLegacyTiered) ? fallback.baseHp : item.baseHp;
   if (!isNum(baseAtk, 0, MAX_STAT) || !isNum(baseHp, 0, MAX_HP)) return fail('invalid_bounds');
   const locked = item.locked === undefined ? false : item.locked;
   if (!isBool(locked)) return fail('invalid_profile');
@@ -61093,7 +61110,7 @@ function validateGearItem(item, seenIds) {
   return pass({
     id: item.id,
     slot: item.slot,
-    tier: item.tier,
+    tier: 1,
     rarity: item.rarity,
     baseAtk,
     baseHp,
@@ -61250,20 +61267,21 @@ function validateProfile(raw) {
       for (const bucket of GEM_BUCKET_ORDER) {
         const cap = GEM_BUCKET_INFO[bucket].cap;
         const arr = rawPg.sockets[bucket];
-        if (!Array.isArray(arr) || arr.length !== cap) return fail('invalid_profile');
+        if (!Array.isArray(arr) || arr.length < 1 || arr.length > 9) return fail('invalid_profile');
         const cleanArr = [];
         for (const id of arr) {
           if (id === null) {
-            cleanArr.push(null);
+            if (cleanArr.length < cap) cleanArr.push(null);
             continue;
           }
           if (typeof id !== 'string' || !gemById.has(id) || usedOnPage.has(id)) return fail('invalid_profile');
           const g = gemById.get(id);
           if (g.bucket !== bucket) return fail('invalid_profile');
           usedOnPage.add(id);
-          cleanArr.push(id);
+          if (cleanArr.length < cap) cleanArr.push(id);
         }
-        cleanPgSockets[bucket] = cleanArr;
+        while (cleanArr.length < cap) cleanArr.push(null);
+        cleanPgSockets[bucket] = cleanArr.slice(0, cap);
       }
       gemPages.push({ id: pgId, name: pgName, sockets: cleanPgSockets });
     }
@@ -66299,13 +66317,12 @@ function addCommanderExp(profile, exp) {
 // =============================================================================
 // 2. 6-Slot Gear System
 // =============================================================================
-function rollSubAffixValue(spec, rarity, tier) {
+function rollSubAffixValue(spec, rarity) {
   const idx = RARITY_INDEX[rarity] ?? 0;
   const base = spec.values[idx] ?? 0;
   if (base <= 0) return 0;
   if (spec.unit === '') {
-    const tierScale = 1 + (clamp(tier, 1, 20) - 1) * 0.22;
-    return Math.round(base * tierScale);
+    return Math.round(base);
   }
   return round4(base);
 }
@@ -66370,20 +66387,19 @@ function getGearItemScore(item) {
   return Math.round(
     (Number(item.baseAtk) || 0) * 10
     + (Number(item.baseHp) || 0) * 0.8
-    + (Number(item.tier) || 1) * 35
-    + rIdx * 60
+    + rIdx * 120
     + subBonus
   );
 }
 
-function createGearItem(profile, { slot, tier = 1, rarity = 'common', rng } = {}) {
+function createGearItem(profile, { slot, rarity = 'common', rng } = {}) {
   if (!isPlainObject(profile)) return null;
   ensureProfileMeta(profile);
   const nextRng = makeRng(profile, rng);
   const chosenSlot = GEAR_SLOTS.includes(slot)
     ? slot
     : GEAR_SLOTS[Math.floor(nextRng() * GEAR_SLOTS.length)];
-  const chosenTier = clamp(Math.floor(Number(tier) || 1), 1, 20);
+  const chosenTier = 1;
   const chosenRarity = RARITY_INFO[rarity] ? rarity : 'common';
   const { baseAtk, baseHp } = getGearBaseStats(chosenSlot, chosenTier, chosenRarity);
   const subAffixes = rollGearSubAffixes(chosenRarity, chosenTier, nextRng);
@@ -66469,7 +66485,7 @@ function salvageGearItem(profile, itemId) {
   if (profile.gear.equipped[item.slot] === item.id) return fail('itemEquipped');
   if (item.locked === true) return fail('itemLocked');
   profile.gear.bag.splice(idx, 1);
-  const yieldVal = getGearSalvageYield(item.tier, item.rarity);
+  const yieldVal = getGearSalvageYield(1, item.rarity);
   const stonesGained = addCurrency(profile, 'forgingStones', yieldVal.forgingStones);
   const coinsGained = addCurrency(profile, 'coins', yieldVal.coins);
   return {
@@ -66510,10 +66526,10 @@ function salvageAllLowerGear(profile) {
     const itemScore = getGearItemScore(item);
     const eqScore = equippedItem ? getGearItemScore(equippedItem) : -1;
     const shouldSalvage = equippedItem
-      ? (itemScore < eqScore || ((item.tier || 1) < (equippedItem.tier || 1) && (RARITY_INDEX[item.rarity] ?? 0) <= (RARITY_INDEX[equippedItem.rarity] ?? 0)))
+      ? (itemScore < eqScore || (RARITY_INDEX[item.rarity] ?? 0) < (RARITY_INDEX[equippedItem.rarity] ?? 0))
       : true;
     if (shouldSalvage) {
-      const yieldVal = getGearSalvageYield(item.tier, item.rarity);
+      const yieldVal = getGearSalvageYield(1, item.rarity);
       totalStones += addCurrency(profile, 'forgingStones', yieldVal.forgingStones);
       totalCoins += addCurrency(profile, 'coins', yieldVal.coins);
       salvagedIds.push(item.id);
@@ -66540,7 +66556,7 @@ function forgeGearSlot(profile, slot, options = {}) {
   if (!item) return fail('noEquippedItem');
   const nextRarity = NEXT_RARITY[item.rarity];
   if (!nextRarity) return fail('maxRarity');
-  const cost = getGearForgeCost(item.tier, item.rarity);
+  const cost = getGearForgeCost(1, item.rarity);
   if (!cost) return fail('maxRarity');
   if ((profile.currencies.forgingStones || 0) < cost.forgingStones) return fail('insufficientForgingStones');
   if ((profile.currencies.coins || 0) < cost.coins) return fail('insufficientCoins');
@@ -66550,11 +66566,12 @@ function forgeGearSlot(profile, slot, options = {}) {
 
   const oldRarity = item.rarity;
   const rng = makeRng(profile, options.rng);
+  item.tier = 1;
   item.rarity = nextRarity;
-  const stats = getGearBaseStats(item.slot, item.tier, nextRarity);
+  const stats = getGearBaseStats(item.slot, 1, nextRarity);
   item.baseAtk = stats.baseAtk;
   item.baseHp = stats.baseHp;
-  item.subAffixes = rollGearSubAffixes(nextRarity, item.tier, rng, Array.isArray(item.subAffixes) ? item.subAffixes : []);
+  item.subAffixes = rollGearSubAffixes(nextRarity, 1, rng, Array.isArray(item.subAffixes) ? item.subAffixes : []);
   return {
     ok: true,
     slot,
@@ -66567,8 +66584,8 @@ function forgeGearSlot(profile, slot, options = {}) {
 }
 
 // =============================================================================
-// 3. Standalone S3/S4 LoL-Style 30-Socket Gem Page System
-//    9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences x 3 Preset Pages
+// 3. Standalone Archero 2 / LoL-Style 18-Socket Gem Page System
+//    5 Marks / 5 Seals / 5 Glyphs / 3 Quintessences x 3 Preset Pages
 //    (Plus backward-compatible legacy gear-slot API syncing into active page)
 // =============================================================================
 function isGemBucket(value) {
@@ -75571,6 +75588,7 @@ __ff_exports["heroStandingSvg"] = heroStandingSvg;
 const __ff_m0 = __ff_load("src/render/gatling-assets.js");
 const GATLING_HERO_DATA_URI = __ff_m0["GATLING_HERO_DATA_URI"];
 const GATLING_HERO_CALLOUTS = __ff_m0["GATLING_HERO_CALLOUTS"];
+const GATLING_PART_DATA_URIS = __ff_m0["GATLING_PART_DATA_URIS"];
 /**
  * Fencefall v2 — AAA Cyberpunk 2077 × GTA 6 Vice-Noir Parametric SVG Art Library.
  *
@@ -77170,12 +77188,38 @@ const FRAMELESS_ICON_IDS = new Set([
 
 function catalogIcon(doc, id, size = 44, opts = null) {
   const key = typeof id === 'string' && id ? id : 'mark';
+  const px = Number.isFinite(size) ? size : 44;
+
+  // Photorealistic Nano Banana HD sprites for the 6 M-61 Gatling Turret Parts (edge-to-edge frameless!)
+  if (Object.prototype.hasOwnProperty.call(GATLING_PART_DATA_URIS, key)) {
+    const svg = svgElement(doc, 'svg', {
+      class: 'catalog-icon is-bare is-part-hd',
+      viewBox: '0 0 48 48',
+      width: String(px),
+      height: String(px),
+      style: `width:${px}px;height:${px}px;min-width:${px}px;min-height:${px}px;flex:0 0 ${px}px;display:block`,
+      'data-icon': key,
+      'data-paths': `hd_part:${key}`,
+      'data-testid': `catalog-icon-${key.replace(/[^A-Za-z0-9_-]/g, '-')}`,
+      'aria-hidden': 'true',
+      focusable: 'false',
+    });
+    svg.appendChild(svgElement(doc, 'image', {
+      href: GATLING_PART_DATA_URIS[key],
+      x: '0',
+      y: '0',
+      width: '48',
+      height: '48',
+      preserveAspectRatio: 'xMidYMid meet',
+    }));
+    return svg;
+  }
+
   const entry = Object.prototype.hasOwnProperty.call(MARKS, key) ? MARKS[key] : fallback(key);
   const theme = THEMES[entry.theme] || THEMES.gold;
   const safe = key.replace(/[^A-Za-z0-9_-]/g, '_');
   const inst = ++gradSeq;
   const gid = (slot) => `g_${safe}_${inst}_${slot}`;
-  const px = Number.isFinite(size) ? size : 44;
   const bare = Boolean(opts?.bare ?? FRAMELESS_ICON_IDS.has(key));
 
   const usedPresets = new Set();
@@ -78814,6 +78858,10 @@ const local = {
   animatedCratePull: null,
   justClaimedStarter: false,
   lobbyModal: null,
+  partModal: null,
+  partSpecsModalOpen: false,
+  gemModal: null,
+  gemStatsModalOpen: false,
   accountOpen: false,
   codeInput: '',
   syncLink: '',
@@ -80067,7 +80115,7 @@ function renderMenu(ctx, root) {
     ]),
     // Bare zero-box stacked monospace telemetry directly over open storm fog!
     h(doc, 'div', {className: 'ff-bare-telemetry', 'data-testid': 'stage-bare-telemetry'}, [
-      h(doc, 'p', {text: `${v11t(lang, 'lobbyZoneLabel')}: ${loc(heroChap.shortName, lang).toUpperCase()} // T${spec.gearTier}${spec.hasBoss ? ` // ${tr(api, lang, 'bossBadge').toUpperCase()}` : ''}`}),
+      h(doc, 'p', {text: `${v11t(lang, 'lobbyZoneLabel')}: ${loc(heroChap.shortName, lang).toUpperCase()}${spec.hasBoss ? ` // ${tr(api, lang, 'bossBadge').toUpperCase()}` : ''}`}),
       h(doc, 'p', {}, [
         h(doc, 'span', {text: `${tr(api, lang, 'recPowerLabel').toUpperCase()}: `}),
         h(doc, 'strong', {className: powerReadyCls, text: `${formatNum(metaStats.combatPower, lang)}/${formatNum(spec.recPower, lang)}`}),
@@ -80673,19 +80721,32 @@ function formatGemDesc(gem, lang) {
 }
 
 // =========================================================================
-// 2. GATLING PARTS TAB (`armory`) — 6 TURRET PARTS, PARTS BAG & SUPPLY CRATES
-//    (Strictly ZERO gems or runes — decoupled to standalone `gems` screen!)
+// 2. GATLING PARTS TAB (`armory`) — ARCHERO 2 COMPACT 1-SCREEN LAYOUT
+//    6 HD Gatling Parts (Tier-Free: Rarity + Slot Reinforce ONLY) + 4-Col Bag
+//    + Tap-to-Open Part Detail/Upgrade Modal & 6-Part Specialty Overview Modal
 // =========================================================================
 function renderArmory(ctx, root) {
   const {doc, api, lang, profile, metaStats} = ctx;
-  const stack = h(doc, 'div', {className: 'm-stack', 'data-testid': 'meta-armory'});
+  const stack = h(doc, 'div', {className: 'm-stack m-armory-stack', 'data-testid': 'meta-armory'});
   const cur = profile.currencies || {};
   const gear = profile.gear || {slotLevels: {}, equipped: {}, bag: []};
   const gearById = new Map((gear.bag || []).map((g) => [g.id, g]));
   const badges = getActionableBadges(profile);
   const gearSlotBadges = badges.gearSlots || badges.slotUpgrades || {};
+  const armorySlotsCount = badges.armorySlots ?? 0;
 
-  // Live Turret Stat Summary Bar (Combat Power lives cleanly in Topbar — zero duplication)
+  // Validate open part modal target still exists
+  if (local.partModal?.mode === 'item' && !gearById.has(local.partModal.itemId)) {
+    local.partModal = null;
+  }
+
+  const closeArmoryModals = () => {
+    local.partModal = null;
+    local.partSpecsModalOpen = false;
+    ctx.rerender();
+  };
+
+  // Compact 1-Row Core Turret Stat Strip
   const summary = h(doc, 'section', {className: 'm-bonus-bar ff-bracket', 'data-testid': 'profile-bonuses'}, [
     [tr(api, lang, 'baseAtk'), formatNum(metaStats.baseAtk, lang)],
     [tr(api, lang, 'wallHp'), formatNum(metaStats.wallMaxHp, lang)],
@@ -80697,19 +80758,18 @@ function renderArmory(ctx, root) {
   ])));
   stack.append(summary);
 
-  // 6-Part Gatling Assembly Diagram (Left 3 · Rotary Gatling Turret Stage · Right 3)
+  // Archero 2 Hero Turret Stage: Left 3 BIG HD Part Tiles · M-61 Gatling · Right 3 BIG HD Part Tiles
   const renderPartTile = (slot) => {
     const eqId = gear.equipped?.[slot];
     const item = eqId ? gearById.get(eqId) : null;
     const rarity = item?.rarity || 'common';
-    const tier = item?.tier || 1;
     const sLv = gear.slotLevels?.[slot] || 0;
-    const isSel = local.selectedGearSlot === slot;
+    const isSel = Boolean(local.partModal?.mode === 'slot' && local.partModal.slot === slot);
     const slotBadge = gearSlotBadges[slot] || 0;
     const slotUpg = badges.slotUpgrades?.[slot] || 0;
     const tile = btn(ctx, {
       testid: `paperdoll-slot-${slot}`,
-      className: `m-doll-slot is-standalone is-r-${rarity}${isSel ? ' is-selected' : ''}${slotUpg > 0 ? ' has-slot-upg' : ''}`,
+      className: `m-doll-slot is-standalone is-archero-tile is-r-${rarity}${isSel ? ' is-selected' : ''}${slotUpg > 0 ? ' has-slot-upg' : ''}`,
       pressed: isSel,
     }, [
       slotBadge > 0
@@ -80720,44 +80780,40 @@ function renderArmory(ctx, root) {
             'aria-hidden': 'true',
           })
         : null,
-      h(doc, 'div', {className: 'm-doll-top'}, [
-        h(doc, 'span', {className: 'm-doll-tier', text: `T${tier}`}),
-        h(doc, 'span', {className: 'm-doll-lv', text: `+${sLv}`}),
-      ]),
-      catalogIcon(doc, slot, 28),
-      h(doc, 'span', {className: 'm-doll-name', text: tr(api, lang, slot)}),
+      h(doc, 'span', {className: `m-doll-lv-corner${sLv > 0 ? ' is-lit' : ''}`, text: `+${sLv}`}),
+      h(doc, 'span', {className: 'm-doll-art'}, [catalogIcon(doc, slot, 58)]),
+      h(doc, 'span', {className: 'm-doll-name-pill', text: tr(api, lang, slot)}),
       h(doc, 'span', {className: `m-doll-rar-bar is-r-${rarity}`, 'aria-hidden': 'true'}),
     ]);
-    tile.addEventListener('click', () => { local.selectedGearSlot = slot; ctx.rerender(); });
+    tile.addEventListener('click', () => {
+      local.selectedGearSlot = slot;
+      local.partSpecsModalOpen = false;
+      local.partModal = {mode: 'slot', slot};
+      ctx.rerender();
+    });
     return tile;
   };
 
-  const gunMagBonus = Math.max(0, Number(metaStats.gunMagBonus) || 0);
   const dollCard = h(doc, 'section', {className: 'm-card m-paperdoll', 'data-testid': 'paperdoll-grid'}, [
     h(doc, 'div', {className: 'm-doll-col'}, LEFT_GEAR_SLOTS.map(renderPartTile)),
     h(doc, 'div', {className: 'm-doll-center'}, [
       h(doc, 'div', {className: 'm-doll-stage', 'data-testid': 'gatling-turret-stage'}, [
         h(doc, 'div', {className: 'm-doll-spotlight'}),
-        renderGatlingShowcase(doc, 148, {selectedSlot: local.selectedGearSlot}),
+        renderGatlingShowcase(doc, 176, {selectedSlot: local.selectedGearSlot}),
         h(doc, 'div', {className: 'm-doll-pedestal'}),
       ]),
       h(doc, 'span', {className: 'm-turret-code', text: tr(api, lang, 'turretDesignation')}),
-      h(doc, 'div', {className: 'm-doll-extra-tags'}, [
-        gunMagBonus > 0 ? h(doc, 'span', {className: 'badge is-ok', text: `${tr(api, lang, 'magCapBonus')} +${gunMagBonus}`}) : null,
-        metaStats.cdr > 0 ? h(doc, 'span', {className: 'badge', text: `${tr(api, lang, 'cdr')} -${Math.round(metaStats.cdr * 1000) / 10}%`}) : null,
-        metaStats.gunDmgPct > 0 ? h(doc, 'span', {className: 'badge badge-legend', text: `${tr(api, lang, 'slot.bracer.specialty')} +${Math.round(metaStats.gunDmgPct * 1000) / 10}%`}) : null,
-      ]),
     ]),
     h(doc, 'div', {className: 'm-doll-col'}, RIGHT_GEAR_SLOTS.map(renderPartTile)),
   ]);
   stack.append(dollCard);
 
-  // 1-Tap Auto-Equip Best Parts Action Strip (Parts ONLY — never touches Gem Page)
+  // Compact 1-Row Action Strip: Auto-Equip Best Parts + 6-Part Specs Modal Trigger
   const hasGearUpgrade = (badges.armoryGear || 0) > 0;
   const autoEquipBtn = btn(ctx, {
     testid: 'btn-auto-equip',
-    className: `m-full-btn m-auto-equip-btn${hasGearUpgrade ? ' btn-emerald' : ''}`,
-  }, [navIcon(doc, 'armory', 14), h(doc, 'span', {text: tr(api, lang, 'autoEquipParts')})]);
+    className: `m-mini-btn m-auto-equip-btn${hasGearUpgrade ? ' btn-emerald' : ''}`,
+  }, [navIcon(doc, 'armory', 15), h(doc, 'span', {text: tr(api, lang, 'autoEquipParts')})]);
   autoEquipBtn.addEventListener('click', () => {
     const {res, deltaPower} = actWithPowerDelta(ctx, 'autoEquipBestGear');
     if (res?.ok) {
@@ -80768,167 +80824,28 @@ function renderArmory(ctx, root) {
       }
     }
   });
-  stack.append(h(doc, 'div', {className: 'm-armory-actions'}, [autoEquipBtn]));
 
-  // Selected Gatling Part Upgrade Workbench (Core ATK/HP + Dedicated Part Specialty Bonus!)
-  const slot = local.selectedGearSlot;
-  const slotInfo = GEAR_SLOT_INFO[slot] || GEAR_SLOT_INFO.helmet;
-  const eqItem = gear.equipped?.[slot] ? gearById.get(gear.equipped[slot]) : null;
-  const sLv = gear.slotLevels?.[slot] || 0;
-  const cmdLv = profile.commander?.level || 1;
-  const reinfCost = getSlotReinforceCost(sLv);
-  const canReinf = sLv < cmdLv && (cur.coins || 0) >= reinfCost.coins && (cur.blueprints || 0) >= reinfCost.blueprints;
-  const nextRar = eqItem ? NEXT_RARITY[eqItem.rarity] : null;
-  const forgeCost = eqItem && nextRar ? getGearForgeCost(eqItem.tier, eqItem.rarity) : null;
-  const canForge = Boolean(forgeCost && (cur.forgingStones || 0) >= forgeCost.forgingStones && (cur.coins || 0) >= forgeCost.coins);
-  const curBonus = getSlotReinforceBonus(slot, sLv);
-  const nextBonus = getSlotReinforceBonus(slot, sLv + 1);
-  const reinfAtkGain = nextBonus.atk - curBonus.atk;
-  const reinfHpGain = nextBonus.hp - curBonus.hp;
-  const armorySlotsCount = badges.armorySlots ?? 0;
-  const slotUpgMap = badges.slotUpgrades || {};
-  const curSlotUpgrades = (canReinf ? 1 : 0) + (canForge ? 1 : 0);
-  const otherSlotUpgrades = Math.max(0, armorySlotsCount - curSlotUpgrades);
-  const nextOtherSlot = GEAR_SLOTS.find((s) => s !== slot && (slotUpgMap[s] || 0) > 0) || null;
-
-  const curSpecText = formatSpecialtyStatValue(slot, curBonus, lang);
-  const nextSpecText = formatSpecialtyStatValue(slot, nextBonus, lang);
-  const specLabel = tr(api, lang, `slot.${slot}.specialty`);
-  const magNote = slotInfo.magPerLevels > 0
-    ? (lang === 'zh'
-        ? ` · ${tr(api, lang, 'magCapBonus')} +${curBonus.gunMagBonus} (每${slotInfo.magPerLevels}级+1)`
-        : ` · ${tr(api, lang, 'magCapBonus')} +${curBonus.gunMagBonus} (+1/${slotInfo.magPerLevels} lv)`)
-    : '';
-
-  const workbench = h(doc, 'section', {
-    className: `m-card m-workbench is-r-${eqItem?.rarity || 'common'}`,
-    'data-testid': 'slot-workbench',
+  const specsBtn = btn(ctx, {
+    testid: 'btn-open-part-specs',
+    className: `m-mini-btn m-specs-open-btn${armorySlotsCount > 0 ? ' has-action-badge' : ''}`,
   }, [
-    h(doc, 'div', {className: 'm-item-head'}, [
-      catalogIcon(doc, slot, 38),
-      h(doc, 'div', {className: 'm-item-info'}, [
-        h(doc, 'div', {className: 'm-item-title-row'}, [
-          h(doc, 'h3', {text: `${tr(api, lang, slot)} · T${eqItem?.tier || 1}`}),
-          h(doc, 'span', {className: `badge is-r-${eqItem?.rarity || 'common'}`, text: tr(api, lang, `rarity.${eqItem?.rarity || 'common'}.gearName`)}),
-          h(doc, 'span', {className: 'badge', text: tr(api, lang, 'slotReinforce', {lv: sLv})}),
-          armorySlotsCount > 0
-            ? h(doc, 'span', {
-                className: 'badge is-ok m-slots-ready-badge',
-                'data-testid': 'armory-badge-slots',
-                text: `${tr(api, lang, 'slotUpgradeReady')} ×${armorySlotsCount}`,
-              })
-            : null,
-        ]),
-        h(doc, 'p', {
-          className: 'm-part-role',
-          text: tr(api, lang, `slot.${slot}.role`),
-        }),
-        h(doc, 'p', {
-          className: 'm-item-desc',
-          text: `${tr(api, lang, 'baseAtk')} +${formatNum((eqItem?.baseAtk || 0) + curBonus.atk, lang)}${(eqItem?.baseHp || 0) + curBonus.hp > 0 ? ` · ${tr(api, lang, 'wallHp')} +${formatNum((eqItem?.baseHp || 0) + curBonus.hp, lang)}` : ''} · ${tr(api, lang, 'slotCapTip', {lv: cmdLv})}`,
-        }),
-        h(doc, 'div', {className: 'm-part-spec-line', 'data-testid': `part-specialty-${slot}`}, [
-          h(doc, 'span', {className: 'm-part-spec-tag', text: tr(api, lang, 'partSpecialty')}),
-          h(doc, 'strong', {text: `${specLabel} ${curSpecText} → ${nextSpecText}${magNote}`}),
-        ]),
-        eqItem?.subAffixes?.length ? h(doc, 'div', {className: 'm-sub-affixes'},
-          eqItem.subAffixes.map((s) => h(doc, 'span', {className: 'm-sub-pill', text: formatSubAffix(s, lang)}))
-        ) : null,
-      ]),
-    ]),
+    navIcon(doc, 'shield', 15),
+    h(doc, 'span', {text: tr(api, lang, 'partSpecsBtn')}),
+    armorySlotsCount > 0
+      ? h(doc, 'span', {
+          className: 'm-subtab-badge',
+          'data-testid': 'armory-badge-slots',
+          text: String(armorySlotsCount),
+        })
+      : null,
   ]);
-
-  if (otherSlotUpgrades > 0 && nextOtherSlot) {
-    const hintBtn = btn(ctx, {
-      testid: 'workbench-ready-hint',
-      className: 'm-wb-hint-pill',
-      label: `${tr(api, lang, 'workbenchReadyHint', {n: otherSlotUpgrades})} → ${tr(api, lang, nextOtherSlot)}`,
-    });
-    hintBtn.addEventListener('click', () => {
-      local.selectedGearSlot = nextOtherSlot;
-      ctx.rerender();
-    });
-    workbench.append(hintBtn);
-  }
-
-  const wbActions = h(doc, 'div', {className: 'm-row-2'});
-  const reinfBtn = btn(ctx, {
-    testid: `btn-reinforce-${slot}`,
-    className: `m-2row-btn${canReinf ? ' btn-emerald has-action-badge' : ''}`,
-    disabled: !canReinf,
-  }, sLv >= cmdLv
-    ? [
-        h(doc, 'span', {className: 'm-btn-main', text: tr(api, lang, 'reinforce')}),
-        h(doc, 'span', {className: 'm-btn-cost', text: `Lv.${cmdLv} MAX`}),
-      ]
-    : [
-        canReinf ? h(doc, 'span', {className: 'm-btn-action-badge', 'data-testid': `badge-reinforce-${slot}`, text: '+1'}) : null,
-        h(doc, 'span', {className: 'm-btn-main', text: `${tr(api, lang, 'reinforce')} +${reinfAtkGain}${reinfHpGain ? `/+${reinfHpGain}` : ''}`}),
-        h(doc, 'span', {className: 'm-btn-cost'}, [
-          costBadge(doc, 'coins', formatNum(reinfCost.coins, lang)),
-          costBadge(doc, 'blueprints', reinfCost.blueprints),
-        ]),
-      ]
-  );
-  reinfBtn.addEventListener('click', () => {
-    const {res, deltaPower} = actWithPowerDelta(ctx, 'reinforceSlot', {slot});
-    if (res?.ok) {
-      setFlash(ctx, 'ok', 'reinforceSuccess', {lv: res.level}, {powerDelta: deltaPower});
-    }
+  specsBtn.addEventListener('click', () => {
+    local.partModal = null;
+    local.partSpecsModalOpen = true;
+    ctx.rerender();
   });
 
-  const forgeBtn = btn(ctx, {
-    testid: `btn-forge-${slot}`,
-    primary: canForge,
-    className: `m-2row-btn${canForge ? ' has-action-badge' : ''}`,
-    disabled: !canForge,
-  }, !nextRar
-    ? [h(doc, 'span', {className: 'm-btn-main', text: tr(api, lang, 'maxRarity')})]
-    : [
-        canForge ? h(doc, 'span', {className: 'm-btn-action-badge', 'data-testid': `badge-forge-${slot}`, text: '↑'}) : null,
-        h(doc, 'span', {className: 'm-btn-main', text: `${tr(api, lang, 'forge')} → ${tr(api, lang, `rarity.${nextRar}.gearName`)}`}),
-        h(doc, 'span', {className: 'm-btn-cost'}, [
-          costBadge(doc, 'forgingStones', forgeCost.forgingStones),
-          costBadge(doc, 'coins', formatNum(forgeCost.coins, lang)),
-        ]),
-      ]
-  );
-  if (nextRar) {
-    forgeBtn.addEventListener('click', () => {
-      const {res, deltaPower} = actWithPowerDelta(ctx, 'forgeSlot', {slot});
-      if (res?.ok) {
-        setFlash(ctx, 'ok', 'forgeSuccess', {rarity: tr(api, lang, `rarity.${res.newRarity}.gearName`)}, {powerDelta: deltaPower});
-      }
-    });
-  }
-  wbActions.append(reinfBtn, forgeBtn);
-  workbench.append(wbActions);
-
-  // Real 6-Part Gatling Assembly Specialty Overview Strip (computed directly from slot reinforce levels!)
-  const partSpecCells = GEAR_SLOTS.map((s) => {
-    const lv = gear.slotLevels?.[s] || 0;
-    const b = getSlotReinforceBonus(s, lv);
-    const valStr = formatSpecialtyStatValue(s, b, lang);
-    const cell = btn(ctx, {
-      testid: `assembly-spec-${s}`,
-      className: `m-part-spec-cell${lv > 0 ? ' is-lit' : ''}${s === slot ? ' is-selected' : ''}`,
-    }, [
-      h(doc, 'span', {className: 'm-part-spec-name', text: tr(api, lang, `slot.${s}.specialty`)}),
-      h(doc, 'strong', {className: 'm-part-spec-val', text: valStr}),
-      h(doc, 'small', {className: 'm-part-spec-lv', text: `${tr(api, lang, s)} +${lv}`}),
-    ]);
-    cell.addEventListener('click', () => { local.selectedGearSlot = s; ctx.rerender(); });
-    return cell;
-  });
-
-  workbench.append(h(doc, 'div', {className: 'm-set-strip ff-bracket', 'data-testid': 'turret-assembly-bonuses'}, [
-    h(doc, 'div', {className: 'm-set-head'}, [
-      h(doc, 'span', {className: 'm-set-k', text: tr(api, lang, 'partSpecsTitle')}),
-      h(doc, 'span', {className: 'm-set-sync', text: tr(api, lang, 'turretSpecHint')}),
-    ]),
-    h(doc, 'div', {className: 'm-part-spec-grid'}, partSpecCells),
-  ]));
-  stack.append(workbench);
+  stack.append(h(doc, 'div', {className: 'm-armory-actions is-compact-row'}, [autoEquipBtn, specsBtn]));
 
   // Sub-Tab Switcher: Strictly 2 Tabs — Parts Bag (部件背包) | Supply Crates (军需补给)
   if (local.armorySubTab !== 'gear' && local.armorySubTab !== 'crates') {
@@ -80965,14 +80882,267 @@ function renderArmory(ctx, root) {
   if (local.armorySubTab === 'crates') renderSupplyCrates(ctx, stack, badges);
   else renderArmoryGearBag(ctx, stack, gearById);
 
+  // --- Tap-to-Open Archero 2 Part Detail & Upgrade Modal (`[data-testid="slot-workbench"]`) ---
+  const modalItem = local.partModal?.mode === 'item' ? gearById.get(local.partModal.itemId) : null;
+  const modalSlot = modalItem?.slot || local.partModal?.slot || local.selectedGearSlot || 'helmet';
+  const slotInfo = GEAR_SLOT_INFO[modalSlot] || GEAR_SLOT_INFO.helmet;
+  const eqItem = gear.equipped?.[modalSlot] ? gearById.get(gear.equipped[modalSlot]) : null;
+  const isBagItemInspect = Boolean(modalItem && modalItem.id !== eqItem?.id);
+  const shownItem = isBagItemInspect ? modalItem : eqItem;
+  const shownRarity = shownItem?.rarity || 'common';
+  const sLv = gear.slotLevels?.[modalSlot] || 0;
+  const cmdLv = profile.commander?.level || 1;
+  const reinfCost = getSlotReinforceCost(sLv);
+  const canReinf = sLv < cmdLv && (cur.coins || 0) >= reinfCost.coins && (cur.blueprints || 0) >= reinfCost.blueprints;
+  const nextRar = eqItem ? NEXT_RARITY[eqItem.rarity] : null;
+  const forgeCost = eqItem && nextRar ? getGearForgeCost(1, eqItem.rarity) : null;
+  const canForge = Boolean(forgeCost && (cur.forgingStones || 0) >= forgeCost.forgingStones && (cur.coins || 0) >= forgeCost.coins);
+  const curBonus = getSlotReinforceBonus(modalSlot, sLv);
+  const nextBonus = getSlotReinforceBonus(modalSlot, sLv + 1);
+  const reinfAtkGain = nextBonus.atk - curBonus.atk;
+  const reinfHpGain = nextBonus.hp - curBonus.hp;
+  const slotUpgMap = badges.slotUpgrades || {};
+  const curSlotUpgrades = (canReinf ? 1 : 0) + (canForge ? 1 : 0);
+  const otherSlotUpgrades = Math.max(0, armorySlotsCount - curSlotUpgrades);
+  const nextOtherSlot = GEAR_SLOTS.find((s) => s !== modalSlot && (slotUpgMap[s] || 0) > 0) || null;
+  const curSpecText = formatSpecialtyStatValue(modalSlot, curBonus, lang);
+  const nextSpecText = formatSpecialtyStatValue(modalSlot, nextBonus, lang);
+  const specLabel = tr(api, lang, `slot.${modalSlot}.specialty`);
+  const magNote = slotInfo.magPerLevels > 0
+    ? (lang === 'zh'
+        ? ` · ${tr(api, lang, 'magCapBonus')} +${curBonus.gunMagBonus} (每${slotInfo.magPerLevels}级+1)`
+        : ` · ${tr(api, lang, 'magCapBonus')} +${curBonus.gunMagBonus} (+1/${slotInfo.magPerLevels} lv)`)
+    : '';
+
+  const isPartModalOpen = local.partModal != null;
+  const shownAtk = isBagItemInspect ? (shownItem?.baseAtk || 0) : ((eqItem?.baseAtk || 0) + curBonus.atk);
+  const shownHp = isBagItemInspect ? (shownItem?.baseHp || 0) : ((eqItem?.baseHp || 0) + curBonus.hp);
+  const deltaAtk = isBagItemInspect ? (shownAtk - (eqItem?.baseAtk || 0)) : 0;
+  const deltaHp = isBagItemInspect ? (shownHp - (eqItem?.baseHp || 0)) : 0;
+
+  const workbench = h(doc, 'section', {
+    className: `m-card m-workbench m-detail-modal m-lobby-modal is-r-${shownRarity}${isPartModalOpen ? ' is-modal-open' : ''}`,
+    'data-testid': 'slot-workbench',
+    role: 'dialog',
+    'aria-modal': 'true',
+  }, [
+    h(doc, 'div', {className: 'm-modal-head'}, [
+      h(doc, 'span', {className: 'm-eyebrow', text: tr(api, lang, 'partDetailTitle')}),
+      modalCloseBtn(ctx, closeArmoryModals, 'btn-close-modal-part'),
+    ]),
+    h(doc, 'div', {className: 'm-detail-hero'}, [
+      h(doc, 'div', {className: `m-detail-icon-box is-r-${shownRarity}`}, [
+        catalogIcon(doc, modalSlot, 76),
+      ]),
+      h(doc, 'div', {className: 'm-item-info'}, [
+        h(doc, 'div', {className: 'm-item-title-row'}, [
+          h(doc, 'h3', {text: tr(api, lang, modalSlot)}),
+          h(doc, 'span', {className: `badge is-r-${shownRarity}`, text: tr(api, lang, `rarity.${shownRarity}.gearName`)}),
+          !isBagItemInspect ? h(doc, 'span', {className: 'badge', text: tr(api, lang, 'slotReinforce', {lv: sLv})}) : null,
+        ]),
+        h(doc, 'p', {className: 'm-part-role', text: tr(api, lang, `slot.${modalSlot}.role`)}),
+        h(doc, 'p', {
+          className: 'm-detail-stats-line',
+          text: `${tr(api, lang, 'baseAtk')} +${formatNum(shownAtk, lang)}${shownHp > 0 ? ` · ${tr(api, lang, 'wallHp')} +${formatNum(shownHp, lang)}` : ''}${!isBagItemInspect ? ` · ${tr(api, lang, 'slotCapTip', {lv: cmdLv})}` : ''}`,
+        }),
+        isBagItemInspect && (deltaAtk !== 0 || deltaHp !== 0)
+          ? h(doc, 'div', {className: 'm-compare-row'}, [
+              h(doc, 'span', {className: 'm-compare-k', text: tr(api, lang, 'compareEquipped')}),
+              deltaAtk !== 0 ? h(doc, 'span', {className: `badge ${deltaAtk > 0 ? 'is-ok' : 'is-warn'}`, text: `${tr(api, lang, 'baseAtk')} ${deltaAtk > 0 ? '+' : ''}${formatNum(deltaAtk, lang)}`}) : null,
+              deltaHp !== 0 ? h(doc, 'span', {className: `badge ${deltaHp > 0 ? 'is-ok' : 'is-warn'}`, text: `${tr(api, lang, 'wallHp')} ${deltaHp > 0 ? '+' : ''}${formatNum(deltaHp, lang)}`}) : null,
+            ])
+          : null,
+      ]),
+    ]),
+    h(doc, 'div', {className: 'm-part-spec-line', 'data-testid': `part-specialty-${modalSlot}`}, [
+      h(doc, 'span', {className: 'm-part-spec-tag', text: tr(api, lang, 'partSpecialty')}),
+      h(doc, 'strong', {text: `${specLabel} ${curSpecText} → ${nextSpecText}${magNote}`}),
+    ]),
+    shownItem?.subAffixes?.length ? h(doc, 'div', {className: 'm-sub-affixes'},
+      shownItem.subAffixes.map((s) => h(doc, 'span', {className: 'm-sub-pill', text: formatSubAffix(s, lang)}))
+    ) : null,
+  ]);
+
+  if (isBagItemInspect && modalItem) {
+    const bagActRow = h(doc, 'div', {className: 'm-detail-actions'});
+    const eqBtn = btn(ctx, {
+      testid: `btn-equip-gear-${modalItem.id}`,
+      className: 'm-mini-btn btn-emerald m-detail-main-btn',
+      label: tr(api, lang, 'equip'),
+    });
+    eqBtn.addEventListener('click', () => {
+      const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: modalItem.id});
+      if (res?.ok) {
+        local.selectedGearSlot = modalItem.slot;
+        local.partModal = {mode: 'slot', slot: modalItem.slot};
+        ctx.rerender();
+        setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${tr(api, lang, modalItem.slot)}`, undefined, {powerDelta: deltaPower});
+      }
+    });
+    const lockBtn = btn(ctx, {
+      testid: `btn-lock-gear-${modalItem.id}`,
+      className: `m-mini-btn${modalItem.locked ? ' is-active' : ''}`,
+    }, [navIcon(doc, modalItem.locked ? 'lock' : 'unlock', 14), h(doc, 'span', {text: tr(api, lang, modalItem.locked ? 'unlock' : 'lock')})]);
+    lockBtn.addEventListener('click', () => act(ctx, 'toggleGearLock', {itemId: modalItem.id}));
+
+    const salBtn = btn(ctx, {
+      testid: `btn-salvage-gear-${modalItem.id}`,
+      className: 'm-mini-btn btn-danger',
+      disabled: modalItem.locked,
+      label: tr(api, lang, 'salvage'),
+    });
+    salBtn.addEventListener('click', () => {
+      const res = act(ctx, 'salvageGear', {itemId: modalItem.id});
+      if (res?.ok) {
+        local.partModal = null;
+        ctx.rerender();
+      }
+    });
+    bagActRow.append(eqBtn, lockBtn, salBtn);
+    workbench.append(bagActRow);
+  } else {
+    if (otherSlotUpgrades > 0 && nextOtherSlot) {
+      const hintBtn = btn(ctx, {
+        testid: 'workbench-ready-hint',
+        className: 'm-wb-hint-pill',
+        label: `${tr(api, lang, 'workbenchReadyHint', {n: otherSlotUpgrades})} → ${tr(api, lang, nextOtherSlot)}`,
+      });
+      hintBtn.addEventListener('click', () => {
+        local.selectedGearSlot = nextOtherSlot;
+        local.partModal = {mode: 'slot', slot: nextOtherSlot};
+        ctx.rerender();
+      });
+      workbench.append(hintBtn);
+    }
+
+    const wbActions = h(doc, 'div', {className: 'm-row-2'});
+    const reinfBtn = btn(ctx, {
+      testid: `btn-reinforce-${modalSlot}`,
+      className: `m-2row-btn${canReinf ? ' btn-emerald has-action-badge' : ''}`,
+      disabled: !canReinf,
+    }, sLv >= cmdLv
+      ? [
+          h(doc, 'span', {className: 'm-btn-main', text: tr(api, lang, 'reinforce')}),
+          h(doc, 'span', {className: 'm-btn-cost', text: `Lv.${cmdLv} MAX`}),
+        ]
+      : [
+          canReinf ? h(doc, 'span', {className: 'm-btn-action-badge', 'data-testid': `badge-reinforce-${modalSlot}`, text: '+1'}) : null,
+          h(doc, 'span', {className: 'm-btn-main', text: `${tr(api, lang, 'reinforce')} +${reinfAtkGain}${reinfHpGain ? `/+${reinfHpGain}` : ''}`}),
+          h(doc, 'span', {className: 'm-btn-cost'}, [
+            costBadge(doc, 'coins', formatNum(reinfCost.coins, lang)),
+            costBadge(doc, 'blueprints', reinfCost.blueprints),
+          ]),
+        ]
+    );
+    reinfBtn.addEventListener('click', () => {
+      const {res, deltaPower} = actWithPowerDelta(ctx, 'reinforceSlot', {slot: modalSlot});
+      if (res?.ok) {
+        setFlash(ctx, 'ok', 'reinforceSuccess', {lv: res.level}, {powerDelta: deltaPower});
+      }
+    });
+
+    const forgeBtn = btn(ctx, {
+      testid: `btn-forge-${modalSlot}`,
+      primary: canForge,
+      className: `m-2row-btn${canForge ? ' has-action-badge' : ''}`,
+      disabled: !canForge,
+    }, !nextRar
+      ? [h(doc, 'span', {className: 'm-btn-main', text: tr(api, lang, 'maxRarity')})]
+      : [
+          canForge ? h(doc, 'span', {className: 'm-btn-action-badge', 'data-testid': `badge-forge-${modalSlot}`, text: '↑'}) : null,
+          h(doc, 'span', {className: 'm-btn-main', text: `${tr(api, lang, 'forge')} → ${tr(api, lang, `rarity.${nextRar}.gearName`)}`}),
+          h(doc, 'span', {className: 'm-btn-cost'}, [
+            costBadge(doc, 'forgingStones', forgeCost.forgingStones),
+            costBadge(doc, 'coins', formatNum(forgeCost.coins, lang)),
+          ]),
+        ]
+    );
+    if (nextRar) {
+      forgeBtn.addEventListener('click', () => {
+        const {res, deltaPower} = actWithPowerDelta(ctx, 'forgeSlot', {slot: modalSlot});
+        if (res?.ok) {
+          setFlash(ctx, 'ok', 'forgeSuccess', {rarity: tr(api, lang, `rarity.${res.newRarity}.gearName`)}, {powerDelta: deltaPower});
+        }
+      });
+    }
+    wbActions.append(reinfBtn, forgeBtn);
+    workbench.append(wbActions);
+
+    if (eqItem) {
+      const lockRow = h(doc, 'div', {className: 'm-detail-foot-row'});
+      const lockBtn = btn(ctx, {
+        testid: `btn-lock-gear-${eqItem.id}`,
+        className: `m-mini-btn${eqItem.locked ? ' is-active' : ''}`,
+      }, [navIcon(doc, eqItem.locked ? 'lock' : 'unlock', 14), h(doc, 'span', {text: tr(api, lang, eqItem.locked ? 'unlock' : 'lock')})]);
+      lockBtn.addEventListener('click', () => act(ctx, 'toggleGearLock', {itemId: eqItem.id}));
+      lockRow.append(lockBtn);
+      workbench.append(lockRow);
+    }
+  }
+  stack.append(workbench);
+
+  // --- Tap-to-Open 6-Part Assembly Specialty Overview Modal (`[data-testid="turret-assembly-bonuses"]`) ---
+  const partSpecCells = GEAR_SLOTS.map((s) => {
+    const lv = gear.slotLevels?.[s] || 0;
+    const b = getSlotReinforceBonus(s, lv);
+    const valStr = formatSpecialtyStatValue(s, b, lang);
+    const eqS = gear.equipped?.[s] ? gearById.get(gear.equipped[s]) : null;
+    const cell = btn(ctx, {
+      testid: `assembly-spec-${s}`,
+      className: `m-part-spec-cell is-r-${eqS?.rarity || 'common'}${lv > 0 ? ' is-lit' : ''}${s === local.selectedGearSlot ? ' is-selected' : ''}`,
+    }, [
+      h(doc, 'div', {className: 'm-spec-cell-head'}, [
+        catalogIcon(doc, s, 32),
+        h(doc, 'div', {className: 'm-spec-cell-copy'}, [
+          h(doc, 'span', {className: 'm-part-spec-name', text: tr(api, lang, `slot.${s}.specialty`)}),
+          h(doc, 'strong', {className: 'm-part-spec-val', text: valStr}),
+        ]),
+      ]),
+      h(doc, 'small', {className: 'm-part-spec-lv', text: `${tr(api, lang, s)} +${lv}`}),
+    ]);
+    cell.addEventListener('click', () => {
+      local.selectedGearSlot = s;
+      local.partSpecsModalOpen = false;
+      local.partModal = {mode: 'slot', slot: s};
+      ctx.rerender();
+    });
+    return cell;
+  });
+
+  stack.append(h(doc, 'section', {
+    className: `m-card m-specs-modal m-lobby-modal${local.partSpecsModalOpen ? ' is-modal-open' : ''}`,
+    'data-testid': 'turret-assembly-bonuses',
+    role: 'dialog',
+    'aria-modal': 'true',
+  }, [
+    h(doc, 'div', {className: 'm-modal-head'}, [
+      h(doc, 'span', {className: 'm-eyebrow', text: tr(api, lang, 'partSpecsTitle')}),
+      modalCloseBtn(ctx, closeArmoryModals, 'btn-close-modal-specs'),
+    ]),
+    h(doc, 'p', {className: 'm-set-sync', text: tr(api, lang, 'turretSpecHint')}),
+    h(doc, 'div', {className: 'm-part-spec-grid'}, partSpecCells),
+  ]));
+
+  if (isPartModalOpen || local.partSpecsModalOpen) {
+    const backdrop = h(doc, 'div', {
+      className: 'm-modal-backdrop is-modal-open',
+      'data-testid': 'armory-modal-backdrop',
+      'aria-hidden': 'true',
+    });
+    backdrop.addEventListener('click', closeArmoryModals);
+    stack.append(backdrop);
+  }
+
   root.append(stack);
 }
 
 // =========================================================================
-// 2b. STANDALONE S3/S4 LoL-STYLE GEM PAGE (`gems`) — ZERO EQUIPMENT!
-//     30 Sockets (9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences) × 3 Pages
-//     + Live Stat Totals + Stacked Gem Inventory (Socket / Synth / Wash)
+// 2b. STANDALONE ARCHERO 2 COMPACT 18-SOCKET GEM PAGE (`gems`) — ZERO EQUIPMENT!
+//     18 Sockets (3 Star Cores + 5 Marks + 5 Seals + 5 Glyphs) × 3 Preset Pages
+//     + Compact 4-Col Gem Bag Tiles + Tap-to-Open Gem Detail & Stats Modals
 // =========================================================================
+const GEM_BOARD_VISUAL_ORDER = Object.freeze(['quint', 'mark', 'seal', 'glyph']);
+
 function getGemShortStatLabel(affixId, lang) {
   const entry = GEM_AFFIX_SHORT_NAMES[affixId];
   if (entry) return lang === 'zh' ? entry.zh : entry.en;
@@ -81029,7 +81199,18 @@ function renderGemsPage(ctx, root) {
   const pageStats = computeGemPageStats(profile, activePageIdx);
   const pages = Array.isArray(profile.gems?.pages) ? profile.gems.pages : [];
 
-  // Map every gem ID to which page(s) have it socketed so inventory badges stay crystal clear
+  // Validate active gem detail modal still exists
+  if (local.gemModal?.gemId && !gemById.has(local.gemModal.gemId)) {
+    local.gemModal = null;
+  }
+
+  const closeGemModals = () => {
+    local.gemModal = null;
+    local.gemStatsModalOpen = false;
+    ctx.rerender();
+  };
+
+  // Map every gem ID to which page(s) have it socketed
   const gemPageMap = new Map();
   for (let p = 0; p < pages.length; p += 1) {
     const pg = pages[p];
@@ -81045,46 +81226,10 @@ function renderGemsPage(ctx, root) {
     }
   }
 
-  // --- 1. Gem Rune Page Header + Shape/Rarity Legend + 3 Preset Page Tabs + Active Totals ---
+  // --- 1. Compact Header Card: 3 Preset Page Tabs + Count + 1-Row Quick Actions ---
   const headCard = h(doc, 'section', {className: 'm-card gp-head-card ff-bracket', 'data-testid': 'gem-page-header'});
-  headCard.append(h(doc, 'div', {className: 'gp-head-top'}, [
-    h(doc, 'div', {className: 'gp-title-grp'}, [
-      gemBucketShapeSvg(doc, 'quint', 20),
-      h(doc, 'div', {}, [
-        h(doc, 'h2', {className: 'gp-title', text: tr(api, lang, 'gemPageTitle')}),
-        h(doc, 'p', {className: 'gp-sub', text: tr(api, lang, 'gemPageSub')}),
-      ]),
-    ]),
-    h(doc, 'span', {
-      className: 'badge badge-legend gp-count-pill',
-      'data-testid': 'gem-page-count',
-      text: tr(api, lang, 'gemPageEquippedCount', {used: pageStats.socketedCount, total: TOTAL_GEM_PAGE_SOCKETS}),
-    }),
-  ]));
 
-  // Ultra-scannable 2-line Rule Legend: Shape = Category (monochrome) | Color = Rarity ONLY
-  const legendBar = h(doc, 'div', {className: 'gp-legend-bar', 'data-testid': 'gem-visual-legend'}, [
-    h(doc, 'div', {className: 'gp-legend-row'}, [
-      h(doc, 'span', {className: 'gp-legend-k', text: tr(api, lang, 'gemLegendShape')}),
-      h(doc, 'div', {className: 'gp-legend-items'}, GEM_BUCKET_ORDER.map((b) => (
-        h(doc, 'span', {className: 'gp-legend-shape-chip'}, [
-          gemBucketShapeSvg(doc, b, 12),
-          h(doc, 'span', {text: loc(GEM_BUCKET_INFO[b].shortName, lang)}),
-        ])
-      ))),
-    ]),
-    h(doc, 'div', {className: 'gp-legend-row'}, [
-      h(doc, 'span', {className: 'gp-legend-k', text: tr(api, lang, 'gemLegendRarity')}),
-      h(doc, 'div', {className: 'gp-legend-items'}, RARITIES.map((r) => (
-        h(doc, 'span', {className: `gp-legend-rar-chip is-r-${r}`}, [
-          h(doc, 'i', {className: `gp-rar-dot is-r-${r}`, 'aria-hidden': 'true'}),
-          h(doc, 'span', {text: tr(api, lang, `rarity.${r}.name`)}),
-        ])
-      ))),
-    ]),
-  ]);
-  headCard.append(legendBar);
-
+  const presetRow = h(doc, 'div', {className: 'gp-preset-row'});
   const presetTabs = h(doc, 'div', {className: 'gp-preset-tabs', role: 'tablist', 'data-testid': 'gem-page-tabs'});
   for (let i = 0; i < GEM_PAGE_COUNT; i += 1) {
     const isAct = i === activePageIdx;
@@ -81100,13 +81245,21 @@ function renderGemsPage(ctx, root) {
     });
     presetTabs.append(pBtn);
   }
-  headCard.append(presetTabs);
+  presetRow.append(
+    presetTabs,
+    h(doc, 'span', {
+      className: 'badge badge-legend gp-count-pill',
+      'data-testid': 'gem-page-count',
+      text: tr(api, lang, 'gemPageEquippedCount', {used: pageStats.socketedCount, total: TOTAL_GEM_PAGE_SOCKETS}),
+    })
+  );
+  headCard.append(presetRow);
 
-  const pageActRow = h(doc, 'div', {className: 'gp-page-actions'});
+  const pageActRow = h(doc, 'div', {className: 'gp-page-actions is-3col'});
   const autoFillBtn = btn(ctx, {
     testid: 'btn-gem-autofill',
     className: `m-mini-btn gp-autofill-btn${(badges.gems || 0) > 0 ? ' btn-emerald' : ''}`,
-  }, [navIcon(doc, 'rune', 13), h(doc, 'span', {text: tr(api, lang, 'gemAutoFill')})]);
+  }, [navIcon(doc, 'rune', 14), h(doc, 'span', {text: tr(api, lang, 'gemAutoFill')})]);
   autoFillBtn.addEventListener('click', () => {
     const {res, deltaPower} = actWithPowerDelta(ctx, 'autoFillGemPage', {pageIndex: activePageIdx});
     if (res?.ok) {
@@ -81121,6 +81274,19 @@ function renderGemsPage(ctx, root) {
     }
   });
 
+  const statsBtn = btn(ctx, {
+    testid: 'btn-gem-stats-modal',
+    className: 'm-mini-btn gp-stats-open-btn',
+  }, [
+    gemBucketShapeSvg(doc, 'quint', 13),
+    h(doc, 'span', {text: tr(api, lang, 'gemStatsBtn')}),
+  ]);
+  statsBtn.addEventListener('click', () => {
+    local.gemModal = null;
+    local.gemStatsModalOpen = true;
+    ctx.rerender();
+  });
+
   const clearBtn = btn(ctx, {
     testid: 'btn-gem-clear',
     className: 'm-mini-btn gp-clear-btn',
@@ -81132,32 +81298,14 @@ function renderGemsPage(ctx, root) {
     if (res?.ok) setFlash(ctx, 'ok', 'gemClearDone', {count: res.cleared ?? res.removed ?? 0});
   });
 
-  pageActRow.append(autoFillBtn, clearBtn);
+  pageActRow.append(autoFillBtn, statsBtn, clearBtn);
   headCard.append(pageActRow);
-
-  // Live Active Page Stat Totals Rail (Neutral framing + monochrome shape + explicit stat name + bold value!)
-  const statEntries = Object.values(pageStats.totals || {});
-  const statsRail = h(doc, 'div', {className: 'gp-stats-rail', 'data-testid': 'gem-page-stats'}, [
-    h(doc, 'span', {className: 'gp-stats-k', text: tr(api, lang, 'gemStatsTitle')}),
-    statEntries.length > 0
-      ? h(doc, 'div', {className: 'gp-stats-list'}, statEntries.map((entry) => {
-          const b = getGemBucketForAffix(entry.affixId);
-          const {label, value} = formatGemStatTotalPill(entry, lang);
-          return h(doc, 'span', {className: 'gp-stat-pill'}, [
-            gemBucketShapeSvg(doc, b, 11),
-            h(doc, 'span', {className: 'gp-stat-name', text: label}),
-            h(doc, 'strong', {className: 'gp-stat-num', text: value}),
-          ]);
-        }))
-      : h(doc, 'p', {className: 'gp-stats-empty', text: tr(api, lang, 'gemStatsEmpty')}),
-  ]);
-  headCard.append(statsRail);
   stack.append(headCard);
 
-  // --- 2. Shape-Coded 30-Socket Board (9 Diamond / 9 Shield / 9 Prism / 3 Star Core) ---
-  //     Neutral steel borders for categories; COLOR strictly encodes equipped gem RARITY!
+  // --- 2. Archero 2 Compact 18-Socket Rune Board (3 Star Cores + 5 Marks + 5 Seals + 5 Glyphs) ---
+  //     Shape = Category (monochrome neutral framing) · Color = Rarity ONLY
   const board = h(doc, 'section', {className: 'gp-board', 'data-testid': 'gem-page-board'});
-  for (const bucket of GEM_BUCKET_ORDER) {
+  for (const bucket of GEM_BOARD_VISUAL_ORDER) {
     const bInfo = GEM_BUCKET_INFO[bucket];
     const cap = bInfo.cap;
     const arr = Array.isArray(activePage?.sockets?.[bucket]) ? activePage.sockets[bucket] : [];
@@ -81177,11 +81325,9 @@ function renderGemsPage(ctx, root) {
       title: tr(api, lang, 'gemTapToFilter', {bucket: loc(bInfo.name, lang)}),
     }, [
       h(doc, 'div', {className: 'gp-bucket-id'}, [
-        h(doc, 'span', {className: 'gp-bucket-ico'}, [gemBucketShapeSvg(doc, bucket, 18)]),
-        h(doc, 'div', {className: 'gp-bucket-copy'}, [
-          h(doc, 'strong', {text: loc(bInfo.name, lang)}),
-          h(doc, 'small', {text: loc(bInfo.role, lang)}),
-        ]),
+        h(doc, 'span', {className: 'gp-bucket-ico'}, [gemBucketShapeSvg(doc, bucket, 15)]),
+        h(doc, 'strong', {className: 'gp-bucket-name', text: loc(bInfo.name, lang)}),
+        h(doc, 'small', {className: 'gp-bucket-role', text: loc(bInfo.role, lang)}),
       ]),
       h(doc, 'div', {className: 'gp-bucket-meta'}, [
         bucketAlert > 0 ? h(doc, 'span', {className: 'm-subtab-badge', text: String(bucketAlert)}) : null,
@@ -81206,6 +81352,7 @@ function renderGemsPage(ctx, root) {
       const gid = arr[i] || null;
       const g = gid ? gemById.get(gid) : null;
       const parts = g ? formatCompactSocketParts(g, lang) : null;
+      const isQuint = bucket === 'quint';
       const sockBtn = btn(ctx, {
         testid: `gem-page-socket-${bucket}-${i}`,
         className: `gp-socket is-bucket-${bucket}${g ? ` is-filled is-r-${g.rarity}` : ' is-empty'}`,
@@ -81214,14 +81361,16 @@ function renderGemsPage(ctx, root) {
           : tr(api, lang, 'gemTapToFilter', {bucket: loc(bInfo.name, lang)}),
       }, g
         ? [
-            h(doc, 'span', {className: 'gp-sock-ico'}, [gemShapeIcon(doc, bucket, g.rarity, bucket === 'quint' ? 28 : 24)]),
-            h(doc, 'span', {className: 'gp-sock-label', text: parts.label}),
-            h(doc, 'strong', {className: 'gp-sock-val', text: parts.value}),
-            g.locked ? h(doc, 'span', {className: 'gp-sock-lock', 'aria-hidden': 'true'}, [navIcon(doc, 'lock', 9)]) : null,
+            h(doc, 'span', {className: 'gp-sock-ico'}, [gemShapeIcon(doc, bucket, g.rarity, isQuint ? 42 : 34)]),
+            h(doc, 'span', {className: 'gp-sock-copy'}, [
+              h(doc, 'span', {className: 'gp-sock-label', text: parts.label}),
+              h(doc, 'strong', {className: 'gp-sock-val', text: parts.value}),
+            ]),
+            g.locked ? h(doc, 'span', {className: 'gp-sock-lock', 'aria-hidden': 'true'}, [navIcon(doc, 'lock', 10)]) : null,
           ]
         : [
             h(doc, 'span', {className: 'gp-sock-ghost'}, [
-              gemBucketShapeSvg(doc, bucket, bucket === 'quint' ? 26 : 20, true),
+              gemBucketShapeSvg(doc, bucket, isQuint ? 32 : 24, true),
               h(doc, 'span', {className: 'gp-sock-plus', text: '+'}),
             ]),
             h(doc, 'span', {className: 'gp-sock-idx', text: loc(bInfo.shortName, lang)}),
@@ -81229,7 +81378,9 @@ function renderGemsPage(ctx, root) {
       );
       if (g) {
         sockBtn.addEventListener('click', () => {
-          act(ctx, 'unequipGem', {bucket, socketIdx: i, pageIndex: activePageIdx});
+          local.gemStatsModalOpen = false;
+          local.gemModal = {gemId: g.id, bucket, socketIdx: i};
+          ctx.rerender();
         });
       } else {
         sockBtn.addEventListener('click', () => {
@@ -81244,7 +81395,7 @@ function renderGemsPage(ctx, root) {
   }
   stack.append(board);
 
-  // --- 3. Gem Inventory Bag (Shape Filter Pills + Rarity Filter + 5→1 Category Synth) ---
+  // --- 3. Compact Archero 2 4-Column Gem Inventory Bag ---
   const bagSec = h(doc, 'section', {className: 'gp-bag-section', 'data-testid': 'gem-bag-section'});
 
   const bucketTotals = {all: gemsBag.length, mark: 0, seal: 0, glyph: 0, quint: 0};
@@ -81254,7 +81405,7 @@ function renderGemsPage(ctx, root) {
   }
 
   const catPills = h(doc, 'div', {className: 'gp-cat-pills', role: 'tablist', 'data-testid': 'gem-bucket-filters'});
-  for (const id of ['all', ...GEM_BUCKET_ORDER]) {
+  for (const id of ['all', ...GEM_BOARD_VISUAL_ORDER]) {
     const active = local.gemBucketFilter === id;
     const lbl = id === 'all' ? tr(api, lang, 'all') : loc(GEM_BUCKET_INFO[id].shortName, lang);
     const pBtn = btn(ctx, {
@@ -81263,8 +81414,8 @@ function renderGemsPage(ctx, root) {
       role: 'tab',
       'aria-selected': active ? 'true' : 'false',
     }, [
-      id !== 'all' ? gemBucketShapeSvg(doc, id, 12) : null,
-      h(doc, 'span', {text: `${lbl} (${bucketTotals[id] || 0})`}),
+      id !== 'all' ? gemBucketShapeSvg(doc, id, 13) : null,
+      h(doc, 'span', {text: `${lbl} ${bucketTotals[id] || 0}`}),
     ]);
     pBtn.addEventListener('click', () => {
       local.gemBucketFilter = id;
@@ -81298,7 +81449,7 @@ function renderGemsPage(ctx, root) {
     testid: 'btn-auto-synth-gems',
     primary: true,
     className: 'm-mini-btn',
-  }, [navIcon(doc, 'rune', 13), tr(api, lang, 'autoSynth')]);
+  }, [navIcon(doc, 'rune', 14), tr(api, lang, 'autoSynth')]);
   synthBtn.addEventListener('click', () => {
     const res = act(ctx, 'autoSynthesizeGems');
     if (res?.ok) setFlash(ctx, 'ok', 'synthSuccess', {count: res.count});
@@ -81306,7 +81457,7 @@ function renderGemsPage(ctx, root) {
 
   bagSec.append(h(doc, 'div', {className: 'm-filter-row gp-bag-toolbar'}, [
     rarSelect,
-    h(doc, 'span', {className: 'badge m-res-pill'}, [currencyIcon(doc, 'washSolvent', 13), formatNum(cur.washSolvent || 0, lang)]),
+    h(doc, 'span', {className: 'badge m-res-pill'}, [currencyIcon(doc, 'washSolvent', 14), formatNum(cur.washSolvent || 0, lang)]),
     synthBtn,
   ]));
 
@@ -81320,16 +81471,10 @@ function renderGemsPage(ctx, root) {
       return (RARITY_INDEX[b.rarity] - RARITY_INDEX[a.rarity]) || (b.locked ? 1 : 0) - (a.locked ? 1 : 0);
     });
 
-  if (!filtered.length) {
-    bagSec.append(h(doc, 'p', {className: 'muted m-empty-note', text: tr(api, lang, 'gemBagEmpty')}));
-    stack.append(bagSec);
-    root.append(stack);
-    return;
-  }
-
   // Collapse identical unequipped (on ANY page), unlocked, non-washing gems into clean ×N stacks
   const stackedEntries = [];
   const stackLookup = new Map();
+  const stackCountByGemId = new Map();
   for (const gem of filtered) {
     const placements = gemPageMap.get(gem.id) || [];
     const curPlacement = placements.find((x) => x.pageIndex === activePageIdx) || null;
@@ -81340,53 +81485,115 @@ function renderGemsPage(ctx, root) {
       const existingGroup = stackLookup.get(sKey);
       if (existingGroup) {
         existingGroup.count += 1;
+        stackCountByGemId.set(existingGroup.gem.id, existingGroup.count);
         continue;
       }
       const entry = {gem, curPlacement: null, otherPages: [], count: 1};
       stackLookup.set(sKey, entry);
+      stackCountByGemId.set(gem.id, 1);
       stackedEntries.push(entry);
     } else {
       const otherPages = placements.filter((x) => x.pageIndex !== activePageIdx).map((x) => x.pageIndex + 1);
+      stackCountByGemId.set(gem.id, 1);
       stackedEntries.push({gem, curPlacement, otherPages, count: 1});
     }
   }
 
-  const grid = h(doc, 'div', {className: 'm-grid', 'data-testid': 'gem-bag-grid'});
-  for (const {gem, curPlacement, otherPages, count} of stackedEntries) {
-    const bucket = gemBucketOf(gem);
+  if (!stackedEntries.length) {
+    bagSec.append(h(doc, 'p', {className: 'muted m-empty-note', text: tr(api, lang, 'gemBagEmpty')}));
+  } else {
+    const grid = h(doc, 'div', {className: 'm-grid m-tile-grid-4', 'data-testid': 'gem-bag-grid'});
+    for (const {gem, curPlacement, otherPages, count} of stackedEntries) {
+      const bucket = gemBucketOf(gem);
+      const isEqHere = Boolean(curPlacement);
+      const pendingWash = Boolean(gem.pendingWash && typeof gem.pendingWash === 'object');
+      const parts = formatCompactSocketParts(gem, lang);
+
+      const tileBtn = btn(ctx, {
+        testid: `gem-item-${gem.id}`,
+        className: `m-bag-tile m-gem-tile is-r-${gem.rarity}${isEqHere ? ' is-equipped' : ''}${pendingWash ? ' is-washing' : ''}`,
+        title: formatGemEffect(gem.affixId, gem.value, lang),
+      }, [
+        isEqHere
+          ? h(doc, 'span', {className: 'm-tile-tag is-eq', text: tr(api, lang, 'gemSocketedTag')})
+          : pendingWash
+            ? h(doc, 'span', {className: 'm-tile-tag is-wash', text: tr(api, lang, 'wash')})
+            : otherPages.length > 0
+              ? h(doc, 'span', {className: 'm-tile-tag is-other', text: tr(api, lang, 'gemSocketedOther', {n: otherPages[0]})})
+              : null,
+        count > 1
+          ? h(doc, 'span', {className: 'm-tile-stack', 'data-testid': `gem-stack-${gem.id}`, text: `×${count}`})
+          : gem.locked
+            ? h(doc, 'span', {className: 'm-tile-lock', 'aria-hidden': 'true'}, [navIcon(doc, 'lock', 11)])
+            : null,
+        h(doc, 'span', {className: 'm-tile-art'}, [gemShapeIcon(doc, bucket, gem.rarity, 48)]),
+        h(doc, 'span', {className: 'm-tile-label', text: parts.label}),
+        h(doc, 'strong', {className: 'm-tile-val', text: parts.value}),
+        h(doc, 'span', {className: `m-doll-rar-bar is-r-${gem.rarity}`, 'aria-hidden': 'true'}),
+      ]);
+      tileBtn.addEventListener('click', () => {
+        local.gemStatsModalOpen = false;
+        local.gemModal = {
+          gemId: gem.id,
+          bucket,
+          socketIdx: curPlacement ? curPlacement.socketIdx : null,
+        };
+        ctx.rerender();
+      });
+      grid.append(tileBtn);
+    }
+    bagSec.append(grid);
+  }
+  stack.append(bagSec);
+
+  // --- 4. Tap-to-Open Archero 2 Gem Detail Modal (`[data-testid="gem-detail-modal"]`) ---
+  const modalGem = local.gemModal?.gemId ? gemById.get(local.gemModal.gemId) : null;
+  if (modalGem) {
+    const bucket = gemBucketOf(modalGem);
     const bInfo = GEM_BUCKET_INFO[bucket];
+    const placements = gemPageMap.get(modalGem.id) || [];
+    const curPlacement = placements.find((x) => x.pageIndex === activePageIdx) || null;
+    const otherPages = placements.filter((x) => x.pageIndex !== activePageIdx).map((x) => x.pageIndex + 1);
     const isEqHere = Boolean(curPlacement);
-    const canWash = (RARITY_INDEX[gem.rarity] ?? 0) >= RARITY_INDEX.epic;
-    const washCost = getGemWashCost(gem.rarity);
-    const pendingWash = gem.pendingWash && typeof gem.pendingWash === 'object' ? gem.pendingWash : null;
+    const stackN = stackCountByGemId.get(modalGem.id) || 1;
+    const canWash = (RARITY_INDEX[modalGem.rarity] ?? 0) >= RARITY_INDEX.epic;
+    const washCost = getGemWashCost(modalGem.rarity);
+    const pendingWash = modalGem.pendingWash && typeof modalGem.pendingWash === 'object' ? modalGem.pendingWash : null;
 
-    const titleBadges = [
-      h(doc, 'h3', {text: formatGemEffect(gem.affixId, gem.value, lang)}),
-      ...(count > 1 ? [h(doc, 'span', {className: 'badge is-ok', 'data-testid': `gem-stack-${gem.id}`, text: `×${count}`})] : []),
-      h(doc, 'span', {className: `badge is-r-${gem.rarity}`, text: tr(api, lang, `rarity.${gem.rarity}.name`)}),
-      h(doc, 'span', {className: 'badge gp-shape-tag'}, [
-        gemBucketShapeSvg(doc, bucket, 11),
-        h(doc, 'span', {text: loc(bInfo.shortName, lang)}),
+    const modalCard = h(doc, 'section', {
+      className: `m-card m-detail-modal m-gem-detail-modal m-lobby-modal is-modal-open is-r-${modalGem.rarity}`,
+      'data-testid': 'gem-detail-modal',
+      role: 'dialog',
+      'aria-modal': 'true',
+    }, [
+      h(doc, 'div', {className: 'm-modal-head'}, [
+        h(doc, 'span', {className: 'm-eyebrow', text: tr(api, lang, 'gemDetailTitle')}),
+        modalCloseBtn(ctx, closeGemModals, 'btn-close-modal-gem'),
       ]),
-      isEqHere ? h(doc, 'span', {className: 'badge is-ok', text: tr(api, lang, 'gemSocketedTag')}) : null,
-      !isEqHere && otherPages.length > 0
-        ? h(doc, 'span', {className: 'badge', text: tr(api, lang, 'gemSocketedOther', {n: otherPages[0]})})
-        : null,
-    ];
-
-    const cardChildren = [
-      h(doc, 'div', {className: 'm-item-head'}, [
-        gemShapeIcon(doc, bucket, gem.rarity, 38),
+      h(doc, 'div', {className: 'm-detail-hero'}, [
+        h(doc, 'div', {className: `m-detail-icon-box is-r-${modalGem.rarity}`}, [
+          gemShapeIcon(doc, bucket, modalGem.rarity, 68),
+        ]),
         h(doc, 'div', {className: 'm-item-info'}, [
-          h(doc, 'div', {className: 'm-item-title-row'}, titleBadges),
-          h(doc, 'p', {className: 'm-item-desc', text: formatGemDesc(gem, lang)}),
+          h(doc, 'h3', {className: 'm-gem-modal-title', text: formatGemEffect(modalGem.affixId, modalGem.value, lang)}),
+          h(doc, 'div', {className: 'm-item-title-row'}, [
+            h(doc, 'span', {className: `badge is-r-${modalGem.rarity}`, text: tr(api, lang, `rarity.${modalGem.rarity}.name`)}),
+            h(doc, 'span', {className: 'badge gp-shape-tag'}, [
+              gemBucketShapeSvg(doc, bucket, 12),
+              h(doc, 'span', {text: loc(bInfo.name, lang)}),
+            ]),
+            stackN > 1 ? h(doc, 'span', {className: 'badge is-ok', text: `×${stackN}`}) : null,
+            isEqHere ? h(doc, 'span', {className: 'badge is-ok', text: tr(api, lang, 'gemSocketedTag')}) : null,
+            !isEqHere && otherPages.length > 0 ? h(doc, 'span', {className: 'badge', text: tr(api, lang, 'gemSocketedOther', {n: otherPages[0]})}) : null,
+          ]),
+          h(doc, 'p', {className: 'm-item-desc m-detail-desc', text: formatGemDesc(modalGem, lang)}),
         ]),
       ]),
-    ];
+    ]);
 
     if (pendingWash) {
       const candText = formatGemEffect(pendingWash.affixId, pendingWash.value, lang);
-      cardChildren.push(h(doc, 'div', {className: 'm-wash-preview', 'data-testid': `gem-wash-preview-${gem.id}`}, [
+      modalCard.append(h(doc, 'div', {className: 'm-wash-preview', 'data-testid': `gem-wash-preview-${modalGem.id}`}, [
         h(doc, 'span', {
           className: 'badge badge-legend',
           text: lang === 'zh' ? `新词条候选：${candText}` : `New Roll: ${candText}`,
@@ -81394,50 +81601,49 @@ function renderGemsPage(ctx, root) {
       ]));
     }
 
-    const card = h(doc, 'article', {
-      className: `m-item-card is-r-${gem.rarity}${isEqHere ? ' is-equipped' : ''}`,
-      'data-testid': `gem-item-${gem.id}`,
-    }, cardChildren);
-
-    const actions = h(doc, 'div', {className: 'm-gem-actions'});
+    const actions = h(doc, 'div', {className: 'm-detail-actions'});
     if (pendingWash) {
       const applyBtn = btn(ctx, {
-        testid: `btn-wash-apply-${gem.id}`,
-        className: 'm-mini-btn btn-emerald',
+        testid: `btn-wash-apply-${modalGem.id}`,
+        className: 'm-mini-btn btn-emerald m-detail-main-btn',
         label: lang === 'zh' ? '替换新词条' : 'Apply New',
       });
       applyBtn.addEventListener('click', () => {
-        const {res, deltaPower} = actWithPowerDelta(ctx, 'resolveGemWash', {gemId: gem.id, accept: true});
+        const {res, deltaPower} = actWithPowerDelta(ctx, 'resolveGemWash', {gemId: modalGem.id, accept: true});
         if (res?.ok) setFlash(ctx, 'ok', 'washSuccess', undefined, {powerDelta: deltaPower});
       });
       const keepBtn = btn(ctx, {
-        testid: `btn-wash-keep-${gem.id}`,
+        testid: `btn-wash-keep-${modalGem.id}`,
         className: 'm-mini-btn',
         label: lang === 'zh' ? '保留原词条' : 'Keep Old',
       });
       keepBtn.addEventListener('click', () => {
-        act(ctx, 'resolveGemWash', {gemId: gem.id, accept: false});
+        act(ctx, 'resolveGemWash', {gemId: modalGem.id, accept: false});
       });
       actions.append(applyBtn, keepBtn);
     } else {
       if (isEqHere) {
         const uneqBtn = btn(ctx, {
-          testid: `btn-unequip-gem-${gem.id}`,
-          className: 'm-mini-btn is-active',
+          testid: `btn-unequip-gem-${modalGem.id}`,
+          className: 'm-mini-btn is-active m-detail-main-btn',
           label: tr(api, lang, 'unequip'),
         });
         uneqBtn.addEventListener('click', () => {
-          act(ctx, 'unequipGem', {bucket, socketIdx: curPlacement.socketIdx, pageIndex: activePageIdx});
+          const res = act(ctx, 'unequipGem', {bucket, socketIdx: curPlacement.socketIdx, pageIndex: activePageIdx});
+          if (res?.ok) {
+            local.gemModal = null;
+            ctx.rerender();
+          }
         });
         actions.append(uneqBtn);
       } else {
         const eqBtn = btn(ctx, {
-          testid: `btn-equip-gem-${gem.id}`,
-          className: 'm-mini-btn btn-emerald',
+          testid: `btn-equip-gem-${modalGem.id}`,
+          className: 'm-mini-btn btn-emerald m-detail-main-btn',
           label: tr(api, lang, 'gemSocketBtn'),
         });
         eqBtn.addEventListener('click', () => {
-          const target = findSmartGemPageSocket(profile, gem);
+          const target = findSmartGemPageSocket(profile, modalGem);
           if (target.socketIdx < 0) {
             setFlash(ctx, 'warn', 'gemBucketFull', {cap: bInfo.cap, bucket: loc(bInfo.name, lang)});
             return;
@@ -81445,31 +81651,33 @@ function renderGemsPage(ctx, root) {
           const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {
             bucket: target.bucket,
             socketIdx: target.socketIdx,
-            gemId: gem.id,
+            gemId: modalGem.id,
             pageIndex: activePageIdx,
           });
           if (res?.ok) {
-            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(gem.affixId, gem.value, lang)}`, undefined, {powerDelta: deltaPower});
+            local.gemModal = null;
+            ctx.rerender();
+            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(modalGem.affixId, modalGem.value, lang)}`, undefined, {powerDelta: deltaPower});
           }
         });
         actions.append(eqBtn);
       }
 
       const lockBtn = btn(ctx, {
-        testid: `btn-lock-gem-${gem.id}`,
-        className: `m-mini-btn${gem.locked ? ' is-active' : ''}`,
-      }, [navIcon(doc, gem.locked ? 'lock' : 'unlock', 13), tr(api, lang, gem.locked ? 'unlock' : 'lock')]);
-      lockBtn.addEventListener('click', () => act(ctx, 'toggleGemLock', {gemId: gem.id}));
+        testid: `btn-lock-gem-${modalGem.id}`,
+        className: `m-mini-btn${modalGem.locked ? ' is-active' : ''}`,
+      }, [navIcon(doc, modalGem.locked ? 'lock' : 'unlock', 14), tr(api, lang, modalGem.locked ? 'unlock' : 'lock')]);
+      lockBtn.addEventListener('click', () => act(ctx, 'toggleGemLock', {gemId: modalGem.id}));
       actions.append(lockBtn);
 
       if (canWash) {
         const wBtn = btn(ctx, {
-          testid: `btn-wash-gem-${gem.id}`,
+          testid: `btn-wash-gem-${modalGem.id}`,
           className: 'm-mini-btn',
           disabled: (cur.washSolvent || 0) < washCost,
-        }, [currencyIcon(doc, 'washSolvent', 13), `${tr(api, lang, 'wash')} (${washCost})`]);
+        }, [currencyIcon(doc, 'washSolvent', 14), `${tr(api, lang, 'wash')} (${washCost})`]);
         wBtn.addEventListener('click', () => {
-          const res = act(ctx, 'washGem', {gemId: gem.id, previewOnly: true});
+          const res = act(ctx, 'washGem', {gemId: modalGem.id, previewOnly: true});
           if (res?.ok && !res.preview) {
             setFlash(ctx, 'ok', 'washSuccess');
           }
@@ -81477,11 +81685,68 @@ function renderGemsPage(ctx, root) {
         actions.append(wBtn);
       }
     }
-    card.append(actions);
-    grid.append(card);
+    modalCard.append(actions);
+    stack.append(modalCard);
   }
-  bagSec.append(grid);
-  stack.append(bagSec);
+
+  // --- 5. Tap-to-Open Gem Active Page Stat Totals & Shape/Rarity Legend Modal ---
+  const statEntries = Object.values(pageStats.totals || {});
+  const statsModal = h(doc, 'section', {
+    className: `m-card gp-stats-modal m-lobby-modal${local.gemStatsModalOpen ? ' is-modal-open' : ''}`,
+    'data-testid': 'gem-stats-modal',
+    role: 'dialog',
+    'aria-modal': 'true',
+  }, [
+    h(doc, 'div', {className: 'm-modal-head'}, [
+      h(doc, 'span', {className: 'm-eyebrow', text: tr(api, lang, 'gemStatsTitle')}),
+      modalCloseBtn(ctx, closeGemModals, 'btn-close-modal-gem-stats'),
+    ]),
+    h(doc, 'div', {className: 'gp-stats-rail', 'data-testid': 'gem-page-stats'}, [
+      statEntries.length > 0
+        ? h(doc, 'div', {className: 'gp-stats-list'}, statEntries.map((entry) => {
+            const b = getGemBucketForAffix(entry.affixId);
+            const {label, value} = formatGemStatTotalPill(entry, lang);
+            return h(doc, 'span', {className: 'gp-stat-pill'}, [
+              gemBucketShapeSvg(doc, b, 13),
+              h(doc, 'span', {className: 'gp-stat-name', text: label}),
+              h(doc, 'strong', {className: 'gp-stat-num', text: value}),
+            ]);
+          }))
+        : h(doc, 'p', {className: 'gp-stats-empty', text: tr(api, lang, 'gemStatsEmpty')}),
+    ]),
+    h(doc, 'div', {className: 'gp-legend-bar', 'data-testid': 'gem-visual-legend'}, [
+      h(doc, 'div', {className: 'gp-legend-row'}, [
+        h(doc, 'span', {className: 'gp-legend-k', text: tr(api, lang, 'gemLegendShape')}),
+        h(doc, 'div', {className: 'gp-legend-items'}, GEM_BOARD_VISUAL_ORDER.map((b) => (
+          h(doc, 'span', {className: 'gp-legend-shape-chip'}, [
+            gemBucketShapeSvg(doc, b, 13),
+            h(doc, 'span', {text: `${loc(GEM_BUCKET_INFO[b].shortName, lang)} (${GEM_BUCKET_INFO[b].cap})`}),
+          ])
+        ))),
+      ]),
+      h(doc, 'div', {className: 'gp-legend-row'}, [
+        h(doc, 'span', {className: 'gp-legend-k', text: tr(api, lang, 'gemLegendRarity')}),
+        h(doc, 'div', {className: 'gp-legend-items'}, RARITIES.map((r) => (
+          h(doc, 'span', {className: `gp-legend-rar-chip is-r-${r}`}, [
+            h(doc, 'i', {className: `gp-rar-dot is-r-${r}`, 'aria-hidden': 'true'}),
+            h(doc, 'span', {text: tr(api, lang, `rarity.${r}.name`)}),
+          ])
+        ))),
+      ]),
+    ]),
+  ]);
+  stack.append(statsModal);
+
+  if (modalGem || local.gemStatsModalOpen) {
+    const backdrop = h(doc, 'div', {
+      className: 'm-modal-backdrop is-modal-open',
+      'data-testid': 'gems-modal-backdrop',
+      'aria-hidden': 'true',
+    });
+    backdrop.addEventListener('click', closeGemModals);
+    stack.append(backdrop);
+  }
+
   root.append(stack);
 }
 
@@ -81505,17 +81770,17 @@ function renderArmoryGearBag(ctx, host, gearById) {
   const salvageAllBtn = btn(ctx, {
     testid: 'btn-salvage-lower',
     className: 'm-mini-btn btn-danger',
-  }, [navIcon(doc, 'trash', 13), tr(api, lang, 'salvageLower')]);
+  }, [navIcon(doc, 'trash', 14), tr(api, lang, 'salvageLower')]);
   salvageAllBtn.addEventListener('click', () => {
     const res = act(ctx, 'salvageAllLowerGear');
     if (res?.ok) {
       if (res.count > 0) setFlash(ctx, 'ok', 'salvageSuccess', {count: res.count, stones: res.forgingStones, coins: res.coins});
-      else setFlash(ctx, 'warn', lang === 'zh' ? '没有可分解的低阶装备。' : 'No lower-tier spare gear to salvage.');
+      else setFlash(ctx, 'warn', lang === 'zh' ? '没有可分解的多余部件。' : 'No lower-rarity spare parts to salvage.');
     }
   });
   bar.append(
     fBtn,
-    h(doc, 'span', {className: 'badge m-res-pill'}, [currencyIcon(doc, 'forgingStones', 13), formatNum(cur.forgingStones || 0, lang)]),
+    h(doc, 'span', {className: 'badge m-res-pill'}, [currencyIcon(doc, 'forgingStones', 14), formatNum(cur.forgingStones || 0, lang)]),
     salvageAllBtn
   );
   host.append(bar);
@@ -81543,70 +81808,39 @@ function renderArmoryGearBag(ctx, host, gearById) {
     return;
   }
 
-  const grid = h(doc, 'div', {className: 'm-grid', 'data-testid': 'gear-bag-grid'});
+  // Archero 2 Compact 4-Column Square Part Tile Grid (tap any tile -> Part Detail Modal!)
+  const grid = h(doc, 'div', {className: 'm-grid m-tile-grid-4', 'data-testid': 'gear-bag-grid'});
   for (const item of items) {
     const isEq = equippedMap[item.slot] === item.id;
     const isUpgrade = isUpgradeItem(item);
+    const sLv = isEq ? (profile.gear?.slotLevels?.[item.slot] || 0) : 0;
 
-    const card = h(doc, 'article', {
-      className: `m-item-card is-r-${item.rarity}${isEq ? ' is-equipped' : ''}${isUpgrade ? ' is-upgrade-glow' : ''}`,
-      'data-testid': `gear-item-${item.id}`,
+    const tile = btn(ctx, {
+      testid: `gear-item-${item.id}`,
+      className: `m-bag-tile m-part-tile is-r-${item.rarity}${isEq ? ' is-equipped' : ''}${isUpgrade ? ' is-upgrade-glow' : ''}`,
+      title: `${tr(api, lang, item.slot)} (${tr(api, lang, `rarity.${item.rarity}.gearName`)})`,
     }, [
-      h(doc, 'div', {className: 'm-item-head'}, [
-        catalogIcon(doc, item.slot, 38),
-        h(doc, 'div', {className: 'm-item-info'}, [
-          h(doc, 'div', {className: 'm-item-title-row'}, [
-            h(doc, 'h3', {text: `T${item.tier} ${tr(api, lang, item.slot)}`}),
-            h(doc, 'span', {className: `badge is-r-${item.rarity}`, text: tr(api, lang, `rarity.${item.rarity}.gearName`)}),
-            isEq ? h(doc, 'span', {className: 'badge is-ok', text: tr(api, lang, 'equipped')}) : null,
-            isUpgrade ? h(doc, 'span', {className: 'badge is-ok m-gear-upg-pill', text: `▲ ${tr(api, lang, 'gearUpgradeBadge')}`}) : null,
-          ]),
-          h(doc, 'p', {
-            className: 'm-item-desc',
-            text: `${tr(api, lang, 'baseAtk')} +${formatNum(item.baseAtk, lang)}${item.baseHp ? ` · ${tr(api, lang, 'wallHp')} +${formatNum(item.baseHp, lang)}` : ''}`,
-          }),
-          item.subAffixes?.length ? h(doc, 'div', {className: 'm-sub-affixes'},
-            item.subAffixes.map((s) => h(doc, 'span', {className: 'm-sub-pill', text: formatSubAffix(s, lang)}))
-          ) : null,
-        ]),
-      ]),
+      isEq
+        ? h(doc, 'span', {className: 'm-tile-tag is-eq', text: tr(api, lang, 'equipped')})
+        : isUpgrade
+          ? h(doc, 'span', {className: 'm-tile-tag is-upg', text: '▲'})
+          : null,
+      item.locked
+        ? h(doc, 'span', {className: 'm-tile-lock', 'aria-hidden': 'true'}, [navIcon(doc, 'lock', 11)])
+        : isEq && sLv > 0
+          ? h(doc, 'span', {className: 'm-tile-stack is-lv', text: `+${sLv}`})
+          : null,
+      h(doc, 'span', {className: 'm-tile-art'}, [catalogIcon(doc, item.slot, 58)]),
+      h(doc, 'span', {className: 'm-tile-name', text: tr(api, lang, item.slot)}),
+      h(doc, 'span', {className: `m-doll-rar-bar is-r-${item.rarity}`, 'aria-hidden': 'true'}),
     ]);
-
-    const actions = h(doc, 'div', {className: 'm-gem-actions'});
-    if (!isEq) {
-      const eqBtn = btn(ctx, {testid: `btn-equip-gear-${item.id}`, className: `m-mini-btn${isUpgrade ? ' btn-emerald' : ''}`, label: tr(api, lang, 'equip')});
-      eqBtn.addEventListener('click', () => {
-        const prevSlot = local.selectedGearSlot;
-        const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: item.id});
-        if (res?.ok) {
-          if (prevSlot !== item.slot) {
-            local.selectedGearSlot = item.slot;
-            ctx.rerender();
-          }
-          setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${item.tier} ${tr(api, lang, item.slot)}`, undefined, {powerDelta: deltaPower});
-        }
-      });
-      actions.append(eqBtn);
-    }
-    const lockBtn = btn(ctx, {
-      testid: `btn-lock-gear-${item.id}`,
-      className: `m-mini-btn${item.locked ? ' is-active' : ''}`,
-    }, [navIcon(doc, item.locked ? 'lock' : 'unlock', 13)]);
-    lockBtn.addEventListener('click', () => act(ctx, 'toggleGearLock', {itemId: item.id}));
-    actions.append(lockBtn);
-
-    if (!isEq) {
-      const salBtn = btn(ctx, {
-        testid: `btn-salvage-gear-${item.id}`,
-        className: 'm-mini-btn',
-        disabled: item.locked,
-        label: tr(api, lang, 'salvage'),
-      });
-      salBtn.addEventListener('click', () => act(ctx, 'salvageGear', {itemId: item.id}));
-      actions.append(salBtn);
-    }
-    card.append(actions);
-    grid.append(card);
+    tile.addEventListener('click', () => {
+      local.selectedGearSlot = item.slot;
+      local.partSpecsModalOpen = false;
+      local.partModal = isEq ? {mode: 'slot', slot: item.slot} : {mode: 'item', itemId: item.id};
+      ctx.rerender();
+    });
+    grid.append(tile);
   }
   host.append(grid);
 }
@@ -81706,7 +81940,7 @@ function renderSupplyCrates(ctx, host, badges = null) {
         className: `m-drop-chip m-crate-item is-r-${g.rarity}`,
         style: `--pop-delay:${(idx++) * 32}ms`,
       }, [
-        gemShapeIcon(doc, bucket, g.rarity, 32),
+        gemShapeIcon(doc, bucket, g.rarity, 38),
         h(doc, 'div', {className: 'm-drop-copy'}, [
           h(doc, 'span', {className: 'm-drop-slot', text: `${bInfo.glyph} ${loc(bInfo.shortName, lang)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
           h(doc, 'strong', {className: 'm-drop-eff', text: formatGemEffect(g.affixId, g.value, lang)}),
@@ -81732,7 +81966,7 @@ function renderSupplyCrates(ctx, host, badges = null) {
               local.selectedGearSlot = eq.slot;
               ctx.rerender();
             }
-            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${eq.tier} ${tr(api, lang, eq.slot)}`, undefined, {powerDelta: deltaPower});
+            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${tr(api, lang, eq.slot)}`, undefined, {powerDelta: deltaPower});
           }
         });
       }
@@ -81740,10 +81974,10 @@ function renderSupplyCrates(ctx, host, badges = null) {
         className: `m-drop-chip m-crate-item is-r-${eq.rarity}`,
         style: `--pop-delay:${(idx++) * 32}ms`,
       }, [
-        catalogIcon(doc, eq.slot, 32),
+        catalogIcon(doc, eq.slot, 40),
         h(doc, 'div', {className: 'm-drop-copy'}, [
           h(doc, 'span', {className: 'm-drop-slot', text: tr(api, lang, `rarity.${eq.rarity}.gearName`)}),
-          h(doc, 'strong', {className: 'm-drop-eff', text: `T${eq.tier} ${tr(api, lang, eq.slot)}`}),
+          h(doc, 'strong', {className: 'm-drop-eff', text: tr(api, lang, eq.slot)}),
         ]),
         eqBtn,
       ]));
@@ -82666,7 +82900,7 @@ function renderResults(ctx, root) {
           if (!isEq) {
             eqBtn.addEventListener('click', () => {
               const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: eq.id});
-              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${eq.tier} ${tr(api, lang, eq.slot)}`, undefined, {powerDelta: deltaPower});
+              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${tr(api, lang, eq.slot)}`, undefined, {powerDelta: deltaPower});
             });
           }
         }
@@ -82674,10 +82908,10 @@ function renderResults(ctx, root) {
           className: `m-drop-chip m-crate-item is-r-${eq.rarity}`,
           style: `--pop-delay:${(dropIdx++) * 30}ms`,
         }, [
-          catalogIcon(doc, eq.slot, 30),
+          catalogIcon(doc, eq.slot, 38),
           h(doc, 'div', {className: 'm-drop-copy'}, [
             h(doc, 'span', {className: 'm-drop-slot', text: tr(api, lang, `rarity.${eq.rarity}.gearName`)}),
-            h(doc, 'strong', {className: 'm-drop-eff', text: `T${eq.tier} ${tr(api, lang, eq.slot)}`}),
+            h(doc, 'strong', {className: 'm-drop-eff', text: tr(api, lang, eq.slot)}),
           ]),
           eqBtn,
         ]));
@@ -83028,6 +83262,10 @@ function renderMetaPanel(container, screen, state, profile, api) {
   if (local.screen !== view || isScreenEnter) {
     local.confirmAbandon = false;
     local.lobbyModal = null;
+    local.partModal = null;
+    local.partSpecsModalOpen = false;
+    local.gemModal = null;
+    local.gemStatsModalOpen = false;
     local.accountOpen = false;
     local.flash = null;
     if (local.flashTimer) {

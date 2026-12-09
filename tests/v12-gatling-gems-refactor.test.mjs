@@ -16,8 +16,12 @@ import {
   TOTAL_GEM_PAGE_SOCKETS,
   GEM_PAGE_COUNT,
   getSlotReinforceBonus,
+  getGearBaseStats,
+  getGearForgeCost,
 } from '../src/data/meta-catalog.js';
 import {
+  createGearItem,
+  equipGearItem,
   reinforceGearSlot,
   createGemItem,
   equipGem,
@@ -311,13 +315,13 @@ test('v12 3b: Gatling physical barrel cluster thickens with Volley and spin spee
   assert.ok(p2.targetSpinRate > p1.targetSpinRate, 'Drafting Burst increases Gatling rotary spin rate');
 });
 
-test('v12 3c: Standalone S3/S4 LoL 30-socket Gem Page, 3 preset pages, synth protection across pages, wash & save migration', () => {
+test('v12 3c: Standalone Archero 2 18-socket (5+5+5+3) Gem Page, 3 preset pages, synth protection across pages, wash & save migration', () => {
   assert.deepEqual([...GEM_BUCKET_ORDER], ['mark', 'seal', 'glyph', 'quint']);
-  assert.equal(GEM_BUCKET_INFO.mark.cap, 9);
-  assert.equal(GEM_BUCKET_INFO.seal.cap, 9);
-  assert.equal(GEM_BUCKET_INFO.glyph.cap, 9);
+  assert.equal(GEM_BUCKET_INFO.mark.cap, 5);
+  assert.equal(GEM_BUCKET_INFO.seal.cap, 5);
+  assert.equal(GEM_BUCKET_INFO.glyph.cap, 5);
   assert.equal(GEM_BUCKET_INFO.quint.cap, 3);
-  assert.equal(TOTAL_GEM_PAGE_SOCKETS, 30);
+  assert.equal(TOTAL_GEM_PAGE_SOCKETS, 18);
   assert.equal(GEM_PAGE_COUNT, 3);
 
   const prof = createProfile('zh');
@@ -595,11 +599,14 @@ test('v13 UX & Readability Overhaul: halved ranged enemy ranges, shape=category 
   const doc = createDomStub();
   globalThis.document = doc;
   try {
-    // 3. Frameless equipment part icons (zero outer frame inside rarity cards) & shape-coded gem icons
+    // 3. Frameless photorealistic Nano Banana HD part icons (zero outer frame inside rarity cards) & shape-coded gem icons
     for (const slot of GEAR_SLOTS) {
-      const icon = catalogIcon(doc, slot, 32);
+      const icon = catalogIcon(doc, slot, 58);
       assert.ok(icon.classList.contains('is-bare'), `Part icon "${slot}" must render frameless (is-bare)`);
-      assert.equal(icon.getAttribute('viewBox'), '3 3 42 42', `Part icon "${slot}" uses tight frameless crop`);
+      assert.ok(icon.classList.contains('is-part-hd'), `Part icon "${slot}" must render Nano Banana HD sprite (is-part-hd)`);
+      assert.equal(icon.getAttribute('viewBox'), '0 0 48 48', `Part icon "${slot}" fills edge-to-edge 48x48 viewBox`);
+      const img = icon.querySelector('image');
+      assert.ok(img && String(img.getAttribute('href') || '').startsWith('data:image/webp;base64,'), `Part icon "${slot}" embeds HD WebP sprite`);
     }
     for (const bucket of GEM_BUCKET_ORDER) {
       const gSvg = gemShapeIcon(doc, bucket, 'epic', 26);
@@ -706,5 +713,106 @@ test('v13 UX & Readability Overhaul: halved ranged enemy ranges, shape=category 
     'Legacy cached black-translucent icons apply height: 100vh to cure the 59pt chin gap without hitting WebKit Bug 316008 on clean installs',
   );
   assert.ok(css.includes('html.is-ios-standalone .topbar'), 'styles.css defines explicit iOS standalone topbar safe-area clearance');
+});
+
+test('v14 Archero 2 Overhaul: tier-free Parts, 5+5+5+3 (18) Gem Page, 4-col compact tile grids, tap-to-open detail modals & global font-size uplift', () => {
+  // 1. Pure Rarity + Reinforce (tier-free!)
+  assert.deepEqual(getGearBaseStats('helmet', 1, 'epic'), getGearBaseStats('helmet', 9, 'epic'), 'Gear base stats ignore legacy T-tiers');
+  assert.deepEqual(getGearForgeCost(1, 'rare'), getGearForgeCost(12, 'rare'), 'Gear forge cost ignores legacy T-tiers');
+
+  const prof = createProfile('zh');
+  const sparePart = createGearItem(prof, { slot: 'bracer', tier: 7, rarity: 'legendary' });
+  assert.equal(sparePart.tier, 1, 'createGearItem always normalizes tier to 1');
+
+  // Legacy profile with T5 gear + 9-socket gem pages validates & migrates cleanly to tier:1 and 5+5+5+3 sockets!
+  const legacyProf = createProfile('zh');
+  legacyProf.gear.bag[0].tier = 5;
+  legacyProf.gear.bag[0].baseAtk = 999;
+  legacyProf.gems.pages[0].sockets.mark = Array(9).fill(null);
+  legacyProf.gems.pages[0].sockets.seal = Array(9).fill(null);
+  legacyProf.gems.pages[0].sockets.glyph = Array(9).fill(null);
+  const valRes = validateProfile(legacyProf);
+  assert.equal(valRes.ok, true, `Legacy T5 + 9-socket profile validates smoothly (${valRes.reason || ''})`);
+  assert.equal(valRes.value.gear.bag[0].tier, 1, 'validateProfile normalizes legacy T5 part to tier 1');
+  assert.equal(valRes.value.gear.bag[0].baseAtk, getGearBaseStats(legacyProf.gear.bag[0].slot, 1, legacyProf.gear.bag[0].rarity).baseAtk);
+  assert.equal(valRes.value.gems.pages[0].sockets.mark.length, 5, 'Legacy 9-slot Mark array cleanly resized to 5');
+  assert.equal(valRes.value.gems.pages[0].sockets.seal.length, 5, 'Legacy 9-slot Seal array cleanly resized to 5');
+  assert.equal(valRes.value.gems.pages[0].sockets.glyph.length, 5, 'Legacy 9-slot Glyph array cleanly resized to 5');
+  assert.equal(valRes.value.gems.pages[0].sockets.quint.length, 3, 'Quintessence stays 3');
+
+  // 2. Archero 2 Compact UI + Modals + ZERO T1/T3/T4 labels
+  const prevDoc = globalThis.document;
+  const doc = createDomStub();
+  globalThis.document = doc;
+  try {
+    const g1 = createGemItem(prof, { bucket: 'mark', rarity: 'epic', affixId: 'crit_rate' });
+    const g2 = createGemItem(prof, { bucket: 'quint', rarity: 'legendary', affixId: 'gun_volley' });
+    equipGem(prof, 'quint', 0, g2.id, 0);
+
+    const api = {
+      act: (action, payload = {}) => {
+        if (action === 'equipGear') return equipGearItem(prof, payload.itemId);
+        if (action === 'equipGem') return equipGem(prof, payload.bucket, payload.socketIdx, payload.gemId, payload.pageIndex);
+        if (action === 'unequipGem') return unequipGem(prof, payload.bucket, payload.socketIdx, payload.pageIndex);
+        return { ok: true };
+      },
+      t: (k, v) => translate('zh', k, v),
+      getProfile: () => prof,
+      getState: () => null,
+      getUI: () => ({ screen: 'armory' }),
+      getAccount: () => ({ code: null, vip: false, recentCodes: [] }),
+    };
+
+    const armoryHost = doc.createElement('div');
+    renderMetaPanel(armoryHost, 'armory', null, prof, api);
+    assert.equal(/\bT[1-9]\d?\b/.test(armoryHost.textContent), false, 'Parts page must contain ZERO T1/T3/T4 tier labels');
+
+    const bagGrid = findTestId(armoryHost, 'gear-bag-grid');
+    assert.ok(bagGrid && bagGrid.classList.contains('m-tile-grid-4'), 'Parts bag uses compact Archero 2 4-column tile grid');
+
+    // Part Detail Modal & Specs Modal start CLOSED (not taking up screen space!)
+    assert.equal(findTestId(armoryHost, 'slot-workbench').classList.contains('is-modal-open'), false, 'Part detail modal stays hidden until tapped');
+    assert.equal(findTestId(armoryHost, 'turret-assembly-bonuses').classList.contains('is-modal-open'), false, '6-Part specs modal stays hidden until tapped');
+
+    // Tap equipped part slot -> opens Part Detail & Upgrade Modal
+    findTestId(armoryHost, 'paperdoll-slot-helmet').click();
+    assert.equal(findTestId(armoryHost, 'slot-workbench').classList.contains('is-modal-open'), true, 'Tapping part slot opens Part Detail Modal');
+
+    // Tap 6-part specs button -> opens Specs Modal
+    findTestId(armoryHost, 'btn-open-part-specs').click();
+    assert.equal(findTestId(armoryHost, 'turret-assembly-bonuses').classList.contains('is-modal-open'), true, 'Tapping specs button opens 6-Part Specs Modal');
+
+    // Tap spare part tile in 4-col bag -> opens Part Detail Modal with Equip action
+    findTestId(armoryHost, `gear-item-${sparePart.id}`).click();
+    assert.ok(findTestId(armoryHost, `btn-equip-gear-${sparePart.id}`), 'Tapping bag part opens modal with Equip button');
+
+    // Gems Page: 3 + 5 + 5 + 5 = 18 sockets, Stats modal hidden until tapped, Gem Detail Modal opens on tap!
+    const gemsHost = doc.createElement('div');
+    renderMetaPanel(gemsHost, 'gems', null, prof, api);
+    assert.ok(findTestId(gemsHost, 'gem-bag-grid').classList.contains('m-tile-grid-4'), 'Gem bag uses compact Archero 2 4-column tile grid');
+    assert.equal(findTestId(gemsHost, 'gem-stats-modal').classList.contains('is-modal-open'), false, 'Gem stats & legend modal stays hidden until tapped');
+    assert.equal(findTestId(gemsHost, 'gem-detail-modal'), null, 'Gem detail modal stays closed until a tile/socket is tapped');
+
+    // Tap Stats & Legend button -> opens stats modal
+    findTestId(gemsHost, 'btn-gem-stats-modal').click();
+    assert.equal(findTestId(gemsHost, 'gem-stats-modal').classList.contains('is-modal-open'), true, 'Tapping Stats button opens Gem Stats & Legend Modal');
+
+    // Tap filled Star Core socket -> opens Gem Detail Modal with Unequip button
+    findTestId(gemsHost, 'gem-page-socket-quint-0').click();
+    assert.ok(findTestId(gemsHost, 'gem-detail-modal'), 'Tapping filled socket opens Gem Detail Modal');
+    assert.ok(findTestId(gemsHost, `btn-unequip-gem-${g2.id}`), 'Filled socket modal provides Unequip button');
+
+    // Tap unequipped gem tile -> opens Gem Detail Modal with Socket button
+    findTestId(gemsHost, `gem-item-${g1.id}`).click();
+    assert.ok(findTestId(gemsHost, `btn-equip-gem-${g1.id}`), 'Bag gem modal provides Socket button');
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+
+  // 3. Global font-size legibility uplift verified in styles.css
+  const css = fs.readFileSync(path.join(path.resolve(process.cwd()), 'src', 'styles.css'), 'utf8');
+  const rootMatch = css.match(/:root\s*\{[^}]*font-size:\s*([\d.]+)px/s);
+  assert.ok(rootMatch && parseFloat(rootMatch[1]) >= 15, `Root font-size must be raised >= 15px for readability (got ${rootMatch?.[1]}px)`);
 });
 

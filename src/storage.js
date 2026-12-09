@@ -419,11 +419,12 @@ function validateGearItem(item, seenIds) {
   if (!isPlain(item)) return fail('invalid_profile');
   if (!isId(item.id, 64) || seenIds.has(item.id)) return fail('invalid_profile');
   if (!GEAR_SLOT_SET.has(item.slot)) return fail('invalid_enum');
-  if (!isInt(item.tier, 1, 20)) return fail('invalid_bounds');
+  if (item.tier !== undefined && !isInt(item.tier, 1, 20)) return fail('invalid_bounds');
   if (!RARITY_SET.has(item.rarity)) return fail('invalid_enum');
-  const fallback = getGearBaseStats(item.slot, item.tier, item.rarity);
-  const baseAtk = item.baseAtk === undefined ? fallback.baseAtk : item.baseAtk;
-  const baseHp = item.baseHp === undefined ? fallback.baseHp : item.baseHp;
+  const fallback = getGearBaseStats(item.slot, 1, item.rarity);
+  const isLegacyTiered = typeof item.tier === 'number' && item.tier > 1;
+  const baseAtk = (item.baseAtk === undefined || isLegacyTiered) ? fallback.baseAtk : item.baseAtk;
+  const baseHp = (item.baseHp === undefined || isLegacyTiered) ? fallback.baseHp : item.baseHp;
   if (!isNum(baseAtk, 0, MAX_STAT) || !isNum(baseHp, 0, MAX_HP)) return fail('invalid_bounds');
   const locked = item.locked === undefined ? false : item.locked;
   if (!isBool(locked)) return fail('invalid_profile');
@@ -441,7 +442,7 @@ function validateGearItem(item, seenIds) {
   return pass({
     id: item.id,
     slot: item.slot,
-    tier: item.tier,
+    tier: 1,
     rarity: item.rarity,
     baseAtk,
     baseHp,
@@ -598,20 +599,21 @@ export function validateProfile(raw) {
       for (const bucket of GEM_BUCKET_ORDER) {
         const cap = GEM_BUCKET_INFO[bucket].cap;
         const arr = rawPg.sockets[bucket];
-        if (!Array.isArray(arr) || arr.length !== cap) return fail('invalid_profile');
+        if (!Array.isArray(arr) || arr.length < 1 || arr.length > 9) return fail('invalid_profile');
         const cleanArr = [];
         for (const id of arr) {
           if (id === null) {
-            cleanArr.push(null);
+            if (cleanArr.length < cap) cleanArr.push(null);
             continue;
           }
           if (typeof id !== 'string' || !gemById.has(id) || usedOnPage.has(id)) return fail('invalid_profile');
           const g = gemById.get(id);
           if (g.bucket !== bucket) return fail('invalid_profile');
           usedOnPage.add(id);
-          cleanArr.push(id);
+          if (cleanArr.length < cap) cleanArr.push(id);
         }
-        cleanPgSockets[bucket] = cleanArr;
+        while (cleanArr.length < cap) cleanArr.push(null);
+        cleanPgSockets[bucket] = cleanArr.slice(0, cap);
       }
       gemPages.push({ id: pgId, name: pgName, sockets: cleanPgSockets });
     }

@@ -489,7 +489,7 @@ test('v11/v12 Standalone Gatling Parts + Standalone S3/S4 LoL 30-socket Gem Page
     assert.ok(findTestId(host, 'armory-tab-gear'));
     assert.ok(findTestId(host, 'armory-tab-crates'));
 
-    // 2. Standalone S3/S4 LoL Gem Page: 9 Marks / 9 Seals / 9 Glyphs / 3 Quints = 30 real sockets, ZERO equipment
+    // 2. Standalone Archero 2 Gem Page: 5 Marks / 5 Seals / 5 Glyphs / 3 Star Cores = 18 real sockets, ZERO equipment
     screen = 'gems';
     renderMetaPanel(host, 'gems', null, prof, api);
     const board = findTestId(host, 'gem-page-board');
@@ -497,7 +497,7 @@ test('v11/v12 Standalone Gatling Parts + Standalone S3/S4 LoL 30-socket Gem Page
     assert.equal(findTestId(host, 'paperdoll-grid'), null, 'Gems page must NOT render equipment');
     assert.equal(findTestId(host, 'runes-workbench'), null, 'Universal Runes Matrix must NOT exist');
 
-    const expectedCaps = { mark: 9, seal: 9, glyph: 9, quint: 3 };
+    const expectedCaps = { mark: 5, seal: 5, glyph: 5, quint: 3 };
     let totalSockets = 0;
     for (const [bucket, cap] of Object.entries(expectedCaps)) {
       const grid = findTestId(board, `gem-sockets-${bucket}`);
@@ -505,13 +505,13 @@ test('v11/v12 Standalone Gatling Parts + Standalone S3/S4 LoL 30-socket Gem Page
       assert.equal(grid.children.length, cap, `${bucket} must render exactly ${cap} sockets`);
       totalSockets += grid.children.length;
     }
-    assert.equal(totalSockets, 30, 'Total gem page sockets must equal 30 (9+9+9+3)');
+    assert.equal(totalSockets, 18, 'Total gem page sockets must equal 18 (5+5+5+3)');
 
     // Interactive Auto-Fill, Live Stat Summary, Preset Switch, Clear
     findTestId(host, 'btn-gem-autofill').click();
-    assert.equal(findTestId(host, 'gem-bucket-count-mark').textContent, '1/9');
-    assert.equal(findTestId(host, 'gem-bucket-count-seal').textContent, '1/9');
-    assert.equal(findTestId(host, 'gem-bucket-count-glyph').textContent, '1/9');
+    assert.equal(findTestId(host, 'gem-bucket-count-mark').textContent, '1/5');
+    assert.equal(findTestId(host, 'gem-bucket-count-seal').textContent, '1/5');
+    assert.equal(findTestId(host, 'gem-bucket-count-glyph').textContent, '1/5');
     assert.equal(findTestId(host, 'gem-bucket-count-quint').textContent, '1/3');
     const statsText = findTestId(host, 'gem-page-stats').textContent;
     assert.ok(statsText.includes('+') || statsText.includes('%'), `Live stat rail displays active totals: ${statsText}`);
@@ -522,7 +522,7 @@ test('v11/v12 Standalone Gatling Parts + Standalone S3/S4 LoL 30-socket Gem Page
 
     findTestId(host, 'btn-gem-page-0').click();
     findTestId(host, 'btn-gem-clear').click();
-    assert.equal(findTestId(host, 'gem-bucket-count-mark').textContent, '0/9');
+    assert.equal(findTestId(host, 'gem-bucket-count-mark').textContent, '0/5');
 
     // 3. Elevated Skills view: filter rail & next-milestone progress hairline bar
     const skHost = doc.createElement('div');

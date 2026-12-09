@@ -569,10 +569,10 @@ test('v10 BUG-19 & 穿帮-02/03: Gem Bag ×N stacking, locked-socket protection,
   createGemItem(prof, {bucket: 'mark', rarity: 'rare', affixId: 'flat_atk'});
   createGemItem(prof, {bucket: 'mark', rarity: 'rare', affixId: 'flat_atk'});
 
-  // Fill all 9 mark sockets on Page 1 with locked gems so equipping another refuses to overwrite locked gems
+  // Fill all 5 mark sockets on Page 1 with locked gems so equipping another refuses to overwrite locked gems
   const lockedIds = [];
-  const lockAffixes = ['crit_rate', 'gun_dmg', 'crit_dmg', 'flat_atk', 'elite_boss_dmg', 'penetration', 'crit_rate', 'gun_dmg', 'crit_dmg'];
-  for (let i = 0; i < 9; i += 1) {
+  const lockAffixes = ['crit_rate', 'gun_dmg', 'crit_dmg', 'flat_atk', 'elite_boss_dmg'];
+  for (let i = 0; i < 5; i += 1) {
     const lg = createGemItem(prof, {bucket: 'mark', rarity: 'epic', affixId: lockAffixes[i]});
     lg.locked = true;
     assert.equal(equipGem(prof, 'mark', i, lg.id).ok, true);
@@ -588,10 +588,14 @@ test('v10 BUG-19 & 穿帮-02/03: Gem Bag ×N stacking, locked-socket protection,
   const stackBadge = gemGrid.querySelector(`[data-testid="gem-stack-${g1.id}"]`);
   assert.ok(stackBadge && stackBadge.textContent.includes('×3'), '3 identical unequipped gems must collapse into ×3 stack');
 
-  const eqBtn = gemGrid.querySelector(`[data-testid="btn-equip-gem-${g1.id}"]`);
-  assert.ok(eqBtn);
+  // Tap gem tile -> opens Archero 2 Gem Detail Modal with Socket button
+  const gemTile = gemGrid.querySelector(`[data-testid="gem-item-${g1.id}"]`);
+  assert.ok(gemTile, 'stacked gem tile renders in 4-col grid');
+  gemTile.click();
+  const eqBtn = metaHost.querySelector(`[data-testid="btn-equip-gem-${g1.id}"]`);
+  assert.ok(eqBtn, 'Socket button appears inside Archero 2 Gem Detail Modal');
   eqBtn.click();
-  assert.deepEqual(prof.gems.pages[0].sockets.mark, lockedIds, 'clicking Socket when all 9 mark sockets are locked must NEVER overwrite a locked gem');
+  assert.deepEqual(prof.gems.pages[0].sockets.mark, lockedIds, 'clicking Socket when all 5 mark sockets are locked must NEVER overwrite a locked gem');
 
   // 2. Non-boss Stage 1 hides Wave 20 boss_skull while Boss Stage 5 shows it
   const docHud = createDomStub();

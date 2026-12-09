@@ -292,6 +292,10 @@ const local = {
   animatedCratePull: null,
   justClaimedStarter: false,
   lobbyModal: null,
+  partModal: null,
+  partSpecsModalOpen: false,
+  gemModal: null,
+  gemStatsModalOpen: false,
   accountOpen: false,
   codeInput: '',
   syncLink: '',
@@ -1545,7 +1549,7 @@ function renderMenu(ctx, root) {
     ]),
     // Bare zero-box stacked monospace telemetry directly over open storm fog!
     h(doc, 'div', {className: 'ff-bare-telemetry', 'data-testid': 'stage-bare-telemetry'}, [
-      h(doc, 'p', {text: `${v11t(lang, 'lobbyZoneLabel')}: ${loc(heroChap.shortName, lang).toUpperCase()} // T${spec.gearTier}${spec.hasBoss ? ` // ${tr(api, lang, 'bossBadge').toUpperCase()}` : ''}`}),
+      h(doc, 'p', {text: `${v11t(lang, 'lobbyZoneLabel')}: ${loc(heroChap.shortName, lang).toUpperCase()}${spec.hasBoss ? ` // ${tr(api, lang, 'bossBadge').toUpperCase()}` : ''}`}),
       h(doc, 'p', {}, [
         h(doc, 'span', {text: `${tr(api, lang, 'recPowerLabel').toUpperCase()}: `}),
         h(doc, 'strong', {className: powerReadyCls, text: `${formatNum(metaStats.combatPower, lang)}/${formatNum(spec.recPower, lang)}`}),
@@ -2151,19 +2155,32 @@ function formatGemDesc(gem, lang) {
 }
 
 // =========================================================================
-// 2. GATLING PARTS TAB (`armory`) — 6 TURRET PARTS, PARTS BAG & SUPPLY CRATES
-//    (Strictly ZERO gems or runes — decoupled to standalone `gems` screen!)
+// 2. GATLING PARTS TAB (`armory`) — ARCHERO 2 COMPACT 1-SCREEN LAYOUT
+//    6 HD Gatling Parts (Tier-Free: Rarity + Slot Reinforce ONLY) + 4-Col Bag
+//    + Tap-to-Open Part Detail/Upgrade Modal & 6-Part Specialty Overview Modal
 // =========================================================================
 function renderArmory(ctx, root) {
   const {doc, api, lang, profile, metaStats} = ctx;
-  const stack = h(doc, 'div', {className: 'm-stack', 'data-testid': 'meta-armory'});
+  const stack = h(doc, 'div', {className: 'm-stack m-armory-stack', 'data-testid': 'meta-armory'});
   const cur = profile.currencies || {};
   const gear = profile.gear || {slotLevels: {}, equipped: {}, bag: []};
   const gearById = new Map((gear.bag || []).map((g) => [g.id, g]));
   const badges = getActionableBadges(profile);
   const gearSlotBadges = badges.gearSlots || badges.slotUpgrades || {};
+  const armorySlotsCount = badges.armorySlots ?? 0;
 
-  // Live Turret Stat Summary Bar (Combat Power lives cleanly in Topbar — zero duplication)
+  // Validate open part modal target still exists
+  if (local.partModal?.mode === 'item' && !gearById.has(local.partModal.itemId)) {
+    local.partModal = null;
+  }
+
+  const closeArmoryModals = () => {
+    local.partModal = null;
+    local.partSpecsModalOpen = false;
+    ctx.rerender();
+  };
+
+  // Compact 1-Row Core Turret Stat Strip
   const summary = h(doc, 'section', {className: 'm-bonus-bar ff-bracket', 'data-testid': 'profile-bonuses'}, [
     [tr(api, lang, 'baseAtk'), formatNum(metaStats.baseAtk, lang)],
     [tr(api, lang, 'wallHp'), formatNum(metaStats.wallMaxHp, lang)],
@@ -2175,19 +2192,18 @@ function renderArmory(ctx, root) {
   ])));
   stack.append(summary);
 
-  // 6-Part Gatling Assembly Diagram (Left 3 · Rotary Gatling Turret Stage · Right 3)
+  // Archero 2 Hero Turret Stage: Left 3 BIG HD Part Tiles · M-61 Gatling · Right 3 BIG HD Part Tiles
   const renderPartTile = (slot) => {
     const eqId = gear.equipped?.[slot];
     const item = eqId ? gearById.get(eqId) : null;
     const rarity = item?.rarity || 'common';
-    const tier = item?.tier || 1;
     const sLv = gear.slotLevels?.[slot] || 0;
-    const isSel = local.selectedGearSlot === slot;
+    const isSel = Boolean(local.partModal?.mode === 'slot' && local.partModal.slot === slot);
     const slotBadge = gearSlotBadges[slot] || 0;
     const slotUpg = badges.slotUpgrades?.[slot] || 0;
     const tile = btn(ctx, {
       testid: `paperdoll-slot-${slot}`,
-      className: `m-doll-slot is-standalone is-r-${rarity}${isSel ? ' is-selected' : ''}${slotUpg > 0 ? ' has-slot-upg' : ''}`,
+      className: `m-doll-slot is-standalone is-archero-tile is-r-${rarity}${isSel ? ' is-selected' : ''}${slotUpg > 0 ? ' has-slot-upg' : ''}`,
       pressed: isSel,
     }, [
       slotBadge > 0
@@ -2198,44 +2214,40 @@ function renderArmory(ctx, root) {
             'aria-hidden': 'true',
           })
         : null,
-      h(doc, 'div', {className: 'm-doll-top'}, [
-        h(doc, 'span', {className: 'm-doll-tier', text: `T${tier}`}),
-        h(doc, 'span', {className: 'm-doll-lv', text: `+${sLv}`}),
-      ]),
-      catalogIcon(doc, slot, 28),
-      h(doc, 'span', {className: 'm-doll-name', text: tr(api, lang, slot)}),
+      h(doc, 'span', {className: `m-doll-lv-corner${sLv > 0 ? ' is-lit' : ''}`, text: `+${sLv}`}),
+      h(doc, 'span', {className: 'm-doll-art'}, [catalogIcon(doc, slot, 58)]),
+      h(doc, 'span', {className: 'm-doll-name-pill', text: tr(api, lang, slot)}),
       h(doc, 'span', {className: `m-doll-rar-bar is-r-${rarity}`, 'aria-hidden': 'true'}),
     ]);
-    tile.addEventListener('click', () => { local.selectedGearSlot = slot; ctx.rerender(); });
+    tile.addEventListener('click', () => {
+      local.selectedGearSlot = slot;
+      local.partSpecsModalOpen = false;
+      local.partModal = {mode: 'slot', slot};
+      ctx.rerender();
+    });
     return tile;
   };
 
-  const gunMagBonus = Math.max(0, Number(metaStats.gunMagBonus) || 0);
   const dollCard = h(doc, 'section', {className: 'm-card m-paperdoll', 'data-testid': 'paperdoll-grid'}, [
     h(doc, 'div', {className: 'm-doll-col'}, LEFT_GEAR_SLOTS.map(renderPartTile)),
     h(doc, 'div', {className: 'm-doll-center'}, [
       h(doc, 'div', {className: 'm-doll-stage', 'data-testid': 'gatling-turret-stage'}, [
         h(doc, 'div', {className: 'm-doll-spotlight'}),
-        renderGatlingShowcase(doc, 148, {selectedSlot: local.selectedGearSlot}),
+        renderGatlingShowcase(doc, 176, {selectedSlot: local.selectedGearSlot}),
         h(doc, 'div', {className: 'm-doll-pedestal'}),
       ]),
       h(doc, 'span', {className: 'm-turret-code', text: tr(api, lang, 'turretDesignation')}),
-      h(doc, 'div', {className: 'm-doll-extra-tags'}, [
-        gunMagBonus > 0 ? h(doc, 'span', {className: 'badge is-ok', text: `${tr(api, lang, 'magCapBonus')} +${gunMagBonus}`}) : null,
-        metaStats.cdr > 0 ? h(doc, 'span', {className: 'badge', text: `${tr(api, lang, 'cdr')} -${Math.round(metaStats.cdr * 1000) / 10}%`}) : null,
-        metaStats.gunDmgPct > 0 ? h(doc, 'span', {className: 'badge badge-legend', text: `${tr(api, lang, 'slot.bracer.specialty')} +${Math.round(metaStats.gunDmgPct * 1000) / 10}%`}) : null,
-      ]),
     ]),
     h(doc, 'div', {className: 'm-doll-col'}, RIGHT_GEAR_SLOTS.map(renderPartTile)),
   ]);
   stack.append(dollCard);
 
-  // 1-Tap Auto-Equip Best Parts Action Strip (Parts ONLY — never touches Gem Page)
+  // Compact 1-Row Action Strip: Auto-Equip Best Parts + 6-Part Specs Modal Trigger
   const hasGearUpgrade = (badges.armoryGear || 0) > 0;
   const autoEquipBtn = btn(ctx, {
     testid: 'btn-auto-equip',
-    className: `m-full-btn m-auto-equip-btn${hasGearUpgrade ? ' btn-emerald' : ''}`,
-  }, [navIcon(doc, 'armory', 14), h(doc, 'span', {text: tr(api, lang, 'autoEquipParts')})]);
+    className: `m-mini-btn m-auto-equip-btn${hasGearUpgrade ? ' btn-emerald' : ''}`,
+  }, [navIcon(doc, 'armory', 15), h(doc, 'span', {text: tr(api, lang, 'autoEquipParts')})]);
   autoEquipBtn.addEventListener('click', () => {
     const {res, deltaPower} = actWithPowerDelta(ctx, 'autoEquipBestGear');
     if (res?.ok) {
@@ -2246,167 +2258,28 @@ function renderArmory(ctx, root) {
       }
     }
   });
-  stack.append(h(doc, 'div', {className: 'm-armory-actions'}, [autoEquipBtn]));
 
-  // Selected Gatling Part Upgrade Workbench (Core ATK/HP + Dedicated Part Specialty Bonus!)
-  const slot = local.selectedGearSlot;
-  const slotInfo = GEAR_SLOT_INFO[slot] || GEAR_SLOT_INFO.helmet;
-  const eqItem = gear.equipped?.[slot] ? gearById.get(gear.equipped[slot]) : null;
-  const sLv = gear.slotLevels?.[slot] || 0;
-  const cmdLv = profile.commander?.level || 1;
-  const reinfCost = getSlotReinforceCost(sLv);
-  const canReinf = sLv < cmdLv && (cur.coins || 0) >= reinfCost.coins && (cur.blueprints || 0) >= reinfCost.blueprints;
-  const nextRar = eqItem ? NEXT_RARITY[eqItem.rarity] : null;
-  const forgeCost = eqItem && nextRar ? getGearForgeCost(eqItem.tier, eqItem.rarity) : null;
-  const canForge = Boolean(forgeCost && (cur.forgingStones || 0) >= forgeCost.forgingStones && (cur.coins || 0) >= forgeCost.coins);
-  const curBonus = getSlotReinforceBonus(slot, sLv);
-  const nextBonus = getSlotReinforceBonus(slot, sLv + 1);
-  const reinfAtkGain = nextBonus.atk - curBonus.atk;
-  const reinfHpGain = nextBonus.hp - curBonus.hp;
-  const armorySlotsCount = badges.armorySlots ?? 0;
-  const slotUpgMap = badges.slotUpgrades || {};
-  const curSlotUpgrades = (canReinf ? 1 : 0) + (canForge ? 1 : 0);
-  const otherSlotUpgrades = Math.max(0, armorySlotsCount - curSlotUpgrades);
-  const nextOtherSlot = GEAR_SLOTS.find((s) => s !== slot && (slotUpgMap[s] || 0) > 0) || null;
-
-  const curSpecText = formatSpecialtyStatValue(slot, curBonus, lang);
-  const nextSpecText = formatSpecialtyStatValue(slot, nextBonus, lang);
-  const specLabel = tr(api, lang, `slot.${slot}.specialty`);
-  const magNote = slotInfo.magPerLevels > 0
-    ? (lang === 'zh'
-        ? ` · ${tr(api, lang, 'magCapBonus')} +${curBonus.gunMagBonus} (每${slotInfo.magPerLevels}级+1)`
-        : ` · ${tr(api, lang, 'magCapBonus')} +${curBonus.gunMagBonus} (+1/${slotInfo.magPerLevels} lv)`)
-    : '';
-
-  const workbench = h(doc, 'section', {
-    className: `m-card m-workbench is-r-${eqItem?.rarity || 'common'}`,
-    'data-testid': 'slot-workbench',
+  const specsBtn = btn(ctx, {
+    testid: 'btn-open-part-specs',
+    className: `m-mini-btn m-specs-open-btn${armorySlotsCount > 0 ? ' has-action-badge' : ''}`,
   }, [
-    h(doc, 'div', {className: 'm-item-head'}, [
-      catalogIcon(doc, slot, 38),
-      h(doc, 'div', {className: 'm-item-info'}, [
-        h(doc, 'div', {className: 'm-item-title-row'}, [
-          h(doc, 'h3', {text: `${tr(api, lang, slot)} · T${eqItem?.tier || 1}`}),
-          h(doc, 'span', {className: `badge is-r-${eqItem?.rarity || 'common'}`, text: tr(api, lang, `rarity.${eqItem?.rarity || 'common'}.gearName`)}),
-          h(doc, 'span', {className: 'badge', text: tr(api, lang, 'slotReinforce', {lv: sLv})}),
-          armorySlotsCount > 0
-            ? h(doc, 'span', {
-                className: 'badge is-ok m-slots-ready-badge',
-                'data-testid': 'armory-badge-slots',
-                text: `${tr(api, lang, 'slotUpgradeReady')} ×${armorySlotsCount}`,
-              })
-            : null,
-        ]),
-        h(doc, 'p', {
-          className: 'm-part-role',
-          text: tr(api, lang, `slot.${slot}.role`),
-        }),
-        h(doc, 'p', {
-          className: 'm-item-desc',
-          text: `${tr(api, lang, 'baseAtk')} +${formatNum((eqItem?.baseAtk || 0) + curBonus.atk, lang)}${(eqItem?.baseHp || 0) + curBonus.hp > 0 ? ` · ${tr(api, lang, 'wallHp')} +${formatNum((eqItem?.baseHp || 0) + curBonus.hp, lang)}` : ''} · ${tr(api, lang, 'slotCapTip', {lv: cmdLv})}`,
-        }),
-        h(doc, 'div', {className: 'm-part-spec-line', 'data-testid': `part-specialty-${slot}`}, [
-          h(doc, 'span', {className: 'm-part-spec-tag', text: tr(api, lang, 'partSpecialty')}),
-          h(doc, 'strong', {text: `${specLabel} ${curSpecText} → ${nextSpecText}${magNote}`}),
-        ]),
-        eqItem?.subAffixes?.length ? h(doc, 'div', {className: 'm-sub-affixes'},
-          eqItem.subAffixes.map((s) => h(doc, 'span', {className: 'm-sub-pill', text: formatSubAffix(s, lang)}))
-        ) : null,
-      ]),
-    ]),
+    navIcon(doc, 'shield', 15),
+    h(doc, 'span', {text: tr(api, lang, 'partSpecsBtn')}),
+    armorySlotsCount > 0
+      ? h(doc, 'span', {
+          className: 'm-subtab-badge',
+          'data-testid': 'armory-badge-slots',
+          text: String(armorySlotsCount),
+        })
+      : null,
   ]);
-
-  if (otherSlotUpgrades > 0 && nextOtherSlot) {
-    const hintBtn = btn(ctx, {
-      testid: 'workbench-ready-hint',
-      className: 'm-wb-hint-pill',
-      label: `${tr(api, lang, 'workbenchReadyHint', {n: otherSlotUpgrades})} → ${tr(api, lang, nextOtherSlot)}`,
-    });
-    hintBtn.addEventListener('click', () => {
-      local.selectedGearSlot = nextOtherSlot;
-      ctx.rerender();
-    });
-    workbench.append(hintBtn);
-  }
-
-  const wbActions = h(doc, 'div', {className: 'm-row-2'});
-  const reinfBtn = btn(ctx, {
-    testid: `btn-reinforce-${slot}`,
-    className: `m-2row-btn${canReinf ? ' btn-emerald has-action-badge' : ''}`,
-    disabled: !canReinf,
-  }, sLv >= cmdLv
-    ? [
-        h(doc, 'span', {className: 'm-btn-main', text: tr(api, lang, 'reinforce')}),
-        h(doc, 'span', {className: 'm-btn-cost', text: `Lv.${cmdLv} MAX`}),
-      ]
-    : [
-        canReinf ? h(doc, 'span', {className: 'm-btn-action-badge', 'data-testid': `badge-reinforce-${slot}`, text: '+1'}) : null,
-        h(doc, 'span', {className: 'm-btn-main', text: `${tr(api, lang, 'reinforce')} +${reinfAtkGain}${reinfHpGain ? `/+${reinfHpGain}` : ''}`}),
-        h(doc, 'span', {className: 'm-btn-cost'}, [
-          costBadge(doc, 'coins', formatNum(reinfCost.coins, lang)),
-          costBadge(doc, 'blueprints', reinfCost.blueprints),
-        ]),
-      ]
-  );
-  reinfBtn.addEventListener('click', () => {
-    const {res, deltaPower} = actWithPowerDelta(ctx, 'reinforceSlot', {slot});
-    if (res?.ok) {
-      setFlash(ctx, 'ok', 'reinforceSuccess', {lv: res.level}, {powerDelta: deltaPower});
-    }
+  specsBtn.addEventListener('click', () => {
+    local.partModal = null;
+    local.partSpecsModalOpen = true;
+    ctx.rerender();
   });
 
-  const forgeBtn = btn(ctx, {
-    testid: `btn-forge-${slot}`,
-    primary: canForge,
-    className: `m-2row-btn${canForge ? ' has-action-badge' : ''}`,
-    disabled: !canForge,
-  }, !nextRar
-    ? [h(doc, 'span', {className: 'm-btn-main', text: tr(api, lang, 'maxRarity')})]
-    : [
-        canForge ? h(doc, 'span', {className: 'm-btn-action-badge', 'data-testid': `badge-forge-${slot}`, text: '↑'}) : null,
-        h(doc, 'span', {className: 'm-btn-main', text: `${tr(api, lang, 'forge')} → ${tr(api, lang, `rarity.${nextRar}.gearName`)}`}),
-        h(doc, 'span', {className: 'm-btn-cost'}, [
-          costBadge(doc, 'forgingStones', forgeCost.forgingStones),
-          costBadge(doc, 'coins', formatNum(forgeCost.coins, lang)),
-        ]),
-      ]
-  );
-  if (nextRar) {
-    forgeBtn.addEventListener('click', () => {
-      const {res, deltaPower} = actWithPowerDelta(ctx, 'forgeSlot', {slot});
-      if (res?.ok) {
-        setFlash(ctx, 'ok', 'forgeSuccess', {rarity: tr(api, lang, `rarity.${res.newRarity}.gearName`)}, {powerDelta: deltaPower});
-      }
-    });
-  }
-  wbActions.append(reinfBtn, forgeBtn);
-  workbench.append(wbActions);
-
-  // Real 6-Part Gatling Assembly Specialty Overview Strip (computed directly from slot reinforce levels!)
-  const partSpecCells = GEAR_SLOTS.map((s) => {
-    const lv = gear.slotLevels?.[s] || 0;
-    const b = getSlotReinforceBonus(s, lv);
-    const valStr = formatSpecialtyStatValue(s, b, lang);
-    const cell = btn(ctx, {
-      testid: `assembly-spec-${s}`,
-      className: `m-part-spec-cell${lv > 0 ? ' is-lit' : ''}${s === slot ? ' is-selected' : ''}`,
-    }, [
-      h(doc, 'span', {className: 'm-part-spec-name', text: tr(api, lang, `slot.${s}.specialty`)}),
-      h(doc, 'strong', {className: 'm-part-spec-val', text: valStr}),
-      h(doc, 'small', {className: 'm-part-spec-lv', text: `${tr(api, lang, s)} +${lv}`}),
-    ]);
-    cell.addEventListener('click', () => { local.selectedGearSlot = s; ctx.rerender(); });
-    return cell;
-  });
-
-  workbench.append(h(doc, 'div', {className: 'm-set-strip ff-bracket', 'data-testid': 'turret-assembly-bonuses'}, [
-    h(doc, 'div', {className: 'm-set-head'}, [
-      h(doc, 'span', {className: 'm-set-k', text: tr(api, lang, 'partSpecsTitle')}),
-      h(doc, 'span', {className: 'm-set-sync', text: tr(api, lang, 'turretSpecHint')}),
-    ]),
-    h(doc, 'div', {className: 'm-part-spec-grid'}, partSpecCells),
-  ]));
-  stack.append(workbench);
+  stack.append(h(doc, 'div', {className: 'm-armory-actions is-compact-row'}, [autoEquipBtn, specsBtn]));
 
   // Sub-Tab Switcher: Strictly 2 Tabs — Parts Bag (部件背包) | Supply Crates (军需补给)
   if (local.armorySubTab !== 'gear' && local.armorySubTab !== 'crates') {
@@ -2443,14 +2316,267 @@ function renderArmory(ctx, root) {
   if (local.armorySubTab === 'crates') renderSupplyCrates(ctx, stack, badges);
   else renderArmoryGearBag(ctx, stack, gearById);
 
+  // --- Tap-to-Open Archero 2 Part Detail & Upgrade Modal (`[data-testid="slot-workbench"]`) ---
+  const modalItem = local.partModal?.mode === 'item' ? gearById.get(local.partModal.itemId) : null;
+  const modalSlot = modalItem?.slot || local.partModal?.slot || local.selectedGearSlot || 'helmet';
+  const slotInfo = GEAR_SLOT_INFO[modalSlot] || GEAR_SLOT_INFO.helmet;
+  const eqItem = gear.equipped?.[modalSlot] ? gearById.get(gear.equipped[modalSlot]) : null;
+  const isBagItemInspect = Boolean(modalItem && modalItem.id !== eqItem?.id);
+  const shownItem = isBagItemInspect ? modalItem : eqItem;
+  const shownRarity = shownItem?.rarity || 'common';
+  const sLv = gear.slotLevels?.[modalSlot] || 0;
+  const cmdLv = profile.commander?.level || 1;
+  const reinfCost = getSlotReinforceCost(sLv);
+  const canReinf = sLv < cmdLv && (cur.coins || 0) >= reinfCost.coins && (cur.blueprints || 0) >= reinfCost.blueprints;
+  const nextRar = eqItem ? NEXT_RARITY[eqItem.rarity] : null;
+  const forgeCost = eqItem && nextRar ? getGearForgeCost(1, eqItem.rarity) : null;
+  const canForge = Boolean(forgeCost && (cur.forgingStones || 0) >= forgeCost.forgingStones && (cur.coins || 0) >= forgeCost.coins);
+  const curBonus = getSlotReinforceBonus(modalSlot, sLv);
+  const nextBonus = getSlotReinforceBonus(modalSlot, sLv + 1);
+  const reinfAtkGain = nextBonus.atk - curBonus.atk;
+  const reinfHpGain = nextBonus.hp - curBonus.hp;
+  const slotUpgMap = badges.slotUpgrades || {};
+  const curSlotUpgrades = (canReinf ? 1 : 0) + (canForge ? 1 : 0);
+  const otherSlotUpgrades = Math.max(0, armorySlotsCount - curSlotUpgrades);
+  const nextOtherSlot = GEAR_SLOTS.find((s) => s !== modalSlot && (slotUpgMap[s] || 0) > 0) || null;
+  const curSpecText = formatSpecialtyStatValue(modalSlot, curBonus, lang);
+  const nextSpecText = formatSpecialtyStatValue(modalSlot, nextBonus, lang);
+  const specLabel = tr(api, lang, `slot.${modalSlot}.specialty`);
+  const magNote = slotInfo.magPerLevels > 0
+    ? (lang === 'zh'
+        ? ` · ${tr(api, lang, 'magCapBonus')} +${curBonus.gunMagBonus} (每${slotInfo.magPerLevels}级+1)`
+        : ` · ${tr(api, lang, 'magCapBonus')} +${curBonus.gunMagBonus} (+1/${slotInfo.magPerLevels} lv)`)
+    : '';
+
+  const isPartModalOpen = local.partModal != null;
+  const shownAtk = isBagItemInspect ? (shownItem?.baseAtk || 0) : ((eqItem?.baseAtk || 0) + curBonus.atk);
+  const shownHp = isBagItemInspect ? (shownItem?.baseHp || 0) : ((eqItem?.baseHp || 0) + curBonus.hp);
+  const deltaAtk = isBagItemInspect ? (shownAtk - (eqItem?.baseAtk || 0)) : 0;
+  const deltaHp = isBagItemInspect ? (shownHp - (eqItem?.baseHp || 0)) : 0;
+
+  const workbench = h(doc, 'section', {
+    className: `m-card m-workbench m-detail-modal m-lobby-modal is-r-${shownRarity}${isPartModalOpen ? ' is-modal-open' : ''}`,
+    'data-testid': 'slot-workbench',
+    role: 'dialog',
+    'aria-modal': 'true',
+  }, [
+    h(doc, 'div', {className: 'm-modal-head'}, [
+      h(doc, 'span', {className: 'm-eyebrow', text: tr(api, lang, 'partDetailTitle')}),
+      modalCloseBtn(ctx, closeArmoryModals, 'btn-close-modal-part'),
+    ]),
+    h(doc, 'div', {className: 'm-detail-hero'}, [
+      h(doc, 'div', {className: `m-detail-icon-box is-r-${shownRarity}`}, [
+        catalogIcon(doc, modalSlot, 76),
+      ]),
+      h(doc, 'div', {className: 'm-item-info'}, [
+        h(doc, 'div', {className: 'm-item-title-row'}, [
+          h(doc, 'h3', {text: tr(api, lang, modalSlot)}),
+          h(doc, 'span', {className: `badge is-r-${shownRarity}`, text: tr(api, lang, `rarity.${shownRarity}.gearName`)}),
+          !isBagItemInspect ? h(doc, 'span', {className: 'badge', text: tr(api, lang, 'slotReinforce', {lv: sLv})}) : null,
+        ]),
+        h(doc, 'p', {className: 'm-part-role', text: tr(api, lang, `slot.${modalSlot}.role`)}),
+        h(doc, 'p', {
+          className: 'm-detail-stats-line',
+          text: `${tr(api, lang, 'baseAtk')} +${formatNum(shownAtk, lang)}${shownHp > 0 ? ` · ${tr(api, lang, 'wallHp')} +${formatNum(shownHp, lang)}` : ''}${!isBagItemInspect ? ` · ${tr(api, lang, 'slotCapTip', {lv: cmdLv})}` : ''}`,
+        }),
+        isBagItemInspect && (deltaAtk !== 0 || deltaHp !== 0)
+          ? h(doc, 'div', {className: 'm-compare-row'}, [
+              h(doc, 'span', {className: 'm-compare-k', text: tr(api, lang, 'compareEquipped')}),
+              deltaAtk !== 0 ? h(doc, 'span', {className: `badge ${deltaAtk > 0 ? 'is-ok' : 'is-warn'}`, text: `${tr(api, lang, 'baseAtk')} ${deltaAtk > 0 ? '+' : ''}${formatNum(deltaAtk, lang)}`}) : null,
+              deltaHp !== 0 ? h(doc, 'span', {className: `badge ${deltaHp > 0 ? 'is-ok' : 'is-warn'}`, text: `${tr(api, lang, 'wallHp')} ${deltaHp > 0 ? '+' : ''}${formatNum(deltaHp, lang)}`}) : null,
+            ])
+          : null,
+      ]),
+    ]),
+    h(doc, 'div', {className: 'm-part-spec-line', 'data-testid': `part-specialty-${modalSlot}`}, [
+      h(doc, 'span', {className: 'm-part-spec-tag', text: tr(api, lang, 'partSpecialty')}),
+      h(doc, 'strong', {text: `${specLabel} ${curSpecText} → ${nextSpecText}${magNote}`}),
+    ]),
+    shownItem?.subAffixes?.length ? h(doc, 'div', {className: 'm-sub-affixes'},
+      shownItem.subAffixes.map((s) => h(doc, 'span', {className: 'm-sub-pill', text: formatSubAffix(s, lang)}))
+    ) : null,
+  ]);
+
+  if (isBagItemInspect && modalItem) {
+    const bagActRow = h(doc, 'div', {className: 'm-detail-actions'});
+    const eqBtn = btn(ctx, {
+      testid: `btn-equip-gear-${modalItem.id}`,
+      className: 'm-mini-btn btn-emerald m-detail-main-btn',
+      label: tr(api, lang, 'equip'),
+    });
+    eqBtn.addEventListener('click', () => {
+      const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: modalItem.id});
+      if (res?.ok) {
+        local.selectedGearSlot = modalItem.slot;
+        local.partModal = {mode: 'slot', slot: modalItem.slot};
+        ctx.rerender();
+        setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${tr(api, lang, modalItem.slot)}`, undefined, {powerDelta: deltaPower});
+      }
+    });
+    const lockBtn = btn(ctx, {
+      testid: `btn-lock-gear-${modalItem.id}`,
+      className: `m-mini-btn${modalItem.locked ? ' is-active' : ''}`,
+    }, [navIcon(doc, modalItem.locked ? 'lock' : 'unlock', 14), h(doc, 'span', {text: tr(api, lang, modalItem.locked ? 'unlock' : 'lock')})]);
+    lockBtn.addEventListener('click', () => act(ctx, 'toggleGearLock', {itemId: modalItem.id}));
+
+    const salBtn = btn(ctx, {
+      testid: `btn-salvage-gear-${modalItem.id}`,
+      className: 'm-mini-btn btn-danger',
+      disabled: modalItem.locked,
+      label: tr(api, lang, 'salvage'),
+    });
+    salBtn.addEventListener('click', () => {
+      const res = act(ctx, 'salvageGear', {itemId: modalItem.id});
+      if (res?.ok) {
+        local.partModal = null;
+        ctx.rerender();
+      }
+    });
+    bagActRow.append(eqBtn, lockBtn, salBtn);
+    workbench.append(bagActRow);
+  } else {
+    if (otherSlotUpgrades > 0 && nextOtherSlot) {
+      const hintBtn = btn(ctx, {
+        testid: 'workbench-ready-hint',
+        className: 'm-wb-hint-pill',
+        label: `${tr(api, lang, 'workbenchReadyHint', {n: otherSlotUpgrades})} → ${tr(api, lang, nextOtherSlot)}`,
+      });
+      hintBtn.addEventListener('click', () => {
+        local.selectedGearSlot = nextOtherSlot;
+        local.partModal = {mode: 'slot', slot: nextOtherSlot};
+        ctx.rerender();
+      });
+      workbench.append(hintBtn);
+    }
+
+    const wbActions = h(doc, 'div', {className: 'm-row-2'});
+    const reinfBtn = btn(ctx, {
+      testid: `btn-reinforce-${modalSlot}`,
+      className: `m-2row-btn${canReinf ? ' btn-emerald has-action-badge' : ''}`,
+      disabled: !canReinf,
+    }, sLv >= cmdLv
+      ? [
+          h(doc, 'span', {className: 'm-btn-main', text: tr(api, lang, 'reinforce')}),
+          h(doc, 'span', {className: 'm-btn-cost', text: `Lv.${cmdLv} MAX`}),
+        ]
+      : [
+          canReinf ? h(doc, 'span', {className: 'm-btn-action-badge', 'data-testid': `badge-reinforce-${modalSlot}`, text: '+1'}) : null,
+          h(doc, 'span', {className: 'm-btn-main', text: `${tr(api, lang, 'reinforce')} +${reinfAtkGain}${reinfHpGain ? `/+${reinfHpGain}` : ''}`}),
+          h(doc, 'span', {className: 'm-btn-cost'}, [
+            costBadge(doc, 'coins', formatNum(reinfCost.coins, lang)),
+            costBadge(doc, 'blueprints', reinfCost.blueprints),
+          ]),
+        ]
+    );
+    reinfBtn.addEventListener('click', () => {
+      const {res, deltaPower} = actWithPowerDelta(ctx, 'reinforceSlot', {slot: modalSlot});
+      if (res?.ok) {
+        setFlash(ctx, 'ok', 'reinforceSuccess', {lv: res.level}, {powerDelta: deltaPower});
+      }
+    });
+
+    const forgeBtn = btn(ctx, {
+      testid: `btn-forge-${modalSlot}`,
+      primary: canForge,
+      className: `m-2row-btn${canForge ? ' has-action-badge' : ''}`,
+      disabled: !canForge,
+    }, !nextRar
+      ? [h(doc, 'span', {className: 'm-btn-main', text: tr(api, lang, 'maxRarity')})]
+      : [
+          canForge ? h(doc, 'span', {className: 'm-btn-action-badge', 'data-testid': `badge-forge-${modalSlot}`, text: '↑'}) : null,
+          h(doc, 'span', {className: 'm-btn-main', text: `${tr(api, lang, 'forge')} → ${tr(api, lang, `rarity.${nextRar}.gearName`)}`}),
+          h(doc, 'span', {className: 'm-btn-cost'}, [
+            costBadge(doc, 'forgingStones', forgeCost.forgingStones),
+            costBadge(doc, 'coins', formatNum(forgeCost.coins, lang)),
+          ]),
+        ]
+    );
+    if (nextRar) {
+      forgeBtn.addEventListener('click', () => {
+        const {res, deltaPower} = actWithPowerDelta(ctx, 'forgeSlot', {slot: modalSlot});
+        if (res?.ok) {
+          setFlash(ctx, 'ok', 'forgeSuccess', {rarity: tr(api, lang, `rarity.${res.newRarity}.gearName`)}, {powerDelta: deltaPower});
+        }
+      });
+    }
+    wbActions.append(reinfBtn, forgeBtn);
+    workbench.append(wbActions);
+
+    if (eqItem) {
+      const lockRow = h(doc, 'div', {className: 'm-detail-foot-row'});
+      const lockBtn = btn(ctx, {
+        testid: `btn-lock-gear-${eqItem.id}`,
+        className: `m-mini-btn${eqItem.locked ? ' is-active' : ''}`,
+      }, [navIcon(doc, eqItem.locked ? 'lock' : 'unlock', 14), h(doc, 'span', {text: tr(api, lang, eqItem.locked ? 'unlock' : 'lock')})]);
+      lockBtn.addEventListener('click', () => act(ctx, 'toggleGearLock', {itemId: eqItem.id}));
+      lockRow.append(lockBtn);
+      workbench.append(lockRow);
+    }
+  }
+  stack.append(workbench);
+
+  // --- Tap-to-Open 6-Part Assembly Specialty Overview Modal (`[data-testid="turret-assembly-bonuses"]`) ---
+  const partSpecCells = GEAR_SLOTS.map((s) => {
+    const lv = gear.slotLevels?.[s] || 0;
+    const b = getSlotReinforceBonus(s, lv);
+    const valStr = formatSpecialtyStatValue(s, b, lang);
+    const eqS = gear.equipped?.[s] ? gearById.get(gear.equipped[s]) : null;
+    const cell = btn(ctx, {
+      testid: `assembly-spec-${s}`,
+      className: `m-part-spec-cell is-r-${eqS?.rarity || 'common'}${lv > 0 ? ' is-lit' : ''}${s === local.selectedGearSlot ? ' is-selected' : ''}`,
+    }, [
+      h(doc, 'div', {className: 'm-spec-cell-head'}, [
+        catalogIcon(doc, s, 32),
+        h(doc, 'div', {className: 'm-spec-cell-copy'}, [
+          h(doc, 'span', {className: 'm-part-spec-name', text: tr(api, lang, `slot.${s}.specialty`)}),
+          h(doc, 'strong', {className: 'm-part-spec-val', text: valStr}),
+        ]),
+      ]),
+      h(doc, 'small', {className: 'm-part-spec-lv', text: `${tr(api, lang, s)} +${lv}`}),
+    ]);
+    cell.addEventListener('click', () => {
+      local.selectedGearSlot = s;
+      local.partSpecsModalOpen = false;
+      local.partModal = {mode: 'slot', slot: s};
+      ctx.rerender();
+    });
+    return cell;
+  });
+
+  stack.append(h(doc, 'section', {
+    className: `m-card m-specs-modal m-lobby-modal${local.partSpecsModalOpen ? ' is-modal-open' : ''}`,
+    'data-testid': 'turret-assembly-bonuses',
+    role: 'dialog',
+    'aria-modal': 'true',
+  }, [
+    h(doc, 'div', {className: 'm-modal-head'}, [
+      h(doc, 'span', {className: 'm-eyebrow', text: tr(api, lang, 'partSpecsTitle')}),
+      modalCloseBtn(ctx, closeArmoryModals, 'btn-close-modal-specs'),
+    ]),
+    h(doc, 'p', {className: 'm-set-sync', text: tr(api, lang, 'turretSpecHint')}),
+    h(doc, 'div', {className: 'm-part-spec-grid'}, partSpecCells),
+  ]));
+
+  if (isPartModalOpen || local.partSpecsModalOpen) {
+    const backdrop = h(doc, 'div', {
+      className: 'm-modal-backdrop is-modal-open',
+      'data-testid': 'armory-modal-backdrop',
+      'aria-hidden': 'true',
+    });
+    backdrop.addEventListener('click', closeArmoryModals);
+    stack.append(backdrop);
+  }
+
   root.append(stack);
 }
 
 // =========================================================================
-// 2b. STANDALONE S3/S4 LoL-STYLE GEM PAGE (`gems`) — ZERO EQUIPMENT!
-//     30 Sockets (9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences) × 3 Pages
-//     + Live Stat Totals + Stacked Gem Inventory (Socket / Synth / Wash)
+// 2b. STANDALONE ARCHERO 2 COMPACT 18-SOCKET GEM PAGE (`gems`) — ZERO EQUIPMENT!
+//     18 Sockets (3 Star Cores + 5 Marks + 5 Seals + 5 Glyphs) × 3 Preset Pages
+//     + Compact 4-Col Gem Bag Tiles + Tap-to-Open Gem Detail & Stats Modals
 // =========================================================================
+const GEM_BOARD_VISUAL_ORDER = Object.freeze(['quint', 'mark', 'seal', 'glyph']);
+
 function getGemShortStatLabel(affixId, lang) {
   const entry = GEM_AFFIX_SHORT_NAMES[affixId];
   if (entry) return lang === 'zh' ? entry.zh : entry.en;
@@ -2507,7 +2633,18 @@ function renderGemsPage(ctx, root) {
   const pageStats = computeGemPageStats(profile, activePageIdx);
   const pages = Array.isArray(profile.gems?.pages) ? profile.gems.pages : [];
 
-  // Map every gem ID to which page(s) have it socketed so inventory badges stay crystal clear
+  // Validate active gem detail modal still exists
+  if (local.gemModal?.gemId && !gemById.has(local.gemModal.gemId)) {
+    local.gemModal = null;
+  }
+
+  const closeGemModals = () => {
+    local.gemModal = null;
+    local.gemStatsModalOpen = false;
+    ctx.rerender();
+  };
+
+  // Map every gem ID to which page(s) have it socketed
   const gemPageMap = new Map();
   for (let p = 0; p < pages.length; p += 1) {
     const pg = pages[p];
@@ -2523,46 +2660,10 @@ function renderGemsPage(ctx, root) {
     }
   }
 
-  // --- 1. Gem Rune Page Header + Shape/Rarity Legend + 3 Preset Page Tabs + Active Totals ---
+  // --- 1. Compact Header Card: 3 Preset Page Tabs + Count + 1-Row Quick Actions ---
   const headCard = h(doc, 'section', {className: 'm-card gp-head-card ff-bracket', 'data-testid': 'gem-page-header'});
-  headCard.append(h(doc, 'div', {className: 'gp-head-top'}, [
-    h(doc, 'div', {className: 'gp-title-grp'}, [
-      gemBucketShapeSvg(doc, 'quint', 20),
-      h(doc, 'div', {}, [
-        h(doc, 'h2', {className: 'gp-title', text: tr(api, lang, 'gemPageTitle')}),
-        h(doc, 'p', {className: 'gp-sub', text: tr(api, lang, 'gemPageSub')}),
-      ]),
-    ]),
-    h(doc, 'span', {
-      className: 'badge badge-legend gp-count-pill',
-      'data-testid': 'gem-page-count',
-      text: tr(api, lang, 'gemPageEquippedCount', {used: pageStats.socketedCount, total: TOTAL_GEM_PAGE_SOCKETS}),
-    }),
-  ]));
 
-  // Ultra-scannable 2-line Rule Legend: Shape = Category (monochrome) | Color = Rarity ONLY
-  const legendBar = h(doc, 'div', {className: 'gp-legend-bar', 'data-testid': 'gem-visual-legend'}, [
-    h(doc, 'div', {className: 'gp-legend-row'}, [
-      h(doc, 'span', {className: 'gp-legend-k', text: tr(api, lang, 'gemLegendShape')}),
-      h(doc, 'div', {className: 'gp-legend-items'}, GEM_BUCKET_ORDER.map((b) => (
-        h(doc, 'span', {className: 'gp-legend-shape-chip'}, [
-          gemBucketShapeSvg(doc, b, 12),
-          h(doc, 'span', {text: loc(GEM_BUCKET_INFO[b].shortName, lang)}),
-        ])
-      ))),
-    ]),
-    h(doc, 'div', {className: 'gp-legend-row'}, [
-      h(doc, 'span', {className: 'gp-legend-k', text: tr(api, lang, 'gemLegendRarity')}),
-      h(doc, 'div', {className: 'gp-legend-items'}, RARITIES.map((r) => (
-        h(doc, 'span', {className: `gp-legend-rar-chip is-r-${r}`}, [
-          h(doc, 'i', {className: `gp-rar-dot is-r-${r}`, 'aria-hidden': 'true'}),
-          h(doc, 'span', {text: tr(api, lang, `rarity.${r}.name`)}),
-        ])
-      ))),
-    ]),
-  ]);
-  headCard.append(legendBar);
-
+  const presetRow = h(doc, 'div', {className: 'gp-preset-row'});
   const presetTabs = h(doc, 'div', {className: 'gp-preset-tabs', role: 'tablist', 'data-testid': 'gem-page-tabs'});
   for (let i = 0; i < GEM_PAGE_COUNT; i += 1) {
     const isAct = i === activePageIdx;
@@ -2578,13 +2679,21 @@ function renderGemsPage(ctx, root) {
     });
     presetTabs.append(pBtn);
   }
-  headCard.append(presetTabs);
+  presetRow.append(
+    presetTabs,
+    h(doc, 'span', {
+      className: 'badge badge-legend gp-count-pill',
+      'data-testid': 'gem-page-count',
+      text: tr(api, lang, 'gemPageEquippedCount', {used: pageStats.socketedCount, total: TOTAL_GEM_PAGE_SOCKETS}),
+    })
+  );
+  headCard.append(presetRow);
 
-  const pageActRow = h(doc, 'div', {className: 'gp-page-actions'});
+  const pageActRow = h(doc, 'div', {className: 'gp-page-actions is-3col'});
   const autoFillBtn = btn(ctx, {
     testid: 'btn-gem-autofill',
     className: `m-mini-btn gp-autofill-btn${(badges.gems || 0) > 0 ? ' btn-emerald' : ''}`,
-  }, [navIcon(doc, 'rune', 13), h(doc, 'span', {text: tr(api, lang, 'gemAutoFill')})]);
+  }, [navIcon(doc, 'rune', 14), h(doc, 'span', {text: tr(api, lang, 'gemAutoFill')})]);
   autoFillBtn.addEventListener('click', () => {
     const {res, deltaPower} = actWithPowerDelta(ctx, 'autoFillGemPage', {pageIndex: activePageIdx});
     if (res?.ok) {
@@ -2599,6 +2708,19 @@ function renderGemsPage(ctx, root) {
     }
   });
 
+  const statsBtn = btn(ctx, {
+    testid: 'btn-gem-stats-modal',
+    className: 'm-mini-btn gp-stats-open-btn',
+  }, [
+    gemBucketShapeSvg(doc, 'quint', 13),
+    h(doc, 'span', {text: tr(api, lang, 'gemStatsBtn')}),
+  ]);
+  statsBtn.addEventListener('click', () => {
+    local.gemModal = null;
+    local.gemStatsModalOpen = true;
+    ctx.rerender();
+  });
+
   const clearBtn = btn(ctx, {
     testid: 'btn-gem-clear',
     className: 'm-mini-btn gp-clear-btn',
@@ -2610,32 +2732,14 @@ function renderGemsPage(ctx, root) {
     if (res?.ok) setFlash(ctx, 'ok', 'gemClearDone', {count: res.cleared ?? res.removed ?? 0});
   });
 
-  pageActRow.append(autoFillBtn, clearBtn);
+  pageActRow.append(autoFillBtn, statsBtn, clearBtn);
   headCard.append(pageActRow);
-
-  // Live Active Page Stat Totals Rail (Neutral framing + monochrome shape + explicit stat name + bold value!)
-  const statEntries = Object.values(pageStats.totals || {});
-  const statsRail = h(doc, 'div', {className: 'gp-stats-rail', 'data-testid': 'gem-page-stats'}, [
-    h(doc, 'span', {className: 'gp-stats-k', text: tr(api, lang, 'gemStatsTitle')}),
-    statEntries.length > 0
-      ? h(doc, 'div', {className: 'gp-stats-list'}, statEntries.map((entry) => {
-          const b = getGemBucketForAffix(entry.affixId);
-          const {label, value} = formatGemStatTotalPill(entry, lang);
-          return h(doc, 'span', {className: 'gp-stat-pill'}, [
-            gemBucketShapeSvg(doc, b, 11),
-            h(doc, 'span', {className: 'gp-stat-name', text: label}),
-            h(doc, 'strong', {className: 'gp-stat-num', text: value}),
-          ]);
-        }))
-      : h(doc, 'p', {className: 'gp-stats-empty', text: tr(api, lang, 'gemStatsEmpty')}),
-  ]);
-  headCard.append(statsRail);
   stack.append(headCard);
 
-  // --- 2. Shape-Coded 30-Socket Board (9 Diamond / 9 Shield / 9 Prism / 3 Star Core) ---
-  //     Neutral steel borders for categories; COLOR strictly encodes equipped gem RARITY!
+  // --- 2. Archero 2 Compact 18-Socket Rune Board (3 Star Cores + 5 Marks + 5 Seals + 5 Glyphs) ---
+  //     Shape = Category (monochrome neutral framing) · Color = Rarity ONLY
   const board = h(doc, 'section', {className: 'gp-board', 'data-testid': 'gem-page-board'});
-  for (const bucket of GEM_BUCKET_ORDER) {
+  for (const bucket of GEM_BOARD_VISUAL_ORDER) {
     const bInfo = GEM_BUCKET_INFO[bucket];
     const cap = bInfo.cap;
     const arr = Array.isArray(activePage?.sockets?.[bucket]) ? activePage.sockets[bucket] : [];
@@ -2655,11 +2759,9 @@ function renderGemsPage(ctx, root) {
       title: tr(api, lang, 'gemTapToFilter', {bucket: loc(bInfo.name, lang)}),
     }, [
       h(doc, 'div', {className: 'gp-bucket-id'}, [
-        h(doc, 'span', {className: 'gp-bucket-ico'}, [gemBucketShapeSvg(doc, bucket, 18)]),
-        h(doc, 'div', {className: 'gp-bucket-copy'}, [
-          h(doc, 'strong', {text: loc(bInfo.name, lang)}),
-          h(doc, 'small', {text: loc(bInfo.role, lang)}),
-        ]),
+        h(doc, 'span', {className: 'gp-bucket-ico'}, [gemBucketShapeSvg(doc, bucket, 15)]),
+        h(doc, 'strong', {className: 'gp-bucket-name', text: loc(bInfo.name, lang)}),
+        h(doc, 'small', {className: 'gp-bucket-role', text: loc(bInfo.role, lang)}),
       ]),
       h(doc, 'div', {className: 'gp-bucket-meta'}, [
         bucketAlert > 0 ? h(doc, 'span', {className: 'm-subtab-badge', text: String(bucketAlert)}) : null,
@@ -2684,6 +2786,7 @@ function renderGemsPage(ctx, root) {
       const gid = arr[i] || null;
       const g = gid ? gemById.get(gid) : null;
       const parts = g ? formatCompactSocketParts(g, lang) : null;
+      const isQuint = bucket === 'quint';
       const sockBtn = btn(ctx, {
         testid: `gem-page-socket-${bucket}-${i}`,
         className: `gp-socket is-bucket-${bucket}${g ? ` is-filled is-r-${g.rarity}` : ' is-empty'}`,
@@ -2692,14 +2795,16 @@ function renderGemsPage(ctx, root) {
           : tr(api, lang, 'gemTapToFilter', {bucket: loc(bInfo.name, lang)}),
       }, g
         ? [
-            h(doc, 'span', {className: 'gp-sock-ico'}, [gemShapeIcon(doc, bucket, g.rarity, bucket === 'quint' ? 28 : 24)]),
-            h(doc, 'span', {className: 'gp-sock-label', text: parts.label}),
-            h(doc, 'strong', {className: 'gp-sock-val', text: parts.value}),
-            g.locked ? h(doc, 'span', {className: 'gp-sock-lock', 'aria-hidden': 'true'}, [navIcon(doc, 'lock', 9)]) : null,
+            h(doc, 'span', {className: 'gp-sock-ico'}, [gemShapeIcon(doc, bucket, g.rarity, isQuint ? 42 : 34)]),
+            h(doc, 'span', {className: 'gp-sock-copy'}, [
+              h(doc, 'span', {className: 'gp-sock-label', text: parts.label}),
+              h(doc, 'strong', {className: 'gp-sock-val', text: parts.value}),
+            ]),
+            g.locked ? h(doc, 'span', {className: 'gp-sock-lock', 'aria-hidden': 'true'}, [navIcon(doc, 'lock', 10)]) : null,
           ]
         : [
             h(doc, 'span', {className: 'gp-sock-ghost'}, [
-              gemBucketShapeSvg(doc, bucket, bucket === 'quint' ? 26 : 20, true),
+              gemBucketShapeSvg(doc, bucket, isQuint ? 32 : 24, true),
               h(doc, 'span', {className: 'gp-sock-plus', text: '+'}),
             ]),
             h(doc, 'span', {className: 'gp-sock-idx', text: loc(bInfo.shortName, lang)}),
@@ -2707,7 +2812,9 @@ function renderGemsPage(ctx, root) {
       );
       if (g) {
         sockBtn.addEventListener('click', () => {
-          act(ctx, 'unequipGem', {bucket, socketIdx: i, pageIndex: activePageIdx});
+          local.gemStatsModalOpen = false;
+          local.gemModal = {gemId: g.id, bucket, socketIdx: i};
+          ctx.rerender();
         });
       } else {
         sockBtn.addEventListener('click', () => {
@@ -2722,7 +2829,7 @@ function renderGemsPage(ctx, root) {
   }
   stack.append(board);
 
-  // --- 3. Gem Inventory Bag (Shape Filter Pills + Rarity Filter + 5→1 Category Synth) ---
+  // --- 3. Compact Archero 2 4-Column Gem Inventory Bag ---
   const bagSec = h(doc, 'section', {className: 'gp-bag-section', 'data-testid': 'gem-bag-section'});
 
   const bucketTotals = {all: gemsBag.length, mark: 0, seal: 0, glyph: 0, quint: 0};
@@ -2732,7 +2839,7 @@ function renderGemsPage(ctx, root) {
   }
 
   const catPills = h(doc, 'div', {className: 'gp-cat-pills', role: 'tablist', 'data-testid': 'gem-bucket-filters'});
-  for (const id of ['all', ...GEM_BUCKET_ORDER]) {
+  for (const id of ['all', ...GEM_BOARD_VISUAL_ORDER]) {
     const active = local.gemBucketFilter === id;
     const lbl = id === 'all' ? tr(api, lang, 'all') : loc(GEM_BUCKET_INFO[id].shortName, lang);
     const pBtn = btn(ctx, {
@@ -2741,8 +2848,8 @@ function renderGemsPage(ctx, root) {
       role: 'tab',
       'aria-selected': active ? 'true' : 'false',
     }, [
-      id !== 'all' ? gemBucketShapeSvg(doc, id, 12) : null,
-      h(doc, 'span', {text: `${lbl} (${bucketTotals[id] || 0})`}),
+      id !== 'all' ? gemBucketShapeSvg(doc, id, 13) : null,
+      h(doc, 'span', {text: `${lbl} ${bucketTotals[id] || 0}`}),
     ]);
     pBtn.addEventListener('click', () => {
       local.gemBucketFilter = id;
@@ -2776,7 +2883,7 @@ function renderGemsPage(ctx, root) {
     testid: 'btn-auto-synth-gems',
     primary: true,
     className: 'm-mini-btn',
-  }, [navIcon(doc, 'rune', 13), tr(api, lang, 'autoSynth')]);
+  }, [navIcon(doc, 'rune', 14), tr(api, lang, 'autoSynth')]);
   synthBtn.addEventListener('click', () => {
     const res = act(ctx, 'autoSynthesizeGems');
     if (res?.ok) setFlash(ctx, 'ok', 'synthSuccess', {count: res.count});
@@ -2784,7 +2891,7 @@ function renderGemsPage(ctx, root) {
 
   bagSec.append(h(doc, 'div', {className: 'm-filter-row gp-bag-toolbar'}, [
     rarSelect,
-    h(doc, 'span', {className: 'badge m-res-pill'}, [currencyIcon(doc, 'washSolvent', 13), formatNum(cur.washSolvent || 0, lang)]),
+    h(doc, 'span', {className: 'badge m-res-pill'}, [currencyIcon(doc, 'washSolvent', 14), formatNum(cur.washSolvent || 0, lang)]),
     synthBtn,
   ]));
 
@@ -2798,16 +2905,10 @@ function renderGemsPage(ctx, root) {
       return (RARITY_INDEX[b.rarity] - RARITY_INDEX[a.rarity]) || (b.locked ? 1 : 0) - (a.locked ? 1 : 0);
     });
 
-  if (!filtered.length) {
-    bagSec.append(h(doc, 'p', {className: 'muted m-empty-note', text: tr(api, lang, 'gemBagEmpty')}));
-    stack.append(bagSec);
-    root.append(stack);
-    return;
-  }
-
   // Collapse identical unequipped (on ANY page), unlocked, non-washing gems into clean ×N stacks
   const stackedEntries = [];
   const stackLookup = new Map();
+  const stackCountByGemId = new Map();
   for (const gem of filtered) {
     const placements = gemPageMap.get(gem.id) || [];
     const curPlacement = placements.find((x) => x.pageIndex === activePageIdx) || null;
@@ -2818,53 +2919,115 @@ function renderGemsPage(ctx, root) {
       const existingGroup = stackLookup.get(sKey);
       if (existingGroup) {
         existingGroup.count += 1;
+        stackCountByGemId.set(existingGroup.gem.id, existingGroup.count);
         continue;
       }
       const entry = {gem, curPlacement: null, otherPages: [], count: 1};
       stackLookup.set(sKey, entry);
+      stackCountByGemId.set(gem.id, 1);
       stackedEntries.push(entry);
     } else {
       const otherPages = placements.filter((x) => x.pageIndex !== activePageIdx).map((x) => x.pageIndex + 1);
+      stackCountByGemId.set(gem.id, 1);
       stackedEntries.push({gem, curPlacement, otherPages, count: 1});
     }
   }
 
-  const grid = h(doc, 'div', {className: 'm-grid', 'data-testid': 'gem-bag-grid'});
-  for (const {gem, curPlacement, otherPages, count} of stackedEntries) {
-    const bucket = gemBucketOf(gem);
+  if (!stackedEntries.length) {
+    bagSec.append(h(doc, 'p', {className: 'muted m-empty-note', text: tr(api, lang, 'gemBagEmpty')}));
+  } else {
+    const grid = h(doc, 'div', {className: 'm-grid m-tile-grid-4', 'data-testid': 'gem-bag-grid'});
+    for (const {gem, curPlacement, otherPages, count} of stackedEntries) {
+      const bucket = gemBucketOf(gem);
+      const isEqHere = Boolean(curPlacement);
+      const pendingWash = Boolean(gem.pendingWash && typeof gem.pendingWash === 'object');
+      const parts = formatCompactSocketParts(gem, lang);
+
+      const tileBtn = btn(ctx, {
+        testid: `gem-item-${gem.id}`,
+        className: `m-bag-tile m-gem-tile is-r-${gem.rarity}${isEqHere ? ' is-equipped' : ''}${pendingWash ? ' is-washing' : ''}`,
+        title: formatGemEffect(gem.affixId, gem.value, lang),
+      }, [
+        isEqHere
+          ? h(doc, 'span', {className: 'm-tile-tag is-eq', text: tr(api, lang, 'gemSocketedTag')})
+          : pendingWash
+            ? h(doc, 'span', {className: 'm-tile-tag is-wash', text: tr(api, lang, 'wash')})
+            : otherPages.length > 0
+              ? h(doc, 'span', {className: 'm-tile-tag is-other', text: tr(api, lang, 'gemSocketedOther', {n: otherPages[0]})})
+              : null,
+        count > 1
+          ? h(doc, 'span', {className: 'm-tile-stack', 'data-testid': `gem-stack-${gem.id}`, text: `×${count}`})
+          : gem.locked
+            ? h(doc, 'span', {className: 'm-tile-lock', 'aria-hidden': 'true'}, [navIcon(doc, 'lock', 11)])
+            : null,
+        h(doc, 'span', {className: 'm-tile-art'}, [gemShapeIcon(doc, bucket, gem.rarity, 48)]),
+        h(doc, 'span', {className: 'm-tile-label', text: parts.label}),
+        h(doc, 'strong', {className: 'm-tile-val', text: parts.value}),
+        h(doc, 'span', {className: `m-doll-rar-bar is-r-${gem.rarity}`, 'aria-hidden': 'true'}),
+      ]);
+      tileBtn.addEventListener('click', () => {
+        local.gemStatsModalOpen = false;
+        local.gemModal = {
+          gemId: gem.id,
+          bucket,
+          socketIdx: curPlacement ? curPlacement.socketIdx : null,
+        };
+        ctx.rerender();
+      });
+      grid.append(tileBtn);
+    }
+    bagSec.append(grid);
+  }
+  stack.append(bagSec);
+
+  // --- 4. Tap-to-Open Archero 2 Gem Detail Modal (`[data-testid="gem-detail-modal"]`) ---
+  const modalGem = local.gemModal?.gemId ? gemById.get(local.gemModal.gemId) : null;
+  if (modalGem) {
+    const bucket = gemBucketOf(modalGem);
     const bInfo = GEM_BUCKET_INFO[bucket];
+    const placements = gemPageMap.get(modalGem.id) || [];
+    const curPlacement = placements.find((x) => x.pageIndex === activePageIdx) || null;
+    const otherPages = placements.filter((x) => x.pageIndex !== activePageIdx).map((x) => x.pageIndex + 1);
     const isEqHere = Boolean(curPlacement);
-    const canWash = (RARITY_INDEX[gem.rarity] ?? 0) >= RARITY_INDEX.epic;
-    const washCost = getGemWashCost(gem.rarity);
-    const pendingWash = gem.pendingWash && typeof gem.pendingWash === 'object' ? gem.pendingWash : null;
+    const stackN = stackCountByGemId.get(modalGem.id) || 1;
+    const canWash = (RARITY_INDEX[modalGem.rarity] ?? 0) >= RARITY_INDEX.epic;
+    const washCost = getGemWashCost(modalGem.rarity);
+    const pendingWash = modalGem.pendingWash && typeof modalGem.pendingWash === 'object' ? modalGem.pendingWash : null;
 
-    const titleBadges = [
-      h(doc, 'h3', {text: formatGemEffect(gem.affixId, gem.value, lang)}),
-      ...(count > 1 ? [h(doc, 'span', {className: 'badge is-ok', 'data-testid': `gem-stack-${gem.id}`, text: `×${count}`})] : []),
-      h(doc, 'span', {className: `badge is-r-${gem.rarity}`, text: tr(api, lang, `rarity.${gem.rarity}.name`)}),
-      h(doc, 'span', {className: 'badge gp-shape-tag'}, [
-        gemBucketShapeSvg(doc, bucket, 11),
-        h(doc, 'span', {text: loc(bInfo.shortName, lang)}),
+    const modalCard = h(doc, 'section', {
+      className: `m-card m-detail-modal m-gem-detail-modal m-lobby-modal is-modal-open is-r-${modalGem.rarity}`,
+      'data-testid': 'gem-detail-modal',
+      role: 'dialog',
+      'aria-modal': 'true',
+    }, [
+      h(doc, 'div', {className: 'm-modal-head'}, [
+        h(doc, 'span', {className: 'm-eyebrow', text: tr(api, lang, 'gemDetailTitle')}),
+        modalCloseBtn(ctx, closeGemModals, 'btn-close-modal-gem'),
       ]),
-      isEqHere ? h(doc, 'span', {className: 'badge is-ok', text: tr(api, lang, 'gemSocketedTag')}) : null,
-      !isEqHere && otherPages.length > 0
-        ? h(doc, 'span', {className: 'badge', text: tr(api, lang, 'gemSocketedOther', {n: otherPages[0]})})
-        : null,
-    ];
-
-    const cardChildren = [
-      h(doc, 'div', {className: 'm-item-head'}, [
-        gemShapeIcon(doc, bucket, gem.rarity, 38),
+      h(doc, 'div', {className: 'm-detail-hero'}, [
+        h(doc, 'div', {className: `m-detail-icon-box is-r-${modalGem.rarity}`}, [
+          gemShapeIcon(doc, bucket, modalGem.rarity, 68),
+        ]),
         h(doc, 'div', {className: 'm-item-info'}, [
-          h(doc, 'div', {className: 'm-item-title-row'}, titleBadges),
-          h(doc, 'p', {className: 'm-item-desc', text: formatGemDesc(gem, lang)}),
+          h(doc, 'h3', {className: 'm-gem-modal-title', text: formatGemEffect(modalGem.affixId, modalGem.value, lang)}),
+          h(doc, 'div', {className: 'm-item-title-row'}, [
+            h(doc, 'span', {className: `badge is-r-${modalGem.rarity}`, text: tr(api, lang, `rarity.${modalGem.rarity}.name`)}),
+            h(doc, 'span', {className: 'badge gp-shape-tag'}, [
+              gemBucketShapeSvg(doc, bucket, 12),
+              h(doc, 'span', {text: loc(bInfo.name, lang)}),
+            ]),
+            stackN > 1 ? h(doc, 'span', {className: 'badge is-ok', text: `×${stackN}`}) : null,
+            isEqHere ? h(doc, 'span', {className: 'badge is-ok', text: tr(api, lang, 'gemSocketedTag')}) : null,
+            !isEqHere && otherPages.length > 0 ? h(doc, 'span', {className: 'badge', text: tr(api, lang, 'gemSocketedOther', {n: otherPages[0]})}) : null,
+          ]),
+          h(doc, 'p', {className: 'm-item-desc m-detail-desc', text: formatGemDesc(modalGem, lang)}),
         ]),
       ]),
-    ];
+    ]);
 
     if (pendingWash) {
       const candText = formatGemEffect(pendingWash.affixId, pendingWash.value, lang);
-      cardChildren.push(h(doc, 'div', {className: 'm-wash-preview', 'data-testid': `gem-wash-preview-${gem.id}`}, [
+      modalCard.append(h(doc, 'div', {className: 'm-wash-preview', 'data-testid': `gem-wash-preview-${modalGem.id}`}, [
         h(doc, 'span', {
           className: 'badge badge-legend',
           text: lang === 'zh' ? `新词条候选：${candText}` : `New Roll: ${candText}`,
@@ -2872,50 +3035,49 @@ function renderGemsPage(ctx, root) {
       ]));
     }
 
-    const card = h(doc, 'article', {
-      className: `m-item-card is-r-${gem.rarity}${isEqHere ? ' is-equipped' : ''}`,
-      'data-testid': `gem-item-${gem.id}`,
-    }, cardChildren);
-
-    const actions = h(doc, 'div', {className: 'm-gem-actions'});
+    const actions = h(doc, 'div', {className: 'm-detail-actions'});
     if (pendingWash) {
       const applyBtn = btn(ctx, {
-        testid: `btn-wash-apply-${gem.id}`,
-        className: 'm-mini-btn btn-emerald',
+        testid: `btn-wash-apply-${modalGem.id}`,
+        className: 'm-mini-btn btn-emerald m-detail-main-btn',
         label: lang === 'zh' ? '替换新词条' : 'Apply New',
       });
       applyBtn.addEventListener('click', () => {
-        const {res, deltaPower} = actWithPowerDelta(ctx, 'resolveGemWash', {gemId: gem.id, accept: true});
+        const {res, deltaPower} = actWithPowerDelta(ctx, 'resolveGemWash', {gemId: modalGem.id, accept: true});
         if (res?.ok) setFlash(ctx, 'ok', 'washSuccess', undefined, {powerDelta: deltaPower});
       });
       const keepBtn = btn(ctx, {
-        testid: `btn-wash-keep-${gem.id}`,
+        testid: `btn-wash-keep-${modalGem.id}`,
         className: 'm-mini-btn',
         label: lang === 'zh' ? '保留原词条' : 'Keep Old',
       });
       keepBtn.addEventListener('click', () => {
-        act(ctx, 'resolveGemWash', {gemId: gem.id, accept: false});
+        act(ctx, 'resolveGemWash', {gemId: modalGem.id, accept: false});
       });
       actions.append(applyBtn, keepBtn);
     } else {
       if (isEqHere) {
         const uneqBtn = btn(ctx, {
-          testid: `btn-unequip-gem-${gem.id}`,
-          className: 'm-mini-btn is-active',
+          testid: `btn-unequip-gem-${modalGem.id}`,
+          className: 'm-mini-btn is-active m-detail-main-btn',
           label: tr(api, lang, 'unequip'),
         });
         uneqBtn.addEventListener('click', () => {
-          act(ctx, 'unequipGem', {bucket, socketIdx: curPlacement.socketIdx, pageIndex: activePageIdx});
+          const res = act(ctx, 'unequipGem', {bucket, socketIdx: curPlacement.socketIdx, pageIndex: activePageIdx});
+          if (res?.ok) {
+            local.gemModal = null;
+            ctx.rerender();
+          }
         });
         actions.append(uneqBtn);
       } else {
         const eqBtn = btn(ctx, {
-          testid: `btn-equip-gem-${gem.id}`,
-          className: 'm-mini-btn btn-emerald',
+          testid: `btn-equip-gem-${modalGem.id}`,
+          className: 'm-mini-btn btn-emerald m-detail-main-btn',
           label: tr(api, lang, 'gemSocketBtn'),
         });
         eqBtn.addEventListener('click', () => {
-          const target = findSmartGemPageSocket(profile, gem);
+          const target = findSmartGemPageSocket(profile, modalGem);
           if (target.socketIdx < 0) {
             setFlash(ctx, 'warn', 'gemBucketFull', {cap: bInfo.cap, bucket: loc(bInfo.name, lang)});
             return;
@@ -2923,31 +3085,33 @@ function renderGemsPage(ctx, root) {
           const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {
             bucket: target.bucket,
             socketIdx: target.socketIdx,
-            gemId: gem.id,
+            gemId: modalGem.id,
             pageIndex: activePageIdx,
           });
           if (res?.ok) {
-            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(gem.affixId, gem.value, lang)}`, undefined, {powerDelta: deltaPower});
+            local.gemModal = null;
+            ctx.rerender();
+            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(modalGem.affixId, modalGem.value, lang)}`, undefined, {powerDelta: deltaPower});
           }
         });
         actions.append(eqBtn);
       }
 
       const lockBtn = btn(ctx, {
-        testid: `btn-lock-gem-${gem.id}`,
-        className: `m-mini-btn${gem.locked ? ' is-active' : ''}`,
-      }, [navIcon(doc, gem.locked ? 'lock' : 'unlock', 13), tr(api, lang, gem.locked ? 'unlock' : 'lock')]);
-      lockBtn.addEventListener('click', () => act(ctx, 'toggleGemLock', {gemId: gem.id}));
+        testid: `btn-lock-gem-${modalGem.id}`,
+        className: `m-mini-btn${modalGem.locked ? ' is-active' : ''}`,
+      }, [navIcon(doc, modalGem.locked ? 'lock' : 'unlock', 14), tr(api, lang, modalGem.locked ? 'unlock' : 'lock')]);
+      lockBtn.addEventListener('click', () => act(ctx, 'toggleGemLock', {gemId: modalGem.id}));
       actions.append(lockBtn);
 
       if (canWash) {
         const wBtn = btn(ctx, {
-          testid: `btn-wash-gem-${gem.id}`,
+          testid: `btn-wash-gem-${modalGem.id}`,
           className: 'm-mini-btn',
           disabled: (cur.washSolvent || 0) < washCost,
-        }, [currencyIcon(doc, 'washSolvent', 13), `${tr(api, lang, 'wash')} (${washCost})`]);
+        }, [currencyIcon(doc, 'washSolvent', 14), `${tr(api, lang, 'wash')} (${washCost})`]);
         wBtn.addEventListener('click', () => {
-          const res = act(ctx, 'washGem', {gemId: gem.id, previewOnly: true});
+          const res = act(ctx, 'washGem', {gemId: modalGem.id, previewOnly: true});
           if (res?.ok && !res.preview) {
             setFlash(ctx, 'ok', 'washSuccess');
           }
@@ -2955,11 +3119,68 @@ function renderGemsPage(ctx, root) {
         actions.append(wBtn);
       }
     }
-    card.append(actions);
-    grid.append(card);
+    modalCard.append(actions);
+    stack.append(modalCard);
   }
-  bagSec.append(grid);
-  stack.append(bagSec);
+
+  // --- 5. Tap-to-Open Gem Active Page Stat Totals & Shape/Rarity Legend Modal ---
+  const statEntries = Object.values(pageStats.totals || {});
+  const statsModal = h(doc, 'section', {
+    className: `m-card gp-stats-modal m-lobby-modal${local.gemStatsModalOpen ? ' is-modal-open' : ''}`,
+    'data-testid': 'gem-stats-modal',
+    role: 'dialog',
+    'aria-modal': 'true',
+  }, [
+    h(doc, 'div', {className: 'm-modal-head'}, [
+      h(doc, 'span', {className: 'm-eyebrow', text: tr(api, lang, 'gemStatsTitle')}),
+      modalCloseBtn(ctx, closeGemModals, 'btn-close-modal-gem-stats'),
+    ]),
+    h(doc, 'div', {className: 'gp-stats-rail', 'data-testid': 'gem-page-stats'}, [
+      statEntries.length > 0
+        ? h(doc, 'div', {className: 'gp-stats-list'}, statEntries.map((entry) => {
+            const b = getGemBucketForAffix(entry.affixId);
+            const {label, value} = formatGemStatTotalPill(entry, lang);
+            return h(doc, 'span', {className: 'gp-stat-pill'}, [
+              gemBucketShapeSvg(doc, b, 13),
+              h(doc, 'span', {className: 'gp-stat-name', text: label}),
+              h(doc, 'strong', {className: 'gp-stat-num', text: value}),
+            ]);
+          }))
+        : h(doc, 'p', {className: 'gp-stats-empty', text: tr(api, lang, 'gemStatsEmpty')}),
+    ]),
+    h(doc, 'div', {className: 'gp-legend-bar', 'data-testid': 'gem-visual-legend'}, [
+      h(doc, 'div', {className: 'gp-legend-row'}, [
+        h(doc, 'span', {className: 'gp-legend-k', text: tr(api, lang, 'gemLegendShape')}),
+        h(doc, 'div', {className: 'gp-legend-items'}, GEM_BOARD_VISUAL_ORDER.map((b) => (
+          h(doc, 'span', {className: 'gp-legend-shape-chip'}, [
+            gemBucketShapeSvg(doc, b, 13),
+            h(doc, 'span', {text: `${loc(GEM_BUCKET_INFO[b].shortName, lang)} (${GEM_BUCKET_INFO[b].cap})`}),
+          ])
+        ))),
+      ]),
+      h(doc, 'div', {className: 'gp-legend-row'}, [
+        h(doc, 'span', {className: 'gp-legend-k', text: tr(api, lang, 'gemLegendRarity')}),
+        h(doc, 'div', {className: 'gp-legend-items'}, RARITIES.map((r) => (
+          h(doc, 'span', {className: `gp-legend-rar-chip is-r-${r}`}, [
+            h(doc, 'i', {className: `gp-rar-dot is-r-${r}`, 'aria-hidden': 'true'}),
+            h(doc, 'span', {text: tr(api, lang, `rarity.${r}.name`)}),
+          ])
+        ))),
+      ]),
+    ]),
+  ]);
+  stack.append(statsModal);
+
+  if (modalGem || local.gemStatsModalOpen) {
+    const backdrop = h(doc, 'div', {
+      className: 'm-modal-backdrop is-modal-open',
+      'data-testid': 'gems-modal-backdrop',
+      'aria-hidden': 'true',
+    });
+    backdrop.addEventListener('click', closeGemModals);
+    stack.append(backdrop);
+  }
+
   root.append(stack);
 }
 
@@ -2983,17 +3204,17 @@ function renderArmoryGearBag(ctx, host, gearById) {
   const salvageAllBtn = btn(ctx, {
     testid: 'btn-salvage-lower',
     className: 'm-mini-btn btn-danger',
-  }, [navIcon(doc, 'trash', 13), tr(api, lang, 'salvageLower')]);
+  }, [navIcon(doc, 'trash', 14), tr(api, lang, 'salvageLower')]);
   salvageAllBtn.addEventListener('click', () => {
     const res = act(ctx, 'salvageAllLowerGear');
     if (res?.ok) {
       if (res.count > 0) setFlash(ctx, 'ok', 'salvageSuccess', {count: res.count, stones: res.forgingStones, coins: res.coins});
-      else setFlash(ctx, 'warn', lang === 'zh' ? '没有可分解的低阶装备。' : 'No lower-tier spare gear to salvage.');
+      else setFlash(ctx, 'warn', lang === 'zh' ? '没有可分解的多余部件。' : 'No lower-rarity spare parts to salvage.');
     }
   });
   bar.append(
     fBtn,
-    h(doc, 'span', {className: 'badge m-res-pill'}, [currencyIcon(doc, 'forgingStones', 13), formatNum(cur.forgingStones || 0, lang)]),
+    h(doc, 'span', {className: 'badge m-res-pill'}, [currencyIcon(doc, 'forgingStones', 14), formatNum(cur.forgingStones || 0, lang)]),
     salvageAllBtn
   );
   host.append(bar);
@@ -3021,70 +3242,39 @@ function renderArmoryGearBag(ctx, host, gearById) {
     return;
   }
 
-  const grid = h(doc, 'div', {className: 'm-grid', 'data-testid': 'gear-bag-grid'});
+  // Archero 2 Compact 4-Column Square Part Tile Grid (tap any tile -> Part Detail Modal!)
+  const grid = h(doc, 'div', {className: 'm-grid m-tile-grid-4', 'data-testid': 'gear-bag-grid'});
   for (const item of items) {
     const isEq = equippedMap[item.slot] === item.id;
     const isUpgrade = isUpgradeItem(item);
+    const sLv = isEq ? (profile.gear?.slotLevels?.[item.slot] || 0) : 0;
 
-    const card = h(doc, 'article', {
-      className: `m-item-card is-r-${item.rarity}${isEq ? ' is-equipped' : ''}${isUpgrade ? ' is-upgrade-glow' : ''}`,
-      'data-testid': `gear-item-${item.id}`,
+    const tile = btn(ctx, {
+      testid: `gear-item-${item.id}`,
+      className: `m-bag-tile m-part-tile is-r-${item.rarity}${isEq ? ' is-equipped' : ''}${isUpgrade ? ' is-upgrade-glow' : ''}`,
+      title: `${tr(api, lang, item.slot)} (${tr(api, lang, `rarity.${item.rarity}.gearName`)})`,
     }, [
-      h(doc, 'div', {className: 'm-item-head'}, [
-        catalogIcon(doc, item.slot, 38),
-        h(doc, 'div', {className: 'm-item-info'}, [
-          h(doc, 'div', {className: 'm-item-title-row'}, [
-            h(doc, 'h3', {text: `T${item.tier} ${tr(api, lang, item.slot)}`}),
-            h(doc, 'span', {className: `badge is-r-${item.rarity}`, text: tr(api, lang, `rarity.${item.rarity}.gearName`)}),
-            isEq ? h(doc, 'span', {className: 'badge is-ok', text: tr(api, lang, 'equipped')}) : null,
-            isUpgrade ? h(doc, 'span', {className: 'badge is-ok m-gear-upg-pill', text: `▲ ${tr(api, lang, 'gearUpgradeBadge')}`}) : null,
-          ]),
-          h(doc, 'p', {
-            className: 'm-item-desc',
-            text: `${tr(api, lang, 'baseAtk')} +${formatNum(item.baseAtk, lang)}${item.baseHp ? ` · ${tr(api, lang, 'wallHp')} +${formatNum(item.baseHp, lang)}` : ''}`,
-          }),
-          item.subAffixes?.length ? h(doc, 'div', {className: 'm-sub-affixes'},
-            item.subAffixes.map((s) => h(doc, 'span', {className: 'm-sub-pill', text: formatSubAffix(s, lang)}))
-          ) : null,
-        ]),
-      ]),
+      isEq
+        ? h(doc, 'span', {className: 'm-tile-tag is-eq', text: tr(api, lang, 'equipped')})
+        : isUpgrade
+          ? h(doc, 'span', {className: 'm-tile-tag is-upg', text: '▲'})
+          : null,
+      item.locked
+        ? h(doc, 'span', {className: 'm-tile-lock', 'aria-hidden': 'true'}, [navIcon(doc, 'lock', 11)])
+        : isEq && sLv > 0
+          ? h(doc, 'span', {className: 'm-tile-stack is-lv', text: `+${sLv}`})
+          : null,
+      h(doc, 'span', {className: 'm-tile-art'}, [catalogIcon(doc, item.slot, 58)]),
+      h(doc, 'span', {className: 'm-tile-name', text: tr(api, lang, item.slot)}),
+      h(doc, 'span', {className: `m-doll-rar-bar is-r-${item.rarity}`, 'aria-hidden': 'true'}),
     ]);
-
-    const actions = h(doc, 'div', {className: 'm-gem-actions'});
-    if (!isEq) {
-      const eqBtn = btn(ctx, {testid: `btn-equip-gear-${item.id}`, className: `m-mini-btn${isUpgrade ? ' btn-emerald' : ''}`, label: tr(api, lang, 'equip')});
-      eqBtn.addEventListener('click', () => {
-        const prevSlot = local.selectedGearSlot;
-        const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: item.id});
-        if (res?.ok) {
-          if (prevSlot !== item.slot) {
-            local.selectedGearSlot = item.slot;
-            ctx.rerender();
-          }
-          setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${item.tier} ${tr(api, lang, item.slot)}`, undefined, {powerDelta: deltaPower});
-        }
-      });
-      actions.append(eqBtn);
-    }
-    const lockBtn = btn(ctx, {
-      testid: `btn-lock-gear-${item.id}`,
-      className: `m-mini-btn${item.locked ? ' is-active' : ''}`,
-    }, [navIcon(doc, item.locked ? 'lock' : 'unlock', 13)]);
-    lockBtn.addEventListener('click', () => act(ctx, 'toggleGearLock', {itemId: item.id}));
-    actions.append(lockBtn);
-
-    if (!isEq) {
-      const salBtn = btn(ctx, {
-        testid: `btn-salvage-gear-${item.id}`,
-        className: 'm-mini-btn',
-        disabled: item.locked,
-        label: tr(api, lang, 'salvage'),
-      });
-      salBtn.addEventListener('click', () => act(ctx, 'salvageGear', {itemId: item.id}));
-      actions.append(salBtn);
-    }
-    card.append(actions);
-    grid.append(card);
+    tile.addEventListener('click', () => {
+      local.selectedGearSlot = item.slot;
+      local.partSpecsModalOpen = false;
+      local.partModal = isEq ? {mode: 'slot', slot: item.slot} : {mode: 'item', itemId: item.id};
+      ctx.rerender();
+    });
+    grid.append(tile);
   }
   host.append(grid);
 }
@@ -3184,7 +3374,7 @@ function renderSupplyCrates(ctx, host, badges = null) {
         className: `m-drop-chip m-crate-item is-r-${g.rarity}`,
         style: `--pop-delay:${(idx++) * 32}ms`,
       }, [
-        gemShapeIcon(doc, bucket, g.rarity, 32),
+        gemShapeIcon(doc, bucket, g.rarity, 38),
         h(doc, 'div', {className: 'm-drop-copy'}, [
           h(doc, 'span', {className: 'm-drop-slot', text: `${bInfo.glyph} ${loc(bInfo.shortName, lang)} · ${tr(api, lang, `rarity.${g.rarity}.name`)}`}),
           h(doc, 'strong', {className: 'm-drop-eff', text: formatGemEffect(g.affixId, g.value, lang)}),
@@ -3210,7 +3400,7 @@ function renderSupplyCrates(ctx, host, badges = null) {
               local.selectedGearSlot = eq.slot;
               ctx.rerender();
             }
-            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${eq.tier} ${tr(api, lang, eq.slot)}`, undefined, {powerDelta: deltaPower});
+            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${tr(api, lang, eq.slot)}`, undefined, {powerDelta: deltaPower});
           }
         });
       }
@@ -3218,10 +3408,10 @@ function renderSupplyCrates(ctx, host, badges = null) {
         className: `m-drop-chip m-crate-item is-r-${eq.rarity}`,
         style: `--pop-delay:${(idx++) * 32}ms`,
       }, [
-        catalogIcon(doc, eq.slot, 32),
+        catalogIcon(doc, eq.slot, 40),
         h(doc, 'div', {className: 'm-drop-copy'}, [
           h(doc, 'span', {className: 'm-drop-slot', text: tr(api, lang, `rarity.${eq.rarity}.gearName`)}),
-          h(doc, 'strong', {className: 'm-drop-eff', text: `T${eq.tier} ${tr(api, lang, eq.slot)}`}),
+          h(doc, 'strong', {className: 'm-drop-eff', text: tr(api, lang, eq.slot)}),
         ]),
         eqBtn,
       ]));
@@ -4144,7 +4334,7 @@ function renderResults(ctx, root) {
           if (!isEq) {
             eqBtn.addEventListener('click', () => {
               const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: eq.id});
-              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: T${eq.tier} ${tr(api, lang, eq.slot)}`, undefined, {powerDelta: deltaPower});
+              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${tr(api, lang, eq.slot)}`, undefined, {powerDelta: deltaPower});
             });
           }
         }
@@ -4152,10 +4342,10 @@ function renderResults(ctx, root) {
           className: `m-drop-chip m-crate-item is-r-${eq.rarity}`,
           style: `--pop-delay:${(dropIdx++) * 30}ms`,
         }, [
-          catalogIcon(doc, eq.slot, 30),
+          catalogIcon(doc, eq.slot, 38),
           h(doc, 'div', {className: 'm-drop-copy'}, [
             h(doc, 'span', {className: 'm-drop-slot', text: tr(api, lang, `rarity.${eq.rarity}.gearName`)}),
-            h(doc, 'strong', {className: 'm-drop-eff', text: `T${eq.tier} ${tr(api, lang, eq.slot)}`}),
+            h(doc, 'strong', {className: 'm-drop-eff', text: tr(api, lang, eq.slot)}),
           ]),
           eqBtn,
         ]));
@@ -4506,6 +4696,10 @@ export function renderMetaPanel(container, screen, state, profile, api) {
   if (local.screen !== view || isScreenEnter) {
     local.confirmAbandon = false;
     local.lobbyModal = null;
+    local.partModal = null;
+    local.partSpecsModalOpen = false;
+    local.gemModal = null;
+    local.gemStatsModalOpen = false;
     local.accountOpen = false;
     local.flash = null;
     if (local.flashTimer) {

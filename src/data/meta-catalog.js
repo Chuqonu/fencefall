@@ -37,12 +37,12 @@ export const RIGHT_GEAR_SLOTS = Object.freeze(['bracer', 'gloves', 'pants']);
 
 export const GEM_BUCKET_ORDER = Object.freeze(['mark', 'seal', 'glyph', 'quint']);
 export const GEM_PAGE_COUNT = 3;
-export const TOTAL_GEM_PAGE_SOCKETS = 30;
+export const TOTAL_GEM_PAGE_SOCKETS = 18;
 
 export const GEM_BUCKET_INFO = freezeDeep({
   mark: {
     id: 'mark',
-    cap: 9,
+    cap: 5,
     code: 'MK',
     shape: 'diamond',
     glyph: '◆',
@@ -53,7 +53,7 @@ export const GEM_BUCKET_INFO = freezeDeep({
   },
   seal: {
     id: 'seal',
-    cap: 9,
+    cap: 5,
     code: 'SL',
     shape: 'shield',
     glyph: '⬡',
@@ -64,7 +64,7 @@ export const GEM_BUCKET_INFO = freezeDeep({
   },
   glyph: {
     id: 'glyph',
-    cap: 9,
+    cap: 5,
     code: 'GL',
     shape: 'triangle',
     glyph: '▲',
@@ -183,7 +183,7 @@ export const RARITY_INFO = freezeDeep({
   fine: {
     id: 'fine',
     index: 1,
-    mult: 1.2,
+    mult: 1.35,
     color: '#4ade80',
     bg: 'rgba(74, 222, 128, 0.16)',
     subAffixCount: 1,
@@ -194,7 +194,7 @@ export const RARITY_INFO = freezeDeep({
   rare: {
     id: 'rare',
     index: 2,
-    mult: 1.45,
+    mult: 1.8,
     color: '#38bdf8',
     bg: 'rgba(56, 189, 248, 0.16)',
     subAffixCount: 1,
@@ -205,7 +205,7 @@ export const RARITY_INFO = freezeDeep({
   epic: {
     id: 'epic',
     index: 3,
-    mult: 1.75,
+    mult: 2.45,
     color: '#c084fc',
     bg: 'rgba(192, 132, 252, 0.18)',
     subAffixCount: 2,
@@ -216,7 +216,7 @@ export const RARITY_INFO = freezeDeep({
   legendary: {
     id: 'legendary',
     index: 4,
-    mult: 2.15,
+    mult: 3.35,
     color: '#fb923c',
     bg: 'rgba(251, 146, 60, 0.18)',
     subAffixCount: 2,
@@ -227,7 +227,7 @@ export const RARITY_INFO = freezeDeep({
   mythic: {
     id: 'mythic',
     index: 5,
-    mult: 2.65,
+    mult: 4.6,
     color: '#f43f5e',
     bg: 'rgba(244, 63, 94, 0.2)',
     subAffixCount: 3,
@@ -238,7 +238,7 @@ export const RARITY_INFO = freezeDeep({
   supreme: {
     id: 'supreme',
     index: 6,
-    mult: 3.3,
+    mult: 6.4,
     color: '#fbbf24',
     bg: 'linear-gradient(135deg, rgba(251,191,36,0.28), rgba(244,63,94,0.24), rgba(56,189,248,0.28))',
     subAffixCount: 3,
@@ -276,21 +276,22 @@ export function getRarityColor(rarity) {
   return RARITY_INFO[rarity]?.color ?? '#cbd5e1';
 }
 
-// T1–T20 gear tiers calibrated to the 200-stage Recommended ATK / Wall HP curves.
+// Tier-free parts progression: part base stats scale strictly by Rarity + Slot Reinforcement.
+// Kept as a uniform flat baseline (24 ATK / 120 HP across 6 Common parts) for legacy callers.
+const BASE_GEAR_TOTAL_ATK = 24;
+const BASE_GEAR_TOTAL_HP = 120;
 const gearTierMap = {};
 const gearTierList = [];
 for (let tier = 1; tier <= 20; tier += 1) {
   const t = tier - 1;
-  const totalBaseAtk = Math.round(24 + 18 * t + 4.0 * t * t);
-  const totalBaseHp = Math.round(120 + 110 * t + 28 * t * t);
   const entry = {
-    tier,
-    code: `T${tier}`,
-    name: { en: `Tier ${tier}`, zh: `${tier}阶` },
+    tier: 1,
+    code: '',
+    name: { en: '', zh: '' },
     minStage: t * 10 + 1,
     maxStage: tier * 10,
-    totalBaseAtk,
-    totalBaseHp,
+    totalBaseAtk: BASE_GEAR_TOTAL_ATK,
+    totalBaseHp: BASE_GEAR_TOTAL_HP,
   };
   gearTierMap[tier] = entry;
   gearTierList.push(entry);
@@ -298,14 +299,13 @@ for (let tier = 1; tier <= 20; tier += 1) {
 export const GEAR_TIERS = freezeDeep(gearTierMap);
 export const GEAR_TIER_LIST = freezeDeep(gearTierList);
 
-export function getGearBaseStats(slot, tier, rarity = 'common') {
+export function getGearBaseStats(slot, _tierIgnored = 1, rarity = 'common') {
   const slotInfo = GEAR_SLOT_INFO[slot];
-  const tierInfo = GEAR_TIERS[clamp(Math.floor(Number(tier) || 1), 1, 20)];
   const mult = getRarityMultiplier(rarity);
-  if (!slotInfo || !tierInfo) return { baseAtk: 0, baseHp: 0 };
-  const baseAtk = Math.max(1, Math.round(tierInfo.totalBaseAtk * slotInfo.atkWeight * mult));
+  if (!slotInfo) return { baseAtk: 0, baseHp: 0 };
+  const baseAtk = Math.max(1, Math.round(BASE_GEAR_TOTAL_ATK * slotInfo.atkWeight * mult));
   const baseHp = slotInfo.hasWallHp
-    ? Math.max(10, Math.round(tierInfo.totalBaseHp * slotInfo.hpWeight * mult))
+    ? Math.max(10, Math.round(BASE_GEAR_TOTAL_HP * slotInfo.hpWeight * mult))
     : 0;
   return { baseAtk, baseHp };
 }
@@ -402,16 +402,16 @@ export const GEAR_SUB_AFFIX_MAP = freezeDeep(
 );
 
 // Slot-bound reinforcement (Lv.0–150, capped at Commander Lv).
-// Lv.150 × 6 slots = +5,400 ATK.
+// Carries the full vertical stat curve cleanly now that T1–T20 gear tiers are eliminated.
 export function getSlotReinforceAtk(level) {
   const lv = clamp(Math.floor(Number(level) || 0), 0, GEAR_SLOT_MAX_LEVEL);
-  return Math.round(lv * (3 + 0.02 * lv));
+  return Math.round(lv * (4 + 0.045 * lv));
 }
 
 export function getSlotReinforceHp(slot, level) {
   if (!GEAR_SLOT_INFO[slot]?.hasWallHp) return 0;
   const lv = clamp(Math.floor(Number(level) || 0), 0, GEAR_SLOT_MAX_LEVEL);
-  return Math.round(lv * (18 + 0.35 * lv));
+  return Math.round(lv * (24 + 0.55 * lv));
 }
 
 export function getSlotReinforceBonus(slot, level) {
@@ -447,26 +447,26 @@ export function getSlotReinforceCost(currentLevel) {
   };
 }
 
-export function getGearForgeCost(tier, currentRarity) {
-  const idx = RARITY_INDEX[currentRarity];
+export function getGearForgeCost(_tierIgnored, currentRarity) {
+  const rar = typeof _tierIgnored === 'string' && RARITY_INDEX[_tierIgnored] != null ? _tierIgnored : currentRarity;
+  const idx = RARITY_INDEX[rar];
   if (idx == null || idx >= RARITIES.length - 1) return null;
-  const t = clamp(Math.floor(Number(tier) || 1), 1, 20);
   const stoneBase = [4, 10, 22, 45, 90, 180][idx];
   const coinBase = [120, 320, 750, 1800, 4200, 9600][idx];
   return {
-    forgingStones: Math.round(stoneBase * (1 + (t - 1) * 0.15)),
-    coins: Math.round(coinBase * (1 + (t - 1) * 0.25)),
+    forgingStones: stoneBase,
+    coins: coinBase,
   };
 }
 
-export function getGearSalvageYield(tier, rarity) {
-  const idx = RARITY_INDEX[rarity] ?? 0;
-  const t = clamp(Math.floor(Number(tier) || 1), 1, 20);
+export function getGearSalvageYield(_tierIgnored, rarity) {
+  const rar = typeof _tierIgnored === 'string' && RARITY_INDEX[_tierIgnored] != null ? _tierIgnored : rarity;
+  const idx = RARITY_INDEX[rar] ?? 0;
   const stoneBase = [1, 2, 4, 8, 16, 32, 64][idx];
   const coinBase = [25, 55, 110, 240, 520, 1100, 2400][idx];
   return {
-    forgingStones: Math.max(1, Math.round(stoneBase * (1 + (t - 1) * 0.12))),
-    coins: Math.round(coinBase * (1 + (t - 1) * 0.2)),
+    forgingStones: Math.max(1, stoneBase),
+    coins: coinBase,
   };
 }
 

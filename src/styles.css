@@ -111,12 +111,15 @@
   );
 
   font-family: var(--font-body);
-  font-size: 14px;
-  line-height: 1.4;
+  font-size: 15.5px;
+  line-height: 1.42;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+}
+@media (min-width: 720px) {
+  :root { font-size: 16.5px; }
 }
 
 @view-transition {
@@ -6081,21 +6084,689 @@ html.is-ios-standalone .hud.battle-top {
 @media (max-width: 460px) {
   .top-chip { flex-direction: row; height: auto; min-width: 0; padding: 0; }
   .top-currencies { gap: 6px; }
-  .topbar .top-settings-btn { width: 28px; min-width: 28px; height: 28px; min-height: 28px; }
+  .topbar .top-settings-btn { width: 30px; min-width: 30px; height: 30px; min-height: 30px; }
   .topbar .top-settings-btn::after { inset: -8px; }
 }
 @media (max-width: 390px) {
   .brand { gap: 6px; }
-  .brand-crest { width: 32px; height: 32px; flex: 0 0 32px; }
-  .top-power-val { font-size: 0.72rem; }
-  .brand-sub-row { font-size: 0.56rem; gap: 4px; }
+  .brand-crest { width: 34px; height: 34px; flex: 0 0 34px; }
+  .top-power-val { font-size: 0.80rem; }
+  .brand-sub-row { font-size: 0.66rem; gap: 5px; }
   .top-currencies { gap: 5px; }
-  .top-chip { font-size: 0.62rem; }
-  .top-chip strong { font-size: 0.64rem; }
-  .top-tools.ff-bracket { padding: 3px 5px 3px 6px; gap: 5px; }
-  .ff-stage-stencil-num { font-size: 2.25rem; }
-  .ff-stage-stencil-sub { font-size: 1.48rem; }
+  .top-chip { font-size: 0.70rem; }
+  .top-chip strong { font-size: 0.72rem; }
+  .top-tools.ff-bracket { padding: 3px 6px 3px 7px; gap: 5px; }
+  .ff-stage-stencil-num { font-size: 2.35rem; }
+  .ff-stage-stencil-sub { font-size: 1.54rem; }
   .m-part-spec-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* =========================================================================
+   v14 ARCHERO 2 COMPACT PARTS & 18-SOCKET (5+5+5+3) GEM PAGE + HD PART ART
+   + GLOBAL TYPOGRAPHY LEGIBILITY UPLIFT
+   ========================================================================= */
+
+/* --- Global Font-Size Legibility Uplift (Eliminate microscopic 8–9px text!) --- */
+.top-cmd-lv { font-size: 0.76rem !important; }
+.top-power-val { font-size: 0.86rem; }
+.brand-sub-row { font-size: 0.70rem; }
+.top-chip { font-size: 0.74rem; }
+.top-chip strong { font-size: 0.78rem; }
+.nav-btn span { font-size: 0.74rem !important; font-weight: 700; }
+.m-eyebrow { font-size: 0.74rem !important; }
+.badge { font-size: 0.74rem; padding: 3px 7px; }
+.m-bonus-k { font-size: 0.70rem !important; }
+.m-bonus-v { font-size: 0.96rem !important; }
+.m-item-desc { font-size: 0.82rem !important; line-height: 1.42; }
+.m-mini-btn { font-size: 0.78rem !important; min-height: 36px; padding: 5px 10px; }
+.m-mini-select { font-size: 0.78rem !important; min-height: 36px; }
+.m-seg-tab { font-size: 0.78rem !important; min-height: 38px; }
+.m-subtab-badge { font-size: 0.66rem !important; padding: 1px 5px; }
+.m-quick-lbl { font-size: 0.72rem !important; }
+.m-quick-sub { font-size: 0.66rem !important; }
+.ff-bare-telemetry p { font-size: 0.74rem !important; }
+.ff-ghost-tag { font-size: 0.70rem !important; }
+.m-intel-mob-name { font-size: 0.74rem !important; }
+.m-mob-pill { font-size: 0.64rem !important; }
+.m-sk-filter-btn { font-size: 0.72rem !important; min-height: 36px; }
+.m-skill-card-name { font-size: 0.96rem !important; }
+.m-skill-ms-lbl { font-size: 0.66rem !important; }
+.m-part-role { font-size: 0.80rem !important; line-height: 1.38; }
+.m-part-spec-line { font-size: 0.80rem !important; padding: 7px 10px; }
+.m-part-spec-tag { font-size: 0.68rem !important; }
+.m-drop-slot { font-size: 0.72rem !important; }
+.m-drop-eff { font-size: 0.84rem !important; }
+.m-pity-lbl { font-size: 0.72rem !important; }
+.m-skills-hint { font-size: 0.76rem !important; }
+.m-empty-note { font-size: 0.84rem !important; padding: 14px 8px; }
+
+/* --- Archero 2 Compact Parts Page (`armory`) --- */
+.m-armory-stack {
+  gap: 7px;
+}
+.m-armory-stack .m-bonus-bar {
+  padding: 5px 7px;
+  gap: 5px;
+}
+.m-armory-stack .m-bonus-tile {
+  padding: 4px 5px;
+}
+.m-paperdoll {
+  grid-template-columns: 84px minmax(0, 1fr) 84px !important;
+  gap: 6px !important;
+  padding: 8px 6px !important;
+  align-items: center;
+}
+@media (min-width: 440px) {
+  .m-paperdoll {
+    grid-template-columns: 94px minmax(0, 1fr) 94px !important;
+    gap: 10px !important;
+    padding: 10px 10px !important;
+  }
+}
+.m-doll-col {
+  gap: 6px !important;
+}
+.m-doll-stage .m-gatling-stage-svg {
+  max-width: 184px !important;
+}
+.m-turret-code {
+  font-size: 0.68rem !important;
+  letter-spacing: 0.08em;
+  margin-top: 2px;
+}
+
+/* Archero 2 Equipped Part Slot Tile — Giant Edge-to-Edge HD Sprite, Zero Inner Box! */
+.m-doll-slot.is-archero-tile {
+  --tile-rar: var(--r-common);
+  position: relative;
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 82px !important;
+  height: 82px;
+  padding: 4px 3px 16px !important;
+  border-radius: 6px !important;
+  clip-path: none !important;
+  border: 1.5px solid var(--tile-rar) !important;
+  background:
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--tile-rar) 22%, transparent) 0%, transparent 72%),
+    linear-gradient(180deg, #1a202b 0%, #10141c 100%) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  overflow: hidden;
+  gap: 0 !important;
+}
+@media (min-width: 440px) {
+  .m-doll-slot.is-archero-tile {
+    min-height: 88px !important;
+    height: 88px;
+  }
+}
+.m-doll-slot.is-archero-tile.is-r-common { --tile-rar: var(--r-common); }
+.m-doll-slot.is-archero-tile.is-r-fine { --tile-rar: var(--r-fine); }
+.m-doll-slot.is-archero-tile.is-r-rare { --tile-rar: var(--r-rare); }
+.m-doll-slot.is-archero-tile.is-r-epic { --tile-rar: var(--r-epic); }
+.m-doll-slot.is-archero-tile.is-r-legendary { --tile-rar: var(--r-legendary); }
+.m-doll-slot.is-archero-tile.is-r-mythic { --tile-rar: var(--r-mythic); }
+.m-doll-slot.is-archero-tile.is-r-supreme { --tile-rar: var(--r-supreme); }
+.m-doll-slot.is-archero-tile.is-selected {
+  box-shadow: 0 0 0 2px var(--sodium-amber), inset 0 0 14px rgba(245, 166, 10, 0.22) !important;
+}
+.m-doll-art {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  pointer-events: none;
+}
+.m-doll-art .catalog-icon.is-part-hd {
+  width: 60px !important;
+  height: 60px !important;
+  min-width: 60px !important;
+  min-height: 60px !important;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.85));
+}
+.m-doll-lv-corner {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  z-index: 3;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1.1;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(9, 12, 17, 0.82);
+  color: var(--ivory-dim);
+  font-variant-numeric: tabular-nums;
+}
+.m-doll-lv-corner.is-lit {
+  color: var(--amber-hi);
+}
+.m-doll-name-pill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  z-index: 2;
+  padding: 1px 3px;
+  background: linear-gradient(180deg, rgba(10, 13, 19, 0) 0%, rgba(10, 13, 19, 0.88) 38%, rgba(10, 13, 19, 0.96) 100%);
+  font-family: var(--font-body);
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.18;
+  color: var(--ivory);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.m-doll-slot.is-archero-tile .m-slot-pip {
+  top: 3px;
+  left: 4px;
+  right: auto;
+  z-index: 4;
+}
+.m-doll-rar-bar {
+  height: 3px !important;
+  z-index: 3;
+}
+
+/* Compact 1-Row Armory Action Strip */
+.m-armory-actions.is-compact-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.m-armory-actions.is-compact-row .m-mini-btn {
+  width: 100%;
+  min-height: 38px;
+  font-weight: 800;
+}
+.m-specs-open-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+/* --- Archero 2 Compact 4-Column Square Bag Tile Grid (Parts Bag & Gem Bag) --- */
+.m-tile-grid-4 {
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  gap: 6px !important;
+}
+@media (min-width: 640px) {
+  .m-tile-grid-4 {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)) !important;
+    gap: 8px !important;
+  }
+}
+.m-bag-tile {
+  --tile-rar: var(--r-common);
+  position: relative;
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 92px;
+  padding: 6px 3px 7px !important;
+  border-radius: 6px !important;
+  clip-path: none !important;
+  border: 1.5px solid var(--tile-rar) !important;
+  background:
+    radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--tile-rar) 20%, transparent) 0%, transparent 72%),
+    linear-gradient(180deg, #181e28 0%, #10141c 100%) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+  overflow: hidden;
+  text-align: center;
+  gap: 1px;
+  cursor: pointer;
+}
+.m-bag-tile.is-r-common { --tile-rar: var(--r-common); }
+.m-bag-tile.is-r-fine { --tile-rar: var(--r-fine); }
+.m-bag-tile.is-r-rare { --tile-rar: var(--r-rare); }
+.m-bag-tile.is-r-epic { --tile-rar: var(--r-epic); }
+.m-bag-tile.is-r-legendary { --tile-rar: var(--r-legendary); }
+.m-bag-tile.is-r-mythic { --tile-rar: var(--r-mythic); }
+.m-bag-tile.is-r-supreme { --tile-rar: var(--r-supreme); }
+.m-bag-tile:hover {
+  transform: translateY(-1px);
+  border-color: var(--amber-hi) !important;
+}
+.m-bag-tile.is-equipped {
+  box-shadow: inset 0 0 0 1px rgba(34, 197, 94, 0.55) !important;
+}
+.m-bag-tile.is-upgrade-glow {
+  box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.65), inset 0 0 12px rgba(34, 197, 94, 0.16) !important;
+}
+.m-bag-tile.is-washing {
+  box-shadow: 0 0 0 1.5px var(--sodium-amber) !important;
+}
+.m-part-tile {
+  padding: 4px 3px 18px !important;
+}
+.m-part-tile .m-tile-art {
+  width: 62px;
+  height: 62px;
+  display: grid;
+  place-items: center;
+}
+.m-part-tile .m-tile-art .catalog-icon.is-part-hd {
+  width: 62px !important;
+  height: 62px !important;
+  min-width: 62px !important;
+  min-height: 62px !important;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.85));
+}
+.m-tile-name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 3px;
+  padding: 1px 3px;
+  background: linear-gradient(180deg, rgba(10, 13, 19, 0) 0%, rgba(10, 13, 19, 0.88) 40%, rgba(10, 13, 19, 0.96) 100%);
+  font-size: 0.70rem;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--ivory);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.m-gem-tile {
+  min-height: 94px;
+  padding: 5px 3px 6px !important;
+  justify-content: space-between;
+}
+.m-gem-tile .m-tile-art {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  margin-top: 8px;
+}
+.m-gem-tile .m-tile-art .gem-shape-icon {
+  width: 44px !important;
+  height: 44px !important;
+  min-width: 44px !important;
+  min-height: 44px !important;
+}
+.m-tile-label {
+  font-size: 0.70rem;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--ivory);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.m-tile-val {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--tile-rar);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.m-tile-tag {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  z-index: 3;
+  font-size: 0.62rem;
+  font-weight: 800;
+  line-height: 1.15;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(9, 12, 17, 0.86);
+  color: var(--ivory);
+}
+.m-tile-tag.is-eq {
+  background: rgba(21, 128, 61, 0.92);
+  color: #f0fdf4;
+}
+.m-tile-tag.is-upg {
+  background: rgba(34, 197, 94, 0.92);
+  color: #052e16;
+}
+.m-tile-tag.is-wash {
+  background: rgba(245, 158, 11, 0.92);
+  color: #0d1014;
+}
+.m-tile-tag.is-other {
+  background: rgba(51, 65, 85, 0.92);
+  color: #e2e8f0;
+}
+.m-tile-stack {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  z-index: 3;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 800;
+  line-height: 1.15;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(9, 12, 17, 0.86);
+  color: var(--ivory);
+}
+.m-tile-stack.is-lv {
+  color: var(--amber-hi);
+}
+.m-tile-lock {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  z-index: 3;
+  color: var(--sodium-amber);
+  background: rgba(9, 12, 17, 0.78);
+  border-radius: 3px;
+  padding: 2px;
+  display: grid;
+  place-items: center;
+}
+
+/* --- Archero 2 Tap-to-Open Detail & Overview Modals --- */
+.m-lobby-modal:not(.is-modal-open) {
+  display: none !important;
+}
+.m-detail-modal.is-modal-open,
+.m-specs-modal.is-modal-open,
+.gp-stats-modal.is-modal-open {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px !important;
+  border-radius: 8px !important;
+  clip-path: none !important;
+  background: linear-gradient(180deg, #1a202c 0%, #11151e 100%) !important;
+  border: 1.5px solid rgba(234, 229, 220, 0.24) !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.88) !important;
+}
+.m-detail-modal.is-r-common { border-color: var(--r-common) !important; }
+.m-detail-modal.is-r-fine { border-color: var(--r-fine) !important; }
+.m-detail-modal.is-r-rare { border-color: var(--r-rare) !important; }
+.m-detail-modal.is-r-epic { border-color: var(--r-epic) !important; }
+.m-detail-modal.is-r-legendary { border-color: var(--r-legendary) !important; }
+.m-detail-modal.is-r-mythic { border-color: var(--r-mythic) !important; }
+.m-detail-modal.is-r-supreme { border-color: var(--r-supreme) !important; }
+
+.m-detail-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.m-detail-icon-box {
+  --tile-rar: var(--r-common);
+  width: 88px;
+  height: 88px;
+  flex: 0 0 88px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  border: 1.5px solid var(--tile-rar);
+  background:
+    radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--tile-rar) 26%, transparent) 0%, transparent 72%),
+    #0e121a;
+}
+.m-detail-icon-box.is-r-common { --tile-rar: var(--r-common); }
+.m-detail-icon-box.is-r-fine { --tile-rar: var(--r-fine); }
+.m-detail-icon-box.is-r-rare { --tile-rar: var(--r-rare); }
+.m-detail-icon-box.is-r-epic { --tile-rar: var(--r-epic); }
+.m-detail-icon-box.is-r-legendary { --tile-rar: var(--r-legendary); }
+.m-detail-icon-box.is-r-mythic { --tile-rar: var(--r-mythic); }
+.m-detail-icon-box.is-r-supreme { --tile-rar: var(--r-supreme); }
+.m-detail-stats-line {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ivory);
+  margin-top: 4px;
+}
+.m-gem-modal-title {
+  font-size: 1.04rem;
+  color: var(--ivory);
+  margin-bottom: 4px;
+}
+.m-detail-desc {
+  margin-top: 5px;
+  font-size: 0.84rem !important;
+  color: var(--ivory-dim);
+}
+.m-compare-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+}
+.m-compare-k {
+  font-size: 0.72rem;
+  color: var(--ivory-dim);
+}
+.m-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+.m-detail-actions .m-mini-btn {
+  flex: 1 1 auto;
+  min-height: 42px;
+  font-size: 0.84rem !important;
+  font-weight: 800;
+}
+.m-detail-main-btn {
+  flex: 2 1 140px !important;
+}
+.m-detail-foot-row {
+  display: flex;
+  justify-content: flex-end;
+}
+.m-spec-cell-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.m-spec-cell-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.m-specs-modal .m-part-spec-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.m-specs-modal .m-part-spec-cell {
+  padding: 8px !important;
+  border-radius: 6px !important;
+  gap: 4px;
+}
+.m-specs-modal .m-part-spec-name { font-size: 0.72rem; color: var(--ivory-dim); }
+.m-specs-modal .m-part-spec-val { font-size: 0.88rem; }
+.m-specs-modal .m-part-spec-lv { font-size: 0.70rem; }
+
+/* --- Archero 2 Compact 18-Socket (3 + 5 + 5 + 5) Gem Rune Page (`gems`) --- */
+.gp-stack {
+  gap: 7px !important;
+}
+.gp-head-card {
+  gap: 6px !important;
+  padding: 7px 8px !important;
+}
+.gp-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.gp-preset-row .gp-preset-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.gp-preset-btn {
+  min-height: 34px !important;
+  font-size: 0.72rem !important;
+  padding: 4px 5px !important;
+}
+.gp-count-pill {
+  font-size: 0.74rem !important;
+  padding: 4px 8px !important;
+}
+.gp-page-actions.is-3col {
+  display: grid;
+  grid-template-columns: 1.15fr 1.25fr auto;
+  gap: 6px;
+}
+.gp-page-actions.is-3col .m-mini-btn {
+  min-height: 34px !important;
+  font-size: 0.74rem !important;
+  padding: 4px 8px !important;
+}
+.gp-stats-open-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.gp-board {
+  gap: 5px !important;
+}
+.gp-bucket-card {
+  gap: 4px !important;
+  padding: 5px 6px !important;
+  border-radius: 6px !important;
+}
+.gp-bucket-card.is-bucket-quint {
+  background: linear-gradient(180deg, rgba(30, 36, 48, 0.96) 0%, rgba(16, 20, 28, 0.96) 100%);
+  border-color: rgba(245, 166, 10, 0.34);
+}
+.gp-bucket-head {
+  min-height: 24px !important;
+  padding: 0 2px 3px !important;
+}
+.gp-bucket-id {
+  gap: 6px !important;
+  overflow: hidden;
+}
+.gp-bucket-ico {
+  width: 18px !important;
+  height: 18px !important;
+}
+.gp-bucket-name {
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--ivory);
+  white-space: nowrap;
+}
+.gp-bucket-role {
+  font-size: 0.70rem;
+  color: var(--ivory-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gp-bucket-count {
+  font-size: 0.78rem !important;
+}
+
+/* Single Horizontal Row Socket Grids: 3 Star Cores on Top + 5 Marks / 5 Seals / 5 Glyphs! */
+.gp-socket-grid.is-cap-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 6px !important;
+}
+.gp-socket-grid.is-cap-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 4px !important;
+}
+.gp-socket {
+  min-height: 68px !important;
+  padding: 4px 2px 3px !important;
+  border-radius: 6px !important;
+  gap: 1px !important;
+  overflow: hidden;
+}
+.gp-socket.is-bucket-quint {
+  flex-direction: row !important;
+  justify-content: flex-start !important;
+  text-align: left !important;
+  min-height: 54px !important;
+  padding: 5px 8px !important;
+  gap: 7px !important;
+}
+.gp-socket.is-bucket-quint.is-empty {
+  justify-content: center !important;
+}
+.gp-sock-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 1px;
+}
+.gp-socket.is-bucket-quint .gp-sock-copy {
+  align-items: flex-start;
+}
+.gp-sock-ico {
+  margin-bottom: 0 !important;
+  flex-shrink: 0;
+}
+.gp-sock-label {
+  font-size: 0.68rem !important;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--ivory);
+}
+.gp-sock-val {
+  font-size: 0.72rem !important;
+  font-weight: 800;
+  line-height: 1.1;
+}
+.gp-socket.is-bucket-quint .gp-sock-label {
+  font-size: 0.76rem !important;
+}
+.gp-socket.is-bucket-quint .gp-sock-val {
+  font-size: 0.82rem !important;
+}
+.gp-sock-idx {
+  font-size: 0.64rem !important;
+}
+
+/* Compact Gem Bag Shape Filters */
+.gp-cat-pills {
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px !important;
+}
+.gp-cat-pill {
+  min-height: 34px !important;
+  padding: 3px 3px !important;
+  font-size: 0.70rem !important;
+  gap: 3px !important;
+}
+.gp-stats-modal .gp-stat-pill {
+  font-size: 0.80rem;
+  padding: 5px 10px;
+}
+.gp-stats-modal .gp-legend-k {
+  font-size: 0.70rem;
+  min-width: 56px;
+}
+.gp-stats-modal .gp-legend-shape-chip,
+.gp-stats-modal .gp-legend-rar-chip {
+  font-size: 0.76rem;
+}
+.gp-stats-modal .gp-stats-empty {
+  font-size: 0.82rem;
 }
 
 @media (prefers-reduced-motion: reduce) {

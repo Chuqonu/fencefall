@@ -21,7 +21,7 @@
  * Strictly uses createElementNS / setAttribute / appendChild (zero innerHTML)
  * so every helper works seamlessly in both browsers and lightweight test DOM stubs.
  */
-import { GATLING_HERO_DATA_URI, GATLING_HERO_CALLOUTS } from '../render/gatling-assets.js';
+import { GATLING_HERO_DATA_URI, GATLING_HERO_CALLOUTS, GATLING_PART_DATA_URIS } from '../render/gatling-assets.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const INK = '#050812';
@@ -1597,12 +1597,38 @@ const FRAMELESS_ICON_IDS = new Set([
 
 export function catalogIcon(doc, id, size = 44, opts = null) {
   const key = typeof id === 'string' && id ? id : 'mark';
+  const px = Number.isFinite(size) ? size : 44;
+
+  // Photorealistic Nano Banana HD sprites for the 6 M-61 Gatling Turret Parts (edge-to-edge frameless!)
+  if (Object.prototype.hasOwnProperty.call(GATLING_PART_DATA_URIS, key)) {
+    const svg = svgElement(doc, 'svg', {
+      class: 'catalog-icon is-bare is-part-hd',
+      viewBox: '0 0 48 48',
+      width: String(px),
+      height: String(px),
+      style: `width:${px}px;height:${px}px;min-width:${px}px;min-height:${px}px;flex:0 0 ${px}px;display:block`,
+      'data-icon': key,
+      'data-paths': `hd_part:${key}`,
+      'data-testid': `catalog-icon-${key.replace(/[^A-Za-z0-9_-]/g, '-')}`,
+      'aria-hidden': 'true',
+      focusable: 'false',
+    });
+    svg.appendChild(svgElement(doc, 'image', {
+      href: GATLING_PART_DATA_URIS[key],
+      x: '0',
+      y: '0',
+      width: '48',
+      height: '48',
+      preserveAspectRatio: 'xMidYMid meet',
+    }));
+    return svg;
+  }
+
   const entry = Object.prototype.hasOwnProperty.call(MARKS, key) ? MARKS[key] : fallback(key);
   const theme = THEMES[entry.theme] || THEMES.gold;
   const safe = key.replace(/[^A-Za-z0-9_-]/g, '_');
   const inst = ++gradSeq;
   const gid = (slot) => `g_${safe}_${inst}_${slot}`;
-  const px = Number.isFinite(size) ? size : 44;
   const bare = Boolean(opts?.bare ?? FRAMELESS_ICON_IDS.has(key));
 
   const usedPresets = new Set();

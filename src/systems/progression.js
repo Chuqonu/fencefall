@@ -409,13 +409,12 @@ export function addCommanderExp(profile, exp) {
 // =============================================================================
 // 2. 6-Slot Gear System
 // =============================================================================
-function rollSubAffixValue(spec, rarity, tier) {
+function rollSubAffixValue(spec, rarity) {
   const idx = RARITY_INDEX[rarity] ?? 0;
   const base = spec.values[idx] ?? 0;
   if (base <= 0) return 0;
   if (spec.unit === '') {
-    const tierScale = 1 + (clamp(tier, 1, 20) - 1) * 0.22;
-    return Math.round(base * tierScale);
+    return Math.round(base);
   }
   return round4(base);
 }
@@ -480,20 +479,19 @@ export function getGearItemScore(item) {
   return Math.round(
     (Number(item.baseAtk) || 0) * 10
     + (Number(item.baseHp) || 0) * 0.8
-    + (Number(item.tier) || 1) * 35
-    + rIdx * 60
+    + rIdx * 120
     + subBonus
   );
 }
 
-export function createGearItem(profile, { slot, tier = 1, rarity = 'common', rng } = {}) {
+export function createGearItem(profile, { slot, rarity = 'common', rng } = {}) {
   if (!isPlainObject(profile)) return null;
   ensureProfileMeta(profile);
   const nextRng = makeRng(profile, rng);
   const chosenSlot = GEAR_SLOTS.includes(slot)
     ? slot
     : GEAR_SLOTS[Math.floor(nextRng() * GEAR_SLOTS.length)];
-  const chosenTier = clamp(Math.floor(Number(tier) || 1), 1, 20);
+  const chosenTier = 1;
   const chosenRarity = RARITY_INFO[rarity] ? rarity : 'common';
   const { baseAtk, baseHp } = getGearBaseStats(chosenSlot, chosenTier, chosenRarity);
   const subAffixes = rollGearSubAffixes(chosenRarity, chosenTier, nextRng);
@@ -579,7 +577,7 @@ export function salvageGearItem(profile, itemId) {
   if (profile.gear.equipped[item.slot] === item.id) return fail('itemEquipped');
   if (item.locked === true) return fail('itemLocked');
   profile.gear.bag.splice(idx, 1);
-  const yieldVal = getGearSalvageYield(item.tier, item.rarity);
+  const yieldVal = getGearSalvageYield(1, item.rarity);
   const stonesGained = addCurrency(profile, 'forgingStones', yieldVal.forgingStones);
   const coinsGained = addCurrency(profile, 'coins', yieldVal.coins);
   return {
@@ -620,10 +618,10 @@ export function salvageAllLowerGear(profile) {
     const itemScore = getGearItemScore(item);
     const eqScore = equippedItem ? getGearItemScore(equippedItem) : -1;
     const shouldSalvage = equippedItem
-      ? (itemScore < eqScore || ((item.tier || 1) < (equippedItem.tier || 1) && (RARITY_INDEX[item.rarity] ?? 0) <= (RARITY_INDEX[equippedItem.rarity] ?? 0)))
+      ? (itemScore < eqScore || (RARITY_INDEX[item.rarity] ?? 0) < (RARITY_INDEX[equippedItem.rarity] ?? 0))
       : true;
     if (shouldSalvage) {
-      const yieldVal = getGearSalvageYield(item.tier, item.rarity);
+      const yieldVal = getGearSalvageYield(1, item.rarity);
       totalStones += addCurrency(profile, 'forgingStones', yieldVal.forgingStones);
       totalCoins += addCurrency(profile, 'coins', yieldVal.coins);
       salvagedIds.push(item.id);
@@ -650,7 +648,7 @@ export function forgeGearSlot(profile, slot, options = {}) {
   if (!item) return fail('noEquippedItem');
   const nextRarity = NEXT_RARITY[item.rarity];
   if (!nextRarity) return fail('maxRarity');
-  const cost = getGearForgeCost(item.tier, item.rarity);
+  const cost = getGearForgeCost(1, item.rarity);
   if (!cost) return fail('maxRarity');
   if ((profile.currencies.forgingStones || 0) < cost.forgingStones) return fail('insufficientForgingStones');
   if ((profile.currencies.coins || 0) < cost.coins) return fail('insufficientCoins');
@@ -660,11 +658,12 @@ export function forgeGearSlot(profile, slot, options = {}) {
 
   const oldRarity = item.rarity;
   const rng = makeRng(profile, options.rng);
+  item.tier = 1;
   item.rarity = nextRarity;
-  const stats = getGearBaseStats(item.slot, item.tier, nextRarity);
+  const stats = getGearBaseStats(item.slot, 1, nextRarity);
   item.baseAtk = stats.baseAtk;
   item.baseHp = stats.baseHp;
-  item.subAffixes = rollGearSubAffixes(nextRarity, item.tier, rng, Array.isArray(item.subAffixes) ? item.subAffixes : []);
+  item.subAffixes = rollGearSubAffixes(nextRarity, 1, rng, Array.isArray(item.subAffixes) ? item.subAffixes : []);
   return {
     ok: true,
     slot,
@@ -677,8 +676,8 @@ export function forgeGearSlot(profile, slot, options = {}) {
 }
 
 // =============================================================================
-// 3. Standalone S3/S4 LoL-Style 30-Socket Gem Page System
-//    9 Marks / 9 Seals / 9 Glyphs / 3 Quintessences x 3 Preset Pages
+// 3. Standalone Archero 2 / LoL-Style 18-Socket Gem Page System
+//    5 Marks / 5 Seals / 5 Glyphs / 3 Quintessences x 3 Preset Pages
 //    (Plus backward-compatible legacy gear-slot API syncing into active page)
 // =============================================================================
 function isGemBucket(value) {
