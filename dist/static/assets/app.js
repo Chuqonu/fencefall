@@ -75094,7 +75094,10 @@ function renderBuildTracker(state, lang, route, paths) {
     }
     tracker.append(el('span', {class: 'ff-route-next', 'data-testid': 'build-track-next', text: message}));
   }
-  return tracker;
+  return el('details', {class: 'ff-track-disclosure'}, [
+    el('summary', {'data-testid': 'build-track-toggle', text: tracked ? loc(tracked.name, lang) : label}),
+    tracker,
+  ]);
 }
 
 function renderShotPreview(kind, lang) {
@@ -75106,7 +75109,9 @@ function renderShotPreview(kind, lang) {
     el('span', {class: 'ff-pattern ' + (burst ? 'is-burst' : 'is-volley'), 'aria-hidden': 'true'}, [
       el('i'), el('i'), el('i'),
     ]),
-    el('span', {text: label}),
+    el('span', {class: 'ff-pattern-full', text: label}),
+    el('span', {class: 'ff-pattern-short', text: lang === 'zh'
+      ? (burst ? '先后射击' : '同时并射') : (burst ? 'In sequence' : 'In parallel')}),
   ]);
 }
 
@@ -75249,6 +75254,7 @@ function renderDraft(state, lang, tr) {
     'data-count': String(options.length),
   });
 
+  const detailPanels = [];
   analyzed.forEach(({info, tInfo, synergy, counter, warn}, index) => {
     const rawName = loc(info.card.name, lang) || info.id;
     const cardName = info.kind === 'learn' ? stripLearnPrefix(rawName) : rawName;
@@ -75349,6 +75355,7 @@ function renderDraft(state, lang, tr) {
       el('strong', {class: 'ff-choice-delta', 'data-testid': `draft-choice-${index}-delta`, text: primaryDelta}),
       cappedTags.length ? el('span', {class: 'ff-choice-subtags ff-choice-hints'}, cappedTags) : null,
       renderShotPreview(info.id, lang),
+      info.kind === 'learn' ? el('span', {class: 'ff-compact-layer', text: attack.hitsAir ? tr('hitsAir') : tr('groundOnly')}) : null,
       route?.next.includes(info.id)
         ? el('span', {class: 'ff-route-match', text: lang === 'zh' ? '追踪路线所需' : 'Tracked build pick'})
         : null,
@@ -75376,12 +75383,30 @@ function renderDraft(state, lang, tr) {
         }, [navIcon(doc, 'info', 13)])
       : null;
 
-    list.append(el('li', {
+    // The disclosure spans the whole drawer so long skill descriptions stay
+    // readable without widening one card or pushing the other cards away.
+    const detailPanel = el('section', {
+      id: `draft-desc-${index}`, class: 'ff-draft-detail', hidden: true,
+      'aria-label': cardName,
+    }, [
+      el('strong', {text: cardName}),
+      el('p', {'data-testid': `draft-choice-${index}-effect`, text: cardDesc}),
+      el('div', {class: 'ff-detail-tags'}, [
+        warn ? el('span', {text: warn}) : null,
+        counter ? el('span', {text: counter.text}) : null,
+        synergy ? el('span', {text: synergy.text}) : null,
+        info.kind === 'learn' ? el('span', {text: attack.hitsAir ? tr('hitsAir') : tr('groundOnly')}) : null,
+        renderShotPreview(info.id, lang),
+      ]),
+    ]);
+    detailPanels.push(detailPanel);
+    const item = el('li', {
       class: 'ff-draft-item',
       'data-testid': `draft-card-${index}`,
-    }, [cardBtn, infoBtn, el('p', {
-      id: `draft-desc-${index}`, class: 'ff-choice-desc', 'data-testid': `draft-choice-${index}-effect`, text: cardDesc,
-    })]));
+    }, [cardBtn, infoBtn]);
+    item.detailPanel = detailPanel;
+    item.detailButton = infoBtn;
+    list.append(item);
   });
 
   // Compact Footer: Reroll Pill ONLY (removed redundant "点击任意卡片立即生效" footer text)
@@ -75395,7 +75420,9 @@ function renderDraft(state, lang, tr) {
     el('span', {text: `${tr('reroll')} (${rerollsLeft})`}),
   ]);
 
-  drawer.append(list, el('div', {class: 'ff-draft-footer'}, [rerollBtn]), renderBuildTracker(state, lang, route, paths));
+  drawer.append(list, ...detailPanels, el('div', {class: 'ff-draft-footer'}, [
+    rerollBtn, renderBuildTracker(state, lang, route, paths),
+  ]));
   return drawer;
 }
 
@@ -75821,6 +75848,8 @@ function bind(container) {
     const api = container.__ffApi;
     if (api?.act?.('trackBuildCard', {id: select.value || null})?.ok) {
       renderBuildPanel(container, api.getState(), api);
+      const disclosure = container.querySelector?.('.ff-track-disclosure');
+      if (disclosure) disclosure.open = true;
       container.querySelector?.('[data-intent="trackBuild"]')?.focus?.({preventScroll: true});
     }
   });
@@ -75832,8 +75861,14 @@ function bind(container) {
       event.stopPropagation?.();
       const item = control.parentNode || control.closest?.('.ff-draft-item');
       if (item) {
-        const opened = toggleClass(item, 'is-desc-open');
-        control.setAttribute('aria-expanded', opened ? 'true' : 'false');
+        const open = control.getAttribute('aria-expanded') !== 'true';
+        for (const sibling of item.parentNode?.children || []) {
+          if (!sibling.detailPanel) continue;
+          const expanded = sibling === item && open;
+          toggleClass(sibling, 'is-desc-open', expanded);
+          sibling.detailButton?.setAttribute('aria-expanded', String(expanded));
+          sibling.detailPanel.hidden = !expanded;
+        }
       }
       return;
     }

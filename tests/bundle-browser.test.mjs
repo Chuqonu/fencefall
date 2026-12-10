@@ -32,10 +32,24 @@ async function playFirstUpgrade() {
     const button = document.querySelector('[data-testid="draft-choice-0"]');
     return button?.getBoundingClientRect().height > 0 && button;
   }, 'first upgrade');
+  const drawer = choice.closest('.ff-draft-drawer');
+  const cards = Array.from(drawer.querySelectorAll('.ff-draft-item'), el => {
+    const {left, right, top, bottom} = el.getBoundingClientRect();
+    return {left, right, top, bottom};
+  });
+  const drawerHeight = drawer.getBoundingClientRect().height;
+  const info = drawer.querySelector('.ff-choice-info-btn');
+  const hitbox = info.getBoundingClientRect();
+  if (hitbox.width < 44 || hitbox.height < 44) throw new Error('Details touch target is too small');
+  info.click();
+  if (api.getState().phase !== 'draft' || info.getAttribute('aria-expanded') !== 'true') {
+    throw new Error('Opening details must preserve the pending choice');
+  }
+  info.click();
   const time = api.getState().time;
   choice.click();
   await until(() => api.getState().time > time, 'combat to resume');
-  return window.getRenderStats();
+  return {stats: window.getRenderStats(), drawerHeight, cards, viewport: window.innerWidth};
 }
 
 test('release bundle keeps WebGL 2 through the first battle upgrade', {timeout: 150000}, async t => {
@@ -85,6 +99,11 @@ test('release bundle keeps WebGL 2 through the first battle upgrade', {timeout: 
     assert.ok(page, 'built game opens in Chrome');
     socket = new WebSocket(page.webSocketDebuggerUrl);
     await once(socket, 'open');
+    const dimensions = once(socket, 'message', {signal: AbortSignal.timeout(10000)});
+    socket.send(JSON.stringify({id: 0, method: 'Emulation.setDeviceMetricsOverride', params: {
+      width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+    }}));
+    assert.equal(JSON.parse((await dimensions)[0].data).error, undefined);
     const received = once(socket, 'message', {signal: AbortSignal.timeout(115000)});
     socket.send(JSON.stringify({id: 1, method: 'Runtime.evaluate', params: {
       expression: '(' + playFirstUpgrade.toString() + ')()', awaitPromise: true, returnByValue: true,
@@ -93,7 +112,15 @@ test('release bundle keeps WebGL 2 through the first battle upgrade', {timeout: 
     const reply = JSON.parse(message.data);
     assert.equal(reply.error, undefined);
     assert.equal(reply.result.exceptionDetails?.exception?.description, undefined);
-    const stats = reply.result.result.value;
+    const {stats, drawerHeight, cards, viewport} = reply.result.result.value;
+    assert.equal(viewport, 390);
+    assert.equal(cards.length, 3);
+    for (const [idx, card] of cards.entries()) {
+      assert.ok(Math.abs(card.top - cards[0].top) < 2, 'all three choices share one row');
+      assert.ok(card.bottom > card.top && card.right > card.left);
+      if (idx > 0) assert.ok(card.left >= cards[idx - 1].right - 1, 'cards do not overlap');
+    }
+    assert.ok(drawerHeight <= 290, 'compact drawer leaves the upper battlefield visible');
     assert.equal(stats.backend, 'webgl2');
     assert.ok(stats.drawCalls > 0 && stats.cameraReady, 'a real battle frame was drawn');
   } finally {

@@ -6860,26 +6860,89 @@ html.is-ios-standalone .hud.battle-top {
 .sk-slot.is-first-cast { outline: 2px solid var(--gold-hi); }
 .sk-slot.is-first-cast .sk-slot-sub { color: var(--gold-hi); font-weight: 800; }
 
-@media (max-width: 460px) {
-  .ff-draft-drawer { max-height: min(89dvh, 720px); }
-  .ff-draft-list { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-  .ff-draft-item { grid-template-columns: minmax(0, 1fr) 44px; grid-template-rows: auto auto; align-items: stretch; gap: 3px; }
-  .ff-draft-item > .ff-choice { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 2px 6px; padding: 5px 7px; text-align: start; }
-  .ff-draft-item > .ff-choice:hover { transform: none; }
-  .ff-draft-item .ff-choice-ribbon { grid-column: 1/-1; padding: 1px 4px; font-size: 11px; }
-  .ff-draft-item .ff-choice-icon-stage { align-self: center; min-height: 32px; height: auto; padding: 0; }
-  .ff-draft-item .ff-choice-icon, .ff-draft-item .ff-choice-icon svg { width: 34px; height: 34px; }
-  .ff-draft-item .ff-choice-body { display: grid; align-items: start; gap: 3px; padding: 0; }
-  .ff-draft-item .ff-choice-name { font-size: 15px; line-height: 1.2; }
-  .ff-draft-item .ff-choice-delta { font-size: 14px; line-height: 1.25; }
-  .ff-draft-item .ff-choice-hints { flex-direction: row; flex-wrap: wrap; justify-content: flex-start; }
-  .ff-draft-item .ff-choice-hints > * { width: auto; font-size: 12px; text-align: start; }
-  .ff-draft-item > .ff-choice-info-btn { align-self: center; width: 44px; }
-  .ff-draft-item > .ff-choice-desc { grid-column: 1/-1; }
-  .ff-draft-item .ff-choice::before, .ff-draft-item .ff-choice-pick { display: none; }
-  .ff-draft-item .ff-pattern-preview { justify-content: flex-start; }
+/* One footer row leaves the battlefield visible until a detail is requested. */
+.ff-draft-detail {
+  padding: 8px 10px; color: var(--ivory); background: #111b29;
+  border: 1px solid #47647a; border-radius: 5px; line-height: 1.4; font-size: .86rem;
 }
+.ff-draft-detail[hidden] { display: none; }
+.ff-draft-detail p { margin: 3px 0; }
+.ff-compact-layer, .ff-pattern-short { display: none; }
+.ff-detail-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 9px; color: #c5ddeb; }
+.ff-draft-footer {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 5px;
+}
+.ff-draft-footer .ff-reroll-btn { width: 100%; min-width: 0; }
+.ff-track-disclosure { min-width: 0; }
+.ff-track-disclosure > summary {
+  min-height: 44px; padding: 11px 6px; border: 1px solid #537288; border-radius: 6px;
+  color: #d7eef6; background: #101a30; text-align: center; cursor: pointer;
+  font-weight: 700; font-size: .82rem; line-height: 20px; overflow-wrap: anywhere;
+}
+.ff-track-disclosure > summary:focus-visible { outline: 2px solid var(--gold-hi); outline-offset: -3px; }
+.ff-track-disclosure .ff-build-tracker { padding: 6px 1px 2px; }
+.ff-track-disclosure label { flex-direction: column; }
+.ff-track-disclosure select { width: 100%; max-width: 100%; }
 
+@media (max-width: 460px) {
+  .overlay-root.is-draft-drawer {
+    background: linear-gradient(180deg, rgba(2,5,14,.08), rgba(2,5,14,.18) 72%, rgba(2,5,14,.36));
+  }
+  .ff-draft-drawer { max-height: 80dvh; padding: 6px; gap: 4px; }
+  .ff-draft-head { flex-direction: row-reverse; justify-content: space-between; text-align: start; }
+  .ff-draft-title { font-size: 15px; }
+  .ff-draft-head-row { gap: 2px; }
+  .ff-draft-eyebrow { font-size: 10px; letter-spacing: 0; padding: 1px 4px; }
+  .ff-draft-slots { padding: 1px 3px; }
+  .ff-draft-slot-chip { height: 17px; }
+  .ff-draft-list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .ff-draft-item { grid-template-rows: minmax(0, 1fr); gap: 0; }
+  .ff-draft-item > .ff-choice { gap: 2px; padding: 0 0 3px; }
+  .ff-draft-item > .ff-choice:hover { transform: none; }
+  .ff-draft-item .ff-choice-ribbon { padding: 2px 3px; gap: 1px; height: 18px; font-size: 10px; letter-spacing: 0; }
+  .ff-draft-item .ff-choice-icon-stage {
+    flex: 0 0 44px; display: grid; place-items: center; padding: 2px 37px 2px 4px; overflow: hidden;
+  }
+  .ff-draft-item .ff-choice-icon { width: 36px; height: 36px; }
+  /* Individual icon SVGs ship with inline pixel dimensions and minimum sizes. */
+  .ff-draft-item .ff-choice-icon > .catalog-icon {
+    width: 100% !important; height: 100% !important;
+    min-width: 0 !important; min-height: 0 !important; flex: none !important;
+  }
+  .ff-draft-item .ff-choice-body { gap: 2px; padding: 0 3px; }
+  .ff-draft-item .ff-choice-name { font-size: 13px; line-height: 15px; }
+  .ff-draft-item .ff-choice-delta { font-size: 12px; line-height: 14px; padding: 2px; }
+  .ff-draft-item .ff-pattern-preview {
+    display: flex; align-items: center; justify-content: center; gap: 2px; font-size: 11px; line-height: 14px;
+  }
+  .ff-draft-item .ff-pattern { width: 25px; height: 15px; }
+  .ff-draft-item .ff-pattern-full { display: none; }
+  .ff-draft-item .ff-pattern-short, .ff-draft-item .ff-compact-layer { display: inline; }
+  .ff-draft-item .ff-compact-layer { font-size: 11px; line-height: 14px; color: #c2dce9; }
+  .ff-draft-item .ff-choice-hints,
+  .ff-draft-item .ff-choice-pick, .ff-draft-item .ff-choice::before { display: none; }
+  .ff-draft-item .ff-route-match { font-size: 10px; line-height: 12px; }
+  .ff-draft-item > .ff-choice-info-btn {
+    position: absolute; top: 19px; right: 1px; width: 44px; height: 44px;
+    display: grid; place-items: center; padding: 0; border: 0 !important; border-radius: 0;
+    box-shadow: none !important; background: transparent !important; color: #d8f1ff;
+  }
+  .ff-draft-item > .ff-choice-info-btn > svg {
+    box-sizing: content-box; width: 13px; height: 13px; padding: 3px; border-radius: 50%;
+    background: #142333; border: 1px solid #527185;
+  }
+  .ff-draft-item > .ff-choice-info-btn[aria-expanded="true"] > svg {
+    border-color: var(--gold-hi); color: var(--gold-hi);
+  }
+  .ff-draft-footer, .ff-draft-footer .ff-reroll-btn { padding-top: 0; }
+  .ff-draft-footer > *, .ff-track-disclosure > summary { min-width: 0; }
+}
+@media (max-width: 359px) {
+  .ff-draft-drawer { gap: 3px; padding: 5px; }
+  .ff-draft-list { gap: 3px; }
+  .ff-draft-item .ff-choice-icon { width: 31px; height: 31px; }
+  .ff-draft-item .ff-pattern-preview { gap: 1px; }
+}
 /* Campaign briefing and settlement */
 .ff-lobby-hero .ff-hero-sightline { min-height: 0; gap: .35rem; }
 .ff-lobby-hero .ff-stage-stencil-num { font-size: .85rem; line-height: 1.3; }
