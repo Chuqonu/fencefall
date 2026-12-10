@@ -297,7 +297,7 @@ function chooseBestDraft(state, policy) {
 }
 
 function simulateJob(job) {
-  const profile = buildProfile(job.profileSpec ?? PROFILES[job.profileKey]);
+  const profile = buildProfile(PROFILES[job.profileKey]);
   const meta = computeMetaStats(profile);
   const spec = getStageSpec(job.stage);
   const state = createRun({
@@ -314,9 +314,6 @@ function simulateJob(job) {
   let saveChecked = false;
   let stalledTicks = 0;
   let idleTicks = 0;
-  let bossSpawnAt = null;
-  let bossKilledAt = null;
-  let bossReachedWall = false;
 
   while (state.phase === 'playing' || state.phase === 'draft') {
     if (state.time > maxSimSeconds) {
@@ -358,16 +355,7 @@ function simulateJob(job) {
       idleTicks = 0;
     }
 
-    for (let i = prevEventLen; i < state.events.length; i += 1) {
-      const ev = state.events[i];
-      if (ev.type === 'boss_spawn') bossSpawnAt = state.time;
-      if (ev.type === 'enemy_kill' && ev.isBoss) bossKilledAt = state.time;
-      if (ev.type === 'elite_reward') roulettes += 1;
-    }
-    if (bossSpawnAt !== null && !bossReachedWall) {
-      bossReachedWall = state.enemies.some((enemy) => enemy.isBoss && enemy.attacking);
-    }
-    takeEvents(state);
+    if (state.events.length > 256) takeEvents(state);
 
     if (job.checkSave && !saveChecked && state.tick === 3600) {
       const mem = new Map();
@@ -397,11 +385,6 @@ function simulateJob(job) {
     result: state.phase,
     wave: state.wave.current,
     totalWaves: state.wave.total,
-    targetPowerRatio: job.powerRatio ?? null,
-    actualPowerRatio: Number((meta.combatPower / spec.recPower).toFixed(3)),
-    bossSpawned: bossSpawnAt !== null,
-    bossReachedWall: bossSpawnAt === null ? null : bossReachedWall,
-    bossKillSeconds: bossSpawnAt !== null && bossKilledAt !== null ? Number((bossKilledAt - bossSpawnAt).toFixed(2)) : null,
     time: Math.round(state.time * 10) / 10,
     hpPct: Math.round((state.fence.hp / Math.max(1, state.fence.maxHp)) * 100),
     level: state.level,
@@ -527,7 +510,7 @@ function buildMatrix(seeds, quick) {
         avoidSkills: ['dry_ice', 'ice_storm', 'cyclone', 'air_blade', 'electro_pierce', 'arc_electron', 'high_energy_ray', 'guided_laser', 'thermobaric', 'fuel_bomb'],
         gunElem: null,
       },
-      expect: { counterScenario: 'era2_s35_harvester' },
+      expect: { maxWinRate: 0.0 },
     },
     {
       id: 'wrong_s40_elem_only', group: 'counterplay', stage: 40, profileKey: 'era2_s40', seeds: s3,
@@ -537,7 +520,7 @@ function buildMatrix(seeds, quick) {
         gunElem: ['ice', 'fire', 'electric'],
         preferGun: false,
       },
-      expect: { counterScenario: 'era2_s40_elem_breaker' },
+      expect: { maxWinRate: 0.0 },
     },
     {
       id: 'wrong_s45_fire_ice_only', group: 'counterplay', stage: 45, profileKey: 'era2_s45', seeds: s3,
@@ -547,7 +530,7 @@ function buildMatrix(seeds, quick) {
         gunElem: ['fire', 'ice'],
         preferGun: false,
       },
-      expect: { counterScenario: 'era2_s45_flame_overlord' },
+      expect: { maxWinRate: 0.0 },
     },
     {
       id: 'wrong_s50_elec_energy_only', group: 'counterplay', stage: 50, profileKey: 'era2_s50', seeds: s3,
@@ -557,7 +540,7 @@ function buildMatrix(seeds, quick) {
         gunElem: 'electric',
         preferGun: false,
       },
-      expect: { counterScenario: 'era2_s50_storm_vanguard' },
+      expect: { maxWinRate: 0.0 },
     },
     {
       id: 'undergeared_era1_on_s50', group: 'counterplay', stage: 50, profileKey: 'era1_s20', seeds: s3,
@@ -573,32 +556,6 @@ function buildMatrix(seeds, quick) {
   return scenarios;
 }
 
-// Pair both strategies with an identical, reproducible profile for each power band.
-// Estimate attainable profiles using integer levels and actual gear, never a post-hoc stat multiplier.
-function readinessScenarios(matrix, seeds) {
-  const cases = [];
-  const fixtures = [];
-  for (let level = 1; level <= 60; level += 1) {
-    const spec = { cmdLv: Math.max(10, level), slotLv: level, bastionLv: level,
-      skillLv: Math.min(14, Math.max(1, level)), gunLv: 14, gearTier: 1, rarity: 'rare' };
-    fixtures.push({ spec, power: computeMetaStats(buildProfile(spec)).combatPower });
-  }
-  for (const stage of [35, 40, 45, 50]) {
-    const recommended = getStageSpec(stage).recPower;
-    for (const powerRatio of [0.8, 1, 1.2]) {
-      const target = recommended * powerRatio;
-      const nearest = fixtures.reduce((a, b) => Math.abs(a.power - target) < Math.abs(b.power - target) ? a : b);
-      for (const strategy of ['recommended', 'resisted']) {
-        const template = matrix.find((entry) => entry.stage === stage &&
-          (strategy === 'recommended' ? entry.group === 'era_clear' : entry.id.startsWith('wrong_')));
-        cases.push({ id: `stage_${stage}_${powerRatio}_${strategy}`, group: strategy, stage,
-          profileSpec: nearest.spec, powerRatio, policy: template.policy, seeds });
-      }
-    }
-  }
-  return cases;
-}
-
 if (!isMainThread) {
   for (const job of workerData) {
     parentPort.postMessage(simulateJob(job));
@@ -611,7 +568,7 @@ if (!isMainThread) {
     args[key] = inline ?? (argv[i + 1] && !argv[i + 1].startsWith('-') ? argv[++i] : true);
   }
   if ('help' in args || 'h' in args) {
-    console.log('Usage: node scripts/balance.mjs [--seeds=11,42,73,104,135] [--seed-count=5] [--quick] [--readiness] [--output=balance]');
+    console.log('Usage: node scripts/balance.mjs [--seeds=11,42,73,104,135] [--seed-count=5] [--quick] [--output=balance]');
     process.exit(0);
   }
 
@@ -627,9 +584,7 @@ if (!isMainThread) {
     throw new Error('Provide distinct integer seeds.');
   }
 
-  const matrix = buildMatrix(seeds, quick);
-  const readiness = Boolean(args.readiness);
-  const scenarios = readiness ? readinessScenarios(matrix, quick ? seeds.slice(0, 1) : seeds) : matrix;
+  const scenarios = buildMatrix(seeds, quick);
   const jobs = [];
   for (const sc of scenarios) {
     sc.seeds.forEach((seed, idx) => {
@@ -638,8 +593,6 @@ if (!isMainThread) {
         group: sc.group,
         stage: sc.stage,
         profileKey: sc.profileKey,
-        profileSpec: sc.profileSpec,
-        powerRatio: sc.powerRatio,
         policy: sc.policy,
         seed,
         checkSave: Boolean(sc.checkSave && idx === 0),
@@ -663,27 +616,13 @@ if (!isMainThread) {
 
   rows.sort((a, b) => a.stage - b.stage || a.id.localeCompare(b.id) || a.seed - b.seed);
   mkdirSync('artifacts', { recursive: true });
-  const outPath = args.out || `artifacts/${args.output || (readiness ? 'readiness' : 'balance')}.json`;
-  writeFileSync(outPath, `${JSON.stringify({ milestones: readiness ? [35, 40, 45, 50] : MILESTONE_STAGES, elapsedMs: Date.now() - t0, rows }, null, 2)}\n`);
+  const outPath = args.out || `artifacts/${args.output || 'balance'}.json`;
+  writeFileSync(outPath, `${JSON.stringify({ milestones: MILESTONE_STAGES, elapsedMs: Date.now() - t0, rows }, null, 2)}\n`);
 
   const byId = new Map();
   for (const r of rows) {
     if (!byId.has(r.id)) byId.set(r.id, []);
     byId.get(r.id).push(r);
-  }
-
-  if (readiness) {
-    for (const [id, list] of byId) {
-      const kills = list.map((row) => row.bossKillSeconds).filter(Number.isFinite);
-      const bossTime = kills.length ? (kills.reduce((sum, n) => sum + n, 0) / kills.length).toFixed(1) + 's' : '—';
-      const spawned = list.filter((row) => row.bossSpawned).length;
-      const touched = list.filter((row) => row.bossReachedWall).length;
-      const averageWave = list.reduce((sum, row) => sum + row.wave, 0) / list.length;
-      const averageHp = list.reduce((sum, row) => sum + row.hpPct, 0) / list.length;
-      console.log(`${id}  power=${list[0].actualPowerRatio}×  wins=${list.filter((r) => r.result === 'victory').length}/${list.length}  wave=${averageWave.toFixed(1)}  bossReached=${spawned}/${list.length}  bossTTK=${bossTime} (n=${kills.length})  bossAtWall=${touched}/${spawned}  wall=${averageHp.toFixed(1)}%`);
-    }
-    console.log(outPath);
-    process.exit(0);
   }
 
   console.log(`\n=== Fencefall v6 200-Stage Balance Verifier (${jobs.length} runs in ${((Date.now() - t0) / 1000).toFixed(2)}s) ===`);
@@ -704,17 +643,6 @@ if (!isMainThread) {
     let ok = list.length > 0;
     if (sc.expect.minWinRate != null) ok &&= rate >= sc.expect.minWinRate;
     if (sc.expect.maxWinRate != null) ok &&= rate <= sc.expect.maxWinRate;
-    if (sc.expect.counterScenario) {
-      // A high-power build may beat a resisted boss. Compare time against its matching seed;
-      // a defeat counts as a slower clear only when the recommended strategy actually beat the boss.
-      const counters = byId.get(sc.expect.counterScenario) || [];
-      const slower = list.filter((r) => {
-        const matched = counters.find((c) => c.seed === r.seed);
-        return matched?.bossKillSeconds != null && (r.result === 'defeat' ||
-          (r.bossKillSeconds != null && r.bossKillSeconds > matched.bossKillSeconds));
-      }).length;
-      ok &&= slower > list.length / 2;
-    }
     const detail = `S${String(sc.stage).padEnd(3)} ${wins}/${list.length} wins | ATK ${String(sample.atk).padEnd(5)}(rec ${String(sample.recAtk).padEnd(5)}) | W${avgWave}/20 ${avgTime}s HP=${avgHp}% gun=${sample.gunShare}% boss=${sample.boss || '-'}`;
     checkGate(ok, sc.id, detail);
   }

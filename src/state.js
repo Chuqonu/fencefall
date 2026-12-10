@@ -122,9 +122,7 @@ export function createDefaultProfile(language = 'en', options = {}) {
     settings: {
       language: lang,
       sound: true,
-      reducedMotion: globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true,
-      followSystemMotion: true,
-      colorblind: false,
+      reducedMotion: false,
       difficulty: 'normal',
       expedition: 'stage_1',
       renderer: 'webgl2',
@@ -202,8 +200,6 @@ export function createRunState(options = {}) {
     stageId: canonicalStageId,
     stageNumber: stageNum,
     stageNum,
-    fireTrialStage: stageNum === 1 && !(prof.campaign?.highestCleared > 0)
-      && (metaStats.skillLevels?.cyclone || 1) < 14,
     biome: chapter?.biome || 'wasteland',
     expedition: canonicalStageId,
     metaStats,

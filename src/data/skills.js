@@ -1138,14 +1138,6 @@ export const DRAFT_CARDS = [
     descZh: '同时释放 2 道巨型龙卷风席卷全场！',
   }),
   makeCard({
-    id: 'trial_fire_tornado', skillId: 'cyclone', tier: 2, kind: 'combo',
-    requiresSkills: ['cyclone'], requiresAnySkills: ['thermobaric', 'fuel_bomb'],
-    effects: { fireVortex: true, radiusPct: 0.25, dmgPct: 0.35 },
-    en: 'Fire Tornado · Field Trial', zh: '火龙卷 · 战地试用',
-    descEn: 'This run only. Cyclones touching burning or fire-struck foes ignite (+25% radius, +35% damage).',
-    descZh: '仅本局。旋风接触燃烧或刚被火焰命中的敌人后点燃，范围 +25%，伤害 +35%。',
-  }),
-  makeCard({
     id: 'combo_fire_tornado', skillId: 'cyclone', tier: 3, kind: 'combo', maxRank: 1, minMetaLevel: 14,
     requiresSkills: ['cyclone'],
     requiresAnySkills: ['thermobaric', 'fuel_bomb'],
@@ -1628,14 +1620,9 @@ export function xpRequiredForRunLevel(lv) {
  * - Mutual exclusions (excludesCards)
  * - Meta-level prerequisite/exclusion bypasses (e.g. Gun Lv.14/18/26, Skill Lv.26/31)
  */
-export function isFireTrialStage(state) {
-  return state?.stageNumber === 1 && state.fireTrialStage === true;
-}
-
 export function isCardEligible(cardOrId, runState, metaSkillLevels = null) {
   const card = typeof cardOrId === 'string' ? DRAFT_CARD_MAP[cardOrId] : cardOrId;
   if (!card || !SKILLS[card.skillId]) return false;
-  if (card.id === 'trial_fire_tornado' && !isFireTrialStage(runState)) return false;
 
   const upgrades = runState?.upgrades && typeof runState.upgrades === 'object' ? runState.upgrades : {};
   const learned = Array.isArray(runState?.learnedSkills) ? runState.learnedSkills : [];
@@ -1659,7 +1646,7 @@ export function isCardEligible(cardOrId, runState, metaSkillLevels = null) {
         : unlocked instanceof Set
           ? unlocked.has(card.skillId)
           : Boolean(unlocked[card.skillId]);
-      if (!hasUnlock && !(card.skillId === 'cyclone' && isFireTrialStage(runState))) return false;
+      if (!hasUnlock) return false;
     }
     return true;
   }

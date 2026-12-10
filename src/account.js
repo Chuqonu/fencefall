@@ -309,8 +309,6 @@ export function vipResetProgress(profile, code) {
   fresh.settings.sound = sound;
   fresh.muted = !sound;
   fresh.settings.reducedMotion = reducedMotion;
-  fresh.settings.followSystemMotion = profile.settings?.followSystemMotion === true;
-  fresh.settings.colorblind = profile.settings?.colorblind === true;
   for (const key of Object.keys(profile)) delete profile[key];
   Object.assign(profile, fresh);
   applyAccountEntitlements(profile, code);

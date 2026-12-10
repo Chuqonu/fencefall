@@ -31,7 +31,6 @@
     "src/render/gl/vfx3d.js",
     "src/render/gl/world3d.js",
     "src/render/renderer.js",
-    "src/render/target-cues.js",
     "src/render/textures.js",
     "src/render/world.js",
     "src/shared.js",
@@ -49,8 +48,7 @@
     "src/ui/build-panel.js",
     "src/ui/icons.js",
     "src/ui/meta-panel.js",
-    "src/ui/shell.js",
-    "src/ui/tactical-report.js"
+    "src/ui/shell.js"
   ],
   "cssFiles": [
     "src/styles.css"
@@ -65,8 +63,8 @@
     "css": "dist/static/assets/app.css"
   },
   "bytes": {
-    "standalone": 3884738,
-    "script": 3634928,
-    "css": 249007
+    "standalone": 3838133,
+    "script": 3597229,
+    "css": 240068
   }
 }

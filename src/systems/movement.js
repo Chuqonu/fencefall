@@ -560,11 +560,6 @@ export function updateMovement(state, dt) {
 
     if (enemy.y < stopY - 0.5) {
       enemy.attacking = false;
-      if (enemy.throwWinding) {
-        enemy.throwWinding = false;
-        enemy.telegraphTimer = 0;
-        enemy.attackTimer = enemy.attackInterval || 1.7;
-      }
       enemy.y = Math.min(stopY, enemy.y + enemy.speed * speedMult * dt);
 
       // Gentle lateral drift during approach (not for burrowed or boss)

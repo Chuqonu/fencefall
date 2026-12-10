@@ -7,7 +7,7 @@ import {
   stageIdFor,
   stageNumber,
 } from './data/expeditions.js';
-import {SKILLS, getCard} from './data/skills.js';
+import {SKILLS} from './data/skills.js';
 import * as engine from './engine.js';
 import * as combat from './systems/combat.js';
 import * as hero from './systems/hero.js';
@@ -22,7 +22,6 @@ import * as build from './ui/build-panel.js';
 import * as meta from './ui/meta-panel.js';
 import {catalogIcon} from './ui/icons.js';
 import * as audioMod from './audio.js';
-import {setColorblindMode} from './render/gl/palette-cvd.js';
 import * as rendererMod from './render/renderer.js';
 import {createWebGL2BattleRenderer} from './render/gl/index.js';
 import * as account from './account.js';
@@ -272,9 +271,9 @@ export function createTerminalChoreography({
 }
 
 export const ACTIONS = Object.freeze([
-  'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion', 'colorblind', 'setRenderer',
+  'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion', 'setRenderer',
   'screen', 'selectStage', 'selectSlot', 'move', 'dragDrop', 'chooseDraft', 'rerollDraft',
-  'claimEliteRoulette', 'manualAim', 'lockGunTarget', 'setTargeting', 'triggerOverdrive', 'dismissHint',
+  'claimEliteRoulette', 'manualAim', 'setTargeting', 'triggerOverdrive', 'dismissHint',
   'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
   'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'resolveGemWash', 'openSupplyCrate',
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
@@ -351,8 +350,6 @@ function profileHash(p) {
     p.settings?.language || p.language || 'zh',
     p.settings?.sound ? 1 : 0,
     p.settings?.reducedMotion ? 1 : 0,
-    p.settings?.followSystemMotion ? 1 : 0,
-    p.settings?.colorblind ? 1 : 0,
     p.settings?.renderer === 'canvas2d' ? '2d' : 'gl',
     p.commander?.level ?? 1,
     p.commander?.exp ?? 0,
@@ -416,7 +413,6 @@ export function computeUiMark(view, state, prof, cloud) {
     state?.level ?? state?.draftLevel ?? 0,
     queuedPicks,
     state?.draft?.openingDrop ? 1 : 0,
-    state?.trackedBuildCard || '',
     state?.rerollsLeft ?? 0,
     state?.draftRerollsUsed ?? 0,
     state?.draft?.options?.map((o) => `${o?.id || o?.cardId || ''}:${o?.nextRank || ''}`).join(',') || '',
@@ -504,18 +500,7 @@ export async function createController(options = {}) {
   let screenChangeHandler = null;
   let terminalChoreoPending = false;
   const settledIds = new Set();
-  const saveErrors = {profile: '', run: ''};
   const ui = {screen: 'menu', selectedSlot: -1, hoverSlot: -1, hoverIntent: '', message: '', exportText: ''};
-
-  function syncAccessibility() {
-    const settings = profile.settings;
-    const systemMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-    if (settings.followSystemMotion && typeof systemMotion === 'boolean') settings.reducedMotion = systemMotion;
-    const root = globalThis.document?.documentElement;
-    if (root?.dataset) root.dataset.motion = settings.reducedMotion ? 'reduced' : 'full';
-    if (settings.reducedMotion && terminalChoreoPending) settleTerminal({immediate: true});
-    setColorblindMode(settings.colorblind);
-  }
 
   function rendererModeOf(prof = profile) {
     if (typeof engine.sanitizeRendererMode === 'function') {
@@ -640,7 +625,6 @@ export async function createController(options = {}) {
   if (profile && typeof profile === 'object') {
     if (!profile.settings || typeof profile.settings !== 'object') profile.settings = {};
     profile.settings.renderer = rendererModeOf(profile);
-    syncAccessibility();
   }
   storedRun = loadStoredRun();
   if (!storedRun) ui.message = storageCall('legacyRunNotice', []) || '';
@@ -676,40 +660,15 @@ export async function createController(options = {}) {
   }
 
   function saveProfile({markDirty = true, pushImmediate = false} = {}) {
-    const result = storageCall('saveProfile', [profile]);
-    saveErrors.profile = result.ok ? '' : result.reason;
+    try { storageCall('saveProfile', [profile]); } catch (error) { console.error('[fencefall] profile save failed', error); }
     if (markDirty) {
       cloudSync.saveLocalUpdatedAt(activeCode, Date.now(), injected);
       scheduleCloudPush(pushImmediate);
     }
-    return result;
   }
-
   function saveRun() {
-    if (!run) return {ok: true};
-    try {
-      const result = storageCall('saveRun', [exportRunSafe(run)]);
-      saveErrors.run = result.ok ? '' : result.reason;
-      return result;
-    } catch (error) {
-      console.error('[fencefall] run save failed', error);
-      saveErrors.run = 'invalid_run';
-      return {ok: false, reason: saveErrors.run};
-    }
-  }
-
-  function checkpoint() {
-    if (saveErrors.profile) saveProfile();
-    // Keep the previous playable checkpoint if its settlement payout hasn't saved.
-    if (run?.settlement && saveErrors.profile) return {ok: false, reason: saveErrors.profile};
-    const result = saveRun();
-    return saveErrors.profile ? {ok: false, reason: saveErrors.profile} : result;
-  }
-
-  function suspend() {
-    if (ui.screen === 'battle' && run) run.hiddenPaused = true;
-    if (run || saveErrors.profile) checkpoint();
-    flushCloudPush();
+    if (!run) return;
+    try { storageCall('saveRun', [exportRunSafe(run)]); } catch (error) { console.error('[fencefall] run save failed', error); }
   }
 
   function isTerminalPhase(phase) {
@@ -739,8 +698,8 @@ export async function createController(options = {}) {
       if (profile.settings && profile.campaign?.selectedStage >= 1) {
         profile.settings.expedition = stageIdFor(profile.campaign.selectedStage);
       }
-      const saved = saveProfile({markDirty: true, pushImmediate: true});
-      if (saved.ok) saveRun();
+      saveProfile({markDirty: true, pushImmediate: true});
+      saveRun();
       return settled;
     } catch (error) {
       console.error('[fencefall] settlement failed', error);
@@ -807,16 +766,6 @@ export async function createController(options = {}) {
   }
 
   function perform(action, payload) {
-    if (action === 'retrySave') return checkpoint();
-    if (action === 'trackBuildCard') {
-      if (!run || isTerminalPhase(run.phase)) return {ok: false, reason: 'no-run'};
-      const id = Object.hasOwn(payload, 'id') ? payload.id : payload.cardId;
-      if (id !== null && !getCard(id)) return {ok: false, reason: 'bad-choice'};
-      if (id === null) delete run.trackedBuildCard;
-      else run.trackedBuildCard = id;
-      saveRun();
-      return {ok: true};
-    }
     if (action === 'start') {
       cancelTerminalChoreo();
       const requested = payload.difficulty || profile.settings?.difficulty || 'normal';
@@ -841,15 +790,12 @@ export async function createController(options = {}) {
         return {ok: false, reason: 'stageLocked'};
       }
       const sNum = stageNumber(expedition) || 1;
-      const replayLoadout = payload.sameLoadout === true && run && isTerminalPhase(run.phase)
-        && seed === run.seed && expedition === run.expedition ? run.metaStats : undefined;
       const runCreator = engine.startRun || engine.createRun || createRunState;
       run = runCreator({
         seed,
         difficulty,
         profile,
         runId: typeof payload.runId === 'string' ? payload.runId : undefined,
-        ...(replayLoadout ? { metaStats: replayLoadout } : {}),
         expedition,
         stageId: expedition,
         stage: sNum,
@@ -883,7 +829,7 @@ export async function createController(options = {}) {
       const expedition = typeof run?.expedition === 'string'
         ? run.expedition
         : stageIdFor(run?.stageNum || profile.campaign?.selectedStage || 1);
-      return perform('start', {difficulty, seed: payload.seed, expedition, sameLoadout: payload.sameLoadout});
+      return perform('start', {difficulty, seed: payload.seed, expedition});
     }
 
     if (action === 'resume') {
@@ -931,6 +877,7 @@ export async function createController(options = {}) {
       }
       const res = settleTerminal({immediate: true});
       ui.screen = 'results';
+      saveRun();
       return res;
     }
 
@@ -995,23 +942,14 @@ export async function createController(options = {}) {
     }
 
     if (action === 'reducedMotion') {
-      const followSystem = payload.value === 'system';
-      const value = followSystem ? false : (typeof payload.value === 'boolean' ? payload.value : !profile.settings.reducedMotion);
-      profile.settings.followSystemMotion = followSystem;
+      const value = typeof payload.value === 'boolean' ? payload.value : profile.settings.reducedMotion !== true;
       profile.settings.reducedMotion = value;
-      syncAccessibility();
+      if (value) cancelTerminalChoreo();
       try {
-        audio?.playEvents?.([], {reducedMotion: profile.settings.reducedMotion});
+        audio?.playEvents?.([], {reducedMotion: value});
       } catch { /* ignore */ }
       saveProfile();
-      return {ok: true, reducedMotion: profile.settings.reducedMotion};
-    }
-
-    if (action === 'colorblind') {
-      profile.settings.colorblind = typeof payload.value === 'boolean' ? payload.value : !profile.settings.colorblind;
-      setColorblindMode(profile.settings.colorblind);
-      saveProfile();
-      return {ok: true, colorblind: profile.settings.colorblind};
+      return {ok: true, reducedMotion: value};
     }
 
     if (action === 'setRenderer') {
@@ -1032,9 +970,8 @@ export async function createController(options = {}) {
       if (payload.name === 'results' && !run) return {ok: false, reason: 'no-run'};
       if (payload.name !== 'battle') {
         cancelTerminalChoreo();
-        if (ui.screen === 'battle' && run) {
-          if (run.phase === 'playing') run.paused = true;
-          checkpoint();
+        if (ui.screen === 'battle' && run && run.phase === 'playing') {
+          run.paused = true;
         }
       }
       ui.screen = payload.name;
@@ -1048,14 +985,11 @@ export async function createController(options = {}) {
       return {ok: true};
     }
 
-    if (action === 'lockGunTarget') return combat.lockGunTarget(run, payload.targetId, payload.chooseThreat === true);
-
     if (action === 'manualAim') {
       if (!run) return {ok: false, reason: 'no-run'};
       const active = Boolean(payload.active);
       const x = Number.isFinite(Number(payload.x)) ? Number(payload.x) : 180;
       const y = Number.isFinite(Number(payload.y)) ? Number(payload.y) : 256;
-      if (active) run.gunLock = null;
       if (typeof engine.setManualAim === 'function') {
         engine.setManualAim(run, active, x, y);
       } else {
@@ -1180,9 +1114,9 @@ export async function createController(options = {}) {
     if (action === 'synthesizeRunes') return runMeta(runes.synthesizeRunes, payload);
     if (action === 'setRuneWishlist') return runMeta(runes.setRuneWishlist, payload.bucket || payload.category, payload.affixId ?? payload.runeId);
     if (action === 'migrateToRunes') {
-      const mRes = runes.migrateV4ToV5(profile, payload);
+      const mRes = runes.migrateV4ToV5(api.getProfile(), payload);
       if (mRes?.ok && mRes.profile) {
-        Object.assign(profile, { runes: mRes.profile.runes, migrationV5: mRes.profile.migrationV5 });
+        Object.assign(api.getProfile(), { runes: mRes.profile.runes, migrationV5: mRes.profile.migrationV5 });
         return runMeta(() => ({ ok: true, report: mRes.report }));
       }
       return mRes;
@@ -1222,7 +1156,6 @@ export async function createController(options = {}) {
   }
 
   function syncAudioAndLang() {
-    syncAccessibility();
     const lang = (profile.settings?.language || profile.language) === 'zh' ? 'zh' : 'en';
     if (globalThis.document?.documentElement) {
       globalThis.document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
@@ -1237,24 +1170,29 @@ export async function createController(options = {}) {
   }
 
   function applyRemoteProfile(remoteProfile, remoteUpdatedAt, remoteRev = undefined) {
-    const checked = storage.validateProfile(remoteProfile);
-    if (!checked.ok) return checked;
+    if (!remoteProfile || typeof remoteProfile !== 'object') return false;
     try {
-      const next = checked.value;
-      account.applyAccountEntitlements(next, activeCode);
-      const written = storageCall('saveProfile', [next]);
-      if (!written.ok) return written;
-      profile = next;
-      saveErrors.profile = '';
+      const savePayload = storage.exportSave(remoteProfile, null);
+      const store = currentStore();
+      const imported = store ? storage.importSave(savePayload, store) : storage.importSave(savePayload);
+      if (!imported?.ok || !imported.profile) return false;
+      profile = imported.profile;
+      account.applyAccountEntitlements(profile, activeCode);
+      saveProfile({markDirty: false});
       cloudSync.saveLocalSyncMeta(activeCode, {
         updatedAt: remoteUpdatedAt || Date.now(),
         rev: Number.isFinite(Number(remoteRev)) ? Number(remoteRev) : undefined,
       }, injected);
+      if (ui.screen !== 'battle') {
+        run = null;
+        storedRun = null;
+        settledIds.clear();
+      }
       syncAudioAndLang();
-      return {ok: true};
+      return true;
     } catch (error) {
       console.error('[fencefall] apply remote profile failed', error);
-      return {ok: false, reason: 'storage_unavailable'};
+      return false;
     }
   }
 
@@ -1319,13 +1257,7 @@ export async function createController(options = {}) {
         // Guard against switching accounts mid-flight
         if (syncCode === activeCode && res.direction === 'pulled' && res.remoteProfile) {
           if (ui.screen !== 'battle' || mode === 'pull') {
-            const applied = applyRemoteProfile(res.remoteProfile, res.updatedAt, res.rev);
-            if (!applied.ok) {
-              cloudState.status = 'error';
-              cloudState.error = applied.reason;
-              cloudState.rev += 1;
-              return applied;
-            }
+            applyRemoteProfile(res.remoteProfile, res.updatedAt, res.rev);
           }
         } else if (syncCode === activeCode && (res.updatedAt || Number.isFinite(Number(res.rev)))) {
           cloudSync.saveLocalSyncMeta(syncCode, {
@@ -1544,30 +1476,24 @@ export async function createController(options = {}) {
     const prevLang = (profile.settings?.language || profile.language) === 'en' ? 'en' : 'zh';
     const prevSound = profile.settings?.sound !== false;
     const prevMotion = profile.settings?.reducedMotion === true;
-    const prevFollowSystem = profile.settings?.followSystemMotion === true;
-    const prevColorblind = profile.settings?.colorblind === true;
     const prevRenderer = rendererModeOf(profile);
 
-    if (run || saveErrors.profile) {
-      const saved = checkpoint();
-      if (!saved.ok) return saved;
-    }
     if (parsed.kind === 'sync') {
-      const nextCode = parsed.code || null;
-      const candidate = storage.validateProfile(parsed.profile);
-      if (!candidate.ok) return candidate;
-      account.applyAccountEntitlements(candidate.value, nextCode);
-      const written = storage.saveProfile(candidate.value, account.scopedStorage(injected, nextCode));
-      if (!written.ok) return written;
-      activeCode = nextCode;
+      activeCode = parsed.code || null;
       account.saveActiveCode(activeCode, injected);
       if (activeCode) recentCodes = account.rememberCode(activeCode, injected);
-      profile = candidate.value;
-      cloudSync.saveLocalUpdatedAt(activeCode, Date.now(), injected);
-      scheduleCloudPush(true);
+
+      const candidate = parsed.profile;
+      const savePayload = storage.exportSave(candidate, null);
+      const store = currentStore();
+      const imported = store ? storage.importSave(savePayload, store) : storage.importSave(savePayload);
+      if (!imported?.ok) return {ok: false, reason: imported?.reason || 'invalidSave'};
+      profile = imported.profile;
+      account.applyAccountEntitlements(profile, activeCode);
+      saveProfile({markDirty: true, pushImmediate: true});
       cancelTerminalChoreo();
       run = null;
-      storedRun = loadStoredRun();
+      storedRun = null;
       settledIds.clear();
       ui.screen = 'menu';
       ui.selectedSlot = -1;
@@ -1589,8 +1515,6 @@ export async function createController(options = {}) {
       profile.settings.sound = prevSound;
       profile.muted = !prevSound;
       profile.settings.reducedMotion = prevMotion;
-      profile.settings.followSystemMotion = prevFollowSystem;
-      profile.settings.colorblind = prevColorblind;
       profile.settings.renderer = prevRenderer;
     }
     account.applyAccountEntitlements(profile, activeCode);
@@ -1611,10 +1535,6 @@ export async function createController(options = {}) {
   }
 
   function logoutToGuest() {
-    if (run || saveErrors.profile) {
-      const saved = checkpoint();
-      if (!saved.ok) return saved;
-    }
     const prevLang = (profile.settings?.language || profile.language) === 'en' ? 'en' : 'zh';
     activeCode = null;
     account.saveActiveCode(null, injected);
@@ -1833,7 +1753,6 @@ export async function createController(options = {}) {
   return {
     getState: () => run || storedRun,
     getProfile: () => profile,
-    syncAccessibility,
     getAccount: () => ({
       code: activeCode,
       vip: isVipActive(),
@@ -1843,8 +1762,6 @@ export async function createController(options = {}) {
     getCloudSync: cloudSnapshot,
     syncCloud,
     flushCloudPush,
-    suspend,
-    checkpoint,
     connectCloud: connectCloudSync,
     connectCloudWorker,
     disconnectCloud: disconnectCloudSync,
@@ -1856,7 +1773,6 @@ export async function createController(options = {}) {
       hoverSlot: ui.hoverSlot,
       hoverIntent: ui.hoverIntent || '',
       message: ui.message,
-      saveError: saveErrors.profile || saveErrors.run,
       exportText: ui.exportText,
     }),
     setAudio(instance) {
@@ -1972,7 +1888,6 @@ async function mount() {
   const root = document.getElementById('app');
   if (!root) return;
   const api = await createController();
-  globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.addEventListener?.('change', api.syncAccessibility);
 
   // Support 1-tap bookmark/cross-device links:
   //   ?code=CHUQONU
@@ -2665,13 +2580,17 @@ async function mount() {
   document.addEventListener('pointerdown', () => api.unlockAudio(), {passive: true});
   document.addEventListener('keydown', () => api.unlockAudio(), {passive: true});
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) api.suspend();
+    const state = api.getState();
+    if (document.hidden) {
+      if (state) state.hiddenPaused = true;
+      api.flushCloudPush?.();
+    }
     last = performance.now();
     api.syncMusic?.();
     maybePullOnForeground();
     refresh({now: last});
   });
-  window.addEventListener('pagehide', api.suspend);
+  window.addEventListener('pagehide', () => api.flushCloudPush?.());
   window.addEventListener('focus', maybePullOnForeground);
 
   const handleViewportResize = () => {
@@ -2698,12 +2617,10 @@ async function mount() {
     if (state && view.screen === 'battle') {
       if (document.hidden) state.hiddenPaused = true;
       const prevPhase = state.phase;
-      const prevWave = state.wave?.current;
       try {
         if (typeof engine.advanceRun === 'function') engine.advanceRun(state, dt);
         else engine.advance?.(state, dt);
       } catch (error) { console.error(error); }
-      if (state.wave?.current !== prevWave && state.phase === 'playing') api.checkpoint();
       const events = takeEventsSafe(state);
       let hasTerminalEvent = false;
       if (events.length) {

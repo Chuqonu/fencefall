@@ -23,7 +23,7 @@ import {
   random,
   uid,
 } from '../shared.js';
-import { ENEMIES, canHitLayer, resolveElementResist } from '../data/enemies.js';
+import { ENEMIES, resolveElementResist } from '../data/enemies.js';
 import { getStageSpec } from '../data/expeditions.js';
 import { getSkillMetaMultiplier } from '../data/skills.js';
 import { ensureGunState, ensureMetaStats, getGunStats, syncGunState } from './hero.js';
@@ -102,7 +102,7 @@ export function isTargetableEnemy(enemy, hitsAir = true) {
   if (!isLivingEnemy(enemy)) return false;
   if (enemy.burrowed) return false;
   if (enemy.y < -12 || enemy.y > ARENA.fenceY + 28) return false;
-  if (!canHitLayer(enemy, hitsAir)) return false;
+  if (!hitsAir && enemy.layer === 'air') return false;
   return true;
 }
 
@@ -401,7 +401,7 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
   const allowProcs = options.allowProcs !== undefined ? Boolean(options.allowProcs) : !isDot;
 
   // 1. Air vs Ground immunity
-  if (!canHitLayer(enemy, hitsAir)) {
+  if (enemy.layer === 'air' && !hitsAir) {
     if (!options.silentImmune) {
       emit(state, 'popup', { x: enemy.x, y: enemy.y - enemy.radius, tag: 'immune' });
     }
@@ -610,11 +610,6 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
   }
 
   recordSkillDamage(state, skillId, applied);
-  if (state.stats) {
-    const element = trueDamage || triggeredInstakill ? 'true' : damageType;
-    const byElement = state.stats.damageByElement || (state.stats.damageByElement = {});
-    byElement[element] = (byElement[element] || 0) + applied;
-  }
 
   const hitX = enemy.x;
   const hitY = enemy.y;
@@ -630,11 +625,6 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
     isPercentHp: isPercentHp || triggeredInstakill,
     skillId,
   };
-  if (!isDot && (hitPayload.isResist || hitPayload.isWeak) && options.aimedShot
-      && state.time >= (state.nextArmorCueAt || 0)) {
-    emit(state, 'popup', { x: hitX, y: hitY, tag: hitPayload.isResist ? 'armor_resist' : 'vulnerable_hit' });
-    state.nextArmorCueAt = state.time + 1.8;
-  }
   if (applyDistanceCurve) {
     if (distanceMult >= 1.15) hitPayload.pointBlank = true;
     else if (distanceMult <= 0.68) hitPayload.farFalloff = true;
@@ -1000,15 +990,7 @@ export function applyWallDamage(state, rawDamage, attacker = null, opts = {}) {
   const appliedFlatDr = Math.min(flatDr, afterPct * 0.65);
   const finalDmg = Math.max(1, Math.round(afterPct - appliedFlatDr));
 
-  const lostHp = Math.min(state.fence.hp, finalDmg);
-  const sourceKind = attacker?.kind || opts.sourceKind;
-  const wave = Math.max(1, Math.floor(state.wave?.current || 1));
-  state.fence.hp -= lostHp;
-  if (state.stats && Object.hasOwn(ENEMIES, sourceKind)) {
-    const byWave = state.stats.wallDamageByWave ||= {};
-    const row = byWave[wave] ||= {};
-    row[sourceKind] = (row[sourceKind] || 0) + lostHp;
-  }
+  state.fence.hp = Math.max(0, state.fence.hp - finalDmg);
   state.fence.flashTimer = 0.22;
   state.fence.waveHitTaken = true;
   if (state.stats) {
@@ -1018,9 +1000,7 @@ export function applyWallDamage(state, rawDamage, attacker = null, opts = {}) {
   emit(state, 'wall_hit', {
     x: hitX,
     y: ARENA.fenceY,
-    amount: lostHp,
-    wave,
-    sourceKind,
+    amount: finalDmg,
     ratio: wallRatio(),
     blockedByImmunity: false,
     blockedByShield: false,
@@ -1062,7 +1042,6 @@ function fireGunVolleyRow(state, gunStats, angle) {
     addProjectile(state, {
       kind: 'gun_bullet',
       owner: 'player',
-      aimedShot: Boolean(state.manualAim?.active || state.gunLock),
       skillId: 'gun',
       x: bx,
       y: by,
@@ -1109,25 +1088,6 @@ function fireGunVolleyRow(state, gunStats, angle) {
   });
 }
 
-// A tap commits the gun to a visible enemy for three seconds. Free aim always takes precedence.
-export function lockGunTarget(state, targetId, chooseThreat = false) {
-  if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused) return { ok: false };
-  const enemies = state.enemies || [];
-  const canLock = enemy => isTargetableEnemy(enemy) && enemy.y >= 0;
-  const target = chooseThreat
-    ? enemies.filter(canLock).reduce((best, enemy) => {
-        const score = (enemy.throwWinding ? 2000 : enemy.priority ? 1000 : 0) + enemy.y;
-        return !best || score > best.score ? { enemy, score } : best;
-      }, null)?.enemy
-    : enemies.find(enemy => enemy.id === targetId && canLock(enemy));
-  if (!target) {
-    state.gunLock = null;
-    return { ok: false };
-  }
-  state.gunLock = { targetId: target.id, until: state.time + 3 };
-  return { ok: true, targetId: target.id };
-}
-
 function resolveHeroAimAngle(state) {
   if (state.manualAim?.active) {
     const tx = clamp(Number(state.manualAim.x) || ARENA.heroX, 8, ARENA.width - 8);
@@ -1136,11 +1096,6 @@ function resolveHeroAimAngle(state) {
       hasTarget: true,
       angle: Math.atan2(ty - ARENA.heroY, tx - ARENA.heroX),
     };
-  }
-  if (state.gunLock) {
-    const locked = state.time < state.gunLock.until && state.enemies.find(e => e.id === state.gunLock.targetId && isTargetableEnemy(e));
-    if (locked) return { hasTarget: true, angle: Math.atan2(locked.y - ARENA.heroY, locked.x - ARENA.heroX) };
-    state.gunLock = null;
   }
   const mode = state.hero?.targeting || 'foremost';
   // Target enemies as soon as they cross the top edge (y >= 0) for instant-hook Stage 1 pacing
@@ -1384,19 +1339,10 @@ function handleGunBulletHit(state, proj, enemy, hitX, hitY) {
     damageType: proj.damageType || 'physical',
     isBallistic: true,
     hitsAir: true,
-    aimedShot: proj.aimedShot,
     skillId: 'gun',
     critChanceAdd: proj.critChanceAdd || 0,
     critDmgAdd: proj.critDmgAdd || 0,
   });
-
-  if (dealt > 0 && proj.aimedShot && enemy.throwWinding && enemy.attacking) {
-    enemy.throwWinding = false;
-    enemy.telegraphTimer = 0;
-    enemy.attackTimer = enemy.attackInterval || 1.7;
-    enemy.attackCooldown = enemy.attackTimer;
-    emit(state, 'popup', { x: hitX, y: hitY, tag: 'throw_interrupted' });
-  }
 
   // Elemental Gun Bullet procs
   if (dealt > 0 && isLivingEnemy(enemy)) {
@@ -1527,7 +1473,7 @@ function updateProjectiles(state, dt) {
             break;
           }
         }
-        applyWallDamage(state, proj.damage || 10, attacker, { isRanged: true, hitX: proj.x, sourceKind: proj.attackerKind });
+        applyWallDamage(state, proj.damage || 10, attacker, { isRanged: true, hitX: proj.x });
       }
       continue;
     }
@@ -1677,12 +1623,7 @@ function updateEnemyAttacks(state, dt) {
       if (state.fence.burnTick >= 0.5) {
         state.fence.burnTick -= 0.5;
         const dmg = Math.max(1, Math.round((state.fence.burnDps || 4) * 0.5));
-        applyWallDamage(state, dmg, null, { ignoreImmunity: true, ignoreShield: true, sourceKind: state.fence.burnSourceKind });
-      }
-      if (state.fence.burnTimer === 0) {
-        state.fence.burnDps = 0;
-        state.fence.burnTick = 0;
-        state.fence.burnSourceKind = null;
+        applyWallDamage(state, dmg, null, { ignoreImmunity: true, ignoreShield: true });
       }
     }
   }
@@ -1695,17 +1636,6 @@ function updateEnemyAttacks(state, dt) {
     enemy.attackTimer = (enemy.attackTimer ?? 0.3) - dt;
     enemy.attackCooldown = Math.max(0, enemy.attackTimer);
     if (enemy.attackTimer > 0) {
-      if (enemy.kind === 'basketball' && !enemy.throwWinding && enemy.attackTimer <= 1) {
-        enemy.throwWinding = true;
-        if (!enemy.throwShown) enemy.attackTimer = 1.4;
-        enemy.throwShown = true;
-        enemy.telegraphDuration = enemy.attackTimer;
-        enemy.telegraphTimer = enemy.attackTimer;
-        emit(state, 'telegraph', {
-          kind: 'throw', x: enemy.x, y: enemy.y, targetX: enemy.x, targetY: ARENA.fenceY,
-          radius: enemy.radius + 6, duration: enemy.attackTimer, targetId: enemy.id,
-        });
-      }
       if (
         (enemy.kind === 'boss_abyssal' || enemy.kind === 'boss_chaos_maker')
         && enemy.attackTimer <= 0.65
@@ -1727,7 +1657,6 @@ function updateEnemyAttacks(state, dt) {
       continue;
     }
     enemy.barrageTelegraphSent = false;
-    enemy.throwWinding = false;
     const baseInterval = enemy.attackInterval || 1.2;
     const enragedCdMult = (enemy.isBoss && enemy.enraged && enemy.kind !== 'boss_corpse_ball') ? 0.8 : 1.0;
     enemy.attackTimer = baseInterval * enragedCdMult;
@@ -1749,7 +1678,6 @@ function updateEnemyAttacks(state, dt) {
           kind: enemy.isBoss ? 'boss_bolt' : 'enemy_shot',
           owner: 'enemy',
           attackerId: enemy.id,
-          attackerKind: enemy.kind,
           projectileKind: special.projectileKind || 'shot',
           x: enemy.x,
           y: startY,
@@ -1770,11 +1698,7 @@ function updateEnemyAttacks(state, dt) {
       }
       if (special.wallIgniteDpsMult > 0 && state.fence && state.fence.hp > 0) {
         state.fence.burnTimer = Math.max(state.fence.burnTimer || 0, special.wallIgniteDuration || 3.0);
-        const nextDps = enemy.damage * special.wallIgniteDpsMult;
-        if (nextDps >= (state.fence.burnDps || 0)) {
-          state.fence.burnDps = nextDps;
-          state.fence.burnSourceKind = enemy.kind;
-        }
+        state.fence.burnDps = Math.max(state.fence.burnDps || 0, enemy.damage * special.wallIgniteDpsMult);
       }
     }
   }

@@ -233,33 +233,3 @@ test('cloud sync handles bad token (401), force push/pull, and clean disconnect'
   assert.equal(api.getCloudSync().connected, false);
   assert.equal(api.getAccount().code, 'CHUQONU');
 });
-
-test('a newer cloud profile preserves a paused local battle across menu reloads', async () => {
-  const token = 'ghp_TestValidToken1234567890';
-  const server = createFakeGitHubGistServer({validToken: token});
-  const storage = memoryStorage();
-  const options = {storage, fetch: server.fetchImpl, cloudDebounceMs: 0};
-  const playing = await createController(options);
-  playing.act('loginCode', {code: 'LOCALRUN'});
-  await playing.act('cloudConnect', {token}).promise;
-  playing.act('start', {seed: 15, runId: 'keep-local-run'});
-  playing.act('pause');
-  await playing.syncCloud('auto');
-
-  const returning = await createController(options);
-  assert.equal(returning.getUI().screen, 'menu');
-  const record = [...server.gists.values()][0].files['fencefall-LOCALRUN.json'];
-  const remote = JSON.parse(record.content);
-  remote.updatedAt = Date.now() + 10000;
-  remote.profile.currencies.coins += 150;
-  record.content = JSON.stringify(remote);
-
-  const before = returning.getState();
-  assert.equal((await returning.syncCloud('auto')).direction, 'pulled');
-  assert.equal(returning.getProfile().currencies.coins, remote.profile.currencies.coins);
-  assert.equal(returning.getState(), before);
-  const reopened = await createController(options);
-  assert.equal(reopened.act('resume').ok, true);
-  assert.equal(reopened.getState().runId, 'keep-local-run');
-  assert.ok(reopened.getState().paused);
-});

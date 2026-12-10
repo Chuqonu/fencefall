@@ -14,9 +14,9 @@
  * 3. In-Place Gunner Inspector Bottom Sheet (updates mag/kills/targeting in-place without DOM teardown).
  */
 import {MAX_ACTIVE_SKILLS, TARGET_MODES} from '../shared.js';
-import {DRAFT_CARDS, SKILLS, getCard, getSkillMetaPerks, isCardEligible} from '../data/skills.js';
+import {DRAFT_CARDS, SKILLS, getCard} from '../data/skills.js';
 import {getStageSpec} from '../data/expeditions.js';
-import {ENEMIES, canHitLayer, resolveElementResist} from '../data/enemies.js';
+import {ENEMIES} from '../data/enemies.js';
 import {formatNum, localize, t as translate} from '../i18n.js';
 import { getGunStats } from '../systems/hero.js';
 import {catalogIcon, navIcon} from './icons.js';
@@ -45,22 +45,6 @@ const REACTION_PARTNERS = Object.freeze({
   ice: ['fire'],
   electric: ['fire'],
 });
-
-const SKILL_OUTCOMES = {
-  thermobaric: ['Blast clustered enemies back', '炸退成群敌人'],
-  dry_ice: ['Pierce enemies and scatter freezing shards', '冰锥穿透并散出冰冻碎片'],
-  electro_pierce: ['Paralyze a target with lightning', '落雷麻痹目标'],
-  armored_car: ['Crush a lane of ground enemies', '碾过一列地面敌人'],
-  high_energy_ray: ['Burn through a column of enemies', '光束贯穿一列敌人'],
-  fuel_bomb: ['Leave a pool of burning fuel', '在敌群脚下留下火海'],
-  guided_laser: ['Focus a beam on one priority target', '激光追击高威胁目标'],
-  cyclone: ['Draw enemies into a moving vortex', '用移动旋风聚怪'],
-  ice_storm: ['Freeze a cluster in place', '冰冻一片敌群'],
-  arc_electron: ['Chain lightning between targets', '闪电在多个目标间弹跳'],
-  air_blade: ['Push enemies back with piercing blades', '穿透风刃击退敌人'],
-  airstrike: ['Delay, then bomb and stun a cluster', '延时轰炸并眩晕敌群'],
-  drone: ['Mark enemies to take extra damage', '无人机冲击使目标易伤'],
-};
 
 const DELTA_LABELS = Object.freeze({
   zh: Object.freeze({
@@ -229,7 +213,7 @@ function extractPrimaryStatDelta(info, lang, tr) {
   const L = DELTA_LABELS[lang === 'zh' ? 'zh' : 'en'];
 
   if (info.kind === 'learn' || fx.learnSkill) {
-    return SKILL_OUTCOMES[info.skillId]?.[lang === 'zh' ? 1 : 0] || tr('deltaUnlockSkill');
+    return tr('deltaUnlockSkill');
   }
   if (fx.convertElement) {
     const elemLbl = tr(`elem.${fx.convertElement}`);
@@ -304,6 +288,17 @@ function extractPrimaryStatDelta(info, lang, tr) {
       : tr('tierBranch');
 }
 
+function toUnlockedSet(state) {
+  const raw = state?.metaStats?.unlockedSkills;
+  if (!raw) return null;
+  if (raw instanceof Set) return raw;
+  if (Array.isArray(raw)) return new Set(raw);
+  if (typeof raw === 'object') {
+    return new Set(Object.keys(raw).filter((k) => raw[k]));
+  }
+  return null;
+}
+
 function isCardExcluded(card, upgrades, metaLevels) {
   const excludes = Array.isArray(card?.excludesCards) ? card.excludesCards : [];
   if (!excludes.length) return false;
@@ -314,18 +309,95 @@ function isCardExcluded(card, upgrades, metaLevels) {
   return excludes.some((exId) => (Number(upgrades?.[exId]) || 0) > 0);
 }
 
-// Show the primary hit against a named enemy. Secondary explosions and status
-// ticks can use different damage types and are kept out of this comparison.
-function attackProfile(info, state) {
+function analyzePrereqs(card, upgrades, learnedSet, metaLevels) {
+  const skillMetaLv = Math.max(1, Math.floor(Number(metaLevels?.[card.skillId]) || 1));
+  const missingSkills = [];
+  const missingSkillSet = new Set();
+  const missingCards = [];
+  const missingCardSet = new Set();
+  let missingAnySkills = null;
+  let ownedCount = 0;
+
+  const addMissingSkill = (sid) => {
+    if (!sid || sid === 'gun' || missingSkillSet.has(sid)) return;
+    missingSkillSet.add(sid);
+    missingSkills.push(sid);
+  };
+  const addMissingCard = (cid) => {
+    if (!cid || missingCardSet.has(cid)) return;
+    missingCardSet.add(cid);
+    missingCards.push(cid);
+  };
+
+  if (card.skillId && card.skillId !== 'gun') {
+    if (learnedSet.has(card.skillId)) ownedCount += 1;
+    else addMissingSkill(card.skillId);
+  }
+
+  const bypassed = Boolean(card.bypassPrereqAtMetaLevel && skillMetaLv >= card.bypassPrereqAtMetaLevel);
+  if (!bypassed) {
+    for (const reqSkill of card.requiresSkills || []) {
+      if (reqSkill === 'gun') continue;
+      if (learnedSet.has(reqSkill)) {
+        if (reqSkill !== card.skillId) ownedCount += 1;
+      } else {
+        addMissingSkill(reqSkill);
+      }
+    }
+    const anySkills = card.requiresAnySkills || [];
+    if (anySkills.length > 0) {
+      const hasAny = anySkills.some((s) => s === 'gun' || learnedSet.has(s));
+      if (hasAny) ownedCount += 1;
+      else missingAnySkills = anySkills;
+    }
+    for (const reqCardId of card.requiresCards || []) {
+      const needed = card.requiresCardRanks?.[reqCardId] ?? 1;
+      if ((Number(upgrades?.[reqCardId]) || 0) >= needed) ownedCount += 1;
+      else addMissingCard(reqCardId);
+    }
+    const anyGroups = card.requiresAnyCards || [];
+    if (anyGroups.length > 0) {
+      const groupMet = anyGroups.some((g) => g.every((cid) => (Number(upgrades?.[cid]) || 0) >= 1));
+      if (groupMet) {
+        ownedCount += 1;
+      } else {
+        let bestGroupMissing = null;
+        for (const group of anyGroups) {
+          const miss = group.filter((cid) => (Number(upgrades?.[cid]) || 0) < 1);
+          if (!bestGroupMissing || miss.length < bestGroupMissing.length) {
+            bestGroupMissing = miss;
+          }
+        }
+        for (const cid of bestGroupMissing || []) addMissingCard(cid);
+      }
+    }
+  }
+
+  const totalMissing = missingSkills.length + missingCards.length + (missingAnySkills ? 1 : 0);
+  return {
+    missingSkills,
+    missingAnySkills,
+    missingCards,
+    totalMissing,
+    ownedCount,
+    bypassed,
+  };
+}
+
+function resolveCardElements(info, state) {
   const fx = info.card?.effects || {};
-  const sk = info.skill;
-  const isGun = info.skillId === 'gun';
-  const isBlast = ['gun_explosive', 'gun_explosive_amp', 'gun_split_blast'].includes(info.id);
-  const isShard = info.id === 'gun_cryo_shards';
-  const gunElement = isGun ? getGunStats(state)?.element || 'physical' : null;
-  const type = isBlast ? 'physical' : isShard ? 'ice' : fx.convertElement || gunElement || sk.damageType;
-  const hitsAir = sk.hitsAir || Boolean(getSkillMetaPerks(info.skillId, state.metaStats?.skillLevels?.[info.skillId]).scorchLowAir);
-  return {type, hitsAir, ballistic: Boolean(sk.isBallistic && !isBlast)};
+  const elements = new Set();
+  if (fx.convertElement) {
+    elements.add(fx.convertElement);
+  } else if (info.skillId === 'gun') {
+    elements.add(state?.gun?.element || 'physical');
+  } else if (info.skill?.damageType) {
+    elements.add(info.skill.damageType);
+  }
+  if (fx.fireVortex || fx.fireTrail || fx.igniteOnHit || fx.burnDuration) elements.add('fire');
+  if (fx.frostVortex || fx.cryoShardCount || fx.freezeDuration) elements.add('ice');
+  if (fx.thunderVortex) elements.add('electric');
+  return elements;
 }
 
 function getStageEnemyContext(state) {
@@ -358,10 +430,12 @@ function collectOwnedPartnerSkills(card, learnedSet) {
   return matched;
 }
 
-function computeSynergyHint(info, state, lang, tr, paths) {
+function computeSynergyHint(info, state, lang, tr) {
   const curUpgrades = state?.upgrades || {};
   const learned = Array.isArray(state?.learnedSkills) ? state.learnedSkills : [];
   const curLearnedSet = new Set(learned);
+  const metaLevels = state?.metaStats?.skillLevels || {};
+  const unlockedSet = toUnlockedSet(state);
 
   const nextUpgrades = {
     ...curUpgrades,
@@ -372,19 +446,38 @@ function computeSynergyHint(info, state, lang, tr, paths) {
     nextLearnedSet.add(info.skillId);
   }
 
-  const projected = {...state, upgrades: nextUpgrades, learnedSkills: [...nextLearnedSet]};
   let best = null;
-  for (const {card: target, route} of paths) {
-    if (target.id === info.id || !route.next.includes(info.id)) continue;
+  for (const target of DRAFT_CARDS) {
+    if (!target || target.kind === 'learn' || target.id === info.id) continue;
+    if ((Number(curUpgrades[target.id]) || 0) > 0) continue;
     const isEvo = target.kind === 'evolution' || target.tier >= 3;
     const isCombo = target.kind === 'combo';
     const isKeyBranch = KEY_BRANCH_IDS.has(target.id);
-    const completedNow = isCardEligible(target, projected);
-    let score = completedNow ? 140 : 75;
-    if (isCombo) score += completedNow ? 35 : 12;
+    if (!isEvo && !isCombo && !isKeyBranch) continue;
+    if (isCardExcluded(target, nextUpgrades, metaLevels)) continue;
+
+    const before = analyzePrereqs(target, curUpgrades, curLearnedSet, metaLevels);
+    const after = analyzePrereqs(target, nextUpgrades, nextLearnedSet, metaLevels);
+    if (after.totalMissing >= before.totalMissing) continue;
+    if (after.totalMissing > 1) continue;
+
+    const targetMetaLv = Math.max(1, Math.floor(Number(metaLevels[target.skillId]) || 1));
+    const metaOk = targetMetaLv >= (target.minMetaLevel || 1);
+    const completedNow = after.totalMissing === 0;
+
+    // Avoid advertising high-meta-level combos on learn cards when neither partner nor meta level is met
+    if (!completedNow && !metaOk && info.kind === 'learn') continue;
+
+    let score = completedNow ? 100 : 35;
+    if (metaOk) score += 40;
+    if (isCombo && completedNow) score += 35;
+    else if (isCombo) score += 12;
     if (isEvo) score += 20;
     if (target.skillId !== info.skillId) score += 15;
     if (isKeyBranch) score += 18;
+    if (after.missingSkills.length > 0 && unlockedSet) {
+      if (!after.missingSkills.every((sid) => unlockedSet.has(sid))) score -= 25;
+    }
 
     if (!best || score > best.score) {
       best = {target, score, completedNow, isCombo};
@@ -404,7 +497,7 @@ function computeSynergyHint(info, state, lang, tr, paths) {
     }
     return {
       kind: 'unlock',
-      text: best.completedNow ? tr('tagUnlocks', {name: targetName}) : (lang === 'zh' ? `迈向 ${targetName}` : `Toward ${targetName}`),
+      text: tr('tagUnlocks', {name: targetName}),
       partnerSkills: [...partners],
     };
   }
@@ -436,30 +529,41 @@ function computeSynergyHint(info, state, lang, tr, paths) {
   return null;
 }
 
-export function draftMatchup(info, state, stageCtx, lang) {
+function computeCounterHint(info, state, stageCtx, tr) {
   if (!stageCtx) return null;
-  const {type, ballistic, hitsAir} = attackProfile(info, state);
-  const zh = lang === 'zh';
-  const matches = stageCtx.defs.map(def => {
-    const reachable = canHitLayer(def, hitsAir);
-    const mult = reachable ? resolveElementResist(def, type, ballistic) : 0;
-    return {def, reachable, mult};
-  });
-  const boss = matches.find(m => m.def.isBoss);
-  const weakness = matches.filter(m => m.mult > 1).sort((a, b) => b.mult - a.mult)[0];
-  const match = boss && (boss.mult !== 1 || (type === 'ice' && boss.def.healOnFreeze)) ? boss
-    : weakness || matches.find(m => m.mult < 1);
-  if (!match) return null;
-  const name = loc(match.def.name, lang);
-  let status;
-  if (!match.reachable) status = zh ? '无法对空' : 'Ground only';
-  else if (type === 'ice' && match.def.healOnFreeze) status = zh ? '冰冻使其回血' : 'Freeze heals it';
-  else if (match.mult === 0) status = zh ? '免疫直接命中' : 'Immune to direct hits';
-  else {
-    const pct = Math.round((match.mult - 1) * 100);
-    status = (zh ? '直接命中 ' : 'Direct hit ') + (pct > 0 ? '+' : '') + pct + '%';
+  const elements = resolveCardElements(info, state);
+  let bestBonusPct = 0;
+
+  for (const elem of elements) {
+    if (stageCtx.bossDef) {
+      const bossMult = stageCtx.bossDef.resists?.[elem];
+      if (bossMult === 0) continue;
+      if (elem === 'ice' && (stageCtx.bossDef.healOnFreeze || 0) > 0) continue;
+    }
+    for (const def of stageCtx.defs) {
+      const mult = def.resists?.[elem];
+      if (typeof mult === 'number' && mult > 1) {
+        const pct = Math.round((mult - 1) * 100);
+        if (pct > bestBonusPct) bestBonusPct = pct;
+      }
+    }
   }
-  return {warn: match.mult < 1 || Boolean(type === 'ice' && match.def.healOnFreeze), text: name + ' · ' + status};
+
+  if (bestBonusPct > 0) {
+    return {
+      isAirOnly: false,
+      text: `${tr('tagCounters')} +${bestBonusPct}%`,
+    };
+  }
+
+  if (stageCtx.hasAir && info.skillId !== 'gun' && info.skill?.hitsAir) {
+    return {
+      isAirOnly: true,
+      text: tr('tagAirCapable'),
+    };
+  }
+
+  return null;
 }
 
 function computeExclusivityHint(info, state, tr) {
@@ -475,114 +579,86 @@ function computeExclusivityHint(info, state, tr) {
   return null;
 }
 
-function availableBuilds(state) {
-  return DRAFT_CARDS.filter(card => card.tier >= 3 || card.kind === 'combo' || KEY_BRANCH_IDS.has(card.id))
-    .map(card => ({card, route: buildRoute(state, card)}))
-    .filter(({route}) => route.next.length);
-}
-
 function computeBuildPathPreview(state, lang) {
-  const paths = [];
-  for (const {card, route} of availableBuilds(state)) {
-    const ready = route.next.includes(card.id);
-    const targetName = loc(card.name, lang);
-    const nextName = stripLearnPrefix(loc(getCard(route.next[0]).name, lang));
-    paths.push({
-      id: card.id, ready,
-      tracked: state.trackedBuildCard === card.id,
-      text: ready ? targetName : nextName + ' → ' + targetName,
+  const upgrades = state?.upgrades || {};
+  const learned = Array.isArray(state?.learnedSkills) ? state.learnedSkills : [];
+  const learnedSet = new Set(learned);
+  const metaLevels = state?.metaStats?.skillLevels || {};
+  const unlockedSet = toUnlockedSet(state);
+
+  const candidates = [];
+  for (const card of DRAFT_CARDS) {
+    if (!card || card.kind === 'learn') continue;
+    if ((Number(upgrades[card.id]) || 0) > 0) continue;
+    const isEvo = card.kind === 'evolution' || card.tier >= 3;
+    const isCombo = card.kind === 'combo';
+    const isKeyBranch = KEY_BRANCH_IDS.has(card.id);
+    if (!isEvo && !isCombo && !isKeyBranch) continue;
+    if (isCardExcluded(card, upgrades, metaLevels)) continue;
+
+    const req = analyzePrereqs(card, upgrades, learnedSet, metaLevels);
+    if (req.totalMissing > 1) continue;
+
+    const skillMetaLv = Math.max(1, Math.floor(Number(metaLevels[card.skillId]) || 1));
+    const metaOk = skillMetaLv >= (card.minMetaLevel || 1);
+
+    if (req.totalMissing === 0) {
+      if (!metaOk) continue;
+      const targetName = stripLearnPrefix(loc(card.name, lang) || card.id);
+      candidates.push({
+        id: card.id,
+        ready: true,
+        text: targetName,
+        score: 200 + (isCombo ? 35 : 0) + (isEvo ? 25 : 0) + (isKeyBranch ? 15 : 0),
+      });
+      continue;
+    }
+
+    // 1 step away: require either partial progress already owned OR a meta-eligible iconic gun starter chain
+    const isStarterChain = card.id === 'gun_split_2' || card.id === 'gun_explosive' || card.id === 'gun_pierce';
+    if (req.ownedCount <= 0 && !(isStarterChain && metaOk)) continue;
+    if (!metaOk && req.ownedCount <= 0) continue;
+
+    let needLabel = '';
+    let needMetaOk = true;
+    if (req.missingCards.length > 0) {
+      const needCard = getCard(req.missingCards[0]);
+      if (needCard) {
+        const needMetaLv = Math.max(1, Math.floor(Number(metaLevels[needCard.skillId]) || 1));
+        needMetaOk = needMetaLv >= (needCard.minMetaLevel || 1);
+      }
+      needLabel = stripLearnPrefix(loc(needCard?.name, lang) || req.missingCards[0]);
+    } else if (req.missingSkills.length > 0) {
+      const sid = req.missingSkills[0];
+      if (unlockedSet && !unlockedSet.has(sid) && !metaOk) continue;
+      needLabel = loc(SKILLS[sid]?.shortName || SKILLS[sid]?.name, lang) || sid;
+    } else if (req.missingAnySkills && req.missingAnySkills.length > 0) {
+      const preferred = unlockedSet
+        ? (req.missingAnySkills.find((s) => unlockedSet.has(s)) || req.missingAnySkills[0])
+        : req.missingAnySkills[0];
+      needLabel = loc(SKILLS[preferred]?.shortName || SKILLS[preferred]?.name, lang) || preferred;
+    }
+    if (!needLabel) continue;
+
+    const targetName = stripLearnPrefix(loc(card.name, lang) || card.id);
+    let score = (metaOk ? 110 : 50) + (needMetaOk ? 25 : -20) + (req.ownedCount > 0 ? 30 : 0);
+    if (isCombo) score += 25;
+    if (isEvo) score += 20;
+    if (isKeyBranch) score += 16;
+    if (req.missingSkills.length > 0 && unlockedSet && !unlockedSet.has(req.missingSkills[0])) {
+      score -= 30;
+    }
+
+    candidates.push({
+      id: card.id,
+      ready: false,
+      text: `${needLabel} → ${targetName}`,
+      score,
     });
   }
-  paths.sort((a, b) => Number(b.tracked) - Number(a.tracked) || Number(b.ready) - Number(a.ready));
-  return paths.slice(0, 3);
-}
 
-// Walk the selected branch back to cards that can actually appear this run.
-export function buildRoute(state, target) {
-  const owned = (state.upgrades?.[target.id] || 0) > 0;
-  if (owned) return {acquired: true, next: []};
-  const metaLevels = state.metaStats?.skillLevels || {};
-  // Immutable projections allow alternative prerequisite groups to be tried
-  // without consuming skill slots or leaving a half-completed route behind.
-  function take(card, rank, plan, ancestors) {
-    if (!card || !plan || ancestors.has(card.id)) return null;
-    if ((plan.upgrades[card.id] || 0) >= rank
-        || (card.kind === 'learn' && plan.learnedSkills.includes(card.skillId))) return plan;
-    const path = new Set([...ancestors, card.id]);
-    const levels = Number(metaLevels[card.skillId]) || 1;
-    if (levels < card.minMetaLevel || isCardExcluded(card, plan.upgrades, metaLevels)) return null;
-    if (card.kind !== 'learn') {
-      const needSkill = (sid, p) => sid === 'gun' ? p : take(getCard('learn_' + sid), 1, p, path);
-      plan = needSkill(card.skillId, plan);
-      if (!card.bypassPrereqAtMetaLevel || levels < card.bypassPrereqAtMetaLevel) {
-        for (const sid of card.requiresSkills) plan = needSkill(sid, plan);
-        if (card.requiresAnySkills.length) {
-          plan = card.requiresAnySkills.map(sid => needSkill(sid, plan)).filter(Boolean)
-            .sort((a,b) => a.steps.length - b.steps.length)[0];
-        }
-        for (const id of card.requiresCards) plan = take(getCard(id), card.requiresCardRanks?.[id] || 1, plan, path);
-        if (card.requiresAnyCards.length) {
-          plan = card.requiresAnyCards.map(group => group.reduce((p, id) => take(getCard(id), 1, p, path), plan))
-            .filter(Boolean).sort((a,b) => a.steps.length - b.steps.length)[0];
-        }
-      }
-    }
-    if (!plan) return null;
-    while ((plan.upgrades[card.id] || 0) < rank) {
-      if (!isCardEligible(card, plan)) return null;
-      plan = {...plan, upgrades: {...plan.upgrades, [card.id]: (plan.upgrades[card.id] || 0) + 1},
-        learnedSkills: card.kind === 'learn' ? [...plan.learnedSkills, card.skillId] : plan.learnedSkills,
-        steps: [...plan.steps, card.id]};
-    }
-    return plan;
-  }
-  const start = {...state, learnedSkills: state.learnedSkills || [], upgrades: state.upgrades || {}, steps: []};
-  const route = take(target, 1, start, new Set());
-  return {acquired: false, next: [...new Set(route?.steps || [])].filter(id => isCardEligible(id, state))};
-}
-
-function renderBuildTracker(state, lang, route, paths) {
-  const zh = lang === 'zh';
-  const tracked = getCard(state.trackedBuildCard);
-  const label = zh ? '追踪构筑' : 'Track a build';
-  const select = el('select', {'data-intent': 'trackBuild', 'aria-label': label, 'data-testid': 'build-track-select'});
-  select.append(el('option', {value: '', text: zh ? '不追踪' : 'No build selected'}));
-  const choices = paths.map(path => path.card);
-  if (tracked && !choices.some(card => card.id === tracked.id)) choices.push(tracked);
-  for (const card of choices) select.append(el('option', {value: card.id, text: loc(card.name, lang)}));
-  select.value = tracked?.id || '';
-  const tracker = el('div', {class: 'ff-build-tracker'}, [el('label', {}, [
-    el('span', {text: label}), select,
-  ])]);
-  if (tracked && route) {
-    const nextNames = route.next.map(id => stripLearnPrefix(loc(getCard(id).name, lang)));
-    let message = zh ? '本局已获得' : 'Acquired this run';
-    if (!route.acquired) {
-      message = nextNames.length
-        ? (zh ? '下次留意：' : 'Look for ') + nextNames.join(zh ? '、' : ' / ')
-        : (zh ? '当前构筑无法取得，可更换追踪目标' : 'Unavailable with this loadout. Choose another build.');
-    }
-    tracker.append(el('span', {class: 'ff-route-next', 'data-testid': 'build-track-next', text: message}));
-  }
-  return el('details', {class: 'ff-track-disclosure'}, [
-    el('summary', {'data-testid': 'build-track-toggle', text: tracked ? loc(tracked.name, lang) : label}),
-    tracker,
-  ]);
-}
-
-function renderShotPreview(kind, lang) {
-  if (kind !== 'gun_burst' && kind !== 'gun_volley') return null;
-  const burst = kind === 'gun_burst';
-  const label = lang === 'zh' ? (burst ? '同一路径先后射击' : '多路并行同时射击')
-    : (burst ? 'Sequential shots' : 'Parallel shots');
-  return el('span', {class: 'ff-pattern-preview'}, [
-    el('span', {class: 'ff-pattern ' + (burst ? 'is-burst' : 'is-volley'), 'aria-hidden': 'true'}, [
-      el('i'), el('i'), el('i'),
-    ]),
-    el('span', {class: 'ff-pattern-full', text: label}),
-    el('span', {class: 'ff-pattern-short', text: lang === 'zh'
-      ? (burst ? '先后射击' : '同时并射') : (burst ? 'In sequence' : 'In parallel')}),
-  ]);
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates.slice(0, 3);
 }
 
 function resolveCardOption(option, state) {
@@ -631,9 +707,6 @@ function renderDraft(state, lang, tr) {
   const runLv = Math.max(1, Number(state.level) || ((Number(state.draftLevel) || 0) + 1));
   const queued = Math.max(0, Math.floor(Number(state.draft?.queuedPicks ?? state.pendingDrafts ?? 0) || 0));
   const stageCtx = getStageEnemyContext(state);
-  const paths = availableBuilds(state);
-  const trackCard = getCard(state.trackedBuildCard);
-  const route = trackCard ? buildRoute(state, trackCard) : null;
   const options = Array.isArray(state.draft?.options) ? state.draft.options : [];
 
   // Pre-compute card option analyses so matching learned skill chips pulse with `.is-synergy-lit`
@@ -641,8 +714,8 @@ function renderDraft(state, lang, tr) {
   const analyzed = options.map((option) => {
     const info = resolveCardOption(option, state);
     const tInfo = tierTagInfo(info, tr);
-    const synergy = computeSynergyHint(info, state, lang, tr, paths);
-    const counter = draftMatchup(info, state, stageCtx, lang);
+    const synergy = computeSynergyHint(info, state, lang, tr);
+    const counter = computeCounterHint(info, state, stageCtx, tr);
     const warn = computeExclusivityHint(info, state, tr);
     if (synergy?.partnerSkills) {
       for (const sid of synergy.partnerSkills) synergySkillIds.add(sid);
@@ -724,14 +797,12 @@ function renderDraft(state, lang, tr) {
     'data-count': String(options.length),
   });
 
-  const detailPanels = [];
   analyzed.forEach(({info, tInfo, synergy, counter, warn}, index) => {
     const rawName = loc(info.card.name, lang) || info.id;
     const cardName = info.kind === 'learn' ? stripLearnPrefix(rawName) : rawName;
     const cardDesc = loc(info.card.description, lang) || '';
     const primaryDelta = extractPrimaryStatDelta(info, lang, tr);
-    const attack = attackProfile(info, state);
-    const elemType = attack.type;
+    const elemType = info.card?.effects?.convertElement || info.skill.damageType || 'physical';
     const rankLabel = info.kind === 'learn'
       ? ''
       : info.curRank <= 0
@@ -743,7 +814,7 @@ function renderDraft(state, lang, tr) {
     // Unified color semantics: Card border = Tier/Rarity ONLY (`is-tier-*`, `is-evo`, `is-combo`)
     const cardBtn = btn({
       class: `ff-choice ${tInfo.tierCls}${tInfo.isTier3 ? ' is-tier3-glow' : ''}`,
-      style: `--choice-accent:var(--cvd-el-${elemType}, ${info.skill.color || palette.gold});--card-delay:${index * 55}ms`,
+      style: `--choice-accent:${info.skill.color || palette.gold};--card-delay:${index * 55}ms`,
       'data-action': 'chooseDraft',
       'data-index': String(index),
       'data-card-id': info.id,
@@ -802,20 +873,20 @@ function renderDraft(state, lang, tr) {
     }
     if (counter) {
       subTags.push(el('span', {
-        class: `ff-choice-counter${counter.warn ? ' ff-choice-warn' : ''}`,
+        class: `ff-choice-counter${counter.isAirOnly ? ' is-air' : ''}`,
         'data-hint': 'counter',
       }, [
-        navIcon(doc, counter.warn ? 'warn' : 'counter', 11),
+        navIcon(doc, counter.isAirOnly ? 'air' : 'counter', 11),
         el('span', {text: counter.text}),
       ]));
     }
-    if (info.kind === 'learn' && subTags.length < 3) {
-      const airHighlight = Boolean(stageCtx?.hasAir && attack.hitsAir);
+    if (info.kind === 'learn' && !(counter && counter.isAirOnly) && subTags.length < 3) {
+      const airHighlight = Boolean(stageCtx?.hasAir && info.skill.hitsAir);
       subTags.push(el('span', {
-        class: `ff-choice-layer ${attack.hitsAir ? 'is-air' : 'is-ground'}${airHighlight ? ' is-stage-air' : ''}`,
+        class: `ff-choice-layer ${info.skill.hitsAir ? 'is-air' : 'is-ground'}${airHighlight ? ' is-stage-air' : ''}`,
       }, [
-        navIcon(doc, attack.hitsAir ? 'air' : 'ground', 10),
-        el('span', {text: attack.hitsAir ? tr('hitsAir') : tr('groundOnly')}),
+        navIcon(doc, info.skill.hitsAir ? 'air' : 'ground', 10),
+        el('span', {text: info.skill.hitsAir ? tr('hitsAir') : tr('groundOnly')}),
       ]));
     }
     const cappedTags = subTags.slice(0, 3);
@@ -824,11 +895,7 @@ function renderDraft(state, lang, tr) {
       el('strong', {class: 'ff-choice-name', 'data-testid': `draft-choice-${index}-name`, text: cardName}),
       el('strong', {class: 'ff-choice-delta', 'data-testid': `draft-choice-${index}-delta`, text: primaryDelta}),
       cappedTags.length ? el('span', {class: 'ff-choice-subtags ff-choice-hints'}, cappedTags) : null,
-      renderShotPreview(info.id, lang),
-      info.kind === 'learn' ? el('span', {class: 'ff-compact-layer', text: attack.hitsAir ? tr('hitsAir') : tr('groundOnly')}) : null,
-      route?.next.includes(info.id)
-        ? el('span', {class: 'ff-route-match', text: lang === 'zh' ? '追踪路线所需' : 'Tracked build pick'})
-        : null,
+      el('span', {class: 'ff-choice-desc', 'data-testid': `draft-choice-${index}-effect`, text: cardDesc}),
     ]);
 
     const pickBar = el('span', {
@@ -847,36 +914,15 @@ function renderDraft(state, lang, tr) {
           'data-index': String(index),
           'data-testid': `draft-choice-${index}-info`,
           'aria-expanded': 'false',
-          'aria-controls': `draft-desc-${index}`,
           'aria-label': `${tr('draftDetailsBtn')}: ${cardName}`,
           title: tr('draftDetailsHint'),
         }, [navIcon(doc, 'info', 13)])
       : null;
 
-    // The disclosure spans the whole drawer so long skill descriptions stay
-    // readable without widening one card or pushing the other cards away.
-    const detailPanel = el('section', {
-      id: `draft-desc-${index}`, class: 'ff-draft-detail', hidden: true,
-      'aria-label': cardName,
-    }, [
-      el('strong', {text: cardName}),
-      el('p', {'data-testid': `draft-choice-${index}-effect`, text: cardDesc}),
-      el('div', {class: 'ff-detail-tags'}, [
-        warn ? el('span', {text: warn}) : null,
-        counter ? el('span', {text: counter.text}) : null,
-        synergy ? el('span', {text: synergy.text}) : null,
-        info.kind === 'learn' ? el('span', {text: attack.hitsAir ? tr('hitsAir') : tr('groundOnly')}) : null,
-        renderShotPreview(info.id, lang),
-      ]),
-    ]);
-    detailPanels.push(detailPanel);
-    const item = el('li', {
+    list.append(el('li', {
       class: 'ff-draft-item',
       'data-testid': `draft-card-${index}`,
-    }, [cardBtn, infoBtn]);
-    item.detailPanel = detailPanel;
-    item.detailButton = infoBtn;
-    list.append(item);
+    }, [cardBtn, infoBtn]));
   });
 
   // Compact Footer: Reroll Pill ONLY (removed redundant "点击任意卡片立即生效" footer text)
@@ -890,9 +936,7 @@ function renderDraft(state, lang, tr) {
     el('span', {text: `${tr('reroll')} (${rerollsLeft})`}),
   ]);
 
-  drawer.append(list, ...detailPanels, el('div', {class: 'ff-draft-footer'}, [
-    rerollBtn, renderBuildTracker(state, lang, route, paths),
-  ]));
+  drawer.append(list, el('div', {class: 'ff-draft-footer'}, [rerollBtn]));
   return drawer;
 }
 
@@ -999,7 +1043,7 @@ function renderEliteRoulette(state, lang, tr) {
     const delta = extractPrimaryStatDelta(item, lang, tr);
     awardList.append(el('li', {
       class: `ff-roulette-item ${tInfo.tierCls}`,
-      style: `--delay:${idx * 55}ms;--choice-accent:var(--cvd-el-${sk.damageType}, ${sk.color || palette.gold})`,
+      style: `--delay:${idx * 55}ms;--choice-accent:${sk.color || palette.gold}`,
       'data-testid': `roulette-award-${idx}`,
       'data-card-id': item.id,
       'data-count': String(item.count),
@@ -1037,12 +1081,9 @@ function renderEliteRoulette(state, lang, tr) {
 // =========================================================================
 // 3. IN-PLACE GUNNER & IN-RUN BUILD INSPECTOR BOTTOM SHEET
 // =========================================================================
-function fillBuildPathChips(doc, host, buildPaths, lang) {
-  const nodes = buildPaths.map((p) => btn({
-    'data-intent': 'pinBuild',
-    'aria-pressed': p.tracked ? 'true' : 'false',
-    'aria-label': (lang === 'zh' ? '追踪构筑 ' : 'Track build ') + p.text,
-    class: `ff-build-path-chip${p.ready ? ' is-ready' : ''}${p.tracked ? ' is-tracked' : ''}`,
+function fillBuildPathChips(doc, host, buildPaths) {
+  const nodes = buildPaths.map((p) => el('span', {
+    class: `ff-build-path-chip${p.ready ? ' is-ready' : ''}`,
     'data-target-card': p.id,
   }, [
     p.ready ? navIcon(doc, 'bolt', 11) : null,
@@ -1223,12 +1264,12 @@ function renderGunInspector(container, state, ui, lang, tr) {
 
   const upgEntries = Object.entries(state.upgrades || {}).filter(([, lv]) => Number(lv) > 0);
   const learned = Array.isArray(state.learnedSkills) ? state.learnedSkills : [];
-  const upgKey = `${state.trackedBuildCard || ''}|${learned.join(',')}|${upgEntries.map(([k, v]) => `${k}:${v}`).join(',')}`;
+  const upgKey = `${learned.join(',')}|${upgEntries.map(([k, v]) => `${k}:${v}`).join(',')}`;
   if (view.lastUpgKey !== upgKey) {
     view.lastUpgKey = upgKey;
     const buildPaths = computeBuildPathPreview(state, lang);
     if (buildPaths.length > 0) {
-      fillBuildPathChips(doc, view.buildPathChips, buildPaths, lang);
+      fillBuildPathChips(doc, view.buildPathChips, buildPaths);
       if (!view.buildPathMounted) {
         view.sheet.append(view.buildPathWrap);
         view.buildPathMounted = true;
@@ -1312,17 +1353,6 @@ function launchDraftPickFlight(container, cardBtn, api) {
 function bind(container) {
   if (container.__ffBound) return;
   container.__ffBound = true;
-  container.addEventListener('change', event => {
-    const select = event.target;
-    if (select?.getAttribute?.('data-intent') !== 'trackBuild') return;
-    const api = container.__ffApi;
-    if (api?.act?.('trackBuildCard', {id: select.value || null})?.ok) {
-      renderBuildPanel(container, api.getState(), api);
-      const disclosure = container.querySelector?.('.ff-track-disclosure');
-      if (disclosure) disclosure.open = true;
-      container.querySelector?.('[data-intent="trackBuild"]')?.focus?.({preventScroll: true});
-    }
-  });
   container.addEventListener('click', (event) => {
     const control = event.target?.closest?.('button[data-action], button[data-intent]');
     if (!control || !container.contains(control) || control.disabled) return;
@@ -1331,25 +1361,13 @@ function bind(container) {
       event.stopPropagation?.();
       const item = control.parentNode || control.closest?.('.ff-draft-item');
       if (item) {
-        const open = control.getAttribute('aria-expanded') !== 'true';
-        for (const sibling of item.parentNode?.children || []) {
-          if (!sibling.detailPanel) continue;
-          const expanded = sibling === item && open;
-          toggleClass(sibling, 'is-desc-open', expanded);
-          sibling.detailButton?.setAttribute('aria-expanded', String(expanded));
-          sibling.detailPanel.hidden = !expanded;
-        }
+        const opened = toggleClass(item, 'is-desc-open');
+        control.setAttribute('aria-expanded', opened ? 'true' : 'false');
       }
       return;
     }
     const api = container.__ffApi;
     if (!api || typeof api.act !== 'function') return;
-    if (intent === 'pinBuild') {
-      const id = control.getAttribute('data-target-card');
-      const selected = control.getAttribute('aria-pressed') === 'true';
-      if (api.act('trackBuildCard', {id: selected ? null : id})?.ok) renderBuildPanel(container, api.getState(), api);
-      return;
-    }
     if (intent === 'dismiss') {
       api.act('selectSlot', {index: -1});
       return;
@@ -1380,7 +1398,6 @@ function draftSignature(state, lang) {
   const queued = Math.max(0, Math.floor(Number(state.draft?.queuedPicks ?? state.pendingDrafts ?? 0) || 0));
   return [
     lang,
-    state.trackedBuildCard || '',
     state.draft?.openingDrop ? 1 : 0,
     state.level ?? state.draftLevel ?? 1,
     state.rerollsLeft ?? 0,

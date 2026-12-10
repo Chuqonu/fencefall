@@ -32,7 +32,6 @@ import {
   clamp,
   slotGeometry,
 } from './shared.js';
-import { getCard } from './data/skills.js';
 import { ENEMY_KINDS } from './data/enemies.js';
 import {
   BASTION_MAX_LEVEL,
@@ -127,13 +126,13 @@ const PROFILE_KNOWN_KEYS = new Set([
   'speed', 'hintDismissed', 'totalRuns', 'totalKills', 'settledRuns', 'settlementLedger',
   'best', 'settings',
 ]);
-const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'followSystemMotion', 'colorblind', 'difficulty', 'expedition', 'renderer']);
+const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'difficulty', 'expedition', 'renderer']);
 const RUN_KNOWN_KEYS = new Set([
   'version', 'runId', 'seed', 'rng', 'nextId', 'time', 'tick', 'accumulator', 'phase',
   'paused', 'userPaused', 'hiddenPaused', 'speed', 'difficulty', 'stageId', 'stageNumber', 'expedition',
   'metaStats', 'gun', 'learnedSkills', 'upgrades', 'skillCooldowns', 'skillDamage',
   'rerollsLeft', 'draftRerollsUsed', 'openingDraftPending', 'pendingDrafts', 'lastDraftAt',
-  'eliteRoulette', 'pendingRoulettes', 'overdrive', 'combo', 'trackedBuildCard',
+  'eliteRoulette', 'pendingRoulettes', 'overdrive', 'combo',
   'fence', 'manualAim', 'hero', 'wave', 'waveTime', 'director', 'kills', 'eliteKills',
   'bossKills', 'xp', 'level', 'nextDraftXp', 'draftLevel', 'slots', 'enemies', 'projectiles',
   'hazards', 'clouds', 'effects', 'events', 'draft', 'profileSnapshot', 'settlement',
@@ -359,10 +358,7 @@ export function migrateProfile(raw) {
   migrated.hintDismissed = raw.hintDismissed === true;
   migrated.settings.language = lang;
   migrated.settings.sound = !migrated.muted;
-  if (typeof raw.settings?.reducedMotion === 'boolean') {
-    migrated.settings.reducedMotion = raw.settings.reducedMotion;
-    migrated.settings.followSystemMotion = false;
-  }
+  migrated.settings.reducedMotion = raw.settings?.reducedMotion === true;
   migrated.settings.difficulty = isDifficulty(raw.settings?.difficulty) ? raw.settings.difficulty : 'normal';
   migrated.settings.renderer = sanitizeRenderer(raw.settings?.renderer);
 
@@ -778,10 +774,7 @@ export function validateProfile(raw) {
   const difficulty = rawSettings.difficulty === undefined ? 'normal' : rawSettings.difficulty;
   if (!isDifficulty(difficulty)) return fail('invalid_enum');
   const reducedMotion = rawSettings.reducedMotion === undefined ? false : rawSettings.reducedMotion;
-  // Older saves recorded only a boolean. Retain that explicit preference.
-  const followSystemMotion = rawSettings.followSystemMotion ?? (rawSettings.reducedMotion === undefined);
-  const colorblind = rawSettings.colorblind ?? false;
-  if (![reducedMotion, followSystemMotion, colorblind].every(isBool)) return fail('invalid_profile');
+  if (!isBool(reducedMotion)) return fail('invalid_profile');
   const expedition = typeof rawSettings.expedition === 'string' && /^stage_\d+$/.test(rawSettings.expedition)
     ? rawSettings.expedition
     : `stage_${profile.campaign.selectedStage}`;
@@ -790,8 +783,6 @@ export function validateProfile(raw) {
     language,
     sound: !muted,
     reducedMotion,
-    followSystemMotion,
-    colorblind,
     difficulty,
     expedition,
     renderer,
@@ -1386,7 +1377,6 @@ export function validateRun(state) {
     value.systems = sysClean.value;
   }
 
-  if (getCard(state.trackedBuildCard)) value.trackedBuildCard = state.trackedBuildCard;
   const extra = copyExtensions(state, value, RUN_KNOWN_KEYS);
   if (!extra.ok) return extra;
   return pass(value);

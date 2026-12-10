@@ -21,7 +21,6 @@
  *   broken drivers, or shader/FBO failure) so `boot.js` seamlessly falls back to Canvas2D.
  */
 
-import { drawTargetCues } from '../target-cues.js';
 import {
   ARENA,
   HERO_POS,
@@ -105,9 +104,6 @@ const STATUS_KEYS = ['freeze', 'paralyze', 'stun', 'burn', 'vulnerable', 'frostb
 const STATUS_RANK = { freeze: 0, paralyze: 1, stun: 2, burn: 3, vulnerable: 4, frostbite: 5, poison: 6, slow: 7, brittle: 8 };
 
 const POPUP_STYLES = Object.freeze({
-  throw_interrupted: { en: 'THROW STOPPED', zh: '拦下一投', color: '#fce6a3', scale: 1.3, life: 1.1 },
-  armor_resist: { en: 'RESISTED', zh: '伤害被抵抗', color: '#d7dce6', scale: 1.05, life: 0.78 },
-  vulnerable_hit: { en: 'WEAK POINT', zh: '命中弱点', color: '#ffe18a', scale: 1.12, life: 0.78 },
   immune: { en: 'IMMUNE', zh: '免疫', color: '#d0dce6', scale: 1.0, life: 0.72 },
   instakill: { en: 'INSTAKILL!', zh: '秒杀!', color: '#ff2e52', scale: 1.48, life: 0.92, crit: true },
   teleport: { en: 'WARP', zh: '传送', color: '#d678ff', scale: 1.12, life: 0.78 },
@@ -1542,12 +1538,9 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     }
 
     ensureOverlayCanvas();
-    if (overlayCanvas) {
-      // Keep labels at least CSS-pixel sharp as the 3D scene scales down.
-      const hudWidth = Math.max(info.width, Math.round(info.cssWidth));
-      const hudHeight = Math.max(info.height, Math.round(info.cssHeight));
-      if (overlayCanvas.width !== hudWidth) overlayCanvas.width = hudWidth;
-      if (overlayCanvas.height !== hudHeight) overlayCanvas.height = hudHeight;
+    if (overlayCanvas && (overlayCanvas.width !== info.width || overlayCanvas.height !== info.height)) {
+      overlayCanvas.width = info.width;
+      overlayCanvas.height = info.height;
     }
 
     updateViewMetrics(info.cssWidth, info.cssHeight, info.width, info.height, info.dpr);
@@ -1963,10 +1956,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     if (!state || ui?.isMenuBackdrop) return;
 
     // Map logical 360x640 directly onto the exact 3D arenaViewport!
-    const hudX = overlayCanvas.width / view.width;
-    const hudY = overlayCanvas.height / view.height;
-    ctx.setTransform(hudX * view.destW / ARENA.width, 0, 0, hudY * view.destH / ARENA.height,
-      hudX * view.offsetX, hudY * view.offsetY);
+    ctx.setTransform(view.destW / ARENA.width, 0, 0, view.destH / ARENA.height, view.offsetX, view.offsetY);
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, ARENA.width, ARENA.height);
@@ -2050,7 +2040,6 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     }
 
     // Floating Damage Numbers (160ms non-crit aggregation + independent gold-crimson Crits/Point-Blank!)
-    drawTargetCues(ctx, state, lang);
     drawDamagePopups(ctx, popups, now, reduced, lang);
     if (Array.isArray(state.popups) && state.popups.length) {
       const extra = [];
@@ -2114,8 +2103,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
     resize();
     const now = frameStart;
-    const frameInterval = lastFrameMs == null ? 0 : now - lastFrameMs;
-    const frameDt = frameInterval > 0 ? clamp(frameInterval / 1000, 0.001, 0.1) : 1 / 60;
+    const frameDt = lastFrameMs == null ? 1 / 60 : clamp((now - lastFrameMs) / 1000, 0.001, 0.1);
     lastFrameMs = now;
     statFps = statFps * 0.90 + (1 / Math.max(0.001, frameDt)) * 0.10;
 
@@ -2390,7 +2378,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       shakeY: reduced ? 0 : camY,
     };
     if (canvas) canvas.__ffCameraTransform = camTf;
-    if (overlayCanvas) overlayCanvas.__ffCameraTransform = camTf;
+    if (hudCanvas) hudCanvas.__ffCameraTransform = camTf;
     lastCam = cam;
 
     // Precompute exact Hero 3D anchor & barrel muzzle so dynamic lights, bullets & laser sync 100%
@@ -2580,12 +2568,9 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       wallHpRatio, manualAimLocked
     );
 
-    // Sample presentation cadence only during live combat. Menus are intentionally throttled.
-    if (!ui.isMenuBackdrop && state?.phase === 'playing' && !state.paused && !state.hiddenPaused
-      && frameInterval > 0 && frameInterval <= 1200) {
-      statFrameMs = statFrameMs * 0.90 + frameInterval * 0.10;
-      recordFrameTime(canvas, frameInterval, glBundle.caps);
-    }
+    const frameDurMs = nowMs() - frameStart;
+    statFrameMs = statFrameMs * 0.90 + frameDurMs * 0.10;
+    recordFrameTime(canvas, frameDurMs, glBundle.caps);
 
     statDrawCalls = draws;
     statParticles = vfx3d.getParticleCount();

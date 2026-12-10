@@ -561,10 +561,6 @@ export const ELITE_MODIFIERS = Object.freeze({
 
 export const ELITE_MODIFIER_IDS = Object.freeze(Object.keys(ELITE_MODIFIERS));
 
-export function canHitLayer(enemy, hitsAir = true) {
-  return enemy?.layer !== 'air' || hitsAir;
-}
-
 export function getEnemyDef(kind) {
   return typeof kind === 'string' ? ENEMIES[kind] || null : null;
 }

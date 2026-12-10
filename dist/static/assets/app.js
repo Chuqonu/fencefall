@@ -363,8 +363,6 @@ function vipResetProgress(profile, code) {
   fresh.settings.sound = sound;
   fresh.muted = !sound;
   fresh.settings.reducedMotion = reducedMotion;
-  fresh.settings.followSystemMotion = profile.settings?.followSystemMotion === true;
-  fresh.settings.colorblind = profile.settings?.colorblind === true;
   for (const key of Object.keys(profile)) delete profile[key];
   Object.assign(profile, fresh);
   applyAccountEntitlements(profile, code);
@@ -2161,13 +2159,7 @@ function createAudio(options) {
       if (tag === 'deflect') {
         return playDeflect(delay);
       }
-      if (tag === 'throw_interrupted' || tag === 'vulnerable_hit') {
-        return layers(
-          tone({ freq: 620, dur: 0.06, type: 'sine', gain: 0.12, delay }),
-          tone({ freq: 930, dur: 0.10, type: 'triangle', gain: 0.12, delay: delay + 0.06 }),
-        );
-      }
-      if (tag === 'immune' || tag === 'resist' || tag === 'armor_resist') {
+      if (tag === 'immune' || tag === 'resist') {
         // Metallic muted armor clink
         return layers(
           tone({ freq: 1320, dur: 0.045, type: 'triangle', gain: 0.12, slide: -400, lpf: 2100, attack: 0.002, delay }),
@@ -3678,13 +3670,12 @@ const __ff_m14 = __ff_load("src/ui/build-panel.js");
 const __ff_m15 = __ff_load("src/ui/meta-panel.js");
 const __ff_m16 = __ff_load("src/ui/icons.js");
 const __ff_m17 = __ff_load("src/audio.js");
-const __ff_m18 = __ff_load("src/render/gl/palette-cvd.js");
-const __ff_m19 = __ff_load("src/render/renderer.js");
-const __ff_m20 = __ff_load("src/render/gl/index.js");
-const __ff_m21 = __ff_load("src/account.js");
-const __ff_m22 = __ff_load("src/cloud-sync.js");
-const __ff_m23 = __ff_load("src/motion.js");
-const __ff_m24 = __ff_load("src/feedback-table.js");
+const __ff_m18 = __ff_load("src/render/renderer.js");
+const __ff_m19 = __ff_load("src/render/gl/index.js");
+const __ff_m20 = __ff_load("src/account.js");
+const __ff_m21 = __ff_load("src/cloud-sync.js");
+const __ff_m22 = __ff_load("src/motion.js");
+const __ff_m23 = __ff_load("src/feedback-table.js");
 const ARENA = __ff_m0["ARENA"];
 const DIFFICULTIES = __ff_m0["DIFFICULTIES"];
 const GEAR_SLOTS = __ff_m0["GEAR_SLOTS"];
@@ -3699,7 +3690,6 @@ const isStageUnlocked = __ff_m2["isStageUnlocked"];
 const stageIdFor = __ff_m2["stageIdFor"];
 const stageNumber = __ff_m2["stageNumber"];
 const SKILLS = __ff_m3["SKILLS"];
-const getCard = __ff_m3["getCard"];
 const engine = __ff_m4;
 const combat = __ff_m5;
 const hero = __ff_m6;
@@ -3714,16 +3704,14 @@ const build = __ff_m14;
 const meta = __ff_m15;
 const catalogIcon = __ff_m16["catalogIcon"];
 const audioMod = __ff_m17;
-const setColorblindMode = __ff_m18["setColorblindMode"];
-const rendererMod = __ff_m19;
-const createWebGL2BattleRenderer = __ff_m20["createWebGL2BattleRenderer"];
-const account = __ff_m21;
-const cloudSync = __ff_m22;
-const flyIconToTarget = __ff_m23["flyIconToTarget"];
-const readCssPalette = __ff_m23["readCssPalette"];
-const triggerHaptic = __ff_m23["triggerHaptic"];
-const getFeedback = __ff_m24["getFeedback"];
-
+const rendererMod = __ff_m18;
+const createWebGL2BattleRenderer = __ff_m19["createWebGL2BattleRenderer"];
+const account = __ff_m20;
+const cloudSync = __ff_m21;
+const flyIconToTarget = __ff_m22["flyIconToTarget"];
+const readCssPalette = __ff_m22["readCssPalette"];
+const triggerHaptic = __ff_m22["triggerHaptic"];
+const getFeedback = __ff_m23["getFeedback"];
 
 
 
@@ -3991,9 +3979,9 @@ function createTerminalChoreography({
 }
 
 const ACTIONS = Object.freeze([
-  'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion', 'colorblind', 'setRenderer',
+  'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion', 'setRenderer',
   'screen', 'selectStage', 'selectSlot', 'move', 'dragDrop', 'chooseDraft', 'rerollDraft',
-  'claimEliteRoulette', 'manualAim', 'lockGunTarget', 'setTargeting', 'triggerOverdrive', 'dismissHint',
+  'claimEliteRoulette', 'manualAim', 'setTargeting', 'triggerOverdrive', 'dismissHint',
   'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
   'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'resolveGemWash', 'openSupplyCrate',
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
@@ -4072,8 +4060,6 @@ function profileHash(p) {
     p.settings?.language || p.language || 'zh',
     p.settings?.sound ? 1 : 0,
     p.settings?.reducedMotion ? 1 : 0,
-    p.settings?.followSystemMotion ? 1 : 0,
-    p.settings?.colorblind ? 1 : 0,
     p.settings?.renderer === 'canvas2d' ? '2d' : 'gl',
     p.commander?.level ?? 1,
     p.commander?.exp ?? 0,
@@ -4137,7 +4123,6 @@ function computeUiMark(view, state, prof, cloud) {
     state?.level ?? state?.draftLevel ?? 0,
     queuedPicks,
     state?.draft?.openingDrop ? 1 : 0,
-    state?.trackedBuildCard || '',
     state?.rerollsLeft ?? 0,
     state?.draftRerollsUsed ?? 0,
     state?.draft?.options?.map((o) => `${o?.id || o?.cardId || ''}:${o?.nextRank || ''}`).join(',') || '',
@@ -4225,18 +4210,7 @@ async function createController(options = {}) {
   let screenChangeHandler = null;
   let terminalChoreoPending = false;
   const settledIds = new Set();
-  const saveErrors = {profile: '', run: ''};
   const ui = {screen: 'menu', selectedSlot: -1, hoverSlot: -1, hoverIntent: '', message: '', exportText: ''};
-
-  function syncAccessibility() {
-    const settings = profile.settings;
-    const systemMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-    if (settings.followSystemMotion && typeof systemMotion === 'boolean') settings.reducedMotion = systemMotion;
-    const root = globalThis.document?.documentElement;
-    if (root?.dataset) root.dataset.motion = settings.reducedMotion ? 'reduced' : 'full';
-    if (settings.reducedMotion && terminalChoreoPending) settleTerminal({immediate: true});
-    setColorblindMode(settings.colorblind);
-  }
 
   function rendererModeOf(prof = profile) {
     if (typeof engine.sanitizeRendererMode === 'function') {
@@ -4361,7 +4335,6 @@ async function createController(options = {}) {
   if (profile && typeof profile === 'object') {
     if (!profile.settings || typeof profile.settings !== 'object') profile.settings = {};
     profile.settings.renderer = rendererModeOf(profile);
-    syncAccessibility();
   }
   storedRun = loadStoredRun();
   if (!storedRun) ui.message = storageCall('legacyRunNotice', []) || '';
@@ -4397,40 +4370,15 @@ async function createController(options = {}) {
   }
 
   function saveProfile({markDirty = true, pushImmediate = false} = {}) {
-    const result = storageCall('saveProfile', [profile]);
-    saveErrors.profile = result.ok ? '' : result.reason;
+    try { storageCall('saveProfile', [profile]); } catch (error) { console.error('[fencefall] profile save failed', error); }
     if (markDirty) {
       cloudSync.saveLocalUpdatedAt(activeCode, Date.now(), injected);
       scheduleCloudPush(pushImmediate);
     }
-    return result;
   }
-
   function saveRun() {
-    if (!run) return {ok: true};
-    try {
-      const result = storageCall('saveRun', [exportRunSafe(run)]);
-      saveErrors.run = result.ok ? '' : result.reason;
-      return result;
-    } catch (error) {
-      console.error('[fencefall] run save failed', error);
-      saveErrors.run = 'invalid_run';
-      return {ok: false, reason: saveErrors.run};
-    }
-  }
-
-  function checkpoint() {
-    if (saveErrors.profile) saveProfile();
-    // Keep the previous playable checkpoint if its settlement payout hasn't saved.
-    if (run?.settlement && saveErrors.profile) return {ok: false, reason: saveErrors.profile};
-    const result = saveRun();
-    return saveErrors.profile ? {ok: false, reason: saveErrors.profile} : result;
-  }
-
-  function suspend() {
-    if (ui.screen === 'battle' && run) run.hiddenPaused = true;
-    if (run || saveErrors.profile) checkpoint();
-    flushCloudPush();
+    if (!run) return;
+    try { storageCall('saveRun', [exportRunSafe(run)]); } catch (error) { console.error('[fencefall] run save failed', error); }
   }
 
   function isTerminalPhase(phase) {
@@ -4460,8 +4408,8 @@ async function createController(options = {}) {
       if (profile.settings && profile.campaign?.selectedStage >= 1) {
         profile.settings.expedition = stageIdFor(profile.campaign.selectedStage);
       }
-      const saved = saveProfile({markDirty: true, pushImmediate: true});
-      if (saved.ok) saveRun();
+      saveProfile({markDirty: true, pushImmediate: true});
+      saveRun();
       return settled;
     } catch (error) {
       console.error('[fencefall] settlement failed', error);
@@ -4528,16 +4476,6 @@ async function createController(options = {}) {
   }
 
   function perform(action, payload) {
-    if (action === 'retrySave') return checkpoint();
-    if (action === 'trackBuildCard') {
-      if (!run || isTerminalPhase(run.phase)) return {ok: false, reason: 'no-run'};
-      const id = Object.hasOwn(payload, 'id') ? payload.id : payload.cardId;
-      if (id !== null && !getCard(id)) return {ok: false, reason: 'bad-choice'};
-      if (id === null) delete run.trackedBuildCard;
-      else run.trackedBuildCard = id;
-      saveRun();
-      return {ok: true};
-    }
     if (action === 'start') {
       cancelTerminalChoreo();
       const requested = payload.difficulty || profile.settings?.difficulty || 'normal';
@@ -4562,15 +4500,12 @@ async function createController(options = {}) {
         return {ok: false, reason: 'stageLocked'};
       }
       const sNum = stageNumber(expedition) || 1;
-      const replayLoadout = payload.sameLoadout === true && run && isTerminalPhase(run.phase)
-        && seed === run.seed && expedition === run.expedition ? run.metaStats : undefined;
       const runCreator = engine.startRun || engine.createRun || createRunState;
       run = runCreator({
         seed,
         difficulty,
         profile,
         runId: typeof payload.runId === 'string' ? payload.runId : undefined,
-        ...(replayLoadout ? { metaStats: replayLoadout } : {}),
         expedition,
         stageId: expedition,
         stage: sNum,
@@ -4604,7 +4539,7 @@ async function createController(options = {}) {
       const expedition = typeof run?.expedition === 'string'
         ? run.expedition
         : stageIdFor(run?.stageNum || profile.campaign?.selectedStage || 1);
-      return perform('start', {difficulty, seed: payload.seed, expedition, sameLoadout: payload.sameLoadout});
+      return perform('start', {difficulty, seed: payload.seed, expedition});
     }
 
     if (action === 'resume') {
@@ -4652,6 +4587,7 @@ async function createController(options = {}) {
       }
       const res = settleTerminal({immediate: true});
       ui.screen = 'results';
+      saveRun();
       return res;
     }
 
@@ -4716,23 +4652,14 @@ async function createController(options = {}) {
     }
 
     if (action === 'reducedMotion') {
-      const followSystem = payload.value === 'system';
-      const value = followSystem ? false : (typeof payload.value === 'boolean' ? payload.value : !profile.settings.reducedMotion);
-      profile.settings.followSystemMotion = followSystem;
+      const value = typeof payload.value === 'boolean' ? payload.value : profile.settings.reducedMotion !== true;
       profile.settings.reducedMotion = value;
-      syncAccessibility();
+      if (value) cancelTerminalChoreo();
       try {
-        audio?.playEvents?.([], {reducedMotion: profile.settings.reducedMotion});
+        audio?.playEvents?.([], {reducedMotion: value});
       } catch { /* ignore */ }
       saveProfile();
-      return {ok: true, reducedMotion: profile.settings.reducedMotion};
-    }
-
-    if (action === 'colorblind') {
-      profile.settings.colorblind = typeof payload.value === 'boolean' ? payload.value : !profile.settings.colorblind;
-      setColorblindMode(profile.settings.colorblind);
-      saveProfile();
-      return {ok: true, colorblind: profile.settings.colorblind};
+      return {ok: true, reducedMotion: value};
     }
 
     if (action === 'setRenderer') {
@@ -4753,9 +4680,8 @@ async function createController(options = {}) {
       if (payload.name === 'results' && !run) return {ok: false, reason: 'no-run'};
       if (payload.name !== 'battle') {
         cancelTerminalChoreo();
-        if (ui.screen === 'battle' && run) {
-          if (run.phase === 'playing') run.paused = true;
-          checkpoint();
+        if (ui.screen === 'battle' && run && run.phase === 'playing') {
+          run.paused = true;
         }
       }
       ui.screen = payload.name;
@@ -4769,14 +4695,11 @@ async function createController(options = {}) {
       return {ok: true};
     }
 
-    if (action === 'lockGunTarget') return combat.lockGunTarget(run, payload.targetId, payload.chooseThreat === true);
-
     if (action === 'manualAim') {
       if (!run) return {ok: false, reason: 'no-run'};
       const active = Boolean(payload.active);
       const x = Number.isFinite(Number(payload.x)) ? Number(payload.x) : 180;
       const y = Number.isFinite(Number(payload.y)) ? Number(payload.y) : 256;
-      if (active) run.gunLock = null;
       if (typeof engine.setManualAim === 'function') {
         engine.setManualAim(run, active, x, y);
       } else {
@@ -4901,9 +4824,9 @@ async function createController(options = {}) {
     if (action === 'synthesizeRunes') return runMeta(runes.synthesizeRunes, payload);
     if (action === 'setRuneWishlist') return runMeta(runes.setRuneWishlist, payload.bucket || payload.category, payload.affixId ?? payload.runeId);
     if (action === 'migrateToRunes') {
-      const mRes = runes.migrateV4ToV5(profile, payload);
+      const mRes = runes.migrateV4ToV5(api.getProfile(), payload);
       if (mRes?.ok && mRes.profile) {
-        Object.assign(profile, { runes: mRes.profile.runes, migrationV5: mRes.profile.migrationV5 });
+        Object.assign(api.getProfile(), { runes: mRes.profile.runes, migrationV5: mRes.profile.migrationV5 });
         return runMeta(() => ({ ok: true, report: mRes.report }));
       }
       return mRes;
@@ -4943,7 +4866,6 @@ async function createController(options = {}) {
   }
 
   function syncAudioAndLang() {
-    syncAccessibility();
     const lang = (profile.settings?.language || profile.language) === 'zh' ? 'zh' : 'en';
     if (globalThis.document?.documentElement) {
       globalThis.document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
@@ -4958,24 +4880,29 @@ async function createController(options = {}) {
   }
 
   function applyRemoteProfile(remoteProfile, remoteUpdatedAt, remoteRev = undefined) {
-    const checked = storage.validateProfile(remoteProfile);
-    if (!checked.ok) return checked;
+    if (!remoteProfile || typeof remoteProfile !== 'object') return false;
     try {
-      const next = checked.value;
-      account.applyAccountEntitlements(next, activeCode);
-      const written = storageCall('saveProfile', [next]);
-      if (!written.ok) return written;
-      profile = next;
-      saveErrors.profile = '';
+      const savePayload = storage.exportSave(remoteProfile, null);
+      const store = currentStore();
+      const imported = store ? storage.importSave(savePayload, store) : storage.importSave(savePayload);
+      if (!imported?.ok || !imported.profile) return false;
+      profile = imported.profile;
+      account.applyAccountEntitlements(profile, activeCode);
+      saveProfile({markDirty: false});
       cloudSync.saveLocalSyncMeta(activeCode, {
         updatedAt: remoteUpdatedAt || Date.now(),
         rev: Number.isFinite(Number(remoteRev)) ? Number(remoteRev) : undefined,
       }, injected);
+      if (ui.screen !== 'battle') {
+        run = null;
+        storedRun = null;
+        settledIds.clear();
+      }
       syncAudioAndLang();
-      return {ok: true};
+      return true;
     } catch (error) {
       console.error('[fencefall] apply remote profile failed', error);
-      return {ok: false, reason: 'storage_unavailable'};
+      return false;
     }
   }
 
@@ -5040,13 +4967,7 @@ async function createController(options = {}) {
         // Guard against switching accounts mid-flight
         if (syncCode === activeCode && res.direction === 'pulled' && res.remoteProfile) {
           if (ui.screen !== 'battle' || mode === 'pull') {
-            const applied = applyRemoteProfile(res.remoteProfile, res.updatedAt, res.rev);
-            if (!applied.ok) {
-              cloudState.status = 'error';
-              cloudState.error = applied.reason;
-              cloudState.rev += 1;
-              return applied;
-            }
+            applyRemoteProfile(res.remoteProfile, res.updatedAt, res.rev);
           }
         } else if (syncCode === activeCode && (res.updatedAt || Number.isFinite(Number(res.rev)))) {
           cloudSync.saveLocalSyncMeta(syncCode, {
@@ -5265,30 +5186,24 @@ async function createController(options = {}) {
     const prevLang = (profile.settings?.language || profile.language) === 'en' ? 'en' : 'zh';
     const prevSound = profile.settings?.sound !== false;
     const prevMotion = profile.settings?.reducedMotion === true;
-    const prevFollowSystem = profile.settings?.followSystemMotion === true;
-    const prevColorblind = profile.settings?.colorblind === true;
     const prevRenderer = rendererModeOf(profile);
 
-    if (run || saveErrors.profile) {
-      const saved = checkpoint();
-      if (!saved.ok) return saved;
-    }
     if (parsed.kind === 'sync') {
-      const nextCode = parsed.code || null;
-      const candidate = storage.validateProfile(parsed.profile);
-      if (!candidate.ok) return candidate;
-      account.applyAccountEntitlements(candidate.value, nextCode);
-      const written = storage.saveProfile(candidate.value, account.scopedStorage(injected, nextCode));
-      if (!written.ok) return written;
-      activeCode = nextCode;
+      activeCode = parsed.code || null;
       account.saveActiveCode(activeCode, injected);
       if (activeCode) recentCodes = account.rememberCode(activeCode, injected);
-      profile = candidate.value;
-      cloudSync.saveLocalUpdatedAt(activeCode, Date.now(), injected);
-      scheduleCloudPush(true);
+
+      const candidate = parsed.profile;
+      const savePayload = storage.exportSave(candidate, null);
+      const store = currentStore();
+      const imported = store ? storage.importSave(savePayload, store) : storage.importSave(savePayload);
+      if (!imported?.ok) return {ok: false, reason: imported?.reason || 'invalidSave'};
+      profile = imported.profile;
+      account.applyAccountEntitlements(profile, activeCode);
+      saveProfile({markDirty: true, pushImmediate: true});
       cancelTerminalChoreo();
       run = null;
-      storedRun = loadStoredRun();
+      storedRun = null;
       settledIds.clear();
       ui.screen = 'menu';
       ui.selectedSlot = -1;
@@ -5310,8 +5225,6 @@ async function createController(options = {}) {
       profile.settings.sound = prevSound;
       profile.muted = !prevSound;
       profile.settings.reducedMotion = prevMotion;
-      profile.settings.followSystemMotion = prevFollowSystem;
-      profile.settings.colorblind = prevColorblind;
       profile.settings.renderer = prevRenderer;
     }
     account.applyAccountEntitlements(profile, activeCode);
@@ -5332,10 +5245,6 @@ async function createController(options = {}) {
   }
 
   function logoutToGuest() {
-    if (run || saveErrors.profile) {
-      const saved = checkpoint();
-      if (!saved.ok) return saved;
-    }
     const prevLang = (profile.settings?.language || profile.language) === 'en' ? 'en' : 'zh';
     activeCode = null;
     account.saveActiveCode(null, injected);
@@ -5554,7 +5463,6 @@ async function createController(options = {}) {
   return {
     getState: () => run || storedRun,
     getProfile: () => profile,
-    syncAccessibility,
     getAccount: () => ({
       code: activeCode,
       vip: isVipActive(),
@@ -5564,8 +5472,6 @@ async function createController(options = {}) {
     getCloudSync: cloudSnapshot,
     syncCloud,
     flushCloudPush,
-    suspend,
-    checkpoint,
     connectCloud: connectCloudSync,
     connectCloudWorker,
     disconnectCloud: disconnectCloudSync,
@@ -5577,7 +5483,6 @@ async function createController(options = {}) {
       hoverSlot: ui.hoverSlot,
       hoverIntent: ui.hoverIntent || '',
       message: ui.message,
-      saveError: saveErrors.profile || saveErrors.run,
       exportText: ui.exportText,
     }),
     setAudio(instance) {
@@ -5693,7 +5598,6 @@ async function mount() {
   const root = document.getElementById('app');
   if (!root) return;
   const api = await createController();
-  globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.addEventListener?.('change', api.syncAccessibility);
 
   // Support 1-tap bookmark/cross-device links:
   //   ?code=CHUQONU
@@ -6386,13 +6290,17 @@ async function mount() {
   document.addEventListener('pointerdown', () => api.unlockAudio(), {passive: true});
   document.addEventListener('keydown', () => api.unlockAudio(), {passive: true});
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) api.suspend();
+    const state = api.getState();
+    if (document.hidden) {
+      if (state) state.hiddenPaused = true;
+      api.flushCloudPush?.();
+    }
     last = performance.now();
     api.syncMusic?.();
     maybePullOnForeground();
     refresh({now: last});
   });
-  window.addEventListener('pagehide', api.suspend);
+  window.addEventListener('pagehide', () => api.flushCloudPush?.());
   window.addEventListener('focus', maybePullOnForeground);
 
   const handleViewportResize = () => {
@@ -6419,12 +6327,10 @@ async function mount() {
     if (state && view.screen === 'battle') {
       if (document.hidden) state.hiddenPaused = true;
       const prevPhase = state.phase;
-      const prevWave = state.wave?.current;
       try {
         if (typeof engine.advanceRun === 'function') engine.advanceRun(state, dt);
         else engine.advance?.(state, dt);
       } catch (error) { console.error(error); }
-      if (state.wave?.current !== prevWave && state.phase === 'playing') api.checkpoint();
       const events = takeEventsSafe(state);
       let hasTerminalEvent = false;
       if (events.length) {
@@ -7406,7 +7312,6 @@ async function syncWithGist({
 };
 __ff_factories["src/data/enemies.js"] = function(__ff_exports, __ff_load) {
 "use strict";
-__ff_exports["canHitLayer"] = canHitLayer;
 __ff_exports["getEnemyDef"] = getEnemyDef;
 __ff_exports["resolveElementResist"] = resolveElementResist;
 __ff_exports["getEnemyWeaknesses"] = getEnemyWeaknesses;
@@ -7990,10 +7895,6 @@ __ff_exports["ELITE_MODIFIERS"] = ELITE_MODIFIERS;
 const ELITE_MODIFIER_IDS = Object.freeze(Object.keys(ELITE_MODIFIERS));
 __ff_exports["ELITE_MODIFIER_IDS"] = ELITE_MODIFIER_IDS;
 
-
-function canHitLayer(enemy, hitsAir = true) {
-  return enemy?.layer !== 'air' || hitsAir;
-}
 
 function getEnemyDef(kind) {
   return typeof kind === 'string' ? ENEMIES[kind] || null : null;
@@ -8966,20 +8867,7 @@ function buildStagePhases(n) {
               ? 3.0
               : 2.5;
 
-    if (n === 4 && (w === 1 || w === 3)) {
-      // Teach the throw on its own, then repeat it with pressure on the opposite flank.
-      const side = w === 1 ? 94 : 266;
-      groups.push({
-        ...makeGroup('basketball', 1, 0, 0, n, w, { exact: true }),
-        spawnX: side,
-        spawnY: w === 1 ? 385 : 340,
-      });
-      groups.push({
-        ...makeGroup('hyena', w === 1 ? 2 : Math.max(3, waveTotal - 1), 0.45, w === 1 ? 3.8 : 1.4, n, w),
-        spawnX: 360 - side,
-        spawnY: w === 1 ? 85 : 150,
-      });
-    } else if (w <= 4) {
+    if (w <= 4) {
       // Waves 1-4: Warm-up & early build formation
       const c1 = Math.max(2, Math.round(waveTotal * 0.65));
       const c2 = Math.max(1, waveTotal - c1);
@@ -11295,7 +11183,6 @@ __ff_exports["getSkillMilestones"] = getSkillMilestones;
 __ff_exports["getSkillMetaMultiplier"] = getSkillMetaMultiplier;
 __ff_exports["getSkillMetaPerks"] = getSkillMetaPerks;
 __ff_exports["xpRequiredForRunLevel"] = xpRequiredForRunLevel;
-__ff_exports["isFireTrialStage"] = isFireTrialStage;
 __ff_exports["isCardEligible"] = isCardEligible;
 __ff_exports["getEligibleCards"] = getEligibleCards;
 const __ff_m0 = __ff_load("src/shared.js");
@@ -12442,14 +12329,6 @@ const DRAFT_CARDS = [
     descZh: '同时释放 2 道巨型龙卷风席卷全场！',
   }),
   makeCard({
-    id: 'trial_fire_tornado', skillId: 'cyclone', tier: 2, kind: 'combo',
-    requiresSkills: ['cyclone'], requiresAnySkills: ['thermobaric', 'fuel_bomb'],
-    effects: { fireVortex: true, radiusPct: 0.25, dmgPct: 0.35 },
-    en: 'Fire Tornado · Field Trial', zh: '火龙卷 · 战地试用',
-    descEn: 'This run only. Cyclones touching burning or fire-struck foes ignite (+25% radius, +35% damage).',
-    descZh: '仅本局。旋风接触燃烧或刚被火焰命中的敌人后点燃，范围 +25%，伤害 +35%。',
-  }),
-  makeCard({
     id: 'combo_fire_tornado', skillId: 'cyclone', tier: 3, kind: 'combo', maxRank: 1, minMetaLevel: 14,
     requiresSkills: ['cyclone'],
     requiresAnySkills: ['thermobaric', 'fuel_bomb'],
@@ -12936,14 +12815,9 @@ function xpRequiredForRunLevel(lv) {
  * - Mutual exclusions (excludesCards)
  * - Meta-level prerequisite/exclusion bypasses (e.g. Gun Lv.14/18/26, Skill Lv.26/31)
  */
-function isFireTrialStage(state) {
-  return state?.stageNumber === 1 && state.fireTrialStage === true;
-}
-
 function isCardEligible(cardOrId, runState, metaSkillLevels = null) {
   const card = typeof cardOrId === 'string' ? DRAFT_CARD_MAP[cardOrId] : cardOrId;
   if (!card || !SKILLS[card.skillId]) return false;
-  if (card.id === 'trial_fire_tornado' && !isFireTrialStage(runState)) return false;
 
   const upgrades = runState?.upgrades && typeof runState.upgrades === 'object' ? runState.upgrades : {};
   const learned = Array.isArray(runState?.learnedSkills) ? runState.learnedSkills : [];
@@ -12967,7 +12841,7 @@ function isCardEligible(cardOrId, runState, metaSkillLevels = null) {
         : unlocked instanceof Set
           ? unlocked.has(card.skillId)
           : Boolean(unlocked[card.skillId]);
-      if (!hasUnlock && !(card.skillId === 'cyclone' && isFireTrialStage(runState))) return false;
+      if (!hasUnlock) return false;
     }
     return true;
   }
@@ -13260,7 +13134,6 @@ const updateCombat = __ff_m8["updateCombat"];
 const updateSkills = __ff_m9["updateSkills"];
 const chooseDraft = __ff_m10["chooseDraft"];
 const claimEliteRoulette = __ff_m10["claimEliteRoulette"];
-const grantEliteSupplies = __ff_m10["grantEliteSupplies"];
 const rerollDraft = __ff_m10["rerollDraft"];
 const rollEliteRoulette = __ff_m10["rollEliteRoulette"];
 const updateDrafts = __ff_m10["updateDrafts"];
@@ -13549,11 +13422,9 @@ function stepBody(state) {
 
   updateSkills(state, STEP);
   cleanup(state);
-  const grantedSupply = Boolean(state.pendingRoulettes?.length);
-  if (grantedSupply) grantEliteSupplies(state);
   resolveOutcome(state);
 
-  if (!grantedSupply && !halted(state)) {
+  if (!halted(state)) {
     updateDrafts(state);
   }
 }
@@ -14344,8 +14215,6 @@ const ROWS = [
   ['soundOn', 'Sound On', '音效开'],
   ['soundOff', 'Sound Off', '音效关'],
   ['reducedMotion', 'Reduced Motion', '减少动效'],
-  ['followSystem', 'Use device setting', '跟随系统'],
-  ['colorblindPalette', 'Colorblind-friendly palette', '色觉友好配色'],
   ['saveData', 'Save Backup (Export / Import)', '存档备份（导出 / 导入）'],
   ['saveHelp', 'Export a JSON backup of your 200-stage campaign, parts, gems, and skills, or paste one to restore.', '导出包含 200 关进度、重机枪部件、宝石与技能的完整 JSON 存档，或粘贴恢复。'],
   ['exportSave', 'Export Save', '导出存档'],
@@ -14418,7 +14287,7 @@ const ROWS = [
   ['hotkeysTitle', 'Tactical Hotkeys', '桌面快捷键'],
   ['hotkeyPause', 'Space · Pause / Resume', 'Space · 暂停 / 继续'],
   ['hotkeySpeed', '1 / 2 / 3 · Battle Speed', '1 / 2 / 3 · 切换倍速'],
-  ['hotkeyAim', 'Tap to lock for 3s · T locks a threat · Hold & drag for +15% Crit', '点按锁敌 3 秒 · T 锁定威胁 · 按住拖动控枪，暴击率 +15%'],
+  ['hotkeyAim', 'Hold & Drag · Manual Aim (+15% Crit)', '按住拖动 · 手动控枪（暴击+15%）'],
   ['hotkeyOverdrive', 'E · Trigger Overdrive', 'E · 释放超载狂热'],
 
   // v8 Lobby Quick-Action Rail & Modals
@@ -14539,9 +14408,6 @@ const ROWS = [
   ['too_large', 'Save data is too large to import.', '存档体积过大，无法导入。'],
   ['quota', 'Browser storage is full. Free space and retry.', '浏览器存储空间已满，请清理空间后重试。'],
   ['storage_unavailable', 'Browser storage is unavailable in this mode.', '当前浏览器模式无法访问本地存储。'],
-  ['progressUnsaved', 'Progress on this device is unsaved.', '本机进度尚未保存。'],
-  ['retrySave', 'Retry save', '重试保存'],
-  ['backupBeforeLeaving', 'Retry or export a backup before leaving.', '请重试或在离开前导出备份。'],
   ['importEmpty', 'Paste a save backup first.', '请先粘贴存档内容。'],
   ['legacyRunReset', 'Profile upgraded to v6 (200 Stages)! Start a fresh stage.', '档案已自动升级至 200 关新版，请开启全新战斗！'],
   ['accountTitle', 'Code Login · Multi-Device Test', '口令登录 · 多端测试'],
@@ -18746,27 +18612,23 @@ __ff_exports["createEffects"] = createEffects;
 const __ff_m0 = __ff_load("src/shared.js");
 const __ff_m1 = __ff_load("src/feedback-table.js");
 const __ff_m2 = __ff_load("src/motion.js");
-const __ff_m3 = __ff_load("src/render/gl/palette-cvd.js");
-const __ff_m4 = __ff_load("src/render/camera3d.js");
-const __ff_m5 = __ff_load("src/render/textures.js");
+const __ff_m3 = __ff_load("src/render/camera3d.js");
+const __ff_m4 = __ff_load("src/render/textures.js");
 const ARENA = __ff_m0["ARENA"];
 const clamp = __ff_m0["clamp"];
 const formatCompactNumber = __ff_m0["formatCompactNumber"];
 const slotGeometry = __ff_m0["slotGeometry"];
 const getFeedback = __ff_m1["getFeedback"];
 const readCssPalette = __ff_m2["readCssPalette"];
-const getElementColor = __ff_m3["getElementColor"];
-const getElementHudMap = __ff_m3["getElementHudMap"];
-const isColorblindMode = __ff_m3["isColorblindMode"];
-const CAMERA_3D = __ff_m4["CAMERA_3D"];
-const projectPoint = __ff_m4["projectPoint"];
-const projectSpan = __ff_m4["projectSpan"];
-const roadEdgesAtWorldY = __ff_m4["roadEdgesAtWorldY"];
-const rgba = __ff_m4["rgba"];
-const valueNoise2D = __ff_m5["valueNoise2D"];
-const fbm2D = __ff_m5["fbm2D"];
-const drawGlowSprite = __ff_m5["drawGlowSprite"];
-const drawWetStreak = __ff_m5["drawWetStreak"];
+const CAMERA_3D = __ff_m3["CAMERA_3D"];
+const projectPoint = __ff_m3["projectPoint"];
+const projectSpan = __ff_m3["projectSpan"];
+const roadEdgesAtWorldY = __ff_m3["roadEdgesAtWorldY"];
+const rgba = __ff_m3["rgba"];
+const valueNoise2D = __ff_m4["valueNoise2D"];
+const fbm2D = __ff_m4["fbm2D"];
+const drawGlowSprite = __ff_m4["drawGlowSprite"];
+const drawWetStreak = __ff_m4["drawWetStreak"];
 /**
  * Fencefall — Next-Gen Cyberpunk 2077 × GTA 6 3D Combat VFX, Hazards, Vehicles & Holographic Combat Numbers.
  *
@@ -18784,7 +18646,6 @@ const drawWetStreak = __ff_m5["drawWetStreak"];
  * Simulation state and gameplay RNG are never mutated.
  * Minimal stub-ctx (`!isRich(ctx)`) fallback is strictly preserved for unit tests.
  */
-
 
 
 
@@ -18950,9 +18811,6 @@ const ELEMENT_BEHAVIOR = Object.freeze({
 
 // Bilingual Text Popup table for `event.type === 'popup'` and Wave-1 dramatic callouts
 const POPUP_STYLES = Object.freeze({
-  throw_interrupted: { en: 'THROW STOPPED', zh: '拦下一投', color: '#fce6a3', scale: 1.3, life: 1.1 },
-  armor_resist: { en: 'RESISTED', zh: '伤害被抵抗', color: '#d7dce6', scale: 1.05, life: 0.78 },
-  vulnerable_hit: { en: 'WEAK POINT', zh: '命中弱点', color: '#ffe18a', scale: 1.12, life: 0.78 },
   immune: { en: 'IMMUNE', zh: '免疫', color: '#d0dce6', scale: 2.0, life: 0.72 },
   instakill: { en: 'INSTAKILL!', zh: '秒杀!', color: '#ff2e52', scale: 3.1, life: 0.92, crit: true, badge: true },
   teleport: { en: 'WARP', zh: '传送', color: '#d678ff', scale: 2.3, life: 0.78 },
@@ -19607,9 +19465,7 @@ function paletteFor(element, behavior) {
     const index = hashString(normName(element) || 'hybrid') % HYBRID_PALETTES.length;
     return HYBRID_PALETTES[index];
   }
-  const palette = PALETTES[behavior] || PALETTES.neutral;
-  const accessible = isColorblindMode() && getElementHudMap()[behavior];
-  return accessible ? {...palette, hot: accessible, mid: accessible} : palette;
+  return PALETTES[behavior] || PALETTES.neutral;
 }
 
 function readLooseXY(event) {
@@ -19895,7 +19751,6 @@ function damageColorFor(desc, palette) {
   if (desc.isResist) return '#9aa6b2';
   if (desc.isWeak) return '#ffbf38';
   const dt = desc.damageType || desc.behavior;
-  if (isColorblindMode() && dt) return getElementColor(dt);
   if (dt === 'fire') return '#ff6d32';
   if (dt === 'ice' || dt === 'frost') return '#78eeff';
   if (dt === 'electric' || dt === 'lightning') return '#ffe85c';
@@ -35627,11 +35482,11 @@ function materializeQuality(st, capsOverride = null) {
 
   return {
     tier: base.tier,
-    dprCap: isSoftware ? 0.75 : base.dprCap,
-    maxLights: isSoftware ? Math.min(base.maxLights, 8) : base.maxLights,
-    bloomPasses: isSoftware ? 1 : base.bloomPasses,
+    dprCap: isSoftware ? Math.min(base.dprCap, 1.0) : base.dprCap,
+    maxLights: base.maxLights,
+    bloomPasses: base.bloomPasses,
     particleScale: base.particleScale,
-    texSize: isSoftware ? 256 : (lowMaxTex ? 512 : base.texSize),
+    texSize: (isSoftware || lowMaxTex) ? 512 : base.texSize,
     isSoftware,
     emaFrameMs: Number(st.emaFrameMs.toFixed(2)),
     scale: st.scale,
@@ -35646,7 +35501,7 @@ function materializeQuality(st, capsOverride = null) {
  *   promotes to `'ultra'` (`dprCap: 2.25, bloomPasses: 4`) when sustained EMA `< 11ms`,
  *   and steps down smoothly to `'balanced'` / `'lite'` when EMA `> 20ms`.
  * - Software GPU (`caps.isSoftwareRenderer`) starts cleanly at `'balanced'` with
- *   `dprCap: 0.75, texSize: 256, maxLights: 8, bloomPasses: 1` and can drop to `'lite'` if needed.
+ *   `dprCap: 1.0, texSize: 512, maxLights: 18, bloomPasses: 2` and can drop to `'lite'` if needed.
  */
 function getDynamicQuality(canvas, capsOrGl = null) {
   const caps = resolveCapsArg(capsOrGl);
@@ -35792,7 +35647,7 @@ function resizeCanvasAdaptive(gl, canvas, cssW, cssH, dprCap = 2.5, opts = {}) {
 
   const st = getAdaptiveState(canvas, caps);
   const scale = adaptiveEnabled ? st.scale : 1.0;
-  const minDpr = nativeDpr > 1.25 ? Math.max(1.0, nativeDpr * 0.65) : Math.min(0.72, nativeDpr * 0.72);
+  const minDpr = nativeDpr > 1.25 ? Math.max(1.0, nativeDpr * 0.65) : 0.72;
   const dpr = clampNum(nativeDpr * scale, minDpr, nativeDpr);
 
   const safeCssW = Math.max(1, Number.isFinite(cssW) && cssW > 0 ? cssW : (canvas.clientWidth || 360));
@@ -35834,83 +35689,81 @@ function resizeCanvasAdaptive(gl, canvas, cssW, cssH, dprCap = 2.5, opts = {}) {
 __ff_factories["src/render/gl/index.js"] = function(__ff_exports, __ff_load) {
 "use strict";
 __ff_exports["createWebGL2BattleRenderer"] = createWebGL2BattleRenderer;
-const __ff_m0 = __ff_load("src/render/target-cues.js");
-const __ff_m1 = __ff_load("src/shared.js");
-const __ff_m2 = __ff_load("src/render/camera3d.js");
-const __ff_m3 = __ff_load("src/render/enemies.js");
-const __ff_m4 = __ff_load("src/render/defenders.js");
-const __ff_m5 = __ff_load("src/systems/hero.js");
-const __ff_m6 = __ff_load("src/data/towers.js");
-const __ff_m7 = __ff_load("src/render/gl/context.js");
-const __ff_m8 = __ff_load("src/render/gl/math3d.js");
-const __ff_m9 = __ff_load("src/render/gl/textures-pbr.js");
-const __ff_m10 = __ff_load("src/render/gl/postprocess.js");
-const __ff_m11 = __ff_load("src/render/gl/camera.js");
-const __ff_m12 = __ff_load("src/render/gl/palette-cvd.js");
-const __ff_m13 = __ff_load("src/render/gl/world3d.js");
-const __ff_m14 = __ff_load("src/render/gl/actors3d.js");
-const __ff_m15 = __ff_load("src/render/gl/vfx3d.js");
-const __ff_m16 = __ff_load("src/feedback-table.js");
-const __ff_m17 = __ff_load("src/motion.js");
-const __ff_m18 = __ff_load("src/i18n.js");
-const drawTargetCues = __ff_m0["drawTargetCues"];
-const ARENA = __ff_m1["ARENA"];
-const HERO_POS = __ff_m1["HERO_POS"];
-const clamp = __ff_m1["clamp"];
-const formatCompactNumber = __ff_m1["formatCompactNumber"];
-const hitSlotAt = __ff_m1["hitSlot"];
-const slotGeometry = __ff_m1["slotGeometry"];
-const CAMERA_3D = __ff_m2["CAMERA_3D"];
-const projectPoint = __ff_m2["projectPoint"];
-const unprojectScreen = __ff_m2["unprojectScreen"];
-const getBiomeLighting = __ff_m2["getBiomeLighting"];
-const rgba = __ff_m2["rgba"];
-const enemySize = __ff_m3["enemySize"];
-const enemyAltitude = __ff_m3["enemyAltitude"];
-const isAirEnemy = __ff_m3["isAirEnemy"];
-const getEnemyStatusValue = __ff_m3["getEnemyStatusValue"];
-const HERO_ANCHOR_Y_OFFSET = __ff_m4["HERO_ANCHOR_Y_OFFSET"];
-const heroMuzzleOffset = __ff_m4["heroMuzzleOffset"];
-const computeGatlingVisualParams = __ff_m4["computeGatlingVisualParams"];
-const getGunStats = __ff_m5["getGunStats"];
-const getUnitStats = __ff_m6["getUnitStats"];
-const createGLContext = __ff_m7["createGLContext"];
-const resizeCanvasAdaptive = __ff_m7["resizeCanvasAdaptive"];
-const recordFrameTime = __ff_m7["recordFrameTime"];
-const getDynamicQuality = __ff_m7["getDynamicQuality"];
-const buildBattleCamera3D = __ff_m8["buildBattleCamera3D"];
-const worldTo3DInto = __ff_m8["worldTo3DInto"];
-const mat4Multiply = __ff_m8["mat4Multiply"];
-const mat4Invert = __ff_m8["mat4Invert"];
-const createBiomePBRCache = __ff_m9["createBiomePBRCache"];
-const createActorAtlasCache = __ff_m9["createActorAtlasCache"];
-const createPostProcessor = __ff_m10["createPostProcessor"];
-const TONE_MAP_MODES = __ff_m10["TONE_MAP_MODES"];
-const MENU_CAMERA_MODES = __ff_m11["MENU_CAMERA_MODES"];
-const MENU_CAMERA_PRESETS = __ff_m11["MENU_CAMERA_PRESETS"];
-const isValidMenuCameraMode = __ff_m11["isValidMenuCameraMode"];
-const createMenuCameraController = __ff_m11["createMenuCameraController"];
-const applyCameraRigToCamera3D = __ff_m11["applyCameraRigToCamera3D"];
-const OKABE_ITO_ELEMENT_PALETTE = __ff_m12["OKABE_ITO_ELEMENT_PALETTE"];
-const OKABE_ITO_RARITY_PALETTE = __ff_m12["OKABE_ITO_RARITY_PALETTE"];
-const setColorblindMode = __ff_m12["setColorblindMode"];
-const isColorblindMode = __ff_m12["isColorblindMode"];
-const getElementHudMap = __ff_m12["getElementHudMap"];
-const getRarityColor = __ff_m12["getRarityColor"];
-const getActivePalette = __ff_m12["getActivePalette"];
-const createWorld3D = __ff_m13["createWorld3D"];
-const computeWetAsphaltParams = __ff_m13["computeWetAsphaltParams"];
-const BASTION_ATMOSPHERE_NORTH_STAR = __ff_m13["BASTION_ATMOSPHERE_NORTH_STAR"];
-const createActors3D = __ff_m14["createActors3D"];
-const computeHero3DAnchors = __ff_m14["computeHero3DAnchors"];
-const createLightCollector = __ff_m15["createLightCollector"];
-const collectDynamicLights = __ff_m15["collectDynamicLights"];
-const createVfx3D = __ff_m15["createVfx3D"];
-const getFeedback = __ff_m16["getFeedback"];
-const MOTION = __ff_m17["MOTION"];
-const readCssPalette = __ff_m17["readCssPalette"];
-const triggerHaptic = __ff_m17["triggerHaptic"];
-const translate = __ff_m18["t"];
+const __ff_m0 = __ff_load("src/shared.js");
+const __ff_m1 = __ff_load("src/render/camera3d.js");
+const __ff_m2 = __ff_load("src/render/enemies.js");
+const __ff_m3 = __ff_load("src/render/defenders.js");
+const __ff_m4 = __ff_load("src/systems/hero.js");
+const __ff_m5 = __ff_load("src/data/towers.js");
+const __ff_m6 = __ff_load("src/render/gl/context.js");
+const __ff_m7 = __ff_load("src/render/gl/math3d.js");
+const __ff_m8 = __ff_load("src/render/gl/textures-pbr.js");
+const __ff_m9 = __ff_load("src/render/gl/postprocess.js");
+const __ff_m10 = __ff_load("src/render/gl/camera.js");
+const __ff_m11 = __ff_load("src/render/gl/palette-cvd.js");
+const __ff_m12 = __ff_load("src/render/gl/world3d.js");
+const __ff_m13 = __ff_load("src/render/gl/actors3d.js");
+const __ff_m14 = __ff_load("src/render/gl/vfx3d.js");
+const __ff_m15 = __ff_load("src/feedback-table.js");
+const __ff_m16 = __ff_load("src/motion.js");
+const __ff_m17 = __ff_load("src/i18n.js");
+const ARENA = __ff_m0["ARENA"];
+const HERO_POS = __ff_m0["HERO_POS"];
+const clamp = __ff_m0["clamp"];
+const formatCompactNumber = __ff_m0["formatCompactNumber"];
+const hitSlotAt = __ff_m0["hitSlot"];
+const slotGeometry = __ff_m0["slotGeometry"];
+const CAMERA_3D = __ff_m1["CAMERA_3D"];
+const projectPoint = __ff_m1["projectPoint"];
+const unprojectScreen = __ff_m1["unprojectScreen"];
+const getBiomeLighting = __ff_m1["getBiomeLighting"];
+const rgba = __ff_m1["rgba"];
+const enemySize = __ff_m2["enemySize"];
+const enemyAltitude = __ff_m2["enemyAltitude"];
+const isAirEnemy = __ff_m2["isAirEnemy"];
+const getEnemyStatusValue = __ff_m2["getEnemyStatusValue"];
+const HERO_ANCHOR_Y_OFFSET = __ff_m3["HERO_ANCHOR_Y_OFFSET"];
+const heroMuzzleOffset = __ff_m3["heroMuzzleOffset"];
+const computeGatlingVisualParams = __ff_m3["computeGatlingVisualParams"];
+const getGunStats = __ff_m4["getGunStats"];
+const getUnitStats = __ff_m5["getUnitStats"];
+const createGLContext = __ff_m6["createGLContext"];
+const resizeCanvasAdaptive = __ff_m6["resizeCanvasAdaptive"];
+const recordFrameTime = __ff_m6["recordFrameTime"];
+const getDynamicQuality = __ff_m6["getDynamicQuality"];
+const buildBattleCamera3D = __ff_m7["buildBattleCamera3D"];
+const worldTo3DInto = __ff_m7["worldTo3DInto"];
+const mat4Multiply = __ff_m7["mat4Multiply"];
+const mat4Invert = __ff_m7["mat4Invert"];
+const createBiomePBRCache = __ff_m8["createBiomePBRCache"];
+const createActorAtlasCache = __ff_m8["createActorAtlasCache"];
+const createPostProcessor = __ff_m9["createPostProcessor"];
+const TONE_MAP_MODES = __ff_m9["TONE_MAP_MODES"];
+const MENU_CAMERA_MODES = __ff_m10["MENU_CAMERA_MODES"];
+const MENU_CAMERA_PRESETS = __ff_m10["MENU_CAMERA_PRESETS"];
+const isValidMenuCameraMode = __ff_m10["isValidMenuCameraMode"];
+const createMenuCameraController = __ff_m10["createMenuCameraController"];
+const applyCameraRigToCamera3D = __ff_m10["applyCameraRigToCamera3D"];
+const OKABE_ITO_ELEMENT_PALETTE = __ff_m11["OKABE_ITO_ELEMENT_PALETTE"];
+const OKABE_ITO_RARITY_PALETTE = __ff_m11["OKABE_ITO_RARITY_PALETTE"];
+const setColorblindMode = __ff_m11["setColorblindMode"];
+const isColorblindMode = __ff_m11["isColorblindMode"];
+const getElementHudMap = __ff_m11["getElementHudMap"];
+const getRarityColor = __ff_m11["getRarityColor"];
+const getActivePalette = __ff_m11["getActivePalette"];
+const createWorld3D = __ff_m12["createWorld3D"];
+const computeWetAsphaltParams = __ff_m12["computeWetAsphaltParams"];
+const BASTION_ATMOSPHERE_NORTH_STAR = __ff_m12["BASTION_ATMOSPHERE_NORTH_STAR"];
+const createActors3D = __ff_m13["createActors3D"];
+const computeHero3DAnchors = __ff_m13["computeHero3DAnchors"];
+const createLightCollector = __ff_m14["createLightCollector"];
+const collectDynamicLights = __ff_m14["collectDynamicLights"];
+const createVfx3D = __ff_m14["createVfx3D"];
+const getFeedback = __ff_m15["getFeedback"];
+const MOTION = __ff_m16["MOTION"];
+const readCssPalette = __ff_m16["readCssPalette"];
+const triggerHaptic = __ff_m16["triggerHaptic"];
+const translate = __ff_m17["t"];
 /**
  * Fencefall — Unified AAA WebGL 2 Battle Renderer (`WebGL2BattleRenderer`)
  * & Aligned Retina 2D Tactical HUD Overlay (Zero-Dependency Pure ESM).
@@ -35954,7 +35807,6 @@ const translate = __ff_m18["t"];
 
 
 
-
 const MAX_FLASHES = 20;
 const MAX_HITS = 72;
 const MAX_SHOTS = 40;
@@ -35969,9 +35821,6 @@ const STATUS_KEYS = ['freeze', 'paralyze', 'stun', 'burn', 'vulnerable', 'frostb
 const STATUS_RANK = { freeze: 0, paralyze: 1, stun: 2, burn: 3, vulnerable: 4, frostbite: 5, poison: 6, slow: 7, brittle: 8 };
 
 const POPUP_STYLES = Object.freeze({
-  throw_interrupted: { en: 'THROW STOPPED', zh: '拦下一投', color: '#fce6a3', scale: 1.3, life: 1.1 },
-  armor_resist: { en: 'RESISTED', zh: '伤害被抵抗', color: '#d7dce6', scale: 1.05, life: 0.78 },
-  vulnerable_hit: { en: 'WEAK POINT', zh: '命中弱点', color: '#ffe18a', scale: 1.12, life: 0.78 },
   immune: { en: 'IMMUNE', zh: '免疫', color: '#d0dce6', scale: 1.0, life: 0.72 },
   instakill: { en: 'INSTAKILL!', zh: '秒杀!', color: '#ff2e52', scale: 1.48, life: 0.92, crit: true },
   teleport: { en: 'WARP', zh: '传送', color: '#d678ff', scale: 1.12, life: 0.78 },
@@ -37406,12 +37255,9 @@ function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     }
 
     ensureOverlayCanvas();
-    if (overlayCanvas) {
-      // Keep labels at least CSS-pixel sharp as the 3D scene scales down.
-      const hudWidth = Math.max(info.width, Math.round(info.cssWidth));
-      const hudHeight = Math.max(info.height, Math.round(info.cssHeight));
-      if (overlayCanvas.width !== hudWidth) overlayCanvas.width = hudWidth;
-      if (overlayCanvas.height !== hudHeight) overlayCanvas.height = hudHeight;
+    if (overlayCanvas && (overlayCanvas.width !== info.width || overlayCanvas.height !== info.height)) {
+      overlayCanvas.width = info.width;
+      overlayCanvas.height = info.height;
     }
 
     updateViewMetrics(info.cssWidth, info.cssHeight, info.width, info.height, info.dpr);
@@ -37827,10 +37673,7 @@ function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     if (!state || ui?.isMenuBackdrop) return;
 
     // Map logical 360x640 directly onto the exact 3D arenaViewport!
-    const hudX = overlayCanvas.width / view.width;
-    const hudY = overlayCanvas.height / view.height;
-    ctx.setTransform(hudX * view.destW / ARENA.width, 0, 0, hudY * view.destH / ARENA.height,
-      hudX * view.offsetX, hudY * view.offsetY);
+    ctx.setTransform(view.destW / ARENA.width, 0, 0, view.destH / ARENA.height, view.offsetX, view.offsetY);
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, ARENA.width, ARENA.height);
@@ -37914,7 +37757,6 @@ function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     }
 
     // Floating Damage Numbers (160ms non-crit aggregation + independent gold-crimson Crits/Point-Blank!)
-    drawTargetCues(ctx, state, lang);
     drawDamagePopups(ctx, popups, now, reduced, lang);
     if (Array.isArray(state.popups) && state.popups.length) {
       const extra = [];
@@ -37978,8 +37820,7 @@ function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
     resize();
     const now = frameStart;
-    const frameInterval = lastFrameMs == null ? 0 : now - lastFrameMs;
-    const frameDt = frameInterval > 0 ? clamp(frameInterval / 1000, 0.001, 0.1) : 1 / 60;
+    const frameDt = lastFrameMs == null ? 1 / 60 : clamp((now - lastFrameMs) / 1000, 0.001, 0.1);
     lastFrameMs = now;
     statFps = statFps * 0.90 + (1 / Math.max(0.001, frameDt)) * 0.10;
 
@@ -38254,7 +38095,7 @@ function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       shakeY: reduced ? 0 : camY,
     };
     if (canvas) canvas.__ffCameraTransform = camTf;
-    if (overlayCanvas) overlayCanvas.__ffCameraTransform = camTf;
+    if (hudCanvas) hudCanvas.__ffCameraTransform = camTf;
     lastCam = cam;
 
     // Precompute exact Hero 3D anchor & barrel muzzle so dynamic lights, bullets & laser sync 100%
@@ -38444,12 +38285,9 @@ function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       wallHpRatio, manualAimLocked
     );
 
-    // Sample presentation cadence only during live combat. Menus are intentionally throttled.
-    if (!ui.isMenuBackdrop && state?.phase === 'playing' && !state.paused && !state.hiddenPaused
-      && frameInterval > 0 && frameInterval <= 1200) {
-      statFrameMs = statFrameMs * 0.90 + frameInterval * 0.10;
-      recordFrameTime(canvas, frameInterval, glBundle.caps);
-    }
+    const frameDurMs = nowMs() - frameStart;
+    statFrameMs = statFrameMs * 0.90 + frameDurMs * 0.10;
+    recordFrameTime(canvas, frameDurMs, glBundle.caps);
 
     statDrawCalls = draws;
     statParticles = vfx3d.getParticleCount();
@@ -39766,12 +39604,8 @@ function syncDocumentDataset(enabled) {
     if (!root || !root.dataset) return;
     if (enabled) {
       root.dataset.colorblind = 'okabe-ito';
-      for (const [key, color] of Object.entries(OKABE_ITO_ELEMENT_PALETTE)) root.style?.setProperty?.(`--cvd-el-${key}`, color);
-      for (const [key, color] of Object.entries(OKABE_ITO_RARITY_PALETTE)) root.style?.setProperty?.(`--cvd-r-${key}`, color);
     } else {
       delete root.dataset.colorblind;
-      for (const key of Object.keys(OKABE_ITO_ELEMENT_PALETTE)) root.style?.removeProperty?.(`--cvd-el-${key}`);
-      for (const key of Object.keys(OKABE_ITO_RARITY_PALETTE)) root.style?.removeProperty?.(`--cvd-r-${key}`);
     }
   } catch { /* headless / restricted DOM */ }
 }
@@ -40838,7 +40672,7 @@ const getGLCaps = __ff_m5["getGLCaps"];
 
 
 const DEFAULT_HW_SURFACE_SIZE = 1024;
-const DEFAULT_SW_SURFACE_SIZE = 256;
+const DEFAULT_SW_SURFACE_SIZE = 512;
 const NOISE_GRID = 128;
 
 const VOLCANIC_BIOMES = new Set(['scorched', 'magma_abyss', 'doomsday']);
@@ -41101,7 +40935,7 @@ function heightFieldToNormalMap(heightField, size, strength = 3.2, flatMask = nu
   return out;
 }
 
-function createOffscreenCanvas2D(width, height, willReadFrequently = true) {
+function createOffscreenCanvas2D(width, height) {
   const w = Math.max(1, Math.round(width));
   const h = Math.max(1, Math.round(height));
   let canvas = null;
@@ -41127,7 +40961,7 @@ function createOffscreenCanvas2D(width, height, willReadFrequently = true) {
   if (!canvas) return null;
   let ctx = null;
   try {
-    ctx = canvas.getContext('2d', { willReadFrequently });
+    ctx = canvas.getContext('2d', { willReadFrequently: true });
   } catch {
     try { ctx = canvas.getContext('2d'); } catch { return null; }
   }
@@ -44378,12 +44212,9 @@ class ActorAtlasCache {
     this.gl = gl || null;
     this.maxEntries = Math.max(32, Math.floor(opts.maxEntries || 512));
     const glCaps = this.gl ? getGLCaps(this.gl) : null;
-    this.software = Boolean(glCaps?.isSoftwareRenderer);
-    this.flatNormal = null;
-    this.darkEmission = null;
-    this.enemySizePx = opts.enemySizePx || (this.software ? 96 : 128);
+    this.enemySizePx = opts.enemySizePx || 128;
     this.bossSizePx = opts.bossSizePx || 256;
-    this.heroSizePx = opts.heroSizePx || (this.software ? 160 : 384);
+    this.heroSizePx = opts.heroSizePx || (glCaps?.isSoftwareRenderer ? 256 : 384);
     this.turretSizePx = opts.turretSizePx || 160;
     this.assetSizePx = opts.assetSizePx || 256;
 
@@ -44413,7 +44244,7 @@ class ActorAtlasCache {
     const k = `${slot}_${pxSize}`;
     let surf = this._surfaces.get(k);
     if (surf) return surf;
-    surf = createOffscreenCanvas2D(pxSize, pxSize, !(this.software && slot === 'actor'));
+    surf = createOffscreenCanvas2D(pxSize, pxSize);
     if (surf) this._surfaces.set(k, surf);
     return surf;
   }
@@ -44421,8 +44252,8 @@ class ActorAtlasCache {
   _deleteEntry(entry) {
     if (!entry || !this.gl) return;
     if (entry.albedoTex) this.gl.deleteTexture(entry.albedoTex);
-    if (entry.normalTex && entry.normalTex !== this.flatNormal) this.gl.deleteTexture(entry.normalTex);
-    if (entry.emissiveTex && entry.emissiveTex !== this.darkEmission) this.gl.deleteTexture(entry.emissiveTex);
+    if (entry.normalTex) this.gl.deleteTexture(entry.normalTex);
+    if (entry.emissiveTex) this.gl.deleteTexture(entry.emissiveTex);
   }
 
   _store(key, entry) {
@@ -44450,6 +44281,9 @@ class ActorAtlasCache {
     const gl = this.gl;
     if (!gl || !surf) return null;
     const { canvas, ctx, width, height } = surf;
+    const imgData = ctx.getImageData(0, 0, width, height);
+    const { normalBuf, emissiveBuf } = deriveActorPBRBuffers(imgData.data, width, height);
+
     const spriteTexOpts = {
       width,
       height,
@@ -44460,22 +44294,6 @@ class ActorAtlasCache {
       anisotropy: 2,
     };
 
-    // Readback forces the software GPU to finish all queued world draws on every
-    // new pose. Its painted albedo already carries the actor's lighting and markings.
-    if (this.software) {
-      const materialOpts = {mipmap: false, anisotropy: false};
-      this.flatNormal ||= uploadTexture2D(gl, new Uint8Array([128, 128, 255, 255]), materialOpts);
-      this.darkEmission ||= uploadTexture2D(gl, new Uint8Array([0, 0, 0, 255]), materialOpts);
-      if (!this.flatNormal || !this.darkEmission) return null;
-      const albedoTex = uploadTexture2D(gl, canvas, spriteTexOpts);
-      if (!albedoTex) return null;
-      return this._store(key, {
-        key, albedoTex, normalTex: this.flatNormal, emissiveTex: this.darkEmission, width, height, ...meta,
-      });
-    }
-
-    const imgData = ctx.getImageData(0, 0, width, height);
-    const { normalBuf, emissiveBuf } = deriveActorPBRBuffers(imgData.data, width, height);
     const albedoTex = uploadTexture2D(gl, canvas, spriteTexOpts);
     const normalTex = uploadTexture2D(gl, normalBuf, spriteTexOpts);
     const emissiveTex = uploadTexture2D(gl, emissiveBuf, spriteTexOpts);
@@ -44579,7 +44397,7 @@ class ActorAtlasCache {
     const cached = this._touch(key);
     if (cached) return cached;
 
-    const surf = this._getSurface(pxSize, 'actor');
+    const surf = this._getSurface(pxSize, 'albedo');
     if (!surf) return null;
 
     this._misses += 1;
@@ -44673,7 +44491,7 @@ class ActorAtlasCache {
     const cached = this._touch(key);
     if (cached) return cached;
 
-    const surf = this._getSurface(pxSize, 'actor');
+    const surf = this._getSurface(pxSize, 'albedo');
     if (!surf) return null;
 
     this._misses += 1;
@@ -44750,7 +44568,7 @@ class ActorAtlasCache {
     const cached = this._touch(key);
     if (cached) return cached;
 
-    const surf = this._getSurface(pxSize, 'actor');
+    const surf = this._getSurface(pxSize, 'albedo');
     if (!surf) return null;
 
     this._misses += 1;
@@ -45000,10 +44818,6 @@ class ActorAtlasCache {
       this._deleteEntry(entry);
     }
     this._cache.clear();
-    if (this.flatNormal) this.gl.deleteTexture(this.flatNormal);
-    if (this.darkEmission) this.gl.deleteTexture(this.darkEmission);
-    this.flatNormal = null;
-    this.darkEmission = null;
   }
 
   /**
@@ -49300,69 +49114,64 @@ __ff_factories["src/render/renderer.js"] = function(__ff_exports, __ff_load) {
 "use strict";
 __ff_exports["projectileColors"] = projectileColors;
 __ff_exports["createRenderer"] = createRenderer;
-const __ff_m0 = __ff_load("src/render/target-cues.js");
-const __ff_m1 = __ff_load("src/render/world.js");
-const __ff_m2 = __ff_load("src/render/gl/palette-cvd.js");
-const __ff_m3 = __ff_load("src/render/defenders.js");
-const __ff_m4 = __ff_load("src/systems/hero.js");
-const __ff_m5 = __ff_load("src/render/enemies.js");
-const __ff_m6 = __ff_load("src/render/effects.js");
-const __ff_m7 = __ff_load("src/render/camera3d.js");
-const __ff_m8 = __ff_load("src/render/textures.js");
-const __ff_m9 = __ff_load("src/data/towers.js");
-const __ff_m10 = __ff_load("src/data/enemies.js");
-const __ff_m11 = __ff_load("src/feedback-table.js");
-const __ff_m12 = __ff_load("src/motion.js");
-const __ff_m13 = __ff_load("src/shared.js");
-const drawTargetCues = __ff_m0["drawTargetCues"];
-const worldRender = __ff_m1;
-const getElementColor = __ff_m2["getElementColor"];
-const isColorblindMode = __ff_m2["isColorblindMode"];
-const drawDefender = __ff_m3["drawDefender"];
-const defenderSize = __ff_m3["defenderSize"];
-const drawManualAim = __ff_m3["drawManualAim"];
-const heroMuzzleOffset = __ff_m3["heroMuzzleOffset"];
-const HERO_ANCHOR_Y_OFFSET = __ff_m3["HERO_ANCHOR_Y_OFFSET"];
-const computeGatlingVisualParams = __ff_m3["computeGatlingVisualParams"];
-const getGunStats = __ff_m4["getGunStats"];
-const drawEnemy = __ff_m5["drawEnemy"];
-const drawAirShadow = __ff_m5["drawAirShadow"];
-const drawEnemyStatusOverlays = __ff_m5["drawEnemyStatusOverlays"];
-const enemySize = __ff_m5["enemySize"];
-const enemyAltitude = __ff_m5["enemyAltitude"];
-const isAirEnemy = __ff_m5["isAirEnemy"];
-const getEnemyStatusValue = __ff_m5["getEnemyStatusValue"];
-const createEffects = __ff_m6["createEffects"];
-const drawHazardsGround = __ff_m6["drawHazardsGround"];
-const drawHazardsOverhead = __ff_m6["drawHazardsOverhead"];
-const drawRunEffects = __ff_m6["drawRunEffects"];
-const formatDamageNumber = __ff_m6["formatDamageNumber"];
-const CAMERA_3D = __ff_m7["CAMERA_3D"];
-const projectPoint = __ff_m7["projectPoint"];
-const unprojectScreen = __ff_m7["unprojectScreen"];
-const roadEdgesAtWorldY = __ff_m7["roadEdgesAtWorldY"];
-const projectSpan = __ff_m7["projectSpan"];
-const projectVelocityAngle = __ff_m7["projectVelocityAngle"];
-const cameraParallaxOffset = __ff_m7["cameraParallaxOffset"];
-const getBiomeLighting = __ff_m7["getBiomeLighting"];
-const rgba = __ff_m7["rgba"];
-const lerpColor = __ff_m7["lerpColor"];
-const createBloomPass = __ff_m8["createBloomPass"];
-const drawGlowSprite = __ff_m8["drawGlowSprite"];
-const drawWetStreak = __ff_m8["drawWetStreak"];
-const getConcreteTexture = __ff_m8["getConcreteTexture"];
-const getMetalDeckTexture = __ff_m8["getMetalDeckTexture"];
-const getUnitStats = __ff_m9["getUnitStats"];
-const ENEMIES = __ff_m10["ENEMIES"];
-const getFeedback = __ff_m11["getFeedback"];
-const MOTION = __ff_m12["MOTION"];
-const readCssPalette = __ff_m12["readCssPalette"];
-const triggerHaptic = __ff_m12["triggerHaptic"];
-const ARENA = __ff_m13["ARENA"];
-const HERO_POS = __ff_m13["HERO_POS"];
-const clamp = __ff_m13["clamp"];
-const hitSlotAt = __ff_m13["hitSlot"];
-const slotGeometry = __ff_m13["slotGeometry"];
+const __ff_m0 = __ff_load("src/render/world.js");
+const __ff_m1 = __ff_load("src/render/defenders.js");
+const __ff_m2 = __ff_load("src/systems/hero.js");
+const __ff_m3 = __ff_load("src/render/enemies.js");
+const __ff_m4 = __ff_load("src/render/effects.js");
+const __ff_m5 = __ff_load("src/render/camera3d.js");
+const __ff_m6 = __ff_load("src/render/textures.js");
+const __ff_m7 = __ff_load("src/data/towers.js");
+const __ff_m8 = __ff_load("src/data/enemies.js");
+const __ff_m9 = __ff_load("src/feedback-table.js");
+const __ff_m10 = __ff_load("src/motion.js");
+const __ff_m11 = __ff_load("src/shared.js");
+const worldRender = __ff_m0;
+const drawDefender = __ff_m1["drawDefender"];
+const defenderSize = __ff_m1["defenderSize"];
+const drawManualAim = __ff_m1["drawManualAim"];
+const heroMuzzleOffset = __ff_m1["heroMuzzleOffset"];
+const HERO_ANCHOR_Y_OFFSET = __ff_m1["HERO_ANCHOR_Y_OFFSET"];
+const computeGatlingVisualParams = __ff_m1["computeGatlingVisualParams"];
+const getGunStats = __ff_m2["getGunStats"];
+const drawEnemy = __ff_m3["drawEnemy"];
+const drawAirShadow = __ff_m3["drawAirShadow"];
+const drawEnemyStatusOverlays = __ff_m3["drawEnemyStatusOverlays"];
+const enemySize = __ff_m3["enemySize"];
+const enemyAltitude = __ff_m3["enemyAltitude"];
+const isAirEnemy = __ff_m3["isAirEnemy"];
+const getEnemyStatusValue = __ff_m3["getEnemyStatusValue"];
+const createEffects = __ff_m4["createEffects"];
+const drawHazardsGround = __ff_m4["drawHazardsGround"];
+const drawHazardsOverhead = __ff_m4["drawHazardsOverhead"];
+const drawRunEffects = __ff_m4["drawRunEffects"];
+const formatDamageNumber = __ff_m4["formatDamageNumber"];
+const CAMERA_3D = __ff_m5["CAMERA_3D"];
+const projectPoint = __ff_m5["projectPoint"];
+const unprojectScreen = __ff_m5["unprojectScreen"];
+const roadEdgesAtWorldY = __ff_m5["roadEdgesAtWorldY"];
+const projectSpan = __ff_m5["projectSpan"];
+const projectVelocityAngle = __ff_m5["projectVelocityAngle"];
+const cameraParallaxOffset = __ff_m5["cameraParallaxOffset"];
+const getBiomeLighting = __ff_m5["getBiomeLighting"];
+const rgba = __ff_m5["rgba"];
+const lerpColor = __ff_m5["lerpColor"];
+const createBloomPass = __ff_m6["createBloomPass"];
+const drawGlowSprite = __ff_m6["drawGlowSprite"];
+const drawWetStreak = __ff_m6["drawWetStreak"];
+const getConcreteTexture = __ff_m6["getConcreteTexture"];
+const getMetalDeckTexture = __ff_m6["getMetalDeckTexture"];
+const getUnitStats = __ff_m7["getUnitStats"];
+const ENEMIES = __ff_m8["ENEMIES"];
+const getFeedback = __ff_m9["getFeedback"];
+const MOTION = __ff_m10["MOTION"];
+const readCssPalette = __ff_m10["readCssPalette"];
+const triggerHaptic = __ff_m10["triggerHaptic"];
+const ARENA = __ff_m11["ARENA"];
+const HERO_POS = __ff_m11["HERO_POS"];
+const clamp = __ff_m11["clamp"];
+const hitSlotAt = __ff_m11["hitSlot"];
+const slotGeometry = __ff_m11["slotGeometry"];
 /**
  * Fencefall — Pseudo-3D (2.5D) Elevated-Rampart Battlefield Renderer (360×640 logical space).
  * v2 AAA GTA 6 Vice-Noir × Cyberpunk 2077 Optical Realism & Emissive Bloom Pipeline.
@@ -49389,8 +49198,6 @@ const slotGeometry = __ff_m13["slotGeometry"];
  *
  * Simulation state and gameplay RNG are strictly read-only.
  */
-
-
 
 
 
@@ -49616,10 +49423,7 @@ function elementsOf(projectile) {
 function projectileInk(projectile) {
   const elements = elementsOf(projectile);
   const kind = elements[0];
-  const baseColor = PALETTE[kind] || PALETTE.bolt;
-  const color = isColorblindMode()
-    ? { ...baseColor, main: getElementColor(projectile.element || projectile.damageType || kind) }
-    : baseColor;
+  const color = PALETTE[kind] || PALETTE.bolt;
   const accent = PALETTE[elements[1]] || color;
   return { kind, color, accent };
 }
@@ -50275,14 +50079,13 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
   const isFireBullet = elem === 'fire';
   const isIceBullet = elem === 'ice' || elem === 'frost';
   const isElecBullet = elem === 'electric' || elem === 'lightning';
-  const safeColor = isColorblindMode() ? color.main : null;
-  const reflCol = safeColor || (isOverdriveShot ? '#4ef6ff'
+  const reflCol = isOverdriveShot ? '#4ef6ff'
     : isThermo || isFireBullet ? '#ff6424'
     : isCryo || isIceBullet ? '#54f0ff'
     : isAirBlade ? '#58ffc0'
     : isElecBullet ? '#ffe84c'
     : isMissile ? '#7cecff'
-    : '#ffbe58');
+    : '#ffbe58';
 
   // Dynamic wet-street ground reflection glint moving underneath every luminous projectile!
   if (!reduced && !proj.onDeck && proj.groundSy <= CAMERA_3D.fenceBaseY + 2 && proj.depth > 0.12) {
@@ -50322,7 +50125,7 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
   // 1. Compressed Air Blade — supersonic plasma-mint pressure crescent + slipstream ribbons
   if (isAirBlade) {
     const halfW = clamp((finite(projectile.radius) || 34), 18, 64);
-    const mainCol = safeColor || (projectile.evolved ? '#54f0ff' : '#58ffc4');
+    const mainCol = projectile.evolved ? '#54f0ff' : '#58ffc4';
     drawGlowSprite(ctx, 2, 0, halfW * 0.65, mainCol, 0.34, 'lighter');
 
     // Trailing slipstream vortex wake
@@ -50401,7 +50204,7 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
     rRect(ctx, -6, -4.1, 14, 8.2, 2.8);
     const bodyGrad = ctx.createLinearGradient(0, -4, 0, 4);
     bodyGrad.addColorStop(0, '#ff7848');
-    bodyGrad.addColorStop(0.42, safeColor || '#d83618');
+    bodyGrad.addColorStop(0.42, '#d83618');
     bodyGrad.addColorStop(1, '#58120c');
     ctx.fillStyle = bodyGrad;
     ctx.fill();
@@ -50447,7 +50250,7 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
     // Outer crystalline body
     const iceGrad = ctx.createLinearGradient(0, -4.4, 0, 4.4);
     iceGrad.addColorStop(0, '#e8fdff');
-    iceGrad.addColorStop(0.45, safeColor || (isGlacier ? '#8cf2ff' : '#64e6ff'));
+    iceGrad.addColorStop(0.45, isGlacier ? '#8cf2ff' : '#64e6ff');
     iceGrad.addColorStop(1, '#1a7ca4');
     ctx.fillStyle = iceGrad;
     ctx.strokeStyle = '#0e4464';
@@ -50514,7 +50317,7 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
       ctx.beginPath(); ctx.moveTo(-tailLen, 0); ctx.lineTo(0, -2.3); ctx.lineTo(6, 0); ctx.lineTo(0, 2.3); ctx.closePath();
       ctx.fill();
     }
-    ctx.fillStyle = safeColor || (isOverdriveShot ? '#ffe464' : '#ffbc38');
+    ctx.fillStyle = isOverdriveShot ? '#ffe464' : '#ffbc38';
     ctx.strokeStyle = isOverdriveShot ? '#126482' : '#681c0e';
     ctx.lineWidth = 1.05;
     ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-1, -2.5); ctx.lineTo(-3.6, 0); ctx.lineTo(-1, 2.5); ctx.closePath();
@@ -50529,7 +50332,7 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
   ctx.scale(vScale, vScale);
   const hasRicochet = (finite(projectile.bouncesLeft) ?? 0) > 0;
 
-  const mainCol = safeColor || (isFireBullet ? '#ff5c1e' : isIceBullet ? '#5ef2ff' : isElecBullet ? '#ffe84c' : (ink.kind === 'hero' ? '#ff9e3c' : color.main));
+  const mainCol = isFireBullet ? '#ff5c1e' : isIceBullet ? '#5ef2ff' : isElecBullet ? '#ffe84c' : (ink.kind === 'hero' ? '#ff9e3c' : color.main);
   const coreCol = isFireBullet ? '#fff4be' : isIceBullet ? '#ffffff' : isElecBullet ? '#dcfcff' : color.core;
   const edgeCol = isFireBullet ? '#6a180a' : isIceBullet ? '#104b68' : isElecBullet ? '#1c4c88' : color.edge;
   const glowCol = isOverdriveShot ? '#4ef6ff' : isIceBullet ? '#5ef2ff' : isElecBullet ? '#6ee8ff' : isFireBullet ? '#ff6a22' : '#ffc85c';
@@ -52294,7 +52097,7 @@ function drawBossIntroOverlay(ctx, intro, now, reduced, lang, palette) {
       for (let i = 0; i < info.weaknesses.length && pills.length < 3; i++) {
         const el = info.weaknesses[i];
         const meta = ELEM_BADGE_LABELS[el];
-        const col = isColorblindMode() ? getElementColor(el) : (palette?.elements?.[el] || meta.color);
+        const col = palette?.elements?.[el] || meta.color;
         pills.push({ text: isZh ? `弱点:${meta.zh}` : `WEAK:${meta.en}`, color: col, bg: 'rgba(22, 34, 48, 0.94)' });
       }
       for (let i = 0; i < info.resists.length && pills.length < 4; i++) {
@@ -53505,7 +53308,7 @@ function createRenderer(canvas) {
     const heroRecoil = heroShotAt != null ? cueStrength(heroShotAt, now, reduced ? 65 : 125) : 0;
     const heroMuzzleStr = heroShotAt != null ? cueStrength(heroShotAt, now, reduced ? 70 : 140) : 0;
     const gunElement = String(state.gun?.element || heroShotElem || 'physical').toLowerCase();
-    const muzzleColor = isColorblindMode() ? getElementColor(gunElement) : (ELEMENT_BLOOM[gunElement] || ELEMENT_BLOOM.physical);
+    const muzzleColor = ELEMENT_BLOOM[gunElement] || ELEMENT_BLOOM.physical;
 
     // Track kill-streak count increments for punchy pop-scale bounce
     const curCombo = Number.isFinite(state.combo?.count) ? Math.floor(state.combo.count) : 0;
@@ -54064,7 +53867,6 @@ function createRenderer(canvas) {
 
       // 20. Overdrive Fever Perimeter Speed-Lines & Rampart Power-Surge Aura
       drawOverdriveAura(ctx, state, lighting, visualTime, reduced);
-      if (!ui.isMenuBackdrop) drawTargetCues(ctx, state, lang);
     } finally {
       if (didCamTransform) ctx.restore();
     }
@@ -54325,93 +54127,6 @@ function createRenderer(canvas) {
   }
 
   return { draw, render: draw, ingestEvents, resize, destroy, pointFromClient, hitSlot };
-}
-
-};
-__ff_factories["src/render/target-cues.js"] = function(__ff_exports, __ff_load) {
-"use strict";
-__ff_exports["tappedEnemy"] = tappedEnemy;
-__ff_exports["drawTargetCues"] = drawTargetCues;
-const __ff_m0 = __ff_load("src/shared.js");
-const __ff_m1 = __ff_load("src/render/camera3d.js");
-const __ff_m2 = __ff_load("src/render/enemies.js");
-const ARENA = __ff_m0["ARENA"];
-const clamp = __ff_m0["clamp"];
-const CAMERA_3D = __ff_m1["CAMERA_3D"];
-const projectPoint = __ff_m1["projectPoint"];
-const enemyAltitude = __ff_m2["enemyAltitude"];
-const enemySize = __ff_m2["enemySize"];
-
-
-
-
-function screenBody(enemy) {
-  const size = enemySize(enemy);
-  const footY = clamp(enemy.y + (enemy.radius || 12), CAMERA_3D.worldMinY, ARENA.fenceY);
-  const foot = projectPoint(enemy.x, footY, enemyAltitude(enemy) * 1.15);
-  return {
-    x: foot.sx, y: foot.sy - size.height * foot.scale * 0.5,
-    radius: Math.max(10, size.width * foot.scale * 0.56),
-  };
-}
-
-function tappedEnemy(enemies, x, y) {
-  let best = null;
-  let nearest = Infinity;
-  for (const enemy of enemies || []) {
-    if (enemy.dead || !(enemy.hp > 0) || enemy.burrowed || enemy.y < 0) continue;
-    const body = screenBody(enemy);
-    const distance = Math.hypot(x - body.x, y - body.y);
-    if (distance <= Math.max(17, body.radius + 4) && distance < nearest) {
-      best = enemy;
-      nearest = distance;
-    }
-  }
-  return best;
-}
-
-// This pass runs above both battle renderers. Threats retain a shape cue with motion disabled.
-function drawTargetCues(ctx, state, lang) {
-  let urgent = null;
-  for (const enemy of state.enemies || []) {
-    if (!enemy.throwWinding || !enemy.attacking || enemy.dead || enemy.hp <= 0) continue;
-    if (!urgent || enemy.attackTimer < urgent.attackTimer) urgent = enemy;
-  }
-  const lockId = state.gunLock?.until > state.time ? state.gunLock.targetId : null;
-  if (!urgent && !lockId) return;
-  ctx.save();
-  for (const enemy of state.enemies) {
-    if (enemy.dead || enemy.hp <= 0 || enemy.burrowed) continue;
-    const locked = enemy.id === lockId;
-    const winding = enemy.throwWinding && enemy.attacking;
-    if (!winding && !locked) continue;
-    const body = screenBody(enemy);
-    ctx.strokeStyle = winding ? '#ffce66' : '#82edff';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    const r = body.radius + 4;
-    if (winding) {
-      const frac = 1 - clamp(enemy.attackTimer / (enemy.telegraphDuration || 1), 0, 1);
-      ctx.arc(body.x, body.y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * (0.15 + frac * 1.85));
-    } else {
-      ctx.rect(body.x - r, body.y - r, 2 * r, 2 * r);
-    }
-    ctx.stroke();
-    if (enemy !== urgent && !locked) continue;
-    const label = winding ? (lang === 'zh' ? '投篮蓄力 · 点按拦截' : 'WINDUP · TAP TO STOP')
-      : (lang === 'zh' ? '锁定' : 'LOCKED');
-    ctx.font = 'bold 10px sans-serif';
-    const width = ctx.measureText(label).width + 8;
-    const x = clamp(body.x, width / 2 + 2, ARENA.width - width / 2 - 2);
-    const y = Math.max(16, body.y - r - 9);
-    ctx.fillStyle = '#122435';
-    ctx.fillRect(x - width / 2, y - 7, width, 14);
-    ctx.fillStyle = winding ? '#ffdc88' : '#aff4ff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, x, y);
-  }
-  ctx.restore();
 }
 
 };
@@ -60709,9 +60424,7 @@ function createDefaultProfile(language = 'en', options = {}) {
     settings: {
       language: lang,
       sound: true,
-      reducedMotion: globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true,
-      followSystemMotion: true,
-      colorblind: false,
+      reducedMotion: false,
       difficulty: 'normal',
       expedition: 'stage_1',
       renderer: 'webgl2',
@@ -60791,8 +60504,6 @@ function createRunState(options = {}) {
     stageId: canonicalStageId,
     stageNumber: stageNum,
     stageNum,
-    fireTrialStage: stageNum === 1 && !(prof.campaign?.highestCleared > 0)
-      && (metaStats.skillLevels?.cyclone || 1) < 14,
     biome: chapter?.biome || 'wasteland',
     expedition: canonicalStageId,
     metaStats,
@@ -60942,11 +60653,10 @@ __ff_exports["clearRun"] = clearRun;
 __ff_exports["exportSave"] = exportSave;
 __ff_exports["importSave"] = importSave;
 const __ff_m0 = __ff_load("src/shared.js");
-const __ff_m1 = __ff_load("src/data/skills.js");
-const __ff_m2 = __ff_load("src/data/enemies.js");
-const __ff_m3 = __ff_load("src/data/meta-catalog.js");
-const __ff_m4 = __ff_load("src/state.js");
-const __ff_m5 = __ff_load("src/systems/progression.js");
+const __ff_m1 = __ff_load("src/data/enemies.js");
+const __ff_m2 = __ff_load("src/data/meta-catalog.js");
+const __ff_m3 = __ff_load("src/state.js");
+const __ff_m4 = __ff_load("src/systems/progression.js");
 const ACTIVE_SKILL_IDS = __ff_m0["ACTIVE_SKILL_IDS"];
 const ARENA = __ff_m0["ARENA"];
 const BASE_TYPES = __ff_m0["BASE_TYPES"];
@@ -60963,24 +60673,23 @@ const TOTAL_STAGES = __ff_m0["TOTAL_STAGES"];
 const WAVES_PER_STAGE = __ff_m0["WAVES_PER_STAGE"];
 const clamp = __ff_m0["clamp"];
 const slotGeometry = __ff_m0["slotGeometry"];
-const getCard = __ff_m1["getCard"];
-const ENEMY_KINDS = __ff_m2["ENEMY_KINDS"];
-const BASTION_MAX_LEVEL = __ff_m3["BASTION_MAX_LEVEL"];
-const COMMANDER_MAX_LEVEL = __ff_m3["COMMANDER_MAX_LEVEL"];
-const GEAR_SLOT_MAX_LEVEL = __ff_m3["GEAR_SLOT_MAX_LEVEL"];
-const GEM_AFFIXES = __ff_m3["GEM_AFFIXES"];
-const GEM_BUCKET_INFO = __ff_m3["GEM_BUCKET_INFO"];
-const GEM_BUCKET_ORDER = __ff_m3["GEM_BUCKET_ORDER"];
-const GEM_PAGE_COUNT = __ff_m3["GEM_PAGE_COUNT"];
-const GEM_SOCKETS_PER_SLOT = __ff_m3["GEM_SOCKETS_PER_SLOT"];
-const createDefaultGemPages = __ff_m3["createDefaultGemPages"];
-const createEmptyGemPageSockets = __ff_m3["createEmptyGemPageSockets"];
-const getGearBaseStats = __ff_m3["getGearBaseStats"];
-const getGemAffixValue = __ff_m3["getGemAffixValue"];
-const getGemBucketForAffix = __ff_m3["getGemBucketForAffix"];
-const getSkillMaxMetaLevel = __ff_m3["getSkillMaxMetaLevel"];
-const createDefaultProfile = __ff_m4["createDefaultProfile"];
-const addCommanderExp = __ff_m5["addCommanderExp"];
+const ENEMY_KINDS = __ff_m1["ENEMY_KINDS"];
+const BASTION_MAX_LEVEL = __ff_m2["BASTION_MAX_LEVEL"];
+const COMMANDER_MAX_LEVEL = __ff_m2["COMMANDER_MAX_LEVEL"];
+const GEAR_SLOT_MAX_LEVEL = __ff_m2["GEAR_SLOT_MAX_LEVEL"];
+const GEM_AFFIXES = __ff_m2["GEM_AFFIXES"];
+const GEM_BUCKET_INFO = __ff_m2["GEM_BUCKET_INFO"];
+const GEM_BUCKET_ORDER = __ff_m2["GEM_BUCKET_ORDER"];
+const GEM_PAGE_COUNT = __ff_m2["GEM_PAGE_COUNT"];
+const GEM_SOCKETS_PER_SLOT = __ff_m2["GEM_SOCKETS_PER_SLOT"];
+const createDefaultGemPages = __ff_m2["createDefaultGemPages"];
+const createEmptyGemPageSockets = __ff_m2["createEmptyGemPageSockets"];
+const getGearBaseStats = __ff_m2["getGearBaseStats"];
+const getGemAffixValue = __ff_m2["getGemAffixValue"];
+const getGemBucketForAffix = __ff_m2["getGemBucketForAffix"];
+const getSkillMaxMetaLevel = __ff_m2["getSkillMaxMetaLevel"];
+const createDefaultProfile = __ff_m3["createDefaultProfile"];
+const addCommanderExp = __ff_m4["addCommanderExp"];
 /**
  * Fencefall persistence (Contract v4 — 1:1 《向僵尸开炮》 200-Stage Architecture).
  *
@@ -60997,7 +60706,6 @@ const addCommanderExp = __ff_m5["addCommanderExp"];
  * - importSave validates the entire payload first, then writes profile and run atomically
  *   with rollback if either write fails.
  */
-
 
 
 
@@ -61086,13 +60794,13 @@ const PROFILE_KNOWN_KEYS = new Set([
   'speed', 'hintDismissed', 'totalRuns', 'totalKills', 'settledRuns', 'settlementLedger',
   'best', 'settings',
 ]);
-const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'followSystemMotion', 'colorblind', 'difficulty', 'expedition', 'renderer']);
+const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'difficulty', 'expedition', 'renderer']);
 const RUN_KNOWN_KEYS = new Set([
   'version', 'runId', 'seed', 'rng', 'nextId', 'time', 'tick', 'accumulator', 'phase',
   'paused', 'userPaused', 'hiddenPaused', 'speed', 'difficulty', 'stageId', 'stageNumber', 'expedition',
   'metaStats', 'gun', 'learnedSkills', 'upgrades', 'skillCooldowns', 'skillDamage',
   'rerollsLeft', 'draftRerollsUsed', 'openingDraftPending', 'pendingDrafts', 'lastDraftAt',
-  'eliteRoulette', 'pendingRoulettes', 'overdrive', 'combo', 'trackedBuildCard',
+  'eliteRoulette', 'pendingRoulettes', 'overdrive', 'combo',
   'fence', 'manualAim', 'hero', 'wave', 'waveTime', 'director', 'kills', 'eliteKills',
   'bossKills', 'xp', 'level', 'nextDraftXp', 'draftLevel', 'slots', 'enemies', 'projectiles',
   'hazards', 'clouds', 'effects', 'events', 'draft', 'profileSnapshot', 'settlement',
@@ -61318,10 +61026,7 @@ function migrateProfile(raw) {
   migrated.hintDismissed = raw.hintDismissed === true;
   migrated.settings.language = lang;
   migrated.settings.sound = !migrated.muted;
-  if (typeof raw.settings?.reducedMotion === 'boolean') {
-    migrated.settings.reducedMotion = raw.settings.reducedMotion;
-    migrated.settings.followSystemMotion = false;
-  }
+  migrated.settings.reducedMotion = raw.settings?.reducedMotion === true;
   migrated.settings.difficulty = isDifficulty(raw.settings?.difficulty) ? raw.settings.difficulty : 'normal';
   migrated.settings.renderer = sanitizeRenderer(raw.settings?.renderer);
 
@@ -61737,10 +61442,7 @@ function validateProfile(raw) {
   const difficulty = rawSettings.difficulty === undefined ? 'normal' : rawSettings.difficulty;
   if (!isDifficulty(difficulty)) return fail('invalid_enum');
   const reducedMotion = rawSettings.reducedMotion === undefined ? false : rawSettings.reducedMotion;
-  // Older saves recorded only a boolean. Retain that explicit preference.
-  const followSystemMotion = rawSettings.followSystemMotion ?? (rawSettings.reducedMotion === undefined);
-  const colorblind = rawSettings.colorblind ?? false;
-  if (![reducedMotion, followSystemMotion, colorblind].every(isBool)) return fail('invalid_profile');
+  if (!isBool(reducedMotion)) return fail('invalid_profile');
   const expedition = typeof rawSettings.expedition === 'string' && /^stage_\d+$/.test(rawSettings.expedition)
     ? rawSettings.expedition
     : `stage_${profile.campaign.selectedStage}`;
@@ -61749,8 +61451,6 @@ function validateProfile(raw) {
     language,
     sound: !muted,
     reducedMotion,
-    followSystemMotion,
-    colorblind,
     difficulty,
     expedition,
     renderer,
@@ -62345,7 +62045,6 @@ function validateRun(state) {
     value.systems = sysClean.value;
   }
 
-  if (getCard(state.trackedBuildCard)) value.trackedBuildCard = state.trackedBuildCard;
   const extra = copyExtensions(state, value, RUN_KNOWN_KEYS);
   if (!extra.ok) return extra;
   return pass(value);
@@ -62597,7 +62296,6 @@ __ff_exports["healWall"] = healWall;
 __ff_exports["damageEnemy"] = damageEnemy;
 __ff_exports["killEnemy"] = killEnemy;
 __ff_exports["applyWallDamage"] = applyWallDamage;
-__ff_exports["lockGunTarget"] = lockGunTarget;
 __ff_exports["updateClouds"] = updateClouds;
 __ff_exports["superweaponCooldown"] = superweaponCooldown;
 __ff_exports["updateCombat"] = updateCombat;
@@ -62618,7 +62316,6 @@ const emit = __ff_m0["emit"];
 const random = __ff_m0["random"];
 const uid = __ff_m0["uid"];
 const ENEMIES = __ff_m1["ENEMIES"];
-const canHitLayer = __ff_m1["canHitLayer"];
 const resolveElementResist = __ff_m1["resolveElementResist"];
 const getStageSpec = __ff_m2["getStageSpec"];
 const getSkillMetaMultiplier = __ff_m3["getSkillMetaMultiplier"];
@@ -62734,7 +62431,7 @@ function isTargetableEnemy(enemy, hitsAir = true) {
   if (!isLivingEnemy(enemy)) return false;
   if (enemy.burrowed) return false;
   if (enemy.y < -12 || enemy.y > ARENA.fenceY + 28) return false;
-  if (!canHitLayer(enemy, hitsAir)) return false;
+  if (!hitsAir && enemy.layer === 'air') return false;
   return true;
 }
 
@@ -63033,7 +62730,7 @@ function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
   const allowProcs = options.allowProcs !== undefined ? Boolean(options.allowProcs) : !isDot;
 
   // 1. Air vs Ground immunity
-  if (!canHitLayer(enemy, hitsAir)) {
+  if (enemy.layer === 'air' && !hitsAir) {
     if (!options.silentImmune) {
       emit(state, 'popup', { x: enemy.x, y: enemy.y - enemy.radius, tag: 'immune' });
     }
@@ -63242,11 +62939,6 @@ function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
   }
 
   recordSkillDamage(state, skillId, applied);
-  if (state.stats) {
-    const element = trueDamage || triggeredInstakill ? 'true' : damageType;
-    const byElement = state.stats.damageByElement || (state.stats.damageByElement = {});
-    byElement[element] = (byElement[element] || 0) + applied;
-  }
 
   const hitX = enemy.x;
   const hitY = enemy.y;
@@ -63262,11 +62954,6 @@ function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
     isPercentHp: isPercentHp || triggeredInstakill,
     skillId,
   };
-  if (!isDot && (hitPayload.isResist || hitPayload.isWeak) && options.aimedShot
-      && state.time >= (state.nextArmorCueAt || 0)) {
-    emit(state, 'popup', { x: hitX, y: hitY, tag: hitPayload.isResist ? 'armor_resist' : 'vulnerable_hit' });
-    state.nextArmorCueAt = state.time + 1.8;
-  }
   if (applyDistanceCurve) {
     if (distanceMult >= 1.15) hitPayload.pointBlank = true;
     else if (distanceMult <= 0.68) hitPayload.farFalloff = true;
@@ -63632,15 +63319,7 @@ function applyWallDamage(state, rawDamage, attacker = null, opts = {}) {
   const appliedFlatDr = Math.min(flatDr, afterPct * 0.65);
   const finalDmg = Math.max(1, Math.round(afterPct - appliedFlatDr));
 
-  const lostHp = Math.min(state.fence.hp, finalDmg);
-  const sourceKind = attacker?.kind || opts.sourceKind;
-  const wave = Math.max(1, Math.floor(state.wave?.current || 1));
-  state.fence.hp -= lostHp;
-  if (state.stats && Object.hasOwn(ENEMIES, sourceKind)) {
-    const byWave = state.stats.wallDamageByWave ||= {};
-    const row = byWave[wave] ||= {};
-    row[sourceKind] = (row[sourceKind] || 0) + lostHp;
-  }
+  state.fence.hp = Math.max(0, state.fence.hp - finalDmg);
   state.fence.flashTimer = 0.22;
   state.fence.waveHitTaken = true;
   if (state.stats) {
@@ -63650,9 +63329,7 @@ function applyWallDamage(state, rawDamage, attacker = null, opts = {}) {
   emit(state, 'wall_hit', {
     x: hitX,
     y: ARENA.fenceY,
-    amount: lostHp,
-    wave,
-    sourceKind,
+    amount: finalDmg,
     ratio: wallRatio(),
     blockedByImmunity: false,
     blockedByShield: false,
@@ -63694,7 +63371,6 @@ function fireGunVolleyRow(state, gunStats, angle) {
     addProjectile(state, {
       kind: 'gun_bullet',
       owner: 'player',
-      aimedShot: Boolean(state.manualAim?.active || state.gunLock),
       skillId: 'gun',
       x: bx,
       y: by,
@@ -63741,25 +63417,6 @@ function fireGunVolleyRow(state, gunStats, angle) {
   });
 }
 
-// A tap commits the gun to a visible enemy for three seconds. Free aim always takes precedence.
-function lockGunTarget(state, targetId, chooseThreat = false) {
-  if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused) return { ok: false };
-  const enemies = state.enemies || [];
-  const canLock = enemy => isTargetableEnemy(enemy) && enemy.y >= 0;
-  const target = chooseThreat
-    ? enemies.filter(canLock).reduce((best, enemy) => {
-        const score = (enemy.throwWinding ? 2000 : enemy.priority ? 1000 : 0) + enemy.y;
-        return !best || score > best.score ? { enemy, score } : best;
-      }, null)?.enemy
-    : enemies.find(enemy => enemy.id === targetId && canLock(enemy));
-  if (!target) {
-    state.gunLock = null;
-    return { ok: false };
-  }
-  state.gunLock = { targetId: target.id, until: state.time + 3 };
-  return { ok: true, targetId: target.id };
-}
-
 function resolveHeroAimAngle(state) {
   if (state.manualAim?.active) {
     const tx = clamp(Number(state.manualAim.x) || ARENA.heroX, 8, ARENA.width - 8);
@@ -63768,11 +63425,6 @@ function resolveHeroAimAngle(state) {
       hasTarget: true,
       angle: Math.atan2(ty - ARENA.heroY, tx - ARENA.heroX),
     };
-  }
-  if (state.gunLock) {
-    const locked = state.time < state.gunLock.until && state.enemies.find(e => e.id === state.gunLock.targetId && isTargetableEnemy(e));
-    if (locked) return { hasTarget: true, angle: Math.atan2(locked.y - ARENA.heroY, locked.x - ARENA.heroX) };
-    state.gunLock = null;
   }
   const mode = state.hero?.targeting || 'foremost';
   // Target enemies as soon as they cross the top edge (y >= 0) for instant-hook Stage 1 pacing
@@ -64016,19 +63668,10 @@ function handleGunBulletHit(state, proj, enemy, hitX, hitY) {
     damageType: proj.damageType || 'physical',
     isBallistic: true,
     hitsAir: true,
-    aimedShot: proj.aimedShot,
     skillId: 'gun',
     critChanceAdd: proj.critChanceAdd || 0,
     critDmgAdd: proj.critDmgAdd || 0,
   });
-
-  if (dealt > 0 && proj.aimedShot && enemy.throwWinding && enemy.attacking) {
-    enemy.throwWinding = false;
-    enemy.telegraphTimer = 0;
-    enemy.attackTimer = enemy.attackInterval || 1.7;
-    enemy.attackCooldown = enemy.attackTimer;
-    emit(state, 'popup', { x: hitX, y: hitY, tag: 'throw_interrupted' });
-  }
 
   // Elemental Gun Bullet procs
   if (dealt > 0 && isLivingEnemy(enemy)) {
@@ -64159,7 +63802,7 @@ function updateProjectiles(state, dt) {
             break;
           }
         }
-        applyWallDamage(state, proj.damage || 10, attacker, { isRanged: true, hitX: proj.x, sourceKind: proj.attackerKind });
+        applyWallDamage(state, proj.damage || 10, attacker, { isRanged: true, hitX: proj.x });
       }
       continue;
     }
@@ -64309,12 +63952,7 @@ function updateEnemyAttacks(state, dt) {
       if (state.fence.burnTick >= 0.5) {
         state.fence.burnTick -= 0.5;
         const dmg = Math.max(1, Math.round((state.fence.burnDps || 4) * 0.5));
-        applyWallDamage(state, dmg, null, { ignoreImmunity: true, ignoreShield: true, sourceKind: state.fence.burnSourceKind });
-      }
-      if (state.fence.burnTimer === 0) {
-        state.fence.burnDps = 0;
-        state.fence.burnTick = 0;
-        state.fence.burnSourceKind = null;
+        applyWallDamage(state, dmg, null, { ignoreImmunity: true, ignoreShield: true });
       }
     }
   }
@@ -64327,17 +63965,6 @@ function updateEnemyAttacks(state, dt) {
     enemy.attackTimer = (enemy.attackTimer ?? 0.3) - dt;
     enemy.attackCooldown = Math.max(0, enemy.attackTimer);
     if (enemy.attackTimer > 0) {
-      if (enemy.kind === 'basketball' && !enemy.throwWinding && enemy.attackTimer <= 1) {
-        enemy.throwWinding = true;
-        if (!enemy.throwShown) enemy.attackTimer = 1.4;
-        enemy.throwShown = true;
-        enemy.telegraphDuration = enemy.attackTimer;
-        enemy.telegraphTimer = enemy.attackTimer;
-        emit(state, 'telegraph', {
-          kind: 'throw', x: enemy.x, y: enemy.y, targetX: enemy.x, targetY: ARENA.fenceY,
-          radius: enemy.radius + 6, duration: enemy.attackTimer, targetId: enemy.id,
-        });
-      }
       if (
         (enemy.kind === 'boss_abyssal' || enemy.kind === 'boss_chaos_maker')
         && enemy.attackTimer <= 0.65
@@ -64359,7 +63986,6 @@ function updateEnemyAttacks(state, dt) {
       continue;
     }
     enemy.barrageTelegraphSent = false;
-    enemy.throwWinding = false;
     const baseInterval = enemy.attackInterval || 1.2;
     const enragedCdMult = (enemy.isBoss && enemy.enraged && enemy.kind !== 'boss_corpse_ball') ? 0.8 : 1.0;
     enemy.attackTimer = baseInterval * enragedCdMult;
@@ -64381,7 +64007,6 @@ function updateEnemyAttacks(state, dt) {
           kind: enemy.isBoss ? 'boss_bolt' : 'enemy_shot',
           owner: 'enemy',
           attackerId: enemy.id,
-          attackerKind: enemy.kind,
           projectileKind: special.projectileKind || 'shot',
           x: enemy.x,
           y: startY,
@@ -64402,11 +64027,7 @@ function updateEnemyAttacks(state, dt) {
       }
       if (special.wallIgniteDpsMult > 0 && state.fence && state.fence.hp > 0) {
         state.fence.burnTimer = Math.max(state.fence.burnTimer || 0, special.wallIgniteDuration || 3.0);
-        const nextDps = enemy.damage * special.wallIgniteDpsMult;
-        if (nextDps >= (state.fence.burnDps || 0)) {
-          state.fence.burnDps = nextDps;
-          state.fence.burnSourceKind = enemy.kind;
-        }
+        state.fence.burnDps = Math.max(state.fence.burnDps || 0, enemy.damage * special.wallIgniteDpsMult);
       }
     }
   }
@@ -64510,7 +64131,6 @@ __ff_exports["rerollDraft"] = rerollDraft;
 __ff_exports["chooseDraft"] = chooseDraft;
 __ff_exports["rollEliteRoulette"] = rollEliteRoulette;
 __ff_exports["claimEliteRoulette"] = claimEliteRoulette;
-__ff_exports["grantEliteSupplies"] = grantEliteSupplies;
 __ff_exports["updateDrafts"] = updateDrafts;
 const __ff_m0 = __ff_load("src/shared.js");
 const __ff_m1 = __ff_load("src/data/skills.js");
@@ -64751,30 +64371,13 @@ function weightedPickOne(state, pool, weightFn) {
  * Generates up to 3 distinct weighted eligible draft cards respecting the 4-active-skill cap,
  * meta-level gates, prerequisites, and mutual exclusions.
  */
-function generateDraft(state, guided = false) {
+function generateDraft(state) {
   if (!state || typeof state !== 'object') return [];
   const metaLevels = state.metaStats?.skillLevels || {};
   const eligible = getEligibleCards(state, metaLevels);
 
   const picked = [];
-  if (guided && state.fireTrialStage && !state.endless) {
-    // Every suggested option still passes the normal slot, rank and eligibility checks.
-    const learned = state.learnedSkills || [];
-    const fire = learned.includes('thermobaric') || learned.includes('fuel_bomb');
-    let suggested = [];
-    if (state.level === 1 && !Object.keys(state.upgrades || {}).length) {
-      suggested = ['gun_volley', 'gun_burst', 'learn_thermobaric'];
-    } else if ((state.level || 1) <= 7) {
-      if (learned.includes('cyclone') && fire) suggested = ['trial_fire_tornado'];
-      else if (learned.includes('cyclone')) suggested = ['learn_thermobaric'];
-      else suggested = ['learn_cyclone'];
-    }
-    for (const id of suggested) {
-      const card = eligible.find((c) => c.id === id);
-      if (card) picked.push(card);
-    }
-  }
-  const remaining = eligible.filter((card) => !picked.includes(card));
+  const remaining = eligible.slice();
 
   while (picked.length < 3 && remaining.length > 0) {
     // Encourage build variety on pick #2 when possible (mix Gun & Active Skill cards)
@@ -64881,7 +64484,7 @@ function chooseDraft(state, index) {
   const pending = ensurePendingDrafts(state);
   let keptOpen = false;
   if (pending > 0 && !runEnded) {
-    const nextOptions = generateDraft(state, true);
+    const nextOptions = generateDraft(state);
     if (Array.isArray(nextOptions) && nextOptions.length > 0) {
       state.pendingDrafts = pending - 1;
       state.draft = {
@@ -64961,15 +64564,13 @@ function rollEliteRoulette(state, entry = null) {
     upgrades: { ...(state.upgrades || {}) },
     learnedSkills: Array.isArray(state.learnedSkills) ? [...state.learnedSkills] : [],
     metaStats: state.metaStats,
-    fireTrialStage: state.fireTrialStage,
-    stageNumber: state.stageNumber,
   };
 
   const awardedCards = [];
   const awardedOptions = [];
 
   for (let i = 0; i < rolls; i += 1) {
-    const allEligible = getEligibleCards(virtualState, metaLevels).filter((card) => card.id !== 'trial_fire_tornado');
+    const allEligible = getEligibleCards(virtualState, metaLevels);
     // Prefer upgrades/evolutions/combos for owned skills + Gun (non-learn cards)
     const ownedPool = allEligible.filter((c) => c.kind !== 'learn');
     const pool = ownedPool.length > 0 ? ownedPool : allEligible;
@@ -65041,20 +64642,6 @@ function claimEliteRoulette(state) {
   return ok(summary);
 }
 
-// Consume pre-rolled drops exactly once, including a final kill on the victory tick.
-function grantEliteSupplies(state) {
-  let result = fail('no_roulette');
-  while (state.pendingRoulettes?.length) {
-    const rolled = rollEliteRoulette(state, state.pendingRoulettes.shift());
-    if (!rolled.ok) return rolled;
-    result = claimEliteRoulette(state);
-    if (!result.ok) return result;
-    state.lastEliteReward = { id: result.id, wave: result.wave, time: state.time, awardedCards: result.awardedCards };
-    emit(state, 'elite_reward', state.lastEliteReward);
-  }
-  return result;
-}
-
 function defeatOrVictoryPending(state) {
   if (state.fence && Number.isFinite(state.fence.hp) && state.fence.hp <= 0) return true;
   if (state.endless === true) return false;
@@ -65092,7 +64679,8 @@ function updateDrafts(state) {
 
   // 1. Pending Elite Supply Crate Roulette takes priority!
   if (Array.isArray(state.pendingRoulettes) && state.pendingRoulettes.length > 0) {
-    return grantEliteSupplies(state);
+    const nextEntry = state.pendingRoulettes.shift();
+    return rollEliteRoulette(state, nextEntry);
   }
 
   // 2. Opening Extra Draft Gem (Helmet Mythic/Supreme)
@@ -65113,12 +64701,6 @@ function updateDrafts(state) {
     const hasLast = Number.isFinite(state.lastDraftAt) && state.lastDraftAt >= 0;
     const elapsedSinceDraft = hasLast ? (state.time - state.lastDraftAt) : Infinity;
     const totalReady = pending + countCrossableLevels(state);
-    // A queued level never costs XP. Give the first build room to demonstrate its effect,
-    // including when multiple levels bank or a low-health wall would otherwise retrigger every tick.
-    if (state.fireTrialStage && !state.endless && hasLast && elapsedSinceDraft >= 0) {
-      const minInterval = isWallInCrisis(state, elapsedSinceDraft) ? 10 : MIN_LATE_DRAFT_INTERVAL;
-      if (elapsedSinceDraft < minInterval) return fail('pacing_deferred');
-    }
     const deferForPacing =
       currentLv >= 4
       && state.time > 0
@@ -65133,7 +64715,7 @@ function updateDrafts(state) {
     }
   }
 
-  const options = generateDraft(state, true);
+  const options = generateDraft(state);
   if (!Array.isArray(options) || options.length === 0) {
     return fail('no_options');
   }
@@ -66188,11 +65770,6 @@ function updateMovement(state, dt) {
 
     if (enemy.y < stopY - 0.5) {
       enemy.attacking = false;
-      if (enemy.throwWinding) {
-        enemy.throwWinding = false;
-        enemy.telegraphTimer = 0;
-        enemy.attackTimer = enemy.attackInterval || 1.7;
-      }
       enemy.y = Math.min(stopY, enemy.y + enemy.speed * speedMult * dt);
 
       // Gentle lateral drift during approach (not for burrowed or boss)
@@ -68682,8 +68259,6 @@ function settleRun(profile, runState) {
     gemDrops,
     firstClearBonus,
     skillDamage: isPlainObject(runState.skillDamage) ? { ...runState.skillDamage } : { gun: 0, wall: 0 },
-    damageByElement: { ...(runState.stats?.damageByElement || {}) },
-    wallDamageByWave: { ...(runState.stats?.wallDamageByWave || {}) },
   });
 
   runState.settlement = settlement;
@@ -71360,7 +70935,6 @@ function spawnCycloneHazard(state, x, y, opts = {}) {
   const assaultRank = rank(state, 'cyclone_assault');
   const twin = rank(state, 'cyclone_twin') > 0;
   const fireTornado = rank(state, 'combo_fire_tornado') > 0;
-  const fireTrial = !fireTornado && rank(state, 'trial_fire_tornado') > 0;
   const frostCyclone = rank(state, 'combo_frost_cyclone') > 0;
   const thunderCyclone = rank(state, 'combo_thunder_cyclone') > 0;
 
@@ -71405,8 +70979,7 @@ function spawnCycloneHazard(state, x, y, opts = {}) {
     inRunAmp,
     moveSpeed,
     pullStrength,
-    canFireTornado: fireTornado || fireTrial,
-    fireTrial,
+    canFireTornado: fireTornado,
     isFireTornado: false,
     frostCyclone,
     thunderCyclone,
@@ -72715,12 +72288,11 @@ function updateHazards(state, dt) {
         if (Math.hypot(enemy.x - h.x, enemy.y - h.y) <= radius * 1.25 + (enemy.radius || 12)) {
           pullEnemyToward(enemy, h.x, h.y, h.pullStrength || 68, dt);
           // Fire Tornado ignition when touching a burning enemy!
-          const trialFireContact = h.fireTrial && enemy.lastDamageType === 'fire';
-          if (h.canFireTornado && !h.isFireTornado && (trialFireContact || isBurning(enemy))) {
+          if (h.canFireTornado && !h.isFireTornado && isBurning(enemy)) {
             h.isFireTornado = true;
             h.kind = 'fire_cyclone';
-            h.radius = Math.round((h.baseRadius || radius) * (h.fireTrial ? 1.25 : 1.50));
-            h.inRunAmp = (h.inRunAmp || 0) + (h.fireTrial ? 0.35 : 0.80);
+            h.radius = Math.round((h.baseRadius || radius) * 1.50);
+            h.inRunAmp = (h.inRunAmp || 0) + 0.80;
             emit(state, 'fire_tornado', { x: h.x, y: h.y, radius: h.radius });
           }
         }
@@ -74131,8 +73703,7 @@ function enqueuePhase(state, phase, startAt) {
           eliteModifiers: Array.isArray(group.eliteModifiers) ? group.eliteModifiers.slice() : [],
           dropsRoulette: Boolean(group.dropsRoulette),
           waveNum,
-          spawnX: group.spawnX ?? null,
-          ...(Number.isFinite(group.spawnY) ? { spawnY: group.spawnY } : {}),
+          spawnX: null,
         });
         totalScheduled += 1;
       }
@@ -74402,7 +73973,6 @@ function updateWaves(state, dt = 0) {
     if (Number.isFinite(item.spawnX)) {
       spawnOpts.x = item.spawnX;
     }
-    if (Number.isFinite(item.spawnY)) spawnOpts.y = item.spawnY;
     const spawned = spawnEnemy(state, item.kind, spawnOpts);
     if (spawned) {
       livingCount += 1;
@@ -74497,8 +74067,6 @@ function bossApproaching(state) {
 };
 __ff_factories["src/ui/build-panel.js"] = function(__ff_exports, __ff_load) {
 "use strict";
-__ff_exports["draftMatchup"] = draftMatchup;
-__ff_exports["buildRoute"] = buildRoute;
 __ff_exports["renderBuildPanel"] = renderBuildPanel;
 const __ff_m0 = __ff_load("src/shared.js");
 const __ff_m1 = __ff_load("src/data/skills.js");
@@ -74513,12 +74081,8 @@ const TARGET_MODES = __ff_m0["TARGET_MODES"];
 const DRAFT_CARDS = __ff_m1["DRAFT_CARDS"];
 const SKILLS = __ff_m1["SKILLS"];
 const getCard = __ff_m1["getCard"];
-const getSkillMetaPerks = __ff_m1["getSkillMetaPerks"];
-const isCardEligible = __ff_m1["isCardEligible"];
 const getStageSpec = __ff_m2["getStageSpec"];
 const ENEMIES = __ff_m3["ENEMIES"];
-const canHitLayer = __ff_m3["canHitLayer"];
-const resolveElementResist = __ff_m3["resolveElementResist"];
 const formatNum = __ff_m4["formatNum"];
 const localize = __ff_m4["localize"];
 const translate = __ff_m4["t"];
@@ -74575,22 +74139,6 @@ const REACTION_PARTNERS = Object.freeze({
   ice: ['fire'],
   electric: ['fire'],
 });
-
-const SKILL_OUTCOMES = {
-  thermobaric: ['Blast clustered enemies back', '炸退成群敌人'],
-  dry_ice: ['Pierce enemies and scatter freezing shards', '冰锥穿透并散出冰冻碎片'],
-  electro_pierce: ['Paralyze a target with lightning', '落雷麻痹目标'],
-  armored_car: ['Crush a lane of ground enemies', '碾过一列地面敌人'],
-  high_energy_ray: ['Burn through a column of enemies', '光束贯穿一列敌人'],
-  fuel_bomb: ['Leave a pool of burning fuel', '在敌群脚下留下火海'],
-  guided_laser: ['Focus a beam on one priority target', '激光追击高威胁目标'],
-  cyclone: ['Draw enemies into a moving vortex', '用移动旋风聚怪'],
-  ice_storm: ['Freeze a cluster in place', '冰冻一片敌群'],
-  arc_electron: ['Chain lightning between targets', '闪电在多个目标间弹跳'],
-  air_blade: ['Push enemies back with piercing blades', '穿透风刃击退敌人'],
-  airstrike: ['Delay, then bomb and stun a cluster', '延时轰炸并眩晕敌群'],
-  drone: ['Mark enemies to take extra damage', '无人机冲击使目标易伤'],
-};
 
 const DELTA_LABELS = Object.freeze({
   zh: Object.freeze({
@@ -74759,7 +74307,7 @@ function extractPrimaryStatDelta(info, lang, tr) {
   const L = DELTA_LABELS[lang === 'zh' ? 'zh' : 'en'];
 
   if (info.kind === 'learn' || fx.learnSkill) {
-    return SKILL_OUTCOMES[info.skillId]?.[lang === 'zh' ? 1 : 0] || tr('deltaUnlockSkill');
+    return tr('deltaUnlockSkill');
   }
   if (fx.convertElement) {
     const elemLbl = tr(`elem.${fx.convertElement}`);
@@ -74834,6 +74382,17 @@ function extractPrimaryStatDelta(info, lang, tr) {
       : tr('tierBranch');
 }
 
+function toUnlockedSet(state) {
+  const raw = state?.metaStats?.unlockedSkills;
+  if (!raw) return null;
+  if (raw instanceof Set) return raw;
+  if (Array.isArray(raw)) return new Set(raw);
+  if (typeof raw === 'object') {
+    return new Set(Object.keys(raw).filter((k) => raw[k]));
+  }
+  return null;
+}
+
 function isCardExcluded(card, upgrades, metaLevels) {
   const excludes = Array.isArray(card?.excludesCards) ? card.excludesCards : [];
   if (!excludes.length) return false;
@@ -74844,18 +74403,95 @@ function isCardExcluded(card, upgrades, metaLevels) {
   return excludes.some((exId) => (Number(upgrades?.[exId]) || 0) > 0);
 }
 
-// Show the primary hit against a named enemy. Secondary explosions and status
-// ticks can use different damage types and are kept out of this comparison.
-function attackProfile(info, state) {
+function analyzePrereqs(card, upgrades, learnedSet, metaLevels) {
+  const skillMetaLv = Math.max(1, Math.floor(Number(metaLevels?.[card.skillId]) || 1));
+  const missingSkills = [];
+  const missingSkillSet = new Set();
+  const missingCards = [];
+  const missingCardSet = new Set();
+  let missingAnySkills = null;
+  let ownedCount = 0;
+
+  const addMissingSkill = (sid) => {
+    if (!sid || sid === 'gun' || missingSkillSet.has(sid)) return;
+    missingSkillSet.add(sid);
+    missingSkills.push(sid);
+  };
+  const addMissingCard = (cid) => {
+    if (!cid || missingCardSet.has(cid)) return;
+    missingCardSet.add(cid);
+    missingCards.push(cid);
+  };
+
+  if (card.skillId && card.skillId !== 'gun') {
+    if (learnedSet.has(card.skillId)) ownedCount += 1;
+    else addMissingSkill(card.skillId);
+  }
+
+  const bypassed = Boolean(card.bypassPrereqAtMetaLevel && skillMetaLv >= card.bypassPrereqAtMetaLevel);
+  if (!bypassed) {
+    for (const reqSkill of card.requiresSkills || []) {
+      if (reqSkill === 'gun') continue;
+      if (learnedSet.has(reqSkill)) {
+        if (reqSkill !== card.skillId) ownedCount += 1;
+      } else {
+        addMissingSkill(reqSkill);
+      }
+    }
+    const anySkills = card.requiresAnySkills || [];
+    if (anySkills.length > 0) {
+      const hasAny = anySkills.some((s) => s === 'gun' || learnedSet.has(s));
+      if (hasAny) ownedCount += 1;
+      else missingAnySkills = anySkills;
+    }
+    for (const reqCardId of card.requiresCards || []) {
+      const needed = card.requiresCardRanks?.[reqCardId] ?? 1;
+      if ((Number(upgrades?.[reqCardId]) || 0) >= needed) ownedCount += 1;
+      else addMissingCard(reqCardId);
+    }
+    const anyGroups = card.requiresAnyCards || [];
+    if (anyGroups.length > 0) {
+      const groupMet = anyGroups.some((g) => g.every((cid) => (Number(upgrades?.[cid]) || 0) >= 1));
+      if (groupMet) {
+        ownedCount += 1;
+      } else {
+        let bestGroupMissing = null;
+        for (const group of anyGroups) {
+          const miss = group.filter((cid) => (Number(upgrades?.[cid]) || 0) < 1);
+          if (!bestGroupMissing || miss.length < bestGroupMissing.length) {
+            bestGroupMissing = miss;
+          }
+        }
+        for (const cid of bestGroupMissing || []) addMissingCard(cid);
+      }
+    }
+  }
+
+  const totalMissing = missingSkills.length + missingCards.length + (missingAnySkills ? 1 : 0);
+  return {
+    missingSkills,
+    missingAnySkills,
+    missingCards,
+    totalMissing,
+    ownedCount,
+    bypassed,
+  };
+}
+
+function resolveCardElements(info, state) {
   const fx = info.card?.effects || {};
-  const sk = info.skill;
-  const isGun = info.skillId === 'gun';
-  const isBlast = ['gun_explosive', 'gun_explosive_amp', 'gun_split_blast'].includes(info.id);
-  const isShard = info.id === 'gun_cryo_shards';
-  const gunElement = isGun ? getGunStats(state)?.element || 'physical' : null;
-  const type = isBlast ? 'physical' : isShard ? 'ice' : fx.convertElement || gunElement || sk.damageType;
-  const hitsAir = sk.hitsAir || Boolean(getSkillMetaPerks(info.skillId, state.metaStats?.skillLevels?.[info.skillId]).scorchLowAir);
-  return {type, hitsAir, ballistic: Boolean(sk.isBallistic && !isBlast)};
+  const elements = new Set();
+  if (fx.convertElement) {
+    elements.add(fx.convertElement);
+  } else if (info.skillId === 'gun') {
+    elements.add(state?.gun?.element || 'physical');
+  } else if (info.skill?.damageType) {
+    elements.add(info.skill.damageType);
+  }
+  if (fx.fireVortex || fx.fireTrail || fx.igniteOnHit || fx.burnDuration) elements.add('fire');
+  if (fx.frostVortex || fx.cryoShardCount || fx.freezeDuration) elements.add('ice');
+  if (fx.thunderVortex) elements.add('electric');
+  return elements;
 }
 
 function getStageEnemyContext(state) {
@@ -74888,10 +74524,12 @@ function collectOwnedPartnerSkills(card, learnedSet) {
   return matched;
 }
 
-function computeSynergyHint(info, state, lang, tr, paths) {
+function computeSynergyHint(info, state, lang, tr) {
   const curUpgrades = state?.upgrades || {};
   const learned = Array.isArray(state?.learnedSkills) ? state.learnedSkills : [];
   const curLearnedSet = new Set(learned);
+  const metaLevels = state?.metaStats?.skillLevels || {};
+  const unlockedSet = toUnlockedSet(state);
 
   const nextUpgrades = {
     ...curUpgrades,
@@ -74902,19 +74540,38 @@ function computeSynergyHint(info, state, lang, tr, paths) {
     nextLearnedSet.add(info.skillId);
   }
 
-  const projected = {...state, upgrades: nextUpgrades, learnedSkills: [...nextLearnedSet]};
   let best = null;
-  for (const {card: target, route} of paths) {
-    if (target.id === info.id || !route.next.includes(info.id)) continue;
+  for (const target of DRAFT_CARDS) {
+    if (!target || target.kind === 'learn' || target.id === info.id) continue;
+    if ((Number(curUpgrades[target.id]) || 0) > 0) continue;
     const isEvo = target.kind === 'evolution' || target.tier >= 3;
     const isCombo = target.kind === 'combo';
     const isKeyBranch = KEY_BRANCH_IDS.has(target.id);
-    const completedNow = isCardEligible(target, projected);
-    let score = completedNow ? 140 : 75;
-    if (isCombo) score += completedNow ? 35 : 12;
+    if (!isEvo && !isCombo && !isKeyBranch) continue;
+    if (isCardExcluded(target, nextUpgrades, metaLevels)) continue;
+
+    const before = analyzePrereqs(target, curUpgrades, curLearnedSet, metaLevels);
+    const after = analyzePrereqs(target, nextUpgrades, nextLearnedSet, metaLevels);
+    if (after.totalMissing >= before.totalMissing) continue;
+    if (after.totalMissing > 1) continue;
+
+    const targetMetaLv = Math.max(1, Math.floor(Number(metaLevels[target.skillId]) || 1));
+    const metaOk = targetMetaLv >= (target.minMetaLevel || 1);
+    const completedNow = after.totalMissing === 0;
+
+    // Avoid advertising high-meta-level combos on learn cards when neither partner nor meta level is met
+    if (!completedNow && !metaOk && info.kind === 'learn') continue;
+
+    let score = completedNow ? 100 : 35;
+    if (metaOk) score += 40;
+    if (isCombo && completedNow) score += 35;
+    else if (isCombo) score += 12;
     if (isEvo) score += 20;
     if (target.skillId !== info.skillId) score += 15;
     if (isKeyBranch) score += 18;
+    if (after.missingSkills.length > 0 && unlockedSet) {
+      if (!after.missingSkills.every((sid) => unlockedSet.has(sid))) score -= 25;
+    }
 
     if (!best || score > best.score) {
       best = {target, score, completedNow, isCombo};
@@ -74934,7 +74591,7 @@ function computeSynergyHint(info, state, lang, tr, paths) {
     }
     return {
       kind: 'unlock',
-      text: best.completedNow ? tr('tagUnlocks', {name: targetName}) : (lang === 'zh' ? `迈向 ${targetName}` : `Toward ${targetName}`),
+      text: tr('tagUnlocks', {name: targetName}),
       partnerSkills: [...partners],
     };
   }
@@ -74966,30 +74623,41 @@ function computeSynergyHint(info, state, lang, tr, paths) {
   return null;
 }
 
-function draftMatchup(info, state, stageCtx, lang) {
+function computeCounterHint(info, state, stageCtx, tr) {
   if (!stageCtx) return null;
-  const {type, ballistic, hitsAir} = attackProfile(info, state);
-  const zh = lang === 'zh';
-  const matches = stageCtx.defs.map(def => {
-    const reachable = canHitLayer(def, hitsAir);
-    const mult = reachable ? resolveElementResist(def, type, ballistic) : 0;
-    return {def, reachable, mult};
-  });
-  const boss = matches.find(m => m.def.isBoss);
-  const weakness = matches.filter(m => m.mult > 1).sort((a, b) => b.mult - a.mult)[0];
-  const match = boss && (boss.mult !== 1 || (type === 'ice' && boss.def.healOnFreeze)) ? boss
-    : weakness || matches.find(m => m.mult < 1);
-  if (!match) return null;
-  const name = loc(match.def.name, lang);
-  let status;
-  if (!match.reachable) status = zh ? '无法对空' : 'Ground only';
-  else if (type === 'ice' && match.def.healOnFreeze) status = zh ? '冰冻使其回血' : 'Freeze heals it';
-  else if (match.mult === 0) status = zh ? '免疫直接命中' : 'Immune to direct hits';
-  else {
-    const pct = Math.round((match.mult - 1) * 100);
-    status = (zh ? '直接命中 ' : 'Direct hit ') + (pct > 0 ? '+' : '') + pct + '%';
+  const elements = resolveCardElements(info, state);
+  let bestBonusPct = 0;
+
+  for (const elem of elements) {
+    if (stageCtx.bossDef) {
+      const bossMult = stageCtx.bossDef.resists?.[elem];
+      if (bossMult === 0) continue;
+      if (elem === 'ice' && (stageCtx.bossDef.healOnFreeze || 0) > 0) continue;
+    }
+    for (const def of stageCtx.defs) {
+      const mult = def.resists?.[elem];
+      if (typeof mult === 'number' && mult > 1) {
+        const pct = Math.round((mult - 1) * 100);
+        if (pct > bestBonusPct) bestBonusPct = pct;
+      }
+    }
   }
-  return {warn: match.mult < 1 || Boolean(type === 'ice' && match.def.healOnFreeze), text: name + ' · ' + status};
+
+  if (bestBonusPct > 0) {
+    return {
+      isAirOnly: false,
+      text: `${tr('tagCounters')} +${bestBonusPct}%`,
+    };
+  }
+
+  if (stageCtx.hasAir && info.skillId !== 'gun' && info.skill?.hitsAir) {
+    return {
+      isAirOnly: true,
+      text: tr('tagAirCapable'),
+    };
+  }
+
+  return null;
 }
 
 function computeExclusivityHint(info, state, tr) {
@@ -75005,114 +74673,86 @@ function computeExclusivityHint(info, state, tr) {
   return null;
 }
 
-function availableBuilds(state) {
-  return DRAFT_CARDS.filter(card => card.tier >= 3 || card.kind === 'combo' || KEY_BRANCH_IDS.has(card.id))
-    .map(card => ({card, route: buildRoute(state, card)}))
-    .filter(({route}) => route.next.length);
-}
-
 function computeBuildPathPreview(state, lang) {
-  const paths = [];
-  for (const {card, route} of availableBuilds(state)) {
-    const ready = route.next.includes(card.id);
-    const targetName = loc(card.name, lang);
-    const nextName = stripLearnPrefix(loc(getCard(route.next[0]).name, lang));
-    paths.push({
-      id: card.id, ready,
-      tracked: state.trackedBuildCard === card.id,
-      text: ready ? targetName : nextName + ' → ' + targetName,
+  const upgrades = state?.upgrades || {};
+  const learned = Array.isArray(state?.learnedSkills) ? state.learnedSkills : [];
+  const learnedSet = new Set(learned);
+  const metaLevels = state?.metaStats?.skillLevels || {};
+  const unlockedSet = toUnlockedSet(state);
+
+  const candidates = [];
+  for (const card of DRAFT_CARDS) {
+    if (!card || card.kind === 'learn') continue;
+    if ((Number(upgrades[card.id]) || 0) > 0) continue;
+    const isEvo = card.kind === 'evolution' || card.tier >= 3;
+    const isCombo = card.kind === 'combo';
+    const isKeyBranch = KEY_BRANCH_IDS.has(card.id);
+    if (!isEvo && !isCombo && !isKeyBranch) continue;
+    if (isCardExcluded(card, upgrades, metaLevels)) continue;
+
+    const req = analyzePrereqs(card, upgrades, learnedSet, metaLevels);
+    if (req.totalMissing > 1) continue;
+
+    const skillMetaLv = Math.max(1, Math.floor(Number(metaLevels[card.skillId]) || 1));
+    const metaOk = skillMetaLv >= (card.minMetaLevel || 1);
+
+    if (req.totalMissing === 0) {
+      if (!metaOk) continue;
+      const targetName = stripLearnPrefix(loc(card.name, lang) || card.id);
+      candidates.push({
+        id: card.id,
+        ready: true,
+        text: targetName,
+        score: 200 + (isCombo ? 35 : 0) + (isEvo ? 25 : 0) + (isKeyBranch ? 15 : 0),
+      });
+      continue;
+    }
+
+    // 1 step away: require either partial progress already owned OR a meta-eligible iconic gun starter chain
+    const isStarterChain = card.id === 'gun_split_2' || card.id === 'gun_explosive' || card.id === 'gun_pierce';
+    if (req.ownedCount <= 0 && !(isStarterChain && metaOk)) continue;
+    if (!metaOk && req.ownedCount <= 0) continue;
+
+    let needLabel = '';
+    let needMetaOk = true;
+    if (req.missingCards.length > 0) {
+      const needCard = getCard(req.missingCards[0]);
+      if (needCard) {
+        const needMetaLv = Math.max(1, Math.floor(Number(metaLevels[needCard.skillId]) || 1));
+        needMetaOk = needMetaLv >= (needCard.minMetaLevel || 1);
+      }
+      needLabel = stripLearnPrefix(loc(needCard?.name, lang) || req.missingCards[0]);
+    } else if (req.missingSkills.length > 0) {
+      const sid = req.missingSkills[0];
+      if (unlockedSet && !unlockedSet.has(sid) && !metaOk) continue;
+      needLabel = loc(SKILLS[sid]?.shortName || SKILLS[sid]?.name, lang) || sid;
+    } else if (req.missingAnySkills && req.missingAnySkills.length > 0) {
+      const preferred = unlockedSet
+        ? (req.missingAnySkills.find((s) => unlockedSet.has(s)) || req.missingAnySkills[0])
+        : req.missingAnySkills[0];
+      needLabel = loc(SKILLS[preferred]?.shortName || SKILLS[preferred]?.name, lang) || preferred;
+    }
+    if (!needLabel) continue;
+
+    const targetName = stripLearnPrefix(loc(card.name, lang) || card.id);
+    let score = (metaOk ? 110 : 50) + (needMetaOk ? 25 : -20) + (req.ownedCount > 0 ? 30 : 0);
+    if (isCombo) score += 25;
+    if (isEvo) score += 20;
+    if (isKeyBranch) score += 16;
+    if (req.missingSkills.length > 0 && unlockedSet && !unlockedSet.has(req.missingSkills[0])) {
+      score -= 30;
+    }
+
+    candidates.push({
+      id: card.id,
+      ready: false,
+      text: `${needLabel} → ${targetName}`,
+      score,
     });
   }
-  paths.sort((a, b) => Number(b.tracked) - Number(a.tracked) || Number(b.ready) - Number(a.ready));
-  return paths.slice(0, 3);
-}
 
-// Walk the selected branch back to cards that can actually appear this run.
-function buildRoute(state, target) {
-  const owned = (state.upgrades?.[target.id] || 0) > 0;
-  if (owned) return {acquired: true, next: []};
-  const metaLevels = state.metaStats?.skillLevels || {};
-  // Immutable projections allow alternative prerequisite groups to be tried
-  // without consuming skill slots or leaving a half-completed route behind.
-  function take(card, rank, plan, ancestors) {
-    if (!card || !plan || ancestors.has(card.id)) return null;
-    if ((plan.upgrades[card.id] || 0) >= rank
-        || (card.kind === 'learn' && plan.learnedSkills.includes(card.skillId))) return plan;
-    const path = new Set([...ancestors, card.id]);
-    const levels = Number(metaLevels[card.skillId]) || 1;
-    if (levels < card.minMetaLevel || isCardExcluded(card, plan.upgrades, metaLevels)) return null;
-    if (card.kind !== 'learn') {
-      const needSkill = (sid, p) => sid === 'gun' ? p : take(getCard('learn_' + sid), 1, p, path);
-      plan = needSkill(card.skillId, plan);
-      if (!card.bypassPrereqAtMetaLevel || levels < card.bypassPrereqAtMetaLevel) {
-        for (const sid of card.requiresSkills) plan = needSkill(sid, plan);
-        if (card.requiresAnySkills.length) {
-          plan = card.requiresAnySkills.map(sid => needSkill(sid, plan)).filter(Boolean)
-            .sort((a,b) => a.steps.length - b.steps.length)[0];
-        }
-        for (const id of card.requiresCards) plan = take(getCard(id), card.requiresCardRanks?.[id] || 1, plan, path);
-        if (card.requiresAnyCards.length) {
-          plan = card.requiresAnyCards.map(group => group.reduce((p, id) => take(getCard(id), 1, p, path), plan))
-            .filter(Boolean).sort((a,b) => a.steps.length - b.steps.length)[0];
-        }
-      }
-    }
-    if (!plan) return null;
-    while ((plan.upgrades[card.id] || 0) < rank) {
-      if (!isCardEligible(card, plan)) return null;
-      plan = {...plan, upgrades: {...plan.upgrades, [card.id]: (plan.upgrades[card.id] || 0) + 1},
-        learnedSkills: card.kind === 'learn' ? [...plan.learnedSkills, card.skillId] : plan.learnedSkills,
-        steps: [...plan.steps, card.id]};
-    }
-    return plan;
-  }
-  const start = {...state, learnedSkills: state.learnedSkills || [], upgrades: state.upgrades || {}, steps: []};
-  const route = take(target, 1, start, new Set());
-  return {acquired: false, next: [...new Set(route?.steps || [])].filter(id => isCardEligible(id, state))};
-}
-
-function renderBuildTracker(state, lang, route, paths) {
-  const zh = lang === 'zh';
-  const tracked = getCard(state.trackedBuildCard);
-  const label = zh ? '追踪构筑' : 'Track a build';
-  const select = el('select', {'data-intent': 'trackBuild', 'aria-label': label, 'data-testid': 'build-track-select'});
-  select.append(el('option', {value: '', text: zh ? '不追踪' : 'No build selected'}));
-  const choices = paths.map(path => path.card);
-  if (tracked && !choices.some(card => card.id === tracked.id)) choices.push(tracked);
-  for (const card of choices) select.append(el('option', {value: card.id, text: loc(card.name, lang)}));
-  select.value = tracked?.id || '';
-  const tracker = el('div', {class: 'ff-build-tracker'}, [el('label', {}, [
-    el('span', {text: label}), select,
-  ])]);
-  if (tracked && route) {
-    const nextNames = route.next.map(id => stripLearnPrefix(loc(getCard(id).name, lang)));
-    let message = zh ? '本局已获得' : 'Acquired this run';
-    if (!route.acquired) {
-      message = nextNames.length
-        ? (zh ? '下次留意：' : 'Look for ') + nextNames.join(zh ? '、' : ' / ')
-        : (zh ? '当前构筑无法取得，可更换追踪目标' : 'Unavailable with this loadout. Choose another build.');
-    }
-    tracker.append(el('span', {class: 'ff-route-next', 'data-testid': 'build-track-next', text: message}));
-  }
-  return el('details', {class: 'ff-track-disclosure'}, [
-    el('summary', {'data-testid': 'build-track-toggle', text: tracked ? loc(tracked.name, lang) : label}),
-    tracker,
-  ]);
-}
-
-function renderShotPreview(kind, lang) {
-  if (kind !== 'gun_burst' && kind !== 'gun_volley') return null;
-  const burst = kind === 'gun_burst';
-  const label = lang === 'zh' ? (burst ? '同一路径先后射击' : '多路并行同时射击')
-    : (burst ? 'Sequential shots' : 'Parallel shots');
-  return el('span', {class: 'ff-pattern-preview'}, [
-    el('span', {class: 'ff-pattern ' + (burst ? 'is-burst' : 'is-volley'), 'aria-hidden': 'true'}, [
-      el('i'), el('i'), el('i'),
-    ]),
-    el('span', {class: 'ff-pattern-full', text: label}),
-    el('span', {class: 'ff-pattern-short', text: lang === 'zh'
-      ? (burst ? '先后射击' : '同时并射') : (burst ? 'In sequence' : 'In parallel')}),
-  ]);
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates.slice(0, 3);
 }
 
 function resolveCardOption(option, state) {
@@ -75161,9 +74801,6 @@ function renderDraft(state, lang, tr) {
   const runLv = Math.max(1, Number(state.level) || ((Number(state.draftLevel) || 0) + 1));
   const queued = Math.max(0, Math.floor(Number(state.draft?.queuedPicks ?? state.pendingDrafts ?? 0) || 0));
   const stageCtx = getStageEnemyContext(state);
-  const paths = availableBuilds(state);
-  const trackCard = getCard(state.trackedBuildCard);
-  const route = trackCard ? buildRoute(state, trackCard) : null;
   const options = Array.isArray(state.draft?.options) ? state.draft.options : [];
 
   // Pre-compute card option analyses so matching learned skill chips pulse with `.is-synergy-lit`
@@ -75171,8 +74808,8 @@ function renderDraft(state, lang, tr) {
   const analyzed = options.map((option) => {
     const info = resolveCardOption(option, state);
     const tInfo = tierTagInfo(info, tr);
-    const synergy = computeSynergyHint(info, state, lang, tr, paths);
-    const counter = draftMatchup(info, state, stageCtx, lang);
+    const synergy = computeSynergyHint(info, state, lang, tr);
+    const counter = computeCounterHint(info, state, stageCtx, tr);
     const warn = computeExclusivityHint(info, state, tr);
     if (synergy?.partnerSkills) {
       for (const sid of synergy.partnerSkills) synergySkillIds.add(sid);
@@ -75254,14 +74891,12 @@ function renderDraft(state, lang, tr) {
     'data-count': String(options.length),
   });
 
-  const detailPanels = [];
   analyzed.forEach(({info, tInfo, synergy, counter, warn}, index) => {
     const rawName = loc(info.card.name, lang) || info.id;
     const cardName = info.kind === 'learn' ? stripLearnPrefix(rawName) : rawName;
     const cardDesc = loc(info.card.description, lang) || '';
     const primaryDelta = extractPrimaryStatDelta(info, lang, tr);
-    const attack = attackProfile(info, state);
-    const elemType = attack.type;
+    const elemType = info.card?.effects?.convertElement || info.skill.damageType || 'physical';
     const rankLabel = info.kind === 'learn'
       ? ''
       : info.curRank <= 0
@@ -75273,7 +74908,7 @@ function renderDraft(state, lang, tr) {
     // Unified color semantics: Card border = Tier/Rarity ONLY (`is-tier-*`, `is-evo`, `is-combo`)
     const cardBtn = btn({
       class: `ff-choice ${tInfo.tierCls}${tInfo.isTier3 ? ' is-tier3-glow' : ''}`,
-      style: `--choice-accent:var(--cvd-el-${elemType}, ${info.skill.color || palette.gold});--card-delay:${index * 55}ms`,
+      style: `--choice-accent:${info.skill.color || palette.gold};--card-delay:${index * 55}ms`,
       'data-action': 'chooseDraft',
       'data-index': String(index),
       'data-card-id': info.id,
@@ -75332,20 +74967,20 @@ function renderDraft(state, lang, tr) {
     }
     if (counter) {
       subTags.push(el('span', {
-        class: `ff-choice-counter${counter.warn ? ' ff-choice-warn' : ''}`,
+        class: `ff-choice-counter${counter.isAirOnly ? ' is-air' : ''}`,
         'data-hint': 'counter',
       }, [
-        navIcon(doc, counter.warn ? 'warn' : 'counter', 11),
+        navIcon(doc, counter.isAirOnly ? 'air' : 'counter', 11),
         el('span', {text: counter.text}),
       ]));
     }
-    if (info.kind === 'learn' && subTags.length < 3) {
-      const airHighlight = Boolean(stageCtx?.hasAir && attack.hitsAir);
+    if (info.kind === 'learn' && !(counter && counter.isAirOnly) && subTags.length < 3) {
+      const airHighlight = Boolean(stageCtx?.hasAir && info.skill.hitsAir);
       subTags.push(el('span', {
-        class: `ff-choice-layer ${attack.hitsAir ? 'is-air' : 'is-ground'}${airHighlight ? ' is-stage-air' : ''}`,
+        class: `ff-choice-layer ${info.skill.hitsAir ? 'is-air' : 'is-ground'}${airHighlight ? ' is-stage-air' : ''}`,
       }, [
-        navIcon(doc, attack.hitsAir ? 'air' : 'ground', 10),
-        el('span', {text: attack.hitsAir ? tr('hitsAir') : tr('groundOnly')}),
+        navIcon(doc, info.skill.hitsAir ? 'air' : 'ground', 10),
+        el('span', {text: info.skill.hitsAir ? tr('hitsAir') : tr('groundOnly')}),
       ]));
     }
     const cappedTags = subTags.slice(0, 3);
@@ -75354,11 +74989,7 @@ function renderDraft(state, lang, tr) {
       el('strong', {class: 'ff-choice-name', 'data-testid': `draft-choice-${index}-name`, text: cardName}),
       el('strong', {class: 'ff-choice-delta', 'data-testid': `draft-choice-${index}-delta`, text: primaryDelta}),
       cappedTags.length ? el('span', {class: 'ff-choice-subtags ff-choice-hints'}, cappedTags) : null,
-      renderShotPreview(info.id, lang),
-      info.kind === 'learn' ? el('span', {class: 'ff-compact-layer', text: attack.hitsAir ? tr('hitsAir') : tr('groundOnly')}) : null,
-      route?.next.includes(info.id)
-        ? el('span', {class: 'ff-route-match', text: lang === 'zh' ? '追踪路线所需' : 'Tracked build pick'})
-        : null,
+      el('span', {class: 'ff-choice-desc', 'data-testid': `draft-choice-${index}-effect`, text: cardDesc}),
     ]);
 
     const pickBar = el('span', {
@@ -75377,36 +75008,15 @@ function renderDraft(state, lang, tr) {
           'data-index': String(index),
           'data-testid': `draft-choice-${index}-info`,
           'aria-expanded': 'false',
-          'aria-controls': `draft-desc-${index}`,
           'aria-label': `${tr('draftDetailsBtn')}: ${cardName}`,
           title: tr('draftDetailsHint'),
         }, [navIcon(doc, 'info', 13)])
       : null;
 
-    // The disclosure spans the whole drawer so long skill descriptions stay
-    // readable without widening one card or pushing the other cards away.
-    const detailPanel = el('section', {
-      id: `draft-desc-${index}`, class: 'ff-draft-detail', hidden: true,
-      'aria-label': cardName,
-    }, [
-      el('strong', {text: cardName}),
-      el('p', {'data-testid': `draft-choice-${index}-effect`, text: cardDesc}),
-      el('div', {class: 'ff-detail-tags'}, [
-        warn ? el('span', {text: warn}) : null,
-        counter ? el('span', {text: counter.text}) : null,
-        synergy ? el('span', {text: synergy.text}) : null,
-        info.kind === 'learn' ? el('span', {text: attack.hitsAir ? tr('hitsAir') : tr('groundOnly')}) : null,
-        renderShotPreview(info.id, lang),
-      ]),
-    ]);
-    detailPanels.push(detailPanel);
-    const item = el('li', {
+    list.append(el('li', {
       class: 'ff-draft-item',
       'data-testid': `draft-card-${index}`,
-    }, [cardBtn, infoBtn]);
-    item.detailPanel = detailPanel;
-    item.detailButton = infoBtn;
-    list.append(item);
+    }, [cardBtn, infoBtn]));
   });
 
   // Compact Footer: Reroll Pill ONLY (removed redundant "点击任意卡片立即生效" footer text)
@@ -75420,9 +75030,7 @@ function renderDraft(state, lang, tr) {
     el('span', {text: `${tr('reroll')} (${rerollsLeft})`}),
   ]);
 
-  drawer.append(list, ...detailPanels, el('div', {class: 'ff-draft-footer'}, [
-    rerollBtn, renderBuildTracker(state, lang, route, paths),
-  ]));
+  drawer.append(list, el('div', {class: 'ff-draft-footer'}, [rerollBtn]));
   return drawer;
 }
 
@@ -75529,7 +75137,7 @@ function renderEliteRoulette(state, lang, tr) {
     const delta = extractPrimaryStatDelta(item, lang, tr);
     awardList.append(el('li', {
       class: `ff-roulette-item ${tInfo.tierCls}`,
-      style: `--delay:${idx * 55}ms;--choice-accent:var(--cvd-el-${sk.damageType}, ${sk.color || palette.gold})`,
+      style: `--delay:${idx * 55}ms;--choice-accent:${sk.color || palette.gold}`,
       'data-testid': `roulette-award-${idx}`,
       'data-card-id': item.id,
       'data-count': String(item.count),
@@ -75567,12 +75175,9 @@ function renderEliteRoulette(state, lang, tr) {
 // =========================================================================
 // 3. IN-PLACE GUNNER & IN-RUN BUILD INSPECTOR BOTTOM SHEET
 // =========================================================================
-function fillBuildPathChips(doc, host, buildPaths, lang) {
-  const nodes = buildPaths.map((p) => btn({
-    'data-intent': 'pinBuild',
-    'aria-pressed': p.tracked ? 'true' : 'false',
-    'aria-label': (lang === 'zh' ? '追踪构筑 ' : 'Track build ') + p.text,
-    class: `ff-build-path-chip${p.ready ? ' is-ready' : ''}${p.tracked ? ' is-tracked' : ''}`,
+function fillBuildPathChips(doc, host, buildPaths) {
+  const nodes = buildPaths.map((p) => el('span', {
+    class: `ff-build-path-chip${p.ready ? ' is-ready' : ''}`,
     'data-target-card': p.id,
   }, [
     p.ready ? navIcon(doc, 'bolt', 11) : null,
@@ -75753,12 +75358,12 @@ function renderGunInspector(container, state, ui, lang, tr) {
 
   const upgEntries = Object.entries(state.upgrades || {}).filter(([, lv]) => Number(lv) > 0);
   const learned = Array.isArray(state.learnedSkills) ? state.learnedSkills : [];
-  const upgKey = `${state.trackedBuildCard || ''}|${learned.join(',')}|${upgEntries.map(([k, v]) => `${k}:${v}`).join(',')}`;
+  const upgKey = `${learned.join(',')}|${upgEntries.map(([k, v]) => `${k}:${v}`).join(',')}`;
   if (view.lastUpgKey !== upgKey) {
     view.lastUpgKey = upgKey;
     const buildPaths = computeBuildPathPreview(state, lang);
     if (buildPaths.length > 0) {
-      fillBuildPathChips(doc, view.buildPathChips, buildPaths, lang);
+      fillBuildPathChips(doc, view.buildPathChips, buildPaths);
       if (!view.buildPathMounted) {
         view.sheet.append(view.buildPathWrap);
         view.buildPathMounted = true;
@@ -75842,17 +75447,6 @@ function launchDraftPickFlight(container, cardBtn, api) {
 function bind(container) {
   if (container.__ffBound) return;
   container.__ffBound = true;
-  container.addEventListener('change', event => {
-    const select = event.target;
-    if (select?.getAttribute?.('data-intent') !== 'trackBuild') return;
-    const api = container.__ffApi;
-    if (api?.act?.('trackBuildCard', {id: select.value || null})?.ok) {
-      renderBuildPanel(container, api.getState(), api);
-      const disclosure = container.querySelector?.('.ff-track-disclosure');
-      if (disclosure) disclosure.open = true;
-      container.querySelector?.('[data-intent="trackBuild"]')?.focus?.({preventScroll: true});
-    }
-  });
   container.addEventListener('click', (event) => {
     const control = event.target?.closest?.('button[data-action], button[data-intent]');
     if (!control || !container.contains(control) || control.disabled) return;
@@ -75861,25 +75455,13 @@ function bind(container) {
       event.stopPropagation?.();
       const item = control.parentNode || control.closest?.('.ff-draft-item');
       if (item) {
-        const open = control.getAttribute('aria-expanded') !== 'true';
-        for (const sibling of item.parentNode?.children || []) {
-          if (!sibling.detailPanel) continue;
-          const expanded = sibling === item && open;
-          toggleClass(sibling, 'is-desc-open', expanded);
-          sibling.detailButton?.setAttribute('aria-expanded', String(expanded));
-          sibling.detailPanel.hidden = !expanded;
-        }
+        const opened = toggleClass(item, 'is-desc-open');
+        control.setAttribute('aria-expanded', opened ? 'true' : 'false');
       }
       return;
     }
     const api = container.__ffApi;
     if (!api || typeof api.act !== 'function') return;
-    if (intent === 'pinBuild') {
-      const id = control.getAttribute('data-target-card');
-      const selected = control.getAttribute('aria-pressed') === 'true';
-      if (api.act('trackBuildCard', {id: selected ? null : id})?.ok) renderBuildPanel(container, api.getState(), api);
-      return;
-    }
     if (intent === 'dismiss') {
       api.act('selectSlot', {index: -1});
       return;
@@ -75910,7 +75492,6 @@ function draftSignature(state, lang) {
   const queued = Math.max(0, Math.floor(Number(state.draft?.queuedPicks ?? state.pendingDrafts ?? 0) || 0));
   return [
     lang,
-    state.trackedBuildCard || '',
     state.draft?.openingDrop ? 1 : 0,
     state.level ?? state.draftLevel ?? 1,
     state.rerollsLeft ?? 0,
@@ -78981,9 +78562,8 @@ const __ff_m5 = __ff_load("src/systems/progression.js");
 const __ff_m6 = __ff_load("src/i18n.js");
 const __ff_m7 = __ff_load("src/ui/icons.js");
 const __ff_m8 = __ff_load("src/cloud-sync.js");
-const __ff_m9 = __ff_load("src/ui/tactical-report.js");
-const __ff_m10 = __ff_load("src/motion.js");
-const __ff_m11 = __ff_load("src/ui/shell.js");
+const __ff_m9 = __ff_load("src/motion.js");
+const __ff_m10 = __ff_load("src/ui/shell.js");
 const CONTRACT_VERSION = __ff_m0["CONTRACT_VERSION"];
 const GEAR_SLOTS = __ff_m0["GEAR_SLOTS"];
 const RARITIES = __ff_m0["RARITIES"];
@@ -79059,10 +78639,8 @@ const translate = __ff_m6["t"];
 const icons = __ff_m7;
 const DEFAULT_CF_WORKER_URL = __ff_m8["DEFAULT_CF_WORKER_URL"];
 const GITHUB_TOKEN_CREATE_URL = __ff_m8["GITHUB_TOKEN_CREATE_URL"];
-const bossMatchup = __ff_m9["bossMatchup"];
-const wallDamageTimeline = __ff_m9["wallDamageTimeline"];
-const animateNumberRoll = __ff_m10["animateNumberRoll"];
-const emitMenuCameraMode = __ff_m11["emitMenuCameraMode"];
+const animateNumberRoll = __ff_m9["animateNumberRoll"];
+const emitMenuCameraMode = __ff_m10["emitMenuCameraMode"];
 /**
  * Fencefall v12 — Meta-Progression Screens & Post-Battle Settlement.
  *
@@ -79081,7 +78659,6 @@ const emitMenuCameraMode = __ff_m11["emitMenuCameraMode"];
  * 6. Codex & Settings (`codex`, `settings`, `howto`): 18 Zombies + 11 Bosses + 14 Skills + Settings/Sync.
  * 7. Post-Battle Settlement (`results`): 1★–3★ Victory or Fail-safe Defeat Loot & Damage Breakdown.
  */
-
 
 
 
@@ -79150,6 +78727,18 @@ const V11_UI_STRINGS = Object.freeze({
 });
 __ff_exports["V11_UI_STRINGS"] = V11_UI_STRINGS;
 
+
+const ROMAN_SECTORS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
+  'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
+
+function formatStageCoords(stageNum) {
+  const n = Math.max(1, Number(stageNum) || 1);
+  const latDeg = 34 + Math.floor((n * 3) / 60);
+  const latMin = String((11 + n * 7) % 60).padStart(2, '0');
+  const lonDeg = 118 + Math.floor((n * 5) / 60);
+  const lonMin = String((24 + n * 11) % 60).padStart(2, '0');
+  return `LAT ${latDeg}°${latMin}'N // LON ${lonDeg}°${lonMin}'E`;
+}
 
 function createDiagonalLeaderSvg(doc) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -80362,73 +79951,6 @@ function renderEnemyDetailModal(ctx, kind, spec, onClose) {
 // =========================================================================
 // 1. LOBBY (BATTLE TAB) — ZERO-SCROLL 390×844 DIORAMA + QUICK-ACTION MODALS
 // =========================================================================
-function matchupCopy(ctx, matchup) {
-  if (!matchup) return '';
-  const {lang, api} = ctx;
-  const {boss, dominant, multiplier, alternative, share} = matchup;
-  const name = loc(boss.name, lang);
-  const lines = [];
-  if (dominant) {
-    const element = dominant === 'true' ? (lang === 'zh' ? '真实伤害' : 'true damage') : tr(api, lang, `elem.${dominant}`);
-    lines.push(lang === 'zh'
-      ? `上局${element}占输出的 ${share}%。${name}对该类型的基础承伤为 ${Math.round(multiplier * 100)}%。`
-      : `${element} dealt ${share}% of your last run’s damage. ${name} takes ${Math.round(multiplier * 100)}% base damage of this type.`);
-  }
-  if (matchup.blocked) {
-    const name = loc(SKILLS[matchup.blocked].name, lang);
-    lines.push(lang === 'zh' ? `上局主力${name}在当前研究等级仅能对地，本关首领在空中。` : `Your leading skill, ${name}, only hits ground units at its current research level. This boss flies.`);
-  }
-  if (matchup.ballisticDrag) {
-    const attack = matchup.ballisticDrag;
-    const name = loc(SKILLS[attack.id].name, lang);
-    const pct = Math.round(attack.multiplier * 100);
-    lines.push(lang === 'zh' ? `${name}的基础弹道还会受到额外抗性影响，实际倍率为 ${pct}%。` : `Projectile resistance brings ${name}’s base attack to ${pct}%.`);
-  }
-  if (alternative) {
-    const skill = loc(SKILLS[alternative.id].shortName, lang);
-    lines.push(lang === 'zh'
-      ? `可尝试${skill}，${skill}的基础攻击对本首领的伤害倍率为 ${Math.round(alternative.multiplier * 100)}%。`
-      : `Try ${skill}. Its base attack deals ${Math.round(alternative.multiplier * 100)}% damage after this boss’s resistances.`);
-  }
-  return lines.join(' ');
-}
-
-function breachAdvice(enemy, lang) {
-  let text;
-  if (enemy.special?.ranged) {
-    text = ['下次提前瞄准停步投射的敌人，截断它的远程攻击。', 'Aim at the attacker as it stops to fire and cut off the ranged volley.'];
-  } else if (enemy.layer === 'air') {
-    text = ['留出能对空的火力，优先瞄准接近防线的飞行目标。', 'Keep an anti-air skill and aim at flyers approaching the wall.'];
-  } else if (enemy.isBoss) {
-    text = ['留一次狂热给首领贴墙前的推进阶段。', 'Save an Overdrive for the boss’s final approach.'];
-  } else {
-    text = ['将火力移到领先的敌人，待同波敌群聚集时释放狂热。', 'Focus the leading enemies and trigger Overdrive as the wave bunches up.'];
-  }
-  return text[lang === 'zh' ? 0 : 1];
-}
-
-function renderBreachReport(ctx, timeline) {
-  if (!timeline.length) return null;
-  const {doc, lang} = ctx;
-  const worst = timeline.reduce((a, b) => b.total > a.total ? b : a);
-  const source = worst.enemies[0];
-  const enemy = ENEMIES[source.id];
-  const total = timeline.reduce((sum, w) => sum + w.total, 0);
-  const hp = n => formatNum(Math.round(n), lang);
-  const waveName = n => lang === 'zh' ? `第 ${n} 波` : `Wave ${n}`;
-  return h(doc, 'section', {className: 'tactical-brief', 'data-testid': 'wall-damage-report'}, [
-    h(doc, 'h3', {text: lang === 'zh' ? '防线战报' : 'Wall damage report'}),
-    h(doc, 'p', {text: lang === 'zh'
-      ? `已记录的敌袭共造成 ${hp(total)} 点城墙伤害。${waveName(worst.wave)}损失最多（${hp(worst.total)}），其中${loc(enemy.name, lang)}造成 ${hp(source.hp)}。`
-      : `Recorded attacks cost the wall ${hp(total)} HP. ${waveName(worst.wave)} cost the most (${hp(worst.total)} HP), including ${hp(source.hp)} from ${loc(enemy.name, lang)}.`}),
-    h(doc, 'p', {text: breachAdvice(enemy, lang)}),
-    h(doc, 'details', {}, [
-      h(doc, 'summary', {text: lang === 'zh' ? '查看各波伤害来源' : 'Damage sources by wave'}),
-      ...timeline.map(w => h(doc, 'p', {text: waveName(w.wave) + ' · ' + w.enemies.map(hit => `${loc(ENEMIES[hit.id].name, lang)} −${hp(hit.hp)}`).join(' / ')})),
-    ]),
-  ]);
-}
-
 function renderMenu(ctx, root) {
   const {doc, api, lang, run, profile, metaStats} = ctx;
   const live = Boolean(run && run.phase !== 'victory' && run.phase !== 'defeat' && run.phase !== 'abandon');
@@ -80467,9 +79989,6 @@ function renderMenu(ctx, root) {
   const spec = getStageSpec(stageNum);
   const unlocked = isStageUnlocked(profile, stageNum);
   const rec = stageClearRecord(profile, stageNum);
-  const lastRunId = profile.settledRuns?.[profile.settledRuns.length - 1];
-  const lastReport = lastRunId ? profile.settlementLedger?.[lastRunId] : null;
-  const matchup = bossMatchup(spec, lastReport?.damageByElement, metaStats.unlockedSkills, metaStats.skillLevels, lastReport?.skillDamage);
 
   const closeModal = () => {
     local.lobbyModal = null;
@@ -80528,9 +80047,7 @@ function renderMenu(ctx, root) {
   }
 
   // --- 2. HERO STAGE SHOWCASE DIORAMA + SINGLE-ROW VERTICAL ZOMBIES + GIANT DEPLOY CTA ---
-  const powerRatio = metaStats.combatPower / Math.max(1, spec.recPower);
-  const attackRatio = metaStats.baseAtk / Math.max(1, spec.recAtk);
-  const ratio = Math.min(powerRatio, attackRatio);
+  const ratio = metaStats.combatPower / Math.max(1, spec.recPower);
   const readiness = ratio >= 1.02
     ? {cls: 'is-ready', label: tr(api, lang, 'readinessReady')}
     : ratio >= 0.72
@@ -80570,10 +80087,10 @@ function renderMenu(ctx, root) {
     else ctx.rerender();
   });
 
+  const stagePad = String(stageNum).padStart(2, '0');
+  const sectorRoman = ROMAN_SECTORS[heroChap.index % ROMAN_SECTORS.length] || String(heroChap.index + 1);
   const readyDots = ratio >= 1.02 ? 3 : ratio >= 0.72 ? 2 : 1;
-  const squadTagText = powerRatio >= 1 && attackRatio < 1
-    ? (lang === 'zh' ? '战力达标 · 基础攻击低于建议值' : 'Power on target · attack below recommendation')
-    : readiness.label;
+  const squadTagText = `[${v11t(lang, 'lobbySquadTag')} // ${readyDots}/3 ${readiness.label.toUpperCase()}]`;
   const bastionLv = profile.bastion?.level || 1;
   const gunLv = profile.skills?.gun || 1;
 
@@ -80586,29 +80103,32 @@ function renderMenu(ctx, root) {
     h(doc, 'div', {className: 'ff-hero-top-controls'}, [
       h(doc, 'div', {className: 'ff-hero-headline-grp'}, [
         h(doc, 'div', {className: 'ff-stage-kicker-row'}, [
-          h(doc, 'span', {className: 'ff-stage-stencil-num', text: lang === 'zh' ? loc(heroChap.shortName, lang) : loc(heroChap.shortName, lang).toUpperCase()}),
+          h(doc, 'span', {className: 'ff-stage-stencil-num', text: lang === 'zh' ? `STAGE ${stagePad}` : `STAGE ${stagePad}`}),
           h(doc, 'div', {className: 'ff-stage-nav-pair'}, [prevStageBtn, nextStageBtn]),
         ]),
         h(doc, 'h2', {
           className: 'ff-stage-stencil-sub',
           'data-testid': 'stage-title',
-          text: loc(spec.name, lang),
+          text: lang === 'zh' ? loc(spec.name, lang) : `SECTOR ${sectorRoman} · ${loc(spec.name, lang)}`,
         }),
       ]),
     ]),
     // Bare zero-box stacked monospace telemetry directly over open storm fog!
     h(doc, 'div', {className: 'ff-bare-telemetry', 'data-testid': 'stage-bare-telemetry'}, [
+      h(doc, 'p', {text: `${v11t(lang, 'lobbyZoneLabel')}: ${loc(heroChap.shortName, lang).toUpperCase()}${spec.hasBoss ? ` // ${tr(api, lang, 'bossBadge').toUpperCase()}` : ''}`}),
       h(doc, 'p', {}, [
         h(doc, 'span', {text: `${tr(api, lang, 'recPowerLabel').toUpperCase()}: `}),
         h(doc, 'strong', {className: powerReadyCls, text: `${formatNum(metaStats.combatPower, lang)}/${formatNum(spec.recPower, lang)}`}),
         h(doc, 'span', {text: ` // ${tr(api, lang, 'recAtkLabel').toUpperCase()}: `}),
         h(doc, 'strong', {className: atkReadyCls, text: `${formatNum(metaStats.baseAtk, lang)}/${formatNum(spec.recAtk, lang)}`}),
       ]),
+      h(doc, 'p', {text: `${v11t(lang, 'lobbyThreatLabel')}: ${sectorRoman} [${loc(spec.focus, lang).toUpperCase()}]`}),
     ]),
     // Diagonal architectural leader-line divider + stage coordinates
     h(doc, 'div', {className: 'ff-leader-wrap', 'data-testid': 'stage-leader-line'}, [
       createDiagonalLeaderSvg(doc),
       h(doc, 'div', {className: 'ff-leader-meta'}, [
+        h(doc, 'span', {className: 'ff-coord-text', text: formatStageCoords(stageNum)}),
         h(doc, 'div', {className: 'ff-leader-stars'}, [
           starRow(doc, rec.stars, 3),
           rec.clears > 0
@@ -80658,11 +80178,12 @@ function renderMenu(ctx, root) {
     });
     roster.append(mobBtn);
   }
-  const intelDetails = h(doc, 'details', {className: 'tactical-roster'}, [
-    h(doc, 'summary', {text: lang === 'zh' ? '查看敌人和抗性' : 'Enemy roster and resistances'}),
-    roster,
-  ]);
+  intelCard.append(roster);
 
+  const sectorText = tr(api, lang, 'sectorLabel', {roman: sectorRoman, num: heroChap.index + 1});
+  const sortieSub = lang === 'zh'
+    ? `${v11t(lang, 'lobbySortiePrefix')} // 第 ${stagePad} 关 // ${sectorText}`
+    : `${v11t(lang, 'lobbySortiePrefix')} // STAGE ${stagePad} // ${sectorText}`;
   const startBtn = btn(ctx, {
     action: 'start',
     testid: 'btn-start',
@@ -80674,6 +80195,7 @@ function renderMenu(ctx, root) {
         createInwardChevrons(doc, 'right'),
         h(doc, 'span', {className: 'ff-cta-copy'}, [
           h(doc, 'strong', {className: 'ff-cta-main', text: v11t(lang, 'lobbyDeployLabel')}),
+          h(doc, 'small', {className: 'ff-cta-sub', text: sortieSub}),
         ]),
         createInwardChevrons(doc, 'left'),
       ]
@@ -80710,15 +80232,6 @@ function renderMenu(ctx, root) {
     act(ctx, 'screen', {name: 'bastion'});
   });
 
-  const firstBrief = stageNum === 1 && !clearedCount;
-  const briefText = matchupCopy(ctx, matchup) || (firstBrief
-    ? (lang === 'zh' ? '瞄准最靠近城墙的敌人。选到枪械增伤后，可沿分裂路线强化子弹。' : 'Aim at the front of the horde. Firearm damage opens the split-shot upgrade path.')
-    : loc(spec.summary, lang));
-  const tacticalBrief = h(doc, 'div', {className: 'tactical-brief', 'data-testid': 'stage-tactical-brief'}, [
-    h(doc, 'h3', {text: lang === 'zh' ? '作战提示' : 'Tactical briefing'}),
-    h(doc, 'p', {text: briefText}),
-  ]);
-  intelCard.append(tacticalBrief);
   intelCard.append(h(doc, 'div', {className: 'ff-lobby-cta-zone'}, [
     bastionJumpBtn,
     h(doc, 'div', {className: 'ff-deploy-cluster'}, [
@@ -80726,7 +80239,6 @@ function renderMenu(ctx, root) {
       wrapDoubleFramedCta(doc, startBtn, unlocked),
     ]),
   ]));
-  intelCard.append(intelDetails);
   stack.append(intelCard);
 
   // --- 3. Compact 1-Line Free Welcome Gift Banner (while unclaimed) + Post-Claim 1-Tap Crate Jump ---
@@ -83108,18 +82620,7 @@ function renderSettingsBody(ctx, stack) {
   const reduced = profile.settings?.reducedMotion === true;
   const motionBtn = btn(ctx, {testid: 'btn-reduced-motion', label: tr(api, lang, reduced ? 'on' : 'off'), active: reduced, pressed: reduced});
   motionBtn.addEventListener('click', () => act(ctx, 'reducedMotion', {value: !reduced}));
-  const autoMotion = profile.settings?.followSystemMotion === true;
-  const systemBtn = btn(ctx, {testid: 'btn-system-motion', label: tr(api, lang, 'followSystem'), active: autoMotion, pressed: autoMotion});
-  systemBtn.addEventListener('click', () => act(ctx, 'reducedMotion', {value: 'system'}));
-  prefs.append(h(doc, 'div', {className: 'm-pref-row'}, [
-    h(doc, 'span', {text: tr(api, lang, 'reducedMotion')}),
-    h(doc, 'div', {className: 'm-row-inline'}, [systemBtn, motionBtn]),
-  ]));
-
-  const colorblind = profile.settings?.colorblind === true;
-  const paletteBtn = btn(ctx, {testid: 'btn-colorblind', label: tr(api, lang, colorblind ? 'on' : 'off'), active: colorblind, pressed: colorblind});
-  paletteBtn.addEventListener('click', () => act(ctx, 'colorblind', {value: !colorblind}));
-  prefs.append(h(doc, 'div', {className: 'm-pref-row'}, [h(doc, 'span', {text: tr(api, lang, 'colorblindPalette')}), paletteBtn]));
+  prefs.append(h(doc, 'div', {className: 'm-pref-row'}, [h(doc, 'span', {text: tr(api, lang, 'reducedMotion')}), motionBtn]));
 
   const rendererMode = profile.settings?.renderer === 'canvas2d' ? 'canvas2d' : 'webgl2';
   const selectRenderer = (mode) => {
@@ -83276,13 +82777,6 @@ function renderResults(ctx, root) {
       badgeNodes.length ? h(doc, 'div', {className: 'm-result-badges'}, badgeNodes) : null,
     ]),
   ]);
-
-  const timeline = wallDamageTimeline(s?.wallDamageByWave || run?.stats?.wallDamageByWave);
-  const report = renderBreachReport(ctx, timeline);
-  if (report) hero.append(report);
-  const matchup = bossMatchup(spec, s?.damageByElement || run?.stats?.damageByElement, ctx.metaStats.unlockedSkills, ctx.metaStats.skillLevels, s?.skillDamage || run?.skillDamage);
-  const adapt = !isWin && matchup && (matchup.blocked || matchup.ballisticDrag || (matchup.dominant && matchup.multiplier < 1)) && matchup.alternative;
-  if (adapt) hero.append(h(doc, 'p', {className: 'tactical-brief', text: matchupCopy(ctx, matchup)}));
 
   // Celebratory "NEW SKILL UNLOCKED!" Banner
   const newSkills = Array.isArray(s?.newlyUnlockedSkills)
@@ -83571,15 +83065,6 @@ function renderResults(ctx, root) {
     className: `m-settle-sticky-bar${isWin ? ' is-victory' : ' is-defeat'}`,
     'data-testid': 'settlement-sticky-bar',
   });
-  const repeatBreach = !isWin && timeline.length > 0 && Number.isFinite(run?.seed);
-  const retryBtn = btn(ctx, {
-    testid: 'btn-replay',
-    label: repeatBreach ? (lang === 'zh' ? '原配置重挑战' : 'Retry same loadout') : tr(api, lang, 'retryStage', {n: stageNum}),
-    title: repeatBreach ? (lang === 'zh' ? '沿用上一局的随机种子与开战属性' : 'Replay with the original seed and starting stats') : undefined,
-    primary: (repeatBreach && !adapt) || (isWin && !nextId),
-  });
-  retryBtn.addEventListener('click', () => act(ctx, 'restart', repeatBreach ? {seed: run.seed, sameLoadout: true} : {}));
-  let secondaryUpgrade = null;
   if (isWin && nextId) {
     const nextBtn = btn(ctx, {
       testid: 'btn-next-stage',
@@ -83594,24 +83079,14 @@ function renderResults(ctx, root) {
     });
     stickyBar.append(nextBtn);
   } else if (!isWin) {
-    const retryFirst = repeatBreach && !adapt;
     const upgBtn = btn(ctx, {
       testid: 'btn-results-upgrade',
-      label: adapt ? (lang === 'zh' ? `查看${loc(SKILLS[adapt.id].shortName, lang)}` : `Review ${loc(SKILLS[adapt.id].shortName, lang)}`) : tr(api, lang, 'goUpgradeBtn'),
-      primary: !retryFirst,
-      className: retryFirst ? '' : 'm-cta-btn m-settle-primary-btn',
+      label: tr(api, lang, 'goUpgradeBtn'),
+      primary: true,
+      className: 'm-cta-btn m-settle-primary-btn',
     });
-    upgBtn.addEventListener('click', () => {
-      if (adapt) local.expandedSkill = adapt.id;
-      act(ctx, 'screen', {name: adapt ? 'skills' : 'armory'});
-    });
-    if (retryFirst) {
-      retryBtn.className += ' m-cta-btn m-settle-primary-btn';
-      stickyBar.append(retryBtn);
-      secondaryUpgrade = upgBtn;
-    } else {
-      stickyBar.append(upgBtn);
-    }
+    upgBtn.addEventListener('click', () => act(ctx, 'screen', {name: 'armory'}));
+    stickyBar.append(upgBtn);
   }
 
   const upgradeTotal = badges.armory + badges.skills + badges.bastion;
@@ -83631,6 +83106,8 @@ function renderResults(ctx, root) {
     quickUpgBtn.addEventListener('click', () => act(ctx, 'screen', {name: targetUpgradeScreen}));
     subRow.append(quickUpgBtn);
   }
+  const retryBtn = btn(ctx, {testid: 'btn-replay', label: tr(api, lang, 'retryStage', {n: stageNum}), primary: isWin && !nextId});
+  retryBtn.addEventListener('click', () => act(ctx, 'restart'));
   const lobbyBtn = btn(ctx, {testid: 'btn-results-menu', label: tr(api, lang, 'resultsLobbyBtn')});
   lobbyBtn.addEventListener('click', () => {
     if (isWin && nextNum > 0) {
@@ -83639,7 +83116,7 @@ function renderResults(ctx, root) {
     }
     act(ctx, 'screen', {name: 'menu'});
   });
-  subRow.append(secondaryUpgrade || retryBtn, lobbyBtn);
+  subRow.append(retryBtn, lobbyBtn);
   stickyBar.append(subRow);
   stack.append(stickyBar);
 
@@ -83908,40 +83385,38 @@ __ff_factories["src/ui/shell.js"] = function(__ff_exports, __ff_load) {
 __ff_exports["emitMenuCameraMode"] = emitMenuCameraMode;
 __ff_exports["mountShell"] = mountShell;
 const __ff_m0 = __ff_load("src/shared.js");
-const __ff_m1 = __ff_load("src/render/target-cues.js");
-const __ff_m2 = __ff_load("src/render/camera3d.js");
-const __ff_m3 = __ff_load("src/data/enemies.js");
-const __ff_m4 = __ff_load("src/data/skills.js");
-const __ff_m5 = __ff_load("src/data/expeditions.js");
-const __ff_m6 = __ff_load("src/systems/progression.js");
-const __ff_m7 = __ff_load("src/ui/icons.js");
-const __ff_m8 = __ff_load("src/i18n.js");
-const __ff_m9 = __ff_load("src/motion.js");
+const __ff_m1 = __ff_load("src/render/camera3d.js");
+const __ff_m2 = __ff_load("src/data/enemies.js");
+const __ff_m3 = __ff_load("src/data/skills.js");
+const __ff_m4 = __ff_load("src/data/expeditions.js");
+const __ff_m5 = __ff_load("src/systems/progression.js");
+const __ff_m6 = __ff_load("src/ui/icons.js");
+const __ff_m7 = __ff_load("src/i18n.js");
+const __ff_m8 = __ff_load("src/motion.js");
 const ARENA = __ff_m0["ARENA"];
 const MAX_ACTIVE_SKILLS = __ff_m0["MAX_ACTIVE_SKILLS"];
 const WAVES_PER_STAGE = __ff_m0["WAVES_PER_STAGE"];
-const tappedEnemy = __ff_m1["tappedEnemy"];
-const CAMERA_3D = __ff_m2["CAMERA_3D"];
-const unprojectScreen = __ff_m2["unprojectScreen"];
-const ENEMIES = __ff_m3["ENEMIES"];
-const getEnemyResists = __ff_m3["getEnemyResists"];
-const getEnemyWeaknesses = __ff_m3["getEnemyWeaknesses"];
-const SKILLS = __ff_m4["SKILLS"];
-const getCard = __ff_m4["getCard"];
-const getStageSpec = __ff_m5["getStageSpec"];
-const stageNumber = __ff_m5["stageNumber"];
-const computeMetaStats = __ff_m6["computeMetaStats"];
-const getActionableBadges = __ff_m6["getActionableBadges"];
-const catalogIcon = __ff_m7["catalogIcon"];
-const currencyIcon = __ff_m7["currencyIcon"];
-const dockIcon = __ff_m7["dockIcon"];
-const navIcon = __ff_m7["navIcon"];
-const turretAvatarIcon = __ff_m7["turretAvatarIcon"];
-const formatNum = __ff_m8["formatNum"];
-const localize = __ff_m8["localize"];
-const translate = __ff_m8["t"];
-const readCssPalette = __ff_m9["readCssPalette"];
-const triggerHaptic = __ff_m9["triggerHaptic"];
+const CAMERA_3D = __ff_m1["CAMERA_3D"];
+const unprojectScreen = __ff_m1["unprojectScreen"];
+const ENEMIES = __ff_m2["ENEMIES"];
+const getEnemyResists = __ff_m2["getEnemyResists"];
+const getEnemyWeaknesses = __ff_m2["getEnemyWeaknesses"];
+const SKILLS = __ff_m3["SKILLS"];
+const getCard = __ff_m3["getCard"];
+const getStageSpec = __ff_m4["getStageSpec"];
+const stageNumber = __ff_m4["stageNumber"];
+const computeMetaStats = __ff_m5["computeMetaStats"];
+const getActionableBadges = __ff_m5["getActionableBadges"];
+const catalogIcon = __ff_m6["catalogIcon"];
+const currencyIcon = __ff_m6["currencyIcon"];
+const dockIcon = __ff_m6["dockIcon"];
+const navIcon = __ff_m6["navIcon"];
+const turretAvatarIcon = __ff_m6["turretAvatarIcon"];
+const formatNum = __ff_m7["formatNum"];
+const localize = __ff_m7["localize"];
+const translate = __ff_m7["t"];
+const readCssPalette = __ff_m8["readCssPalette"];
+const triggerHaptic = __ff_m8["triggerHaptic"];
 /**
  * Fencefall v9 — App Shell, Converged 3-Zone Battle HUD, Segmented 20-Wave Progress Bar
  * & Dimmed Tactical Pause Modal.
@@ -83963,7 +83438,6 @@ const triggerHaptic = __ff_m9["triggerHaptic"];
  *   - Upper-Left Vertical 5-Slot Skill Rail + Lower-Right Overdrive Button (`.is-just-ready` flash).
  *   - 10Hz HUD text throttling & zero per-frame `enemies.filter` allocations.
  */
-
 
 
 
@@ -84257,12 +83731,9 @@ function mountShell(root, api) {
 
   const phaseBadgeNode = el(doc, 'span', {class: 'badge hud-phase-pill', 'data-testid': 'hud-phase', hidden: true});
   const messageNode = el(doc, 'p', {class: 'hud-message', 'data-testid': 'hud-message'});
-  const supplyNote = el(doc, 'p', {class: 'supply-note', 'data-testid': 'hud-supply', role: 'status', hidden: true});
-  let supplyKey = '';
-  let supplyUntil = 0;
   const liveNode = el(doc, 'p', {class: 'sr-only', 'aria-live': 'polite', 'data-testid': 'hud-live'});
 
-  hud.append(hudRow1, xpStrip, bossBanner, phaseBadgeNode, messageNode, supplyNote, fenceSrMirror, immunityBadge, liveNode);
+  hud.append(hudRow1, xpStrip, bossBanner, phaseBadgeNode, messageNode, fenceSrMirror, immunityBadge, liveNode);
 
   // =========================================================================
   // 3b. DIMMED TACTICAL PAUSE OVERLAY MODAL
@@ -84467,14 +83938,7 @@ function mountShell(root, api) {
     'data-testid': 'menu-root',
   });
 
-  const saveNoticeText = el(doc, 'span', {class: 'm-toast-text', role: 'status'});
-  const retrySave = el(doc, 'button', {type: 'button', class: 'm-mini-btn', 'data-testid': 'retry-save'});
-  retrySave.addEventListener('click', () => { api.act('retrySave'); render(); });
-  const saveNotice = el(doc, 'div', {
-    class: 'm-flash m-toast-fixed is-warn', hidden: true, 'data-testid': 'unsaved-progress',
-  }, [saveNoticeText, retrySave]);
   shell.append(
-    saveNotice,
     topbar,
     body,
     hud,
@@ -84691,8 +84155,6 @@ function mountShell(root, api) {
       id: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      startedAt: event.timeStamp,
-      dragged: false,
       aiming: !nearHero && state.phase === 'playing' && !state.paused,
       nearHero,
     };
@@ -84709,8 +84171,7 @@ function mountShell(root, api) {
     if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused || isOverlayBlocking(state)) return;
     const pos = clientToArena(event.clientX, event.clientY);
     if (!pos) return;
-    if (Math.hypot(event.clientX - pointerState.startX, event.clientY - pointerState.startY) > 8) pointerState.dragged = true;
-    if (!pointerState.aiming && pointerState.dragged) {
+    if (!pointerState.aiming && Math.hypot(event.clientX - pointerState.startX, event.clientY - pointerState.startY) > 8) {
       pointerState.aiming = true;
       maybeDismissHint();
     }
@@ -84721,7 +84182,6 @@ function mountShell(root, api) {
 
   function onPointerEnd(event) {
     if (dead || !pointerState || pointerState.id !== event.pointerId) return;
-    const isTap = event.type === 'pointerup' && !pointerState.dragged && event.timeStamp - pointerState.startedAt <= 350;
     const wasAiming = pointerState.aiming;
     const wasNearHero = pointerState.nearHero;
     const dist = Math.hypot(event.clientX - pointerState.startX, event.clientY - pointerState.startY);
@@ -84731,10 +84191,6 @@ function mountShell(root, api) {
     if (wasAiming) {
       const pos = clientToArena(event.clientX, event.clientY) || {x: ARENA.heroX, y: ARENA.fenceY * 0.5};
       api.act('manualAim', {active: false, x: pos.x, y: pos.y});
-      if (isTap && dist <= 8) {
-        const enemy = tappedEnemy(readState()?.enemies, pos.sx, pos.sy);
-        api.act('lockGunTarget', {targetId: enemy?.id});
-      }
     } else if (wasNearHero && dist <= 24) {
       const state = readState();
       const ui = readUI();
@@ -84826,11 +84282,6 @@ function mountShell(root, api) {
     if (event.code === 'KeyM') {
       event.preventDefault();
       api.act('screen', {name: screen === 'menu' && state && !isTerminalPhase(state.phase) ? 'battle' : 'menu'});
-      return;
-    }
-    if (event.code === 'KeyT' && screen === 'battle' && state && !isOverlayBlocking(state)) {
-      event.preventDefault();
-      api.act('lockGunTarget', {chooseThreat: true});
       return;
     }
     if ((event.code === 'KeyE' || event.code === 'KeyF') && screen === 'battle' && state) {
@@ -84938,13 +84389,6 @@ function mountShell(root, api) {
     const held = paused || hiddenPaused;
     const showPauseModal = screen === 'battle' && phaseName === 'playing' && held && !overlayOpen;
 
-    saveNotice.hidden = !ui?.saveError;
-    if (ui?.saveError) {
-      const reason = ui.saveError === 'quota' || ui.saveError === 'storage_unavailable'
-        ? text(ui.saveError) : text('backupBeforeLeaving');
-      setText(saveNoticeText, text('progressUnsaved') + ' ' + reason);
-      setText(retrySave, text('retrySave'));
-    }
     setText(titleNode, text('title'));
     const nextLangAttr = lang === 'zh' ? 'zh-CN' : 'en';
     if (doc.documentElement.lang !== nextLangAttr) {
@@ -85398,28 +84842,15 @@ function mountShell(root, api) {
         setText(slot.cdPill, '');
         setText(slot.rankBadge, '');
         slot.rankBadge.hidden = true;
-        slot.awaitingFirstCast = false;
-        slot.slotEl.removeAttribute('aria-label');
-        slot.slotEl.classList.remove('is-first-cast');
-        setText(slot.nameLabel, lang === 'zh' ? '待选技能' : 'Draft a skill');
+        setText(slot.nameLabel, text('slotUnlockLv2'));
         continue;
       }
       const sk = SKILLS[sid];
-      const remCd = Math.max(0, Number(cds[sid]) || 0);
-      if (slot.renderedSkillId !== sid || slot.runId !== state.runId) {
+      if (slot.renderedSkillId !== sid) {
         slot.renderedSkillId = sid;
-        slot.runId = state.runId;
-        slot.awaitingFirstCast = remCd <= 0.25;
-        slot.slotEl.classList.remove('is-first-cast');
         slot.iconHost.replaceChildren(catalogIcon(doc, sid, 24));
       }
-      // A newly equipped skill waits 0.25s and retries at 0.15s until a valid
-      // target is found. Only a successful cast starts its full cooldown.
-      if (slot.awaitingFirstCast && remCd > 0.25) {
-        slot.awaitingFirstCast = false;
-        slot.slotEl.classList.add('is-first-cast');
-        scheduleTimer(() => slot.slotEl.classList.remove('is-first-cast'), 1400);
-      }
+      const remCd = Math.max(0, Number(cds[sid]) || 0);
       const baseCd = Math.max(0.5, (sk.baseCooldown || 5) * (1 - cdr));
       const pct = clamp01(remCd / baseCd);
       const onCd = remCd > 0.08;
@@ -85443,10 +84874,7 @@ function mountShell(root, api) {
       const ranks = 1 + (ranksBySkill[sid] || 0);
       slot.rankBadge.hidden = false;
       setText(slot.rankBadge, `Lv.${ranks}`);
-      const skillName = localize(sk.shortName || sk.name, lang);
-      const firstCast = slot.slotEl.classList.contains('is-first-cast');
-      setText(slot.nameLabel, firstCast ? (lang === 'zh' ? '首次发动' : 'First cast') : skillName);
-      slot.slotEl.setAttribute('aria-label', firstCast ? skillName + ' · ' + slot.nameLabel.textContent : skillName);
+      setText(slot.nameLabel, localize(sk.shortName || sk.name, lang));
     }
 
     // Desktop Wide Side-Wing Tactical Panel (shown via CSS on >= 1080px, 10Hz text throttled)
@@ -85518,22 +84946,6 @@ function mountShell(root, api) {
 
     const note = messageText(ui?.message, lang);
     setText(messageNode, note);
-    const reward = Array.isArray(state.lastEliteReward?.awardedCards) ? state.lastEliteReward : null;
-    const key = reward ? `${state.runId}:${reward.id}` : '';
-    if (key !== supplyKey) {
-      supplyKey = key;
-      supplyUntil = reward && state.time - reward.time < 6 ? Date.now() + 4000 : 0;
-    }
-    supplyNote.hidden = !reward || Date.now() >= supplyUntil;
-    if (!supplyNote.hidden) {
-      const counts = new Map();
-      for (const id of reward.awardedCards) counts.set(id, (counts.get(id) || 0) + 1);
-      const names = [...counts].map(([id, count]) => {
-        const name = localize(getCard(id)?.name, lang) || id;
-        return count > 1 ? `${name} ×${count}` : name;
-      });
-      setText(supplyNote, `${lang === 'zh' ? '精英补给' : 'Elite supply'} · ${names.join(' / ')}`);
-    }
     setText(liveNode, [pTxt, note].filter(Boolean).join(' · '));
   }
 
@@ -85810,71 +85222,6 @@ function battleFastKey(state, scan) {
     state?.stats?.reactions ?? 0,
     boss ? Math.ceil(boss.hp) : 0,
   ].join('|');
-}
-
-};
-__ff_factories["src/ui/tactical-report.js"] = function(__ff_exports, __ff_load) {
-"use strict";
-__ff_exports["wallDamageTimeline"] = wallDamageTimeline;
-__ff_exports["bossMatchup"] = bossMatchup;
-const __ff_m0 = __ff_load("src/shared.js");
-const __ff_m1 = __ff_load("src/data/enemies.js");
-const __ff_m2 = __ff_load("src/data/skills.js");
-const DAMAGE_TYPES = __ff_m0["DAMAGE_TYPES"];
-const ENEMIES = __ff_m1["ENEMIES"];
-const resolveElementResist = __ff_m1["resolveElementResist"];
-const SKILLS = __ff_m2["SKILLS"];
-const getSkillMetaPerks = __ff_m2["getSkillMetaPerks"];
-const getSkillMetaMultiplier = __ff_m2["getSkillMetaMultiplier"];
-
-
-
-
-function wallDamageTimeline(byWave) {
-  const waves = [];
-  for (const [waveKey, hits] of Object.entries(byWave || {})) {
-    const wave = Number(waveKey);
-    if (!Number.isSafeInteger(wave) || wave < 1 || !hits || typeof hits !== 'object') continue;
-    const enemies = Object.entries(hits)
-      .filter(([id, hp]) => Object.hasOwn(ENEMIES, id) && Number.isFinite(hp) && hp > 0)
-      .map(([id, hp]) => ({ id, hp }))
-      .sort((a, b) => b.hp - a.hp);
-    if (enemies.length) waves.push({ wave, enemies, total: enemies.reduce((sum, hit) => sum + hit.hp, 0) });
-  }
-  return waves.sort((a, b) => a.wave - b.wave);
-}
-
-function bossMatchup(spec, damageByElement, unlockedSkills, skillLevels = {}, skillDamage = {}) {
-  const boss = ENEMIES[spec?.boss];
-  if (!boss) return null;
-  const mix = Object.entries(damageByElement || {})
-    .filter(([key, amount]) => (DAMAGE_TYPES.includes(key) || key === 'true') && Number.isFinite(amount) && amount > 0)
-    .sort((a, b) => b[1] - a[1]);
-  const dominant = mix[0]?.[0] || null;
-  const total = mix.reduce((sum, pair) => sum + pair[1], 0);
-  function skillAgainstBoss(id) {
-    const skill = SKILLS[id];
-    const level = skillLevels[id] || 1;
-    const canHit = boss.layer !== 'air' || skill.hitsAir || getSkillMetaPerks(id, level).scorchLowAir === true;
-    return {
-      id, type: skill.damageType, canHit,
-      multiplier: canHit ? resolveElementResist(boss, skill.damageType, skill.isBallistic) : 0,
-      research: getSkillMetaMultiplier(id, level),
-    };
-  }
-  const options = (unlockedSkills || []).filter(id => Object.hasOwn(SKILLS, id))
-    .map(skillAgainstBoss).filter(o => o.canHit)
-    .sort((a, b) => b.multiplier - a.multiplier || b.research - a.research);
-  const leader = Object.entries(skillDamage)
-    .filter(([id, amount]) => Object.hasOwn(SKILLS, id) && Number.isFinite(amount) && amount > 0)
-    .sort((a, b) => b[1] - a[1])[0];
-  const primary = leader ? skillAgainstBoss(leader[0]) : null;
-  const multiplier = boss.resists[dominant] ?? 1;
-  const blocked = primary && !primary.canHit ? primary.id : null;
-  const ballisticDrag = primary?.canHit && primary.type === dominant && primary.multiplier < multiplier
-    ? primary : null;
-  const alternative = blocked ? options[0] : options.find(o => o.multiplier > (ballisticDrag?.multiplier ?? multiplier));
-  return { boss, dominant, share: total ? Math.round(mix[0][1] / total * 100) : 0, multiplier, alternative, blocked, ballisticDrag };
 }
 
 };

@@ -817,20 +817,7 @@ function buildStagePhases(n) {
               ? 3.0
               : 2.5;
 
-    if (n === 4 && (w === 1 || w === 3)) {
-      // Teach the throw on its own, then repeat it with pressure on the opposite flank.
-      const side = w === 1 ? 94 : 266;
-      groups.push({
-        ...makeGroup('basketball', 1, 0, 0, n, w, { exact: true }),
-        spawnX: side,
-        spawnY: w === 1 ? 385 : 340,
-      });
-      groups.push({
-        ...makeGroup('hyena', w === 1 ? 2 : Math.max(3, waveTotal - 1), 0.45, w === 1 ? 3.8 : 1.4, n, w),
-        spawnX: 360 - side,
-        spawnY: w === 1 ? 85 : 150,
-      });
-    } else if (w <= 4) {
+    if (w <= 4) {
       // Waves 1-4: Warm-up & early build formation
       const c1 = Math.max(2, Math.round(waveTotal * 0.65));
       const c2 = Math.max(1, waveTotal - c1);

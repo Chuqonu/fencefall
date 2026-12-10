@@ -230,30 +230,13 @@ function weightedPickOne(state, pool, weightFn) {
  * Generates up to 3 distinct weighted eligible draft cards respecting the 4-active-skill cap,
  * meta-level gates, prerequisites, and mutual exclusions.
  */
-export function generateDraft(state, guided = false) {
+export function generateDraft(state) {
   if (!state || typeof state !== 'object') return [];
   const metaLevels = state.metaStats?.skillLevels || {};
   const eligible = getEligibleCards(state, metaLevels);
 
   const picked = [];
-  if (guided && state.fireTrialStage && !state.endless) {
-    // Every suggested option still passes the normal slot, rank and eligibility checks.
-    const learned = state.learnedSkills || [];
-    const fire = learned.includes('thermobaric') || learned.includes('fuel_bomb');
-    let suggested = [];
-    if (state.level === 1 && !Object.keys(state.upgrades || {}).length) {
-      suggested = ['gun_volley', 'gun_burst', 'learn_thermobaric'];
-    } else if ((state.level || 1) <= 7) {
-      if (learned.includes('cyclone') && fire) suggested = ['trial_fire_tornado'];
-      else if (learned.includes('cyclone')) suggested = ['learn_thermobaric'];
-      else suggested = ['learn_cyclone'];
-    }
-    for (const id of suggested) {
-      const card = eligible.find((c) => c.id === id);
-      if (card) picked.push(card);
-    }
-  }
-  const remaining = eligible.filter((card) => !picked.includes(card));
+  const remaining = eligible.slice();
 
   while (picked.length < 3 && remaining.length > 0) {
     // Encourage build variety on pick #2 when possible (mix Gun & Active Skill cards)
@@ -360,7 +343,7 @@ export function chooseDraft(state, index) {
   const pending = ensurePendingDrafts(state);
   let keptOpen = false;
   if (pending > 0 && !runEnded) {
-    const nextOptions = generateDraft(state, true);
+    const nextOptions = generateDraft(state);
     if (Array.isArray(nextOptions) && nextOptions.length > 0) {
       state.pendingDrafts = pending - 1;
       state.draft = {
@@ -440,15 +423,13 @@ export function rollEliteRoulette(state, entry = null) {
     upgrades: { ...(state.upgrades || {}) },
     learnedSkills: Array.isArray(state.learnedSkills) ? [...state.learnedSkills] : [],
     metaStats: state.metaStats,
-    fireTrialStage: state.fireTrialStage,
-    stageNumber: state.stageNumber,
   };
 
   const awardedCards = [];
   const awardedOptions = [];
 
   for (let i = 0; i < rolls; i += 1) {
-    const allEligible = getEligibleCards(virtualState, metaLevels).filter((card) => card.id !== 'trial_fire_tornado');
+    const allEligible = getEligibleCards(virtualState, metaLevels);
     // Prefer upgrades/evolutions/combos for owned skills + Gun (non-learn cards)
     const ownedPool = allEligible.filter((c) => c.kind !== 'learn');
     const pool = ownedPool.length > 0 ? ownedPool : allEligible;
@@ -520,20 +501,6 @@ export function claimEliteRoulette(state) {
   return ok(summary);
 }
 
-// Consume pre-rolled drops exactly once, including a final kill on the victory tick.
-export function grantEliteSupplies(state) {
-  let result = fail('no_roulette');
-  while (state.pendingRoulettes?.length) {
-    const rolled = rollEliteRoulette(state, state.pendingRoulettes.shift());
-    if (!rolled.ok) return rolled;
-    result = claimEliteRoulette(state);
-    if (!result.ok) return result;
-    state.lastEliteReward = { id: result.id, wave: result.wave, time: state.time, awardedCards: result.awardedCards };
-    emit(state, 'elite_reward', state.lastEliteReward);
-  }
-  return result;
-}
-
 function defeatOrVictoryPending(state) {
   if (state.fence && Number.isFinite(state.fence.hp) && state.fence.hp <= 0) return true;
   if (state.endless === true) return false;
@@ -571,7 +538,8 @@ export function updateDrafts(state) {
 
   // 1. Pending Elite Supply Crate Roulette takes priority!
   if (Array.isArray(state.pendingRoulettes) && state.pendingRoulettes.length > 0) {
-    return grantEliteSupplies(state);
+    const nextEntry = state.pendingRoulettes.shift();
+    return rollEliteRoulette(state, nextEntry);
   }
 
   // 2. Opening Extra Draft Gem (Helmet Mythic/Supreme)
@@ -592,12 +560,6 @@ export function updateDrafts(state) {
     const hasLast = Number.isFinite(state.lastDraftAt) && state.lastDraftAt >= 0;
     const elapsedSinceDraft = hasLast ? (state.time - state.lastDraftAt) : Infinity;
     const totalReady = pending + countCrossableLevels(state);
-    // A queued level never costs XP. Give the first build room to demonstrate its effect,
-    // including when multiple levels bank or a low-health wall would otherwise retrigger every tick.
-    if (state.fireTrialStage && !state.endless && hasLast && elapsedSinceDraft >= 0) {
-      const minInterval = isWallInCrisis(state, elapsedSinceDraft) ? 10 : MIN_LATE_DRAFT_INTERVAL;
-      if (elapsedSinceDraft < minInterval) return fail('pacing_deferred');
-    }
     const deferForPacing =
       currentLv >= 4
       && state.time > 0
@@ -612,7 +574,7 @@ export function updateDrafts(state) {
     }
   }
 
-  const options = generateDraft(state, true);
+  const options = generateDraft(state);
   if (!Array.isArray(options) || options.length === 0) {
     return fail('no_options');
   }

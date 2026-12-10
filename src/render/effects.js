@@ -18,7 +18,6 @@
 import { ARENA, clamp, formatCompactNumber, slotGeometry } from '../shared.js';
 import { getFeedback } from '../feedback-table.js';
 import { readCssPalette } from '../motion.js';
-import {getElementColor, getElementHudMap, isColorblindMode} from './gl/palette-cvd.js';
 import {
   CAMERA_3D,
   projectPoint,
@@ -192,9 +191,6 @@ const ELEMENT_BEHAVIOR = Object.freeze({
 
 // Bilingual Text Popup table for `event.type === 'popup'` and Wave-1 dramatic callouts
 const POPUP_STYLES = Object.freeze({
-  throw_interrupted: { en: 'THROW STOPPED', zh: '拦下一投', color: '#fce6a3', scale: 1.3, life: 1.1 },
-  armor_resist: { en: 'RESISTED', zh: '伤害被抵抗', color: '#d7dce6', scale: 1.05, life: 0.78 },
-  vulnerable_hit: { en: 'WEAK POINT', zh: '命中弱点', color: '#ffe18a', scale: 1.12, life: 0.78 },
   immune: { en: 'IMMUNE', zh: '免疫', color: '#d0dce6', scale: 2.0, life: 0.72 },
   instakill: { en: 'INSTAKILL!', zh: '秒杀!', color: '#ff2e52', scale: 3.1, life: 0.92, crit: true, badge: true },
   teleport: { en: 'WARP', zh: '传送', color: '#d678ff', scale: 2.3, life: 0.78 },
@@ -849,9 +845,7 @@ function paletteFor(element, behavior) {
     const index = hashString(normName(element) || 'hybrid') % HYBRID_PALETTES.length;
     return HYBRID_PALETTES[index];
   }
-  const palette = PALETTES[behavior] || PALETTES.neutral;
-  const accessible = isColorblindMode() && getElementHudMap()[behavior];
-  return accessible ? {...palette, hot: accessible, mid: accessible} : palette;
+  return PALETTES[behavior] || PALETTES.neutral;
 }
 
 function readLooseXY(event) {
@@ -1137,7 +1131,6 @@ function damageColorFor(desc, palette) {
   if (desc.isResist) return '#9aa6b2';
   if (desc.isWeak) return '#ffbf38';
   const dt = desc.damageType || desc.behavior;
-  if (isColorblindMode() && dt) return getElementColor(dt);
   if (dt === 'fire') return '#ff6d32';
   if (dt === 'ice' || dt === 'frost') return '#78eeff';
   if (dt === 'electric' || dt === 'lightning') return '#ffe85c';
