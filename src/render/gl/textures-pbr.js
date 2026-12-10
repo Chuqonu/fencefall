@@ -39,7 +39,7 @@ import { getGatlingAssetRev } from '../gatling-assets.js';
 import { uploadTexture2D, getGLCaps } from './context.js';
 
 const DEFAULT_HW_SURFACE_SIZE = 1024;
-const DEFAULT_SW_SURFACE_SIZE = 512;
+const DEFAULT_SW_SURFACE_SIZE = 256;
 const NOISE_GRID = 128;
 
 const VOLCANIC_BIOMES = new Set(['scorched', 'magma_abyss', 'doomsday']);
@@ -302,7 +302,7 @@ function heightFieldToNormalMap(heightField, size, strength = 3.2, flatMask = nu
   return out;
 }
 
-function createOffscreenCanvas2D(width, height) {
+function createOffscreenCanvas2D(width, height, willReadFrequently = true) {
   const w = Math.max(1, Math.round(width));
   const h = Math.max(1, Math.round(height));
   let canvas = null;
@@ -328,7 +328,7 @@ function createOffscreenCanvas2D(width, height) {
   if (!canvas) return null;
   let ctx = null;
   try {
-    ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx = canvas.getContext('2d', { willReadFrequently });
   } catch {
     try { ctx = canvas.getContext('2d'); } catch { return null; }
   }
@@ -3579,9 +3579,12 @@ export class ActorAtlasCache {
     this.gl = gl || null;
     this.maxEntries = Math.max(32, Math.floor(opts.maxEntries || 512));
     const glCaps = this.gl ? getGLCaps(this.gl) : null;
-    this.enemySizePx = opts.enemySizePx || 128;
+    this.software = Boolean(glCaps?.isSoftwareRenderer);
+    this.flatNormal = null;
+    this.darkEmission = null;
+    this.enemySizePx = opts.enemySizePx || (this.software ? 96 : 128);
     this.bossSizePx = opts.bossSizePx || 256;
-    this.heroSizePx = opts.heroSizePx || (glCaps?.isSoftwareRenderer ? 256 : 384);
+    this.heroSizePx = opts.heroSizePx || (this.software ? 160 : 384);
     this.turretSizePx = opts.turretSizePx || 160;
     this.assetSizePx = opts.assetSizePx || 256;
 
@@ -3611,7 +3614,7 @@ export class ActorAtlasCache {
     const k = `${slot}_${pxSize}`;
     let surf = this._surfaces.get(k);
     if (surf) return surf;
-    surf = createOffscreenCanvas2D(pxSize, pxSize);
+    surf = createOffscreenCanvas2D(pxSize, pxSize, !(this.software && slot === 'actor'));
     if (surf) this._surfaces.set(k, surf);
     return surf;
   }
@@ -3619,8 +3622,8 @@ export class ActorAtlasCache {
   _deleteEntry(entry) {
     if (!entry || !this.gl) return;
     if (entry.albedoTex) this.gl.deleteTexture(entry.albedoTex);
-    if (entry.normalTex) this.gl.deleteTexture(entry.normalTex);
-    if (entry.emissiveTex) this.gl.deleteTexture(entry.emissiveTex);
+    if (entry.normalTex && entry.normalTex !== this.flatNormal) this.gl.deleteTexture(entry.normalTex);
+    if (entry.emissiveTex && entry.emissiveTex !== this.darkEmission) this.gl.deleteTexture(entry.emissiveTex);
   }
 
   _store(key, entry) {
@@ -3648,9 +3651,6 @@ export class ActorAtlasCache {
     const gl = this.gl;
     if (!gl || !surf) return null;
     const { canvas, ctx, width, height } = surf;
-    const imgData = ctx.getImageData(0, 0, width, height);
-    const { normalBuf, emissiveBuf } = deriveActorPBRBuffers(imgData.data, width, height);
-
     const spriteTexOpts = {
       width,
       height,
@@ -3661,6 +3661,22 @@ export class ActorAtlasCache {
       anisotropy: 2,
     };
 
+    // Readback forces the software GPU to finish all queued world draws on every
+    // new pose. Its painted albedo already carries the actor's lighting and markings.
+    if (this.software) {
+      const materialOpts = {mipmap: false, anisotropy: false};
+      this.flatNormal ||= uploadTexture2D(gl, new Uint8Array([128, 128, 255, 255]), materialOpts);
+      this.darkEmission ||= uploadTexture2D(gl, new Uint8Array([0, 0, 0, 255]), materialOpts);
+      if (!this.flatNormal || !this.darkEmission) return null;
+      const albedoTex = uploadTexture2D(gl, canvas, spriteTexOpts);
+      if (!albedoTex) return null;
+      return this._store(key, {
+        key, albedoTex, normalTex: this.flatNormal, emissiveTex: this.darkEmission, width, height, ...meta,
+      });
+    }
+
+    const imgData = ctx.getImageData(0, 0, width, height);
+    const { normalBuf, emissiveBuf } = deriveActorPBRBuffers(imgData.data, width, height);
     const albedoTex = uploadTexture2D(gl, canvas, spriteTexOpts);
     const normalTex = uploadTexture2D(gl, normalBuf, spriteTexOpts);
     const emissiveTex = uploadTexture2D(gl, emissiveBuf, spriteTexOpts);
@@ -3764,7 +3780,7 @@ export class ActorAtlasCache {
     const cached = this._touch(key);
     if (cached) return cached;
 
-    const surf = this._getSurface(pxSize, 'albedo');
+    const surf = this._getSurface(pxSize, 'actor');
     if (!surf) return null;
 
     this._misses += 1;
@@ -3858,7 +3874,7 @@ export class ActorAtlasCache {
     const cached = this._touch(key);
     if (cached) return cached;
 
-    const surf = this._getSurface(pxSize, 'albedo');
+    const surf = this._getSurface(pxSize, 'actor');
     if (!surf) return null;
 
     this._misses += 1;
@@ -3935,7 +3951,7 @@ export class ActorAtlasCache {
     const cached = this._touch(key);
     if (cached) return cached;
 
-    const surf = this._getSurface(pxSize, 'albedo');
+    const surf = this._getSurface(pxSize, 'actor');
     if (!surf) return null;
 
     this._misses += 1;
@@ -4185,6 +4201,10 @@ export class ActorAtlasCache {
       this._deleteEntry(entry);
     }
     this._cache.clear();
+    if (this.flatNormal) this.gl.deleteTexture(this.flatNormal);
+    if (this.darkEmission) this.gl.deleteTexture(this.darkEmission);
+    this.flatNormal = null;
+    this.darkEmission = null;
   }
 
   /**

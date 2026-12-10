@@ -1024,6 +1024,7 @@ function spawnCycloneHazard(state, x, y, opts = {}) {
   const assaultRank = rank(state, 'cyclone_assault');
   const twin = rank(state, 'cyclone_twin') > 0;
   const fireTornado = rank(state, 'combo_fire_tornado') > 0;
+  const fireTrial = !fireTornado && rank(state, 'trial_fire_tornado') > 0;
   const frostCyclone = rank(state, 'combo_frost_cyclone') > 0;
   const thunderCyclone = rank(state, 'combo_thunder_cyclone') > 0;
 
@@ -1068,7 +1069,8 @@ function spawnCycloneHazard(state, x, y, opts = {}) {
     inRunAmp,
     moveSpeed,
     pullStrength,
-    canFireTornado: fireTornado,
+    canFireTornado: fireTornado || fireTrial,
+    fireTrial,
     isFireTornado: false,
     frostCyclone,
     thunderCyclone,
@@ -2377,11 +2379,12 @@ function updateHazards(state, dt) {
         if (Math.hypot(enemy.x - h.x, enemy.y - h.y) <= radius * 1.25 + (enemy.radius || 12)) {
           pullEnemyToward(enemy, h.x, h.y, h.pullStrength || 68, dt);
           // Fire Tornado ignition when touching a burning enemy!
-          if (h.canFireTornado && !h.isFireTornado && isBurning(enemy)) {
+          const trialFireContact = h.fireTrial && enemy.lastDamageType === 'fire';
+          if (h.canFireTornado && !h.isFireTornado && (trialFireContact || isBurning(enemy))) {
             h.isFireTornado = true;
             h.kind = 'fire_cyclone';
-            h.radius = Math.round((h.baseRadius || radius) * 1.50);
-            h.inRunAmp = (h.inRunAmp || 0) + 0.80;
+            h.radius = Math.round((h.baseRadius || radius) * (h.fireTrial ? 1.25 : 1.50));
+            h.inRunAmp = (h.inRunAmp || 0) + (h.fireTrial ? 0.35 : 0.80);
             emit(state, 'fire_tornado', { x: h.x, y: h.y, radius: h.radius });
           }
         }

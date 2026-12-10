@@ -829,11 +829,11 @@ function materializeQuality(st, capsOverride = null) {
 
   return {
     tier: base.tier,
-    dprCap: isSoftware ? Math.min(base.dprCap, 1.0) : base.dprCap,
-    maxLights: base.maxLights,
-    bloomPasses: base.bloomPasses,
+    dprCap: isSoftware ? 0.75 : base.dprCap,
+    maxLights: isSoftware ? Math.min(base.maxLights, 8) : base.maxLights,
+    bloomPasses: isSoftware ? 1 : base.bloomPasses,
     particleScale: base.particleScale,
-    texSize: (isSoftware || lowMaxTex) ? 512 : base.texSize,
+    texSize: isSoftware ? 256 : (lowMaxTex ? 512 : base.texSize),
     isSoftware,
     emaFrameMs: Number(st.emaFrameMs.toFixed(2)),
     scale: st.scale,
@@ -848,7 +848,7 @@ function materializeQuality(st, capsOverride = null) {
  *   promotes to `'ultra'` (`dprCap: 2.25, bloomPasses: 4`) when sustained EMA `< 11ms`,
  *   and steps down smoothly to `'balanced'` / `'lite'` when EMA `> 20ms`.
  * - Software GPU (`caps.isSoftwareRenderer`) starts cleanly at `'balanced'` with
- *   `dprCap: 1.0, texSize: 512, maxLights: 18, bloomPasses: 2` and can drop to `'lite'` if needed.
+ *   `dprCap: 0.75, texSize: 256, maxLights: 8, bloomPasses: 1` and can drop to `'lite'` if needed.
  */
 export function getDynamicQuality(canvas, capsOrGl = null) {
   const caps = resolveCapsArg(capsOrGl);
@@ -994,7 +994,7 @@ export function resizeCanvasAdaptive(gl, canvas, cssW, cssH, dprCap = 2.5, opts 
 
   const st = getAdaptiveState(canvas, caps);
   const scale = adaptiveEnabled ? st.scale : 1.0;
-  const minDpr = nativeDpr > 1.25 ? Math.max(1.0, nativeDpr * 0.65) : 0.72;
+  const minDpr = nativeDpr > 1.25 ? Math.max(1.0, nativeDpr * 0.65) : Math.min(0.72, nativeDpr * 0.72);
   const dpr = clampNum(nativeDpr * scale, minDpr, nativeDpr);
 
   const safeCssW = Math.max(1, Number.isFinite(cssW) && cssW > 0 ? cssW : (canvas.clientWidth || 360));

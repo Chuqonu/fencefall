@@ -2351,6 +2351,8 @@ export function settleRun(profile, runState) {
     gemDrops,
     firstClearBonus,
     skillDamage: isPlainObject(runState.skillDamage) ? { ...runState.skillDamage } : { gun: 0, wall: 0 },
+    damageByElement: { ...(runState.stats?.damageByElement || {}) },
+    wallDamageByWave: { ...(runState.stats?.wallDamageByWave || {}) },
   });
 
   runState.settlement = settlement;

@@ -20,6 +20,7 @@
  *   - 10Hz HUD text throttling & zero per-frame `enemies.filter` allocations.
  */
 import {ARENA, MAX_ACTIVE_SKILLS, WAVES_PER_STAGE} from '../shared.js';
+import {tappedEnemy} from '../render/target-cues.js';
 import {CAMERA_3D, unprojectScreen} from '../render/camera3d.js';
 import {ENEMIES, getEnemyResists, getEnemyWeaknesses} from '../data/enemies.js';
 import {SKILLS, getCard} from '../data/skills.js';
@@ -312,9 +313,12 @@ export function mountShell(root, api) {
 
   const phaseBadgeNode = el(doc, 'span', {class: 'badge hud-phase-pill', 'data-testid': 'hud-phase', hidden: true});
   const messageNode = el(doc, 'p', {class: 'hud-message', 'data-testid': 'hud-message'});
+  const supplyNote = el(doc, 'p', {class: 'supply-note', 'data-testid': 'hud-supply', role: 'status', hidden: true});
+  let supplyKey = '';
+  let supplyUntil = 0;
   const liveNode = el(doc, 'p', {class: 'sr-only', 'aria-live': 'polite', 'data-testid': 'hud-live'});
 
-  hud.append(hudRow1, xpStrip, bossBanner, phaseBadgeNode, messageNode, fenceSrMirror, immunityBadge, liveNode);
+  hud.append(hudRow1, xpStrip, bossBanner, phaseBadgeNode, messageNode, supplyNote, fenceSrMirror, immunityBadge, liveNode);
 
   // =========================================================================
   // 3b. DIMMED TACTICAL PAUSE OVERLAY MODAL
@@ -519,7 +523,14 @@ export function mountShell(root, api) {
     'data-testid': 'menu-root',
   });
 
+  const saveNoticeText = el(doc, 'span', {class: 'm-toast-text', role: 'status'});
+  const retrySave = el(doc, 'button', {type: 'button', class: 'm-mini-btn', 'data-testid': 'retry-save'});
+  retrySave.addEventListener('click', () => { api.act('retrySave'); render(); });
+  const saveNotice = el(doc, 'div', {
+    class: 'm-flash m-toast-fixed is-warn', hidden: true, 'data-testid': 'unsaved-progress',
+  }, [saveNoticeText, retrySave]);
   shell.append(
+    saveNotice,
     topbar,
     body,
     hud,
@@ -736,6 +747,8 @@ export function mountShell(root, api) {
       id: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
+      startedAt: event.timeStamp,
+      dragged: false,
       aiming: !nearHero && state.phase === 'playing' && !state.paused,
       nearHero,
     };
@@ -752,7 +765,8 @@ export function mountShell(root, api) {
     if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused || isOverlayBlocking(state)) return;
     const pos = clientToArena(event.clientX, event.clientY);
     if (!pos) return;
-    if (!pointerState.aiming && Math.hypot(event.clientX - pointerState.startX, event.clientY - pointerState.startY) > 8) {
+    if (Math.hypot(event.clientX - pointerState.startX, event.clientY - pointerState.startY) > 8) pointerState.dragged = true;
+    if (!pointerState.aiming && pointerState.dragged) {
       pointerState.aiming = true;
       maybeDismissHint();
     }
@@ -763,6 +777,7 @@ export function mountShell(root, api) {
 
   function onPointerEnd(event) {
     if (dead || !pointerState || pointerState.id !== event.pointerId) return;
+    const isTap = event.type === 'pointerup' && !pointerState.dragged && event.timeStamp - pointerState.startedAt <= 350;
     const wasAiming = pointerState.aiming;
     const wasNearHero = pointerState.nearHero;
     const dist = Math.hypot(event.clientX - pointerState.startX, event.clientY - pointerState.startY);
@@ -772,6 +787,10 @@ export function mountShell(root, api) {
     if (wasAiming) {
       const pos = clientToArena(event.clientX, event.clientY) || {x: ARENA.heroX, y: ARENA.fenceY * 0.5};
       api.act('manualAim', {active: false, x: pos.x, y: pos.y});
+      if (isTap && dist <= 8) {
+        const enemy = tappedEnemy(readState()?.enemies, pos.sx, pos.sy);
+        api.act('lockGunTarget', {targetId: enemy?.id});
+      }
     } else if (wasNearHero && dist <= 24) {
       const state = readState();
       const ui = readUI();
@@ -863,6 +882,11 @@ export function mountShell(root, api) {
     if (event.code === 'KeyM') {
       event.preventDefault();
       api.act('screen', {name: screen === 'menu' && state && !isTerminalPhase(state.phase) ? 'battle' : 'menu'});
+      return;
+    }
+    if (event.code === 'KeyT' && screen === 'battle' && state && !isOverlayBlocking(state)) {
+      event.preventDefault();
+      api.act('lockGunTarget', {chooseThreat: true});
       return;
     }
     if ((event.code === 'KeyE' || event.code === 'KeyF') && screen === 'battle' && state) {
@@ -970,6 +994,13 @@ export function mountShell(root, api) {
     const held = paused || hiddenPaused;
     const showPauseModal = screen === 'battle' && phaseName === 'playing' && held && !overlayOpen;
 
+    saveNotice.hidden = !ui?.saveError;
+    if (ui?.saveError) {
+      const reason = ui.saveError === 'quota' || ui.saveError === 'storage_unavailable'
+        ? text(ui.saveError) : text('backupBeforeLeaving');
+      setText(saveNoticeText, text('progressUnsaved') + ' ' + reason);
+      setText(retrySave, text('retrySave'));
+    }
     setText(titleNode, text('title'));
     const nextLangAttr = lang === 'zh' ? 'zh-CN' : 'en';
     if (doc.documentElement.lang !== nextLangAttr) {
@@ -1423,15 +1454,28 @@ export function mountShell(root, api) {
         setText(slot.cdPill, '');
         setText(slot.rankBadge, '');
         slot.rankBadge.hidden = true;
-        setText(slot.nameLabel, text('slotUnlockLv2'));
+        slot.awaitingFirstCast = false;
+        slot.slotEl.removeAttribute('aria-label');
+        slot.slotEl.classList.remove('is-first-cast');
+        setText(slot.nameLabel, lang === 'zh' ? '待选技能' : 'Draft a skill');
         continue;
       }
       const sk = SKILLS[sid];
-      if (slot.renderedSkillId !== sid) {
+      const remCd = Math.max(0, Number(cds[sid]) || 0);
+      if (slot.renderedSkillId !== sid || slot.runId !== state.runId) {
         slot.renderedSkillId = sid;
+        slot.runId = state.runId;
+        slot.awaitingFirstCast = remCd <= 0.25;
+        slot.slotEl.classList.remove('is-first-cast');
         slot.iconHost.replaceChildren(catalogIcon(doc, sid, 24));
       }
-      const remCd = Math.max(0, Number(cds[sid]) || 0);
+      // A newly equipped skill waits 0.25s and retries at 0.15s until a valid
+      // target is found. Only a successful cast starts its full cooldown.
+      if (slot.awaitingFirstCast && remCd > 0.25) {
+        slot.awaitingFirstCast = false;
+        slot.slotEl.classList.add('is-first-cast');
+        scheduleTimer(() => slot.slotEl.classList.remove('is-first-cast'), 1400);
+      }
       const baseCd = Math.max(0.5, (sk.baseCooldown || 5) * (1 - cdr));
       const pct = clamp01(remCd / baseCd);
       const onCd = remCd > 0.08;
@@ -1455,7 +1499,10 @@ export function mountShell(root, api) {
       const ranks = 1 + (ranksBySkill[sid] || 0);
       slot.rankBadge.hidden = false;
       setText(slot.rankBadge, `Lv.${ranks}`);
-      setText(slot.nameLabel, localize(sk.shortName || sk.name, lang));
+      const skillName = localize(sk.shortName || sk.name, lang);
+      const firstCast = slot.slotEl.classList.contains('is-first-cast');
+      setText(slot.nameLabel, firstCast ? (lang === 'zh' ? '首次发动' : 'First cast') : skillName);
+      slot.slotEl.setAttribute('aria-label', firstCast ? skillName + ' · ' + slot.nameLabel.textContent : skillName);
     }
 
     // Desktop Wide Side-Wing Tactical Panel (shown via CSS on >= 1080px, 10Hz text throttled)
@@ -1527,6 +1574,22 @@ export function mountShell(root, api) {
 
     const note = messageText(ui?.message, lang);
     setText(messageNode, note);
+    const reward = Array.isArray(state.lastEliteReward?.awardedCards) ? state.lastEliteReward : null;
+    const key = reward ? `${state.runId}:${reward.id}` : '';
+    if (key !== supplyKey) {
+      supplyKey = key;
+      supplyUntil = reward && state.time - reward.time < 6 ? Date.now() + 4000 : 0;
+    }
+    supplyNote.hidden = !reward || Date.now() >= supplyUntil;
+    if (!supplyNote.hidden) {
+      const counts = new Map();
+      for (const id of reward.awardedCards) counts.set(id, (counts.get(id) || 0) + 1);
+      const names = [...counts].map(([id, count]) => {
+        const name = localize(getCard(id)?.name, lang) || id;
+        return count > 1 ? `${name} ×${count}` : name;
+      });
+      setText(supplyNote, `${lang === 'zh' ? '精英补给' : 'Elite supply'} · ${names.join(' / ')}`);
+    }
     setText(liveNode, [pTxt, note].filter(Boolean).join(' · '));
   }
 

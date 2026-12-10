@@ -1454,7 +1454,7 @@ test('v7 Wave-2 UI (shell): Overdrive HUD button & KeyE hotkey, FTUE micro-coach
     assert.equal(ftue.inert, true, 'ftue micro-coach stays inert in v9');
 
     const emptySlot1 = findByTestId(root, 'hud-skill-slot-1');
-    assert.ok(emptySlot1 && emptySlot1.textContent.includes('Lv.2+'), 'empty skill slot shows Lv.2+ hint');
+    assert.ok(emptySlot1 && emptySlot1.textContent.includes('Draft a skill'), 'empty skill slot explains how a skill is equipped');
 
     assert.equal(sideWing.hidden, false, 'desktop side-wing mounted in battle');
     assert.equal(findByTestId(root, 'dsw-kills')?.textContent, '12');

@@ -33,6 +33,7 @@ import { updateSkills } from './systems/skills.js';
 import {
   chooseDraft,
   claimEliteRoulette,
+  grantEliteSupplies,
   rerollDraft,
   rollEliteRoulette,
   updateDrafts,
@@ -299,9 +300,11 @@ function stepBody(state) {
 
   updateSkills(state, STEP);
   cleanup(state);
+  const grantedSupply = Boolean(state.pendingRoulettes?.length);
+  if (grantedSupply) grantEliteSupplies(state);
   resolveOutcome(state);
 
-  if (!halted(state)) {
+  if (!grantedSupply && !halted(state)) {
     updateDrafts(state);
   }
 }

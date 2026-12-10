@@ -360,30 +360,19 @@ test('v6 drafts: 4-active-skill cap, prerequisite & meta-level gates, rerollDraf
   assert.equal(chooseDraft(s, 0).ok, true);
   assert.equal(s.phase, 'playing');
 
-  // Elite Roulette: killing an elite with dropsRoulette opens 1/3/5 modal, pauses stepping until claimed
-  const elite = spawnEnemy(s, 'heavy', {
-    x: 180, y: 200, hp: 50, isElite: true, dropsRoulette: true,
-  });
+  // Supply is granted atomically during play, without a modal or duplicate claim.
+  const elite = spawnEnemy(s, 'heavy', { x: 180, y: 200, hp: 50, isElite: true, dropsRoulette: true });
   killEnemy(s, elite, { skillId: 'gun' });
-  step(s); // triggers pending roulette dequeue if needed
-  if (!s.eliteRoulette && s.pendingRoulettes?.length) {
-    rollEliteRoulette(s, s.pendingRoulettes.shift());
-  }
-  assert.ok(s.eliteRoulette, 'Elite kill creates eliteRoulette modal');
-  assert.ok([1, 3, 5].includes(s.eliteRoulette.rolls), `rolls must be 1|3|5, got ${s.eliteRoulette.rolls}`);
-  assert.equal(s.eliteRoulette.awardedCards.length, s.eliteRoulette.rolls);
-  assert.equal(s.eliteRoulette.resolved, false);
-
-  // Combat pauses while roulette is unresolved
+  step(s);
+  const reward = s.lastEliteReward;
+  assert.ok(reward);
+  assert.ok([1, 3, 5].includes(reward.awardedCards.length));
+  assert.equal(s.eliteRoulette, null);
+  assert.equal(s.events.filter((e) => e.type === 'elite_reward').length, 1);
+  assert.equal(claimEliteRoulette(s).ok, false);
   const tickBefore = s.tick;
   step(s);
-  assert.equal(s.tick, tickBefore, 'Simulation pauses while eliteRoulette is unresolved');
-
-  const claimed = claimEliteRoulette(s);
-  assert.equal(claimed.ok, true);
-  assert.equal(s.eliteRoulette, null);
-  step(s);
-  assert.equal(s.tick, tickBefore + 1, 'Simulation resumes after claimEliteRoulette');
+  assert.equal(s.tick, tickBefore + 1);
 
   // Across multiple rolls, roulette produces 1, 3, and 5 roll outcomes
   const seenRolls = new Set();

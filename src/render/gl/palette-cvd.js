@@ -269,8 +269,12 @@ function syncDocumentDataset(enabled) {
     if (!root || !root.dataset) return;
     if (enabled) {
       root.dataset.colorblind = 'okabe-ito';
+      for (const [key, color] of Object.entries(OKABE_ITO_ELEMENT_PALETTE)) root.style?.setProperty?.(`--cvd-el-${key}`, color);
+      for (const [key, color] of Object.entries(OKABE_ITO_RARITY_PALETTE)) root.style?.setProperty?.(`--cvd-r-${key}`, color);
     } else {
       delete root.dataset.colorblind;
+      for (const key of Object.keys(OKABE_ITO_ELEMENT_PALETTE)) root.style?.removeProperty?.(`--cvd-el-${key}`);
+      for (const key of Object.keys(OKABE_ITO_RARITY_PALETTE)) root.style?.removeProperty?.(`--cvd-r-${key}`);
     }
   } catch { /* headless / restricted DOM */ }
 }

@@ -1780,7 +1780,13 @@ export function createAudio(options) {
       if (tag === 'deflect') {
         return playDeflect(delay);
       }
-      if (tag === 'immune' || tag === 'resist') {
+      if (tag === 'throw_interrupted' || tag === 'vulnerable_hit') {
+        return layers(
+          tone({ freq: 620, dur: 0.06, type: 'sine', gain: 0.12, delay }),
+          tone({ freq: 930, dur: 0.10, type: 'triangle', gain: 0.12, delay: delay + 0.06 }),
+        );
+      }
+      if (tag === 'immune' || tag === 'resist' || tag === 'armor_resist') {
         // Metallic muted armor clink
         return layers(
           tone({ freq: 1320, dur: 0.045, type: 'triangle', gain: 0.12, slide: -400, lpf: 2100, attack: 0.002, delay }),

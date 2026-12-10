@@ -626,7 +626,7 @@ test('v9 pacing: fast Lv 1-3 hook vs stretched Lv 6+ XP curve and Level 4+ MIN_L
     assert.ok(stretched > base, `Lv.${lv} stretched XP (${stretched}) > base (${base})`);
   }
 
-  // Lv 1-3 opens immediately without pacing deferral
+  // The introductory run leaves time to see the first upgrade and banks earned XP.
   const early = freshBattleState({ seed: 901, runId: 'v9-pacing-early' });
   early.level = 2;
   early.lastDraftAt = 5.0;
@@ -634,7 +634,10 @@ test('v9 pacing: fast Lv 1-3 hook vs stretched Lv 6+ XP curve and Level 4+ MIN_L
   early.nextDraftXp = draftXpCost(2);
   early.xp = early.nextDraftXp + 2;
   const earlyRes = updateDrafts(early);
-  assert.equal(earlyRes.ok, true, 'Lv 2 draft opens immediately without pacing deferral');
+  assert.equal(earlyRes.reason, 'pacing_deferred');
+  assert.equal(early.xp, early.nextDraftXp + 2);
+  early.time = 22.1;
+  assert.equal(updateDrafts(early).ok, true);
   assert.equal(early.phase, 'draft');
 
   // Lv 4+ with healthy wall & <17s elapsed defers popup while banking XP
@@ -821,14 +824,14 @@ test('v9 WebGL 2 dynamic quality: QUALITY_TIERS, adaptive downshift/upshift, loc
   assert.equal(getDynamicQuality(hwCanvas, hwCaps).tier, 'lite', 'locked tier does not auto-promote');
   setQualityTier(hwCanvas, null, hwCaps);
 
-  // Software GPU (SwiftShader/llvmpipe) safe cap: starts at balanced, dprCap <= 1.0, texSize 512, never exceeds balanced
+  // Software GPU (SwiftShader/llvmpipe) safe cap: starts at balanced, dprCap <= 1.0, texSize 256, never exceeds balanced
   const swCanvas = { width: 360, height: 640 };
   const swCaps = { isSoftwareRenderer: true, maxTextureSize: 4096 };
   resetAdaptiveDPR(swCanvas, swCaps);
   const swInit = getDynamicQuality(swCanvas, swCaps);
   assert.equal(swInit.tier, 'balanced');
   assert.ok(swInit.dprCap <= 1.0, `software GPU dprCap must be <= 1.0, got ${swInit.dprCap}`);
-  assert.equal(swInit.texSize, 512);
+  assert.equal(swInit.texSize, 256);
   for (let i = 0; i < 120; i += 1) recordFrameTime(swCanvas, 4, swCaps);
   assert.equal(getDynamicQuality(swCanvas, swCaps).tier, 'balanced', 'software GPU stays safely capped at balanced');
 

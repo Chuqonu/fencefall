@@ -46,3 +46,58 @@ test('a saved battle is visible to the menu after reload and resumes paused with
   assert.equal(reloaded.getState().runId, state.runId);
   assert.equal(reloaded.getState().paused, true);
 });
+
+test('background and lobby checkpoints keep the latest battle tick without manual pause', async () => {
+  const storage = memoryStorage();
+  const game = await createController({storage});
+  game.act('start', {seed: 12, runId: 'suspend-checkpoint'});
+  const run = game.getState();
+  for (let i = 0; i < 40; i++) step(run);
+  game.suspend();
+  const afterBackground = (await createController({storage})).getState();
+  assert.equal(afterBackground.tick, 40);
+  assert.ok(afterBackground.paused);
+  assert.ok(run.hiddenPaused);
+
+  game.act('resume');
+  for (let i = 0; i < 10; i++) step(run);
+  game.act('screen', {name: 'menu'});
+  const afterMenu = (await createController({storage})).getState();
+  assert.equal(afterMenu.tick, 50);
+  assert.ok(afterMenu.paused);
+});
+
+test('quota failures remain visible until a successful retry saves the current progress', async () => {
+  const storage = memoryStorage();
+  const write = storage.setItem;
+  let full = true;
+  storage.setItem = (key, value) => {
+    if (full) throw Object.assign(new Error('out of space'), {name: 'QuotaExceededError'});
+    write(key, value);
+  };
+  const game = await createController({storage});
+  game.act('start', {seed: 15, runId: 'quota-retry'});
+  step(game.getState());
+  game.act('pause');
+  assert.equal(game.getUI().saveError, 'quota');
+  assert.equal(game.act('retrySave').ok, false);
+  assert.equal((await createController({storage})).getState(), null);
+
+  full = false;
+  assert.equal(game.act('retrySave').ok, true);
+  assert.equal(game.getUI().saveError, '');
+  assert.equal((await createController({storage})).getState().tick, 1);
+});
+
+test('a tracked build card survives a reload, rejects an unknown card, and can be cleared', async () => {
+  const storage = memoryStorage();
+  const game = await createController({storage});
+  game.act('start', {seed: 13});
+  assert.equal(game.act('trackBuildCard', {id: 'combo_drone_blade'}).ok, true);
+  assert.equal(game.act('trackBuildCard', {id: '__proto__'}).ok, false);
+  const restored = await createController({storage});
+  restored.act('resume');
+  assert.equal(restored.getState().trackedBuildCard, 'combo_drone_blade');
+  assert.equal(restored.act('trackBuildCard', {id: null}).ok, true);
+  assert.equal((await createController({storage})).getState().trackedBuildCard, undefined);
+});

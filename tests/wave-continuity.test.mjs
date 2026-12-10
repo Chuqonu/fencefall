@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRun, simulate, takeEvents } from '../src/engine.js';
 import { getStagePhases } from '../src/data/expeditions.js';
-import { chooseDraft, claimEliteRoulette } from '../src/systems/drafts.js';
+import { chooseDraft } from '../src/systems/drafts.js';
 import { getGunStats } from '../src/systems/hero.js';
 import { updateWaves, getWaveInfo } from '../src/systems/waves.js';
 
@@ -20,10 +20,6 @@ test('stage_1 clears all 20 waves with smooth continuity, elite roulettes, and e
     'thermo_blast_dmg', 'elec_split', 'dry_ice_burst',
   ];
   for (let stepIdx = 0; stepIdx < 4000 && state.phase !== 'victory' && state.phase !== 'defeat'; stepIdx++) {
-    if (state.eliteRoulette && !state.eliteRoulette.resolved) {
-      assert.equal(claimEliteRoulette(state).ok, true);
-      roulettesClaimed += 1;
-    }
     if (state.phase === 'draft') {
       const opts = state.draft.options;
       let pick = 0;
@@ -35,7 +31,7 @@ test('stage_1 clears all 20 waves with smooth continuity, elite roulettes, and e
       chooseDraft(state, pick);
     }
     simulate(state, 0.1);
-    takeEvents(state);
+    roulettesClaimed += takeEvents(state).filter((event) => event.type === 'elite_reward').length;
     const living = state.enemies.filter((e) => !e.dead && e.hp > 0);
     if (state.time >= 1.5 && state.phase === 'playing' && !state.director.done) {
       if (living.length === 0) {
@@ -127,4 +123,23 @@ test('early wave pull-in keeps a brief boss approach lead before pulling a Wave 
   updateWaves(state, 0);
   assert.equal(state.wave.current, 19);
   assert.equal(state.events.some(e => e.type === 'boss_warning'), true, 'boss_warning emitted during lead');
+});
+
+test('stage 4 isolates its first throw, then teaches the same tell under opposite-flank pressure', () => {
+  const phases = getStagePhases(4);
+  const practice = phases[0].groups;
+  const mixed = phases[2].groups;
+  for (const groups of [practice, mixed]) {
+    const [thrower, flank] = groups;
+    assert.equal(thrower.kind, 'basketball');
+    assert.equal(thrower.count, 1);
+    assert.equal(flank.kind, 'hyena');
+    assert.ok(Math.abs(flank.spawnX - thrower.spawnX) > 150);
+  }
+  assert.ok(practice[1].delay > mixed[1].delay);
+  const state = createRun({ stageId: 'stage_4', seed: 11 });
+  simulate(state, 2);
+  assert.equal(state.enemies.length, 1);
+  assert.equal(state.enemies[0].kind, 'basketball');
+  assert.ok(takeEvents(state).some((ev) => ev.type === 'telegraph' && ev.kind === 'throw'));
 });

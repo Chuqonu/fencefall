@@ -166,7 +166,8 @@ function enqueuePhase(state, phase, startAt) {
           eliteModifiers: Array.isArray(group.eliteModifiers) ? group.eliteModifiers.slice() : [],
           dropsRoulette: Boolean(group.dropsRoulette),
           waveNum,
-          spawnX: null,
+          spawnX: group.spawnX ?? null,
+          ...(Number.isFinite(group.spawnY) ? { spawnY: group.spawnY } : {}),
         });
         totalScheduled += 1;
       }
@@ -436,6 +437,7 @@ export function updateWaves(state, dt = 0) {
     if (Number.isFinite(item.spawnX)) {
       spawnOpts.x = item.spawnX;
     }
+    if (Number.isFinite(item.spawnY)) spawnOpts.y = item.spawnY;
     const spawned = spawnEnemy(state, item.kind, spawnOpts);
     if (spawned) {
       livingCount += 1;

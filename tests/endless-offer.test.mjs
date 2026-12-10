@@ -76,7 +76,7 @@ function findByTestId(node, id) {
   return null;
 }
 
-function render(language, phase, stageId = 'stage_1') {
+function render(language, phase, stageId = 'stage_1', battleReport = {}) {
   const doc = documentStub();
   const container = element(doc, 'div');
   const profile = createProfile(language);
@@ -94,6 +94,7 @@ function render(language, phase, stageId = 'stage_1') {
     manuals: 3,
     wallMats: 2,
     wavesCleared: phase === 'victory' ? 20 : 8,
+    ...battleReport,
   };
   renderMetaPanel(container, 'results', run, profile, {
     t: (key, vars) => t(language, key, vars),
@@ -144,4 +145,19 @@ test('a defeat result shows an Armory/Skills upgrade CTA and partial loot in bot
   assert.match(findByTestId(en, 'btn-results-upgrade')?.textContent || '', /Upgrade Parts & Skills/);
   assert.ok(findByTestId(zh, 'result-loot-grid'), 'defeat displays fail-safe partial loot');
   assert.ok(findByTestId(en, 'result-loot-grid'), 'defeat displays fail-safe partial loot');
+});
+
+
+test('the results surface the worst wall breach and distinguish a tactical retry from a counter-build', () => {
+  const wallDamageByWave = {4: {walker: 22}, 8: {basketball: 70, walker: 12}};
+  const stage = render('zh', 'defeat', 'stage_4', { wallDamageByWave });
+  assert.match(collectText(findByTestId(stage, 'wall-damage-report')), /第 8 波/);
+  assert.match(collectText(findByTestId(stage, 'wall-damage-report')), /篮球僵尸造成 70/);
+  assert.match(findByTestId(stage, 'btn-replay').className, /m-settle-primary-btn/);
+  const boss = render('en', 'defeat', 'stage_35', {
+    wallDamageByWave, damageByElement: {physical: 85, fire: 15}, skillDamage: {gun: 85},
+  });
+  assert.match(findByTestId(boss, 'btn-results-upgrade').textContent, /Review/);
+  assert.match(findByTestId(boss, 'btn-results-upgrade').className, /m-settle-primary-btn/);
+  assert.match(collectText(boss), /25% base damage/);
 });

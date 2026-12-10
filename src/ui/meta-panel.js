@@ -104,6 +104,7 @@ import {
 } from '../i18n.js';
 import * as icons from './icons.js';
 import {DEFAULT_CF_WORKER_URL, GITHUB_TOKEN_CREATE_URL} from '../cloud-sync.js';
+import { bossMatchup, wallDamageTimeline } from './tactical-report.js';
 import {animateNumberRoll} from '../motion.js';
 import {emitMenuCameraMode} from './shell.js';
 
@@ -161,18 +162,6 @@ export const V11_UI_STRINGS = Object.freeze({
     bastionPerimeterTag: '主防线城墙',
   }),
 });
-
-const ROMAN_SECTORS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
-  'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
-
-function formatStageCoords(stageNum) {
-  const n = Math.max(1, Number(stageNum) || 1);
-  const latDeg = 34 + Math.floor((n * 3) / 60);
-  const latMin = String((11 + n * 7) % 60).padStart(2, '0');
-  const lonDeg = 118 + Math.floor((n * 5) / 60);
-  const lonMin = String((24 + n * 11) % 60).padStart(2, '0');
-  return `LAT ${latDeg}°${latMin}'N // LON ${lonDeg}°${lonMin}'E`;
-}
 
 function createDiagonalLeaderSvg(doc) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -1385,6 +1374,73 @@ function renderEnemyDetailModal(ctx, kind, spec, onClose) {
 // =========================================================================
 // 1. LOBBY (BATTLE TAB) — ZERO-SCROLL 390×844 DIORAMA + QUICK-ACTION MODALS
 // =========================================================================
+function matchupCopy(ctx, matchup) {
+  if (!matchup) return '';
+  const {lang, api} = ctx;
+  const {boss, dominant, multiplier, alternative, share} = matchup;
+  const name = loc(boss.name, lang);
+  const lines = [];
+  if (dominant) {
+    const element = dominant === 'true' ? (lang === 'zh' ? '真实伤害' : 'true damage') : tr(api, lang, `elem.${dominant}`);
+    lines.push(lang === 'zh'
+      ? `上局${element}占输出的 ${share}%。${name}对该类型的基础承伤为 ${Math.round(multiplier * 100)}%。`
+      : `${element} dealt ${share}% of your last run’s damage. ${name} takes ${Math.round(multiplier * 100)}% base damage of this type.`);
+  }
+  if (matchup.blocked) {
+    const name = loc(SKILLS[matchup.blocked].name, lang);
+    lines.push(lang === 'zh' ? `上局主力${name}在当前研究等级仅能对地，本关首领在空中。` : `Your leading skill, ${name}, only hits ground units at its current research level. This boss flies.`);
+  }
+  if (matchup.ballisticDrag) {
+    const attack = matchup.ballisticDrag;
+    const name = loc(SKILLS[attack.id].name, lang);
+    const pct = Math.round(attack.multiplier * 100);
+    lines.push(lang === 'zh' ? `${name}的基础弹道还会受到额外抗性影响，实际倍率为 ${pct}%。` : `Projectile resistance brings ${name}’s base attack to ${pct}%.`);
+  }
+  if (alternative) {
+    const skill = loc(SKILLS[alternative.id].shortName, lang);
+    lines.push(lang === 'zh'
+      ? `可尝试${skill}，${skill}的基础攻击对本首领的伤害倍率为 ${Math.round(alternative.multiplier * 100)}%。`
+      : `Try ${skill}. Its base attack deals ${Math.round(alternative.multiplier * 100)}% damage after this boss’s resistances.`);
+  }
+  return lines.join(' ');
+}
+
+function breachAdvice(enemy, lang) {
+  let text;
+  if (enemy.special?.ranged) {
+    text = ['下次提前瞄准停步投射的敌人，截断它的远程攻击。', 'Aim at the attacker as it stops to fire and cut off the ranged volley.'];
+  } else if (enemy.layer === 'air') {
+    text = ['留出能对空的火力，优先瞄准接近防线的飞行目标。', 'Keep an anti-air skill and aim at flyers approaching the wall.'];
+  } else if (enemy.isBoss) {
+    text = ['留一次狂热给首领贴墙前的推进阶段。', 'Save an Overdrive for the boss’s final approach.'];
+  } else {
+    text = ['将火力移到领先的敌人，待同波敌群聚集时释放狂热。', 'Focus the leading enemies and trigger Overdrive as the wave bunches up.'];
+  }
+  return text[lang === 'zh' ? 0 : 1];
+}
+
+function renderBreachReport(ctx, timeline) {
+  if (!timeline.length) return null;
+  const {doc, lang} = ctx;
+  const worst = timeline.reduce((a, b) => b.total > a.total ? b : a);
+  const source = worst.enemies[0];
+  const enemy = ENEMIES[source.id];
+  const total = timeline.reduce((sum, w) => sum + w.total, 0);
+  const hp = n => formatNum(Math.round(n), lang);
+  const waveName = n => lang === 'zh' ? `第 ${n} 波` : `Wave ${n}`;
+  return h(doc, 'section', {className: 'tactical-brief', 'data-testid': 'wall-damage-report'}, [
+    h(doc, 'h3', {text: lang === 'zh' ? '防线战报' : 'Wall damage report'}),
+    h(doc, 'p', {text: lang === 'zh'
+      ? `已记录的敌袭共造成 ${hp(total)} 点城墙伤害。${waveName(worst.wave)}损失最多（${hp(worst.total)}），其中${loc(enemy.name, lang)}造成 ${hp(source.hp)}。`
+      : `Recorded attacks cost the wall ${hp(total)} HP. ${waveName(worst.wave)} cost the most (${hp(worst.total)} HP), including ${hp(source.hp)} from ${loc(enemy.name, lang)}.`}),
+    h(doc, 'p', {text: breachAdvice(enemy, lang)}),
+    h(doc, 'details', {}, [
+      h(doc, 'summary', {text: lang === 'zh' ? '查看各波伤害来源' : 'Damage sources by wave'}),
+      ...timeline.map(w => h(doc, 'p', {text: waveName(w.wave) + ' · ' + w.enemies.map(hit => `${loc(ENEMIES[hit.id].name, lang)} −${hp(hit.hp)}`).join(' / ')})),
+    ]),
+  ]);
+}
+
 function renderMenu(ctx, root) {
   const {doc, api, lang, run, profile, metaStats} = ctx;
   const live = Boolean(run && run.phase !== 'victory' && run.phase !== 'defeat' && run.phase !== 'abandon');
@@ -1423,6 +1479,9 @@ function renderMenu(ctx, root) {
   const spec = getStageSpec(stageNum);
   const unlocked = isStageUnlocked(profile, stageNum);
   const rec = stageClearRecord(profile, stageNum);
+  const lastRunId = profile.settledRuns?.[profile.settledRuns.length - 1];
+  const lastReport = lastRunId ? profile.settlementLedger?.[lastRunId] : null;
+  const matchup = bossMatchup(spec, lastReport?.damageByElement, metaStats.unlockedSkills, metaStats.skillLevels, lastReport?.skillDamage);
 
   const closeModal = () => {
     local.lobbyModal = null;
@@ -1481,7 +1540,9 @@ function renderMenu(ctx, root) {
   }
 
   // --- 2. HERO STAGE SHOWCASE DIORAMA + SINGLE-ROW VERTICAL ZOMBIES + GIANT DEPLOY CTA ---
-  const ratio = metaStats.combatPower / Math.max(1, spec.recPower);
+  const powerRatio = metaStats.combatPower / Math.max(1, spec.recPower);
+  const attackRatio = metaStats.baseAtk / Math.max(1, spec.recAtk);
+  const ratio = Math.min(powerRatio, attackRatio);
   const readiness = ratio >= 1.02
     ? {cls: 'is-ready', label: tr(api, lang, 'readinessReady')}
     : ratio >= 0.72
@@ -1521,10 +1582,10 @@ function renderMenu(ctx, root) {
     else ctx.rerender();
   });
 
-  const stagePad = String(stageNum).padStart(2, '0');
-  const sectorRoman = ROMAN_SECTORS[heroChap.index % ROMAN_SECTORS.length] || String(heroChap.index + 1);
   const readyDots = ratio >= 1.02 ? 3 : ratio >= 0.72 ? 2 : 1;
-  const squadTagText = `[${v11t(lang, 'lobbySquadTag')} // ${readyDots}/3 ${readiness.label.toUpperCase()}]`;
+  const squadTagText = powerRatio >= 1 && attackRatio < 1
+    ? (lang === 'zh' ? '战力达标 · 基础攻击低于建议值' : 'Power on target · attack below recommendation')
+    : readiness.label;
   const bastionLv = profile.bastion?.level || 1;
   const gunLv = profile.skills?.gun || 1;
 
@@ -1537,32 +1598,29 @@ function renderMenu(ctx, root) {
     h(doc, 'div', {className: 'ff-hero-top-controls'}, [
       h(doc, 'div', {className: 'ff-hero-headline-grp'}, [
         h(doc, 'div', {className: 'ff-stage-kicker-row'}, [
-          h(doc, 'span', {className: 'ff-stage-stencil-num', text: lang === 'zh' ? `STAGE ${stagePad}` : `STAGE ${stagePad}`}),
+          h(doc, 'span', {className: 'ff-stage-stencil-num', text: lang === 'zh' ? loc(heroChap.shortName, lang) : loc(heroChap.shortName, lang).toUpperCase()}),
           h(doc, 'div', {className: 'ff-stage-nav-pair'}, [prevStageBtn, nextStageBtn]),
         ]),
         h(doc, 'h2', {
           className: 'ff-stage-stencil-sub',
           'data-testid': 'stage-title',
-          text: lang === 'zh' ? loc(spec.name, lang) : `SECTOR ${sectorRoman} · ${loc(spec.name, lang)}`,
+          text: loc(spec.name, lang),
         }),
       ]),
     ]),
     // Bare zero-box stacked monospace telemetry directly over open storm fog!
     h(doc, 'div', {className: 'ff-bare-telemetry', 'data-testid': 'stage-bare-telemetry'}, [
-      h(doc, 'p', {text: `${v11t(lang, 'lobbyZoneLabel')}: ${loc(heroChap.shortName, lang).toUpperCase()}${spec.hasBoss ? ` // ${tr(api, lang, 'bossBadge').toUpperCase()}` : ''}`}),
       h(doc, 'p', {}, [
         h(doc, 'span', {text: `${tr(api, lang, 'recPowerLabel').toUpperCase()}: `}),
         h(doc, 'strong', {className: powerReadyCls, text: `${formatNum(metaStats.combatPower, lang)}/${formatNum(spec.recPower, lang)}`}),
         h(doc, 'span', {text: ` // ${tr(api, lang, 'recAtkLabel').toUpperCase()}: `}),
         h(doc, 'strong', {className: atkReadyCls, text: `${formatNum(metaStats.baseAtk, lang)}/${formatNum(spec.recAtk, lang)}`}),
       ]),
-      h(doc, 'p', {text: `${v11t(lang, 'lobbyThreatLabel')}: ${sectorRoman} [${loc(spec.focus, lang).toUpperCase()}]`}),
     ]),
     // Diagonal architectural leader-line divider + stage coordinates
     h(doc, 'div', {className: 'ff-leader-wrap', 'data-testid': 'stage-leader-line'}, [
       createDiagonalLeaderSvg(doc),
       h(doc, 'div', {className: 'ff-leader-meta'}, [
-        h(doc, 'span', {className: 'ff-coord-text', text: formatStageCoords(stageNum)}),
         h(doc, 'div', {className: 'ff-leader-stars'}, [
           starRow(doc, rec.stars, 3),
           rec.clears > 0
@@ -1612,12 +1670,11 @@ function renderMenu(ctx, root) {
     });
     roster.append(mobBtn);
   }
-  intelCard.append(roster);
+  const intelDetails = h(doc, 'details', {className: 'tactical-roster'}, [
+    h(doc, 'summary', {text: lang === 'zh' ? '查看敌人和抗性' : 'Enemy roster and resistances'}),
+    roster,
+  ]);
 
-  const sectorText = tr(api, lang, 'sectorLabel', {roman: sectorRoman, num: heroChap.index + 1});
-  const sortieSub = lang === 'zh'
-    ? `${v11t(lang, 'lobbySortiePrefix')} // 第 ${stagePad} 关 // ${sectorText}`
-    : `${v11t(lang, 'lobbySortiePrefix')} // STAGE ${stagePad} // ${sectorText}`;
   const startBtn = btn(ctx, {
     action: 'start',
     testid: 'btn-start',
@@ -1629,7 +1686,6 @@ function renderMenu(ctx, root) {
         createInwardChevrons(doc, 'right'),
         h(doc, 'span', {className: 'ff-cta-copy'}, [
           h(doc, 'strong', {className: 'ff-cta-main', text: v11t(lang, 'lobbyDeployLabel')}),
-          h(doc, 'small', {className: 'ff-cta-sub', text: sortieSub}),
         ]),
         createInwardChevrons(doc, 'left'),
       ]
@@ -1666,6 +1722,15 @@ function renderMenu(ctx, root) {
     act(ctx, 'screen', {name: 'bastion'});
   });
 
+  const firstBrief = stageNum === 1 && !clearedCount;
+  const briefText = matchupCopy(ctx, matchup) || (firstBrief
+    ? (lang === 'zh' ? '瞄准最靠近城墙的敌人。选到枪械增伤后，可沿分裂路线强化子弹。' : 'Aim at the front of the horde. Firearm damage opens the split-shot upgrade path.')
+    : loc(spec.summary, lang));
+  const tacticalBrief = h(doc, 'div', {className: 'tactical-brief', 'data-testid': 'stage-tactical-brief'}, [
+    h(doc, 'h3', {text: lang === 'zh' ? '作战提示' : 'Tactical briefing'}),
+    h(doc, 'p', {text: briefText}),
+  ]);
+  intelCard.append(tacticalBrief);
   intelCard.append(h(doc, 'div', {className: 'ff-lobby-cta-zone'}, [
     bastionJumpBtn,
     h(doc, 'div', {className: 'ff-deploy-cluster'}, [
@@ -1673,6 +1738,7 @@ function renderMenu(ctx, root) {
       wrapDoubleFramedCta(doc, startBtn, unlocked),
     ]),
   ]));
+  intelCard.append(intelDetails);
   stack.append(intelCard);
 
   // --- 3. Compact 1-Line Free Welcome Gift Banner (while unclaimed) + Post-Claim 1-Tap Crate Jump ---
@@ -4054,7 +4120,18 @@ function renderSettingsBody(ctx, stack) {
   const reduced = profile.settings?.reducedMotion === true;
   const motionBtn = btn(ctx, {testid: 'btn-reduced-motion', label: tr(api, lang, reduced ? 'on' : 'off'), active: reduced, pressed: reduced});
   motionBtn.addEventListener('click', () => act(ctx, 'reducedMotion', {value: !reduced}));
-  prefs.append(h(doc, 'div', {className: 'm-pref-row'}, [h(doc, 'span', {text: tr(api, lang, 'reducedMotion')}), motionBtn]));
+  const autoMotion = profile.settings?.followSystemMotion === true;
+  const systemBtn = btn(ctx, {testid: 'btn-system-motion', label: tr(api, lang, 'followSystem'), active: autoMotion, pressed: autoMotion});
+  systemBtn.addEventListener('click', () => act(ctx, 'reducedMotion', {value: 'system'}));
+  prefs.append(h(doc, 'div', {className: 'm-pref-row'}, [
+    h(doc, 'span', {text: tr(api, lang, 'reducedMotion')}),
+    h(doc, 'div', {className: 'm-row-inline'}, [systemBtn, motionBtn]),
+  ]));
+
+  const colorblind = profile.settings?.colorblind === true;
+  const paletteBtn = btn(ctx, {testid: 'btn-colorblind', label: tr(api, lang, colorblind ? 'on' : 'off'), active: colorblind, pressed: colorblind});
+  paletteBtn.addEventListener('click', () => act(ctx, 'colorblind', {value: !colorblind}));
+  prefs.append(h(doc, 'div', {className: 'm-pref-row'}, [h(doc, 'span', {text: tr(api, lang, 'colorblindPalette')}), paletteBtn]));
 
   const rendererMode = profile.settings?.renderer === 'canvas2d' ? 'canvas2d' : 'webgl2';
   const selectRenderer = (mode) => {
@@ -4211,6 +4288,13 @@ function renderResults(ctx, root) {
       badgeNodes.length ? h(doc, 'div', {className: 'm-result-badges'}, badgeNodes) : null,
     ]),
   ]);
+
+  const timeline = wallDamageTimeline(s?.wallDamageByWave || run?.stats?.wallDamageByWave);
+  const report = renderBreachReport(ctx, timeline);
+  if (report) hero.append(report);
+  const matchup = bossMatchup(spec, s?.damageByElement || run?.stats?.damageByElement, ctx.metaStats.unlockedSkills, ctx.metaStats.skillLevels, s?.skillDamage || run?.skillDamage);
+  const adapt = !isWin && matchup && (matchup.blocked || matchup.ballisticDrag || (matchup.dominant && matchup.multiplier < 1)) && matchup.alternative;
+  if (adapt) hero.append(h(doc, 'p', {className: 'tactical-brief', text: matchupCopy(ctx, matchup)}));
 
   // Celebratory "NEW SKILL UNLOCKED!" Banner
   const newSkills = Array.isArray(s?.newlyUnlockedSkills)
@@ -4499,6 +4583,15 @@ function renderResults(ctx, root) {
     className: `m-settle-sticky-bar${isWin ? ' is-victory' : ' is-defeat'}`,
     'data-testid': 'settlement-sticky-bar',
   });
+  const repeatBreach = !isWin && timeline.length > 0 && Number.isFinite(run?.seed);
+  const retryBtn = btn(ctx, {
+    testid: 'btn-replay',
+    label: repeatBreach ? (lang === 'zh' ? '原配置重挑战' : 'Retry same loadout') : tr(api, lang, 'retryStage', {n: stageNum}),
+    title: repeatBreach ? (lang === 'zh' ? '沿用上一局的随机种子与开战属性' : 'Replay with the original seed and starting stats') : undefined,
+    primary: (repeatBreach && !adapt) || (isWin && !nextId),
+  });
+  retryBtn.addEventListener('click', () => act(ctx, 'restart', repeatBreach ? {seed: run.seed, sameLoadout: true} : {}));
+  let secondaryUpgrade = null;
   if (isWin && nextId) {
     const nextBtn = btn(ctx, {
       testid: 'btn-next-stage',
@@ -4513,14 +4606,24 @@ function renderResults(ctx, root) {
     });
     stickyBar.append(nextBtn);
   } else if (!isWin) {
+    const retryFirst = repeatBreach && !adapt;
     const upgBtn = btn(ctx, {
       testid: 'btn-results-upgrade',
-      label: tr(api, lang, 'goUpgradeBtn'),
-      primary: true,
-      className: 'm-cta-btn m-settle-primary-btn',
+      label: adapt ? (lang === 'zh' ? `查看${loc(SKILLS[adapt.id].shortName, lang)}` : `Review ${loc(SKILLS[adapt.id].shortName, lang)}`) : tr(api, lang, 'goUpgradeBtn'),
+      primary: !retryFirst,
+      className: retryFirst ? '' : 'm-cta-btn m-settle-primary-btn',
     });
-    upgBtn.addEventListener('click', () => act(ctx, 'screen', {name: 'armory'}));
-    stickyBar.append(upgBtn);
+    upgBtn.addEventListener('click', () => {
+      if (adapt) local.expandedSkill = adapt.id;
+      act(ctx, 'screen', {name: adapt ? 'skills' : 'armory'});
+    });
+    if (retryFirst) {
+      retryBtn.className += ' m-cta-btn m-settle-primary-btn';
+      stickyBar.append(retryBtn);
+      secondaryUpgrade = upgBtn;
+    } else {
+      stickyBar.append(upgBtn);
+    }
   }
 
   const upgradeTotal = badges.armory + badges.skills + badges.bastion;
@@ -4540,8 +4643,6 @@ function renderResults(ctx, root) {
     quickUpgBtn.addEventListener('click', () => act(ctx, 'screen', {name: targetUpgradeScreen}));
     subRow.append(quickUpgBtn);
   }
-  const retryBtn = btn(ctx, {testid: 'btn-replay', label: tr(api, lang, 'retryStage', {n: stageNum}), primary: isWin && !nextId});
-  retryBtn.addEventListener('click', () => act(ctx, 'restart'));
   const lobbyBtn = btn(ctx, {testid: 'btn-results-menu', label: tr(api, lang, 'resultsLobbyBtn')});
   lobbyBtn.addEventListener('click', () => {
     if (isWin && nextNum > 0) {
@@ -4550,7 +4651,7 @@ function renderResults(ctx, root) {
     }
     act(ctx, 'screen', {name: 'menu'});
   });
-  subRow.append(retryBtn, lobbyBtn);
+  subRow.append(secondaryUpgrade || retryBtn, lobbyBtn);
   stickyBar.append(subRow);
   stack.append(stickyBar);
 

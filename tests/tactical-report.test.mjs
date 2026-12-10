@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createController } from '../src/boot.js';
+import { createProfile, createRun, exportRun, prepare } from '../src/engine.js';
+import { getStageSpec } from '../src/data/expeditions.js';
+import { isCardEligible, isFireTrialStage } from '../src/data/skills.js';
+import { applyDraftCard } from '../src/systems/hero.js';
+import { updateSkills } from '../src/systems/skills.js';
+import { damageEnemy, applyWallDamage } from '../src/systems/combat.js';
+import { spawnEnemy } from '../src/systems/movement.js';
+import { settleRun } from '../src/systems/progression.js';
+import { validateProfile, validateRun } from '../src/storage.js';
+import { bossMatchup, wallDamageTimeline } from '../src/ui/tactical-report.js';
+
+test('only uncleared stage 1 offers the temporary fire cyclone and it ignites in combat', () => {
+  const profile = createProfile();
+  const run = createRun({ profile, stageId: 'stage_1' });
+  assert.equal(isFireTrialStage(run), true);
+  assert.equal(isCardEligible('learn_cyclone', run), true);
+  assert.equal(isCardEligible('trial_fire_tornado', run), false);
+  applyDraftCard(run, 'learn_cyclone');
+  applyDraftCard(run, 'learn_fuel_bomb');
+  assert.equal(isCardEligible('trial_fire_tornado', run), true);
+  assert.equal(isCardEligible('combo_fire_tornado', run), false);
+  applyDraftCard(run, 'trial_fire_tornado');
+  const enemy = spawnEnemy(run, {kind: 'walker', x: 180, y: 240, hp: 5000});
+  enemy.x = 180;
+  enemy.y = 240;
+  enemy.lastDamageType = 'fire';
+  run.skillCooldowns.cyclone = 0;
+  run.skillCooldowns.fuel_bomb = 90;
+  updateSkills(run, 1 / 60);
+  const fire = run.hazards.find(h => h.kind === 'fire_cyclone');
+  assert.ok(fire);
+  assert.equal(fire.radius, Math.round(fire.baseRadius * 1.25));
+  assert.equal(fire.inRunAmp, 0.35);
+  assert.equal(isCardEligible('trial_fire_tornado', run), false);
+  assert.equal(profile.skills.cyclone, 1);
+  assert.equal(isFireTrialStage(createRun({ profile, stageId: 'stage_2' })), false);
+  profile.campaign.highestCleared = 1;
+  assert.equal(isFireTrialStage(createRun({ profile, stageId: 'stage_1' })), false);
+});
+
+test('effective elemental damage and wall losses survive run saves and result ledgers', () => {
+  const profile = createProfile();
+  const run = createRun({ profile, seed: 22 });
+  prepare(run);
+  const enemy = spawnEnemy(run, {kind: 'walker', hp: 5000});
+  damageEnemy(run, enemy, 15, { damageType: 'ice', skillId: 'gun', noCrit: true });
+  const dealt = run.stats.damageByElement.ice;
+  assert.ok(dealt > 0);
+  assert.equal(dealt, run.skillDamage.gun);
+  applyWallDamage(run, 50, enemy);
+  const resumed = validateRun(exportRun(run));
+  assert.equal(resumed.ok, true);
+  assert.deepEqual(resumed.value.stats.wallDamageByWave, run.stats.wallDamageByWave);
+  run.phase = 'defeat';
+  const report = settleRun(profile, run);
+  const saved = validateProfile(profile);
+  assert.equal(saved.ok, true);
+  const ledger = saved.value.settlementLedger[run.runId];
+  assert.deepEqual(ledger.wallDamageByWave, report.wallDamageByWave);
+  assert.equal(ledger.damageByElement.ice, dealt);
+  const timeline = wallDamageTimeline(report.wallDamageByWave);
+  assert.ok(timeline.length);
+  assert.equal(timeline[0].enemies[0].id, 'walker');
+});
+
+test('same-seed retries keep original starting stats even if commander progressed', async () => {
+  const api = await createController();
+  api.act('start', { seed: 321 });
+  const old = api.getState();
+  const before = structuredClone(old.metaStats);
+  old.phase = 'defeat';
+  api.getProfile().commander.level = 10;
+  assert.ok(api.act('restart', {seed: old.seed, sameLoadout: true}).ok);
+  assert.equal(api.getState().seed, 321);
+  assert.deepEqual(api.getState().metaStats, before);
+  assert.notEqual(api.getState().runId, old.runId);
+});
+
+test('pre-stage warning uses real element mix and the selected boss', () => {
+  const skills = ['gun', 'dry_ice'];
+  const loss = bossMatchup(getStageSpec(35), {physical: 80, fire: 20}, skills);
+  assert.equal(loss.share, 80);
+  assert.equal(loss.multiplier, 0.25);
+  assert.equal(loss.alternative.id, 'dry_ice');
+  const reverse = bossMatchup(getStageSpec(40), {ice: 150}, skills);
+  assert.equal(reverse.multiplier, 0.25);
+  assert.equal(reverse.alternative.id, 'gun');
+  const queen = getStageSpec(44);
+  const blocked = bossMatchup(queen, {fire: 500}, ['fuel_bomb', 'thermobaric'], {}, {fuel_bomb: 500});
+  assert.equal(blocked.blocked, 'fuel_bomb');
+  assert.equal(blocked.alternative.id, 'thermobaric');
+  const researched = bossMatchup(queen, {fire: 500}, ['fuel_bomb', 'thermobaric'], {fuel_bomb: 31}, {fuel_bomb: 500});
+  assert.equal(researched.blocked, null);
+  assert.equal(bossMatchup(getStageSpec(1), {}, skills), null);
+});

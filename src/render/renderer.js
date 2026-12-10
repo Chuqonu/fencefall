@@ -25,7 +25,9 @@
  * Simulation state and gameplay RNG are strictly read-only.
  */
 
+import { drawTargetCues } from './target-cues.js';
 import * as worldRender from './world.js';
+import {getElementColor, isColorblindMode} from './gl/palette-cvd.js';
 import {
   drawDefender,
   defenderSize,
@@ -287,7 +289,10 @@ function elementsOf(projectile) {
 function projectileInk(projectile) {
   const elements = elementsOf(projectile);
   const kind = elements[0];
-  const color = PALETTE[kind] || PALETTE.bolt;
+  const baseColor = PALETTE[kind] || PALETTE.bolt;
+  const color = isColorblindMode()
+    ? { ...baseColor, main: getElementColor(projectile.element || projectile.damageType || kind) }
+    : baseColor;
   const accent = PALETTE[elements[1]] || color;
   return { kind, color, accent };
 }
@@ -943,13 +948,14 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
   const isFireBullet = elem === 'fire';
   const isIceBullet = elem === 'ice' || elem === 'frost';
   const isElecBullet = elem === 'electric' || elem === 'lightning';
-  const reflCol = isOverdriveShot ? '#4ef6ff'
+  const safeColor = isColorblindMode() ? color.main : null;
+  const reflCol = safeColor || (isOverdriveShot ? '#4ef6ff'
     : isThermo || isFireBullet ? '#ff6424'
     : isCryo || isIceBullet ? '#54f0ff'
     : isAirBlade ? '#58ffc0'
     : isElecBullet ? '#ffe84c'
     : isMissile ? '#7cecff'
-    : '#ffbe58';
+    : '#ffbe58');
 
   // Dynamic wet-street ground reflection glint moving underneath every luminous projectile!
   if (!reduced && !proj.onDeck && proj.groundSy <= CAMERA_3D.fenceBaseY + 2 && proj.depth > 0.12) {
@@ -989,7 +995,7 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
   // 1. Compressed Air Blade — supersonic plasma-mint pressure crescent + slipstream ribbons
   if (isAirBlade) {
     const halfW = clamp((finite(projectile.radius) || 34), 18, 64);
-    const mainCol = projectile.evolved ? '#54f0ff' : '#58ffc4';
+    const mainCol = safeColor || (projectile.evolved ? '#54f0ff' : '#58ffc4');
     drawGlowSprite(ctx, 2, 0, halfW * 0.65, mainCol, 0.34, 'lighter');
 
     // Trailing slipstream vortex wake
@@ -1068,7 +1074,7 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
     rRect(ctx, -6, -4.1, 14, 8.2, 2.8);
     const bodyGrad = ctx.createLinearGradient(0, -4, 0, 4);
     bodyGrad.addColorStop(0, '#ff7848');
-    bodyGrad.addColorStop(0.42, '#d83618');
+    bodyGrad.addColorStop(0.42, safeColor || '#d83618');
     bodyGrad.addColorStop(1, '#58120c');
     ctx.fillStyle = bodyGrad;
     ctx.fill();
@@ -1114,7 +1120,7 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
     // Outer crystalline body
     const iceGrad = ctx.createLinearGradient(0, -4.4, 0, 4.4);
     iceGrad.addColorStop(0, '#e8fdff');
-    iceGrad.addColorStop(0.45, isGlacier ? '#8cf2ff' : '#64e6ff');
+    iceGrad.addColorStop(0.45, safeColor || (isGlacier ? '#8cf2ff' : '#64e6ff'));
     iceGrad.addColorStop(1, '#1a7ca4');
     ctx.fillStyle = iceGrad;
     ctx.strokeStyle = '#0e4464';
@@ -1181,7 +1187,7 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
       ctx.beginPath(); ctx.moveTo(-tailLen, 0); ctx.lineTo(0, -2.3); ctx.lineTo(6, 0); ctx.lineTo(0, 2.3); ctx.closePath();
       ctx.fill();
     }
-    ctx.fillStyle = isOverdriveShot ? '#ffe464' : '#ffbc38';
+    ctx.fillStyle = safeColor || (isOverdriveShot ? '#ffe464' : '#ffbc38');
     ctx.strokeStyle = isOverdriveShot ? '#126482' : '#681c0e';
     ctx.lineWidth = 1.05;
     ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-1, -2.5); ctx.lineTo(-3.6, 0); ctx.lineTo(-1, 2.5); ctx.closePath();
@@ -1196,7 +1202,7 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
   ctx.scale(vScale, vScale);
   const hasRicochet = (finite(projectile.bouncesLeft) ?? 0) > 0;
 
-  const mainCol = isFireBullet ? '#ff5c1e' : isIceBullet ? '#5ef2ff' : isElecBullet ? '#ffe84c' : (ink.kind === 'hero' ? '#ff9e3c' : color.main);
+  const mainCol = safeColor || (isFireBullet ? '#ff5c1e' : isIceBullet ? '#5ef2ff' : isElecBullet ? '#ffe84c' : (ink.kind === 'hero' ? '#ff9e3c' : color.main));
   const coreCol = isFireBullet ? '#fff4be' : isIceBullet ? '#ffffff' : isElecBullet ? '#dcfcff' : color.core;
   const edgeCol = isFireBullet ? '#6a180a' : isIceBullet ? '#104b68' : isElecBullet ? '#1c4c88' : color.edge;
   const glowCol = isOverdriveShot ? '#4ef6ff' : isIceBullet ? '#5ef2ff' : isElecBullet ? '#6ee8ff' : isFireBullet ? '#ff6a22' : '#ffc85c';
@@ -2961,7 +2967,7 @@ function drawBossIntroOverlay(ctx, intro, now, reduced, lang, palette) {
       for (let i = 0; i < info.weaknesses.length && pills.length < 3; i++) {
         const el = info.weaknesses[i];
         const meta = ELEM_BADGE_LABELS[el];
-        const col = palette?.elements?.[el] || meta.color;
+        const col = isColorblindMode() ? getElementColor(el) : (palette?.elements?.[el] || meta.color);
         pills.push({ text: isZh ? `弱点:${meta.zh}` : `WEAK:${meta.en}`, color: col, bg: 'rgba(22, 34, 48, 0.94)' });
       }
       for (let i = 0; i < info.resists.length && pills.length < 4; i++) {
@@ -4172,7 +4178,7 @@ export function createRenderer(canvas) {
     const heroRecoil = heroShotAt != null ? cueStrength(heroShotAt, now, reduced ? 65 : 125) : 0;
     const heroMuzzleStr = heroShotAt != null ? cueStrength(heroShotAt, now, reduced ? 70 : 140) : 0;
     const gunElement = String(state.gun?.element || heroShotElem || 'physical').toLowerCase();
-    const muzzleColor = ELEMENT_BLOOM[gunElement] || ELEMENT_BLOOM.physical;
+    const muzzleColor = isColorblindMode() ? getElementColor(gunElement) : (ELEMENT_BLOOM[gunElement] || ELEMENT_BLOOM.physical);
 
     // Track kill-streak count increments for punchy pop-scale bounce
     const curCombo = Number.isFinite(state.combo?.count) ? Math.floor(state.combo.count) : 0;
@@ -4731,6 +4737,7 @@ export function createRenderer(canvas) {
 
       // 20. Overdrive Fever Perimeter Speed-Lines & Rampart Power-Surge Aura
       drawOverdriveAura(ctx, state, lighting, visualTime, reduced);
+      if (!ui.isMenuBackdrop) drawTargetCues(ctx, state, lang);
     } finally {
       if (didCamTransform) ctx.restore();
     }

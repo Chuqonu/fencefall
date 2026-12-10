@@ -93,3 +93,30 @@ test('maxed cards are excluded from drafts and rerollDraft spends 1 of 3 free re
   assert.equal(exhausted.ok, false);
   assert.equal(exhausted.reason, 'no_rerolls');
 });
+
+test('the first campaign offer demonstrates volley, burst and area damage; reroll still explores the full pool', () => {
+  const state = createRun({seed: 11, stageId: 'stage_1'});
+  state.xp = state.nextDraftXp;
+  assert.equal(updateDrafts(state).ok, true);
+  assert.deepEqual(state.draft.options.map((o) => o.id), ['gun_volley', 'gun_burst', 'learn_thermobaric']);
+  assert.equal(rerollDraft(state).ok, true);
+  assert.notDeepEqual(state.draft.options.map((o) => o.id), ['gun_volley', 'gun_burst', 'learn_thermobaric']);
+});
+
+test('the wind/fire route offers its trial when both skills are owned, without modifying their research levels', () => {
+  const state = createRun({seed: 2, stageId: 'stage_1'});
+  state.xp = state.nextDraftXp;
+  updateDrafts(state);
+  chooseDraft(state, 2);
+  state.time = 20;
+  state.xp = state.nextDraftXp;
+  updateDrafts(state);
+  const wind = state.draft.options.findIndex((o) => o.id === 'learn_cyclone');
+  assert.notEqual(wind, -1);
+  chooseDraft(state, wind);
+  state.time += 20;
+  state.xp = state.nextDraftXp;
+  updateDrafts(state);
+  assert.ok(state.draft.options.some((o) => o.id === 'trial_fire_tornado'));
+  assert.equal(state.metaStats.skillLevels.cyclone, 1);
+});

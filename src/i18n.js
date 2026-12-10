@@ -399,6 +399,8 @@ const ROWS = [
   ['soundOn', 'Sound On', '音效开'],
   ['soundOff', 'Sound Off', '音效关'],
   ['reducedMotion', 'Reduced Motion', '减少动效'],
+  ['followSystem', 'Use device setting', '跟随系统'],
+  ['colorblindPalette', 'Colorblind-friendly palette', '色觉友好配色'],
   ['saveData', 'Save Backup (Export / Import)', '存档备份（导出 / 导入）'],
   ['saveHelp', 'Export a JSON backup of your 200-stage campaign, parts, gems, and skills, or paste one to restore.', '导出包含 200 关进度、重机枪部件、宝石与技能的完整 JSON 存档，或粘贴恢复。'],
   ['exportSave', 'Export Save', '导出存档'],
@@ -471,7 +473,7 @@ const ROWS = [
   ['hotkeysTitle', 'Tactical Hotkeys', '桌面快捷键'],
   ['hotkeyPause', 'Space · Pause / Resume', 'Space · 暂停 / 继续'],
   ['hotkeySpeed', '1 / 2 / 3 · Battle Speed', '1 / 2 / 3 · 切换倍速'],
-  ['hotkeyAim', 'Hold & Drag · Manual Aim (+15% Crit)', '按住拖动 · 手动控枪（暴击+15%）'],
+  ['hotkeyAim', 'Tap to lock for 3s · T locks a threat · Hold & drag for +15% Crit', '点按锁敌 3 秒 · T 锁定威胁 · 按住拖动控枪，暴击率 +15%'],
   ['hotkeyOverdrive', 'E · Trigger Overdrive', 'E · 释放超载狂热'],
 
   // v8 Lobby Quick-Action Rail & Modals
@@ -592,6 +594,9 @@ const ROWS = [
   ['too_large', 'Save data is too large to import.', '存档体积过大，无法导入。'],
   ['quota', 'Browser storage is full. Free space and retry.', '浏览器存储空间已满，请清理空间后重试。'],
   ['storage_unavailable', 'Browser storage is unavailable in this mode.', '当前浏览器模式无法访问本地存储。'],
+  ['progressUnsaved', 'Progress on this device is unsaved.', '本机进度尚未保存。'],
+  ['retrySave', 'Retry save', '重试保存'],
+  ['backupBeforeLeaving', 'Retry or export a backup before leaving.', '请重试或在离开前导出备份。'],
   ['importEmpty', 'Paste a save backup first.', '请先粘贴存档内容。'],
   ['legacyRunReset', 'Profile upgraded to v6 (200 Stages)! Start a fresh stage.', '档案已自动升级至 200 关新版，请开启全新战斗！'],
   ['accountTitle', 'Code Login · Multi-Device Test', '口令登录 · 多端测试'],
