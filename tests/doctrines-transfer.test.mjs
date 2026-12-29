@@ -27,7 +27,10 @@ function history() {
     p.campaign.stars['stage_' + i] = 3;
     p.campaign.firstCleared['stage_' + i] = true;
     if (i > 200) p.campaign.frontierMedals.push(i);
-    if (getFrontierTrial(i)) p.campaign.frontierTrials.push(i);
+    if (getFrontierTrial(i)) {
+      p.campaign.frontierTrials.push(i);
+      p.campaign.frontierFeats[i] = 3;
+    }
     for (const route of Object.values(p.doctrines.routes)) route.stages.push(i);
     if (i % 5 === 0) p.campaign.claimedStageKeys[String(i)] = true;
   }

@@ -18,7 +18,7 @@ import { DOCTRINES, DOCTRINE_IDS, FRONTIER_START, applyDoctrineStats, getDoctrin
 import { TARGET_WASH_ROUTES } from '../data/doctrines.js';
 import { createLoadoutActions, getSavedGearRoutes, savedGearIds } from './doctrines-loadouts.js';
 import { recordBlueprints } from './blueprints.js';
-import { getFrontierObjective } from './frontier.js';
+import { getFrontierObjective, getTrialFeats } from './frontier.js';
 import { getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
 import { computeGearSetBonuses } from './runes.js';
 import {
@@ -326,6 +326,7 @@ function ensureProfileMeta(profile) {
   }
   if (!Array.isArray(profile.campaign.frontierMedals)) profile.campaign.frontierMedals = [];
   if (!Array.isArray(profile.campaign.frontierTrials)) profile.campaign.frontierTrials = [];
+  if (!isPlainObject(profile.campaign.frontierFeats)) profile.campaign.frontierFeats = {};
   if (!isPlainObject(profile.campaign.stars)) profile.campaign.stars = {};
   if (!isPlainObject(profile.campaign.firstCleared)) profile.campaign.firstCleared = {};
   if (!isPlainObject(profile.campaign.claimedChapterChests)) profile.campaign.claimedChapterChests = {};
@@ -2380,7 +2381,19 @@ function trialReward(profile, state, stage, result, doctrine, drops, rng) {
   if (!profile || state.trial !== true || state.endless) return null;
   const medals = profile.campaign.frontierTrials;
   const isNew = result === 'victory' && !medals.includes(stage);
-  const trial = { stage, isNew, medals: medals.length, gemId: null, affixId: null };
+  const records = profile.campaign.frontierFeats;
+  const prior = records[stage] ?? 0;
+  let feats = prior;
+  // Clear, counterplay and mastery are independent records. The latter
+  // two grant recognition only, even on a player's first qualifying run.
+  if (result === 'victory') {
+    for (const goal of getTrialFeats(state) || []) {
+      if (goal.achieved && (goal.bit === 1 || goal.bit === 2)) feats |= goal.bit;
+    }
+  }
+  const newFeats = feats & ~prior;
+  if (newFeats) records[stage] = feats;
+  const trial = { stage, isNew, medals: medals.length, feats, newFeats, gemId: null, affixId: null };
   if (!isNew) return trial;
   const affixId = trialAffix(stage, doctrine?.id, doctrine?.affixId);
   const gem = createGemItem(profile, { rarity: 'supreme', affixId, rng });

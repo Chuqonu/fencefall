@@ -1,5 +1,5 @@
 /**
- * Fencefall persistence (Contract v4 — 1:1 《向僵尸开炮》 200-Stage Architecture).
+ * Fencefall persistence (Contract v4, including earlier campaign saves).
  *
  * Keys: PROFILE_KEY, RUN_KEY.
  * Export wrapper: { format: SAVE_FORMAT, version: CONTRACT_VERSION, profile, run | null }.
@@ -700,6 +700,18 @@ export function validateProfile(raw) {
   if (!Array.isArray(frontierTrials) || frontierTrials.length > TOTAL_STAGES - FRONTIER_START + 1
     || new Set(frontierTrials).size !== frontierTrials.length
     || frontierTrials.some((s) => !isFrontierTrialUnlocked(profile, s))) return fail('invalid_profile');
+  const rawFeats = profile.campaign.frontierFeats;
+  const frontierFeats = {};
+  if (rawFeats !== undefined) {
+    if (!isPlain(rawFeats) || Object.keys(rawFeats).length > frontierTrials.length) return fail('invalid_profile');
+    for (const [key, mask] of Object.entries(rawFeats)) {
+      const stage = Number(key);
+      if (String(stage) !== key || !frontierTrials.includes(stage) || !isInt(mask, 1, 3)) {
+        return fail('invalid_profile');
+      }
+      frontierFeats[key] = mask;
+    }
+  }
   const stars = {};
   if (isPlain(profile.campaign.stars)) {
     const keys = Object.keys(profile.campaign.stars);
@@ -852,6 +864,7 @@ export function validateProfile(raw) {
       selectedStage: profile.campaign.selectedStage,
       frontierMedals: frontierMedals.slice(),
       frontierTrials: frontierTrials.slice(),
+      frontierFeats,
       stars,
       firstCleared: firstCleared.value,
       claimedChapterChests: claimedChapterChests.value,
@@ -1244,6 +1257,10 @@ function validRewardDetails(receipt, stage) {
   const trial = receipt.trial;
   if (trial != null && (!isPlain(trial) || trial.stage !== stage || !getFrontierTrial(stage)
       || !isBool(trial.isNew) || !special(trial))) return false;
+  if (trial && (trial.feats !== undefined || trial.newFeats !== undefined)) {
+    if (!isInt(trial.feats, 0, 3) || !isInt(trial.newFeats, 0, 3)
+        || (trial.newFeats & ~trial.feats) || (receipt.result !== 'victory' && trial.newFeats)) return false;
+  }
   return true;
 }
 
