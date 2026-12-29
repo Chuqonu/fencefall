@@ -15,6 +15,35 @@ function goals(n, f, run) {
   const tubes = Math.floor((f.vented || 0) / 100);
   const blocks = [1, 2, 4, 8].filter(bit => f.blockMask & bit).length;
   switch (n) {
+    case 270: return [
+      [copy('瞬断', 'Snap Cut'), copy('一端倒下后 1.2 秒内断索 5 次并获胜',
+        'Cut 5 links within 1.2s of the first kill and win'), f.fastLinks, 5],
+      [copy('断锚', 'Cast Off'), copy('用手瞄或超载命中并断索 3 次，反击至多 1 次并获胜',
+        'Hit and cut 3 links with manual aim or Overdrive. Win with at most 1 link salvo'),
+        f.guidedLinks, 3, [limit('volleys', '锚索反击', 'Link salvos', f.volleys, 1)]],
+    ];
+    case 280: return [
+      [copy('盲区', 'Blind Spot'), copy('灯灭时手瞄或超载期间显形 3 次并获胜', 'Reveal 3 targets with aim or Overdrive during blackouts and win'), f.darkGuided, 3],
+      [copy('照夜', 'Night Watch'), copy('手瞄显形 3 次，雾中齐射零发并获胜', 'Manually reveal 3 targets and win with no fog salvos'),
+        f.manualLights, 3, [limit('volleys', '雾中齐射', 'Fog salvos', f.volleys, 0)]],
+    ];
+    case 290: return [
+      [copy('封轨', 'Closed Track'), copy('首炮前拦截 9 辆运车并获胜', 'Stop 9 carriers before their first shot and win'),
+        f.review?.cartStop?.count, 9],
+      [copy('急停', 'Emergency Stop'), copy('冰电断炮 4 次，超载至多 4 次，轨炮至多 1 轮并获胜',
+        'Jam 4 charges with ice or electric hits. Win with at most 4 Overdrives and 1 rail salvo'),
+        f.brakes, 4, [od(4), limit('volleys', '轨炮', 'Rail salvos', f.volleys, 1)]],
+    ];
+    case 300: return [
+      [copy('拆解', 'Dismantle'), copy('前三段拆除全部 3 个模组并获胜', 'Strip all 3 modules in their opening sectors and win'),
+        [1, 2, 4].filter(bit => f.blockMask & bit).length, 3],
+      [copy('守至黎明', 'Until Dawn'), copy('打断主核 3 次，含末波，全场反击零发并获胜',
+        'Interrupt the core 3 times, including the last wave. Win without a counter-volley'),
+        f.review?.coreStop?.count, 3, [
+          limit('last', '末波断核', 'Final interrupt', Number(f.review?.coreStop?.wave === WAVES_PER_STAGE), 1, 'min'),
+          limit('volleys', '反击炮', 'Salvos', f.volleys, 0),
+        ]],
+    ];
     case 210: return [
       [copy('消镜', 'Discharge'), copy('解除 2 次满格反射预警并获胜', 'Defuse 2 charged reflections and win'), f.review?.discharged?.count, 2],
       [copy('无返火', 'Clear Skies'), copy('拆除 9 组护板，反击炮零发并获胜', 'Break 9 plate sets and win without a counter-volley'),

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRun, exportRun } from '../src/engine.js';
 import { validateRun } from '../src/storage.js';
-import { getStagePhases } from '../src/data/expeditions.js';
+import { beginFrontierWave } from '../src/systems/frontier.js';
+import { getStageSpec, getStagePhases } from '../src/data/expeditions.js';
 import { updateWaves } from '../src/systems/waves.js';
 import { applyKnockback, spawnEnemy, updateMovement } from '../src/systems/movement.js';
 import { STEP, ARENA } from '../src/shared.js';
@@ -14,12 +15,13 @@ function approach(stage, difficulty) {
   state.wave.current = 19;
   state.systems.waves = { waveStartedAt: last.from - 4, timeShift: 0, bossWarned: false };
   state.time = last.from - 1.5;
+  if (stage > 200) beginFrontierWave(state, getStageSpec(stage), getStagePhases(stage)[18]);
   updateWaves(state, STEP);
   return state;
 }
 
 test('a single off-field approach hands its actual lane, speed and stride to a live boss after reload', () => {
-  for (const stage of [5, 28, 100, 200, 210, 220, 230, 240, 250, 260]) {
+  for (const stage of [5, 28, 100, 200, 210, 220, 230, 240, 250, 260, 270, 280, 290, 300]) {
     for (const difficulty of ['normal', 'nightmare']) {
       let state = approach(stage, difficulty);
       const a = state.systems.waves.approach;

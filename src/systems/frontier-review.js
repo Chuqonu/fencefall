@@ -20,9 +20,31 @@ const VALID_KEYS = {
   relay: ['prism', 'prismFire', 'eruption', 'vent'],
   siege: ['artillery', 'backup', 'jam', 'spotter'],
   molten: ['eruption', 'vent', 'surges', 'tideStop'],
+  tether: ['linkCut', 'snap'],
+  beacon: ['beaconLit', 'fog'],
+  rail: ['cartStop', 'railShell'],
+  citadel: ['linkCut', 'snap', 'beaconLit', 'fog', 'cartStop', 'railShell', 'moduleStop', 'coreStop', 'corePulse'],
 };
 
 const EVENTS = {
+  linkCut: event('interrupts', '断开锚索', 'Links cut',
+    '一端倒下后追击另一端。穿透可同时命中两端。', 'Hit the survivor after the first end falls. Pierce can reach both.'),
+  snap: event('volleys', '锚索反击', 'Link salvos',
+    '先击杀脆弱的护卫，再手瞄领队断索。', 'Kill the weaker escort first, then aim at the leader.'),
+  beaconLit: event('interrupts', '令目标显形', 'Reveals',
+    '连击和灯带都能令潜伏目标显形。手瞄主炮一击就够。', 'Reveal targets with rapid fire or light. One aimed shot also works.'),
+  fog: event('volleys', '雾中齐射', 'Fog salvos',
+    '灯带未扫到领队时，手瞄主炮命中或直击 6 次。', 'Outside the beam, use an aimed shot or 6 direct hits.'),
+  cartStop: event('interrupts', '拦截运车', 'Carriers stopped',
+    '尽量在第一条轨线前击杀。过线后留超载断炮。', 'Stop carriers before the first rail. Save Overdrive for crossings.'),
+  railShell: event('volleys', '轨炮开火', 'Railgun shots',
+    '装填时用冰电直击 3 次，或超载打断。', 'Interrupt a charge with 3 ice or electric hits, or Overdrive.'),
+  moduleStop: event('interrupts', '阻断模组', 'Modules stopped',
+    '前三段应变成功能提前拆掉这些模组。', 'Good counters in earlier sectors can remove these modules in advance.'),
+  coreStop: event('interrupts', '打断主核', 'Core interrupts',
+    '交替命中主核，手瞄主炮或超载可抵两击。', 'Alternate hits. Aimed gunfire and Overdrive count twice.'),
+  corePulse: event('volleys', '中枢齐射', 'Citadel salvos',
+    '先拆模组，再连续命中标记。手瞄主炮和超载能加快打断。', 'Disable modules, then focus the mark. An aimed shot or Overdrive counts twice.'),
   armor: event('breaks', '拆除护板', 'Plate breaks',
     '连发拆板后继续瞄准领队，抓住 3 秒破甲期。', 'Focus the leader for three seconds after breaking its plates.'),
   lastSecond: event('breaks', '最后 1 秒破板', 'Last-second breaks',
@@ -148,6 +170,24 @@ export function getFrontierReview(state) {
   }
 
   const rule = FRONTIER_RULES[f.rule];
+  if (victory && f.id === 'citadel') {
+    const cycle = getStageSpec(stage).frontier.cycle;
+    for (let i = 0; i < 4; ++i) {
+      if (f.blockMask & (1 << i)) continue;
+      const id = cycle[i];
+      const kind = { tether: 'linkCut', beacon: 'beaconLit', rail: 'cartStop', citadel: 'coreStop' }[id];
+      const count = log[kind]?.count || 0;
+      const need = i === 3 ? 1 : f.quota;
+      const span = (i * 5 + 1) + '–' + (i * 5 + 5);
+      const score = count + '/' + need;
+      const name = EVENTS[kind].label;
+      return {
+        key: 'sector', tone: 'info', count, wave: i * 5 + 1,
+        label: text('第 ' + span + ' 波 · ' + name.zh + ' ' + score, 'W' + span + ' · ' + name.en + ' ' + score),
+        hint: EVENTS[kind].hint,
+      };
+    }
+  }
   if (victory && f.id === 'eclipse') {
     const spec = getStageSpec(stage).frontier;
     const blocks = WAVES_PER_STAGE / 5;

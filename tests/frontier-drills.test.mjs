@@ -84,8 +84,8 @@ test('uncountered armor drill fires real projectiles that survive a paused save 
 });
 
 test('only real sector finales with clear evidence unlock a trial', () => {
-  for (const stage of [210, 220, 230, 240, 250, 260]) {
-    const profile = { campaign: { highestCleared: 260, stars: {}, firstCleared: {} } };
+  for (const stage of [210, 220, 230, 240, 250, 260, 270, 280, 290, 300]) {
+    const profile = { campaign: { highestCleared: 300, stars: {}, firstCleared: {} } };
     const c = profile.campaign;
     const trial = getFrontierTrial(stage);
     assert.ok(trial && trial.hint.en && trial.hint.zh && trial.counter.en && trial.counter.zh);
@@ -98,7 +98,7 @@ test('only real sector finales with clear evidence unlock a trial', () => {
     c.highestCleared = stage - 1;
     assert.equal(isFrontierTrialUnlocked(profile, stage), false);
   }
-  for (const x of [1, 200, 201, 211, 259, 261, 270, NaN, '210', null, {}, []]) {
+  for (const x of [1, 200, 201, 211, 259, 261, 271, 299, 301, 310, NaN, '210', null, {}, []]) {
     assert.equal(getFrontierTrial(x), null);
   }
 });

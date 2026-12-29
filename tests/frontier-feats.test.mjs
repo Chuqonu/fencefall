@@ -14,6 +14,12 @@ function trial(stage) {
 }
 
 const scenarios = [
+  [270, { fastLinks: 5, guidedLinks: 3, volleys: 1 }, { fastLinks: 4 }, { guidedLinks: 2 }],
+  [280, { darkGuided: 3, manualLights: 3, volleys: 0 }, { darkGuided: 2 }, { volleys: 1 }],
+  [290, { review: { cartStop: { count: 9 } }, brakes: 4, volleys: 1 },
+    { review: { cartStop: { count: 8 } } }, { brakes: 3 }, 4],
+  [300, { blockMask: 15, review: { coreStop: { count: 3, wave: 20 } }, volleys: 0 },
+    { blockMask: 13 }, { review: { coreStop: { count: 3, wave: 19 } } }],
   [210, { review: { discharged: { count: 2 } }, breaks: 9, volleys: 0 },
     { review: { discharged: { count: 1 } } }, { volleys: 1 }],
   [220, { interrupts: 5, pilotKills: 2 }, { interrupts: 4 }, { pilotKills: 1 }, 4],

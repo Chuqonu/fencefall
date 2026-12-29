@@ -1,8 +1,8 @@
 /**
- * Campaign including six Frontier chapters (10 stages/chapter, 20 waves/stage).
+ * Campaign including ten Frontier chapters (10 stages/chapter, 20 waves/stage).
  *
- * - Continuous Stage 1–260 scaling formulas (recAtk, recPower, walkerHp, walkerDmg, gearTier, stageEnemyCount)
- * - Handcrafted stages 1–20, landmark encounters through stage 200, and six Frontier sectors
+ * - Continuous Stage 1–300 scaling formulas (recAtk, recPower, walkerHp, walkerDmg, gearTier, stageEnemyCount)
+ * - Handcrafted stages 1–20, landmark encounters through stage 200, and ten Frontier sectors
  * - Lazy-cached getStageSpec() & getStagePhases(): zero eager campaign wave expansion on module import!
  */
 import {

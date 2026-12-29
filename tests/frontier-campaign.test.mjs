@@ -35,9 +35,9 @@ function shot(s, enemy, damageType = 'physical', amount = 100) {
   return damageEnemy(s, enemy, amount, { damageType, skillId: 'gun', noCrit: true, allowProcs: false });
 }
 
-test('all six sectors are reachable from the old finale, with real lineups, lane plans and bilingual objectives', () => {
-  assert.equal(TOTAL_STAGES, 260);
-  assert.equal(CHAPTERS.length, 26);
+test('all ten sectors are reachable from the old finale, with real lineups, lane plans and bilingual objectives', () => {
+  assert.equal(TOTAL_STAGES, 300);
+  assert.equal(CHAPTERS.length, 30);
   assert.equal(getStageSpec(200).boss, 'boss_chaos_maker');
   assert.equal(getStageSpec(200).frontier, undefined);
   assert.equal(getFrontierObjective(200), null);
@@ -87,8 +87,8 @@ test('all six sectors are reachable from the old finale, with real lineups, lane
     assert.equal(supplies, 3);
   }
   assert.equal(layouts.size, 5);
-  assert.equal(names.size, 60);
-  assert.equal(rules.size, 6);
+  assert.equal(names.size, 100);
+  assert.equal(rules.size, 10);
   assert.equal(nextStageId(TOTAL_STAGES), null);
   assert.equal(getStageSpec(TOTAL_STAGES + 1), null);
 });
@@ -207,7 +207,7 @@ test('cooling counts actual heat, prevents off-meter farming and respects paused
   assert.ok(s.fence.hp < s.fence.maxHp);
 });
 
-test('the final boss changes pattern at half health, and endless cannot award a second objective', () => {
+test('the Eclipse boss changes pattern at half health, and endless cannot award a second objective', () => {
   const s = atWave(260, 20, 0.5);
   const e = s.enemies.find(e => e.isBoss);
   e.y = 100;

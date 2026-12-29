@@ -7,6 +7,7 @@
 import { ARENA, DAMAGE_TYPES, WAVES_PER_STAGE } from '../shared.js';
 import { getStageSpec } from '../data/expeditions.js';
 import { MIRROR_WARNING } from './frontier-artillery.js';
+import { validDawnActor, validDawnState } from './frontier-dawn-save.js';
 import { validFormation } from './frontier-paths.js';
 import { FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
 
@@ -44,7 +45,7 @@ function validActor(e, f) {
   if (e.frontierAimed !== undefined && (e.frontierRule !== 'convoy' || f?.id !== 'convoy')) return false;
   if (e.frontier === undefined) return e.frontierRule === undefined && e.frontierStacks === undefined;
   if (!f || e.frontier !== f.id || typeof e.frontierRule !== 'string' || !Object.hasOwn(FRONTIER_RULES, e.frontierRule)) return false;
-  if (e.frontierRule === 'eclipse' || (f.id !== 'eclipse' && e.frontierRule !== f.id)) return false;
+  if (e.frontierRule === 'eclipse' || (f.id !== 'eclipse' && f.id !== 'citadel' && e.frontierRule !== f.id)) return false;
   if (!Number.isInteger(e.frontierStacks) || !inRange(e.frontierStacks, 0, 12)) return false;
   if (e.frontierAffinity != null && !DAMAGE_TYPES.includes(e.frontierAffinity)) return false;
   if (!optional(e.frontierDue, -1, MAX_TIME) || !optional(e.frontierWindow, 0.01, 30)) return false;
@@ -68,15 +69,20 @@ export function validEncounterSnapshot(s, stage, f) {
   const approach = s.systems?.waves?.approach;
   if (!optional(s.systems?.waves?.bossAt, 0, s.time)) return false;
   if (approach != null && !validApproach(approach, stage)) return false;
-  for (const e of s.enemies) if (!validActor(e, f)) return false;
-  if (f === undefined) return true;
+  for (const e of s.enemies) if (!validActor(e, f) || !validDawnActor(e, f, s)) return false;
+  if (f === undefined) return stage <= 260 || s.endless === true || !s.director?.nextWave;
   if (!record(f)) return false;
   if (!s.trial && (f.flank != null || f.pilotId != null || f.echo !== undefined || f.echoAt !== undefined)) return false;
   if (f.echoAt > s.time + MIRROR_WARNING + 1e-6) return false;
   if (!s.endless && s.wave?.current != null && f.wave !== s.wave.current) return false;
   if (!Number.isInteger(f.wave) || !inRange(f.wave, 1, WAVES_PER_STAGE)) return false;
   const spec = getStageSpec(stage);
-  if (!spec?.frontier) return false;
+  if (!spec?.frontier || !validDawnState(f, stage, s, spec.frontier.cycle)) return false;
+  if (stage > 260) {
+    for (const e of s.enemies) {
+      if (e.frontier && e.frontierRule !== ruleAtWave(spec.frontier, e.waveNum)) return false;
+    }
+  }
   const finale = stage === 260 && f.wave === WAVES_PER_STAGE && f.rule === 'siege';
   if (!finale && f.rule !== ruleAtWave(spec.frontier, f.wave)) return false;
   const completedMask = (1 << Math.ceil(f.wave / 5)) - 1;

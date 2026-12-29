@@ -46,6 +46,7 @@ test('display power follows late gear and skill progression without changing att
   assert.ok(recPower(66) >= 10000 && recPower(66) <= 14000);
   assert.ok(recPower(200) >= 140000 && recPower(200) <= 170000);
   assert.ok(recPower(260) >= 190000 && recPower(260) <= 225000);
+  assert.ok(recPower(300) > recPower(260) && recPower(300) < 260000);
 });
 
 

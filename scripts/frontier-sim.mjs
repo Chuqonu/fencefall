@@ -1,5 +1,5 @@
 // Fixed-step campaign verifier. Synthetic fixtures only, no I/O with player saves.
-// node scripts/frontier-sim.mjs --stages=201-260 --profiles=legacy --seeds=11,42 --require-medal
+// node scripts/frontier-sim.mjs --stages=201-300 --profiles=legacy --seeds=11,42 --require-medal
 // node scripts/frontier-sim.mjs --profiles=legacy,income,scaled --routes=match,none,breach,arc,guard
 // node scripts/frontier-sim.mjs --trial --speed=3 --latency=.4 --modes=react,off --save-every=30
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import {
   advance, chooseDraft, claimEliteRoulette, exportRun, prepare, setManualAim, setSpeed, startRun, takeEvents, triggerOverdrive,
 } from '../src/engine.js';
 import { SKILLS } from '../src/data/skills.js';
-import { getFrontierTrial } from '../src/data/frontier.js';
+import { getFrontierTrial, isFrontierTrialUnlocked } from '../src/data/frontier.js';
 import { getStageSpec, TOTAL_STAGES } from '../src/data/expeditions.js';
 import { configureDoctrine, getDoctrineProgress } from '../src/systems/doctrines.js';
 import { getFrontierCue, getFrontierObjective, getFrontierReview, getTrialFeats } from '../src/systems/frontier.js';
@@ -50,13 +50,20 @@ function actionCue(state, mode) {
   if (mode === 'off' || mode === 'aim' || od.charge < od.maxCharge || od.activeTimer > 0) return null;
   const f = state.systems.frontier;
   if (mode === 'selective' && f) {
-    const max = ({ 220: 4, 240: 3, 260: 6 })[state.stageNumber];
+    const max = ({ 220: 4, 240: 3, 260: 6, 290: 4 })[state.stageNumber];
     if (max && od.uses >= max) return null;
     if (state.stageNumber === 220 && f.tideAt - state.time > 2.2) return null;
     if (state.stageNumber === 240 && f.flank && f.flank.until - state.time > 2.4) return null;
     if (state.stageNumber === 260 && !f.tideAt && !f.flank) return null;
   }
   if (mode === 'ready' || !f || state.fence.hp <= state.fence.maxHp * 0.35) return 'ready';
+  if (f.pulse) return 'pulse';
+  if (f.rule === 'rail') {
+    const cart = state.enemies.find(e => e.frontierCarrier && e.frontierDue > state.time && e.hp > 0);
+    return cart && (mode !== 'selective' || cart.frontierDue - state.time < 2) ? 'rail' : null;
+  }
+  if (f.rule === 'tether') return f.link ? 'link' : null;
+  if (f.rule === 'beacon') return state.enemies.some(e => e.frontierRevealed === false && e.frontierDue > 0) ? 'fog' : null;
   if (f.tideAt) return 'tide';
   if (f.bossAction?.kind === 'valve' && f.bossAction.result === 'active') return 'valve';
   if (f.rule === 'tide') return null;
@@ -101,7 +108,7 @@ function verifySave(state) {
 
 export function simulateFrontier({
   stage, profile, seed, route = 'match', mode = 'react', source = 'fixture',
-  reload = true, trial = false, speed = 1, latency = .4, saveEvery = 0, picks = 'route',
+  reload = true, trial = false, speed = 1, latency = .4, saveEvery = 0, picks = 'route', onSettled,
 }) {
   const spec = getStageSpec(stage);
   assert.ok(spec);
@@ -109,7 +116,9 @@ export function simulateFrontier({
   const chosen = route === 'match' ? (guide?.doctrine || 'arc') : route;
   const policy = picks === 'hint' ? hintPolicy(guide, chosen) : POLICIES[chosen];
   const p = structuredClone(profile);
-  if (trial) {
+  const priorTrial = p.campaign.frontierTrials?.includes(stage);
+  const priorFeats = p.campaign.frontierFeats?.[stage] ?? 0;
+  if (trial && !isFrontierTrialUnlocked(p, stage)) {
     assert.ok(guide, 'Trials run only at Frontier chapter finales');
     // Model a previously cleared sector without changing the gear budget.
     p.campaign.highestCleared = stage;
@@ -158,7 +167,11 @@ export function simulateFrontier({
       const siren = f?.bossAction?.kind === 'siren' && f.bossAction.result === 'active' && f.bossAction;
       const pilot = f?.pilotId && { id: f.pilotId, started: f.startedAt };
       const leader = f?.rule === 'convoy' && state.enemies.find(e => e.frontierStacks > 0 && e.y >= 0);
-      const marker = f?.salvo || f?.flank || siren || pilot || (leader && { id: leader.id, started: f.startedAt });
+      const survivor = f?.link && { id: f.link.remainingId || f.link.bId, started: f.link.pursuitAt ?? f.link.at };
+      const hidden = state.enemies.find(e => e.frontierRevealed === false && e.frontierDue > 0 && e.hp > 0);
+      const beam = hidden && { id: hidden.id, started: hidden.frontierDue - hidden.frontierWindow };
+      const marker = f?.salvo || f?.flank || siren || pilot || survivor || beam || f?.pulse
+        || (leader && { id: leader.id, started: f.startedAt });
       const target = marker && state.enemies.find(e => e.id === marker.id && e.hp > 0);
       const aim = target && state.time - (marker.at ?? marker.started) >= latency * speed;
       setManualAim(state, !!aim, aim ? target.x : undefined, aim ? target.y : undefined);
@@ -211,11 +224,12 @@ export function simulateFrontier({
   settleRun(p, { ...state, settlement: null });
   assert.equal(JSON.stringify(p.currencies), ledger, 'double payment ' + runId);
   if (trial) {
-    assert.equal(settlement.trial?.isNew, state.phase === 'victory');
-    assert.equal(settlement.trial?.newFeats, feats);
+    assert.equal(settlement.trial?.isNew, state.phase === 'victory' && !priorTrial);
+    assert.equal(settlement.trial?.newFeats, feats & ~priorFeats);
   }
   if (objective) assert.equal(settlement.frontier.achieved, objective.achieved);
   assert.ok(Number.isFinite(state.stats.damage) && state.stats.damage >= 0);
+  if (onSettled) onSettled(p, state, settlement);
   return {
     stage, seed, source, route, chosen, mode, picks, trial, speed, latency, atk: state.metaStats.baseAtk,
     power: state.metaStats.combatPower, maxHp: state.fence.maxHp,
@@ -231,6 +245,9 @@ export function simulateFrontier({
     counters: f && {
       breaks: f.breaks, surges: f.surges, interrupts: f.interrupts, stops: f.stopped,
       volleys: f.volleys, cooled: f.cooled, vented: round(f.vented), meltdowns: f.meltdowns,
+      modules: f.modules, fastLinks: f.fastLinks, guidedLinks: f.guidedLinks,
+      darkLights: f.darkLights, darkGuided: f.darkGuided, manualLights: f.manualLights, guidedLights: f.guidedLights,
+      earlyCarts: f.earlyCarts, brakes: f.brakes, jammedRails: f.jammedRails,
       blocks: f.blockMask, precision: f.precisionBreaks, pairs: f.prismPairs,
     },
     bossAction: f?.bossAction, feats,
@@ -262,7 +279,8 @@ function run() {
     return [key, value ?? true];
   }));
   const trial = Boolean(opts.trial);
-  const stages = numbers(opts.stages || (trial ? '210,220,230,240,250,260' : '199-201,210,220,230,240,250,260'), 2, TOTAL_STAGES);
+  const finales = Array.from({ length: (TOTAL_STAGES - 200) / 10 }, (_, i) => 210 + i * 10).join(',');
+  const stages = numbers(opts.stages || (trial ? finales : '199-201,' + finales), 2, TOTAL_STAGES);
   const seeds = numbers(opts.seeds || '11,42,73', 0, 0xffffffff);
   const profiles = choices(opts.profiles || 'legacy,income', ['legacy', 'income', 'scaled']);
   const routes = choices(opts.routes || 'match', ['match', ...Object.keys(POLICIES)]);

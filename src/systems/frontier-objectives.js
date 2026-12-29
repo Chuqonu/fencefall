@@ -81,12 +81,34 @@ export function newObjectiveCue(state, f, zh) {
 export function objectiveReview(state, f) {
   if (state.trial || state.phase !== 'victory') return null;
   const stage = state.stageNumber;
-  if (!advancedConvoy(stage) && !advancedRelay(stage)) return null;
+  const advanced = (stage - 201) % STAGES_PER_CHAPTER >= 3 && ADVANCED[f.id];
+  if (!advanced) return null;
   const objective = getFrontierObjective(state);
   if (objective.achieved) return null;
   const armor = advancedConvoy(stage);
   const score = objective.count + '/' + objective.target;
   const min = objective.target;
+  if (!advancedConvoy(stage) && !advancedRelay(stage)) {
+    const hints = {
+      tether: {
+        zh: '先手瞄任一端或超载命中，再击杀一端、追击另一端。',
+        en: 'Aim at either end or hit it during Overdrive. Kill one, then hit its partner.',
+      },
+      beacon: {
+        zh: '潜伏标记出现时手瞄主炮，或在显形前开启超载。',
+        en: 'Aim at a hidden leader or activate Overdrive before the reveal.',
+      },
+      rail: {
+        zh: '前锋装填时开超载，或用 3 次冰电直击打断。',
+        en: 'Overdrive during a charge, or land 3 ice or electric hits before it finishes.',
+      },
+    };
+    return {
+      key: f.id, wave: f.wave, count: objective.count, tone: 'info',
+      label: { zh: objective.name.zh + ' ' + score, en: objective.name.en + ' ' + score },
+      hint: hints[f.id],
+    };
+  }
   return {
     key: armor ? 'precision' : 'pairs', wave: f.wave, count: objective.count, tone: 'info',
     label: {
@@ -120,7 +142,61 @@ const SPECTRUM = {
   progress: f => f.prismPairs?.length || 0,
 };
 
+const ADVANCED = {
+  convoy: PRECISION, relay: SPECTRUM,
+  tether: {
+    zh: '引索手', en: 'Line Cutter', thresholds: [0, 2, 3],
+    description: n => ({
+      zh: '手瞄或超载命中索端并断索 ' + n + ' 次，再通关',
+      en: 'Hit either end with manual aim or Overdrive, cut ' + n + ' links and win',
+    }),
+    progress: f => f.guidedLinks || 0,
+  },
+  beacon: {
+    zh: '破雾者', en: 'Fogbreaker', thresholds: [0, 2, 3],
+    description: n => ({
+      zh: '手瞄主炮命中或在超载期间令目标显形 ' + n + ' 次并通关',
+      en: 'Reveal ' + n + ' targets with aimed gunfire or during Overdrive and win',
+    }),
+    progress: f => f.guidedLights || 0,
+  },
+  rail: {
+    zh: '轨道制动', en: 'Brakeman', thresholds: [0, 1, 2],
+    description: n => ({
+      zh: '用冰电直击或超载打断 ' + n + ' 次装填并通关',
+      en: 'Interrupt ' + n + ' charges with ice, electric hits or Overdrive and win',
+    }),
+    progress: f => f.jammedRails || 0,
+  },
+};
+
 const OBJECTIVES = {
+  tether: {
+    zh: '解索员', en: 'Unbound', thresholds: [2, 4, 5],
+    description: n => ({ zh: '击杀一端后追击另一端，断索 ' + n + ' 次并通关', en: 'Kill one end and hit the survivor. Cut ' + n + ' links and win' }),
+    progress: f => f.review?.linkCut?.count ?? 0,
+  },
+  beacon: {
+    zh: '掌灯人', en: 'Lightkeeper', thresholds: [3, 5, 6],
+    description: n => ({ zh: '用灯光、手瞄或连击显形 ' + n + ' 次并通关', en: 'Reveal ' + n + ' targets with light, aim or rapid fire and win' }),
+    progress: f => f.review?.beaconLit?.count ?? 0,
+  },
+  rail: {
+    zh: '扳道员', en: 'Switchman', thresholds: [3, 5, 7],
+    description: n => ({ zh: '首炮前击杀或打断 ' + n + ' 辆运车并通关', en: 'Stop ' + n + ' carriers before their first shot and win' }),
+    progress: f => f.review?.cartStop?.count ?? 0,
+  },
+  citadel: {
+    zh: '黎明守卫', en: 'Dawn Watch', thresholds: [2, 3, 4],
+    description: (n, trial, stage) => {
+      const quota = stage >= 298 ? 2 : 1;
+      return {
+        zh: '应变 ' + quota + ' 次拆模组或在末段断主核，完成 ' + n + ' 段并通关',
+        en: 'Counter ' + quota + ' per sector or interrupt the core in the last. Complete ' + n + ' sectors and win',
+      };
+    },
+    progress: f => [1, 2, 4, 8].filter(bit => f.blockMask & bit).length,
+  },
   convoy: {
     zh: '破甲手', en: 'Armor Breaker', thresholds: [6, 8, 9],
     description: n => ({ zh: '破除 ' + n + ' 组护板后通关', en: 'Shatter ' + n + ' sets of plates and win' }),
@@ -165,10 +241,10 @@ export function getFrontierObjective(runOrStage) {
   if (!Number.isInteger(stage) || stage <= 200 || stage > TOTAL_STAGES || run?.endless) return null;
   const index = Math.floor((stage - 201) / STAGES_PER_CHAPTER);
   const id = FRONTIER_CHAPTERS[index]?.biome;
-  const advanced = advancedConvoy(stage) || advancedRelay(stage);
-  const obj = advanced ? (id === 'convoy' ? PRECISION : SPECTRUM) : OBJECTIVES[id];
-  if (!obj) return null;
   const sector = (stage - 201) % STAGES_PER_CHAPTER;
+  const advanced = sector >= 3 && ADVANCED[id];
+  const obj = advanced || OBJECTIVES[id];
+  if (!obj) return null;
   const end = advanced ? 7 : 8;
   const target = obj.thresholds[sector < 3 ? 0 : sector < end ? 1 : 2];
   const f = run?.systems?.frontier;
@@ -180,7 +256,7 @@ export function getFrontierObjective(runOrStage) {
         zh: '截断涨潮 ' + target + ' 次并通关，含首领号角',
         en: 'Stop ' + target + ' tides and win. Stopping ' + (run?.trial ? 'pilots or the siren' : 'the siren') + ' counts.',
       }
-      : obj.description(target, run?.trial),
+      : obj.description(target, run?.trial, stage),
     count, target,
     achieved: run?.phase === 'victory' && count >= target,
   };

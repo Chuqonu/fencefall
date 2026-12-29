@@ -5,6 +5,10 @@
  */
 import { ARENA, STAGES_PER_CHAPTER, TOTAL_STAGES, WAVES_PER_STAGE, clamp, emit } from '../shared.js';
 import { FRONTIER_CHAPTERS, FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
+import { bindDawnEnemy, dawnDamage, enterDawnRule, updateDawn } from './frontier-dawn.js';
+import { TRACKS } from '../data/frontier-signals.js';
+import { validDawnState } from './frontier-dawn-save.js';
+import { getDawnCue } from './frontier-dawn-cues.js';
 import { validEncounterSnapshot } from './frontier-save.js';
 import {
   bossHit, checkBossEntry, finishBossAction, getBossCue, openBossAction, startPrism, validBossAction,
@@ -31,11 +35,12 @@ const pilotTide = (state, f) => state.trial && f.rule === 'tide';
 const active = (state) => !state.endless && state.stageNumber > 200 && state.systems?.frontier;
 // Eclipse can revisit a rule after five waves. Surviving leaders from an
 // earlier sector cannot earn a second response or continue its old attack.
-const holdsRule = (f, e) => e.frontierRule === f.rule && (f.id !== 'eclipse'
+const holdsRule = (f, e) => e.frontierRule === f.rule && ((f.id !== 'eclipse' && f.id !== 'citadel')
   || Math.ceil(e.waveNum / 5) === Math.ceil(f.wave / 5));
 
 function enterRule(state, f, rule) {
   f.rule = rule;
+  if (state.stageNumber > 260) enterDawnRule(state, f);
   f.notice = null;
   f.tideAt = 0;
   f.tideUntil = 0;
@@ -93,6 +98,7 @@ export function bindFrontierEnemy(state, enemy, spec) {
   enemy.frontierRule = rule;
   enemy.frontierStacks = 0;
   if (rule === 'convoy') plate(enemy);
+  if (state.stageNumber > 260) bindDawnEnemy(state, enemy);
   const f = active(state);
   if (f && pilotTide(state, f) && !f.pilotId && f.tideAt && f.wave === enemy.waveNum) {
     f.pilotId = enemy.id;
@@ -103,6 +109,12 @@ export function bindFrontierEnemy(state, enemy, spec) {
 /** Tide accelerates mobile ground groups. Already-slowed units keep their slow. */
 export function tideBoost(state, enemy, speedFactor) {
   const f = active(state);
+  // A carrier gathers speed on a straight run to the first rail. Slows
+  // remove the traction bonus and give more time for a preemptive kill.
+  if (f?.rule === 'rail' && enemy.frontierCarrier && speedFactor >= 1 && enemy.y >= 0 && enemy.y < TRACKS[0]) {
+    const t = clamp(Math.min(enemy.y, TRACKS[0] - enemy.y) / 35, 0, 1);
+    return 1 + .85 * t * t * (3 - 2 * t);
+  }
   if (!f || !hasTide(state, f) || state.time >= f.tideUntil || speedFactor < 1
       || enemy.layer === 'air' || enemy.burrowed || enemy.y < 0) return 1;
   const remaining = f.tideUntil - state.time;
@@ -187,6 +199,11 @@ export function frontierDamage(state, enemy, damage, damageType, skillId, isDot,
   if (!f) {
     return Math.max(1, !state.endless && enemy.isBoss && enemy.counterStart
       ? armorDrillDamage(state, enemy, damage, damageType, skillId, isDot) : damage);
+  }
+  if (state.stageNumber > 260) {
+    return holdsRule(f, enemy)
+      ? dawnDamage(state, f, enemy, Math.max(1, damage), damageType, skillId, isDot)
+      : Math.max(1, damage);
   }
   let amount = enemy.isBoss && !isDot && f.bossAction
     ? bossHit(state, f, enemy, damage, damageType, skillId, resistance) : damage;
@@ -315,6 +332,7 @@ export function updateFrontier(state, dt, applyWallDamage, addProjectile) {
   const uses = state.overdrive?.uses || 0;
   const overdrive = uses > f.lastOverdrive;
   f.lastOverdrive = uses;
+  if (state.stageNumber > 260) return updateDawn(state, f, overdrive, addProjectile);
 
   if (state.trial && f.rule === 'convoy') updateMirror(state, f, overdrive, addProjectile);
   if (hasTide(state, f)) updateTide(state, f, overdrive, addProjectile);
@@ -373,7 +391,7 @@ export function validateFrontierState(f, stage, snapshot = null) {
   if (!Number.isInteger(stage) || stage <= 200 || stage > TOTAL_STAGES) return false;
   const region = FRONTIER_CHAPTERS[Math.floor((stage - 201) / STAGES_PER_CHAPTER)];
   if (f.id !== region?.biome || typeof f.rule !== 'string' || !Object.hasOwn(FRONTIER_RULES, f.rule)) return false;
-  if (f.rule === 'eclipse' || (f.id !== 'eclipse' && f.rule !== f.id)) return false;
+  if (f.rule === 'eclipse' || (f.id !== 'eclipse' && f.id !== 'citadel' && f.rule !== f.id)) return false;
   if (!Number.isInteger(f.wave) || !inRange(f.wave, 1, WAVES_PER_STAGE)) return false;
   if (!inRange(f.heat, 0, 100) || !inRange(f.lastCool, -1, 1e8)) return false;
   if (f.platedX !== null && !inRange(f.platedX, 0, ARENA.width)) return false;
@@ -394,6 +412,7 @@ export function validateFrontierState(f, stage, snapshot = null) {
   if (f.manualJams !== undefined && (!Number.isInteger(f.manualJams)
       || !inRange(f.manualJams, 0, f.review?.jam?.count ?? 0) || !['siege', 'eclipse'].includes(f.id))) return false;
   if (snapshot && !snapshot.trial && (f.pilotKills !== undefined || f.manualJams !== undefined)) return false;
+  if (!snapshot && !validDawnState(f, stage)) return false;
   if (!validObjectiveCounters(f, stage, snapshot?.time)) return false;
   if (!validReview(f) || !validBossAction(f, stage, snapshot)) return false;
   if (f.echo !== undefined || f.echoAt !== undefined) {
@@ -419,6 +438,7 @@ export function getFrontierCue(state, lang = 'en') {
   const f = active(state);
   if (!f || !Object.hasOwn(FRONTIER_RULES, f.rule)) return null;
   const zh = lang === 'zh';
+  if (state.stageNumber > 260) return getDawnCue(state, f, zh);
   const rule = FRONTIER_RULES[f.rule];
   const od = state.overdrive;
   const ready = od && od.charge >= od.maxCharge && !(od.activeTimer > 0);

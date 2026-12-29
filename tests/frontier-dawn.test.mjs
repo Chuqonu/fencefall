@@ -1,0 +1,341 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createProfile, exportRun, prepare, setManualAim, startRun, triggerOverdrive,
+} from '../src/engine.js';
+import { STEP } from '../src/shared.js';
+import { getStagePhases } from '../src/data/expeditions.js';
+import { BEAM_RADIUS, TRACKS } from '../src/data/frontier-signals.js';
+import { validateRun } from '../src/storage.js';
+import { addProjectile, applyWallDamage, damageEnemy } from '../src/systems/combat.js';
+import {
+  frontierDamage, getFrontierCue, getFrontierObjective, getFrontierReview, getTrialFeats,
+  tideBoost, updateFrontier, validateFrontierState,
+} from '../src/systems/frontier.js';
+import { updateWaves } from '../src/systems/waves.js';
+
+function encounter(stage, wave, trial = false) {
+  const p = createProfile();
+  p.campaign.highestCleared = stage;
+  p.campaign.firstCleared['stage_' + stage] = true;
+  const s = startRun({ profile: p, stage, trial, seed: 11, runId: 'late-' + stage });
+  assert.equal(s.trial, trial);
+  waveStart(s, wave);
+  return s;
+}
+
+function waveStart(s, wave) {
+  s.enemies.length = s.director.queue.length = 0;
+  s.time = getStagePhases(s.stageNumber)[wave - 1].from + 2;
+  s.director.nextWave = wave - 1;
+  s.wave.current = wave;
+  updateWaves(s, STEP);
+  for (const e of s.enemies) e.y = 64;
+  assert.ok(leader(s));
+  assert.ok(validateFrontierState(zone(s), s.stageNumber));
+}
+
+const zone = s => s.systems.frontier;
+const leader = s => s.enemies.find(e => (e.isElite || e.isBoss) && !e.dead);
+const target = (s, id) => s.enemies.find(e => e.id === id);
+function tick(s, dt = STEP) {
+  s.time += dt;
+  updateFrontier(s, dt, applyWallDamage, addProjectile);
+}
+function hit(s, e, type = 'physical', dot = false) {
+  return frontierDamage(s, e, 100, type, type === 'physical' ? 'gun' : 'electro_pierce', dot);
+}
+function kill(s, e) {
+  // A carrier or escort may still have V14's per-hit shield.
+  for (let i = 0; i < 16 && !e.dead && e.hp > 0; i++) {
+    damageEnemy(s, e, 1e10, { damageType: 'physical', skillId: 'gun', noCrit: true, allowProcs: false });
+  }
+  assert.ok(e.dead || e.hp <= 0);
+}
+function drive(s) {
+  s.overdrive.charge = s.overdrive.maxCharge;
+  assert.ok(triggerOverdrive(s).ok);
+  tick(s);
+}
+function resume(s) {
+  const saved = validateRun(exportRun(s));
+  assert.ok(saved.ok, 'S' + s.stageNumber + ' · W' + s.wave.current + ' · ' + saved.reason);
+  const after = prepare(saved.value);
+  assert.ok(after.paused);
+  assert.deepEqual(zone(after), zone(s));
+  assert.deepEqual(getFrontierCue(after, 'zh'), getFrontierCue(s, 'zh'));
+  assert.deepEqual(getFrontierCue(after, 'en'), getFrontierCue(s, 'en'));
+  assert.deepEqual(getFrontierObjective(after), getFrontierObjective(s));
+  assert.deepEqual(getTrialFeats(after), getTrialFeats(s));
+  after.paused = false;
+  return after;
+}
+
+function reject(s, mutate) {
+  const snapshot = exportRun(s);
+  mutate(zone(snapshot), snapshot);
+  assert.equal(validateRun(snapshot).ok, false);
+}
+
+test('a tether uses a real escort and the pursuit window survives death, pause and reload', () => {
+  let s = encounter(261, 3);
+  const count = s.enemies.length;
+  tick(s);
+  const link = zone(s).link;
+  assert.equal(s.enemies.length, count);
+  assert.ok(link && link.aId !== link.bId);
+  assert.ok(target(s, link.aId).isElite && target(s, link.bId).frontierAuxiliary);
+  assert.match(getFrontierCue(s, 'zh').label, /锚索/);
+  kill(s, target(s, link.bId));
+  assert.equal(link.remainingId, link.aId);
+  s = resume(s);
+  assert.match(getFrontierCue(s).label, /Pursue/);
+  hit(s, leader(s), 'fire', true);
+  assert.ok(zone(s).link);
+  hit(s, leader(s));
+  assert.equal(zone(s).link, null);
+  assert.equal(getFrontierObjective(s).count, 1);
+  assert.equal(hit(s, leader(s)), 132);
+  assert.equal(getFrontierReview({ ...s, phase: 'victory' }).key, 'linkCut');
+  assert.equal(getFrontierObjective(resume(s)).count, 1);
+});
+
+test('the trial requires spaced follow-up hits, an aimed impact, or the second kill', () => {
+  for (const method of ['spaced', 'aim', 'kill']) {
+    const s = encounter(270, 3, true);
+    tick(s);
+    kill(s, target(s, zone(s).link.bId));
+    const e = leader(s);
+    hit(s, e);
+    hit(s, e);
+    assert.equal(zone(s).link.hits, 1);
+    if (method === 'spaced') {
+      tick(s, .5);
+      hit(s, e);
+      assert.equal(zone(s).link.hits, 2);
+      tick(s, .5);
+      hit(s, e);
+    } else if (method === 'aim') {
+      setManualAim(s, true, e.x, e.y);
+      hit(s, e);
+      assert.equal(zone(s).guidedLinks, 1);
+    } else kill(s, e);
+    assert.equal(zone(s).link, null);
+    assert.equal(zone(s).fastLinks, 1);
+  }
+  const s = encounter(270, 3, true);
+  tick(s);
+  tick(s, 6.5);
+  assert.equal(zone(s).volleys, 1);
+  assert.equal(zone(s).review.snap.wave, 3);
+  assert.ok(s.projectiles.some(p => p.owner === 'enemy'));
+});
+
+test('beam edges are inclusive, off-beam leaders can be revealed by aimed fire or six deliberate hits', () => {
+  const first = encounter(271, 3);
+  const e = leader(first);
+  const x = 180 + 166 * Math.sin((first.time + STEP) * Math.PI / 4.65);
+  e.x = x + (x > 180 ? -BEAM_RADIUS : BEAM_RADIUS);
+  tick(first);
+  assert.equal(e.frontierRevealed, true);
+  assert.equal(getFrontierObjective(first).count, 1);
+  for (const method of ['aim', 'hits']) {
+    let s = encounter(280, 3, true);
+    tick(s);
+    assert.equal(zone(s).beamX, null);
+    assert.match(getFrontierCue(s).label, /Dark/);
+    assert.equal(hit(s, leader(s)), 48);
+    s = resume(s);
+    if (method === 'aim') {
+      setManualAim(s, true, 120, 50);
+      hit(s, leader(s));
+      assert.equal(zone(s).manualLights, 1);
+      assert.equal(zone(s).darkGuided, 1);
+    } else {
+      for (let i = 0; i < 5; i++) {
+        tick(s, .56);
+        hit(s, leader(s));
+      }
+    }
+    assert.equal(leader(s).frontierRevealed, true);
+    assert.equal(zone(s).darkLights, 1);
+    assert.equal(zone(resume(s)).review.beaconLit.count, 1);
+  }
+});
+
+test('hiding a second time belongs to the Queen, and a missed light actually launches a salvo', () => {
+  const s = encounter(280, 20, true);
+  const boss = leader(s);
+  assert.equal(boss.kind, 'boss_wasp_queen');
+  tick(s);
+  setManualAim(s, true, boss.x, boss.y);
+  hit(s, boss);
+  assert.ok(boss.frontierRevealed);
+  boss.hp = boss.maxHp * .4;
+  tick(s, 2.7);
+  assert.equal(boss.frontierHiddenTwice, true);
+  assert.equal(boss.frontierRevealed, false);
+  const x = 180 + 166 * Math.sin((s.time + 4.8) * Math.PI / 4.65);
+  boss.x = x > 180 ? 55 : 305;
+  tick(s, 4.8);
+  assert.equal(zone(s).review.fog.count, 1);
+  assert.equal(boss.frontierRevealed, true);
+  assert.ok(s.projectiles.length >= 6);
+});
+
+test('rail gates accelerate carriers, consume each crossing once and can be jammed by control or Overdrive', () => {
+  let s = encounter(281, 3);
+  let e = leader(s);
+  assert.ok(e.frontierCarrier && !e.frontierGate);
+  assert.ok(tideBoost(s, e, 1) > 1.5);
+  assert.equal(tideBoost(s, e, .8), 1);
+  e.y = TRACKS[0];
+  tick(s);
+  assert.equal(e.frontierGate, 1);
+  assert.equal(e.frontierStacks, 3);
+  s = resume(s);
+  e = leader(s);
+  hit(s, e, 'fire');
+  hit(s, e, 'ice', true);
+  assert.equal(e.frontierStacks, 3);
+  for (const type of ['ice', 'electric', 'ice']) {
+    hit(s, e, type);
+    tick(s, .2);
+  }
+  assert.equal(zone(s).brakes, 1);
+  e.y = TRACKS[0] - 20;
+  tick(s);
+  e.y = TRACKS[0] + 5;
+  tick(s);
+  assert.equal(e.frontierDue, 0);
+  e.y = TRACKS[1];
+  tick(s);
+  drive(s);
+  assert.equal(e.frontierGate, 2);
+  assert.equal(zone(s).jammedRails, 2);
+  assert.equal(zone(s).review.cartStop.count, 1);
+  assert.equal(getFrontierObjective(s).count, 1);
+  resume(s);
+});
+
+test('an entry alert applies to the final rail boss, vanguards and every trial carrier, with a real projectile penalty', () => {
+  for (const [stage, wave, trial, arms] of [[283, 3, false, false], [284, 3, false, true], [290, 20, false, true],
+    [290, 5, false, false], [290, 5, true, true]]) {
+    const s = encounter(stage, wave, trial);
+    tick(s);
+    assert.equal(!!leader(s).frontierDue, arms);
+    if (!arms) continue;
+    tick(s, 5);
+    assert.equal(zone(s).volleys, 1);
+    assert.equal(zone(s).review.railShell.count, 1);
+    assert.ok(s.projectiles.length >= 4);
+  }
+});
+
+test('the three early sectors remove real weapons from the Citadel, and alternating hits stop its exposed core', () => {
+  let s = encounter(300, 3, true);
+  assert.equal(zone(s).modules, 7);
+  for (const wave of [3, 4]) {
+    if (wave !== 3) waveStart(s, wave);
+    tick(s);
+    const link = zone(s).link;
+    assert.ok(link);
+    kill(s, target(s, link.bId));
+    hit(s, target(s, link.aId));
+  }
+  s = resume(s);
+  assert.equal(zone(s).modules, 6);
+  assert.equal(zone(s).blockMask, 1);
+  waveStart(s, 10);
+  tick(s);
+  setManualAim(s, true, 100, 100);
+  for (const e of s.enemies.filter(e => e.isElite)) hit(s, e);
+  setManualAim(s, false);
+  assert.equal(zone(s).modules, 4);
+  assert.equal(zone(s).blockMask, 3);
+  waveStart(s, 15);
+  for (const e of s.enemies.filter(e => e.isElite)) kill(s, e);
+  assert.equal(zone(s).modules, 0);
+  assert.equal(zone(s).blockMask, 7);
+  waveStart(s, 18);
+  tick(s);
+  assert.equal(zone(s).pulse.bit, 0);
+  hit(s, leader(s));
+  tick(s, .2);
+  hit(s, leader(s));
+  assert.equal(zone(s).pulse.hits, 1);
+  s = resume(s);
+  hit(s, leader(s), 'electric');
+  drive(s);
+  assert.equal(zone(s).pulse, null);
+  assert.equal(zone(s).blockMask, 15);
+  waveStart(s, 20);
+  tick(s);
+  assert.equal(zone(s).pulse.bit, 0);
+  assert.equal(leader(s).kind, 'boss_chaos_maker');
+  setManualAim(s, true, 180, 50);
+  hit(s, leader(s));
+  tick(s, .2);
+  hit(s, leader(s));
+  assert.equal(zone(s).review.coreStop.wave, 20);
+  assert.equal(zone(s).review.coreStop.count, 2);
+  tick(s, 2.7);
+  hit(s, leader(s));
+  tick(s, .2);
+  hit(s, leader(s));
+  assert.equal(zone(s).review.coreStop.count, 3);
+  assert.equal(getFrontierObjective(s).count, 4);
+  s.phase = 'victory';
+  assert.deepEqual(getTrialFeats(s).map(g => g.achieved), [true, true, true]);
+});
+
+test('surviving weapons attach to the core one by one with different counters and no replay after interruption', () => {
+  let s = encounter(300, 20);
+  tick(s);
+  for (const [bit, type] of [[1, 'physical'], [2, 'energy'], [4, 'ice'], [0, 'physical']]) {
+    assert.equal(zone(s).pulse.bit, bit);
+    s = resume(s);
+    if (bit) {
+      hit(s, leader(s), 'fire');
+      assert.equal(zone(s).pulse.hits, 0);
+    }
+    for (let i = 0; i < 4; i++) {
+      hit(s, leader(s), type);
+      tick(s, .2);
+    }
+    assert.equal(zone(s).pulse, null);
+    if (bit) tick(s, 2.8);
+  }
+  assert.equal(zone(s).review.moduleStop.count, 3);
+  assert.equal(zone(s).review.coreStop.count, 1);
+  assert.equal(zone(s).modules, 0);
+  assert.equal(zone(s).blockMask, 8);
+});
+
+test('snapshots reject malformed signals, phantom weapons, impossible counters and unsupported actor fields', () => {
+  const linked = encounter(270, 3, true);
+  tick(linked);
+  for (const patch of [{ until: linked.time + 900 }, { hits: -1 }, { bId: zone(linked).link.aId },
+    { remainingId: 'e0' }, { pursuitAt: 0 }, { guided: 1 }]) {
+    reject(linked, f => Object.assign(f.link, patch));
+  }
+  reject(linked, f => { f.fastLinks = 1; });
+  const beacon = encounter(280, 3);
+  tick(beacon);
+  reject(beacon, f => { f.beamX = -55; });
+  reject(beacon, f => { f.darkLights = 1; });
+  reject(beacon, (_, s) => { leader(s).frontierRevealed = 1; });
+  const rail = encounter(281, 3);
+  reject(rail, (_, s) => { leader(s).frontierGate = 3; });
+  reject(rail, (_, s) => { leader(s).frontierGate = -1; });
+  reject(rail, f => { f.brakes = 8; });
+  const final = encounter(300, 20);
+  tick(final);
+  for (const patch of [{ bit: 2 }, { hits: 4 }, { at: '1' }, { lastType: 'magic' }, { until: final.time + 10 }]) {
+    reject(final, f => Object.assign(f.pulse, patch));
+  }
+  reject(final, f => { f.modules = 8; });
+  reject(final, f => { f.quota = 1; });
+  reject(final, f => { f.sectorScore = 8; });
+  reject(final, (_, s) => { delete s.systems.frontier; });
+});

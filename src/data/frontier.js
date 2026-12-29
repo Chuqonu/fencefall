@@ -17,6 +17,10 @@ export const FRONTIER_CHAPTERS = freezeDeep([
   region(24, 'siege', '悬崖炮阵', 'Cliff Batteries', '#202f29', '#374337', '#ffa36b'),
   region(25, 'molten', '熔盐炉心', 'Salt Furnaces', '#35161c', '#482c28', '#ffd057'),
   region(26, 'eclipse', '日蚀核心', 'Eclipse Core', '#17152e', '#2d2344', '#dce5ff'),
+  region(27, 'tether', '断索大桥', 'Severed Span', '#321e23', '#45333b', '#ffb273'),
+  region(28, 'beacon', '雾灯内港', 'Foglight Quay', '#153136', '#2b4848', '#93ffe1'),
+  region(29, 'rail', '沉轨运场', 'Sunken Rail', '#332521', '#493738', '#ff905e'),
+  region(30, 'citadel', '黎明中枢', 'Dawn Citadel', '#1e3c47', '#40535a', '#ffe599'),
 ]);
 
 export const FRONTIER_RULES = freezeDeep({
@@ -55,6 +59,34 @@ export const FRONTIER_RULES = freezeDeep({
     hint: copy('每五波切换战场规则', 'Rules change every five waves'),
     counter: copy('每五波切换一次规则。兼顾破甲与冰电，保留超载应对炮击或涨潮。', 'Conditions rotate in five-wave blocks. Mix gunfire with ice and electricity. Keep Overdrive for salvo or tide warnings.'),
     doctrine: 'guard', skills: ['gun', 'dry_ice', 'electro_pierce'],
+  },
+  tether: {
+    name: copy('锚索牵引', 'Anchor Links'),
+    hint: copy('击杀一端，追击另一端', 'Kill one end, hit the other'),
+    counter: copy('领队把锚索连到护卫身上。先击杀一端，再在倒数结束前命中另一端。穿透和连锁能同时打到两端。',
+      'A leader tethers an escort. Kill one end and hit the survivor before time runs out. Piercing and chain attacks can reach both.'),
+    doctrine: 'breach', skills: ['gun', 'electro_pierce', 'arc_electron'],
+  },
+  beacon: {
+    name: copy('雾灯追踪', 'Beacon Sweep'),
+    hint: copy('灯光、手瞄或连击显形', 'Reveal with light, aim or hits'),
+    counter: copy('潜伏领队会借雾开炮。灯带扫过、手瞄主炮命中或连续直击 6 次都能令其显形并拆掉炮击。',
+      'Hidden leaders charge salvos. Reveal one with the light beam, an aimed gun hit or 6 direct hits to disarm it.'),
+    doctrine: 'arc', skills: ['gun', 'electro_pierce', 'guided_laser'],
+  },
+  rail: {
+    name: copy('轨道重炮', 'Railguns'),
+    hint: copy('线前截车，过线冰电断炮', 'Stop carts. Ice or volt jams'),
+    counter: copy('运车过线会装填重炮。提前击杀可拦车，装填时冰电直击 3 次或启动超载也能断炮。',
+      'Carriers arm guns when they cross a rail. Destroy one early, or stop a charge with 3 ice or electric hits or Overdrive.'),
+    doctrine: 'guard', skills: ['dry_ice', 'electro_pierce', 'ice_storm'],
+  },
+  citadel: {
+    name: copy('主核联防', 'Core Defense'),
+    hint: copy('前三段拆模组，末段破核', 'Disable modules, then the core'),
+    counter: copy('前三段的战果决定主核保留哪些武器。末段命中标记打断蓄能，超载能帮助打断。',
+      'Each early sector controls one weapon on the core. Hit the marked target to interrupt charges in the final sector. Overdrive helps.'),
+    doctrine: 'arc', skills: ['gun', 'dry_ice', 'electro_pierce'],
   },
 });
 
@@ -138,6 +170,54 @@ const MISSIONS = {
     mission('最后一束光', 'Last Ray', 'antenna lizard frostbeast', 'screen', 'boss_harvester', 'MCTS'),
     mission('破晓', 'Daybreak', 'shield wasp berserker', 'cross', 'boss_chaos_maker', 'TSMR'),
   ],
+  tether: [
+    mission('桥头绞盘', 'Winch House', 'armored heavy hyena', 'column'),
+    mission('断开的铆钉', 'Loose Rivets', 'lizard shield twohead', 'cross'),
+    mission('逆风悬索', 'Crosswind', 'crow flame armored', 'sweep', 'boss_wasp_queen'),
+    mission('临时栈桥', 'Temporary Pier', 'heavy tennis bandage', 'pincer'),
+    mission('双锚渡口', 'Twin Moorings', 'shield wasp berserker', 'screen', 'boss_warden'),
+    mission('深沟护栏', 'Guard Rail', 'splitter armored antenna', 'column', 'boss_corpse_ball'),
+    mission('桥下回声', 'Under the Span', 'lizard heavy crow', 'pincer'),
+    mission('漂移桥墩', 'Shifting Pier', 'bandage frostbeast flame', 'cross', 'boss_harvester'),
+    mission('钢缆剧振', 'Cable Whip', 'berserker wasp armored', 'sweep', 'boss_troll'),
+    mission('守桥的风暴', 'Storm on the Span', 'shield tennis lizard', 'column', 'boss_storm_vanguard'),
+  ],
+  beacon: [
+    mission('引航之光', 'Guide Light', 'crow twohead basketball', 'sweep'),
+    mission('浓雾航标', 'Fog Buoys', 'tennis armored lizard', 'screen'),
+    mission('修船坞', 'Drydock', 'shield flame wasp', 'pincer', 'boss_glutton'),
+    mission('灯塔盲区', 'Blind Sector', 'antenna hyena heavy', 'cross'),
+    mission('弧光哨塔', 'Arc Beacon', 'lizard shield berserker', 'column', 'boss_abyssal'),
+    mission('潮间地', 'Tidal Flats', 'wasp basketball frostbeast', 'cross', 'boss_harvester'),
+    mission('离岸沙洲', 'Sandbar', 'crow tennis bandage', 'sweep'),
+    mission('巡灯船队', 'Lightship Convoy', 'splitter wasp antenna', 'pincer', 'boss_storm_vanguard'),
+    mission('消失的船坞', 'Vanishing Dock', 'bandage shield flame', 'screen', 'boss_warden'),
+    mission('最后一盏雾灯', 'Last Beacon', 'wasp crow antenna', 'sweep', 'boss_wasp_queen'),
+  ],
+  rail: [
+    mission('货场入口', 'Freight Gate', 'hyena heavy twohead', 'column'),
+    mission('首道闸', 'First Crossing', 'lizard berserker shield', 'pincer'),
+    mission('积水道岔', 'Flooded Switch', 'armored flame tennis', 'cross', 'boss_troll'),
+    mission('空车回送', 'Empty Return', 'splitter heavy hyena', 'sweep'),
+    mission('轨道暗沟', 'Track Trench', 'flame lizard armored', 'column', 'boss_glutton'),
+    mission('交会站', 'Passing Loop', 'berserker crow heavy', 'screen', 'boss_storm_vanguard'),
+    mission('倒塌货栈', 'Fallen Depot', 'bandage twohead antenna', 'pincer'),
+    mission('信号未明', 'Signal Failure', 'hyena armored splitter', 'cross', 'boss_harvester'),
+    mission('急行货列', 'Express Freight', 'lizard wasp flame', 'sweep', 'boss_flame_overlord'),
+    mission('最后一班重车', 'Last Heavy Train', 'berserker shield hyena', 'column', 'boss_corpse_ball'),
+  ],
+  citadel: [
+    mission('晨光之门', 'Morning Gate', 'armored wasp hyena', 'column', null, 'LBGD'),
+    mission('折返廊', 'Return Gallery', 'lizard shield tennis', 'pincer', 'boss_glutton', 'BGLD'),
+    mission('输送环', 'Supply Ring', 'flame twohead heavy', 'cross', 'boss_corpse_ball', 'GLBD'),
+    mission('冷光平台', 'Cold Light', 'frostbeast wasp antenna', 'sweep', 'boss_wasp_queen', 'BLGD'),
+    mission('光缆井', 'Optical Shaft', 'berserker tennis shield', 'screen', 'boss_storm_vanguard', 'LGBD'),
+    mission('运转层', 'Turbine Hall', 'hyena heavy basketball', 'column', 'boss_harvester', 'GBLD'),
+    mission('静寂外环', 'Outer Silence', 'bandage lizard crow', 'pincer', 'boss_troll', 'LBGD'),
+    mission('熄灭的信号', 'Dark Signal', 'splitter wasp armored', 'screen', 'boss_warden', 'BGLD'),
+    mission('高塔之巅', 'Tower Crown', 'antenna frostbeast flame', 'sweep', 'boss_flame_overlord', 'GBLD'),
+    mission('日出之前', 'Before Sunrise', 'shield wasp berserker', 'cross', 'boss_chaos_maker', 'LBGD'),
+  ],
 };
 
 const FINALES = {
@@ -147,10 +227,15 @@ const FINALES = {
   siege: copy('断崖炮长', 'Cliff Gunner'),
   molten: copy('熔盐巨像', 'Furnace Colossus'),
   eclipse: copy('食日者', 'Sun Eater'),
+  tether: copy('断桥锚卫', 'Anchor Warden'),
+  beacon: copy('雾灯蜂后', 'Beacon Queen'),
+  rail: copy('破轨重车', 'Railbreaker'),
+  citadel: copy('晨星主宰', 'Morning Star'),
 };
 const SHORT_RULES = {
   convoy: copy('护板', 'Armor'), tide: copy('涨潮', 'Tide'), relay: copy('棱镜', 'Prism'),
   siege: copy('炮击', 'Salvo'), molten: copy('熔炉', 'Heat'),
+  tether: copy('断索', 'Links'), beacon: copy('显形', 'Light'), rail: copy('拦车', 'Rail'), citadel: copy('主核', 'Core'),
 };
 const FORMATION_HINTS = {
   column: copy('纵队沿斜线压近，穿透打整列', 'Column · Pierce down the file'),
@@ -159,7 +244,7 @@ const FORMATION_HINTS = {
   screen: copy('前排向外分开，瞄准中路后援', 'Screen · Hit reinforcements in the gap'),
   sweep: copy('敌群横扫，朝行进方向提前开火', 'Sweep · Lead the moving flank'),
 };
-const CYCLE = { C: 'convoy', T: 'tide', R: 'relay', S: 'siege', M: 'molten' };
+const CYCLE = { C: 'convoy', T: 'tide', R: 'relay', S: 'siege', M: 'molten', L: 'tether', B: 'beacon', G: 'rail', D: 'citadel' };
 
 export function buildFrontierSpec(stage, chapter) {
   const id = chapter.biome;
@@ -173,7 +258,7 @@ export function buildFrontierSpec(stage, chapter) {
     formationHint: FORMATION_HINTS[formation],
     accent: chapter.palette.accent,
   };
-  if (boss === 'boss_abyssal') {
+  if (boss === 'boss_abyssal' && stage <= 260) {
     frontier.counter = id === 'siege'
       ? copy('击杀标记敌人或开启超载断炮。首领受冰冻会回血，改用电磁穿刺。', 'Kill marked spotters or use Overdrive. Freeze heals the boss. Use Electro Pierce.')
       : copy('涨潮时超载截流，减速拦截地面敌人。首领受冰冻会回血，改用电磁穿刺。', 'Overdrive during the tide warning or slow ground units. Freeze heals the boss. Use Electro Pierce.');
@@ -222,12 +307,49 @@ export function buildFrontierSpec(stage, chapter) {
     frontier.counter = copy('用电磁穿刺抵消升温。首领入场会打开热阀，冰电命中首领 4 轮或超载可关阀。首领抗冰火，优先电系。',
       'Electric hits cool the furnace and bypass the boss’s fire and ice armor. Close its heat valve with four ice or electric hits, or Overdrive.');
   }
+  if (stage >= 264 && stage <= 270) {
+    frontier.hint = copy('手瞄或超载协助断索', 'Aim or Overdrive to cut links');
+  }
+  if (stage >= 274 && stage <= 280) {
+    frontier.hint = copy('手瞄或超载期间显形', 'Reveal with aim or Overdrive');
+  }
+  if (stage >= 284 && stage <= 290) {
+    frontier.hint = copy('前锋进场和过线都会装炮', 'Vanguards arm on entry too');
+    frontier.counter = copy('第 3、8、13、18 波前锋进场就会装炮。过轨时也会装填。冰电直击 3 次或超载可打断。',
+      'Vanguards arm on entry in waves 3, 8, 13 and 18. Every crossing also arms a gun. Use 3 ice or electric hits or Overdrive.');
+  }
+  if (stage === 270) {
+    frontier.counter = copy('击杀一端再命中另一端即可断索。锚卫会再次拉索，留穿透火力清护卫。',
+      'Kill one end and hit the survivor. The Anchor Warden can attach a second escort. Keep piercing fire ready.');
+  }
+  if (stage === 275) {
+    frontier.counter = copy('用手瞄或 6 次直击令潜伏领队显形。冰冻会治疗首领，优先电系和激光。',
+      'An aimed shot or 6 direct hits reveal a leader. Freeze heals the boss. Favor electricity and lasers.');
+  }
+  if (stage === 280) {
+    frontier.counter = copy('蜂后能再次潜伏。借灯光、手瞄或连续 6 次直击令其显形。飞行护卫不受地面技能影响。',
+      'The Queen can hide again. Use light, an aimed gun hit or 6 direct hits to reveal her. Bring anti-air skills.');
+  }
+  if (stage === 289) {
+    frontier.skills = ['electro_pierce', 'arc_electron', 'gun'];
+    frontier.counter = copy('前锋进场和过线都会装炮。冰电直击 3 次或超载可打断。首领抗冰火，带电磁穿刺截车。',
+      'Vanguards arm on entry and at crossings. Jam with 3 ice or electric hits or Overdrive. Favor electric against the fire- and ice-resistant boss.');
+  }
+  if (stage === 290) {
+    frontier.counter = copy('破轨重车和前锋进场时就装炮，之后每次过线再装填。冰电直击 3 次或超载可打断。',
+      'Railbreaker and the vanguards arm on entry and again at each line. Interrupt with 3 ice or electric hits or Overdrive.');
+  }
   if (pattern) {
     const zh = cycle.map(r => SHORT_RULES[r].zh).join(' → ');
     const en = cycle.map(r => SHORT_RULES[r].en).join(' → ');
     frontier.hint = copy(zh, en);
     frontier.counter = copy('每五波一段，按提示破板、截潮、碎镜、断炮或排热半管。', 'Per five waves, break armor or prism, stop a surge or salvo, or vent 50 heat.');
-    if (finale) {
+    if (id === 'citadel') {
+      const need = stage >= 298 ? 2 : 1;
+      frontier.counter = copy(
+        '前三段各成功应变 ' + need + ' 次，拆除对应模组。剩余模组会在末段开炮。标记蓄能时连击断炮，超载可抵两击。',
+        'Counter ' + need + ' threat' + (need > 1 ? 's' : '') + ' per sector to strip weapons. Surviving modules fire in the last sector. Hit the charging target. Overdrive counts twice.');
+    } else if (finale) {
       frontier.counter = copy('每五波更换规则。食日者半血时转入炮击，保留超载中断。', 'Rules change every five waves. Save Overdrive to stop the Sun Eater’s salvo at half HP.');
     }
   }
@@ -235,7 +357,7 @@ export function buildFrontierSpec(stage, chapter) {
     en: title.en, zh: title.zh,
     enemies: lineup.split(' '),
     boss, bossTitle: finale ? FINALES[id] : null,
-    bossHpBonus: finale ? (id === 'eclipse' ? 1.55 : 1.28) : 1.06,
+    bossHpBonus: finale ? (['eclipse', 'citadel'].includes(id) ? 1.55 : 1.28) : 1.06,
     focusZh: frontier.hint.zh, focusEn: frontier.hint.en,
     summaryZh: frontier.counter.zh, summaryEn: frontier.counter.en,
     frontier,
@@ -255,6 +377,10 @@ const VANGUARD_PAIRS = {
   relay: ['regenerating', 'armored_shell'],
   siege: ['unstoppable', 'vanguard_aura'],
   molten: ['volatile', 'regenerating'],
+  tether: ['vanguard_aura', 'frenzied'],
+  beacon: ['armored_shell', 'regenerating'],
+  rail: ['frenzied', 'volatile'],
+  citadel: ['armored_shell', 'vanguard_aura'],
 };
 
 /** Vary launch lanes, pack timing, escorts and elite pairs before freezing a phase. */
@@ -279,6 +405,19 @@ export function arrangeFrontierWave(spec, wave, groups, makeGroup, waveHpMult) {
       exact: true,
     });
     groups.unshift(captain);
+  }
+
+  // Late Citadel stages ask for two cuts in a five-wave sector. One more
+  // escort takes the captain role so losing a tie at the boundary is recoverable.
+  if (f.id === 'citadel' && spec.stage >= 298 && rule === 'tether' && wave % 5 === 4) {
+    const squad = escorts.find(g => g.count > 3);
+    if (squad) {
+      squad.count--;
+      groups.push(makeGroup(squad.kind, 1, 0, .3, spec.stage, wave, {
+        hp: Math.round(spec.walkerHp * waveHpMult(wave) * 4),
+        isElite: true, eliteModifiers: [], exact: true,
+      }));
+    }
   }
 
   let leader = 0;
@@ -369,6 +508,34 @@ const TRIALS = freezeDeep({
     hint: copy('双重规则，半血双炮', 'Paired threats, twin salvos'),
     counter: copy('每五波转入下一组威胁。食日者半血时引导双炮，手动瞄准命中标记或超载可断副炮。', 'Threats rotate every five waves. At half HP the Sun Eater charges twin salvos. Manually hit a marker or use Overdrive to jam the backup.'),
     doctrine: 'arc', skills: ['gun', 'dry_ice', 'electro_pierce'],
+  },
+  270: {
+    id: 'tether', name: copy('三重绞索', 'Triple Knot'),
+    hint: copy('先断一端，另一端三连击', 'Kill one, hit the other thrice'),
+    counter: copy('击杀一端后，追击另一端 3 次。手瞄主炮命中或直接击杀也能断索。锚卫会再次连线。',
+      'Kill one end, then hit the survivor 3 times. A manually aimed gun hit or a kill also cuts the link. The Warden can link again.'),
+    doctrine: 'breach', skills: ['gun', 'electro_pierce', 'arc_electron'],
+  },
+  280: {
+    id: 'beacon', name: copy('断电之夜', 'Blackout'),
+    hint: copy('灯灭后优先手瞄潜伏者', 'Aim during blackouts'),
+    counter: copy('领队入场时灯塔暂时熄灭。手瞄主炮命中或直击 6 次令其显形，超载期间每次算两击。蜂后还会再次潜伏。',
+      'The beacon dims as leaders arrive. Reveal with one aimed shot or 6 hits. Overdrive hits count twice. The Queen hides again.'),
+    doctrine: 'arc', skills: ['gun', 'electro_pierce', 'guided_laser'],
+  },
+  290: {
+    id: 'rail', name: copy('全线鸣笛', 'All Tracks Live'),
+    hint: copy('每辆车进场时多一次装填', 'All carriers arm on entry'),
+    counter: copy('每辆运车入场就会装炮，过线还会继续装填。冰电直击 3 次或超载可打断，击杀也能停炮。',
+      'Every carrier arms on entry and at each crossing. Interrupt with 3 ice or electric hits, Overdrive or a kill.'),
+    doctrine: 'guard', skills: ['electro_pierce', 'dry_ice', 'ice_storm'],
+  },
+  300: {
+    id: 'citadel', name: copy('极昼反转', 'Polar Reversal'),
+    hint: copy('拆模组，交替命中破核', 'Strip modules, mix hits'),
+    counter: copy('每段成功应变 2 次拆模组。末段主核只计交替伤害，手瞄命中和超载各抵两击。',
+      'Counter 2 threats per sector. The core requires alternating types. An aimed hit or Overdrive counts twice.'),
+    doctrine: 'arc', skills: ['gun', 'electro_pierce', 'dry_ice'],
   },
 });
 
