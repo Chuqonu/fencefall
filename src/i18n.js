@@ -423,12 +423,12 @@ const ROWS = [
   ['pasteHere', 'Paste exported save JSON here…', '在此粘贴导出的存档 JSON…'],
   ['exportHint', 'Save exported below — tap Copy to keep a backup.', '存档已生成，点击「复制存档」保存。'],
   ['copyUnavailable', 'Clipboard unavailable; copy manually from the box.', '剪贴板不可用，请手动全选复制。'],
-  ['howtoLead', 'Master Fencefall combat & progression in 5 rules:', '5 步玩转末日防线构筑与养成：'],
-  ['helpOverview', 'Hold & drag on the battlefield to aim the Gatling turret at ranged zombies, healers, or bosses!', '战斗中按住战场拖动即可手动控制加特林重机枪，优先点杀远程与医疗僵尸保三星！'],
-  ['helpDraft', 'Stack Gun mods (Burst, Volley, Split, Explosive) + 4 Active Skills to trigger Tier-3 Evolutions & Combos.', '局内叠加枪械连发/齐射/分裂/爆炸，搭配 4 个自动技能解锁金色三阶进阶与连携！'],
-  ['helpRange', 'Defeat Wave 5/10/15 Elites for 1/3/5-draw Supply Crate Roulettes.', '击杀第 5/10/15 波精英掉落转盘补给箱，抽取 1 连/3 连/5 连大满贯局内强化！'],
-  ['helpFence', 'Check Stage Intel before deploying: Flying mobs ignore Ground skills; swap elements against Immune bosses!', '战前必看「关卡情报」：空中怪免地，抗性/免疫首领需切换对应弱点元素！'],
-  ['helpPlacement', 'Upgrade 6 Gatling Parts for distinct specialties, socket 18-slot Gem Pages (5+5+5+3 Marks/Seals/Glyphs/Star Cores), upgrade Skills (+2% Crit DMG/lv) & Bastion Lv.1–120.', '局外强化加特林六大部件获得专属属性、在 18 槽独立宝石页（5+5+5+3）镶嵌/合成/洗练宝石、升级技能（每级+2%暴伤）与防线城墙！'],
+  ['howtoLead', 'From your first wave to a complete build', '从守住第一波到成型一套构筑'],
+  ['helpOverview', 'The gun fires on its own. Hold and drag to focus fire on healers, ranged attackers or the boss.', '主炮自动开火。按住战场拖动瞄准，优先点掉治疗、远程或首领。'],
+  ['helpDraft', 'Pick gun mods or learn up to four automatic skills. Check enemy weaknesses before deployment. Ground attacks miss flyers.', '强化主炮，或学习最多四个自动技能。战前先看弱点，地面攻击打不到飞行敌人。'],
+  ['helpRange', 'Open elite crates for more picks. Save overdrive for a crowded wall or a dangerous salvo. It reloads the gun instantly.', '击败精英可开补给箱，获得额外选卡。墙前拥挤或敌人要齐射时开启超载，立刻补满弹药。'],
+  ['helpFence', 'Open Tactics after your first battle. Switch freely, then finish the listed goals on different stages to unlock choices.', '首战后打开战术手册，自由切换路线。在不同关卡达成目标，解锁新的战术选择。'],
+  ['helpPlacement', 'Clear stage 3 to plan an evolution or combo. After stage 5, you can preview and take up to three pending picks together.', '通关第 3 关可在构筑手册选定进阶或连携目标。通关第 5 关后，多次选卡可预览并连选，最多三张。'],
 
   // Rookie Ops & Milestone Bounties
   ['rookieOpsTitle', 'Rookie Ops · Day-1 Bounties', '新人行动 · 开荒赏金'],
@@ -509,9 +509,9 @@ const ROWS = [
 
   // v8 Graphics Engine Setting
   ['graphicsTitle', 'Graphics Engine', '画面引擎'],
-  ['graphicsWebGL', '3D PBR (GPU)', '3D 光影 (GPU)'],
-  ['graphics2D', 'Classic 2D', '经典 2D'],
-  ['graphicsHint', 'WebGL 2 hardware-accelerated 3D lighting, wet reflections & HDR bloom.', '启用 WebGL 2 硬件加速 3D 实时光影、湿滑倒影与 HDR 泛光。'],
+  ['graphicsWebGL', '3D · WebGL 2', '3D 光影'],
+  ['graphics2D', '2D', '经典 2D'],
+  ['graphicsHint', '3D adds lighting and reflections. Select 2D for lower graphics load.', '3D 提供实时光影与倒影。发热或卡顿时可切换到 2D。'],
 
   // v8 Battle Cues
   ['hordeSurge', 'HORDE SURGE!', '尸潮暴走！AOE清场！'],
@@ -618,6 +618,8 @@ const ROWS = [
   ['invalid_enum', 'Save contains unknown item or state tags.', '存档包含无法识别的状态或道具字段。'],
   ['too_large', 'Save data is too large to import.', '存档体积过大，无法导入。'],
   ['quota', 'Browser storage is full. Free space and retry.', '浏览器存储空间已满，请清理空间后重试。'],
+  ['unreadableProfile', 'The existing local profile could not be read. Your original data is untouched. Back up this session and restore a valid file in Settings.', '本地养成记录无法读取，原始数据已保留。请备份本次进度，再到设置导入有效存档。'],
+  ['unreadableRun', 'This local battle could not be read. Your original data is untouched. Keep a backup and import a valid save in Settings.', '本地战局无法读取，原始数据已保留。请先备份，再到设置导入有效存档。'],
   ['storage_unavailable', 'Browser storage is unavailable in this mode.', '当前浏览器模式无法访问本地存储。'],
   ['importEmpty', 'Paste a save backup first.', '请先粘贴存档内容。'],
   ['legacyRunReset', 'Profile upgraded. Start a new battle to continue the campaign.', '档案已升级，请开启新一局战斗。'],

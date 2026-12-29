@@ -183,8 +183,9 @@ def run(browser,args,site,fixture):
         }""")
         frames=metrics['frames']
         gaps=[round(b-a,2) for a,b in zip(frames,frames[1:])]
-        metrics['fps']=round(1000*len(gaps)/sum(gaps),2) if gaps and sum(gaps)>0 else None
-        metrics['p95']=sorted(gaps)[int(.95*(len(gaps)-1))] if gaps else None
+        enough=len(frames)>=10 and sum(gaps)>=500
+        metrics['fps']=round(1000*len(gaps)/sum(gaps),2) if enough else None
+        metrics['p95']=sorted(gaps)[int(.95*(len(gaps)-1))] if enough else None
         metrics['fcp']=metrics['paint']['first-contentful-paint']
         metrics['effective']=max(metrics['fcp'],metrics['hitReady'])
         if 'battleNext' in metrics:

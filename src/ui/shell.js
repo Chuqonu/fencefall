@@ -30,6 +30,7 @@ import {DOCTRINES, getDoctrineProgress} from '../systems/doctrines.js';
 import {computeMetaStats, getActionableBadges} from '../systems/progression.js';
 import {catalogIcon, currencyIcon, dockIcon, navIcon, turretAvatarIcon} from './icons.js';
 import {formatNum, localize, t as translate} from '../i18n.js';
+import {confirmRunReplacement} from './controls.js';
 import {readCssPalette, triggerHaptic} from '../motion.js';
 
 const CYCLE_SPEEDS = [1, 2, 3];
@@ -849,7 +850,13 @@ export function mountShell(root, api) {
       return;
     }
     if (action === 'restart') {
-      api.act('restart');
+      const state = readState();
+      if (state && !isTerminalPhase(state.phase)) {
+        const currentId = state.runId;
+        confirmRunReplacement({doc,lang:languageOf(readProfile())}, state, button, true, () => {
+          if (readState()?.runId === currentId) api.act('restart');
+        });
+      }
       return;
     }
     if (action === 'resume') releaseHold();
@@ -863,6 +870,7 @@ export function mountShell(root, api) {
     const ui = readUI();
     const screen = screenName(ui, state);
 
+    if (event.code === 'Space' && event.target?.closest?.('button')) return;
     if (event.code === 'Escape') {
       if (screen !== 'battle' && state && !isTerminalPhase(state.phase)) {
         event.preventDefault();
@@ -873,6 +881,9 @@ export function mountShell(root, api) {
       } else if (screen === 'battle' && Number(ui?.selectedSlot) >= 0) {
         event.preventDefault();
         api.act('selectSlot', {index: -1});
+      } else if (screen === 'battle' && state?.phase === 'playing' && !isOverlayBlocking(state)) {
+        event.preventDefault();
+        api.act('pause');
       }
       return;
     }
@@ -1025,7 +1036,7 @@ export function mountShell(root, api) {
     const menuOpen = screen !== 'battle';
     fieldSlot.inert = menuOpen || overlayOpen || showPauseModal;
     panelWrap.inert = menuOpen || showPauseModal;
-    hud.inert = menuOpen;
+    hud.inert = menuOpen || overlayOpen || showPauseModal;
     skillBar.inert = menuOpen || showPauseModal;
 
     // Re-measure cached layout vars ONLY on screen transition or ResizeObserver/resize invalidation
@@ -1049,9 +1060,18 @@ export function mountShell(root, api) {
     menuRoot.classList.toggle('is-open', menuOpen);
 
     // Pause Modal visibility
+    const enteringPause = showPauseModal && pauseModal.hidden;
+    const leavingPause = !showPauseModal && !pauseModal.hidden;
     pauseModal.hidden = !showPauseModal;
     pauseModal.inert = !showPauseModal;
     pauseModal.classList.toggle('is-open', showPauseModal);
+    if (enteringPause) {
+      pauseModal.setAttribute('aria-label', text('pauseTitle'));
+      pauseCard.scrollTop = 0;
+      pauseResumeBtn.focus?.({preventScroll:true});
+    } else if (leavingPause && !menuOpen && !overlayOpen) {
+      pauseButton.focus?.({preventScroll:true});
+    }
 
     // --- Non-Battle Topbar & Global Actionable 5-Tab Bottom Nav ---
     // Skip computeMetaStats() & getActionableBadges() completely during battle!
@@ -1254,6 +1274,8 @@ export function mountShell(root, api) {
         '  ' + objective.count + '/' + objective.target);
       if (trial) goals.push(trial.name[lang] + ' · ' + trial.counter[lang]);
       else if (stageSpec?.frontier && !state.endless) goals.push(stageSpec.frontier.counter[lang]);
+      if (stageSpec?.frontier?.formationHint && !state.endless) goals.push(stageSpec.frontier.formationHint[lang]);
+      if (ui?.saveIssue) goals.push(lang === 'zh' ? '进度尚未写入本机，返回大厅可备份。' : 'Progress is not saved. Return to the lobby for a backup.');
       pauseGoals.hidden = !goals.length;
       setText(pauseGoals, goals.join('\n'));
     }
@@ -1605,7 +1627,9 @@ export function mountShell(root, api) {
     const entryName = state.systems?.waves?.approach && stageSpec?.bossTitle
       ? (lang === 'zh' ? '首领接近 · ' : 'Boss approaching · ') + localize(stageSpec.bossTitle,lang)
       : '';
-    const note = messageText(ui?.message, lang);
+    const note = ui?.saveIssue && showPauseModal
+      ? (lang === 'zh' ? '当前进度未保存，返回大厅可备份。' : 'Unsaved progress. Return to lobby to back up.')
+      : messageText(ui?.message, lang);
     setText(messageNode, note);
     setText(liveNode, [entryName, pTxt, note].filter(Boolean).join(' · '));
   }
@@ -1845,6 +1869,7 @@ function battleCriticalKey(state, profile, ui, boss) {
     state?.runId || '',
     ui?.selectedSlot ?? -1,
     ui?.message || '',
+    ui?.saveIssue || '',
     lang,
     sound,
     reduced,

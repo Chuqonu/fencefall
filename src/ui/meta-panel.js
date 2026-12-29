@@ -103,7 +103,8 @@ import {
   t as translate,
 } from '../i18n.js';
 import * as icons from './icons.js';
-import { h, btn, openPanel } from './controls.js';
+import { h, btn, openPanel, confirmRunReplacement } from './controls.js';
+import { backupCard, localWarning } from './backups.js';
 import { trainingButton, targetWashButton } from './training.js';
 import { bookButton } from './build-book.js';
 import { PLAN_UNLOCK_STAGE, activePlan } from '../systems/blueprints.js';
@@ -416,23 +417,8 @@ function act(ctx, action, payload, confirmed = false) {
   const current = ctx.run;
   if (!confirmed && (action === 'start' || action === 'restart') && current
       && !['victory', 'defeat', 'abandon'].includes(current.phase)) {
-    const {doc, lang} = ctx;
-    const zh = lang === 'zh';
-    const panel = openPanel(ctx, {
-      id: 'replace-run', trigger: doc.activeElement,
-      title: zh ? '替换暂停的战斗？' : 'Replace paused battle?',
-      subtitle: zh ? '第 ' + current.stageNumber + ' 关 · 第 ' + current.wave.current + ' 波'
-        : 'Stage ' + current.stageNumber + ' · Wave ' + current.wave.current,
-    });
-    panel.body.append(h(doc, 'p', {text: zh
-      ? '开始新战斗会丢失本局构筑和未结算的奖励。要保留这局，请取消后选择继续战斗。'
-      : 'A new battle discards this build and unclaimed rewards. Cancel and resume to keep your run.'}));
-    const cancel = btn(ctx, {testid: 'btn-keep-run', label: zh ? '取消' : 'Cancel'});
-    cancel.addEventListener('click', panel.close);
-    const replace = btn(ctx, {testid: 'btn-replace-run', className: 'btn-danger', label: zh ? '确认替换' : 'Replace run'});
-    replace.addEventListener('click', () => { panel.close(); act(ctx, action, payload, true); });
-    panel.foot.append(cancel, replace);
-    panel.show();
+    confirmRunReplacement(ctx, current, ctx.doc.activeElement, action === 'restart',
+      () => act(ctx, action, payload, true));
     return {ok: false, pending: true};
   }
   try {
@@ -1657,6 +1643,7 @@ function renderMenu(ctx, root) {
         h(doc, 'span', {text: loc(rule.hint, lang)}),
       ]),
       h(doc, 'p', {text: loc(rule.counter, lang)}),
+      rule.formationHint ? h(doc, 'p', {className: 'ff-formation', text: loc(rule.formationHint, lang)}) : null,
       objective ? h(doc, 'p', {className: 'ff-objective', text: (objectiveEarned ? '✓ ' : '') +
         loc(objective.name, lang) + ' · ' + loc(objective.goal, lang)
           + (objectiveEarned ? '' : zh ? ' · 首获洗练剂 ×2' : ' · +2 Solvent on first award')}) : null,
@@ -4173,7 +4160,6 @@ function renderCodexInPlace(ctx, root, forceSettings) {
 
 function renderSettingsBody(ctx, stack) {
   const {doc, api, lang, profile} = ctx;
-  stack.append(accountCard(ctx, {alwaysOpen: true}));
   const prefs = h(doc, 'section', {className: 'm-card m-prefs', 'data-testid': 'meta-settings'}, [
     h(doc, 'h2', {text: tr(api, lang, 'settings')}),
     h(doc, 'div', {className: 'm-pref-row'}, [
@@ -4241,6 +4227,11 @@ function renderSettingsBody(ctx, stack) {
     ]),
     h(doc, 'p', {className: 'muted m-pref-hint', text: tr(api, lang, 'graphicsHint')}),
   ]));
+  const graphics = api?.getRenderStats?.();
+  if (rendererMode === 'webgl2' && graphics?.fallbackReason && graphics.backend === 'canvas2d') {
+    prefs.append(h(doc,'p',{className:'ff-pref-warning',role:'status','data-testid':'graphics-fallback',
+      text:lang==='zh'?'当前设备无法启用 3D，已自动使用 2D。':'3D is unavailable. Using 2D for this session.'}));
+  }
   stack.append(prefs);
 
   // 5-Step Quick Guide (cleanly numbered by <ol> with zero duplicate "1. 1." prefixes)
@@ -4251,60 +4242,24 @@ function renderSettingsBody(ctx, stack) {
       h(doc, 'li', {text: tr(api, lang, k).replace(/^\s*\d+\.\s*/, '')})
     )),
   ]);
-  stack.append(guide);
 
   // Save Export / Import
-  const save = h(doc, 'section', {className: 'm-card m-save', 'data-testid': 'settings-save'}, [
-    h(doc, 'h3', {text: tr(api, lang, 'saveData')}),
-    h(doc, 'p', {className: 'muted', text: tr(api, lang, 'saveHelp')}),
-  ]);
-  const exportBtn = btn(ctx, {testid: 'btn-export', label: tr(api, lang, 'exportSave')});
-  exportBtn.addEventListener('click', () => {
-    const res = act(ctx, 'exportSave');
-    if (res?.ok && res.text) {
-      local.exportText = res.text;
-      ctx.rerender();
-      setFlash(ctx, 'ok', 'exportHint');
+  stack.append(backupCard(ctx, local, (kind,key) => setFlash(ctx,kind,key), result => {
+    local.importText = '';
+    local.exportText = '';
+    local.backupOwner = null;
+    local.stageNum = null;
+    local.chapterIdx = null;
+    local.lastSyncedSelected = null;
+    if (api.getUI?.()?.screen !== 'battle') {
+      ctx.rerenderScreen(api.getUI?.()?.screen || 'menu');
+      setFlash(ctx, 'ok', result.notice || 'saved');
     }
-  });
-  const copyBtn = btn(ctx, {testid: 'btn-copy', label: tr(api, lang, 'copySave'), disabled: !local.exportText});
-  copyBtn.addEventListener('click', () => {
-    if (local.exportText && globalThis.navigator?.clipboard?.writeText) {
-      globalThis.navigator.clipboard.writeText(local.exportText).then(
-        () => setFlash(ctx, 'ok', 'copied'),
-        () => setFlash(ctx, 'warn', 'copyUnavailable')
-      );
-    } else {
-      setFlash(ctx, 'warn', 'copyUnavailable');
-    }
-  });
-  save.append(h(doc, 'div', {className: 'm-row-2'}, [exportBtn, copyBtn]));
-  if (local.exportText) {
-    save.append(h(doc, 'textarea', {'data-testid': 'export-text', readonly: 'true', rows: '3', value: local.exportText}));
-  }
-  const importArea = h(doc, 'textarea', {
-    'data-testid': 'import-text',
-    rows: '3',
-    placeholder: tr(api, lang, 'pasteHere'),
-    value: local.importText,
-  });
-  importArea.addEventListener('input', (e) => { local.importText = e.target.value; });
-  const importBtn = btn(ctx, {testid: 'btn-import', label: tr(api, lang, 'importSave'), className: 'm-full-btn'});
-  importBtn.addEventListener('click', () => {
-    const raw = importArea.value.trim();
-    if (!raw) { setFlash(ctx, 'warn', 'importEmpty'); return; }
-    const res = act(ctx, 'importSave', {text: raw});
-    if (res?.ok) {
-      local.importText = '';
-      local.stageNum = null;
-      local.chapterIdx = null;
-      local.lastSyncedSelected = null;
-      ctx.rerender();
-      setFlash(ctx, 'ok', 'saved');
-    }
-  });
-  save.append(importArea, importBtn);
-  stack.append(save);
+  }));
+  guide.append(h(doc,'p',{className:'ff-controls-help',text:lang==='zh'
+    ? '键盘 · 空格或 P 暂停，1、2、3 选卡，E 释放超载，M 返回大厅。'
+    : 'Keyboard · Space or P pauses, 1–3 pick cards, E activates overdrive and M returns to the lobby.'}));
+  stack.append(guide,accountCard(ctx));
   stack.append(h(doc, 'p', {className: 'muted m-footnote', text: `Fencefall V14 · ${TOTAL_STAGES} ${lang === 'zh' ? '关' : 'stages'} · v${CONTRACT_VERSION}`}));
 }
 
@@ -4507,8 +4462,8 @@ function renderResults(ctx, root) {
     }
 
     // Dropped Parts & Gems Showcase (with inline 1-Tap Install/Socket for upgrades!)
-    const gearDrops = Array.isArray(s.gearDrops) ? s.gearDrops : [];
-    const gemDrops = Array.isArray(s.gemDrops) ? s.gemDrops : [];
+    const gearDrops = Array.isArray(s.gearDrops) ? s.gearDrops.filter(item => item && GEAR_SLOT_INFO[item.slot]) : [];
+    const gemDrops = Array.isArray(s.gemDrops) ? s.gemDrops.filter(item => item && GEM_AFFIXES[item.affixId]) : [];
     if (gearDrops.length || gemDrops.length) {
       let dropIdx = 0;
       const dropNodes = [];
@@ -4964,6 +4919,12 @@ export function renderMetaPanel(container, screen, state, profile, api) {
     'data-lang': lang,
   });
 
+  if (local.backupOwner && local.backupOwner !== safeProfile) {
+    local.exportText = local.importText = '';
+    local.backupOwner = null;
+  }
+  const warning = localWarning(ctx);
+  if (warning) root.append(warning);
   if (isScreenEnter) {
     const camTab = view === 'menu'
       ? 'lobby'

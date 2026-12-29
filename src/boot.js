@@ -19,6 +19,7 @@ import {setBlueprint} from './systems/blueprints.js';
 import {configureDoctrine} from './systems/doctrines.js';
 import * as runes from './systems/runes.js';
 import * as storage from './storage.js';
+import {localProgress, previewSave} from './local-progress.js';
 import * as i18n from './i18n.js';
 import * as waves from './systems/waves.js';
 import * as shellMod from './ui/shell.js';
@@ -285,7 +286,7 @@ export const ACTIONS = Object.freeze([
   'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
   'loginCode', 'logoutAccount', 'getSyncLink', 'vipTopUpMats', 'vipUnlockStages', 'vipResetProgress',
   'cloudConnect', 'cloudConnectWorker', 'cloudDisconnect', 'cloudSyncNow', 'cloudForcePush', 'cloudForcePull', 'getCloudPairingLink',
-  'exportSave', 'importSave', 'hover', 'endless',
+  'exportSave', 'importSave', 'previewSave', 'retrySave', 'rescueSave', 'hover', 'endless',
 ]);
 
 const MODULES = {
@@ -414,6 +415,7 @@ export function computeUiMark(view, state, prof, cloud) {
     view?.screen || 'menu',
     view?.selectedSlot ?? -1,
     view?.message || '',
+    view?.saveIssue || '',
     view?.exportText?.length || 0,
     state?.runId || '',
     state?.phase || '',
@@ -515,6 +517,7 @@ export async function createController(options = {}) {
   const cloudDebounceMs = hasCustomCloudDebounce ? Math.max(0, options.cloudDebounceMs) : 1200;
   let activeCode = options.profile ? null : account.loadActiveCode(injected);
   let recentCodes = account.loadRecentCodes(injected);
+  const writes = localProgress();
   let profile = options.profile || null;
   let run = null;
   let storedRun = null;
@@ -566,6 +569,7 @@ export async function createController(options = {}) {
     : cloudSync.loadCloudConfig(injected);
 
   function isCloudReadyForActive() {
+    if (writes.isBlocked()) return false;
     if (cloudCfg.provider === 'cloudflare') {
       return Boolean(cloudCfg.endpoint && cloudCfg.cfToken && cloudCfg.cfCode && activeCode === cloudCfg.cfCode);
     }
@@ -651,9 +655,10 @@ export async function createController(options = {}) {
     return null;
   }
 
+  const initialProfile = profile || loadProfile();
   if (!profile) {
     const maker = engine.createProfile || createDefaultProfile;
-    profile = loadProfile() || maker(detectLanguage());
+    profile = initialProfile || maker(detectLanguage());
     if (activeCode) account.applyAccountEntitlements(profile, activeCode);
   }
   if (profile && typeof profile === 'object') {
@@ -662,6 +667,7 @@ export async function createController(options = {}) {
   }
   storedRun = loadStoredRun();
   if (!storedRun) ui.message = storageCall('legacyRunNotice', []) || '';
+  writes.inspect(currentStore(), !!initialProfile, !!storedRun, ui.message === 'legacyRunReset');
   if (storedRun && storedRun.phase === 'playing') storedRun.paused = true;
 
   function effectiveCloudDebounceMs() {
@@ -694,15 +700,22 @@ export async function createController(options = {}) {
   }
 
   function saveProfile({markDirty = true, pushImmediate = false} = {}) {
-    try { storageCall('saveProfile', [profile]); } catch (error) { console.error('[fencefall] profile save failed', error); }
-    if (markDirty) {
+    const result = writes.write('profile', () => storageCall('saveProfile', [profile]));
+    if (result.ok && markDirty) {
       cloudSync.saveLocalUpdatedAt(activeCode, Date.now(), injected);
       scheduleCloudPush(pushImmediate);
     }
+    return result;
   }
   function saveRun() {
-    if (!run) return;
-    try { storageCall('saveRun', [exportRunSafe(run)]); } catch (error) { console.error('[fencefall] run save failed', error); }
+    if (!run) return {ok: true};
+    return writes.write('run', () => storageCall('saveRun', [exportRunSafe(run)]));
+  }
+  function retrySave() {
+    writes.retry(currentStore());
+    const saved = saveProfile();
+    if (!saved.ok || !run) return saved;
+    return saveRun();
   }
 
   function isTerminalPhase(phase) {
@@ -1244,7 +1257,10 @@ export async function createController(options = {}) {
     if (action === 'getCloudPairingLink') return generateCloudPairingLink(payload.baseUrl);
 
     if (action === 'move' || action === 'dragDrop') return {ok: false, reason: 'heroFixed'};
-    if (action === 'exportSave') return exportCurrent();
+    if (action === 'retrySave') return retrySave();
+    if (action === 'rescueSave') return writes.rescue(currentStore());
+    if (action === 'previewSave') return previewSave(payload.text);
+    if (action === 'exportSave') return exportCurrent(payload.profileOnly === true);
     if (action === 'importSave') return importCurrent(payload.text);
     return {ok: false, reason: 'unknown-action'};
   }
@@ -1271,6 +1287,7 @@ export async function createController(options = {}) {
       const imported = store ? storage.importSave(savePayload, store) : storage.importSave(savePayload);
       if (!imported?.ok || !imported.profile) return false;
       profile = imported.profile;
+      writes.clear();
       account.applyAccountEntitlements(profile, activeCode);
       saveProfile({markDirty: false});
       cloudSync.saveLocalSyncMeta(activeCode, {
@@ -1586,6 +1603,7 @@ export async function createController(options = {}) {
       account.saveActiveCode(activeCode, injected);
       if (activeCode) recentCodes = account.rememberCode(activeCode, injected);
       profile = imported.profile;
+      writes.clear();
       account.applyAccountEntitlements(profile, activeCode);
       saveProfile({markDirty: true, pushImmediate: true});
       cancelTerminalChoreo();
@@ -1615,12 +1633,13 @@ export async function createController(options = {}) {
       profile.settings.renderer = prevRenderer;
     }
     account.applyAccountEntitlements(profile, activeCode);
+    storedRun = loadStoredRun();
+    writes.inspect(currentStore(), !!existing, !!storedRun, !!storageCall('legacyRunNotice', []));
     // Do NOT mark brand-new untouched accounts dirty so cloud auto-pull restores progress instead of overwriting it!
     saveProfile({markDirty: false});
 
     cancelTerminalChoreo();
     run = null;
-    storedRun = loadStoredRun();
     if (storedRun && storedRun.phase === 'playing') storedRun.paused = true;
     settledIds.clear();
     ui.screen = 'menu';
@@ -1636,11 +1655,13 @@ export async function createController(options = {}) {
     activeCode = null;
     account.saveActiveCode(null, injected);
     const maker = engine.createProfile || createDefaultProfile;
-    profile = loadProfile() || maker(prevLang);
+    const guest = loadProfile();
+    profile = guest || maker(prevLang);
     account.applyAccountEntitlements(profile, null);
     cancelTerminalChoreo();
     run = null;
     storedRun = loadStoredRun();
+    writes.inspect(currentStore(), !!guest, !!storedRun, !!storageCall('legacyRunNotice', []));
     if (storedRun && storedRun.phase === 'playing') storedRun.paused = true;
     settledIds.clear();
     ui.screen = 'menu';
@@ -1688,7 +1709,7 @@ export async function createController(options = {}) {
     return choice;
   }
 
-  function exportCurrent() {
+  function exportCurrent(profileOnly = false) {
     const store = currentStore();
     const callExport = (runArg) => (
       store
@@ -1698,7 +1719,7 @@ export async function createController(options = {}) {
     try {
       // A loaded snapshot belongs in the backup even before pressing Continue.
       // Never silently replace a rejected run with a profile-only backup.
-      const snapshot = run || storedRun;
+      const snapshot = profileOnly ? null : (run || storedRun);
       const text = callExport(snapshot ? exportRunSafe(snapshot) : null);
       if (typeof text !== 'string') return {ok: false, reason: 'exportSave'};
       ui.exportText = text;
@@ -1716,6 +1737,7 @@ export async function createController(options = {}) {
       const imported = store ? storage.importSave(text, store) : storage.importSave(text);
       const parsed = resultOf(imported, 'invalidSave');
       if (!parsed.ok) return parsed;
+      writes.clear();
       cancelTerminalChoreo();
       if (imported.profile && typeof imported.profile === 'object') profile = imported.profile;
       else {
@@ -1875,6 +1897,8 @@ export async function createController(options = {}) {
       hoverSlot: ui.hoverSlot,
       hoverIntent: ui.hoverIntent || '',
       message: ui.message,
+      saveIssue: writes.issue(),
+      canRescue: writes.canRescue(),
       exportText: ui.exportText,
     }),
     setAudio(instance) {

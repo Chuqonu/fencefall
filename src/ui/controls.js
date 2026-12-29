@@ -70,3 +70,36 @@ export function openPanel(ctx, {id, title, subtitle = '', trigger}) {
   };
   return {dialog, body, foot, header, show, close};
 }
+
+
+/** A fresh deployment can replace a live save, even from the pause screen. */
+export function confirmRunReplacement(ctx, current, trigger, restart, onReplace) {
+  const {doc,lang}=ctx;
+  const zh=lang==='zh';
+  const panel=openPanel(ctx,{
+    id:'replace-run', trigger,
+    title:restart ? (zh?'从头挑战本关？':'Restart this stage?')
+      : (zh?'替换暂停的战斗？':'Replace paused battle?'),
+    subtitle:zh?'第 '+current.stageNumber+' 关 · 第 '+current.wave.current+' 波'
+      :'Stage '+current.stageNumber+' · Wave '+current.wave.current,
+  });
+  const message=current.endless
+    ? (zh?'本次无尽挑战会结束。已结算的战役奖励会保留。'
+         :'This ends your endless run. You keep the campaign rewards you already earned.')
+    : (zh?'本局构筑和未结算奖励会丢失。取消可保留当前战斗。'
+         :'This discards your current build and unclaimed rewards. Cancel to keep this battle.');
+  panel.body.append(h(doc,'p',{text:message}));
+  const cancel=btn(ctx,{testid:'btn-keep-run',label:zh?'取消':'Cancel'});
+  const replace=btn(ctx,{testid:'btn-replace-run',className:'btn-danger',
+    label:restart?(zh?'确认重开':'Restart'):(zh?'确认替换':'Replace run')});
+  cancel.addEventListener('click',panel.close);
+  replace.addEventListener('click',()=>{
+    if (replace.disabled) return;
+    replace.disabled=true;
+    panel.close();
+    onReplace();
+  });
+  panel.foot.append(cancel,replace);
+  panel.show();
+  cancel.focus?.({preventScroll:true});
+}

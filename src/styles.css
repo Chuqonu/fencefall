@@ -7503,3 +7503,29 @@ html.is-ios-standalone .hud.battle-top {
   .m-skill-actions .m-skill-up-btn { padding: 4px 2px; }
   .m-skill-actions .m-btn-cost { padding: 1px 2px; gap: 3px; }
 }
+
+.ff-local-warning {
+  padding: 10px; display: grid; gap: 8px; text-align: left;
+  border: 1px solid #cd8757; background: #321f16; color: #fff2cf;
+}
+.ff-local-warning p { font-size: .82rem; line-height: 1.45; color: #f0dcd0; }
+.ff-local-warning .btn, .m-save .btn { min-height: 44px; letter-spacing: 0; white-space: normal; padding: 6px; }
+.ff-dialog textarea { width: 100%; margin-top: 8px; max-height: 160px; }
+.ff-dialog [data-testid="btn-keep-backup"] { margin-top: 14px; }
+.ff-brief p.ff-formation { color: #9adce7; }
+
+/* Keep preferences and local backup within reach before optional account tools. */
+.m-prefs .btn { min-width: 48px; min-height: 44px; padding: 6px 10px; letter-spacing: 0; }
+.m-prefs .m-pref-hint, .m-guide .m-guide-list, .m-save > .muted, .ff-controls-help, .ff-pref-warning {
+  font-size: .82rem; line-height: 1.5; text-wrap: pretty;
+}
+.ff-controls-help { margin: 4px 0 0; color: #91dcff; }
+.ff-pref-warning { margin: 0; color: #ffcf91; }
+.m-save textarea, .ff-dialog-scroll textarea { width: 100%; min-height: 5em; font-size: 16px; }
+.ff-pause-card .btn { min-height: 44px; }
+.ff-dialog[data-testid="replace-run"] .ff-dialog-scroll { line-height: 1.55; }
+.ff-dialog[data-testid="replace-run"] p { margin: 0; }
+@media (max-width: 370px) {
+  .m-prefs .m-pref-row-top { flex-wrap: wrap; }
+  .m-prefs .m-pref-row-top .m-row-inline { flex: 1 1 auto; justify-content: flex-end; }
+}

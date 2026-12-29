@@ -199,7 +199,8 @@ function openBook(ctx, trigger, onChange, initialId) {
 export function bookButton(ctx, mode = 'lobby') {
   const {doc, profile, lang, run} = ctx;
   const zh = lang === 'zh';
-  const earned = mode==='result' ? run?.settlement?.masteredCards?.filter(id => PLAN_CARDS.includes(getCard(id))) || [] : [];
+  const earned = mode==='result' && Array.isArray(run?.settlement?.masteredCards)
+    ? run.settlement.masteredCards.filter(id => PLAN_CARDS.includes(getCard(id))) : [];
   const unlocked = profile.campaign?.highestCleared >= PLAN_UNLOCK_STAGE;
   const tracked = activePlan(profile);
   const count = Object.keys(profile.blueprints?.mastered || {}).length;
