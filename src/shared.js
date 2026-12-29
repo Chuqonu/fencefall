@@ -170,12 +170,25 @@ export function emit(state, type, data = {}) {
   const event = { ...data, type, time: state.time };
   state.events.push(event);
   if (state.events.length > 400) {
-    const kept = state.events.slice(-399);
-    const prior = state.events.find(
-      (item) => item && (item.type === 'victory' || item.type === 'defeat' || item.type === 'draft')
-    );
-    if (prior && prior !== event && !kept.includes(prior)) kept.unshift(prior);
-    state.events = kept;
+    // Keep the last 399 entries plus the earliest pending phase change.
+    // A protected event already in the tail survives without extra work.
+    // Only inspect the discarded prefix (normally two events).
+    const events = state.events;
+    const drop = events.length - 399;
+    let keep;
+    for (let i = 0; i < drop; i++) {
+      const item = events[i];
+      if (item && (item.type === 'victory' || item.type === 'defeat' || item.type === 'draft')) {
+        keep = item;
+        break;
+      }
+    }
+    if (keep && !events.includes(keep, drop)) {
+      events[0] = keep;
+      events.splice(1, drop - 1);
+    } else {
+      events.splice(0, drop);
+    }
   }
 }
 
