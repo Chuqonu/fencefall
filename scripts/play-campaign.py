@@ -1,0 +1,210 @@
+"""Play a real UI run in an isolated Chromium context with all networking disabled.
+Usage: python scripts/play-campaign.py --stage 201 --route breach --out artifacts/s201
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import runpy
+from subprocess import check_output
+import time
+from playwright.sync_api import sync_playwright, TimeoutError as UiTimeout
+
+ROOT = Path(__file__).resolve().parents[1]
+context = runpy.run_path(str(ROOT / "scripts/check-browser.py"))["context"]
+API = "window.__FENCEFALL_API__"
+
+
+def synthetic(stage, lang, renderer, path=None):
+    if stage == 1 and not path and renderer == 'webgl2':
+        return None
+    if path:
+        p = json.loads(Path(path).read_text())
+    else:
+        options = dict(highest=stage-1, selected=200 if stage == 201 else stage, lang=lang, renderer=renderer)
+        js = "import { buildLegacyProfile } from './scripts/simulation-fixtures.mjs'; " \
+             + f"console.log(JSON.stringify(buildLegacyProfile({stage},{json.dumps(options)})))"
+        p = json.loads(check_output(["node", "--input-type=module", "-e", js], cwd=ROOT))
+    p["settings"]["renderer"] = renderer
+    p["settings"]["language"] = p["language"] = lang
+    return {"fencefall.v1.profile": p}
+
+
+def choose(options, route):
+    wanted = dict(breach=["gun_volley", "gun_burst", "gun_split_2", "gun_explosive", "gun_pierce"],
+                  arc=["learn_thermobaric", "learn_dry_ice", "learn_electro_pierce", "gun_fire_bullet"],
+                  guard=["learn_dry_ice", "learn_thermobaric", "learn_ice_storm", "gun_burst"])
+    preferred = wanted.get(route, []) + ["learn_thermobaric", "learn_electro_pierce", "learn_dry_ice",
+        "learn_fuel_bomb", "learn_cyclone", "gun_volley", "gun_burst", "gun_pierce", "gun_explosive"]
+    def score(card):
+        if card["id"] in preferred:
+            return 300 - preferred.index(card["id"]) * 12
+        return 24 * card["tier"] + (12 if card["skillId"] == "gun" else 0)
+    return max(range(len(options)), key=lambda i: score(options[i]))
+
+
+def state(page):
+    return page.evaluate("""() => {
+      const a=window.__FENCEFALL_API__, r=a.getState();
+      return {screen:a.getUI().screen, phase:r?.phase, paused:r?.paused, runId:r?.runId,
+        stage:r?.stageNumber, speed:r?.speed, wave:r?.wave.current, t:r?.time, kills:r?.kills, wall:r?.fence.hp,
+        overdrive:r?.overdrive.charge, uses:r?.overdrive.uses, cards:r?.draft?.options,
+        roulette:!!r?.eliteRoulette, alive:r?.enemies.length, boss:r?.enemies.some(e=>e.isBoss),
+        rule:r?.systems?.frontier?.rule, route:r?.metaStats.doctrine?.id,backend:getRenderStats().backend};
+    }""")
+
+
+def play(b, args):
+    out = args.out
+    out.mkdir(exist_ok=True, parents=True)
+    mobile = not args.desktop
+    fixture = synthetic(args.stage, args.lang, args.renderer, args.fixture)
+    page, errors = context(b, args.dist, mobile, args.lang, args.renderer, fixture, args.width, args.height, args.static)
+    page.set_default_timeout(14000)
+    tid = page.get_by_test_id
+    events = []
+    start = time.monotonic()
+    def log(event, **kw):
+        ev = {"event":event, "elapsed":round(time.monotonic()-start, 3), **kw}
+        events.append(ev)
+        print(json.dumps(ev, ensure_ascii=False),flush=True)
+    def snap(name):
+        page.screenshot(path=out/(name+".png"))
+    def click(test_id):
+        target = tid(test_id)
+        if mobile:
+            target.tap()
+        else:
+            target.click()
+    def battle_control(test_id):
+        try:
+            (tid(test_id).tap if mobile else tid(test_id).click)(timeout=1000)
+        except UiTimeout:
+            # A new draft or roulette can supersede the speed/overdrive
+            # button while the browser is checking whether it is clickable.
+            curr = state(page)
+            if curr["phase"] == "playing" and not curr["roulette"] and not curr["paused"]:
+                log("late-input",control=test_id,wave=curr["wave"],t=curr["t"])
+    try:
+        snap("00-lobby")
+        if args.stage == 201:
+            click('btn-frontier-jump')
+            assert page.evaluate(API+".getProfile().campaign.selectedStage") == 201
+            snap("01-frontier")
+        if args.stage > 1:
+            click("btn-quick-stages")
+            snap("02-map")
+            click("btn-close-modal-stages")
+        if args.route:
+            click("btn-tactics")
+            click("route-"+args.route)
+            snap("03-tactics")
+            if tid("mod-0-1").is_enabled():
+                click("mod-0-1")
+            tid("link-page").select_option("0")
+            snap("04-link")
+            click("btn-tactics-apply")
+            assert page.evaluate(API+".getProfile().doctrines.active") == args.route
+            snap("05-ready")
+        if args.menu_only:
+            return
+        click("btn-start")
+        page.wait_for_function(API+".getUI().screen==='battle'")
+        log("deployed", **state(page))
+        assert state(page)["stage"] == args.stage
+        if args.route:
+            assert state(page)["route"] == args.route
+        seen = set()
+        card_count = 0
+        grant_count = 0
+        while time.monotonic()-start < 450:
+            page.wait_for_timeout(230)
+            s = state(page)
+            if s["screen"] == "results":
+                page.wait_for_timeout(1100)
+                snap("90-result")
+                summary = page.evaluate("""() => { const a=window.__FENCEFALL_API__, r=a.getState(),p=a.getProfile();
+                  return {kills:r.kills,phase:r.phase,time:r.time,hp:r.fence.hp,skills:r.learnedSkills,upgrades:r.upgrades,
+                    score:r.skillDamage,stats:r.stats,doctrine:r.settlement.doctrine,coins:r.settlement.coins,
+                    next:p.campaign.selectedStage,highest:p.campaign.highestCleared,ledger:p.settledRuns.length,
+                    renderer:getRenderStats()}; }""")
+                log("results",summary=summary,picks=card_count,crates=grant_count)
+                if args.endless and summary["phase"]=="victory":
+                    click("btn-endless")
+                    page.wait_for_function(API+".getState().wave.current>=21")
+                    page.wait_for_timeout(650)
+                    snap("91-endless")
+                    log("endless",**state(page))
+                return
+            if s["phase"] in ("defeat","victory","abandon"):
+                continue
+            if s["cards"]:
+                idx = choose(s["cards"],args.route)
+                if card_count in (0,3,13):
+                    snap("10-draft-%02d"%card_count)
+                card_count+=1
+                log("draft",wave=s["wave"],t=s["t"],card=s["cards"][idx]["id"],offered=[x["id"] for x in s["cards"]])
+                if mobile:
+                    click(f"draft-choice-{idx}")
+                else:
+                    page.keyboard.press(str(idx+1))
+                continue
+            if s["roulette"]:
+                if grant_count == 0:
+                    snap("30-roulette")
+                log("roulette",wave=s["wave"])
+                grant_count+=1
+                click("btn-claim-roulette")
+                continue
+            if s["paused"]:
+                click("btn-pause-resume")
+                continue
+            if s["wave"] not in seen:
+                seen.add(s["wave"])
+                log("wave",**s)
+                if s["wave"] in [1,5,12,18,20]:
+                    snap(f"20-wave-{s['wave']:02d}")
+            if s["boss"] and "boss" not in seen:
+                snap("81-boss")
+                seen.add("boss")
+            if s["overdrive"] >= 100:
+                if mobile:
+                    if tid("btn-overdrive").is_enabled():
+                        battle_control("btn-overdrive")
+                else:
+                    page.keyboard.press("e")
+            if s["speed"] < 3 and not args.real_time and s["t"] > 2:
+                if mobile:
+                    battle_control("btn-speed-cycle")
+                else:
+                    page.keyboard.press("3")
+        raise AssertionError("UI failed to reach a terminal result")
+    except Exception as exc:
+        snap("failure")
+        print(page.locator("body").inner_text()[-1100:], state(page), errors, flush=True)
+        raise
+    finally:
+        (out/"play.json").write_text(json.dumps({"events":events, "errors":errors},indent=2,ensure_ascii=False))
+        page.context.close()
+        assert not errors, errors
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dist", type=Path, default=ROOT / "dist")
+    parser.add_argument("--stage", type=int, default=1)
+    parser.add_argument("--out", type=Path, default=ROOT / "artifacts/play")
+    parser.add_argument("--lang", default="zh", choices=["zh","en"])
+    parser.add_argument("--route", choices=["breach","arc","guard"])
+    parser.add_argument("--renderer", default="webgl2", choices=["webgl2","canvas2d"])
+    parser.add_argument("--fixture")
+    parser.add_argument("--width", type=int)
+    parser.add_argument("--height", type=int)
+    for flag in ("desktop","static","real-time","menu-only","endless"):
+        parser.add_argument("--"+flag, action="store_true")
+    args = parser.parse_args()
+    with sync_playwright() as p:
+        b=p.chromium.launch(executable_path=os.getenv("CHROMIUM","/usr/bin/chromium"),
+                            args=["--enable-unsafe-swiftshader","--disable-background-networking"])
+        play(b,args)
+        b.close()
