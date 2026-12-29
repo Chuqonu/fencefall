@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { TOTAL_STAGES, STAGES_PER_CHAPTER, ARENA } from '../src/shared.js';
 import { createProfile, startRun, triggerOverdrive, exportRun, prepare, step } from '../src/engine.js';
 import { configureDoctrine, getDoctrineDraftHint, getDoctrineGoal, getDoctrineProgress, getDoctrineView, DOCTRINE_IDS, DOCTRINES } from '../src/systems/doctrines.js';
 import { applyWallDamage, damageEnemy } from '../src/systems/combat.js';
@@ -270,10 +271,10 @@ test('Overdrive objectives ignore ordinary shots, early activations and inactive
   }
 });
 
-test('all 780 route objectives have readable short labels and every new chapter mixes control, loadout and timing', () => {
+test('all route objectives have readable short labels and every new chapter mixes control, loadout and timing', () => {
   for (const id of DOCTRINE_IDS) {
-    const chapters = Array.from({ length: 6 }, () => new Set());
-    for (let stage = 1; stage <= 260; ++stage) {
+    const chapters = Array.from({ length: (TOTAL_STAGES - 200) / STAGES_PER_CHAPTER }, () => new Set());
+    for (let stage = 1; stage <= TOTAL_STAGES; ++stage) {
       const goal = getDoctrineGoal(id, stage);
       assert.ok(goal.target > 0 && Number.isInteger(goal.target));
       assert.ok(goal.shortGoal.en.length <= 12 && goal.shortGoal.zh.length <= 5);
@@ -392,4 +393,63 @@ test('early gun goals account for veteran one-shot clears and mark the extra sho
     assert.ok(hint.goal.zh.includes(String(target)) && hint.goal.en.includes(String(target)));
   }
   assert.equal(getDoctrineGoal('breach', 21).key, 'mods');
+});
+
+test('Decoy helps inside the near third at full HP and remains useful at long range when the wall is critical', () => {
+  const s = ready('guard');
+  const near = makeEnemy(s, { y: ARENA.fenceY * 2 / 3 + 1 });
+  const far = makeEnemy(s, { y: 120 });
+  hit(s, near);
+  hit(s, far);
+  assert.equal(near.statuses.vulnerable.power, 0.2);
+  assert.ok(!far.statuses.vulnerable);
+  s.fence.hp = Math.floor(s.fence.maxHp / 3);
+  hit(s, far);
+  assert.equal(far.statuses.vulnerable.power, 0.2);
+  const locked = ready('guard', [0, 0, 0, 0], 200);
+  const early = makeEnemy(locked, { y: ARENA.fenceY - 40 });
+  hit(locked, early);
+  assert.ok(!early.statuses.vulnerable);
+});
+
+test('Depot supplies just once per elite wave, including after reload, and never from a straggler or a skill hit', () => {
+  const s = ready('guard', [0, 0, 0, 1]);
+  s.wave.current = 5;
+  const e = makeEnemy(s);
+  e.waveNum = 5;
+  s.gun.mag = 0;
+  s.gun.reloadTimer = 1;
+  hit(s, e);
+  assert.equal(s.gun.mag, 0);
+  e.isElite = true;
+  hit(s, e, 'dry_ice', 'ice');
+  assert.equal(s.gun.mag, 0);
+  hit(s, e);
+  assert.equal(s.gun.mag, Math.ceil(s.gun.maxMag / 2));
+  assert.equal(s.gun.reloadTimer, 0);
+  s.gun.mag = 0;
+  for (let i = 0; i < 20; i++) hit(s, e);
+  assert.equal(s.gun.mag, 0);
+  const raw = exportRun(s);
+  const checked = validateRun(raw);
+  assert.ok(checked.ok, checked.reason);
+  const resumed = checked.value;
+  const retained = resumed.enemies.find((enemy) => enemy.id === e.id);
+  hit(resumed, retained);
+  assert.equal(resumed.gun.mag, 0);
+  resumed.wave.current = 10;
+  hit(resumed, retained);
+  assert.equal(resumed.gun.mag, 0);
+  retained.waveNum = 10;
+  hit(resumed, retained);
+  assert.equal(resumed.gun.mag, Math.ceil(resumed.gun.maxMag / 2));
+  resumed.wave.current = 25;
+  retained.waveNum = 25;
+  resumed.gun.mag = resumed.gun.maxMag - 1;
+  hit(resumed, retained);
+  assert.equal(resumed.gun.mag, resumed.gun.maxMag);
+  for (const wave of [0, 1, -1, 4, 10, 1.5, 1e10, true]) {
+    raw.systems.doctrine.supplyWave = wave;
+    assert.ok(!validateRun(raw).ok);
+  }
 });

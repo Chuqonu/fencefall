@@ -208,7 +208,7 @@ function combatRecord(state) {
   return state.systems.doctrine;
 }
 
-export function validDoctrineCombat(record, time) {
+export function validDoctrineCombat(record, time, wave = 100000) {
   return record === undefined || (isRecord(record)
     && [record.hits, record.switches].every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 1e12)
     && (record.element === null || DAMAGE_TYPES.includes(record.element))
@@ -219,6 +219,8 @@ export function validDoctrineCombat(record, time) {
       .every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 1e12)
     && [record.elements ?? 0, record.activeElements ?? 0].every((v) => Number.isInteger(v) && v >= 0 && v < 32)
     && Number.isInteger(record.burstElements ?? 0) && (record.burstElements ?? 0) >= 0 && (record.burstElements ?? 0) <= 5
+    && (record.supplyWave === undefined || (Number.isInteger(record.supplyWave) && record.supplyWave >= 5
+      && record.supplyWave <= wave && record.supplyWave % 5 === 0))
     && [record.eliteWaves, record.earlyWaves, record.burstWaves, record.chainWaves]
       .every((v) => v === undefined || (Number.isInteger(v) && v >= 0 && v < 16))
     && (record.focusHits || 0) <= record.hits && (record.burstHits || 0) <= record.hits
@@ -350,6 +352,11 @@ function gunProc(state, rec, period) {
   return rec.hits % period === 0;
 }
 
+function supplyMagazine(gun) {
+  gun.mag = Math.min(gun.maxMag, gun.mag + Math.ceil(gun.maxMag / 2));
+  gun.reloadTimer = 0;
+}
+
 function chargeOverdrive(state) {
   const od = state.overdrive;
   if (!od || od.activeTimer > 0 || od.charge >= od.maxCharge) return;
@@ -420,8 +427,16 @@ export function doctrineHit(state, enemy, skillId, damageType, hooks) {
       if (picks[1] === 0) hooks.applyStatus(state, enemy, { type: 'slow', duration: 2, factor: 0.65, skillId });
       if (picks[1] === 1) trimCooldown(state, 0.5, false);
     }
-    if (picks[3] === 0 && state.fence.hp < state.fence.maxHp / 2) {
+    if (picks[3] === 0 && (enemy.y >= ARENA.fenceY * 2 / 3 || state.fence.hp < state.fence.maxHp / 2)) {
       hooks.applyStatus(state, enemy, { type: 'vulnerable', duration: 2, bonus: 0.2, skillId });
+    }
+    if (picks[3] === 1 && (enemy.isElite || enemy.isBoss)) {
+      const wave = state.wave?.current;
+      if (wave >= 5 && wave % 5 === 0 && rec.supplyWave !== wave
+          && (enemy.waveNum == null || enemy.waveNum === wave)) {
+        rec.supplyWave = wave;
+        supplyMagazine(state.gun);
+      }
     }
     if (far) return 0.9;
   }
@@ -465,11 +480,7 @@ export function doctrineBlock(state, rawDamage, attacker, opts = {}) {
   if (!plan || !(rawDamage > 0) || opts.ignoreShield || opts.ignoreImmunity || !blocksLeft(state, plan)) return false;
   state.systems.doctrine.shield -= 1;
   state.fence.shieldTimer = 0.25;
-  if (plan.picks[3] === 1) {
-    const gun = state.gun;
-    gun.mag = Math.min(gun.maxMag, gun.mag + Math.ceil(gun.maxMag / 2));
-    gun.reloadTimer = 0;
-  }
+  if (plan.picks[3] === 1) supplyMagazine(state.gun);
   emit(state, 'wall_hit', {
     x: Number.isFinite(opts.hitX) ? opts.hitX : (attacker?.x ?? ARENA.heroX),
     y: ARENA.fenceY,

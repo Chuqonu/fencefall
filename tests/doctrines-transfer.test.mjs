@@ -96,7 +96,7 @@ function checkHistory(p, raw, full) {
   else assert.ok(ids.length >= 120 && ids.length < 2000);
   assert.deepEqual(ids, p.settledRuns.slice(-ids.length));
   for (const runId of [ids[0], ids.at(-1)]) {
-    const duplicate = startRun({ stage: 260, profile: restored, runId, seed: 11, trial: true });
+    const duplicate = startRun({ stage: TOTAL_STAGES, profile: restored, runId, seed: 11, trial: true });
     duplicate.phase = 'victory';
     const before = structuredClone(restored);
     const paid = settleRun(restored, duplicate);

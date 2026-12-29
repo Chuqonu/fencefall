@@ -181,7 +181,7 @@ test('role-specific score, badges and auto-equip agree on mixed bags and salvage
 
 test('every trial forecast matches the real awarded affix across four loadouts, with and without a medal', () => {
   for (const id of [null, ...DOCTRINE_IDS]) {
-    for (let stage = 210; stage <= 260; stage += 10) {
+    for (let stage = 210; stage <= TOTAL_STAGES; stage += 10) {
       for (const medal of [false, true]) {
         const p = profile();
         p.campaign.firstCleared['stage_' + stage] = true;
@@ -195,7 +195,7 @@ test('every trial forecast matches the real awarded affix across four loadouts, 
         s.wave.current = s.wave.cleared = 20;
         if (medal) {
           // Dedicated combat tests earn these counters in the engine. Here we
-          // isolate all 48 preview/settlement combinations, without RNG.
+          // isolate all preview/settlement combinations, without RNG.
           s.systems.doctrine = { focusHits: 100, burstElements: 4, elements: 31,
             earlyWaves: 15, eliteWaves: 15, burstWaves: 15, chainWaves: 15 };
           s.learnedSkills = ['armored_car', 'dry_ice'];

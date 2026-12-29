@@ -171,7 +171,7 @@ test('full inventories and all medals fit compact v4 transfer, with zero real HT
   assert.deepEqual(p, before);
 });
 
-test('all six chapter trials require a prior standard clear and grant one Supreme gem across repeats, transfer and endless', () => {
+test('all chapter trials require a prior standard clear and grant one Supreme gem across repeats, transfer and endless', () => {
   const p = createProfile();
   p.campaign.highestCleared = TOTAL_STAGES;
   p.campaign.frontierTrials = [];
@@ -218,7 +218,7 @@ test('all six chapter trials require a prior standard clear and grant one Suprem
     endless.endless = true;
     assert.equal(settleRun(p, endless).coins, 0);
   }
-  assert.deepEqual(p.campaign.frontierTrials, [210, 220, 230, 240, 250, 260]);
+  assert.deepEqual(p.campaign.frontierTrials, Array.from({ length: (TOTAL_STAGES - 200) / 10 }, (_, i) => 210 + i * 10));
   for (const invalid of [[211], [200], [260, 260], ['210'], [-1]]) {
     assert.equal(validateProfile({ ...p, campaign: { ...p.campaign, frontierTrials: invalid } }).ok, false);
   }

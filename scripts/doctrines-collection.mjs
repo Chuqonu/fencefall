@@ -1,5 +1,5 @@
 // Continue the independently earned three-route save. Pay ordinary focus
-// rerolls, respond to incoming tides, and collect the six optional trials.
+// rerolls, respond to incoming tides, and collect the optional trials.
 // Nothing in this file awards a victory, fills a card slot or sets a medal.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';

@@ -105,8 +105,8 @@ export const DOCTRINES = freezeDeep({
         choice('前沿', 'Outpost', '超载期间可拦截 4 次，结束清空。', 'Block 4 hits per Overdrive. Blocks expire when it ends.'),
       ],
       [
-        choice('诱敌', 'Decoy', '墙体半血以下，主炮直击令目标易伤 20%，持续 2 秒。', 'Below half wall HP, gun hits expose a foe for +20% damage for 2s.'),
-        choice('补给站', 'Depot', '每次拦截装填半个弹匣，立即结束换弹。', 'Each block refills half a magazine and cancels the reload.'),
+        choice('诱敌', 'Decoy', '末段 1/3 内主炮命中使目标易伤 20%，持续 2 秒。墙体低于半血时全场有效。', 'Gun hits expose foes in the near third for +20% damage for 2s. Below half wall HP, this works at any range.'),
+        choice('补给站', 'Depot', '每次拦截、每 5 波首次用主炮命中该波精英或首领时，补半匣并结束换弹。', 'Each block and the first gun hit on an elite or boss every 5th wave refill half a magazine and end the reload.'),
       ],
     ],
   },

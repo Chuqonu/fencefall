@@ -1516,7 +1516,7 @@ export function validateRun(state) {
       || expected.picks.some((v, i) => v !== plan.picks[i])) return fail('invalid_run');
     metaStats.value.doctrine = expected;
   }
-  if (!validDoctrineCombat(state.systems?.doctrine, state.time)) return fail('invalid_run');
+  if (!validDoctrineCombat(state.systems?.doctrine, state.time, wave.value.current ?? wave.value)) return fail('invalid_run');
   const settlement = validateSettlement(state.settlement, state.runId, state.difficulty);
   if (!settlement.ok) return settlement;
 
