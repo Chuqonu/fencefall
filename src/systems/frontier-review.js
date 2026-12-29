@@ -77,11 +77,11 @@ const EVENTS = {
     '保留一项高频冰电攻击，避免过热。', 'Keep a fast ice or electric attack to prevent overheating.'),
 };
 
-export function recordResponse(f, key) {
+export function recordResponse(f, key, wave = f.wave) {
   const review = f.review ??= {};
-  const entry = review[key] ??= { count: 0, wave: f.wave };
+  const entry = review[key] ??= { count: 0, wave };
   entry.count++;
-  entry.wave = f.wave;
+  entry.wave = wave;
 }
 
 /** Old and partially completed battles can have no report yet. */

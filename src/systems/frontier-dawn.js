@@ -3,7 +3,7 @@
  * the simulation clock. A bridge escort is a member of the wave, a moving
  * beam is one coordinate, and threshold crossings are consumed once.
  */
-import { TRACKS, BEAM_RADIUS, railArmsOnEntry } from '../data/frontier-signals.js';
+import { TRACKS, BEAM_RADIUS, isCoreRelayWave, railArmsOnEntry } from '../data/frontier-signals.js';
 import { ARENA, emit } from '../shared.js';
 import { isLeader, living, markBlock, notice } from './frontier-artillery.js';
 import { launchBarrage } from './frontier-barrage.js';
@@ -64,9 +64,9 @@ function clear(state, e, expose = false) {
   }
 }
 
-function credit(state, f, key) {
+function credit(state, f, key, wave) {
   f.interrupts++;
-  recordResponse(f, key);
+  recordResponse(f, key, wave);
   if (f.id === 'citadel' && f.rule !== 'citadel') {
     const bit = MODULE[f.rule];
     f.sectorScore++;
@@ -248,7 +248,9 @@ function cancelPulse(state, f, e, expose) {
     recordResponse(f, 'moduleStop');
     notice(state, f, 'cancel');
   } else {
-    credit(state, f, 'coreStop');
+    // A delayed relay hit may straddle a wave. It is still a relay
+    // interruption, never the W20 boss hit required for Until Dawn.
+    credit(state, f, 'coreStop', f.pulse.relay);
   }
   clear(state, e, expose);
   f.nextPulseAt = state.time + 2.6;
@@ -273,6 +275,24 @@ function pulseHit(state, f, e, type, skill, aimed, od) {
   if (!e.frontierStacks) cancelPulse(state, f, e, true);
 }
 
+// The first two charges at Dawn use enemies that are already in play.
+// A captain takes precedence. A reserve can carry the signal if the
+// captain died before entering view or this wave has no elite (W16).
+function relayCarrier(state, f) {
+  if (state.time - f.startedAt < 1.1) return null;
+  let carrier;
+  for (const e of state.enemies) {
+    if (!ready(e) || e.waveNum !== f.wave || !e._spawnedInWave || e.frontier) continue;
+    if (!carrier || e.hp > carrier.hp) carrier = e;
+  }
+  if (carrier) {
+    carrier.frontier = f.id;
+    carrier.frontierRule = f.rule;
+    carrier.frontierRelay = true;
+  }
+  return carrier;
+}
+
 function updateCore(state, f, overdrive, addProjectile) {
   const pulse = f.pulse;
   if (pulse) {
@@ -289,19 +309,30 @@ function updateCore(state, f, overdrive, addProjectile) {
     }
     return;
   }
-  if (state.time < f.nextPulseAt) return;
+  const relay = isCoreRelayWave(state.stageNumber, f.wave);
+  if (state.time < f.nextPulseAt || (relay && f.relayWave === f.wave)) return;
   let target;
   for (const e of state.enemies) {
     if (!isLeader(e) || !ready(e) || !sameSector(f, e)) continue;
     if (e.frontierArmed && !e.isBoss) continue;
+    if (state.stageNumber === 300) {
+      if (e.waveNum !== f.wave) continue;
+      // Keep the first boss telegraph away from the top HUD. Chilling
+      // or bursting the boss cannot indefinitely postpone its attack.
+      if (e.isBoss && !e.frontierArmed && e.y < 45 && e.hp > e.maxHp * .82
+          && state.time - (state.systems.waves?.bossAt ?? f.startedAt) < 2.8) continue;
+    }
     if (!target || e.isBoss) target = e;
   }
+  if (relay && !target) target = relayCarrier(state, f);
   if (!target) return;
+  if (relay) f.relayWave = f.wave;
   target.frontierArmed = true;
   const bit = f.modules & -f.modules;
   const duration = bit ? 4.6 : 4.2;
   arm(state, target, duration, PULSE_COST);
   f.pulse = { id: target.id, bit, at: state.time, until: target.frontierDue, hits: 0 };
+  if (relay) f.pulse.relay = f.wave;
 }
 
 export function dawnDamage(state, f, e, amount, type, skill, dot) {

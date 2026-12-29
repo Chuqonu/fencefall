@@ -31,7 +31,7 @@ function waveStart(s, wave) {
   s.wave.current = wave;
   updateWaves(s, STEP);
   for (const e of s.enemies) e.y = 64;
-  assert.ok(leader(s));
+  if (wave !== 16) assert.ok(leader(s));
   assert.ok(validateFrontierState(zone(s), s.stageNumber));
 }
 
@@ -338,4 +338,84 @@ test('snapshots reject malformed signals, phantom weapons, impossible counters a
   reject(final, f => { f.quota = 1; });
   reject(final, f => { f.sectorScore = 8; });
   reject(final, (_, s) => { delete s.systems.frontier; });
+});
+
+test('Dawn pulses use one existing escort on W16 and reserve a second only if the W18 captain was lost', () => {
+  for (const wave of [16, 18]) {
+    let s = encounter(300, wave, true);
+    if (wave === 18) kill(s, leader(s));
+    const size = s.enemies.length;
+    const roster = s.enemies.map(e => [e.id, e.hp, e.xp, e.isElite, e.dropsRoulette]);
+    tick(s, 1.09);
+    assert.equal(zone(s).pulse, null);
+    tick(s, .02);
+    const { id, relay } = zone(s).pulse;
+    assert.equal(relay, wave);
+    assert.equal(zone(s).relayWave, wave);
+    assert.equal(target(s, id).frontierRelay, true);
+    assert.equal(target(s, id).isElite, false);
+    assert.equal(target(s, id).frontierPriority, true);
+    assert.equal(s.enemies.length, size);
+    assert.deepEqual(s.enemies.map(e => [e.id, e.hp, e.xp, e.isElite, e.dropsRoulette]), roster);
+    s = resume(s);
+    reject(s, f => { f.relayWave = 17; });
+    reject(s, f => { f.relayWave = 19; });
+    reject(s, f => { delete f.pulse.relay; });
+    reject(s, f => { f.pulse.relay = wave === 16 ? 18 : 16; });
+    reject(s, (_, snap) => { target(snap, id).frontierRelay = 1; });
+    reject(s, (_, snap) => { target(snap, id)._spawnedInWave = false; });
+    reject(s, (_, snap) => { delete target(snap, id).frontierRelay; });
+    kill(s, target(s, id));
+    assert.equal(zone(s).pulse, null);
+    assert.equal(zone(s).review.moduleStop.count, 1);
+    s = resume(s);
+    tick(s, 3);
+    assert.equal(zone(s).pulse, null, 'the same escort wave cannot prime twice');
+  }
+  const captain = encounter(300, 18);
+  tick(captain, 1.2);
+  assert.equal(zone(captain).pulse.id, leader(captain).id);
+  assert.equal(zone(captain).pulse.relay, 18);
+  assert.equal(captain.enemies.some(e => e.frontierRelay), false);
+  const earlier = encounter(299, 18);
+  kill(earlier, leader(earlier));
+  tick(earlier, 1.2);
+  assert.equal(zone(earlier).pulse, null);
+});
+
+test('a lingering relay cannot replace the final boss counter, including on a resumed W20', () => {
+  let s = encounter(300, 18, true);
+  const f = zone(s);
+  f.blockMask = 7;
+  f.modules = 0;
+  tick(s);
+  assert.equal(f.pulse.bit, 0);
+  assert.ok(getFrontierCue(s, 'en').label.startsWith('Relay'));
+  assert.ok(getFrontierCue(s, 'zh').label.startsWith('中继核'));
+  const id = f.pulse.id;
+  f.wave = s.wave.current = 20;
+  s.director.nextWave = 20;
+  s = resume(s);
+  kill(s, target(s, id));
+  assert.equal(zone(s).review.coreStop.wave, 18);
+  assert.equal(getTrialFeats(s)[2].limits[0].count, 0);
+});
+
+test('Morning Star allows a visible entrance and still charges if slowed or hit hard first', () => {
+  for (const branch of ['position', 'burst', 'delay']) {
+    let s = encounter(300, 20);
+    leader(s).y = 20;
+    tick(s, .8);
+    assert.equal(zone(s).pulse, null);
+    s = resume(s);
+    const boss = leader(s);
+    if (branch === 'position') boss.y = 45;
+    if (branch === 'burst') boss.hp = Math.floor(boss.maxHp * .82);
+    tick(s, branch === 'delay' ? 2.01 : STEP);
+    assert.equal(zone(s).pulse.id, boss.id);
+    assert.equal(zone(s).pulse.relay, undefined);
+    reject(s, f => { f.relayWave = 18; f.pulse.relay = 18; });
+    assert.equal(zone(s).pulse.hits, 0);
+    assert.equal(zone(s).pulse.until, s.time + 4.6);
+  }
 });

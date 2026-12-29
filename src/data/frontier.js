@@ -349,6 +349,10 @@ export function buildFrontierSpec(stage, chapter) {
       frontier.counter = copy(
         '前三段各成功应变 ' + need + ' 次，拆除对应模组。剩余模组会在末段开炮。标记蓄能时连击断炮，超载可抵两击。',
         'Counter ' + need + ' threat' + (need > 1 ? 's' : '') + ' per sector to strip weapons. Surviving modules fire in the last sector. Hit the charging target. Overdrive counts twice.');
+      if (stage === 300) {
+        frontier.counter = copy('前三段各应变 2 次拆模组。第 16、18 波有中继，第 20 波迎战主核。蓄能时连击，手瞄或超载抵两击。',
+          'Counter 2 threats in each opening sector. Hit relays on waves 16 and 18, then the core on 20. Aim or use Overdrive for 2 hits.');
+      }
     } else if (finale) {
       frontier.counter = copy('每五波更换规则。食日者半血时转入炮击，保留超载中断。', 'Rules change every five waves. Save Overdrive to stop the Sun Eater’s salvo at half HP.');
     }
@@ -533,8 +537,8 @@ const TRIALS = freezeDeep({
   300: {
     id: 'citadel', name: copy('极昼反转', 'Polar Reversal'),
     hint: copy('拆模组，交替命中破核', 'Strip modules, mix hits'),
-    counter: copy('每段成功应变 2 次拆模组。末段主核只计交替伤害，手瞄命中和超载各抵两击。',
-      'Counter 2 threats per sector. The core requires alternating types. An aimed hit or Overdrive counts twice.'),
+    counter: copy('前三段各应变 2 次拆模组。第 16、18 波中继和末波主核需交替伤害。手瞄或超载抵两击。',
+      'Counter 2 threats per sector. Mix damage on relays at waves 16 and 18 and the final core. Aim or use Overdrive for 2 hits.'),
     doctrine: 'arc', skills: ['gun', 'electro_pierce', 'dry_ice'],
   },
 });

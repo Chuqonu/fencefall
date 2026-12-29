@@ -2,7 +2,7 @@
  * Narrow validation for new serialized encounter state. Fresh V14 runs
  * never need to invent any of these properties. Timers use game seconds.
  */
-import { railArmsOnEntry } from '../data/frontier-signals.js';
+import { isCoreRelayWave, railArmsOnEntry } from '../data/frontier-signals.js';
 import { ARENA, DAMAGE_TYPES } from '../shared.js';
 
 const moduleBit = { tether: 1, beacon: 2, rail: 4 };
@@ -15,9 +15,9 @@ const absent = (obj, keys) => keys.every(key => obj[key] === undefined);
 const DAWN_FIELDS = [
   'link', 'beamX', 'pulse', 'nextPulseAt', 'modules', 'quota', 'sectorScore',
   'fastLinks', 'guidedLinks', 'darkLights', 'darkGuided', 'manualLights', 'guidedLights',
-  'brakes', 'jammedRails', 'earlyCarts',
+  'brakes', 'jammedRails', 'earlyCarts', 'relayWave',
 ];
-const ACTOR_FIELDS = ['frontierGate', 'frontierCarrier', 'frontierRevealed', 'frontierHiddenTwice', 'frontierLinks'];
+const ACTOR_FIELDS = ['frontierGate', 'frontierCarrier', 'frontierRevealed', 'frontierHiddenTwice', 'frontierLinks', 'frontierRelay'];
 
 export function validDawnActor(e, f, s) {
   if (!f || s.stageNumber <= 260 || !e.frontier) return absent(e, ACTOR_FIELDS);
@@ -34,6 +34,10 @@ export function validDawnActor(e, f, s) {
   if (e.frontierLinks !== undefined && (e.frontierRule !== 'tether' || (!e.isBoss && !e.isElite)
       || !integer(e.frontierLinks, 1, s.stageNumber === 270 && e.isBoss ? 2 : 1))) return false;
   if (e.frontierAuxiliary && e.frontierRule !== 'tether') return false;
+  if (e.frontierRelay !== undefined && (e.frontierRelay !== true || !isCoreRelayWave(s.stageNumber, e.waveNum)
+      || e.frontierRule !== 'citadel' || e.isElite || e.isBoss || e._spawnedInWave !== true
+      || e.frontierArmed !== true || !(f.relayWave >= e.waveNum))) return false;
+  if (e.frontierRule === 'citadel' && !e.isElite && !e.isBoss && !e.frontierRelay) return false;
   if (e.frontierDue > s.time + 7.00001 || e.frontierStripAt > s.time + .55001
       || e.frontierExposedUntil > s.time + 2.60001) return false;
   return true;
@@ -56,6 +60,7 @@ function validLink(f, now, trial) {
 }
 
 function validModules(f, stage, snapshot, cycle, now) {
+  if (f.relayWave !== undefined && (!isCoreRelayWave(stage, f.relayWave) || f.relayWave > f.wave)) return false;
   if (f.id !== 'citadel') return f.pulse === null && absent(f, ['modules', 'quota', 'sectorScore']);
   if (!integer(f.modules, 0, 7) || f.quota !== (stage >= 298 ? 2 : 1)
       || !integer(f.sectorScore, 0, Math.min(16, f.interrupts))) return false;
@@ -75,7 +80,10 @@ function validModules(f, stage, snapshot, cycle, now) {
   if (f.rule !== 'citadel' || sector !== 3 || !record(p) || !enemyId(p.id) || p.bit !== (f.modules & -f.modules)) return false;
   if (!inRange(p.at, 0, now) || !near(p.until - p.at, p.bit ? 4.6 : 4.2) || !integer(p.hits, 0, 3)) return false;
   if (p.lastType !== undefined && !DAMAGE_TYPES.includes(p.lastType)) return false;
+  if (p.relay !== undefined && (!isCoreRelayWave(stage, p.relay) || p.relay !== f.relayWave)) return false;
   const target = snapshot?.enemies?.find(e => e.id === p.id);
+  if (target && p.relay !== undefined && (target.waveNum !== p.relay || target.isBoss)) return false;
+  if (target?.frontierRelay && p.relay !== target.waveNum) return false;
   if (target && (target.frontierRule !== 'citadel' || !near(target.frontierDue, p.until)
       || target.frontierStacks !== 4 - p.hits)) return false;
   return true;

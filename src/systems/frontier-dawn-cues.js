@@ -38,7 +38,8 @@ export function getDawnCue(state, f, zh) {
     const pulse = f.pulse;
     const hint = pulse.bit === 0 && state.trial
       ? txt('交替伤害或手瞄', 'Mix damage or aim') : PULSE_HINT[pulse.bit][at];
-    return warning(PULSE_TITLE[pulse.bit][at] + ' ×' + (4 - pulse.hits), hint, pulse.until, pulse.until - pulse.at);
+    const title = !pulse.bit && pulse.relay ? txt('中继核', 'Relay') : PULSE_TITLE[pulse.bit][at];
+    return warning(title + ' ×' + (4 - pulse.hits), hint, pulse.until, pulse.until - pulse.at);
   }
   if (f.rule === 'rail' || f.rule === 'beacon') {
     let first;
