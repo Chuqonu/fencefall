@@ -111,3 +111,55 @@ python scripts/actors-materials.py --modes worker --stages 1,210,220,230,240,250
 python scripts/actors-startup.py old=../old/dist new=dist --rounds 4 --out /tmp/fencefall-startup.json
 python scripts/actors-review.py --backend gl --stage 260 --width 608 --scenes empty,close,crowd,bosses --warm 16 --frames 44 --no-capture --out /tmp/fencefall-608
 ~~~
+
+## 第八轮 · 阵型、翼面和接地
+
+斜切编队加入后，横移身体仍朝正前，乌鸦外翼也像一排同长尖刺。改成按自发位移的前后朝向插值，盾面、躯干、足印和甲壳同步转动，击退保持原方向。乌鸦分两层长短错开的弯曲飞羽，前缘和眼部提亮。蜂后翅膀有封闭截面和独立铰链，六足连接胸腹。四足兽分别调整脊柱起伏、四肢相位、足爪锁地和冲击重心。空中近墙攻击仅累加实际可行动的悬停时间。90 与 120 Hz 为离散步进的采样测试，未在对应刷新率的手机上测量。
+
+发现地面硬件和敌群两次提交同一份模型。移除重复提交前后，375 × 667、S260、91 混编的末帧绘制调用从 18 降至 14。该轮两次独立的 35 个 RAF 间隔样本为 5.06 和 8.40 fps，云负载随时变化。网格流按需扩容，有明确容量上限和丢件计数。
+
+湿地光迹从关节发光点沿相机反射射线投到路面，与粗糙度、水量、遮蔽及边缘掩码相乘。每张道路额外 16 KiB，最多 80 个光迹，给首领预留 16 个。复用接地批次，未叠加历史帧。S1 同一渲染上下文两轮正反顺序，各 11 个间隔，91 怪开、关反射的 RAF 中位数 6.11 与 6.20 fps，15 怪 9.30 与 9.71 fps。该短样本用于观察量级。
+
+~~~sh
+python scripts/actors-review.py --backend both --stage 204 --width 375 --scenes crossing,flight,step --out /tmp/actors-march
+python scripts/actors-review.py --backend both --portrait --stage 200 --width 420 --poses 4 --scenes crow,wasp,boss_wasp_queen,hyena,lizard,frostbeast --out /tmp/actors-form
+python scripts/actors-review.py --backend gl --stage 1 --scenes close,crowd --reflection-pairs 2 --warm 8 --frames 12 --no-capture --out /tmp/actors-wet
+~~~
+
+## 第九轮 · 无尽硬件贴图与显示尺寸
+
+由通关转入无尽时，十种常用地雷、飞行器、炮弹等准备贴图会一起读取像素并生成法线。软件 GL 依据小型道具实际投影尺寸分级，主炮和大型车辆仍保留细节。Chromium 156、SwiftShader、S200，六组交错重载同一浏览器的 ESM 页面。每组首次创建十项硬件贴图，JS 提交中位数 290.5 → 220.3 ms，同步读取结束 360.1 → 236.6 ms。RGBA8 含 mip 逻辑字节 9.56 → 3.34 MiB。此处只计贴图创建，玩家看到的关卡切换还包括界面与完整绘制。
+
+战斗 HUD 频繁改变文字后，读取显示尺寸会强制布局。两条路径现在缓存 ResizeObserver 通知之间的尺寸。滚动时不缓存位置。稳态连续 12 帧从 12 次测量降至 0，翻转和单次触控各即时读取 1 次。不支持观察器的浏览器继续直接测量。
+
+~~~sh
+python scripts/actors-hardware.py --fresh --pairs 6 --width 324 --out /tmp/actors-hardware
+python scripts/actors-viewport.py --frames 12 --out /tmp/actors-viewport
+~~~
+
+## 第十轮 · 断索、扫灯、轨道与中枢
+
+S261–300 两条路径均从实际战场读取绳索端点、剩余追击者、显形宽度、断电、轨道闸线及主核脉冲。S300 晨星主宰并排使用悬浮日环、三个可拆结构和中央主核。前三段打掉的装置在最终战从模型上移除，剩下的结构按脉冲位发亮。全部拆除后主核仍可以蓄能。用真实章节首领、断索后的追击与四种脉冲检查存读档和显示状态，无尽不继承章节机制。
+
+旧 S299 通关合成档、S300、种子 14017、破阵、连选，360 × 700 中文触控实玩。在 tick 7090 录得 42 次爆炸、10 个火旋风和 49 枚在途弹丸。原图大片白色遮没首领。按屏幕邻近位置与属性合并重叠爆心，保留较新、较强的一次和暴击火花，视觉层降到 5 个爆心、2 个火旋风。真实弹丸、伤害、敌方警告和引擎危险区未变。连击计数避开上方血条。调整前后各完整胜利一次，游戏内 121.07 与 115.38 秒。实玩按键与卡牌时点不同，不能据此推算胜率或难度变化。回放使用相同序列化状态，不含 DOM 及之前的短暂事件队列。
+
+~~~sh
+python scripts/actors-battle.py --archive-boss --stage 300 --seed 14017 --route breach --renderer canvas2d --lang zh --width 360 --height 700 --chain --out /tmp/actors-run
+python scripts/actors-review.py --backend both --stage 300 --seed 14017 --width 375 --recorded /tmp/actors-run --scenes arrival,charge-0,moving,open,volley --out /tmp/actors-replay
+python scripts/actors-review.py --backend both --stage 300 --width 375 --scenes finale-charge-mix,finale-charge-core-mix,finale-charge-light-mix --volley --out /tmp/actors-mixed
+~~~
+
+实际按键时机可能导致某个命名快照没有出现，请按运行目录的 state-*.json 文件选择回放场景。近景还可使用 --portrait 与 --poses 4。
+
+## 第十一轮 · 侧炮导轨与准星
+
+无尽 W65 起，地面箭头只框出当前需要拦截的三分之一区域。橙色随瞄准时长自下向上切换为青色。剩余 1.35 秒进入红色警戒。按住 0.8 秒后切到下一路或清除标记，近完成阶段仍留轨道。导轨位于敌人下方，两端共享指挥器给出的目标与进度。W65 英文 320 × 568 触控 Canvas 完成左路拦截，W80 中文桌面 1120 × 760 WebGL2 1 倍速键盘完成左、右两路，后者耗时 3.883 / 8.4 模拟秒。首次在每步等待屏幕截图，第二路超时。改为由页面每帧记录键盘与拦截状态，保留失败样本。
+
+实测超载叠加进场镜头会把 S300 头部推到固定 HUD 下方。将支点平移至上沿，首领接近时逐渐下移 8 逻辑像素，限制早期推近，过 y155 恢复。硬件投影、软件合成采样、Canvas 与瞄准使用同一镜头变换。后坐改为短促竖向位移，枪座固定在甲板。帧间减弱动态时不施加震动或推近。四种纵横比、四组镜头、45 个地面和甲板位置的解析投影与逆向触点误差小于 0.001 逻辑像素。真实浏览器两条渲染器各完成八个触点采样，包含横竖切换、滚动、首领接近、出生、超载、减弱动态。
+
+~~~sh
+python scripts/actors-review.py --backend both --stage 1 --width 360 --scenes lane-left,lane-middle,lane-right,lane-held,lane-near,lane-cancelled --out /tmp/actors-lanes
+python scripts/check-lanes.py --sample /tmp/w80.json --input keys --direct --lang zh --width 1120 --height 760 --renderer webgl2 --out /tmp/actors-w80
+~~~
+
+侧炮独立包交互使用战役模拟脚本生成的无尽波次现场副本，不能使用玩家存档。
