@@ -175,10 +175,10 @@ export function paintMorningStar(ctx,e,L) {
   ctx.save();
   ctx.translate(0,9.58);
   orb(ctx,0,0,8.54,INK,GOLD,1.32);
-  const hue=p.core?'#ffcd76':AQUA;
+  const hue=p.core?'#ffac37':'#00ebff';
   if(p.core)rim(ctx,0,0,9.82,-Math.PI*.5,TURN*p.charge,1.74,hue);
   drawGlowSprite(ctx,0,0,13,hue,.61);
-  const r=p.core?6.24+1.56*p.charge:5.84;
+  const r=p.core?6.8+1.49*p.charge:6.48;
   panel(ctx,[-r,0,-1.83,-1.83,0,-r,1.83,-1.83,r,0,1.83,1.83,0,r,-1.83,1.83],hue,null);
   orb(ctx,0,0,1.43,PALE);
   ctx.restore();
@@ -190,7 +190,7 @@ export function paintMorningStar(ctx,e,L) {
     ctx.save();ctx.scale(d,1);
     panel(ctx,[6.2,-3.18,10.31,-5.5,8.31,8,3.1,4.81],ENAMEL);
     panel(ctx,[0,-1.94,6.43,-6.12,13.53,-11.62,8.92,-3.67,0,0],BRASS);
-    line(ctx,5.87,.17,.63,1.41,1.92,AQUA);
+    line(ctx,6.17,.14,.64,1.58,2.52,'#00f4ff');
     line(ctx,6.17,2.15,3.5,4.86,1.13,PALE);
     ctx.restore();
   }

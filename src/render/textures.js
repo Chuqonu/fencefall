@@ -918,7 +918,7 @@ export function createBloomPass(width = 360, height = 640) {
     dirty = true;
   }
 
-  function composite(targetCtx, intensity = 0.85) {
+  function composite(targetCtx, intensity = 0.85, anchor=null) {
     if (!dirty || !targetCtx || typeof targetCtx.drawImage !== 'function') return;
     const power = clamp(Number.isFinite(intensity) ? intensity : 0.85, 0, 1.5);
     if (power <= 0.005) return;
@@ -955,6 +955,25 @@ export function createBloomPass(width = 360, height = 640) {
       bctx.drawImage(src.canvas, 1.6, 1.6);
     }
     bctx.restore();
+
+    // The combat layer remains untouched. Expose a small window in the
+    // quarter-resolution halo so a concentrating enemy retains its colours
+    // through the brightest fire pools and the tip of a sustained volley.
+    if (anchor?.size && typeof bctx.createRadialGradient==='function') {
+      const x=anchor.x*sx;
+      const y=(anchor.y-anchor.size.height*.59*anchor.scale)*sy;
+      const r=Math.max(3,Math.max(anchor.size.height,anchor.size.width)*.96*anchor.scale*sx);
+      const mask=bctx.createRadialGradient(x,y,0,x,y,r);
+      mask.addColorStop(0,'rgba(0,0,0,.92)');
+      mask.addColorStop(.53,'rgba(0,0,0,.78)');
+      mask.addColorStop(1,'rgba(0,0,0,0)');
+      bctx.save();
+      bctx.globalCompositeOperation='destination-out';
+      bctx.globalAlpha=1;
+      bctx.fillStyle=mask;
+      bctx.fillRect(x-r,y-r,r*2,r*2);
+      bctx.restore();
+    }
 
     // Composite bloom buffer onto main viewport using screen blend (filmic highlight roll-off)
     targetCtx.save();

@@ -395,7 +395,7 @@ export function collectDynamicLights(state, time = 0, opts = {}) {
       worldTo3DInto(SCRATCH_P0, finite(h.x) ?? 180, wy, 20, cameraCfg);
       const flick = 0.84 + 0.16 * Math.sin(t * 14 + i * 1.9);
       const rad = clamp((finite(h.radius) ?? 55) * 3.4, 180, 340);
-      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 1.0, 0.34, 0.06, rad, 1.75 * flick);
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], 1.0, 0.34, 0.06, rad, 1.75 * flick * (h.vfxWeight??1));
     } else if (k === 'ice_storm') {
       const wy = clamp(finite(h.y) ?? 260, cameraCfg.worldMinY, ARENA.fenceY);
       worldTo3DInto(SCRATCH_P0, finite(h.x) ?? 180, wy, 24, cameraCfg);
@@ -806,14 +806,25 @@ void main() {
     // Mode 2: Animated Procedural Fire Pool / Fuel Blaze on Ground (zero square edges!)
     if (r > 0.94) discard;
     float ang = atan(c.y, c.x);
-    float n1 = vnoise(vUv * 7.0 - vec2(0.0, uTime * 3.8));
-    float n2 = vnoise(vUv * 14.0 + vec2(uTime * 2.1, -uTime * 5.2));
+    // Compressed field age uses the fractional part of mode 2. Separate
+    // impacts release staggered ignition rings without extra draw calls.
+    bool timed = vMode > 2.01;
+    float age = timed ? max(0.0, (vMode - 2.02) * 100.0) : 1.0;
+    float flameTime = timed ? age : (vMode < 1.98 ? 0.0 : uTime);
+    float strike = 1.0 - smoothstep(0.03, 0.32, age);
+    float n1 = vnoise(vUv * 7.0 - vec2(0.0, flameTime * 2.1));
+    float n2 = vnoise(vUv * 14.0 + vec2(flameTime * 1.2, -flameTime * 3.8));
     float fire = n1 * 0.62 + n2 * 0.38;
-    float mask = smoothstep(0.92, 0.24, r + (fire - 0.5) * 0.24) * radialZero;
-    float ring = smoothstep(0.14, 0.0, abs(r - 0.74)) * (0.6 + 0.4 * sin(ang * 6.0 + uTime * 8.0)) * radialZero;
-    vec3 hot = mix(col, vec3(1.45, 0.88, 0.16), smoothstep(0.45, 0.88, fire * mask));
-    col = hot + col * ring * 0.45;
-    a *= clamp(mask * (0.48 + fire * 0.52) + ring * 0.28, 0.0, 0.95);
+    // Charred translucent centre, torn tongues and a thin hot perimeter.
+    // The world pass precedes actors so the coals never cover a silhouette.
+    float front = r + (fire - 0.5) * 0.27;
+    float mask = 1.0 - smoothstep(0.2, 0.83, front);
+    float rim = 1.0 - smoothstep(0.022, 0.076, abs(front - 0.68 + strike * .34));
+    float breaks = smoothstep(0.18, 0.72, n2 + 0.18 * sin(ang * 11.0 + flameTime * 4.0));
+    float tongues = smoothstep(0.45, 0.77, n1 * 0.7 + n2 * 0.51) * mask;
+    float hot = rim * (0.21 + 0.71 * breaks + strike * 0.5) + tongues * .83;
+    col = col * vec3(1.03, 0.34, 0.30) + vec3(0.48, 0.42 + 0.46 * strike, 0.12) * hot;
+    a *= min(0.94, mask * (0.18 + fire * 0.26) + hot * 0.83);
   } else if (vMode < 3.5) {
     // Mode 3: Cryo Frost Field / Ice Storm Crystalline Perimeter (subtle center so PBR cryo_pylon shines!)
     if (r > 0.94) discard;
@@ -1703,7 +1714,8 @@ export function createVfx3D(gl) {
 
       if (k === 'fuel_fire' || k === 'thermo_fire') {
         worldTo3DInto(SCRATCH_P0, hx, hy, 1.2, cameraCfg);
-        pushGroundDisc(SCRATCH_P0[0], 1.3, SCRATCH_P0[2], rad * 1.15, rad * 2.2, 1.28, 0.34, 0.06, 0.78 * fade, 2);
+        const mode=opts.reduced ? 1.875 : 2.02+clamp((maxT-curT)*.01,0,.42);
+        pushGroundDisc(SCRATCH_P0[0], 1.3, SCRATCH_P0[2], rad * 1.15, rad * 2.2, 1.28, 0.34, 0.06, 0.78 * fade * (h.vfxWeight??1), mode);
       } else if (k === 'ice_storm') {
         worldTo3DInto(SCRATCH_P0, hx, hy, 1.2, cameraCfg);
         pushGroundDisc(SCRATCH_P0[0], 1.3, SCRATCH_P0[2], rad * 1.18, rad * 2.2, 0.22, 0.92, 1.30, 0.72 * fade, 3);

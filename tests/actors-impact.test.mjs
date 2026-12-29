@@ -126,3 +126,41 @@ test('Citadel wave relays stay attached below small carriers and have priority o
     assert.equal(bossExclusion(state),null);
   }
 });
+
+
+test('Dense incendiary pools show a representative boundary without consuming enemy or evolved fields', () => {
+  const pool={kind:'thermo_fire',x:220,y:77,radius:74,timer:1,maxTimer:2};
+  const hazards=Array.from({length:38},(_,i)=>Object.freeze({...pool,x:220+i%4,y:78+i%3,id:'fire'+i}));
+  const small={...pool,radius:29,timer:1.98};
+  const warning={...pool,owner:'enemy'};
+  const mine={kind:'frag_mine',x:222,y:82};
+  hazards.push(small,warning,{...pool,evolved:true},{...pool,kind:'fuel_fire'},
+    {...pool,x:25},{...pool,y:230},mine);
+  Object.freeze(hazards);
+  const view=sampleImpactLayers({hazards},[boss],null,false);
+  const shown=view.hazards.filter(Boolean);
+  assert.equal(shown.length,7);
+  assert.equal(view.hazards.length,hazards.length);
+  assert.equal(view.hazards[38],null);
+  assert.equal(view.hazards[39],warning);
+  assert.equal(view.hazards.at(-1),mine);
+  assert.equal(shown[0].vfxCount,39);
+  assert.equal(shown[0].radius,74);
+  assert.ok(shown[0].vfxWeight>0 && shown[0].vfxWeight<shown.at(-2).vfxWeight);
+  assert.equal(view.underlay,false);
+  assert.equal(hazards.filter(Boolean).length,45);
+  assert.ok(!Object.hasOwn(hazards[0],'vfxWeight'));
+  const single=[pool];
+  assert.equal(sampleImpactLayers({hazards:single},[],null,false).hazards,single);
+  assert.equal(sampleImpactLayers({hazards:single},[],null,true).hazards[0].vfxWeight,.62);
+});
+
+test('A nearly burned out pool yields to a fresh neighbouring flame', () => {
+  const fading=Object.freeze({kind:'fuel_fire',x:110,y:311,radius:60,timer:.03,maxTimer:2});
+  const fresh=Object.freeze({...fading,x:107,radius:47,timer:2});
+  const view=sampleImpactLayers({hazards:[fading,fresh]},[],null,false);
+  assert.equal(view.hazards[0],null);
+  assert.equal(view.hazards[1].x,107);
+  assert.equal(view.hazards[1].radius,47);
+  assert.equal(view.hazards[1].vfxCount,2);
+});

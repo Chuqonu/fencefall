@@ -3339,7 +3339,7 @@ export function drawHazardsGround(ctx, hazards, time = 0, reduced = false) {
       ctx.save();
       if (h.kind === 'fuel_fire' || h.kind === 'thermo_fire') {
         const r = clamp(finite(h.radius) || 60, 14, 140);
-        drawFirePool3D(ctx, x, y, r, fadeAmt, h.evolved === true, time, reduced, seed);
+        drawFirePool3D(ctx, x, y, r, fadeAmt*(h.vfxWeight??1), h.evolved === true, time, reduced, seed);
       } else if (h.kind === 'ice_storm') {
         const r = clamp(finite(h.radius) || 64, 16, 150);
         drawIceStormZone3D(ctx, x, y, r, fadeAmt, h.evolved === true, time, reduced, seed);

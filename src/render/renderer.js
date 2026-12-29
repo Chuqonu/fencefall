@@ -1948,8 +1948,9 @@ function emitSceneBloom(bloom, state, lighting, opts) {
     } else if (k === 'fuel_fire' || k === 'thermo_fire') {
       const p = projectPoint(h.x ?? 180, clamp(h.y ?? 320, 0, ARENA.fenceY), 6);
       const r = clamp((finite(h.radius) ?? 42) * p.scale * 1.15, 22, 92);
-      bloom.addStreak(p.sx, p.sy, r * 2.1, r * 1.1, '#ff6420', 0.58);
-      bloom.addGlow(p.sx, p.sy - 4 * p.scale, r * 0.7, '#ffe064', 0.34);
+      const gain=(h.vfxWeight??1)**2;
+      bloom.addStreak(p.sx,p.sy,r*2.1,r*1.1,'#ff6420',.58*gain);
+      bloom.addGlow(p.sx,p.sy-4*p.scale,r*.7,'#ffe064',.34*gain);
     } else if (k === 'ice_storm') {
       const p = projectPoint(h.x ?? 180, clamp(h.y ?? 260, 0, ARENA.fenceY), 10);
       const r = clamp((finite(h.radius) ?? 56) * p.scale * 1.15, 24, 96);
@@ -4498,7 +4499,9 @@ export function createRenderer(canvas) {
           aegisFlash,
         });
         const bloomPower = clamp(0.56 + (lighting.exposure - 1) * 0.8 + heroMuzzleStr * 0.04, 0.52, 0.70);
-        bloom.composite(ctx, reduced ? bloomPower * 0.70 : bloomPower);
+        const focus=state.effectFocus;
+        const anchor=focus && allEntries.find(row=>row.enemy===focus)?.anchor;
+        bloom.composite(ctx,reduced ? bloomPower*.70 : bloomPower,anchor);
         if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'low';
       }
 

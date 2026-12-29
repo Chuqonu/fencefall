@@ -2364,6 +2364,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     // 3b. Ground Hazards (Fire Pools, Cryo Perimeter, Razor-Thin frag_mine Laser Ring, Vehicle Headlight Beams & Manual Aim Reticle)
     draws += vfx3d.renderGroundVfx(cam, state, visualTime, {
       cameraCfg: CAMERA_3D,
+      reduced,
       manualAimLocked,
     });
 

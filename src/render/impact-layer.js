@@ -4,7 +4,8 @@
 import { clamp } from '../shared.js';
 import { projectPoint } from './camera3d.js';
 
-const STORMS=new Set(['cyclone','fire_cyclone','frost_cyclone']);
+const POOLS=new Set(['thermo_fire','fuel_fire']);
+const STORMS=new Set(['cyclone','fire_cyclone','frost_cyclone',...POOLS]);
 const FLASHES=new Set(['explosion','mega_explosion','nuke_explosion','electro_bolt']);
 const MAX_GROUPS=48;
 
@@ -47,12 +48,15 @@ function selectLayers(items,storms,target,reduced) {
     if (!Number.isFinite(x)||!Number.isFinite(y)) continue;
     const r=clamp(Number.isFinite(f.radius)?f.radius:bolt?26:46,8,150);
     const {sx,sy,scale}=projectPoint(x,y,14);
-    const span=clamp(r*scale*(storms ? .54 : .83),12,39);
+    const field=POOLS.has(f.kind);
+    // A moving flame column has a different silhouette from a flat pool.
+    // Preserve each visible boundary when centres are farther apart.
+    const span=field ? clamp(r*scale*.38,7,24) : clamp(r*scale*(storms ? .54 : .83),12,39);
     if (!result) result=items.slice();
     total++;
     let same=null;
     for (const g of groups) {
-      if (g.kind!==f.kind || g.element!==f.damageType) continue;
+      if (g.kind!==f.kind || g.element!==f.damageType || g.evolved!==f.evolved) continue;
       const limit=Math.min(span,g.span);
       if ((g.sx-sx)**2 + (g.sy-sy)**2 < limit*limit) {
         same=g;
@@ -61,24 +65,37 @@ function selectLayers(items,storms,target,reduced) {
     }
     // Keep actual anchors, including their distinct radii and arrival
     // times. A fresh explosion supersedes one which is about to disappear.
-    const strength=r*clamp((f.timer??1)/Math.max(.01,f.maxTimer??1),.01,1);
+    const remaining=clamp((f.timer??1)/Math.max(.01,f.maxTimer??1),.01,1);
+    // Fire circles keep their full footprint for the first 60% of their
+    // life. Preserve that larger edge until a newer pool outshines it.
+    const strength=field?r*clamp(remaining*2.5,.25,1)+remaining*.01:r*remaining;
     if (same) {
       same.count++;
       if(strength>same.strength) {
         result[same.index]=null;
         same.index=i;
         same.strength=strength;
-        same.x=x; same.y=y;
+        same.x=x; same.y=y; same.r=r;
+        // Keep the first screen centre fixed to prevent a chain of tiny
+        // displacements from hiding an entire row of neighbouring pools.
+        same.span=Math.min(same.span,span);
       } else result[i]=null;
     } else if (groups.length<MAX_GROUPS) {
-      groups.push({kind:f.kind,element:f.damageType,index:i,x,y,sx,sy,r,span,strength,count:1});
+      groups.push({kind:f.kind,evolved:f.evolved,element:f.damageType,index:i,x,y,sx,sy,r,span,strength,count:1});
     }
   }
   if (!result) return items;
   const dense=total>=(storms ? 4 : 7);
   for(const g of groups) {
     const f=result[g.index];
-    const gain=visibilityGain(target,g.x,g.y-(storms?28:0),g.r*.47);
+    const field=POOLS.has(g.kind);
+    const gain=visibilityGain(target,g.x,g.y-(storms&&!field?28:0),g.r*.47);
+    if (field) {
+      if (!dense && !reduced && g.count===1 && gain===1) continue;
+      const weight=(reduced?.62:1)*(dense?.74:1)*(.58+.42*gain);
+      result[g.index]={...f,vfxWeight:weight,vfxCount:g.count};
+      continue;
+    }
     const dim=dense || g.count>1;
     if (!dim && gain===1 && !reduced) continue;
     const behind=gain<.92 || dim;

@@ -12,6 +12,7 @@ const EDGE=0xb0cbd3;
 const GOLD=0xd99740;
 const AMBER=0xffcb6a;
 const LIGHT=0x8efbff;
+const POLAR=0x05d8f4;
 
 // A station is not a recoloured dot. The bridge has a shackle, the
 // lighthouse has a lens and a hood, the train has two parallel rails.
@@ -131,21 +132,21 @@ function arm(b,p,d,attack) {
 function core(b,p) {
   const x=0,y=p.y-4,z=p.z+10.12;
   const active=p.core;
-  const r=active?6.24+1.56*p.charge:5.84;
-  const light=active?AMBER:LIGHT;
+  const r=active?6.8+1.49*p.charge:6.48;
+  const light=active?0xff9d31:POLAR;
   for(const d of SIDES) {
     b.segment(d*7.73,y-.84,z-4.76,2.81,d*7.44,y+.21,z,1.62,GOLD,1,1.1875,.91,.11);
     oval(b,d*7.61,y+.21,z+1.16,.83,.81,.62,LIGHT,.51);
   }
-  disk(b,x,y,z,8.31,1.85,ABYSS,0,.63,-1);
+  disk(b,x,y,z,8.54,2.04,ABYSS,0,.63,-1);
   arc(b,x,y,z+1.4,8.04,0,Math.PI*2,.91,GOLD,.23,.63);
   if(active) arc(b,x,y,z+1.87,9.64,p.yaw,Math.PI*2*p.charge,1.13,AMBER,1.31,.63);
   for(let i=0;i<4;i++) {
     const a=i*Math.PI*.5;
     const c=Math.cos(a),s=Math.sin(a);
-    spike(b,0,y,z+2.7,2.66,c*r,y+s*r*.86,z+2.7-s*r*.53,light,active?2.13:.94);
+    spike(b,0,y,z+2.82,3.12,c*r,y+s*r*.86,z+2.82-s*r*.53,light,active?1.77:1.58);
   }
-  oval(b,0,y,z+3.32,2.07,2.38,1.24,CERAMIC,1.67,.22);
+  oval(b,0,y,z+3.56,1.53,1.84,1.37,CERAMIC,1.28,.22);
 }
 
 function helm(b,p) {
@@ -156,8 +157,8 @@ function helm(b,p) {
   for(const d of SIDES) {
     b.segment(d*7.57,h+4.26,z+6.29,2.03,d*5.81,h-6.94,z+10.17,1.28,
       CERAMIC,.74,.75,.54,.08,1);
-    b.segment(d*6.8,h+1.24,z+9.61,1.16,d*.7,h-.21,z+10.23,1.06,
-      LIGHT,1,.27,.73,1.93);
+    b.segment(d*6.92,h+1.12,z+9.85,1.56,d*.7,h-.54,z+10.37,1.41,
+      POLAR,1,.4,.54,1.68);
     b.segment(d*8.57,h+5.24,z+5.91,2.04,d*.51,h+2.25,z+10.26,1.62,
       GOLD,.75,.46,.76,.19);
     spike(b,d*6.8,h+5.63,z+5.81,2.12,d*13.74,h+11.92,z-.67,AMBER,.21);

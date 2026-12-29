@@ -6019,7 +6019,8 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
     // Crisp kinetic hit-impact flash bloom
     if (fl > 0.05) {
       const rad = Math.max(sz.width, sz.height) * 0.62;
-      drawGlow(ctx, 0, -sz.height * 0.50, rad, '#dcf8ff', fl * 0.68);
+      const hot=enemy.isBoss || enemy.frontierPriority;
+      drawGlow(ctx, 0, -sz.height * 0.50, rad, '#dcf8ff', fl * (hot?.22:.68));
     }
   } finally {
     ctx.restore();
