@@ -857,15 +857,27 @@ function buildStagePhases(n) {
       // Waves 1-4: Warm-up & early build formation
       const c1 = Math.max(2, Math.round(waveTotal * 0.65));
       const c2 = Math.max(1, waveTotal - c1);
-      if (n === 1 && w === 1 && c1 >= 2) {
-        // Stage 1 Wave 1 opening scout sprints in first for an instant-hook first kill before the pack rushes in
-        groups.push(makeGroup(primary, 1, 0, 0, n, w));
-        groups.push(makeGroup(primary, c1 - 1, Math.max(0.6, (span - 1.8) / Math.max(1, c1 - 1)), 3.0, n, w));
+      const opener = n <= 2 && w === 1;
+      if (opener) {
+        // The first target takes several readable shots. It gives normal
+        // walker XP and replaces a regular spawn, even after a restart.
+        const runner = makeGroup(primary, 1, 0, 0, n, w, {
+          hp: n === 1 ? 16 : 20, speedScale: 1.6, exact: true,
+        });
+        runner.laneX = ARENA.heroX;
+        groups.push(runner);
+        // Let even a gun-only first pick get a second upgrade in sight
+        // of the same lane before the tougher two-headed unit gets close.
+        const followers = makeGroup(primary, c1 - 1, span / c1, n === 1 ? 1.85 : 1.2, n, w,
+          n === 1 ? { hp: 29, speedScale: 1.16 } : {});
+        if (n === 1) followers.laneX = ARENA.heroX;
+        groups.push(followers);
       } else {
         groups.push(makeGroup(primary, c1, span / Math.max(1, c1), 0, n, w));
       }
       if (w >= 2 || secondary !== primary) {
-        groups.push(makeGroup(secondary, c2, span / Math.max(1, c2), (n === 1 && w === 1) ? 3.4 : 1.1, n, w));
+        const delay = opener ? (n === 1 ? 2.5 : 1.7) : 1.1;
+        groups.push(makeGroup(secondary, c2, span / Math.max(1, c2), delay, n, w));
       }
       if (w === 4 && tertiary !== secondary) {
         groups.push(makeGroup(tertiary, Math.max(1, Math.round(waveTotal * 0.25)), 1.2, 2.0, n, w));

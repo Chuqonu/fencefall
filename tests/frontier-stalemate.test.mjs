@@ -78,8 +78,8 @@ test('V14 stage 23 synthetic late save recovers an off-field regenerating medic 
   s.nextDraftXp = 1186;
   s.kills = 376;
   s.metaStats.baseAtk = 837;
-  s.metaStats.skillLevels.gun = 8;
-  s.upgrades = { gun_volley: 2, gun_burst: 2, gun_dmg_amp: 2, gun_pierce: 1 };
+  s.profileSnapshot.skills.gun = s.metaStats.skillLevels.gun = 8;
+  s.upgrades = { gun_volley: 2, gun_burst: 2, gun_dmg_amp: 2 };
   const e = spawnEnemy(s, 'bandage', { x: 198, y: -4, hp: 26991, isElite: true,
     eliteModifiers: ['regenerating'], everHit: true, _spawnedInWave: true });
   e.hp = 20051;
