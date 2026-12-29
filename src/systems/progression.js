@@ -1243,6 +1243,7 @@ export function washGem(profile, gemId, options = {}) {
   const gem = profile.gems.bag.find((g) => g && g.id === gemId);
   if (!gem) return fail('gemNotFound');
   if (gem.pendingWash) return fail('pendingWash');
+  if (gem.locked) return fail('gemLocked');
   const rIdx = RARITY_INDEX[gem.rarity] ?? 0;
   if (rIdx < RARITY_INDEX.epic) return fail('rarityTooLow');
   const cost = getGemWashCost(gem.rarity);

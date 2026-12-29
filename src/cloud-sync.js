@@ -384,6 +384,7 @@ export function parseCloudPairingInput(raw) {
 
 function sanitizeProfileForCloud(profile, code) {
   const compact = compactTransferProfile(profile);
+  if (!compact) return null;
   const norm = normalizeCode(code);
   if (norm) compact.accountCode = norm;
   else delete compact.accountCode;
@@ -535,6 +536,8 @@ export async function syncWithWorker({
   }
 
   const doPut = async ({force}) => {
+    const outgoing = sanitizeProfileForCloud(profile, normCode);
+    if (!outgoing) return {ok: false, reason: 'cfTooLarge'};
     const nextTs = force
       ? Math.max(Date.now(), remoteTs + 1, localTs)
       : (localTs > 0 ? Math.max(localTs, remoteTs + 1) : Date.now());
@@ -547,7 +550,7 @@ export async function syncWithWorker({
         baseRev: remoteRev,
         updatedAt: nextTs,
         force: Boolean(force),
-        profile: sanitizeProfileForCloud(profile, normCode),
+        profile: outgoing,
       },
       fetchImpl,
     });
@@ -755,6 +758,7 @@ export async function pushAccountToGist({token, gistId, code, profile, updatedAt
     updatedAt: ts,
     profile: sanitizeProfileForCloud(profile, code),
   };
+  if (!payload.profile) return {ok: false, reason: 'too_large'};
   const patched = await ghRequest(`/gists/${encodeURIComponent(gistId)}`, {
     token,
     method: 'PATCH',

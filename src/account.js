@@ -6,7 +6,7 @@ import {CURRENCIES, TOTAL_STAGES} from './shared.js';
 import {stageIdFor} from './data/expeditions.js';
 import {getGearBaseStats} from './data/meta-catalog.js';
 import {createDefaultProfile} from './state.js';
-import {PROFILE_KEY, RUN_KEY} from './storage.js';
+import {PROFILE_KEY, RUN_KEY, STORAGE_LIMITS} from './storage.js';
 import {UNLIMITED_DIAMONDS} from './systems/progression.js';
 
 export const ACCOUNT_ACTIVE_KEY = 'fencefall.v1.account.active';
@@ -18,6 +18,10 @@ const CODE_RE = /^[A-Z0-9_-]{2,24}$/;
 const MAX_RECENT = 6;
 // Base64 expands a valid near-256 KiB transfer beyond the old 256k-character limit.
 const MAX_SYNC_BODY_CHARS = 512000;
+// Leave space for the surrounding request fields in the 256 KiB envelope.
+const CLOUD_PROFILE_BYTES = 255 * 1024;
+const TOKEN_PROFILE_BYTES = Math.floor(MAX_SYNC_BODY_CHARS * 3 / 4) - 128;
+const MIN_TRANSFER_HISTORY = 120;
 
 export function normalizeCode(raw) {
   if (typeof raw !== 'string') return null;
@@ -173,14 +177,17 @@ function fromBase64Url(token) {
   return new TextDecoder().decode(bytes);
 }
 
-// Offline tokens and optional cloud saves use the same compact v4 shape.
-// Keep the paid-ID window, medals, loadouts and pending wash decisions. On
-// large inventories omit only fields that validateProfile can reconstruct.
-export function compactTransferProfile(profile) {
-  const ids = Array.isArray(profile?.settledRuns) ? profile.settledRuns.slice(-120) : [];
+// The profile inventory stays in standard V14 object form. Strip only
+// derivable fields. Keep up to 2,000 paid IDs when possible, dropping the
+// oldest only if necessary to fit the exact UTF-8 budget. Never truncate
+// items or replace a profile with an empty inventory.
+function fitTransferProfile(profile, budget) {
+  const ids = Array.isArray(profile?.settledRuns) ? profile.settledRuns.slice(-STORAGE_LIMITS.MAX_SETTLED) : [];
   const raw = JSON.stringify({ ...profile, settledRuns: ids, settlementLedger: {} });
   const compact = JSON.parse(raw);
-  if (raw.length < 175000) return compact;
+  const encoder = new TextEncoder();
+  if (raw.length * 3 < 175000 || encoder.encode(raw).byteLength < 175000) return compact;
+
   for (const gem of compact.gems?.bag || []) {
     delete gem.bucket;
     delete gem.value;
@@ -194,12 +201,24 @@ export function compactTransferProfile(profile) {
     if (item.tier === 1) delete item.tier;
     if (item.locked === false) delete item.locked;
   }
+  let excess = encoder.encode(JSON.stringify(compact)).byteLength - budget;
+  let first = 0;
+  while (excess > 0 && ids.length - first > MIN_TRANSFER_HISTORY) {
+    excess -= encoder.encode(JSON.stringify(ids[first++])).byteLength + 1;
+  }
+  if (excess > 0) return null;
+  if (first > 0) compact.settledRuns = ids.slice(first);
   return compact;
+}
+
+export function compactTransferProfile(profile) {
+  return fitTransferProfile(profile, CLOUD_PROFILE_BYTES);
 }
 
 export function encodeSyncToken(code, profile) {
   const norm = normalizeCode(code) || 'GUEST';
-  const compact = compactTransferProfile(profile);
+  const compact = fitTransferProfile(profile, TOKEN_PROFILE_BYTES);
+  if (!compact) return null;
   if (norm === 'GUEST') delete compact.accountCode;
   else compact.accountCode = norm;
   return SYNC_PREFIX + toBase64Url(JSON.stringify({c: norm, p: compact}));
@@ -269,6 +288,7 @@ export function parseLoginInput(raw) {
 
 export function buildSyncUrl(baseHref, code, profile) {
   const token = encodeSyncToken(code, profile);
+  if (!token) return {url: null, token: null, reason: 'too_large'};
   const norm = normalizeCode(code);
   try {
     const url = new URL(baseHref || 'https://chuqonu.github.io/fencefall/');

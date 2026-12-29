@@ -32,7 +32,7 @@ import {
   clamp,
   slotGeometry,
 } from './shared.js';
-import { ENEMY_KINDS } from './data/enemies.js';
+import { ENEMIES, ENEMY_KINDS } from './data/enemies.js';
 import {
   BASTION_MAX_LEVEL,
   COMMANDER_MAX_LEVEL,
@@ -110,6 +110,11 @@ const MAX_STAT = STORAGE_LIMITS.MAX_STAT;
 const MAX_HP = STORAGE_LIMITS.MAX_HP;
 const MAX_DAMAGE = STORAGE_LIMITS.MAX_DAMAGE;
 const MAX_UNIT_KILLS = 1e8;
+// The director can assign up to 20 raw scout XP, or four times catalog XP
+// for elites. Stage scaling is at most 7600 / 80 with a 1.85 opening bonus.
+const MAX_RAW_KILL_XP = Math.max(20, ...Object.values(ENEMIES).map((e) => 4 * e.xp));
+const MAX_XP_SCALE = 7600 / 80;
+const MAX_SCALED_KILL_XP = Math.ceil(MAX_RAW_KILL_XP * MAX_XP_SCALE * 1.85);
 const UINT32 = 4294967295;
 
 const BASE_TYPE_SET = new Set(BASE_TYPES);
@@ -968,7 +973,7 @@ function validateEnemy(enemy, ids, mark) {
   if (!isNum(enemy.damage, 0, MAX_DAMAGE)) return fail('invalid_bounds');
   if (!isNum(enemy.attackInterval, 1e-6, 600)) return fail('invalid_bounds');
   if (!isNum(enemy.attackCooldown, 0, 600)) return fail('invalid_bounds');
-  if (!isNum(enemy.xp, 0, MAX_STAT)) return fail('invalid_bounds');
+  if (!isNum(enemy.xp, 0, MAX_RAW_KILL_XP)) return fail('invalid_bounds');
   const armorVal = enemy.armor === undefined ? 0 : enemy.armor;
   if (!isNum(armorVal, 0, 1)) return fail('invalid_bounds');
   const driftPhase = enemy.driftPhase === undefined ? 0 : enemy.driftPhase;
@@ -1246,8 +1251,15 @@ export function validateRun(state) {
   if (!wave.ok) return wave;
   if (!isNum(state.waveTime ?? 0, 0, MAX_TIME)) return fail('invalid_bounds');
   if (!isInt(state.kills, 0, MAX_UNIT_KILLS)) return fail('invalid_bounds');
-  if (!isNum(state.xp, 0, MAX_STAT) || !isNum(state.nextDraftXp, 1e-6, MAX_STAT)) return fail('invalid_bounds');
+  if (!isNum(state.xp, 0, MAX_STAT) || !isNum(state.nextDraftXp, 1, MAX_STAT)) return fail('invalid_bounds');
   if (!isInt(state.draftLevel ?? 0, 0, MAX_WAVE)) return fail('invalid_bounds');
+  if (state.systems?.xpScale !== undefined && !isNum(state.systems.xpScale, 0, MAX_XP_SCALE)) return fail('invalid_bounds');
+  // Each earned level costs at least 2 * level². This conservative lower
+  // bound catches fabricated XP banks that would otherwise reopen the
+  // drawer hundreds of times. Allow one kill of slack for old snapshots.
+  const gains = state.draftLevel ?? 0;
+  const minSpentXp = state.endless ? 0 : gains * (gains + 1) * (2 * gains + 1) / 3;
+  if (state.xp + minSpentXp > (state.kills + 1) * MAX_SCALED_KILL_XP) return fail('invalid_bounds');
   if (!isBool(state.initialized) || !isBool(state.endless)) return fail('invalid_run');
   if (!Array.isArray(state.events)) return fail('invalid_run');
 
@@ -1524,7 +1536,9 @@ export function validateRun(state) {
     effects: effects.value,
     events: [],
     draft: draft.value,
-    profileSnapshot: snapshot.value,
+    // The separate owner profile retains the full reward history. A battle
+    // snapshot needs paid IDs and its own settlement, never 128 old reports.
+    profileSnapshot: { ...snapshot.value, settlementLedger: {} },
     settlement: settlement.value,
     stats,
     initialized: state.initialized,

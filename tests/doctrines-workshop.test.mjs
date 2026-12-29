@@ -175,6 +175,10 @@ test('a confirmed craft is protected from synthesis but can still be equipped an
   for (let i = 0; i < 4; ++i) createGemItem(p, { rarity: 'epic', affixId: 'flat_atk' });
   assert.ok(apply(p, option(p, g.id, 'gun_pierce')).ok);
   assert.equal(autoSynthesizeAllGems(p).ok, false);
+  const locked = structuredClone(p);
+  assert.equal(washGem(p, g.id, { previewOnly: true }).reason, 'gemLocked');
+  assert.equal(washGem(p, g.id).reason, 'gemLocked');
+  assert.deepEqual(p, locked);
   const before = computeMetaStats(p).gunPierceBonus;
   assert.ok(equipGem(p, g.bucket, 0, g.id).ok);
   assert.ok(computeMetaStats(p).gunPierceBonus > before);

@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { importSave, exportSave, loadRun, loadProfile, validateRun } from '../src/storage.js';
+import { compactTransferProfile } from '../src/account.js';
 import {
   chooseDraft, claimEliteRoulette, prepare, step, exportRun,
 } from '../src/engine.js';
@@ -172,3 +173,28 @@ for (const config of [
 }
 assert.ok(rows.some((r) => r.gun === 14 && r.bypassed.length));
 assert.ok(rows.some((r) => r.gun >= 26 && r.bypassed.includes('gun_pierce_bounce')));
+
+// The reverse check deliberately stays inside the original 200-stage range.
+// Even the space-saving transfer must be a real V14 inventory to old readers.
+const full = engine.createProfile('zh', { nowMs: 1700000000000 });
+full.campaign.highestCleared = full.campaign.selectedStage = 200;
+full.settings.expedition = 'stage_200';
+while (full.gear.bag.length < 512) rewards.createGearItem(full, { rarity: 'supreme' });
+while (full.gems.bag.length < 1024) rewards.createGemItem(full, { rarity: 'supreme' });
+for (const g of [...full.gear.bag, ...full.gems.bag]) g.locked = true;
+for (let i = 0; i < 2000; ++i) {
+  full.settledRuns.push('run-1700000000000-00000000-0000-4000-b000-' + String(i).padStart(12, '0'));
+}
+const packed = compactTransferProfile(full);
+const checkedByV14 = storage.validateProfile(packed);
+assert.ok(checkedByV14.ok, checkedByV14.reason);
+assert.deepEqual(checkedByV14.value.gear, full.gear);
+assert.deepEqual(checkedByV14.value.gems, full.gems);
+assert.ok(checkedByV14.value.settledRuns.length >= 120);
+const check = {
+  stage: full.campaign.highestCleared, bytes: Buffer.byteLength(JSON.stringify(packed)),
+  retainedPaidIds: checkedByV14.value.settledRuns.length, originalPaidIds: full.settledRuns.length,
+  equalGear: full.gear.bag.length, equalGems: full.gems.bag.length,
+};
+writeFileSync(resolve(out, 'original-inventory-check.json'), JSON.stringify(check, null, 2));
+console.log(check);

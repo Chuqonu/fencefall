@@ -81,6 +81,8 @@ test('unoffered, gated, capped and duplicate cards and unpaid queue entries cann
     (s) => { s.rerollsLeft = 50; },
     (s) => { s.draftRerollsUsed = 1; s.rerollsLeft = 3; },
     (s) => { s.pendingDrafts = s.draft.queuedPicks = 64; },
+    (s) => { s.pendingDrafts = s.draft.queuedPicks = 64; s.draftLevel = 65; s.level = 66; },
+    (s) => { s.xp = 1e15; }, (s) => { s.systems.xpScale = 1e10; },
     (s) => { s.draft.queuedPicks = 4; },
     (s) => { s.openingDraftPending = 20; },
     (s) => { s.openingDraftPending = 1; s.metaStats.openingExtraDrafts = 1; },

@@ -141,7 +141,7 @@ test('full inventories and all medals fit compact v4 transfer, with zero real HT
   const before = structuredClone(p);
   const packed = compactTransferProfile(p);
   assert.ok(Buffer.byteLength(JSON.stringify(packed)) < 255 * 1024);
-  assert.deepEqual(packed.settledRuns, p.settledRuns.slice(-120));
+  assert.deepEqual(packed.settledRuns, p.settledRuns);
   assert.deepEqual(packed.settlementLedger, {});
   assert.deepEqual(packed.doctrines, p.doctrines);
   assert.deepEqual(packed.campaign, p.campaign);
@@ -251,4 +251,34 @@ test('max-level and full-bag debrief reports only actual gains and does not sile
   assert.deepEqual(p.gear.bag, before.gear.bag);
   assert.deepEqual(p.gems.bag, before.gems.bag);
   assert.ok(validateProfile(p).ok);
+});
+
+test('old in-progress saves omit 128 duplicate reports from the battle copy while keeping owner history and paid IDs', () => {
+  const p = createProfile();
+  p.campaign.highestCleared = 200;
+  const s = startRun({ profile: p, stage: 201, seed: 11 });
+  const legacy = JSON.parse(exportSave(p, exportRun(s)));
+  for (let n = 0; n < 128; ++n) {
+    const id = 'prior-' + n;
+    legacy.profile.settledRuns.push(id);
+    legacy.profile.settlementLedger[id] = {
+      runId: id, result: 'victory', currency: 54, coins: 54, name: 'prior'.repeat(100),
+    };
+  }
+  legacy.run.profileSnapshot = structuredClone(legacy.profile);
+  const local = store();
+  const raw = JSON.stringify(legacy);
+  const imported = importSave(raw, local);
+  assert.ok(imported.ok);
+  const owner = loadProfile(local);
+  const loaded = loadRun(local);
+  assert.deepEqual(owner.settlementLedger, legacy.profile.settlementLedger);
+  assert.deepEqual(loaded.profileSnapshot.settledRuns, owner.settledRuns);
+  assert.deepEqual(loaded.profileSnapshot.settlementLedger, {});
+  assert.ok(exportSave(owner, loaded).length < raw.length * 0.7);
+  const duplicate = startRun({ profile: owner, seed: 1, stage: 200, runId: 'prior-10' });
+  duplicate.phase = 'victory';
+  const before = structuredClone(owner);
+  assert.equal(settleRun(owner, duplicate).coins, 54);
+  assert.deepEqual(owner, before);
 });
