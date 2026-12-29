@@ -8,7 +8,7 @@ import { createProfile } from '../src/state.js';
 import { GEAR_SLOTS, TOTAL_STAGES } from '../src/shared.js';
 import { SUPPLY_CRATES } from '../src/data/meta-catalog.js';
 import {
-  autoEquipBestGear, autoFillGemPage, autoSynthesizeAllGems,
+  autoEquipBestGear, autoFillGemPage, autoSynthesizeAllGems, previewGemSynthesis, applyGemSynthesis,
   claimChapterStarChest, claimMission, claimStageKeyMilestone, claimStarterPack,
   computeMetaStats, getMissionStates, getUnlockedSkills, openSupplyCrate,
   reinforceGearSlot, salvageAllLowerGear, settleRun, upgradeBastion, upgradeSkill,
@@ -24,7 +24,7 @@ export function fresh(seed = 11) {
   return p;
 }
 
-export function invest(p, { buyCrates = true, skills = RESEARCH, keepGear = false, trainWall = true } = {}) {
+export function invest(p, { buyCrates = true, skills = RESEARCH, keepGear = false, trainWall = true, safeSynthesis = false } = {}) {
   const stage = p.campaign.highestCleared;
   for (const mission of getMissionStates(p)) {
     if (mission.claimable) claimMission(p, mission.id);
@@ -47,7 +47,16 @@ export function invest(p, { buyCrates = true, skills = RESEARCH, keepGear = fals
   autoFillGemPage(p);
   if (stage % 5 === 0) {
     if (!keepGear) salvageAllLowerGear(p);
-    autoSynthesizeAllGems(p);
+    if (safeSynthesis) {
+      // Match the review dialog, including reserve choices on all routes.
+      const expected = previewGemSynthesis(p);
+      if (expected.ok) {
+        const result = applyGemSynthesis(p, { expected });
+        if (!result.ok) throw Error('Confirmed synthesis failed: ' + result.reason);
+      } else if (!['emptyGems', 'insufficientGems'].includes(expected.reason)) {
+        throw Error('Invalid synthesis forecast: ' + expected.reason);
+      }
+    } else autoSynthesizeAllGems(p);
     autoFillGemPage(p);
   }
   const unlocked = getUnlockedSkills(p);
@@ -129,7 +138,7 @@ if (resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
   const out = resolve(arg.out || 'artifacts/doctrines');
   mkdirSync(out, { recursive: true });
   const p = buildJourney({
-    through, seed, stars, buyCrates: arg.crates !== 'no',
+    through, seed, stars, buyCrates: arg.crates !== 'no', safeSynthesis: arg.safe === 'yes',
     onStage: (q, stage) => {
       if (stage <= 5 || stage === through || stage % 10 === 0) rows.push(describe(q));
     },
