@@ -8,7 +8,7 @@
  * - Properly passes scaled HP/ATK/speed/modifiers into `spawnEnemy`.
  * - Tracks `state.wave` object cleanly and notifies wave-clear healing (`waveHealPct` + `repair_drone`).
  */
-import { ARENA, DIFFICULTIES, WAVES_PER_STAGE, clamp, emit, random } from '../shared.js';
+import { ARENA, DIFFICULTIES, WAVES_PER_STAGE, clamp, emit, hashSeed, random } from '../shared.js';
 import { ENEMIES, getEnemyResists, getEnemyWeaknesses } from '../data/enemies.js';
 import { getStagePhases, getStageSpec, stageNumber } from '../data/expeditions.js';
 import { spawnEnemy, spawnScaledMinion } from './movement.js';
@@ -24,6 +24,8 @@ const EARLY_PULL_THIN_LIVING = 2;
 const LATE_PULL_THIN_AGE = 2.6;
 const LATE_PULL_THIN_LIVING = 5;
 const BOSS_WARNING_LEAD = 2.0;
+// The persisted wave index has the same bound as storage.validateWave.
+const ENDLESS_LIMIT = 100000 - WAVES_PER_STAGE;
 export const MAX_LIVING_ENEMIES = 110;
 
 // Multi-lane tactical corridor centers for tight late-wave squad clusters (off the 5 slot columns)
@@ -107,6 +109,49 @@ function buildBossMetadata(bossKind, coords = null) {
     x: Number.isFinite(coords?.x) ? coords.x : ARENA.heroX,
     y: Number.isFinite(coords?.y) ? coords.y : 64,
   };
+}
+
+// Simulate the last two seconds of the approach outside the targeting
+// volume. The actor becomes targetable only at the actual scheduled spawn.
+// A separate seed gives the preview and the spawn a common lane without
+// consuming the player's combat RNG during the warning.
+function warnBoss(state, sys, spec, phase, waveAt) {
+  const group = phase.groups.find((g) => g.isBoss);
+  const def = ENEMIES[group?.kind];
+  if (!def) return;
+  const spawnAt = quantize(waveAt + group.delay);
+  if (spawnAt - state.time > BOSS_WARNING_LEAD + 1e-6) return;
+  const seed = hashSeed(state.seed ^ (spec.stage * 8191));
+  const x = ARENA.heroX + Math.round(((seed >>> 8) / 0x1000000 - 0.5) * 90);
+  const diff = DIFFICULTIES[state.difficulty] || DIFFICULTIES.normal;
+  const speed = Math.round(def.speed * group.speedScale * diff.speed * 100) / 100 * 1.65;
+  const at = spawnAt - BOSS_WARNING_LEAD;
+  const y = ARENA.spawnY - speed * BOSS_WARNING_LEAD;
+  sys.approach = {
+    kind: def.id, x, y, prevY: y, speed, at, spawnAt,
+    distance: 0, prevDistance: 0, phase: (seed & 255) / 256,
+    layer: def.layer, radius: def.radius, frontier: spec.frontier?.id || null,
+  };
+  sys.bossWarned = true;
+  emit(state, 'boss_warning', {
+    ...buildBossMetadata(def.id, { x, y }),
+    wave: phase.wave, spawnAt, speed,
+  });
+}
+
+function moveApproach(state, sys) {
+  const a = sys.approach;
+  if (!a || typeof a !== 'object') return;
+  if (!Number.isFinite(a.speed) || !Number.isFinite(a.spawnAt) || !Number.isFinite(a.x)
+      || !(a.speed > 0 && a.speed <= 200) || Math.abs(a.spawnAt - state.time) > 3) {
+    sys.approach = null;
+    return;
+  }
+  const remaining = clamp(a.spawnAt - state.time, 0, BOSS_WARNING_LEAD);
+  a.prevY = a.y;
+  a.prevDistance = a.distance;
+  a.y = ARENA.spawnY - a.speed * remaining;
+  a.distance = (BOSS_WARNING_LEAD - remaining) * a.speed;
 }
 
 function resolveSquadSize(waveNum, stageNum, count, isSurgeWave) {
@@ -220,10 +265,13 @@ function enqueuePhase(state, phase, startAt) {
 function enqueueEndlessWave(state, sys, startAt) {
   const stageNum = resolveStageNum(state);
   const spec = getStageSpec(stageNum);
-  const idx = sys.endlessIndex + 1;
+  const previous = Number.isInteger(sys.endlessIndex) ? sys.endlessIndex : 0;
+  const idx = clamp(Math.max(previous, state.wave.current - WAVES_PER_STAGE) + 1, 1, ENDLESS_LIMIT);
   sys.endlessIndex = idx;
   const waveNum = WAVES_PER_STAGE + idx;
-  const scaleMult = Math.pow(1.16, idx);
+  // Retain V14's initial ramp without letting an arbitrarily deep save
+  // generate Infinity, unplayable offscreen health or unsafe totals.
+  const scaleMult = Math.pow(1.16, Math.min(idx, 40));
   const enemies = spec?.enemies || ['walker', 'hyena', 'heavy'];
   const count = 24 + Math.min(36, idx * 4);
   const squadSize = 4;
@@ -242,10 +290,10 @@ function enqueueEndlessWave(state, sys, startAt) {
     state.director.queue.push({
       at: quantize(startAt + sq * 0.75 + slot * 0.04),
       kind,
-      hp: Math.round((spec?.walkerHp || 45) * def.hpMult * 1.8 * scaleMult),
+      hp: Math.min(1e9, Math.round((spec?.walkerHp || 45) * def.hpMult * 1.8 * scaleMult)),
       damage: Math.round((spec?.walkerDmg || 12) * def.damageMult * (1 + idx * 0.12)),
       speedScale: 1 + Math.min(0.4, idx * 0.03),
-      isElite: i === 0 && idx % 2 === 0,
+      isElite: i === 0 && (idx % 2 === 0 || idx % 3 === 0),
       isBoss: false,
       eliteModifiers: i === 0 && idx % 2 === 0 ? ['frenzied'] : [],
       dropsRoulette: i === 0 && idx % 3 === 0,
@@ -264,7 +312,7 @@ function enqueueEndlessWave(state, sys, startAt) {
   emit(state, 'wave_start', {
     wave: waveNum,
     total: waveNum,
-    isEliteWave: idx % 2 === 0,
+    isEliteWave: idx % 2 === 0 || idx % 3 === 0,
     isBossWave: false,
     isSurgeWave: idx % 3 === 0,
     horde: true,
@@ -312,7 +360,7 @@ export function updateWaves(state, dt = 0) {
   if (!Array.isArray(phases) || phases.length === 0) return state;
 
   const director = state.director;
-  state.wave.total = phases.length;
+  state.wave.total = state.endless ? Math.max(phases.length, state.wave.current) : phases.length;
   state.wave.time = (state.wave.time || 0) + (Number.isFinite(dt) ? dt : 0);
   state.waveTime = state.wave.time;
 
@@ -332,13 +380,8 @@ export function updateWaves(state, dt = 0) {
     const living = countLiving(state);
     const queueEmpty = director.queue.length === 0;
 
-    // Emit boss warning shortly before Wave 20 Boss
-    if (nextPhase.isBossWave && !sys.bossWarned && nextAt - state.time <= BOSS_WARNING_LEAD) {
-      sys.bossWarned = true;
-      emit(state, 'boss_warning', {
-        ...buildBossMetadata(spec?.boss || null, { x: ARENA.heroX, y: 64 }),
-        wave: nextPhase.wave,
-      });
+    if (nextPhase.isBossWave && !sys.bossWarned) {
+      warnBoss(state, sys, spec, nextPhase, nextAt);
     }
 
     const lateHordeWave = director.nextWave >= 8;
@@ -347,7 +390,7 @@ export function updateWaves(state, dt = 0) {
     const clearedRoad = queueEmpty && living === 0 && waveAge >= EARLY_PULL_CLEAR_AGE;
     const thinning = director.nextWave > 1 && queueEmpty && living <= thinLiving && waveAge >= thinAge;
     if (state.time + 1e-6 < nextAt && (clearedRoad || thinning)) {
-      const lead = nextPhase.isBossWave ? 1.4 : 0;
+      const lead = nextPhase.isBossWave ? 1.5 : 0;
       const desiredAt = state.time + lead;
       if (desiredAt < nextAt - 0.1) {
         sys.timeShift = quantize(Math.max(sys.timeShift, nextPhase.from - desiredAt));
@@ -377,11 +420,7 @@ export function updateWaves(state, dt = 0) {
     sys.waveStartedAt = startAt;
 
     if (phase.isBossWave && !sys.bossWarned) {
-      sys.bossWarned = true;
-      emit(state, 'boss_warning', {
-        ...buildBossMetadata(spec?.boss || null, { x: ARENA.heroX, y: 64 }),
-        wave: phase.wave,
-      });
+      warnBoss(state, sys, spec, phase, startAt);
     }
 
     const isSurgeWave = Boolean(phase.isSurgeWave || phase.wave === 10 || phase.wave === 15 || phase.wave === 18);
@@ -416,6 +455,8 @@ export function updateWaves(state, dt = 0) {
     }
   }
 
+  moveApproach(state, sys);
+
   // Spawn due entries from queue (respecting MAX_LIVING_ENEMIES cap for buttery FPS, prioritizing Elites/Bosses)
   let livingCount = countLiving(state);
   while (director.queue.length > 0) {
@@ -436,6 +477,8 @@ export function updateWaves(state, dt = 0) {
     if (Number.isFinite(item.spawnX)) {
       spawnOpts.x = item.spawnX;
     }
+    const approach = item.isBoss && sys.approach?.kind === item.kind ? sys.approach : null;
+    if (approach) spawnOpts.x = approach.x;
     const spawned = spawnEnemy(state, item.kind, spawnOpts);
     if (spawned) {
       livingCount += 1;
@@ -443,6 +486,11 @@ export function updateWaves(state, dt = 0) {
       if (spawned.isElite) state.wave.elitesSpawned = (state.wave.elitesSpawned || 0) + 1;
       if (spawned.isBoss) {
         state.wave.bossSpawned = true;
+        if (approach) {
+          spawned.stridePhase = approach.phase;
+          spawned.strideDistance = spawned.prevStrideDistance = approach.distance;
+          sys.approach = null;
+        }
         emit(state, 'boss_spawn', {
           ...buildBossMetadata(spawned.kind, { x: spawned.x, y: spawned.y }),
           kind: spawned.kind,
@@ -467,7 +515,7 @@ export function updateWaves(state, dt = 0) {
 export function getWaveInfo(state) {
   const stageNum = resolveStageNum(state);
   const spec = getStageSpec(stageNum);
-  const current = clamp(Math.floor(Number(state?.wave?.current) || 1), 1, 999);
+  const current = clamp(Math.floor(Number(state?.wave?.current) || 1), 1, WAVES_PER_STAGE + ENDLESS_LIMIT);
   const total = Math.max(WAVES_PER_STAGE, Math.floor(Number(state?.wave?.total) || WAVES_PER_STAGE));
   const living = countLiving(state || {});
   const queued = Array.isArray(state?.director?.queue) ? state.director.queue.length : 0;
@@ -480,8 +528,12 @@ export function getWaveInfo(state) {
     remaining: living + queued,
     living,
     queued,
-    isEliteWave: current === 5 || current === 10 || current === 15,
-    isSurgeWave: current === 10 || current === 15 || current === 18,
+    isEliteWave: current > WAVES_PER_STAGE
+      ? (current - WAVES_PER_STAGE) % 2 === 0 || (current - WAVES_PER_STAGE) % 3 === 0
+      : current === 5 || current === 10 || current === 15,
+    isSurgeWave: current > WAVES_PER_STAGE
+      ? (current - WAVES_PER_STAGE) % 3 === 0
+      : current === 10 || current === 15 || current === 18,
     isBossWave: current === WAVES_PER_STAGE && Boolean(spec?.boss),
     bossId: spec?.boss || null,
     done: Boolean(state?.director?.done),

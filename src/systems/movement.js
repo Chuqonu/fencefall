@@ -103,7 +103,7 @@ export function getStopY(enemy) {
 }
 
 /**
- * Spawns an enemy with full v6 Stage 1-200 stats, Elite modifiers, and canonical #13 render fields.
+ * Spawns an enemy with full campaign stats, Elite modifiers, and canonical #13 render fields.
  */
 export function spawnEnemy(state, kind, overrides = {}) {
   if (!state || typeof state !== 'object') return null;
@@ -209,6 +209,10 @@ export function spawnEnemy(state, kind, overrides = {}) {
     kind: actualKind,
     x,
     y,
+    prevX: x,
+    prevY: y,
+    strideDistance: 0,
+    prevStrideDistance: 0,
     hp,
     maxHp: hp,
     damage,
@@ -393,6 +397,12 @@ export function updateMovement(state, dt) {
   }
 
   for (const enemy of living) {
+    // Interpolation anchors belong to simulation time. A paused frame never
+    // advances the pose and a pull, knockback or teleport earns no stride.
+    enemy.prevX = enemy.x;
+    enemy.prevY = enemy.y;
+    enemy.prevStrideDistance = Math.max(0, finite(enemy.strideDistance, 0));
+    enemy.strideDistance = enemy.prevStrideDistance;
     const def = ENEMIES[enemy.kind] || ENEMIES.walker;
     const special = def.special || null;
 
@@ -610,6 +620,10 @@ export function updateMovement(state, dt) {
       enemy.attacking = true;
       enemy.driftVelocity = 0;
       if (enemy.burrowed) enemy.burrowed = false;
+    }
+    const forward = enemy.y - enemy.prevY;
+    if (forward > 0) {
+      enemy.strideDistance += Math.hypot(enemy.x - enemy.prevX, forward);
     }
   }
 
