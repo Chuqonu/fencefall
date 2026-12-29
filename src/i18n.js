@@ -630,6 +630,8 @@ const ROWS = [
   ['targetWashDone', 'Refitted and locked · {name}', '已替换并上锁 · {name}'],
   ['gemEquipped', 'Remove this gem from every page before refitting.', '定向洗练前，请先从所有宝石页取下这颗宝石。'],
   ['gemLocked', 'Unlock the gem before changing its affix.', '宝石已锁定，解锁后才可替换词条。'],
+  ['gemBagFull', 'Make room in your gem bag first.', '请先整理宝石背包。'],
+  ['invalidGemTarget', 'Select an available affix and grade.', '请选择有效的词条与品质。'],
   ['gemProtected', 'Reserved for Undo. Restore the previous fit first.', '撤销上次镶嵌需要这颗宝石，请先恢复原配置。'],
   ['washRetained', 'Original affix kept. No extra charge.', '已保留原词条，未再次扣费。'],
   ['gemNotFound', 'Select an existing gem.', '请重新选择背包中的宝石。'],

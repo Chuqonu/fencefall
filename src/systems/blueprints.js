@@ -3,6 +3,7 @@
  * and combos. They never grant a skill, permanently raise damage or spend
  * reinforcement materials (profile.currencies.blueprints).
  */
+import {readGemTarget} from './gem-goal.js';
 import {MAX_ACTIVE_SKILLS, TOTAL_STAGES} from '../shared.js';
 import {DRAFT_CARDS, DRAFT_CARD_MAP, SKILLS, isCardEligible} from '../data/skills.js';
 
@@ -25,10 +26,15 @@ export function readBlueprints(value, highest) {
   if (value === undefined) return out;
   if (!Number.isInteger(highest) || highest < 0 || highest > TOTAL_STAGES
       || !isMap(value) || !isMap(value.targets) || !isMap(value.mastered)
-      || Object.keys(value).some(k => k !== 'targets' && k !== 'mastered' && k !== 'chain')
+      || Object.keys(value).some(k => k !== 'targets' && k !== 'mastered' && k !== 'chain' && k !== 'gemTarget')
       || (value.chain !== undefined && typeof value.chain !== 'boolean')
       || (value.chain && highest < CHAIN_UNLOCK_STAGE)
       || Object.keys(value.targets).some(k => !styles.includes(k))) return null;
+  if (Object.hasOwn(value,'gemTarget')) {
+    const goal=readGemTarget(value.gemTarget);
+    if(!goal)return null;
+    out.gemTarget=goal;
+  }
   out.chain = value.chain === true;
   for (const k of styles) {
     const id = value.targets[k];

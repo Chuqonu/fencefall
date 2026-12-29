@@ -15,6 +15,7 @@ import * as hero from './systems/hero.js';
 import * as drafts from './systems/drafts.js';
 import * as progression from './systems/progression.js';
 import {setChainMode, takeChain} from './systems/draft-chain.js';
+import {setGemTarget} from './systems/gem-goal.js';
 import {setBlueprint} from './systems/blueprints.js';
 import {collectClaims} from './systems/claims.js';
 import {applyRefit} from './systems/refit.js';
@@ -287,7 +288,7 @@ export const ACTIONS = Object.freeze([
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
   'applyImprint', 'restoreImprint',
   'saveDoctrineLoadout', 'deleteDoctrineLoadout', 'applyDoctrineLoadout', 'restoreDoctrineLoadout',
-  'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining', 'applyRefit', 'setBlueprint', 'focusDraft', 'chainMode',
+  'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining', 'applyRefit', 'setBlueprint', 'setGemTarget', 'focusDraft', 'chainMode',
   'collectClaims', 'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
   'loginCode', 'logoutAccount', 'getSyncLink', 'vipTopUpMats', 'vipUnlockStages', 'vipResetProgress',
   'cloudConnect', 'cloudConnectWorker', 'cloudDisconnect', 'cloudSyncNow', 'cloudForcePush', 'cloudForcePull', 'getCloudPairingLink',
@@ -388,6 +389,7 @@ function profileHash(p) {
     p.bastion?.level ?? 1,
     p.doctrines?.active || '',
     p.blueprints?.targets?.[p.doctrines?.active || 'standard'] || '',
+    p.blueprints?.gemTarget?.affixId || '',p.blueprints?.gemTarget?.minRarity || '',p.blueprints?.gemTarget?.count || 0,
     Object.keys(p.blueprints?.mastered || {}).length,
     p.campaign?.frontierTrials?.length ?? 0,
     Object.entries(p.campaign?.frontierFeats || {}).map(([id,v])=>id+'-'+v).join('/'),
@@ -1216,6 +1218,7 @@ export async function createController(options = {}) {
     }
 
     // --- Wave-1 Meta Progression Actions ---
+    if (action === 'setGemTarget') return runMeta(setGemTarget,payload);
     if (action === 'setBlueprint') return runMeta(setBlueprint, payload);
     if (action === 'applyImprint') return runMeta(progression.applyImprint,payload);
     if (action === 'restoreImprint') return runMeta(progression.restoreImprint,payload);
