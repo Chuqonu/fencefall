@@ -110,6 +110,7 @@ export function fight(p, stage, seed, policy = 'balanced', options = {}) {
       if (!chooseDraft(state, best).ok) throw Error('Bad pick');
       continue;
     }
+    options.control?.(state);
     const holdForTide = options.tides && state.systems.frontier?.rule === 'tide';
     if (holdForTide && state.systems.frontier.tideAt > state.time) warningSeen ??= state.time;
     else warningSeen = null;
@@ -121,7 +122,8 @@ export function fight(p, stage, seed, policy = 'balanced', options = {}) {
     if (state.kills && firstKill == null) firstKill = state.time;
     if (state.enemies.length > peak) peak = state.enemies.length;
     minHp = Math.min(minHp, state.fence.hp);
-    if (state.events.length > 150) takeEvents(state);
+    if (options.observeTick) options.observeTick(state, takeEvents(state));
+    else if (state.events.length > 150) takeEvents(state);
     if (options.check && state.tick % 1800 === 0) verify('live run');
   }
   const progress = getDoctrineProgress(state);
