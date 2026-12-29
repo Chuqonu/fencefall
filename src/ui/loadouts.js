@@ -3,7 +3,7 @@
  */
 import { GEAR_SUB_AFFIXES, GEM_AFFIX_SHORT_NAMES } from '../data/meta-catalog.js';
 import { DOCTRINES } from '../systems/doctrines.js';
-import { previewAutoEquipGear, computeMetaStats } from '../systems/progression.js';
+import { previewAutoEquipGear, computeMetaStats, canRestoreDoctrineLoadout } from '../systems/progression.js';
 import { t, formatSubAffix } from '../i18n.js';
 import { setMark, partSet, describeResonance, projectSwap, lostTiers } from './gear-sets.js';
 import { catalogIcon, navIcon } from './icons.js';
@@ -301,10 +301,10 @@ function lastFit(profile) {
   const preset=!Array.isArray(undo);
   const changes=preset?undo.replacements:undo;
   const current=profile.gear.equipped;
-  if ((preset && (profile.doctrines.active!==undo.id || profile.gems.activePageIndex!==undo.page ||
-      !profile.doctrines.routes[undo.id].gear)) ||
-      !changes.every(c=>current[c.slot]===c.to &&
-        (c.from===null || profile.gear.bag.some(item=>item.id===c.from && item.slot===c.slot)))) {
+  // A linked preset also depends on its pages, plan and branch choices.
+  const valid=preset?canRestoreDoctrineLoadout(profile,{undo}):changes.every(c=>current[c.slot]===c.to &&
+    (c.from===null || profile.gear.bag.some(item=>item.id===c.from && item.slot===c.slot)));
+  if (!valid) {
     undoByProfile.delete(profile);
     return null;
   }

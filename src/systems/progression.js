@@ -22,6 +22,7 @@ import { getFrontierObjective, getTrialFeats } from './frontier.js';
 import { getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
 import { activeGearAffixes, validImprintedPart } from './doctrines-imprint.js';
 import { createGemFit } from './doctrines-gems.js';
+import { createGearExchange } from './doctrines-exchange.js';
 import { createGearPlanner } from './doctrines-safe-fit.js';
 import { countWashCopies, randomWashPreview, washKeep } from './doctrines-wash.js';
 import { createRewardSources, workshopAccess } from './doctrines-sources.js';
@@ -3512,11 +3513,13 @@ export const saveDoctrineLoadout = loadouts.save;
 export const deleteDoctrineLoadout = loadouts.remove;
 export const applyDoctrineLoadout = loadouts.apply;
 export const restoreDoctrineLoadout = loadouts.restore;
+export const canRestoreDoctrineLoadout = loadouts.canRestore;
 const imprints = createImprintActions(computeMetaStats, previewDoctrineLoadout);
 export { activeGearAffixes, getImprintView };
 export const previewImprint = imprints.preview;
 export const applyImprint = imprints.apply;
 export const restoreImprint = imprints.restore;
+export const getImprintUndoIds = imprints.undoIds;
 
 // Sort requests into the game's six-slot display order. A malformed or
 // empty selection must never fall back to acting on the entire inventory.
@@ -3533,6 +3536,16 @@ function sameItems(expected, current) {
   return Array.isArray(expected) && expected.length === current.length
     && current.every((value, i) => expected[i] === value);
 }
+
+const exchange = createGearExchange({
+  stats: computeMetaStats, score: getGearItemScore, debit: spendCurrency, credit: addCurrency, limit: MAX_CURRENCY_AMOUNT,
+});
+export const getGearExchangeInventory = exchange.inventory;
+export const getGearExchangeOptions = exchange.options;
+export const pendingGearExchangeIds = exchange.pending;
+export const previewGearExchange = exchange.preview;
+export const applyGearExchange = exchange.apply;
+export const restoreGearExchange = exchange.restore;
 
 const recommendParts = createGearPlanner(computeMetaStats, getGearItemScore, computePowerFromStats);
 

@@ -153,7 +153,7 @@ export function createImprintActions(computeStats, previewLoadout) {
     };
   }
 
-  function restore(profile, request) {
+  function checkUndo(profile, request) {
     const saved = request?.undo;
     if (saved?.ok !== true || !Array.isArray(saved.changes) || !saved.changes.length
         || saved.changes.length > IMPRINT_LIMIT || !Array.isArray(profile?.gear?.bag)) return fail('staleGear');
@@ -169,6 +169,12 @@ export function createImprintActions(computeStats, previewLoadout) {
     const prior = project(profile, saved.changes, 'from');
     const fresh = preview(prior, saved);
     if (!fresh.ok || !sameQuote(saved, fresh)) return fail('staleGear');
+    return fresh;
+  }
+
+  function restore(profile, request) {
+    const fresh = checkUndo(profile, request);
+    if (!fresh.ok) return fresh;
     commit(profile, fresh.changes, 'from');
     return {
       ok: true, count: fresh.count, used: fresh.used,
@@ -176,5 +182,10 @@ export function createImprintActions(computeStats, previewLoadout) {
     };
   }
 
-  return { preview, apply, restore };
+  function undoIds(profile, request) {
+    const live = checkUndo(profile, request);
+    return live.ok ? live.changes.map(c => c.itemId) : [];
+  }
+
+  return { preview, apply, restore, undoIds };
 }

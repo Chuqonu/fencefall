@@ -153,7 +153,7 @@ export function createLoadoutActions(stats, score) {
     };
   }
 
-  function restore(profile, request) {
+  function undoQuote(profile, request) {
     const undo = request?.undo;
     if (!undo?.ok || !undo.hasSaved || undo.applied || !DOCTRINE_IDS.includes(undo.id)
         || (undo.active !== null && !DOCTRINE_IDS.includes(undo.active))
@@ -167,12 +167,18 @@ export function createLoadoutActions(stats, score) {
     const worn = gearMap(quote.equipped);
     for (const { slot, to } of quote.replacements) worn[slot] = to;
     if (!sameGear(profile.gear.equipped, worn)) return fail('staleGear');
+    return quote;
+  }
+
+  function restore(profile, request) {
+    const quote = undoQuote(profile, request);
+    if (!quote.ok) return quote;
     install(profile, quote.active, quote.equipped, quote.previousPage);
     return { ok: true, id: quote.active, gearChanged: quote.gearChanged, powerGain: quote.before.combatPower - quote.after.combatPower };
   }
 
   return {
-    preview, restore,
+    preview, restore, canRestore: (p, r) => undoQuote(p, r).ok,
     save: (p, r) => change(p, r, 'save'),
     remove: (p, r) => change(p, r, 'delete'),
     apply: (p, r) => change(p, r, 'apply'),

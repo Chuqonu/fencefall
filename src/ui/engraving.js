@@ -4,7 +4,7 @@
  */
 import { gearAffixSpec } from '../data/meta-catalog.js';
 import { DOCTRINES } from '../systems/doctrines.js';
-import { getImprintView, previewImprint } from '../systems/progression.js';
+import { getImprintView, previewImprint, getImprintUndoIds } from '../systems/progression.js';
 import { t, formatSubAffix } from '../i18n.js';
 import { catalogIcon } from './icons.js';
 import { h, btn, openPanel } from './controls.js';
@@ -12,6 +12,14 @@ import { PATTERN_ART, setName, shortName, describeResonance, lostTiers } from '.
 import { comparison } from './loadouts.js';
 
 const undoByProfile=new WeakMap();
+
+// A removed imprint is no longer visible on the item. Keep that exact
+// spare available while this session can still restore the old setup.
+export function pendingImprintIds(profile) {
+  const undo=undoByProfile.get(profile);
+  return undo?getImprintUndoIds(profile,{undo}):[];
+}
+
 const routeSets={breach:'vanguard_ballistics',guard:'aegis_bastion',arc:'tesla_grid'};
 const favored={
   vanguard_ballistics:['critChance','critDamage','gunDmgPct'],
