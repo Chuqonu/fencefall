@@ -15,6 +15,7 @@ import * as hero from './systems/hero.js';
 import * as drafts from './systems/drafts.js';
 import * as progression from './systems/progression.js';
 import {setChainMode, takeChain} from './systems/draft-chain.js';
+import {setAutoSupply,syncAutoSupply} from './systems/auto-supply.js';
 import {setGemTarget} from './systems/gem-goal.js';
 import {setBlueprint} from './systems/blueprints.js';
 import {collectClaims} from './systems/claims.js';
@@ -281,7 +282,7 @@ export function createTerminalChoreography({
 export const ACTIONS = Object.freeze([
   'start', 'resume', 'restart', 'abandon', 'pause', 'focusTrial', 'speed', 'language', 'sound', 'reducedMotion', 'setRenderer',
   'screen', 'selectStage', 'selectSlot', 'move', 'dragDrop', 'chooseDraft', 'rerollDraft',
-  'claimEliteRoulette', 'manualAim', 'setTargeting', 'triggerOverdrive', 'dismissHint',
+  'claimEliteRoulette', 'autoSupply', 'manualAim', 'setTargeting', 'triggerOverdrive', 'dismissHint',
   'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
   'applyGemFit', 'restoreGemFit', 'applyGemSynthesis', 'applyGemRecycle',
   'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash', 'resolveGemWash', 'openSupplyCrate',
@@ -440,6 +441,7 @@ export function computeUiMark(view, state, prof, cloud) {
     state?.level ?? state?.draftLevel ?? 0,
     queuedPicks,
     prof?.blueprints?.chain ? 1 : 0,
+    prof?.settings?.autoSupply ? 1 : 0,
     state?.draft?.openingDrop ? 1 : 0,
     state?.rerollsLeft ?? 0,
     state?.draftRerollsUsed ?? 0,
@@ -833,6 +835,7 @@ export async function createController(options = {}) {
   }
 
   function prepareRestoredBattle(state) {
+    syncAutoSupply(profile,state);
     if (state.phase==='playing' || state.phase==='roulette') {
       state.paused=true;
       // A pending elite award sits above Pause. Claiming it must not clear
@@ -1172,6 +1175,15 @@ export async function createController(options = {}) {
       const res = resultOf(fn(run), 'noRerolls');
       if (res.ok) saveRun();
       return res;
+    }
+
+    if (action === 'autoSupply') {
+      const result=setAutoSupply(profile,run,payload.enabled);
+      if(result.ok) {
+        saveProfile();
+        if(run&&!isTerminalPhase(run.phase))saveRun();
+      }
+      return result;
     }
 
     if (action === 'claimEliteRoulette') {
@@ -2881,6 +2893,7 @@ async function mount() {
       if (document.hidden) state.hiddenPaused = true;
       const prevPhase = state.phase;
       const prevRoulette = state.eliteRoulette;
+      const prevSupply=state.systems?.supplyRecap;
       try {
         const simDt = view.entryPacing ? dt / state.speed : dt;
         if (typeof engine.advanceRun === 'function') engine.advanceRun(state, simDt);
@@ -2901,7 +2914,8 @@ async function mount() {
       }
       if (state.phase !== prevPhase && (state.phase === 'victory' || state.phase === 'defeat' || state.phase === 'abandon')) {
         api.settleTerminal({alreadyEmitted: hasTerminalEvent});
-      } else if ((prevPhase !== 'draft' && state.phase === 'draft') || (!prevRoulette && state.eliteRoulette)) {
+      } else if ((prevPhase !== 'draft' && state.phase === 'draft') || (!prevRoulette && state.eliteRoulette)
+          || prevSupply!==state.systems?.supplyRecap) {
         api.saveCheckpoint();
       }
     }

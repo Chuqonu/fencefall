@@ -64,6 +64,7 @@ import { createDefaultProfile } from './state.js';
 import { getFrontierTrial, isFrontierTrialUnlocked } from './data/frontier.js';
 import { validateFrontierState } from './systems/frontier.js';
 import { DOCTRINE_GATES, DOCTRINE_IDS, FRONTIER_START, readDoctrines, runDoctrine, validDoctrineCombat } from './systems/doctrines.js';
+import { autoSupplyOn, validSupplyRecap } from './systems/auto-supply.js';
 import { PLAN_CARDS, activePlan, readBlueprints } from './systems/blueprints.js';
 import { DRAFT_CARD_MAP, getEligibleCards, isCardEligible } from './data/skills.js';
 import { FALLBACK_OVERCLOCK_CARDS, formatOption, getRoulettePool } from './systems/drafts.js';
@@ -148,7 +149,7 @@ const PROFILE_KNOWN_KEYS = new Set([
   'speed', 'hintDismissed', 'totalRuns', 'totalKills', 'settledRuns', 'settledArchive', 'settlementLedger',
   'best', 'settings', 'doctrines', 'blueprints',
 ]);
-const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'difficulty', 'expedition', 'renderer']);
+const SETTINGS_KNOWN_KEYS = new Set(['autoSupply', 'language', 'sound', 'reducedMotion', 'difficulty', 'expedition', 'renderer']);
 const RUN_KNOWN_KEYS = new Set([
   'version', 'runId', 'seed', 'rng', 'nextId', 'time', 'tick', 'accumulator', 'phase',
   'paused', 'userPaused', 'hiddenPaused', 'speed', 'difficulty', 'stageId', 'stageNumber', 'expedition',
@@ -803,6 +804,7 @@ export function validateProfile(raw) {
     return fail('invalid_profile');
   }
   const rawSettings = profile.settings ?? {};
+  if (Object.hasOwn(rawSettings,'autoSupply') && !isBool(rawSettings.autoSupply))return fail('invalid_profile');
   if (profile.language !== undefined && profile.language !== 'en' && profile.language !== 'zh') {
     return fail('invalid_enum');
   }
@@ -860,6 +862,7 @@ export function validateProfile(raw) {
     expedition,
     renderer,
   };
+  if (autoSupplyOn(profile)) settings.autoSupply=true;
   const settingsExtra = copyExtensions(rawSettings, settings, SETTINGS_KNOWN_KEYS);
   if (!settingsExtra.ok) return fail(settingsExtra.reason === 'invalid_bounds' ? 'invalid_bounds' : 'invalid_profile');
 
@@ -1727,6 +1730,7 @@ export function validateRun(state) {
     if (queue !== undefined && (!Array.isArray(queue) || queue.length > MAX_UPGRADES
         || queue.some((entry) => !isPlain(entry) || !ACTIVE_SKILL_SET.has(entry.skillId)
           || !isNum(entry.delay, 0, 120)))) return fail('invalid_run');
+    if (!validSupplyRecap(sysClean.value.supplyRecap,state.time)) return fail('invalid_run');
     if (!validateFrontierState(sysClean.value.frontier, stageNum, state)) return fail('invalid_run');
     value.systems = sysClean.value;
   }

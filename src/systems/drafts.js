@@ -21,6 +21,7 @@ import {
 } from '../data/skills.js';
 import { applyDraftCard } from './hero.js';
 import { activePlan, blocksBlueprint, blueprintPath } from './blueprints.js';
+import { autoSupplyOn, rememberSupply } from './auto-supply.js';
 import { doctrineDraft } from './doctrines.js';
 
 export const FALLBACK_OVERCLOCK_CARDS = Object.freeze([
@@ -637,7 +638,11 @@ export function updateDrafts(state) {
   if (Array.isArray(state.pendingRoulettes) && state.pendingRoulettes.length > 0) {
     if (protectBattleMoment(state)) return fail('pacing_deferred');
     const nextEntry = state.pendingRoulettes.shift();
-    return rollEliteRoulette(state, nextEntry);
+    const rolled=rollEliteRoulette(state,nextEntry);
+    if(!rolled.ok||!autoSupplyOn(state.profileSnapshot))return rolled;
+    const awarded=claimEliteRoulette(state);
+    rememberSupply(state,awarded);
+    return awarded;
   }
 
   // 2. Opening Extra Draft Gem (Helmet Mythic/Supreme)

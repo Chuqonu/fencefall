@@ -263,6 +263,7 @@ const ROWS = [
   ['nativeGear', 'This part has an intrinsic set bonus.', '原生套件不能改刻。'],
   ['imprintRarity', 'An epic or better part with a sub-affix is required.', '需要带有副词缀的史诗或更高品质部件。'],
   ['unsafeGearSelection', 'Partial fit breaks a bonus or lowers power. Select all or change parts.', '单独更换会拆共鸣或降战力，请调整部位或恢复全选。'],
+  ['supplyLocked', 'Clear stage 1 to auto-collect elite drops.', '通关第 1 关后可自动领取精英补给。'],
   ['invalidExchange', 'Choose two different spare parts.', '请选择两件不同的备用部件。'],
   ['exchangeRarity', 'Requires Mythic or Supreme parts.', '仅绝世或至高部件可互换。'],
   ['noExchange', 'No compatible spare. Keep a second part of this grade and slot with a different affix.', '暂无搭档。请保留同部位、同品质且有不同副词条的备用件。'],
