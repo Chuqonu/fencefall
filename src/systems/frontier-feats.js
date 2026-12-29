@@ -22,8 +22,8 @@ function goals(n, f, run) {
     ];
     case 220: return [
       [copy('截潮', 'Breakwater'), copy('截断 5 次涨潮并获胜，首领号角计入', 'Stop 5 tides and win. The siren counts.'), f.interrupts, 5],
-      [copy('擒王', 'Pilot Hunter'), copy('击杀引潮者截潮 3 次，超载至多 4 次并获胜', 'Stop 3 tides by killing pilots and win with at most 4 Overdrives'),
-        f.pilotKills, 3, [od(4)]],
+      [copy('擒王', 'Pilot Hunter'), copy('击杀引潮者截潮 2 次，超载至多 4 次并获胜', 'Stop 2 tides by killing pilots and win with at most 4 Overdrives'),
+        f.pilotKills, 2, [od(4)]],
     ];
     case 230: return [
       [copy('三色破镜', 'Triple Spectrum'), copy('首领首次破镜时凑齐 3 系伤害并获胜', 'Hit the boss with 3 types on the first prism break and win'),

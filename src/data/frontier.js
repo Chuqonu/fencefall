@@ -204,9 +204,9 @@ export function buildFrontierSpec(stage, chapter) {
       '交替命中两种伤害即可碎镜。试试物理配火、物理配电、火配电。顺序颠倒只算一次。',
       'Swap types to break prisms. Try physical + fire, physical + electric and fire + electric. Each pair counts once in either order.');
     if (stage === 229) {
-      frontier.skills = ['guided_laser', 'electro_pierce', 'cyclone'];
-      frontier.counter = copy('首领抗冰火。用物理弹、电、风和能量伤害搭配碎镜，同一配对只计一次。',
-        'The boss resists fire and ice. Break prisms with physical, electric, wind and energy hits. Each pair counts once.');
+      frontier.skills = ['electro_pierce', 'thermobaric', 'dry_ice'];
+      frontier.counter = copy('温压和干冰压制敌群，搭配物理或电击碎镜。首领抗冰火，优先强化电磁穿刺。',
+        'Use fire and ice against groups. Mix in physical or electric hits to shatter prisms. Upgrade Electro Pierce for the fire- and ice-resistant boss.');
     }
   }
   if (stage === 220) {

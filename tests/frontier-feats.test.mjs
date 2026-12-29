@@ -16,7 +16,7 @@ function trial(stage) {
 const scenarios = [
   [210, { review: { discharged: { count: 2 } }, breaks: 9, volleys: 0 },
     { review: { discharged: { count: 1 } } }, { volleys: 1 }],
-  [220, { interrupts: 5, pilotKills: 3 }, { interrupts: 4 }, { pilotKills: 2 }, 4],
+  [220, { interrupts: 5, pilotKills: 2 }, { interrupts: 4 }, { pilotKills: 1 }, 4],
   [230, { bossAction: { kind: 'prism', count: 3, result: 'countered' }, volleys: 1, meltdowns: 1 },
     { bossAction: { kind: 'prism', count: 2, result: 'missed' } }, { meltdowns: 2 }],
   [240, { review: { jam: { count: 4 } }, manualJams: 2 }, { review: { jam: { count: 2 } } }, { manualJams: 1 }, 3],
