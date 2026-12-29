@@ -1120,9 +1120,22 @@ function drawWalker(ctx, t, attacking, _enemy, L) {
   }, L);
 }
 
+// Canvas counter-motion in the screen projection. Keep the world contact
+// mark planted while the shoulders and tail follow independent trajectories.
+function paintedStep(L, offset, lift, support) {
+  const p = L.pose;
+  if (!p) return null;
+  const phase = footCycle(p.cycle, offset, 2*support, lift, support);
+  return {
+    x: phase.forward * L.stepCross * p.gait,
+    y: phase.forward * L.stepSpan * .46 * p.gait,
+    lift: phase.lift * p.motion,
+  };
+}
+
 // 2. Swift Hyena (Gaunt Cyber-Feral Razor Hound — muscular predator spine, digitigrade legs, elongated snarling muzzle!)
 function drawHyena(ctx, t, attacking, _enemy, L) {
-  const gallop = t * 12.6;
+  const gallop = L.pose ? L.pose.cycle*TURN : t * 12.6;
   const bounce = Math.abs(Math.sin(gallop)) * -2.6 * (L.pose?.motion ?? 1);
   const rim = lerpColor(L.rimColor, '#ff9836', 0.52);
 
@@ -1141,11 +1154,11 @@ function drawHyena(ctx, t, attacking, _enemy, L) {
     [4.6, -9.2, 6.2, -4.6, 4.8, -0.8, 4.6, false],
   ];
   for (const [hx, hy0, knee, ky, toe, fy0, ph, back] of legs) {
-    const paw = L.pose && footCycle(L.pose.cycle, (hx > 0 === back ? 0 : .5) + (back ? 0 : .07), .78, 2.6, .39);
-    const dx = paw ? paw.forward * L.stepCross * L.pose.gait : 0;
+    const paw = paintedStep(L, ((hx > 0) === !back ? 0 : .5) + (back ? 0 : .073), 2.6, .39);
+    const dx = paw?.x || 0;
     const fx = toe + dx;
     const kx = knee + dx * .42;
-    const sw = paw ? paw.forward * L.stepSpan * L.pose.gait - (bounce + paw.lift * L.pose.motion) / .45
+    const sw = paw ? (paw.y - bounce - paw.lift) / .45
       : Math.sin(gallop + ph) * 3.2;
     const lHi = back ? '#523b2e' : '#a87b54';
     const lDk = back ? '#1b110d' : '#2e1b13';
@@ -2096,14 +2109,21 @@ function drawFlameZombie(ctx, t, attacking, _enemy, L) {
 
 // 14. Thunder Lizard (Articulated Crouched Biomechanical Cyber-Raptor — snout/jaws, dorsal armor & scythe talons!)
 function drawLizard(ctx, t, attacking, _enemy, L) {
-  const dash = t * 11.8;
-  const bob = Math.abs(Math.sin(dash)) * -2.0;
-  const lean = Math.sin(dash) * 1.1;
+  const dash = L.pose ? L.pose.cycle*TURN : t * 11.8;
+  const motion = L.pose?.motion ?? 1;
+  const bob = Math.abs(Math.sin(dash)) * -2.0 * motion;
+  const lean = Math.sin(dash) * 1.1 * motion + (L.pose?.travelX || 0) * 1.64;
+  const bite = L.pose ? Math.max(0,L.pose.attack) : (attacking ? 1 : 0);
+  const left = paintedStep(L,0,3.17,.47);
+  const right = paintedStep(L,.5,3.17,.47);
   const rim = '#5cf4ff';
 
   drawGroundBase(ctx, 12.6, 4.2, L, {
     lift: -bob, reflectColor: '#42e8ff', eyeReflectColor: '#fff048', reflectH: 12.0,
-    feetSpan: 6.4, footOffsetL: Math.sin(dash) * 2.8, footOffsetR: -Math.sin(dash) * 2.8,
+    feetSpan: 7.6,
+    footOffsetL: left ? left.y/.36 : Math.sin(dash) * 2.8,
+    footOffsetR: right ? right.y/.36 : -Math.sin(dash) * 2.8,
+    footCrossL: left?.x || 0, footCrossR: right?.x || 0,
   });
 
   ctx.save();
@@ -2121,12 +2141,14 @@ function drawLizard(ctx, t, attacking, _enemy, L) {
 
   // Muscular crouched digitigrade raptor hind-legs (thick thigh -> bent hock -> 3-toed sickle-claw feet!)
   for (const s of [-1, 1]) {
-    const sy = Math.sin(dash + s * 1.6) * 3.0;
+    const foot = s < 0 ? left : right;
+    const dx = foot ? foot.x - lean * .6 : 0;
+    const sy = foot ? (foot.y - bob - foot.lift) / .44 : Math.sin(dash + s * 1.6) * 3.0;
     const isBack = sy < 0;
     const hipX = s * 5.2, hipY = -14.0;
-    const kneeX = s * 8.6, kneeY = -9.6 + sy * 0.22;
-    const hockX = s * 6.8, hockY = -5.2 + sy * 0.34;
-    const footX = s * 7.6, footY = -1.2 + sy * 0.44;
+    const kneeX = s * 8.6 + dx*.34, kneeY = -9.6 + sy * 0.22;
+    const hockX = s * 6.8 + dx*.74, hockY = -5.2 + sy * 0.34;
+    const footX = s * 7.6 + dx, footY = -1.2 + sy * 0.44;
     const lHi = isBack ? '#245878' : '#429ec4';
     const lDk = isBack ? '#091a2c' : '#0f2a44';
     shadeLimb(ctx, hipX, hipY, kneeX, kneeY, 2.9, 2.1, lHi, lDk, L, isBack ? null : rim);
@@ -2174,7 +2196,8 @@ function drawLizard(ctx, t, attacking, _enemy, L) {
 
   // Articulated slashing forelimbs (muscular shoulder -> bent elbow -> curved monomolecular scythe talons!)
   for (const s of [-1, 1]) {
-    const slash = attacking ? Math.sin(t * 26 + s * 2.1) * 4.4 : Math.sin(dash + s) * 1.4;
+    const slash = L.pose ? bite * (3.6 + s*.73) + Math.sin(dash+s)*1.4*motion
+      : attacking ? Math.sin(t * 26 + s * 2.1) * 4.4 : Math.sin(dash + s) * 1.4;
     const elX = s * 9.8, elY = -10.8 + slash * 0.35;
     const wrX = s * 11.4, wrY = -6.2 + slash;
     shadeLimb(ctx, s * 5.6, -13.2, elX, elY, 2.0, 1.45, '#52bae0', '#102e48', L, s > 0 ? rim : null);
@@ -2194,18 +2217,18 @@ function drawLizard(ctx, t, attacking, _enemy, L) {
   }
 
   // Elongated Sculpted Reptilian Predator Skull thrust forward with armored brow & snarling open jaw!
-  const hy = -12.6 + (attacking ? 2.2 : 0);
+  const hy = -12.6 + (2.2 * bite);
   // Shadowed lower hinged reptilian jaw
   shadePlate(ctx, () => {
     ctx.beginPath();
     ctx.moveTo(-3.4, hy + 1.8); ctx.lineTo(3.4, hy + 1.8);
-    ctx.lineTo(2.0, hy + 6.4 + (attacking ? 1.4 : 0)); ctx.lineTo(-2.0, hy + 6.4 + (attacking ? 1.4 : 0));
+    ctx.lineTo(2.0, hy + 6.4 + (1.4 * bite)); ctx.lineTo(-2.0, hy + 6.4 + (1.4 * bite));
     ctx.closePath();
   }, -3.5, hy + 1.8, 3.5, hy + 7.5, '#2b6a8e', '#102d46', '#05101c', L);
   // Dark blood-red open snarling gullet & razor fangs
   ctx.fillStyle = '#18050b';
   ctx.beginPath();
-  ctx.ellipse(0, hy + 3.6 + (attacking ? 0.6 : 0), 2.5, attacking ? 2.2 : 1.3, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, hy + 3.6 + (0.6 * bite), 2.5, 1.3+.9*bite, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = atmo('#eee6cc', L, 0.32);
   for (const fx of [-1.7, -0.6, 0.6, 1.7]) {
@@ -2249,24 +2272,30 @@ function drawLizard(ctx, t, attacking, _enemy, L) {
 
 // 15. Frost Beast (Jagged Crystalline Glacier Behemoth — internal ice refraction & armored draconic head!)
 function drawFrostBeast(ctx, t, attacking, _enemy, L) {
-  const stride = t * 2.9;
-  const stomp = Math.abs(Math.sin(stride)) * -1.4;
+  const stride = L.pose ? L.pose.cycle*TURN : t * 2.9;
+  const stomp = Math.abs(Math.sin(stride)) * -1.4 * (L.pose?.motion ?? 1);
+  const left = paintedStep(L,.58,1.68,.59);
+  const right = paintedStep(L,.08,1.68,.59);
   const rim = '#aaf8ff';
 
   drawGroundBase(ctx, 19.2, 7.0, L, {
     reflectColor: '#58e4ff', eyeReflectColor: '#d8feff', reflectH: 14.5, feetSpan: 11.4,
-    footOffsetL: Math.sin(stride) * 2.2, footOffsetR: -Math.sin(stride) * 2.2,
+    footOffsetL: left ? left.y/.36 : Math.sin(stride) * 2.2,
+    footOffsetR: right ? right.y/.36 : -Math.sin(stride) * 2.2,
+    footCrossL: left?.x || 0, footCrossR: right?.x || 0,
   });
 
   // Heavy frosted obsidian-and-ice armored pillar legs with jagged ice knee spurs
   for (const s of [-1, 1]) {
-    const sy = s * Math.sin(stride) * 2.2;
+    const foot = s < 0 ? left : right;
+    const dx = foot?.x || 0;
+    const sy = foot ? foot.y - foot.lift : Math.min(0,s * Math.sin(stride) * 2.2);
     shadePlate(ctx, () => {
       ctx.beginPath();
-      ctx.moveTo(s * 11.4 - 4.4, -10.8 + Math.min(0, sy));
-      ctx.lineTo(s * 11.4 + 4.4, -10.8 + Math.min(0, sy));
-      ctx.lineTo(s * 11.4 + 5.2, -1.0 + Math.min(0, sy));
-      ctx.lineTo(s * 11.4 - 5.2, -1.0 + Math.min(0, sy));
+      ctx.moveTo(s * 11.4 - 4.4, -10.8 + sy*.37);
+      ctx.lineTo(s * 11.4 + 4.4, -10.8 + sy*.37);
+      ctx.lineTo(s * 11.4 + 5.2 + dx, -1.0 + sy);
+      ctx.lineTo(s * 11.4 - 5.2 + dx, -1.0 + sy);
       ctx.closePath();
     }, s * 11.4 - 5, -11, s * 11.4 + 5, -1, '#7ccce8', '#2f6a90', '#0e243c', L, rim);
   }
@@ -2341,7 +2370,7 @@ function drawFrostBeast(ctx, t, attacking, _enemy, L) {
   ctx.fillStyle = rgba('#041220', 0.78);
   ctx.beginPath(); ctx.ellipse(0, -8.8, 10.6, 3.6, 0, 0, Math.PI * 2); ctx.fill();
 
-  const hy = -6.8 + (attacking ? 2.6 : 0);
+  const hy = -6.8 + (L.pose ? L.pose.attack * 2.6 : attacking ? 2.6 : 0);
   shadeSkull3D(ctx, 0, hy, 5.4, 5.2, 0, '#88d2ec', '#3a7ea4', '#12304c', L, rim);
   drawBioFaceV2(ctx, 0, hy, 5.0, 4.8, {
     eyeColor: '#dcfeff', angry: true, biting: attacking, veinColor: '#8cf4ff',
@@ -2682,7 +2711,8 @@ function drawBurrower(ctx, t, attacking, enemy, L) {
 
 // 19. Mini Rusher (Ferocious 4-Legged Bio-Parasite Spider-Hound — serrated chitin & needle legs!)
 function drawMiniRusher(ctx, t, attacking, _enemy, L) {
-  const hop = Math.abs(Math.sin(t * 12.6)) * 3.0;
+  const hop = L.pose ? Math.abs(Math.sin(L.pose.cycle * TURN)) * 2.13 * L.pose.motion
+    : Math.abs(Math.sin(t * 12.6)) * 3.0;
   const rim = '#9eff40';
   drawGroundBase(ctx, 7.4, 2.6, L, { lift: hop, reflectColor: '#80f030', reflectH: 7.0 });
 
@@ -2697,10 +2727,15 @@ function drawMiniRusher(ctx, t, attacking, _enemy, L) {
     [1, -6.8, 7.8, -7.2, 9.0, -0.8, 4.4],
   ];
   for (const [s, hy0, kx, ky, fx, fy, ph] of skitterLegs) {
-    const sw = Math.sin(t * 19 + ph) * 2.0;
-    shadeLimb(ctx, s * 3.2, hy0, kx, ky + sw * 0.4, 1.15, 0.75, '#78c43a', '#162c0b', L, s > 0 ? rim : null);
-    shadeLimb(ctx, kx, ky + sw * 0.4, fx, fy + sw * 0.5, 0.75, 0.45, '#9ce84c', '#122408', L, rim);
+    const front = hy0 > -8;
+    const foot = paintedStep(L,((s>0)===front ? 0 : .5) + (front ? .17 : 0), 1.64, .37);
+    const dx = foot?.x || 0;
+    const sw = foot ? (foot.y + hop - foot.lift) * 2 : Math.sin(t * 19 + ph) * 2.0;
+    shadeLimb(ctx, s * 3.2, hy0, kx + dx*.43, ky + sw * 0.4, 1.15, 0.75, '#78c43a', '#162c0b', L, s > 0 ? rim : null);
+    shadeLimb(ctx, kx + dx*.43, ky + sw * 0.4, fx + dx, fy + sw * 0.5, 0.75, 0.45, '#9ce84c', '#122408', L, rim);
   }
+
+  if (L.pose) ctx.translate(0, L.pose.attack * 1.4);
 
   // Hunched jagged dark-chitin parasite thorax with ribbed dorsal spine
   shadePlate(ctx, () => {

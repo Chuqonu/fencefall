@@ -60,7 +60,9 @@ function crow(e,b,d,recoil,tint) {
   for(const side of SIDES) {
     flightMark(e,b,side,side*4.47,h+2.76+beat,z,1,tint);
     const eye = side*1.96;
-    oval(b,eye,neck+.73,face+2.92,1.13,.68,.82,VIOLET,2.72);
+    // At long range a pair of sub-pixel eyes can disappear between samples.
+    // Keep a broader forward-facing optic and the outer primary luminous.
+    oval(b,eye,neck+.73,face+2.92,d?1.13:1.49,d ? .68 : 1.03,.92,VIOLET,d?2.72:3.18);
     if(d) {
       if(d>1) oval(b,side*.73,neck+.66,face+4.42,.24,.26,.38,0x42292f);
       b.segment(eye*.41,neck+.93,face+3.4,.41,eye*1.82,neck+2.12,face+1.73,.94,mantle,.73,.1);
@@ -94,9 +96,11 @@ function crow(e,b,d,recoil,tint) {
       const rz = wristZ-(wristZ-elbowZ)*f;
       const r = d>1 ? 2.57 : d ? 3.11 : 4.24;
       const tip = (1.32+.39*f)*(d>1 ? 1 : d ? 1.48 : 2.07);
-      b.segment(rx,ry,rz,r,x,y,depth,tip,i%2 ? 0x494073 : 0x373356,
-        .21,1.0625,.16,0,FEATHER);
-      if (!i && d) b.segment(rx,ry+.2,rz,.33,x,y+.11,depth,.09,VIOLET,.77,.03,.28,.46);
+      const edge = !i && d<2;
+      b.segment(rx,ry,rz,r,x,y,depth,tip,edge ? 0xad93df : i%2 ? 0x494073 : 0x373356,
+        .21,1.0625,.16,edge ? (d ? .22 : .61) : 0,FEATHER);
+      if (!i) b.segment(rx,ry+.2,rz,d ? .48 : .91,x,y+.11,depth,d ? .14 : .44,
+        VIOLET,.77,.03,.28,d>1 ? .46 : 1.37);
       if (d>1) {
         // Shorter, delayed secondaries form a continuous inner vane.
         const f2=.58+.10*f;

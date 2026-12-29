@@ -1,9 +1,10 @@
 // Procedural rigs in model space. +Y is up, +Z faces the gate. The renderers
 // only consume tapered segments between joints, so all moving accessories
 // (weapon tips, horns, blades and lamps) follow the same skeleton as the body.
-import { footCycle, strideLength, TURN } from './actor-motion.js';
+import { TURN } from './actor-motion.js';
 
-import { DARK, STEEL, BONE, AMBER, CYAN, CORAL, SIDES, oval, shell, spike } from './rig-shapes.js';
+import { DARK, STEEL, BONE, AMBER, CYAN, CORAL, SIDES, oval, shell, spike, step } from './rig-shapes.js';
+import { buildBeast } from './beast-rigs.js';
 import { buildFlier } from './wing-rigs.js';
 import { cliffGunner, furnaceRig, gateCore, gateHalf, inverter, pilotRig, sunEater } from './frontier-rigs.js';
 
@@ -26,20 +27,6 @@ export const FRONTIER_TINT = Object.freeze({
   convoy:0xffca52, tide:0x47f2d5, relay:0xea83ff,
   siege:0xff9149, molten:0xffb636, eclipse:0xd8e2ff,
 });
-
-// Contact offsets are measured in arena travel, then projected through the
-// local road derivative. The velocity vector includes lateral lane drift.
-function step(e, b, offset, clearance, contact = .5) {
-  const {cycle, gait, travelX, travelY, reduced} = e.pose;
-  const s = footCycle(cycle, offset, strideLength(e.kind) * contact, clearance, contact);
-  return {
-    // A turned GL rig already points down the path. Its forward displacement
-    // becomes world X/Z in the same transform as the body and foot shadows.
-    x: b.forwardScale ? 0 : s.forward * travelX * (b.stepX || 1) * gait,
-    z: s.forward * (b.forwardScale || travelY * (b.stepZ || 2.9)) * gait,
-    lift: s.lift * gait * (reduced ? .5 : 1),
-  };
-}
 
 // Two-link inverse kinematics in the sagittal plane. Heel travel is linear
 // throughout stance. Knee flexion absorbs the hip's rise instead of stretching
@@ -242,65 +229,6 @@ function human(e,b,d,recoil) {
         oval(b,cx-r*1.36,headY-.95*r,headZ+1,.31,.42,.31,CYAN,2.21);
       }
     }
-  }
-}
-
-function beast(e,b,d,recoil) {
-  const {cycle,motion,attack} = e.pose;
-  const reptile=e.kind==='lizard';
-  const ice=e.kind==='frostbeast';
-  const pup=e.kind==='mini_rusher';
-  const hide=ice?0x7fc7e9:reptile?0x278896:pup?0x8469ab:0x885443;
-  const trim=ice?CYAN:reptile?0x58e7ff:pup?0xff5488:AMBER;
-  const a=cycle*TURN;
-  const twist=motion*Math.sin(a);
-  const bounce=motion*Math.cos(a*2);
-  const weight=ice?1.45:pup ? .72 : 1;
-  const h=(ice?14.2:reptile?5.6:pup?5.2:9.4) + bounce*weight*.68-recoil;
-  const w=(reptile?4.90:ice?6.65:4.21)*weight;
-  const bodyZ=attack*2.14-recoil*2;
-  const lunge=attack*2;
-  b.segment(-twist*1.44,h,bodyZ-8*weight,w*.77,twist,h+.8*weight,bodyZ+6.4*weight,w,hide,1.13,.11,.11,0,reptile ? 7 : 0);
-  // Digitigrade legs, set diagonally in the trot. Fore and hind knees break
-  // in opposite directions, with the paws planted on the street plane.
-  for(const side of SIDES) {
-    for(const end of SIDES) {
-      const paw=step(e,b,(side===end ? 0 : .5)+(end>0 ? .07 : 0),3.36*weight,.39);
-      const z=bodyZ+end*5.07*weight;
-      const x=w*side*.7;
-      const fx=x+side*2.46*weight+paw.x;
-      const fz=end*5.07*weight+paw.z;
-      const lift=paw.lift;
-      const kx=(x+fx)*.5+side*(reptile?4.85:1.69);
-      const ky=h*.55+lift*.56;
-      const kz=(z+fz)*.5-end*2.93*weight;
-      b.segment(x,h,z,2.15*weight,kx,ky,kz,1.39*weight,hide);
-      b.segment(kx,ky,kz,1.36*weight,fx,lift+.92*weight,fz,.96*weight,ice?0x4b7794:DARK);
-      if(d) shell(b,fx,lift+.84*weight,fz+.53,1.43*weight,.84*weight,2.46*weight,STEEL);
-      b.foot?.(fx,fz,weight*.7,lift);
-    }
-  }
-  const hx=twist*1.7;
-  const hz=bodyZ+(ice?10.84:9.03)*weight+lunge;
-  const hy=h+(ice?-.44:1.24)*weight;
-  oval(b,hx,hy,hz,4.67*weight,4.14*weight,4.28*weight,hide);
-  shell(b,hx,hy-1.3*weight,hz+3.56*weight,3.3*weight,1.64*weight,3.71*weight,ice?0x4994c6:0x624840);
-  for(const side of SIDES) {
-    oval(b,hx+side*2.41*weight,hy+weight,hz+3.45*weight,1.05*weight,.60*weight,1.02,trim,2.42);
-    spike(b,hx+side*3*weight,hy+1.9*weight,hz-1.5,1.49*weight,
-      hx+side*(ice?9.1:5.51)*weight,hy+(ice?7.51:6.56)*weight,hz-2.3*weight,ice?0x94f1ff:hide,ice ? .40 : 0);
-    if(d)spike(b,hx+side*2.35*weight,hy-.8*weight,hz+5*weight,.68*weight,hx+side*2.68*weight,
-      hy-4.1*weight,hz+6.4*weight,BONE);
-  }
-  const spine=ice?5:d||reptile?4:2;
-  for(let i=0;i<spine;i++) {
-    const z=bodyZ+(4-2.79*i)*weight;
-    spike(b,twist,h+w*.53,z,1.82*weight,twist*1.25,h+w+(ice?7.55:4.4)*weight,z-2.26*weight,
-      ice?0x74c9ee:reptile?0xffb93d:STEEL,.12);
-  }
-  if(reptile || d) {
-    b.segment(-twist,h,bodyZ-6*weight,1.96*weight,-twist*4,h+.6,bodyZ-11*weight,1.42*weight,hide);
-    spike(b,-twist*4,h+.6,bodyZ-11*weight,1.44*weight,-twist*8,h+4,bodyZ-18*weight,trim,.33);
   }
 }
 
@@ -703,7 +631,7 @@ export function buildRig(e,b,detail=1,recoil=0) {
   if (e.pose.finale?.id === 'relay') return inverter(e,b,recoil);
   switch(e.kind) {
     case 'hyena': case 'lizard': case 'mini_rusher': case 'frostbeast':
-      beast(e,b,detail,recoil); break;
+      buildBeast(e,b,detail,recoil); break;
     case 'crow': case 'wasp': case 'boss_wasp_queen':
       buildFlier(e,b,detail,recoil,FRONTIER_TINT[e.frontier] || (e.isElite ? AMBER : 0));
       return;
