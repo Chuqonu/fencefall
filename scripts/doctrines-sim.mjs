@@ -104,7 +104,9 @@ export function fight(p, stage, seed, policy = 'balanced', options = {}) {
         if (path.candidates.has(card.id)) return priority + 1000;
         return blocksBlueprint(state, card, path) ? priority - 1000 : priority;
       });
-      const best = priorities.indexOf(Math.max(...priorities));
+      const desired = options.chooseCard?.(state, priorities, cards);
+      const best = desired ?? priorities.indexOf(Math.max(...priorities));
+      if (!Number.isInteger(best) || !opts[best]) throw Error('Invalid draft policy index');
       cards.push(opts[best].id);
       if (!openings.length || state.time !== openings.at(-1)) openings.push(state.time);
       if (!chooseDraft(state, best).ok) throw Error('Bad pick');

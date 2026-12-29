@@ -1469,11 +1469,25 @@ export function validateRun(state) {
     ? pass({ active: false, x: ARENA.heroX, y: Math.round(ARENA.fenceY * 0.5) })
     : sanitizeJson(state.manualAim);
   if (!manualAim.ok || !isPlain(manualAim.value)) return fail('invalid_run');
+  const aim = manualAim.value;
+  if ((aim.active !== undefined && !isBool(aim.active))
+      || (aim.x !== undefined && !isNum(aim.x, 0, ARENA.width))
+      || (aim.y !== undefined && !isNum(aim.y, 0, ARENA.fenceY))) return fail('invalid_run');
+  aim.active ??= false;
+  aim.x ??= ARENA.heroX;
+  aim.y ??= Math.round(ARENA.fenceY * 0.5);
 
   const hero = state.hero === undefined
     ? pass({ x: ARENA.heroX, y: ARENA.heroY, angle: -Math.PI / 2, targeting: 'foremost' })
     : sanitizeJson(state.hero);
   if (!hero.ok || !isPlain(hero.value)) return fail('invalid_run');
+  const gunner = hero.value;
+  if ((gunner.targeting !== undefined && !TARGET_MODES.includes(gunner.targeting))
+      || (gunner.x !== undefined && !isNum(gunner.x, 0, ARENA.width))
+      || (gunner.y !== undefined && !isNum(gunner.y, 0, ARENA.height))
+      || (gunner.angle !== undefined && !isNum(gunner.angle, -MAX_ABS_NUMBER, MAX_ABS_NUMBER))) {
+    return fail('invalid_run');
+  }
 
   const metaStats = state.metaStats === undefined ? pass(null) : sanitizeJson(state.metaStats);
   if (!metaStats.ok || (metaStats.value !== null && !isPlain(metaStats.value))) return fail('invalid_run');

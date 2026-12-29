@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createProfile, startRun, exportRun, step } from '../src/engine.js';
-import { TOTAL_STAGES } from '../src/shared.js';
+import { ARENA, TOTAL_STAGES } from '../src/shared.js';
 import {
   GEM_BAG_LIMIT, GEAR_BAG_LIMIT, createGemItem, createGearItem, equipGem, settleRun,
   washGem, resolveGemWash, synthesizeGems, computeMetaStats, toggleGearLock, toggleGemLock,
@@ -448,4 +448,28 @@ test('sparse and mismatched historical receipts never corrupt a restored battle 
   ambiguous.settledRuns = [];
   ambiguous.settlementLedger[runId].gemDrops = [null];
   assert.ok(!validateProfile(ambiguous).ok);
+});
+
+test('manual targeting round trips live V14 coordinates and rejects invalid held input and gunner modes', () => {
+  const base = exportRun(startRun({ profile: createProfile(), stage: 1, seed: 73, runId: 'manual-aim' }));
+  for (const aim of [
+    { active: true, x: 0, y: 0 }, { active: true, x: ARENA.width, y: ARENA.fenceY },
+    { active: false, x: 29.75, y: 55.5 },
+  ]) {
+    const checked = validateRun({ ...base, manualAim: aim });
+    assert.ok(checked.ok);
+    assert.deepEqual(checked.value.manualAim, aim);
+  }
+  for (const invalid of [true, null, [], { active: 1 }, { active: 'false' }, { active: null },
+    { x: null }, { x: {} }, { x: -1 }, { x: ARENA.width + 1 }, { y: '110' }, { y: ARENA.fenceY + 1 }]) {
+    assert.ok(!validateRun({ ...base, manualAim: invalid }).ok);
+  }
+  for (const invalid of [{ targeting: 0 }, { targeting: 'elite' }, { x: '180' },
+    { y: ARENA.height + 1 }, { angle: null }]) {
+    assert.ok(!validateRun({ ...base, hero: { ...base.hero, ...invalid } }).ok);
+  }
+  const partial = { active: true };
+  const repaired = validateRun({ ...base, manualAim: partial });
+  assert.deepEqual(repaired.value.manualAim, { ...partial, x: ARENA.heroX, y: ARENA.fenceY / 2 });
+  assert.deepEqual(partial, { active: true });
 });
