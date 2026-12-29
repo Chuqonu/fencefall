@@ -240,3 +240,46 @@ python scripts/actors-review.py --backend gl --stage 300 --scenes finale-charge,
 ~~~
 
 `--full-shaders` 只在隔离浏览器中让能力检测选择硬件程序。底层仍是软件渲染，不能外推真机速度。
+
+## 第十七轮 · 断桥、雾港和沉轨
+
+三位首领在旧关仍沿用原有轮廓。新章末按实际战斗装置驱动造型。
+
+- 8d7ca61 的断桥锚卫改用两套可摆动锚架。配对拦阻时看钢缆，单人追击时看抬起的锚尖。
+- 6f69296 的雾灯蜂后用柔性翼梁与两盏悬灯。灯罩跟随隐匿状态闭合，飞行相位只由移动与悬停驱动。
+- ac9dbee 的破轨重车以移动里程带动连杆和铡齿。过线后双烟囱前倾为炮管，炉门的三格光随冰电截停次数减少，破防后转冷色。轮齿接地、击退、冻结、不带前一帧坐标的读档分别检查。实尺 30 名敌人混战复核了位置和颜色，另用静态镜头检查齿槽和炮管倾转时机。
+
+~~~sh
+python scripts/actors-review.py --stage 270 --portrait --poses 4 --width 420 --scenes finale,finale-charge-pursuit --out /tmp/actors-anchor
+python scripts/actors-review.py --stage 280 --portrait --poses 4 --width 420 --scenes finale,finale-charge --out /tmp/actors-light
+python scripts/actors-review.py --stage 290 --portrait --poses 4 --width 420 --scenes finale,finale-charge,finale-charge-brake,finale-exposed --out /tmp/actors-ram
+python scripts/actors-review.py --stage 290 --width 360 --materials-ready --scenes finale-charge-mix,finale-charge-far,entry --out /tmp/actors-ram-field
+~~~
+
+## 第十八轮 · 护送与折光
+
+3cef9e4 为逆行抢修车添加车轴、车灯、转向、碰撞警告、焊接反馈，以及与巨蟹活动夹钳同步的挂钩。手瞄时激光与拖索同线，改为向路中弯曲。卡车不会进入敌军统计、伤害判定或自动瞄准。7a97c86 把挡住前线目标的手瞄增伤移到左下方。6f69296 使用晶翼、三瓣头冠区分两只蜂后。镜矿预瞄、侧翼回光、离体晶核和短时双束直接读取战斗状态，保留死亡瞬间的折射起点。
+
+以下为当时独立副本，合成满配档和模拟触屏输入，开战用本地测试接口固定种子。在同样的防线初始值 163859 下均未失血，各胜一场、各击杀 913。实际点按时序与牌库不同。单场数据只核实交互路径，难度与性能另外评估。
+
+| 关卡和种子 | 视口与渲染路径 | 游戏秒 | 实际结果 |
+| --- | --- | ---: | --- |
+| S310 31031 固守 | 中文 360 × 700 Canvas | 110.80 | 4 辆送达，主动解钩 2 次，拦撞 2 次 |
+| S310 31031 固守试炼 | 英文 375 × 812 WebGL2 | 121.52 | 4 辆送达，主动解钩 3 次，修车 3 次，拦撞 5 次 |
+| S320 32032 连锁试炼 | 中文 360 × 700 Canvas | 82.68 | 37 次折射命中、11 次增强、5 次多目标 |
+
+合成战斗的选择、短时画面和种子保存在指定输出目录。后一条命令只使用前一场录得的状态，检查同一帧在两种画法上的区别。自动化每帧采集会影响吞吐量。
+
+~~~sh
+python scripts/actors-battle.py --stage 310 --seed 31031 --lang en --renderer webgl2 --width 375 --height 812 --route guard --chain --direct --archive-boss --watch-mission --trial --out /tmp/actors-escort
+python scripts/actors-battle.py --stage 320 --seed 32032 --lang zh --renderer canvas2d --width 360 --height 700 --route arc --chain --direct --archive-boss --watch-mission --trial --out /tmp/actors-mine
+python scripts/actors-review.py --stage 320 --seed 32032 --width 360 --materials-ready --recorded /tmp/actors-mine --scenes prism-echo,prism-free,prism-double --out /tmp/actors-crystal
+~~~
+
+## 第十九轮 · 首领识别
+
+669d21e 按造型重新绘制 16 个静态 SVG。对同一种类出现在不同章节的情况，以关号和种类共同识别。只在调用时生成几何描述，最多保留 16 份。每个实例独占渐变编号，多个界面可同时挂载，不保留界面节点或额外渲染上下文。离线浏览器在 1248 和 360 像素视口同时检查 126、66、38、24 像素样张，逐一验证坐标边界与编号唯一性。第一版炮阵与沉轨均用了斜纹标志，最后把沉轨换成轮齿，并加强巨鲵下颚、巢母风扇和镜翼的外鳍。
+
+~~~sh
+python scripts/actors-portraits.py --out /tmp/actors-faces
+~~~
