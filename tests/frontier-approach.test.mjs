@@ -102,3 +102,24 @@ test('endless waves retain their number after spawn, award marked elites and sta
     assert.equal(saved.value.wave.total, s.wave.total);
   }
 });
+
+test('flying attackers preserve wing time through pauses, freezes and knockback', () => {
+  const s = createRun({ seed: 81 });
+  const e = spawnEnemy(s, 'wasp', { x: 145, y: ARENA.fenceY - 105 });
+  updateMovement(s, STEP);
+  assert.equal(e.activeHoverSec, STEP);
+  s.paused = true;
+  updateMovement(s, STEP);
+  s.paused = false;
+  e.statuses.freeze = { remaining: .8 };
+  updateMovement(s, STEP);
+  assert.equal(e.activeHoverSec, STEP);
+  delete e.statuses.freeze;
+  applyKnockback(e, 90);
+  updateMovement(s, STEP);
+  assert.equal(e.activeHoverSec, STEP);
+  assert.ok(e.strideDistance > 0);
+  e.y = ARENA.fenceY - 105;
+  updateMovement(s, STEP);
+  assert.equal(e.activeHoverSec, STEP * 2);
+});

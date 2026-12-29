@@ -8,7 +8,7 @@ import {
 import { ENEMIES } from '../src/data/enemies.js';
 import { SKILLS } from '../src/data/skills.js';
 import { updateWaves } from '../src/systems/waves.js';
-import { damageEnemy, applyWallDamage } from '../src/systems/combat.js';
+import { damageEnemy, applyWallDamage, addProjectile } from '../src/systems/combat.js';
 import { updateMovement } from '../src/systems/movement.js';
 import {
   getFrontierCue, getFrontierObjective, updateFrontier, validateFrontierState,
@@ -28,7 +28,7 @@ function atWave(stage, wave, delay = 0) {
 
 function tick(s, dt = STEP) {
   s.time += dt;
-  updateFrontier(s, dt, applyWallDamage);
+  updateFrontier(s, dt, applyWallDamage, addProjectile);
 }
 
 function shot(s, enemy, damageType = 'physical', amount = 100) {
@@ -174,7 +174,8 @@ test('salvo is visible before impact, preserves its exact clock through save, an
     }
     if (choice === 'direct') shot(next, next.enemies[0], 'physical', 1e10);
     tick(next, 4.6);
-    assert.equal(next.fence.hp === next.fence.maxHp, choice !== 'ignore');
+    assert.equal(next.projectiles.filter(p => p.owner === 'enemy').length, choice === 'ignore' ? 4 : 0);
+    assert.equal(next.fence.hp, next.fence.maxHp);
     assert.equal(f.stopped, choice === 'ignore' ? 0 : 1);
     assert.equal(f.volleys, choice === 'ignore' ? 1 : 0);
     assert.equal(f.salvo, null);

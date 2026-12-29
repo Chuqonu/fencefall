@@ -214,6 +214,7 @@ export function spawnEnemy(state, kind, overrides = {}) {
     prevY: y,
     strideDistance: 0,
     prevStrideDistance: 0,
+    activeHoverSec: 0,
     hp,
     maxHp: hp,
     damage,
@@ -622,6 +623,12 @@ export function updateMovement(state, dt) {
       enemy.y = stopY;
       enemy.attacking = true;
       enemy.driftVelocity = 0;
+      // Air units keep beating their wings while in firing range. Hard
+      // control returned above, so frozen or paused units never change pose.
+      if (enemy.layer === 'air') {
+        const walking = Math.max(0, stopY - enemy.prevY) / Math.max(1, enemy.speed * speedMult);
+        enemy.activeHoverSec = Math.max(0, finite(enemy.activeHoverSec, 0)) + Math.max(0, dt - walking);
+      }
       if (enemy.burrowed) enemy.burrowed = false;
     }
     const forward = enemy.y - enemy.prevY;

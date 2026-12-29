@@ -268,3 +268,65 @@ export function arrangeFrontierWave(spec, wave, groups, makeGroup, waveHpMult) {
   }
   return rule;
 }
+
+// Optional rematches. A visible stage or a high selected index alone is
+// insufficient: require the original clear/stars record for that finale.
+const TRIALS = freezeDeep({
+  210: {
+    id: 'convoy',
+    name: copy('镜面装甲', 'Mirror Plating'),
+    hint: copy('交替伤害拆复合板', 'Mix damage to strip armor'),
+    counter: copy('护板会适应同系连射。交替伤害或超载快速破板，拖延会招来炮击。', 'Armor adapts to repeated hits of one type. Switch damage types or Overdrive to strip it before the salvo.'),
+    doctrine: 'arc', skills: ['gun', 'electro_pierce', 'dry_ice'],
+  },
+  220: {
+    id: 'tide',
+    name: copy('风暴引航', 'Storm Pilots'),
+    hint: copy('点杀引潮者或超载', 'Stop the pilot or Overdrive'),
+    counter: copy('引潮者会同时发起涨潮和炮击。击杀标记目标或在预警时超载可一并中断。', 'A marked pilot calls a surge and salvo together. Kill the pilot or use Overdrive during the warning to cancel both.'),
+    doctrine: 'breach', skills: ['gun', 'electro_pierce', 'cyclone'],
+  },
+  230: {
+    id: 'relay',
+    name: copy('棱镜过载', 'Prism Overload'),
+    hint: copy('交替伤害碎镜降温', 'Break prisms to vent heat'),
+    counter: copy('棱镜吸收同系直击会额外升温。切换伤害击碎棱镜排热，或超载急冷。', 'Repeated direct hits of one type build heat. Break prisms with mixed damage to vent, or use Overdrive.'),
+    doctrine: 'arc', skills: ['gun', 'thermobaric', 'electro_pierce'],
+  },
+  240: {
+    id: 'siege',
+    name: copy('交叉火网', 'Crossfire'),
+    hint: copy('双炮齐射，超载断一门', 'Overdrive stops one of two'),
+    counter: copy('两个引导者交错蓄力。超载只能中断更紧迫的一门，先集火另一门。', 'Two spotters charge in succession. Overdrive cancels the earlier shot. Focus your gun on the other spotter.'),
+    doctrine: 'breach', skills: ['gun', 'guided_laser', 'airstrike'],
+  },
+  250: {
+    id: 'molten',
+    name: copy('蒸汽潮汐', 'Steam Tide'),
+    hint: copy('冰电降温，超载截潮', 'Vent heat and stop surges'),
+    counter: copy('涨潮时炉温加速攀升。冰、电直击持续降温，涨潮前超载可同时截流排热。', 'Surges heat the furnace faster. Cool it with ice and electric hits. Overdrive before a surge to stop it and vent.'),
+    doctrine: 'guard', skills: ['dry_ice', 'electro_pierce', 'ice_storm'],
+  },
+  260: {
+    id: 'eclipse',
+    name: copy('白昼重启', 'Second Sunrise'),
+    hint: copy('双重规则，半血双炮', 'Paired threats, twin salvos'),
+    counter: copy('每五波换一组复合规则。食日者半血后引导双炮，超载只能断一门。', 'Paired threats rotate every five waves. At half HP the Sun Eater charges twin salvos. Overdrive stops only one.'),
+    doctrine: 'arc', skills: ['gun', 'dry_ice', 'electro_pierce'],
+  },
+});
+
+export function getFrontierTrial(stageNumber) {
+  return Number.isInteger(stageNumber) && Object.hasOwn(TRIALS, stageNumber)
+    ? TRIALS[stageNumber] : null;
+}
+
+export function isFrontierTrialUnlocked(profile, stageNumber) {
+  const c = profile?.campaign;
+  if (!getFrontierTrial(stageNumber) || !c || !Number.isInteger(c.highestCleared)
+      || c.highestCleared < stageNumber) return false;
+  const key = 'stage_' + stageNumber;
+  const stars = c.stars?.[key] ?? c.stars?.[stageNumber];
+  return c.firstCleared?.[key] === true || c.firstCleared?.[stageNumber] === true
+    || (Number.isInteger(stars) && stars > 0 && stars <= 3);
+}

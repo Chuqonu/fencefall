@@ -98,7 +98,7 @@ export function eraHpMult(s) {
 
 // Precomputed strictly-monotonic Stage 1–200 progression tables:
 // - Stage 1 stays effortlessly winnable for a fresh 0-meta commander (walkerHp = 45, walkerDmg = 12).
-// - Stages 2–10 climb steeply (+26–35% HP per stage, extra step on S5/S10 Boss milestones)
+// - Stages 2–10 teach the first boss pattern and add attack pressure at S5/S10.
 //   eliminating early-chapter HP flattening where one gear upgrade steamrolled 5 stages.
 // - Stages 11–20 ramp briskly with S15/S20 Boss milestones, transitioning smoothly across
 //   Stages 21–200 while maintaining strict monotonicity for all 200 stages.
@@ -375,9 +375,9 @@ const HANDCRAFTED_STAGES = Object.freeze({
   },
   20: {
     en: 'Abyssal Harbor', zh: '深海终港',
-    focusEn: 'Ch.2 Landmark Boss: Abyssal Leviathan (NO ICE!)', focusZh: '经典卡关壁垒：深海巨兽（禁用冰系！）',
-    summaryEn: 'Abyssal Leviathan unleashes 3-hit ranged bursts, ignores Burn, and HEALS 4% HP when Frozen! Counter with Electric (+50%)!',
-    summaryZh: '第 20 关标志性首领！深海巨兽远程 3 连击、免灼烧且【冰冻反回 4% 血】！切电系强杀！',
+    focusEn: 'Freeze heals this boss. Use Electric', focusZh: '冰冻会治疗首领，优先电系',
+    summaryEn: 'The Leviathan fires in threes, ignores burn and recovers 0.8% HP on freeze. Electric deals +50%.',
+    summaryZh: '深海巨兽远程三连击，免疫灼烧，受冰冻时回复 0.8% 生命。电系伤害 +50%。',
     enemies: ['walker', 'basketball', 'heavy'],
     boss: 'boss_abyssal',
   },
@@ -392,20 +392,20 @@ const MILESTONE_OVERRIDES = Object.freeze({
     boss: 'boss_harvester',
     enemies: ['armored', 'frostbeast', 'wasp'],
     en: 'Harvester Foundry', zh: '开垦者铸厂',
-    focusEn: 'S-Boss Wall: 100% PHYSICAL IMMUNE!', focusZh: '经典 S 级壁垒：完全免疫物理伤害！',
+    focusEn: '75% physical armor · interrupt with elements', focusZh: '物理减伤 75%，用元素打断蓄力炮',
   },
   40: {
     boss: 'boss_elem_breaker',
     enemies: ['shield', 'berserker', 'antenna'],
     en: 'Nullifier Core', zh: '破元核心',
-    focusEn: 'S-Boss Wall: 100% ELEMENTAL IMMUNE!', focusZh: '经典 S 级壁垒：免疫全部元素伤害！',
+    focusEn: '75% elemental armor · use physical hits', focusZh: '元素减伤 75%，用物理打断蓄力炮',
   },
   44: { boss: 'boss_wasp_queen', enemies: ['wasp', 'crow', 'tennis'], en: 'Sky Swarm Rift', zh: '裂谷蜂潮' },
   45: {
     boss: 'boss_flame_overlord',
     enemies: ['flame', 'berserker', 'heavy'],
     en: 'Overlord Caldera', zh: '火爹熔炉',
-    focusEn: 'Iconic Wall "火爹": 100% FIRE & ICE IMMUNE!', focusZh: '传奇壁垒「火爹」：完全免疫火系与冰系！',
+    focusEn: '75% fire and ice armor · try Electric', focusZh: '冰火减伤 75%，电系可断蓄力炮',
   },
   46: {
     boss: null,
@@ -418,7 +418,7 @@ const MILESTONE_OVERRIDES = Object.freeze({
     enemies: ['lizard', 'antenna', 'wasp'],
     en: 'Storm Bastion', zh: '风暴要塞',
     bossHpBonus: 1.35,
-    focusEn: 'Era 2 Finale: Immune Electric & Energy!', focusZh: '第二纪元终战：免疫电系与能量！',
+    focusEn: '75% electric and energy armor · try Ice', focusZh: '电与能量减伤 75%，冰系可断炮',
   },
   52: { boss: 'boss_abyssal', enemies: ['burrower', 'basketball', 'shield'] },
   53: { boss: 'boss_troll', enemies: ['splitter', 'bandage', 'frostbeast'] },
@@ -426,7 +426,7 @@ const MILESTONE_OVERRIDES = Object.freeze({
     boss: 'boss_warden',
     enemies: ['armored', 'shield', 'tennis'],
     en: 'Iron Fortress Gate', zh: '看守者铁壁',
-    focusEn: 'Warden Debut: -90% Ballistic DMG!', focusZh: '看守者首秀：弹道减伤 90%！',
+    focusEn: '65% ballistic armor · try Ice Storm', focusZh: '看守者弹道减伤 65%，试试冰暴',
   },
   55: { boss: 'boss_harvester', enemies: ['splitter', 'frostbeast', 'wasp'] },
   57: { boss: 'boss_elem_breaker', enemies: ['burrower', 'armored', 'berserker'] },
@@ -459,7 +459,7 @@ const MILESTONE_OVERRIDES = Object.freeze({
     en: 'Void Sovereign Rift', zh: '虚空混沌二阶',
     bossTitle: { en: 'Chaos Maker II', zh: '混沌制造者·二阶' },
     bossHpBonus: 1.2,
-    focusEn: 'Stage 150 Era 4 Finale: Requires True %HP Builds!',
+    focusEn: 'Burn max HP to pressure the Chaos Maker',
     focusZh: '第 150 关第四纪元终战：真百分比流派大考！',
   },
   165: { boss: 'boss_wasp_queen', enemies: ['wasp', 'tennis', 'frostbeast'] },
@@ -660,6 +660,10 @@ function buildStageSpec(n) {
       : `20 波「${chapter.shortName.zh}」防线迎战 ${enemyNamesZh}，合理搭配宝石与技能克制敌群！`;
   }
 
+  if (n === 35 || n === 40 || n === 45 || n === 50) {
+    summaryEn = focusEn + '. Interrupt the charge with three unresisted direct hits or Overdrive. The exposed boss takes +25% damage for 3s.';
+    summaryZh = focusZh + '。蓄力时用不受抗性减伤的攻击直击首领三次，或启动超载。打断后首领在 3 秒内受到的伤害提高 25%。';
+  }
   const wHp = walkerHp(n);
   const wDmg = walkerDmg(n);
   const rAtk = recAtk(n);

@@ -5,6 +5,7 @@
  */
 import { ARENA, STAGES_PER_CHAPTER, TOTAL_STAGES, WAVES_PER_STAGE, clamp, emit } from '../shared.js';
 import { FRONTIER_CHAPTERS, FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
+import { armorDrillDamage, getArmorDrillCue, launchBarrage, updateArmorDrill } from './frontier-barrage.js';
 
 const TIDE_WARNING = 2.6;
 const TIDE_DURATION = 3.2;
@@ -138,7 +139,10 @@ function prismDamage(state, f, enemy, amount, type, isDot) {
 /** Final damage pass. No damage type is an absolute key to a Frontier stage. */
 export function frontierDamage(state, enemy, damage, damageType, skillId, isDot, reactionType) {
   const f = active(state);
-  if (!f) return damage;
+  if (!f) {
+    return !state.endless && enemy.isBoss && enemy.counterStart
+      ? armorDrillDamage(state, enemy, damage, damageType, skillId, isDot) : damage;
+  }
   let amount = damage;
   if (f.rule === 'molten' && !isDot && (damageType === 'ice' || damageType === 'electric')
       && state.time - f.lastCool >= 0.16) {
@@ -216,7 +220,7 @@ function startSalvo(state, f, target) {
   });
 }
 
-function updateSalvo(state, f, target, overdrive, applyWallDamage) {
+function updateSalvo(state, f, target, overdrive, addProjectile) {
   if (f.salvo) {
     if (target && !overdrive && state.time < f.salvo.until) {
       const ratio = (state.time - f.salvo.at) / (f.salvo.until - f.salvo.at);
@@ -238,7 +242,7 @@ function updateSalvo(state, f, target, overdrive, applyWallDamage) {
       f.volleys++;
       target.frontierFired = true;
       notice(state, f, 'shell');
-      volley(state, applyWallDamage, target, target.isBoss ? 6 : 4, target.isBoss ? 0.42 : 0.26);
+      launchBarrage(state, addProjectile, target, target.isBoss ? 6 : 4, target.isBoss ? 0.42 : 0.26);
     }
     f.salvo = null;
     f.nextSalvoAt = state.time + 1.5;
@@ -247,9 +251,14 @@ function updateSalvo(state, f, target, overdrive, applyWallDamage) {
   }
 }
 
-export function updateFrontier(state, dt, applyWallDamage) {
+export function updateFrontier(state, dt, applyWallDamage, addProjectile) {
+  if (!(dt > 0) || state.paused || state.hiddenPaused || state.phase !== 'playing' || state.endless) return;
+  if (state.stageNumber <= 200) {
+    if (state.wave?.bossSpawned) updateArmorDrill(state, addProjectile);
+    return;
+  }
   const f = active(state);
-  if (!f || !(dt > 0) || state.paused || state.hiddenPaused || state.phase !== 'playing') return;
+  if (!f) return;
   const uses = state.overdrive?.uses || 0;
   const overdrive = uses > f.lastOverdrive;
   f.lastOverdrive = uses;
@@ -282,7 +291,7 @@ export function updateFrontier(state, dt, applyWallDamage) {
       }
     }
   }
-  if (f.rule === 'siege') updateSalvo(state, f, target, overdrive, applyWallDamage);
+  if (f.rule === 'siege') updateSalvo(state, f, target, overdrive, addProjectile);
 }
 
 const NOTICES = {
@@ -290,7 +299,7 @@ const NOTICES = {
   cancel: ['已中断', 'Interrupted', '抢攻反击', 'Counterattack now'],
   vent: ['排热成功', 'Vented', '炉温 −50', 'Heat −50'],
   blast: ['炉心喷发', 'Heat blast', '冰电直击可降温', 'Ice or electric hits cool'],
-  shell: ['炮弹落地', 'Salvo fired', '下次超载可打断', 'Overdrive cancels salvos'],
+  shell: ['炮弹来袭', 'Salvo fired', '下次超载可打断', 'Overdrive cancels salvos'],
 };
 
 const inRange = (n, lo, hi) => Number.isFinite(n) && n >= lo && n <= hi;
@@ -328,6 +337,7 @@ export function validateFrontierState(f, stage) {
 
 export function getFrontierCue(state, lang = 'en') {
   if (!state || state.endless) return null;
+  if (state.stageNumber <= 200) return getArmorDrillCue(state, lang);
   const f = active(state);
   if (!f || !Object.hasOwn(FRONTIER_RULES, f.rule)) return null;
   const zh = lang === 'zh';
