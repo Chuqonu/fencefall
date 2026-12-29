@@ -6,10 +6,10 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  advance, claimEliteRoulette, createProfile, enterEndless, exportRun, prepare,
+  advance, step, claimEliteRoulette, createProfile, enterEndless, exportRun, prepare,
   setManualAim, setSpeed, startRun, takeEvents, triggerOverdrive,
 } from '../src/engine.js';
-import { TOTAL_STAGES, WAVES_PER_STAGE } from '../src/shared.js';
+import { STEP, TOTAL_STAGES, WAVES_PER_STAGE } from '../src/shared.js';
 import { readEndlessLane } from '../src/data/frontier-signals.js';
 import { getWaveInfo } from '../src/systems/waves.js';
 import { getFrontierCue, getFrontierObjective, getFrontierReview, getTrialFeats } from '../src/systems/frontier.js';
@@ -92,6 +92,22 @@ function saveExample(dir, base, profile, s) {
   }));
 }
 
+// A high-density 300 ms combat sample can exhaust the event ring. Read
+// permanent damage and immunity counters after each fixed step instead.
+// Player input is still sampled once per 100 ms of wall time at any speed.
+export function measureEndlessSample(s, stats) {
+  const steps = Math.round(.1 * s.speed / STEP);
+  for (let i = 0; i < steps; ++i) {
+    if (s.phase !== 'playing' || s.paused || s.hiddenPaused || (s.eliteRoulette && !s.eliteRoulette.resolved)) break;
+    const damage = s.stats.fenceDamage || 0, shields = s.fence.immunityHits || 0;
+    const hp = s.fence.hp;
+    step(s);
+    if (s.stats.fenceDamage > damage || s.fence.hp < hp) stats.firstDamage ??= s.wave.current;
+    stats.shieldsSpent += Math.max(0, shields - (s.fence.immunityHits || 0));
+    stats.minWallPct = Math.min(stats.minWallPct, rounded(100 * s.fence.hp / s.fence.maxHp));
+  }
+}
+
 export function playEndless({
   stage = 1, seed = 11, profileName = 'fresh', through = 100, mode = 'ready',
   latency = .55, fork = new Map(), samples, verbose = false,
@@ -122,19 +138,15 @@ export function playEndless({
       chooseBestDraft(s, plan);
     }
     respond(s, mode, latency, tracking);
-    advance(s, .1);
+    if (s.endless) measureEndlessSample(s, stats);
+    else advance(s, .1);
     idle = before === s.time ? idle + 1 : 0;
-    const events = takeEvents(s);
+    takeEvents(s);
     assert.ok(idle < 100 && s.time < 600 + through * 50, 'stall ' + runId);
     if (!s.endless) return;
     stats.maxAge = Math.max(stats.maxAge, rounded(s.wave.time));
     assert.ok(s.wave.time < 180, 'stalled W' + s.wave.current + ' ' + runId + ' with ' + s.enemies.length + ' enemies');
     stats.peak = Math.max(stats.peak, s.enemies.length);
-    stats.minWallPct = Math.min(stats.minWallPct, rounded(100 * s.fence.hp / s.fence.maxHp));
-    for (const event of events) {
-      if (event.type === 'wall_hit' && event.amount > 0) stats.firstDamage ??= s.wave.current;
-      if (event.type === 'wall_hit' && event.blockedByImmunity) stats.shieldsSpent++;
-    }
     const sig = s.systems.waves.endlessSignal;
     if (sig?.result && recorded !== sig.wave) {
       recorded = sig.wave;
