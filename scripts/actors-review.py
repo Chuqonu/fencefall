@@ -452,6 +452,17 @@ PAIRS = r"""async ({frames, warm, pairs}) => {
 def run(browser,args,backend):
     ctx = browser.new_context(viewport={'width':args.width,'height':args.width if args.portrait else round(args.width*16/9)},
                               device_scale_factor=1,offline=True,service_workers='block')
+    if args.full_shaders and backend=='gl':
+        # Exercise the full shader source on the same software rasterizer.
+        # This changes only capability selection, never the actual driver.
+        ctx.add_init_script("""(()=>{
+          const gl=WebGL2RenderingContext.prototype;
+          const get=gl.getParameter;
+          gl.getParameter=function(key) {
+            if(key===0x9246 || key===0x1f01) return 'QA full shader path';
+            return get.call(this,key);
+          };
+        })()""")
     page=ctx.new_page()
     errors=[]
     page.on('pageerror',lambda err: errors.append(str(err)))
@@ -468,6 +479,8 @@ def run(browser,args,backend):
     report=page.evaluate(SETUP,dict(backend=backend,seed=args.seed,stage=args.stage,size=args.crowd,portrait=args.portrait,facing=args.facing, sampled=(args.root/'src/render/actor-motion.js').exists()))
     print(backend,report,flush=True)
     report['chromium']=browser.version
+    report['fullShaderOverride']=bool(args.full_shaders and backend=='gl')
+    report['materialsReady']=args.materials_ready
     report['scenes']={}
     for name in args.scenes.split(','):
         if args.recorded:
@@ -492,6 +505,9 @@ def run(browser,args,backend):
                 page.evaluate('p=>{poseAt(p.t,p.attack);draw()}',dict(t=t,attack=args.attack))
             else:
                 page.evaluate('t=>{if(t!==null)updateAt(t);draw()}',t)
+                if backend=='gl' and args.materials_ready:
+                    page.wait_for_function('!r.getStats().biomes?.pending',timeout=45000)
+                    page.evaluate('()=>{draw();draw()}')
             if not args.no_capture:
                 page.screenshot(path=args.out/(backend+'-'+name+suffix+'.png'))
         print(name,count,flush=True)
@@ -527,6 +543,8 @@ if __name__ == '__main__':
     parser.add_argument('--root',type=Path,default=ROOT)
     parser.add_argument('--out',type=Path,default=ROOT/'artifacts'/'actors')
     parser.add_argument('--scenes',default='empty,close,bosses,impact,crowd,step,entry,frontier')
+    parser.add_argument('--materials-ready',action='store_true',help='Wait for procedural maps before capture')
+    parser.add_argument('--full-shaders',action='store_true',help='Exercise the hardware code path on the same driver')
     parser.add_argument('--backend',choices=['gl','2d','both'],default='both')
     parser.add_argument('--seed',type=int,default=14017)
     parser.add_argument('--stage',type=int,default=200)
