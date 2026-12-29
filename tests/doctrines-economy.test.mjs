@@ -7,7 +7,7 @@ import {
   getActionableBadges, getPatrolPendingRewards, claimIdlePatrol, performQuickSweep, openSupplyCrate,
   claimMission, createGearItem, createGemItem, getGearItemScore, autoEquipBestGear, salvageAllLowerGear,
   previewTraining, applyTraining, getTrialRewardPreview, settleRun, equipGem, unequipGem, resolveGemWash,
-  previewAutoEquipGear, restoreAutoEquipGear, computeMetaStats, equipGearItem,
+  previewAutoEquipGear, restoreAutoEquipGear, computeMetaStats, equipGearItem, previewSalvageAllLowerGear,
 } from '../src/systems/progression.js';
 import { MAX_SWEEPS_PER_DAY, PATROL_MAX_HOURS, getGemAffixValue, getGemBucketForAffix } from '../src/data/meta-catalog.js';
 import { configureDoctrine, DOCTRINE_IDS } from '../src/systems/doctrines.js';
@@ -310,4 +310,181 @@ test('a stale gear preview or undo is rejected atomically even when the first re
   const current = structuredClone(p);
   assert.equal(restoreAutoEquipGear(p, changed).reason, 'staleGear');
   assert.deepEqual(p, current);
+});
+
+test('selective fitting keeps unchecked parts and restores only what the quote changed', () => {
+  const p = profile();
+  for (const slot of GEAR_SLOTS) createGearItem(p, { slot, rarity: 'mythic' });
+  const before = structuredClone(p);
+  const slots = [GEAR_SLOTS[4], GEAR_SLOTS[2], GEAR_SLOTS[0]];
+  const expectedOrder = slots.slice().reverse();
+  const quote = previewAutoEquipGear(p, { slots });
+  assert.ok(quote.ok);
+  assert.equal(quote.gearChanged, 3);
+  assert.deepEqual(quote.slots, expectedOrder);
+  assert.deepEqual(quote.replacements.map(({ slot }) => slot), expectedOrder);
+  assert.deepEqual(p, before);
+  assert.deepEqual(slots, expectedOrder.slice().reverse());
+  assert.equal(autoEquipBestGear(p, { expected: quote }).reason, 'staleGear');
+  assert.equal(autoEquipBestGear(p, { slots: [slots[0]], expected: quote }).reason, 'staleGear');
+  assert.deepEqual(p, before);
+  const change = autoEquipBestGear(p, { slots, expected: structuredClone(quote) });
+  assert.ok(change.ok);
+  assert.deepEqual(change.slots, expectedOrder);
+  assert.deepEqual(change.undo.map(({ slot }) => slot), expectedOrder);
+  assert.deepEqual(quote.after, computeMetaStats(p));
+  assert.deepEqual(quote.before, computeMetaStats(before));
+  for (const slot of GEAR_SLOTS) {
+    assert.equal(p.gear.equipped[slot] !== before.gear.equipped[slot], slots.includes(slot));
+  }
+  assert.equal(previewAutoEquipGear(p, { slots }).reason, 'already_optimal');
+  assert.equal(getActionableBadges(p).armoryGear, GEAR_SLOTS.length - slots.length);
+  // A newer manual choice in a different slot must survive Undo.
+  const other = GEAR_SLOTS[1];
+  const item = p.gear.bag.find((g) => g.slot === other && g.rarity === 'mythic');
+  assert.ok(equipGearItem(p, item.id).ok);
+  assert.ok(restoreAutoEquipGear(p, change).ok);
+  assert.deepEqual(p.gear.equipped, { ...before.gear.equipped, [other]: item.id });
+});
+
+test('an invalid fit selection never falls back to all six slots', () => {
+  const p = profile();
+  for (const slot of GEAR_SLOTS) createGearItem(p, { slot, rarity: 'mythic' });
+  const before = structuredClone(p);
+  for (const slots of [null, false, 0, [], [''], ['helmet', 'helmet'], ['gloves', 'missing'],
+    'helmet', ['__proto__'], [null], [{}], new Array(2), [...GEAR_SLOTS, 'helmet']]) {
+    assert.equal(previewAutoEquipGear(p, { slots }).reason, 'invalid_slots');
+    assert.equal(autoEquipBestGear(p, { slots }).reason, 'invalid_slots');
+  }
+  const all = previewAutoEquipGear(p);
+  assert.deepEqual(all.slots, GEAR_SLOTS);
+  assert.deepEqual(all, previewAutoEquipGear(p, { slots: GEAR_SLOTS.slice().reverse() }));
+  const tampered = structuredClone(all);
+  tampered.slots.pop();
+  assert.equal(autoEquipBestGear(p, { expected: tampered }).reason, 'staleGear');
+  assert.deepEqual(p, before);
+});
+
+test('salvage previews are pure, preserve Undo and match actual returns by slot and rarity', () => {
+  const p = profile();
+  const old = { ...p.gear.equipped };
+  const remove = [], locked = [];
+  for (const slot of GEAR_SLOTS) {
+    createGearItem(p, { slot, rarity: 'supreme' });
+    const spare = createGearItem(p, { slot, rarity: 'common' });
+    const saved = createGearItem(p, { slot, rarity: 'rare' });
+    saved.locked = true;
+    remove.push(spare);
+    locked.push(saved);
+  }
+  const change = autoEquipBestGear(p);
+  assert.ok(change.ok);
+  const keepIds = change.undo.map((c) => c.from).filter(Boolean);
+  const slots = [GEAR_SLOTS[2], GEAR_SLOTS[0]];
+  const untouched = structuredClone(p);
+  const quote = previewSalvageAllLowerGear(p, { slots, keepIds });
+  assert.ok(quote.ok);
+  assert.deepEqual(quote.slots, slots.slice().reverse());
+  assert.equal(quote.count, slots.length);
+  assert.equal(quote.byRarity.common, slots.length);
+  assert.equal(quote.byRarity.rare, 0);
+  assert.equal(quote.byRarity.supreme, 0);
+  assert.equal(quote.capped, false);
+  assert.equal(quote.protectedCount + quote.count, p.gear.bag.filter((g) => slots.includes(g.slot)).length);
+  assert.deepEqual(quote.salvagedIds, [remove[0].id, remove[2].id]);
+  assert.deepEqual(p, untouched);
+  const action = salvageAllLowerGear(p, {
+    slots: quote.slots, keepIds: keepIds.slice().reverse(), expected: JSON.parse(JSON.stringify(quote)),
+  });
+  assert.deepEqual(action, quote);
+  assert.equal(p.currencies.coins - untouched.currencies.coins, quote.coins);
+  assert.equal(p.currencies.forgingStones - untouched.currencies.forgingStones, quote.forgingStones);
+  assert.deepEqual(p.gear.bag, untouched.gear.bag.filter((g) => !quote.salvagedIds.includes(g.id)));
+  for (const item of locked) assert.ok(p.gear.bag.includes(item));
+  const once = structuredClone(p);
+  assert.equal(salvageAllLowerGear(p, { slots, keepIds, expected: quote }).reason, 'staleGear');
+  assert.deepEqual(p, once);
+  assert.ok(restoreAutoEquipGear(p, change).ok);
+  assert.deepEqual(p.gear.equipped, old);
+  assert.ok(validateProfile(p).ok);
+});
+
+test('quick salvage never discards the best spare for an untried route on a legacy save', () => {
+  const p = profile();
+  delete p.doctrines;
+  const part = (stat, value) => {
+    const gear = createGearItem(p, { slot: 'helmet', rarity: 'supreme' });
+    gear.subAffixes = [{ id: 'example', stat, value }];
+    return gear;
+  };
+  const flat = part('baseAtk', 180);
+  const gun = part('gunDmgPct', 0.22);
+  const current = getGearItemScore(flat);
+  assert.ok(current > getGearItemScore(gun));
+  assert.ok(getGearItemScore(flat, 'breach') < getGearItemScore(gun, 'breach'));
+  assert.ok(equipGearItem(p, flat.id).ok);
+  const spare = createGearItem(p, { slot: 'helmet', rarity: 'common' });
+  const expected = previewSalvageAllLowerGear(p);
+  assert.ok(expected.salvagedIds.includes(spare.id));
+  assert.ok(!expected.salvagedIds.includes(gun.id));
+  assert.ok(salvageAllLowerGear(p, { expected }).ok);
+  assert.ok(p.gear.bag.some((g) => g.id === gun.id));
+  assert.equal(p.doctrines, undefined);
+});
+
+test('stale or invalid salvage requests leave the entire inventory and wallet intact', () => {
+  const p = profile();
+  createGearItem(p, { slot: 'helmet', rarity: 'supreme' });
+  const spare = createGearItem(p, { slot: 'helmet', rarity: 'common' });
+  const other = createGearItem(p, { slot: 'helmet', rarity: 'common' });
+  assert.ok(autoEquipBestGear(p).ok);
+  const quote = previewSalvageAllLowerGear(p);
+  assert.ok(quote.salvagedIds.includes(spare.id));
+  for (const change of [
+    (q) => { q.count++; },
+    (q) => { q.coins++; },
+    (q) => { q.forgingStones++; },
+    (q) => { q.byRarity.common--; },
+    (q) => { q.salvagedIds[0] = other.id; q.salvagedIds[1] = other.id; },
+    (q) => { q.slots = []; },
+    (q) => { q.keepIds = [spare.id]; },
+    (q) => { q.itemDetails.pop(); },
+  ]) {
+    const expected = structuredClone(quote);
+    change(expected);
+    const before = structuredClone(p);
+    assert.equal(salvageAllLowerGear(p, { expected }).reason, 'staleGear');
+    assert.deepEqual(p, before);
+  }
+  const before = structuredClone(p);
+  for (const options of [{ slots: [] }, { slots: ['helmet', 'helmet'] }, { slots: ['other'] }]) {
+    assert.equal(salvageAllLowerGear(p, options).reason, 'invalid_slots');
+  }
+  for (const keepIds of [null, 'bad', [null], ['missing'], [spare.id, spare.id], new Array(2)]) {
+    assert.equal(salvageAllLowerGear(p, { keepIds }).reason, 'invalid_items');
+  }
+  assert.deepEqual(p, before);
+  spare.baseHp++;
+  const altered = structuredClone(p);
+  assert.equal(salvageAllLowerGear(p, { expected: quote }).reason, 'staleGear');
+  assert.deepEqual(p, altered);
+  spare.baseHp--;
+  spare.locked = true;
+  const locked = structuredClone(p);
+  assert.equal(salvageAllLowerGear(p, { expected: quote }).reason, 'staleGear');
+  assert.deepEqual(p, locked);
+  spare.locked = false;
+  p.currency = p.currencies.coins = MAX_CURRENCY_AMOUNT - 1;
+  p.currencies.forgingStones = MAX_CURRENCY_AMOUNT;
+  const capped = structuredClone(p);
+  assert.equal(salvageAllLowerGear(p, { expected: quote }).reason, 'staleGear');
+  assert.deepEqual(p, capped);
+  const expected = previewSalvageAllLowerGear(p);
+  assert.ok(expected.capped);
+  assert.equal(expected.coins, 1);
+  assert.equal(expected.forgingStones, 0);
+  assert.ok(salvageAllLowerGear(p, { expected }).ok);
+  assert.equal(p.currencies.coins, MAX_CURRENCY_AMOUNT);
+  assert.equal(p.currency, MAX_CURRENCY_AMOUNT);
+  assert.ok(validateProfile(p).ok);
 });

@@ -632,72 +632,80 @@ export function salvageGearItem(profile, itemId) {
   };
 }
 
-export function salvageAllLowerGear(profile) {
-  if (!isPlainObject(profile)) return fail('invalidProfile');
-  ensureProfileMeta(profile);
-  const byId = new Map(profile.gear.bag.map((g) => [g.id, g]));
-  const equippedSet = new Set(Object.values(profile.gear.equipped).filter(Boolean));
-  const bestUnequippedBySlot = {};
-  for (const slot of GEAR_SLOTS) {
-    if (profile.gear.equipped[slot]) continue;
-    let best = null;
-    for (const item of profile.gear.bag) {
+// Reuse the equipment comparison for every route, even on a returning
+// player's first visit. Salvaging must not silently remove a future upgrade.
+export function previewSalvageAllLowerGear(profile, options = {}) {
+  const slots = selectedGearSlots(options);
+  if (!slots) return fail('invalid_slots');
+  const gear = profile?.gear;
+  if (!Array.isArray(gear?.bag) || !isPlainObject(gear.equipped)
+      || !isPlainObject(profile.currencies)) return fail('invalidProfile');
+  const byId = new Map(gear.bag.map((item) => [item.id, item]));
+  const exclusions = options.keepIds === undefined ? [] : options.keepIds;
+  if (!Array.isArray(exclusions) || exclusions.length > gear.bag.length) return fail('invalid_items');
+  const excluded = new Set(exclusions);
+  if (excluded.size !== exclusions.length) return fail('invalid_items');
+  for (const id of excluded) if (typeof id !== 'string' || !byId.has(id)) return fail('invalid_items');
+  const keepIds = gear.bag.filter((item) => excluded.has(item.id)).map((item) => item.id);
+  const reserved = new Set([...Object.values(gear.equipped), ...keepIds]);
+  const byRarity = Object.fromEntries(RARITIES.map((rarity) => [rarity, 0]));
+  const salvagedIds = [], itemDetails = [];
+  let protectedCount = 0;
+  let stones = 0, coins = 0;
+  for (const slot of slots) {
+    const equipped = byId.get(gear.equipped[slot]);
+    for (const route of [null, ...DOCTRINE_IDS]) {
+      const best = bestUpgrade(gear.bag, slot, equipped, route);
+      if (best) reserved.add(best.to);
+    }
+    const score = equipped ? getGearItemScore(equipped) : 0;
+    for (const item of gear.bag) {
       if (item.slot !== slot) continue;
-      if (!best || getGearItemScore(item) > getGearItemScore(best)) best = item;
-    }
-    if (best) bestUnequippedBySlot[slot] = best.id;
-  }
-
-  // Quick salvage must not erase the best alternative for a different
-  // doctrine. This does not equip or lock anything on the player's behalf.
-  const reserved = new Set();
-  if (profile.doctrines?.active || DOCTRINE_IDS.some((id) => {
-    const route = profile.doctrines?.routes?.[id];
-    return route?.stages?.length || route?.page != null;
-  })) {
-    for (const id of DOCTRINE_IDS) {
-      const best = new Map(GEAR_SLOTS.map((slot) => [slot, byId.get(profile.gear.equipped[slot])]));
-      for (const item of profile.gear.bag) {
-        const prev = best.get(item.slot);
-        if (!prev || getGearItemScore(item, id) > getGearItemScore(prev, id)) best.set(item.slot, item);
+      // A lower score alone is insufficient to discard a rarer part.
+      if (reserved.has(item.id) || item.locked === true || (equipped
+          && (RARITY_INDEX[item.rarity] > RARITY_INDEX[equipped.rarity] || getGearItemScore(item) >= score))) {
+        protectedCount++;
+        continue;
       }
-      for (const item of best.values()) if (item) reserved.add(item.id);
-    }
-  }
-
-  const kept = [];
-  const salvagedIds = [];
-  let totalStones = 0;
-  let totalCoins = 0;
-
-  for (const item of profile.gear.bag) {
-    if (equippedSet.has(item.id) || reserved.has(item.id) || item.locked === true || bestUnequippedBySlot[item.slot] === item.id) {
-      kept.push(item);
-      continue;
-    }
-    const equippedItem = byId.get(profile.gear.equipped[item.slot]);
-    const itemScore = getGearItemScore(item);
-    const eqScore = equippedItem ? getGearItemScore(equippedItem) : -1;
-    const shouldSalvage = equippedItem
-      ? (itemScore < eqScore || (RARITY_INDEX[item.rarity] ?? 0) < (RARITY_INDEX[equippedItem.rarity] ?? 0))
-      : true;
-    if (shouldSalvage) {
-      const yieldVal = getGearSalvageYield(1, item.rarity);
-      totalStones += addCurrency(profile, 'forgingStones', yieldVal.forgingStones);
-      totalCoins += addCurrency(profile, 'coins', yieldVal.coins);
+      const reward = getGearSalvageYield(1, item.rarity);
+      stones += reward.forgingStones;
+      coins += reward.coins;
+      byRarity[item.rarity]++;
       salvagedIds.push(item.id);
-    } else {
-      kept.push(item);
+      // IDs are stable during play. Also compare the proposed parts' values
+      // to handle a loaded backup with the same local counters.
+      itemDetails.push(JSON.stringify([slot, item.rarity, item.baseAtk, item.baseHp,
+        item.subAffixes?.map((sub) => [sub.id, sub.stat, sub.value])]));
     }
   }
-  profile.gear.bag = kept;
+  const available = (key) => Math.max(0, MAX_CURRENCY_AMOUNT - cleanNonNeg(profile.currencies[key]));
+  const actualCoins = Math.min(coins, available('coins'));
+  const forgingStones = Math.min(stones, available('forgingStones'));
   return {
-    ok: true,
-    count: salvagedIds.length,
-    forgingStones: totalStones,
-    coins: totalCoins,
-    salvagedIds,
+    ok: true, slots, keepIds, salvagedIds, itemDetails, byRarity, protectedCount,
+    count: salvagedIds.length, forgingStones, coins: actualCoins,
+    capped: coins !== actualCoins || stones !== forgingStones,
   };
+}
+
+function matchesSalvageQuote(expected, current) {
+  return expected?.ok === true
+    && ['count', 'coins', 'forgingStones', 'protectedCount', 'capped'].every((k) => expected[k] === current[k])
+    && ['slots', 'keepIds', 'salvagedIds', 'itemDetails'].every((k) => sameItems(expected[k], current[k]))
+    && RARITIES.every((key) => expected.byRarity?.[key] === current.byRarity[key]);
+}
+
+export function salvageAllLowerGear(profile, options = {}) {
+  const quote = previewSalvageAllLowerGear(profile, options);
+  if (!quote.ok) return quote;
+  if (options.expected !== undefined && !matchesSalvageQuote(options.expected, quote)) return fail('staleGear');
+  if (quote.count) {
+    const remove = new Set(quote.salvagedIds);
+    profile.gear.bag = profile.gear.bag.filter((item) => !remove.has(item.id));
+    addCurrency(profile, 'forgingStones', quote.forgingStones);
+    addCurrency(profile, 'coins', quote.coins);
+  }
+  return quote;
 }
 
 export function forgeGearSlot(profile, slot, options = {}) {
@@ -3516,14 +3524,32 @@ function bestUpgrade(bag, slot, current, routeId) {
   return { slot, from: current?.id ?? null, to: replacement.id, fromScore, toScore };
 }
 
-export function previewAutoEquipGear(profile) {
+// Sort requests into the game's six-slot display order. A malformed or
+// empty selection must never fall back to acting on the entire inventory.
+function selectedGearSlots(options) {
+  if (!isPlainObject(options)) return null;
+  const { slots } = options;
+  if (slots === undefined) return GEAR_SLOTS.slice();
+  if (!Array.isArray(slots) || !slots.length || slots.length > GEAR_SLOTS.length) return null;
+  const selected = GEAR_SLOTS.filter((slot) => slots.includes(slot));
+  return selected.length === slots.length ? selected : null;
+}
+
+function sameItems(expected, current) {
+  return Array.isArray(expected) && expected.length === current.length
+    && current.every((value, i) => expected[i] === value);
+}
+
+export function previewAutoEquipGear(profile, options = {}) {
+  const slots = selectedGearSlots(options);
+  if (!slots) return fail('invalid_slots');
   const gear = profile?.gear;
   if (!Array.isArray(gear?.bag) || !isPlainObject(gear.equipped)) return fail('invalidProfile');
   const byId = new Map(gear.bag.map((item) => [item.id, item]));
   const routeId = profile.doctrines?.active ?? null;
   const equipped = { ...gear.equipped };
   const replacements = [];
-  for (const slot of GEAR_SLOTS) {
+  for (const slot of slots) {
     const current = byId.get(equipped[slot]);
     const change = bestUpgrade(gear.bag, slot, current?.slot === slot ? current : null, routeId);
     if (!change) continue;
@@ -3534,12 +3560,13 @@ export function previewAutoEquipGear(profile) {
   const before = computeMetaStats(profile);
   const after = gearChanged ? computeMetaStats({ ...profile, gear: { ...gear, equipped } }) : before;
   const powerGain = after.combatPower - before.combatPower;
-  const quote = { routeId, gearChanged, powerGain, replacements, before, after };
+  const quote = { routeId, slots, gearChanged, powerGain, replacements, before, after };
   return gearChanged ? { ok: true, ...quote } : { ...fail('already_optimal'), ...quote };
 }
 
 function matchesGearQuote(expected, current) {
-  if (!expected?.ok || expected.routeId !== current.routeId || expected.powerGain !== current.powerGain
+  if (!expected?.ok || !sameItems(expected.slots, current.slots)
+      || expected.routeId !== current.routeId || expected.powerGain !== current.powerGain
       || expected.gearChanged !== current.gearChanged || !Array.isArray(expected.replacements)
       || expected.replacements.length !== current.replacements.length) return false;
   return current.replacements.every((change, index) =>
@@ -3547,7 +3574,7 @@ function matchesGearQuote(expected, current) {
 }
 
 export function autoEquipBestGear(profile, options = {}) {
-  const quote = previewAutoEquipGear(profile);
+  const quote = previewAutoEquipGear(profile, options);
   if (!quote.ok) return fail(quote.reason);
   if (options?.expected !== undefined && !matchesGearQuote(options.expected, quote)) return fail('staleGear');
   const undo = [];
@@ -3555,7 +3582,7 @@ export function autoEquipBestGear(profile, options = {}) {
     profile.gear.equipped[slot] = to;
     undo.push({ slot, from, to });
   }
-  return { ok: true, gearChanged: quote.gearChanged, powerGain: quote.powerGain, undo };
+  return { ok: true, slots: quote.slots, gearChanged: quote.gearChanged, powerGain: quote.powerGain, undo };
 }
 
 export function restoreAutoEquipGear(profile, request) {
