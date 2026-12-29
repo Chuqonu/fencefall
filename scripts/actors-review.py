@@ -29,9 +29,9 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
   window.newState = () => createRun({stage, seed, runId:'actors-'+seed});
   const units = ['walker','hyena','heavy','twohead','crow','wasp','basketball','tennis','antenna','shield','armored','bandage','flame','lizard','frostbeast','berserker','splitter','burrower','mini_rusher'];
   const bosses = ['boss_corpse_ball','boss_glutton','boss_abyssal','boss_troll','boss_harvester','boss_elem_breaker','boss_flame_overlord','boss_storm_vanguard','boss_warden','boss_chaos_maker','boss_wasp_queen'];
-  const frontier = ['convoy','tide','relay','siege','molten','eclipse','tether','beacon','rail','citadel','rescue','refraction'];
-  const chapterBoss = [8,2,5,4,6,9,7,10,0,9,1,10].map(i => bosses[i]);
-  const sector = stage>=201 && stage<=320 ? Math.floor((stage-201)/10) : 5;
+  const frontier = ['convoy','tide','relay','siege','molten','eclipse','tether','beacon','rail','citadel','rescue','refraction','sluice'];
+  const chapterBoss = [8,2,5,4,6,9,7,10,0,9,1,10,2].map(i => bosses[i]);
+  const sector = stage>=201 && stage<=330 ? Math.floor((stage-201)/10) : 5;
   window.setScene = (name='close') => {
     const s = window.s = newState();
     s.runId+='-'+name; s.time = 12; s.tick = 720; s.wave.current=17;
@@ -117,6 +117,28 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
              frontierPriority:active,frontierWindow:3.8,frontierDue:active?s.time+(i===1?.8:2.1):0,
              frontierStacks:active?(i===1?1:3):0}:{});
        }
+    } else if(name.startsWith('sluice')) {
+       const f=s.systems.frontier={id:'sluice',rule:'sluice'};
+       const side=name.includes('left')?-1:1;
+       const aligned=name.includes('hold')||name.includes('lock');
+       const motion=aligned?side:side*-.73;
+       const x=aligned?180+side*114:name.includes('far')?180:180-side*48;
+       const y=aligned?270:name.includes('far')?80:name.includes('late')?275:175;
+       const flash=name.includes('caught')||name.includes('lost');
+       if(name.includes('mix')||flash) for(let i=0;i<24;i++) {
+          const xx=30+(i%6)*60,yy=98+Math.floor(i/6)*72;
+          add(units[i%units.length],xx,yy,i);
+       }
+       f.flow=motion;
+       if(flash) {
+          const ok=name.includes('caught');
+          const points=s.enemies.filter(e=>(e.x-180)*side>0).slice(0,4).map(e=>({x:e.x,y:e.y}));
+          f.splash={ok,x:ok?180+side*88:180+side*29,y:300,side,at:s.time-.13,until:s.time+.39,points};
+       } else {
+          const left=(300-y)/230*7.2;
+          f.mine={x,y,prevX:x-motion*.9,prevY:y-.56,side,input:aligned?side:0,locked:name.includes('lock'),
+            at:s.time-7.2+left,until:s.time+left,reverseAt:name.includes('surge')?s.time-.31:name.includes('warn')?s.time+1:0};
+       }
     } else if(name.startsWith('prism')) {
        const id='refraction',f=s.systems.frontier={id,rule:id,rays:[]};
        const armed=name.includes('charge')||name.includes('echo')||name.includes('strong')||name.includes('free');
@@ -178,6 +200,12 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
        s.systems.frontier={id,rule,heat:ramp*100,
           tideAt:rule==='tide' ? s.time+(1-ramp)*2.6 : 0,
           salvo:rule==='siege' ? {id:e.id,at:s.time-ramp*3.6,until:s.time+(1-ramp)*3.6} : null};
+       if(id==='sluice' && last) {
+         const f=s.systems.frontier;
+         f.flow=-.9;
+         f.mine={side:1,x:249,y:196,prevX:250,prevY:195.5,input:1,locked:false,radius:13,
+           at:s.time-4.5,until:s.time+3.9,reverseAt:s.time-.3};
+       }
        if (id==='refraction' && last) {
          e.frontierCrystal=e.frontierPriority=true;
          e.frontierDue=s.time+.81;e.frontierWindow=4.4;e.frontierStacks=1;
@@ -309,7 +337,7 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
        const kind=chapterBoss[sector], def=ENEMIES[kind], radius=def.radius, speed=def.speed*1.65;
        s.systems.waves={approach:{kind,radius,frontier:stage>200?frontier[sector]:null,x:158,y:-16-speed*2,prevY:-16-speed*2,layer:def.layer, distance:0,prevDistance:0,phase:.13,speed,at:12,spawnAt:14}};
        s.wave.current=19;
-       if (stage>=291) s.systems.frontier={id:'citadel',rule:'citadel',modules:7};
+       if (stage>200) s.systems.frontier={id:frontier[sector],rule:frontier[sector],modules:7};
        renderer.render?.(s);
        renderer.ingestEvents?.([{type:'boss_warning',kind,bossId:kind,x:158,y:-16-speed*2}]);
     } else if(name.startsWith('boss_')){

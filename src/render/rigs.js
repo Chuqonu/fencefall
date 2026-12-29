@@ -7,6 +7,7 @@ import { DARK, STEEL, BONE, AMBER, CYAN, CORAL, SIDES, oval, shell, spike, step,
 import { buildBeast } from './beast-rigs.js';
 import { buildFlier } from './wing-rigs.js';
 import { morningStar } from './star-rig.js';
+import { spillwayGiant } from './salamander-rig.js';
 import { railbreaker } from './rail-rig.js';
 import { riverCrab } from './crab-rig.js';
 import { anchorWarden } from './anchor-rig.js';
@@ -669,6 +670,7 @@ function insignia(e,b) {
 }
 
 export function buildRig(e,b,detail=1,recoil=0) {
+  if (e.pose.finale?.id === 'sluice') return spillwayGiant(e,b,recoil);
   if (e.pose.finale?.id === 'rail') return railbreaker(e,b,recoil);
   if (e.pose.finale?.id === 'rescue') return riverCrab(e,b,recoil);
   if (e.pose.finale?.id === 'tether') return anchorWarden(e,b,recoil);

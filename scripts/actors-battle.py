@@ -41,6 +41,14 @@ OBSERVE = r"""archive => {
         kind:boss?.kind??entry?.kind,hp:boss?.hp,frontier:r.systems.frontier?.rule,
         charge:boss?.frontierStacks,stats:getRenderStats(),
       });
+      if(archive && r.systems.frontier?.rule==='sluice') {
+        const f=r.systems.frontier,m=f.mine,fresh=m && m.y<107;
+        const tag=f.splash?(f.splash.ok?'caught':'lost'):!m?null:fresh?'launch':m.locked?'lock':
+          m.reverseAt>0 && r.time>m.reverseAt && r.time<m.reverseAt+.82?'surge':
+          m.reverseAt>r.time && m.reverseAt<r.time+1.2?'warning':m.y>255?'late':m.input===m.side?'aim':'drift';
+        if(tag && !log.stills['mine-'+tag])log.stills['mine-'+tag]=JSON.parse(JSON.stringify(r));
+        if(m && boss && !log.stills['mine-boss'])log.stills['mine-boss']=JSON.parse(JSON.stringify(r));
+      }
       if(archive && r.systems.frontier?.rule==='refraction') {
         const f=r.systems.frontier,l=f.lens;
         const tag=f.rays?.length ? (f.rays.length>1?'double':'fired') : !l ? null :
@@ -84,9 +92,9 @@ STATUS = r"""watch => {
   const api=window.__FENCEFALL_API__,r=api.getState(),f=r.systems.frontier;
   const b=r.enemies.find(e=>e.isBoss && !e.dead),preview=r.systems.waves?.approach;
   let objective=null;
-  if(watch && (f?.rule==='rescue'||f?.rule==='refraction')) {
-    const id=f.hook?.id || f.hazard?.id || (f.lens?.chargeAt?f.lens.targetId:f.lens?.id);
-    const e=id && r.enemies.find(a=>a.id===id && a.hp>0 && !a.dead);
+  if(watch && ['rescue','refraction','sluice'].includes(f?.rule)) {
+    const id=f.mine?.id || f.hook?.id || f.hazard?.id || (f.lens?.chargeAt?f.lens.targetId:f.lens?.id);
+    const e=f.mine?{x:f.mine.side>0?288:72,y:300}:id && r.enemies.find(a=>a.id===id && a.hp>0 && !a.dead);
     const cv=document.querySelector('[data-testid=field-canvas]');
     let aim=null;
     if(e && cv && e.y>=0) {
@@ -99,6 +107,7 @@ STATUS = r"""watch => {
       if(document.elementFromPoint(x,y)?.tagName==='CANVAS') aim={x,y,world:[e.x,e.y],id};
     }
     objective={kind:f.rule,truck:f.truck,hook:f.hook,hazard:f.hazard,aim,braces:f.braces,
+      mine:f.mine,splash:f.splash,nets:f.interrupts,backwash:f.backwashes,steered:f.steered,shocks:f.shocks,
       lens:f.lens,rays:f.rays?.length,reflected:f.reflectedHits,boosted:f.boostedBursts,multi:f.multiBursts,
       lost:f.lost,delivered:f.delivered,repairs:f.repaired,detached:f.activeCuts};
   }
@@ -153,16 +162,21 @@ def play(browser,args):
     def click(testid,optional=False):
         target=tid(testid)
         try:
-            if optional and args.direct:
+            if args.direct and (optional or testid.startswith('draft-choice-') or testid=='btn-claim-roulette'):
+                # Resolve the live hit point once. When software compositing is
+                # saturated, Playwright's post-tap navigation wait can exceed the
+                # whole turn even though a draft was already consumed.
                 point=target.evaluate("""el=>{
                   const box=el.getBoundingClientRect();
                   const x=box.left+box.width*.5,y=box.top+box.height*.5;
                   return !el.disabled && el.contains(document.elementFromPoint(x,y)) ? [x,y] : null;
-                }""",timeout=700)
+                }""",timeout=700 if optional else 14000)
                 if point:
                     (page.touchscreen.tap if mobile else page.mouse.click)(*point)
-                else:
+                elif optional:
                     log("control-covered",target=testid)
+                else:
+                    (target.tap if mobile else target.click)(timeout=20000)
                 return
             (target.tap if mobile else target.click)(timeout=850 if optional else 14000)
         except UiTimeout:
@@ -229,12 +243,15 @@ def play(browser,args):
             b=s.get('boss')
             preview=s.get('preview')
             obj=s.get('objective')
-            if obj and (obj.get('truck') or obj.get('lens') or obj.get('rays')):
+            if obj and obj.get('splash'):
+                snap('54-'+('catch' if obj['splash']['ok'] else 'escape'),s)
+            if obj and (obj.get('truck') or obj.get('lens') or obj.get('rays') or obj.get('mine')):
                 vehicle=obj.get('truck') or {}
                 lens=obj.get('lens') or {}
-                key='ray' if obj.get('rays') else 'echo' if lens.get('echo') else 'crystal' if lens else 'crab' if (obj.get('hook') or {}).get('crab') else 'hook' if obj.get('hook') else 'collision' if obj.get('hazard') else vehicle['status']
+                mine=obj.get('mine')
+                key=('east' if mine['side']>0 else 'west') if mine else 'ray' if obj.get('rays') else 'echo' if lens.get('echo') else 'crystal' if lens else 'crab' if (obj.get('hook') or {}).get('crab') else 'hook' if obj.get('hook') else 'collision' if obj.get('hazard') else vehicle['status']
                 point=obj.get('aim')
-                if point and point['id'] not in objective_ids and not preview:
+                if point and (mine or point['id'] not in objective_ids) and not preview:
                     objective_ids.add(point['id'])
                     x,y=point['x'],point['y']
                     if mobile:
@@ -246,7 +263,19 @@ def play(browser,args):
                         aim=page.evaluate(API+'.getState().manualAim')
                         log('aim',key=key,target=point,actual=aim,t=s['t'])
                         snap('52-'+key,s)
-                        page.wait_for_timeout(260)
+                        if mine:
+                            # Keep a real finger down through an approaching wave.
+                            # A draft, roulette or entry interrupts the gesture.
+                            try:
+                                page.wait_for_function('''id=>{
+                                  const r=window.__FENCEFALL_API__.getState();
+                                  return r.phase!=='playing'||r.paused||r.eliteRoulette||r.draft||
+                                    r.systems.waves?.approach||r.systems.frontier?.mine?.id!==id;
+                                }''',arg=point['id'],timeout=12000)
+                            except UiTimeout:
+                                log('input_timeout',target=point)
+                        else:
+                            page.wait_for_timeout(260)
                     finally:
                         if mobile:cdp.send("Input.dispatchTouchEvent",dict(type="touchEnd",touchPoints=[]))
                         else:page.mouse.up()

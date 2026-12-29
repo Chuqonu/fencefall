@@ -23,14 +23,15 @@ export function prismRig(b,p) {
   if(p.armed)arc(b,0,0,1.61,r+3.15,Math.PI*.5,TURN*p.charge,1.19,l,.82,.52);
 }
 
-export function paintPrismLinks(ctx,view) {
+export function paintMissionLinks(ctx,view) {
   if(!view?.links) return;
   ctx.save();
   ctx.lineCap='round';
   for(const a of view.links) {
     const p=projectPoint(a.x0,a.y0,a.z0),q=projectPoint(a.x1,a.y1,a.z1);
+    if(a.current) continue; // soft edge already painted by the Canvas gate
     const tint=hex(a.hue);
-    const width=Math.max(a.pulse?1.2:3.7,a.width*(p.scale+q.scale)*.46);
+    const width=Math.max(a.pulse||a.spark?1.2:3.7,a.width*(p.scale+q.scale)*.46);
     if (a.pulse) {
       ctx.setLineDash?.(a.guide?[4,4]:[]);
       ctx.globalAlpha=Math.min(.93,a.gain*1.75);
@@ -43,7 +44,7 @@ export function paintPrismLinks(ctx,view) {
       ctx.globalAlpha=Math.min(1,a.gain);
       line(ctx,p.sx,p.sy,q.sx,q.sy,width,tint);
       line(ctx,p.sx,p.sy,q.sx,q.sy,Math.max(.92,width*.36),'#f5ffff');
-      drawGlowSprite(ctx,q.sx,q.sy,width*1.93,tint,.72);
+      if(!a.spark) drawGlowSprite(ctx,q.sx,q.sy,width*1.93,tint,.72);
     }
   }
   ctx.restore();

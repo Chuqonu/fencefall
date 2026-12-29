@@ -34,7 +34,8 @@ import {
   drawArrivalPlate, drawBattleNotice, labelWidth, reserveHorizon, drawLeaderGauge, drawStreakTile, reserveStreakTile, firstDragStage, placeNumber, reserveThreat,
 } from './combat-labels.js';
 import * as worldRender from './world.js';
-import { paintPrismLinks,paintPrism,drawPrismHud } from './prism.js';
+import { paintMissionProps,drawMissionHud } from './mission-art.js';
+import { paintMissionLinks,paintPrism,drawPrismHud } from './prism.js';
 import { drawEscortHud, paintTowLine, paintTruck } from './escort-paint.js';
 import { paintDawnGround, paintDawnCable } from './dawn-field.js';
 import {
@@ -4136,7 +4137,10 @@ export function createRenderer(canvas) {
       }
       if (rich && state.systems?.frontier?.link) paintDawnCable(ctx,state,groundEntries,airEntries);
 
-      if (rich) paintPrismLinks(ctx,state.missionView);
+      if (rich && state.missionView) {
+        paintMissionLinks(ctx,state.missionView);
+        paintMissionProps(ctx,state.missionView,false);
+      }
       let truck=rich && state.missionView?.truck;
       if (truck && state.missionView.target) paintTowLine(ctx,state.missionView,groundEntries);
 
@@ -4238,7 +4242,10 @@ export function createRenderer(canvas) {
         }
       }
 
-      if (rich) paintPrism(ctx,state.missionView?.prism);
+      if (rich && state.missionView) {
+        paintPrism(ctx,state.missionView.prism);
+        paintMissionProps(ctx,state.missionView,true);
+      }
 
       // 8. ELEVATED RAMPART PARAPET & COMMAND DECK FOREGROUND
       isolate(ctx, () => {
@@ -4525,6 +4532,7 @@ export function createRenderer(canvas) {
       if (rich) drawIncomingLanes(ctx,state,reduced);
       if (rich) drawEscortHud(ctx,state.missionView,placed);
       if (rich) drawPrismHud(ctx,state.missionView,placed);
+      if (rich) drawMissionHud(ctx,state.missionView,placed);
       reserveStreakTile(placed,state);
       isolate(ctx, () => effects.draw(ctx, { reducedMotion: reduced, lang, placed, effectFocus:state.effectFocus }));
       isolate(ctx, () => drawRangeDamagePopups(ctx, rangePopups, state.popups, reduced, lang, placed));

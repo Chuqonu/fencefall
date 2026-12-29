@@ -31,6 +31,7 @@ import {
 } from './frontier-paint.js';
 import { paintMist, paintDawnBadge } from './dawn-field.js';
 import { paintQueen } from './queen-paint.js';
+import { paintSpillway } from './salamander-paint.js';
 import { paintRailbreaker } from './rail-paint.js';
 import { paintRiverCrab } from './crab-paint.js';
 import { paintMorningStar, paintAnchorWarden } from './dawn-paint.js';
@@ -3120,6 +3121,11 @@ function drawBossGlutton(ctx, t, attacking, enemy, L) {
 
 // Boss 3: Abyssal Leviathan (Lovecraftian Deep-Sea Bio-Mech Kraken — organic cranium, rayed fins & 6 tapered tentacles!)
 function drawBossAbyssal(ctx, t, attacking, enemy, L) {
+  if (L.pose?.finale?.id==='sluice') {
+    drawBossDominanceBase(ctx,t,'#52ffcc',false,30,L);
+    paintSpillway(ctx,enemy,L);
+    return;
+  }
   const enraged = enemy?.enraged === true;
   const rim = enraged ? '#ff447a' : '#2cf0ff';
   drawBossDominanceBase(ctx, t, '#26cce8', enraged, 31, L);

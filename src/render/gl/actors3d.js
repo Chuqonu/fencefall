@@ -21,6 +21,7 @@ import { ARENA, HERO_POS, clamp, slotGeometry } from '../../shared.js';
 import { ENEMIES } from '../../data/enemies.js';
 import { footWorldY, sampleEnemy } from '../actor-motion.js';
 import { MAX_REFLECTIONS, createRoadReflections } from './road-reflections.js';
+import { missionMesh } from '../mission-art.js';
 import { prismRig } from '../prism.js';
 import { repairTruck } from '../truck-rig.js';
 import { bridgeLink } from '../dawn-signals.js';
@@ -1008,7 +1009,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     const mission=state.missionView;
     const truck=mission?.truck;
     const prism=mission?.prism;
-    if (!rig && (enemies.length || state.preview || truck || prism)) {
+    if (!rig && (enemies.length || state.preview || truck || prism || mission?.props?.length)) {
       rig = createRigBatch(gl);
       if (!rig) throw new Error('Failed to initialise WebGL joint meshes');
     }
@@ -1105,6 +1106,15 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
       const pos=worldTo3DInto(SCRATCH_POS,prism.x,prism.y,prism.z,cameraCfg);
       const m=computePerspectiveMetrics(pos,prism.y,cam,p);
       rig.prop(pos,m.actorScale*m.pxToWorld,prism.turn,m.fog*.25,prism,prismRig);
+    }
+    if (mission?.props) for(const v of mission.props) {
+      const mesh=missionMesh(v);
+      if (!mesh || !(v.visible>0)) continue;
+      const pos=worldTo3DInto(SCRATCH_POS,v.x,v.y,v.z,cameraCfg);
+      const m=computePerspectiveMetrics(pos,v.y,cam,p);
+      const scale=v.fixed?1:m.actorScale*m.pxToWorld;
+      if (v.shade>0) shadow(pos[0],pos[2],v.shade*scale,v.shade*1.31*scale,.55*v.visible);
+      rig.prop(pos,scale,v.turn,m.fog*.3,v,mesh);
     }
     if (linkFrom && linkTo) rig.tether(linkFrom,linkTo,link.until-state.time<1.35);
     lastActorCount = totalLiving;
