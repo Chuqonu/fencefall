@@ -42,6 +42,13 @@ function finite(v) {
   return typeof v === 'number' && Number.isFinite(v);
 }
 
+// Convert the unpaid time to the same amount at the stronger rate. This
+// keeps the original tick schedule without granting damage retroactively.
+function carrySeconds(seconds, rate, nextRate) {
+  if (!(rate > 0 && nextRate > 0 && seconds > 0)) return 0;
+  return Math.min(seconds, STATUS_LIMITS.dotTick) * Math.min(1, rate / nextRate);
+}
+
 function isDead(enemy) {
   if (!enemy || enemy.dead === true) return true;
   return finite(enemy.hp) && enemy.hp <= 0;
@@ -216,6 +223,12 @@ export function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
       return { ok: false, reason: 'ineffective' };
     }
 
+    // The aggregate burn icon can outlive its ordinary ATK component.
+    // Another source cannot grant it extra time or a partial tick from
+    // before the flame was applied.
+    const existingDps = (existing?.dps || 0) > 0;
+    const priorDuration = existingDps
+      ? (existing.dpsRemaining ?? existing.fireRemaining ?? existing.remaining) : 0;
     if (!existing) {
       statuses.burn = {
         remaining: duration,
@@ -229,6 +242,7 @@ export function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
     } else {
       existing.remaining = Math.max(existing.remaining, duration);
       if (dps >= (existing.dps || 0)) {
+        existing.dpsElapsed = carrySeconds(existing.dpsElapsed ?? existing.tickTimer, existing.dps, dps);
         existing.dps = dps;
         existing.skillId = sourceSkillId;
       }
@@ -237,11 +251,17 @@ export function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
       if (!existing.pctSources || typeof existing.pctSources !== 'object') existing.pctSources = {};
     }
 
+    if (dps > 0) {
+      statuses.burn.dpsRemaining = Math.max(priorDuration, duration);
+      if (!existingDps) statuses.burn.dpsElapsed = 0;
+    }
     statuses.burn.fireRemaining = Math.max(statuses.burn.fireRemaining || 0, duration);
     if (finite(spec.truePctHpPerSec) && spec.truePctHpPerSec > 0) {
       const key = spec.pctSourceKey || sourceSkillId || 'burn_pct';
       const dmgType = DAMAGE_TYPES.includes(spec.damageType) ? spec.damageType : 'fire';
+      const prior = statuses.burn.pctSources[key];
       statuses.burn.pctSources[key] = {
+        tickTimer: prior ? carrySeconds(prior.tickTimer ?? statuses.burn.tickTimer, prior.pctPerSec, spec.truePctHpPerSec) : 0,
         pctPerSec: Math.max(statuses.burn.pctSources[key]?.pctPerSec || 0, spec.truePctHpPerSec),
         remaining: Math.max(statuses.burn.pctSources[key]?.remaining || 0, duration),
         damageType: dmgType,
@@ -381,11 +401,13 @@ export function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
       };
       return { ok: true, action: 'apply' };
     }
+    const prevRate = (existing.dps || 0) * (existing.stacks || 1);
     existing.maxStacks = Math.max(existing.maxStacks || maxStacks, maxStacks);
     existing.stacks = Math.min(existing.maxStacks, (existing.stacks || 1) + addStacks);
     existing.remaining = Math.max(existing.remaining, duration);
     existing.perStackAmp = Math.max(existing.perStackAmp || 0.03, perStackAmp);
     existing.dps = Math.max(existing.dps || 0, frostburnDps);
+    existing.dpsElapsed = carrySeconds(existing.dpsElapsed ?? existing.tickTimer, prevRate, existing.dps * existing.stacks);
     return { ok: true, action: 'refresh' };
   }
 
@@ -426,6 +448,9 @@ export function applyPercentDot(state, enemy, { sourceKey, damageType = 'fire', 
       pctSources: {},
     };
   } else if (type === 'fire') {
+    if (statuses.burn.dps > 0) {
+      statuses.burn.dpsRemaining ??= statuses.burn.fireRemaining ?? statuses.burn.remaining;
+    }
     statuses.burn.fireRemaining = Math.max(statuses.burn.fireRemaining || 0, scaledDur);
     statuses.burn.antiHealPct = Math.max(statuses.burn.antiHealPct || 0, 0.75);
   }
@@ -435,6 +460,7 @@ export function applyPercentDot(state, enemy, { sourceKey, damageType = 'fire', 
   const key = sourceKey || `${skillId || 'dot'}_${type}`;
   const prev = statuses.burn.pctSources[key];
   statuses.burn.pctSources[key] = {
+    tickTimer: prev ? carrySeconds(prev.tickTimer ?? statuses.burn.tickTimer, prev.pctPerSec, pctPerSec) : 0,
     pctPerSec: Math.max(prev?.pctPerSec || 0, pctPerSec),
     remaining: Math.max(prev?.remaining || 0, scaledDur),
     damageType: type,
@@ -562,83 +588,70 @@ export function updateStatuses(state, dt, damageCallback) {
     // 1. Burn + Uncapped True %HP Burn ticks
     if (statuses.burn) {
       const b = statuses.burn;
-      b.remaining -= dt;
-      if (b.fireRemaining !== undefined) {
-        b.fireRemaining = Math.max(0, b.fireRemaining - dt);
-      }
-      b.tickTimer = (b.tickTimer || 0) + dt;
+      // Keep the shared tick for synchronized feedback. Each component
+      // pays only its own active seconds, including its final fraction.
+      // Legacy saves have one clock. Seed missing clocks from that clock
+      // once, then keep them separate across refresh, pause and reload.
+      const previous = clamp(b.tickTimer || 0, 0, STATUS_LIMITS.dotTick);
+      const elapsed = previous + dt;
+      const priorDuration = b.remaining;
+      b.remaining = Math.max(0, b.remaining - dt);
+      const tick = elapsed + EPS >= STATUS_LIMITS.dotTick || b.remaining <= EPS;
+      b.tickTimer = tick ? 0 : elapsed;
 
-      // Update pctSource durations
-      let maxPctRem = 0;
-      let hasFirePct = false;
-      const pctSources = b.pctSources && typeof b.pctSources === 'object' ? b.pctSources : null;
-      if (pctSources) {
-        for (const [key, src] of Object.entries(pctSources)) {
-          if (!src || src.remaining <= 0) {
-            delete pctSources[key];
+      if ((b.dps || 0) > 0) {
+        const left = b.dpsRemaining ?? b.fireRemaining ?? priorDuration;
+        const seconds = clamp(b.dpsElapsed ?? previous, 0, STATUS_LIMITS.dotTick)
+          + clamp(left, 0, dt);
+        b.dpsRemaining = Math.max(0, left - dt);
+        const due = tick || b.dpsRemaining <= EPS;
+        b.dpsElapsed = due ? 0 : seconds;
+        if (due && seconds > EPS && typeof damageCallback === 'function') {
+          damageCallback(state, enemy, b.dps * seconds * (def?.special?.burnMult || 1), {
+            damageType: 'fire',
+            skillId: b.skillId || 'fuel_bomb',
+            isDot: true,
+            noCrit: true,
+            hitsAir: true,
+          });
+        }
+        if (b.dpsRemaining <= EPS) b.dps = 0;
+      }
+      if (b.fireRemaining !== undefined) b.fireRemaining = Math.max(0, b.fireRemaining - dt);
+      const sources = b.pctSources;
+      let hasFire = false;
+      if (sources && typeof sources === 'object') {
+        for (const key of Object.keys(sources)) {
+          const src = sources[key];
+          if (!src || !(src.remaining > 0) || !(src.pctPerSec > 0)) {
+            delete sources[key];
             continue;
           }
-          src.remaining -= dt;
-          if (src.remaining > maxPctRem) maxPctRem = src.remaining;
-          if (src.remaining > EPS && (src.damageType || 'fire') === 'fire') hasFirePct = true;
-        }
-      }
-      if ((b.dps || 0) <= 0 && !hasFirePct && (b.fireRemaining === undefined || b.fireRemaining <= EPS)) {
-        b.antiHealPct = 0;
-      }
-
-      if (b.tickTimer >= STATUS_LIMITS.dotTick || b.remaining <= EPS) {
-        const paySec = Math.min(b.tickTimer, STATUS_LIMITS.dotTick * 2);
-        b.tickTimer = Math.max(0, b.tickTimer - paySec);
-
-        if (paySec > EPS && typeof damageCallback === 'function') {
-          // Standard ATK-based Fire Burn
-          if ((b.dps || 0) > 0 && !isDead(enemy)) {
-            const burnMult = def?.special?.burnMult || 1.0;
-            const amount = b.dps * paySec * burnMult;
-            damageCallback(state, enemy, amount, {
-              damageType: 'fire',
-              skillId: b.skillId || 'fuel_bomb',
+          const seconds = clamp(src.tickTimer ?? previous, 0, STATUS_LIMITS.dotTick)
+            + Math.min(dt, src.remaining);
+          src.remaining = Math.max(0, src.remaining - dt);
+          const due = tick || src.remaining <= EPS;
+          src.tickTimer = due ? 0 : seconds;
+          if (due && seconds > EPS && !isDead(enemy) && typeof damageCallback === 'function') {
+            damageCallback(state, enemy, enemy.maxHp * src.pctPerSec * seconds, {
+              damageType: src.damageType || 'fire',
+              skillId: src.skillId || b.skillId || 'fuel_bomb',
               isDot: true,
+              trueDamage: true,
+              isPercentHp: true,
               noCrit: true,
               hitsAir: true,
             });
           }
-
-          // Uncapped True %HP DoT sources (Fuel Lv.26, Wind/Thermo/Elec/Laser %HP gems, Scorched Earth, Fallout)
-          if (pctSources && !isDead(enemy)) {
-            for (const [key, src] of Object.entries(pctSources)) {
-              if (!src || !(src.pctPerSec > 0)) continue;
-              const pctAmt = enemy.maxHp * src.pctPerSec * paySec;
-              if (pctAmt > 0 && !isDead(enemy)) {
-                damageCallback(state, enemy, pctAmt, {
-                  damageType: src.damageType || 'fire',
-                  skillId: src.skillId || b.skillId || 'fuel_bomb',
-                  isDot: true,
-                  trueDamage: true,
-                  isPercentHp: true,
-                  noCrit: true,
-                  hitsAir: true,
-                });
-              }
-              if (src.remaining <= EPS) delete pctSources[key];
-            }
+          if (src.remaining <= EPS) delete sources[key];
+          else {
+            b.remaining = Math.max(b.remaining, src.remaining);
+            if ((src.damageType || 'fire') === 'fire') hasFire = true;
           }
         }
       }
-
-      if (b.fireRemaining !== undefined && b.fireRemaining <= EPS) {
-        b.dps = 0;
-        if (!hasFirePct) b.antiHealPct = 0;
-      }
-      const hasLivePct = pctSources && Object.keys(pctSources).length > 0;
-      if (b.remaining <= EPS && !hasLivePct) {
-        statuses.burn = null;
-      } else if (hasLivePct && b.remaining <= EPS) {
-        b.remaining = maxPctRem;
-        b.dps = 0;
-        if (!hasFirePct) b.antiHealPct = 0;
-      }
+      if (!(b.dps > 0 || b.fireRemaining > EPS || hasFire)) b.antiHealPct = 0;
+      if (b.remaining <= EPS) statuses.burn = null;
     }
 
     if (isDead(enemy)) continue;
@@ -675,12 +688,16 @@ export function updateStatuses(state, dt, damageCallback) {
     // 3. Frostbite (stacking amp + optional Frostburn gem DoT)
     if (statuses.frostbite) {
       const fb = statuses.frostbite;
-      fb.remaining -= dt;
+      const active = clamp(fb.remaining, 0, dt);
+      fb.remaining = Math.max(0, fb.remaining - dt);
       if ((fb.dps || 0) > 0) {
-        fb.tickTimer = (fb.tickTimer || 0) + dt;
-        if (fb.tickTimer >= STATUS_LIMITS.dotTick || fb.remaining <= EPS) {
-          const paySec = Math.min(fb.tickTimer, STATUS_LIMITS.dotTick * 2);
-          fb.tickTimer = Math.max(0, fb.tickTimer - paySec);
+        const clock = clamp(fb.tickTimer || 0, 0, STATUS_LIMITS.dotTick);
+        fb.dpsElapsed = clamp(fb.dpsElapsed ?? clock, 0, STATUS_LIMITS.dotTick) + active;
+        fb.tickTimer = clock + active;
+        if (fb.tickTimer + EPS >= STATUS_LIMITS.dotTick || fb.remaining <= EPS) {
+          const paySec = fb.dpsElapsed;
+          fb.tickTimer = 0;
+          fb.dpsElapsed = 0;
           if (paySec > EPS && typeof damageCallback === 'function' && !isDead(enemy)) {
             damageCallback(state, enemy, fb.dps * (fb.stacks || 1) * paySec, {
               damageType: 'ice',

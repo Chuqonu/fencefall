@@ -33,6 +33,7 @@ import {
   clamp,
   slotGeometry,
 } from './shared.js';
+import { STATUS_LIMITS } from './systems/status.js';
 import { GEAR_SET_IDS } from './data/runes.js';
 import { IMPRINT_LIMIT, validImprintedPart } from './systems/doctrines-imprint.js';
 import { sameQuote } from './systems/doctrines-loadouts.js';
@@ -1009,6 +1010,20 @@ function validateStatus(status) {
   if (status.tickTimer !== undefined) {
     if (!isNum(status.tickTimer, 0, 3600)) return fail('invalid_bounds');
     value.tickTimer = status.tickTimer;
+  }
+  // Legacy DoTs do not carry individual cursors. Accept missing cursors,
+  // but never resume with more than one unpaid half-second per source.
+  if ((status.type === 'burn' || status.type === 'frostbite') && status.dpsElapsed !== undefined
+    && !isNum(status.dpsElapsed, 0, STATUS_LIMITS.dotTick)) return fail('invalid_bounds');
+  if (status.type === 'burn') {
+    if (status.dpsRemaining !== undefined && !isNum(status.dpsRemaining, 0, STATUS_LIMITS.maxDuration)) return fail('invalid_bounds');
+    if (status.pctSources != null) {
+      if (!isPlain(status.pctSources)) return fail('invalid_run');
+      for (const src of Object.values(status.pctSources)) {
+        if (!isPlain(src)) return fail('invalid_run');
+        if (src.tickTimer !== undefined && !isNum(src.tickTimer, 0, STATUS_LIMITS.dotTick)) return fail('invalid_bounds');
+      }
+    }
   }
   const extra = copyExtensions(status, value, STATUS_KNOWN_KEYS);
   if (!extra.ok) return extra;
