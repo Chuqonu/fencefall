@@ -13,9 +13,9 @@ import { validateProfile } from '../src/storage.js';
 import { fresh, invest, describe } from './doctrines-profile.mjs';
 import { fight } from './doctrines-sim.mjs';
 
-function nextPlan(stage, attempt) {
+function nextPlan(stage, attempt, advised) {
   const spec = getStageSpec(stage);
-  const suggested = spec.frontier?.doctrine
+  const suggested = (advised && spec.advice?.doctrine) || spec.frontier?.doctrine
     || (spec.enemies.some((k) => k === 'armored' || k === 'shield') ? 'breach'
       : spec.enemies.some((k) => k === 'burrower' || k === 'hyena') ? 'guard' : 'arc');
   return DOCTRINE_IDS[(DOCTRINE_IDS.indexOf(suggested) + attempt - 1) % DOCTRINE_IDS.length];
@@ -23,7 +23,8 @@ function nextPlan(stage, attempt) {
 
 function loadout(profile, strategy, stage, attempt) {
   if (strategy === 'standard' || stage === 1) return;
-  const id = strategy === 'adaptive' ? nextPlan(stage, attempt) : strategy;
+  const id = strategy === 'adaptive' || strategy === 'advised'
+    ? nextPlan(stage, attempt, strategy === 'advised') : strategy;
   const page = DOCTRINE_IDS.indexOf(id);
   const result = configureDoctrine(profile, { id, page });
   if (!result.ok) throw Error('Cannot equip ' + id + ' before ' + stage + ': ' + result.reason);
@@ -63,7 +64,7 @@ export function playCareer({
 } = {}) {
   if (!Number.isInteger(through) || through < 1 || through > TOTAL_STAGES) throw Error('Invalid campaign length');
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100) throw Error('Invalid retry limit');
-  if (!['standard', 'adaptive', ...DOCTRINE_IDS].includes(strategy)) throw Error('Invalid strategy');
+  if (!['standard', 'adaptive', 'advised', ...DOCTRINE_IDS].includes(strategy)) throw Error('Invalid strategy');
   let profile = starter ? fresh(seed) : createProfile('zh', { nowMs: 1700000000000 });
   const budget = balances(profile);
   invest(profile, { buyCrates });
@@ -80,7 +81,9 @@ export function playCareer({
       earned: opening.income + rows.reduce((t, r) => t + r.income, 0),
       spent: opening.training + rows.reduce((t, r) => t + r.training, 0),
       balance: profile.currencies.coins,
+      checks: rows.reduce((total, r) => total + r.checks, 0),
       medals: rows.filter((r) => r.medal).length,
+      mastered: Object.keys(profile.blueprints?.mastered || {}).length,
       frontier: profile.campaign.frontierMedals?.length || 0,
     };
     if (summary.balance !== budget.currencies.coins + summary.earned - summary.spent) {
