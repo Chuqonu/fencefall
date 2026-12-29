@@ -7,6 +7,7 @@ import {
   getActionableBadges, getPatrolPendingRewards, claimIdlePatrol, performQuickSweep, openSupplyCrate,
   claimMission, createGearItem, createGemItem, getGearItemScore, autoEquipBestGear, salvageAllLowerGear,
   previewTraining, applyTraining, getTrialRewardPreview, settleRun, equipGem, unequipGem, resolveGemWash,
+  previewAutoEquipGear, restoreAutoEquipGear, computeMetaStats, equipGearItem,
 } from '../src/systems/progression.js';
 import { MAX_SWEEPS_PER_DAY, PATROL_MAX_HOURS, getGemAffixValue, getGemBucketForAffix } from '../src/data/meta-catalog.js';
 import { configureDoctrine, DOCTRINE_IDS } from '../src/systems/doctrines.js';
@@ -223,4 +224,90 @@ test('resolving a stale paid wash cannot invalidate a legacy socket or lose the 
   assert.ok(unequipGem(p, 'helmet', 1).ok);
   assert.ok(resolveGemWash(p, current.id, true).ok);
   assert.ok(validateProfile(p).ok);
+});
+
+test('late route weights can choose an on-plan part over flat ATK while preserving the standard and Bulwark choices', () => {
+  const p = profile();
+  const make = (id, stat, value) => {
+    const part = createGearItem(p, { slot: 'helmet', rarity: 'supreme' });
+    part.subAffixes = [{ id, stat, value }];
+    return part;
+  };
+  const atk = make('sub_flat_atk', 'baseAtk', 180);
+  const gun = make('sub_gun_dmg', 'gunDmgPct', 0.22);
+  const ice = make('sub_elem_ice', 'elem_ice', 0.3);
+  const roles = [[null, atk], ['guard', atk], ['breach', gun], ['arc', ice]];
+  for (const [route, preferred] of roles) {
+    assert.ok(configureDoctrine(p, { id: route }).ok);
+    const best = [atk, gun, ice].sort((a, b) => getGearItemScore(b, route) - getGearItemScore(a, route))[0];
+    assert.equal(best.id, preferred.id);
+    autoEquipBestGear(p);
+    assert.equal(p.gear.equipped.helmet, preferred.id);
+  }
+});
+
+test('gear preview gives exact live stats and undo restores the six pieces, including empty slots, after reload', () => {
+  const p = profile();
+  p.gear.equipped.helmet = null;
+  const reserve = new Map();
+  for (const slot of GEAR_SLOTS) reserve.set(slot, createGearItem(p, { slot, rarity: 'supreme' }));
+  assert.ok(configureDoctrine(p, { id: 'arc' }).ok);
+  const before = structuredClone(p);
+  const quote = previewAutoEquipGear(p);
+  assert.equal(quote.routeId, 'arc');
+  assert.equal(quote.gearChanged, GEAR_SLOTS.length);
+  assert.deepEqual(quote.before, computeMetaStats(p));
+  assert.deepEqual(p, before);
+  for (const change of quote.replacements) {
+    assert.equal(change.from, p.gear.equipped[change.slot]);
+    assert.equal(change.to, reserve.get(change.slot).id);
+    assert.ok(change.toScore > change.fromScore);
+  }
+  const res = autoEquipBestGear(p, { expected: structuredClone(quote) });
+  assert.ok(res.ok);
+  assert.deepEqual(quote.after, computeMetaStats(p));
+  assert.equal(res.powerGain, quote.powerGain);
+  assert.equal(quote.powerGain, quote.after.combatPower - quote.before.combatPower);
+  assert.equal(previewAutoEquipGear(p).reason, 'already_optimal');
+  assert.deepEqual(p.currencies, before.currencies);
+  const restored = validateProfile(p).value;
+  const applied = restoreAutoEquipGear(restored, { undo: structuredClone(res.undo) });
+  assert.ok(applied.ok);
+  assert.equal(applied.powerGain + res.powerGain, 0);
+  assert.deepEqual(restored, before);
+  assert.equal(restoreAutoEquipGear(restored, { undo: res.undo }).reason, 'staleGear');
+  assert.deepEqual(restored, before);
+});
+
+test('a stale gear preview or undo is rejected atomically even when the first replacement is still valid', () => {
+  const p = profile();
+  for (const slot of GEAR_SLOTS) createGearItem(p, { slot, rarity: 'mythic' });
+  const quote = previewAutoEquipGear(p);
+  const stale = structuredClone(quote);
+  stale.replacements.at(-1).to = 'absent';
+  const before = structuredClone(p);
+  assert.equal(autoEquipBestGear(p, { expected: stale }).reason, 'staleGear');
+  assert.deepEqual(p, before);
+  assert.ok(configureDoctrine(p, { id: 'arc' }).ok);
+  assert.equal(autoEquipBestGear(p, { expected: quote }).reason, 'staleGear');
+  const changed = autoEquipBestGear(p);
+  assert.ok(changed.ok);
+  for (const alter of [
+    (list) => { list.at(-1).from = 'absent'; },
+    (list) => { list.at(-1).to = 'absent'; },
+    (list) => { list.at(-1).slot = list[0].slot; },
+    (list) => { list.at(-1).from = list[0].from; },
+  ]) {
+    const undo = structuredClone(changed.undo);
+    const snapshot = structuredClone(p);
+    alter(undo);
+    assert.equal(restoreAutoEquipGear(p, { undo }).reason, 'staleGear');
+    assert.deepEqual(p, snapshot);
+  }
+  const last = changed.undo.at(-1);
+  const manual = createGearItem(p, { slot: last.slot, rarity: 'supreme' });
+  assert.ok(equipGearItem(p, manual.id).ok);
+  const current = structuredClone(p);
+  assert.equal(restoreAutoEquipGear(p, changed).reason, 'staleGear');
+  assert.deepEqual(p, current);
 });

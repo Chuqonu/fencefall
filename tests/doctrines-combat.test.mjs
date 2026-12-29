@@ -381,3 +381,15 @@ test('elite-wave milestones ignore duplicate activations, late arrivals and non-
   }
   assert.equal(getDoctrineProgress(guard).current, 1);
 });
+
+test('early gun goals account for veteran one-shot clears and mark the extra shots that help', () => {
+  const s = ready('breach');
+  for (const [stage, target] of [[1, 18], [10, 18], [11, 24], [20, 24], [22, 32], [50, 32], [52, 60]]) {
+    s.stageNumber = stage;
+    const hint = getDoctrineDraftHint(s, getCard('gun_burst'));
+    assert.equal(hint.target, target);
+    assert.equal(hint.relevant, true);
+    assert.ok(hint.goal.zh.includes(String(target)) && hint.goal.en.includes(String(target)));
+  }
+  assert.equal(getDoctrineGoal('breach', 21).key, 'mods');
+});

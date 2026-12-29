@@ -5,7 +5,7 @@
  */
 import { ARENA, DAMAGE_TYPES, RARITIES, STAGES_PER_CHAPTER, TOTAL_STAGES, clamp, emit } from '../shared.js';
 import { SKILLS } from '../data/skills.js';
-import { DOCTRINES, DOCTRINE_IDS, DOCTRINE_GATES, DOCTRINE_GOALS, FRONTIER_START } from '../data/doctrines.js';
+import { DOCTRINES, DOCTRINE_IDS, DOCTRINE_GATES, DOCTRINE_GOALS, EARLY_BREACH_GOALS, FRONTIER_START } from '../data/doctrines.js';
 import { GEM_PAGE_COUNT, RARITY_INDEX, getGemAffixValue, getStageFirstClearGemRarity } from '../data/meta-catalog.js';
 
 export { DOCTRINES, DOCTRINE_IDS, DOCTRINE_GATES, FRONTIER_START };
@@ -112,6 +112,9 @@ export function getDoctrineGoal(id, stageNumber) {
     : stage <= 100 ? (stage - 1) % 3
     : stage < FRONTIER_START ? [3, 0, 1, 4, 2, 5][(stage - 101) % 6]
     : 3 + ((stage - FRONTIER_START) % 3);
+  if (id === 'breach' && order === 0 && stage <= 50) {
+    return EARLY_BREACH_GOALS[stage <= 10 ? 0 : stage <= 20 ? 1 : 2];
+  }
   return DOCTRINE_GOALS[id][order];
 }
 
@@ -263,6 +266,9 @@ export function getDoctrineDraftHint(state, card = null) {
   if (key === 'mods') {
     advice = { zh: '还需 ' + remaining + ' 种新主炮改装，同款升级不计', en: remaining + ' more distinct gun mods. Repeats do not count.' };
     if (card?.id?.startsWith('gun_') && !state.upgrades?.[card.id]) tag = { zh: '新主炮改装', en: 'New gun mod' };
+  } else if (key === 'hits' || key === 'burstHits') {
+    if (key === 'hits') advice = { zh: '优先连发或极速射击，增加主炮命中机会', en: 'Pick Burst Fire or Rapid Fire to land more gun hits.' };
+    if (card?.id === 'gun_burst' || card?.id === 'gun_rapid_fire') tag = { zh: '增加炮击', en: 'More shots' };
   } else if (key === 'defenders') {
     if (card?.kind === 'learn' && DOCTRINES.guard.skills.includes(card.skillId)
       && !state.learnedSkills?.includes(card.skillId)) tag = { zh: '防守技能', en: 'Defender' };

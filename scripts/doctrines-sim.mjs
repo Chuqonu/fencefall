@@ -145,6 +145,7 @@ if (resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
   const plans = (arg.plans || 'none,breach,arc,guard').split(',');
   const seeds = (arg.seeds || '11,42,73').split(',').map(Number);
   const stars = Number(arg.stars || 2);
+  const modes = arg.guided === 'both' ? [false, true] : [arg.guided === 'yes'];
   const out = resolve(arg.out || 'artifacts/doctrines');
   mkdirSync(out, { recursive: true });
   const rows = [], economy = [];
@@ -161,9 +162,12 @@ if (resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
           if (!result.ok) throw Error('Bad doctrine: ' + result.reason);
         }
         const policy = arg.policy || (id === 'none' ? 'balanced' : id);
-        const row = fight(profile, stage, seed, policy, { check: arg.check === 'yes', overdrive: arg.od !== 'no', guided: arg.guided === 'yes' });
-        rows.push(row);
-        console.log(seed, stage, id, row.result, row.wave, row.duration, row.minHp, row.actions, row.medal ? '*' : '');
+        for (const guided of modes) {
+          const row = fight(structuredClone(profile), stage, seed, policy,
+            { check: arg.check === 'yes', overdrive: arg.od !== 'no', guided });
+          rows.push(row);
+          console.log(seed, stage, id, guided ? 'guided' : 'free', row.result, row.wave, row.duration, row.minHp, row.actions, row.medal ? '*' : '');
+        }
       }
     }
     writeFileSync(resolve(out, 'sim.json'), JSON.stringify({ stages, plans, seeds, stars, economy, rows }, null, 2));

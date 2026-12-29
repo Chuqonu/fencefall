@@ -487,25 +487,34 @@ const SUB_AFFIX_SCORE_WEIGHTS = Object.freeze({
   wallMaxHp: 0.75,
 });
 
+// Flat ATK and wall HP carry an opening build. On late parts, 180 ATK
+// should not automatically outweigh matching gun or elemental bonuses.
+const GEAR_FIT = {
+  breach: { bonus: [0, 70, 95, 135, 300, 450, 700], flatDiscount: [0, 0, 0, 0, 0.50, 0.75, 0.90] },
+  arc: { bonus: [0, 70, 95, 135, 220, 360, 570], flatDiscount: [0, 0, 0, 0, 0.25, 0.50, 0.70] },
+  guard: { bonus: [0, 135, 135, 135, 135, 135, 135], flatDiscount: [0, 0, 0, 0, 0, 0, 0] },
+};
+
 export function getGearItemScore(item, doctrineId = null) {
   if (!isPlainObject(item)) return 0;
-  const rIdx = RARITY_INDEX[item.rarity] ?? 0;
-  let subBonus = 0;
+  const rIdx = Math.max(0, RARITIES.indexOf(item.rarity));
+  const fit = DOCTRINE_IDS.includes(doctrineId) ? GEAR_FIT[doctrineId] : null;
+  let subBonus = 0, preference = 0;
   if (Array.isArray(item.subAffixes)) {
     for (const sub of item.subAffixes) {
       if (!isPlainObject(sub)) continue;
-      const val = Math.max(0, Number(sub.value) || 0);
-      const w = SUB_AFFIX_SCORE_WEIGHTS[sub.stat] ?? 300;
+      const val = cleanNonNeg(sub.value);
+      const w = Object.hasOwn(SUB_AFFIX_SCORE_WEIGHTS, sub.stat) ? SUB_AFFIX_SCORE_WEIGHTS[sub.stat] : 300;
       subBonus += 35 + val * w;
-      if (DOCTRINES[doctrineId]?.gearStats?.includes(sub.stat)) subBonus += 135;
+      if (!fit) continue;
+      if (sub.stat === 'baseAtk' || sub.stat === 'wallMaxHp') preference -= val * w * fit.flatDiscount[rIdx];
+      if (DOCTRINES[doctrineId].gearStats.includes(sub.stat)) preference += fit.bonus[rIdx];
     }
   }
-  return Math.round(
-    (Number(item.baseAtk) || 0) * 10
-    + (Number(item.baseHp) || 0) * 0.8
-    + rIdx * 120
-    + subBonus
+  const base = Math.round(
+    cleanNonNeg(item.baseAtk) * 10 + cleanNonNeg(item.baseHp) * 0.8 + rIdx * 120 + subBonus
   );
+  return Math.round(base + preference);
 }
 
 // Imported counters can be stale after inventory salvage or old migrations.
@@ -3311,18 +3320,7 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
     const eqId = equippedGear[slot];
     const eqItem = typeof eqId === 'string' ? gearById.get(eqId) : null;
     const validEq = eqItem && eqItem.slot === slot ? eqItem : null;
-    const eqScore = validEq ? getGearItemScore(validEq, profile.doctrines?.active) : -1;
-
-    let hasBetterGear = false;
-    for (const item of gearBag) {
-      if (!isPlainObject(item) || item.slot !== slot) continue;
-      if (validEq && item.id === validEq.id) continue;
-      if (getGearItemScore(item, profile.doctrines?.active) > eqScore) {
-        hasBetterGear = true;
-        break;
-      }
-    }
-    if (hasBetterGear) {
+    if (bestUpgrade(gearBag, slot, validEq, profile.doctrines?.active)) {
       armoryGear += 1;
       gearSlots[slot] += 1;
       slots[slot] += 1;
@@ -3497,36 +3495,86 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
   };
 }
 
-export function autoEquipBestGear(profile) {
-  if (!isPlainObject(profile)) return fail('invalidProfile');
-  ensureProfileMeta(profile);
-
-  let gearChanged = 0;
-  const gearById = new Map(profile.gear.bag.map((g) => [g.id, g]));
-  for (const slot of GEAR_SLOTS) {
-    const curId = profile.gear.equipped[slot];
-    const curItem = typeof curId === 'string' ? gearById.get(curId) : null;
-    const validCur = curItem && curItem.slot === slot ? curItem : null;
-    const curScore = validCur ? getGearItemScore(validCur, profile.doctrines?.active) : -1;
-
-    let best = validCur;
-    let bestScore = curScore;
-    for (const item of profile.gear.bag) {
-      if (!isPlainObject(item) || item.slot !== slot) continue;
-      const score = getGearItemScore(item, profile.doctrines?.active);
-      if (score > bestScore) {
-        best = item;
-        bestScore = score;
-      }
-    }
-    if (best && (!validCur || best.id !== validCur.id)) {
-      profile.gear.equipped[slot] = best.id;
-      gearChanged += 1;
+// A tie leaves a manually chosen part in place. The badge, preview and
+// purchase-free action all use the same route-aware comparison.
+function bestUpgrade(bag, slot, current, routeId) {
+  const fromScore = current ? getGearItemScore(current, routeId) : -1;
+  let toScore = fromScore;
+  let replacement;
+  for (const item of bag) {
+    if (!isPlainObject(item) || item.slot !== slot || item.id === current?.id) continue;
+    const score = getGearItemScore(item, routeId);
+    if (score > toScore) {
+      replacement = item;
+      toScore = score;
     }
   }
+  if (!replacement) return null;
+  return { slot, from: current?.id ?? null, to: replacement.id, fromScore, toScore };
+}
 
-  if (gearChanged === 0) return fail('already_optimal');
-  return { ok: true, gearChanged };
+export function previewAutoEquipGear(profile) {
+  const gear = profile?.gear;
+  if (!Array.isArray(gear?.bag) || !isPlainObject(gear.equipped)) return fail('invalidProfile');
+  const byId = new Map(gear.bag.map((item) => [item.id, item]));
+  const routeId = profile.doctrines?.active ?? null;
+  const equipped = { ...gear.equipped };
+  const replacements = [];
+  for (const slot of GEAR_SLOTS) {
+    const current = byId.get(equipped[slot]);
+    const change = bestUpgrade(gear.bag, slot, current?.slot === slot ? current : null, routeId);
+    if (!change) continue;
+    equipped[slot] = change.to;
+    replacements.push(change);
+  }
+  const gearChanged = replacements.length;
+  const before = computeMetaStats(profile);
+  const after = gearChanged ? computeMetaStats({ ...profile, gear: { ...gear, equipped } }) : before;
+  const powerGain = after.combatPower - before.combatPower;
+  const quote = { routeId, gearChanged, powerGain, replacements, before, after };
+  return gearChanged ? { ok: true, ...quote } : { ...fail('already_optimal'), ...quote };
+}
+
+function matchesGearQuote(expected, current) {
+  if (!expected?.ok || expected.routeId !== current.routeId || expected.powerGain !== current.powerGain
+      || expected.gearChanged !== current.gearChanged || !Array.isArray(expected.replacements)
+      || expected.replacements.length !== current.replacements.length) return false;
+  return current.replacements.every((change, index) =>
+    ['slot', 'from', 'to', 'fromScore', 'toScore'].every((k) => expected.replacements[index]?.[k] === change[k]));
+}
+
+export function autoEquipBestGear(profile, options = {}) {
+  const quote = previewAutoEquipGear(profile);
+  if (!quote.ok) return fail(quote.reason);
+  if (options?.expected !== undefined && !matchesGearQuote(options.expected, quote)) return fail('staleGear');
+  const undo = [];
+  for (const { slot, from, to } of quote.replacements) {
+    profile.gear.equipped[slot] = to;
+    undo.push({ slot, from, to });
+  }
+  return { ok: true, gearChanged: quote.gearChanged, powerGain: quote.powerGain, undo };
+}
+
+export function restoreAutoEquipGear(profile, request) {
+  const undo = request?.undo;
+  const gear = profile?.gear;
+  if (!Array.isArray(gear?.bag) || !isPlainObject(gear.equipped)) return fail('invalidProfile');
+  if (!Array.isArray(undo) || !undo.length || undo.length > GEAR_SLOTS.length) return fail('staleGear');
+  const byId = new Map(gear.bag.map((item) => [item.id, item]));
+  const seen = new Set();
+  const equipped = { ...gear.equipped };
+  for (const change of undo) {
+    if (!isPlainObject(change)) return fail('staleGear');
+    const { slot, from, to } = change;
+    if (!GEAR_SLOTS.includes(slot) || seen.has(slot) || from === to
+      || equipped[slot] !== to || byId.get(to)?.slot !== slot
+      || (from !== null && byId.get(from)?.slot !== slot)) return fail('staleGear');
+    seen.add(slot);
+    equipped[slot] = from;
+  }
+  const powerGain = computeCombatPower({ ...profile, gear: { ...gear, equipped } }) - computeCombatPower(profile);
+  gear.equipped = equipped;
+  return { ok: true, gearChanged: undo.length, powerGain };
 }
 
 export function autoEquipBest(profile) {

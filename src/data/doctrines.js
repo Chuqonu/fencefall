@@ -118,6 +118,12 @@ function objective(key, target, shortZh, shortEn, zh, en) {
   return { key, target, shortGoal: text(shortZh, shortEn), goal: text(zh, en) };
 }
 
+// Veterans can clear an early pack with one skill before the gun fires.
+// Tune the early impact requirements to surviving targets, not player ATK.
+export const EARLY_BREACH_GOALS = freezeDeep([18, 24, 32].map((n) =>
+  objective('hits', n, '炮击轮次', 'Gun hits',
+    '主炮命中 ' + n + ' 轮并通关（0.2 秒计 1 轮）', 'Win with ' + n + ' gun hits (one per 0.2s)')));
+
 // The first two chapters teach one mechanic at a time. Later medals ask for
 // a deliberate draft or a timed Overdrive, never a particular rare card.
 export const DOCTRINE_GOALS = freezeDeep({

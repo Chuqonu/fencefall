@@ -24,7 +24,7 @@ export function fresh(seed = 11) {
   return p;
 }
 
-export function invest(p, { buyCrates = true, skills = RESEARCH } = {}) {
+export function invest(p, { buyCrates = true, skills = RESEARCH, keepGear = false } = {}) {
   const stage = p.campaign.highestCleared;
   for (const mission of getMissionStates(p)) {
     if (mission.claimable) claimMission(p, mission.id);
@@ -46,7 +46,7 @@ export function invest(p, { buyCrates = true, skills = RESEARCH } = {}) {
   autoEquipBestGear(p);
   autoFillGemPage(p);
   if (stage % 5 === 0) {
-    salvageAllLowerGear(p);
+    if (!keepGear) salvageAllLowerGear(p);
     autoSynthesizeAllGems(p);
     autoFillGemPage(p);
   }
