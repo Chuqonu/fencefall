@@ -3647,7 +3647,7 @@ export class ActorAtlasCache {
   _bakeSurfaceToPBR(surf, key, meta) {
     const gl = this.gl;
     if (!gl || !surf) return null;
-    const { canvas, ctx, width, height } = surf;
+    const { ctx, width, height } = surf;
     const imgData = ctx.getImageData(0, 0, width, height);
     const { normalBuf, emissiveBuf } = deriveActorPBRBuffers(imgData.data, width, height);
 
@@ -3661,7 +3661,9 @@ export class ActorAtlasCache {
       anisotropy: 2,
     };
 
-    const albedoTex = uploadTexture2D(gl, canvas, spriteTexOpts);
+    // Reuse the pixels already read for the normal map. Uploading the canvas
+    // again can synchronously wait for pending GPU draws on some drivers.
+    const albedoTex = uploadTexture2D(gl, new Uint8Array(imgData.data.buffer), spriteTexOpts);
     const normalTex = uploadTexture2D(gl, normalBuf, spriteTexOpts);
     const emissiveTex = uploadTexture2D(gl, emissiveBuf, spriteTexOpts);
 
@@ -3702,7 +3704,7 @@ export class ActorAtlasCache {
       anisotropy: 4,
     };
 
-    const albedoTex = uploadTexture2D(gl, albedoSurf.canvas, spriteTexOpts);
+    const albedoTex = uploadTexture2D(gl, new Uint8Array(albedoImg.data.buffer), spriteTexOpts);
     const normalTex = uploadTexture2D(gl, normalBuf, spriteTexOpts);
     const emissiveTex = uploadTexture2D(gl, emissiveSurf.canvas, spriteTexOpts);
 

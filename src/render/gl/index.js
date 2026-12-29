@@ -2378,7 +2378,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       shakeY: reduced ? 0 : camY,
     };
     if (canvas) canvas.__ffCameraTransform = camTf;
-    if (hudCanvas) hudCanvas.__ffCameraTransform = camTf;
+    if (overlayCanvas) overlayCanvas.__ffCameraTransform = camTf;
     lastCam = cam;
 
     // Precompute exact Hero 3D anchor & barrel muzzle so dynamic lights, bullets & laser sync 100%

@@ -2338,7 +2338,11 @@ async function mount() {
     } catch { /* ignore in restricted environments */ }
   }
 
-  syncRendererBackend(api.getProfile()?.settings?.renderer);
+  // Paint the interactive lobby before shader compilation and the first PBR bake.
+  // A renderer switch or immediate deployment can satisfy this earlier.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!activeRenderer) syncRendererBackend(api.getProfile()?.settings?.renderer);
+  }));
 
   if (typeof audioMod.createAudio === 'function') {
     try { api.setAudio(audioMod.createAudio({settings: api.getProfile().settings})); }
@@ -2389,6 +2393,10 @@ async function mount() {
 
   draw = () => {
     const view = api.getUI();
+    if (!activeRenderer && view.screen === 'battle') {
+      syncRendererBackend(api.getProfile()?.settings?.renderer);
+      return;
+    }
     if (view.screen !== 'battle') {
       const screenChanged = lastDrawnScreen !== view.screen;
       const leftBattle = lastDrawnScreen === 'battle';
@@ -2401,7 +2409,7 @@ async function mount() {
         const prof = api.getProfile();
         const reducedMotion = Boolean(prof?.settings?.reducedMotion);
         const nowMs = performance.now();
-        const minInterval = activeBackend === 'webgl2' ? 33 : 200;
+        const minInterval = activeBackend === 'webgl2' ? 66 : 200;
         if (!screenChanged && (reducedMotion || nowMs - lastMenuDrawAt < minInterval)) return;
         lastMenuDrawAt = nowMs;
         const camMode = resolveMenuCamMode(view.screen);
@@ -2421,7 +2429,7 @@ async function mount() {
             menuBackdropState.effects = [];
             menuBackdropState.phase = 'playing';
             menuBackdropState.paused = false;
-          } else {
+          } else if (screenChanged) {
             menuBackdropState.metaStats = progression.computeMetaStats(prof);
           }
           const language = (prof?.settings?.language || prof?.language) === 'zh' ? 'zh' : 'en';
@@ -2435,8 +2443,9 @@ async function mount() {
             isMenuBackdrop: true,
           });
           if (hudCanvas) clearCanvas2D(hudCanvas);
-        } catch (_err) {
-          // Non-fatal in headless/stub environments
+        } catch (error) {
+          console.error('[fencefall] menu render failed', error);
+          if (activeBackend === 'webgl2') activateCanvas2D('webgl2_runtime_error');
         }
       }
       return;
