@@ -19,6 +19,7 @@ import { TARGET_WASH_ROUTES } from '../data/doctrines.js';
 import { createLoadoutActions, getSavedGearRoutes, savedGearIds, sameQuote } from './doctrines-loadouts.js';
 import { recordBlueprints } from './blueprints.js';
 import { getFrontierObjective, getTrialFeats } from './frontier.js';
+import { getRecordedStars } from '../data/expeditions.js';
 import { getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
 import { activeGearAffixes, validImprintedPart } from './doctrines-imprint.js';
 import { createRematches } from './rematch-ledger.js';
@@ -2229,7 +2230,7 @@ function computeVictoryStars(state) {
 function hadRecordedVictory(profile, stage, key) {
   const c = profile.campaign;
   if (c.highestCleared === stage || c.firstCleared[key] || c.firstCleared[stage]
-      || c.stars[key] > 0 || c.stars[stage] > 0) return true;
+      || getRecordedStars(profile, stage) > 0) return true;
   if (c.highestCleared < stage) return false;
   return Object.values(profile.settlementLedger || {}).some(receipt =>
     isSettlement(receipt) && receipt.result === 'victory'
@@ -2707,9 +2708,11 @@ export function settleRun(profile, runState) {
       if (stageNum > profile.campaign.highestCleared) {
         profile.campaign.highestCleared = stageNum;
       }
-      const prevStars = Math.max(Number(profile.campaign.stars[stageKey]) || 0, Number(profile.campaign.stars[stageNum]) || 0);
+      const prevStars = getRecordedStars(profile, stageNum);
       profile.campaign.stars[stageKey] = Math.max(prevStars, stars);
       profile.campaign.firstCleared[stageKey] = true;
+      delete profile.campaign.stars[stageNum];
+      delete profile.campaign.firstCleared[stageNum];
       if (!rematch && profile.campaign.selectedStage === stageNum && stageNum < TOTAL_STAGES) {
         profile.campaign.selectedStage = stageNum + 1;
         if (isPlainObject(profile.settings)) {
@@ -2783,12 +2786,11 @@ export function getChapterStars(profile, chapterIdx) {
   if (!isPlainObject(profile)) return 0;
   const idx = chapterIdx;
   if (!Number.isInteger(idx) || idx < 0 || idx >= TOTAL_STAGES / STAGES_PER_CHAPTER) return 0;
-  const starsMap = isPlainObject(profile.campaign?.stars) ? profile.campaign.stars : {};
   const start = idx * STAGES_PER_CHAPTER + 1;
   const end = start + STAGES_PER_CHAPTER - 1;
   let total = 0;
   for (let s = start; s <= end; s += 1) {
-    total += clamp(Math.floor(Number(starsMap[`stage_${s}`] ?? starsMap[s]) || 0), 0, 3);
+    total += getRecordedStars(profile, s);
   }
   return total;
 }

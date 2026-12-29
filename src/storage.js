@@ -392,16 +392,17 @@ export function migrateProfile(raw) {
   let highestCleared = 0;
   if (isPlain(raw.expeditions)) {
     for (const [key, rec] of Object.entries(raw.expeditions)) {
-      const match = /^stage_(\d+)$/.exec(key);
+      const match = /^(?:stage_)?([1-9][0-9]*)$/.exec(key);
       if (!match || !isPlain(rec)) continue;
       const num = Number(match[1]);
-      if (num < 1 || num > TOTAL_STAGES) continue;
-      const clears = Number(rec.clears) || 0;
-      const stars = clamp(Math.floor(Number(rec.stars) || 0), 0, 3);
-      if (clears > 0 || stars > 0) {
+      if (num > TOTAL_STAGES) continue;
+      const cleared = Number.isSafeInteger(rec.clears) && rec.clears > 0;
+      const stars = isInt(rec.stars, 1, 3) ? rec.stars : 0;
+      if (cleared || stars > 0) {
+        const id = 'stage_' + num;
         highestCleared = Math.max(highestCleared, num);
-        migrated.campaign.firstCleared[key] = true;
-        migrated.campaign.stars[key] = Math.max(stars, clears > 0 ? 1 : 0);
+        migrated.campaign.firstCleared[id] = true;
+        if (stars > 0) migrated.campaign.stars[id] = Math.max(migrated.campaign.stars[id] || 0, stars);
       }
     }
   }
@@ -516,6 +517,12 @@ function validateGemItem(gem, seenIds) {
     locked,
     ...(pendingWash ? { pendingWash } : {}),
   });
+}
+
+// Before V14 both forms appeared in saves. Normalize only plain numeric
+// stage IDs. Validate every value before merging, including the losing one.
+function stageRecordKey(key) {
+  return /^[1-9][0-9]*$/.test(key) && Number(key) <= TOTAL_STAGES ? 'stage_' + key : key;
 }
 
 export function validateProfile(raw) {
@@ -745,12 +752,13 @@ export function validateProfile(raw) {
       if (!isSafeKey(k)) return fail('invalid_profile');
       const v = profile.campaign.stars[k];
       if (!isInt(v, 0, 3)) return fail('invalid_bounds');
-      stars[k] = v;
+      const key = stageRecordKey(k);
+      stars[key] = Math.max(Object.hasOwn(stars, key) ? stars[key] : 0, v);
     }
   } else if (profile.campaign.stars !== undefined) {
     return fail('invalid_profile');
   }
-  const validateBoolMap = (obj) => {
+  const validateBoolMap = (obj, stageKeys = false) => {
     if (obj === undefined) return pass({});
     if (!isPlain(obj)) return fail('invalid_profile');
     const keys = Object.keys(obj);
@@ -758,11 +766,12 @@ export function validateProfile(raw) {
     const out = {};
     for (const k of keys) {
       if (!isSafeKey(k) || !isBool(obj[k])) return fail('invalid_profile');
-      out[k] = obj[k];
+      const key = stageKeys ? stageRecordKey(k) : k;
+      out[key] = out[key] === true || obj[k];
     }
     return pass(out);
   };
-  const firstCleared = validateBoolMap(profile.campaign.firstCleared);
+  const firstCleared = validateBoolMap(profile.campaign.firstCleared, true);
   if (!firstCleared.ok) return firstCleared;
   const claimedChapterChests = validateBoolMap(profile.campaign.claimedChapterChests);
   if (!claimedChapterChests.ok) return claimedChapterChests;
