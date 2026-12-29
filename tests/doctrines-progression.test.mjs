@@ -9,7 +9,7 @@ import {
 import {
   settleRun, computeMetaStats, previewTraining, applyTraining, reinforceGearSlot,
   upgradeBastion, upgradeSkill, getStageBaseRewards, claimStageKeyMilestone, claimChapterStarChest,
-  autoEquipBestGear, autoFillGemPage, clearGemPage, createGearItem, createGemItem, equipGem, getActionableBadges,
+  previewAutoEquipGear, autoEquipBestGear, autoFillGemPage, clearGemPage, createGearItem, createGemItem, equipGem, getActionableBadges,
   salvageAllLowerGear, setActiveGemPage, unequipGem, getTrialRewardPreview, GEM_BAG_LIMIT,
 } from '../src/systems/progression.js';
 import {
@@ -264,8 +264,10 @@ test('auto equip reflects each tactic and quick salvage keeps best alternative e
   const spare = createGearItem(p, { slot: 'helmet', rarity: 'common' });
   for (const id of ['guard', 'arc', 'breach']) {
     assert.ok(configureDoctrine(p, { id }).ok);
-    assert.ok(getActionableBadges(p).armoryGear > 0);
-    assert.ok(autoEquipBestGear(p).ok);
+    assert.equal(getActionableBadges(p).armoryGear, previewAutoEquipGear(p).gearChanged);
+    const expected = previewAutoEquipGear(p, { mode: 'route' });
+    assert.ok(expected.gearChanged > 0);
+    assert.ok(autoEquipBestGear(p, { mode: 'route', expected }).ok);
     assert.equal(p.gear.equipped.helmet, parts[id].id);
     assert.equal(getActionableBadges(p).armoryGear, 0);
     salvageAllLowerGear(p);

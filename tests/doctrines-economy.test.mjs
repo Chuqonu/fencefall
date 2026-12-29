@@ -146,7 +146,7 @@ test('training confirms the exact slot-by-slot distribution even when a differen
   for (const slot of GEAR_SLOTS) assert.equal(p.gear.slotLevels[slot], next.slots[slot].to);
 });
 
-test('role-specific score, badges and auto-equip agree on mixed bags and salvage protects reserve plans', () => {
+test('safe badges agree with the default while route mode still maximizes each part and protects reserves', () => {
   const p = profile();
   for (const slot of GEAR_SLOTS) {
     for (let n = 0; n < 5; ++n) {
@@ -164,8 +164,12 @@ test('role-specific score, badges and auto-equip agree on mixed bags and salvage
       scores[slot] = Math.max(...parts.map((part) => getGearItemScore(part, id)));
       if (getGearItemScore(now, id) < scores[slot]) count++;
     }
-    assert.equal(getActionableBadges(p).armoryGear, count);
-    const res = autoEquipBestGear(p);
+    const safe = previewAutoEquipGear(p);
+    assert.equal(getActionableBadges(p).armoryGear, safe.gearChanged);
+    assert.ok(safe.powerGain >= 0 && safe.preserved);
+    const expected = previewAutoEquipGear(p, { mode: 'route' });
+    assert.equal(expected.gearChanged, count);
+    const res = autoEquipBestGear(p, { mode: 'route', expected });
     assert.equal(res.gearChanged || 0, count);
     assert.equal(getActionableBadges(p).armoryGear, 0);
     for (const slot of GEAR_SLOTS) {
@@ -242,7 +246,7 @@ test('late route weights can choose an on-plan part over flat ATK while preservi
     assert.ok(configureDoctrine(p, { id: route }).ok);
     const best = [atk, gun, ice].sort((a, b) => getGearItemScore(b, route) - getGearItemScore(a, route))[0];
     assert.equal(best.id, preferred.id);
-    autoEquipBestGear(p);
+    autoEquipBestGear(p, { mode: 'route' });
     assert.equal(p.gear.equipped.helmet, preferred.id);
   }
 });

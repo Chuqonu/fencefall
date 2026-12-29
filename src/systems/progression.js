@@ -22,6 +22,7 @@ import { getFrontierObjective, getTrialFeats } from './frontier.js';
 import { getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
 import { activeGearAffixes, validImprintedPart } from './doctrines-imprint.js';
 import { createGemFit } from './doctrines-gems.js';
+import { createGearPlanner } from './doctrines-safe-fit.js';
 import { createRewardSources, workshopAccess } from './doctrines-sources.js';
 import { accruePatrol } from './doctrines-patrol.js';
 import { appendPaidId, hasPaidId } from './doctrines-history.js';
@@ -661,6 +662,15 @@ export function previewSalvageAllLowerGear(profile, options = {}) {
   for (const id of excluded) if (typeof id !== 'string' || !byId.has(id)) return fail('invalid_items');
   const keepIds = gear.bag.filter((item) => excluded.has(item.id)).map((item) => item.id);
   const reserved = new Set([...Object.values(gear.equipped), ...keepIds, ...savedGearIds(profile)]);
+  // A safer alternative may differ from the top single-slot score. Keep
+  // both proposals for every route, including its linked gem page.
+  for (const route of [null, ...DOCTRINE_IDS]) {
+    const page = profile.doctrines?.routes?.[route]?.page ?? profile.gems?.activePageIndex;
+    const candidate = { ...profile, doctrines: { ...profile.doctrines, active: route },
+      gems: { ...profile.gems, activePageIndex: page } };
+    const proposal = previewAutoEquipGear(candidate);
+    for (const change of proposal.replacements || []) reserved.add(change.to);
+  }
   const byRarity = Object.fromEntries(RARITIES.map((rarity) => [rarity, 0]));
   const salvagedIds = [], itemDetails = [];
   let protectedCount = 0;
@@ -3390,13 +3400,15 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
     if (isPlainObject(item) && typeof item.id === 'string') gearById.set(item.id, item);
   }
 
+  const safeMoves = previewAutoEquipGear(profile).replacements || [];
+  const preferred = new Set(safeMoves.map((move) => move.slot));
   let armoryGear = 0;
   let armorySlots = 0;
   for (const slot of GEAR_SLOTS) {
     const eqId = equippedGear[slot];
     const eqItem = typeof eqId === 'string' ? gearById.get(eqId) : null;
     const validEq = eqItem && eqItem.slot === slot ? eqItem : null;
-    if (bestUpgrade(gearBag, slot, validEq, profile.doctrines?.active)) {
+    if (preferred.has(slot)) {
       armoryGear += 1;
       gearSlots[slot] += 1;
       slots[slot] += 1;
@@ -3503,8 +3515,8 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
   };
 }
 
-// A tie leaves a manually chosen part in place. The badge, preview and
-// purchase-free action all use the same route-aware comparison.
+// Preserve the top route-score alternative during salvage, even if it
+// would be shown only in the optional tradeoff mode.
 function bestUpgrade(bag, slot, current, routeId) {
   const fromScore = current ? getGearItemScore(current, routeId) : -1;
   let toScore = fromScore;
@@ -3550,44 +3562,22 @@ function sameItems(expected, current) {
     && current.every((value, i) => expected[i] === value);
 }
 
+const recommendParts = createGearPlanner(computeMetaStats, getGearItemScore, computePowerFromStats);
+
 export function previewAutoEquipGear(profile, options = {}) {
   const slots = selectedGearSlots(options);
   if (!slots) return fail('invalid_slots');
+  const mode = options.mode === undefined ? 'safe' : options.mode;
+  if (mode !== 'safe' && mode !== 'route') return fail('invalid_slots');
   const gear = profile?.gear;
   if (!Array.isArray(gear?.bag) || !isPlainObject(gear.equipped)) return fail('invalidProfile');
-  const byId = new Map(gear.bag.map((item) => [item.id, item]));
-  const routeId = profile.doctrines?.active ?? null;
-  const equipped = { ...gear.equipped };
-  const replacements = [];
-  for (const slot of slots) {
-    const current = byId.get(equipped[slot]);
-    const change = bestUpgrade(gear.bag, slot, current?.slot === slot ? current : null, routeId);
-    if (!change) continue;
-    equipped[slot] = change.to;
-    replacements.push(change);
-  }
-  const gearChanged = replacements.length;
-  const before = computeMetaStats(profile);
-  const after = gearChanged ? computeMetaStats({ ...profile, gear: { ...gear, equipped } }) : before;
-  const powerGain = after.combatPower - before.combatPower;
-  const quote = { routeId, slots, gearChanged, powerGain, replacements, before, after };
-  return gearChanged ? { ok: true, ...quote } : { ...fail('already_optimal'), ...quote };
-}
-
-function matchesGearQuote(expected, current) {
-  if (!expected?.ok || !sameItems(expected.slots, current.slots)
-      || !sameQuote(expected.before, current.before) || !sameQuote(expected.after, current.after)
-      || expected.routeId !== current.routeId || expected.powerGain !== current.powerGain
-      || expected.gearChanged !== current.gearChanged || !Array.isArray(expected.replacements)
-      || expected.replacements.length !== current.replacements.length) return false;
-  return current.replacements.every((change, index) =>
-    ['slot', 'from', 'to', 'fromScore', 'toScore'].every((k) => expected.replacements[index]?.[k] === change[k]));
+  return recommendParts(profile, slots, mode);
 }
 
 export function autoEquipBestGear(profile, options = {}) {
   const quote = previewAutoEquipGear(profile, options);
   if (!quote.ok) return fail(quote.reason);
-  if (options?.expected !== undefined && !matchesGearQuote(options.expected, quote)) return fail('staleGear');
+  if (options?.expected !== undefined && !sameQuote(options.expected, quote)) return fail('staleGear');
   const undo = [];
   for (const { slot, from, to } of quote.replacements) {
     profile.gear.equipped[slot] = to;

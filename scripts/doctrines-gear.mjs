@@ -45,17 +45,17 @@ function oldChoice(p, id) {
 
 function newChoice(p) {
   const initial = { ...p.gear.equipped };
-  const quote = previewAutoEquipGear(p);
+  const quote = previewAutoEquipGear(p, { mode: 'route' });
   if (!quote.ok) {
     assert.equal(quote.reason, 'already_optimal');
     return;
   }
-  const result = autoEquipBestGear(p, { expected: quote });
+  const result = autoEquipBestGear(p, { mode: 'route', expected: quote });
   assert.ok(result.ok);
   assert.deepEqual(quote.after, computeMetaStats(p));
   assert.ok(restoreAutoEquipGear(p, result).ok);
   assert.deepEqual(p.gear.equipped, initial);
-  assert.ok(autoEquipBestGear(p, { expected: quote }).ok);
+  assert.ok(autoEquipBestGear(p, { mode: 'route', expected: quote }).ok);
 }
 
 const rows = [];
