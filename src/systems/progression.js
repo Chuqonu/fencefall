@@ -10,6 +10,7 @@ import {
   TOTAL_STAGES,
   WAVES_PER_STAGE,
   clamp,
+  clone,
   createSeededRng,
   hashSeed,
 } from '../shared.js';
@@ -2716,8 +2717,10 @@ export function settleRun(profile, runState) {
     keys,
     washSolvent,
     forgingStones,
-    gearDrops,
-    gemDrops,
+    // Inventory objects can change as soon as the player locks, forges,
+    // or washes a drop. Keep the original receipt for a later reload.
+    gearDrops: clone(gearDrops),
+    gemDrops: clone(gemDrops),
     firstClearBonus,
     skillDamage: isPlainObject(runState.skillDamage) ? { ...runState.skillDamage } : { gun: 0, wall: 0 },
   });

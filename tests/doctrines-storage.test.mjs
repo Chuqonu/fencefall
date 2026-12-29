@@ -4,7 +4,7 @@ import { createProfile, startRun, exportRun, step } from '../src/engine.js';
 import { TOTAL_STAGES } from '../src/shared.js';
 import {
   GEM_BAG_LIMIT, GEAR_BAG_LIMIT, createGemItem, createGearItem, equipGem, settleRun,
-  washGem, resolveGemWash, synthesizeGems, computeMetaStats,
+  washGem, resolveGemWash, synthesizeGems, computeMetaStats, toggleGearLock, toggleGemLock,
 } from '../src/systems/progression.js';
 import { getFrontierObjective } from '../src/systems/frontier.js';
 import { configureDoctrine } from '../src/systems/doctrines.js';
@@ -281,4 +281,108 @@ test('old in-progress saves omit 128 duplicate reports from the battle copy whil
   const before = structuredClone(owner);
   assert.equal(settleRun(owner, duplicate).coins, 54);
   assert.deepEqual(owner, before);
+});
+
+test('terminal loot, objectives and mastery extensions are safe before display, retaining minimal old receipts', () => {
+  const p = createProfile();
+  p.campaign.highestCleared = 240;
+  p.campaign.firstCleared.stage_210 = true;
+  assert.ok(configureDoctrine(p, { id: 'guard' }).ok);
+  const state = startRun({ profile: p, stage: 210, seed: 404, trial: true });
+  state.phase = 'victory';
+  state.wave.current = state.wave.cleared = 20;
+  settleRun(p, state);
+  const original = exportRun(state);
+  assert.ok(validateRun(original).ok);
+  const storeNow = store();
+  const text = exportSave(p, original);
+  assert.ok(importSave(text, storeNow).ok);
+  const restored = loadRun(storeNow);
+  for (const change of [
+    { gearDrops: [null] }, { gearDrops: [{ id: 'fake' }] }, { gemDrops: [null] },
+    { gemDrops: [...original.settlement.gemDrops, ...original.settlement.gemDrops] },
+    { masteredCards: 'invalid' }, { masteredCards: ['gun_dmg_amp'] }, { newlyUnlockedSkills: ['wrong'] },
+    { doctrine: { id: 'fake' } }, { doctrine: { ...original.settlement.doctrine, unlockedNodes: [100] } },
+    { frontier: { ...original.settlement.frontier, goal: null } }, { trial: { ...original.settlement.trial, stage: 220 } },
+    { trial: { ...original.settlement.trial, affixId: 'constructor' } }, { stageNumber: 1 }, { stageId: 'stage_211' },
+    { stars: 4 }, { coins: -1 }, { combatStats: 99 }, { skillDamage: [null] },
+  ]) {
+    const parsed = JSON.parse(text);
+    Object.assign(parsed.run.settlement, change);
+    const response = importSave(JSON.stringify(parsed), storeNow);
+    assert.equal(response.reason, 'invalid_settlement', JSON.stringify(change));
+  }
+  assert.deepEqual(loadRun(storeNow), restored);
+  const legacy = structuredClone(original);
+  const { runId, currency, result, difficulty, time, kills, wave } = legacy.settlement;
+  legacy.settlement = { runId, currency, result, difficulty, time, kills, wave };
+  assert.ok(validateRun(legacy).ok);
+});
+
+test('untrusted effect records and first-frame iteration counts cannot overrun actual shot and wave limits', () => {
+  const p = createProfile();
+  p.campaign.highestCleared = 240;
+  assert.ok(configureDoctrine(p, { id: 'breach', picks: [0, 0, 0, 1] }).ok);
+  const s = startRun({ profile: p, stage: 5, seed: 25 });
+  s.projectiles.push({ id: 'p401', kind: 'gun_bullet', skillId: 'gun', coeff: 0.28,
+    x: 120, y: 210, life: 1.4, speed: 230, damage: 10, cryoShardCount: 4, splitCount: 4 });
+  s.metaStats.gunVolleyBonus = 5;
+  s.systems.waves = { pendingWaveClears: 1 };
+  s.systems.skillQueue = [{ skillId: 'dry_ice', delay: 0.1 }];
+  const ok = exportRun(s);
+  assert.ok(validateRun(ok).ok);
+  for (const corrupt of [
+    (r) => { r.projectiles[0].cryoShardCount = 1e12; },
+    (r) => { r.projectiles[0].splitCount = -1; },
+    (r) => { r.metaStats.gunVolleyBonus = 1e12; },
+    (r) => { r.systems.waves.pendingWaveClears = 1e12; },
+    (r) => { r.systems.skillQueue = [null]; },
+    (r) => { r.systems.skillQueue[0].delay = '1e200'; },
+    (r) => { r.effects = [null]; },
+    (r) => { r.hazards = [null]; },
+    (r) => { r.clouds = [null]; },
+  ]) {
+    const copy = structuredClone(ok);
+    corrupt(copy);
+    assert.equal(validateRun(copy).ok, false, String(corrupt));
+  }
+});
+
+test('locking or reworking new loot cannot rewrite a paid receipt in the battle or the owner ledger', () => {
+  const owner = createProfile();
+  owner.campaign.highestCleared = 210;
+  owner.campaign.firstCleared.stage_210 = true;
+  owner.currencies.washSolvent = 120;
+  const run = startRun({ profile: owner, stage: 210, trial: true, seed: 19, runId: 'record-210' });
+  run.wave.current = run.wave.cleared = 20;
+  run.phase = 'victory';
+  const receipt = settleRun(owner, run);
+  const original = structuredClone(receipt);
+  const gearId = receipt.gearDrops[0].id, gemId = receipt.trial.gemId;
+  assert.ok(toggleGearLock(owner, gearId).ok);
+  assert.ok(washGem(owner, gemId, { rng: () => 0.25 }).ok);
+  assert.ok(toggleGemLock(owner, gemId).ok);
+  assert.notEqual(owner.gems.bag.find((g) => g.id === gemId).affixId, original.trial.affixId);
+  assert.deepEqual(run.settlement, original);
+  assert.deepEqual(owner.settlementLedger[run.runId], original);
+  const current = importSave(exportSave(owner, exportRun(run)), store());
+  assert.ok(current.ok);
+  assert.deepEqual(settleRun(current.profile, current.run), original);
+});
+
+test('a non-endless live battle cannot inherit a result that blocks every future draft', () => {
+  const owner = createProfile();
+  const run = startRun({ profile: owner, seed: 32, runId: 'live-result' });
+  run.phase = 'victory';
+  run.wave.current = run.wave.cleared = 20;
+  settleRun(owner, run);
+  const next = exportRun(run);
+  next.phase = 'playing';
+  assert.equal(validateRun(next).reason, 'invalid_settlement');
+  next.endless = true;
+  assert.ok(validateRun(next).ok);
+  next.phase = 'defeat';
+  assert.ok(validateRun(next).ok);
+  next.endless = false;
+  assert.equal(validateRun(next).reason, 'invalid_settlement');
 });

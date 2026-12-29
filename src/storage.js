@@ -26,6 +26,7 @@ import {
   RARITIES,
   SKILL_IDS,
   STATUS_TYPES,
+  STAGES_PER_CHAPTER,
   TARGET_MODES,
   TOTAL_STAGES,
   WAVES_PER_STAGE,
@@ -50,10 +51,10 @@ import {
   getSkillMaxMetaLevel,
 } from './data/meta-catalog.js';
 import { createDefaultProfile } from './state.js';
-import { isFrontierTrialUnlocked } from './data/frontier.js';
+import { getFrontierTrial, isFrontierTrialUnlocked } from './data/frontier.js';
 import { validateFrontierState } from './systems/frontier.js';
-import { FRONTIER_START, readDoctrines, runDoctrine, validDoctrineCombat } from './systems/doctrines.js';
-import { activePlan, readBlueprints } from './systems/blueprints.js';
+import { DOCTRINE_GATES, DOCTRINE_IDS, FRONTIER_START, readDoctrines, runDoctrine, validDoctrineCombat } from './systems/doctrines.js';
+import { PLAN_CARDS, activePlan, readBlueprints } from './systems/blueprints.js';
 import { DRAFT_CARD_MAP, getEligibleCards, isCardEligible } from './data/skills.js';
 import { FALLBACK_OVERCLOCK_CARDS, formatOption, getRoulettePool } from './systems/drafts.js';
 import { addCommanderExp, computeMetaStats, getUnlockedSkills } from './systems/progression.js';
@@ -1041,6 +1042,8 @@ function validateProjectile(projectile, ids, mark) {
   const life = projectile.life === undefined ? 1 : projectile.life;
   if (!isNum(splash, 0, 600) || !isInt(chain, 0, 100) || !isNum(chainRange, 0, 800)) return fail('invalid_bounds');
   if (!isInt(pierce, 0, 200) || !isNum(life, 0, 120)) return fail('invalid_bounds');
+  if ((projectile.splitCount !== undefined && !isInt(projectile.splitCount, 0, 4))
+      || (projectile.cryoShardCount !== undefined && !isInt(projectile.cryoShardCount, 0, 4))) return fail('invalid_bounds');
   const rawVisited = projectile.visited === undefined ? [] : projectile.visited;
   if (!Array.isArray(rawVisited) || rawVisited.length > MAX_VISITED) return fail('invalid_run');
   const visited = [];
@@ -1197,6 +1200,51 @@ function validateDirector(director) {
   const extra = copyExtensions(director, value, DIRECTOR_KNOWN_KEYS);
   if (!extra.ok) return extra;
   return pass(value);
+}
+
+// Historical v4 receipts can have just the original seven fields. Optional
+// additions become visible controls after reload, so validate nested items
+// before the UI dereferences their IDs, categories, or translated labels.
+function validRewardDetails(receipt, stage) {
+  for (const key of ['coins', 'exp', 'levelsGained', 'blueprints', 'manuals', 'wallMats', 'keys',
+    'diamonds', 'washSolvent', 'forgingStones', 'wavesCleared']) {
+    if (receipt[key] !== undefined && !isNum(receipt[key], 0, MAX_CURRENCY)) return false;
+  }
+  if (receipt.stars !== undefined && !isInt(receipt.stars, 0, 3)) return false;
+  if (receipt.isFirstClear !== undefined && !isBool(receipt.isFirstClear)) return false;
+  for (const [field, check] of [['gearDrops', validateGearItem], ['gemDrops', validateGemItem]]) {
+    const items = receipt[field];
+    if (items === undefined) continue;
+    if (!Array.isArray(items) || items.length > 32) return false;
+    const seen = new Set();
+    for (const item of items) if (!check(item, seen).ok) return false;
+  }
+  for (const [field, allowed] of [['masteredCards', (id) => PLAN_CARDS.some((card) => card.id === id)],
+    ['newlyUnlockedSkills', (id) => SKILL_IDS.includes(id)]]) {
+    const ids = receipt[field];
+    if (ids !== undefined && (!Array.isArray(ids) || new Set(ids).size !== ids.length || !ids.every(allowed))) return false;
+  }
+  for (const key of ['firstClearBonus', 'skillDamage', 'combatStats', 'nextMilestone']) {
+    if (receipt[key] != null && !isPlain(receipt[key])) return false;
+  }
+  const bilingual = (o) => isPlain(o) && typeof o.zh === 'string' && typeof o.en === 'string';
+  const special = (item) => item.affixId == null || (typeof item.affixId === 'string' && Object.hasOwn(GEM_AFFIXES, item.affixId));
+  const doctrine = receipt.doctrine;
+  if (doctrine != null && (!isPlain(doctrine) || !DOCTRINE_IDS.includes(doctrine.id) || !special(doctrine)
+      || !bilingual(doctrine.goal) || !isInt(doctrine.current, 0, 1e12) || !isInt(doctrine.target, 1, 1e12)
+      || !isBool(doctrine.isNew) || !isBool(doctrine.earned) || !isInt(doctrine.medals, 0, TOTAL_STAGES)
+      || !isInt(doctrine.chapterMedals, 0, STAGES_PER_CHAPTER)
+      || !Array.isArray(doctrine.unlockedNodes) || doctrine.unlockedNodes.length > DOCTRINE_GATES.length
+      || !doctrine.unlockedNodes.every((n) => isInt(n, 0, DOCTRINE_GATES.length - 1))
+      || (doctrine.gemRarity != null && !RARITY_SET.has(doctrine.gemRarity)))) return false;
+  const objective = receipt.frontier;
+  if (objective != null && (!isPlain(objective) || stage < FRONTIER_START || !bilingual(objective.name)
+      || !bilingual(objective.goal) || !isNum(objective.count, 0, MAX_STAT)
+      || !isNum(objective.target, 1, MAX_STAT) || !isBool(objective.achieved) || !isBool(objective.isNew))) return false;
+  const trial = receipt.trial;
+  if (trial != null && (!isPlain(trial) || trial.stage !== stage || !getFrontierTrial(stage)
+      || !isBool(trial.isNew) || !special(trial))) return false;
+  return true;
 }
 
 function validateSettlement(settlement, runId, difficulty) {
@@ -1398,6 +1446,8 @@ export function validateRun(state) {
   if (!validSupplies(eliteRoulette.value, pendingRoulettes.value, virtual, profile, state)) return fail('invalid_run');
   const plan = metaStats.value?.doctrine;
   const expected = runDoctrine(snapshot.value);
+  const maxVolley = expected?.id === 'breach' && expected.picks[3] === 1 ? 5 : 4;
+  if (meta?.gunVolleyBonus !== undefined && !isInt(meta.gunVolleyBonus, 0, maxVolley)) return fail('invalid_bounds');
   if (expected && plan == null) return fail('invalid_run');
   if (plan != null) {
     if (!expected || plan.id !== expected.id || !Array.isArray(plan.picks)
@@ -1458,6 +1508,7 @@ export function validateRun(state) {
     if (!next.ok) return next;
     projectiles.push(next.value);
   }
+  if (!rawHazards.every(isPlain) || !rawEffects.every(isPlain) || !rawClouds.every(isPlain)) return fail('invalid_run');
   const hazards = sanitizeJson(rawHazards);
   if (!hazards.ok) return hazards;
   const clouds = sanitizeJson(rawClouds);
@@ -1482,6 +1533,12 @@ export function validateRun(state) {
     || (state.stageId !== undefined && state.stageId !== stageId)
     || (state.expedition !== undefined && state.expedition !== stageId)) return fail('invalid_run');
   const expedition = stageId;
+  const receipt = settlement.value;
+  if (receipt && ((!state.endless && receipt.result !== state.phase)
+    || (receipt.trial && !state.endless && !state.trial)
+    || (receipt.stageNumber !== undefined && receipt.stageNumber !== stageNum)
+    || (receipt.stageId !== undefined && receipt.stageId !== stageId)
+    || !validRewardDetails(receipt, stageNum))) return fail('invalid_settlement');
   if (state.trial !== undefined && (!isBool(state.trial)
     || (state.trial && !isFrontierTrialUnlocked(snapshot.value, stageNum)))) return fail('invalid_run');
 
@@ -1569,6 +1626,14 @@ export function validateRun(state) {
     if (!isPlain(state.systems)) return fail('invalid_run');
     const sysClean = sanitizeJson(state.systems);
     if (!sysClean.ok) return sysClean;
+    // These values drive loops on the first live frame after resume.
+    const wave = sysClean.value.waves;
+    if (wave !== undefined && (!isPlain(wave) || (wave.pendingWaveClears !== undefined
+        && !isInt(wave.pendingWaveClears, 0, WAVES_PER_STAGE)))) return fail('invalid_run');
+    const queue = sysClean.value.skillQueue;
+    if (queue !== undefined && (!Array.isArray(queue) || queue.length > MAX_UPGRADES
+        || queue.some((entry) => !isPlain(entry) || !ACTIVE_SKILL_SET.has(entry.skillId)
+          || !isNum(entry.delay, 0, 120)))) return fail('invalid_run');
     if (!validateFrontierState(sysClean.value.frontier, stageNum, state)) return fail('invalid_run');
     value.systems = sysClean.value;
   }
