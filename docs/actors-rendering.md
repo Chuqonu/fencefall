@@ -283,3 +283,30 @@ python scripts/actors-review.py --stage 320 --seed 32032 --width 360 --materials
 ~~~sh
 python scripts/actors-portraits.py --out /tmp/actors-faces
 ~~~
+
+## 第二十轮 · 浮雷、泄洪与空投
+
+a21125c 的浮雷显示当前水流、目标方向和亮网。逆流时水迹反向，目标箭头一直指向接收网。第一版两网远看像同一根横杆，复查后给活动网补了下垂的交织钢索、反光和勾号。泄洪巨鲵的四肢、腮叶、口腔与双闸独立运动，警告由真实逆流倒计时驱动。捕获后只向本次实际受击对象放电，最多六处。
+
+fabadf5 的载机巢母使用反向转动的双涵道、两组独立夹钳和腹舱。密集画面曾把舱体挡在士兵身后。现在保留全分辨率护盾或准星，接管后圆伞变为两片导引翼，锁定前用虚线，锁定后实线。检查了两台相机的 90 组位置和下降阶段。按舱体中心反算的落点全部位于可以接管的范围内。
+
+独立包触屏试炼使用人工合成的满配档。浏览器为云端 Linux Chromium 156.0.8078.79 模拟屏幕。第一轮 320 × 568 测到第六波时，Playwright 在已执行触屏选卡后超时。测试脚本改为核对按钮中心前台元素后直接发送触屏事件，游戏未增加自动选卡。下列两场均不用超载，最终满墙，未见控制台错误。
+
+| 场景 | 输入及画面 | 游戏秒 | 试炼实况 |
+| --- | --- | ---: | --- |
+| S330 固守 33048 | 中文 Canvas 320 × 568 | 98.87 | 浮雷 6/6 捕获，手动达标 6 次，逆流 3 次，电击命中 12 次，击杀 1654 |
+| S340 破阵 34037 | 英文 Canvas 375 × 812 | 112.08 | 回收 7 次，引导命中 5 次，集群 2 次，击杀 913 |
+
+S340 实包采样在替换专属巢母前进行。随后把捕获的装载、红伞、接管、蓝翼、锁定、落点、首领双舱等画面用 WebGL2 和 Canvas 两条路径重绘。两场实包与重绘分开保存。过程录像式采样会放大浏览器负担，不能据此估算真机帧率。
+
+~~~sh
+python scripts/actors-battle.py --stage 330 --seed 33048 --renderer canvas2d --lang zh --width 320 --height 568 --route guard --chain --direct --archive-boss --watch-mission --trial --out /tmp/actors-water
+python scripts/actors-battle.py --stage 340 --seed 34037 --renderer canvas2d --lang en --width 375 --height 812 --route breach --chain --direct --archive-boss --watch-mission --trial --out /tmp/actors-air
+python scripts/actors-review.py --stage 340 --seed 34037 --width 375 --materials-ready --recorded /tmp/actors-air --scenes pod-capture,pod-guided,pod-locked,queen-lift,queen-drop --out /tmp/actors-supply
+~~~
+
+## 第二十一轮 · 磁吊与列车交互
+
+7d43df4 只连接真实相邻的废铁。五片全部连通时最多画四根连线，保留绕角连爆。第一轮三片聚拢后盖住磁极和手瞄进度。改成让磁极指示沿悬线让出重叠区域，同时保留实际可点位置和当前连片数量。道岔按本波车厢分配显示冲角或炮口，按住时显示切换环，选择后有勾号。联钩位置使用两辆实车的插值中点。只有连接状态的冲角与炮车可以在旋转时向后平滑运动，解钩后恢复通常的击退检查。
+
+对照采样来自合成试炼的引擎实况。S350 种子 9049 包括无干预回收、三连片、手瞄和反极。S360 无干预种子 42 包括第 5 波蓄力、斜置转向、末波和断开，主动瞄准种子 9049 包括预选道岔、保持、选择与拆钩。360 和 320 宽的同状态重绘分别检查两条渲染路径。
