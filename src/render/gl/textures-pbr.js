@@ -42,9 +42,9 @@ const DEFAULT_HW_SURFACE_SIZE = 1024;
 const DEFAULT_SW_SURFACE_SIZE = 512;
 const NOISE_GRID = 128;
 
-const VOLCANIC_BIOMES = new Set(['scorched', 'magma_abyss', 'doomsday']);
+const VOLCANIC_BIOMES = new Set(['scorched', 'magma_abyss', 'doomsday', 'molten']);
 const FROZEN_BIOMES = new Set(['tundra', 'frost_citadel', 'polar_zone']);
-const BIO_VOID_BIOMES = new Set(['plague_city', 'chaos_front', 'void_rift']);
+const BIO_VOID_BIOMES = new Set(['plague_city', 'chaos_front', 'void_rift', 'relay', 'eclipse']);
 
 const NEUTRAL_ENEMY_LIGHT = Object.freeze({
   keyLight: '#f6f8ff',
@@ -370,6 +370,7 @@ export function generateRoadPBR(gl, biomeOrLighting = 'wasteland', opts = {}) {
   const isVolcanic = VOLCANIC_BIOMES.has(biome);
   const isFrozen = FROZEN_BIOMES.has(biome);
   const isBioVoid = BIO_VOID_BIOMES.has(biome);
+  const frontierCrust = biome === 'eclipse' || biome === 'relay' || biome === 'molten';
 
   const roadTint = hexToRgb(rig.roadTint, [18, 24, 38]);
   const neonPrim = hexToRgb(rig.neonPrimary, [54, 244, 255]);
@@ -443,7 +444,7 @@ export function generateRoadPBR(gl, biomeOrLighting = 'wasteland', opts = {}) {
   const darkCharR = Math.min(18, roadTint[0] * 0.38 + 4);
   const darkCharG = Math.min(23, roadTint[1] * 0.43 + 6);
   const darkCharB = Math.min(35, roadTint[2] * 0.58 + 10);
-  const crackWidth = isVolcanic ? 0.935 : (isBioVoid ? 0.945 : 0.974);
+  const crackWidth = frontierCrust ? .971 : isVolcanic ? 0.935 : (isBioVoid ? 0.945 : 0.974);
   const invCrackA = 1 / (0.993 - crackWidth);
   const crackWidthB = crackWidth + 0.009;
   const invCrackB = 1 / (0.996 - crackWidthB);
@@ -542,7 +543,10 @@ export function generateRoadPBR(gl, biomeOrLighting = 'wasteland', opts = {}) {
       ctA = ctA <= 0 ? 0 : ctA >= 1 ? 1 : ctA * ctA * (3 - 2 * ctA);
       let ctB = (ridgeB - crackWidthB) * invCrackB;
       ctB = ctB <= 0 ? 0 : ctB >= 1 ? 1 : ctB * ctB * (3 - 2 * ctB);
-      const crack = ctA > ctB * 0.68 ? ctA : ctB * 0.68;
+      // Reserve contrast for threats in the centre lanes. Outer seams can
+      // still pick up the reactor light near the loading docks and gutters.
+      const seam = ctA > ctB * 0.68 ? ctA : ctB * 0.68;
+      const crack = frontierCrust ? seam * (.36 + Math.abs(u-.5)*.75) : seam;
 
       let tarSeal = 0;
       if (!isVolcanic && !isBioVoid && ridgeA > 0.958 && macro > 0.28) {

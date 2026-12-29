@@ -85,6 +85,8 @@ import {
   BASTION_ATMOSPHERE_NORTH_STAR,
 } from './world3d.js';
 import { createActors3D, computeHero3DAnchors } from './actors3d.js';
+import { createActorSampler } from '../actor-motion.js';
+import { admitFeedback, drawLeaderGauge, overlaySize, placeNumber, reserveThreat } from '../combat-labels.js';
 import { createEnvironmentCache } from './environment.js';
 import { createLightCollector, collectDynamicLights, createVfx3D } from './vfx3d.js';
 import { getFeedback } from '../../feedback-table.js';
@@ -399,7 +401,7 @@ function drawBottomWallHpBar(ctx, state, time, fenceFlash, aegisFlash, wallGhost
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#a8fbff';
-    ctx.font = '800 7.2px system-ui, -apple-system, sans-serif';
+    ctx.font = '800 8.5px system-ui, -apple-system, sans-serif';
     ctx.fillText(isZh ? `免疫 ×${immunity}` : `AEGIS ×${immunity}`, bx + bw * 0.5, by + bh * 0.52);
   }
 
@@ -469,11 +471,11 @@ function drawBottomWallHpBar(ctx, state, time, fenceFlash, aegisFlash, wallGhost
 
   // Compact centered `hp / maxHp` pill cleanly on bar (zero overlap with Hero boots!)
   const hpText = `${formatCompactNumber(Math.ceil(fence.hp), lang)} / ${formatCompactNumber(Math.ceil(fence.maxHp), lang)}`;
-  ctx.font = '800 7.5px system-ui, -apple-system, sans-serif';
-  const tw = Math.max(54, ctx.measureText(hpText).width + 12);
+  ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
+  const tw = Math.max(64, ctx.measureText(hpText).width + 12);
   const px = x + (width - tw) * 0.5;
-  const py = y - 2.3;
-  const ph = barH + 4.6;
+  const py = y - 4.6;
+  const ph = barH + 9.2;
   chamferRect(ctx, px, py, tw, ph, 2.0);
   ctx.fillStyle = 'rgba(4, 8, 16, 0.88)';
   ctx.fill();
@@ -886,7 +888,7 @@ function drawKillStreakHud(ctx, state, comboPop, reduced, lang) {
 
   const rx = ARENA.width - 10;
   const topY = 120;
-  const boxW = tier >= 2 ? 96 : 84;
+  const boxW = tier >= 2 ? 75 : 68;
   const boxH = 30;
 
   ctx.save();
@@ -911,7 +913,7 @@ function drawKillStreakHud(ctx, state, comboPop, reduced, lang) {
   ctx.fillText(`${count}×`, boxW - 7, 10.5);
 
   ctx.fillStyle = accent;
-  ctx.font = '800 7.2px system-ui, -apple-system, sans-serif';
+  ctx.font = '800 8.5px system-ui, -apple-system, sans-serif';
   ctx.fillText(label, boxW - 7, 21.5);
 
   ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
@@ -940,7 +942,9 @@ function drawBannerHud(ctx, banner, now, reduced, lang) {
   const secCol = banner.accent || '#38f6ff';
 
   const slideX = reduced ? 0 : (1 - inA) * (banner.isWaveClear ? 18 : 28);
-  const cy = banner.isWaveClear ? 98 : banner.compact ? 108 : 122;
+  // The gate and its approach lane occupy logical y=68..144. Keep notices
+  // on the skyline, clear of the first visible enemy silhouettes.
+  const cy = banner.isWaveClear ? 42 : banner.compact ? 43 : 45;
   const bh = sub ? 32 : 22;
   const bw = banner.isWaveClear ? 168 : banner.compact ? 182 : 228;
   const bx = (ARENA.width - bw) * 0.5 + slideX;
@@ -965,9 +969,9 @@ function drawBannerHud(ctx, banner, now, reduced, lang) {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
   ctx.font = banner.compact
-    ? '900 9.5px system-ui, -apple-system, sans-serif'
-    : '900 11px system-ui, -apple-system, sans-serif';
-  ctx.fillText(title, bx + bw * 0.5, sub ? by + 11.5 : cy + 0.5);
+    ? '900 10.5px system-ui, -apple-system, sans-serif'
+    : '900 11.5px system-ui, -apple-system, sans-serif';
+  ctx.fillText(title, bx + bw * 0.5, sub ? by + 11.5 : cy + 0.5, bw - 12);
 
   if (sub) {
     ctx.fillStyle = col;
@@ -1004,15 +1008,17 @@ function drawBossCornerBrackets(ctx, bossThreatAt, now, reduced) {
   ctx.restore();
 }
 
-function drawDamagePopups(ctx, popups, now, reduced, lang) {
+function drawDamagePopups(ctx, popups, now, reduced, lang, combo, placed) {
   if (!popups.length) return;
   const isZh = lang === 'zh';
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  for (let i = 0; i < popups.length; i += 1) {
-    const p = popups[i];
+  const priority = p => p.isTag ? 3 : p.pointBlank ? 2 : p.crit ? 1 : 0;
+  const ordered = popups.slice().sort((a,b) => priority(b) - priority(a) || b.lastHitAt - a.lastHitAt);
+  for (let i = 0; i < ordered.length && placed.length < 12; i += 1) {
+    const p = ordered[i];
     const age = (now - p.at) / 1000;
     if (age < 0 || age >= p.life) continue;
     const t = age / p.life;
@@ -1020,22 +1026,22 @@ function drawDamagePopups(ctx, popups, now, reduced, lang) {
     const fade = t > 0.64 ? clamp(1 - (t - 0.64) / 0.36, 0, 1) : 1;
 
     const proj = projectPoint(p.wx, clamp(p.wy, CAMERA_3D.worldMinY, ARENA.fenceY), 18);
-    const rise = (p.pointBlank ? 28 : p.farFalloff ? 16 : 22) * easeOut;
-    const sx = proj.sx + p.jitterX * (1 + t * 0.45);
+    const rise = (p.pointBlank ? 30 : p.farFalloff ? 17 : 23) * (reduced ? 1 : .4 + .6 * easeOut);
+    const sx = proj.sx + (reduced ? 0 : p.jitterX * .62);
     const sy = proj.sy - rise;
 
     // Punchy pop-in curve + growing cumulative scale when non-crit rapid hits aggregate!
-    const aggGrow = p.hitCount > 1 ? Math.min(0.28, (p.hitCount - 1) * 0.055) : 0;
+    const aggGrow = p.hitCount > 1 ? Math.min(0.12, (p.hitCount - 1) * 0.026) : 0;
     const kickBoost = (!reduced && p.popKickAt != null) ? cueStrength(p.popKickAt, now, 110) * 0.16 : 0;
     let scale = 1.0 + aggGrow + kickBoost;
     if (!reduced) {
       if (t < 0.14) {
         const k = t / 0.14;
-        const peak = (p.pointBlank ? 1.50 : p.crit ? 1.38 : p.farFalloff ? 1.06 : 1.18) + aggGrow;
+        const peak = (p.pointBlank ? 1.30 : p.crit ? 1.21 : p.farFalloff ? 1.06 : 1.13) + aggGrow;
         scale = 0.65 + (peak - 0.65) * k;
       } else if (t < 0.30) {
         const k = (t - 0.14) / 0.16;
-        const peak = (p.pointBlank ? 1.50 : p.crit ? 1.38 : p.farFalloff ? 1.06 : 1.18) + aggGrow;
+        const peak = (p.pointBlank ? 1.30 : p.crit ? 1.21 : p.farFalloff ? 1.06 : 1.13) + aggGrow;
         scale = peak + (1.0 + aggGrow - peak) * k;
       }
     }
@@ -1054,10 +1060,15 @@ function drawDamagePopups(ctx, popups, now, reduced, lang) {
       ? (isZh ? (p.textZh || p.textEn) : (p.textEn || p.textZh))
       : `${formatCompactNumber(p.amount, lang)}${p.crit || p.pointBlank ? '!' : ''}`;
 
+    const height = basePx * scale;
+    let width = 0;
+    for (const c of text) width += (c.charCodeAt(0) > 255 ? 1 : c === '.' ? .36 : .7) * height;
+    const slot = placeNumber(placed, sx, sy, width, height, combo);
+    if (!slot) continue;
     ctx.save();
-    ctx.translate(sx, sy);
+    ctx.translate(slot.sx, slot.sy);
     ctx.scale(scale, scale);
-    ctx.globalAlpha = fade * (p.farFalloff ? 0.80 : 1.0);
+    ctx.globalAlpha = fade * (p.farFalloff ? 0.88 : 1.0);
 
     // 4-point crit spark flare behind point-blank & crit blasts!
     if ((p.pointBlank || p.crit) && t < 0.36 && !reduced) {
@@ -1133,6 +1144,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   let postprocess = createPostProcessor(gl, Math.max(2, canvas.width || 360), Math.max(2, canvas.height || 640), glBundle.useHalfFloat);
   const menuCamera = createMenuCameraController('battle');
   let environment = null;
+  const sampleActors = createActorSampler();
   let activeToneMapMode = 'agx';
   let activeAgxPunch = 1.0;
 
@@ -1180,7 +1192,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     }
     if (overlayCanvas && !overlayCtx && typeof overlayCanvas.getContext === 'function') {
       try {
-        overlayCtx = overlayCanvas.getContext('2d');
+        overlayCtx = overlayCanvas.getContext('2d', { willReadFrequently: initQuality.isSoftware });
       } catch {
         overlayCtx = null;
       }
@@ -1198,6 +1210,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   const shots = [];
   const blastFlashes = [];
   const popups = [];
+  const recentFeedback = [];
   const recentKills = [];
   const xpOrbs = [];
   const enemyRecoilMap = new Map();
@@ -1286,6 +1299,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     shots.length = 0;
     blastFlashes.length = 0;
     popups.length = 0;
+    recentFeedback.length = 0;
     recentKills.length = 0;
     xpOrbs.length = 0;
     enemyRecoilMap.clear();
@@ -1545,9 +1559,10 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     }
 
     ensureOverlayCanvas();
-    if (overlayCanvas && (overlayCanvas.width !== info.width || overlayCanvas.height !== info.height)) {
-      overlayCanvas.width = info.width;
-      overlayCanvas.height = info.height;
+    const hud = overlaySize(info);
+    if (overlayCanvas && (overlayCanvas.width !== hud.width || overlayCanvas.height !== hud.height)) {
+      overlayCanvas.width = hud.width;
+      overlayCanvas.height = hud.height;
     }
 
     updateViewMetrics(info.cssWidth, info.cssHeight, info.width, info.height, info.dpr);
@@ -1617,25 +1632,26 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
           if (fb?.haptic) safeHaptic(fb.haptic, at, reduced, 110);
         }
 
-        // Smart 160ms Damage Number Aggregation for rapid non-crit hits; Crits & Point-Blank pop independently!
+        // Aggregate rapid hits only within the same target and feedback class.
         const dmg = finite(ev.amount) ?? finite(ev.damage) ?? 0;
         if (type === 'hit' && dmg >= 1 && finite(ev.x) != null && finite(ev.y) != null) {
           let aggregated = false;
-          if (!isCrit && !isPB && targetId) {
+          if (targetId) {
             for (let pIdx = popups.length - 1; pIdx >= 0; pIdx -= 1) {
               const existing = popups[pIdx];
               if (
                 existing
                 && !existing.isTag
-                && !existing.crit
-                && !existing.pointBlank
+                && existing.crit === isCrit
+                && existing.pointBlank === isPB
+                && existing.farFalloff === (ev.farFalloff === true)
                 && existing.targetId === targetId
                 && (at - existing.lastHitAt) <= DMG_AGG_WINDOW_MS
               ) {
                 existing.amount += dmg;
                 existing.hitCount = (existing.hitCount || 1) + 1;
                 existing.lastHitAt = at;
-                existing.at = at;
+                existing.at = Math.max(existing.at, at - 220);
                 existing.popKickAt = at;
                 existing.wx = ev.x;
                 existing.wy = ev.y;
@@ -1718,7 +1734,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
         triggerTerminalCinematic(type, at, reduced);
       } else if (type === 'popup') {
         const st = POPUP_STYLES[ev.tag];
-        if (st) {
+        const pin = projectPoint(finite(ev.x) ?? HERO_POS.x, finite(ev.y) ?? 260, 18);
+        if (st && admitFeedback(recentFeedback,ev.tag,pin.sx,pin.sy,at*.001)) {
           pushPopup(at, {
             wx: finite(ev.x) ?? HERO_POS.x,
             wy: finite(ev.y) ?? 260,
@@ -1963,7 +1980,9 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     if (!state || ui?.isMenuBackdrop) return;
 
     // Map logical 360x640 directly onto the exact 3D arenaViewport!
-    ctx.setTransform(view.destW / ARENA.width, 0, 0, view.destH / ARENA.height, view.offsetX, view.offsetY);
+    const rx = overlayCanvas.width / view.width;
+    const ry = overlayCanvas.height / view.height;
+    ctx.setTransform(rx * view.destW / ARENA.width, 0, 0, ry * view.destH / ARENA.height, rx * view.offsetX, ry * view.offsetY);
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, ARENA.width, ARENA.height);
@@ -1990,6 +2009,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     const massiveHorde = enemies.length > 55;
     const crowdedHorde = enemies.length > 24;
     let nonPriorityBars = 0;
+    const placed = [];
 
     // Sort nearest first for massive-horde HP bar budget prioritization
     const living = [];
@@ -2015,15 +2035,16 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       const undamaged = maxHp != null && Number.isFinite(enemy.hp) && enemy.hp >= maxHp;
       const hasWard = Number.isFinite(enemy.wardShield) && enemy.wardShield > 0;
       const fresh = enemyFlashOf(enemy, now, reduced ? 80 : FLASH_MS) > 0.35;
-      const priority = isBoss || isElite || hasWard || fresh || targeted[enemy.id] === true;
+      const priority = isBoss || isElite || hasWard || enemy.frontierPriority;
+      const marked = fresh || targeted[enemy.id] === true;
 
-      const showBar = (!undamaged || isBoss || isElite || hasWard)
-        && (!massiveHorde || priority || nonPriorityBars < 28);
+      const showBar = (!undamaged || isBoss || isElite || hasWard || enemy.frontierPriority)
+        && (priority || !crowdedHorde || nonPriorityBars < (massiveHorde ? 6 : 10) || (marked && nonPriorityBars < 14));
       if (showBar && !priority) nonPriorityBars += 1;
 
       const sc = proj.scale;
       const uiScale = clamp(sc, 0.62, 1.15);
-      const spriteTop = proj.sy - sz.height * sc;
+      const spriteTop = proj.sy - sz.height * sc * (isBoss ? 1.25 : isElite ? 1.25 : 1.04);
       const rawW = isBoss
         ? Math.min(78, Math.max(54, sz.width * 1.15))
         : isElite
@@ -2034,6 +2055,9 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       const barY = spriteTop - (isElite ? 10 * sc : 2 * sc) - 4 * uiScale - barH;
       const barX = proj.sx - barW * 0.5;
 
+      if (isBoss || enemy.frontierPriority) {
+        reserveThreat(placed,proj.sx,barY-6,proj.sy+3,barW,isBoss);
+      }
       if (showBar) {
         const low = maxHp != null && Number.isFinite(enemy.hp) && enemy.hp / maxHp <= 0.28;
         const emphasize = fresh || (!reduced && low && Math.floor(visualTime * 6) % 2 === 0);
@@ -2042,12 +2066,17 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
           drawTargetBrackets(ctx, barX, barY, barW, isBoss, uiScale, visualTime, reduced);
         }
       }
+      if (enemy.frontier || enemy.frontierPriority) {
+        drawLeaderGauge(ctx, enemy, proj.sx, barY + barH + 1, barW, state.time, reduced);
+      }
       const maxIcons = crowdedHorde && !isBoss && !isElite ? 2 : 4;
-      drawStatusChips(ctx, enemy, proj.sx, barY - 12 * uiScale, uiScale, maxIcons);
+      if (!crowdedHorde || priority || (showBar && marked)) {
+        drawStatusChips(ctx, enemy, proj.sx, barY - 12 * uiScale, uiScale, maxIcons);
+      }
     }
 
-    // Floating Damage Numbers (160ms non-crit aggregation + independent gold-crimson Crits/Point-Blank!)
-    drawDamagePopups(ctx, popups, now, reduced, lang);
+    const combo = state.combo?.count >= 5;
+    drawDamagePopups(ctx, popups, now, reduced, lang, combo, placed);
     if (Array.isArray(state.popups) && state.popups.length) {
       const extra = [];
       for (let i = 0; i < state.popups.length; i += 1) {
@@ -2070,7 +2099,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
           scaleMul: 1,
         });
       }
-      drawDamagePopups(ctx, extra, now, reduced, lang);
+      drawDamagePopups(ctx, extra, now, reduced, lang, combo, placed);
     }
 
     // Compact `+15% 暴击` / `CRIT +15%` reticle pill tag while dragging!
@@ -2104,6 +2133,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     const frameStart = nowMs();
     const ui = opts && typeof opts === 'object' ? opts : {};
     const reduced = Boolean(ui.settings?.reducedMotion || ui.reducedMotion);
+    state = sampleActors(state, reduced);
     lastReducedMotion = reduced;
     const lang = ui.lang || ui.language || ui.settings?.language
       || state?.profileSnapshot?.language || state?.profileSnapshot?.settings?.language || 'en';
@@ -2188,7 +2218,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
       const curWave = Number.isFinite(state.wave?.current) ? Math.floor(state.wave.current) : 0;
       if ((state.phase === 'playing' || state.phase == null) && curWave >= 1) {
-        if (lastWaveNum >= 1 && curWave > lastWaveNum) {
+        if (lastWaveNum >= 1 && curWave > lastWaveNum && !state.preview && !state.wave?.bossSpawned) {
           const prev = lastWaveNum;
           const wfb = getFeedback('wave_clear', reduced);
           if (wfb?.shake && !reduced) kickCamera(0, -wfb.shake * 10);
@@ -2641,6 +2671,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
   function getStats() {
     return {
+      isSoftware: Boolean(glBundle.caps?.isSoftwareRenderer),
       backend: 'webgl2',
       fps: frameInterval ? Math.round(1000 / frameInterval) : 0,
       frameIntervalMs: Number(frameInterval.toFixed(2)),
@@ -2649,6 +2680,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       lights: statLights,
       particles: statParticles,
       actors: statActors,
+      skeletons: actors3d?.getRigStats?.() || null,
       hardwareActors: actors3d ? actors3d.getHardwareCounts() : null,
       qualityTier: statQuality?.tier || 'high',
       maxLights: statQuality?.maxLights || 32,
@@ -2656,6 +2688,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       particleScale: statQuality?.particleScale || 1.0,
       texSize: statQuality?.texSize || 1024,
       dpr: Number(statDpr.toFixed(2)),
+      hudDpr: overlayCanvas ? Number((overlayCanvas.width / view.cssW).toFixed(2)) : 0,
       hdr: Boolean(postprocess?.isHalfFloat),
       toneMapMode: activeToneMapMode,
       menuCameraMode: menuCamera.getMenuCameraMode(),

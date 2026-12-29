@@ -90,7 +90,7 @@ function seedFromString(str) {
 }
 
 // =========================================================================
-// 20 CHAPTER BIOME ARCHITECTURAL & ENVIRONMENTAL PROFILES
+// CHAPTER BIOME ARCHITECTURAL & ENVIRONMENTAL PROFILES
 // =========================================================================
 const BIOME_PROFILES = Object.freeze({
   wasteland: {
@@ -232,6 +232,42 @@ const BIOME_PROFILES = Object.freeze({
     billboards: ['SANCTM', 'FINALE'], moon: 'aurora',
     curbColor: '#6d5642', curbHi: '#efcc7c', stripeColor: '#ffd65c',
     accent: '#ffcf54',
+  },
+  convoy: {
+    skyline: 'refinery', flank: 'harbor_dock', roadStyle: 'highway',
+    puddleDensity: .75, palms: false, avTraffic: true, streetLamps: true,
+    billboards: ['GATE 21', 'CUSTOMS', 'HALT'], moon: 'haze',
+    curbColor: '#536174', curbHi: '#aec4d8', stripeColor: '#ffbf34', accent: '#ffc960',
+  },
+  tide: {
+    skyline: 'harbor_cranes', flank: 'harbor_dock', roadStyle: 'dockyard',
+    puddleDensity: 1.58, palms: false, avTraffic: true, streetLamps: true,
+    billboards: ['TIDE', 'PIER-22', 'BUOY'], moon: 'crescent',
+    curbColor: '#30586a', curbHi: '#83cde3', stripeColor: '#7affec', accent: '#67f4d5',
+  },
+  relay: {
+    skyline: 'cloud_towers', flank: 'rift_ruins', roadStyle: 'conduit',
+    puddleDensity: 1.1, palms: false, avTraffic: true, streetLamps: true,
+    billboards: ['GRID', 'RELAY 23'], moon: 'aurora',
+    curbColor: '#4c4477', curbHi: '#b08ee4', stripeColor: '#74c6ff', accent: '#d78fff',
+  },
+  siege: {
+    skyline: 'mesa_comms', flank: 'skybridge', roadStyle: 'aero_deck',
+    puddleDensity: .79, palms: false, avTraffic: true, streetLamps: true,
+    billboards: ['BATTERY', 'CLIFF', 'B-24'], moon: 'haze',
+    curbColor: '#475449', curbHi: '#a7c291', stripeColor: '#ffae62', accent: '#ffa36b',
+  },
+  molten: {
+    skyline: 'refinery', flank: 'magma_chasm', roadStyle: 'lava_cracks',
+    puddleDensity: .42, palms: false, avTraffic: false, streetLamps: false,
+    billboards: ['SALT', 'F-25'], moon: 'blood',
+    curbColor: '#68362a', curbHi: '#ff8e51', stripeColor: '#ffd457', accent: '#ffd057',
+  },
+  eclipse: {
+    skyline: 'void_obelisks', flank: 'temple_pillars', roadStyle: 'runic',
+    puddleDensity: 1.18, palms: false, avTraffic: false, streetLamps: true,
+    billboards: ['LUNA', 'CORE 26'], moon: 'aurora',
+    curbColor: '#524676', curbHi: '#cbcaef', stripeColor: '#a992ff', accent: '#dce5ff',
   },
 });
 
@@ -426,7 +462,7 @@ function createOffscreenSurface(width, height) {
   try {
     if (typeof OffscreenCanvas !== 'undefined') {
       const c = new OffscreenCanvas(width, height);
-      const octx = c.getContext('2d');
+      const octx = c.getContext('2d', { willReadFrequently: true });
       if (isRichCtx(octx)) return { canvas: c, ctx: octx };
     }
   } catch { /* fallback below */ }
@@ -435,7 +471,7 @@ function createOffscreenSurface(width, height) {
       const c = document.createElement('canvas');
       c.width = width;
       c.height = height;
-      const octx = c.getContext && c.getContext('2d');
+      const octx = c.getContext && c.getContext('2d', { willReadFrequently: true });
       if (isRichCtx(octx)) return { canvas: c, ctx: octx };
     }
   } catch { /* no offscreen canvas available in headless Node */ }

@@ -24,6 +24,7 @@
  */
 
 import { lerpColor, rgba } from './camera3d.js';
+import { footCycle, strideLength, TURN } from './actor-motion.js';
 import { drawGlowSprite, drawWetStreak } from './textures.js';
 
 export const AIR_ALTITUDE = 24;
@@ -253,7 +254,7 @@ function createOffscreenSurface(w, h) {
   if (!canvas) return null;
   let octx = null;
   try {
-    octx = canvas.getContext('2d');
+    octx = canvas.getContext('2d', { willReadFrequently: true });
   } catch {
     return null;
   }
@@ -834,10 +835,13 @@ function drawHumanoidV2(ctx, cfg, L) {
   const rim = rimColor || L.rimColor;
   const strideSin = Math.sin(stride);
   const strideCos = Math.cos(stride);
-  const footL = strideSin * 3.8;
-  const footR = -strideSin * 3.8;
-  const lunge = attacking ? Math.abs(Math.sin(stride * 2.2)) : 0;
-  const slashSwing = attacking ? Math.sin(stride * 2.2) * 4.2 : 0;
+  const pose = L.pose;
+  const left = pose && footCycle(pose.cycle, 0, L.stepSpan, 3.05);
+  const right = pose && footCycle(pose.cycle, .5, L.stepSpan, 3.05);
+  const footL = pose ? left.forward * pose.gait : strideSin * 3.8;
+  const footR = pose ? right.forward * pose.gait : -strideSin * 3.8;
+  const lunge = pose ? pose.attack : attacking ? Math.abs(Math.sin(stride * 2.2)) : 0;
+  const slashSwing = pose ? pose.attack * 4.2 : attacking ? Math.sin(stride * 2.2) * 4.2 : 0;
 
   if (!skipShadow) {
     drawGroundBase(ctx, shoulderW * 0.68, 4.0, L, {
@@ -863,11 +867,12 @@ function drawHumanoidV2(ctx, cfg, L) {
     const hipX = side * (waistW * 0.36);
     const hipY = -legH - 0.8;
     // Pronounced zombie shambling knee bend!
-    const kneeLift = Math.max(0, -fy * 0.25);
+    const lift = pose ? (side < 0 ? left : right).lift * pose.motion : 0;
+    const kneeLift = Math.max(0, -fy * 0.25) + lift * .62;
     const kneeX = hipX + side * 1.15 + lean * 0.20 + (isBack ? -side * 0.3 : side * 0.4);
     const kneeY = -legH * 0.54 + fy * 0.18 - kneeLift;
     const ankleX = hipX + side * 1.25 + lean * 0.26;
-    const ankleY = -2.2 + fy * 0.46;
+    const ankleY = -2.2 + fy * 0.46 - lift;
 
     // Guarantee legible 3D volume contrast even on dark urban tactical pants
     const litPantsHi = lerpColor(pantsHi, '#5e6f88', 0.22);
@@ -921,7 +926,7 @@ function drawHumanoidV2(ctx, cfg, L) {
 
   // 2. Forward-Leaning Predatory Torso, Hunched Traps, Asymmetrical Claw Arms & Gaunt Skull
   ctx.save();
-  ctx.translate(lean, bob + lunge * 1.8);
+  ctx.translate(lean, bob + lunge * 1.8 - (L.recoil || 0) * 2);
 
   const ty = -legH - torsoH + 0.6;
   const topW = shoulderW * 0.50;
@@ -1108,7 +1113,7 @@ function drawWalker(ctx, t, attacking, _enemy, L) {
 // 2. Swift Hyena (Gaunt Cyber-Feral Razor Hound — muscular predator spine, digitigrade legs, elongated snarling muzzle!)
 function drawHyena(ctx, t, attacking, _enemy, L) {
   const gallop = t * 12.6;
-  const bounce = Math.abs(Math.sin(gallop)) * -2.6;
+  const bounce = Math.abs(Math.sin(gallop)) * -2.6 * (L.pose?.motion ?? 1);
   const rim = lerpColor(L.rimColor, '#ff9836', 0.52);
 
   drawGroundBase(ctx, 11.4, 3.8, L, {
@@ -1126,7 +1131,9 @@ function drawHyena(ctx, t, attacking, _enemy, L) {
     [4.6, -9.2, 6.2, -4.6, 4.8, -0.8, 4.6, false],
   ];
   for (const [hx, hy0, kx, ky, fx, fy0, ph, back] of legs) {
-    const sw = Math.sin(gallop + ph) * 3.2;
+    const paw = L.pose && footCycle(L.pose.cycle, (hx > 0 === back ? 0 : .5) + (back ? 0 : .07), L.stepSpan * .78, 2.6, .39);
+    const sw = paw ? paw.forward * L.pose.gait - (bounce + paw.lift * L.pose.motion) / .45
+      : Math.sin(gallop + ph) * 3.2;
     const lHi = back ? '#523b2e' : '#a87b54';
     const lDk = back ? '#1b110d' : '#2e1b13';
     shadeLimb(ctx, hx, hy0, kx, ky + sw * 0.28, 1.7, 1.2, lHi, lDk, L, back ? null : rim);
@@ -1467,20 +1474,6 @@ function drawCrow(ctx, t, attacking, _enemy, L) {
 
   ctx.save();
   ctx.translate(0, -10);
-
-  // Subtle translucent motion-blur wingbeat ghost trail
-  if (!L.reduced) {
-    const prevLift = Math.sin(t * 16.0 - 0.55) * 9.4;
-    ctx.fillStyle = rgba(emissive(rim, L), 0.16 * (1 - L.fog * 0.35));
-    for (const s of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(s * 3.0, -2.0);
-      ctx.quadraticCurveTo(s * 12.5, -8.5 + prevLift * 0.6, s * 20.5, -2.5 + prevLift);
-      ctx.lineTo(s * 14.0, 2.5 + prevLift * 0.5);
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
 
   // Swept multi-segmented serrated carbon-fiber/organic predator wings!
   for (const s of [-1, 1]) {
@@ -4665,7 +4658,7 @@ const SPRITE_SPECS = Object.freeze({
   basketball:  { padX: 26, padTop: 52, padBot: 10, freq: 5.4 },
   tennis:      { padX: 32, padTop: 50, padBot: 10, freq: 6.2 },
   antenna:     { padX: 24, padTop: 60, padBot: 10, freq: 4.8 },
-  shield:      { padX: 24, padTop: 44, padBot: 10, freq: 3.9 },
+  shield:      { padX: 24, padTop: 44, padBot: 10, freq: 4.2 },
   armored:     { padX: 26, padTop: 46, padBot: 10, freq: 4.4 },
   bandage:     { padX: 26, padTop: 52, padBot: 22, freq: 4.6 },
   flame:       { padX: 26, padTop: 56, padBot: 10, freq: 5.6 },
@@ -4680,6 +4673,12 @@ const SPRITE_SPECS = Object.freeze({
   shade:       { padX: 24, padTop: 46, padBot: 12, freq: 4.8 },
 });
 
+const BOSS_FREQUENCIES = Object.freeze({
+  boss_corpse_ball: 2.5, boss_glutton: 2.9, boss_abyssal: 3.4, boss_troll: 3.4,
+  boss_harvester: 16, boss_elem_breaker: 4.2, boss_flame_overlord: 3.8,
+  boss_storm_vanguard: 5.2, boss_warden: 2.6, boss_chaos_maker: 3.4, boss_wasp_queen: 28,
+});
+const DISTANT_POSES = 12;
 const ENEMY_SPRITE_CACHE = new Map();
 const MAX_SPRITE_CACHE = 360;
 const FOG_BUCKET_VALS = [0.0, 0.36, 0.70];
@@ -4741,7 +4740,7 @@ function getCachedEnemySprite(kind, phase, attacking, variant, L, fogBucket, res
   let freq = spec.freq;
   if (canon === 'berserker' && variant === 'rage') freq = 11.8;
   else if (canon === 'burrower' && variant === 'burrow') freq = 3.8 * Math.PI * 2;
-  const sampleT = (phase / 4) * ((Math.PI * 2) / freq);
+  const sampleT = (phase / DISTANT_POSES) * ((Math.PI * 2) / freq);
 
   const fogVal = FOG_BUCKET_VALS[fogBucket] ?? 0;
   const bakeRig = {
@@ -5721,15 +5720,22 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
   const isElite = Boolean(enemy.isElite && !isBoss);
   const isCrowded = trackFrameCrowd(time, opts);
 
-  const seed = seedFrom(enemy);
+  const pose = enemy.pose;
+  const seed = pose?.seed ?? seedFrom(enemy);
   const frozen = getEnemyStatusValue(enemy, 'freeze') > 0;
-  const t = (frozen ? 0 : time) + seed;
+  const sz = enemySize(enemy);
+  const freq = canonKind === 'berserker' && (enemy.enraged || enemy.invulnTimer > 0) ? 11.8
+    : canonKind === 'burrower' && enemy.burrowed ? 3.8 * TURN
+    : canonKind === 'boss_corpse_ball' && enemy.enraged ? 4.4
+    : (BOSS_FREQUENCIES[canonKind] || getSpriteSpec(canonKind, sz).freq);
+  // Use the same distance clock and full identifier seed as the 3D rig.
+  // Keeping the unwrapped phase avoids a discontinuity on secondary joints.
+  const t = pose ? pose.cycles * TURN / freq : (frozen ? 0 : time) + seed;
   const attacking = enemy.attacking === true;
   const air = isAirEnemy(enemy);
   const altApplied = Boolean(opts.altitudeApplied || opts.skipAltitude);
   const altitude = altApplied ? 0 : enemyAltitude(enemy);
-  const hoverBob = air && !opts.reducedMotion && !frozen ? Math.sin(t * 4.5) * 3.0 : 0;
-  const sz = enemySize(enemy);
+  const hoverBob = air && !opts.reducedMotion && (pose || !frozen) ? Math.sin(t * 4.5) * 1.8 : 0;
 
   // Distance & crowd-aware wet-asphalt reflection LOD:
   // Bosses always keep crisp live wet reflections; foreground elites keep crisp streaks; far (<0.68) or crowded regulars drop streaks.
@@ -5746,10 +5752,10 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
 
   // Visceral impact recoil squash & knock-back kick when struck (`fl > 0`)
   const reduced = Boolean(opts.reducedMotion);
-  const sx = sc * (1 + 0.14 * fl);
-  const sy = sc * (1 - 0.10 * fl);
-  const recoilY = (!reduced && fl > 0.01) ? (3.0 * fl * sc) : 0;
-  const recoilX = (!reduced && fl > 0.01) ? (Math.sin(seed * 7.3) * 1.4 * fl * sc) : 0;
+  const sx = pose || reduced ? sc : sc * (1 + 0.14 * fl);
+  const sy = pose || reduced ? sc : sc * (1 - 0.10 * fl);
+  const recoilY = (!pose && !reduced && fl > 0.01) ? (3.0 * fl * sc) : 0;
+  const recoilX = (!pose && !reduced && fl > 0.01) ? (Math.sin(seed * 7.3) * 1.4 * fl * sc) : 0;
 
   const L = createLightRig({
     ...opts,
@@ -5757,12 +5763,20 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
     groundOffsetY: sy > 0 ? recoilY / sy : 0,
   }, time);
 
+  if (pose) {
+    L.pose = pose;
+    L.stepSpan = Math.min(23, strideLength(canonKind) * (opts.stepScale || 1) * pose.travelY / .92);
+    L.recoil = reduced ? 0 : Math.max(fl, opts.recoil || 0);
+  }
+
   if (air && opts.skipShadow !== true) {
     drawAirShadow(ctx, enemy, x, y, opts);
   }
 
-  // 2-tier sprite cache for regular zombies & elites (elites & foreground at crisp 2.5× Retina); keep Bosses 100% live!
-  const useSpriteCache = !isBoss && canBlitCache(ctx);
+  // Live joints on foreground actors, elites, bosses and attacking units.
+  // Distant crowds share a bounded set of twelve gait poses per material.
+  const distant = !pose || (!isElite && !attacking && (sc < .51 || (isCrowded && sc < .83)));
+  const useSpriteCache = !isBoss && distant && canBlitCache(ctx);
 
   let cachedEntry = null;
   if (useSpriteCache) {
@@ -5775,7 +5789,7 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
     else if (canonKind === 'burrower' && variant === 'burrow') freq = 3.8 * Math.PI * 2;
     const rawCycles = (t * freq) / (Math.PI * 2);
     const frac = ((rawCycles % 1) + 1) % 1;
-    const phase = Math.floor(frac * 4) & 3;
+    const phase = Math.round(frac * DISTANT_POSES) % DISTANT_POSES;
     const fogBucket = L.fog < 0.22 ? 0 : (L.fog < 0.56 ? 1 : 2);
     // Tier 2 (foreground near-wall / elites): 2.5× crisp Retina; Tier 1 (mid / far): 2.0× / 1.5×
     const tierRes = (fogBucket === 0 || isElite) ? 2.5 : (fogBucket === 1 ? 2.0 : 1.5);

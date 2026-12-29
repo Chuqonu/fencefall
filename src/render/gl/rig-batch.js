@@ -1,0 +1,292 @@
+// Opaque articulated meshes. An instance describes one tapered, bevelled
+// piece between two joints in world space. Shared indexed profiles keep the
+// driver workload to one draw per detail level even in mixed hordes.
+import { createShaderProgram } from './context.js';
+import { buildRig } from '../rigs.js';
+import { createRigSurfaces } from './rig-surfaces.js';
+import { clamp } from '../../shared.js';
+
+const STRIDE = 20;
+const CAPACITY = [5200, 4800, 2304];
+
+const RIG_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 aProfile; // radial XY, length parameter, cap normal
+layout(location=1) in vec4 aBase;    // xyz, radius at the lower joint
+layout(location=2) in vec4 aTip;     // xyz, radius at the upper joint
+layout(location=3) in vec4 aShape;   // depth ratio, bevel, metal, luminance
+layout(location=4) in vec4 aTint;    // sRGB albedo and aerial haze
+layout(location=5) in vec4 aCombat;  // impact, frost, burn, arrival alpha
+uniform mat4 vp;
+
+out vec3 pos;
+out vec3 normal;
+out vec2 materialUV;
+flat out vec4 pigment;
+flat out vec4 combat;
+flat out vec2 finish;
+
+void main() {
+  vec3 axis = aTip.xyz - aBase.xyz;
+  float lengthAxis = max(.001,length(axis));
+  vec3 axisY = axis / lengthAxis;
+  vec3 axisX = abs(axisY.z) > .985
+    ? normalize(vec3(axisY.z,0.,-axisY.x))
+    : normalize(vec3(axisY.y,-axisY.x,0.));
+  vec3 axisZ = cross(axisX,axisY);
+  float t = aProfile.z;
+  float cap = aProfile.w;
+  float tile = floor(aShape.y * .5);
+  float plate = aShape.y - tile * 2.;
+  float slope = (aBase.w-aTip.w) / lengthAxis;
+  vec2 ring = aProfile.xy;
+  vec2 squared = ring / max(.01,max(abs(ring.x),abs(ring.y)));
+  float h = t*2.-1.;
+  float radius = mix(aBase.w,aTip.w,t);
+  float edge = h*h;
+  float profile = mix(sqrt(max(.025,1.-.97*edge)), 1.-.155*edge*edge, plate);
+  vec2 off = mix(ring,squared,plate) * profile * radius;
+  vec3 p = mix(aBase.xyz,aTip.xyz,t);
+  p += axisX * off.x + axisZ * (off.y*aShape.x);
+  vec2 n = mix(ring, squared*squared*squared, plate);
+  float arc = mix(h*radius*2./(lengthAxis*profile), h*edge*.60,plate);
+  vec3 N = axisX*n.x + axisZ*(n.y / aShape.x) + axisY*(slope+arc);
+  if (abs(cap)>.5) N = axisY*cap;
+  normal = normalize(N);
+  materialUV = (vec2(mod(tile,4.),floor(tile*.25)) + .5 + vec2(ring.x,-h)*.44) * vec2(.25,.5);
+  pos = p;
+  pigment = vec4(aTint.rgb*aTint.rgb,aTint.w);
+  finish = aShape.zw;
+  combat = aCombat;
+  gl_Position = vp * vec4(p,1.);
+}`;
+
+const RIG_FS = `#version 300 es
+precision highp float;
+in vec3 pos;
+in vec3 normal;
+in vec2 materialUV;
+uniform sampler2D atlas;
+flat in vec4 pigment;
+flat in vec4 combat;
+flat in vec2 finish;
+
+uniform vec3 eye;
+uniform vec3 rim;
+uniform vec3 key;
+uniform vec3 fog;
+uniform int count;
+uniform vec4 posRad[4];
+uniform vec4 colInt[4];
+out vec4 outputColor;
+
+void main() {
+  vec3 N = normalize(normal);
+  vec3 V = normalize(eye-pos);
+  // Narrow seams at plate folds. Matte flesh has a wide highlight, wet
+  // cast metal catches a small hard key and a cool rim.
+  vec3 mask = texture(atlas,materialUV).rgb;
+  vec3 paint = pigment.rgb * (mask.r*1.45) + vec3(.085,.132,.176)*mask.g;
+  float metal = finish.x;
+  float emissive = finish.y;
+  float nDotV = clamp(dot(N,V),0.,1.);
+  float edge = 1.-nDotV;
+  float fresnel = edge*edge;
+  vec3 sun = vec3(-.77,.58,.26);
+  float diffuse = clamp(dot(N,sun)*.76+.25,0.,1.);
+  vec3 h = normalize(sun+V);
+  float spec = max(0.,dot(N,h));
+  float p4 = spec*spec*spec*spec;
+  float p16 = p4*p4*p4*p4;
+  float wet = p16 * mix(.13,p16*.93+.08,metal);
+  vec3 light = vec3(.087,.114,.182)+vec3(.054,.081,.112)*N.y+key*(1.31*diffuse);
+  vec3 lit = paint * light + wet*(key*.75+.25);
+  float bevel = max(0.,N.x*.72+N.y*.57-N.z*.45);
+  lit += rim * (fresnel*fresnel*.29+bevel*bevel*bevel*.19) * (.28+.72*metal);
+  lit *= (.55+.45*nDotV);
+  lit += vec3(.11,.73,.97)*mask.b;
+  // Near a flash, light the facing side and leave readable shadows behind.
+  for (int i=0;i<4;i++) {
+    if (i>=count) break;
+    vec3 delta = posRad[i].xyz-pos;
+    float d2 = max(dot(delta,delta),1.);
+    float falloff = max(0.,1.-d2/(posRad[i].w*posRad[i].w));
+    float facing = max(0.,dot(N,delta)*inversesqrt(d2)+.10);
+    lit += (paint*.34+metal*.035)*colInt[i].rgb*(colInt[i].a*falloff*falloff*facing);
+  }
+  // Optical inserts remain saturated through fog. Ice and hot edges occupy
+  // different parts of the silhouette, so both can be read on the same actor.
+  lit = mix(lit,fog,pigment.a*.38);
+  lit += pigment.rgb*emissive*1.62;
+  if (combat.y>0.) lit = mix(lit,lit*vec3(.42,.78,.98)+vec3(.12,.61,1.)*(.21+fresnel*.85),combat.y);
+  if (combat.z>0.) lit += vec3(1.,.22,.024)*combat.z*(.12+.95*edge)*max(0.,.54-N.y);
+  if (combat.z<0.) lit += vec3(.30,1.,.06)*(-combat.z)*(.08+fresnel);
+  float hit = combat.x*(.58+.42*fresnel);
+  lit += (vec3(.50,.41,.31)*(.32+edge) + lit*.36 + vec3(.26,.49,.72)*fresnel)*hit;
+  outputColor = vec4(lit,combat.w);
+}`;
+
+export function makeProfile(sides, rings) {
+  const vertices = [];
+  const indices = [];
+  // Clockwise around the upright Y axis, seen from above.
+  for (let j = 0; j < rings; j++) {
+    for (let i = 0; i < sides; i++) {
+      const a = (i+.5)*2*Math.PI/sides;
+      vertices.push(Math.cos(a),Math.sin(a),j/(rings-1),0);
+      if (j === 0) continue;
+      const k = (j-1)*sides+i;
+      const n = (j-1)*sides+(i+1)%sides;
+      indices.push(k,k+sides,n, n,k+sides,n+sides);
+    }
+  }
+  const low = rings*sides, high = low+1;
+  vertices.push(0,0,0,-1, 0,0,1,1);
+  for (let i=0;i<sides;i++) {
+    const j = (i+1)%sides;
+    const last = (rings-1)*sides;
+    indices.push(low,i,j, high,last+j,last+i);
+  }
+  return {vertices:new Float32Array(vertices),indices:new Uint16Array(indices)};
+}
+
+function batch(gl, level) {
+  const profile = level === 0 ? makeProfile(4,3) : level === 1 ? makeProfile(8,5) : makeProfile(12,7);
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const vertex = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,vertex);
+  gl.bufferData(gl.ARRAY_BUFFER,profile.vertices,gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0,4,gl.FLOAT,false,16,0);
+  const element = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,element);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,profile.indices,gl.STATIC_DRAW);
+
+  const data = new Float32Array(STRIDE*CAPACITY[level]);
+  const stream = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,stream);
+  gl.bufferData(gl.ARRAY_BUFFER,data.byteLength,gl.STREAM_DRAW);
+  for(let k=1;k<=5;k++) {
+    gl.enableVertexAttribArray(k);
+    gl.vertexAttribPointer(k,4,gl.FLOAT,false,STRIDE*4,(k-1)*16);
+    gl.vertexAttribDivisor(k,1);
+  }
+  gl.bindVertexArray(null);
+  return {
+    data,
+    count:0,
+    draw() {
+      if (this.count<=0) return 0;
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER,stream);
+      gl.bufferSubData(gl.ARRAY_BUFFER,0,data,0,this.count*STRIDE);
+      gl.drawElementsInstanced(gl.TRIANGLES,profile.indices.length,gl.UNSIGNED_SHORT,0,this.count);
+      gl.bindVertexArray(null);
+      return 1;
+    },
+    dispose() {
+      gl.deleteVertexArray(vao);
+      gl.deleteBuffer(vertex);
+      gl.deleteBuffer(element);
+      gl.deleteBuffer(stream);
+    },
+  };
+}
+
+export function createRigBatch(gl) {
+  const program = createShaderProgram(gl, RIG_VS, RIG_FS, 'actors:articulation');
+  if (!program) return null;
+  const surface = createRigSurfaces(gl);
+  const batches = [batch(gl,0),batch(gl,1),batch(gl,2)];
+  let current = batches[0];
+  let ox=0, oy=0, oz=0, size=1, flash=0, ice=0, heat=0, haze=0, alpha=1;
+  let dropped=0, actors=0;
+  const sink = {
+    segment(x,y,z,r,tx,ty,tz,tr,rgb,depth=1,shape=0,metal=.05,glow=0,material=metal>.42?1:0) {
+      const data = current.data;
+      const i = current.count * STRIDE;
+      if (i >= data.length) { dropped++; return; }
+      if ((x-tx)**2 + (y-ty)**2 + (z-tz)**2 < .0001) return;
+      data[i] = ox+x*size;
+      data[i+1] = oy+y*size;
+      data[i+2] = oz+z*size;
+      data[i+3] = Math.max(.04,r)*size;
+      data[i+4] = ox+tx*size;
+      data[i+5] = oy+ty*size;
+      data[i+6] = oz+tz*size;
+      data[i+7] = Math.max(.04,tr)*size;
+      data[i+8] = Math.max(.06,depth);
+      data[i+9] = shape+2*material;
+      data[i+10] = metal;
+      data[i+11] = glow;
+      data[i+12] = (rgb>>>16)/255;
+      data[i+13] = ((rgb>>>8)&255)/255;
+      data[i+14] = (rgb&255)/255;
+      data[i+15] = haze;
+      data[i+16] = flash;
+      data[i+17] = ice;
+      data[i+18] = heat;
+      data[i+19] = alpha;
+      current.count++;
+    },
+    foot:null,
+  };
+  function begin(foot) {
+    for (const item of batches) item.count=0;
+    sink.foot=foot;
+    dropped=0;
+    actors=0;
+  }
+  function add(e, pos, scale, detail, fog, hit, cryo, burn, poison, recoil, roadSlope) {
+    current=batches[detail];
+    ox=pos[0];oy=pos[1]+.38;oz=pos[2];size=scale;
+    sink.stepX = 1 / size;
+    sink.stepZ = roadSlope / size;
+    flash=hit;ice=cryo;heat=burn || -poison;
+    haze=fog;alpha=e.pose.visible;
+    if (alpha < .01) return;
+    buildRig(e, sink, detail, recoil);
+    actors++;
+  }
+  function flush(cam, lighting, lights) {
+    if (actors === 0) return 0;
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+    program.use();
+    const u = program.uniform;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D,surface);
+    gl.uniform1i(u('atlas'),0);
+    gl.uniformMatrix4fv(u('vp'),false,cam.viewProj);
+    gl.uniform3fv(u('eye'),cam.eye);
+    const color = (id, rgb, weight, base) =>
+      gl.uniform3f(u(id),base+weight*rgb[0]/255,base+weight*rgb[1]/255,base+weight*rgb[2]/255);
+    color('rim',lighting.rimRgb,.97,.08);
+    color('key',lighting.keyLightRgb,.55,.52);
+    color('fog',lighting.fogRgb,.25,0);
+    const count = clamp(lights?.movingCount || 0,0,4);
+    gl.uniform1i(u('count'),count);
+    if (count) {
+      gl.uniform4fv(u('posRad[0]'),lights.posRad,0,count*4);
+      gl.uniform4fv(u('colInt[0]'),lights.colInt,0,count*4);
+    }
+    let draws=0;
+    for(const item of batches)draws+=item.draw();
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+    return draws;
+  }
+  function dispose() {
+    program.dispose();
+    gl.deleteTexture(surface);
+    for(const item of batches) item.dispose();
+  }
+  return {begin,add,flush,dispose,stats:()=>({actors,dropped,parts:batches.map(b=>b.count)})};
+}

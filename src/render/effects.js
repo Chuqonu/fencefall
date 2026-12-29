@@ -17,6 +17,7 @@
  */
 import { ARENA, clamp, formatCompactNumber, slotGeometry } from '../shared.js';
 import { getFeedback } from '../feedback-table.js';
+import { admitFeedback, placeNumber } from './combat-labels.js';
 import { readCssPalette } from '../motion.js';
 import {
   CAMERA_3D,
@@ -497,7 +498,7 @@ function createSpriteCanvas(size) {
   if (!canvas) return null;
   let ctx = null;
   try {
-    ctx = canvas.getContext('2d');
+    ctx = canvas.getContext('2d', { willReadFrequently: true });
   } catch {
     return null;
   }
@@ -4884,6 +4885,8 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
 export function createEffects() {
   const particles = [];
   const floaters = [];
+  const recentFeedback = [];
+  let feedbackTime = 0;
   const rings = [];
   const decals = [];
   const xpMotes = [];
@@ -5353,14 +5356,14 @@ export function createEffects() {
     pushParticle({ kind: 'pips', x, y, z: 10, count: Math.max(1, Math.min(4, count)), color, life, maxLife: life, motionOnly: false });
   }
 
-  // Aggregate rapid non-crit hits per targetId within 160ms; Crits & Point-Blank ALWAYS pop independently!
+  // Merge the same type of damage on the same target within 160 ms.
   function findFloater(x, y, z, channel, crit, color, isPercentHp, execute, targetId, pointBlank) {
-    if (crit || pointBlank) return null;
+    if ((crit || pointBlank) && !targetId) return null;
     const pNew = projectPoint(x, y, z);
     const maxDistSq = 24 * 24;
     for (let i = floaters.length - 1; i >= 0; i--) {
       const floater = floaters[i];
-      if (floater.isPopup || floater.richOnly || floater.crit || floater.pointBlank) continue;
+      if (floater.isPopup || floater.richOnly || floater.crit !== crit || floater.pointBlank !== pointBlank) continue;
       if (floater.channel !== channel) continue;
       if (floater.isPercentHp !== isPercentHp || floater.execute !== execute) continue;
       if (color && floater.color !== color) continue;
@@ -5388,12 +5391,15 @@ export function createEffects() {
     const isExec = Boolean(extra.execute);
     const isPointBlank = Boolean(extra.pointBlank);
     const targetId = extra.targetId || null;
-    if (!extra.isPopup && !extra.richOnly && !crit && !isPointBlank) {
-      const recent = findFloater(anchorX, anchorY, startZ, channel, false, color, isPct, isExec, targetId, false);
+    if (!extra.isPopup && !extra.richOnly) {
+      const recent = findFloater(anchorX, anchorY, startZ, channel, Boolean(crit), color, isPct, isExec, targetId, isPointBlank);
       if (recent) {
         recent.amount = (recent.amount || 0) + rawAmount;
         recent.life = Math.min(recent.maxLife, Math.max(recent.life, recent.maxLife * 0.88));
         recent.aggAge = 0;
+        recent.x = recent.originX = anchorX;
+        recent.y = recent.originY = recent.anchorY = anchorY;
+        recent.z = Math.min(startZ+12, recent.z);
         recent.scale = Math.min(2.75, Math.max(recent.scale, scale) + 0.08);
         recent.mergePop = 0.14;
         recent.hits = (recent.hits || 1) + 1;
@@ -5462,7 +5468,8 @@ export function createEffects() {
     const style = POPUP_STYLES[desc.tag];
     if (!style) return;
     const point = visualPoint(desc) || { x: ARENA.width / 2, y: ARENA.fenceY - 24 };
-    pushFloater(
+    const pin = projectPoint(point.x, point.y, 18);
+    if (admitFeedback(recentFeedback,desc.tag,pin.sx,pin.sy,feedbackTime)) pushFloater(
       point.x,
       point.y - 14,
       0,
@@ -6658,6 +6665,7 @@ export function createEffects() {
   function update(dt) {
     decalsDrawnThisFrame = false;
     if (!Number.isFinite(dt) || dt <= 0) return;
+    feedbackTime += dt;
     if (overdriveTimer > 0) overdriveTimer = Math.max(0, overdriveTimer - dt);
     if (particles.length + floaters.length + rings.length + decals.length + xpMotes.length + xpFlashes.length + telegraphs.length === 0) return;
     if (dt >= 1.25) {
@@ -7777,15 +7785,12 @@ export function createEffects() {
       let sx = clamp(p.sx + arcX, 24, ARENA.width - 24);
       let sy = clamp(p.sy, 22, ARENA.height - 18);
 
-      // Gentle screen-space declutter so distinct-element numbers over a Boss never pile directly atop one another
-      if (placed && !floater.isPopup) {
-        for (let k = placed.length - 1; k >= 0; k--) {
-          const prev = placed[k];
-          if (Math.abs(sx - prev.sx) < 22 && Math.abs(sy - prev.sy) < 12) {
-            sy = Math.max(22, prev.sy - 13);
-          }
-        }
-        placed.push({ sx, sy });
+      if (placed) {
+        const px = floater.crit || floater.isPopup ? 17 : 12;
+        const slot = placeNumber(placed,sx,sy,text.length*px*.72,px,true);
+        if (!slot) return;
+        sx = slot.sx;
+        sy = slot.sy;
       }
 
       const basePop = reduced ? 1 : (age < 0.15 ? 1 + (1 - age / 0.15) * (floater.crit || floater.isPopup ? 0.24 : 0.18) : 1);
@@ -7955,9 +7960,11 @@ export function createEffects() {
           ctx.textBaseline = 'middle';
           ctx.lineJoin = 'round';
           const fontState = { lastFont: '' };
-          const placed = [];
-          for (let i = 0; i < floaters.length; i++) {
-            drawFloater(ctx, floaters[i], reduced, lang, true, fontState, placed);
+          const placed = options?.placed || [];
+          const priority = f => f.isPopup || f.channel === 'fence' ? 2 : f.crit ? 1 : 0;
+          const ordered = floaters.slice().sort((a,b)=>priority(b)-priority(a) || b.life-a.life);
+          for (let i = 0; i < ordered.length && placed.length < 12; i++) {
+            drawFloater(ctx, ordered[i], reduced, lang, true, fontState, placed);
           }
         } else {
           for (let i = 0; i < floaters.length; i++) {
@@ -7974,6 +7981,8 @@ export function createEffects() {
   function clear() {
     particles.length = 0;
     floaters.length = 0;
+    recentFeedback.length = 0;
+    feedbackTime = 0;
     rings.length = 0;
     decals.length = 0;
     xpMotes.length = 0;

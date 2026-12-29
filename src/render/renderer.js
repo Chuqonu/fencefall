@@ -25,6 +25,8 @@
  * Simulation state and gameplay RNG are strictly read-only.
  */
 
+import { createActorSampler, footWorldY } from './actor-motion.js';
+import { drawLeaderGauge, placeNumber, reserveThreat } from './combat-labels.js';
 import * as worldRender from './world.js';
 import {
   drawDefender,
@@ -207,7 +209,10 @@ function context2d(target, opaque) {
       if (ctx) return ctx;
     } catch { /* options bag is optional */ }
   }
-  return target.getContext('2d');
+  // Keep the fallback and its procedural drawing caches on the same CPU
+  // raster path. SwiftShader otherwise serializes thousands of tiny gradient
+  // draws as GPU work even when the game explicitly falls back to Canvas.
+  return target.getContext('2d', { willReadFrequently: true });
 }
 
 function normalizeSlot(value) {
@@ -1693,10 +1698,10 @@ function drawFence(ctx, state, time, flash, reduced, ghostRatio = null, palette 
   //    (zero overlap with Hero's boots at y=596..604, hologram at y=610..613, or lower-right Overdrive!)
   if (typeof ctx.fillText === 'function') {
     const hpText = `${Math.max(0, Math.ceil(fence.hp))} / ${Math.round(fence.maxHp)}`;
-    ctx.font = '800 8px system-ui, -apple-system, sans-serif';
+    ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
     const tw = typeof ctx.measureText === 'function' ? ctx.measureText(hpText).width : hpText.length * 4.7;
     const pillW = Math.max(48, tw + 11);
-    const pillH = 10.2;
+    const pillH = 14.7;
     const cx = ARENA.width * 0.5;
     const cy = y + barH * 0.5;
     const px = cx - pillW * 0.5;
@@ -1729,8 +1734,8 @@ function enemyAnchor(enemy) {
   const size = measureEnemy(enemy);
   const air = isAirEnemy(enemy);
   const footOffset = finite(enemy.radius) ?? Math.min(size.height * 0.38, 16);
-  const footWy = clamp(enemy.y + footOffset, CAMERA_3D.worldMinY, ARENA.fenceY);
-  const ground = projectPoint(enemy.x, footWy, 0);
+  const footWy = footWorldY(enemy, footOffset);
+  const ground = projectPoint(enemy.x, footWy, 0, enemy.approaching);
 
   let wz = 0;
   if (air) {
@@ -1738,7 +1743,7 @@ function enemyAnchor(enemy) {
   } else if (enemy.leapTimer > 0) {
     wz = Math.sin(clamp(enemy.leapTimer, 0, 1) * Math.PI) * 18;
   }
-  const body = wz > 0 ? projectPoint(enemy.x, footWy, wz) : ground;
+  const body = wz > 0 ? projectPoint(enemy.x, footWy, wz, enemy.approaching) : ground;
 
   return {
     size,
@@ -1750,6 +1755,7 @@ function enemyAnchor(enemy) {
     groundY: ground.sy,
     scale: body.scale,
     groundScale: ground.scale,
+    stepScale: (ground.sy - projectPoint(enemy.x, footWy - 1, 0, enemy.approaching).sy) / ground.scale,
     depth: body.depth,
     fog: body.fog,
   };
@@ -2660,7 +2666,7 @@ function drawAwakeningBanner(ctx, banner, now, reduced, lang) {
 
   const slideX = reduced ? 0 : (1 - inAlpha) * (banner.isWaveClear ? 18 : 28);
   const W = CAMERA_3D.width;
-  const cy = banner.isWaveClear ? 108 : banner.compact ? 114 : 126;
+  const cy = banner.isWaveClear ? 42 : banner.compact ? 43 : 45;
   const bh = sub ? 32 : (banner.isWaveClear ? 21 : 22);
   const bw = banner.isWaveClear ? 168 : banner.compact ? 176 : 224;
   const bx = (W - bw) * 0.5 + slideX;
@@ -3180,13 +3186,11 @@ function drawSingleRangePopup(ctx, popup, reduced, lang, richText, placed) {
   let sy = clamp(p.sy, 22, ARENA.height - 26);
 
   if (placed) {
-    for (let k = placed.length - 1; k >= 0; k--) {
-      const prev = placed[k];
-      if (Math.abs(sx - prev.sx) < 20 && Math.abs(sy - prev.sy) < 11) {
-        sy = Math.max(22, prev.sy - (isPointBlank ? 14 : 10));
-      }
-    }
-    placed.push({ sx, sy });
+    const px = isPointBlank ? 19 : 11;
+    const pos = placeNumber(placed, sx, sy, text.length * px * .68, px, true);
+    if (!pos) return;
+    sx = pos.sx;
+    sy = pos.sy;
   }
 
   const depthMul = clamp(0.92 + 0.14 * p.scale, 0.92, 1.08);
@@ -3262,12 +3266,12 @@ function drawSingleRangePopup(ctx, popup, reduced, lang, richText, placed) {
   }
 }
 
-function drawRangeDamagePopups(ctx, rangePopups, statePopups, reduced, lang) {
+function drawRangeDamagePopups(ctx, rangePopups, statePopups, reduced, lang, slots) {
   const hasInternal = rangePopups.length > 0;
   const hasState = Array.isArray(statePopups) && statePopups.length > 0;
   if (!hasInternal && !hasState) return;
   const richText = isRichCtx(ctx) && typeof ctx.fillText === 'function' && typeof ctx.strokeText === 'function';
-  const placed = richText ? [] : null;
+  const placed = richText ? slots : null;
   ctx.save();
   if (richText) {
     ctx.textAlign = 'center';
@@ -3292,6 +3296,7 @@ function drawRangeDamagePopups(ctx, rangePopups, statePopups, reduced, lang) {
 // MAIN RENDERER INSTANCE
 // =========================================================================
 export function createRenderer(canvas) {
+  const sampleActors = createActorSampler();
   if (!canvas || typeof canvas.getContext !== 'function') {
     throw new TypeError('createRenderer requires a canvas');
   }
@@ -3450,13 +3455,12 @@ export function createRenderer(canvas) {
     const startZ = isPointBlank ? (crit ? 28 : 24) : 16;
     const pNew = projectPoint(wx, wy, startZ);
 
-    // Aggregate ONLY non-crit far-falloff hits per targetId within 160ms;
-    // Crits & Point-Blank hits ALWAYS pop independently!
-    if (!isPointBlank && !crit) {
+    // Keep the three feedback classes distinct, including rapid-fire crits.
+    if (targetId || (!isPointBlank && !crit)) {
       const mergeDistSq = 24 * 24;
       for (let i = rangePopups.length - 1; i >= 0; i--) {
         const rp = rangePopups[i];
-        if (rp.pointBlank || rp.crit || !rp.farFalloff) continue;
+        if (rp.pointBlank !== isPointBlank || rp.crit !== crit || rp.farFalloff !== isFarFalloff) continue;
         if ((rp.aggAge ?? (rp.maxLife - rp.life)) > 0.16) continue;
         if (targetId && rp.targetId) {
           if (rp.targetId === targetId) {
@@ -4182,6 +4186,7 @@ export function createRenderer(canvas) {
 
     // Partition enemies up front (read-only) so Hero aim, parallax & dynamic light bounce sync to exact frame!
     const enemies = orderedEnemies(state);
+    if (state.preview) enemies.unshift(state.preview);
     const groundEntries = [];
     const airEntries = [];
     const enemiesById = Object.create(null);
@@ -4224,7 +4229,7 @@ export function createRenderer(canvas) {
       let bestDistSq = 34 * 34;
       for (let i = 0; i < enemies.length; i++) {
         const e = enemies[i];
-        if (!e || e.dead || e.burrowed || (Number.isFinite(e.hp) && e.hp <= 0)) continue;
+        if (!e || e.dead || e.approaching || e.burrowed || (Number.isFinite(e.hp) && e.hp <= 0)) continue;
         const dx = e.x - mx;
         const dy = e.y - my;
         const d2 = dx * dx + dy * dy;
@@ -4371,11 +4376,15 @@ export function createRenderer(canvas) {
           rimColor: lighting.rimColor,
           keyLight: lighting.keyLight,
           flash: hitFx.flash,
+          stepScale: anchor.stepScale,
+          recoil: hitFx.recoilAmt,
+          enemyCount: enemies.length,
           reducedMotion: reduced,
         };
         isolate(ctx, () => {
           if (enemy.phased === true) ctx.globalAlpha = 0.42;
-          if (rich && !reduced && hitFx.recoilAmt > 0.01 && typeof ctx.translate === 'function' && typeof ctx.scale === 'function') {
+          if (enemy.approaching) ctx.globalAlpha = enemy.pose.visible;
+          if (!enemy.pose && rich && !reduced && hitFx.recoilAmt > 0.01 && typeof ctx.translate === 'function' && typeof ctx.scale === 'function') {
             const kbPx = hitFx.recoilAmt * hitFx.peakKb * anchor.scale;
             const sq = hitFx.recoilAmt * hitFx.peakSquash;
             ctx.translate(anchor.x, anchor.y - kbPx);
@@ -4421,19 +4430,23 @@ export function createRenderer(canvas) {
           rimColor: lighting.rimColor,
           keyLight: lighting.keyLight,
           flash: hitFx.flash,
+          stepScale: anchor.stepScale,
+          recoil: hitFx.recoilAmt,
+          enemyCount: enemies.length,
           reducedMotion: reduced,
           skipShadow: true,
           altitudeApplied: true,
           skipAltitude: true,
         };
         isolate(ctx, () => {
-          if (rich && !reduced && hitFx.recoilAmt > 0.01 && typeof ctx.translate === 'function' && typeof ctx.scale === 'function') {
+          if (!enemy.pose && rich && !reduced && hitFx.recoilAmt > 0.01 && typeof ctx.translate === 'function' && typeof ctx.scale === 'function') {
             const kbPx = hitFx.recoilAmt * hitFx.peakKb * anchor.scale;
             const sq = hitFx.recoilAmt * hitFx.peakSquash;
             ctx.translate(anchor.x, anchor.y - kbPx);
             ctx.scale(1 + sq * 0.52, 1 - sq * 0.40);
             ctx.translate(-anchor.x, -anchor.y);
           }
+          if (enemy.approaching) ctx.globalAlpha = enemy.pose.visible;
           drawEnemy(ctx, enemy, anchor.x, anchor.y, airOpts);
           if (hitFx.whiteFlash > 0.20) drawEnemyHitWhiteFlash(ctx, anchor, hitFx.whiteFlash);
         });
@@ -4654,18 +4667,22 @@ export function createRenderer(canvas) {
       // 15. Sleek Filmic Diegetic Enemy HP Bars (hidden on undamaged fodder; decluttered in 80-120 massive hordes!)
       const crowdedHorde = allEntries.length > 24;
       const massiveHorde = allEntries.length > 55;
-      let fodderHpBudget = massiveHorde ? 28 : 999;
+      let fodderHpBudget = massiveHorde ? 6 : crowdedHorde ? 10 : 999;
+      const placed = [];
       for (let i = allEntries.length - 1; i >= 0; i--) {
         const { enemy, anchor } = allEntries[i];
-        if (enemy.dead || enemy.burrowed) continue;
+        if (enemy.dead || enemy.burrowed || enemy.approaching) continue;
         const cue = enemyCueLayout(enemy, anchor);
         const fresh = enemyFlash(enemy, hits, now, flashSpan) > 0.4;
         const maxHp = Number.isFinite(enemy.maxHp) && enemy.maxHp > 0 ? enemy.maxHp : null;
         const undamaged = maxHp != null && Number.isFinite(enemy.hp) && enemy.hp >= maxHp;
         const hasWard = Number.isFinite(enemy.wardShield) && enemy.wardShield > 0;
-        const isPriority = cue.isBoss || cue.isElite || hasWard || fresh || targeted[enemy.id] === true;
-        const wantsHpBar = !undamaged || cue.isBoss || cue.isElite || hasWard;
+        const isPriority = cue.isBoss || cue.isElite || hasWard || enemy.frontierPriority;
+        const wantsHpBar = !undamaged || isPriority;
         const showHpBar = wantsHpBar && (isPriority || fodderHpBudget > 0);
+        if (cue.isBoss || enemy.frontierPriority) {
+          reserveThreat(placed,anchor.x,cue.barY-6,anchor.y+3,cue.barW,cue.isBoss);
+        }
         if (showHpBar) {
           if (!isPriority) fodderHpBudget--;
           const low = maxHp != null && Number.isFinite(enemy.hp) && enemy.hp / maxHp <= 0.28;
@@ -4675,6 +4692,10 @@ export function createRenderer(canvas) {
         if (showHpBar && Number.isFinite(enemy.hp) && (fresh || targeted[enemy.id] === true)) {
           drawTargetMark(ctx, cue.barX, cue.barY, cue.barW, cue.isBoss, cue.uiScale, visualTime, reduced);
         }
+        if (enemy.frontier || enemy.frontierPriority) {
+          drawLeaderGauge(ctx, enemy, anchor.x, cue.barY + (cue.isBoss ? 7 : 5), cue.barW, state.time, reduced);
+        }
+        if (crowdedHorde && !isPriority && !showHpBar) continue;
         const maxStatuses = (cue.isBoss || cue.isElite) ? 5 : massiveHorde ? 1 : crowdedHorde ? 2 : 5;
         drawStatuses(ctx, enemy, anchor.x, cue.statusY, cue.uiScale, maxStatuses);
       }
@@ -4708,8 +4729,8 @@ export function createRenderer(canvas) {
       }
 
       // 18. Crisp Combat Particles, Floating Damage Numbers, Point-Blank/Far-Falloff & Text Popups
-      isolate(ctx, () => effects.draw(ctx, { reducedMotion: reduced, lang }));
-      isolate(ctx, () => drawRangeDamagePopups(ctx, rangePopups, state.popups, reduced, lang));
+      isolate(ctx, () => effects.draw(ctx, { reducedMotion: reduced, lang, placed }));
+      isolate(ctx, () => drawRangeDamagePopups(ctx, rangePopups, state.popups, reduced, lang, placed));
 
       // 19. 3-Plane Depth Atmospheric Weather + Filmic Contrast & Overdrive Grade Shift
       drawMultiPlaneWeather(ctx, lighting, {
@@ -4760,6 +4781,7 @@ export function createRenderer(canvas) {
     if (destroyed) return;
     const viewUi = ui && typeof ui === 'object' ? ui : {};
     const reduced = !!(viewUi.settings && viewUi.settings.reducedMotion) || !!viewUi.reducedMotion;
+    state = sampleActors(state, reduced);
     lastReducedMotion = reduced;
     resize();
     const now = nowMs();
@@ -4866,7 +4888,7 @@ export function createRenderer(canvas) {
       const curWave = Number.isFinite(state.wave?.current) ? Math.floor(state.wave.current) : 0;
       const isActivePlay = state.phase === 'playing' || state.phase == null;
       if (isActivePlay && curWave >= 1) {
-        if (lastWaveNum >= 1 && curWave > lastWaveNum) {
+        if (lastWaveNum >= 1 && curWave > lastWaveNum && !state.preview && !state.wave?.bossSpawned) {
           const prev = lastWaveNum;
           waveClearAt = now;
           const wcFb = getFeedback('wave_clear', reduced);

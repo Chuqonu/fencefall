@@ -74,11 +74,11 @@ export function computeWetAsphaltParams(lighting = null, opts = {}) {
   let fogDensityScale = 1.0;
 
   // Stage-theme micro-tuning (coastal harbors / storm towers slicker; scorched magma drier)
-  if (biome.includes('harbor') || biome.includes('storm') || biome.includes('polar')) {
+  if (biome === 'tide' || biome.includes('harbor') || biome.includes('storm') || biome.includes('polar')) {
     roughnessScale -= 0.05;
     sheen += 0.10;
     bastionAtmoMix += 0.10;
-  } else if (biome.includes('magma') || biome.includes('scorched') || biome.includes('canyon')) {
+  } else if (biome === 'molten' || biome.includes('magma') || biome.includes('scorched') || biome.includes('canyon')) {
     roughnessScale += 0.06;
     sheen -= 0.06;
     bastionAtmoMix -= 0.08;
@@ -741,6 +741,19 @@ in vec4 vExtra;
 
 out vec4 fragColor;
 
+uniform int uChapter;
+int digitBits(int digit) {
+  if (digit == 0) return 31599;
+  if (digit == 1) return 11415;
+  if (digit == 2) return 29671;
+  if (digit == 3) return 29647;
+  if (digit == 4) return 23497;
+  if (digit == 5) return 31183;
+  if (digit == 6) return 31215;
+  if (digit == 7) return 29257;
+  if (digit == 8) return 31727;
+  return 31695;
+}
 int sectorGlyphBits(int idx) {
   if (idx == 0) return 31183; // S
   if (idx == 1) return 31143; // E
@@ -748,13 +761,13 @@ int sectorGlyphBits(int idx) {
   if (idx == 3) return 29842; // T
   if (idx == 4) return 31599; // O
   if (idx == 5) return 31661; // R (111_101_110_101_101)
-  if (idx == 7) return 31599; // 0
-  if (idx == 8) return 31695; // 9
+  if (idx == 7) return digitBits(uChapter / 10);
+  if (idx == 8) return digitBits(uChapter % 10);
   return 0;                   // space
 }
 
-float evalSector09Text(vec2 uv) {
-  // Maps uv.x in [0.10..0.90], uv.y in [0.18..0.64] (0=top, 1=bottom) to 9 chars "SECTOR 09"
+float evalSectorText(vec2 uv) {
+  // Maps uv.x in [0.10..0.90], uv.y in [0.18..0.64] (0=top, 1=bottom) to 9 chars "SECTOR NN"
   vec2 g = vec2((uv.x - 0.10) / 0.80, (uv.y - 0.18) / 0.46);
   if (g.x < 0.0 || g.x >= 1.0 || g.y < 0.0 || g.y >= 1.0) return 0.0;
   float charPos = g.x * 9.0;
@@ -782,10 +795,10 @@ void main() {
   vec3 color = vec3(0.0);
 
   if (matType > 7.5) {
-    // Type 8: Overhead Highway Gantry "SECTOR 09" Illuminated LED Signboard
+    // Type 8: original SECTOR 09 gantry. Two live LED digits now identify the current chapter.
     vec3 boardBg = vec3(0.015, 0.026, 0.044);
     float border = step(vUv.x, 0.025) + step(0.975, vUv.x) + step(vUv.y, 0.06) + step(0.94, vUv.y);
-    float glyph = evalSector09Text(vUv);
+    float glyph = evalSectorText(vUv);
     // Crisp LED matrix pixelation + downward cyan lane arrows along bottom strip
     float dotGrid = 0.82 + 0.18 * sin(vUv.x * 240.0) * sin(vUv.y * 64.0);
     float arrowRow = step(0.70, vUv.y) * step(vUv.y, 0.90);
@@ -1509,15 +1522,17 @@ function buildCityGeometry(params) {
     pushUnitUvBox(verts, cr.x + 4.8, 25.0, cr.z + 2, 7.5, 3.2, 4.5, [7, 1, cr.seed, 1.35]);
   }
 
-  // 1d. Mid-Boulevard Overhead Highway Gantry Arch & Illuminated "SECTOR 09" Signboard (matType 8!)
-  const gZ = -840;
-  const gY = 122;
+  // 1d. Mid-Boulevard Overhead Highway Gantry Arch & Illuminated "SECTOR NN" Signboard (matType 8!)
+  // Keep the high beam above the projected spawn lane. It used to hide
+  // incoming bosses and every other projectile crossing y=118..138.
+  const gZ = -1130;
+  const gY = 229;
   for (const side of [-1, 1]) {
     pushUnitUvBox(verts, side * 194, 4, gZ, 12, gY + 26, 12, [4, side, 8.1, 0.2]);
   }
   // Horizontal steel truss crossbeam spanning above traffic
   pushUnitUvBox(verts, 0, gY + 6, gZ, 404, 10, 10, [4, -1, 8.2, 0.2]);
-  // Crisp Glowing "SECTOR 09" LED Highway Gantry Signboard (uv.y 0=top..1=bottom)
+  // Crisp Glowing "SECTOR NN" LED Highway Gantry Signboard (uv.y 0=top..1=bottom)
   pushQuadMesh(verts,
     [-112, gY - 8, gZ + 6.5],
     [112, gY - 8, gZ + 6.5],
@@ -1528,7 +1543,7 @@ function buildCityGeometry(params) {
 
   // 2. Elevated 3D Highway Overpass Viaduct & Gantry spanning the distant boulevard!
   const vZ = params.roadFarZ * 0.84; // ≈ -1295
-  const vY0 = 114;
+  const vY0 = 192;
   const vH = 34;
   const vDepth = 72;
   const vHalfSpan = 560;
@@ -1839,7 +1854,7 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
   /**
    * Renders Sky Dome, Wet Asphalt PBR Road (dynamic-quality GGX lights & puddle reflections),
    * 3D Flanking Cyberpunk City Canyon (w/ Jersey barriers, neon awnings, NCPD cruisers,
-   * rooftop utilities, SECTOR 09 highway gantry & overpass viaduct) & Volumetric Streetlamp Cones.
+   * rooftop utilities, SECTOR NN highway gantry & overpass viaduct) & Volumetric Streetlamp Cones.
    */
   function renderBackdrop(cam, state, time, lightPack, opts = {}) {
     if (disposed || !cam) return 0;
@@ -1953,8 +1968,9 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
     gl.drawArrays(gl.TRIANGLES, 0, roadVertCount);
     draws += 1;
 
-    // 3. 3D EXTRUDED FLANKING CITY CANYON, URBAN STORYTELLING, SECTOR 09 GANTRY & VIADUCT (1 draw call!)
+    // 3. 3D EXTRUDED FLANKING CITY CANYON, URBAN STORYTELLING, SECTOR NN GANTRY & VIADUCT (1 draw call!)
     cityProg.use();
+    gl.uniform1i(cityProg.uniform('uChapter'), lighting.chapter || 1);
     gl.uniformMatrix4fv(cityProg.uniform('uViewProj'), false, cam.viewProj);
     gl.uniform3fv(cityProg.uniform('uCamPos'), cam.eye);
     gl.uniform1f(cityProg.uniform('uTime'), time);

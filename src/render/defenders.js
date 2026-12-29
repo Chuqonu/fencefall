@@ -361,7 +361,7 @@ function createOffscreenPart(w, h) {
   try {
     if (typeof OffscreenCanvas !== 'undefined') {
       const c = new OffscreenCanvas(pw, ph);
-      const octx = c.getContext('2d');
+      const octx = c.getContext('2d', { willReadFrequently: true });
       if (isRichCtx(octx)) return { canvas: c, ctx: octx };
     }
   } catch { /* fallback below */ }
@@ -370,7 +370,7 @@ function createOffscreenPart(w, h) {
       const c = document.createElement('canvas');
       c.width = pw;
       c.height = ph;
-      const octx = c.getContext && c.getContext('2d');
+      const octx = c.getContext && c.getContext('2d', { willReadFrequently: true });
       if (isRichCtx(octx)) return { canvas: c, ctx: octx };
     }
   } catch { /* no offscreen canvas in headless Node */ }

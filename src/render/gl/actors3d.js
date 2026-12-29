@@ -18,6 +18,9 @@
  */
 
 import { ARENA, HERO_POS, clamp, slotGeometry } from '../../shared.js';
+import { ENEMIES } from '../../data/enemies.js';
+import { footWorldY, sampleEnemy } from '../actor-motion.js';
+import { createRigBatch } from './rig-batch.js';
 import { CAMERA_3D, getBiomeLighting } from '../camera3d.js';
 import {
   enemySize,
@@ -154,14 +157,18 @@ void main() {
   float r = sqrt(r2);
 
   // Soft grounded elliptical ambient-occlusion shadow
-  float shadow = exp(-r2 * 2.85) * smoothstep(1.0, 0.32, r) * vMeta.x;
+  float shadow = exp(-r2 * 2.85) * (1.-smoothstep(.32,1.,r)) * vMeta.x;
   vec3 col = vec3(0.005, 0.008, 0.018);
   float alpha = shadow;
 
   // Optional pulsing Boss / Elite / Hero ground tactical ring
   float aura = vMeta.y;
   if (aura > 0.5) {
-    float ring = smoothstep(0.14, 0.02, abs(r - 0.84));
+    float ring = 1.-smoothstep(.025,.078,abs(r-.84));
+    if (aura<2.5) {
+      float gaps = sin(atan(vUv.y,vUv.x)*6.+vMeta.z);
+      ring *= .32+.68*smoothstep(-.75,-.38,gaps);
+    }
     float pulse = 0.72 + 0.28 * sin(uTime * 6.5 + vMeta.z);
     vec3 ringCol = aura > 2.5
       ? vec3(0.24, 1.15, 1.45) // Hero pad ring
@@ -486,6 +493,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
   const heroAnchorOut = new Float32Array(3);
   const heroMuzzleOut = new Float32Array(3);
   let lastActorCount = 0;
+  let rig = null;
   let hwCounts = { drones: 0, mines: 0, vehicles: 0, pylons: 0, warheads: 0, total: 0 };
   let disposed = false;
 
@@ -922,114 +930,93 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     const groups = new Map();
     let shadowCount = 0;
     let totalLiving = 0;
-
-    for (let i = 0; i < enemies.length && totalLiving < MAX_ACTORS - 12; i += 1) {
-      const e = enemies[i];
-      if (!e || e.dead || !Number.isFinite(e.x) || !Number.isFinite(e.y)) continue;
-
+    let footScale = 1;
+    let footShade = 1;
+    function shadow(x,z,rx,rz,opacity,aura=0,phase=0) {
+      if (shadowCount >= MAX_ACTORS) return;
+      const so = shadowCount++ * SHADOW_INSTANCE_FLOATS;
+      shadowInstData[so] = x;
+      shadowInstData[so+1] = .35;
+      shadowInstData[so+2] = z;
+      shadowInstData[so+3] = rx;
+      shadowInstData[so+4] = rz;
+      shadowInstData[so+5] = opacity;
+      shadowInstData[so+6] = aura;
+      shadowInstData[so+7] = phase;
+    }
+    function foot(x,z,w,lift) {
+      if(lift>3.5 || shadowCount>=MAX_ACTORS-enemies.length) return;
+      shadow(SCRATCH_GND[0]+x*footScale,SCRATCH_GND[2]+z*footScale,
+        4.1*w*footScale,7.2*w*footScale,footShade*(1-lift*.25));
+    }
+    if (!rig && (enemies.length || state.preview)) {
+      rig = createRigBatch(gl);
+      if (!rig) throw new Error('Failed to initialise WebGL joint meshes');
+    }
+    rig?.begin(foot);
+    const crowded = enemies.length > 36;
+    const pixelDensity = gl.drawingBufferHeight / p.height * cam.proj[5] / p.fy;
+    const slopeAt = p.dFar*p.roadRatioM1*p.perspRatio/(p.worldFenceY*p.cosP);
+    for(let i=state.preview ? -1 : 0; i<enemies.length && totalLiving<MAX_ACTORS-12; i++) {
+      const source = i<0 ? state.preview : enemies[i];
+      if (!source || source.dead || !Number.isFinite(source.x) || !Number.isFinite(source.y)) continue;
+      const e = source.pose ? source : sampleEnemy(source,1,reduced);
+      if (e.pose.visible < .01) continue;
       const sz = enemySize(e);
       const air = isAirEnemy(e);
-      const footOffset = finite(e.radius) ?? Math.min(sz.height * 0.38, 16);
-      const footWy = clamp(e.y + footOffset, p.worldMinY, ARENA.fenceY);
+      const footOffset = finite(e.radius) ?? Math.min(sz.height * .38,16);
+      const footWy = footWorldY(e,footOffset);
+      const wz = air ? enemyAltitude(e)*1.15 : (e.leapTimer>0 ? Math.sin(clamp(e.leapTimer,0,1)*Math.PI)*18 : 0);
+      worldTo3DInto(SCRATCH_GND,e.x,footWy,0,cameraCfg,e.approaching);
+      worldTo3DInto(SCRATCH_POS,e.x,footWy,wz,cameraCfg,e.approaching);
 
-      let wz = 0;
-      if (air) {
-        wz = enemyAltitude(e) * 1.15;
-      } else if (e.leapTimer > 0) {
-        wz = Math.sin(clamp(e.leapTimer, 0, 1) * Math.PI) * 20;
-      }
-
-      worldTo3DInto(SCRATCH_GND, e.x, footWy, 0, cameraCfg);
-      worldTo3DInto(SCRATCH_POS, e.x, footWy, wz, cameraCfg);
-
-      const isBoss = Boolean(e.isBoss || e.kind === 'boss' || String(e.kind || '').startsWith('boss_'));
+      const isBoss = Boolean(e.isBoss || e.kind==='boss' || String(e.kind||'').startsWith('boss_'));
       const isElite = Boolean(!isBoss && e.isElite);
+      const m = computePerspectiveMetrics(SCRATCH_POS,footWy,cam,p);
+      const size = isBoss ? 1.16 : isElite ? 1.30 : 1.16;
+      const visualScale = size * m.actorScale * m.pxToWorld;
+      const cueRecoil = typeof hitRecoilFn === 'function' ? hitRecoilFn(e) : 0;
+      const recoil = reduced ? 0 : clamp(Math.max(e.hitRecoil || 0, cueRecoil),0,1);
+      const cueFlash = typeof hitFlashFn === 'function' ? hitFlashFn(e) : (e.flashTimer || 0)*6;
+      const flash = Math.max(clamp((e.hitFlashTimer || 0)/.06,0,1),clamp(cueFlash,0,1)*.58);
+      const freeze = getEnemyStatusValue(e, 'freeze');
+      const slow = Math.max(getEnemyStatusValue(e,'slow'),getEnemyStatusValue(e,'frostbite'));
+      const cryo = freeze>0 ? .93 : slow>0 ? .44 : 0;
+      const burn = getEnemyStatusValue(e,'burn')>0 ? 1 : 0;
+      const poison = getEnemyStatusValue(e,'poison')>0 || getEnemyStatusValue(e,'vulnerable')>0 || getEnemyStatusValue(e,'paralyze')>0 ? .8 : 0;
 
-      const m = computePerspectiveMetrics(SCRATCH_POS, footWy, cam, p);
-
-      // Visual-only Hit Recoil: 2-4px knockback away from Hero + squash-stretch rebound (NEVER mutates e.y!)
-      const simRecoil = Number.isFinite(e.hitRecoil) && e.hitRecoil > 0 ? clamp(e.hitRecoil, 0, 1) : 0;
-      const cueRecoil = typeof hitRecoilFn === 'function' ? clamp(hitRecoilFn(e), 0, 1) : 0;
-      const recoil = reduced ? 0 : Math.max(simRecoil, cueRecoil);
-      let knockZ = 0;
-      let bounceY = 0;
-      let squashX = 1.0;
-      let squashY = 1.0;
-      if (recoil > 0.01) {
-        const knockPx = isBoss ? 2.0 : 3.6;
-        knockZ = -recoil * knockPx * m.pxToWorld * 1.55;
-        bounceY = Math.sin(recoil * Math.PI) * (isBoss ? 0.9 : 1.8) * m.pxToWorld;
-        const sq = isBoss ? 0.09 : 0.18;
-        squashX = 1.0 + recoil * sq;
-        squashY = 1.0 - recoil * (sq * 0.85);
+      if (!e.burrowed) {
+        const radius = sz.width*size*(air ? .51 : .59);
+        shadow(SCRATCH_GND[0]+wz*.19,SCRATCH_GND[2]+wz*.11,
+          radius,radius*(isBoss?1.24:1.48),(air ? .38 : .79)*(1-m.fog*.45)*e.pose.visible,
+          isBoss && !e.approaching ? 2 : isElite ? 1 : 0,e.pose.seed*6.28);
       }
-
-      // 1. Add contact shadow instance (projected directly onto street Y=0.35 with directional offset for flying units!)
-      if (!e.burrowed && shadowCount < MAX_ACTORS) {
-        const so = shadowCount * SHADOW_INSTANCE_FLOATS;
-        const airScale = air ? 0.82 : 1.0;
-        const shRadX = Math.max(10, sz.width * 0.56) * squashX * airScale;
-        const shRadZ = Math.max(14, sz.width * 0.92) * airScale;
-        const airDim = air ? 0.56 : 1.0;
-        const airOffX = air ? wz * 0.22 : 0;
-        const airOffZ = air ? wz * 0.15 : 0;
-        shadowInstData[so] = SCRATCH_GND[0] + airOffX;
-        shadowInstData[so + 1] = 0.35;
-        shadowInstData[so + 2] = SCRATCH_GND[2] + knockZ * 0.6 + airOffZ;
-        shadowInstData[so + 3] = shRadX * (isBoss ? 1.25 : 1.0);
-        shadowInstData[so + 4] = shRadZ * (isBoss ? 1.25 : 1.0);
-        shadowInstData[so + 5] = 0.68 * airDim * (1 - m.fog * 0.55);
-        shadowInstData[so + 6] = isBoss ? 2.0 : isElite ? 1.0 : 0.0;
-        shadowInstData[so + 7] = (e.driftPhase || i * 0.7);
-        shadowCount += 1;
+      if (Object.hasOwn(ENEMIES,e.kind)) {
+        const pixels = sz.height * m.actorScale * pixelDensity * size;
+        const detail = isBoss || (!crowded && pixels >= 45) ? 2
+          : isElite || (m.actorScale > .52 && !crowded) ? 1 : 0;
+        const slope = slopeAt / (p.perspRatio + (p.roadRatioM1-p.perspRatioM1) * footWy/p.worldFenceY) ** 2;
+        footScale = visualScale;
+        footShade = .82 * (1-m.fog*.66) * e.pose.visible;
+        rig.add(e,SCRATCH_POS,visualScale,detail,m.fog,flash*(isBoss ? .78 : 1),cryo,burn,poison,recoil,slope);
+      } else {
+        // Older saves can contain retired species lacking a modern rig.
+        const sprite = actorAtlasCache.getEnemySprite(e,{time:reduced?0:time,isBoss,isElite});
+        if(!sprite)continue;
+        pushGroupItem(groups,sprite,{
+          wx:SCRATCH_POS[0],wy:SCRATCH_POS[1]+.4,wz:SCRATCH_POS[2],
+          qw:sprite.logicalW*visualScale,qh:sprite.logicalH*visualScale,fog:m.fog,
+          flash,cryo,burn,poison,bossAura:isBoss?1:0,eliteWard:isElite?1:0,
+          alphaMul:e.phased ? .42 : 1,seed:e.pose.seed,orientMode:0,rotRad:0,squashX:1,squashY:1,
+        });
       }
-
-      // 2. Acquire baked 3-channel PBR sprite trio from ActorAtlasCache
-      const sprite = actorAtlasCache.getEnemySprite(e, { time: reduced ? 0 : time, isBoss, isElite });
-      if (!sprite) continue;
-
-      // 1-frame crisp white flash when hitFlashTimer > 0 (encodes > 1.05 in shader!), plus trailing decay
-      const rawHitFlashTimer = Number.isFinite(e.hitFlashTimer) ? e.hitFlashTimer : 0;
-      const cueFlash = typeof hitFlashFn === 'function'
-        ? hitFlashFn(e)
-        : (Number.isFinite(e.flashTimer) && e.flashTimer > 0 ? clamp(e.flashTimer * 6, 0, 1) : 0);
-      const flash = rawHitFlashTimer > 0 ? 1.35 : cueFlash;
-
-      const freezeV = getEnemyStatusValue(e, 'freeze');
-      const slowV = Math.max(getEnemyStatusValue(e, 'slow'), getEnemyStatusValue(e, 'frostbite'));
-      const cryo = freezeV > 0 ? 1.0 : slowV > 0 ? 0.52 : 0.0;
-      const burn = getEnemyStatusValue(e, 'burn') > 0 ? 1.0 : 0.0;
-      const poison = (getEnemyStatusValue(e, 'poison') > 0 || getEnemyStatusValue(e, 'vulnerable') > 0 || getEnemyStatusValue(e, 'paralyze') > 0) ? 0.9 : 0.0;
-      const hasWard = Number.isFinite(e.wardShield) && e.wardShield > 0;
-      const eliteWard = hasWard ? 1.5 : (isElite ? 1.0 : 0.0);
-      const alphaMul = e.phased === true ? 0.42 : 1.0;
-
-      pushGroupItem(groups, sprite, {
-        wx: SCRATCH_POS[0],
-        wy: SCRATCH_POS[1] + 0.4 + bounceY,
-        wz: SCRATCH_POS[2] + knockZ,
-        qw: sprite.logicalW * m.actorScale * m.pxToWorld,
-        qh: sprite.logicalH * m.actorScale * m.pxToWorld,
-        fog: m.fog,
-        flash,
-        cryo,
-        burn,
-        poison,
-        bossAura: isBoss ? 1.0 : 0.0,
-        eliteWard,
-        alphaMul,
-        seed: finite(e.driftPhase) ?? (i * 0.37),
-        orientMode: 0.0,
-        rotRad: 0,
-        squashX,
-        squashY,
-      });
-      totalLiving += 1;
+      totalLiving++;
     }
 
     lastActorCount = totalLiving;
     let draws = 0;
     draws += flushShadowBatch(cam, time, shadowCount);
+    if (rig) draws += rig.flush(cam,lighting,lightPack);
     draws += drawGroupedActorBatches(cam, time, lighting, lightPack, groups, true);
 
     gl.depthMask(true);
@@ -1343,6 +1330,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
 
     let draws = 0;
     draws += flushShadowBatch(cam, time, shadowCount);
+    if (rig) draws += rig.flush(cam,lighting,lightPack);
     draws += drawGroupedActorBatches(cam, time, lighting, lightPack, groups, true);
 
     gl.depthMask(true);
@@ -1354,6 +1342,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    rig?.dispose();
     shadowProg.dispose();
     actorProg.dispose();
     gl.deleteVertexArray(shadowVao);
@@ -1370,6 +1359,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     renderDefenders,
     renderAerialHardware,
     getActorCount: () => lastActorCount,
+    getRigStats: () => rig?.stats() || null,
     getHardwareCounts: () => ({ ...hwCounts }),
     dispose,
   };

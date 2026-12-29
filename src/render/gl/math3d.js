@@ -482,7 +482,7 @@ export function deriveBattleCameraParams(cameraCfg = CAMERA_3D) {
  *
  * Returns `out`.
  */
-export function worldTo3DInto(out, wx, wy, wz = 0, cameraCfg = CAMERA_3D) {
+export function worldTo3DInto(out, wx, wy, wz = 0, cameraCfg = CAMERA_3D, approach = false) {
   const p = deriveBattleCameraParams(cameraCfg);
   const xIn = Number.isFinite(wx) ? wx : p.vanishX;
   const yIn = Number.isFinite(wy) ? wy : 0;
@@ -505,7 +505,7 @@ export function worldTo3DInto(out, wx, wy, wz = 0, cameraCfg = CAMERA_3D) {
   }
 
   // Street boulevard plane (wy <= 512): exact 0.000px match to CAMERA_3D.projectPoint(wx, wy, 0)
-  const safeY = Math.max(p.worldMinY, yIn);
+  const safeY = Math.max(approach ? -180 : p.worldMinY, yIn);
   const u = safeY / p.worldFenceY;
   const denom = p.perspRatio - p.perspRatioM1 * u;
   const tRaw = denom <= 0.05 ? 1.0 : u / denom;

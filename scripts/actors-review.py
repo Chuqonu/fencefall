@@ -16,13 +16,13 @@ body {margin:0;overflow:hidden;background:#0d1014}
 canvas {position:absolute;inset:0;width:100%;height:100%}
 </style><body><canvas id="game"></canvas><canvas id="overlay"></canvas></body>'''
 
-SETUP = r"""async ({backend, seed, stage, size}) => {
+SETUP = r"""async ({backend, seed, stage, size, portrait}) => {
   const [{createRun}, {spawnEnemy}, {ENEMIES}, {createRenderer}, {createWebGL2BattleRenderer}, {getGatlingBattleSprites}] =
     await Promise.all(['state', 'systems/movement', 'data/enemies', 'render/renderer', 'render/gl/index', 'render/gatling-assets']
       .map(file => import('/src/' + file + '.js')));
   const cv = document.getElementById('game');
   const hud = document.getElementById('overlay');
-  const renderer = backend === 'gl' ? createWebGL2BattleRenderer(cv,hud) : createRenderer(cv);
+  const renderer = portrait ? {} : backend === 'gl' ? createWebGL2BattleRenderer(cv,hud) : createRenderer(cv);
   if (!renderer) throw new Error('Renderer unavailable: '+backend);
   window.r = renderer;
   window.newState = () => createRun({stage, seed, runId:'actors-'+seed});
@@ -32,11 +32,11 @@ SETUP = r"""async ({backend, seed, stage, size}) => {
   const chapterBoss = [8,2,5,4,6,9].map(i => bosses[i]);
   window.setScene = (name='close') => {
     const s = window.s = newState();
-    s.time = 12; s.tick = 720; s.wave.current=17;
+    s.runId+='-'+name; s.time = 12; s.tick = 720; s.wave.current=17;
     function add(kind, x, y, i=0, extra={}) {
       const e=spawnEnemy(s,kind,{x,y, hp:6000, exactStats:true, isElite:extra.isElite});
       Object.assign(e,{prevX:x, prevY:y, strideDistance: 37+i*4, prevStrideDistance: 37+i*4},extra);
-      e.originY = y;
+      e.originY = y; e.originStride=37+i*4;
       e.originX = x;
       if (i%4===0&&name==='crowd') {e.hp*=.7; e.statuses.burn={type:'burn',remaining:1.25};}
       if (i%4===2&&name==='crowd') e.statuses.slow={type:'slow',remaining:1};
@@ -54,6 +54,27 @@ SETUP = r"""async ({backend, seed, stage, size}) => {
          const base = name==='frontier'?3:4;
          add(kinds[i], (360/base)*(.5+i%base),464-Math.floor(i/base)*97,i, name==='frontier'?{frontier:frontier[i],frontierRule:frontier[i],frontierStacks:5}:{});
        }
+    } else if(name==='immune'){
+       s.combo={count:899,timer:1.92};
+       const e=add('boss_chaos_maker',179,118,2,{frontier:'eclipse',frontierRule:'siege',frontierStacks:10,frontierPriority:true});
+       e.hp*=.48;
+       renderer.render?.(s);
+       const ev=[];
+       for(let i=0;i<64;i++) {
+         ev.push({type:'popup',tag:'immune',x:172+Math.sin(i)*38,y:122+Math.cos(i)*48});
+         ev.push({type:'hit',x:e.x,y:e.y,targetId:e.id,amount:23684,crit:i%3===0});
+       }
+       renderer.ingestEvents?.(ev);
+    } else if(name==='barrage'){
+       s.combo={count:628,timer:3.1};
+       s.fence.maxHp=163229;s.fence.hp=36021;
+       const ev=[];
+       for(let i=0;i<15;i++){
+         const e=add(units[i],72+(i%6)*31,24+Math.floor(i/6)*91,i);
+         e.hp*=.6;
+         for(let j=0;j<5;j++) ev.push({type:'hit',amount:17412+i*8000,crit:i%2===0,pointBlank:i%5===0,targetId:e.id,x:e.x,y:e.y});
+       }
+       renderer.render?.(s); renderer.ingestEvents?.(ev);
     } else if(name==='impact'){
        const r = add('boss_warden',170,410,0);
        const q = add('armored',85,460,1,{isElite:true});
@@ -82,13 +103,13 @@ SETUP = r"""async ({backend, seed, stage, size}) => {
        const e=spawnEnemy(s,a.kind,{x:a.x,y:-16,hp:100000,exactStats:true});
        Object.assign(e,{originY:-16-2*a.speed,originX:a.x,speed:a.speed,stridePhase:a.phase});
        s.systems.waves.approach=null;
-       s.wave.current=20;
+       s.wave.current=20;s.wave.bossSpawned=true;
     } else if(a) {
        a.y=-16-(2-sec)*a.speed;a.prevY=-16-(2-prev)*a.speed;
        a.distance=sec*a.speed;a.prevDistance=prev*a.speed;
     }
     for (const e of s.enemies) {
-       const d = e.originY < -16 ? 0 : 37;
+       const d = e.originY < -16 ? 0 : e.originStride;
        e.prevY = e.originY+e.speed*prev;
        e.y = e.originY+e.speed*sec;
        e.strideDistance=d+e.speed*sec;
@@ -96,6 +117,55 @@ SETUP = r"""async ({backend, seed, stage, size}) => {
     }
   };
   window.draw = () => r.render(s,{language:'zh',lang:'zh',cameraMode:'battle',range:false});
+  if(portrait){
+    const {CAMERA_3D, getBiomeLighting, projectPoint} = await import('/src/render/camera3d.js');
+    if (backend==='gl') {
+      const [{createGLContext},{createActorAtlasCache,createBiomePBRCache},{createActors3D},{createWorld3D},
+        {createPostProcessor},{buildBattleCamera3D,mat4Multiply,mat4Invert},{collectDynamicLights}] =
+          await Promise.all(['context','textures-pbr','actors3d','world3d','postprocess','math3d','vfx3d']
+            .map(file=>import('/src/render/gl/'+file+'.js')));
+      cv.width=innerWidth; cv.height=innerHeight;
+      const {gl,useHalfFloat}=createGLContext(cv);
+      const atlas=createActorAtlasCache(gl);
+      const pbr=createBiomePBRCache(gl,1,{texSize:512});
+      const world=createWorld3D(gl,pbr);
+      const actors=createActors3D(gl,atlas);
+      const post=createPostProcessor(gl,innerWidth,innerHeight,useHalfFloat);
+      window.draw = () => {
+        const cam=buildBattleCamera3D(CAMERA_3D,360/640);
+        const boss=s.enemies[0].isBoss;
+        const cy=projectPoint(180,450+s.enemies[0].radius).sy - (boss?30:12);
+        const fov=boss?122:62;
+        // Crop in the lens before rasterization. No enlargement of captured pixels.
+        cam.proj[0]*=360/fov;
+        cam.proj[5]*=640/fov;
+        cam.proj[9]+=(320-cy)*2/fov;
+        mat4Multiply(cam.viewProj,cam.proj,cam.view);
+        mat4Invert(cam.invViewProj,cam.viewProj);
+        const lighting=getBiomeLighting(s,boss);
+        const options={lighting,hasBoss:boss,qualityTier:'balanced',texSize:512};
+        const lights=collectDynamicLights(s,0,{lighting,maxLights:10});
+        post.beginScene();
+        world.renderBackdrop(cam,s,0,lights,options);
+        actors.renderEnemies(cam,s,0,lights,options);
+        post.endScene({bloomPasses:2,time:0,exposure:lighting.exposure,chromaticAberration:0});
+        if(gl.getError())throw Error('Portrait GL error');
+      };
+    } else {
+      cv.width=innerWidth; cv.height=innerHeight;
+      const ctx=cv.getContext('2d');
+      const {drawEnemy}=await import('/src/render/enemies.js');
+      window.draw=()=>{
+        const e=s.enemies[0];
+        const lighting=getBiomeLighting(s,e.isBoss);
+        ctx.fillStyle='#1e2833';
+        ctx.fillRect(0,0,cv.width,cv.height);
+        drawEnemy(ctx,e,cv.width/2,cv.height*.8,{time:0,scale:cv.width/(e.isBoss?122:62),...lighting,skipAltitude:true});
+      };
+    }
+    setScene('walker');draw();
+    return {backend,seed,stage,portrait:true};
+  }
   const t = performance.now();
   while (getGatlingBattleSprites().rev<2 && performance.now()-t<2000) await new Promise(requestAnimationFrame);
   setScene('empty'); draw();
@@ -108,6 +178,11 @@ PROFILE = r"""async ({frames, warm}) => {
     const now = await new Promise(requestAnimationFrame);
     const start = performance.now();
     s.time += 1/60;s.tick++;
+    for(const e of s.enemies) {
+       e.prevStrideDistance=e.strideDistance;
+       e.strideDistance+=e.speed/60;
+       e.prevY=e.y;e.y=e.originY+Math.sin(i/42)*8;
+    }
     draw();
     if(i>=warm) {
       raf.push(now);
@@ -120,7 +195,7 @@ PROFILE = r"""async ({frames, warm}) => {
 }"""
 
 def run(browser,args,backend):
-    ctx = browser.new_context(viewport={'width':args.width,'height':round(args.width*16/9)},
+    ctx = browser.new_context(viewport={'width':args.width,'height':args.width if args.portrait else round(args.width*16/9)},
                               device_scale_factor=1,offline=True,service_workers='block')
     page=ctx.new_page()
     errors=[]
@@ -135,8 +210,9 @@ def run(browser,args,backend):
             return route.fulfill(path=path,content_type='application/javascript')
         errors.append('Unexpected resource '+url[:120]);route.abort()
     page.route('**/*',intercept); page.goto(ORIGIN)
-    report=page.evaluate(SETUP,dict(backend=backend,seed=args.seed,stage=args.stage,size=args.crowd))
+    report=page.evaluate(SETUP,dict(backend=backend,seed=args.seed,stage=args.stage,size=args.crowd,portrait=args.portrait))
     print(backend,report,flush=True)
+    report['chromium']=browser.version
     report['scenes']={}
     for name in args.scenes.split(','):
         count=page.evaluate('name=>setScene(name)',name)
@@ -173,6 +249,7 @@ if __name__ == '__main__':
     parser.add_argument('--crowd',type=int,default=90)
     parser.add_argument('--frames',type=int,default=0)
     parser.add_argument('--warm',type=int,default=4)
+    parser.add_argument('--portrait',action='store_true')
     parser.add_argument('--no-capture',action='store_true')
     args = parser.parse_args()
     args.out.mkdir(parents=True,exist_ok=True)

@@ -170,7 +170,7 @@ function createSurface(width, height) {
 
   let ctx = null;
   try {
-    ctx = canvas.getContext('2d');
+    ctx = canvas.getContext('2d', { willReadFrequently: true });
   } catch {
     return null;
   }

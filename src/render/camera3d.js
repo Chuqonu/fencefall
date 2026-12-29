@@ -93,7 +93,7 @@ export function rawDepthT(wy) {
  *   wz > 0 lifts sy upward (`sy -= wz * scale * 0.85`).
  * - wy > 512: elevated foreground rampart deck (`deckHeroY` = 604 at wy = 560, scale = 1.12).
  */
-export function projectPoint(wx, wy, wz = 0) {
+export function projectPoint(wx, wy, wz = 0, approach = false) {
   const x = Number.isFinite(wx) ? wx : CAMERA_3D.vanishX;
   const y = Number.isFinite(wy) ? wy : 0;
   const z = Number.isFinite(wz) ? wz : 0;
@@ -115,7 +115,7 @@ export function projectPoint(wx, wy, wz = 0) {
     };
   }
 
-  const safeY = Math.max(CAMERA_3D.worldMinY, y);
+  const safeY = Math.max(approach ? -180 : CAMERA_3D.worldMinY, y);
   const tRaw = rawPerspectiveT(safeY);
   const depth = clamp(tRaw, 0, 1);
   const roadHalf = CAMERA_3D.roadHalfTop + ROAD_HALF_SPAN * tRaw;
@@ -392,7 +392,7 @@ export function rgba(color, alpha = 1) {
 }
 
 // =========================================================================
-// GTA 6 VICE-NOIR × CYBERPUNK 2077 BIOME LIGHTING RIG (ALL 20 CHAPTERS)
+// Per-chapter lighting, generated without material or texture allocation
 // =========================================================================
 function makeRig(chapter, biome, cfg) {
   const bloomTint = cfg.bloomTint || lerpColor(cfg.neonPrimary, cfg.keyLight, 0.35);
@@ -551,6 +551,48 @@ export const BIOME_LIGHTING = Object.freeze({
     rimColor: '#ffe678', ambientDark: '#07030e', roadTint: '#1a1026', puddleSky: '#ffdc5e',
     searchlight: '#fff4be', weather: 'aurora', vignetteColor: '#06020c', exposure: 1.09,
     bloomTint: '#ffda58', fogDensity: 1.08,
+  }),
+  convoy: makeRig(21, 'convoy', {
+    skyTop: '#081626', skyMid: '#122938', skyHorizon: '#255675',
+    fogColor: '#23364a', keyLight: '#ffcb79', neonPrimary: '#ffc960', neonSecondary: '#53cdff',
+    rimColor: '#61deff', ambientDark: '#030917', roadTint: '#14202e', puddleSky: '#ffb349',
+    searchlight: '#ffc85b', weather: 'rain', vignetteColor: '#060b16', exposure: 1.02,
+    bloomTint: '#ffcc61', fogDensity: .95,
+  }),
+  tide: makeRig(22, 'tide', {
+    skyTop: '#051427', skyMid: '#0b3041', skyHorizon: '#288588',
+    fogColor: '#11515a', keyLight: '#a3f8f7', neonPrimary: '#67f4d5', neonSecondary: '#43a9ff',
+    rimColor: '#79ffe2', ambientDark: '#020811', roadTint: '#0b202d', puddleSky: '#83fae8',
+    searchlight: '#7fe7fc', weather: 'rain', vignetteColor: '#020913', exposure: 1.03,
+    bloomTint: '#68faff', fogDensity: 1.16,
+  }),
+  relay: makeRig(23, 'relay', {
+    skyTop: '#090c27', skyMid: '#201648', skyHorizon: '#624389',
+    fogColor: '#321d53', keyLight: '#a4cfff', neonPrimary: '#d78fff', neonSecondary: '#68e5ff',
+    rimColor: '#e879ff', ambientDark: '#080819', roadTint: '#1a1b32', puddleSky: '#ad51ee',
+    searchlight: '#fbdaff', weather: 'aurora', vignetteColor: '#030314', exposure: 1.06,
+    bloomTint: '#f176fb', fogDensity: .86,
+  }),
+  siege: makeRig(24, 'siege', {
+    skyTop: '#0b1219', skyMid: '#202f29', skyHorizon: '#53604c',
+    fogColor: '#343936', keyLight: '#faad79', neonPrimary: '#ffa36b', neonSecondary: '#b5f6ae',
+    rimColor: '#ffc672', ambientDark: '#060e0b', roadTint: '#1c2321', puddleSky: '#91cf9f',
+    searchlight: '#ffe0a2', weather: 'neon_mist', vignetteColor: '#040b09', exposure: 1.04,
+    bloomTint: '#ffac60', fogDensity: .92,
+  }),
+  molten: makeRig(25, 'molten', {
+    skyTop: '#1b0912', skyMid: '#35161c', skyHorizon: '#8a351b',
+    fogColor: '#552526', keyLight: '#ffd057', neonPrimary: '#ffd057', neonSecondary: '#fa5931',
+    rimColor: '#ffc35c', ambientDark: '#12070a', roadTint: '#241918', puddleSky: '#ff8839',
+    searchlight: '#ffd56e', weather: 'embers', vignetteColor: '#110606', exposure: 1.07,
+    bloomTint: '#ffa53c', fogDensity: 1.15,
+  }),
+  eclipse: makeRig(26, 'eclipse', {
+    skyTop: '#050618', skyMid: '#17152e', skyHorizon: '#47396f',
+    fogColor: '#332751', keyLight: '#dce5ff', neonPrimary: '#c3d6ff', neonSecondary: '#a064ff',
+    rimColor: '#b4a2ff', ambientDark: '#060513', roadTint: '#18162c', puddleSky: '#b59dfc',
+    searchlight: '#e2ccff', weather: 'spores', vignetteColor: '#050512', exposure: 1.04,
+    bloomTint: '#bcbbff', fogDensity: 1.07,
   }),
 });
 
