@@ -4,6 +4,7 @@
  */
 import {CURRENCIES, TOTAL_STAGES} from './shared.js';
 import {stageIdFor} from './data/expeditions.js';
+import {getGearBaseStats} from './data/meta-catalog.js';
 import {createDefaultProfile} from './state.js';
 import {PROFILE_KEY, RUN_KEY} from './storage.js';
 import {UNLIMITED_DIAMONDS} from './systems/progression.js';
@@ -15,7 +16,8 @@ export const VIP_CODES = Object.freeze(['CHUQONU', 'CHUQONU888', 'VIP888']);
 const VIP_CODE_SET = new Set(VIP_CODES);
 const CODE_RE = /^[A-Z0-9_-]{2,24}$/;
 const MAX_RECENT = 6;
-const MAX_SYNC_BODY_CHARS = 256000;
+// Base64 expands a valid near-256 KiB transfer beyond the old 256k-character limit.
+const MAX_SYNC_BODY_CHARS = 512000;
 
 export function normalizeCode(raw) {
   if (typeof raw !== 'string') return null;
@@ -171,12 +173,33 @@ function fromBase64Url(token) {
   return new TextDecoder().decode(bytes);
 }
 
+// Offline tokens and optional cloud saves use the same compact v4 shape.
+// Keep the paid-ID window, medals, loadouts and pending wash decisions. On
+// large inventories omit only fields that validateProfile can reconstruct.
+export function compactTransferProfile(profile) {
+  const ids = Array.isArray(profile?.settledRuns) ? profile.settledRuns.slice(-120) : [];
+  const raw = JSON.stringify({ ...profile, settledRuns: ids, settlementLedger: {} });
+  const compact = JSON.parse(raw);
+  if (raw.length < 175000) return compact;
+  for (const gem of compact.gems?.bag || []) {
+    delete gem.bucket;
+    delete gem.value;
+    if (gem.locked === false) delete gem.locked;
+    if (gem.pendingWash) delete gem.pendingWash.value;
+  }
+  for (const item of compact.gear?.bag || []) {
+    const defaults = getGearBaseStats(item.slot, 1, item.rarity);
+    if (item.baseAtk === defaults.baseAtk) delete item.baseAtk;
+    if (item.baseHp === defaults.baseHp) delete item.baseHp;
+    if (item.tier === 1) delete item.tier;
+    if (item.locked === false) delete item.locked;
+  }
+  return compact;
+}
+
 export function encodeSyncToken(code, profile) {
   const norm = normalizeCode(code) || 'GUEST';
-  const compact = JSON.parse(JSON.stringify(profile || {}));
-  // Strip verbose historical ledgers to keep the sync URL compact while preserving 100% of progress.
-  compact.settledRuns = [];
-  compact.settlementLedger = {};
+  const compact = compactTransferProfile(profile);
   if (norm === 'GUEST') delete compact.accountCode;
   else compact.accountCode = norm;
   return SYNC_PREFIX + toBase64Url(JSON.stringify({c: norm, p: compact}));

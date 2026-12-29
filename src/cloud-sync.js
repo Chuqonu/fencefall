@@ -16,7 +16,7 @@
  * - Auth tokens live strictly in local browser storage and are NEVER written into any
  *   profile save, export payload, or URL query string.
  */
-import {normalizeCode} from './account.js';
+import {compactTransferProfile, normalizeCode} from './account.js';
 
 // Deployed Cloudflare Workers + KV backend for zero-config multi-device sync.
 export const DEFAULT_CF_WORKER_URL = 'https://fencefall-sync.chuqonu.workers.dev';
@@ -35,7 +35,6 @@ export const GIST_USER_KEY = 'fencefall.v1.cloud.gist.user';
 export const CLOUD_FORMAT = 'fencefall-cloud-v1';
 export const GITHUB_TOKEN_CREATE_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=Fencefall+Cloud+Sync';
 
-const MAX_SETTLED_RUNS_CLOUD = 120;
 const CF_TOKEN_PREFIX = 'ffcf1.';
 
 function defaultStorage() {
@@ -384,11 +383,7 @@ export function parseCloudPairingInput(raw) {
 }
 
 function sanitizeProfileForCloud(profile, code) {
-  const compact = JSON.parse(JSON.stringify(profile || {}));
-  if (Array.isArray(compact.settledRuns) && compact.settledRuns.length > MAX_SETTLED_RUNS_CLOUD) {
-    compact.settledRuns = compact.settledRuns.slice(-MAX_SETTLED_RUNS_CLOUD);
-  }
-  compact.settlementLedger = {};
+  const compact = compactTransferProfile(profile);
   const norm = normalizeCode(code);
   if (norm) compact.accountCode = norm;
   else delete compact.accountCode;

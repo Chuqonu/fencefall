@@ -50,6 +50,8 @@ import {
   getSkillMaxMetaLevel,
 } from './data/meta-catalog.js';
 import { createDefaultProfile } from './state.js';
+import { validateFrontierState } from './systems/frontier.js';
+import { FRONTIER_START, readDoctrines, runDoctrine, validDoctrineCombat } from './systems/doctrines.js';
 import { addCommanderExp } from './systems/progression.js';
 
 export { CONTRACT_VERSION };
@@ -124,7 +126,7 @@ const PROFILE_KNOWN_KEYS = new Set([
   'campaign', 'patrol', 'cratePity', 'totalCratesOpened', 'claimedMissions', 'unlimitedDiamonds',
   'accountCode', 'metaRng', 'starterClaimed', 'language', 'muted',
   'speed', 'hintDismissed', 'totalRuns', 'totalKills', 'settledRuns', 'settlementLedger',
-  'best', 'settings',
+  'best', 'settings', 'doctrines',
 ]);
 const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'difficulty', 'expedition', 'renderer']);
 const RUN_KNOWN_KEYS = new Set([
@@ -456,7 +458,7 @@ function validateGemItem(gem, seenIds) {
   if (!isId(gem.id, 64) || seenIds.has(gem.id)) return fail('invalid_profile');
   if (!GEAR_SLOT_SET.has(gem.slot)) return fail('invalid_enum');
   if (!RARITY_SET.has(gem.rarity)) return fail('invalid_enum');
-  const spec = typeof gem.affixId === 'string' ? GEM_AFFIXES[gem.affixId] : null;
+  const spec = typeof gem.affixId === 'string' && Object.hasOwn(GEM_AFFIXES, gem.affixId) ? GEM_AFFIXES[gem.affixId] : null;
   if (!spec || !spec.eligibleSlots.includes(gem.slot)) return fail('invalid_enum');
   const canonicalBucket = getGemBucketForAffix(gem.affixId);
   if (gem.bucket !== undefined && !GEM_BUCKET_ORDER.includes(gem.bucket)) return fail('invalid_enum');
@@ -464,6 +466,17 @@ function validateGemItem(gem, seenIds) {
   if (canonicalVal === null) return fail('invalid_enum');
   const locked = gem.locked === undefined ? false : gem.locked;
   if (!isBool(locked)) return fail('invalid_profile');
+  let pendingWash;
+  if (gem.pendingWash != null) {
+    const candidate = gem.pendingWash.affixId;
+    if (!isPlain(gem.pendingWash) || typeof candidate !== 'string'
+      || candidate === gem.affixId || !Object.hasOwn(GEM_AFFIXES, candidate)
+      || !['epic', 'legendary', 'mythic', 'supreme'].includes(gem.rarity)
+      || getGemBucketForAffix(candidate) !== canonicalBucket) return fail('invalid_profile');
+    const value = getGemAffixValue(candidate, gem.rarity);
+    if (value === null) return fail('invalid_profile');
+    pendingWash = { affixId: candidate, value };
+  }
   seenIds.add(gem.id);
   return pass({
     id: gem.id,
@@ -473,6 +486,7 @@ function validateGemItem(gem, seenIds) {
     affixId: gem.affixId,
     value: canonicalVal,
     locked,
+    ...(pendingWash ? { pendingWash } : {}),
   });
 }
 
@@ -661,10 +675,16 @@ export function validateProfile(raw) {
   if (!isInt(profile.bastion.level, 1, BASTION_MAX_LEVEL)) return fail('invalid_bounds');
   const bastion = { level: profile.bastion.level };
 
-  // Campaign (supports all 200 stages cleanly with MAX_OBJECT_KEYS = 2048)
+  // Campaign and optional doctrine records. Older v4 profiles have no doctrines.
   if (!isPlain(profile.campaign)) return fail('invalid_profile');
   if (!isInt(profile.campaign.highestCleared, 0, TOTAL_STAGES)) return fail('invalid_bounds');
   if (!isInt(profile.campaign.selectedStage, 1, TOTAL_STAGES)) return fail('invalid_bounds');
+  const doctrines = readDoctrines(profile.doctrines, profile.campaign.highestCleared);
+  if (!doctrines) return fail('invalid_profile');
+  const frontierMedals = profile.campaign.frontierMedals === undefined ? [] : profile.campaign.frontierMedals;
+  if (!Array.isArray(frontierMedals) || frontierMedals.length > TOTAL_STAGES - FRONTIER_START + 1
+    || new Set(frontierMedals).size !== frontierMedals.length
+    || frontierMedals.some((s) => !isInt(s, FRONTIER_START, profile.campaign.highestCleared))) return fail('invalid_profile');
   const stars = {};
   if (isPlain(profile.campaign.stars)) {
     const keys = Object.keys(profile.campaign.stars);
@@ -810,9 +830,11 @@ export function validateProfile(raw) {
     },
     skills,
     bastion,
+    doctrines,
     campaign: {
       highestCleared: profile.campaign.highestCleared,
       selectedStage: profile.campaign.selectedStage,
+      frontierMedals: frontierMedals.slice(),
       stars,
       firstCleared: firstCleared.value,
       claimedChapterChests: claimedChapterChests.value,
@@ -1219,6 +1241,15 @@ export function validateRun(state) {
 
   const snapshot = validateProfile(state.profileSnapshot);
   if (!snapshot.ok) return fail(snapshot.reason === 'invalid_version' ? 'invalid_version' : 'invalid_run');
+  const plan = metaStats.value?.doctrine;
+  if (plan != null) {
+    const expected = runDoctrine(snapshot.value);
+    if (!expected || plan.id !== expected.id || !Array.isArray(plan.picks)
+      || plan.picks.length !== expected.picks.length
+      || expected.picks.some((v, i) => v !== plan.picks[i])) return fail('invalid_run');
+    metaStats.value.doctrine = expected;
+  }
+  if (!validDoctrineCombat(state.systems?.doctrine, state.time)) return fail('invalid_run');
   const settlement = validateSettlement(state.settlement, state.runId, state.difficulty);
   if (!settlement.ok) return settlement;
 
@@ -1374,6 +1405,7 @@ export function validateRun(state) {
     if (!isPlain(state.systems)) return fail('invalid_run');
     const sysClean = sanitizeJson(state.systems);
     if (!sysClean.ok) return sysClean;
+    if (!validateFrontierState(sysClean.value.frontier, stageNum)) return fail('invalid_run');
     value.systems = sysClean.value;
   }
 

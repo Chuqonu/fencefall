@@ -13,6 +13,8 @@ import {
   createSeededRng,
   hashSeed,
 } from '../shared.js';
+import { applyDoctrineStats, settleDoctrine } from './doctrines.js';
+import { getFrontierObjective } from './frontier.js';
 import { computeGearSetBonuses } from './runes.js';
 import {
   ACTIVE_SKILL_UNLOCK_LEVELS,
@@ -304,6 +306,7 @@ function ensureProfileMeta(profile) {
       claimedStageKeys: {},
     };
   }
+  if (!Array.isArray(profile.campaign.frontierMedals)) profile.campaign.frontierMedals = [];
   if (!isPlainObject(profile.campaign.stars)) profile.campaign.stars = {};
   if (!isPlainObject(profile.campaign.firstCleared)) profile.campaign.firstCleared = {};
   if (!isPlainObject(profile.campaign.claimedChapterChests)) profile.campaign.claimedChapterChests = {};
@@ -484,6 +487,16 @@ export function getGearItemScore(item) {
   );
 }
 
+// Imported counters can be stale after inventory salvage or old migrations.
+// Probe only on allocation so loading a save never changes an existing item ID.
+function newItemId(inventory, counter, prefix) {
+  let n = inventory[counter];
+  if (!Number.isInteger(n) || n < 1 || n >= 1e9) n = 1;
+  while (inventory.bag.some((item) => item.id === prefix + n)) n = n >= 1e9 - 1 ? 1 : n + 1;
+  inventory[counter] = n + 1;
+  return prefix + n;
+}
+
 export function createGearItem(profile, { slot, rarity = 'common', rng } = {}) {
   if (!isPlainObject(profile)) return null;
   ensureProfileMeta(profile);
@@ -496,7 +509,7 @@ export function createGearItem(profile, { slot, rarity = 'common', rng } = {}) {
   const { baseAtk, baseHp } = getGearBaseStats(chosenSlot, chosenTier, chosenRarity);
   const subAffixes = rollGearSubAffixes(chosenRarity, chosenTier, nextRng);
   const item = {
-    id: `gear_${profile.gear.nextGearId++}`,
+    id: newItemId(profile.gear, 'nextGearId', 'gear_'),
     slot: chosenSlot,
     tier: chosenTier,
     rarity: chosenRarity,
@@ -810,7 +823,7 @@ export function createGemItem(profile, { bucket, slot, rarity = 'common', affixI
     : (spec.eligibleSlots[0] || 'helmet');
   const value = getGemAffixValue(chosenAffixId, chosenRarity);
   const gem = {
-    id: `gem_${profile.gems.nextGemId++}`,
+    id: newItemId(profile.gems, 'nextGemId', 'gem_'),
     bucket: chosenBucket,
     slot: chosenSlot,
     rarity: chosenRarity,
@@ -1100,7 +1113,7 @@ export function synthesizeGems(profile, { bucket, slot, rarity, all = false, rng
       if (!nextRarity) continue;
       while (true) {
         const eligible = profile.gems.bag.filter(
-          (g) => g && g.slot === slot && g.rarity === r && !g.locked && !equippedIds.has(g.id)
+          (g) => g && g.slot === slot && g.rarity === r && !g.locked && !g.pendingWash && !equippedIds.has(g.id)
         );
         if (eligible.length < SYNTHESIS_COUNT) break;
         const batch = eligible.slice(0, SYNTHESIS_COUNT);
@@ -1132,7 +1145,7 @@ export function synthesizeGems(profile, { bucket, slot, rarity, all = false, rng
             (g) => g
               && getGemBucketForAffix(g.affixId) === b
               && g.rarity === r
-              && !g.locked
+              && !g.locked && !g.pendingWash
               && !equippedIds.has(g.id)
           );
           if (eligible.length < SYNTHESIS_COUNT) break;
@@ -1181,6 +1194,7 @@ export function washGem(profile, gemId, options = {}) {
   ensureProfileMeta(profile);
   const gem = profile.gems.bag.find((g) => g && g.id === gemId);
   if (!gem) return fail('gemNotFound');
+  if (gem.pendingWash) return fail('pendingWash');
   const rIdx = RARITY_INDEX[gem.rarity] ?? 0;
   if (rIdx < RARITY_INDEX.epic) return fail('rarityTooLow');
   const cost = getGemWashCost(gem.rarity);
@@ -1200,11 +1214,8 @@ export function washGem(profile, gemId, options = {}) {
   const bucket = getGemBucketForAffix(gem.affixId);
   let pool = getEligibleGemAffixesByBucket(bucket, gem.rarity).filter((a) => !blockedAffixes.has(a.id));
   if (legLoc) {
-    const slotCompatible = pool.filter((a) => a.eligibleSlots.includes(legLoc.slot));
-    if (slotCompatible.length > 0) pool = slotCompatible;
-  }
-  if (!pool.length) {
-    pool = getEligibleGemAffixes(gem.slot, gem.rarity).filter((a) => !blockedAffixes.has(a.id));
+    // A legacy slot and every preset referencing this gem must stay valid.
+    pool = pool.filter((a) => a.eligibleSlots.includes(legLoc.slot));
   }
   if (!pool.length) return fail('noAlternativeAffix');
 
@@ -1435,6 +1446,98 @@ export function upgradeBastion(profile) {
     newlyUnlockedSkill,
     bastionStats: getBastionStats(nextLv),
   };
+}
+
+// One quote for gear / skill / wall and for balancing all six gear slots.
+// No equipment changes, forging, salvage or other implicit spending. The
+// quote stops at the first level we cannot afford and never mutates a profile.
+export function previewTraining(profile, request) {
+  if (!isPlainObject(request) || !isPlainObject(profile?.currencies)) return fail('invalidProfile');
+  const { kind, id, count } = request;
+  if (!Number.isInteger(count) || count < 1 || count > GEAR_SLOT_MAX_LEVEL) return fail('invalidCount');
+  const isGear = kind === 'gear' || kind === 'squad';
+  if (!isGear && kind !== 'wall' && kind !== 'skill') return fail('invalidTraining');
+  if (kind === 'gear' && !GEAR_SLOTS.includes(id)) return fail('invalidSlot');
+  if (kind === 'skill' && !SKILL_IDS.includes(id)) return fail('unknownSkill');
+  if (kind === 'skill' && !getUnlockedSkills(profile).includes(id)) return fail('skillLocked');
+
+  const material = isGear ? 'blueprints' : kind === 'wall' ? 'wallMats' : 'manuals';
+  const missing = isGear ? 'insufficientBlueprints' : kind === 'wall' ? 'insufficientWallMats' : 'insufficientManuals';
+  const cap = isGear ? Math.min(GEAR_SLOT_MAX_LEVEL, profile.commander?.level)
+    : kind === 'wall' ? BASTION_MAX_LEVEL : getSkillMaxMetaLevel(id);
+  const ids = kind === 'squad' ? GEAR_SLOTS : [kind === 'wall' ? 'wall' : id];
+  const slots = {};
+  const canUse = (v) => Number.isSafeInteger(v) && v >= 0 && v <= MAX_CURRENCY_AMOUNT;
+  if (!Number.isInteger(cap) || cap < 1 || !canUse(profile.currencies.coins)
+    || !canUse(profile.currencies[material])) return fail('invalidProfile');
+  let from = 0;
+  for (const key of ids) {
+    const level = isGear ? profile.gear?.slotLevels?.[key]
+      : kind === 'wall' ? profile.bastion?.level : profile.skills?.[key];
+    if (!Number.isInteger(level) || level < (isGear ? 0 : 1)) return fail('invalidProfile');
+    slots[key] = { from: level, to: level, count: 0 };
+    from += level;
+  }
+
+  const cost = { coins: 0, [material]: 0 };
+  let gained = 0;
+  let reason;
+  while (gained < count * ids.length) {
+    let lowest;
+    for (const key of ids) {
+      const slot = slots[key];
+      if (slot.to < cap && slot.count < count && (!lowest || slot.to < lowest.to)) lowest = slot;
+    }
+    if (!lowest) {
+      reason = isGear && cap < GEAR_SLOT_MAX_LEVEL ? 'commanderLevelCap' : 'maxLevel';
+      break;
+    }
+    const next = isGear ? getSlotReinforceCost(lowest.to)
+      : kind === 'wall' ? getBastionUpgradeCost(lowest.to) : getSkillUpgradeCost(id, lowest.to);
+    if (cost.coins + next.coins > profile.currencies.coins) reason = 'insufficientCoins';
+    else if (cost[material] + next[material] > profile.currencies[material]) reason = missing;
+    if (reason) break;
+    cost.coins += next.coins;
+    cost[material] += next[material];
+    lowest.count += 1;
+    lowest.to += 1;
+    gained += 1;
+  }
+  const quote = { ok: gained > 0, kind, id, from, to: from + gained, count: gained, cost, slots };
+  if (!gained) return { ...quote, reason, powerGain: 0 };
+  const preview = {
+    ...profile,
+    gear: { ...profile.gear, slotLevels: { ...profile.gear.slotLevels } },
+    skills: { ...profile.skills },
+    bastion: { ...profile.bastion },
+  };
+  applyQuotedLevels(preview, quote);
+  quote.powerGain = computeCombatPower(preview) - computeCombatPower(profile);
+  if (kind === 'wall') {
+    quote.newSkills = WALL_SKILLS.filter((sk) => sk.unlockLevel > from && sk.unlockLevel <= quote.to).map((sk) => sk.id);
+  }
+  return quote;
+}
+
+function applyQuotedLevels(profile, quote) {
+  if (quote.kind === 'wall') profile.bastion.level = quote.to;
+  else if (quote.kind === 'skill') profile.skills[quote.id] = quote.to;
+  else {
+    for (const [key, slot] of Object.entries(quote.slots)) profile.gear.slotLevels[key] = slot.to;
+  }
+}
+
+export function applyTraining(profile, request) {
+  const quote = previewTraining(profile, request);
+  if (!quote.ok) return quote;
+  // Optional preconditions let a confirmation screen reject an outdated quote.
+  const expected = request.expected;
+  if (expected !== undefined && (expected?.from !== quote.from || expected?.to !== quote.to
+    || Object.keys(quote.cost).some((key) => expected?.cost?.[key] !== quote.cost[key]))) return fail('staleTraining');
+  ensureProfileMeta(profile);
+  for (const [key, amount] of Object.entries(quote.cost)) spendCurrency(profile, key, amount);
+  applyQuotedLevels(profile, quote);
+  return quote;
 }
 
 // =============================================================================
@@ -1807,6 +1910,7 @@ export function computeMetaStats(profile) {
     combatPower: 0,
   };
 
+  applyDoctrineStats(profile, stats);
   stats.combatPower = computePowerFromStats(stats, totalSkillUpgrades);
   return stats;
 }
@@ -2109,7 +2213,7 @@ export function settleRun(profile, runState) {
       runState.settlement = saved;
       return saved;
     }
-    if (profile.settledRuns.includes(runId)) {
+    if (profile.settledRuns.includes(runId) || runState.endless === true) {
       const restoredStage = parseStageNumber(runState.stageNumber ?? runState.stageId ?? runState.expedition);
       const restored = Object.freeze({
         runId,
@@ -2146,6 +2250,10 @@ export function settleRun(profile, runState) {
     }
   }
 
+  // A standalone endless snapshot is never a second campaign reward. The
+  // original victory settlement remains available when it was preserved.
+  if (runState.endless === true) return settleRun(null, null);
+
   const stageNum = parseStageNumber(runState.stageNumber ?? runState.stageId ?? runState.expedition);
   const stageKey = `stage_${stageNum}`;
   const difficulty = readDifficulty(runState);
@@ -2166,7 +2274,19 @@ export function settleRun(profile, runState) {
 
   const isFirstClear = result === 'victory'
     && hasProfile
-    && !profile.campaign.firstCleared[stageKey];
+    && !profile.campaign.firstCleared[stageKey]
+    && !profile.campaign.firstCleared[stageNum]
+    && !(profile.campaign.stars[stageKey] > 0 || profile.campaign.stars[stageNum] > 0);
+
+  const doctrine = hasProfile ? settleDoctrine(profile, runState, result, stageNum) : null;
+  const objective = getFrontierObjective(runState);
+  let frontier = null;
+  if (objective && hasProfile) {
+    const medals = profile.campaign.frontierMedals;
+    const isNew = objective.achieved && !medals.includes(stageNum);
+    if (isNew) medals.push(stageNum);
+    frontier = { ...objective, isNew, medals: medals.length };
+  }
 
   let coins = 0;
   let exp = 0;
@@ -2175,7 +2295,7 @@ export function settleRun(profile, runState) {
   let wallMats = 0;
   let diamonds = 0;
   let keys = 0;
-  let washSolvent = 0;
+  let washSolvent = frontier?.isNew ? 2 : 0;
   const forgingStones = 0;
   const gearDrops = [];
   const gemDrops = [];
@@ -2204,8 +2324,20 @@ export function settleRun(profile, runState) {
     for (let i = 0; i < gemCount; i += 1) {
       const rarity = rollRarity(dropWeights, lootRng);
       if (hasProfile) {
-        const dropped = createGemItem(profile, { rarity, rng: lootRng });
-        if (dropped) gemDrops.push(dropped);
+        // A new medal focuses one existing drop. Replaying never pays the
+        // same medal twice and doesn't add another item to a crowded bag.
+        const focus = i === 0 && doctrine?.isNew;
+        const dropped = createGemItem(profile, focus
+          ? { rarity: minRarityOf(rarity, doctrine.gemRarity), affixId: doctrine.affixId, rng: lootRng }
+          : { rarity, rng: lootRng });
+        if (dropped) {
+          gemDrops.push(dropped);
+          if (focus) {
+            doctrine.gemId = dropped.autoConverted ? null : dropped.id;
+            doctrine.gemRarity = dropped.rarity;
+            if (dropped.autoConverted) doctrine.convertedCoins = dropped.coins;
+          }
+        }
       }
     }
 
@@ -2340,6 +2472,8 @@ export function settleRun(profile, runState) {
     newlyUnlockedSkills,
     nextMilestone,
     combatStats,
+    doctrine,
+    frontier,
     blueprints,
     manuals,
     wallMats,
@@ -3060,7 +3194,7 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
       // 5-to-1 category synthesis ready (unlocked, not equipped on any preset page, rarity < supreme)
       const synthCounts = Object.create(null);
       for (const g of gemBag) {
-        if (!isPlainObject(g) || getGemBucketForAffix(g.affixId) !== bucket || g.locked || equippedAnyPageIds.has(g.id)) {
+        if (!isPlainObject(g) || getGemBucketForAffix(g.affixId) !== bucket || g.locked || g.pendingWash || equippedAnyPageIds.has(g.id)) {
           continue;
         }
         if (!NEXT_RARITY[g.rarity]) continue;
