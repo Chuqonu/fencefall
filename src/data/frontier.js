@@ -191,6 +191,24 @@ export function buildFrontierSpec(stage, chapter) {
     frontier.counter = copy('冰电直击降温，超载排半管热。首领抵挡 75% 冰火伤害，用电磁穿刺兼顾输出与冷却。', 'Ice and electric hits cool the reactor. Overdrive vents half a meter. The boss resists ice and fire. Favor electric.');
     frontier.skills = ['electro_pierce', 'arc_electron', 'gun'];
   }
+  if (stage >= 204 && stage <= 210) {
+    frontier.hint = copy('手瞄或超载命中，再拆板', 'Aim or Overdrive, then strip');
+    if (boss !== 'boss_warden') frontier.counter = copy(
+      '护板保护同路敌人。倒数前拆板可停炮，手瞄主炮或超载命中过护板才计精准破甲。',
+      'Strip plates before the counter-volley to expose the lane. For Precision, land an aimed gun hit or a hit during Overdrive before the set breaks.');
+  }
+  if (stage >= 224 && stage <= 230) {
+    frontier.hint = copy('收集碎镜组合，物理也算', 'Mix pairs. Physical counts');
+    if (stage === 225) frontier.skills = ['gun', 'cyclone', 'electro_pierce'];
+    if (boss !== 'boss_elem_breaker') frontier.counter = copy(
+      '交替命中两种伤害即可碎镜。试试物理配火、物理配电、火配电。顺序颠倒只算一次。',
+      'Swap types to break prisms. Try physical + fire, physical + electric and fire + electric. Each pair counts once in either order.');
+    if (stage === 229) {
+      frontier.skills = ['guided_laser', 'electro_pierce', 'cyclone'];
+      frontier.counter = copy('首领抗冰火。用物理弹、电、风和能量伤害搭配碎镜，同一配对只计一次。',
+        'The boss resists fire and ice. Break prisms with physical, electric, wind and energy hits. Each pair counts once.');
+    }
+  }
   if (stage === 220) {
     frontier.counter = copy('涨潮前开超载。冰冻会治疗首领。领航员进港会再吹号角，电击或手瞄直击 3 轮也可截流。',
       'Overdrive to stop tides. Freeze heals the boss. As the pilot enters, three electric or manually aimed gun hits can stop the siren.');

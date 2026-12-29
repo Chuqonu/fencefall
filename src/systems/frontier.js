@@ -10,6 +10,8 @@ import {
   bossHit, checkBossEntry, finishBossAction, getBossCue, openBossAction, startPrism, validBossAction,
 } from './frontier-boss.js';
 import { recordResponse, validReview } from './frontier-review.js';
+import { markPlate, newObjectiveCue, recordPlate, recordPrismPair, validObjectiveCounters } from './frontier-objectives.js';
+export { getFrontierObjective } from './frontier-objectives.js';
 export { getFrontierReview } from './frontier-review.js';
 export { getTrialFeats, getTrialRecord } from './frontier-feats.js';
 import {
@@ -81,6 +83,7 @@ function plate(enemy) {
   enemy.frontierDue = 0;
   enemy.frontierAffinity = null;
   enemy.frontierNextChip = 0;
+  if (enemy.frontierAimed) enemy.frontierAimed = false;
 }
 
 export function bindFrontierEnemy(state, enemy, spec) {
@@ -125,6 +128,7 @@ function shatter(state, f, enemy, duration) {
   enemy.frontierStacks = 0;
   enemy.frontierPriority = false;
   f.breaks++;
+  if (enemy.frontierRule === 'convoy') recordPlate(state, f, enemy);
   recordResponse(f, enemy.frontierRule === 'relay' ? 'prism' : 'armor');
   if (lastSecond) recordResponse(f, 'lastSecond');
   if (state.trial && f.rule === 'relay' && enemy.frontierRule === 'relay') vent(f, 25);
@@ -135,6 +139,7 @@ function shatter(state, f, enemy, duration) {
 
 function plateDamage(state, f, enemy, amount, type, skillId, isDot, reactionType) {
   if (enemy.frontierStacks > 0) {
+    if (!isDot) markPlate(state, enemy, skillId);
     // A single explosive projectile may generate several effects in one tick.
     // Break per volley, not per secondary damage callback.
     if (!isDot && state.time >= enemy.frontierStripAt) {
@@ -160,6 +165,7 @@ function prismDamage(state, f, enemy, amount, type, isDot) {
   if (state.time < enemy.frontierExposedUntil) return amount * 1.4;
   if (!isDot) {
     if (enemy.frontierAffinity && enemy.frontierAffinity !== type) {
+      recordPrismPair(state, f, enemy.frontierAffinity, type);
       startPrism(state, f, enemy, enemy.frontierAffinity, type);
       enemy.frontierAffinity = null;
       shatter(state, f, enemy, 1.6);
@@ -330,6 +336,7 @@ export function updateFrontier(state, dt, applyWallDamage, addProjectile) {
     if (!holdsRule(f, e)) continue;
     if (e.isBoss) checkBossEntry(state, f, e);
     if (state.trial && f.rule === 'convoy' && overdrive && e.frontierStacks > 0) {
+      markPlate(state, e);
       e.frontierStacks = Math.max(0, e.frontierStacks - 8);
       if (!e.frontierStacks) shatter(state, f, e, 3);
     }
@@ -387,6 +394,7 @@ export function validateFrontierState(f, stage, snapshot = null) {
   if (f.manualJams !== undefined && (!Number.isInteger(f.manualJams)
       || !inRange(f.manualJams, 0, f.review?.jam?.count ?? 0) || !['siege', 'eclipse'].includes(f.id))) return false;
   if (snapshot && !snapshot.trial && (f.pilotKills !== undefined || f.manualJams !== undefined)) return false;
+  if (!validObjectiveCounters(f, stage, snapshot?.time)) return false;
   if (!validReview(f) || !validBossAction(f, stage, snapshot)) return false;
   if (f.echo !== undefined || f.echoAt !== undefined) {
     if (f.rule !== 'convoy' || !Number.isInteger(f.echo) || !inRange(f.echo, 0, MIRROR_LIMIT)) return false;
@@ -473,7 +481,9 @@ export function getFrontierCue(state, lang = 'en') {
     if (urgent) {
       const name = f.rule === 'convoy' ? (zh ? '护板' : 'Plates') : (zh ? '棱镜' : 'Prism');
       const hint = f.rule === 'convoy'
-        ? (state.trial ? (zh ? '混伤或超载破板' : 'Switch type or Overdrive') : (zh ? '连射拆板，阻止反击' : 'Gun hits strip plates'))
+        ? (state.trial ? (zh ? '混伤或超载破板' : 'Switch type or Overdrive') : (state.stageNumber >= 204 && f.id === 'convoy'
+          ? (zh ? '手瞄或超载命中护板' : 'Aim or Overdrive to strip')
+          : (zh ? '连射拆板，阻止反击' : 'Gun hits strip plates')))
         : (state.trial ? heat + (zh ? ' · 换系' : ' · Switch type') : (zh ? '切换伤害类型打断' : 'Switch damage type'));
       return cue(name + ' ×' + urgent.frontierStacks + ' · ' + remaining(urgent.frontierDue),
         hint, (urgent.frontierDue - state.time) / urgent.frontierWindow, 'danger');
@@ -484,6 +494,10 @@ export function getFrontierCue(state, lang = 'en') {
   }
   if (f.rule === 'molten' && f.heat >= 70) {
     return cue(heat, zh ? '冰电直击或超载降温' : 'Ice, electric or Overdrive', f.heat / 100, 'danger');
+  }
+  if (f.notice === 'break') {
+    const achievement = newObjectiveCue(state, f, zh);
+    if (achievement) return achievement;
   }
   if (f.noticeUntil > state.time && Object.hasOwn(NOTICES, f.notice)
       && (f.notice !== 'break' || state.enemies.some(e => living(e) && e.frontierExposedUntil > state.time))) {
@@ -512,72 +526,13 @@ export function getFrontierCue(state, lang = 'en') {
     if (state.trial && f.rule === 'convoy') {
       return cue(zh ? '镜面装甲' : 'Mirror armor', zh ? '同系连击会充能' : 'Repeat hits add charge', 0);
     }
+    if (f.id === 'convoy' && state.stageNumber >= 204) {
+      return cue(zh ? '精准破甲' : 'Precision', zh ? '手瞄或超载命中护板' : 'Aim or Overdrive to strip', 1);
+    }
+    if (f.id === 'relay' && state.stageNumber >= 224) {
+      return cue(zh ? '棱镜光谱' : 'Spectrum', zh ? '用不同配对碎镜' : 'Use different pairs', 1);
+    }
     return cue(rule.name[zh ? 'zh' : 'en'], rule.hint[zh ? 'zh' : 'en'], 1);
   }
   return null;
-}
-
-
-const OBJECTIVES = {
-  convoy: {
-    zh: '破甲手', en: 'Armor Breaker', thresholds: [6, 8, 9],
-    description: n => ({ zh: '破除 ' + n + ' 组护板后通关', en: 'Shatter ' + n + ' sets of plates and win' }),
-    progress: f => f.breaks,
-  },
-  tide: {
-    zh: '分潮者', en: 'Breakwater', thresholds: [2, 3, 4],
-    description: (n, trial) => trial
-      ? { zh: '击杀引潮者或超载截流 ' + n + ' 次并通关', en: 'Stop ' + n + ' tides by killing pilots or using Overdrive and win' }
-      : { zh: '涨潮预警时超载截流 ' + n + ' 次并通关', en: 'Cancel ' + n + ' tides with Overdrive and win' },
-    progress: f => f.interrupts,
-  },
-  relay: {
-    zh: '破镜者', en: 'Prism Breaker', thresholds: [5, 7, 9],
-    description: n => ({ zh: '切换伤害击碎 ' + n + ' 次棱镜并通关', en: 'Break ' + n + ' prisms with mixed damage and win' }),
-    progress: f => f.breaks,
-  },
-  siege: {
-    zh: '反炮手', en: 'Counterfire', thresholds: [4, 6, 7],
-    description: n => ({ zh: '首炮前击杀或打断 ' + n + ' 名引导者并通关', en: 'Stop ' + n + ' spotters before their first salvo and win' }),
-    progress: f => f.stopped,
-  },
-  molten: {
-    zh: '冷却师', en: 'Heat Sink', thresholds: [3, 4, 5],
-    description: n => ({ zh: '用冰电或超载累计排热 ' + n + ' 管并通关', en: 'Vent ' + n + ' full meters with ice, electric or Overdrive and win' }),
-    progress: f => Math.floor(f.vented / 100),
-  },
-  eclipse: {
-    zh: '破晓先锋', en: 'Daybreak', thresholds: [2, 3, 3],
-    description: n => ({
-      zh: '每五波破板、截潮、碎镜、断炮或排热半管，完成 ' + n + ' 段并通关',
-      en: 'Break armor or prisms, stop tides or salvos, or vent 50 heat in ' + n + ' sectors and win',
-    }),
-    progress: f => [1, 2, 4, 8].filter(bit => f.blockMask & bit).length,
-  },
-};
-
-/** Accept a stage number for preflight or the actual run for debrief. */
-export function getFrontierObjective(runOrStage) {
-  const run = typeof runOrStage === 'object' ? runOrStage : null;
-  const stage = run?.stageNumber ?? runOrStage;
-  if (!Number.isInteger(stage) || stage <= 200 || stage > TOTAL_STAGES || run?.endless) return null;
-  const index = Math.floor((stage - 201) / STAGES_PER_CHAPTER);
-  const id = FRONTIER_CHAPTERS[index]?.biome;
-  const obj = OBJECTIVES[id];
-  if (!obj) return null;
-  const sector = (stage - 201) % STAGES_PER_CHAPTER;
-  const target = obj.thresholds[sector < 3 ? 0 : sector < 8 ? 1 : 2];
-  const f = run?.systems?.frontier;
-  const count = f?.id === id ? clamp(Math.floor(obj.progress(f)) || 0, 0, target) : 0;
-  return {
-    id, name: { zh: obj.zh, en: obj.en },
-    goal: stage === 220
-      ? {
-        zh: '截断涨潮 ' + target + ' 次并通关，含首领号角',
-        en: 'Stop ' + target + ' tides and win. Stopping ' + (run?.trial ? 'pilots or the siren' : 'the siren') + ' counts.',
-      }
-      : obj.description(target, run?.trial),
-    count, target,
-    achieved: run?.phase === 'victory' && count >= target,
-  };
 }

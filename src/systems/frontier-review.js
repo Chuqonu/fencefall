@@ -5,6 +5,7 @@
  */
 import { TOTAL_STAGES, WAVES_PER_STAGE } from '../shared.js';
 import { getStageSpec } from '../data/expeditions.js';
+import { objectiveReview } from './frontier-objectives.js';
 import { FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
 
 const text = (zh, en) => ({ zh, en });
@@ -127,6 +128,8 @@ export function getFrontierReview(state) {
   if (!f || !Object.hasOwn(FRONTIER_RULES, f.rule) || !validReview(f)) return null;
   const victory = state.phase === 'victory';
   const wave = f.wave;
+  const objective = objectiveReview(state, f);
+  if (objective) return objective;
   const boss = specialReview(f.bossAction, victory);
   if (boss) return boss;
   const log = f.review || {};

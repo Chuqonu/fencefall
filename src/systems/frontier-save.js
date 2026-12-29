@@ -12,7 +12,7 @@ import { FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
 
 const MAX_TIME = 1e8 + 60;
 const boolKeys = [
-  'frontierPriority', 'frontierFinal', 'frontierArmed', 'frontierAuxiliary', 'frontierFired', 'frontierStopped',
+  'frontierAimed', 'frontierPriority', 'frontierFinal', 'frontierArmed', 'frontierAuxiliary', 'frontierFired', 'frontierStopped',
 ];
 const timeKeys = [
   'counterStart', 'counterUntil', 'counterOpen', 'frontierStripAt', 'frontierExposedUntil', 'frontierNextChip',
@@ -41,6 +41,7 @@ function validActor(e, f) {
   for (const k of boolKeys) if (e[k] !== undefined && typeof e[k] !== 'boolean') return false;
   for (const k of timeKeys) if (!optional(e[k], 0, MAX_TIME)) return false;
   if (!optional(e.counterHits, 0, 3) || !optional(e.counterUses, 0, 1e8)) return false;
+  if (e.frontierAimed !== undefined && (e.frontierRule !== 'convoy' || f?.id !== 'convoy')) return false;
   if (e.frontier === undefined) return e.frontierRule === undefined && e.frontierStacks === undefined;
   if (!f || e.frontier !== f.id || typeof e.frontierRule !== 'string' || !Object.hasOwn(FRONTIER_RULES, e.frontierRule)) return false;
   if (e.frontierRule === 'eclipse' || (f.id !== 'eclipse' && e.frontierRule !== f.id)) return false;

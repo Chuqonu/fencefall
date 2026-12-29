@@ -210,7 +210,10 @@ export function simulateFrontier({
   const ledger = JSON.stringify(p.currencies);
   settleRun(p, { ...state, settlement: null });
   assert.equal(JSON.stringify(p.currencies), ledger, 'double payment ' + runId);
-  if (trial) assert.equal(settlement.trial?.isNew, state.phase === 'victory');
+  if (trial) {
+    assert.equal(settlement.trial?.isNew, state.phase === 'victory');
+    assert.equal(settlement.trial?.newFeats, feats);
+  }
   if (objective) assert.equal(settlement.frontier.achieved, objective.achieved);
   assert.ok(Number.isFinite(state.stats.damage) && state.stats.damage >= 0);
   return {
@@ -228,7 +231,7 @@ export function simulateFrontier({
     counters: f && {
       breaks: f.breaks, surges: f.surges, interrupts: f.interrupts, stops: f.stopped,
       volleys: f.volleys, cooled: f.cooled, vented: round(f.vented), meltdowns: f.meltdowns,
-      blocks: f.blockMask,
+      blocks: f.blockMask, precision: f.precisionBreaks, pairs: f.prismPairs,
     },
     bossAction: f?.bossAction, feats,
     events: f?.review, pilots: f?.pilotKills, manualJams: f?.manualJams,
