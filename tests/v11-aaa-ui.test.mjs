@@ -442,9 +442,12 @@ test('v11/v12 Standalone Gatling Parts + Standalone S3/S4 LoL 30-socket Gem Page
   try {
     const prof = createProfile('en');
     createGemItem(prof, { bucket: 'mark', rarity: 'rare', affixId: 'flat_atk' });
-    createGemItem(prof, { bucket: 'seal', rarity: 'rare', affixId: 'wall_hp_flat' });
-    createGemItem(prof, { bucket: 'glyph', rarity: 'rare', affixId: 'cdr' });
-    createGemItem(prof, { bucket: 'quint', rarity: 'epic', affixId: 'all_dmg' });
+    // Exercise one-tap filling with real, beneficial affixes. Unknown pre-V14
+    // names roll a random gem, possibly a volley that needs a penalty review.
+    createGemItem(prof, { bucket: 'seal', rarity: 'rare', affixId: 'wall_immunity' });
+    createGemItem(prof, { bucket: 'glyph', rarity: 'rare', affixId: 'skill_cdr' });
+    createGemItem(prof, { bucket: 'quint', rarity: 'supreme', affixId: 'hit_max_hp' });
+    assert.deepEqual(prof.gems.bag.map(g=>g.affixId),['flat_atk','wall_immunity','skill_cdr','hit_max_hp']);
 
     let screen = 'armory';
     const host = doc.createElement('div');

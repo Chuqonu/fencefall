@@ -216,8 +216,16 @@ class Journey:
         self.click('btn-screen-gems')
         if self.stage>6 and self.stage%5==1 and self.present('btn-auto-synth-gems'):
             self.click('btn-auto-synth-gems')
+            if self.present('btn-synth-apply'):
+                if self.tid('btn-synth-apply').is_enabled():
+                    self.click('btn-synth-apply')
+                    self.click('btn-synth-done')
+                else:self.click('btn-synth-cancel')
             self.close_toast()
         self.click('btn-gem-autofill')
+        if self.present('btn-gem-fit-apply'):
+            if self.tid('btn-gem-fit-apply').is_enabled():self.click('btn-gem-fit-apply')
+            else:self.click('btn-gem-fit-cancel')
         self.close_toast()
         self.click('btn-screen-skills')
         budget=self.profile()

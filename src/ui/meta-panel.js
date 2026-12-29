@@ -82,6 +82,7 @@ import {
   getSlotReinforceHp,
 } from '../data/meta-catalog.js';
 import {
+  GEM_BAG_LIMIT,GEAR_BAG_LIMIT,
   computeGemPageStats,
   computeMetaStats,
   findGemSocket,
@@ -109,6 +110,9 @@ import { backupCard, localWarning } from './backups.js';
 import { openLoadout, undoGearNotice, equipWithSetReview } from './loadouts.js';
 import { battleReview } from './debrief.js';
 import { reviewSingle, reviewSpares } from './salvage.js';
+import { openGemSynthesis, recycleButton } from './gem-tools.js';
+import { gemUndo, openGemFit, pageName } from './gem-fit.js';
+import { pageRows, appendPageControl } from './bag-page.js';
 import { imprintButton } from './engraving.js';
 import { setMark } from './gear-sets.js';
 import { presetButton } from './presets.js';
@@ -291,6 +295,7 @@ const local = {
   armorySubTab: 'gear',
   gemBucketFilter: 'all',
   gemRarityFilter: 'all',
+  gemEffectFilter: 'all',
   gearSlotFilter: 'all',
   expandedSkill: null,
   skillFilter: 'all',
@@ -508,7 +513,7 @@ function setFlash(ctx, kind, keyOrText, vars, extra = null) {
     local.flashTimer = null;
   }
   const translated = tr(ctx.api, ctx.lang, keyOrText, vars);
-  const deltaNum = Math.max(0, Math.round(Number(extra?.powerDelta) || 0));
+  const deltaNum = Math.round(Number(extra?.powerDelta) || 0);
   const flashObj = {
     kind,
     text: translated,
@@ -2777,7 +2782,8 @@ function renderGemsPage(ctx, root) {
   const cur = profile.currencies || {};
   const badges = getActionableBadges(profile);
 
-  const activePageIdx = Math.max(0, Math.min(GEM_PAGE_COUNT - 1, Number(profile.gems?.activePageIndex) || 0));
+  const pageCount=Math.max(GEM_PAGE_COUNT,profile.gems?.pages?.length||0);
+  const activePageIdx = Math.max(0, Math.min(pageCount - 1, Number(profile.gems?.activePageIndex) || 0));
   const activePage = getActiveGemPage(profile);
   const pageStats = computeGemPageStats(profile, activePageIdx);
   const pages = Array.isArray(profile.gems?.pages) ? profile.gems.pages : [];
@@ -2813,15 +2819,15 @@ function renderGemsPage(ctx, root) {
   const headCard = h(doc, 'section', {className: 'm-card gp-head-card ff-bracket', 'data-testid': 'gem-page-header'});
 
   const presetRow = h(doc, 'div', {className: 'gp-preset-row'});
-  const presetTabs = h(doc, 'div', {className: 'gp-preset-tabs', role: 'tablist', 'data-testid': 'gem-page-tabs'});
-  for (let i = 0; i < GEM_PAGE_COUNT; i += 1) {
+  const presetTabs = h(doc, 'div', {className:'gp-preset-tabs'+(pageCount>3?' has-legacy':''), role: 'tablist', 'data-testid': 'gem-page-tabs'});
+  for (let i = 0; i < pageCount; i += 1) {
     const isAct = i === activePageIdx;
     const pBtn = btn(ctx, {
       testid: `btn-gem-page-${i}`,
       className: `gp-preset-btn${isAct ? ' is-active' : ''}`,
       role: 'tab',
       'aria-selected': isAct ? 'true' : 'false',
-      label: tr(api, lang, `gemPageName${i}`),
+      label: pageName(lang,i),
     });
     pBtn.addEventListener('click', () => {
       if (i !== activePageIdx) act(ctx, 'setGemPage', {pageIndex: i});
@@ -2840,8 +2846,8 @@ function renderGemsPage(ctx, root) {
   const tactic = DOCTRINES[profile.doctrines?.active];
   if (tactic) {
     headCard.append(h(doc, 'p', {className: 'ff-gem-plan', text: lang === 'zh'
-      ? `一键最优优先搭配「${tactic.name.zh}」，已锁定的镶嵌位置不变。`
-      : `Auto-Fill favors ${tactic.name.en}. Locked sockets stay in place.`}));
+      ? `${tactic.name.zh} · 空位直接补齐，替换前先预览。锁定可固定孔位。`
+      : `${tactic.name.en} · Fills open sockets. Preview swaps first. Lock to keep a gem.`}));
   }
 
   const pageActRow = h(doc, 'div', {className: 'gp-page-actions is-3col'});
@@ -2849,19 +2855,7 @@ function renderGemsPage(ctx, root) {
     testid: 'btn-gem-autofill',
     className: `m-mini-btn gp-autofill-btn${(badges.gems || 0) > 0 ? ' btn-emerald' : ''}`,
   }, [navIcon(doc, 'rune', 14), h(doc, 'span', {text: tr(api, lang, 'gemAutoFill')})]);
-  autoFillBtn.addEventListener('click', () => {
-    const {res, deltaPower} = actWithPowerDelta(ctx, 'autoFillGemPage', {pageIndex: activePageIdx});
-    if (res?.ok) {
-      const changed = res.gemsChanged ?? res.changed ?? 0;
-      if (changed > 0) {
-        setFlash(ctx, 'ok', 'gemAutoFillDone', {count: changed}, {powerDelta: deltaPower});
-      } else {
-        setFlash(ctx, 'ok', 'gemAutoFillAlready');
-      }
-    } else if (res?.reason === 'already_optimal') {
-      setFlash(ctx, 'ok', 'gemAutoFillAlready');
-    }
-  });
+  autoFillBtn.addEventListener('click',()=>openGemFit(ctx,autoFillBtn,(...args)=>setFlash(ctx,...args)));
 
   const statsBtn = btn(ctx, {
     testid: 'btn-gem-stats-modal',
@@ -2889,6 +2883,20 @@ function renderGemsPage(ctx, root) {
 
   pageActRow.append(autoFillBtn, statsBtn, clearBtn);
   headCard.append(pageActRow);
+  const cappedStats=Object.values(pageStats.totals).filter(stat=>stat.capped);
+  if (cappedStats.length) {
+    const examples=cappedStats.map(entry=>{
+      const name=formatGemStatTotalPill(entry,lang);
+      const raw=formatGemStatTotalPill({...entry,value:entry.rawValue},lang);
+      return name.label+' '+raw.value+' → '+name.value;
+    });
+    const capButton=btn(ctx,{testid:'btn-gem-capped',className:'ff-gem-over',label:
+      (lang==='zh'?'超出上限 · ':'Capped · ')+examples.slice(0,2).join(' · ')+(examples.length>2?' …':'')});
+    capButton.addEventListener('click',()=>statsBtn.click());
+    headCard.append(capButton);
+  }
+  const undoFit=gemUndo(ctx,(...args)=>setFlash(ctx,...args));
+  if (undoFit) headCard.append(undoFit);
   stack.append(headCard);
 
   // --- 2. Archero 2 Compact 18-Socket Rune Board (3 Star Cores + 5 Marks + 5 Seals + 5 Glyphs) ---
@@ -2929,6 +2937,7 @@ function renderGemsPage(ctx, root) {
     ]);
     bHead.addEventListener('click', () => {
       local.gemBucketFilter = local.gemBucketFilter === bucket ? 'all' : bucket;
+      local.gemEffectFilter='all';
       ctx.rerender();
     });
     bCard.append(bHead);
@@ -2944,9 +2953,11 @@ function renderGemsPage(ctx, root) {
       const isQuint = bucket === 'quint';
       const sockBtn = btn(ctx, {
         testid: `gem-page-socket-${bucket}-${i}`,
+        'aria-label': loc(bInfo.shortName,lang)+' '+(i+1)+' · '+(g
+          ? formatGemEffect(g.affixId,g.value,lang) : tr(api,lang,'gemSlotEmpty')),
         className: `gp-socket is-bucket-${bucket}${g ? ` is-filled is-r-${g.rarity}` : ' is-empty'}`,
         title: g
-          ? `${formatGemEffect(g.affixId, g.value, lang)} · ${tr(api, lang, 'gemTapToRemove')}`
+          ? `${formatGemEffect(g.affixId, g.value, lang)} · ${lang==='zh'?'查看详情':'Details'}`
           : tr(api, lang, 'gemTapToFilter', {bucket: loc(bInfo.name, lang)}),
       }, g
         ? [
@@ -2974,7 +2985,9 @@ function renderGemsPage(ctx, root) {
       } else {
         sockBtn.addEventListener('click', () => {
           local.gemBucketFilter = bucket;
+          local.gemEffectFilter='all';
           ctx.rerender();
+          doc.querySelector?.('[data-testid="gem-bag-section"]')?.scrollIntoView?.({block:'start'});
         });
       }
       sockGrid.append(sockBtn);
@@ -3003,11 +3016,15 @@ function renderGemsPage(ctx, root) {
       role: 'tab',
       'aria-selected': active ? 'true' : 'false',
     }, [
-      id !== 'all' ? gemBucketShapeSvg(doc, id, 13) : null,
-      h(doc, 'span', {text: `${lbl} ${bucketTotals[id] || 0}`}),
+      h(doc, 'span', {text:lbl}),
+      h(doc, 'span', {className:'gp-cat-total'},[
+        id !== 'all' ? gemBucketShapeSvg(doc, id, 13) : null,
+        String(bucketTotals[id]||0),
+      ]),
     ]);
     pBtn.addEventListener('click', () => {
       local.gemBucketFilter = id;
+      local.gemEffectFilter='all';
       ctx.rerender();
     });
     catPills.append(pBtn);
@@ -3039,19 +3056,44 @@ function renderGemsPage(ctx, root) {
     primary: true,
     className: 'm-mini-btn',
   }, [navIcon(doc, 'rune', 14), tr(api, lang, 'autoSynth')]);
-  synthBtn.addEventListener('click', () => {
-    const res = act(ctx, 'autoSynthesizeGems');
-    if (res?.ok) setFlash(ctx, 'ok', 'synthSuccess', {count: res.count});
-  });
-
-  bagSec.append(h(doc, 'div', {className: 'm-filter-row gp-bag-toolbar'}, [
-    rarSelect,
-    h(doc, 'span', {className: 'badge m-res-pill'}, [currencyIcon(doc, 'washSolvent', 14), formatNum(cur.washSolvent || 0, lang)]),
-    synthBtn,
+  synthBtn.setAttribute('aria-haspopup','dialog');
+  const notify=(...args)=>setFlash(ctx,...args);
+  synthBtn.addEventListener('click',()=>openGemSynthesis(ctx,synthBtn,notify,local.gemBucketFilter));
+  const recycle=recycleButton(ctx,notify,local.gemBucketFilter);
+  const options=new Set(gemsBag.filter(g=>local.gemBucketFilter==='all'||gemBucketOf(g)===local.gemBucketFilter)
+    .map(g=>g.affixId));
+  if (!options.has(local.gemEffectFilter) && !['locked','pending','loose'].includes(local.gemEffectFilter)) {
+    local.gemEffectFilter='all';
+  }
+  const legacy=new Set(Object.values(profile.gems.sockets||{}).flat().filter(Boolean));
+  const worn=g=>gemPageMap.has(g.id)||legacy.has(g.id);
+  const chooseFilter=h(doc,'select',{className:'m-mini-select','data-testid':'gem-effect-filter',
+    'aria-label':lang==='zh'?'筛选宝石词条或状态':'Filter by effect or status'});
+  const filters=[
+    ['all',lang==='zh'?'全部词条':'All effects'],
+    ['pending',lang==='zh'?'待确认洗练':'Pending washes'],
+    ['locked',lang==='zh'?'已锁定':'Locked'],
+    ['loose',lang==='zh'?'未用且未锁':'Free spares'],
+    ...[...options].map(key=>[key,loc(GEM_AFFIXES[key].name,lang)]).sort((a,b)=>a[1].localeCompare(b[1],lang)),
+  ];
+  for (const [id,label] of filters) chooseFilter.append(h(doc,'option',{
+    value:id,text:label,selected:id===local.gemEffectFilter,
+  }));
+  chooseFilter.addEventListener('change',e=>{local.gemEffectFilter=e.target.value;ctx.rerender();});
+  const capacity=h(doc,'span',{className:'ff-capacity'+(gemsBag.length>=GEM_BAG_LIMIT?' is-full':''),
+    'data-testid':'gem-capacity',text:(lang==='zh'?'背包 ':'Bag ')+gemsBag.length+'/'+GEM_BAG_LIMIT});
+  bagSec.append(h(doc,'div',{className:'ff-bag-filters'},[rarSelect,chooseFilter]));
+  bagSec.append(h(doc, 'div', {className:'m-filter-row gp-bag-toolbar'}, [
+    capacity,
+    h(doc, 'span', {className:'badge m-res-pill'}, [currencyIcon(doc,'washSolvent',14),formatNum(cur.washSolvent||0,lang)]),
+    recycle,synthBtn,
   ]));
+  const filter=local.gemEffectFilter;
+  const match=g=>filter==='all'||(filter==='locked'?g.locked:filter==='pending'?g.pendingWash
+    :filter==='loose'?!worn(g)&&!g.locked&&!g.pendingWash:g.affixId===filter);
 
   const filtered = gemsBag
-    .filter((g) => g && (local.gemBucketFilter === 'all' || gemBucketOf(g) === local.gemBucketFilter))
+    .filter((g) => g && match(g) && (local.gemBucketFilter === 'all' || gemBucketOf(g) === local.gemBucketFilter))
     .filter((g) => local.gemRarityFilter === 'all' || g.rarity === local.gemRarityFilter)
     .sort((a, b) => {
       const aInCur = (gemPageMap.get(a.id) || []).some((x) => x.pageIndex === activePageIdx) ? 1 : 0;
@@ -3067,7 +3109,7 @@ function renderGemsPage(ctx, root) {
   for (const gem of filtered) {
     const placements = gemPageMap.get(gem.id) || [];
     const curPlacement = placements.find((x) => x.pageIndex === activePageIdx) || null;
-    const anyEquipped = placements.length > 0 || isGemEquippedAnyPage(profile, gem.id);
+    const anyEquipped = worn(gem);
     if (!anyEquipped && !gem.locked && !gem.pendingWash) {
       const b = gemBucketOf(gem);
       const sKey = `${b}|${gem.rarity}|${gem.affixId}`;
@@ -3089,10 +3131,21 @@ function renderGemsPage(ctx, root) {
   }
 
   if (!stackedEntries.length) {
-    bagSec.append(h(doc, 'p', {className: 'muted m-empty-note', text: tr(api, lang, 'gemBagEmpty')}));
+    if (!gemsBag.length) bagSec.append(h(doc,'p',{className:'muted m-empty-note',text:tr(api,lang,'gemBagEmpty')}));
+    else {
+      const clear=btn(ctx,{className:'m-mini-btn',testid:'btn-reset-gem-filters',
+        label:lang==='zh'?'没有匹配项 · 清除筛选':'No matches · Clear filters'});
+      clear.addEventListener('click',()=>{
+        local.gemBucketFilter=local.gemRarityFilter=local.gemEffectFilter='all';
+        ctx.rerender();
+      });
+      bagSec.append(clear);
+    }
   } else {
     const grid = h(doc, 'div', {className: 'm-grid m-tile-grid-4', 'data-testid': 'gem-bag-grid'});
-    for (const {gem, curPlacement, otherPages, count} of stackedEntries) {
+    const page=pageRows(ctx,'gem',stackedEntries,[activePageIdx,local.gemBucketFilter,local.gemRarityFilter,filter].join('/'));
+    appendPageControl(bagSec,page,'top');
+    for (const {gem, curPlacement, otherPages, count} of page.rows) {
       const bucket = gemBucketOf(gem);
       const isEqHere = Boolean(curPlacement);
       const pendingWash = Boolean(gem.pendingWash && typeof gem.pendingWash === 'object');
@@ -3132,6 +3185,7 @@ function renderGemsPage(ctx, root) {
       grid.append(tileBtn);
     }
     bagSec.append(grid);
+    appendPageControl(bagSec,page,'bottom');
   }
   stack.append(bagSec);
 
@@ -3299,15 +3353,19 @@ function renderGemsPage(ctx, root) {
       h(doc, 'span', {className: 'm-eyebrow', text: tr(api, lang, 'gemStatsTitle')}),
       modalCloseBtn(ctx, closeGemModals, 'btn-close-modal-gem-stats'),
     ]),
+    cappedStats.length?h(doc,'p',{className:'ff-fit-hint',text:lang==='zh'
+      ?'箭头显示原始合计 → 实际增益。超过上限或不能叠加的部分不会生效。'
+      :'Arrows show total → effective gain. Excess and non-stacking effects are excluded.'}):null,
     h(doc, 'div', {className: 'gp-stats-rail', 'data-testid': 'gem-page-stats'}, [
       statEntries.length > 0
         ? h(doc, 'div', {className: 'gp-stats-list'}, statEntries.map((entry) => {
             const b = getGemBucketForAffix(entry.affixId);
             const {label, value} = formatGemStatTotalPill(entry, lang);
-            return h(doc, 'span', {className: 'gp-stat-pill'}, [
+            const raw=entry.capped?formatGemStatTotalPill({...entry,value:entry.rawValue},lang).value:'';
+            return h(doc, 'span', {className:'gp-stat-pill'+(entry.capped?' is-capped':'')}, [
               gemBucketShapeSvg(doc, b, 13),
               h(doc, 'span', {className: 'gp-stat-name', text: label}),
-              h(doc, 'strong', {className: 'gp-stat-num', text: value}),
+              h(doc, 'strong', {className: 'gp-stat-num', text:entry.capped?raw+' → '+value:value}),
             ]);
           }))
         : h(doc, 'p', {className: 'gp-stats-empty', text: tr(api, lang, 'gemStatsEmpty')}),
@@ -3376,12 +3434,15 @@ function renderArmoryGearBag(ctx, host, gearById) {
     h(doc, 'span', {className: 'badge m-res-pill'}, [currencyIcon(doc, 'forgingStones', 14), formatNum(cur.forgingStones || 0, lang)]),
     salvageAllBtn
   );
+  if (bag.length>24) bar.append(h(doc,'span',{className:'ff-capacity'+(bag.length>=GEAR_BAG_LIMIT?' is-full':''),
+    'data-testid':'gear-capacity',text:bag.length+'/'+GEAR_BAG_LIMIT}));
   host.append(bar);
 
+  const scores=new Map(bag.filter(Boolean).map(g=>[g.id,getGearItemScore(g,profile.doctrines?.active)]));
   const isUpgradeItem = (item) => {
     if (equippedMap[item.slot] === item.id) return false;
     const eqCur = equippedMap[item.slot] ? gearById.get(equippedMap[item.slot]) : null;
-    return !eqCur || getGearItemScore(item, profile.doctrines?.active) > getGearItemScore(eqCur, profile.doctrines?.active);
+    return !eqCur || scores.get(item.id)>scores.get(eqCur.id);
   };
 
   const items = bag
@@ -3393,7 +3454,7 @@ function renderArmoryGearBag(ctx, host, gearById) {
       const ea = equippedMap[a.slot] === a.id ? 1 : 0;
       const eb = equippedMap[b.slot] === b.id ? 1 : 0;
       if (eb !== ea) return eb - ea;
-      return getGearItemScore(b, profile.doctrines?.active) - getGearItemScore(a, profile.doctrines?.active);
+      return scores.get(b.id)-scores.get(a.id);
     });
 
   if (!items.length) {
@@ -3404,7 +3465,9 @@ function renderArmoryGearBag(ctx, host, gearById) {
   // Archero 2 Compact 4-Column Square Part Tile Grid (tap any tile -> Part Detail Modal!)
   const grid = h(doc, 'div', {className: 'm-grid m-tile-grid-4', 'data-testid': 'gear-bag-grid'});
   const savedIds=new Set(Object.values(profile.doctrines?.routes||{}).flatMap(r=>Object.values(r.gear||{})));
-  for (const item of items) {
+  const page=pageRows(ctx,'gear',items,local.gearSlotFilter==='all'?'all':local.selectedGearSlot);
+  appendPageControl(host,page,'top');
+  for (const item of page.rows) {
     const isEq = equippedMap[item.slot] === item.id;
     const isUpgrade = isUpgradeItem(item);
     const sLv = isEq ? (profile.gear?.slotLevels?.[item.slot] || 0) : 0;
@@ -3438,6 +3501,7 @@ function renderArmoryGearBag(ctx, host, gearById) {
     grid.append(tile);
   }
   host.append(grid);
+  appendPageControl(host,page,'bottom');
 }
 
 function renderSupplyCrates(ctx, host, badges = null) {
@@ -4793,11 +4857,13 @@ function renderToastLayer(ctx, toastHost) {
   const toastChildren = [
     h(doc, 'span', {className: 'm-toast-text', text: flash.text}),
   ];
-  if ((flash.powerDelta || 0) > 0) {
+  if (flash.powerDelta) {
+    const loss=flash.powerDelta<0;
+    const amount=formatNum(Math.abs(flash.powerDelta),lang);
     toastChildren.push(h(doc, 'span', {
-      className: 'm-toast-power-delta',
+      className: 'm-toast-power-delta'+(loss?' is-loss':''),
       'data-testid': 'toast-power-delta',
-      text: tr(api, lang, 'powerDeltaBadge', {val: formatNum(flash.powerDelta, lang)}),
+      text: loss?(lang==='zh'?'战力 −':'PWR −')+amount:tr(api, lang, 'powerDeltaBadge', {val: amount}),
     }));
   }
   const closeToastBtn = btn(ctx, {

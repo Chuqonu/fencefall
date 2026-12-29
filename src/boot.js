@@ -282,6 +282,7 @@ export const ACTIONS = Object.freeze([
   'screen', 'selectStage', 'selectSlot', 'move', 'dragDrop', 'chooseDraft', 'rerollDraft',
   'claimEliteRoulette', 'manualAim', 'setTargeting', 'triggerOverdrive', 'dismissHint',
   'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
+  'applyGemFit', 'restoreGemFit', 'applyGemSynthesis', 'applyGemRecycle',
   'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash', 'resolveGemWash', 'openSupplyCrate',
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
   'applyImprint', 'restoreImprint',
@@ -1246,9 +1247,14 @@ export async function createController(options = {}) {
       }
       return runMeta(progression.unequipGem, payload.gemId || payload.id, undefined, payload.pageIndex);
     }
+    if (action === 'applyGemFit') return runMeta(progression.applyGemFit,payload);
+    if (action === 'restoreGemFit') return runMeta(progression.restoreGemFit,payload);
+    if (action === 'applyGemSynthesis') return runMeta(progression.applyGemSynthesis,payload);
+    if (action === 'applyGemRecycle') return runMeta(progression.applyGemRecycle,payload);
     if (action === 'setGemPage') return runMeta(progression.setActiveGemPage, payload.pageIndex ?? payload.index);
     if (action === 'clearGemPage') return runMeta(progression.clearGemPage, payload.pageIndex);
-    if (action === 'autoFillGemPage') return runMeta(progression.autoFillGemPage, payload.pageIndex);
+    if (action === 'autoFillGemPage') return payload.expected
+      ?runMeta(progression.applyGemFit,payload):runMeta(progression.autoFillGemPage, payload.pageIndex);
     if (action === 'toggleGemLock') return runMeta(progression.toggleGemLock, payload.gemId || payload.id);
     if (action === 'synthesizeGems') return runMeta(progression.synthesizeGems, payload);
     if (action === 'autoSynthesizeGems') return runMeta(progression.autoSynthesizeAllGems, payload);
@@ -1821,8 +1827,8 @@ export async function createController(options = {}) {
     'applyTraining', 'applyRefit', 'reinforceSlot', 'forgeSlot', 'upgradeSkill', 'upgradeBastion', 'claimStarterPack',
     'collectClaims', 'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
   ]);
-  const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash']);
-  const EQUIP_SFX_ACTIONS = new Set(['applyImprint','restoreImprint','saveDoctrineLoadout','applyDoctrineLoadout','restoreDoctrineLoadout','configureDoctrine', 'setBlueprint', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
+  const SYNTH_SFX_ACTIONS = new Set(['applyGemSynthesis','synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash']);
+  const EQUIP_SFX_ACTIONS = new Set(['applyGemFit','restoreGemFit','applyImprint','restoreImprint','saveDoctrineLoadout','applyDoctrineLoadout','restoreDoctrineLoadout','configureDoctrine', 'setBlueprint', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
   const RARITY_RANK = ['common', 'fine', 'rare', 'epic', 'legendary', 'mythic', 'supreme'];
 
   function bestLootRarity(outcome) {

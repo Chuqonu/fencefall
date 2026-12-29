@@ -12,7 +12,8 @@ import { h, btn, openPanel } from './controls.js';
 const undoByProfile = new WeakMap();
 const number = (n) => Number(n).toLocaleString('en-US', {maximumFractionDigits:2});
 const signed = n => (n < 0 ? '−' : n > 0 ? '+' : '') + number(Math.abs(n));
-const stat = (stats,id) => id.startsWith('elem_') ? stats.elemDmg?.[id.slice(5)] : stats[id];
+const stat = (stats,id) => id.startsWith('elem_') ? stats.elemDmg?.[id.slice(5)]
+  :id.startsWith('special.')?stats.specialGems?.[id.slice(8)]||0:stats[id];
 const gemStats={
   gunVolleyBonus:'gun_volley',gunPierceBonus:'gun_pierce',allPierceBonus:'all_pierce',
   openingExtraDrafts:'opening_draft',critMaxHpPct:'crit_max_hp',hitMaxHpPct:'hit_max_hp',
@@ -24,6 +25,12 @@ const gemStats={
 const flatStats=new Set(['gunVolleyBonus','gunPierceBonus','allPierceBonus','openingExtraDrafts','wallImmunityHits','killHealFlat']);
 const reviewStats=[
   ...GEAR_SUB_AFFIXES,
+  ...[
+    ['thermoBurnSec','thermo_burn_zone','s'],['arcPathParalyzeAtk','arc_path_paralyze','%'],
+    ['windPctBurn','wind_pct_burn','%'],['thermoPctBurn','thermo_pct_burn','%'],
+    ['elecPctBurn','elec_pct_burn','%'],['laserPctBurn','laser_pct_burn','%'],
+    ['freezeBurnStacks','freeze_burn_stacks',''],
+  ].map(([key,affix,unit])=>({stat:'special.'+key,unit,name:GEM_AFFIX_SHORT_NAMES[affix]})),
   ...Object.entries(gemStats).map(([stat,key])=>({stat,unit:flatStats.has(stat)?'':'%',name:GEM_AFFIX_SHORT_NAMES[key]})),
   {stat:'wallPctDr',unit:'%',name:{zh:'城墙减伤',en:'Wall DR'}},
   {stat:'wallCounterMult',unit:'%',name:{zh:'城墙反击',en:'Counter'}},
@@ -103,12 +110,12 @@ export function comparison(ctx, quote) {
   stats.append(total);
   for (const change of partStatChanges(quote)) {
     const {before,after,spec}=change;
-    const val=n=>number(n) + (spec.unit==='%'?'%':'');
+    const val=n=>number(n)+spec.unit;
     stats.append(h(doc,'div',{className:'ff-fit-stat','data-stat':spec.stat},[
       h(doc,'span',{className:change.preferred?'is-fit':'',text:spec.name[lang]}),
       h(doc,'span',{text:val(before)+' → '+val(after)}),
       h(doc,'strong',{className:before>after?'is-loss':'is-gain',
-        text:signed(after-before)+(spec.unit==='%'?'%':'')}),
+        text:signed(after-before)+spec.unit}),
     ]));
   }
   return stats;
