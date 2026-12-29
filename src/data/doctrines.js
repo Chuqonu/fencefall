@@ -146,3 +146,25 @@ export const DOCTRINE_GOALS = freezeDeep({
     objective('eliteWaves', 4, '精英波超载', 'Elite boosts', '在第 5、10、15、20 波各启动一次超载并通关', 'Activate Overdrive in waves 5, 10, 15 and 20, then win'),
   ],
 });
+
+// Every existing gem affix has one workshop recipe. The frontier set changes
+// attack or control mechanics and asks for actual play with that route.
+export const TARGET_WASH_ROUTES = freezeDeep({
+  breach: {
+    material: 'blueprints', missing: 'insufficientBlueprints',
+    regular: ['gun_pierce', 'gun_volley', 'crit_rate', 'crit_dmg', 'elite_boss_dmg', 'high_hp_dmg',
+      'early_5_dmg', 'flat_atk', 'elem_phys_dmg', 'all_pierce'],
+    frontier: ['crit_max_hp', 'hit_max_hp', 'instakill', 'ignore_resist'],
+  },
+  arc: {
+    material: 'manuals', missing: 'insufficientManuals',
+    regular: ['elem_fire_dmg', 'elem_ice_dmg', 'elem_elec_dmg', 'elem_wind_dmg', 'elem_energy_dmg',
+      'skill_cdr', 'debuff_dmg', 'per_skill_dmg', 'thermo_burn_zone', 'arc_path_paralyze'],
+    frontier: ['thermo_pct_burn', 'elec_pct_burn', 'laser_pct_burn', 'wind_pct_burn'],
+  },
+  guard: {
+    material: 'wallMats', missing: 'insufficientWallMats',
+    regular: ['wall_immunity', 'kill_heal', 'elite_kill_heal', 'wave_heal', 'debuff_duration'],
+    frontier: ['opening_draft', 'teleport', 'freeze_burn_stacks'],
+  },
+});
