@@ -2,8 +2,12 @@ import { getTrialFeats, getTrialRecord } from '../systems/frontier.js';
 import { h,btn } from './controls.js';
 
 function value(check,lang) {
-  if (check.requirement!=='max') return check.count+'/'+check.target;
+  if (check.requirement!=='max') {
+    if(check.count<=check.target)return check.count+'/'+check.target;
+    return check.count+(lang==='zh'?'（至少 '+check.target+'）':' (min '+check.target+')');
+  }
   const limit=check.target;
+  if(check.count===0 && limit===0) return lang==='zh'?'0 次 ✓':'0 ✓';
   const over=check.count-limit;
   if (lang==='zh') return over>0 ? check.count+' 次，超出 '+over+' 次' : check.count+' 次，上限 '+limit;
   return over>0 ? check.count+' ('+over+' over limit)' : check.count+' (max '+limit+')';
@@ -83,7 +87,13 @@ export function earnedFeats(ctx,result) {
       h(doc,'p',{text:f.goal[lang]}),
     ]);
     if (run.systems?.frontier && Object.hasOwn(result,'feats')) {
-      line.append(h(doc,'p',{text:(zh?'本局 · ':'Run · ')+trialStatus(f,lang)}));
+      const progress=h(doc,'p',{className:'ff-feat-marks'},[
+        h(doc,'span',{text:(zh?'本局 · ':'Run · ')+value(f,lang)}),
+      ]);
+      for (const check of f.limits) {
+        progress.append(h(doc,'span',{text:check.name[lang]+' '+value(check,lang)}));
+      }
+      line.append(progress);
     }
     if (!earned && f.id===(run.systems?.trialFocus||'counter')) line.open=true;
     group.append(line);

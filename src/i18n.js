@@ -223,9 +223,9 @@ const ROWS = [
   // Patrol & Quick Sweep
   ['patrolTitle', 'Idle Patrol & Sweep', '巡逻车 · 挂机收益'],
   ['patrolElapsed', 'Patrolling {h}h / {max}h · Stage {stage} Rate', '已巡逻 {h}/{max} 小时 · 按第 {stage} 关产率'],
-  ['patrolCap', 'MAX 12h FULL!', '已满 12 小时，快领！'],
+  ['patrolCap', 'Full', '已满'],
   ['claimPatrol', 'Claim Patrol', '领取巡逻收益'],
-  ['quickSweep', 'Quick Sweep ({left}/{max})', '快速巡逻 ({left}/{max})'],
+  ['quickSweep', 'Sweep ({left}/{max})', '快速扫荡 ({left}/{max})'],
   ['patrolClaimed', 'Patrol rewards collected!', '巡逻收益已领取！'],
   ['sweepDone', 'Quick Sweep complete (Stage {stage})!', '第 {stage} 关快速巡逻完成！'],
 

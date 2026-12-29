@@ -117,6 +117,7 @@ import { imprintButton } from './engraving.js';
 import { setMark } from './gear-sets.js';
 import { presetButton } from './presets.js';
 import { collectButton, nextRewards } from './rewards.js';
+import { patrolProgress, reviewSpace, supplyReceipt } from './supply-report.js';
 import { openRefit } from './refit.js';
 import { trainingButton, targetWashButton } from './training.js';
 import { bookButton } from './build-book.js';
@@ -307,6 +308,8 @@ const local = {
   animatedCratePull: null,
   justClaimedStarter: false,
   lobbyModal: null,
+  supplyReceipt: null,
+  supplyInspect: null,
   partModal: null,
   partSpecsModalOpen: false,
   gemModal: null,
@@ -1464,6 +1467,7 @@ function renderMenu(ctx, root) {
       closeModal();
       return;
     }
+    local.supplyReceipt = null;
     local.lobbyModal = name;
     local.accountOpen = name === 'account';
     ctx.rerender();
@@ -2078,6 +2082,45 @@ function renderStagePicker(ctx, currentChap, stageNum, closeModal) {
   return campCard;
 }
 
+// These are view-only intents. No auto-equip on claim, and an item link is
+// consumed on the one screen transition it initiated, never on a later import.
+function inspectSupply(ctx,screen,item) {
+  if(ctx.api.getProfile?.()!==ctx.profile)return;
+  if(screen==='armory') {
+    local.armorySubTab='gear';
+    local.gearSlotFilter='all';
+  } else {
+    local.gemBucketFilter=local.gemRarityFilter=local.gemEffectFilter='all';
+  }
+  local.supplyInspect=item?{screen,item,profile:ctx.profile}:null;
+  act(ctx,'screen',{name:screen});
+  local.supplyInspect=null;
+}
+
+function receiveSupply(ctx,trigger,kind,quote,action,payload) {
+  if(trigger.disabled)return;
+  return reviewSpace(ctx,trigger,kind,quote,()=>{
+    if(trigger.disabled || trigger.isConnected===false || ctx.api.getProfile?.()!==ctx.profile)return;
+    trigger.disabled=true;
+    const result=ctx.api.act(action,payload);
+    if(!result?.ok) {
+      trigger.disabled=false;
+      setFlash(ctx,'warn',result?.reason||'error');
+      return;
+    }
+    local.supplyReceipt={kind,result,profile:ctx.profile};
+    ctx.rerender();
+  },screen=>inspectSupply(ctx,screen));
+}
+
+function appendSupply(ctx,container,chest=false) {
+  const receipt=local.supplyReceipt;
+  if(receipt?.profile===ctx.profile && receipt.result?.rewards &&
+    (receipt.kind==='chest')===chest) {
+    container.append(supplyReceipt(ctx,receipt,(screen,item)=>inspectSupply(ctx,screen,item)));
+  }
+}
+
 function renderChestPicker(ctx, currentChap, closeModal) {
   const {doc, api, lang, profile} = ctx;
   const clearedCount = highestClearedStage(profile);
@@ -2146,20 +2189,14 @@ function renderChestPicker(ctx, currentChap, closeModal) {
         : [navIcon(doc, 'lock', 11), h(doc, 'span', {text: `${ms}★`})]
     );
     if (ready) {
-      cBtn.addEventListener('click', () => {
-        const res = act(ctx, 'claimChapterChest', {chapterIdx: currentChap.index, milestone: ms});
-        if (res?.ok) {
-          const rw = res.rewards;
-          setFlash(ctx, 'ok', lang === 'zh'
-            ? `领取 ${ms}★ 宝箱：+${formatNum(rw.coins, 'zh')}金币 +${rw.diamonds}钻${rw.keys ? ` +${rw.keys}钥匙` : ''} +${rw.gems.length}宝石！`
-            : `Claimed ${ms}★ Chest: +${formatNum(rw.coins, 'en')} Coins, +${rw.diamonds} Diamonds, +${rw.gems.length} Gem!`);
-        }
-      });
+      cBtn.addEventListener('click', () => receiveSupply(ctx,cBtn,'chest',ms,
+        'claimChapterChest',{chapterIdx:currentChap.index,milestone:ms}));
     }
     chestBtns.append(cBtn);
   }
   chestRow.append(chestBtns);
   chestsCard.append(chestRow);
+  appendSupply(ctx,chestsCard,true);
 
   // Global Stage Key Milestones
   const claimedKeys = profile.campaign?.claimedStageKeys || {};
@@ -2205,64 +2242,62 @@ function renderPatrol(ctx, closeModal) {
   const {doc, api, lang, profile} = ctx;
   const clearedCount = highestClearedStage(profile);
 
-  const pending = getPatrolPendingRewards(profile);
-  const sweepsLeft = getActionableBadges(profile).menuBreakdown.sweepsLeft;
-  const patrolCard = h(doc, 'section', {
-    className: `m-card m-patrol-card m-lobby-modal is-modal-open`,
-    'data-testid': 'patrol-card',
-    'data-modal': 'patrol',
-  }, [
-    h(doc, 'div', {className: 'm-item-head'}, [
-      catalogIcon(doc, 'patrol_car', 42),
-      h(doc, 'div', {className: 'm-item-info'}, [
-        h(doc, 'div', {className: 'm-item-title-row'}, [
-          h(doc, 'h3', {text: tr(api, lang, 'patrolTitle')}),
-          h(doc, 'div', {className: 'm-modal-head-tools'}, [
-            pending.capReached ? h(doc, 'span', {className: 'badge badge-legend', text: tr(api, lang, 'patrolCap')}) : null,
-            modalCloseBtn(ctx, closeModal, 'btn-close-modal-patrol'),
-          ]),
+  const zh=lang==='zh';
+  const time=h(doc,'p',{className:'muted m-item-desc'});
+  const preview=h(doc,'div',{className:'m-patrol-preview'});
+  const cap=h(doc,'span',{className:'badge badge-legend',text:tr(api,lang,'patrolCap')});
+  const patrolCard=h(doc,'section',{
+    className:'m-card m-patrol-card m-lobby-modal is-modal-open',
+    'data-testid':'patrol-card','data-modal':'patrol',
+  },[
+    h(doc,'div',{className:'m-item-head'},[
+      catalogIcon(doc,'patrol_car',42),
+      h(doc,'div',{className:'m-item-info'},[
+        h(doc,'div',{className:'m-item-title-row'},[
+          h(doc,'h3',{text:tr(api,lang,'patrolTitle')}),
+          h(doc,'div',{className:'m-modal-head-tools'},[cap,modalCloseBtn(ctx,closeModal,'btn-close-modal-patrol')]),
         ]),
-        h(doc, 'p', {
-          className: 'muted m-item-desc',
-          text: tr(api, lang, 'patrolElapsed', {
-            h: Math.round(pending.hours * 10) / 10,
-            max: pending.maxHours,
-            stage: pending.baseStage,
-          }),
-        }),
+        time,
       ]),
     ]),
-    h(doc, 'div', {className: 'm-patrol-preview'}, [
-      h(doc, 'span', {className: 'badge', text: `${tr(api, lang, 'coins')} +${formatNum(pending.coins, lang)}`}),
-      h(doc, 'span', {className: 'badge', text: `EXP +${formatNum(pending.exp, lang)}`}),
-      h(doc, 'span', {className: 'badge', text: `${tr(api, lang, 'blueprints')} +${pending.blueprints}`}),
-      h(doc, 'span', {className: 'badge', text: `${tr(api, lang, 'manuals')} +${pending.manuals}`}),
-      pending.gemCount > 0 ? h(doc, 'span', {className: 'badge badge-epic'}, [currencyIcon(doc, 'diamonds', 11), h(doc, 'span', {text: `×${pending.gemCount}`})]) : null,
-      pending.gearCount > 0 ? h(doc, 'span', {className: 'badge badge-legend'}, [navIcon(doc, 'shield', 11), h(doc, 'span', {text: `×${pending.gearCount}`})]) : null,
-    ]),
+    preview,
   ]);
-  const patrolActions = h(doc, 'div', {className: 'm-row-2'});
-  const claimPatrolBtn = btn(ctx, {
-    testid: 'btn-claim-patrol',
-    label: tr(api, lang, 'claimPatrol'),
-    className: pending.claimable ? 'btn-emerald' : '',
-    disabled: !pending.claimable,
+  const claim=btn(ctx,{
+    testid:'btn-claim-patrol',label:tr(api,lang,'claimPatrol'),className:'btn-emerald',
   });
-  claimPatrolBtn.addEventListener('click', () => {
-    const res = act(ctx, 'claimPatrol');
-    if (res?.ok) setFlash(ctx, 'ok', 'patrolClaimed');
-  });
-  const sweepBtn = btn(ctx, {
-    testid: 'btn-quick-sweep',
-    label: tr(api, lang, 'quickSweep', {left: sweepsLeft, max: MAX_SWEEPS_PER_DAY}),
-    disabled: clearedCount < 1 || sweepsLeft <= 0,
-  });
-  sweepBtn.addEventListener('click', () => {
-    const res = act(ctx, 'quickSweep');
-    if (res?.ok) setFlash(ctx, 'ok', 'sweepDone', {stage: res.stage});
-  });
-  patrolActions.append(claimPatrolBtn, sweepBtn);
-  patrolCard.append(patrolActions);
+  claim.addEventListener('click',()=>receiveSupply(ctx,claim,'patrol',getPatrolPendingRewards(profile),'claimPatrol'));
+  const sweep=btn(ctx,{testid:'btn-quick-sweep'});
+  sweep.addEventListener('click',()=>receiveSupply(ctx,sweep,'sweep',null,'quickSweep'));
+  const tip=h(doc,'p',{className:'ff-sweep-tip',text:clearedCount
+    ?(zh?'扫荡第 '+clearedCount+' 关 · 宝石 1–3 颗、部件 1–2 件，不消耗巡逻进度。'
+      :'Sweep S'+clearedCount+' for 1–3 gems and 1–2 parts. Patrol progress stays intact.')
+    :(zh?'首胜后可直接扫荡已通关的最高关卡。':'Win your first battle to sweep the highest cleared stage.')});
+  if (local.supplyReceipt?.profile===profile && local.supplyReceipt.kind!=='chest') {
+    const details=h(doc,'details',{className:'ff-patrol-fold','data-testid':'patrol-details'});
+    details.append(h(doc,'summary',{text:zh?'查看巡逻进度与扫荡说明':'Patrol progress and sweep info'}),preview,tip);
+    patrolCard.append(details);
+  } else patrolCard.append(tip);
+  patrolCard.append(h(doc,'div',{className:'m-row-2'},[claim,sweep]));
+  appendSupply(ctx,patrolCard);
+  function update() {
+    const pending=getPatrolPendingRewards(profile);
+    const left=getActionableBadges(profile).menuBreakdown.sweepsLeft;
+    cap.hidden=!pending.capReached;
+    const hElapsed=Math.floor(pending.elapsedMs/3600_000);
+    const minElapsed=Math.floor(pending.elapsedMs/60_000)%60;
+    const clock=zh?hElapsed+'时'+minElapsed+'分':hElapsed+'h '+minElapsed+'m';
+    time.textContent=zh?clock+' / '+pending.maxHours+'时 · 按第 '+pending.baseStage+' 关产率':
+      clock+' / '+pending.maxHours+'h · S'+pending.baseStage+' rate';
+    preview.replaceChildren(patrolProgress(ctx,pending));
+    claim.disabled=!pending.claimable;
+    sweep.disabled=clearedCount<1||left<=0;
+    sweep.textContent=tr(api,lang,'quickSweep',{left,max:MAX_SWEEPS_PER_DAY});
+    // Update just the mounted preview. The surrounding controls retain focus.
+    doc.defaultView?.setTimeout?.(()=>{
+      if(patrolCard.isConnected && ctx.api.getProfile?.()===profile) update();
+    },10000);
+  }
+  update();
   return patrolCard;
 }
 
@@ -4996,6 +5031,17 @@ export function renderMetaPanel(container, screen, state, profile, api) {
   container.setAttribute?.('data-last-screen', view);
 
   const safeProfile = profile && typeof profile === 'object' ? profile : {settings: {language: 'zh'}};
+  if(local.supplyReceipt && (view!=='menu'||local.supplyReceipt.profile!==safeProfile ||
+      !['patrol','chests'].includes(local.lobbyModal)))local.supplyReceipt=null;
+  const inspect=local.supplyInspect;
+  if(inspect?.profile===safeProfile && inspect.screen===view) {
+    local.supplyInspect=null;
+    const {item}=inspect;
+    if(view==='gems' && safeProfile.gems?.bag?.some(g=>g.id===item.id))
+      local.gemModal={gemId:item.id,bucket:gemBucketOf(item),socketIdx:null};
+    if(view==='armory' && safeProfile.gear?.bag?.some(g=>g.id===item.id))
+      local.partModal={mode:'item',itemId:item.id};
+  }
   const lang = (safeProfile.settings?.language || safeProfile.language) === 'zh' ? 'zh' : 'en';
   const metaStats = computeMetaStats(safeProfile);
 

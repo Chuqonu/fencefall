@@ -1157,6 +1157,9 @@ test('v9 meta-panel & icons: Lobby declutter, persistent meta-toast-layer preser
     const host = doc.createElement('div');
     doc.body.append(host);
     const profile = createProfile('zh');
+    // An enabled preview can become stale before the claim is received.
+    // A new profile with zero time makes this a disabled button.
+    profile.patrol.lastClaimMs -= 3600_000;
     const api = {
       t: (k, v) => translate('zh', k, v),
       act(action) {
@@ -1183,6 +1186,7 @@ test('v9 meta-panel & icons: Lobby declutter, persistent meta-toast-layer preser
     // Triggering a failed patrol claim toast + closing toast must NOT rebuild meta-screen-host or meta-panel!
     const patrolBtn = findByTestId(host, 'btn-claim-patrol');
     assert.ok(patrolBtn, 'patrol claim button exists');
+    assert.equal(patrolBtn.disabled, false);
     patrolBtn.click();
 
     assert.equal(findByTestId(host, 'meta-screen-host'), screenHost, 'toast show preserves exact meta-screen-host reference');

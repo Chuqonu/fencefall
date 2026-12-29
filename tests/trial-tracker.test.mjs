@@ -62,5 +62,8 @@ test('an exceeded budget stays legible even if the primary counter was met',asyn
 test('the tracker fills to target but the detailed record keeps surplus actions',()=>{
   const feat={name:{en:'Until Dawn',zh:'直到黎明'},count:4,target:3,requirement:'min',limits:[]};
   assert.equal(trialHud(feat,'en'),'Until Dawn 3/3');
-  assert.equal(trialStatus(feat,'en'),'4/3');
+  assert.equal(trialStatus(feat,'en'),'4 (min 3)');
+  assert.equal(trialStatus(feat,'zh'),'4（至少 3）');
+  feat.limits=[{name:{zh:'反击炮',en:'Counter'},count:0,target:0,requirement:'max'}];
+  assert.equal(trialStatus(feat,'zh'),'4（至少 3） · 反击炮 0 次 ✓');
 });
