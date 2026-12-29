@@ -1348,7 +1348,6 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
 
     let draws = 0;
     draws += flushShadowBatch(cam, time, shadowCount);
-    if (rig) draws += rig.flush(cam,lighting,lightPack);
     draws += drawGroupedActorBatches(cam, time, lighting, lightPack, groups, true);
 
     gl.depthMask(true);
