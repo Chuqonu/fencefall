@@ -75,6 +75,29 @@ export function readSalvage(state) {
 export const TRAIN_WIDTH = 104;
 export const TRAIN_DEPTH = 96;
 export const COUPLING_RADIUS = 37;
+export const SWITCH_RADIUS = 42;
+export const SWITCH_Y = 286;
+export const SWITCH_XS = Object.freeze([72, 288]);
+
+export function switchRole(stage, wave, side) {
+  const ramSide = (stage + wave) % 2 ? -1 : 1;
+  return side === ramSide ? 'ram' : 'gun';
+}
+
+export function readTurnout(state) {
+  const f = state?.systems?.frontier;
+  const control = f?.turnout;
+  if (state?.endless || f?.rule !== 'fortress' || !control) return [];
+  return SWITCH_XS.map((x, i) => {
+    const side = i ? 1 : -1;
+    const role = switchRole(state.stageNumber, control.wave, side);
+    return {
+      id: 'switch-' + role, x, y: SWITCH_Y, role,
+      hold: control.focus === side ? control.hold : 0,
+      selected: control.choice === role,
+    };
+  });
+}
 
 export function couplingPoint(engine, wagon) {
   return { x: (engine.x + wagon.x) / 2, y: (engine.y + wagon.y) / 2 };
@@ -85,10 +108,10 @@ export function readFortress(state) {
   if (state?.endless || f?.rule !== 'fortress') return null;
   const train = f.train || null;
   const flash = f.railFlash?.until > state.time ? f.railFlash : null;
-  if (!train && !flash) return null;
+  if (!train && !flash && !f.turnout) return null;
   const actor = id => state.enemies?.find(e => e.id === id && e.hp > 0 && !e.dead) || null;
   const engine = train && actor(train.id);
-  const result = { train, engine, ram: null, gun: null, links: [], flash };
+  const result = { train, engine, ram: null, gun: null, links: [], switches: readTurnout(state), flash };
   if (engine) for (const module of train.wings || []) {
     if (module.status !== 'linked') continue;
     const wagon = actor(module.id);
@@ -117,8 +140,9 @@ export function getFrontierMarkers(state) {
     if (markers.some(m => m.id === id)) return;
     markers.push({ id, x, y, kind });
   };
-  if (f.rule === 'fortress' && f.train) {
+  if (f.rule === 'fortress' && (f.train || f.turnout)) {
     const rig = readFortress(state);
+    for (const point of rig.switches) add(point, point.selected ? 'ally' : 'objective');
     for (const link of rig.links) add(link, link.active ? 'target' : 'objective');
   }
   if (f.rule === 'salvage') {
