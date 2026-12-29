@@ -63,3 +63,26 @@ test('Atlas defers byte-budget eviction through grouped draws and deletes exactl
   assert.equal(new Set(deleted).size, 12);
   assert.equal(deleted.length, 12);
 });
+
+test('Software atlas economizes small props while the hero, full-size vehicles and explicit sizes keep their detail', () => {
+  const fakeGL = name => ({
+    createProgram(){},createVertexArray(){},texStorage2D(){},getExtension(){return null;},
+    RENDERER:1,getParameter:k=>k===1?name:0,
+  });
+  const soft = new ActorAtlasCache(fakeGL('ANGLE SwiftShader'));
+  const full = new ActorAtlasCache(fakeGL('Hardware'));
+  const forced = new ActorAtlasCache(fakeGL('llvmpipe'),{assetSizePx:256});
+  for (const cache of [full,forced]) {
+    assert.equal(cache.assetSizePx,256);
+    assert.equal(cache.droneSizePx,256);
+    assert.equal(cache.mineSizePx,256);
+    assert.equal(cache.propSizePx,256);
+  }
+  assert.equal(soft.assetSizePx,256);
+  assert.equal(soft.heroSizePx,256);
+  assert.equal(full.heroSizePx,384);
+  assert.equal(soft.droneSizePx,128);
+  assert.equal(soft.mineSizePx,96);
+  assert.equal(soft.propSizePx,128);
+  for (const cache of [soft,full,forced]) cache.dispose();
+});

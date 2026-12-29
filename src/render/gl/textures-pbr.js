@@ -3793,9 +3793,16 @@ export class ActorAtlasCache {
     this._frameActive = false;
     this.enemySizePx = opts.enemySizePx || 128;
     this.bossSizePx = opts.bossSizePx || 256;
-    this.heroSizePx = opts.heroSizePx || (glCaps?.isSoftwareRenderer ? 256 : 384);
+    // At a 324-pixel scene width, mines occupy about 26 pixels, drones
+    // and warheads 32–54. Keep supersampling above two texels per
+    // displayed pixel without baking ten 256² atlases on the first wave.
+    const compact = Boolean(glCaps?.isSoftwareRenderer);
+    this.heroSizePx = opts.heroSizePx || (compact ? 256 : 384);
     this.turretSizePx = opts.turretSizePx || 160;
     this.assetSizePx = opts.assetSizePx || 256;
+    this.droneSizePx = opts.assetSizePx || (compact ? 128 : 256);
+    this.mineSizePx = opts.assetSizePx || (compact ? 96 : 256);
+    this.propSizePx = opts.assetSizePx || (compact ? 128 : 256);
 
     this._cache = new Map();
     this._surfaces = new Map(); // Reusable offscreen 2D canvases keyed by `${slot}_${pxSize}`
@@ -4237,7 +4244,7 @@ export class ActorAtlasCache {
     const isFlame = Boolean(!isRepair && (cfg.isFlame || cfg.flameDrone || cfg.evolved));
     const isBlade = Boolean(!isRepair && (cfg.isBlade || cfg.bladeDrone));
     const rotorPhase = ((Math.floor(cfg.rotorPhase ?? cfg.phase ?? 0) % 4) + 4) & 3;
-    const pxSize = cfg.size || this.assetSizePx;
+    const pxSize = cfg.size || this.droneSizePx;
 
     const variant = isRepair ? 'rep' : isFlame ? 'flm' : isBlade ? 'bld' : 'cbt';
     const key = `drn|${variant}|p${rotorPhase}|s${pxSize}`;
@@ -4289,7 +4296,7 @@ export class ActorAtlasCache {
     if (this._disposed || !this.gl) return null;
     const cfg = (opts && typeof opts === 'object') ? opts : { armedPhase: Number(opts) || 0 };
     const armedPhase = ((Math.floor(cfg.armedPhase ?? cfg.phase ?? 0) % 2) + 2) & 1;
-    const pxSize = cfg.size || this.assetSizePx;
+    const pxSize = cfg.size || this.mineSizePx;
 
     const key = `mine|p${armedPhase}|s${pxSize}`;
     const cached = this._touch(key);
@@ -4381,7 +4388,7 @@ export class ActorAtlasCache {
     const cfg = isPhaseObj ? phaseOrOpts : (opts || {});
     const rawPhase = isPhaseObj ? (phaseOrOpts.phase ?? 0) : phaseOrOpts;
     const phase = normKind === 'cryo_pylon' ? (((Math.floor(rawPhase) % 2) + 2) & 1) : 0;
-    const pxSize = cfg.size || this.assetSizePx;
+    const pxSize = cfg.size || this.propSizePx;
 
     const key = `prop|${normKind}|p${phase}|s${pxSize}`;
     const cached = this._touch(key);
