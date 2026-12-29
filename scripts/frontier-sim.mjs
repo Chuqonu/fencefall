@@ -50,6 +50,7 @@ function actionCue(state, mode) {
   const f = state.systems.frontier;
   if (mode === 'ready' || !f || state.fence.hp <= state.fence.maxHp * 0.35) return 'ready';
   if (f.tideAt) return 'tide';
+  if (f.bossAction?.kind === 'valve' && f.bossAction.result === 'active') return 'valve';
   if (f.rule === 'tide') return null;
   if (f.rule === 'siege') return f.salvo || f.flank ? 'salvo' : null;
   if (state.trial && f.rule === 'convoy') {
@@ -145,9 +146,10 @@ export function simulateFrontier({
     }
     if (mode === 'aim') {
       const f = state.systems?.frontier;
-      const salvo = f?.salvo || f?.flank;
-      const target = salvo && state.enemies.find(e => e.id === salvo.id && e.hp > 0);
-      const aim = target && state.time - salvo.at >= latency * speed;
+      const siren = f?.bossAction?.kind === 'siren' && f.bossAction.result === 'active' && f.bossAction;
+      const marker = f?.salvo || f?.flank || siren;
+      const target = marker && state.enemies.find(e => e.id === marker.id && e.hp > 0);
+      const aim = target && state.time - (marker.at ?? marker.started) >= latency * speed;
       setManualAim(state, !!aim, aim ? target.x : undefined, aim ? target.y : undefined);
     }
     respond(state);
@@ -216,6 +218,7 @@ export function simulateFrontier({
       volleys: f.volleys, cooled: f.cooled, vented: round(f.vented), meltdowns: f.meltdowns,
       blocks: f.blockMask,
     },
+    bossAction: f?.bossAction,
     review: review && { key: review.key, wave: review.wave, count: review.count, tone: review.tone },
     savedAt, saveChecks, stars: settlement.stars, coins: settlement.coins, solvent: settlement.washSolvent,
   };

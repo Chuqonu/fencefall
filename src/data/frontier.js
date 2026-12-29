@@ -191,6 +191,19 @@ export function buildFrontierSpec(stage, chapter) {
     frontier.counter = copy('冰电直击降温，超载排半管热。首领抵挡 75% 冰火伤害，用电磁穿刺兼顾输出与冷却。', 'Ice and electric hits cool the reactor. Overdrive vents half a meter. The boss resists ice and fire. Favor electric.');
     frontier.skills = ['electro_pierce', 'arc_electron', 'gun'];
   }
+  if (stage === 220) {
+    frontier.counter = copy('涨潮前开超载。冰冻会治疗首领。领航员进港会再吹号角，电击或手瞄直击 3 轮也可截流。',
+      'Overdrive to stop tides. Freeze heals the boss. As the pilot enters, three electric or manually aimed gun hits can stop the siren.');
+  }
+  if (stage === 230) {
+    frontier.counter = copy('保留物理子弹。两系交替碎镜，首领首次破镜时再补第三种伤害，可将元素减伤从 75% 降到 25%，持续 4 秒。',
+      'Keep physical bullets. Mix two types to shatter a prism. Add a third type on the first boss break to drop elemental armor from 75% to 25% for 4s.');
+    frontier.skills = ['gun', 'thermobaric', 'electro_pierce'];
+  }
+  if (stage === 250) {
+    frontier.counter = copy('用电磁穿刺抵消升温。首领入场会打开热阀，冰电命中首领 4 轮或超载可关阀。首领抗冰火，优先电系。',
+      'Electric hits cool the furnace and bypass the boss’s fire and ice armor. Close its heat valve with four ice or electric hits, or Overdrive.');
+  }
   if (pattern) {
     const zh = cycle.map(r => SHORT_RULES[r].zh).join(' → ');
     const en = cycle.map(r => SHORT_RULES[r].en).join(' → ');
@@ -305,14 +318,16 @@ const TRIALS = freezeDeep({
     id: 'tide',
     name: copy('风暴引航', 'Storm Pilots'),
     hint: copy('点杀引潮者或超载', 'Stop the pilot or Overdrive'),
-    counter: copy('引潮者会同时发起涨潮和炮击。击杀标记目标或在预警时超载可一并中断。', 'A marked pilot calls a surge and salvo together. Kill the pilot or use Overdrive during the warning to cancel both.'),
+    counter: copy('击杀引潮者或超载可同时打断涨潮和炮击。首领进港后的号角还能用电击或手瞄直击 3 轮打断。',
+      'Kill the pilot or use Overdrive to cancel both attacks. Three electric or manually aimed gun hits can stop the boss’s second call.'),
     doctrine: 'breach', skills: ['gun', 'electro_pierce', 'cyclone'],
   },
   230: {
     id: 'relay',
     name: copy('棱镜过载', 'Prism Overload'),
     hint: copy('交替伤害碎镜降温', 'Break prisms to vent heat'),
-    counter: copy('棱镜吸收同系直击会额外升温。切换伤害击碎棱镜排热，或超载急冷。', 'Repeated direct hits of one type build heat. Break prisms with mixed damage to vent, or use Overdrive.'),
+    counter: copy('同系连击升温，混伤碎镜排热，超载可急冷。首领首次破镜时再补第三种伤害，可削弱护甲 4 秒。',
+      'Repeated hits of one type build heat. Mix types or Overdrive to cool. Add a third type at the first boss break to weaken its armor for 4s.'),
     doctrine: 'arc', skills: ['gun', 'thermobaric', 'electro_pierce'],
   },
   240: {
@@ -326,7 +341,8 @@ const TRIALS = freezeDeep({
     id: 'molten',
     name: copy('蒸汽潮汐', 'Steam Tide'),
     hint: copy('冰电降温，超载截潮', 'Vent heat and stop surges'),
-    counter: copy('涨潮时炉温加速攀升。冰、电直击持续降温，涨潮前超载可同时截流排热。', 'Surges heat the furnace faster. Cool it with ice and electric hits. Overdrive before a surge to stop it and vent.'),
+    counter: copy('涨潮时升温更快，预警时超载可截流排热。冰电命中首领 4 轮或超载可关热阀。',
+      'Surges heat the furnace faster. Overdrive stops tides and vents heat. Close the boss valve with four ice or electric hits, or Overdrive.'),
     doctrine: 'guard', skills: ['dry_ice', 'electro_pierce', 'ice_storm'],
   },
   260: {

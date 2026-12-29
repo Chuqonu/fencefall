@@ -6,6 +6,9 @@
 import { ARENA, STAGES_PER_CHAPTER, TOTAL_STAGES, WAVES_PER_STAGE, clamp, emit } from '../shared.js';
 import { FRONTIER_CHAPTERS, FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
 import { validEncounterSnapshot } from './frontier-save.js';
+import {
+  bossHit, checkBossEntry, finishBossAction, getBossCue, openBossAction, startPrism, validBossAction,
+} from './frontier-boss.js';
 import { recordResponse, validReview } from './frontier-review.js';
 export { getFrontierReview } from './frontier-review.js';
 import {
@@ -156,6 +159,7 @@ function prismDamage(state, f, enemy, amount, type, isDot) {
   if (state.time < enemy.frontierExposedUntil) return amount * 1.4;
   if (!isDot) {
     if (enemy.frontierAffinity && enemy.frontierAffinity !== type) {
+      startPrism(state, f, enemy, enemy.frontierAffinity, type);
       enemy.frontierAffinity = null;
       shatter(state, f, enemy, 1.6);
       return amount * 1.4;
@@ -171,13 +175,14 @@ function prismDamage(state, f, enemy, amount, type, isDot) {
 }
 
 /** Final damage pass. No damage type is an absolute key to a Frontier stage. */
-export function frontierDamage(state, enemy, damage, damageType, skillId, isDot, reactionType) {
+export function frontierDamage(state, enemy, damage, damageType, skillId, isDot, reactionType, resistance = 1) {
   const f = active(state);
   if (!f) {
     return Math.max(1, !state.endless && enemy.isBoss && enemy.counterStart
       ? armorDrillDamage(state, enemy, damage, damageType, skillId, isDot) : damage);
   }
-  let amount = damage;
+  let amount = enemy.isBoss && !isDot && f.bossAction
+    ? bossHit(state, f, enemy, damage, damageType, skillId, resistance) : damage;
   if (f.rule === 'molten' && !isDot && (damageType === 'ice' || damageType === 'electric')
       && state.time - f.lastCool >= 0.16) {
     f.lastCool = state.time;
@@ -205,6 +210,16 @@ export function frontierDamage(state, enemy, damage, damageType, skillId, isDot,
     if (state.time < enemy.frontierExposedUntil) amount *= 1.35;
     if (f.rule === 'siege' && amount >= enemy.hp) stopSpotter(f, enemy);
   }
+  // A lethal shot can end the run before the next fixed update. Resolve
+  // an active warning on this tick, including its genuine response credit.
+  if (Math.max(1, amount) >= enemy.hp) {
+    const siren = openBossAction(f, 'siren');
+    if (f.tideAt && (enemy.id === f.pilotId || enemy.id === siren?.id)) {
+      stopTide(state, f, enemy, true);
+    }
+    const valve = openBossAction(f, 'valve');
+    if (enemy.id === valve?.id) finishBossAction(state, valve, true);
+  }
   return Math.max(1, amount);
 }
 
@@ -217,23 +232,35 @@ function volley(state, applyWallDamage, enemy, hits, fraction) {
   }
 }
 
+function stopTide(state, f, pilot, killed) {
+  const siren = openBossAction(f, 'siren');
+  if (siren) finishBossAction(state, siren, true);
+  else if (f.pilotId && killed) f.pilotKills = (f.pilotKills || 0) + 1;
+  if (pilot) pilot.frontierPriority = false;
+  f.pilotId = null;
+  f.tideAt = 0;
+  markBlock(f);
+  f.interrupts++;
+  recordResponse(f, 'tideStop');
+  notice(state, f, 'cancel');
+}
+
 function updateTide(state, f, overdrive, addProjectile) {
   if (!f.tideAt) return;
-  const pilot = f.pilotId && state.enemies.find(e => e.id === f.pilotId && living(e));
-  if (overdrive || (f.pilotId && !pilot)) {
-    if (pilot) pilot.frontierPriority = false;
-    f.pilotId = null;
-    f.tideAt = 0;
-    markBlock(f);
-    f.interrupts++;
-    recordResponse(f, 'tideStop');
-    notice(state, f, 'cancel');
+  const siren = openBossAction(f, 'siren');
+  const marker = siren?.id || f.pilotId;
+  const pilot = marker && state.enemies.find(e => e.id === marker && living(e));
+  if (overdrive || (marker && !pilot) || siren?.count === 3) {
+    stopTide(state, f, pilot, !pilot);
   } else if (state.time >= f.tideAt) {
     f.tideAt = 0;
     f.tideUntil = state.time + TIDE_DURATION;
     f.surges++;
     recordResponse(f, 'surges');
-    if (pilot) {
+    if (siren) {
+      finishBossAction(state, siren, false);
+      if (pilot) pilot.frontierPriority = false;
+    } else if (pilot) {
       pilot.frontierPriority = false;
       launchBarrage(state, addProjectile, pilot, 4, .2);
       f.volleys++;
@@ -247,7 +274,13 @@ function updateTide(state, f, overdrive, addProjectile) {
 
 function updateHeat(state, f, dt, overdrive, applyWallDamage) {
   const rise = f.rule === 'relay' ? 6 : 8 + f.wave * 0.28;
-  const pressure = f.tideUntil > state.time ? 2.5 : 1;
+  const valve = openBossAction(f, 'valve');
+  if (valve && (overdrive || valve.count === 4)) {
+    finishBossAction(state, valve, true);
+    if (!overdrive) vent(f, 25);
+  }
+  // In Steam Tide the two heaters never multiply one another.
+  const pressure = f.tideUntil > state.time ? 2.5 : valve?.result === 'active' ? 1.85 : 1;
   f.heat = clamp((Number(f.heat) || 0) + rise * pressure * dt, 0, 100);
   if (overdrive) {
     vent(f, 50);
@@ -255,6 +288,7 @@ function updateHeat(state, f, dt, overdrive, applyWallDamage) {
     notice(state, f, 'vent');
   }
   if (f.heat >= 100) {
+    if (valve?.result === 'active') finishBossAction(state, valve, false);
     f.meltdowns++;
     recordResponse(f, 'eruption');
     f.heat = 12;
@@ -293,13 +327,17 @@ export function updateFrontier(state, dt, applyWallDamage, addProjectile) {
       }
     }
     if (!holdsRule(f, e)) continue;
+    if (e.isBoss) checkBossEntry(state, f, e);
     if (state.trial && f.rule === 'convoy' && overdrive && e.frontierStacks > 0) {
       e.frontierStacks = Math.max(0, e.frontierStacks - 8);
       if (!e.frontierStacks) shatter(state, f, e, 3);
     }
     if ((f.rule === 'convoy' && !state.trial) || f.rule === 'relay') updateRetaliation(state, f, e, addProjectile);
     if (f.rule === 'convoy' && e.frontierStacks > 0 && (f.platedX == null || e.isBoss)) f.platedX = e.x;
-    if (f.rule === 'tide') e.frontierStacks = state.time < f.tideUntil ? 1 : 0;
+    if (f.rule === 'tide') {
+      const siren = e.isBoss && openBossAction(f, 'siren');
+      e.frontierStacks = siren ? 3 - siren.count : state.time < f.tideUntil ? 1 : 0;
+    }
     if (f.rule === 'molten') e.frontierStacks = Math.floor(f.heat * 0.12);
     if (f.rule === 'siege' && !e.burrowed && e.y >= 12 && (e.isBoss || (!target && !e.frontierArmed))) {
       target = e;
@@ -343,7 +381,12 @@ export function validateFrontierState(f, stage, snapshot = null) {
   if (!inRange(f.vented, 0, 1e10) || !inRange(f.blockVent, 0, 1e10)) return false;
   if (f.pilotId != null && (f.rule !== 'tide' || typeof f.pilotId !== 'string' || !/^e[0-9]{1,16}$/.test(f.pilotId))) return false;
   if (!inRange(f.lastFeed ?? -1, -1, 1e8)) return false;
-  if (!validReview(f)) return false;
+  if (f.pilotKills !== undefined && (!Number.isInteger(f.pilotKills)
+      || !inRange(f.pilotKills, 0, Math.min(7, f.interrupts)) || !['tide', 'eclipse'].includes(f.id))) return false;
+  if (f.manualJams !== undefined && (!Number.isInteger(f.manualJams)
+      || !inRange(f.manualJams, 0, f.review?.jam?.count ?? 0) || !['siege', 'eclipse'].includes(f.id))) return false;
+  if (snapshot && !snapshot.trial && (f.pilotKills !== undefined || f.manualJams !== undefined)) return false;
+  if (!validReview(f) || !validBossAction(f, stage, snapshot)) return false;
   if (f.echo !== undefined || f.echoAt !== undefined) {
     if (f.rule !== 'convoy' || !Number.isInteger(f.echo) || !inRange(f.echo, 0, MIRROR_LIMIT)) return false;
     if (!timestamp(f.echoAt ?? 0) || (f.echoAt && !f.echo) || (f.echo === MIRROR_LIMIT && !f.echoAt)) return false;
@@ -373,6 +416,10 @@ export function getFrontierCue(state, lang = 'en') {
   const cue = (label, hint, ratio, tone = 'info') => ({ label, hint, ratio: clamp(ratio, 0, 1), tone });
   const remaining = until => Math.max(0, until - state.time).toFixed(1) + 's';
   const heat = (zh ? '炉温 ' : 'Heat ') + Math.floor(f.heat) + '%';
+  if (f.bossAction && !(f.rule === 'relay' && state.trial && f.heat >= 70)) {
+    const bossCue = getBossCue(state, f, lang);
+    if (bossCue) return bossCue;
+  }
   if (hasTide(state, f) && f.tideAt > 0) {
     const pilot = pilotTide(state, f);
     let hint;
@@ -522,7 +569,14 @@ export function getFrontierObjective(runOrStage) {
   const f = run?.systems?.frontier;
   const count = f?.id === id ? clamp(Math.floor(obj.progress(f)) || 0, 0, target) : 0;
   return {
-    id, name: { zh: obj.zh, en: obj.en }, goal: obj.description(target, run?.trial), count, target,
+    id, name: { zh: obj.zh, en: obj.en },
+    goal: stage === 220
+      ? {
+        zh: '截断涨潮 ' + target + ' 次并通关，含首领号角',
+        en: 'Stop ' + target + ' tides and win. Stopping ' + (run?.trial ? 'pilots or the siren' : 'the siren') + ' counts.',
+      }
+      : obj.description(target, run?.trial),
+    count, target,
     achieved: run?.phase === 'victory' && count >= target,
   };
 }

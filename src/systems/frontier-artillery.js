@@ -136,7 +136,10 @@ function resolveSalvo(state, f, key, target, interrupt, addProjectile) {
   }
   if ((!target && !delayed) || interrupt) {
     f.interrupts++;
-    if (delayed) recordResponse(f, 'jam');
+    if (delayed) {
+      recordResponse(f, 'jam');
+      if (salvo.jammed) f.manualJams = (f.manualJams || 0) + 1;
+    }
     if (target) {
       if (!delayed || target.id !== f.salvo?.id) stopSpotter(f, target);
       target.frontierExposedUntil = state.time + 3;

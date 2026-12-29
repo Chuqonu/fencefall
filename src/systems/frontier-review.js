@@ -95,6 +95,28 @@ function describe(state, key, entry) {
   };
 }
 
+function specialReview(action, victory) {
+  if (!action || action.result === 'active') return null;
+  const ok = action.result === 'countered';
+  if (!victory && ok) return null;
+  let label, hint;
+  if (action.kind === 'siren') {
+    label = ok ? text('中断进港号角', 'Siren stopped') : text('错过进港号角', 'Siren sounded');
+    hint = text('用电击或手瞄命中首领 3 轮，超载也可拦截。', 'Hit the pilot three times with electric shots or manual gunfire, or use Overdrive.');
+  } else if (action.kind === 'prism') {
+    label = ok ? text('三系破镜 3/3', 'Prism inverted 3/3') : text('首轮破镜 2/3', 'First prism 2/3');
+    hint = text('保留物理弹，配温压和电磁凑齐三种伤害。', 'Keep physical bullets. Add Thermo and Electro for three damage types.');
+  } else if (action.kind === 'valve') {
+    label = ok ? text('关闭热阀', 'Valve closed') : text('热阀未关', 'Valve left open');
+    hint = text('冰电直击首领 4 轮或超载可关阀，电系还能绕开护甲。', 'Four ice or electric hits on the boss close the valve. Overdrive also works.');
+  } else return null;
+  return {
+    key: action.kind, count: action.count, wave: WAVES_PER_STAGE,
+    tone: ok ? 'success' : 'warning', hint,
+    label: text('第 20 波 · ' + label.zh, 'W20 · ' + label.en),
+  };
+}
+
 /** Report observed successes or threats. Never turn incoming fire into a
  * claim that the wall took damage, or a missed goal into a cause of loss. */
 export function getFrontierReview(state) {
@@ -105,6 +127,8 @@ export function getFrontierReview(state) {
   if (!f || !Object.hasOwn(FRONTIER_RULES, f.rule) || !validReview(f)) return null;
   const victory = state.phase === 'victory';
   const wave = f.wave;
+  const boss = specialReview(f.bossAction, victory);
+  if (boss) return boss;
   const log = f.review || {};
   let risk, success;
   for (const key of Object.keys(log)) {

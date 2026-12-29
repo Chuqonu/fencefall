@@ -80,6 +80,6 @@ export function validEncounterSnapshot(s, stage, f) {
   if (!finale && f.rule !== ruleAtWave(spec.frontier, f.wave)) return false;
   const completedMask = (1 << Math.ceil(f.wave / 5)) - 1;
   if (f.blockMask > completedMask) return false;
-  if (f.id === 'tide' && f.surges + f.interrupts > 7) return false;
+  if (f.id === 'tide' && f.surges + f.interrupts > (f.bossAction?.kind === 'siren' ? 8 : 7)) return false;
   return true;
 }
