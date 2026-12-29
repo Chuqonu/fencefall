@@ -14,6 +14,7 @@ import * as combat from './systems/combat.js';
 import * as hero from './systems/hero.js';
 import * as drafts from './systems/drafts.js';
 import * as progression from './systems/progression.js';
+import {setChainMode, takeChain} from './systems/draft-chain.js';
 import {setBlueprint} from './systems/blueprints.js';
 import {configureDoctrine} from './systems/doctrines.js';
 import * as runes from './systems/runes.js';
@@ -280,7 +281,7 @@ export const ACTIONS = Object.freeze([
   'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
   'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'resolveGemWash', 'openSupplyCrate',
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
-  'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining', 'setBlueprint', 'focusDraft',
+  'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining', 'setBlueprint', 'focusDraft', 'chainMode',
   'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
   'loginCode', 'logoutAccount', 'getSyncLink', 'vipTopUpMats', 'vipUnlockStages', 'vipResetProgress',
   'cloudConnect', 'cloudConnectWorker', 'cloudDisconnect', 'cloudSyncNow', 'cloudForcePush', 'cloudForcePull', 'getCloudPairingLink',
@@ -421,6 +422,7 @@ export function computeUiMark(view, state, prof, cloud) {
     state?.speed ?? 1,
     state?.level ?? state?.draftLevel ?? 0,
     queuedPicks,
+    prof?.blueprints?.chain ? 1 : 0,
     state?.draft?.openingDrop ? 1 : 0,
     state?.rerollsLeft ?? 0,
     state?.draftRerollsUsed ?? 0,
@@ -493,6 +495,18 @@ export function patchGunnerInspectorLive(container, state, api) {
   return true;
 }
 
+// The director and combat stay on their normal 60 Hz timeline. Let the
+// two-second warning actually read at 2×/3×, without rewriting player speed
+// or introducing a real-time timer. A tap or speed input skips this beat.
+export function bossEntryVisible(run) {
+  if (!run || run.endless || run.phase !== 'playing' || run.bossKills > 0) return false;
+  const waves = run.systems?.waves;
+  const until = waves?.approach?.spawnAt;
+  if (Number.isFinite(until) && until >= run.time && until - run.time <= 2.1) return true;
+  const at = waves?.bossAt;
+  return Number.isFinite(at) && at <= run.time && run.time - at < 1.1;
+}
+
 export async function createController(options = {}) {
   const modules = MODULES;
   const injected = options.storage || null;
@@ -513,6 +527,13 @@ export async function createController(options = {}) {
   let screenChangeHandler = null;
   let terminalChoreoPending = false;
   const settledIds = new Set();
+  let skippedEntry = null;
+  function entryPacing() {
+    return run?.speed > 1 && skippedEntry !== run.runId && !run.manualAim?.active && bossEntryVisible(run);
+  }
+  function skipEntry() {
+    if (run && bossEntryVisible(run)) skippedEntry = run.runId;
+  }
   const ui = {screen: 'menu', selectedSlot: -1, hoverSlot: -1, hoverIntent: '', message: '', exportText: ''};
 
   function rendererModeOf(prof = profile) {
@@ -949,6 +970,7 @@ export async function createController(options = {}) {
       if (!run) return {ok: false, reason: 'no-run'};
       const value = Number(payload.value);
       if (!PERMITTED_SPEEDS.includes(value)) return {ok: false, reason: 'bad-speed'};
+      skipEntry();
       engine.setSpeed?.(run, value);
       run.speed = value;
       profile.speed = value;
@@ -1071,7 +1093,16 @@ export async function createController(options = {}) {
       return {ok: true};
     }
 
-    if (action === 'chooseDraft') return chooseDraft(payload.index);
+    if (action === 'chainMode') return runMeta(setChainMode, run, payload.enabled);
+    if (action === 'chooseDraft') {
+      if (payload.chain != null) {
+        if (!profile.blueprints?.chain) return {ok:false, reason:'chainUnavailable'};
+        const res = takeChain(run, payload.index, payload.chain);
+        if (res.ok) saveRun();
+        return res;
+      }
+      return chooseDraft(payload.index);
+    }
 
     if (action === 'focusDraft') {
       if (!run) return {ok: false, reason: 'no-run'};
@@ -1164,7 +1195,7 @@ export async function createController(options = {}) {
     if (action === 'washGem') return runMeta(progression.washGem, payload.gemId || payload.id, payload);
     if (action === 'resolveGemWash') return runMeta(progression.resolveGemWash, payload.gemId || payload.id, payload.accept !== false);
     if (action === 'openSupplyCrate') {
-      return runMeta(progression.openSupplyCrate, payload.tier || 'ordinary', payload.count || 1, payload);
+      return runMeta(progression.openSupplyCrate, payload.tier ?? 'ordinary', payload.count ?? 1, payload);
     }
 
     // --- v11 Universal Runes (9/9/9/3) Actions (NO Masteries) ---
@@ -1834,7 +1865,9 @@ export async function createController(options = {}) {
     disconnectCloud: disconnectCloudSync,
     t: translate,
     act,
+    skipEntry,
     getUI: () => ({
+      entryPacing: entryPacing(),
       screen: ui.screen,
       selectedSlot: ui.selectedSlot,
       hoverSlot: ui.hoverSlot,
@@ -2283,6 +2316,7 @@ async function mount() {
   // Tap/pointerdown anywhere on the battle canvas cleanly skips an active 1.5s Boss Intro!
   if (canvas && typeof canvas.addEventListener === 'function') {
     canvas.addEventListener('pointerdown', () => {
+      api.skipEntry?.();
       try { activeRenderer?.skipBossIntro?.(); } catch { /* ignore */ }
     }, {passive: true});
   }
@@ -2746,8 +2780,9 @@ async function mount() {
       const prevPhase = state.phase;
       const prevRoulette = state.eliteRoulette;
       try {
-        if (typeof engine.advanceRun === 'function') engine.advanceRun(state, dt);
-        else engine.advance?.(state, dt);
+        const simDt = view.entryPacing ? dt / state.speed : dt;
+        if (typeof engine.advanceRun === 'function') engine.advanceRun(state, simDt);
+        else engine.advance?.(state, simDt);
       } catch (error) { console.error(error); }
       const events = takeEventsSafe(state);
       let hasTerminalEvent = false;

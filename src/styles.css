@@ -7344,3 +7344,73 @@ html.is-ios-standalone .hud.battle-top {
 /* Rerolls and queued picks keep their touch targets in place. */
 .ff-draft-drawer[data-next], .ff-draft-drawer[data-next] .ff-choice,
 .ff-draft-drawer[data-next] .ff-draft-item { animation: none; }
+
+.ff-draft-drawer:has(.ff-chain-toggle) { max-height: min(73dvh, 520px); }
+.ff-draft-head-row:has(.ff-chain-toggle) { gap: 4px; }
+.btn.ff-chain-toggle {
+  min-height: 40px; padding: 4px 8px; font: 700 .78rem/1.3 var(--font-body);
+  letter-spacing: 0; text-transform: none; color: #a5f9ef; border-color: #50b6bd;
+  background: #10303a;
+}
+.ff-chain-toggle[aria-pressed=true] { color: #fff3b2; border-color: #ddaa4d; background: #392a16; }
+.ff-chain-list { display: grid; gap: 3px; width: 100%; margin-top: auto; }
+.ff-chain-line {
+  display: flex; gap: 2px; align-items: center; text-align: left; min-height: 29px; padding-top: 3px;
+  border-top: 1px solid #a6c9d941; color: #ecf7ff; font: 650 .74rem/1.13 var(--font-body);
+  text-transform: none; white-space: normal; letter-spacing: 0; overflow-wrap: anywhere;
+}
+.ff-chain-line b { color: #79f2cf; }
+.ff-chain-line svg { flex-shrink: 0; }
+.ff-draft-drawer.is-chain .ff-choice-icon-stage { min-height: 34px; height: 38px; }
+.ff-draft-drawer.is-chain .ff-choice-icon .catalog-icon { width: 33px; height: 33px; }
+@media (max-width: 410px) {
+  .ff-draft-head-row:has(.ff-chain-toggle) .ff-draft-eyebrow { padding: 2px 4px; font-size: .66rem; }
+  .ff-draft-head-row:has(.ff-chain-toggle) .ff-draft-queue-pill { padding: 2px 4px; }
+  .ff-draft-head-row:has(.ff-chain-toggle) .ff-draft-queue-pill svg { display: none; }
+  .ff-draft-head-row .btn.ff-chain-toggle { padding: 4px 5px; }
+}
+@media (max-height: 580px) {
+  .ff-draft-drawer, .ff-draft-drawer:has(.ff-draft-guide),
+  .ff-draft-drawer:has(.ff-chain-toggle) { max-height: calc(100dvh - 16px); }
+}
+
+/* Keep the lane clear at boss entry. The signal stays on the outer edge.
+   Once the actor passes the gate, the full resistance row can unfold. */
+.shell.has-boss .hud.battle-top { gap: 2px; }
+.shell.has-boss .hud-row-main { pointer-events: none; }
+.shell.has-boss .hud-row-main button { pointer-events: auto; }
+.shell.has-boss .xp-strip { min-height: 3px; height: 3px; padding: 0; }
+.shell.has-boss .xp-strip .meter-track { height: 3px; }
+.shell.has-boss .xp-lv-pill, .shell.has-boss .xp-val-text { position: absolute; width: 1px; height: 1px; clip-path: inset(100%); }
+.shell.has-boss .hud-aim-pill { position: absolute; right: 6px; top: 100%; }
+.boss-banner { padding: 3px 6px; gap: 6px; border-radius: 4px; box-shadow: 0 3px 8px #0008; }
+.boss-banner-icon svg { width: 28px; height: 28px; display: block; }
+.boss-banner.is-arriving .boss-tags-row { display: none; }
+.boss-banner.is-enraged { animation: none; box-shadow: 0 3px 11px #ad233e54; }
+.boss-banner.is-enraged::before { animation-duration: 1.6s; }
+.boss-banner-head { line-height: 1.2; min-height: 16px; }
+.boss-banner-name { font-size: .8rem; }
+.boss-tier-badge, .boss-hp-text { white-space: nowrap; }
+.boss-bar-track { height: 8px; }
+.shell.has-boss .skill-bar { transform: translate3d(0, 28px, 0); }
+.shell.has-boss .ff-signals { max-width: min(128px, 35%); margin: 2px 0 0 auto; text-align: right; }
+.shell.has-boss .ff-hud-cue { padding: 4px 6px 6px; line-height: 1.2; text-wrap: balance; }
+.ff-hud-cue { border-left: 2px solid currentColor; }
+.ff-hud-cue[data-tone=danger] { background: #3c1719f5; }
+.hud-ctrl-btn.is-thumb-speed.is-entry-pace {
+  width: auto; min-width: 78px; padding: 0 7px; font-size: .76rem;
+  color: #ffe2b0 !important; border-color: #ffb952 !important; background: #321d0df0 !important;
+}
+@media (max-width: 415px) {
+  .boss-tier-badge { display: none; }
+  .boss-hp-text { font-size: .7rem; }
+}
+
+.ff-prep-row:has(.ff-book-open) .ff-book-open small {
+  text-overflow: clip;
+  white-space: normal;
+  line-height: 1.1;
+}
+.ff-prep-row:has(.ff-book-open) .ff-book-open { overflow-wrap: anywhere; }
+.ff-choice-ribbon .ff-choice-tag-txt { font-size: .65rem; }
+.ff-choice-ribbon-meta { flex-shrink: 0; }

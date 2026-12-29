@@ -47,6 +47,7 @@ def state(page):
     return page.evaluate("""() => {
       const a=window.__FENCEFALL_API__, r=a.getState();
       return {screen:a.getUI().screen, phase:r?.phase, paused:r?.paused, runId:r?.runId,
+        entry:a.getUI().entryPacing, approaching:!!r?.systems?.waves?.approach,
         stage:r?.stageNumber, seed:r?.seed, trial:r?.trial, speed:r?.speed, wave:r?.wave.current, t:r?.time, kills:r?.kills, wall:r?.fence.hp,
         overdrive:r?.overdrive.charge, uses:r?.overdrive.uses, cards:r?.draft?.options,
         roulette:!!r?.eliteRoulette, alive:r?.enemies.length, boss:r?.enemies.some(e=>e.isBoss),
@@ -147,6 +148,8 @@ def play(b, args):
         seen = set()
         card_count = 0
         grant_count = 0
+        input_count = 0
+        shown_chain = False
         while time.monotonic()-start < 450:
             page.wait_for_timeout(230)
             s = state(page)
@@ -160,7 +163,7 @@ def play(b, args):
                     seals:p.campaign.frontierTrials,mastered:r.settlement.masteredCards,
                     next:p.campaign.selectedStage,highest:p.campaign.highestCleared,ledger:p.settledRuns.length,
                     renderer:getRenderStats()}; }""")
-                log("results",summary=summary,picks=card_count,crates=grant_count)
+                log("results",summary=summary,picks=card_count,inputs=input_count,crates=grant_count)
                 if args.endless and summary["phase"]=="victory":
                     click("btn-endless")
                     page.wait_for_function(API+".getState().wave.current>=21")
@@ -183,10 +186,18 @@ def play(b, args):
                         snap(f"12-focus-{before}")
                     if page.locator(".ff-choice.is-tracked").count():
                         idx = int(page.locator(".ff-choice.is-tracked").first.get_attribute("data-index"))
+                if args.chain and tid('toggle-chain').count() and tid('toggle-chain').get_attribute('aria-pressed') == 'false':
+                    click('toggle-chain')
+                    page.locator('.ff-choice[data-chain]').first.wait_for()
                 if card_count in (0,3,13):
                     snap("10-draft-%02d"%card_count)
-                card_count+=1
-                log("draft",wave=s["wave"],t=s["t"],card=s["cards"][idx]["id"],offered=[x["id"] for x in s["cards"]])
+                extras=tid('chain-extras-'+str(idx)).locator('.ff-chain-line').evaluate_all('(els)=>els.map(el=>el.dataset.cardId)')
+                if extras and not shown_chain:
+                    snap('15-chain')
+                    shown_chain=True
+                input_count+=1
+                card_count+=1+len(extras)
+                log("draft",wave=s["wave"],t=s["t"],card=s["cards"][idx]["id"],extra=extras,offered=[x["id"] for x in s["cards"]])
                 if mobile:
                     click(f"draft-choice-{idx}")
                 else:
@@ -207,7 +218,12 @@ def play(b, args):
                 log("wave",**s)
                 if s["wave"] in [1,5,12,18,20]:
                     snap(f"20-wave-{s['wave']:02d}")
+            if s["approaching"] and "warning" not in seen:
+                seen.add("warning")
+                log("warning",**s)
+                snap("80-approach")
             if s["boss"] and "boss" not in seen:
+                log("boss",**s)
                 snap("81-boss")
                 seen.add("boss")
             if s["overdrive"] >= 100:
@@ -250,7 +266,7 @@ if __name__ == "__main__":
     parser.add_argument("--plan")
     parser.add_argument("--width", type=int)
     parser.add_argument("--height", type=int)
-    for flag in ("desktop","static","real-time","menu-only","endless","trial"):
+    for flag in ("desktop","static","real-time","menu-only","endless","trial","chain"):
         parser.add_argument("--"+flag, action="store_true")
     args = parser.parse_args()
     with sync_playwright() as p:

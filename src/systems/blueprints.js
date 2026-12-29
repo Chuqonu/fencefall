@@ -7,6 +7,7 @@ import {MAX_ACTIVE_SKILLS, TOTAL_STAGES} from '../shared.js';
 import {DRAFT_CARDS, DRAFT_CARD_MAP, SKILLS, isCardEligible} from '../data/skills.js';
 
 export const PLAN_UNLOCK_STAGE = 3;
+export const CHAIN_UNLOCK_STAGE = 5;
 export const PLAN_CARDS = Object.freeze(DRAFT_CARDS.filter(c =>
   c.kind === 'combo' || c.kind === 'evolution' || c.tier >= 3));
 const targetIds = new Set(PLAN_CARDS.map(c => c.id));
@@ -15,7 +16,7 @@ const isMap = value => value !== null && typeof value === 'object' && !Array.isA
   && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 
 export function createBlueprints() {
-  return {targets: {standard: null, breach: null, arc: null, guard: null}, mastered: {}};
+  return {targets: {standard: null, breach: null, arc: null, guard: null}, mastered: {}, chain: false};
 }
 
 /** A missing field migrates to a fresh record. Corrupt records return null. */
@@ -24,8 +25,11 @@ export function readBlueprints(value, highest) {
   if (value === undefined) return out;
   if (!Number.isInteger(highest) || highest < 0 || highest > TOTAL_STAGES
       || !isMap(value) || !isMap(value.targets) || !isMap(value.mastered)
-      || Object.keys(value).some(k => k !== 'targets' && k !== 'mastered')
+      || Object.keys(value).some(k => k !== 'targets' && k !== 'mastered' && k !== 'chain')
+      || (value.chain !== undefined && typeof value.chain !== 'boolean')
+      || (value.chain && highest < CHAIN_UNLOCK_STAGE)
       || Object.keys(value.targets).some(k => !styles.includes(k))) return null;
+  out.chain = value.chain === true;
   for (const k of styles) {
     const id = value.targets[k];
     if (id !== null && (!targetIds.has(id) || highest < PLAN_UNLOCK_STAGE)) return null;

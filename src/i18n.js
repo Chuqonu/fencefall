@@ -391,6 +391,7 @@ const ROWS = [
   ['endlessBest', 'Best wave {wave}', '最高纪录 {wave} 波'],
   ['endlessWave', '∞ W{wave}', '无尽 {wave} 波'],
   ['lastDebrief', 'Last report', '上局战报'],
+  ['chainUnavailable', 'That set has changed. Review the new cards.', '选卡队列已变化，请确认新卡。'],
   ['planLocked', 'Clear stage 3 to track builds.', '通关第 3 关后可追踪构筑。'],
   ['invalidPlan', 'Choose a combo or evolution.', '请选择一张组合或进化卡。'],
   ['focusUnavailable', 'These choices changed. Check your target again.', '卡片已变化，请重新确认目标。'],

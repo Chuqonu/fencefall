@@ -805,6 +805,10 @@ export function mountShell(root, api) {
     const action = button.dataset.action;
     if (action === 'speedCycle') {
       const state = readState();
+      if (readUI()?.entryPacing) {
+        api.skipEntry?.();
+        return;
+      }
       const cur = Number(state?.speed) || 1;
       const idx = CYCLE_SPEEDS.indexOf(cur);
       const next = CYCLE_SPEEDS[(idx + 1) % CYCLE_SPEEDS.length];
@@ -901,7 +905,11 @@ export function mountShell(root, api) {
     if (state.phase === 'draft' && !state.eliteRoulette) {
       if (digit >= 1 && digit <= 3) {
         event.preventDefault();
-        api.act('chooseDraft', {index: digit - 1});
+        // Both touch and keyboard act on the exact set currently shown.
+        if (overlayRoot.__ffShownDraft && state.draft !== overlayRoot.__ffShownDraft) return;
+        const choice = overlayRoot.querySelector?.('[data-testid="draft-choice-' + (digit - 1) + '"]');
+        const chain = choice?.getAttribute('data-chain');
+        api.act('chooseDraft', chain ? {index: digit - 1, chain} : {index: digit - 1});
       }
       return;
     }
@@ -1149,8 +1157,11 @@ export function mountShell(root, api) {
     if (allowTextUpdate) {
       const progress = getDoctrineProgress(state);
       const cue = getFrontierCue(state, lang);
-      const showMedal = !!progress && !state.endless;
-      signals.hidden = held || overlayOpen || (!cue && !showMedal);
+      const entry = !!state.systems?.waves?.approach;
+      const showMedal = !!progress && !state.endless && !entry && !scan.activeBoss && cue?.tone !== 'danger';
+      const showCue = !!cue && (!entry || cue.tone === 'danger')
+        && (!scan.activeBoss || cue.tone === 'danger' || cue.tone === 'success');
+      signals.hidden = held || overlayOpen || (!showCue && !showMedal);
       medalText.hidden = !showMedal;
       if (showMedal) {
         const plan = DOCTRINES[progress.id];
@@ -1161,8 +1172,8 @@ export function mountShell(root, api) {
         medalText.setAttribute('aria-label', (progress.goal || plan.goal)[lang] + ' ' + value + shield);
         medalText.classList.toggle('is-done', progress.met);
       }
-      cueBox.hidden = !cue;
-      if (cue) {
+      cueBox.hidden = !showCue;
+      if (showCue) {
         cueBox.dataset.tone = cue.tone;
         setText(cueTitle, cue.label);
         setText(cueHint, cue.hint);
@@ -1207,12 +1218,16 @@ export function mountShell(root, api) {
     const spd = Number(state.speed) || 1;
     speedButton.hidden = false;
     speedButton.inert = overlayOpen || showPauseModal;
-    setText(speedButton, `${spd}×`);
+    const entryFocus = !!ui?.entryPacing;
+    speedButton.classList.toggle('is-entry-pace', entryFocus);
+    setText(speedButton, entryFocus ? '1×  ›  ' + spd + '×' : `${spd}×`);
     speedButton.disabled = isTerminalPhase(phaseName);
     speedButton.classList.toggle('is-spd-1', spd === 1);
     speedButton.classList.toggle('is-spd-2', spd === 2);
     speedButton.classList.toggle('is-spd-3', spd >= 3);
-    speedButton.setAttribute('aria-label', `${text('pauseSpeed')}: ${spd}×`);
+    speedButton.setAttribute('aria-label', entryFocus
+      ? (lang === 'zh' ? '跳过首领入场，恢复 ' : 'Skip boss entrance and resume at ') + spd + '×'
+      : `${text('pauseSpeed')}: ${spd}×`);
 
     pauseButton.disabled = isTerminalPhase(phaseName);
     pauseButton.setAttribute('data-action', held ? 'resume' : 'pause');
@@ -1308,6 +1323,7 @@ export function mountShell(root, api) {
     shell.classList.toggle('has-boss', Boolean(activeBoss));
     if (activeBoss) {
       bossBanner.hidden = false;
+      bossBanner.classList.toggle('is-arriving', activeBoss.y < 140);
       const bDef = ENEMIES[activeBoss.kind] || null;
       const spec = getStageSpec(sNum);
       const bName = (spec?.boss === activeBoss.kind && spec?.bossTitle)
@@ -1586,9 +1602,12 @@ export function mountShell(root, api) {
     setText(phaseBadgeNode, pTxt);
     phaseBadgeNode.classList.toggle('is-danger', pTxt === text('fenceDanger'));
 
+    const entryName = state.systems?.waves?.approach && stageSpec?.bossTitle
+      ? (lang === 'zh' ? '首领接近 · ' : 'Boss approaching · ') + localize(stageSpec.bossTitle,lang)
+      : '';
     const note = messageText(ui?.message, lang);
     setText(messageNode, note);
-    setText(liveNode, [pTxt, note].filter(Boolean).join(' · '));
+    setText(liveNode, [entryName, pTxt, note].filter(Boolean).join(' · '));
   }
 
   function destroy() {
@@ -1833,6 +1852,7 @@ function battleCriticalKey(state, profile, ui, boss) {
     state?.paused ? 1 : 0,
     state?.hiddenPaused ? 1 : 0,
     state?.speed ?? 1,
+    ui?.entryPacing ? 1 : 0,
     state?.stageNum ?? state?.stageNumber ?? '',
     wave,
     state?.level ?? state?.draftLevel ?? 0,

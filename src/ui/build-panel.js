@@ -18,6 +18,7 @@ import {DRAFT_CARDS, SKILLS, getCard} from '../data/skills.js';
 import {getStageSpec} from '../data/expeditions.js';
 import {ENEMIES} from '../data/enemies.js';
 import {formatNum, localize, t as translate} from '../i18n.js';
+import {chainSize, previewChain} from '../systems/draft-chain.js';
 import {getFocusOffer} from '../systems/drafts.js';
 import {getDoctrineDraftHint} from '../systems/doctrines.js';
 import {blueprintPath, blocksBlueprint} from '../systems/blueprints.js';
@@ -702,7 +703,7 @@ function tierTagInfo(info, tr) {
 // =========================================================================
 // 1. BOTTOM HALF-HEIGHT 3-PICK TACTICAL DRAFT DRAWER
 // =========================================================================
-function renderDraft(state, lang, tr) {
+function renderDraft(state, lang, tr, useChain = false) {
   const doc = currentDoc;
   const palette = readCssPalette(doc);
   const isOpening = state.draft?.openingDrop === true;
@@ -712,6 +713,8 @@ function renderDraft(state, lang, tr) {
   const queued = Math.max(0, Math.floor(Number(state.draft?.queuedPicks ?? state.pendingDrafts ?? 0) || 0));
   const stageCtx = getStageEnemyContext(state);
   const zh = lang === 'zh';
+  const count = chainSize(state);
+  const grouped = useChain && count > 1;
   const path = blueprintPath(state);
   const hint = getDoctrineDraftHint(state);
   const focus = getFocusOffer(state, path);
@@ -735,7 +738,7 @@ function renderDraft(state, lang, tr) {
   });
 
   const drawer = el('section', {
-    class: `ff-draft-drawer${isOpening ? ' is-opening' : ''}`,
+    class: `ff-draft-drawer${isOpening ? ' is-opening' : ''}${grouped ? ' is-chain' : ''}`,
     'data-testid': 'build-draft',
     role: 'dialog',
     'aria-modal': 'true',
@@ -761,12 +764,23 @@ function renderDraft(state, lang, tr) {
       : null,
   ]);
 
+  if (count > 1) {
+    headRow.append(btn({
+      class: 'ff-chain-toggle',
+      'data-action': 'chainMode',
+      'data-testid': 'toggle-chain',
+      'aria-pressed': String(grouped),
+      text: grouped ? (zh ? '改为逐张选' : 'Pick one by one')
+        : (zh ? '预览连选 ×' + count : 'Preview sets ×' + count),
+    }));
+  }
   const head = el('div', {class: 'ff-draft-head'}, [
     headRow,
     el('h2', {
       class: 'ff-draft-title',
       'data-testid': 'draft-title',
-      text: isOpening ? tr('openingDropTitle') : tr('chooseOneOfThree'),
+      text: grouped ? (zh ? '每列一组 · 选中整列' : 'Choose one column')
+        : isOpening ? tr('openingDropTitle') : tr('chooseOneOfThree'),
     }),
   ]);
   drawer.append(head);
@@ -822,6 +836,7 @@ function renderDraft(state, lang, tr) {
   });
 
   analyzed.forEach(({info, tInfo, synergy, counter, warn, tracks, conflict, advice}, index) => {
+    const chain = grouped ? previewChain(state,index) : null;
     const rawName = loc(info.card.name, lang) || info.id;
     const cardName = info.kind === 'learn' ? stripLearnPrefix(rawName) : rawName;
     const cardDesc = loc(info.card.description, lang) || '';
@@ -842,6 +857,7 @@ function renderDraft(state, lang, tr) {
       'data-action': 'chooseDraft',
       'data-index': String(index),
       'data-card-id': info.id,
+      'data-chain': chain?.signature,
       'data-skill-id': info.skillId,
       'data-tier': String(info.tier),
       'data-testid': `draft-choice-${index}`,
@@ -925,7 +941,7 @@ function renderDraft(state, lang, tr) {
         el('span', {text: info.skill.hitsAir ? tr('hitsAir') : tr('groundOnly')}),
       ]));
     }
-    const cappedTags = subTags.slice(0, 3);
+    const cappedTags = subTags.slice(0, chain ? 1 : 3);
 
     const body = el('span', {class: 'ff-choice-body'}, [
       el('strong', {class: 'ff-choice-name', 'data-testid': `draft-choice-${index}-name`, text: cardName}),
@@ -934,10 +950,24 @@ function renderDraft(state, lang, tr) {
       el('span', {class: 'ff-choice-desc', 'data-testid': `draft-choice-${index}-effect`, text: cardDesc}),
     ]);
 
+    if (chain) {
+      const extra = chain.cards.slice(1);
+      const names = extra.map(card => cardLabel(card,lang));
+      const more = el('span', {class:'ff-chain-list', 'data-testid':'chain-extras-' + index});
+      for (const [n, option] of extra.entries()) {
+        more.append(el('span',{class:'ff-chain-line','data-card-id':option.id},[
+          el('b',{text:'+'}), catalogIcon(doc,option.skillId,18), el('span',{text:names[n]}),
+        ]));
+      }
+      body.append(more);
+      cardBtn.setAttribute('aria-label', (zh ? '整组连选 · ' : 'Take set · ') +
+        [cardName,...names].join(' + ') + '. ' + cardBtn.getAttribute('aria-label'));
+    }
+
     const pickBar = el('span', {
       class: `ff-choice-pick ${tInfo.tierCls}`,
       'aria-hidden': 'true',
-      text: tr('draftPickBtn'),
+      text: chain ? (zh ? '连选 ' + chain.cards.length + ' 张' : 'Take ' + chain.cards.length) : tr('draftPickBtn'),
     });
 
     cardBtn.append(ribbon, iconStage, body, pickBar);
@@ -1426,8 +1456,11 @@ function bind(container) {
       if (api.getState && api.getState()?.draft !== container.__ffShownDraft) return;
       if (Number.isInteger(index)) {
         launchDraftPickFlight(container, control, api);
-        api.act('chooseDraft', {index});
+        const chain = control.getAttribute('data-chain');
+        api.act('chooseDraft', chain ? {index,chain} : {index});
       }
+    } else if (action === 'chainMode') {
+      api.act('chainMode', {enabled: control.getAttribute('aria-pressed') !== 'true'});
     } else if (action === 'focusDraft') {
       if (api.getState && api.getState()?.draft !== container.__ffShownDraft) return;
       api.act('focusDraft', {id: control.getAttribute('data-card'), replaced: control.getAttribute('data-replaced')});
@@ -1506,14 +1539,15 @@ export function renderBuildPanel(container, state, api) {
     toggleClass(container, 'is-draft-drawer', true);
     toggleClass(container, 'is-roulette', false);
     container.__ffShownDraft = state.draft;
-    const sig = draftSignature(state, lang);
+    const useChain = api?.getProfile?.()?.blueprints?.chain === true;
+    const sig = draftSignature(state, lang) + (useChain ? '|chain' : '');
     const existingDraft = container.firstElementChild || container.children?.[0];
     if (existingDraft?.getAttribute?.('data-testid') === 'build-draft' && container.__ffDraftSig === sig) {
       return;
     }
     const continuing = existingDraft?.getAttribute?.('data-testid') === 'build-draft';
     container.__ffDraftSig = sig;
-    const next = renderDraft(state, lang, tr);
+    const next = renderDraft(state, lang, tr, useChain);
     if (continuing) next.setAttribute('data-next', 'true');
     container.replaceChildren(next);
     return;

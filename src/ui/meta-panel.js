@@ -3333,7 +3333,7 @@ function renderArmoryGearBag(ctx, host, gearById) {
   const isUpgradeItem = (item) => {
     if (equippedMap[item.slot] === item.id) return false;
     const eqCur = equippedMap[item.slot] ? gearById.get(equippedMap[item.slot]) : null;
-    return !eqCur || getGearItemScore(item) > getGearItemScore(eqCur);
+    return !eqCur || getGearItemScore(item, profile.doctrines?.active) > getGearItemScore(eqCur, profile.doctrines?.active);
   };
 
   const items = bag
@@ -3345,7 +3345,7 @@ function renderArmoryGearBag(ctx, host, gearById) {
       const ea = equippedMap[a.slot] === a.id ? 1 : 0;
       const eb = equippedMap[b.slot] === b.id ? 1 : 0;
       if (eb !== ea) return eb - ea;
-      return getGearItemScore(b) - getGearItemScore(a);
+      return getGearItemScore(b, profile.doctrines?.active) - getGearItemScore(a, profile.doctrines?.active);
     });
 
   if (!items.length) {
@@ -4480,7 +4480,7 @@ function renderResults(ctx, root) {
       for (const eq of gearDrops) {
         const isEq = profile.gear?.equipped?.[eq.slot] === eq.id;
         const eqCur = profile.gear?.equipped?.[eq.slot] ? gearById.get(profile.gear.equipped[eq.slot]) : null;
-        const isUpgrade = gearById.has(eq.id) && !isEq && (!eqCur || getGearItemScore(eq) > getGearItemScore(eqCur));
+        const isUpgrade = gearById.has(eq.id) && !isEq && (!eqCur || getGearItemScore(eq, profile.doctrines?.active) > getGearItemScore(eqCur, profile.doctrines?.active));
         let eqBtn = null;
         if (isEq || isUpgrade) {
           eqBtn = btn(ctx, {
