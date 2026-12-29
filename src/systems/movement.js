@@ -16,6 +16,7 @@
  */
 import { ARENA, DIFFICULTIES, WAVES_PER_STAGE, clamp, emit, random, uid } from '../shared.js';
 import { bindFrontierEnemy, tideBoost } from './frontier.js';
+import { advanceFormation, planFormation } from './frontier-paths.js';
 import { ELITE_MODIFIERS, ENEMIES } from '../data/enemies.js';
 import { getStageSpec, waveHpMult } from '../data/expeditions.js';
 import {
@@ -220,6 +221,7 @@ export function spawnEnemy(state, kind, overrides = {}) {
     strideDistance: 0,
     prevStrideDistance: 0,
     activeHoverSec: 0,
+    facingX: 0,
     entryHold: 0,
     hp,
     maxHp: hp,
@@ -275,7 +277,10 @@ export function spawnEnemy(state, kind, overrides = {}) {
     ...drift,
   };
 
-  if (spec?.frontier) bindFrontierEnemy(state, enemy, spec);
+  if (spec?.frontier) {
+    bindFrontierEnemy(state, enemy, spec);
+    planFormation(state, spec, enemy);
+  }
   state.enemies.push(enemy);
   return enemy;
 }
@@ -457,6 +462,7 @@ export function updateMovement(state, dt) {
     if (e.kind === 'bandage' && !isIncapacitated(e)) healers.push(e);
   }
 
+  const turnBlend = 1 - Math.exp(-dt * 11);
   for (const enemy of living) {
     prepareEntry(enemy, dt);
     restoreEntryControl(enemy);
@@ -634,7 +640,8 @@ export function updateMovement(state, dt) {
 
     if (enemy.y < stopY - 0.5) {
       enemy.attacking = false;
-      enemy.y = Math.min(stopY, enemy.y + enemy.speed * speedMult * dt);
+      const travel = enemy.speed * speedMult * dt;
+      enemy.y = enemy.march ? advanceFormation(enemy, travel, stopY) : Math.min(stopY, enemy.y + travel);
 
       // Gentle lateral drift during approach (not for burrowed or boss)
       if (!enemy.burrowed && enemy.driftAmp && enemy.driftFreq) {
@@ -693,8 +700,14 @@ export function updateMovement(state, dt) {
     }
     restoreEntryControl(enemy);
     const forward = enemy.y - enemy.prevY;
+    const facing = finite(enemy.facingX, 0);
     if (forward > 0) {
-      enemy.strideDistance += Math.hypot(enemy.x - enemy.prevX, forward);
+      const dx = enemy.x - enemy.prevX;
+      const distance = Math.hypot(dx, forward);
+      enemy.strideDistance += distance;
+      enemy.facingX = facing + (dx / distance - facing) * turnBlend;
+    } else if (enemy.attacking) {
+      enemy.facingX = facing * (1 - turnBlend);
     }
   }
 

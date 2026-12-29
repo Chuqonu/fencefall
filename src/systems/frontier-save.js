@@ -7,6 +7,7 @@
 import { ARENA, DAMAGE_TYPES, WAVES_PER_STAGE } from '../shared.js';
 import { getStageSpec } from '../data/expeditions.js';
 import { MIRROR_WARNING } from './frontier-artillery.js';
+import { validFormation } from './frontier-paths.js';
 import { FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
 
 const MAX_TIME = 1e8 + 60;
@@ -35,7 +36,8 @@ function validEntry(e) {
 }
 
 function validActor(e, f) {
-  if (!record(e) || !validEntry(e)) return false;
+  if (!record(e) || !validEntry(e) || !optional(e.facingX, -1, 1)) return false;
+  if (e.march !== undefined && (!f || !validFormation(e))) return false;
   for (const k of boolKeys) if (e[k] !== undefined && typeof e[k] !== 'boolean') return false;
   for (const k of timeKeys) if (!optional(e[k], 0, MAX_TIME)) return false;
   if (!optional(e.counterHits, 0, 3) || !optional(e.counterUses, 0, 1e8)) return false;

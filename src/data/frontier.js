@@ -152,6 +152,13 @@ const SHORT_RULES = {
   convoy: copy('护板', 'Armor'), tide: copy('涨潮', 'Tide'), relay: copy('棱镜', 'Prism'),
   siege: copy('炮击', 'Salvo'), molten: copy('熔炉', 'Heat'),
 };
+const FORMATION_HINTS = {
+  column: copy('纵队沿斜线压近，穿透打整列', 'Column · Pierce down the file'),
+  pincer: copy('两翼向中路合拢，预留范围攻击', 'Pincer · Blast where the wings meet'),
+  cross: copy('两路交叉，瞄准中线交会点', 'Crossing · Aim for the intersection'),
+  screen: copy('前排向外分开，瞄准中路后援', 'Screen · Hit reinforcements in the gap'),
+  sweep: copy('敌群横扫，朝行进方向提前开火', 'Sweep · Lead the moving flank'),
+};
 const CYCLE = { C: 'convoy', T: 'tide', R: 'relay', S: 'siege', M: 'molten' };
 
 export function buildFrontierSpec(stage, chapter) {
@@ -163,6 +170,7 @@ export function buildFrontierSpec(stage, chapter) {
   const rule = FRONTIER_RULES[id];
   const frontier = {
     ...rule, id, cycle, formation, finale,
+    formationHint: FORMATION_HINTS[formation],
     accent: chapter.palette.accent,
   };
   if (boss === 'boss_abyssal') {
