@@ -16,10 +16,12 @@ import {
 } from '../shared.js';
 import { DOCTRINES, DOCTRINE_IDS, FRONTIER_START, applyDoctrineStats, getDoctrineRewardPreview, readDoctrines, settleDoctrine } from './doctrines.js';
 import { TARGET_WASH_ROUTES } from '../data/doctrines.js';
-import { createLoadoutActions, getSavedGearRoutes, savedGearIds } from './doctrines-loadouts.js';
+import { createLoadoutActions, getSavedGearRoutes, savedGearIds, sameQuote } from './doctrines-loadouts.js';
 import { recordBlueprints } from './blueprints.js';
 import { getFrontierObjective, getTrialFeats } from './frontier.js';
 import { getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
+import { activeGearAffixes, validImprintedPart } from './doctrines-imprint.js';
+import { getImprintView, createImprintActions } from './doctrines-engraving.js';
 import { computeGearSetBonuses } from './runes.js';
 import {
   ACTIVE_SKILL_UNLOCK_LEVELS,
@@ -504,7 +506,7 @@ export function getGearItemScore(item, doctrineId = null) {
   const fit = DOCTRINE_IDS.includes(doctrineId) ? GEAR_FIT[doctrineId] : null;
   let subBonus = 0, preference = 0;
   if (Array.isArray(item.subAffixes)) {
-    for (const sub of item.subAffixes) {
+    for (const sub of activeGearAffixes(item)) {
       if (!isPlainObject(sub)) continue;
       const val = cleanNonNeg(sub.value);
       const w = Object.hasOwn(SUB_AFFIX_SCORE_WEIGHTS, sub.stat) ? SUB_AFFIX_SCORE_WEIGHTS[sub.stat] : 300;
@@ -624,6 +626,7 @@ export function salvageGearItem(profile, itemId) {
   const item = profile.gear.bag[idx];
   if (profile.gear.equipped[item.slot] === item.id) return fail('itemEquipped');
   if (item.locked === true) return fail('itemLocked');
+  if (item.imprint) return fail('imprintedGear');
   if (getSavedGearRoutes(profile, itemId).length) return fail('savedGear');
   profile.gear.bag.splice(idx, 1);
   const yieldVal = getGearSalvageYield(1, item.rarity);
@@ -667,7 +670,7 @@ export function previewSalvageAllLowerGear(profile, options = {}) {
     for (const item of gear.bag) {
       if (item.slot !== slot) continue;
       // A lower score alone is insufficient to discard a rarer part.
-      if (reserved.has(item.id) || item.locked === true || (equipped
+      if (reserved.has(item.id) || item.imprint || item.setId || item.locked === true || (equipped
           && (RARITY_INDEX[item.rarity] > RARITY_INDEX[equipped.rarity] || getGearItemScore(item) >= score))) {
         protectedCount++;
         continue;
@@ -728,10 +731,16 @@ export function forgeGearSlot(profile, slot, options = {}) {
   if ((profile.currencies.coins || 0) < cost.coins) return fail('insufficientCoins');
 
   const prior = item.subAffixes ?? [];
-  if (!Array.isArray(prior) || prior.some((sub) => !gearAffixSpec(sub))) return fail('invalidProfile');
+  if (!Array.isArray(prior) || prior.some((sub) => !gearAffixSpec(sub)) || !validImprintedPart(item, profile)) {
+    return fail('invalidProfile');
+  }
   const oldRarity = item.rarity;
   const rng = makeRng(profile, options.rng);
   const nextAffixes = rollGearSubAffixes(nextRarity, 1, rng, prior);
+  // Keep the paid-for improvement. Hide the same stat after forging, even
+  // if the new grade grants an additional sub-affix at the end.
+  const hidden = item.imprint ? nextAffixes.findIndex((sub) => sub.stat === prior[item.imprint.index].stat) : -1;
+  if (item.imprint && hidden < 0) return fail('imprintedGear');
   spendCurrency(profile, 'forgingStones', cost.forgingStones);
   spendCurrency(profile, 'coins', cost.coins);
   item.tier = 1;
@@ -740,6 +749,7 @@ export function forgeGearSlot(profile, slot, options = {}) {
   item.baseAtk = stats.baseAtk;
   item.baseHp = stats.baseHp;
   item.subAffixes = nextAffixes;
+  if (item.imprint) item.imprint.index = hidden;
   return {
     ok: true,
     slot,
@@ -1829,7 +1839,7 @@ export function computeMetaStats(profile) {
     wallMaxHp += cleanNonNeg(item.baseHp);
 
     if (Array.isArray(item.subAffixes)) {
-      for (const sub of item.subAffixes) {
+      for (const sub of activeGearAffixes(item)) {
         if (!isPlainObject(sub) || !Number.isFinite(sub.value) || sub.value <= 0) continue;
         switch (sub.stat) {
           case 'gunDmgPct': gunDmgPct += sub.value; break;
@@ -2016,18 +2026,13 @@ export function computeMetaStats(profile) {
   for (const dt of DAMAGE_TYPES) elemDmg[dt] = round4(elemDmg[dt]);
   for (const key of Object.keys(specialGems)) specialGems[key] = round4(specialGems[key]);
 
-  const finalCritChance = clamp(round4(critChance), 0, 1);
-  const finalCritDamage = round4(critDamage);
-  const finalCdr = clamp(round4(cdr), 0, 0.70);
-  const finalIgnoreResist = clamp(round4(ignoreResistChance), 0, 1);
-  const finalInstakill = clamp(round4(instakillChance), 0, 0.50);
-  const finalTeleport = clamp(round4(teleportChance), 0, 0.50);
-
-  const unlockedSkills = getUnlockedSkills({ commander: { level: cmdLv } });
-
   const gearSets = computeGearSetBonuses(profile);
   if (gearSets.active.length > 0) {
     const st = gearSets.totals;
+    critChance += st.critChance;
+    critDamage += st.critDamage;
+    cdr += st.cdr;
+    ignoreResistChance += st.ignoreResistChance;
     gunDmgPct += st.gunDmgPct;
     gunPierceBonus += st.gunPierce;
     eliteBossDmgPct += st.eliteBossDmgPct;
@@ -2041,10 +2046,19 @@ export function computeMetaStats(profile) {
     elemDmg.wind += st.windDmgPct;
     wallImmunityHits += st.wallImmunityHits;
     waveHealPct += st.waveHealPct;
-    wallCounterMult = Math.max(wallCounterMult, st.wallCounterMult);
+    if (st.wallCounterMult) wallCounterMult = (wallCounterMult || 0.70) + st.wallCounterMult;
     if (st.wallHpPct > 0) wallMaxHp = Math.round(wallMaxHp * (1 + st.wallHpPct));
     if (st.wallPctDr > 0) wallPctDr = Math.min(0.75, wallPctDr + st.wallPctDr);
   }
+
+  const finalCritChance = clamp(round4(critChance), 0, 1);
+  const finalCritDamage = round4(critDamage);
+  const finalCdr = clamp(round4(cdr), 0, 0.70);
+  const finalIgnoreResist = clamp(round4(ignoreResistChance), 0, 1);
+  const finalInstakill = clamp(round4(instakillChance), 0, 0.50);
+  const finalTeleport = clamp(round4(teleportChance), 0, 0.50);
+
+  const unlockedSkills = getUnlockedSkills({ commander: { level: cmdLv } });
 
   const stats = {
     baseAtk: Math.round(baseAtk),
@@ -2088,6 +2102,12 @@ export function computeMetaStats(profile) {
     combatPower: 0,
   };
 
+  if (gearSets.active.some((set) => set.tier === 4)) {
+    const { reloadReduction, steamBurstMult, steamRadiusPct, frostburnMaxStacks, shatterMult,
+      overloadMult, overdriveChargePct } = gearSets.totals;
+    stats.resonance = { reloadReduction, steamBurstMult, steamRadiusPct, frostburnMaxStacks,
+      shatterMult, overloadMult, overdriveChargePct };
+  }
   applyDoctrineStats(profile, stats);
   stats.combatPower = computePowerFromStats(stats, totalSkillUpgrades);
   return stats;
@@ -2355,9 +2375,19 @@ export function computeNextMilestone(profile, stageNum = 1) {
 
 const TRIAL_AFFIXES = ['opening_draft', 'crit_max_hp', 'all_pierce', 'thermo_pct_burn', 'skill_cdr', 'hit_max_hp'];
 
+// The later trial catalog is a separate rotation. Extending it never
+// changes a returning player's previously announced 210–260 prizes.
+const LATE_TRIAL_AFFIXES = {
+  standard: ['gun_pierce', 'laser_pct_burn', 'freeze_burn_stacks', 'ignore_resist'],
+  breach: ['all_pierce', 'hit_max_hp', 'high_hp_dmg', 'crit_max_hp'],
+  arc: ['arc_path_paralyze', 'laser_pct_burn', 'freeze_burn_stacks', 'elec_pct_burn'],
+  guard: ['teleport', 'instakill', 'debuff_duration', 'ignore_resist'],
+};
+
 function trialAffix(stage, route, medalAffixId) {
-  const pool = DOCTRINES[route]?.affixes || TRIAL_AFFIXES;
-  const index = Math.floor((stage - FRONTIER_START) / STAGES_PER_CHAPTER);
+  const late = stage > 260;
+  const pool = late ? LATE_TRIAL_AFFIXES[DOCTRINE_IDS.includes(route) ? route : 'standard'] : DOCTRINES[route]?.affixes || TRIAL_AFFIXES;
+  const index = Math.floor((stage - (late ? 261 : FRONTIER_START)) / STAGES_PER_CHAPTER);
   const first = pool[index % pool.length];
   return first === medalAffixId ? pool[(index + 1) % pool.length] : first;
 }
@@ -3573,6 +3603,11 @@ export const saveDoctrineLoadout = loadouts.save;
 export const deleteDoctrineLoadout = loadouts.remove;
 export const applyDoctrineLoadout = loadouts.apply;
 export const restoreDoctrineLoadout = loadouts.restore;
+const imprints = createImprintActions(computeMetaStats, previewDoctrineLoadout);
+export { activeGearAffixes, getImprintView };
+export const previewImprint = imprints.preview;
+export const applyImprint = imprints.apply;
+export const restoreImprint = imprints.restore;
 
 // Sort requests into the game's six-slot display order. A malformed or
 // empty selection must never fall back to acting on the entire inventory.
@@ -3616,6 +3651,7 @@ export function previewAutoEquipGear(profile, options = {}) {
 
 function matchesGearQuote(expected, current) {
   if (!expected?.ok || !sameItems(expected.slots, current.slots)
+      || !sameQuote(expected.before, current.before) || !sameQuote(expected.after, current.after)
       || expected.routeId !== current.routeId || expected.powerGain !== current.powerGain
       || expected.gearChanged !== current.gearChanged || !Array.isArray(expected.replacements)
       || expected.replacements.length !== current.replacements.length) return false;

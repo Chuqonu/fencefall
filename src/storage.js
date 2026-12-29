@@ -34,6 +34,8 @@ import {
   slotGeometry,
 } from './shared.js';
 import { GEAR_SET_IDS } from './data/runes.js';
+import { IMPRINT_LIMIT, validImprintedPart } from './systems/doctrines-imprint.js';
+import { sameQuote } from './systems/doctrines-loadouts.js';
 import { ENEMIES, ENEMY_KINDS } from './data/enemies.js';
 import {
   BASTION_MAX_LEVEL,
@@ -442,6 +444,7 @@ function validateGearItem(item, seenIds) {
   const baseHp = (item.baseHp === undefined || isLegacyTiered) ? fallback.baseHp : item.baseHp;
   if (!isNum(baseAtk, 0, GEAR_FLAT_LIMIT) || !isNum(baseHp, 0, GEAR_FLAT_LIMIT)) return fail('invalid_bounds');
   if (item.setId != null && !GEAR_SET_IDS.includes(item.setId)) return fail('invalid_enum');
+  if (!validImprintedPart(item)) return fail('invalid_profile');
   const locked = item.locked === undefined ? false : item.locked;
   if (!isBool(locked)) return fail('invalid_profile');
 
@@ -464,6 +467,7 @@ function validateGearItem(item, seenIds) {
     baseHp,
     subAffixes,
     ...(item.setId === undefined ? {} : { setId: item.setId }),
+    ...(item.imprint === undefined ? {} : { imprint: { ...item.imprint } }),
     locked,
   });
 }
@@ -697,6 +701,11 @@ export function validateProfile(raw) {
   const doctrines = readDoctrines(profile.doctrines, profile.campaign.highestCleared, gearById);
   const blueprints = readBlueprints(profile.blueprints, profile.campaign.highestCleared);
   if (!doctrines || !blueprints) return fail('invalid_profile');
+  let marked = 0;
+  for (const item of gearBag) {
+    if (!item.imprint) continue;
+    if (++marked > IMPRINT_LIMIT || !validImprintedPart(item, profile)) return fail('invalid_profile');
+  }
   const frontierMedals = profile.campaign.frontierMedals === undefined ? [] : profile.campaign.frontierMedals;
   if (!Array.isArray(frontierMedals) || frontierMedals.length > TOTAL_STAGES - FRONTIER_START + 1
     || new Set(frontierMedals).size !== frontierMedals.length
@@ -1476,6 +1485,12 @@ export function validateRun(state) {
   const profile = snapshot.value;
   const unlockedSkills = getUnlockedSkills(profile);
   const meta = metaStats.value;
+  // A pre-resonance save can legitimately lack the optional combat object.
+  // New inscriptions, however, must agree with the battle's captured gear.
+  if (meta?.resonance !== undefined || profile.gear.bag.some((item) => item.imprint)) {
+    const expected = computeMetaStats(profile).resonance;
+    if (!sameQuote(meta?.resonance, expected)) return fail('invalid_run');
+  }
   if (meta?.skillLevels !== undefined && (!isPlain(meta.skillLevels)
       || SKILL_IDS.some((id) => meta.skillLevels[id] !== undefined && meta.skillLevels[id] !== profile.skills[id]))) {
     return fail('invalid_run');

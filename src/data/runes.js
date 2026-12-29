@@ -274,7 +274,7 @@ export const GEAR_SETS = freezeDeep({
     id: 'vanguard_ballistics',
     name: { en: 'Vanguard Ballistics', zh: '先锋弹道' },
     bonus2: { gunDmgPct: 0.18, critChance: 0.06 },
-    bonus4: { gunPierce: 1, critDamage: 0.35, reloadReduction: 0.20, autoCritEveryVolley: 6 },
+    bonus4: { gunPierce: 1, critDamage: 0.35, reloadReduction: 0.20 },
     desc2: { en: 'Gun DMG +18%, Crit Rate +6%', zh: '枪械伤害 +18%，暴击率 +6%' },
     desc4: { en: 'Gun Pierce +1, Crit DMG +35%, Reload -20%', zh: '枪械穿透 +1，暴击伤害 +35%，换弹 -20%' },
   },
@@ -282,9 +282,9 @@ export const GEAR_SETS = freezeDeep({
     id: 'pyroclast_ordnance',
     name: { en: 'Pyroclast Ordnance', zh: '焦土军械' },
     bonus2: { fireDmgPct: 0.24, debuffDurationPct: 0.20 },
-    bonus4: { burnTickSpeedPct: 0.25, steamBurstMult: 0.60 },
+    bonus4: { steamRadiusPct: 0.25, steamBurstMult: 0.60 },
     desc2: { en: 'Fire DMG +24%, Debuff Duration +20%', zh: '火焰伤害 +24%，异常时长 +20%' },
-    desc4: { en: 'Burn ticks +25% faster, Steam Shock +60%', zh: '灼烧频率 +25%，温差爆发 +60%' },
+    desc4: { en: 'Steam bonus +60% and radius +25%', zh: '温差爆发额外伤害 +60%，范围 +25%' },
   },
   cryo_containment: {
     id: 'cryo_containment',
@@ -300,7 +300,7 @@ export const GEAR_SETS = freezeDeep({
     bonus2: { elecDmgPct: 0.22, energyDmgPct: 0.22, cdr: 0.05 },
     bonus4: { ignoreResistChance: 0.12, overloadMult: 0.55 },
     desc2: { en: 'Electric & Energy +22%, CDR +5%', zh: '电磁与能量 +22%，冷却 -5%' },
-    desc4: { en: 'Ignore Resist +12%, Overload +55%', zh: '无视抗性 +12%，超载溅射 +55%' },
+    desc4: { en: 'Ignore Resist +12%, Catalyst splash +55%', zh: '无视抗性 +12%，超载溅射 +55%' },
   },
   tempest_recon: {
     id: 'tempest_recon',
@@ -308,7 +308,7 @@ export const GEAR_SETS = freezeDeep({
     bonus2: { windDmgPct: 0.24, eliteBossDmgPct: 0.22 },
     bonus4: { highHpDmgPct: 0.20, overdriveChargePct: 0.15 },
     desc2: { en: 'Wind DMG +24%, Elite/Boss +22%', zh: '风系伤害 +24%，精英/首领 +22%' },
-    desc4: { en: 'High-HP DMG +20%, Overdrive +15%', zh: '高血量增伤 +20%，过载充能 +15%' },
+    desc4: { en: 'High-HP DMG +20%, kill charge +15%', zh: '高血量增伤 +20%，击杀超载充能 +15%' },
   },
   aegis_bastion: {
     id: 'aegis_bastion',

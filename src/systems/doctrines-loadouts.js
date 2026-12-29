@@ -30,10 +30,11 @@ export function savedGearIds(profile) {
 // Compare against a newly computed, bounded result. Object order may change
 // during a save round trip. Never execute a supplied replacement or a stat
 // payload, even if it claims to describe the right combat power.
-function sameQuote(expected, current) {
+export function sameQuote(expected, current) {
   if (expected === current) return true;
   if (!expected || !current || typeof current !== 'object' || typeof expected !== 'object'
-      || Array.isArray(current) !== Array.isArray(expected)) return false;
+      || Array.isArray(current) !== Array.isArray(expected)
+      || (Array.isArray(current) && current.length !== expected.length)) return false;
   const keys = Object.keys(current);
   return keys.length === Object.keys(expected).length && keys.every((key) =>
     Object.hasOwn(expected, key) && sameQuote(expected[key], current[key]));
@@ -119,6 +120,9 @@ export function createLoadoutActions(stats, score) {
       // confirmation. These details are never written to the profile.
       pageSockets: clone(profile.gems.pages[page].sockets),
       previousSockets: clone(profile.gems.pages[previousPage].sockets),
+      imprints: clone(GEAR_SLOTS.map((slot) => [
+        byId.get(equipped[slot])?.imprint ?? null, byId.get(saved?.[slot])?.imprint ?? null,
+      ])),
     };
   }
 

@@ -29,6 +29,8 @@ import {
   parseRuneKey,
 } from '../data/runes.js';
 
+import { getImprintAccess } from './doctrines-imprint.js';
+
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function ok(data = {}) {
@@ -349,6 +351,7 @@ export function resolveWishlistDrop(profile, rolledRarity, rngFn) {
 /** Compute active 2pc/4pc tactical Gear Set bonuses from equipped standalone gear items. */
 export function computeGearSetBonuses(profile) {
   const counts = {};
+  const intrinsic = {};
   const equipped = profile?.gear?.equipped || {};
   const bag = Array.isArray(profile?.gear?.bag) ? profile.gear.bag : [];
   const byId = new Map();
@@ -357,10 +360,11 @@ export function computeGearSetBonuses(profile) {
   }
   for (const itemId of Object.values(equipped)) {
     const item = typeof itemId === 'string' ? byId.get(itemId) : itemId;
-    const setId = item?.setId;
-    if (setId && GEAR_SETS[setId]) {
-      counts[setId] = (counts[setId] || 0) + 1;
-    }
+    const setId = item?.setId || item?.imprint?.setId;
+    if (!setId || !Object.hasOwn(GEAR_SETS, setId)) continue;
+    if (item.setId) intrinsic[setId] = (intrinsic[setId] || 0) + 1;
+    else if (!getImprintAccess(profile, setId)?.basic) continue;
+    counts[setId] = (counts[setId] || 0) + 1;
   }
 
   const active = [];
@@ -370,6 +374,11 @@ export function computeGearSetBonuses(profile) {
     critDamage: 0,
     gunPierce: 0,
     reloadReduction: 0,
+    steamBurstMult: 0,
+    steamRadiusPct: 0,
+    frostburnMaxStacks: 0,
+    shatterMult: 0,
+    overloadMult: 0,
     fireDmgPct: 0,
     iceDmgPct: 0,
     elecDmgPct: 0,
@@ -397,7 +406,7 @@ export function computeGearSetBonuses(profile) {
         if (typeof v === 'number' && k in totals) totals[k] += v;
       }
     }
-    if (count >= 4) {
+    if (count >= 4 && (intrinsic[setId] >= 4 || getImprintAccess(profile, setId)?.advanced)) {
       active.push({ setId, tier: 4, count });
       for (const [k, v] of Object.entries(def.bonus4)) {
         if (typeof v === 'number' && k in totals) totals[k] += v;

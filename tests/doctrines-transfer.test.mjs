@@ -6,7 +6,7 @@ import { createProfile, startRun } from '../src/engine.js';
 import { GEAR_SLOTS, STAGES_PER_CHAPTER, TOTAL_STAGES } from '../src/shared.js';
 import {
   createGearItem, createGemItem, settleRun, GEAR_BAG_LIMIT, GEM_BAG_LIMIT,
-  equipGearItem, saveDoctrineLoadout, previewDoctrineLoadout,
+  equipGearItem, saveDoctrineLoadout, previewDoctrineLoadout, previewImprint, applyImprint,
 } from '../src/systems/progression.js';
 import { getFrontierTrial } from '../src/data/frontier.js';
 import { PLAN_CARDS } from '../src/systems/blueprints.js';
@@ -45,7 +45,12 @@ function history() {
     }
     const expected = previewDoctrineLoadout(p, { id });
     assert.ok(saveDoctrineLoadout(p, { id, expected }).ok);
+    const setId = { breach: 'vanguard_ballistics', arc: 'tesla_grid', guard: 'aegis_bastion' }[id];
+    const itemIds = Object.values(p.gear.equipped);
+    const mark = previewImprint(p, { itemIds, setId });
+    assert.ok(applyImprint(p, { itemIds, setId, expected: mark }).ok);
   }
+  assert.equal(p.gear.bag.filter((g) => g.imprint).length, 18);
   for (let i = 0; i < STORAGE_LIMITS.MAX_SETTLED; ++i) {
     const runId = 'run-1700000000000-00000000-0000-4000-b000-' + String(i).padStart(12, '0');
     p.settledRuns.push(runId);
