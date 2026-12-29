@@ -86,7 +86,10 @@ import {
 } from './world3d.js';
 import { createActors3D, computeHero3DAnchors } from './actors3d.js';
 import { createActorSampler, labelHeight } from '../actor-motion.js';
-import { admitFeedback, bossExclusion, coversBoss, drawApproachWarning, drawIncomingLanes, drawLeaderGauge, overlaySize, placeNumber, reserveThreat } from '../combat-labels.js';
+import {
+  admitFeedback, bossExclusion, clusterReactions, coversBoss, drawApproachWarning, drawIncomingLanes,
+  drawLeaderGauge, firstDragStage, overlaySize, placeNumber, reactionText, reserveThreat,
+} from '../combat-labels.js';
 import { createEnvironmentCache } from './environment.js';
 import { createLightCollector, collectDynamicLights, createVfx3D } from './vfx3d.js';
 import { getFeedback } from '../../feedback-table.js';
@@ -627,10 +630,9 @@ function drawManualAimCritTag(ctx, state, manualAimLocked, lang, palette) {
 function drawFirstDragTutorialCue(ctx, state, hasDraggedAim, visualTime, reduced, lang, palette) {
   if (hasDraggedAim || !state) return;
   if (state.phase !== 'playing' && state.phase != null) return;
-  const stage = Number.isFinite(state.stage) ? state.stage : 1;
   const wave = Number.isFinite(state.wave?.current) ? state.wave.current : 1;
   const tSim = Number.isFinite(state.time) ? state.time : 0;
-  if (stage !== 1 || wave > 1 || tSim < 0.35 || tSim > 20) return;
+  if (!firstDragStage(state) || wave > 1 || tSim < 0.35 || tSim > 20) return;
 
   const fadeIn = clamp((tSim - 0.35) / 0.5, 0, 1);
   const fadeOut = tSim > 17 ? clamp((20 - tSim) / 3, 0, 1) : 1;
@@ -883,7 +885,7 @@ function drawDamagePopups(ctx, popups, now, reduced, lang, combo, placed) {
       if (t < 0.14) {
         const k = t / 0.14;
         const peak = (p.pointBlank ? 1.30 : p.crit ? 1.21 : p.farFalloff ? 1.06 : 1.13) + aggGrow;
-        scale = 0.65 + (peak - 0.65) * k;
+        scale = .92 + (peak - .92) * k;
       } else if (t < 0.30) {
         const k = (t - 0.14) / 0.16;
         const peak = (p.pointBlank ? 1.30 : p.crit ? 1.21 : p.farFalloff ? 1.06 : 1.13) + aggGrow;
@@ -901,10 +903,11 @@ function drawDamagePopups(ctx, popups, now, reduced, lang, combo, placed) {
             ? 14.2
             : 11.4;
 
-    const text = p.wall ? '−'+formatCompactNumber(p.amount,lang) : p.isTag
+    const baseText = p.wall ? '−'+formatCompactNumber(p.amount,lang) : p.isTag
       ? (isZh ? (p.textZh || p.textEn) : (p.textEn || p.textZh))
       : `${formatCompactNumber(p.amount, lang)}${p.crit || p.pointBlank ? '!' : ''}`;
 
+    const text = reactionText(p.cluster,baseText,lang);
     const height = basePx * scale;
     let width = 0;
     for (const c of text) width += (c.charCodeAt(0) > 255 ? 1 : c === '.' ? .36 : .7) * height;
@@ -1056,6 +1059,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   const blastFlashes = [];
   const popups = [];
   const recentFeedback = [];
+  const reactions = [];
   const recentKills = [];
   const xpOrbs = [];
   const enemyRecoilMap = new Map();
@@ -1145,6 +1149,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     blastFlashes.length = 0;
     popups.length = 0;
     recentFeedback.length = 0;
+    reactions.length = 0;
     recentKills.length = 0;
     xpOrbs.length = 0;
     enemyRecoilMap.clear();
@@ -1265,6 +1270,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       hitCount: 1,
       targetId: data.targetId || null,
       wall: data.wall===true,
+      cluster: data.cluster,
       life: data.life || 0.72,
       wx: finite(data.wx) ?? HERO_POS.x,
       wy: finite(data.wy) ?? 260,
@@ -1424,6 +1430,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     if (opts && typeof opts === 'object' && opts.reducedMotion != null) {
       lastReducedMotion = reduced;
     }
+    events = clusterReactions(events,reactions,at*.001);
     let killsInBatch = 0;
 
     // FIX: honor actual reducedMotion & dynamic particleScale (never hardcoded false!)
@@ -1575,7 +1582,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       } else if (type === 'popup') {
         const st = POPUP_STYLES[ev.tag];
         const pin = projectPoint(finite(ev.x) ?? HERO_POS.x, finite(ev.y) ?? 260, 18);
-        if (st && admitFeedback(recentFeedback,ev.tag,pin.sx,pin.sy,at*.001)) {
+        if (!admitFeedback(recentFeedback,ev.tag,pin.sx,pin.sy,at*.001)) continue;
+        if (st) {
           pushPopup(at, {
             wx: finite(ev.x) ?? HERO_POS.x,
             wy: finite(ev.y) ?? 260,
@@ -1754,7 +1762,13 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
           titleEn: 'HORDE SURGE!',
           titleZh: '尸潮暴走！AOE清场！',
         });
-      } else if (type === 'reaction' || type === 'napalm_blast' || type === 'orbital_beam' || type === 'em_strike' || type === 'corpse_explode') {
+      } else if (type === 'reaction') {
+        const tag=ev.reaction==='shatter' ? 'reaction_shatter' : ev.reaction==='catalyst' ? 'reaction_catalyst' : 'reaction_steam';
+        const st=POPUP_STYLES[tag];
+        pushPopup(at,{wx:ev.x,wy:ev.y,isTag:true,textEn:st.en,textZh:st.zh,color:st.color,
+          life:st.life,scaleMul:1.07,cluster:ev.visualCluster});
+        addBlastFlash(at,ev.x,ev.y,st.color,79,190,.61);
+      } else if (type === 'napalm_blast' || type === 'orbital_beam' || type === 'em_strike' || type === 'corpse_explode') {
         const col = type === 'orbital_beam' ? '#68f2ff' : type === 'em_strike' ? '#ffe84c' : '#ff6c24';
         kickFromWorld(ev.x, ev.y, 2.8);
         addBlastFlash(at, ev.x, ev.y, col, 115, 260, 1.0);
@@ -1965,7 +1979,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     drawBossCornerBrackets(ctx, bossThreatAt, now, reduced);
     const arriving = drawApproachWarning(ctx,state,bossIntro,now,reduced,lang);
     drawKillStreakHud(ctx, state, comboPop, reduced, lang);
-    if (!arriving && state.phase !== 'draft') {
+    if (!arriving && state.phase !== 'draft' && (!hasLiveBoss(state) || activeBanner?.priority>3)) {
       drawBannerHud(ctx, activeBanner, now, reduced, lang);
     }
     drawBottomWallHpBar(ctx, state, visualTime, fenceFlash, aegisFlash, wallGhostRatio, reduced, lang, palette);

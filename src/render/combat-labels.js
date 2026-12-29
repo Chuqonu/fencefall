@@ -16,8 +16,9 @@ export function overlaySize(view) {
 // Most resistance messages originate at the same boss. Coalesce those in
 // the same screen region for one second, while allowing independent lanes.
 const DELAYS = Object.freeze({
-  immune: 1, resist: 1, wall_immune: 1, deflect: 1, weak: .55, heal: .55,
+  immune: 1, resist: 1, wall_immune: 1, deflect: 1, weak: .55, heal: .55, enrage: 1.32,
   frozen: .55, paralyze: .55, teleport: .55, shield_break: .78,
+  reaction_catalyst:.37, reaction_shatter:.37, reaction_steam:.37,
 });
 
 export function admitFeedback(recent, tag, sx, sy, seconds) {
@@ -50,6 +51,13 @@ export function placeNumber(placed, x, y, width, height, combo = false) {
   const h = clamp(height * .5 + 1, 6, 14);
   const top = placed.some(p=>p.boss) ? 114 : 74;
   const baseY = clamp(y,top+h,ARENA.fenceY-h);
+  if (baseY<255) {
+    let nearby=0;
+    for(const p of placed) {
+      if (!p.reserved && Math.abs(p.sx-x)<59 && Math.abs(p.sy-baseY)<46) nearby++;
+    }
+    if (nearby>=2) return null;
+  }
   const mask = placed.find(p => p.reserved && Math.abs(x-p.sx)<p.w+w && Math.abs(baseY-p.sy)<p.h+h+3);
   const n = mask ? 2 : 1;
   const sign = mask && x<mask.sx ? -1 : 1;
@@ -250,4 +258,53 @@ export function bossExclusion(state) {
 export function coversBoss(mask,x,y,w) {
   return mask && x+w+4>mask.sx-mask.w && x-4<mask.sx+mask.w
     && y+7>mask.top && y-18<mask.bottom;
+}
+
+// One badge and one principal particle burst for nearby instances of an
+// elemental reaction. The mutable counter is owned by the renderer. Its
+// event copies never flow back into combat, storage or the audio bus.
+export function clusterReactions(events, recent, seconds) {
+  if (!Array.isArray(events)) return events;
+  let result=null;
+  for (let i=0;i<events.length;i++) {
+    const event=events[i];
+    if (event?.type!=='reaction' && event?.type!=='cryo_shatter') {
+      if (result) result.push(event);
+      continue;
+    }
+    if (!result) result=events.slice(0,i);
+    const x=Number.isFinite(event.x) ? event.x : ARENA.width*.5;
+    const y=Number.isFinite(event.y) ? event.y : ARENA.fenceY*.5;
+    const {sx,sy}=projectPoint(x,y,20);
+    const kind=event.type==='cryo_shatter' ? 'shatter' : event.reaction || 'steam';
+    const group=recent.find(p=>p.kind===kind && seconds>=p.at && seconds-p.at<.92
+      && Math.abs(sx-p.sx)<89 && Math.abs(sy-p.sy)<66);
+    if (event.type==='cryo_shatter') {
+      // The combat system emits a second visual event on the same tick.
+      // Retain an independent shatter cue if there was no matching reaction.
+      if (!group) result.push(event);
+      continue;
+    }
+    if (group) {
+      group.count++;
+      continue;
+    }
+    const cluster={sx,sy,kind,count:1,at:seconds};
+    if (recent.length>=24) recent.shift();
+    recent.push(cluster);
+    result.push({...event,visualCluster:cluster});
+  }
+  return result || events;
+}
+
+export function reactionText(cluster, text, lang) {
+  if (!cluster || !(cluster.count>1)) return text;
+  const word = lang==='en' && cluster.kind==='steam' ? 'STEAM' : text.replace(/!$/,'');
+  return word+' ×'+cluster.count;
+}
+
+export function firstDragStage(state) {
+  if (state?.endless) return false;
+  const stage=state?.stageNumber ?? state?.stageNum ?? state?.stage;
+  return stage===1 || stage==='stage_1' || (stage==null && state?.stageId==='stage_1');
 }

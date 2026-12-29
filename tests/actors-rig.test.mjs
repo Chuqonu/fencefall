@@ -4,7 +4,7 @@ import { sampleEnemy } from '../src/render/actor-motion.js';
 import { ENEMIES } from '../src/data/enemies.js';
 import { buildRig, FRONTIER_TINT } from '../src/render/rigs.js';
 import { makeProfile } from '../src/render/gl/rig-batch.js';
-import { admitFeedback, overlaySize, placeNumber, reserveThreat } from '../src/render/combat-labels.js';
+import { admitFeedback, clusterReactions, firstDragStage, reactionText, overlaySize, placeNumber, reserveThreat } from '../src/render/combat-labels.js';
 
 test('All species have bounded, finite, distinct articulations at three detail levels', () => {
   const silhouettes=new Set();
@@ -83,4 +83,29 @@ test('Dense immunities coalesce for one second and avoid the boss face and top H
   assert.ok(immunity.sx+immunity.w<140 || immunity.sx-immunity.w>220);
   for(let i=0;i<100;i++) admitFeedback(recent,'weak',155,201,2+i);
   assert.equal(recent.length,32);
+});
+
+test('Reaction bursts merge per screen region without editing the gameplay or audio events', () => {
+  const entries=[];
+  for(let i=0;i<42;i++) {
+    entries.push(Object.freeze({type:'reaction',reaction:'shatter',x:151+i,y:210+i*.42}));
+    entries.push(Object.freeze({type:'cryo_shatter',x:151+i,y:210+i*.42}));
+  }
+  const groups=[];
+  const filtered=clusterReactions(Object.freeze(entries),groups,5);
+  assert.equal(filtered.length,1);
+  assert.equal(filtered[0].visualCluster.count,42);
+  assert.equal(entries[0].visualCluster,undefined);
+  assert.equal(reactionText(filtered[0].visualCluster,'SHATTER!','en'),'SHATTER ×42');
+  assert.equal(clusterReactions([entries[0]],groups,5.68).length,0);
+  assert.equal(reactionText(filtered[0].visualCluster,'碎冰!','zh'),'碎冰 ×43');
+  assert.equal(clusterReactions([{...entries[0],y:470}],groups,5.72).length,1);
+  assert.equal(clusterReactions([entries[0]],groups,5.93).length,1);
+});
+
+test('First-drag help belongs to the first campaign stage on both renderers', () => {
+  assert.ok(firstDragStage({stageNumber:1}));
+  assert.ok(firstDragStage({stageId:'stage_1'}));
+  assert.equal(firstDragStage({stageNumber:260,stageId:'stage_1'}),false);
+  assert.equal(firstDragStage({stageNumber:1,endless:true}),false);
 });

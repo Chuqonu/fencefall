@@ -75,6 +75,19 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled}) => {
        s.systems.frontier={id,rule,heat:ramp*100,
           tideAt:rule==='tide' ? s.time+(1-ramp)*2.6 : 0,
           salvo:rule==='siege' ? {id:e.id,at:s.time-ramp*3.6,until:s.time+(1-ramp)*3.6} : null};
+    } else if(name==='reactions'){
+       const pile=[];
+       for (let i=0;i<9;i++) {
+          const x=149+i*7,y=120+i*4;
+          add(units[i],x,y,i);
+          for(let j=0;j<5;j++){
+             pile.push({type:'reaction',reaction:'shatter',x,y,damage:1241});
+             pile.push({type:'cryo_shatter',x,y,radius:48});
+             pile.push({type:'popup',tag:'enrage',x,y});
+          }
+       }
+       renderer.render?.(s);
+       renderer.ingestEvents?.(pile);
     } else if(name==='salvo'||name==='wall'){
        const e=add('boss_harvester',151,187,5,{frontier:'siege',frontierRule:'siege',frontierFinal:true,frontierPriority:true,frontierStacks:11});
        s.wave.current=20;s.wave.bossSpawned=true;

@@ -17,7 +17,7 @@
  */
 import { ARENA, clamp, formatCompactNumber, slotGeometry } from '../shared.js';
 import { getFeedback } from '../feedback-table.js';
-import { admitFeedback, placeNumber } from './combat-labels.js';
+import { admitFeedback, clusterReactions, placeNumber, reactionText } from './combat-labels.js';
 import { readCssPalette } from '../motion.js';
 import {
   CAMERA_3D,
@@ -1005,6 +1005,7 @@ export function describeFeedback(event) {
           : (typeof event.target === 'string' && event.target ? event.target : null));
   const isBossWarning = resolved.rawName === 'boss_warning' || (type === 'boss' && event.warning === true);
   return {
+    ...(event.visualCluster ? {visualCluster:event.visualCluster} : {}),
     type,
     element,
     behavior,
@@ -4886,6 +4887,7 @@ export function createEffects() {
   const particles = [];
   const floaters = [];
   const recentFeedback = [];
+  const reactions = [];
   let feedbackTime = 0;
   const rings = [];
   const decals = [];
@@ -5423,6 +5425,7 @@ export function createEffects() {
       popupTag: extra.popupTag || '',
       customTextEn: extra.customTextEn || '',
       customTextZh: extra.customTextZh || '',
+      visualCluster: extra.visualCluster,
       badge: Boolean(extra.badge),
       richOnly: Boolean(extra.richOnly),
       isPopup: Boolean(extra.isPopup),
@@ -5469,7 +5472,8 @@ export function createEffects() {
     if (!style) return;
     const point = visualPoint(desc) || { x: ARENA.width / 2, y: ARENA.fenceY - 24 };
     const pin = projectPoint(point.x, point.y, 18);
-    if (admitFeedback(recentFeedback,desc.tag,pin.sx,pin.sy,feedbackTime)) pushFloater(
+    if (!admitFeedback(recentFeedback,desc.tag,pin.sx,pin.sy,feedbackTime)) return;
+    pushFloater(
       point.x,
       point.y - 14,
       0,
@@ -6131,6 +6135,7 @@ export function createEffects() {
     const tag = rKind === 'catalyst' ? 'reaction_catalyst' : rKind === 'shatter' ? 'reaction_shatter' : 'reaction_steam';
     const style = POPUP_STYLES[tag] || POPUP_STYLES.reaction_steam;
     pushFloater(point.x, point.y - 18, 0, style.color, style.scale, true, 'popup', style.life, seed, {
+      visualCluster: desc.visualCluster,
       isPopup: true,
       popupTag: tag,
       badge: true,
@@ -6476,7 +6481,7 @@ export function createEffects() {
   }
 
   function ingest(events) {
-    const batch = collectFeedback(events);
+    const batch = collectFeedback(clusterReactions(events,reactions,feedbackTime));
     let batchHasXpOrb = false;
     for (let i = 0; i < batch.length; i++) {
       if (batch[i].type === 'xp_orb') {
@@ -7628,7 +7633,7 @@ export function createEffects() {
       }
       const style = POPUP_STYLES[floater.popupTag];
       if (!style) return floater.popupTag.toUpperCase();
-      return lang === 'zh' ? style.zh : style.en;
+      return reactionText(floater.visualCluster,lang==='zh' ? style.zh : style.en,lang);
     }
     const base = formatDamageNumber(floater.amount, lang);
     if (!base) return '';
@@ -7662,8 +7667,8 @@ export function createEffects() {
     } else {
       basePx = 11.6;
     }
-    const maxPx = isPopup ? 19 : (isCritNum ? 18 : 15);
-    const minPx = isCritNum ? 14 : (isPopup ? 11 : 10);
+    const maxPx = floater.visualCluster ? 13 : isPopup ? 19 : (isCritNum ? 18 : 15);
+    const minPx = floater.visualCluster ? 11 : isCritNum ? 14 : (isPopup ? 11 : 10);
     const fontSize = clamp(Math.round(basePx * pop * depthMul), minPx, maxPx);
 
     const weight = (isCritNum || isPopup || floater.isPercentHp) ? 800 : 700;
@@ -7983,6 +7988,7 @@ export function createEffects() {
     particles.length = 0;
     floaters.length = 0;
     recentFeedback.length = 0;
+    reactions.length = 0;
     feedbackTime = 0;
     rings.length = 0;
     decals.length = 0;

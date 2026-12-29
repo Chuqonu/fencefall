@@ -26,7 +26,10 @@
  */
 
 import { createActorSampler, footWorldY, labelHeight } from './actor-motion.js';
-import { bossExclusion, coversBoss, drawApproachWarning, drawIncomingLanes, drawLeaderGauge, placeNumber, reserveThreat } from './combat-labels.js';
+import {
+  admitFeedback, bossExclusion, coversBoss, drawApproachWarning, drawIncomingLanes,
+  drawLeaderGauge, firstDragStage, placeNumber, reserveThreat,
+} from './combat-labels.js';
 import * as worldRender from './world.js';
 import {
   drawDefender,
@@ -2870,9 +2873,8 @@ function drawManualAimCritTag(ctx, aimP, locked, lang, palette) {
 function drawFirstDragTutorialCue(ctx, state, time, reduced, lang, palette) {
   if (!isRichCtx(ctx) || typeof ctx.fillText !== 'function') return;
   if (!state || state.phase !== 'playing') return;
-  const stageNum = Number.isFinite(state.stage) ? state.stage : (state.stageId === 'stage_1' ? 1 : 0);
   const waveNum = Number.isFinite(state.wave?.current) ? state.wave.current : 1;
-  if (stageNum !== 1 || waveNum > 1) return;
+  if (!firstDragStage(state) || waveNum > 1) return;
 
   const isZh = lang === 'zh';
   const label = isZh ? '拖动瞄准 · 暴击 +15%' : 'Drag to Aim · +15% Crit';
@@ -3140,6 +3142,7 @@ export function createRenderer(canvas) {
   const hits = [];
   const shots = [];
   const blastFlashes = [];
+  const recentImpulses = [];
   const recentKills = [];
   const rangePopups = [];
   const enemyHitVisuals = new Map();
@@ -3202,6 +3205,7 @@ export function createRenderer(canvas) {
     hits.length = 0;
     shots.length = 0;
     blastFlashes.length = 0;
+    recentImpulses.length = 0;
     recentKills.length = 0;
     rangePopups.length = 0;
     enemyHitVisuals.clear();
@@ -3512,6 +3516,8 @@ export function createRenderer(canvas) {
           }
         }
       } else if (type === 'popup') {
+        const pin = projectPoint(event.x,event.y,18);
+        if (!admitFeedback(recentImpulses,event.tag,pin.sx,pin.sy,at*.001)) continue;
         if (event.tag === 'instakill') {
           kickFromWorld(event.x, event.y, 4.8);
           triggerHitStop(at, 34, false);
@@ -3686,9 +3692,11 @@ export function createRenderer(canvas) {
           titleZh: '烈焰龙卷觉醒!',
         });
       } else if (type === 'reaction') {
+        const pin = projectPoint(event.x,event.y,18);
+        if (!admitFeedback(recentImpulses,'reaction_'+event.reaction,pin.sx,pin.sy,at*.001)) continue;
         const col = event.reaction === 'catalyst' ? '#ffe84c' : event.reaction === 'shatter' ? '#70f4ff' : '#ff9848';
-        kickFromWorld(event.x, event.y, 2.8);
-        addBlastFlash(at, event.x, event.y, col, 95, 240, 1.0);
+        kickFromWorld(event.x, event.y, .82);
+        addBlastFlash(at, event.x, event.y, col, 73, 190, .62);
       } else if (type === 'napalm_blast') {
         kickFromWorld(event.x, event.y, 3.6);
         addBlastFlash(at, event.x, event.y, '#ff6824', 125, 300, 1.1);
@@ -4588,7 +4596,7 @@ export function createRenderer(canvas) {
     drawBossThreatFrame(ctx, bossThreatAt, now, reduced);
     const arriving = rich && drawApproachWarning(ctx,state,bossIntro,now,reduced,lang);
     drawKillStreakHud(ctx, state, comboPop, visualTime, reduced, lang);
-    if (!arriving && state.phase !== 'draft') {
+    if (!arriving && state.phase !== 'draft' && (!hasLiveBoss(state) || activeBanner?.priority>3)) {
       drawAwakeningBanner(ctx, activeBanner, now, reduced, lang);
     }
     if (!hasEverDragged && !(manualAim && manualAim.active === true)) {
