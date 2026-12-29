@@ -53,7 +53,10 @@ import { createDefaultProfile } from './state.js';
 import { isFrontierTrialUnlocked } from './data/frontier.js';
 import { validateFrontierState } from './systems/frontier.js';
 import { FRONTIER_START, readDoctrines, runDoctrine, validDoctrineCombat } from './systems/doctrines.js';
-import { addCommanderExp } from './systems/progression.js';
+import { activePlan, readBlueprints } from './systems/blueprints.js';
+import { DRAFT_CARD_MAP, getEligibleCards, isCardEligible } from './data/skills.js';
+import { FALLBACK_OVERCLOCK_CARDS, formatOption, getRoulettePool } from './systems/drafts.js';
+import { addCommanderExp, computeMetaStats, getUnlockedSkills } from './systems/progression.js';
 
 export { CONTRACT_VERSION };
 export const PROFILE_KEY = 'fencefall.v1.profile';
@@ -127,7 +130,7 @@ const PROFILE_KNOWN_KEYS = new Set([
   'campaign', 'patrol', 'cratePity', 'totalCratesOpened', 'claimedMissions', 'unlimitedDiamonds',
   'accountCode', 'metaRng', 'starterClaimed', 'language', 'muted',
   'speed', 'hintDismissed', 'totalRuns', 'totalKills', 'settledRuns', 'settlementLedger',
-  'best', 'settings', 'doctrines',
+  'best', 'settings', 'doctrines', 'blueprints',
 ]);
 const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'difficulty', 'expedition', 'renderer']);
 const RUN_KNOWN_KEYS = new Set([
@@ -681,7 +684,8 @@ export function validateProfile(raw) {
   if (!isInt(profile.campaign.highestCleared, 0, TOTAL_STAGES)) return fail('invalid_bounds');
   if (!isInt(profile.campaign.selectedStage, 1, TOTAL_STAGES)) return fail('invalid_bounds');
   const doctrines = readDoctrines(profile.doctrines, profile.campaign.highestCleared);
-  if (!doctrines) return fail('invalid_profile');
+  const blueprints = readBlueprints(profile.blueprints, profile.campaign.highestCleared);
+  if (!doctrines || !blueprints) return fail('invalid_profile');
   const frontierMedals = profile.campaign.frontierMedals === undefined ? [] : profile.campaign.frontierMedals;
   if (!Array.isArray(frontierMedals) || frontierMedals.length > TOTAL_STAGES - FRONTIER_START + 1
     || new Set(frontierMedals).size !== frontierMedals.length
@@ -836,6 +840,7 @@ export function validateProfile(raw) {
     skills,
     bastion,
     doctrines,
+    blueprints,
     campaign: {
       highestCleared: profile.campaign.highestCleared,
       selectedStage: profile.campaign.selectedStage,
@@ -1060,14 +1065,115 @@ function validateProjectile(projectile, ids, mark) {
   return pass(value);
 }
 
-function validateDraft(draft) {
+// Use the same eligibility gates and card formatter as the live draft. Keep
+// the saved choice order, but never trust copied effects, labels or ranks.
+function matchesOption(raw, canonical) {
+  if (!isPlain(raw) || raw.id !== canonical.id) return false;
+  for (const key of ['cardId', 'upgradeId', 'skillId', 'tier', 'kind', 'maxRank', 'currentRank', 'nextRank']) {
+    if (raw[key] !== undefined && raw[key] !== canonical[key]) return false;
+  }
+  return true;
+}
+
+function validOwnedCards(virtual) {
+  const { upgrades, learnedSkills, metaStats } = virtual;
+  for (const [id, rank] of Object.entries(upgrades)) {
+    const card = DRAFT_CARD_MAP[id];
+    if (!card) {
+      // Repeatable fallbacks can outgrow their nominal rank in endless mode.
+      if (!FALLBACK_OVERCLOCK_CARDS.some((c) => c.id === id) || !isInt(rank, 0, MAX_WAVE * 6)) return false;
+      continue;
+    }
+    if (!isInt(rank, 0, card.maxRank)) return false;
+    if (rank === 0) continue;
+    if (card.kind === 'learn') {
+      if (!learnedSkills.includes(card.skillId) || !metaStats.unlockedSkills.includes(card.skillId)) return false;
+      continue;
+    }
+    // A later card may legally bypass an earlier card's exclusion. Only a
+    // two-way conflict with neither bypass can be disproved from final ranks.
+    const conflicts = card.excludesCards.filter((otherId) => {
+      if (!upgrades[otherId]) return false;
+      const other = DRAFT_CARD_MAP[otherId];
+      return other?.excludesCards.includes(id) && !(other.bypassExcludesAtMetaLevel
+        && metaStats.skillLevels[other.skillId] >= other.bypassExcludesAtMetaLevel);
+    });
+    upgrades[id] = rank - 1;
+    const legal = isCardEligible({ ...card, excludesCards: conflicts }, virtual);
+    upgrades[id] = rank;
+    if (!legal) return false;
+  }
+  return true;
+}
+
+function validateDraft(draft, virtual, pending, opening) {
   if (draft === null || draft === undefined) return pass(null);
-  if (!isPlain(draft) || !Array.isArray(draft.options) || draft.options.length < 1 || draft.options.length > 5) {
+  if (!isPlain(draft) || !Array.isArray(draft.options) || draft.options.length < 2 || draft.options.length > 3) {
     return fail('invalid_run');
   }
   const clean = sanitizeJson(draft);
   if (!clean.ok) return clean;
-  return pass(clean.value);
+  const out = clean.value;
+  if ((out.level !== undefined && !isInt(out.level, 1, MAX_WAVE + 1))
+      || (out.queuedPicks !== undefined && out.queuedPicks !== pending)
+      || (out.openingDrop !== undefined && !isBool(out.openingDrop))
+      || (out.openingDrop && !opening)
+      || (out.openingRemaining !== undefined && !isInt(out.openingRemaining, 0,
+        out.openingDrop ? Math.min(pending, opening - 1) : 0))) return fail('invalid_run');
+  const pool = getEligibleCards(virtual);
+  if (pool.length < 3) pool.push(...FALLBACK_OVERCLOCK_CARDS.slice(0, 3 - pool.length));
+  if (out.options.length !== Math.min(3, pool.length)) return fail('invalid_run');
+  const byId = new Map(pool.map((c) => [c.id, c]));
+  for (let i = 0; i < out.options.length; ++i) {
+    const raw = out.options[i];
+    const card = byId.get(raw?.id);
+    if (!card) return fail('invalid_run');
+    const option = formatOption(virtual, card);
+    if (!matchesOption(raw, option)) return fail('invalid_run');
+    out.options[i] = option;
+    byId.delete(card.id);
+  }
+  return clean;
+}
+
+function validSupplies(roulette, pending, virtual, profile, state) {
+  const ids = new Set();
+  function entry(item) {
+    if (!isPlain(item) || !isId(item.id) || ids.has(item.id) || ![1, 3, 5].includes(item.rolls)
+        || !isInt(item.wave, 1, MAX_WAVE)) return false;
+    ids.add(item.id);
+    return true;
+  }
+  if (pending.length > (state.eliteKills ?? 0)) return false;
+  for (const item of pending) {
+    if (!entry(item) || item.awardedCards !== undefined || item.awardedOptions !== undefined) return false;
+  }
+  if (!roulette) return state.phase !== 'roulette';
+  if (!entry(roulette) || (state.phase !== 'playing' && state.phase !== 'roulette')
+      || (roulette.resolved !== undefined && roulette.resolved !== false)
+      || (roulette.wasUserPaused !== undefined && !isBool(roulette.wasUserPaused))
+      || !Array.isArray(roulette.awardedCards) || roulette.awardedCards.length !== roulette.rolls) return false;
+  const saved = roulette.awardedOptions;
+  if (saved !== undefined && (!Array.isArray(saved) || saved.length !== roulette.rolls)) return false;
+  const tracked = activePlan(profile)?.id;
+  const options = [];
+  // A jackpot can repeat an upgrade up to its cap, or unlock a later
+  // evolution in this very same roll. Replay the roll on a private copy.
+  for (let i = 0; i < roulette.rolls; ++i) {
+    const id = roulette.awardedCards[i];
+    const pool = getRoulettePool(virtual, tracked);
+    const card = pool.length ? pool.find((c) => c.id === id)
+      : FALLBACK_OVERCLOCK_CARDS[i % FALLBACK_OVERCLOCK_CARDS.length];
+    if (!card || id !== card.id) return false;
+    const option = formatOption(virtual, card);
+    if (saved && !matchesOption(saved[i], option)) return false;
+    options.push(option);
+    if (card.kind === 'learn') virtual.learnedSkills.push(card.skillId);
+    virtual.upgrades[id] = (virtual.upgrades[id] || 0) + 1;
+  }
+  roulette.awardedOptions = options;
+  roulette.resolved = false;
+  return true;
 }
 
 function validateDirector(director) {
@@ -1209,9 +1315,13 @@ export function validateRun(state) {
   const skillDamage = state.skillDamage === undefined ? pass({ gun: 0, wall: 0 }) : sanitizeJson(state.skillDamage);
   if (!skillDamage.ok || !isPlain(skillDamage.value)) return fail('invalid_run');
 
-  const rerollsLeft = state.rerollsLeft === undefined ? 3 : state.rerollsLeft;
   const draftRerollsUsed = state.draftRerollsUsed === undefined ? 0 : state.draftRerollsUsed;
-  if (!isInt(rerollsLeft, 0, 50) || !isInt(draftRerollsUsed, 0, 50)) return fail('invalid_bounds');
+  if (!isInt(draftRerollsUsed, 0, 3)) return fail('invalid_bounds');
+  const rerollsLeft = state.rerollsLeft === undefined ? 3 - draftRerollsUsed : state.rerollsLeft;
+  if (!isInt(rerollsLeft, 0, 3 - draftRerollsUsed)) return fail('invalid_bounds');
+  if (!isInt(state.eliteKills ?? 0, 0, MAX_UNIT_KILLS) || !isInt(state.bossKills ?? 0, 0, MAX_UNIT_KILLS)) {
+    return fail('invalid_bounds');
+  }
 
   const eliteRoulette = state.eliteRoulette === undefined || state.eliteRoulette === null
     ? pass(null)
@@ -1240,13 +1350,40 @@ export function validateRun(state) {
 
   const director = validateDirector(state.director);
   if (!director.ok) return director;
-  const draft = validateDraft(state.draft);
-  if (!draft.ok) return draft;
-  if (state.phase === 'draft' && draft.value === null) return fail('invalid_run');
-  if (state.phase !== 'draft' && draft.value !== null) return fail('invalid_run');
-
   const snapshot = validateProfile(state.profileSnapshot);
   if (!snapshot.ok) return fail(snapshot.reason === 'invalid_version' ? 'invalid_version' : 'invalid_run');
+  const profile = snapshot.value;
+  const unlockedSkills = getUnlockedSkills(profile);
+  const meta = metaStats.value;
+  if (meta?.skillLevels !== undefined && (!isPlain(meta.skillLevels)
+      || SKILL_IDS.some((id) => meta.skillLevels[id] !== undefined && meta.skillLevels[id] !== profile.skills[id]))) {
+    return fail('invalid_run');
+  }
+  if (meta?.unlockedSkills !== undefined && (!Array.isArray(meta.unlockedSkills)
+      || meta.unlockedSkills.some((id) => !unlockedSkills.includes(id)))) return fail('invalid_run');
+  const opening = meta?.openingExtraDrafts ?? 0;
+  const openingDraftPending = state.openingDraftPending === undefined ? 0 : state.openingDraftPending;
+  const pendingDrafts = state.pendingDrafts === undefined ? 0 : state.pendingDrafts;
+  const level = state.level ?? (state.draftLevel ?? 0) + 1;
+  if (!isInt(level, 1, MAX_WAVE + 1) || !isInt(opening, 0, 3) || !isInt(openingDraftPending, 0, opening)
+      || !isInt(pendingDrafts, 0, 64)) return fail('invalid_bounds');
+  if (pendingDrafts > 0) {
+    const spent = state.phase === 'draft' ? 1 : 0;
+    const earned = Math.min(level - 1, state.draftLevel ?? 0) + opening - openingDraftPending;
+    if (pendingDrafts + spent > earned) return fail('invalid_run');
+  }
+  if (opening || learnedSkills.some((id) => !unlockedSkills.includes(id))) {
+    const equipped = computeMetaStats(profile);
+    if (opening > equipped.openingExtraDrafts || learnedSkills.some((id) =>
+      !unlockedSkills.includes(id) && !equipped.startSkills.includes(id))) return fail('invalid_run');
+  }
+  const virtual = { learnedSkills: learnedSkills.slice(), upgrades: { ...upgrades.value },
+    metaStats: { skillLevels: profile.skills, unlockedSkills } };
+  if (!validOwnedCards(virtual)) return fail('invalid_run');
+  const draft = validateDraft(state.draft, virtual, pendingDrafts, opening);
+  if (!draft.ok) return draft;
+  if ((state.phase === 'draft') !== (draft.value !== null)) return fail('invalid_run');
+  if (!validSupplies(eliteRoulette.value, pendingRoulettes.value, virtual, profile, state)) return fail('invalid_run');
   const plan = metaStats.value?.doctrine;
   const expected = runDoctrine(snapshot.value);
   if (expected && plan == null) return fail('invalid_run');
@@ -1361,8 +1498,8 @@ export function validateRun(state) {
     skillDamage: skillDamage.value,
     rerollsLeft,
     draftRerollsUsed,
-    openingDraftPending: isInt(state.openingDraftPending ?? 0, 0, 20) ? (state.openingDraftPending ?? 0) : 0,
-    pendingDrafts: isInt(state.pendingDrafts ?? 0, 0, 64) ? (state.pendingDrafts ?? 0) : 0,
+    openingDraftPending,
+    pendingDrafts,
     lastDraftAt: isNum(state.lastDraftAt ?? -999, -1e6, MAX_TIME) ? (state.lastDraftAt ?? -999) : -999,
     eliteRoulette: eliteRoulette.value,
     pendingRoulettes: pendingRoulettes.value,
@@ -1376,7 +1513,7 @@ export function validateRun(state) {
     eliteKills: isInt(state.eliteKills ?? 0, 0, MAX_UNIT_KILLS) ? (state.eliteKills ?? 0) : 0,
     bossKills: isInt(state.bossKills ?? 0, 0, MAX_UNIT_KILLS) ? (state.bossKills ?? 0) : 0,
     xp: state.xp,
-    level: isInt(state.level ?? 1, 1, 200) ? (state.level ?? 1) : 1,
+    level,
     nextDraftXp: state.nextDraftXp,
     draftLevel: state.draftLevel ?? 0,
     slots,

@@ -14,6 +14,7 @@ import {
   hashSeed,
 } from '../shared.js';
 import { DOCTRINES, DOCTRINE_IDS, FRONTIER_START, applyDoctrineStats, getDoctrineRewardPreview, settleDoctrine } from './doctrines.js';
+import { recordBlueprints } from './blueprints.js';
 import { getFrontierObjective } from './frontier.js';
 import { getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
 import { computeGearSetBonuses } from './runes.js';
@@ -2265,6 +2266,7 @@ export function settleRun(profile, runState) {
       nextMilestone: null,
       combatStats: { maxCombo: 0, reactions: 0, overdriveUses: 0, crits: 0, instakills: 0 },
       blueprints: 0,
+      masteredCards: [],
       manuals: 0,
       wallMats: 0,
       diamonds: 0,
@@ -2320,6 +2322,7 @@ export function settleRun(profile, runState) {
         nextMilestone: computeNextMilestone(profile, restoredStage),
         combatStats: extractCombatStats(runState),
         blueprints: 0,
+        masteredCards: [],
         manuals: 0,
         wallMats: 0,
         diamonds: 0,
@@ -2366,6 +2369,7 @@ export function settleRun(profile, runState) {
     && !(profile.campaign.stars[stageKey] > 0 || profile.campaign.stars[stageNum] > 0);
 
   const doctrine = hasProfile ? settleDoctrine(profile, runState, result, stageNum) : null;
+  const masteredCards = hasProfile && result === 'victory' ? recordBlueprints(profile, runState) : [];
   const objective = getFrontierObjective(runState);
   let frontier = null;
   if (objective && hasProfile) {
@@ -2569,6 +2573,7 @@ export function settleRun(profile, runState) {
     nextMilestone,
     combatStats,
     doctrine,
+    masteredCards,
     frontier,
     trial,
     blueprints,

@@ -8,6 +8,7 @@ import {
 } from '../src/systems/progression.js';
 import { getFrontierObjective } from '../src/systems/frontier.js';
 import { configureDoctrine } from '../src/systems/doctrines.js';
+import { PLAN_CARDS } from '../src/systems/blueprints.js';
 import { exportSave, validateProfile, validateRun, importSave, loadProfile, loadRun } from '../src/storage.js';
 import { compactTransferProfile, encodeSyncToken, decodeSyncToken } from '../src/account.js';
 import { pushAccountToGist } from '../src/cloud-sync.js';
@@ -122,6 +123,8 @@ test('full inventories and all medals fit compact v4 transfer, with zero real HT
     for (const route of Object.values(p.doctrines.routes)) route.stages.push(i);
   }
   configureDoctrine(p, { id: 'arc', page: 1, picks: [1, 1, 1, 1] });
+  for (const card of PLAN_CARDS) p.blueprints.mastered[card.id] = TOTAL_STAGES;
+  for (const style of Object.keys(p.blueprints.targets)) p.blueprints.targets[style] = PLAN_CARDS[0].id;
   while (p.gear.bag.length < GEAR_BAG_LIMIT) createGearItem(p, { rarity: 'supreme' });
   while (p.gems.bag.length < GEM_BAG_LIMIT) createGemItem(p, { rarity: 'supreme' });
   p.gear.bag[0].baseAtk += 12;
@@ -162,6 +165,7 @@ test('full inventories and all medals fit compact v4 transfer, with zero real HT
     assert.deepEqual(restored.gear, p.gear);
     assert.deepEqual(restored.campaign, p.campaign);
     assert.deepEqual(restored.doctrines, p.doctrines);
+    assert.deepEqual(restored.blueprints, p.blueprints);
     assert.deepEqual(computeMetaStats(restored), computeMetaStats(p));
   }
   assert.deepEqual(p, before);
