@@ -120,6 +120,19 @@ function todayKey(nowMs = Date.now()) {
   return `${y}-${m}-${day}`;
 }
 
+const validRewardTime = (ts) => Number.isFinite(ts) && ts >= 0 && ts <= 1e15;
+
+// A loaded profile can cross midnight or move between time zones. Start a
+// fresh allowance only on a newer local day, never twice on clock rollback.
+function sweepWindow(profile, now) {
+  const day = todayKey(now);
+  const previous = profile.patrol?.lastSweepDay;
+  const count = profile.patrol?.sweepsToday;
+  if (!Number.isInteger(count) || count <= 0 || typeof previous !== 'string'
+    || !/^\d{4}-\d{2}-\d{2}$/.test(previous) || day > previous) return { day, used: 0 };
+  return { day: previous, used: count };
+}
+
 function ensureCurrencies(profile) {
   if (!isPlainObject(profile.currencies)) profile.currencies = {};
   for (const key of CURRENCIES) {
@@ -375,8 +388,9 @@ export function getUnlockedFeatures(profile) {
 
 export function addCommanderExp(profile, exp) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
+  if (!Number.isFinite(exp) || exp < 0 || exp > MAX_CURRENCY_AMOUNT) return fail('invalidAmount');
   ensureProfileMeta(profile);
-  const amount = Math.max(0, Math.floor(Number(exp) || 0));
+  const amount = Math.floor(exp);
   const oldLevel = profile.commander.level;
   if (amount === 0 || oldLevel >= COMMANDER_MAX_LEVEL) {
     if (oldLevel >= COMMANDER_MAX_LEVEL) profile.commander.exp = 0;
@@ -512,7 +526,7 @@ export function createGearItem(profile, { slot, rarity = 'common', rng } = {}) {
     ? slot
     : GEAR_SLOTS[Math.floor(nextRng() * GEAR_SLOTS.length)];
   const chosenTier = 1;
-  const chosenRarity = RARITY_INFO[rarity] ? rarity : 'common';
+  const chosenRarity = RARITIES.includes(rarity) ? rarity : 'common';
   const { baseAtk, baseHp } = getGearBaseStats(chosenSlot, chosenTier, chosenRarity);
   const subAffixes = rollGearSubAffixes(chosenRarity, chosenTier, nextRng);
   const item = {
@@ -527,9 +541,9 @@ export function createGearItem(profile, { slot, rarity = 'common', rng } = {}) {
   };
   if (profile.gear.bag.length >= GEAR_BAG_LIMIT) {
     const salvage = getGearSalvageYield(chosenTier, chosenRarity);
-    addCurrency(profile, 'forgingStones', salvage.forgingStones);
-    addCurrency(profile, 'coins', salvage.coins);
-    return { ...item, autoSalvaged: true, salvageYield: salvage };
+    const forgingStones = addCurrency(profile, 'forgingStones', salvage.forgingStones);
+    const coins = addCurrency(profile, 'coins', salvage.coins);
+    return { ...item, autoSalvaged: true, salvageYield: { forgingStones, coins } };
   }
   profile.gear.bag.push(item);
   return item;
@@ -627,7 +641,10 @@ export function salvageAllLowerGear(profile) {
   // Quick salvage must not erase the best alternative for a different
   // doctrine. This does not equip or lock anything on the player's behalf.
   const reserved = new Set();
-  if (profile.doctrines?.active) {
+  if (profile.doctrines?.active || DOCTRINE_IDS.some((id) => {
+    const route = profile.doctrines?.routes?.[id];
+    return route?.stages?.length || route?.page != null;
+  })) {
     for (const id of DOCTRINE_IDS) {
       const best = new Map(GEAR_SLOTS.map((slot) => [slot, byId.get(profile.gear.equipped[slot])]));
       for (const item of profile.gear.bag) {
@@ -801,16 +818,18 @@ function removeGemFromPage(page, gemId) {
   return null;
 }
 
+const gemOverflowCoins = (rarity) => 50 * ((RARITY_INDEX[rarity] ?? 0) + 1);
+
 export function createGemItem(profile, { bucket, slot, rarity = 'common', affixId, rng } = {}) {
   if (!isPlainObject(profile)) return null;
   ensureProfileMeta(profile);
   const nextRng = makeRng(profile, rng);
-  const chosenRarity = RARITY_INFO[rarity] ? rarity : 'common';
+  const chosenRarity = RARITIES.includes(rarity) ? rarity : 'common';
   const requestedBucket = isGemBucket(bucket) ? bucket : null;
   const requestedSlot = GEAR_SLOTS.includes(slot) ? slot : null;
 
   let chosenAffixId = null;
-  if (affixId && GEM_AFFIXES[affixId]) {
+  if (typeof affixId === 'string' && Object.hasOwn(GEM_AFFIXES, affixId)) {
     const spec = GEM_AFFIXES[affixId];
     const val = getGemAffixValue(affixId, chosenRarity);
     const slotOk = !requestedSlot || spec.eligibleSlots.includes(requestedSlot);
@@ -854,7 +873,7 @@ export function createGemItem(profile, { bucket, slot, rarity = 'common', affixI
   };
 
   if (profile.gems.bag.length >= GEM_BAG_LIMIT) {
-    const bonusCoins = 50 * ((RARITY_INDEX[chosenRarity] ?? 0) + 1);
+    const bonusCoins = gemOverflowCoins(chosenRarity);
     const coins = addCurrency(profile, 'coins', bonusCoins);
     return { ...gem, autoConverted: true, coins };
   }
@@ -1112,7 +1131,7 @@ export function synthesizeGems(profile, { bucket, slot, rarity, all = false, rng
   if (!isPlainObject(profile)) return fail('invalidProfile');
   if (bucket !== undefined && !isGemBucket(bucket)) return fail('invalidBucket');
   if (slot !== undefined && !GEAR_SLOTS.includes(slot)) return fail('invalidSlot');
-  if (rarity !== undefined && !RARITY_INFO[rarity]) return fail('invalidRarity');
+  if (rarity !== undefined && !RARITIES.includes(rarity)) return fail('invalidRarity');
   if (rarity === 'supreme') return fail('maxRarity');
   ensureProfileMeta(profile);
 
@@ -1292,8 +1311,21 @@ export function resolveGemWash(profile, gemId, accept = true) {
   if (!isPlainObject(gem.pendingWash)) return fail('noPendingWash');
   const oldAffixId = gem.affixId;
   const { affixId: nextAffixId, value: nextValue } = gem.pendingWash;
+  if (accept) {
+    // A legacy socket can change after the paid preview, including on a
+    // different device. Preserve the pending choice if it no longer fits.
+    if (!Object.hasOwn(GEM_AFFIXES, nextAffixId) || getGemAffixValue(nextAffixId, gem.rarity) == null
+      || getGemBucketForAffix(nextAffixId) !== getGemBucketForAffix(oldAffixId)) return fail('noAlternativeAffix');
+    const location = findLegacyGemSocket(profile, gemId);
+    if (location) {
+      if (!GEM_AFFIXES[nextAffixId].eligibleSlots.includes(location.slot)) return fail('slotMismatch');
+      const used = profile.gems.sockets[location.slot];
+      if (profile.gems.bag.some((other) => other.id !== gemId && used.includes(other.id)
+          && other.affixId === nextAffixId)) return fail('duplicateAffixInSlot');
+    }
+  }
   delete gem.pendingWash;
-  if (accept && GEM_AFFIXES[nextAffixId]) {
+  if (accept) {
     gem.affixId = nextAffixId;
     gem.bucket = getGemBucketForAffix(nextAffixId);
     const nextSpec = GEM_AFFIXES[nextAffixId];
@@ -1393,9 +1425,11 @@ function minRarityOf(a, b) {
 
 export function openSupplyCrate(profile, tier = 'ordinary', count = 1, options = {}) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
+  if (typeof tier !== 'string' || !Object.hasOwn(SUPPLY_CRATES, tier)) return fail('invalidCrateTier');
+  if (!isPlainObject(options) || (options.currency !== undefined
+    && options.currency !== 'diamonds' && options.currency !== 'keys')) return fail('invalidCurrency');
   const spec = SUPPLY_CRATES[tier];
-  if (!spec) return fail('invalidCrateTier');
-  const draws = Math.floor(Number(count) || 0);
+  const draws = count;
   if (!Number.isInteger(draws) || draws < 1 || draws > 10) return fail('invalidCount');
   ensureProfileMeta(profile);
 
@@ -1427,7 +1461,7 @@ export function openSupplyCrate(profile, tier = 'ordinary', count = 1, options =
   }
 
   spendCurrency(profile, paidWith, cost);
-  profile.totalCratesOpened = (Number(profile.totalCratesOpened) || 0) + draws;
+  profile.totalCratesOpened = Math.min(1e10, (Number(profile.totalCratesOpened) || 0) + draws);
   const rng = makeRng(profile, options.rng);
   const baseStage = Math.max(1, profile.campaign.highestCleared || 1);
   const gearTier = clamp(Math.ceil(baseStage / STAGES_PER_CHAPTER), 1, 20);
@@ -1632,13 +1666,26 @@ function applyQuotedLevels(profile, quote) {
   }
 }
 
+function matchesTrainingQuote(expected, quote) {
+  if (!isPlainObject(expected) || !expected.ok || expected.kind !== quote.kind || expected.id !== quote.id
+      || expected.count !== quote.count || expected.from !== quote.from || expected.to !== quote.to
+      || expected.powerGain !== quote.powerGain || !isPlainObject(expected.cost) || !isPlainObject(expected.slots)) return false;
+  const keys = Object.keys(quote.cost);
+  if (Object.keys(expected.cost).length !== keys.length || keys.some((key) => expected.cost[key] !== quote.cost[key])) return false;
+  const slots = Object.keys(quote.slots);
+  if (Object.keys(expected.slots).length !== slots.length) return false;
+  return slots.every((key) => {
+    const first = expected.slots[key], current = quote.slots[key];
+    return isPlainObject(first) && first.from === current.from && first.to === current.to && first.count === current.count;
+  });
+}
+
 export function applyTraining(profile, request) {
   const quote = previewTraining(profile, request);
   if (!quote.ok) return quote;
   // Optional preconditions let a confirmation screen reject an outdated quote.
   const expected = request.expected;
-  if (expected !== undefined && (expected?.from !== quote.from || expected?.to !== quote.to
-    || Object.keys(quote.cost).some((key) => expected?.cost?.[key] !== quote.cost[key]))) return fail('staleTraining');
+  if (expected !== undefined && !matchesTrainingQuote(expected, quote)) return fail('staleTraining');
   ensureProfileMeta(profile);
   for (const [key, amount] of Object.entries(quote.cost)) spendCurrency(profile, key, amount);
   applyQuotedLevels(profile, quote);
@@ -2289,14 +2336,14 @@ export function getTrialRewardPreview(profile, stage) {
   const medalAffixId = getDoctrineRewardPreview(profile, route, stage)?.affixId ?? null;
   const freeSlots = Math.max(0, GEM_BAG_LIMIT - (profile?.gems?.bag?.length || 0));
   const room = Math.max(0, MAX_CURRENCY_AMOUNT - (profile?.currencies?.coins || 0));
+  const claimed = Boolean(profile?.campaign?.frontierTrials?.includes(stage));
   return {
-    stage, unlocked: isFrontierTrialUnlocked(profile, stage),
-    claimed: Boolean(profile?.campaign?.frontierTrials?.includes(stage)),
+    stage, unlocked: isFrontierTrialUnlocked(profile, stage), claimed,
     rarity: 'supreme',
     affixId: trialAffix(stage, route, null),
     withMedalAffixId: trialAffix(stage, route, medalAffixId),
     medalAffixId, freeSlots, full: freeSlots === 0,
-    convertedCoins: freeSlots ? 0 : Math.min(room, 50 * (RARITY_INDEX.supreme + 1)),
+    convertedCoins: freeSlots || claimed ? 0 : Math.min(room, gemOverflowCoins('supreme')),
   };
 }
 
@@ -2748,12 +2795,12 @@ export function claimChapterStarChest(profile, chapterIdx, milestone, options = 
     if (eq) gear.push(eq);
   }
 
-  addCurrency(profile, 'coins', coins);
-  addCurrency(profile, 'manuals', manuals);
-  addCurrency(profile, 'blueprints', blueprints);
-  addCurrency(profile, 'washSolvent', washSolvent);
-  addCurrency(profile, 'keys', keys);
-  addCurrency(profile, 'diamonds', diamonds);
+  coins = addCurrency(profile, 'coins', coins);
+  manuals = addCurrency(profile, 'manuals', manuals);
+  blueprints = addCurrency(profile, 'blueprints', blueprints);
+  washSolvent = addCurrency(profile, 'washSolvent', washSolvent);
+  keys = addCurrency(profile, 'keys', keys);
+  diamonds = addCurrency(profile, 'diamonds', diamonds);
 
   return {
     ok: true,
@@ -2775,10 +2822,8 @@ export function claimStageKeyMilestone(profile, stageMilestone) {
   if (profile.campaign.highestCleared < m) return fail('milestoneNotReached');
 
   profile.campaign.claimedStageKeys[key] = true;
-  const keys = m % 50 === 0 ? 5 : m % 10 === 0 ? 3 : 2;
-  const diamonds = 40 + Math.floor(m / 10) * 10;
-  addCurrency(profile, 'keys', keys);
-  addCurrency(profile, 'diamonds', diamonds);
+  const keys = addCurrency(profile, 'keys', m % 50 === 0 ? 5 : m % 10 === 0 ? 3 : 2);
+  const diamonds = addCurrency(profile, 'diamonds', 40 + Math.floor(m / 10) * 10);
   return {
     ok: true,
     stageMilestone: m,
@@ -2788,7 +2833,7 @@ export function claimStageKeyMilestone(profile, stageMilestone) {
 }
 
 export function getPatrolPendingRewards(profile, nowMs = Date.now()) {
-  if (!isPlainObject(profile)) {
+  if (!isPlainObject(profile) || !validRewardTime(nowMs)) {
     return {
       elapsedMs: 0,
       hours: 0,
@@ -2805,20 +2850,24 @@ export function getPatrolPendingRewards(profile, nowMs = Date.now()) {
       claimable: false,
     };
   }
-  ensureProfileMeta(profile);
-  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
-  const lastMs = Number.isFinite(profile.patrol.lastClaimMs) ? profile.patrol.lastClaimMs : now;
+  const now = nowMs;
+  const lastMs = validRewardTime(profile.patrol?.lastClaimMs) ? profile.patrol.lastClaimMs : now;
   const maxMs = PATROL_MAX_HOURS * 3600_000;
   const elapsedMs = clamp(now - lastMs, 0, maxMs);
   const hours = elapsedMs / 3600_000;
-  const baseStage = Math.max(1, profile.campaign.highestCleared || 1);
+  const baseStage = parseStageNumber(profile.campaign?.highestCleared);
   const base = getStageBaseRewards(baseStage);
-
-  const coins = Math.floor(base.coins * 0.55 * hours);
-  const exp = profile.commander.level >= COMMANDER_MAX_LEVEL ? 0 : Math.floor(base.exp * 0.45 * hours);
-  const blueprints = Math.floor(base.blueprints * 0.45 * hours);
-  const manuals = Math.floor(base.manuals * 0.45 * hours);
-  const wallMats = Math.floor(base.wallMats * 0.45 * hours);
+  const amount = (key, rate) => Math.min(Math.floor(base[key] * rate * hours),
+    Math.max(0, MAX_CURRENCY_AMOUNT - (profile.currencies?.[key] || 0)));
+  const coins = amount('coins', 0.55);
+  const potential = Math.floor(base.exp * 0.45 * hours);
+  const level = clamp(Math.floor(Number(profile.commander?.level) || 1), 1, COMMANDER_MAX_LEVEL);
+  let needed = -(profile.commander?.exp || 0);
+  for (let n = level; n < COMMANDER_MAX_LEVEL && needed < potential; ++n) needed += commanderExpNeeded(n);
+  const exp = Math.max(0, Math.min(potential, needed));
+  const blueprints = amount('blueprints', 0.45);
+  const manuals = amount('manuals', 0.45);
+  const wallMats = amount('wallMats', 0.45);
   const gemCount = Math.floor(hours / 3);
   const gearCount = Math.floor(hours / 4);
 
@@ -2835,14 +2884,15 @@ export function getPatrolPendingRewards(profile, nowMs = Date.now()) {
     wallMats,
     gemCount,
     gearCount,
-    claimable: coins > 0 || exp > 0 || blueprints > 0 || manuals > 0 || gemCount > 0 || gearCount > 0,
+    claimable: coins > 0 || exp > 0 || blueprints > 0 || manuals > 0 || wallMats > 0 || gemCount > 0 || gearCount > 0,
   };
 }
 
 export function claimIdlePatrol(profile, nowMs = Date.now(), options = {}) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
+  if (!validRewardTime(nowMs)) return fail('invalidTime');
   ensureProfileMeta(profile);
-  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const now = nowMs;
   const pending = getPatrolPendingRewards(profile, now);
   if (!pending.claimable) return fail('nothingToClaim');
 
@@ -2885,27 +2935,23 @@ export function claimIdlePatrol(profile, nowMs = Date.now(), options = {}) {
 
 export function performQuickSweep(profile, nowMs = Date.now(), options = {}) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
+  if (!validRewardTime(nowMs)) return fail('invalidTime');
   ensureProfileMeta(profile);
   const stage = profile.campaign.highestCleared;
   if (stage < 1) return fail('noClearedStage');
 
-  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
-  const day = todayKey(now);
-  if (profile.patrol.lastSweepDay !== day) {
-    profile.patrol.sweepsToday = 0;
-    profile.patrol.lastSweepDay = day;
-  }
-  if (profile.patrol.sweepsToday >= MAX_SWEEPS_PER_DAY) return fail('noSweepsLeft');
-
-  profile.patrol.sweepsToday += 1;
+  const { day, used } = sweepWindow(profile, nowMs);
+  if (used >= MAX_SWEEPS_PER_DAY) return fail('noSweepsLeft');
+  profile.patrol.lastSweepDay = day;
+  profile.patrol.sweepsToday = used + 1;
   const rng = makeRng(profile, options.rng);
   const base = getStageBaseRewards(stage);
   const weights = getStageDropRarityWeights(stage);
 
-  addCurrency(profile, 'coins', base.coins);
-  addCurrency(profile, 'blueprints', base.blueprints);
-  addCurrency(profile, 'manuals', base.manuals);
-  addCurrency(profile, 'wallMats', base.wallMats);
+  const coins = addCurrency(profile, 'coins', base.coins);
+  const blueprints = addCurrency(profile, 'blueprints', base.blueprints);
+  const manuals = addCurrency(profile, 'manuals', base.manuals);
+  const wallMats = addCurrency(profile, 'wallMats', base.wallMats);
   const expRes = addCommanderExp(profile, base.exp);
 
   const gearCount = rng() < 0.5 ? 2 : 1;
@@ -2927,11 +2973,9 @@ export function performQuickSweep(profile, nowMs = Date.now(), options = {}) {
     sweepsLeft: MAX_SWEEPS_PER_DAY - profile.patrol.sweepsToday,
     levelsGained: expRes.ok ? expRes.levelsGained : 0,
     rewards: {
-      coins: base.coins,
+      coins,
       exp: expRes.expAdded || 0,
-      blueprints: base.blueprints,
-      manuals: base.manuals,
-      wallMats: base.wallMats,
+      blueprints, manuals, wallMats,
       gear,
       gems,
     },
@@ -3069,7 +3113,7 @@ export function getMissionStates(profile) {
 
 export function claimMission(profile, missionId) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
-  if (typeof missionId !== 'string' || !ROOKIE_MISSION_MAP[missionId]) return fail('unknownMission');
+  if (typeof missionId !== 'string' || !Object.hasOwn(ROOKIE_MISSION_MAP, missionId)) return fail('unknownMission');
   ensureProfileMeta(profile);
   if (profile.claimedMissions[missionId] === true) return fail('alreadyClaimed');
 
@@ -3239,10 +3283,7 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
   const lastClaimMs = Number.isFinite(profile.patrol?.lastClaimMs) ? profile.patrol.lastClaimMs : now;
   const elapsedHours = clamp(now - lastClaimMs, 0, PATROL_MAX_HOURS * 3600_000) / 3600_000;
   const patrolReady = elapsedHours >= 1 ? 1 : 0;
-  const day = todayKey(now);
-  const sweepsUsed = profile.patrol?.lastSweepDay === day
-    ? Math.max(0, Math.floor(Number(profile.patrol?.sweepsToday) || 0))
-    : 0;
+  const sweepsUsed = sweepWindow(profile, now).used;
   const sweepsLeft = highestCleared >= 1 ? Math.max(0, MAX_SWEEPS_PER_DAY - sweepsUsed) : 0;
   const patrol = patrolReady + sweepsLeft;
   const menu = starterCount + missions + chests + patrol;

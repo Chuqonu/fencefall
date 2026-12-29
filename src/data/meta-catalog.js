@@ -1026,12 +1026,12 @@ export const GEM_AFFIX_SHORT_NAMES = freezeDeep({
 });
 
 export function getGemBucketForAffix(affixId) {
-  return GEM_AFFIX_TO_BUCKET[affixId] || 'mark';
+  return Object.hasOwn(GEM_AFFIX_TO_BUCKET, affixId) ? GEM_AFFIX_TO_BUCKET[affixId] : 'mark';
 }
 
 export function getEligibleGemAffixesByBucket(bucket, rarity) {
   const idx = RARITY_INDEX[rarity];
-  if (idx == null || !GEM_BUCKET_INFO[bucket]) return [];
+  if (!Number.isInteger(idx) || !GEM_BUCKET_ORDER.includes(bucket)) return [];
   const out = [];
   for (const id of GEM_AFFIX_IDS) {
     if (getGemBucketForAffix(id) !== bucket) continue;
@@ -1062,7 +1062,7 @@ export function createDefaultGemPages() {
 export function getGemAffixValue(affixId, rarity) {
   const spec = GEM_AFFIXES[affixId];
   const idx = RARITY_INDEX[rarity];
-  if (!spec || idx == null) return null;
+  if (!spec?.values || !Number.isInteger(idx)) return null;
   const val = spec.values[idx];
   return val == null ? null : val;
 }
@@ -1076,7 +1076,7 @@ export function getGemAffixCapMult(affixId, rarity) {
 
 export function getEligibleGemAffixes(slot, rarity) {
   const idx = RARITY_INDEX[rarity];
-  if (idx == null || !GEAR_SLOT_INFO[slot]) return [];
+  if (!Number.isInteger(idx) || !Object.hasOwn(GEAR_SLOT_INFO, slot)) return [];
   const out = [];
   for (const id of GEM_AFFIX_IDS) {
     const spec = GEM_AFFIXES[id];
