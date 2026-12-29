@@ -14,7 +14,7 @@ import {buildLegacyProfile,scoreCard} from './simulation-fixtures.mjs';
 const {values}=parseArgs({options:{
   stage:{type:'string',default:'220'},seed:{type:'string',default:'1226261160'},
   route:{type:'string',default:'guard'},trial:{type:'boolean'},
-  from:{type:'string'},near:{type:'boolean'},
+  from:{type:'string'},near:{type:'boolean'},'at-wave':{type:'string'},'keep-loadout':{type:'boolean'},
   lang:{type:'string',default:'en'},collect:{type:'boolean'},out:{type:'string'},
 }});
 const stage=Number(values.stage);
@@ -28,7 +28,7 @@ const act=(key,args={})=>{
   assert.equal(r.ok,true,key+' · '+r.reason);
   return r;
 };
-act('configureDoctrine',{id:values.route,page:0});
+if(!values['keep-loadout'])act('configureDoctrine',{id:values.route,page:0});
 act('start',{stage,trial,seed:Number(values.seed),runId:'test-'+stage+'-'+values.seed,
   trialFocus:trial?'mastery':undefined});
 act('speed',{value:3});
@@ -43,6 +43,10 @@ while (['playing','draft','roulette'].includes(state.phase)) {
     act('chooseDraft',{index:scores.indexOf(Math.max(...scores))});
     continue;
   }
+  if(values['at-wave'] && state.wave.current===Number(values['at-wave'])) {
+    preceding=structuredClone(exportRun(state));
+    break;
+  }
   if (state.overdrive.charge>=100) api.act('triggerOverdrive');
   if (values.near && state.wave.current===20 && (!preceding || state.time-preceding.time>=.8)) {
     preceding=structuredClone(exportRun(state));
@@ -50,13 +54,14 @@ while (['playing','draft','roulette'].includes(state.phase)) {
   advance(state,.1);
   takeEvents(state);
 }
-if (values.near) {
-  assert.ok(preceding && state.phase==='victory');
+if (values.near || values['at-wave']) {
+  assert.ok(preceding && (values['at-wave'] || state.phase==='victory'));
   const stored=saveRun(preceding,memory);
   assert.ok(stored.ok,stored.reason);
   const sample=JSON.stringify({[PROFILE_KEY]:JSON.parse(rows.get(PROFILE_KEY)),[RUN_KEY]:JSON.parse(rows.get(RUN_KEY))});
   writeFileSync(values.out,sample);
-  console.log({phase:preceding.phase,seed:preceding.seed,time:preceding.time,remaining:state.time-preceding.time});
+  console.log({phase:preceding.phase,seed:preceding.seed,time:preceding.time,wave:preceding.wave.current,
+    remaining:values.near?state.time-preceding.time:undefined});
   process.exit(0);
 }
 const paid=api.settleTerminal({immediate:true});

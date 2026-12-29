@@ -37,6 +37,7 @@ PROBE="""()=>{
 
 def test(browser,args,mobile,i):
     fixture=json.loads(args.slots.read_text())
+    expected=fixture['fencefall.v1.run']['stageNumber']+1
     pref=fixture['fencefall.v1.profile']['settings']
     pref['renderer']=args.renderer
     pref['reducedMotion']=not args.motion
@@ -68,7 +69,7 @@ def test(browser,args,mobile,i):
         print(prefix,current,[(ev['target'],ev['ms']) for ev in probe['events'] if ev['type']=='click'],flush=True)
         if current=='results':
             click('btn-next-stage')
-            page.wait_for_function(API+".getState().stageNumber===21")
+            page.wait_for_function(API+".getState().stageNumber==="+str(expected))
             probe['next']=page.evaluate(API+'.getState().stageNumber')
         (args.out/(prefix+'.json')).write_text(json.dumps(probe,indent=2,ensure_ascii=False))
         assert not errors,errors

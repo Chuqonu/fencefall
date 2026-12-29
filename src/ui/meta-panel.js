@@ -336,6 +336,22 @@ function renderGatlingShowcase(doc, size = 148, opts = {}) {
   return catalogIcon(doc, 'hero', 58);
 }
 
+// A phone may be rotated or its window moved to a larger display without
+// rebuilding the lobby. Keep one listener per window and no stale DOM refs.
+const showcaseWindows=new WeakSet();
+function mountWideTurret(doc,host) {
+  const view=doc.defaultView;
+  const wide=view?.matchMedia?.('(min-width: 880px) and (min-height: 565px)');
+  if (wide?.matches) host.append(renderGatlingShowcase(doc,225));
+  if (!wide?.addEventListener || showcaseWindows.has(view)) return;
+  showcaseWindows.add(view);
+  wide.addEventListener('change',event=>{
+    if(!event.matches)return;
+    const target=doc.querySelector('.ff-base-showcase');
+    if(target && !target.querySelector('.m-gatling-stage-svg'))target.append(renderGatlingShowcase(doc,225));
+  });
+}
+
 function formatSpecialtyStatValue(slot, bonus, lang) {
   const info = GEAR_SLOT_INFO[slot];
   if (!info || !bonus) return '';
@@ -1750,9 +1766,7 @@ function renderMenu(ctx, root) {
       h(doc, 'span', {text: 'Lv.' + gunLv}),
     ]),
   ]);
-  if (globalThis.matchMedia?.('(min-width: 880px)')?.matches) {
-    showcase.append(renderGatlingShowcase(doc, 225));
-  }
+  mountWideTurret(doc,showcase);
   intelCard.append(h(doc, 'div', {className: 'ff-lobby-cta-zone'}, [
     showcase,
     h(doc, 'div', {className: 'ff-prep-row'}, [

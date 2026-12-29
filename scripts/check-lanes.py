@@ -89,7 +89,8 @@ def run(b,a):
             if state('speed')['speed']==a.speed:break
             click('btn-pause-speed')
         assert state('prepared')['speed']==a.speed
-        box=tid('field-canvas').bounding_box()
+        box=tid('aim-map' if a.map else 'field-canvas').bounding_box()
+        if a.map:assert box and a.input in ('touch','mouse','hybrid')
         if a.direct:
             # Capture on the page so control-channel latency cannot move the
             # observation point to the next wave. Send only real key events.
@@ -214,6 +215,7 @@ if __name__=='__main__':
     p.add_argument('--input',choices=['keys','mouse','touch','hybrid'],default='keys')
     p.add_argument('--speed',type=int,choices=[1,2,3],default=1)
     p.add_argument('--pause',action='store_true')
+    p.add_argument('--map',action='store_true',help='Aim on the landscape map rather than on the field')
     p.add_argument('--direct',action='store_true',help='Keyboard with per-frame trace and minimal round trips')
     p.add_argument('--lang',choices=['zh','en'],default='zh')
     p.add_argument('--width',type=int)

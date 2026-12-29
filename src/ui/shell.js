@@ -25,6 +25,7 @@ import {CAMERA_3D, unprojectScreen} from '../render/camera3d.js';
 import {ENEMIES, getEnemyResists, getEnemyWeaknesses} from '../data/enemies.js';
 import {SKILLS, getCard} from '../data/skills.js';
 import {getStageSpec, stageNumber} from '../data/expeditions.js';
+import {createAimMap,mapAimPoint} from './aim-map.js';
 import {createLaneKeys,signalHint} from './lane-aim.js';
 import {readEndlessLane} from '../data/frontier-signals.js';
 import {getFrontierTrial} from '../data/frontier.js';
@@ -268,12 +269,12 @@ export function mountShell(root, api) {
     el(doc, 'div', {class: 'hud-right'}, [pauseButton]),
   ]);
 
-  // Lightweight screen-reader-only Wall HP / Immunity status mirror
-  // (Visually ZERO duplicate top Wall HP bar — Wall HP lives cleanly below the Hero on canvas)
+  // Wide screens also surface this accessible reading away from the field.
+  const fenceLabel = el(doc, 'span', {class:'ff-wall-label'});
   const fenceValue = el(doc, 'span', {'data-testid': 'hud-fence-value'});
   const fenceFill = el(doc, 'span', {class: 'meter-fill'});
   const fenceSrMirror = el(doc, 'div', {class: 'sr-only hud-wall-sr', 'data-testid': 'hud-fence'}, [
-    fenceValue,
+    fenceLabel, fenceValue,
     fenceFill,
   ]);
   const immunityText = el(doc, 'span');
@@ -549,6 +550,7 @@ export function mountShell(root, api) {
     class:'ff-transition-guard',hidden:true,'aria-hidden':'true','data-testid':'transition-guard',
   });
   gestureGuard.addEventListener('pointerdown',event=>event.preventDefault());
+  const aimMap=createAimMap(doc);
   shell.append(
     topbar,
     body,
@@ -557,6 +559,7 @@ export function mountShell(root, api) {
     overdriveBtn,
     ftueCoach,
     skillBar,
+    aimMap.root,
     desktopSideWing,
     pauseModal,
     overlayRoot,
@@ -601,12 +604,13 @@ export function mountShell(root, api) {
   let lastLayoutMode = '';
   let lastScreen = 'menu';
   let guardSequence=0;
-  function protectResultInput() {
+  let wasPlaying=false;
+  function protectTransitionInput(duration) {
     const id=++guardSequence;
     gestureGuard.hidden=false;
     const start=()=>{
       if (dead || guardSequence!==id) return;
-      scheduleTimer(()=>{ if (guardSequence===id) gestureGuard.hidden=true; },245);
+      scheduleTimer(()=>{ if (guardSequence===id) gestureGuard.hidden=true; },duration);
     };
     // Count from the next render opportunity. A slow transition or shader
     // compile should not consume the guard before the page becomes visible.
@@ -707,6 +711,7 @@ export function mountShell(root, api) {
         shell.style?.setProperty?.('--board-left', `${bLeft}px`);
       }
       if (bWidth !== layoutCache.boardWidth) {
+        aimMap.resize();
         layoutCache.boardWidth = bWidth;
         shell.style?.setProperty?.('--board-width', `${bWidth}px`);
       }
@@ -744,7 +749,11 @@ export function mountShell(root, api) {
   const win = doc.defaultView || globalThis.window || null;
   let showKeys=!win?.matchMedia?.('(pointer: coarse)')?.matches;
   const laneKeys=createLaneKeys(api);
-  const onWindowResize = () => scheduleLayoutMeasure();
+  const onWindowResize = () => {
+    if(pointerState && pointerState.clientWidth!==win.innerWidth)endAim();
+    aimMap.resize();
+    scheduleLayoutMeasure();
+  };
   if (win && typeof win.addEventListener === 'function') {
     win.addEventListener('resize', onWindowResize, {passive: true});
   }
@@ -752,8 +761,11 @@ export function mountShell(root, api) {
   let resizeObserver = null;
   if (typeof globalThis.ResizeObserver === 'function') {
     try {
-      resizeObserver = new globalThis.ResizeObserver(() => scheduleLayoutMeasure());
-      for (const target of [shell, fieldFrame, topbar, hud, bottomNav]) {
+      resizeObserver = new globalThis.ResizeObserver(entries=>{
+        if(entries?.some?.(entry=>entry.target===aimMap.surface))aimMap.resize();
+        scheduleLayoutMeasure();
+      });
+      for (const target of [shell, fieldFrame, topbar, hud, bottomNav, aimMap.surface]) {
         try { resizeObserver.observe(target); } catch { /* ignore stub nodes */ }
       }
     } catch {
@@ -764,14 +776,20 @@ export function mountShell(root, api) {
   function endAim() {
     laneKeys.release();
     if (!pointerState) return;
-    const {id,aiming,owner}=pointerState;
+    const {id,aiming,owner,surface}=pointerState;
     pointerState=null;
     if (aiming && owner===readState() && owner?.manualAim?.active) {
       api.act('manualAim',{...owner.manualAim,active:false});
     }
-    try { canvas.releasePointerCapture?.(id); } catch { /* already lost */ }
+    try { surface.releasePointerCapture?.(id); } catch { /* already lost */ }
   }
   function onKeyUp(event) { laneKeys.release(event.code); }
+
+  function pointerPoint(event,surface) {
+    return surface===aimMap.surface
+      ?mapAimPoint(surface.getBoundingClientRect(),event.clientX,event.clientY)
+      :clientToArena(event.clientX,event.clientY);
+  }
 
   function onPointerDown(event) {
     if (dead || pointerState || (event.button != null && event.button !== 0)) return;
@@ -779,22 +797,23 @@ export function mountShell(root, api) {
     const ui = readUI();
     if (!state || screenName(ui, state) !== 'battle' || isOverlayBlocking(state)) return;
     if (state.paused || state.hiddenPaused) return;
-    const pos = clientToArena(event.clientX, event.clientY);
+    const surface=event.currentTarget===aimMap.surface?aimMap.surface:canvas;
+    const pos=pointerPoint(event,surface);
     if (!pos) return;
     const heroDeckY = Number.isFinite(CAMERA_3D.deckHeroY) ? CAMERA_3D.deckHeroY : 604;
     const heroTopY = Math.min(CAMERA_3D.parapetTopY, heroDeckY - 66);
     const heroBotY = Math.min(ARENA.height - 14, heroDeckY + 18);
-    const nearHero = pos.sy >= heroTopY && pos.sy <= heroBotY && Math.abs(pos.sx - ARENA.heroX) <= 46;
+    const nearHero = surface===canvas && pos.sy >= heroTopY && pos.sy <= heroBotY && Math.abs(pos.sx - ARENA.heroX) <= 46;
     laneKeys.release();
     pointerState = {
-      owner:state,
+      owner:state, surface, clientWidth:win?.innerWidth,
       id: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       aiming: !nearHero && state.phase === 'playing' && !state.paused,
       nearHero,
     };
-    try { canvas.setPointerCapture?.(event.pointerId); } catch { /* ignore */ }
+    try { surface.setPointerCapture?.(event.pointerId); } catch { /* ignore */ }
     if (pointerState.aiming) {
       api.act('manualAim', {active: true, x: pos.x, y: pos.y});
       maybeDismissHint();
@@ -805,7 +824,8 @@ export function mountShell(root, api) {
     if (dead || !pointerState || pointerState.id !== event.pointerId) return;
     const state = readState();
     if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused || isOverlayBlocking(state)) return;
-    const pos = clientToArena(event.clientX, event.clientY);
+    if(state!==pointerState.owner){endAim();return;}
+    const pos=pointerPoint(event,pointerState.surface);
     if (!pos) return;
     if (!pointerState.aiming && Math.hypot(event.clientX - pointerState.startX, event.clientY - pointerState.startY) > 8) {
       pointerState.aiming = true;
@@ -818,14 +838,16 @@ export function mountShell(root, api) {
 
   function onPointerEnd(event) {
     if (dead || !pointerState || pointerState.id !== event.pointerId) return;
+    if(readState()!==pointerState.owner){endAim();return;}
+    const {surface}=pointerState;
     const wasAiming = pointerState.aiming;
     const wasNearHero = pointerState.nearHero;
     const dist = Math.hypot(event.clientX - pointerState.startX, event.clientY - pointerState.startY);
     pointerState = null;
-    try { canvas.releasePointerCapture?.(event.pointerId); } catch { /* ignore */ }
+    try { surface.releasePointerCapture?.(event.pointerId); } catch { /* ignore */ }
 
     if (wasAiming) {
-      const pos = clientToArena(event.clientX, event.clientY) || {x: ARENA.heroX, y: ARENA.fenceY * 0.5};
+      const pos = pointerPoint(event,surface) || {x: ARENA.heroX, y: ARENA.fenceY * 0.5};
       api.act('manualAim', {active: false, x: pos.x, y: pos.y});
     } else if (event.type !== 'pointercancel' && event.type !== 'lostpointercapture' && wasNearHero && dist <= 24) {
       const state = readState();
@@ -984,11 +1006,13 @@ export function mountShell(root, api) {
     }
   }
 
-  canvas.addEventListener('pointerdown', onPointerDown);
-  canvas.addEventListener('pointermove', onPointerMove);
-  canvas.addEventListener('pointerup', onPointerEnd);
-  canvas.addEventListener('pointercancel', onPointerEnd);
-  canvas.addEventListener('lostpointercapture', onPointerEnd);
+  for(const surface of [canvas,aimMap.surface]) {
+    surface.addEventListener('pointerdown', onPointerDown);
+    surface.addEventListener('pointermove', onPointerMove);
+    surface.addEventListener('pointerup', onPointerEnd);
+    surface.addEventListener('pointercancel', onPointerEnd);
+    surface.addEventListener('lostpointercapture', onPointerEnd);
+  }
   shell.addEventListener('click', onControl);
   doc.addEventListener('keydown', onKey);
   doc.addEventListener('keyup',onKeyUp);
@@ -1009,6 +1033,7 @@ export function mountShell(root, api) {
     else laneKeys.update(state);
 
     if (screen !== 'battle') {
+      aimMap.resize();
       const mKey = menuStructuralKey(state, profile, ui, screen);
       if (mKey === lastMenuKey && lastCriticalKey === `menu:${screen}` && now - lastPaint < 120) return;
       lastMenuKey = mKey;
@@ -1026,6 +1051,7 @@ export function mountShell(root, api) {
     const criticalChanged = crit !== lastCriticalKey;
     const fast = battleFastKey(state, scan);
     const textDue = now - lastTextPaint >= HUD_TEXT_THROTTLE_MS;
+    aimMap.update(state,languageOf(profile),now);
 
     if (!criticalChanged && fast === lastFastKey && !textDue) return;
 
@@ -1054,12 +1080,6 @@ export function mountShell(root, api) {
   function paint(state, profile, ui, enemyScan, allowTextUpdate) {
     const lang = languageOf(profile);
     const screen = screenName(ui, state);
-    if (screen==='results' && lastScreen==='battle') protectResultInput();
-    if (screen!=='results' && !gestureGuard.hidden) {
-      guardSequence++;
-      gestureGuard.hidden=true;
-    }
-    lastScreen = screen;
     const phaseName = state?.phase || '';
     const paused = Boolean(state?.paused);
     const hiddenPaused = Boolean(state?.hiddenPaused);
@@ -1069,6 +1089,16 @@ export function mountShell(root, api) {
     const draftOpen = screen === 'battle' && phaseName === 'draft' && !rouletteOpen;
     const overlayOpen = screen === 'battle' && (draftOpen || rouletteOpen);
     const held = paused || hiddenPaused;
+    // Protect the first decision from a shot aimed at the previous scene.
+    // Later picks in a single queue stay instant, as do deliberate hotkeys.
+    if (screen==='results' && lastScreen==='battle') protectTransitionInput(245);
+    else if (overlayOpen && wasPlaying) protectTransitionInput(130);
+    else if (screen!=='results' && !overlayOpen && !gestureGuard.hidden) {
+      guardSequence++;
+      gestureGuard.hidden=true;
+    }
+    lastScreen=screen;
+    wasPlaying=screen==='battle' && !held && phaseName==='playing' && !overlayOpen;
     const showPauseModal = screen === 'battle' && phaseName === 'playing' && held && !overlayOpen;
 
     setText(titleNode, text('title'));
@@ -1234,7 +1264,8 @@ export function mountShell(root, api) {
     setText(stageChip, stageText);
     setText(waveValue, waveText);
     if (allowTextUpdate) {
-      setText(remainValue, text('enemiesLeft', {n: remCount}));
+      const approaching=remCount===0 && !state.director?.done && state.phase==='playing';
+      setText(remainValue, approaching ? (lang==='zh'?'接近中':'Incoming') : text('enemiesLeft', {n: remCount}));
     }
     const stageSpec = getStageSpec(state.stageId || state.expedition || sNum);
     const trialGoal = trial && allowTextUpdate ? trackedFeat(state) : null;
@@ -1293,7 +1324,7 @@ export function mountShell(root, api) {
     }
     lastWaveNum = curWave;
 
-    // Screen-reader Wall HP & Immunity status mirror (ZERO visual top Wall HP bar)
+    // Wall HP and immunity use the same thresholds as the field.
     const fenceHp = Number.isFinite(state.fence?.hp) ? state.fence.hp : 0;
     const fenceMax = Number.isFinite(state.fence?.maxHp) && state.fence.maxHp > 0 ? state.fence.maxHp : 1;
     const fencePct = clamp01(fenceHp / fenceMax);
@@ -1301,6 +1332,7 @@ export function mountShell(root, api) {
     fenceFill.className = `meter-fill${fenceState}`;
     setScaleX(fenceFill, fencePct);
     if (allowTextUpdate) {
+      setText(fenceLabel,lang==='zh'?'城墙':'Wall');
       setText(fenceValue, `${formatNum(Math.ceil(Math.max(0, fenceHp)), lang)}/${formatNum(Math.ceil(fenceMax), lang)}`);
     }
 
@@ -1751,11 +1783,13 @@ export function mountShell(root, api) {
     if (win && typeof win.removeEventListener === 'function') {
       win.removeEventListener('resize', onWindowResize);
     }
-    canvas.removeEventListener('pointerdown', onPointerDown);
-    canvas.removeEventListener('pointermove', onPointerMove);
-    canvas.removeEventListener('pointerup', onPointerEnd);
-    canvas.removeEventListener('pointercancel', onPointerEnd);
-    canvas.removeEventListener('lostpointercapture', onPointerEnd);
+    for(const surface of [canvas,aimMap.surface]) {
+      surface.removeEventListener('pointerdown', onPointerDown);
+      surface.removeEventListener('pointermove', onPointerMove);
+      surface.removeEventListener('pointerup', onPointerEnd);
+      surface.removeEventListener('pointercancel', onPointerEnd);
+      surface.removeEventListener('lostpointercapture', onPointerEnd);
+    }
     shell.removeEventListener('click', onControl);
     doc.removeEventListener('keydown', onKey);
     doc.removeEventListener('keyup',onKeyUp);
