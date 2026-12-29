@@ -20,6 +20,7 @@ import {
   parseStageNumber,
 } from './systems/progression.js';
 import { createDoctrines } from './systems/doctrines.js';
+import { createBlueprints } from './systems/blueprints.js';
 import { isFrontierTrialUnlocked } from './data/frontier.js';
 import { getChapterForStage } from './data/expeditions.js';
 
@@ -92,6 +93,7 @@ export function createDefaultProfile(language = 'en', options = {}) {
       level: 1,
     },
     doctrines: createDoctrines(),
+    blueprints: createBlueprints(),
     campaign: {
       highestCleared: 0,
       selectedStage: 1,
