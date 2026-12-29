@@ -829,6 +829,18 @@ export async function createController(options = {}) {
     return {ok: true, settlement: run.settlement || null, deferred: false};
   }
 
+  function prepareRestoredBattle(state) {
+    if (state.phase==='playing' || state.phase==='roulette') {
+      state.paused=true;
+      // A pending elite award sits above Pause. Claiming it must not clear
+      // the pause that was set on restore and start a timed volley unseen.
+      if (state.eliteRoulette && !state.eliteRoulette.resolved) state.userPaused=true;
+    }
+    if (state.manualAim) state.manualAim.active=false;
+    state.hiddenPaused=false;
+    engine.prepare?.(state);
+  }
+
   function runMeta(fn, ...args) {
     if (typeof fn !== 'function') return {ok: false, reason: 'unavailable'};
     const res = resultOf(fn(profile, ...args));
@@ -939,10 +951,7 @@ export async function createController(options = {}) {
         if (!storedRun) return {ok: false, reason: 'noSave'};
         run = storedRun;
         storedRun = null;
-        if (run.phase === 'playing') run.paused = true;
-        if (run.manualAim) run.manualAim.active = false;
-        run.hiddenPaused = false;
-        engine.prepare?.(run);
+        prepareRestoredBattle(run);
         ui.screen = isTerminalPhase(run.phase) ? 'results' : 'battle';
         return {ok: true, paused: run.paused === true};
       }
@@ -965,6 +974,7 @@ export async function createController(options = {}) {
       if (typeof engine.togglePause === 'function') engine.togglePause(run);
       else run.paused = run.paused !== true;
       run.userPaused = run.paused === true;
+      if (run.paused && run.manualAim) run.manualAim.active=false;
       saveRun();
       return {ok: true, paused: run.paused};
     }
@@ -1087,6 +1097,7 @@ export async function createController(options = {}) {
         cancelTerminalChoreo();
         if (ui.screen === 'battle' && run && run.phase === 'playing') {
           run.paused = true;
+          if (run.manualAim) run.manualAim.active=false;
           saveRun();
         }
       }
@@ -1791,10 +1802,7 @@ export async function createController(options = {}) {
       settledIds.clear();
       if (nextRun) {
         run = nextRun;
-        if (run.phase === 'playing') run.paused = true;
-        run.hiddenPaused = false;
-        if (run.manualAim) run.manualAim.active = false;
-        engine.prepare?.(run);
+        prepareRestoredBattle(run);
         ui.screen = isTerminalPhase(run.phase) ? 'results' : 'battle';
       } else {
         run = null;

@@ -58,3 +58,9 @@ test('an exceeded budget stays legible even if the primary counter was met',asyn
   assert.equal(mark.achieved,false);
   assert.equal(featCount(game.getProfile(),260),0);
 });
+
+test('the tracker fills to target but the detailed record keeps surplus actions',()=>{
+  const feat={name:{en:'Until Dawn',zh:'直到黎明'},count:4,target:3,requirement:'min',limits:[]};
+  assert.equal(trialHud(feat,'en'),'Until Dawn 3/3');
+  assert.equal(trialStatus(feat,'en'),'4/3');
+});

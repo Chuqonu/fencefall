@@ -24,6 +24,8 @@ import {CAMERA_3D, unprojectScreen} from '../render/camera3d.js';
 import {ENEMIES, getEnemyResists, getEnemyWeaknesses} from '../data/enemies.js';
 import {SKILLS, getCard} from '../data/skills.js';
 import {getStageSpec, stageNumber} from '../data/expeditions.js';
+import {createLaneKeys,signalHint} from './lane-aim.js';
+import {readEndlessLane} from '../data/frontier-signals.js';
 import {getFrontierTrial} from '../data/frontier.js';
 import {getFrontierCue, getFrontierObjective} from '../systems/frontier.js';
 import {DOCTRINES, getDoctrineProgress} from '../systems/doctrines.js';
@@ -319,6 +321,8 @@ export function mountShell(root, api) {
   const messageNode = el(doc, 'p', {class: 'hud-message', 'data-testid': 'hud-message'});
   const liveNode = el(doc, 'p', {class: 'sr-only', 'aria-live': 'polite', 'data-testid': 'hud-live'});
 
+  const signalAnnouncement=el(doc,'span',{class:'sr-only','aria-live':'assertive','aria-atomic':'true',
+    'data-testid':'salvo-announcement'});
   const medalText = el(doc, 'span', {class: 'ff-hud-medal', 'data-testid': 'hud-medal', hidden: true});
   const cueTitle = el(doc, 'strong');
   const cueHint = el(doc, 'span');
@@ -326,7 +330,7 @@ export function mountShell(root, api) {
   const cueBox = el(doc, 'div', {class: 'ff-hud-cue', 'data-testid': 'hud-frontier', hidden: true},
     [cueTitle, cueHint, cueBar]);
   const signals = el(doc, 'div', {class: 'ff-signals'}, [medalText, cueBox]);
-  hud.append(hudRow1, xpStrip, bossBanner, signals, phaseBadgeNode, messageNode, fenceSrMirror, immunityBadge, liveNode);
+  hud.append(hudRow1, xpStrip, bossBanner, signals, phaseBadgeNode, messageNode, fenceSrMirror, immunityBadge, liveNode,signalAnnouncement);
 
   // =========================================================================
   // 3b. DIMMED TACTICAL PAUSE OVERLAY MODAL
@@ -742,6 +746,8 @@ export function mountShell(root, api) {
   }
 
   const win = doc.defaultView || globalThis.window || null;
+  let showKeys=!win?.matchMedia?.('(pointer: coarse)')?.matches;
+  const laneKeys=createLaneKeys(api);
   const onWindowResize = () => scheduleLayoutMeasure();
   if (win && typeof win.addEventListener === 'function') {
     win.addEventListener('resize', onWindowResize, {passive: true});
@@ -759,6 +765,18 @@ export function mountShell(root, api) {
     }
   }
 
+  function endAim() {
+    laneKeys.release();
+    if (!pointerState) return;
+    const {id,aiming,owner}=pointerState;
+    pointerState=null;
+    if (aiming && owner===readState() && owner?.manualAim?.active) {
+      api.act('manualAim',{...owner.manualAim,active:false});
+    }
+    try { canvas.releasePointerCapture?.(id); } catch { /* already lost */ }
+  }
+  function onKeyUp(event) { laneKeys.release(event.code); }
+
   function onPointerDown(event) {
     if (dead || pointerState || (event.button != null && event.button !== 0)) return;
     const state = readState();
@@ -771,7 +789,9 @@ export function mountShell(root, api) {
     const heroTopY = Math.min(CAMERA_3D.parapetTopY, heroDeckY - 66);
     const heroBotY = Math.min(ARENA.height - 14, heroDeckY + 18);
     const nearHero = pos.sy >= heroTopY && pos.sy <= heroBotY && Math.abs(pos.sx - ARENA.heroX) <= 46;
+    laneKeys.release();
     pointerState = {
+      owner:state,
       id: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
@@ -901,6 +921,12 @@ export function mountShell(root, api) {
     const ui = readUI();
     const screen = screenName(ui, state);
 
+    if (screen==='battle' && state?.endless && !pointerState && !isOverlayBlocking(state)
+        && laneKeys.press(event.code,state)) {
+      showKeys=true;
+      event.preventDefault();
+      return;
+    }
     if (event.code === 'Space' && event.target?.closest?.('button')) return;
     if (event.code === 'Escape') {
       if (screen !== 'battle' && state && !isTerminalPhase(state.phase)) {
@@ -969,6 +995,8 @@ export function mountShell(root, api) {
   canvas.addEventListener('lostpointercapture', onPointerEnd);
   shell.addEventListener('click', onControl);
   doc.addEventListener('keydown', onKey);
+  doc.addEventListener('keyup',onKeyUp);
+  win?.addEventListener?.('blur',endAim);
 
   // =========================================================================
   // RENDER & 10Hz-THROTTLED LIVE HUD PAINT LOOP
@@ -980,6 +1008,9 @@ export function mountShell(root, api) {
     const ui = readUI();
     const screen = screenName(ui, state);
     const now = globalThis.performance?.now?.() ?? Date.now();
+    if (screen!=='battle' || state?.phase!=='playing' || state.paused || state.hiddenPaused
+        || isOverlayBlocking(state) || (pointerState && pointerState.owner!==state)) endAim();
+    else laneKeys.update(state);
 
     if (screen !== 'battle') {
       const mKey = menuStructuralKey(state, profile, ui, screen);
@@ -1235,11 +1266,15 @@ export function mountShell(root, api) {
         medalText.setAttribute('aria-label', (progress.goal || plan.goal)[lang] + ' ' + value + shield);
         medalText.classList.toggle('is-done', progress.met);
       }
+      const lane=state.endless && showCue ? readEndlessLane(state) : null;
+      const announcement=lane && !held && !overlayOpen
+        ?(lang==='zh'?'侧炮来袭，':'Incoming salvo. ')+signalHint({...lane,progress:0},lang,showKeys):'';
+      setText(signalAnnouncement,announcement);
       cueBox.hidden = !showCue;
       if (showCue) {
         cueBox.dataset.tone = cue.tone;
         setText(cueTitle, cue.label);
-        setText(cueHint, cue.hint);
+        setText(cueHint, lane?signalHint(lane,lang,showKeys):cue.hint);
         setScaleX(cueBar, cue.ratio);
       }
     }
@@ -1308,6 +1343,11 @@ export function mountShell(root, api) {
       const objective = getFrontierObjective(state);
       const progress = getDoctrineProgress(state);
       const goals = [];
+      if (state.endless && state.wave?.current>=61) {
+        const keys=showKeys?(lang==='zh'?'也可按住 ← 左、↑ 中、→ 右。':' Hold ← for left, ↑ for center or → for right.'):'';
+        goals.push((lang==='zh'?'侧炮预警时，在标记区域累计按住 0.8 秒。双发要依次换区，超载可全部拦截。'
+          :'Hold the marked lane for 0.8s. For a pair, follow the second marker. Overdrive blocks both.')+keys);
+      }
       if (progress && !state.endless) {
         const plan = DOCTRINES[progress.id];
         goals.push(plan.name[lang] + ' · ' + (progress.goal || plan.goal)[lang] +
@@ -1617,8 +1657,10 @@ export function mountShell(root, api) {
     // Desktop Wide Side-Wing Tactical Panel (shown via CSS on >= 1080px, 10Hz text throttled)
     desktopSideWing.hidden = false;
     desktopSideWing.inert = overlayOpen || showPauseModal;
-    if (lastDswLang !== lang) {
-      lastDswLang = lang;
+    const flankKeys=state.endless && curWave>=61;
+    const keyGroup=flankKeys?lang+'-salvo':lang;
+    if (lastDswLang !== keyGroup) {
+      lastDswLang = keyGroup;
       setText(dswTitle, text('dswTitle'));
       setText(dswStatWaveK, text('wave'));
       setText(dswStatKillsK, text('kills'));
@@ -1634,10 +1676,12 @@ export function mountShell(root, api) {
         renderHotkeyItem(text('hotkeyOverdrive')),
         renderHotkeyItem(text('hotkeyAim')),
       );
+      if (flankKeys) dswHotkeyList.append(renderHotkeyItem(lang==='zh'
+        ?'← ↑ → · 侧炮拦截，按住左、中、右':'← ↑ → · Hold left, center or right for salvos'));
     }
     if (allowTextUpdate) {
       setText(dswStage, stageText);
-      setText(dswStatWaveV, `${curWave}/${totalWaves}`);
+      setText(dswStatWaveV, state.endless ? curWave+' / ∞' : `${curWave}/${totalWaves}`);
       setText(dswStatKillsV, formatNum(state.kills || 0, lang));
       const comboCur = Math.max(0, Math.floor(Number(state.combo?.count) || 0));
       const comboBest = Math.max(comboCur, Math.floor(Number(state.combo?.best ?? state.stats?.maxCombo) || 0));
@@ -1693,6 +1737,7 @@ export function mountShell(root, api) {
 
   function destroy() {
     if (dead) return;
+    endAim();
     dead = true;
     clearInterval(timer);
     for (const id of activeTimers) clearTimeout(id);
@@ -1717,12 +1762,15 @@ export function mountShell(root, api) {
     canvas.removeEventListener('lostpointercapture', onPointerEnd);
     shell.removeEventListener('click', onControl);
     doc.removeEventListener('keydown', onKey);
+    doc.removeEventListener('keyup',onKeyUp);
+    win?.removeEventListener?.('blur',endAim);
     doc.removeEventListener?.('visibilitychange', onVisibilityWake);
     shell.remove();
   }
 
   const onVisibilityWake = () => {
-    if (!dead && !doc.hidden) render();
+    if (doc.hidden) endAim();
+    else if (!dead) render();
   };
   doc.addEventListener?.('visibilitychange', onVisibilityWake);
 

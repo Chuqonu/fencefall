@@ -7388,7 +7388,12 @@ html.is-ios-standalone .hud.battle-top {
 .shell.has-boss .hud-aim-pill { position: absolute; right: 6px; top: 100%; }
 .boss-banner { padding: 3px 6px; gap: 6px; border-radius: 4px; box-shadow: 0 3px 8px #0008; }
 .boss-banner-icon svg { width: 28px; height: 28px; display: block; }
-.boss-banner.is-arriving .boss-tags-row { display: none; }
+.boss-banner.is-arriving { padding-block:1px; }
+.boss-banner.is-arriving .boss-tags-row { display:none; }
+.boss-banner.is-arriving .boss-banner-body { gap:1px; }
+.boss-banner.is-arriving .boss-banner-icon svg { width:24px; height:24px; }
+.boss-banner.is-arriving .boss-bar-track { height:7px; }
+.boss-banner.is-arriving .boss-hp-text { white-space:nowrap; }
 .boss-banner.is-enraged { animation: none; box-shadow: 0 3px 11px #ad233e54; }
 .boss-banner.is-enraged::before { animation-duration: 1.6s; }
 .boss-banner-head { line-height: 1.2; min-height: 16px; }

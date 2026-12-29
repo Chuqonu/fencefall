@@ -5,6 +5,7 @@ import { MAX_CURRENCY_AMOUNT, previewSalvageAllLowerGear } from '../systems/prog
 import { formatSubAffix, t } from '../i18n.js';
 import { currencyIcon, catalogIcon } from './icons.js';
 import { h, btn, openPanel } from './controls.js';
+import { setMark } from './gear-sets.js';
 import { pendingFitIds } from './loadouts.js';
 
 const PAGE = 8;
@@ -71,6 +72,9 @@ export function reviewSingle(ctx,trigger,item,onDone) {
     ? (zh?'这是上一次换下的部件。分解后将无法撤销换装，也无法找回该部件。'
          :'This part was just replaced. Salvaging permanently removes it and disables undo.')
     : (zh?'分解后无法找回这件部件。':'This permanently removes the part.')}));
+  if (item.setId) panel.body.append(setMark(ctx,item),h(doc,'p',{className:'ff-salvage-warning',text:zh
+    ?'这是旧版原生套件。常规掉落不会再生成这条原生套装属性。'
+    :'Legacy set part. Its intrinsic set bonus cannot drop on new parts.'}));
   const itemSnapshot=JSON.stringify(item);
   actionRow(ctx,panel,()=>{
     const current=profile.gear.bag.find(g=>g.id===item.id);

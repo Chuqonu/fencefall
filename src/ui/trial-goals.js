@@ -13,7 +13,7 @@ export const exceeded = feat => [feat,...feat.limits].find(c=>c.requirement==='m
 export function trialHud(feat,lang) {
   const failed=exceeded(feat);
   if (failed) return failed.name[lang]+' '+failed.count+'>'+failed.target;
-  return feat.name[lang]+' '+(feat.requirement==='max'?'≤'+feat.target:feat.count+'/'+feat.target);
+  return feat.name[lang]+' '+(feat.requirement==='max'?'≤'+feat.target:Math.min(feat.count,feat.target)+'/'+feat.target);
 }
 
 export function trialStatus(feat,lang) {
