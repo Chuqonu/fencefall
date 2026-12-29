@@ -39,6 +39,12 @@ function projection(state) {
 }
 
 function nextIndex(sim, first) {
+  // The two uncapped options both carry the primary slot ID. A repeated
+  // tactical pick should keep boosting skills, not silently switch to gun.
+  if (first.id==='skill_overclock' || first.id==='gun_overclock') {
+    const same=sim.draft.options.findIndex(option=>option.id===first.id);
+    if (same>=0) return same;
+  }
   const path = blueprintPath(sim);
   const style = DOCTRINES[sim.metaStats?.doctrine?.id];
   let choice = 0;

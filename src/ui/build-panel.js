@@ -19,7 +19,8 @@ import {getStageSpec} from '../data/expeditions.js';
 import {ENEMIES} from '../data/enemies.js';
 import {formatNum, localize, t as translate} from '../i18n.js';
 import {chainSize, previewChain} from '../systems/draft-chain.js';
-import {getFocusOffer} from '../systems/drafts.js';
+import {openingAdvice,bestMatch} from '../systems/opening-advice.js';
+import {getFocusOffer, draftHasAlternatives} from '../systems/drafts.js';
 import {getDoctrineDraftHint} from '../systems/doctrines.js';
 import {blueprintPath, blocksBlueprint} from '../systems/blueprints.js';
 import {cardLabel, lockLabel} from './build-book.js';
@@ -213,12 +214,38 @@ function trimSec(v) {
   return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '');
 }
 
+// State the action on a small card. The information button retains exact
+// timings, damage conditions and upgrade prerequisites in both languages.
+const learnEffect={
+  thermobaric:['爆破击退','Blast + push'],
+  dry_ice:['穿透冰冻','Pierce + freeze'],
+  electro_pierce:['电击麻痹','Shock + stun'],
+  armored_car:['冲撞眩晕','Ram + stun'],
+  high_energy_ray:['贯穿扫射','Piercing beam'],
+  fuel_bomb:['持续火海','Burning zone'],
+  guided_laser:['锁定强敌','Focus elites'],
+  cyclone:['聚怪切割','Pull + slice'],
+  ice_storm:['群体冻结','Area freeze'],
+  arc_electron:['连锁麻痹','Chain stun'],
+  air_blade:['横扫击退','Sweep + push'],
+  airstrike:['轰炸眩晕','Bomb + stun'],
+  drone:['易伤 +30%','Vulnerable +30%'],
+};
+function compactTier(info,zh) {
+  if (info.kind==='combo') return zh?'连携':'Duo';
+  if (info.kind==='evolution' || info.tier>=3) return zh?'进阶':'Evo';
+  if (info.kind==='learn') return zh?'新技':'New';
+  if (info.tier===2) return zh?'分支':'Mod';
+  return zh?'主炮':'Gun';
+}
+
 function extractPrimaryStatDelta(info, lang, tr) {
   const fx = info.card?.effects || {};
   const L = DELTA_LABELS[lang === 'zh' ? 'zh' : 'en'];
 
+  if (fx.allSkillDmgPct>0) return (lang==='zh'?'全技能':'Skills')+' +'+pctNum(fx.allSkillDmgPct)+'%';
   if (info.kind === 'learn' || fx.learnSkill) {
-    return tr('deltaUnlockSkill');
+    return learnEffect[info.skillId]?.[lang==='zh'?0:1] || tr('deltaUnlockSkill');
   }
   if (fx.convertElement) {
     const elemLbl = tr(`elem.${fx.convertElement}`);
@@ -413,9 +440,13 @@ function getStageEnemyContext(state) {
   const kinds = Array.isArray(spec.allEnemyKinds)
     ? spec.allEnemyKinds
     : [...(spec.enemies || []), ...(spec.boss ? [spec.boss] : [])];
-  const defs = kinds.map((k) => ENEMIES[k]).filter(Boolean);
+  const live=state.endless ? new Set([
+    ...(state.enemies||[]).filter(e=>!e.dead).map(e=>e.kind),
+    ...(state.director?.queue||[]).map(e=>e.kind),
+  ]):null;
+  const defs = [...(live||kinds)].map(k=>ENEMIES[k]).filter(Boolean);
   if (!defs.length) return null;
-  const bossDef = spec.boss ? ENEMIES[spec.boss] || null : null;
+  const bossDef = state.endless ? null : spec.boss ? ENEMIES[spec.boss] || null : null;
   const hasAir = defs.some((def) => def.layer === 'air' || def.special?.flying === true);
   return {spec, defs, bossDef, hasAir};
 }
@@ -534,30 +565,15 @@ function computeSynergyHint(info, state, lang, tr) {
   return null;
 }
 
-function computeCounterHint(info, state, stageCtx, tr) {
+function computeCounterHint(info, state, stageCtx, tr, lang) {
   if (!stageCtx) return null;
-  const elements = resolveCardElements(info, state);
-  let bestBonusPct = 0;
-
-  for (const elem of elements) {
-    if (stageCtx.bossDef) {
-      const bossMult = stageCtx.bossDef.resists?.[elem];
-      if (bossMult === 0) continue;
-      if (elem === 'ice' && (stageCtx.bossDef.healOnFreeze || 0) > 0) continue;
-    }
-    for (const def of stageCtx.defs) {
-      const mult = def.resists?.[elem];
-      if (typeof mult === 'number' && mult > 1) {
-        const pct = Math.round((mult - 1) * 100);
-        if (pct > bestBonusPct) bestBonusPct = pct;
-      }
-    }
-  }
-
-  if (bestBonusPct > 0) {
+  const elements=resolveCardElements(info,state);
+  const hit=bestMatch(stageCtx.defs,stageCtx.bossDef,info.skill,elements);
+  if (hit) {
+    const who=hit.boss?(lang==='zh'?'首领':'Boss'):loc(hit.def.name,lang);
     return {
-      isAirOnly: false,
-      text: `${tr('tagCounters')} +${bestBonusPct}%`,
+      isAirOnly:false,
+      text:(lang==='zh'?'对':'vs ')+who+' +'+hit.percent+'%',
     };
   }
 
@@ -675,7 +691,8 @@ function resolveCardOption(option, state) {
   const kind = catalog?.kind || option?.kind || 'upgrade';
   const curRank = Math.max(0, Math.floor(Number(state?.upgrades?.[id] ?? option?.currentRank ?? 0)));
   const maxRank = catalog?.maxRank || option?.maxRank || 1;
-  const nextRank = Math.min(maxRank, option?.nextRank || option?.nextLevel || (curRank + 1));
+  const repeatable=id==='gun_overclock' || id==='skill_overclock';
+  const nextRank = repeatable?curRank+1:Math.min(maxRank, option?.nextRank || option?.nextLevel || (curRank + 1));
   return {
     id,
     card: catalog || option || {},
@@ -711,7 +728,6 @@ function renderDraft(state, lang, tr, useChain = false) {
   const learned = Array.isArray(state.learnedSkills) ? state.learnedSkills : [];
   const runLv = Math.max(1, Number(state.level) || ((Number(state.draftLevel) || 0) + 1));
   const queued = Math.max(0, Math.floor(Number(state.draft?.queuedPicks ?? state.pendingDrafts ?? 0) || 0));
-  const stageCtx = getStageEnemyContext(state);
   const zh = lang === 'zh';
   const count = chainSize(state);
   const grouped = useChain && count > 1;
@@ -720,13 +736,18 @@ function renderDraft(state, lang, tr, useChain = false) {
   const focus = getFocusOffer(state, path);
   const options = Array.isArray(state.draft?.options) ? state.draft.options : [];
 
+  const opener=openingAdvice(state);
+  const capped=options.length===2 && options.every(c=>c.id==='gun_overclock' || c.id==='skill_overclock');
+  const title=capped?tr('chooseOneOfTwo'):isOpening?tr('openingDropTitle'):tr('chooseOneOfThree');
+  const stageCtx=capped?null:getStageEnemyContext(state);
+  const canRoll=rerollsLeft>0 && draftHasAlternatives(state);
   // Pre-compute card option analyses so matching learned skill chips pulse with `.is-synergy-lit`
   const synergySkillIds = new Set();
   const analyzed = options.map((option) => {
     const info = resolveCardOption(option, state);
     const tInfo = tierTagInfo(info, tr);
     const synergy = computeSynergyHint(info, state, lang, tr);
-    const counter = computeCounterHint(info, state, stageCtx, tr);
+    const counter = capped || info.id==='skill_overclock' ? null : computeCounterHint(info, state, stageCtx, tr,lang);
     const warn = computeExclusivityHint(info, state, tr);
     if (synergy?.partnerSkills) {
       for (const sid of synergy.partnerSkills) synergySkillIds.add(sid);
@@ -742,7 +763,7 @@ function renderDraft(state, lang, tr, useChain = false) {
     'data-testid': 'build-draft',
     role: 'dialog',
     'aria-modal': 'true',
-    'aria-label': isOpening ? tr('openingDropTitle') : tr('chooseOneOfThree'),
+    'aria-label': title,
   });
 
   // Compact Tactical Drawer Header + Queued Picks Badge
@@ -780,13 +801,13 @@ function renderDraft(state, lang, tr, useChain = false) {
       class: 'ff-draft-title',
       'data-testid': 'draft-title',
       text: grouped ? (zh ? '每列一组 · 选中整列' : 'Choose one column')
-        : isOpening ? tr('openingDropTitle') : tr('chooseOneOfThree'),
+        : title,
     }),
   ]);
   drawer.append(head);
 
   // Active Learned Skill Loadout Strip (1 Gun + 4 Active Slots) with Synergy Pulse
-  const slotBar = el('div', {class: 'ff-draft-slots'});
+  const slotBar = el('div', {class: 'ff-draft-slots','data-skills':learned.length});
   const gunLit = synergySkillIds.has('gun');
   slotBar.append(el('span', {
     class: `ff-draft-slot-chip is-gun${gunLit ? ' is-synergy-lit' : ''}`,
@@ -822,11 +843,22 @@ function renderDraft(state, lang, tr, useChain = false) {
     drawer.append(el('p', {class: 'ff-draft-guide', 'data-testid': 'draft-guide'}, [
       navIcon(doc,'synergy',15), el('strong',{text:goal}), el('span',{text:next}),
     ]));
+  } else if (opener) {
+    const label=cardLabel(options[opener.index],lang);
+    const trained=opener.level>1?(zh?' · 研发 ':' · Research ')+opener.level:'';
+    drawer.append(el('p',{class:'ff-draft-guide ff-opener-guide','data-testid':'draft-guide'},[
+      navIcon(doc,'bolt',14),
+      el('span',{},[el('strong',{text:label+trained}), ' · '+opener.reason[lang]]),
+    ]));
   } else if (hint) {
     drawer.append(el('p', {class: 'ff-draft-guide', 'data-testid': 'draft-guide'}, [
       navIcon(doc,'bolt',14), el('span',{text:hint.advice[lang]}),
     ]));
   }
+
+  const description=el('aside',{class:'ff-draft-detail','data-testid':'draft-detail',
+    id:'ff-draft-detail',role:'status','aria-live':'polite',hidden:true});
+  drawer.append(description);
 
   // 3-Column Tactical Skill Cards
   const list = el('ol', {
@@ -842,6 +874,8 @@ function renderDraft(state, lang, tr, useChain = false) {
     const cardDesc = loc(info.card.description, lang) || '';
     const primaryDelta = extractPrimaryStatDelta(info, lang, tr);
     const elemType = info.card?.effects?.convertElement || info.skill.damageType || 'physical';
+    const startHere=opener?.id===info.id;
+    const skillsBoost=info.id==='skill_overclock';
     const rankLabel = info.kind === 'learn'
       ? ''
       : info.curRank <= 0
@@ -858,6 +892,7 @@ function renderDraft(state, lang, tr, useChain = false) {
       'data-index': String(index),
       'data-card-id': info.id,
       'data-chain': chain?.signature,
+      'data-opener':startHere?'true':null,
       'data-skill-id': info.skillId,
       'data-tier': String(info.tier),
       'data-testid': `draft-choice-${index}`,
@@ -867,25 +902,35 @@ function renderDraft(state, lang, tr, useChain = false) {
     // Top Tier Ribbon Banner (Tier + Element pill + Rank, keeping icon artwork unobstructed)
     const ribbon = el('span', {class: `ff-choice-ribbon ${tInfo.tierCls}`}, [
       el('span', {class: 'ff-choice-tag-txt', 'data-testid': `draft-choice-${index}-tag`, text: tInfo.label}),
+      el('span', {class:'ff-choice-tag-short','aria-hidden':'true',text:compactTier(info,zh)}),
       el('span', {class: 'ff-choice-ribbon-meta'}, [
-        el('span', {
+        skillsBoost ? null : el('span', {
           class: `ff-choice-el is-el-${elemType}`,
           text: tr(`elemShort.${elemType}`),
         }),
         rankLabel ? el('span', {class: 'ff-choice-rank', text: rankLabel}) : null,
+        rankLabel ? el('span', {class: 'ff-choice-rank is-short', 'aria-hidden':'true',
+          text:rankLabel==='MAX'?'MAX':'L'+info.nextRank}) : null,
       ]),
     ]);
 
     // Centered Hero Skill Icon (clean, zero corner badge overlap)
     const iconStage = el('span', {class: 'ff-choice-icon-stage', 'aria-hidden': 'true'}, [
       el('span', {class: 'ff-choice-halo'}),
-      el('span', {class: 'ff-choice-icon'}, [
-        catalogIcon(doc, info.skillId, 42),
-      ]),
+      skillsBoost && learned.length
+        ? el('span',{class:'ff-boost-icons'},learned.map(sid=>catalogIcon(doc,sid,20)))
+        : el('span', {class: 'ff-choice-icon'}, [catalogIcon(doc, info.skillId, 42)]),
     ]);
 
     // Compact SVG Tactical Hints (zero emoji, max 2-3 crisp pills)
     const subTags = [];
+    if (startHere) {
+      const label=zh?'起手建议':'Opening tip';
+      subTags.push(el('span',{class:'ff-choice-synergy is-opener','data-hint':'opener'},[
+        navIcon(doc,'bolt',11), el('span',{text:label}),
+      ]));
+      cardBtn.setAttribute('aria-label',label+'. '+opener.reason[lang]+'. '+cardBtn.getAttribute('aria-label'));
+    }
     if (tracks || conflict || advice) {
       const label = conflict ? (zh ? '会中断目标' : 'Blocks plan')
         : tracks ? (zh ? '构筑所需' : 'On plan') : advice;
@@ -914,7 +959,7 @@ function renderDraft(state, lang, tr, useChain = false) {
         el('span', {text: warn}),
       ]));
     }
-    if (synergy) {
+    if (synergy && !capped && !skillsBoost) {
       subTags.push(el('span', {
         class: 'ff-choice-synergy',
         'data-hint': 'synergy',
@@ -980,7 +1025,8 @@ function renderDraft(state, lang, tr, useChain = false) {
           'data-index': String(index),
           'data-testid': `draft-choice-${index}-info`,
           'aria-expanded': 'false',
-          'aria-label': `${tr('draftDetailsBtn')}: ${cardName}`,
+          'aria-controls':'ff-draft-detail',
+          'aria-label': tr('draftDetailsBtn')+' · '+cardName,
           title: tr('draftDetailsHint'),
         }, [navIcon(doc, 'info', 13)])
       : null;
@@ -996,7 +1042,7 @@ function renderDraft(state, lang, tr, useChain = false) {
     class: 'ff-reroll-btn',
     'data-action': 'rerollDraft',
     'data-testid': 'reroll-draft',
-    disabled: rerollsLeft <= 0,
+    disabled: !canRoll,
   }, [
     navIcon(doc, 'reroll', 15),
     el('span', {text: `${tr('reroll')} (${rerollsLeft})`}),
@@ -1012,7 +1058,8 @@ function renderDraft(state, lang, tr, useChain = false) {
     el('strong', {text: (zh ? '换第 3 张 · ' : 'Swap #3 · ') + focusLabel}),
     el('small',{text:zh ? '消耗 1 次刷新' : 'Costs 1 reroll'}),
   ]) : null;
-  drawer.append(list, el('div', {class: 'ff-draft-footer'}, [rerollBtn, focusBtn]));
+  if (capped) drawer.append(list);
+  else drawer.append(list, el('div', {class: 'ff-draft-footer'}, [rerollBtn, focusBtn]));
   return drawer;
 }
 
@@ -1439,6 +1486,26 @@ function bind(container) {
       if (item) {
         const opened = toggleClass(item, 'is-desc-open');
         control.setAttribute('aria-expanded', opened ? 'true' : 'false');
+        const drawer=item.parentNode?.parentNode;
+        const description=drawer?.querySelector?.('[data-testid="draft-detail"]');
+        if (description) {
+          for (const btn of drawer.querySelectorAll?.('[data-intent="toggleDraftInfo"]') || []) {
+            if (btn!==control) {
+              btn.setAttribute('aria-expanded','false');
+              btn.parentNode?.classList.remove('is-desc-open');
+            }
+          }
+          const name=item.querySelector?.('.ff-choice-name')?.textContent;
+          const effect=item.querySelector?.('.ff-choice-desc')?.textContent;
+          description.replaceChildren();
+          if (opened && effect) {
+            const title=description.ownerDocument.createElement('strong');
+            title.textContent=name+' · ';
+            description.append(title,description.ownerDocument.createTextNode(effect));
+          }
+          description.hidden=!opened;
+          if (opened) description.scrollIntoView?.({block:'nearest'});
+        }
       }
       return;
     }

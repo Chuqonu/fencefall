@@ -70,6 +70,10 @@ const MIN_DECISION_GAP = 3;
  * the first attack, or the last seconds of an interruptible barrage.
  * A genuine wall emergency takes priority over all spacing. */
 function protectBattleMoment(state) {
+  // Keep a two-lane hold continuous. Rewards and XP remain banked until
+  // the volley resolves. This check does not close an already open decision.
+  const signal=state.endless && state.systems?.waves?.endlessSignal;
+  if (signal && !signal.result && signal.wave===state.wave?.current) return true;
   if (state.fence?.hp <= state.fence?.maxHp * .3 && state.fence?.flashTimer > 0) return false;
   const now = state.time;
   const waves = state.systems?.waves;
@@ -299,6 +303,15 @@ export function generateDraft(state) {
   return picked.map((card) => formatOption(state, card));
 }
 
+export function draftHasAlternatives(state) {
+  const options=state?.draft?.options;
+  if (!Array.isArray(options) || !options.length || options.some(o=>o?.id==='gun_overclock' || o?.id==='skill_overclock')) {
+    return false;
+  }
+  const offered=new Set(options.map(c=>c.id));
+  return getEligibleCards(state,state.metaStats?.skillLevels||{}).some(c=>!offered.has(c.id));
+}
+
 /**
  * Spends 1 of `state.rerollsLeft` (default 3/run) to regenerate 3 fresh weighted cards.
  */
@@ -306,6 +319,7 @@ export function rerollDraft(state) {
   if (!state || state.phase !== 'draft' || !state.draft) return fail('no_draft');
   const left = Number.isFinite(state.rerollsLeft) ? Math.floor(state.rerollsLeft) : 0;
   if (left <= 0) return fail('no_rerolls');
+  if (!draftHasAlternatives(state)) return fail('draftExhausted');
 
   const prevKey = (state.draft.options || []).map((o) => o.id).sort().join('|');
   let nextOptions = state.draft.options;
@@ -315,6 +329,11 @@ export function rerollDraft(state) {
     if (candidate.map((o) => o.id).sort().join('|') !== prevKey) break;
   }
 
+  if (nextOptions.map(o=>o.id).sort().join('|')===prevKey) {
+    const missing=getEligibleCards(state,state.metaStats?.skillLevels||{}).filter(c=>!nextOptions.some(o=>o.id===c.id));
+    const alternative=weightedPickOne(state,missing,c=>effectiveCardWeight(state,c));
+    nextOptions=nextOptions.slice(0,-1).concat(formatOption(state,alternative));
+  }
   state.draft.options = nextOptions;
   state.draft.queuedPicks = ensurePendingDrafts(state);
   state.rerollsLeft = left - 1;

@@ -238,7 +238,13 @@ def play(b, args):
             if s["phase"] in ("defeat","victory","abandon"):
                 continue
             if s["cards"]:
-                idx = choose(s["cards"],args.route)
+                idx = choose(s["cards"],args.route or s.get("route"))
+                if args.follow_opener and not card_count:
+                    lead=page.locator('.ff-choice[data-opener="true"]')
+                    lead.first.wait_for(timeout=6500)
+                    assert lead.count()==1
+                    idx=int(lead.get_attribute("data-index"))
+                    log('opening-tip',card=lead.get_attribute('data-card-id'),why=tid('draft-guide').inner_text())
                 if args.plan:
                     if tid("focus-draft").count():
                         before = page.evaluate(API+".getState().rerollsLeft")
@@ -347,7 +353,7 @@ if __name__ == "__main__":
     parser.add_argument("--width", type=int)
     parser.add_argument("--height", type=int)
     parser.add_argument("--track",choices=["mastery","counter"])
-    for flag in ("collect","desktop","static","real-time","menu-only","endless","trial","chain"):
+    for flag in ("follow-opener","collect","desktop","static","real-time","menu-only","endless","trial","chain"):
         parser.add_argument("--"+flag, action="store_true")
     args = parser.parse_args()
     with sync_playwright() as p:

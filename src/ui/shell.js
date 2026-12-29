@@ -20,6 +20,7 @@
  *   - 10Hz HUD text throttling & zero per-frame `enemies.filter` allocations.
  */
 import {ARENA, MAX_ACTIVE_SKILLS, WAVES_PER_STAGE} from '../shared.js';
+import {unstagePoint} from '../render/viewport.js';
 import {CAMERA_3D, unprojectScreen} from '../render/camera3d.js';
 import {ENEMIES, getEnemyResists, getEnemyWeaknesses} from '../data/enemies.js';
 import {SKILLS, getCard} from '../data/skills.js';
@@ -639,12 +640,7 @@ export function mountShell(root, api) {
     const offsetY = (rect.height - destH) / 2;
     const rawSx = (clientX - rect.left - offsetX) / fit;
     const rawSy = (clientY - rect.top - offsetY) / fit;
-    const camTf = canvas.__ffCameraTransform || null;
-    const zoomScale = (camTf && Number.isFinite(camTf.zoomScale) && camTf.zoomScale > 0.5) ? camTf.zoomScale : 1;
-    const shakeX = (camTf && Number.isFinite(camTf.shakeX)) ? camTf.shakeX : 0;
-    const shakeY = (camTf && Number.isFinite(camTf.shakeY)) ? camTf.shakeY : 0;
-    const adjSx = (rawSx - ARENA.width * 0.5) / zoomScale + ARENA.width * 0.5 + shakeX * 0.5;
-    const adjSy = (rawSy - ARENA.height * 0.5) / zoomScale + ARENA.height * 0.5 + shakeY * 0.5;
+    const {sx:adjSx,sy:adjSy}=unstagePoint(rawSx,rawSy,canvas.__ffCameraTransform);
     const sx = Math.max(0, Math.min(ARENA.width, adjSx));
     const sy = Math.max(0, Math.min(ARENA.height, adjSy));
     const mapped = unprojectScreen(sx, sy);

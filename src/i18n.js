@@ -369,6 +369,8 @@ const ROWS = [
   ['swapHint', 'Hold & drag canvas to manual-aim · Tap pills to change auto-target', '按住战场拖动手动控枪 · 点击下方切换自动索敌'],
 
   // In-Run Draft & Elite Roulette Modals
+  ['draftExhausted', 'All available choices are shown.', '已列出全部可选强化。'],
+  ['chooseOneOfTwo', 'Overclock · Pick 1 of 2', '超频强化 · 二选一'],
   ['chooseOneOfThree', 'Level Up · Pick 1 of 3', '升级强化 · 三选一'],
   ['openingDropTitle', 'Opening Gem Drop · Pick 1 of 3', '开局宝石空投 · 免费三选一'],
   ['draftWaiting', 'Tap a card to activate immediately.', '点击任意卡片立即生效。'],
