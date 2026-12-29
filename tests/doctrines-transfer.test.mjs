@@ -2,7 +2,11 @@
 // credentials, device data or installed user accounts participate.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createProfile, startRun } from '../src/engine.js';
+import {
+  createProfile, startRun, step, chooseDraft, claimEliteRoulette, takeEvents, triggerOverdrive, togglePause, exportRun,
+} from '../src/engine.js';
+import { configureDoctrine, getDoctrineRewardPreview } from '../src/systems/doctrines.js';
+import { setGemTarget, gemProgress } from '../src/systems/gem-goal.js';
 import { GEAR_SLOTS, STAGES_PER_CHAPTER, TOTAL_STAGES } from '../src/shared.js';
 import {
   createGearItem, createGemItem, settleRun, GEAR_BAG_LIMIT, GEM_BAG_LIMIT, claimIdlePatrol,
@@ -167,4 +171,91 @@ test('a profile beyond either UTF-8 budget is kept locally, with no clipped inve
   assert.equal(gist.reason, 'too_large');
   assert.deepEqual(out, { worker: null, gist: null });
   assert.deepEqual(p, before);
+});
+
+test('an optional gem pin survives all offline transports with 8192 paid IDs and both inventories full', async () => {
+  const p = history();
+  assert.ok(!Object.hasOwn(p.blueprints, 'gemTarget'));
+  assert.ok(!Object.hasOwn(validateProfile(p).value.blueprints, 'gemTarget'));
+  while (p.gear.bag.length < GEAR_BAG_LIMIT) createGearItem(p, { rarity: 'supreme' });
+  while (p.gems.bag.length < GEM_BAG_LIMIT - 1) createGemItem(p, { rarity: 'supreme', affixId: 'gun_pierce' });
+  const goal = { affixId: 'gun_pierce', minRarity: 'supreme' };
+  assert.ok(setGemTarget(p, goal).ok);
+  assert.equal(p.blueprints.gemTarget.count, GEM_BAG_LIMIT);
+  createGemItem(p, { rarity: 'supreme', affixId: 'skill_cdr' });
+  for (const g of [...p.gear.bag, ...p.gems.bag]) g.locked = true;
+  p.settledArchive = Array.from({ length: STORAGE_LIMITS.MAX_PAID_HISTORY - STORAGE_LIMITS.MAX_SETTLED },
+    (_, i) => 'archive-' + String(i).padStart(84, '0'));
+  const before = structuredClone(p);
+  const disk = importSave(exportSave(p, null), memory());
+  const code = decodeSyncToken(encodeSyncToken(null, p));
+  const compact = compactTransferProfile(p);
+  const { out, worker, gist } = await simulatedClients(p);
+  assert.ok(disk.ok && code.ok && compact && worker.ok && gist.ok);
+  assert.deepEqual(disk.profile.settledArchive, p.settledArchive);
+  for (const raw of [disk.profile, code.profile, compact, out.worker, out.gist]) {
+    const clean = validateProfile(raw);
+    assert.ok(clean.ok, clean.reason);
+    assert.deepEqual(clean.value.blueprints, p.blueprints);
+    assert.deepEqual(clean.value.gear, p.gear);
+    assert.deepEqual(clean.value.gems, p.gems);
+    assert.deepEqual(clean.value.doctrines, p.doctrines);
+    assert.equal(clean.value.settledRuns.at(-1), p.settledRuns.at(-1));
+    assert.deepEqual(gemProgress(clean.value), { ...goal, count: 1024, have: 1023, met: false });
+  }
+  assert.deepEqual(p, before);
+});
+
+test('an earned medal advances the pinned gem count once across battle resume, receipt replay and old-shape migration', () => {
+  const p = createProfile('zh', { nowMs: 1700000000000 });
+  p.campaign.highestCleared = 10;
+  p.campaign.selectedStage = 1;
+  for (let stage = 1; stage <= 10; ++stage) {
+    p.campaign.firstCleared['stage_' + stage] = true;
+    p.campaign.stars['stage_' + stage] = 1;
+    if (stage > 1) p.doctrines.routes.breach.stages.push(stage);
+  }
+  assert.ok(configureDoctrine(p, { id: 'breach' }).ok);
+  const reward = getDoctrineRewardPreview(p, 'breach', 1);
+  assert.equal(reward.chapterMedals, 10);
+  const goal = { affixId: reward.affixId, minRarity: reward.gemRarity };
+  createGemItem(p, { rarity: 'supreme', affixId: reward.affixId });
+  assert.ok(setGemTarget(p, goal).ok);
+  assert.deepEqual(gemProgress(p), { ...goal, count: 2, have: 1, met: false });
+  const initial = startRun({ profile: p, seed: 42, stage: 1, runId: 'first-pin' });
+  for (let i = 0; i < 20; ++i) step(initial);
+  const resumed = importSave(exportSave(p, exportRun(initial)), memory());
+  assert.ok(resumed.ok);
+  const { profile, run } = resumed;
+  assert.deepEqual(run.profileSnapshot.blueprints.gemTarget, p.blueprints.gemTarget);
+  assert.ok(run.paused);
+  assert.ok(togglePause(run, false).ok);
+  let budget = 20000;
+  while (run.phase === 'playing' || run.phase === 'draft') {
+    assert.ok(--budget > 0);
+    assert.ok(run.time < 300);
+    if (run.eliteRoulette && !run.eliteRoulette.resolved) assert.ok(claimEliteRoulette(run).ok);
+    else if (run.phase === 'draft') assert.ok(chooseDraft(run, 0).ok);
+    else {
+      if (run.overdrive.charge >= run.overdrive.maxCharge) triggerOverdrive(run);
+      step(run);
+      if (run.events.length > 150) takeEvents(run);
+    }
+  }
+  assert.equal(run.phase, 'victory');
+  const receipt = settleRun(profile, run);
+  assert.ok(receipt.doctrine.isNew);
+  assert.equal(receipt.doctrine.affixId, goal.affixId);
+  assert.deepEqual(profile.blueprints.gemTarget, p.blueprints.gemTarget);
+  assert.deepEqual(gemProgress(profile), { ...goal, count: 2, have: 2, met: true });
+  const loaded = importSave(exportSave(profile, exportRun(run)), memory());
+  assert.ok(loaded.ok);
+  const before = structuredClone(loaded.profile);
+  settleRun(loaded.profile, loaded.run);
+  assert.deepEqual(loaded.profile, before);
+  const old = validateProfile(compactTransferProfile(loaded.profile)).value;
+  assert.equal(gemProgress(old).met, true);
+  assert.ok(setGemTarget(old, { affixId: null }).ok);
+  assert.ok(!Object.hasOwn(validateProfile(old).value.blueprints, 'gemTarget'));
+  assert.deepEqual(validateProfile(old).value, validateProfile(validateProfile(old).value).value);
 });
