@@ -5,7 +5,7 @@
  */
 import { GEAR_SLOTS, RARITIES, clone } from '../shared.js';
 import {
-  GEM_BUCKET_INFO, GEM_BUCKET_ORDER, GEM_PAGE_COUNT, GEM_SOCKETS_PER_SLOT,
+  GEM_BUCKET_INFO, GEM_BUCKET_ORDER, GEM_IMPORT_PAGE_LIMIT, GEM_SOCKETS_PER_SLOT,
   RARITY_INDEX, SYNTHESIS_COUNT, getGemAffixValue, getGemBucketForAffix,
 } from '../data/meta-catalog.js';
 import { DOCTRINE_IDS } from '../data/doctrines.js';
@@ -26,7 +26,7 @@ function recommendReserves(profile, fit) {
 }
 
 function equipped(gems) {
-  if (!Array.isArray(gems.pages) || gems.pages.length !== GEM_PAGE_COUNT) return null;
+  if (!Array.isArray(gems.pages) || !gems.pages.length || gems.pages.length > GEM_IMPORT_PAGE_LIMIT) return null;
   const worn = new Set();
   for (const page of gems.pages) {
     for (const b of GEM_BUCKET_ORDER) {

@@ -37,6 +37,9 @@ export const RIGHT_GEAR_SLOTS = Object.freeze(['bracer', 'gloves', 'pants']);
 
 export const GEM_BUCKET_ORDER = Object.freeze(['mark', 'seal', 'glyph', 'quint']);
 export const GEM_PAGE_COUNT = 3;
+// V14 import/export also accepts additional legacy presets. Keep every
+// socket protected even when a page is outside the three route bindings.
+export const GEM_IMPORT_PAGE_LIMIT = 8;
 export const TOTAL_GEM_PAGE_SOCKETS = 18;
 
 export const GEM_BUCKET_INFO = freezeDeep({

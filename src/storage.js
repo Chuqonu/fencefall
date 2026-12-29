@@ -48,6 +48,7 @@ import {
   GEM_BUCKET_INFO,
   GEM_BUCKET_ORDER,
   GEM_PAGE_COUNT,
+  GEM_IMPORT_PAGE_LIMIT,
   GEM_SOCKETS_PER_SLOT,
   createDefaultGemPages,
   createEmptyGemPageSockets,
@@ -579,7 +580,7 @@ export function validateProfile(raw) {
     ? profile.gear.nextGearId
     : gearBag.length + 1;
 
-  // Gems (legacy sockets + standalone S3/S4 LoL 30-socket Gem Pages)
+  // Legacy sockets plus the current 18-socket pages. Older rows are normalized at import.
   if (!isPlain(profile.gems)) return fail('invalid_profile');
   if (!isPlain(profile.gems.sockets) || !Array.isArray(profile.gems.bag)) return fail('invalid_profile');
   if (profile.gems.bag.length > MAX_GEMS) return fail('invalid_bounds');
@@ -617,7 +618,7 @@ export function validateProfile(raw) {
 
   let gemPages = null;
   if (profile.gems.pages !== undefined) {
-    if (!Array.isArray(profile.gems.pages) || profile.gems.pages.length < 1 || profile.gems.pages.length > 8) {
+    if (!Array.isArray(profile.gems.pages) || profile.gems.pages.length < 1 || profile.gems.pages.length > GEM_IMPORT_PAGE_LIMIT) {
       return fail('invalid_profile');
     }
     gemPages = [];

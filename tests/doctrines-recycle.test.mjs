@@ -232,3 +232,30 @@ test('corrupted inventory inputs never erase valid items', () => {
     assert.deepEqual(sample, before);
   }
 });
+
+test('extended V14 presets retain active and hidden stones across recycling and synthesis', () => {
+  const p = profile();
+  for (let i = 3; i < 8; ++i) {
+    p.gems.pages.push({ ...structuredClone(p.gems.pages[0]), id: 'page_' + (i + 1) });
+  }
+  const held = create(p, 'crit_rate', 'common');
+  assert.ok(equipGem(p, 'mark', 0, held.id, 7).ok);
+  for (let i = 0; i < 7; ++i) create(p, 'crit_rate', 'common');
+  plan(p, 8);
+  const archived = validateProfile(p).value;
+  assert.equal(archived.gems.pages.length, 8);
+  for (const activePageIndex of [0, 7]) {
+    const current = structuredClone(archived);
+    current.gems.activePageIndex = activePageIndex;
+    const expected = previewGemRecycle(current);
+    assert.ok(expected.ok && !expected.ids.includes(held.id));
+    const synthesis = previewGemSynthesis(current, { protectPlans: false });
+    assert.ok(synthesis.ok && !synthesis.consumedIds.includes(held.id));
+    assert.ok(applyGemRecycle(current, { confirmed: true, expected }).ok);
+    const stored = validateProfile(current);
+    assert.ok(stored.ok);
+    assert.equal(stored.value.gems.activePageIndex, activePageIndex);
+    assert.equal(stored.value.gems.pages[7].sockets.mark[0], held.id);
+    assert.ok(stored.value.gems.bag.some((gem) => gem.id === held.id));
+  }
+});
