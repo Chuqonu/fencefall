@@ -13,6 +13,7 @@ const local = (root, path) => import(pathToFileURL(join(root, path)));
 const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const save = (path, value) => writeFileSync(path, JSON.stringify(value));
 const { createProfile } = await local(base, 'src/state.js');
+const { TOTAL_STAGES } = await local(base, 'src/shared.js');
 const { configureDoctrine, DOCTRINE_IDS } = await local(base, 'src/systems/doctrines.js');
 const { setBlueprint } = await local(base, 'src/systems/blueprints.js');
 const { fresh, invest, describe } = await local(base, 'scripts/doctrines-profile.mjs');
@@ -33,9 +34,11 @@ const planners = Object.fromEntries(Object.entries(weights).map(([key, weight]) 
   [key, createGemFit(computeMetaStats, gemAutoScore, weight)]));
 assert.ok(modes.every((id) => id === 'legacy' || Object.hasOwn(planners, id)));
 const interval = opt.rebuild?.split('-').map(Number);
+const attempts = opt.attempts || 'first';
 if (interval) {
   assert.ok(opt.careers && interval.length === 2 && interval.every(Number.isInteger));
-  assert.ok(0 < interval[0] && interval[0] <= interval[1] && interval[1] <= 300);
+  assert.ok(0 < interval[0] && interval[0] <= interval[1] && interval[1] <= TOTAL_STAGES);
+  assert.ok(['first', 'all', 'losses'].includes(attempts));
 }
 const rows = [];
 let actual = 0;
@@ -112,14 +115,14 @@ function replay(starter) {
   const path = join(resolve(opt.careers), 'starter-' + starter, 'advised-42');
   const log = read(path + '.json');
   const end = read(path + '-profile.json');
-  const { seed, buyCrates } = log.summary;
+  const { seed, buyCrates, safeSynthesis = false } = log.summary;
   const p = starter === 'yes' ? fresh(seed) : createProfile('zh', { nowMs: 1700000000000 });
   const shots = new Set([10, 20, 40, 50, 66, 100, 125, 143, 150, 175, 184, 199, 200, 201,
     210, 214, 219, 220, 230, 240, 250, 256, 260, 261, 269, 270, 280, 290, 300]);
   const folder = join(dir, 'rebuilt-' + starter);
   const audit = [];
   mkdirSync(folder, { recursive: true });
-  invest(p, { buyCrates });
+  invest(p, { buyCrates, safeSynthesis });
   for (const r of log.rows) {
     const stage = r.stage;
     if (r.plan !== 'none') {
@@ -128,7 +131,8 @@ function replay(starter) {
       autoFillGemPage(p);
     }
     assert.deepEqual(describe(p), r.before);
-    const selected = interval ? stage >= interval[0] && stage <= interval[1] && r.attempt === 1
+    const wanted = attempts === 'all' || (attempts === 'losses' ? r.result !== 'victory' : r.attempt === 1);
+    const selected = interval ? stage >= interval[0] && stage <= interval[1] && wanted
       : r.result !== 'victory' || (r.attempt === 1 && shots.has(stage));
     if (selected) {
       const checked = validateProfile({ ...p, settlementLedger: {} });
@@ -161,7 +165,7 @@ function replay(starter) {
       p.campaign.frontierMedals.push(stage);
       p.currencies.washSolvent += 2;
     }
-    invest(p, { buyCrates });
+    invest(p, { buyCrates, safeSynthesis });
     assert.deepEqual(describe(p), r.after);
   }
   for (const key of ['commander', 'gear', 'gems', 'skills', 'bastion', 'campaign', 'currencies',

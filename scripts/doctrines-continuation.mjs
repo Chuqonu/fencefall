@@ -22,7 +22,7 @@ import { fight } from './doctrines-sim.mjs';
 const args = Object.fromEntries(process.argv.slice(2).map((arg) => arg.replace(/^--/, '').split('=')));
 const input = resolve(args.start || '../scratch/progression/imprint/earned/full.json');
 const out = resolve(args.out || '../scratch/progression/continuation');
-const through = Number(args.through || TOTAL_STAGES);
+const through = Number(args.through || Math.min(300, TOTAL_STAGES));
 const seed = Number(args.seed || 11);
 const attempts = Number(args.attempts || 5);
 const finish = args.finish === 'yes';

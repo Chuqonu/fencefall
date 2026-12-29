@@ -39,7 +39,7 @@ function checkPath(p, affixId, row) {
   assert.equal(getDoctrineRewardPreview(copy, row.routeId, row.stage), null);
 }
 
-test('all 900 possible last medals can be found directly at exactly the advertised grade', () => {
+test('all possible last medals can be found directly at exactly the advertised grade', () => {
   const p = history(TOTAL_STAGES, true);
   const targets = new Set();
   let checked = 0;
@@ -173,7 +173,7 @@ test('trial rewards distinguish winning, same-run medals and collecting the meda
   assert.equal(future.trialUnlock.routeId, null);
   assert.equal(future.trialUnlock.requiredClears, 10);
   assert.equal(future.wash.nextStage, 201);
-  const completed = history(300);
+  const completed = history(TOTAL_STAGES);
   for (const id of [null, ...DOCTRINE_IDS]) {
     assert.ok(configureDoctrine(completed, { id }).ok);
     for (let stage = 210; stage <= TOTAL_STAGES; stage += 10) {
