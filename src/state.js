@@ -20,6 +20,7 @@ import {
   parseStageNumber,
 } from './systems/progression.js';
 import { createDoctrines } from './systems/doctrines.js';
+import { battleProfile } from './systems/doctrines-history.js';
 import { createBlueprints } from './systems/blueprints.js';
 import { isFrontierTrialUnlocked } from './data/frontier.js';
 import { getChapterForStage } from './data/expeditions.js';
@@ -308,7 +309,7 @@ export function createRunState(options = {}) {
     draft: null,
     // Keep the actual profile's reward ledger intact. Runs only need the
     // settled IDs and the loadout, not a second copy of 128 detailed debriefs.
-    profileSnapshot: clone({...prof, settlementLedger: {}}),
+    profileSnapshot: clone(battleProfile(prof, id)),
     settlement: null,
     overdrive: {
       charge: 0,

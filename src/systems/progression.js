@@ -23,6 +23,7 @@ import { getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
 import { activeGearAffixes, validImprintedPart } from './doctrines-imprint.js';
 import { createGemFit } from './doctrines-gems.js';
 import { accruePatrol } from './doctrines-patrol.js';
+import { appendPaidId, hasPaidId } from './doctrines-history.js';
 import { createGemSynthesis, createGemRecycle, hasLooseRecipe } from './doctrines-synthesis.js';
 import { getImprintView, createImprintActions } from './doctrines-engraving.js';
 import { computeGearSetBonuses } from './runes.js';
@@ -82,7 +83,6 @@ export const MAX_CURRENCY_AMOUNT = 1e15;
 export const UNLIMITED_DIAMONDS = 999_999_999;
 export const GEAR_BAG_LIMIT = 512;
 export const GEM_BAG_LIMIT = 1024;
-const PAID_RUN_LIMIT = 2000;
 const LEDGER_LIMIT = 128;
 
 export function hasUnlimitedDiamonds(profile) {
@@ -2252,13 +2252,7 @@ function rememberSettlement(profile, settlement) {
   const id = settlement.runId;
   if (typeof id !== 'string' || !id) return;
   ensureLedger(profile);
-  if (!profile.settledRuns.includes(id)) {
-    profile.settledRuns.push(id);
-    while (profile.settledRuns.length > PAID_RUN_LIMIT) {
-      const old = profile.settledRuns.shift();
-      if (old) delete profile.settlementLedger[old];
-    }
-  }
+  if (!hasPaidId(profile, id)) appendPaidId(profile, id);
   // A valid run ID may be 96 characters. Serialized object keys have a
   // separate, stricter 64-character limit, so keep those IDs only in the
   // paid-run list. Special object names must never become ledger properties.
@@ -2444,8 +2438,7 @@ export function settleRun(profile, runState) {
 
   // Idempotency guard 1: run already carries its settlement.
   if (isSettlement(runState.settlement) && runState.settlement.runId === runState.runId) {
-    if (isPlainObject(profile) && (!Array.isArray(profile.settledRuns)
-        || !profile.settledRuns.includes(runState.runId))) {
+    if (isPlainObject(profile) && !hasPaidId(profile, runState.runId)) {
       rememberSettlement(profile, runState.settlement);
     }
     return runState.settlement;
@@ -2481,7 +2474,8 @@ export function settleRun(profile, runState) {
       });
       return runState.settlement;
     }
-    if (paid || profile.settledRuns.includes(runId) || runState.endless === true || invalidTrial) {
+    if (paid || hasPaidId(profile, runId) || hasPaidId(runState.profileSnapshot, runId)
+        || runState.endless === true || invalidTrial) {
       const restored = Object.freeze({
         runId,
         stageId: `stage_${restoredStage}`,

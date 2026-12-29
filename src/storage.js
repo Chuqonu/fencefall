@@ -37,6 +37,9 @@ import { GEAR_SET_IDS } from './data/runes.js';
 import { IMPRINT_LIMIT, validImprintedPart } from './systems/doctrines-imprint.js';
 import { sameQuote } from './systems/doctrines-loadouts.js';
 import { readPatrolCarry } from './systems/doctrines-patrol.js';
+import {
+  RECENT_PAID_LIMIT, PAID_HISTORY_LIMIT, paidHistory, hasPaidId, appendPaidId, battleProfile,
+} from './systems/doctrines-history.js';
 import { ENEMIES, ENEMY_KINDS } from './data/enemies.js';
 import {
   BASTION_MAX_LEVEL,
@@ -81,7 +84,8 @@ export const STORAGE_LIMITS = Object.freeze({
   MAX_UPGRADES: 256,
   MAX_EQUIPMENT: 512,
   MAX_GEMS: 1024,
-  MAX_SETTLED: 2000,
+  MAX_SETTLED: RECENT_PAID_LIMIT,
+  MAX_PAID_HISTORY: PAID_HISTORY_LIMIT,
   MAX_CURRENCY: 1e15,
   MAX_HP: 1e15,
   MAX_FENCE: 1e15,
@@ -105,7 +109,6 @@ const MAX_STATUSES = 32;
 const MAX_TAGS = 32;
 const MAX_VISITED = 256;
 const MAX_UPGRADES = STORAGE_LIMITS.MAX_UPGRADES;
-const MAX_SETTLED = STORAGE_LIMITS.MAX_SETTLED;
 const MAX_EQUIPMENT = STORAGE_LIMITS.MAX_EQUIPMENT;
 const MAX_GEMS = STORAGE_LIMITS.MAX_GEMS;
 const MAX_CURRENCY = STORAGE_LIMITS.MAX_CURRENCY;
@@ -142,7 +145,7 @@ const PROFILE_KNOWN_KEYS = new Set([
   'version', 'currency', 'commander', 'currencies', 'gear', 'gems', 'skills', 'bastion',
   'campaign', 'patrol', 'cratePity', 'totalCratesOpened', 'claimedMissions', 'unlimitedDiamonds',
   'accountCode', 'metaRng', 'starterClaimed', 'language', 'muted',
-  'speed', 'hintDismissed', 'totalRuns', 'totalKills', 'settledRuns', 'settlementLedger',
+  'speed', 'hintDismissed', 'totalRuns', 'totalKills', 'settledRuns', 'settledArchive', 'settlementLedger',
   'best', 'settings', 'doctrines', 'blueprints',
 ]);
 const SETTINGS_KNOWN_KEYS = new Set(['language', 'sound', 'reducedMotion', 'difficulty', 'expedition', 'renderer']);
@@ -423,7 +426,7 @@ export function migrateProfile(raw) {
   if (Array.isArray(raw.settledRuns)) {
     migrated.settledRuns = raw.settledRuns
       .filter((id) => isId(id, 96))
-      .slice(-MAX_SETTLED);
+      .slice(-PAID_HISTORY_LIMIT);
   }
   if (isPlain(raw.best)) {
     const cleanBest = sanitizeJson(raw.best);
@@ -822,14 +825,8 @@ export function validateProfile(raw) {
   if (!isInt(totalRuns, 0, MAX_TICK) || !isInt(totalKills, 0, MAX_STAT)) return fail('invalid_bounds');
 
   // Settled runs & ledger & best
-  const settledRuns = [];
-  if (profile.settledRuns !== undefined) {
-    if (!Array.isArray(profile.settledRuns)) return fail('invalid_profile');
-    if (profile.settledRuns.length > MAX_SETTLED) return fail('invalid_bounds');
-    for (const id of profile.settledRuns) {
-      if (!isId(id, 96)) return fail('invalid_profile');
-      settledRuns.push(id);
-    }
+  for (const ids of [profile.settledRuns, profile.settledArchive]) {
+    if (Array.isArray(ids) && ids.length > PAID_HISTORY_LIMIT) return fail('invalid_bounds');
   }
   const ledger = profile.settlementLedger === undefined ? pass({}) : sanitizeJson(profile.settlementLedger);
   if (!ledger.ok || !isPlain(ledger.value)) return fail(ledger.reason === 'invalid_bounds' ? 'invalid_bounds' : 'invalid_profile');
@@ -838,9 +835,11 @@ export function validateProfile(raw) {
   // Without matching payment history, reject the ambiguous record instead.
   for (const [id, receipt] of Object.entries(ledger.value)) {
     if (validHistoryReceipt(id, receipt)) continue;
-    if (!settledRuns.includes(id)) return fail('invalid_profile');
+    if (!hasPaidId(profile, id)) return fail('invalid_profile');
     delete ledger.value[id];
   }
+  const history = paidHistory(profile, Object.keys(ledger.value));
+  if (!history) return fail('invalid_profile');
   const best = profile.best === undefined ? pass({}) : sanitizeJson(profile.best);
   if (!best.ok || !isPlain(best.value)) return fail(best.reason === 'invalid_bounds' ? 'invalid_bounds' : 'invalid_profile');
 
@@ -911,7 +910,7 @@ export function validateProfile(raw) {
     hintDismissed,
     totalRuns,
     totalKills,
-    settledRuns,
+    ...history,
     settlementLedger: ledger.value,
     best: best.value,
     settings,
@@ -1688,9 +1687,8 @@ export function validateRun(state) {
     effects: effects.value,
     events: [],
     draft: draft.value,
-    // The separate owner profile retains the full reward history. A battle
-    // snapshot needs paid IDs and its own settlement, never 128 old reports.
-    profileSnapshot: { ...snapshot.value, settlementLedger: {} },
+    // Do not duplicate an owner's full payment history on each autosave.
+    profileSnapshot: battleProfile(snapshot.value, state.runId),
     settlement: settlement.value,
     stats,
     initialized: state.initialized,
@@ -1933,6 +1931,10 @@ export function importSave(text, storage) {
     if (!validatedRun.ok) return { ok: false, reason: validatedRun.reason };
     run = validatedRun.value;
     if (run.trial && !isFrontierTrialUnlocked(profile.value, run.stageNumber)) return { ok: false, reason: 'invalid_run' };
+    // A paired debrief or Endless save can restore a payment proof omitted
+    // by an old compact profile. Never issue its reward a second time.
+    if ((run.settlement?.runId === run.runId || hasPaidId(run.profileSnapshot, run.runId))
+        && !hasPaidId(profile.value, run.runId)) appendPaidId(profile.value, run.runId);
   }
 
   const store = resolveStorage(storage, 'import');

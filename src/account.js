@@ -6,7 +6,8 @@ import {CURRENCIES, TOTAL_STAGES} from './shared.js';
 import {stageIdFor} from './data/expeditions.js';
 import {getGearBaseStats} from './data/meta-catalog.js';
 import {createDefaultProfile} from './state.js';
-import {PROFILE_KEY, RUN_KEY, STORAGE_LIMITS} from './storage.js';
+import {PROFILE_KEY, RUN_KEY} from './storage.js';
+import {paidHistory} from './systems/doctrines-history.js';
 import {UNLIMITED_DIAMONDS} from './systems/progression.js';
 
 export const ACCOUNT_ACTIVE_KEY = 'fencefall.v1.account.active';
@@ -178,12 +179,14 @@ function fromBase64Url(token) {
 }
 
 // The profile inventory stays in standard V14 object form. Strip only
-// derivable fields. Keep up to 2,000 paid IDs when possible, dropping the
-// oldest only if necessary to fit the exact UTF-8 budget. Never truncate
-// items or replace a profile with an empty inventory.
+// derivable fields. Drop old payment IDs only when required by the exact
+// UTF-8 budget, starting with the archive. Never truncate items or replace
+// a profile with an empty inventory.
 function fitTransferProfile(profile, budget) {
-  const ids = Array.isArray(profile?.settledRuns) ? profile.settledRuns.slice(-STORAGE_LIMITS.MAX_SETTLED) : [];
-  const raw = JSON.stringify({ ...profile, settledRuns: ids, settlementLedger: {} });
+  const history = paidHistory(profile, Object.keys(profile?.settlementLedger || {}));
+  if (!history) return null;
+  const ids = history.settledRuns;
+  const raw = JSON.stringify({ ...profile, settledArchive: undefined, ...history, settlementLedger: {} });
   const compact = JSON.parse(raw);
   const encoder = new TextEncoder();
   if (raw.length * 3 < 175000 || encoder.encode(raw).byteLength < 175000) return compact;
@@ -202,6 +205,17 @@ function fitTransferProfile(profile, budget) {
     if (item.locked === false) delete item.locked;
   }
   let excess = encoder.encode(JSON.stringify(compact)).byteLength - budget;
+  if (excess > 0 && history.settledArchive) {
+    const archive = history.settledArchive;
+    let cut = 0;
+    // The validated alphabet is ASCII and contains no JSON escape chars.
+    while (excess > 0 && cut < archive.length) excess -= archive[cut++].length + 3;
+    if (cut < archive.length) compact.settledArchive = archive.slice(cut);
+    else {
+      delete compact.settledArchive;
+      excess = encoder.encode(JSON.stringify(compact)).byteLength - budget;
+    }
+  }
   let first = 0;
   while (excess > 0 && ids.length - first > MIN_TRANSFER_HISTORY) {
     excess -= encoder.encode(JSON.stringify(ids[first++])).byteLength + 1;

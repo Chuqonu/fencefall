@@ -198,3 +198,30 @@ const check = {
 };
 writeFileSync(resolve(out, 'original-inventory-check.json'), JSON.stringify(check, null, 2));
 console.log(check);
+
+// Original v4 readers keep unknown root fields, but the original token
+// writer deliberately removed recent paid IDs. A token with neither the
+// ID nor its receipt cannot reconstruct that information on its own.
+const archive = Array.from({length: 6192}, (_, i) => 'archive-' + i);
+const extended = { ...full, settledArchive: archive };
+const oldRoundTrip = storage.importSave(storage.exportSave(extended, null), memory());
+assert.ok(oldRoundTrip.ok);
+assert.deepEqual(oldRoundTrip.profile.settledArchive, archive);
+assert.deepEqual(oldRoundTrip.profile.settledRuns, full.settledRuns);
+assert.deepEqual(oldRoundTrip.profile.gear, full.gear);
+assert.deepEqual(oldRoundTrip.profile.gems, full.gems);
+const oldAccount = await old('account');
+const small = engine.createProfile('zh', {nowMs: 1700000000000});
+small.settledRuns = ['old-id'];
+small.settlementLedger = { 'old-id': { runId: 'old-id', currency: 18, result: 'victory' } };
+const oldToken = oldAccount.decodeSyncToken(oldAccount.encodeSyncToken(null, small));
+assert.ok(oldToken.ok);
+assert.deepEqual(oldToken.profile.settledRuns, []);
+assert.deepEqual(oldToken.profile.settlementLedger, {});
+const compatibility = {
+  originalReaderPaidIds: archive.length + oldRoundTrip.profile.settledRuns.length,
+  originalTokenPaidIds: oldToken.profile.settledRuns.length,
+  originalTokenReceipts: Object.keys(oldToken.profile.settlementLedger).length,
+};
+writeFileSync(resolve(out, 'archive.json'), JSON.stringify(compatibility, null, 2));
+console.log(compatibility);
