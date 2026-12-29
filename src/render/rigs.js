@@ -4,6 +4,7 @@
 import { footCycle, strideLength, TURN } from './actor-motion.js';
 
 import { DARK, STEEL, BONE, AMBER, CYAN, CORAL, SIDES, oval, shell, spike } from './rig-shapes.js';
+import { buildFlier } from './wing-rigs.js';
 import { cliffGunner, furnaceRig, gateCore, gateHalf, inverter, pilotRig, sunEater } from './frontier-rigs.js';
 
 const CAST = Object.freeze({
@@ -300,54 +301,6 @@ function beast(e,b,d,recoil) {
   if(reptile || d) {
     b.segment(-twist,h,bodyZ-6*weight,1.96*weight,-twist*4,h+.6,bodyZ-11*weight,1.42*weight,hide);
     spike(b,-twist*4,h+.6,bodyZ-11*weight,1.44*weight,-twist*8,h+4,bodyZ-18*weight,trim,.33);
-  }
-}
-
-function flier(e,b,d,recoil) {
-  const {cycle,motion,attack} = e.pose;
-  const bird=e.kind==='crow';
-  const queen=e.kind==='boss_wasp_queen';
-  const w=queen?2.28:1;
-  const a=cycle*TURN;
-  const pulse=Math.sin(a)*motion;
-  const h=(10.2+Math.cos(a)*1.22*motion-attack*1.64)*w;
-  const z=(attack*3.2-recoil*3.4)*w;
-  const wing=bird?0x59458d:0x8bc9d7;
-  const trim=bird?0xb97bff:0xc1fd46;
-  const carapace=bird?0x28344f:0x28242e;
-  oval(b,0,h,z,4*w,4.52*w,7.21*w,carapace);
-  if(!bird) {
-    for(let i=0;i<3;i++) oval(b,0,h+.22*i*w,z-(2.5+2.3*i)*w,
-      (4.5-.35*i)*w,(4.41-.22*i)*w,1.54*w,AMBER,.10,.51);
-    spike(b,0,h,z-8*w,2*w,0,h-2*w,z-14*w,trim,.45);
-  }
-  oval(b,0,h+2*w,z+4.84*w,3.47*w,3.56*w,3.66*w,carapace);
-  spike(b,0,h+1.23*w,z+7*w,1.91*w,0,h-.88*w,z+11*w,bird?0xffad34:trim,.46);
-  for(const side of SIDES) {
-    oval(b,side*1.91*w,h+2.95*w,z+7.7*w,1.11*w,.91*w,.63*w,trim,2.75);
-    const wingCount = bird ? 1 : 2;
-    for(let i=0;i<wingCount;i++) {
-      const flap=Math.sin(a+i*.64)*motion;
-      const lift=(bird?8.6:5.53)*flap;
-      const elbowX=side*(9.4-.77*i)*w;
-      const elbowY=h+(3.65+lift*.5)*w;
-      const elbowZ=z+(2.26-i*5.95)*w;
-      const tipX=side*(18.52-3.15*i-2.52*flap*flap)*w;
-      const tipY=h+(4.82+lift)*w;
-      const tipZ=z+(-4.57-4.52*i)*w;
-      b.segment(side*2.37*w,h+1.5*w,z-i*4*w,3*w,elbowX,elbowY,elbowZ,3.84*w,wing, .60,.33,.51);
-      b.segment(elbowX,elbowY,elbowZ,3.92*w,tipX,tipY,tipZ,.31*w,wing,.47,.24,.38);
-      if(d || queen) for(let f=0;f<(bird?4:2);f++){
-        const x=elbowX+side*f*1.58*w;
-        b.segment(x,elbowY,elbowZ-f*w,1.35*w,x+side*3*w,tipY-(4+f*.42)*w,
-          tipZ-(2.3+f)*w,.16*w,bird?0x29273e:0xdefaff,.34,.3,.65,.23);
-      }
-      if(d&&queen) b.segment(elbowX,elbowY+2*w,elbowZ,.29*w,tipX,tipY,tipZ,.15*w,CYAN,.5,1,.62,1.68);
-    }
-    const legY=h-4*w;
-    b.segment(side*1.82*w,h,z,.84*w,side*4*w,legY,z+2*w,.59*w,carapace);
-    spike(b,side*4*w,legY,z+2*w,.72*w,side*3*w,legY-2.32*w,z+5.51*w,BONE);
-    if(queen)spike(b,side*2*w,h+3*w,z+3*w,1.35*w,side*6*w,h+9*w,z-2*w,AMBER,.46);
   }
 }
 
@@ -752,7 +705,8 @@ export function buildRig(e,b,detail=1,recoil=0) {
     case 'hyena': case 'lizard': case 'mini_rusher': case 'frostbeast':
       beast(e,b,detail,recoil); break;
     case 'crow': case 'wasp': case 'boss_wasp_queen':
-      flier(e,b,detail,recoil); break;
+      buildFlier(e,b,detail,recoil,FRONTIER_TINT[e.frontier] || (e.isElite ? AMBER : 0));
+      return;
     case 'burrower': case 'splitter':
       crawler(e,b,detail,recoil); break;
     case 'boss_glutton': case 'boss_troll': case 'boss_warden': case 'boss_flame_overlord':

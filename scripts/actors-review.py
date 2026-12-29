@@ -48,7 +48,8 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
        const kinds = ['walker','hyena','armored','berserker','shield','lizard','bandage','crow','heavy','twohead','flame','wasp','splitter','burrower','antenna'];
        for(let i=0;i<kinds.length;i++) add(kinds[i],50+(i%5)*65,488-Math.floor(i/5)*62,i);
     } else if(name==='crowd'){
-       for(let i=0;i<size;i++) add(units[(i*7)%units.length], 28+(i%10)*33, 474-Math.floor(i/10)*39+5*Math.sin(i*3),i,{isElite:i%19===0});
+       const gap=Math.min(39,430/Math.max(1,Math.ceil(size/10)-1));
+       for(let i=0;i<size;i++) add(units[(i*7)%units.length], 28+(i%10)*33, 474-Math.floor(i/10)*gap+5*Math.sin(i*3),i,{isElite:i%19===0});
        add(bosses[9],190,405,111);
     } else if(name==='bosses'||name==='frontier') {
        const kinds=name==='frontier'?chapterBoss:bosses;
@@ -190,6 +191,16 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
   };
   window.draw = () => r.render(s,{language:'zh',lang:'zh',cameraMode:'battle',range:false});
   if(portrait){
+    window.poseAt = (phase, attack) => {
+      const e = s.enemies[0];
+      if (Number.isFinite(phase)) {
+        e.stridePhase=phase;
+        e.strideDistance=e.prevStrideDistance=0;
+        e.activeHoverSec=0;
+      }
+      if (attack) { e.attacking=true; e.attackTimer=e.attackInterval || 1.2; }
+    };
+    const {enemyAltitude}=await import('/src/render/enemies.js');
     const {CAMERA_3D, getBiomeLighting, projectPoint} = await import('/src/render/camera3d.js');
     if (backend==='gl') {
       const [{createGLContext},{createActorAtlasCache,createBiomePBRCache},{createActors3D},{createWorld3D},
@@ -205,9 +216,11 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
       const post=createPostProcessor(gl,innerWidth,innerHeight,useHalfFloat);
       window.draw = () => {
         const cam=buildBattleCamera3D(CAMERA_3D,360/640);
-        const boss=s.enemies[0].isBoss;
-        const cy=projectPoint(180,450+s.enemies[0].radius).sy - (boss?30:12);
-        const fov=boss?122:62;
+        const enemy = s.enemies[0];
+        const boss = enemy.isBoss;
+        const lift = enemy.layer==='air' ? enemyAltitude(enemy)*1.15 : 0;
+        const cy=projectPoint(enemy.x,enemy.y+enemy.radius,lift).sy - (boss?30:12);
+        const fov=boss ? (lift ? 138 : 122) : 62;
         // Crop in the lens before rasterization. No enlargement of captured pixels.
         cam.proj[0]*=360/fov;
         cam.proj[5]*=640/fov;
@@ -299,9 +312,14 @@ def run(browser,args,backend):
         times=([0,.125,.25,.375,.5,.75,1,1.125,1.25,1.5,1.75] if name=='crossing' else
                [0,.1,.2,.3,.4,.5,.6,.7,.8] if name=='step' else
                [0,.5,1,1.5,1.98,2,2.25,2.75,3.5,5] if name=='entry' else [None])
+        if args.poses:
+            times=[i/args.poses for i in range(args.poses)]
         for i,t in enumerate(times):
             suffix='' if t is None else f'-{i:02d}'
-            page.evaluate('t=>{if(t!==null)updateAt(t);draw()}',t)
+            if args.portrait:
+                page.evaluate('p=>{poseAt(p.t,p.attack);draw()}',dict(t=t,attack=args.attack))
+            else:
+                page.evaluate('t=>{if(t!==null)updateAt(t);draw()}',t)
             if not args.no_capture:
                 page.screenshot(path=args.out/(backend+'-'+name+suffix+'.png'))
         print(name,count,flush=True)
@@ -309,6 +327,9 @@ def run(browser,args,backend):
             rec=page.evaluate(PROFILE,dict(frames=args.frames,warm=args.warm))
             assert not rec.get('err'), rec
             rec['count']=count
+            rigs=(rec.get('stats') or {}).get('skeletons')
+            if name=='crowd' and rigs and not args.allow_drops:
+                assert rigs['actors']==count and not rigs['dropped'],rigs
             for k in ['cpu','elapsed']:
                 rec[k+'_median']=statistics.median(rec[k])
                 rec[k+'_p95']=sorted(rec[k])[int((len(rec[k])-1)*.95)]
@@ -332,8 +353,13 @@ if __name__ == '__main__':
     parser.add_argument('--frames',type=int,default=0)
     parser.add_argument('--warm',type=int,default=4)
     parser.add_argument('--portrait',action='store_true')
+    parser.add_argument('--poses',type=int,default=0,help='Evenly spaced phases from one motion cycle in portrait mode')
+    parser.add_argument('--attack',action='store_true')
     parser.add_argument('--no-capture',action='store_true')
+    parser.add_argument('--allow-drops',action='store_true',help='Collect a pre-fix dropped-geometry baseline')
     args = parser.parse_args()
+    if (args.poses or args.attack) and not args.portrait:
+        parser.error('--poses and --attack require --portrait')
     args.out.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as p:
         browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'),

@@ -2,7 +2,7 @@
 // value, green exposes worn steel, blue marks luminous engravings. Keeping
 // this independent of palette, phase and species prevents cache churn.
 const CELL = 96;
-const W = CELL * 4, H = CELL * 2;
+const W = CELL * 4, H = CELL * 3;
 const INK = '#200000';
 const LIP = '#c88200';
 const LIGHT = '#c8abf0';
@@ -104,6 +104,39 @@ function paintCell(ctx, index) {
       line(x-9,y,x,y+7,2.4);
       line(x,y+7,x+9,y,2.4);
     }
+  } else if (index === 8) {
+    // Feather rachis and overlapping barbs.
+    for (let y=6;y<110;y+=5) for(const sign of [-1,1]) {
+      cut(48,y,48+sign*46,y-21,2.4,OIL);
+      cut(48,y+1,48+sign*46,y-20,1,'#d30200');
+    }
+    cut(48,99,48,1,3.7,INK);
+    cut(47,99,47,1,1.8,LIP);
+  } else if (index === 9) {
+    // The leading spar feeds a branching web of membrane veins.
+    for (const sign of [-1,1]) for(let y=12;y<100;y+=21) {
+      const end=48+sign*45;
+      line(48,y,end,y-20,3);
+      line(48+sign*22,y-10,end,y-6,2);
+    }
+    cut(48,97,48,-1,4,INK);
+    cut(48,97,48,-1,1.6,LIGHT);
+  } else if(index===10) {
+    // Segmented chitin, reinforced edges and two small rows of pores.
+    for (const y of [12,82]) line(0,y,96,y,4);
+    for (const x of [18,34,50,66,82]) {
+      disk(x,27,3.16,INK);
+      disk(x,30,1.54,LIP);
+      cut(x,43,x+1,65,2.4,OIL);
+    }
+  } else if(index===11) {
+    // Facets of a compound eye.
+    for(let row=0;row<9;row++) for(let i=0;i<9;i++) {
+      const x=i*12+(row&1)*6, y=row*11;
+      disk(x,y,5.42,'#660000');
+      disk(x-1,y-1,4.27,'#f90400');
+      disk(x-2,y-3,1.47,LIP);
+    }
   }
 
   // Grain, indentations and fine directional scuffs are always fixed to
@@ -125,7 +158,7 @@ export function createRigSurfaces(gl) {
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D,texture);
   if (ctx) {
-    for (let i=0;i<8;i++) paintCell(ctx,i);
+    for (let i=0;i<12;i++) paintCell(ctx,i);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas);
   } else {

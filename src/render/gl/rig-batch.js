@@ -8,6 +8,9 @@ import { clamp } from '../../shared.js';
 
 const STRIDE = 22;
 const CAPACITY = [5200, 5376, 3200, 192];
+// Reserve the normal working set at first use. Large endless swarms can
+// grow an individual stream without dropping limbs or adding draw calls.
+const MAX_CAPACITY = [22528, 8192, 61440, 4096];
 
 const RIG_VS = `#version 300 es
 precision highp float;
@@ -55,6 +58,28 @@ void main() {
     vec3 normalRing = radial*ring.x + axisY*ring.y;
     p = aBase.xyz + radial*aBase.w + normalRing*aTip.w;
     normal = abs(cap)>.5 ? tangent*cap : normalRing;
+  } else if (plate>1.16) {
+    // Close-fitting armour cuffs and abdominal segments keep their full
+    // cross-section through a joint, with a shallow bevel at each seam.
+    float radius = mix(aBase.w,aTip.w,t);
+    float lip = h*h*h;
+    float profile = (1.-.085*lip*h)*radius;
+    p = mix(aBase.xyz,aTip.xyz,t) + (axisX*ring.x+axisZ*(ring.y*aShape.x))*profile;
+    normal = abs(cap)>.5 ? axisY*cap :
+      normalize(axisX*ring.x+axisZ*(ring.y/aShape.x)+axisY*((aBase.w-aTip.w+lip*radius*.68)/lengthAxis));
+  } else if (plate>1.05) {
+    // Cambered flight surface. Both faces have real thickness with closed
+    // tip caps. The chord runs across the moving wrist-to-tip spar.
+    vec3 chord = abs(axisY.y)>.996 ? axisX : normalize(cross(axisY,vec3(0.,1.,0.)));
+    vec3 lift = cross(chord,axisY);
+    float bulb = sqrt(max(.1,1.-.84*h*h));
+    float span = mix(aBase.w,aTip.w,t)*bulb;
+    float camber = (1.-ring.x*ring.x)*.19;
+    p = mix(aBase.xyz,aTip.xyz,t);
+    p += chord*(ring.x*span) + lift*((camber+ring.y*aShape.x)*span);
+    float slope = (aBase.w-aTip.w)/lengthAxis;
+    normal = abs(cap)>.5 ? axisY*cap : normalize(chord*(ring.x*aShape.x+.38*ring.x*ring.y)
+      + lift*ring.y + axisY*((slope+h*.58)*aShape.x));
   } else {
     float slope = (aBase.w-aTip.w) / lengthAxis;
     vec2 squared = ring / max(.01,max(abs(ring.x),abs(ring.y)));
@@ -70,7 +95,7 @@ void main() {
     if (abs(cap)>.5) N = axisY*cap;
     normal = normalize(N);
   }
-  materialUV = (vec2(mod(tile,4.),floor(tile*.25)) + .5 + vec2(ring.x,-h)*.44) * vec2(.25,.5);
+  materialUV = (vec2(mod(tile,4.),floor(tile*.25)) + .5 + vec2(ring.x,-h)*.44) * vec2(.25,1./3.);
   pos = p;
   pigment = vec4(aTint.rgb*aTint.rgb,aTint.w);
   finish = aShape.zw;
@@ -187,7 +212,8 @@ function batch(gl, level) {
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,element);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,profile.indices,gl.STATIC_DRAW);
 
-  const data = new Float32Array(STRIDE*CAPACITY[level]);
+  let data = new Float32Array(STRIDE*CAPACITY[level]);
+  let bytes = data.byteLength;
   const stream = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER,stream);
   gl.bufferData(gl.ARRAY_BUFFER,data.byteLength,gl.STREAM_DRAW);
@@ -200,10 +226,22 @@ function batch(gl, level) {
   return {
     data,
     count:0,
+    grow() {
+      const length = Math.min(data.length*2, STRIDE*MAX_CAPACITY[level]);
+      if (length <= data.length) return false;
+      const expanded = new Float32Array(length);
+      expanded.set(data);
+      data = this.data = expanded;
+      return true;
+    },
     draw() {
       if (this.count<=0) return 0;
       gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER,stream);
+      if (bytes !== data.byteLength) {
+        bytes = data.byteLength;
+        gl.bufferData(gl.ARRAY_BUFFER,bytes,gl.STREAM_DRAW);
+      }
       gl.bufferSubData(gl.ARRAY_BUFFER,0,data,0,this.count*STRIDE);
       gl.drawElementsInstanced(gl.TRIANGLES,profile.indices.length,gl.UNSIGNED_SHORT,0,this.count);
       gl.bindVertexArray(null);
@@ -242,7 +280,7 @@ export function createRigBatch(gl) {
       let target = current;
       // The exposed limb of the moon needs a round contour in close-ups.
       // Allocate this small, high-sided profile only in a sector finale.
-      if (material===8) {
+      if (material===-1) {
         if (!disks) {
           disks = batch(gl,3);
           batches.push(disks);
@@ -250,9 +288,9 @@ export function createRigBatch(gl) {
         material = 0;
         target = disks;
       }
-      const data = target.data;
       const i = target.count * STRIDE;
-      if (i >= data.length) { dropped++; return; }
+      if (i >= target.data.length && !target.grow()) { dropped++; return; }
+      const data = target.data;
       if ((x-tx)**2 + (y-ty)**2 + (z-tz)**2 < .0001) return;
       data[i] = ox+(x*cos+z*sin)*size;
       data[i+1] = oy+y*size;
@@ -344,5 +382,11 @@ export function createRigBatch(gl) {
     gl.deleteTexture(surface);
     for(const item of batches) item.dispose();
   }
-  return {begin,add,flush,dispose,stats:()=>({actors,dropped,parts:batches.map(b=>b.count)})};
+  return {
+    begin, add, flush, dispose,
+    stats: () => ({
+      actors, dropped, parts:batches.map(item=>item.count),
+      streamBytes:batches.reduce((n,item)=>n+item.data.byteLength,0),
+    }),
+  };
 }

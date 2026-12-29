@@ -34,5 +34,5 @@ export function arc(b, x,y,z, radius, start, sweep, width, tint, glow=0, tilt=.2
 }
 
 export function disk(b,x,y,z,r,depth,tint,glow=0,tilt=.28,metal=.32) {
-  b.segment(x,y-depth*tilt,z-depth,r,x,y+depth*tilt,z+depth,r,tint,1,0,metal,glow,8);
+  b.segment(x,y-depth*tilt,z-depth,r,x,y+depth*tilt,z+depth,r,tint,1,0,metal,glow,-1);
 }
