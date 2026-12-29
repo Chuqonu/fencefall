@@ -3,6 +3,7 @@
 // state, reads a wall clock or consumes combat randomness.
 import { ARENA, STEP, clamp } from '../shared.js';
 import { ENEMIES } from '../data/enemies.js';
+import { CHIEFS } from './chief-kinds.js';
 import { rescuePose, sampleMission } from './recovery.js';
 import { dawnPose } from './dawn-signals.js';
 import { sampleImpactLayers } from './impact-layer.js';
@@ -92,15 +93,6 @@ function attackWeight(enemy, behind) {
   return smooth((.15 - remaining) / .15) * 1.40 - smooth((.34 - remaining) / .19) * .40;
 }
 
-// Chapter titles belong to the stage, not to every instance of a given
-// species. Only a campaign finale receives these silhouette changes.
-const CHIEFS = Object.freeze({
-  convoy: 'boss_warden', tide: 'boss_abyssal', relay: 'boss_elem_breaker',
-  siege: 'boss_harvester', molten: 'boss_flame_overlord', eclipse: 'boss_chaos_maker',
-  rescue:'boss_glutton', refraction:'boss_wasp_queen',
-  tether:'boss_storm_vanguard', beacon:'boss_wasp_queen', rail:'boss_corpse_ball', citadel:'boss_chaos_maker',
-});
-
 const PRISM_COLORS = Object.freeze({
   physical:0xd7dfff, fire:0xff693e, wind:0x68f6a8,
   ice:0x58dbff, electric:0xffda37, energy:0xdf65ff,
@@ -122,6 +114,8 @@ export function labelHeight(actor, height, gl=false) {
   return height;
 }
 
+// Chapter titles belong to the stage, not to every instance of a given
+// species. Only a campaign finale receives these silhouette changes.
 function finaleAppearance(state, enemy, interpolation, approaching, dawn) {
   if (!state || state.endless || !enemy.isBoss || !enemy.frontier
     || state.stageNumber <= 200 || state.stageNumber % 10 !== 0
