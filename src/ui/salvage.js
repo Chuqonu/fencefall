@@ -98,8 +98,8 @@ export function reviewSpares(ctx,trigger,notify) {
     subtitle:zh?'确认后无法撤销':'This cannot be undone',
   });
   const intro=h(doc,'p',{className:'ff-fit-hint',text:zh
-    ?'已保留上锁、装备中、各战术的优选和可撤销换装的原件。点选下方部件可额外保留。'
-    :'Equipped, locked and recommended parts for all tactics are protected, along with parts for undo. Tap a spare to keep it.'});
+    ?'已保留上锁件、穿戴件、套装、刻印、各战术优选和换装前的原件。点选下方部件可额外保留。'
+    :'Equipped, locked, set, engraved and recommended parts are protected, along with parts for undo. Tap a spare to keep it.'});
   const selection=h(doc,'div',{className:'ff-salvage-slots'});
   const listing=h(doc,'div',{className:'ff-salvage-list'});
   const totals=h(doc,'div',{className:'ff-salvage-totals'});

@@ -284,6 +284,7 @@ export const ACTIONS = Object.freeze([
   'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
   'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash', 'resolveGemWash', 'openSupplyCrate',
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
+  'applyImprint', 'restoreImprint',
   'saveDoctrineLoadout', 'deleteDoctrineLoadout', 'applyDoctrineLoadout', 'restoreDoctrineLoadout',
   'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining', 'applyRefit', 'setBlueprint', 'focusDraft', 'chainMode',
   'collectClaims', 'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
@@ -334,7 +335,13 @@ function profileHash(p) {
   let gSig = gBag.length;
   for (let i = 0; i < gBag.length; i += 1) {
     const it = gBag[i];
-    if (it) gSig = (gSig * 31 + it.tier * 7 + (it.rarity?.charCodeAt(0) || 0) + (it.locked ? 3 : 0)) | 0;
+    if (!it) continue;
+    gSig = (gSig * 31 + (it.tier || 0) * 7 + (it.rarity?.charCodeAt(0) || 0) + (it.locked ? 3 : 0)) | 0;
+    const setId=it.imprint?.setId || it.setId;
+    if (setId) {
+      for (let j=0;j<setId.length;j++) gSig=(gSig*31+setId.charCodeAt(j))|0;
+      gSig=(gSig*31+(it.imprint?.index??-1))|0;
+    }
   }
   let mSig = mBag.length;
   for (let i = 0; i < mBag.length; i += 1) {
@@ -382,6 +389,7 @@ function profileHash(p) {
     p.blueprints?.targets?.[p.doctrines?.active || 'standard'] || '',
     Object.keys(p.blueprints?.mastered || {}).length,
     p.campaign?.frontierTrials?.length ?? 0,
+    Object.entries(p.campaign?.frontierFeats || {}).map(([id,v])=>id+'-'+v).join('/'),
     ...Object.values(p.doctrines?.routes || {}).map(r => [r.page, r.picks?.join(''), r.stages?.length, ...GEAR_SLOTS.map(k=>r.gear?.[k]||'')].join('/')),
     p.campaign?.highestCleared ?? 0,
     p.campaign?.selectedStage ?? 1,
@@ -1197,6 +1205,8 @@ export async function createController(options = {}) {
 
     // --- Wave-1 Meta Progression Actions ---
     if (action === 'setBlueprint') return runMeta(setBlueprint, payload);
+    if (action === 'applyImprint') return runMeta(progression.applyImprint,payload);
+    if (action === 'restoreImprint') return runMeta(progression.restoreImprint,payload);
     if (action === 'applyRefit') return runMeta(applyRefit,payload);
     if (action === 'applyTraining') return runMeta(progression.applyTraining, payload);
     if (action === 'saveDoctrineLoadout') return runMeta(progression.saveDoctrineLoadout, payload);
@@ -1804,7 +1814,7 @@ export async function createController(options = {}) {
     'collectClaims', 'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
   ]);
   const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash']);
-  const EQUIP_SFX_ACTIONS = new Set(['saveDoctrineLoadout','applyDoctrineLoadout','restoreDoctrineLoadout','configureDoctrine', 'setBlueprint', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
+  const EQUIP_SFX_ACTIONS = new Set(['applyImprint','restoreImprint','saveDoctrineLoadout','applyDoctrineLoadout','restoreDoctrineLoadout','configureDoctrine', 'setBlueprint', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
   const RARITY_RANK = ['common', 'fine', 'rare', 'epic', 'legendary', 'mythic', 'supreme'];
 
   function bestLootRarity(outcome) {

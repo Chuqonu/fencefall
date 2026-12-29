@@ -106,9 +106,11 @@ import {
 import * as icons from './icons.js';
 import { h, btn, openPanel, confirmRunReplacement } from './controls.js';
 import { backupCard, localWarning } from './backups.js';
-import { openLoadout, undoGearNotice } from './loadouts.js';
+import { openLoadout, undoGearNotice, equipWithSetReview } from './loadouts.js';
 import { battleReview } from './debrief.js';
 import { reviewSingle, reviewSpares } from './salvage.js';
+import { imprintButton } from './engraving.js';
+import { setMark } from './gear-sets.js';
 import { presetButton } from './presets.js';
 import { collectButton, nextRewards } from './rewards.js';
 import { openRefit } from './refit.js';
@@ -2343,6 +2345,7 @@ function renderArmory(ctx, root) {
         : null,
       h(doc, 'span', {className: `m-doll-lv-corner${sLv > 0 ? ' is-lit' : ''}`, text: `+${sLv}`}),
       h(doc, 'span', {className: 'm-doll-art'}, [catalogIcon(doc, slot, 58)]),
+      setMark(ctx,item,true),
       h(doc, 'span', {className: 'm-doll-name-pill', text: tr(api, lang, slot)}),
       h(doc, 'span', {className: `m-doll-rar-bar is-r-${rarity}`, 'aria-hidden': 'true'}),
     ]);
@@ -2407,7 +2410,7 @@ function renderArmory(ctx, root) {
     navIcon(doc,'bolt',19),h(doc,'span',{text:lang==='zh'?'整备计划':'Upgrade plan'}),
   ]);
   refit.addEventListener('click',()=>reviewRefit(ctx,refit,profile.campaign.selectedStage));
-  stack.append(h(doc,'div',{className:'ff-armory-tools'},[refit,presets]));
+  stack.append(h(doc,'div',{className:'ff-armory-tools'},[refit,presets,imprintButton(ctx)]));
   const undo = undoGearNotice(ctx,(...args)=>setFlash(ctx,...args));
   if (undo) stack.append(undo);
 
@@ -2520,10 +2523,17 @@ function renderArmory(ctx, root) {
     ]),
     h(doc, 'div', {className: 'm-part-spec-line', 'data-testid': `part-specialty-${modalSlot}`}, [
       h(doc, 'span', {className: 'm-part-spec-tag', text: tr(api, lang, 'partSpecialty')}),
-      h(doc, 'strong', {text: `${specLabel} ${curSpecText} → ${nextSpecText}${magNote}`}),
+      h(doc, 'strong', {text: sLv>=cmdLv
+        ? `${specLabel} ${curSpecText} · ${lang==='zh'?'已达上限':'MAX'}${magNote}`
+        : `${specLabel} ${curSpecText} → ${nextSpecText}${magNote}`}),
     ]),
+    setMark(ctx,shownItem),
     shownItem?.subAffixes?.length ? h(doc, 'div', {className: 'm-sub-affixes'},
-      shownItem.subAffixes.map((s) => h(doc, 'span', {className: 'm-sub-pill', text: formatSubAffix(s, lang)}))
+      shownItem.subAffixes.map((s,i) => {
+        const hidden=shownItem.imprint?.index===i;
+        return h(doc,'span',{className:'m-sub-pill'+(hidden?' ff-suspended':''),text:
+          (hidden?(lang==='zh'?'暂停 · ':'Off · '):'')+formatSubAffix(s,lang)});
+      })
     ) : null,
   ]);
 
@@ -2541,15 +2551,16 @@ function renderArmory(ctx, root) {
       className: 'm-mini-btn btn-emerald m-detail-main-btn',
       label: tr(api, lang, 'equip'),
     });
-    eqBtn.addEventListener('click', () => {
+    eqBtn.addEventListener('click', () => equipWithSetReview(ctx,eqBtn,modalItem,remember=>{
       const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: modalItem.id});
       if (res?.ok) {
+        remember();
         local.selectedGearSlot = modalItem.slot;
         local.partModal = {mode: 'slot', slot: modalItem.slot};
         ctx.rerender();
         setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${tr(api, lang, modalItem.slot)}`, undefined, {powerDelta: deltaPower});
       }
-    });
+    }));
     const lockBtn = btn(ctx, {
       testid: `btn-lock-gear-${modalItem.id}`,
       className: `m-mini-btn${modalItem.locked ? ' is-active' : ''}`,
@@ -2559,8 +2570,8 @@ function renderArmory(ctx, root) {
     const salBtn = btn(ctx, {
       testid: `btn-salvage-gear-${modalItem.id}`,
       className: 'm-mini-btn btn-danger',
-      disabled: modalItem.locked || savedFor.length > 0,
-      title: savedFor.length ? tr(api,lang,'savedGear') : undefined,
+      disabled: modalItem.locked || !!modalItem.imprint || savedFor.length > 0,
+      title: modalItem.imprint ? tr(api,lang,'imprintedGear') : savedFor.length ? tr(api,lang,'savedGear') : undefined,
       label: tr(api, lang, 'salvage'),
     });
     salBtn.setAttribute('aria-haspopup','dialog');
@@ -3414,6 +3425,7 @@ function renderArmoryGearBag(ctx, host, gearById) {
           ? h(doc, 'span', {className: 'm-tile-stack is-lv', text: `+${sLv}`})
           : null,
       h(doc, 'span', {className: 'm-tile-art'}, [catalogIcon(doc, item.slot, 58)]),
+      setMark(ctx,item,true),
       h(doc, 'span', {className: 'm-tile-name', text: tr(api, lang, item.slot)}),
       h(doc, 'span', {className: `m-doll-rar-bar is-r-${item.rarity}`, 'aria-hidden': 'true'}),
     ]);

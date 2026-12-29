@@ -1,24 +1,40 @@
 /** Free, reversible equipment proposals. A plan is quoted against the exact
  * inventory and tactic on display. The next run, never a paused run, uses it.
  */
-import { GEAR_SUB_AFFIXES } from '../data/meta-catalog.js';
+import { GEAR_SUB_AFFIXES, GEM_AFFIX_SHORT_NAMES } from '../data/meta-catalog.js';
 import { DOCTRINES } from '../systems/doctrines.js';
-import { previewAutoEquipGear } from '../systems/progression.js';
+import { previewAutoEquipGear, computeMetaStats } from '../systems/progression.js';
 import { t, formatSubAffix } from '../i18n.js';
+import { setMark, partSet, describeResonance, projectSwap, lostTiers } from './gear-sets.js';
 import { catalogIcon, navIcon } from './icons.js';
 import { h, btn, openPanel } from './controls.js';
 
 const undoByProfile = new WeakMap();
 const number = (n) => Number(n).toLocaleString('en-US', {maximumFractionDigits:2});
 const signed = n => (n < 0 ? '−' : n > 0 ? '+' : '') + number(Math.abs(n));
-const stat = (stats, id) => id.startsWith('elem_') ? stats.elemDmg[id.slice(5)] : stats[id];
+const stat = (stats,id) => id.startsWith('elem_') ? stats.elemDmg?.[id.slice(5)] : stats[id];
+const gemStats={
+  gunVolleyBonus:'gun_volley',gunPierceBonus:'gun_pierce',allPierceBonus:'all_pierce',
+  openingExtraDrafts:'opening_draft',critMaxHpPct:'crit_max_hp',hitMaxHpPct:'hit_max_hp',
+  instakillChance:'instakill',teleportChance:'teleport',wallImmunityHits:'wall_immunity',
+  cdr:'skill_cdr',eliteKillHealPct:'elite_kill_heal',killHealFlat:'kill_heal',waveHealPct:'wave_heal',
+  early5WaveDmgPct:'early_5_dmg',highHpDmgPct:'high_hp_dmg',perLearnedSkillDmgPct:'per_skill_dmg',
+  debuffDurationPct:'debuff_duration',debuffDmgPct:'debuff_dmg',ignoreResistChance:'ignore_resist',
+};
+const flatStats=new Set(['gunVolleyBonus','gunPierceBonus','allPierceBonus','openingExtraDrafts','wallImmunityHits','killHealFlat']);
+const reviewStats=[
+  ...GEAR_SUB_AFFIXES,
+  ...Object.entries(gemStats).map(([stat,key])=>({stat,unit:flatStats.has(stat)?'':'%',name:GEM_AFFIX_SHORT_NAMES[key]})),
+  {stat:'wallPctDr',unit:'%',name:{zh:'城墙减伤',en:'Wall DR'}},
+  {stat:'wallCounterMult',unit:'%',name:{zh:'城墙反击',en:'Counter'}},
+];
 
 /** Use final stats (after caps), not a sum of the equipment's tooltip values. */
 export function partStatChanges(quote) {
   if (!quote?.ok) return [];
   const list = [];
   const route = DOCTRINES[quote.routeId];
-  for (const spec of GEAR_SUB_AFFIXES) {
+  for (const spec of reviewStats) {
     const scale = spec.unit === '%' ? 100 : 1;
     const before = Math.round(stat(quote.before,spec.stat)*scale*100)/100;
     const after = Math.round(stat(quote.after,spec.stat)*scale*100)/100;
@@ -37,8 +53,10 @@ export function partInfo(ctx, item, route) {
   return h(doc,'span',{className:'ff-part-info is-r-'+item.rarity},[
     h(doc,'b',{text:t(lang,'rarity.'+item.rarity+'.gearName')}),
     h(doc,'span',{text:fields.join(' · ')}),
-    ...(item.subAffixes||[]).map(sub=>h(doc,'span',{
-      className:route?.gearStats.includes(sub.stat)?'is-fit':'',text:formatSubAffix(sub,lang),
+    setMark(ctx,item),
+    ...(item.subAffixes||[]).map((sub,i)=>h(doc,'span',{
+      className:item.imprint?.index===i?'ff-suspended':route?.gearStats.includes(sub.stat)?'is-fit':'',
+      text:(item.imprint?.index===i?(lang==='zh'?'暂停 · ':'Off · '):'')+formatSubAffix(sub,lang),
     })),
   ]);
 }
@@ -71,6 +89,10 @@ export function comparison(ctx, quote) {
   const zh=lang==='zh';
   const stats = h(doc,'div',{className:'ff-fit-stats'});
   if (!quote?.ok) return stats;
+  if (quote.replacements?.length) {
+    const changes=describeResonance(ctx,projectSwap(ctx.profile,quote.replacements));
+    if (changes) stats.append(changes);
+  }
   const power=quote.powerGain;
   const total = h(doc,'div',{className:'ff-fit-total'},[
     h(doc,'span',{text:zh?'战力':'Power'}),
@@ -90,6 +112,48 @@ export function comparison(ctx, quote) {
     ]));
   }
   return stats;
+}
+
+// Hand-picking an item stays instant unless it would break a live tier.
+export function equipWithSetReview(ctx, trigger, item, apply) {
+  const {doc,lang,profile}=ctx;
+  const {slot,id}=item;
+  const from=profile.gear.equipped[slot]??null;
+  const old=profile.gear.bag.find(part=>part.id===from);
+  const replacements=[{slot,from,to:id}];
+  const equip=()=>apply(()=>rememberFit(profile,replacements));
+  if (!partSet(old) || partSet(old)===partSet(item)) {equip();return;}
+  const effects=projectSwap(profile,replacements);
+  if (!lostTiers(effects.activeBefore,effects.activeAfter).length) {equip();return;}
+  const zh=lang==='zh';
+  const panel=openPanel(ctx,{id:'set-break',trigger,title:zh?'换装会失去共鸣':'Lose a set bonus?',
+    subtitle:t(lang,slot)});
+  const stats=()=>computeMetaStats({...profile,gear:{...profile.gear,equipped:{...profile.gear.equipped,[slot]:id}}});
+  const before=computeMetaStats(profile);
+  const after=stats();
+  const quote={ok:true,before,after,powerGain:after.combatPower-before.combatPower,replacements};
+  panel.body.append(comparison(ctx,quote),h(doc,'p',{className:'ff-fit-hint',text:zh
+    ?'原件与刻印留在背包，可在部件页撤销换装。'
+    :'The original part and imprint stay in your bag. Undo this swap in Parts.'}));
+  const error=h(doc,'p',{className:'ff-plan-error',role:'alert'});
+  const cancel=btn(ctx,{testid:'btn-keep-tier',label:zh?'保留':'Keep set'});
+  const swap=btn(ctx,{testid:'btn-break-tier',label:zh?'仍然换装':'Swap anyway'});
+  cancel.addEventListener('click',panel.close);
+  swap.addEventListener('click',()=>{
+    if (swap.disabled) return;
+    swap.disabled=true;
+    if (ctx.api.getProfile()!==profile || profile.gear.equipped[slot]!==from
+        || !profile.gear.bag.includes(item) || JSON.stringify(effects)!==JSON.stringify(projectSwap(profile,replacements))
+        || JSON.stringify(after)!==JSON.stringify(stats()) || JSON.stringify(before)!==JSON.stringify(computeMetaStats(profile))) {
+      error.textContent=t(lang,'staleGear');
+      return;
+    }
+    panel.close();
+    equip();
+  });
+  panel.foot.append(error,cancel,swap);
+  panel.show();
+  cancel.focus?.({preventScroll:true});
 }
 
 export function openLoadout(ctx, trigger, notify) {
