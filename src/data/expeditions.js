@@ -1115,32 +1115,46 @@ export const STAGES = EXPEDITIONS;
 // ===========================================================================
 // CAMPAIGN PROGRESS HELPERS (Profile v4 + Legacy v3 compatibility)
 // ===========================================================================
+const earnedStars = value => Number.isInteger(value) && value >= 1 && value <= 3 ? value : 0;
+
+/** Count one real result per stage. Old and canonical keys can coexist
+ * after migration. A progress high-water mark is never proof of a star. */
+export function getRecordedStars(profile, stage) {
+  const n = typeof stage === 'string' ? stageNumber(stage) : stage;
+  if (!Number.isInteger(n) || n < 1 || n > TOTAL_STAGES) return 0;
+  const id = STAGE_ORDER[n - 1];
+  if (profile?.campaign && typeof profile.campaign === 'object') {
+    const map = profile.campaign.stars;
+    if (!map || typeof map !== 'object' || Array.isArray(map)) return 0;
+    return Math.max(
+      Object.hasOwn(map, id) ? earnedStars(map[id]) : 0,
+      Object.hasOwn(map, n) ? earnedStars(map[n]) : 0,
+    );
+  }
+  const records = profile?.expeditions;
+  if (!records || typeof records !== 'object' || Array.isArray(records)) return 0;
+  return Math.max(
+    Object.hasOwn(records, id) ? earnedStars(records[id]?.stars) : 0,
+    Object.hasOwn(records, n) ? earnedStars(records[n]?.stars) : 0,
+  );
+}
+
 export function stageClearRecord(profile, idOrNum) {
   const n = stageNumber(idOrNum);
   if (n <= 0) return { clears: 0, stars: 0, bestTime: null };
-  const id = `stage_${n}`;
-
-  // Profile v4 canonical shape (`profile.campaign`)
-  if (profile?.campaign && typeof profile.campaign === 'object') {
-    const starsMap = profile.campaign.stars || {};
-    const firstCleared = profile.campaign.firstCleared || {};
-    const rawStars = Number(starsMap[id] ?? starsMap[n] ?? 0);
-    const stars = Number.isFinite(rawStars) ? clamp(Math.floor(rawStars), 0, 3) : 0;
-    const cleared = Boolean(firstCleared[id] || firstCleared[n] || stars > 0 || n <= (profile.campaign.highestCleared || 0));
-    return {
-      clears: cleared ? Math.max(1, stars > 0 ? 1 : 0) : 0,
-      stars: cleared ? Math.max(1, stars) : 0,
-      bestTime: null,
-    };
+  const id = STAGE_ORDER[n - 1];
+  const stars = getRecordedStars(profile, n);
+  const campaign = profile?.campaign;
+  if (campaign && typeof campaign === 'object') {
+    const first = campaign.firstCleared;
+    const cleared = first?.[id] === true || first?.[n] === true || stars > 0
+      || (Number.isInteger(campaign.highestCleared) && n <= campaign.highestCleared);
+    return { clears: Number(cleared), stars, bestTime: null };
   }
-
-  // Legacy v3 fallback (`profile.expeditions`)
-  const rec = profile?.expeditions?.[id];
-  if (!rec || typeof rec !== 'object') return { clears: 0, stars: 0, bestTime: null };
-  const clears = Number.isFinite(rec.clears) ? Math.max(0, Math.floor(rec.clears)) : 0;
-  const stars = Number.isFinite(rec.stars) ? clamp(Math.floor(rec.stars), 0, 3) : (clears > 0 ? 1 : 0);
-  const bestTime = Number.isFinite(rec.bestTime) ? rec.bestTime : null;
-  return { clears, stars, bestTime };
+  const rec = profile?.expeditions?.[id] ?? profile?.expeditions?.[n];
+  const clears = Number.isFinite(rec?.clears) ? Math.max(0, Math.floor(rec.clears)) : 0;
+  const bestTime = Number.isFinite(rec?.bestTime) ? rec.bestTime : null;
+  return { clears: Math.max(clears, Number(stars > 0)), stars, bestTime };
 }
 
 export function highestClearedStage(profile) {
@@ -1169,26 +1183,17 @@ export function isStageUnlocked(profile, idOrNum) {
 }
 
 export function totalStarsEarned(profile) {
-  if (profile?.campaign?.stars && typeof profile.campaign.stars === 'object') {
-    let sum = 0;
-    for (const val of Object.values(profile.campaign.stars)) {
-      if (Number.isFinite(val)) sum += clamp(Math.floor(val), 0, 3);
-    }
-    return sum;
-  }
   let sum = 0;
-  for (let n = 1; n <= TOTAL_STAGES; n += 1) {
-    sum += stageClearRecord(profile, n).stars;
-  }
+  for (let n = 1; n <= TOTAL_STAGES; n++) sum += getRecordedStars(profile, n);
   return sum;
 }
 
 export function chapterStarsEarned(profile, chapterIdOrIndex) {
-  const ch = CHAPTERS.find((c) => c.id === chapterIdOrIndex || c.index === chapterIdOrIndex) || CHAPTERS[0];
+  const ch = CHAPTERS.find((c) => c.id === chapterIdOrIndex || c.index === chapterIdOrIndex);
   if (!ch) return 0;
   let sum = 0;
   for (let n = ch.stageStart; n <= ch.stageEnd; n += 1) {
-    sum += stageClearRecord(profile, n).stars;
+    sum += getRecordedStars(profile, n);
   }
   return sum;
 }
