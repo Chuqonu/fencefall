@@ -1288,6 +1288,18 @@ function accountCard(ctx, {alwaysOpen = false, asModal = false, isOpen = false, 
 
     btnRow.append(matsBtn, unlockBtn, resetBtn);
     tools.append(btnRow);
+    if (acct.homeSlot) {
+      const original = acct.homeSlot === 'fresh';
+      const label = lang === 'zh' ? (original ? '切回旧存档' : '切回新版存档')
+        : (original ? 'Switch to previous save' : 'Switch to new save');
+      const slot = btn(ctx, {testid:'btn-vip-home-slot', className:'m-vip-tool-btn is-muted', label});
+      slot.addEventListener('click', () => {
+        const prompt = lang === 'zh' ? '切换后将重新打开游戏。两份本机进度都会保留。'
+          : 'The game will reload. Both saves will remain on this device.';
+        if (globalThis.confirm(prompt)) api.switchHomeSlot();
+      });
+      tools.append(slot);
+    }
     body.append(tools);
   }
 

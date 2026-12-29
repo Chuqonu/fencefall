@@ -20,6 +20,7 @@
     "src/data/towers.js",
     "src/engine.js",
     "src/feedback-table.js",
+    "src/home-campaign.js",
     "src/i18n.js",
     "src/local-progress.js",
     "src/motion.js",
@@ -206,8 +207,8 @@
     "css": "dist/static/assets/app.css"
   },
   "bytes": {
-    "standalone": 5440951,
-    "script": 5087259,
+    "standalone": 5445263,
+    "script": 5091571,
     "css": 352889
   }
 }

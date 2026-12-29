@@ -12488,9 +12488,10 @@ const __ff_m27 = __ff_load("src/audio.js");
 const __ff_m28 = __ff_load("src/render/renderer.js");
 const __ff_m29 = __ff_load("src/render/gl/index.js");
 const __ff_m30 = __ff_load("src/account.js");
-const __ff_m31 = __ff_load("src/cloud-sync.js");
-const __ff_m32 = __ff_load("src/motion.js");
-const __ff_m33 = __ff_load("src/feedback-table.js");
+const __ff_m31 = __ff_load("src/home-campaign.js");
+const __ff_m32 = __ff_load("src/cloud-sync.js");
+const __ff_m33 = __ff_load("src/motion.js");
+const __ff_m34 = __ff_load("src/feedback-table.js");
 const ARENA = __ff_m0["ARENA"];
 const DIFFICULTIES = __ff_m0["DIFFICULTIES"];
 const GEAR_SLOTS = __ff_m0["GEAR_SLOTS"];
@@ -12536,11 +12537,13 @@ const audioMod = __ff_m27;
 const rendererMod = __ff_m28;
 const createWebGL2BattleRenderer = __ff_m29["createWebGL2BattleRenderer"];
 const account = __ff_m30;
-const cloudSync = __ff_m31;
-const flyIconToTarget = __ff_m32["flyIconToTarget"];
-const readCssPalette = __ff_m32["readCssPalette"];
-const triggerHaptic = __ff_m32["triggerHaptic"];
-const getFeedback = __ff_m33["getFeedback"];
+const homeCampaign = __ff_m31["homeCampaign"];
+const cloudSync = __ff_m32;
+const flyIconToTarget = __ff_m33["flyIconToTarget"];
+const readCssPalette = __ff_m33["readCssPalette"];
+const triggerHaptic = __ff_m33["triggerHaptic"];
+const getFeedback = __ff_m34["getFeedback"];
+
 
 
 
@@ -13126,6 +13129,7 @@ async function createController(options = {}) {
     : cloudSync.loadCloudConfig(injected);
 
   function isCloudReadyForActive() {
+    if (options.home && !options.home.cloudMatches(activeCode)) return false;
     if (writes.isBlocked()) return false;
     if (cloudCfg.provider === 'cloudflare') {
       return Boolean(cloudCfg.endpoint && cloudCfg.cfToken && cloudCfg.cfCode && activeCode === cloudCfg.cfCode);
@@ -14492,9 +14496,11 @@ async function createController(options = {}) {
     getAccount: () => ({
       code: activeCode,
       vip: isVipActive(),
+      homeSlot: options.home?.slotFor(activeCode),
       recentCodes: recentCodes.slice(),
       cloud: cloudSnapshot(),
     }),
+    switchHomeSlot: () => options.home?.switchSlot(activeCode),
     getCloudSync: cloudSnapshot,
     syncCloud,
     flushCloudPush,
@@ -14628,7 +14634,8 @@ function mountShell(root, api) {
 async function mount() {
   const root = document.getElementById('app');
   if (!root) return;
-  const api = await createController();
+  const home = homeCampaign(globalThis);
+  const api = await createController({storage:home?.storage, home});
 
   // Support 1-tap bookmark/cross-device links:
   //   ?code=CHUQONU
@@ -14640,10 +14647,10 @@ async function mount() {
     try {
       const fullHref = window.location.href;
       const params = new URLSearchParams(window.location.search || '');
-      const syncParam = params.get('sync');
+      const syncParam = !home?.skipPairing && params.get('sync');
       const codeParam = params.get('code');
       const rawHash = window.location.hash || '';
-      const hasCloudHash = rawHash.includes('cfsync=') || rawHash.includes('ghsync=');
+      const hasCloudHash = !home?.skipPairing && (rawHash.includes('cfsync=') || rawHash.includes('ghsync='));
 
       if (syncParam) {
         const res = api.act('loginCode', {input: fullHref});
@@ -24612,6 +24619,82 @@ function getFeedback(eventType, reduced = false) {
     return null;
   }
   return reduced === true ? REDUCED_FEEDBACK_TABLE[eventType] : FEEDBACK_TABLE[eventType];
+}
+
+};
+__ff_factories["src/home-campaign.js"] = function(__ff_exports, __ff_load) {
+"use strict";
+__ff_exports["homeCampaign"] = homeCampaign;
+const __ff_m0 = __ff_load("src/account.js");
+const accountProfileKey = __ff_m0["accountProfileKey"];
+const accountRunKey = __ff_m0["accountRunKey"];
+const loadActiveCode = __ff_m0["loadActiveCode"];
+const normalizeCode = __ff_m0["normalizeCode"];
+
+
+// The VIP code is shared. Never erase a save based on the code or user agent.
+// Isolate only the iPhone Home Screen campaign and keep the previous slot recoverable.
+const code = 'CHUQONU';
+const profileKey = accountProfileKey(code);
+const runKey = accountRunKey(code);
+const prefix = 'fencefall.v14.360.iphone.';
+const choiceKey = prefix + code + '.slot';
+
+function homeCampaign(env) {
+  try {
+    const nav = env.navigator;
+    if (!/iPhone/i.test(nav?.userAgent || '') ||
+        !(nav.standalone === true || env.matchMedia?.('(display-mode: standalone)')?.matches)) return null;
+    const store = env.localStorage;
+    const url = new URL(env.location.href);
+    const linkedCode = normalizeCode(url.searchParams.get('code'));
+    const active = loadActiveCode(store);
+    const selected = store.getItem(choiceKey);
+    const previous = store.getItem(profileKey) != null || store.getItem(runKey) != null;
+    // A first-time install must never mistake its first earned progress for a legacy save.
+    const target = (linkedCode || active) === code;
+    if (!selected && !previous && !target) {
+      store.setItem(choiceKey, 'current');
+      return null;
+    }
+    if (selected === 'current' || (!selected && (linkedCode || active) !== code)) return null;
+    if (!selected) {
+      store.setItem(choiceKey, 'fresh');
+      if (store.getItem(choiceKey) !== 'fresh') return null;
+    }
+    const fresh = selected !== 'original';
+    const map = key => fresh && (key === profileKey || key === runKey ||
+        (target && key.startsWith('fencefall.v1.cloud.'))) ? prefix + key : key;
+    const storage = {
+      getItem: key => store.getItem(map(key)),
+      setItem: (key, value) => store.setItem(map(key), value),
+      removeItem: key => store.removeItem(map(key)),
+    };
+    // Old Home Screen links can carry a pairing token. Don't import it on boot.
+    if (target && fresh) {
+      url.searchParams.delete('sync');
+      if (/cfsync=|ghsync=/.test(url.hash)) url.hash = '';
+      if (url.href !== env.location.href) {
+        try { env.history.replaceState(null, '', url.href); } catch { /* Also guarded in boot. */ }
+      }
+    }
+    return {
+      storage, skipPairing: target && fresh,
+      // Do not reuse an already loaded cloud session across the slot boundary.
+      cloudMatches: current => !fresh || (current === code) === target,
+      slotFor: current => previous && current === code ? (fresh ? 'fresh' : 'original') : null,
+      switchSlot(current) {
+        if (current !== code || !previous) return false;
+        const next = fresh ? 'original' : 'fresh';
+        try {
+          store.setItem(choiceKey, next);
+          if (store.getItem(choiceKey) !== next) return false;
+          env.location.reload();
+          return true;
+        } catch { return false; }
+      },
+    };
+  } catch { return null; }
 }
 
 };
@@ -117832,6 +117915,18 @@ function accountCard(ctx, {alwaysOpen = false, asModal = false, isOpen = false, 
 
     btnRow.append(matsBtn, unlockBtn, resetBtn);
     tools.append(btnRow);
+    if (acct.homeSlot) {
+      const original = acct.homeSlot === 'fresh';
+      const label = lang === 'zh' ? (original ? '切回旧存档' : '切回新版存档')
+        : (original ? 'Switch to previous save' : 'Switch to new save');
+      const slot = btn(ctx, {testid:'btn-vip-home-slot', className:'m-vip-tool-btn is-muted', label});
+      slot.addEventListener('click', () => {
+        const prompt = lang === 'zh' ? '切换后将重新打开游戏。两份本机进度都会保留。'
+          : 'The game will reload. Both saves will remain on this device.';
+        if (globalThis.confirm(prompt)) api.switchHomeSlot();
+      });
+      tools.append(slot);
+    }
     body.append(tools);
   }
 

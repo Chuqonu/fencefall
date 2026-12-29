@@ -35,6 +35,7 @@ import * as audioMod from './audio.js';
 import * as rendererMod from './render/renderer.js';
 import {createWebGL2BattleRenderer} from './render/gl/index.js';
 import * as account from './account.js';
+import {homeCampaign} from './home-campaign.js';
 import * as cloudSync from './cloud-sync.js';
 import {flyIconToTarget, readCssPalette, triggerHaptic} from './motion.js';
 import {getFeedback} from './feedback-table.js';
@@ -587,6 +588,7 @@ export async function createController(options = {}) {
     : cloudSync.loadCloudConfig(injected);
 
   function isCloudReadyForActive() {
+    if (options.home && !options.home.cloudMatches(activeCode)) return false;
     if (writes.isBlocked()) return false;
     if (cloudCfg.provider === 'cloudflare') {
       return Boolean(cloudCfg.endpoint && cloudCfg.cfToken && cloudCfg.cfCode && activeCode === cloudCfg.cfCode);
@@ -1953,9 +1955,11 @@ export async function createController(options = {}) {
     getAccount: () => ({
       code: activeCode,
       vip: isVipActive(),
+      homeSlot: options.home?.slotFor(activeCode),
       recentCodes: recentCodes.slice(),
       cloud: cloudSnapshot(),
     }),
+    switchHomeSlot: () => options.home?.switchSlot(activeCode),
     getCloudSync: cloudSnapshot,
     syncCloud,
     flushCloudPush,
@@ -2089,7 +2093,8 @@ function mountShell(root, api) {
 async function mount() {
   const root = document.getElementById('app');
   if (!root) return;
-  const api = await createController();
+  const home = homeCampaign(globalThis);
+  const api = await createController({storage:home?.storage, home});
 
   // Support 1-tap bookmark/cross-device links:
   //   ?code=CHUQONU
@@ -2101,10 +2106,10 @@ async function mount() {
     try {
       const fullHref = window.location.href;
       const params = new URLSearchParams(window.location.search || '');
-      const syncParam = params.get('sync');
+      const syncParam = !home?.skipPairing && params.get('sync');
       const codeParam = params.get('code');
       const rawHash = window.location.hash || '';
-      const hasCloudHash = rawHash.includes('cfsync=') || rawHash.includes('ghsync=');
+      const hasCloudHash = !home?.skipPairing && (rawHash.includes('cfsync=') || rawHash.includes('ghsync='));
 
       if (syncParam) {
         const res = api.act('loginCode', {input: fullHref});
