@@ -177,8 +177,12 @@ test('PC and Phone auto-sync CHUQONU bidirectionally via a private GitHub Gist w
   await new Promise((r) => setTimeout(r, 15));
   assert.equal(phone.act('upgradeSkill', {skillId: 'thermobaric'}).ok, true);
   assert.equal(phone.act('openSupplyCrate', {tier: 'radiant', count: 10}).ok, true);
-  // Wait for immediate debounced push to settle
-  await new Promise((r) => setTimeout(r, 30));
+  // A zero debounce starts the local mock request synchronously. Check it
+  // actually started, then join the in-flight task instead of timing the CPU.
+  assert.equal(phone.getCloudSync().status,'syncing');
+  const phoneUpdate=await phone.syncCloud('auto');
+  assert.equal(phoneUpdate.ok,true);
+  assert.equal(phoneUpdate.direction,'pushed');
   const phoneGemsNow = phone.getProfile().gems.bag.length;
   const phoneThermoLv = phone.getProfile().skills.thermobaric;
   assert.ok(phoneGemsNow > pcGemsAfterPull);
@@ -198,7 +202,8 @@ test('PC and Phone auto-sync CHUQONU bidirectionally via a private GitHub Gist w
 
   // --- MULTI-ACCOUNT ISOLATION INSIDE SAME GIST ---
   assert.equal(pc.act('loginCode', {code: 'TEST2'}).ok, true);
-  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(pc.getCloudSync().status,'syncing');
+  assert.equal((await pc.syncCloud('auto')).ok,true);
   assert.ok(createdGist.files['fencefall-TEST2.json'], 'TEST2 gets its own file in the same Gist');
   assert.ok(createdGist.files['fencefall-CHUQONU.json'], 'CHUQONU save remains intact');
 });

@@ -182,7 +182,12 @@ test('PC and Phone auto-sync bidirectionally via real Cloudflare Worker + KV wit
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(phone.act('upgradeSkill', {skillId: 'thermobaric'}).ok, true);
   assert.equal(phone.act('openSupplyCrate', {tier: 'radiant', count: 10}).ok, true);
-  await new Promise((r) => setTimeout(r, 30));
+  // A zero debounce starts the local mock request synchronously. Check it
+  // actually started, then join the in-flight task instead of timing the CPU.
+  assert.equal(phone.getCloudSync().status,'syncing');
+  const phoneUpdate=await phone.syncCloud('auto');
+  assert.equal(phoneUpdate.ok,true);
+  assert.equal(phoneUpdate.direction,'pushed');
   const phoneGemsNow = phone.getProfile().gems.bag.length;
   const phoneThermoLv = phone.getProfile().skills.thermobaric;
   assert.ok(phoneGemsNow > pcGems);
