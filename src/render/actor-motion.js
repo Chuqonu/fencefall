@@ -180,7 +180,12 @@ export function sampleEnemy(enemy, alpha, reduced = false, approaching = false, 
   const gait = flying ? 1 : smooth((stop - (y - behind * dy) - .1) / (.55 * length));
   const speed = Math.max(.01, finite(enemy.speed, 1));
   const drift = clamp(finite(enemy.driftVelocity, 0), -speed, speed);
-  const inverse = 1 / Math.hypot(drift, speed);
+  // New formations retain their heading through freezes and knockback.
+  // Older checkpoints derive it from the pre-existing lane drift instead.
+  const currentX = clamp(finite(enemy.facingX, drift / Math.hypot(drift,speed)), -1, 1);
+  const previousX = clamp(finite(enemy.prevFacingX,currentX), -1, 1);
+  const travelX = currentX + (previousX - currentX) * behind;
+  const travelY = Math.sqrt(Math.max(0, 1 - travelX * travelX));
   const progress = approaching ? smooth(stride / Math.max(1, enemy.speed * 1.35)) : 1;
   return {
     ...enemy, approaching,
@@ -188,7 +193,7 @@ export function sampleEnemy(enemy, alpha, reduced = false, approaching = false, 
     pose: {
       seed, stride, cycles, cycle: cycles - Math.floor(cycles), attack: attackWeight(enemy,behind),
       visible: progress, gait, motion: gait * (reduced ? .20 : 1),
-      travelX: drift * inverse, travelY: speed * inverse,
+      travelX, travelY,
       reduced,
       finale: finaleAppearance(state,enemy,behind,approaching),
     },

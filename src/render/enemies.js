@@ -343,6 +343,7 @@ function drawGroundBase(ctx, rx, ry, L, opts = {}) {
     reflectH = ry * 2.8,
     footOffsetL = 0,
     footOffsetR = 0,
+    footCrossL = 0, footCrossR = 0,
     feetSpan = 0,
   } = opts;
 
@@ -441,8 +442,8 @@ function drawGroundBase(ctx, rx, ry, L, opts = {}) {
   if (feetSpan > 0 && lift < 2.2 && (wetDetail >= 1 || L.scale >= 0.72)) {
     ctx.fillStyle = rgba('#010206', 0.68 * fogFade);
     ctx.beginPath();
-    ctx.ellipse(-feetSpan, -0.8 + footOffsetL * 0.36, Math.max(2.0, effRx * 0.25), Math.max(1.0, effRy * 0.32), 0, 0, Math.PI * 2);
-    ctx.ellipse(feetSpan, -0.8 + footOffsetR * 0.36, Math.max(2.0, effRx * 0.25), Math.max(1.0, effRy * 0.32), 0, 0, Math.PI * 2);
+    ctx.ellipse(-feetSpan + footCrossL, -0.8 + footOffsetL * 0.36, Math.max(2.0, effRx * 0.25), Math.max(1.0, effRy * 0.32), 0, 0, Math.PI * 2);
+    ctx.ellipse(feetSpan + footCrossR, -0.8 + footOffsetR * 0.36, Math.max(2.0, effRx * 0.25), Math.max(1.0, effRy * 0.32), 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -840,10 +841,13 @@ function drawHumanoidV2(ctx, cfg, L) {
   const strideSin = Math.sin(stride);
   const strideCos = Math.cos(stride);
   const pose = L.pose;
-  const left = pose && footCycle(pose.cycle, 0, L.stepSpan, 3.05);
-  const right = pose && footCycle(pose.cycle, .5, L.stepSpan, 3.05);
-  const footL = pose ? left.forward * pose.gait : strideSin * 3.8;
-  const footR = pose ? right.forward * pose.gait : -strideSin * 3.8;
+  const left = pose && footCycle(pose.cycle, 0, 1, 3.05);
+  const right = pose && footCycle(pose.cycle, .5, 1, 3.05);
+  const footL = pose ? left.forward * L.stepSpan * pose.gait : strideSin * 3.8;
+  const footR = pose ? right.forward * L.stepSpan * pose.gait : -strideSin * 3.8;
+  const footCrossL = pose ? left.forward * L.stepCross * pose.gait : 0;
+  const footCrossR = pose ? right.forward * L.stepCross * pose.gait : 0;
+  const turn = pose?.travelX || 0;
   const lunge = pose ? pose.attack : attacking ? Math.abs(Math.sin(stride * 2.2)) : 0;
   const slashSwing = pose ? pose.attack * 4.2 : attacking ? Math.sin(stride * 2.2) * 4.2 : 0;
 
@@ -855,6 +859,7 @@ function drawHumanoidV2(ctx, cfg, L) {
       feetSpan: waistW * 0.44,
       footOffsetL: footL,
       footOffsetR: footR,
+      footCrossL, footCrossR,
     });
   }
 
@@ -873,9 +878,10 @@ function drawHumanoidV2(ctx, cfg, L) {
     // Pronounced zombie shambling knee bend!
     const lift = pose ? (side < 0 ? left : right).lift * pose.motion : 0;
     const kneeLift = Math.max(0, -fy * 0.25) + lift * .62;
-    const kneeX = hipX + side * 1.15 + lean * 0.20 + (isBack ? -side * 0.3 : side * 0.4);
+    const across = side < 0 ? footCrossL : footCrossR;
+    const kneeX = hipX + side * 1.15 + across * .54 + lean * 0.20 + (isBack ? -side * 0.3 : side * 0.4);
     const kneeY = -legH * 0.54 + fy * 0.18 - kneeLift;
-    const ankleX = hipX + side * 1.25 + lean * 0.26;
+    const ankleX = hipX + side * 1.25 + lean * 0.26 + across;
     const ankleY = -2.2 + fy * 0.46 - lift;
 
     // Guarantee legible 3D volume contrast even on dark urban tactical pants
@@ -930,7 +936,7 @@ function drawHumanoidV2(ctx, cfg, L) {
 
   // 2. Forward-Leaning Predatory Torso, Hunched Traps, Asymmetrical Claw Arms & Gaunt Skull
   ctx.save();
-  ctx.translate(lean, bob + lunge * 1.8 - (L.recoil || 0) * 2);
+  ctx.translate(lean + turn * 1.25, bob + lunge * 1.8 - (L.recoil || 0) * 2);
 
   const ty = -legH - torsoH + 0.6;
   const topW = shoulderW * 0.50;
@@ -954,7 +960,7 @@ function drawHumanoidV2(ctx, cfg, L) {
     // Predatory inward-reaching clawing elbows & forearms
     const elbowX = shX + side * (attacking ? 2.4 : 2.1) + strideCos * side * 0.4;
     const elbowY = shY + reachY * 0.46;
-    const wristX = shX + side * (attacking ? 0.5 : 1.5);
+    const wristX = shX + side * (attacking ? 0.5 : 1.5) + turn * 2.4;
     const wristY = shY + reachY;
 
     // Armpit ambient occlusion
@@ -1070,13 +1076,13 @@ function drawHumanoidV2(ctx, cfg, L) {
 
   // 4. Gaunt Sculpted Realistic Bio-Horror Skull (small ~1:4.5 head ratio!)
   if (!hideHead) {
-    shadeSkull3D(ctx, 0, hy, headRx, headRy, lean * 0.06, skinHi, skinMid, skinDark, L, rim);
-    drawBioFaceV2(ctx, 0, hy, headRx, headRy, {
+    shadeSkull3D(ctx, turn * 1.4, hy, headRx, headRy, lean * 0.06, skinHi, skinMid, skinDark, L, rim);
+    drawBioFaceV2(ctx, turn * 1.9, hy, headRx, headRy, {
       eyeColor, cyberEye, angry, biting: attacking, veinColor, noMouth,
     }, L);
   }
 
-  if (hatFn) hatFn(0, hy, headRx, headRy);
+  if (hatFn) hatFn(turn * 1.4, hy, headRx, headRy);
   if (propFrontFn) propFrontFn(ty, hy, headRx, headRy);
 
   ctx.restore();
@@ -1134,9 +1140,12 @@ function drawHyena(ctx, t, attacking, _enemy, L) {
     [-4.6, -9.2, -6.2, -4.6, -4.8, -0.8, 1.5, false],
     [4.6, -9.2, 6.2, -4.6, 4.8, -0.8, 4.6, false],
   ];
-  for (const [hx, hy0, kx, ky, fx, fy0, ph, back] of legs) {
-    const paw = L.pose && footCycle(L.pose.cycle, (hx > 0 === back ? 0 : .5) + (back ? 0 : .07), L.stepSpan * .78, 2.6, .39);
-    const sw = paw ? paw.forward * L.pose.gait - (bounce + paw.lift * L.pose.motion) / .45
+  for (const [hx, hy0, knee, ky, toe, fy0, ph, back] of legs) {
+    const paw = L.pose && footCycle(L.pose.cycle, (hx > 0 === back ? 0 : .5) + (back ? 0 : .07), .78, 2.6, .39);
+    const dx = paw ? paw.forward * L.stepCross * L.pose.gait : 0;
+    const fx = toe + dx;
+    const kx = knee + dx * .42;
+    const sw = paw ? paw.forward * L.stepSpan * L.pose.gait - (bounce + paw.lift * L.pose.motion) / .45
       : Math.sin(gallop + ph) * 3.2;
     const lHi = back ? '#523b2e' : '#a87b54';
     const lDk = back ? '#1b110d' : '#2e1b13';
@@ -5803,6 +5812,7 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
 
   if (pose) {
     L.pose = pose;
+    L.stepCross = .5 * strideLength(canonKind) * pose.travelX;
     L.stepSpan = Math.min(23, strideLength(canonKind) * (opts.stepScale || 1) * pose.travelY / .92);
     L.recoil = reduced ? 0 : Math.max(fl, opts.recoil || 0);
   }
@@ -5862,6 +5872,15 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
 
     if (!enemy.burrowed) drawEliteCrownAndAura(ctx, enemy, sz, t, L);
 
+    // Airframes bank into a crossing lane around their own centre. Ground
+    // shadows, target badges and telegraph rings keep the simulation anchor.
+    const bank = air && !reduced && pose ? pose.travelX * -.23 : 0;
+    if (bank) {
+      ctx.save();
+      ctx.translate(0, -sz.height * .5);
+      ctx.rotate(bank);
+      ctx.translate(0, sz.height * .5);
+    }
     if (cachedEntry) {
       ctx.drawImage(
         cachedEntry.canvas,
@@ -5873,6 +5892,7 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
     } else {
       PAINTERS[kind](ctx, t, attacking, enemy, L);
     }
+    if (bank) ctx.restore();
 
     if (!enemy.burrowed && enemy.hitShield > 0) {
       drawHitShieldPips(ctx, enemy, sz, t, L);

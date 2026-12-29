@@ -6,7 +6,7 @@ import { buildRig } from '../rigs.js';
 import { createRigSurfaces } from './rig-surfaces.js';
 import { clamp } from '../../shared.js';
 
-const STRIDE = 20;
+const STRIDE = 22;
 const CAPACITY = [5200, 5376, 3200, 192];
 
 const RIG_VS = `#version 300 es
@@ -17,6 +17,7 @@ layout(location=2) in vec4 aTip;     // xyz, radius at the upper joint
 layout(location=3) in vec4 aShape;   // depth ratio, bevel, metal, luminance
 layout(location=4) in vec4 aTint;    // sRGB albedo and aerial haze
 layout(location=5) in vec4 aCombat;  // impact, frost, burn, arrival alpha
+layout(location=6) in vec2 aForward;  // heading on the road, world X/Z
 uniform mat4 vp;
 
 out vec3 pos;
@@ -30,9 +31,12 @@ void main() {
   vec3 axis = aTip.xyz - aBase.xyz;
   float lengthAxis = max(.001,length(axis));
   vec3 axisY = axis / lengthAxis;
-  vec3 axisX = abs(axisY.z) > .985
+  // Build each local cross-section in the body's frame. Rotating the joint
+  // endpoints alone would leave vertical shields and visors facing camera.
+  vec3 forward = vec3(aForward.x,0.,aForward.y);
+  vec3 axisX = abs(dot(axisY,forward)) > .985
     ? normalize(vec3(axisY.z,0.,-axisY.x))
-    : normalize(vec3(axisY.y,-axisY.x,0.));
+    : normalize(cross(axisY,forward));
   vec3 axisZ = cross(axisX,axisY);
   float t = aProfile.z;
   float cap = aProfile.w;
@@ -187,9 +191,9 @@ function batch(gl, level) {
   const stream = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER,stream);
   gl.bufferData(gl.ARRAY_BUFFER,data.byteLength,gl.STREAM_DRAW);
-  for(let k=1;k<=5;k++) {
+  for(let k=1;k<=6;k++) {
     gl.enableVertexAttribArray(k);
-    gl.vertexAttribPointer(k,4,gl.FLOAT,false,STRIDE*4,(k-1)*16);
+    gl.vertexAttribPointer(k,k===6 ? 2 : 4,gl.FLOAT,false,STRIDE*4,(k-1)*16);
     gl.vertexAttribDivisor(k,1);
   }
   gl.bindVertexArray(null);
@@ -214,6 +218,15 @@ function batch(gl, level) {
   };
 }
 
+// A simulation pixel in X and one along the receding road have different
+// lengths in world space. Rotate around the ground normal after projection.
+export function rigHeading(pose, slope, size) {
+  const x = pose.travelX;
+  const z = pose.travelY * slope;
+  const length = Math.max(.001, Math.hypot(x,z));
+  return { sin:x/length, cos:z/length, forwardScale:length/size };
+}
+
 export function createRigBatch(gl) {
   const program = createShaderProgram(gl, RIG_VS, RIG_FS, 'actors:articulation');
   if (!program) return null;
@@ -223,6 +236,7 @@ export function createRigBatch(gl) {
   let current = batches[0];
   let ox=0, oy=0, oz=0, size=1, flash=0, ice=0, heat=0, haze=0, alpha=1;
   let dropped=0, actors=0;
+  let sin=0, cos=1, contact=null;
   const sink = {
     segment(x,y,z,r,tx,ty,tz,tr,rgb,depth=1,shape=0,metal=.05,glow=0,material=metal>.42?1:0) {
       let target = current;
@@ -240,13 +254,13 @@ export function createRigBatch(gl) {
       const i = target.count * STRIDE;
       if (i >= data.length) { dropped++; return; }
       if ((x-tx)**2 + (y-ty)**2 + (z-tz)**2 < .0001) return;
-      data[i] = ox+x*size;
+      data[i] = ox+(x*cos+z*sin)*size;
       data[i+1] = oy+y*size;
-      data[i+2] = oz+z*size;
+      data[i+2] = oz+(z*cos-x*sin)*size;
       data[i+3] = Math.max(.04,r)*size;
-      data[i+4] = ox+tx*size;
+      data[i+4] = ox+(tx*cos+tz*sin)*size;
       data[i+5] = oy+ty*size;
-      data[i+6] = oz+tz*size;
+      data[i+6] = oz+(tz*cos-tx*sin)*size;
       data[i+7] = Math.max(.04,tr)*size;
       data[i+8] = Math.max(.06,depth);
       data[i+9] = shape+2*material;
@@ -260,13 +274,17 @@ export function createRigBatch(gl) {
       data[i+17] = ice;
       data[i+18] = heat;
       data[i+19] = alpha;
+      data[i+20] = sin;
+      data[i+21] = cos;
       target.count++;
     },
-    foot:null,
+    foot(x,z,w,lift) {
+      contact?.(x*cos+z*sin,z*cos-x*sin,w,lift);
+    },
   };
   function begin(foot) {
     for (const item of batches) item.count=0;
-    sink.foot=foot;
+    contact=foot;
     dropped=0;
     actors=0;
   }
@@ -277,8 +295,10 @@ export function createRigBatch(gl) {
     if (detail===1 && batches[1].count+58>CAPACITY[1]) detail=0;
     current=batches[detail];
     ox=pos[0];oy=pos[1]+.38;oz=pos[2];size=scale;
-    sink.stepX = 1 / size;
-    sink.stepZ = roadSlope / size;
+    const heading = rigHeading(e.pose, roadSlope, size);
+    sin=heading.sin;
+    cos=heading.cos;
+    sink.forwardScale=heading.forwardScale;
     flash=hit;ice=cryo;heat=burn || -poison;
     haze=fog;alpha=e.pose.visible;
     if (alpha < .01) return;

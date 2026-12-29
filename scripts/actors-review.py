@@ -16,7 +16,7 @@ body {margin:0;overflow:hidden;background:#0d1014}
 canvas {position:absolute;inset:0;width:100%;height:100%}
 </style><body><canvas id="game"></canvas><canvas id="overlay"></canvas></body>'''
 
-SETUP = r"""async ({backend, seed, stage, size, portrait, sampled}) => {
+SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
   const [{createRun}, {spawnEnemy}, {ENEMIES}, {createRenderer}, {createWebGL2BattleRenderer}, {getGatlingBattleSprites}] =
     await Promise.all(['state', 'systems/movement', 'data/enemies', 'render/renderer', 'render/gl/index', 'render/gatling-assets']
       .map(file => import('/src/' + file + '.js')));
@@ -37,7 +37,7 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled}) => {
     s.runId+='-'+name; s.time = 12; s.tick = 720; s.wave.current=17;
     function add(kind, x, y, i=0, extra={}) {
       const e=spawnEnemy(s,kind,{x,y, hp:6000, exactStats:true, isElite:extra.isElite});
-      Object.assign(e,{prevX:x, prevY:y, strideDistance: 37+i*4, prevStrideDistance: 37+i*4},extra);
+      Object.assign(e,{prevX:x, prevY:y, strideDistance: 37+i*4, prevStrideDistance: 37+i*4,facingX:facing,prevFacingX:facing},extra);
       e.originY = y; e.originStride=37+i*4;
       e.originX = x;
       if (i%4===0&&name==='crowd') {e.hp*=.7; e.statuses.burn={type:'burn',remaining:1.25};}
@@ -129,6 +129,10 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled}) => {
        for(const e of [r,q]){
          e.hitFlashTimer = .044; e.flashTimer = .065; e.hitRecoil = .75; e.hp*=.56;
        }
+    } else if(name==='crossing'){
+       for(const [i,id] of ['walker','hyena','armored','shield','crow','heavy','wasp','lizard'].entries()) {
+         add(id,48+88*(i%4),425-83*Math.floor(i/4),i,{speed:31,travelSign:i%2?-1:1});
+       }
     } else if(name==='step'){
        for(const [i,id] of ['walker','heavy','hyena','lizard','crow'].entries()) add(id,50+65*i,440,i);
     } else if(name==='entry'){
@@ -145,9 +149,12 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled}) => {
     return s.enemies.length;
   };
   window.updateAt = sec => {
+    const ticks=Math.floor(sec*60+1e-7);
+    const extra=Math.max(0,sec-ticks/60);
+    sec=ticks/60;
     const prev = Math.max(0,sec - 1/60);
     const a = s.systems.waves?.approach;
-    s.time = 12+sec; s.tick = 720+Math.floor(sec*60); s.accumulator = sec % (1/60);
+    s.time = 12+sec; s.tick = 720+ticks; s.accumulator = extra;
     if(a && sec>=2){
        const e=spawnEnemy(s,a.kind,{x:a.x,y:-16,hp:100000,exactStats:true});
        Object.assign(e,{originY:-16-2*a.speed,originX:a.x,speed:a.speed,frontier:a.frontier,stridePhase:a.phase});
@@ -164,6 +171,21 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled}) => {
        e.y = e.originY+e.speed*sec;
        e.strideDistance=d+e.speed*sec;
        e.prevStrideDistance=d+e.speed*prev;
+       if (e.travelSign) {
+         const x = t=>e.originX + e.travelSign*16.2*Math.sin(t*1.5);
+         const face = t=>{
+           const vx=e.travelSign*24.3*Math.cos(t*1.5);
+           return vx/Math.hypot(e.speed,vx);
+         };
+         e.x=x(sec);e.prevX=x(prev);
+         e.facingX=face(sec);e.prevFacingX=face(prev);
+         let travelled=d;
+         for(let j=1;j<=ticks;j++) {
+           e.prevStrideDistance=travelled;
+           travelled+=Math.hypot(x(j/60)-x((j-1)/60),e.speed/60);
+         }
+         e.strideDistance=travelled;
+       }
     }
   };
   window.draw = () => r.render(s,{language:'zh',lang:'zh',cameraMode:'battle',range:false});
@@ -268,13 +290,14 @@ def run(browser,args,backend):
             return route.fulfill(path=path,content_type='application/javascript')
         errors.append('Unexpected resource '+url[:120]);route.abort()
     page.route('**/*',intercept); page.goto(ORIGIN)
-    report=page.evaluate(SETUP,dict(backend=backend,seed=args.seed,stage=args.stage,size=args.crowd,portrait=args.portrait, sampled=(args.root/'src/render/actor-motion.js').exists()))
+    report=page.evaluate(SETUP,dict(backend=backend,seed=args.seed,stage=args.stage,size=args.crowd,portrait=args.portrait,facing=args.facing, sampled=(args.root/'src/render/actor-motion.js').exists()))
     print(backend,report,flush=True)
     report['chromium']=browser.version
     report['scenes']={}
     for name in args.scenes.split(','):
         count=page.evaluate('name=>setScene(name)',name)
-        times=([0,.1,.2,.3,.4,.5,.6,.7,.8] if name=='step' else
+        times=([0,.125,.25,.375,.5,.75,1,1.125,1.25,1.5,1.75] if name=='crossing' else
+               [0,.1,.2,.3,.4,.5,.6,.7,.8] if name=='step' else
                [0,.5,1,1.5,1.98,2,2.25,2.75,3.5,5] if name=='entry' else [None])
         for i,t in enumerate(times):
             suffix='' if t is None else f'-{i:02d}'
@@ -304,6 +327,7 @@ if __name__ == '__main__':
     parser.add_argument('--seed',type=int,default=14017)
     parser.add_argument('--stage',type=int,default=200)
     parser.add_argument('--width',type=int,default=360)
+    parser.add_argument('--facing',type=float,default=0)
     parser.add_argument('--crowd',type=int,default=90)
     parser.add_argument('--frames',type=int,default=0)
     parser.add_argument('--warm',type=int,default=4)

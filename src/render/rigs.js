@@ -32,8 +32,10 @@ function step(e, b, offset, clearance, contact = .5) {
   const {cycle, gait, travelX, travelY, reduced} = e.pose;
   const s = footCycle(cycle, offset, strideLength(e.kind) * contact, clearance, contact);
   return {
-    x: s.forward * travelX * (b.stepX || 1) * gait,
-    z: s.forward * travelY * (b.stepZ || 2.9) * gait,
+    // A turned GL rig already points down the path. Its forward displacement
+    // becomes world X/Z in the same transform as the body and foot shadows.
+    x: b.forwardScale ? 0 : s.forward * travelX * (b.stepX || 1) * gait,
+    z: s.forward * (b.forwardScale || travelY * (b.stepZ || 2.9)) * gait,
     lift: s.lift * gait * (reduced ? .5 : 1),
   };
 }
