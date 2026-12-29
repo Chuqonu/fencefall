@@ -14,12 +14,13 @@
  * - Elite modifiers (`frenzied`, `armored_shell`, `regenerating`, `unstoppable`, `vanguard_aura`, `volatile`)
  * - Knockback, cyclone vortex pull (respecting `knockbackImmune`), and Teleport-to-spawn
  */
-import { ARENA, DIFFICULTIES, clamp, emit, random, uid } from '../shared.js';
+import { ARENA, DIFFICULTIES, WAVES_PER_STAGE, clamp, emit, random, uid } from '../shared.js';
 import { bindFrontierEnemy, tideBoost } from './frontier.js';
 import { ELITE_MODIFIERS, ENEMIES } from '../data/enemies.js';
 import { getStageSpec, waveHpMult } from '../data/expeditions.js';
 import {
   createEmptyStatuses,
+  ensureStatuses,
   getHealMultiplier,
   getSpeedFactor,
   isFrozen,
@@ -33,6 +34,10 @@ const DRIFT_FREQ_SPAN = 0.6;
 const DRIFT_AMP_MIN = 6;
 const DRIFT_AMP_SPAN = 10;
 const DRIFT_AMP_CAP = 20;
+// Keep all displaced, already-visible targets in the gun's y >= 0 volume.
+// V14 knockback used spawnY+12 (-4), which allowed a CC-heal stalemate.
+const RETREAT_LIMIT = 8;
+const ENTRY_CC_LIMIT = 2;
 
 function finite(value, fallback) {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
@@ -215,6 +220,7 @@ export function spawnEnemy(state, kind, overrides = {}) {
     strideDistance: 0,
     prevStrideDistance: 0,
     activeHoverSec: 0,
+    entryHold: 0,
     hp,
     maxHp: hp,
     damage,
@@ -310,7 +316,8 @@ export function applyKnockback(enemy, distPx) {
   if (Array.isArray(def?.statusImmune) && def.statusImmune.includes('knockback')) return false;
 
   const actualDist = enemy.isBoss ? distPx * 0.15 : enemy.isElite ? distPx * 0.55 : distPx;
-  enemy.y = Math.max(ARENA.spawnY + 12, enemy.y - actualDist);
+  // Do not turn knockback on an entering enemy into a forward teleport.
+  enemy.y = Math.max(Math.min(RETREAT_LIMIT, enemy.y), enemy.y - actualDist);
   if (enemy.y < getStopY(enemy) - 1) {
     enemy.attacking = false;
   }
@@ -335,7 +342,7 @@ export function pullEnemyToward(enemy, tx, ty, strength, dt) {
   const mult = enemy.isBoss ? 0.25 : enemy.isElite ? 0.55 : 1.0;
   const step = Math.min(dist, strength * mult * dt);
   enemy.x = clamp(enemy.x + (dx / dist) * step, ARENA.enemyMinX, ARENA.enemyMaxX);
-  enemy.y = clamp(enemy.y + (dy / dist) * step, 8, getStopY(enemy));
+  enemy.y = clamp(enemy.y + (dy / dist) * step, Math.min(RETREAT_LIMIT, enemy.y), getStopY(enemy));
   const amp = Number.isFinite(enemy.driftAmp) ? enemy.driftAmp : 0;
   const phase = Number.isFinite(enemy.driftPhase) ? enemy.driftPhase : 0;
   enemy.driftAnchor = clamp(enemy.x - Math.sin(phase) * amp, ARENA.enemyMinX, ARENA.enemyMaxX);
@@ -376,6 +383,50 @@ export function teleportEnemyToSpawn(state, enemy) {
   return true;
 }
 
+// Hits can land during the offscreen approach, e.g. via chain lightning.
+// Respect up to two seconds of hard control there; bank any repeated lock
+// until the unit is in view. No visual stepping while an active freeze holds.
+const HARD_CONTROLS = ['freeze', 'stun', 'paralyze'];
+
+function prepareEntry(enemy, dt) {
+  if (enemy.y >= 0 || !enemy._spawnedInWave) return;
+  // Recover V14 saves where a previously hit target was pinned above the
+  // firing line. This happens once, before recording interpolation anchors.
+  if (!Number.isFinite(enemy.entryHold)) {
+    enemy.entryHold = 0;
+    if (enemy.everHit) {
+      enemy.y = RETREAT_LIMIT;
+      return;
+    }
+  }
+  if (!isIncapacitated(enemy)) return;
+  enemy.entryHold += dt;
+  if (enemy.entryHold <= ENTRY_CC_LIMIT) return;
+  const statuses = ensureStatuses(enemy);
+  if (!enemy.entryControls || typeof enemy.entryControls !== 'object' || Array.isArray(enemy.entryControls)) {
+    enemy.entryControls = {};
+  }
+  const held = enemy.entryControls;
+  for (const type of HARD_CONTROLS) {
+    if (statuses[type]?.remaining > 0) {
+      if (!(held[type]?.remaining >= statuses[type].remaining)) held[type] = statuses[type];
+      statuses[type] = null;
+    }
+  }
+}
+
+function restoreEntryControl(enemy) {
+  if (!enemy.entryControls || enemy.y < 0) return;
+  const statuses = ensureStatuses(enemy);
+  for (const type of HARD_CONTROLS) {
+    const held = enemy.entryControls[type];
+    if (held && Number.isFinite(held.remaining) && held.remaining > (statuses[type]?.remaining || 0)) {
+      statuses[type] = held;
+    }
+  }
+  delete enemy.entryControls;
+}
+
 /**
  * Advances all living enemies: movement, burrow surfacing, berserker enrage, healing, regens,
  * elite vanguard auras, gust charges, and periodic summons.
@@ -391,6 +442,13 @@ export function updateMovement(state, dt) {
     if (e && !e.dead && e.hp > 0) living.push(e);
   }
 
+  // Once the very last enemy convoy has fought on for 30 seconds with
+  // no reinforcements, taper medical supplies over 12 seconds. This prevents
+  // recursive healer stacks out-healing an otherwise safe defense forever.
+  const finalHold = !state.endless && state.director?.done && !state.director.queue?.length
+    && state.wave?.current === WAVES_PER_STAGE;
+  const supplies = finalHold ? clamp((42 - finite(state.wave.time, 0)) / 12, 0, 1) : 1;
+
   // Collect vanguard aura emitters and bandage healers
   const auraHolders = [];
   const healers = [];
@@ -400,6 +458,8 @@ export function updateMovement(state, dt) {
   }
 
   for (const enemy of living) {
+    prepareEntry(enemy, dt);
+    restoreEntryControl(enemy);
     // Interpolation anchors belong to simulation time. A paused frame never
     // advances the pose and a pull, knockback or teleport earns no stride.
     enemy.prevX = enemy.x;
@@ -482,7 +542,7 @@ export function updateMovement(state, dt) {
     }
 
     // 5. Self-Regeneration: Bandage Medic (3%/s), Troll Boss (2.5%/5s after hit), Regenerating Elite (1.5%/s)
-    const healMult = getHealMultiplier(enemy);
+    const healMult = getHealMultiplier(enemy) * supplies;
     if (enemy.kind === 'bandage' && special?.selfRegenPct > 0 && enemy.hp < enemy.maxHp) {
       enemy.hp = Math.min(enemy.maxHp, enemy.hp + enemy.maxHp * special.selfRegenPct * healMult * dt);
     }
@@ -631,6 +691,7 @@ export function updateMovement(state, dt) {
       }
       if (enemy.burrowed) enemy.burrowed = false;
     }
+    restoreEntryControl(enemy);
     const forward = enemy.y - enemy.prevY;
     if (forward > 0) {
       enemy.strideDistance += Math.hypot(enemy.x - enemy.prevX, forward);
@@ -641,7 +702,7 @@ export function updateMovement(state, dt) {
   if (healers.length > 0) {
     for (const healer of healers) {
       const special = ENEMIES.bandage.special;
-      const healMult = getHealMultiplier(healer);
+      const healMult = getHealMultiplier(healer) * supplies;
       const auraRange = special.auraRange || 96;
       const auraPct = (special.auraHealPct || 0.025) * healMult;
       for (const ally of living) {
