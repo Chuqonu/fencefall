@@ -24,7 +24,7 @@ const record = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 function validEntry(e) {
   if (!optional(e.entryHold, 0, MAX_TIME) || !optional(e.activeHoverSec, 0, MAX_TIME)) return false;
   if (!optional(e.strideDistance, 0, 1e13) || !optional(e.prevStrideDistance, 0, 1e13)) return false;
-  if (!optional(e.stridePhase, 0, 1)) return false;
+  if (!optional(e.stridePhase, 0, 1) || !optional(e.prevFacingX, -1, 1)) return false;
   if (!optional(e.prevX, -64, ARENA.width + 64) || !optional(e.prevY, ARENA.spawnY - 120, ARENA.fenceY + 120)) return false;
   if (e.entryControls === undefined) return true;
   if (!record(e.entryControls)) return false;

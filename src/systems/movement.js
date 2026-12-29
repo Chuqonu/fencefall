@@ -222,6 +222,7 @@ export function spawnEnemy(state, kind, overrides = {}) {
     prevStrideDistance: 0,
     activeHoverSec: 0,
     facingX: 0,
+    prevFacingX: 0,
     entryHold: 0,
     hp,
     maxHp: hp,
@@ -468,6 +469,7 @@ export function updateMovement(state, dt) {
     restoreEntryControl(enemy);
     // Interpolation anchors belong to simulation time. A paused frame never
     // advances the pose and a pull, knockback or teleport earns no stride.
+    enemy.prevFacingX = finite(enemy.facingX, 0);
     enemy.prevX = enemy.x;
     enemy.prevY = enemy.y;
     enemy.prevStrideDistance = Math.max(0, finite(enemy.strideDistance, 0));

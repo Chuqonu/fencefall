@@ -70,6 +70,7 @@ test('a frozen crossing holds facing, route, pose and world position through a v
   const pose = u => [u.x, u.y, u.facingX, u.strideDistance, u.march.through];
   const held = pose(e);
   move(s, 15);
+  assert.equal(e.prevFacingX, e.facingX);
   assert.deepEqual(pose(e), held);
   const saved = validateRun(exportRun(s));
   assert.ok(saved.ok, saved.reason);
@@ -135,6 +136,7 @@ test('imported movement data has bounded progress, shift and facing', () => {
   walker(s, 70);
   for (const change of [
     e => { e.facingX = 1.1; },
+    e => { e.prevFacingX = -1.1; },
     e => { e.march.endY = 1; },
     e => { e.march.through = -3; },
     e => { e.march.shift = -1400; },
