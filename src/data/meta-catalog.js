@@ -401,6 +401,20 @@ export const GEAR_SUB_AFFIX_MAP = freezeDeep(
   Object.fromEntries(GEAR_SUB_AFFIXES.map((entry) => [entry.id, entry]))
 );
 
+// Legacy saves can contain custom base stats and older names for the
+// same affix. Keep generous headroom above authentic item values while
+// leaving enough room for six gear slots, multipliers and combat totals.
+export const GEAR_FLAT_LIMIT = 1e6;
+export function gearAffixSpec(affix) {
+  if (!affix || typeof affix !== 'object' || typeof affix.id !== 'string'
+      || Object.hasOwn(Object.prototype, affix.id) || affix.id === 'prototype') return null;
+  const spec = Object.hasOwn(GEAR_SUB_AFFIX_MAP, affix.id)
+    ? GEAR_SUB_AFFIX_MAP[affix.id] : GEAR_SUB_AFFIXES.find((entry) => entry.stat === affix.stat);
+  if (!spec || spec.stat !== affix.stat || !Number.isFinite(affix.value) || affix.value < 0
+      || affix.value > (spec.unit === '%' ? 1 : GEAR_FLAT_LIMIT)) return null;
+  return spec;
+}
+
 // Slot-bound reinforcement (Lv.0–150, capped at Commander Lv).
 // Carries the full vertical stat curve cleanly now that T1–T20 gear tiers are eliminated.
 export function getSlotReinforceAtk(level) {

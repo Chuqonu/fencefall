@@ -30,7 +30,7 @@ import {
   GEAR_SLOT_INFO,
   GEAR_SLOT_MAX_LEVEL,
   GEAR_SUB_AFFIXES,
-  GEAR_SUB_AFFIX_MAP,
+  gearAffixSpec,
   GEM_AFFIXES,
   GEM_BUCKET_INFO,
   GEM_BUCKET_ORDER,
@@ -452,7 +452,7 @@ function rollGearSubAffixes(rarity, tier, rng, existing = []) {
   const used = new Set();
   for (const prev of existing) {
     if (out.length >= targetCount) break;
-    const spec = GEAR_SUB_AFFIX_MAP[prev.id];
+    const spec = gearAffixSpec(prev);
     if (!spec || used.has(spec.id)) continue;
     used.add(spec.id);
     out.push({
@@ -463,7 +463,7 @@ function rollGearSubAffixes(rarity, tier, rng, existing = []) {
   }
   const candidates = GEAR_SUB_AFFIXES.filter((s) => !used.has(s.id));
   while (out.length < targetCount && candidates.length > 0) {
-    const pickIdx = Math.floor(rng() * candidates.length);
+    const pickIdx = clamp(Math.floor(rng() * candidates.length) || 0, 0, candidates.length - 1);
     const [spec] = candidates.splice(pickIdx, 1);
     used.add(spec.id);
     out.push({
@@ -727,17 +727,19 @@ export function forgeGearSlot(profile, slot, options = {}) {
   if ((profile.currencies.forgingStones || 0) < cost.forgingStones) return fail('insufficientForgingStones');
   if ((profile.currencies.coins || 0) < cost.coins) return fail('insufficientCoins');
 
-  spendCurrency(profile, 'forgingStones', cost.forgingStones);
-  spendCurrency(profile, 'coins', cost.coins);
-
+  const prior = item.subAffixes ?? [];
+  if (!Array.isArray(prior) || prior.some((sub) => !gearAffixSpec(sub))) return fail('invalidProfile');
   const oldRarity = item.rarity;
   const rng = makeRng(profile, options.rng);
+  const nextAffixes = rollGearSubAffixes(nextRarity, 1, rng, prior);
+  spendCurrency(profile, 'forgingStones', cost.forgingStones);
+  spendCurrency(profile, 'coins', cost.coins);
   item.tier = 1;
   item.rarity = nextRarity;
   const stats = getGearBaseStats(item.slot, 1, nextRarity);
   item.baseAtk = stats.baseAtk;
   item.baseHp = stats.baseHp;
-  item.subAffixes = rollGearSubAffixes(nextRarity, 1, rng, Array.isArray(item.subAffixes) ? item.subAffixes : []);
+  item.subAffixes = nextAffixes;
   return {
     ok: true,
     slot,

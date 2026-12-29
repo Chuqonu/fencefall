@@ -33,11 +33,14 @@ import {
   clamp,
   slotGeometry,
 } from './shared.js';
+import { GEAR_SET_IDS } from './data/runes.js';
 import { ENEMIES, ENEMY_KINDS } from './data/enemies.js';
 import {
   BASTION_MAX_LEVEL,
   COMMANDER_MAX_LEVEL,
   GEAR_SLOT_MAX_LEVEL,
+  GEAR_FLAT_LIMIT,
+  gearAffixSpec,
   GEM_AFFIXES,
   GEM_BUCKET_INFO,
   GEM_BUCKET_ORDER,
@@ -437,7 +440,8 @@ function validateGearItem(item, seenIds) {
   const isLegacyTiered = typeof item.tier === 'number' && item.tier > 1;
   const baseAtk = (item.baseAtk === undefined || isLegacyTiered) ? fallback.baseAtk : item.baseAtk;
   const baseHp = (item.baseHp === undefined || isLegacyTiered) ? fallback.baseHp : item.baseHp;
-  if (!isNum(baseAtk, 0, MAX_STAT) || !isNum(baseHp, 0, MAX_HP)) return fail('invalid_bounds');
+  if (!isNum(baseAtk, 0, GEAR_FLAT_LIMIT) || !isNum(baseHp, 0, GEAR_FLAT_LIMIT)) return fail('invalid_bounds');
+  if (item.setId != null && !GEAR_SET_IDS.includes(item.setId)) return fail('invalid_enum');
   const locked = item.locked === undefined ? false : item.locked;
   if (!isBool(locked)) return fail('invalid_profile');
 
@@ -446,7 +450,7 @@ function validateGearItem(item, seenIds) {
     if (!Array.isArray(item.subAffixes) || item.subAffixes.length > 6) return fail('invalid_profile');
     for (const sub of item.subAffixes) {
       if (!isPlain(sub) || !isId(sub.id, 64) || !isId(sub.stat, 64)) return fail('invalid_profile');
-      if (!isNum(sub.value, 0, MAX_STAT)) return fail('invalid_bounds');
+      if (!gearAffixSpec(sub)) return fail('invalid_bounds');
       subAffixes.push({ id: sub.id, stat: sub.stat, value: sub.value });
     }
   }
@@ -459,6 +463,7 @@ function validateGearItem(item, seenIds) {
     baseAtk,
     baseHp,
     subAffixes,
+    ...(item.setId === undefined ? {} : { setId: item.setId }),
     locked,
   });
 }
