@@ -23,7 +23,7 @@
 
 import { clamp } from '../../shared.js';
 import { CAMERA_3D, getBiomeLighting } from '../camera3d.js';
-import { createShaderProgram, createBuffer, createFullscreenVao } from './context.js';
+import { createShaderBatch, createBuffer, createFullscreenVao } from './context.js';
 import { deriveBattleCameraParams } from './math3d.js';
 import { MAX_DYNAMIC_LIGHTS } from './vfx3d.js';
 
@@ -1746,11 +1746,13 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
   if (!gl) return null;
 
   const fsVao = createFullscreenVao(gl);
-  const skyProg = createShaderProgram(gl, SKY_VS, SKY_FS, 'world:sky');
-  const roadProg = createShaderProgram(gl, ROAD_VS, ROAD_FS, 'world:road-pbr');
-  const cityProg = createShaderProgram(gl, CITY_VS, CITY_FS, 'world:city-3d');
-  const rampartProg = createShaderProgram(gl, RAMPART_VS, RAMPART_FS, 'world:rampart-pbr');
-  const volProg = createShaderProgram(gl, VOLUMETRIC_WORLD_VS, VOLUMETRIC_WORLD_FS, 'world:volumetric');
+  const [skyProg, roadProg, cityProg, rampartProg, volProg] = createShaderBatch(gl, [
+    [SKY_VS, SKY_FS, 'world:sky'],
+    [ROAD_VS, ROAD_FS, 'world:road-pbr'],
+    [CITY_VS, CITY_FS, 'world:city-3d'],
+    [RAMPART_VS, RAMPART_FS, 'world:rampart-pbr'],
+    [VOLUMETRIC_WORLD_VS, VOLUMETRIC_WORLD_FS, 'world:volumetric'],
+  ]);
 
   if (!fsVao || !skyProg || !roadProg || !cityProg || !rampartProg || !volProg) {
     fsVao?.dispose();

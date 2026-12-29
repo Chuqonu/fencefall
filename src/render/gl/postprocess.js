@@ -29,7 +29,7 @@
 
 import { clamp } from '../../shared.js';
 import {
-  createShaderProgram,
+  createShaderBatch,
   createFullscreenVao,
   createRenderTarget,
   invalidateDefaultFramebuffer,
@@ -536,10 +536,12 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
   const fsVao = createFullscreenVao(gl);
   if (!fsVao) return null;
 
-  const prefilterProg = createShaderProgram(gl, FULLSCREEN_VS, BLOOM_PREFILTER_FS, 'post:prefilter');
-  const downProg = createShaderProgram(gl, FULLSCREEN_VS, BLOOM_DOWN_FS, 'post:kawase-down');
-  const upProg = createShaderProgram(gl, FULLSCREEN_VS, BLOOM_UP_FS, 'post:kawase-up');
-  const compositeProg = createShaderProgram(gl, FULLSCREEN_VS, COMPOSITE_FS, 'post:composite');
+  const [prefilterProg, downProg, upProg, compositeProg] = createShaderBatch(gl, [
+    [FULLSCREEN_VS, BLOOM_PREFILTER_FS, 'post:prefilter'],
+    [FULLSCREEN_VS, BLOOM_DOWN_FS, 'post:kawase-down'],
+    [FULLSCREEN_VS, BLOOM_UP_FS, 'post:kawase-up'],
+    [FULLSCREEN_VS, COMPOSITE_FS, 'post:composite'],
+  ]);
 
   if (!prefilterProg || !downProg || !upProg || !compositeProg) {
     prefilterProg?.dispose();
@@ -568,10 +570,11 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
 
   const actualHalfFloat = sceneTarget.isHalfFloat;
   const bloomTargets = [];
+  const bloomShift = caps?.isSoftwareRenderer ? 2 : 1;
 
   for (let i = 0; i < BLOOM_LEVELS; i += 1) {
-    const bw = Math.max(2, curW >> (i + 1));
-    const bh = Math.max(2, curH >> (i + 1));
+    const bw = Math.max(2, curW >> (i + bloomShift));
+    const bh = Math.max(2, curH >> (i + bloomShift));
     const rt = createRenderTarget(gl, bw, bh, {
       hdr: actualHalfFloat,
       depth: false,
@@ -648,7 +651,7 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
     const upWeight = Number.isFinite(opts.bloomUpWeight) ? opts.bloomUpWeight : 0.72;
     const clampMax = actualHalfFloat ? 6.0 : 3.0;
     // Slightly widen prefilter footprint on 1-pass lite mode so bloom remains smooth without deeper mips
-    const prefilterSpread = passes === 1 ? 1.45 : 1.0;
+    const prefilterSpread = bloomShift === 2 ? 1.8 : passes === 1 ? 1.45 : 1.0;
 
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);
@@ -843,8 +846,8 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
     curH = nh;
     sceneTarget.resize(curW, curH);
     for (let i = 0; i < BLOOM_LEVELS; i += 1) {
-      const bw = Math.max(2, curW >> (i + 1));
-      const bh = Math.max(2, curH >> (i + 1));
+      const bw = Math.max(2, curW >> (i + bloomShift));
+      const bh = Math.max(2, curH >> (i + bloomShift));
       bloomTargets[i].resize(bw, bh);
     }
     api.width = curW;

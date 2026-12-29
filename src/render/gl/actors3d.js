@@ -29,7 +29,7 @@ import {
   getEnemyStatusValue,
 } from '../enemies.js';
 import { HERO_ANCHOR_Y_OFFSET, heroMuzzleOffset } from '../defenders.js';
-import { createShaderProgram, createBuffer } from './context.js';
+import { createShaderBatch, createBuffer } from './context.js';
 import { deriveBattleCameraParams, worldTo3DInto, screenToWorld3D } from './math3d.js';
 import { MAX_DYNAMIC_LIGHTS, computeProjectile3DInto } from './vfx3d.js';
 
@@ -442,8 +442,10 @@ void main() {
 export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
   if (!gl) return null;
 
-  const shadowProg = createShaderProgram(gl, SHADOW_VS, SHADOW_FS, 'actors:shadows');
-  const actorProg = createShaderProgram(gl, ACTOR_VS, ACTOR_FS, 'actors:pbr-instanced');
+  const [shadowProg, actorProg] = createShaderBatch(gl, [
+    [SHADOW_VS, SHADOW_FS, 'actors:shadows'],
+    [ACTOR_VS, ACTOR_FS, 'actors:pbr-instanced'],
+  ]);
   if (!shadowProg || !actorProg) {
     shadowProg?.dispose();
     actorProg?.dispose();

@@ -2484,7 +2484,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     draws += Number.isFinite(postDraws) ? postDraws : 8;
 
     // 5. Crisp Retina 2D Tactical HUD Overlay
-    renderHudOverlay(
+    if (!menu) renderHudOverlay(
       state, ui, now, visualTime, camX, camY, cameraZoom,
       reduced, lang, fenceFlash, aegisFlash, comboPop,
       wallHpRatio, manualAimLocked
@@ -2557,6 +2557,10 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       bloomPasses: statQuality?.bloomPasses || 3,
       particleScale: statQuality?.particleScale || 1.0,
       texSize: statQuality?.texSize || 1024,
+      width: view.width,
+      height: view.height,
+      cssWidth: Math.round(view.cssW),
+      cssHeight: Math.round(view.cssH),
       dpr: Number(statDpr.toFixed(2)),
       hudDpr: overlayCanvas ? Number((overlayCanvas.width / view.cssW).toFixed(2)) : 0,
       hdr: Boolean(postprocess?.isHalfFloat),

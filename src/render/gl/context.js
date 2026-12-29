@@ -284,72 +284,85 @@ function formatShaderSourceWithLines(source) {
   return lines.map((line, idx) => `${String(idx + 1).padStart(3, ' ')} | ${line}`).join('\n');
 }
 
-/**
- * Compiles a single GLSL 300 es vertex or fragment shader with line-numbered diagnostics.
- */
-export function compileShader(gl, type, source, label = 'shader') {
+function submitShader(gl, type, source) {
   if (!gl || typeof source !== 'string') return null;
   const shader = gl.createShader(type);
   if (!shader) return null;
   gl.shaderSource(shader, source.trimStart());
   gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(shader) || 'Unknown shader compile error';
-    const stage = type === gl.VERTEX_SHADER ? 'VS' : 'FS';
-    console.error(
-      `[webgl2] ${stage} compile failed (${label}):\n${log}\n---\n${formatShaderSourceWithLines(source.trimStart())}`
-    );
-    gl.deleteShader(shader);
-    return null;
-  }
   return shader;
 }
 
-/**
- * Compiles and links a GLSL 300 es shader program.
- * Returns `WebGLProgram` on success, or `null` cleanly with detailed error logging on failure.
- */
-export function compileProgram(gl, vsSrc, fsSrc, label = 'program') {
-  if (!gl) return null;
-  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc, `${label}:vs`);
-  if (!vs) return null;
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc, `${label}:fs`);
-  if (!fs) {
-    gl.deleteShader(vs);
-    return null;
-  }
+function shaderReady(gl, shader, source, stage, label) {
+  if (!shader) return false;
+  if (gl.getShaderParameter(shader, gl.COMPILE_STATUS)) return true;
+  const log = gl.getShaderInfoLog(shader) || 'Unknown shader compile error';
+  console.error(`[webgl2] ${stage} compile failed (${label}):\n${log}\n---\n${formatShaderSourceWithLines(source.trimStart())}`);
+  return false;
+}
 
-  const program = gl.createProgram();
+export function compileShader(gl, type, source, label = 'shader') {
+  const shader = submitShader(gl, type, source);
+  if (!shader) return null;
+  if (shaderReady(gl, shader, source, type === gl.VERTEX_SHADER ? 'VS' : 'FS', label)) return shader;
+  gl.deleteShader(shader);
+  return null;
+}
+
+function queueProgram(gl, vsSrc, fsSrc, label) {
+  if (!gl) return null;
+  const vs = submitShader(gl, gl.VERTEX_SHADER, vsSrc);
+  if (!vs) return null;
+  const fs = submitShader(gl, gl.FRAGMENT_SHADER, fsSrc);
+  const program = fs && gl.createProgram();
   if (!program) {
     gl.deleteShader(vs);
-    gl.deleteShader(fs);
+    if (fs) gl.deleteShader(fs);
     return null;
   }
-
   gl.attachShader(program, vs);
   gl.attachShader(program, fs);
   gl.linkProgram(program);
+  return { program, vs, fs, vsSrc, fsSrc, label };
+}
 
-  // Shaders can be detached & flagged for deletion immediately after linking.
+function finishProgram(gl, task) {
+  if (!task) return null;
+  const { program, vs, fs, vsSrc, fsSrc, label } = task;
+  const linked = gl.getProgramParameter(program, gl.LINK_STATUS);
+  if (!linked) {
+    // The link includes compilation. Only query individual shaders when a
+    // failure needs the full driver log and a line-numbered source listing.
+    shaderReady(gl, vs, vsSrc, 'VS', label);
+    shaderReady(gl, fs, fsSrc, 'FS', label);
+    const log = gl.getProgramInfoLog(program) || 'Unknown program link error';
+    console.error(`[webgl2] Program link failed (${label}):\n${log}`);
+  }
   gl.detachShader(program, vs);
   gl.detachShader(program, fs);
   gl.deleteShader(vs);
   gl.deleteShader(fs);
-
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    const log = gl.getProgramInfoLog(program) || 'Unknown program link error';
-    console.error(`[webgl2] Program link failed (${label}):\n${log}`);
-    gl.deleteProgram(program);
-    return null;
-  }
-  return program;
+  if (linked) return program;
+  gl.deleteProgram(program);
+  return null;
 }
 
-/**
- * Compiles a program and wraps it with lazy-cached uniform/attribute lookup helpers.
- */
+export function compileProgram(gl, vsSrc, fsSrc, label = 'program') {
+  return finishProgram(gl, queueProgram(gl, vsSrc, fsSrc, label));
+}
+
+// Submit a pipeline's programs together. Immediate shader-status queries
+// serialize the browser and the GPU process on each stage of each program.
+export function createShaderBatch(gl, descriptions) {
+  const tasks = descriptions.map(([vs,fs,label]) => queueProgram(gl,vs,fs,label));
+  return tasks.map(task => wrapProgram(gl, finishProgram(gl,task), task?.label));
+}
+
 export function createShaderProgram(gl, vsSrc, fsSrc, label = 'program') {
-  const program = compileProgram(gl, vsSrc, fsSrc, label);
+  return wrapProgram(gl, compileProgram(gl, vsSrc, fsSrc, label), label);
+}
+
+function wrapProgram(gl, program, label) {
   if (!program) return null;
   const uniformCache = new Map();
   const attribCache = new Map();
@@ -899,9 +912,10 @@ export function recordFrameTime(canvas, frameMs, capsOrGl = null) {
 
   // 1. 4-Tier Dynamic Quality Controller with asymmetric hysteresis (fast rescue, steady promotion)
   if (st.lockedTier == null) {
-    if (st.framesSinceTierAdjust >= 36 && st.emaFrameMs > 20.0 && st.tierIndex > 0) {
+    const rescue = st.isSoftware && st.emaFrameMs > 35 && st.framesSinceTierAdjust >= 7;
+    if ((rescue || st.framesSinceTierAdjust >= 36) && st.emaFrameMs > 20.0 && st.tierIndex > 0) {
       st.tierIndex -= 1;
-      st.scale = 1.0;
+      st.scale = rescue ? .90 : 1.0;
       st.framesSinceTierAdjust = 0;
       st.framesSinceAdjust = 0;
     } else if (st.framesSinceTierAdjust >= 84 && st.tierIndex < st.maxTierIndex) {
@@ -917,8 +931,9 @@ export function recordFrameTime(canvas, frameMs, capsOrGl = null) {
 
   // 2. Fine-grained sub-tier DPR safety cushion at the floor ('lite' still exceeding 22ms)
   if (st.framesSinceAdjust >= 36) {
-    if (st.emaFrameMs > 22.0 && st.tierIndex === 0 && st.scale > 0.72) {
-      st.scale = Math.max(0.72, +(st.scale - 0.10).toFixed(3));
+    const floor = st.isSoftware ? .82 : .72;
+    if (st.emaFrameMs > (st.isSoftware ? 42 : 22) && st.tierIndex === 0 && st.scale > floor) {
+      st.scale = Math.max(floor, +(st.scale - 0.10).toFixed(3));
       st.framesSinceAdjust = 0;
     } else if (st.emaFrameMs < 13.5 && st.scale < 1.0) {
       st.scale = Math.min(1.0, +(st.scale + 0.08).toFixed(3));
@@ -997,12 +1012,22 @@ export function resizeCanvasAdaptive(gl, canvas, cssW, cssH, dprCap = 2.5, opts 
   const st = getAdaptiveState(canvas, caps);
   const scale = adaptiveEnabled ? st.scale : 1.0;
   const minDpr = nativeDpr > 1.25 ? Math.max(1.0, nativeDpr * 0.65) : 0.72;
-  const dpr = clampNum(nativeDpr * scale, minDpr, nativeDpr);
+  let dpr = clampNum(nativeDpr * scale, minDpr, nativeDpr);
 
   const safeCssW = Math.max(1, Number.isFinite(cssW) && cssW > 0 ? cssW : (canvas.clientWidth || 360));
   const safeCssH = Math.max(1, Number.isFinite(cssH) && cssH > 0 ? cssH : (canvas.clientHeight || 640));
 
   const maxDim = Math.min(caps?.maxRenderbufferSize || 4096, caps?.maxTextureSize || 4096);
+
+  // A fixed DPR floor scales quadratically with a large desktop window. On
+  // software GL budget physical scene pixels instead. The tactical overlay
+  // has a separate native-size buffer, and explicit capture sizes opt out.
+  if (quality.isSoftware && adaptiveEnabled) {
+    const area = safeCssW * safeCssH;
+    const maxPixels = st.sampleCount > 90 && st.scale < .90 ? 288 * 512 : 324 * 576;
+    const fit = Math.min(1, Math.sqrt(maxPixels / area));
+    dpr = Math.min(nativeDpr, fit);
+  }
 
   const targetW = clampNum(Math.round(safeCssW * dpr), 1, maxDim);
   const targetH = clampNum(Math.round(safeCssH * dpr), 1, maxDim);

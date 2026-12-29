@@ -29,7 +29,7 @@
 import { ARENA, HERO_POS, clamp } from '../../shared.js';
 import { CAMERA_3D, getBiomeLighting } from '../camera3d.js';
 import { isAirEnemy, enemyAltitude } from '../enemies.js';
-import { createShaderProgram, createBuffer } from './context.js';
+import { createShaderBatch, createBuffer } from './context.js';
 import { deriveBattleCameraParams, worldTo3DInto } from './math3d.js';
 import { isColorblindMode, getElementLinearRgb } from './palette-cvd.js';
 
@@ -861,9 +861,11 @@ void main() {
 export function createVfx3D(gl) {
   if (!gl) return null;
 
-  const particleProg = createShaderProgram(gl, PARTICLE_VS, PARTICLE_FS, 'vfx:particles');
-  const bulletProg = createShaderProgram(gl, BULLET_VS, BULLET_FS, 'vfx:bullets');
-  const quadProg = createShaderProgram(gl, DYNAMIC_QUAD_VS, DYNAMIC_QUAD_FS, 'vfx:quads');
+  const [particleProg, bulletProg, quadProg] = createShaderBatch(gl, [
+    [PARTICLE_VS, PARTICLE_FS, 'vfx:particles'],
+    [BULLET_VS, BULLET_FS, 'vfx:bullets'],
+    [DYNAMIC_QUAD_VS, DYNAMIC_QUAD_FS, 'vfx:quads'],
+  ]);
   if (!particleProg || !bulletProg || !quadProg) {
     particleProg?.dispose();
     bulletProg?.dispose();
