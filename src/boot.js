@@ -279,7 +279,7 @@ export const ACTIONS = Object.freeze([
   'screen', 'selectStage', 'selectSlot', 'move', 'dragDrop', 'chooseDraft', 'rerollDraft',
   'claimEliteRoulette', 'manualAim', 'setTargeting', 'triggerOverdrive', 'dismissHint',
   'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
-  'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'resolveGemWash', 'openSupplyCrate',
+  'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash', 'resolveGemWash', 'openSupplyCrate',
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
   'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining', 'setBlueprint', 'focusDraft', 'chainMode',
   'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
@@ -1192,6 +1192,7 @@ export async function createController(options = {}) {
     if (action === 'toggleGemLock') return runMeta(progression.toggleGemLock, payload.gemId || payload.id);
     if (action === 'synthesizeGems') return runMeta(progression.synthesizeGems, payload);
     if (action === 'autoSynthesizeGems') return runMeta(progression.autoSynthesizeAllGems, payload);
+    if (action === 'applyTargetWash') return runMeta(progression.applyTargetWash, payload);
     if (action === 'washGem') return runMeta(progression.washGem, payload.gemId || payload.id, payload);
     if (action === 'resolveGemWash') return runMeta(progression.resolveGemWash, payload.gemId || payload.id, payload.accept !== false);
     if (action === 'openSupplyCrate') {
@@ -1655,6 +1656,7 @@ export async function createController(options = {}) {
       ? baseUrl
       : (globalThis.location?.href || 'https://chuqonu.github.io/fencefall/');
     const {url, token} = account.buildSyncUrl(href, activeCode, profile);
+    if (!token || !url) return {ok: false, reason: 'too_large'};
     return {ok: true, url, token, code: activeCode};
   }
 
@@ -1752,7 +1754,7 @@ export async function createController(options = {}) {
     'applyTraining', 'reinforceSlot', 'forgeSlot', 'upgradeSkill', 'upgradeBastion', 'claimStarterPack',
     'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
   ]);
-  const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem']);
+  const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash']);
   const EQUIP_SFX_ACTIONS = new Set(['configureDoctrine', 'setBlueprint', 'autoEquipBest', 'autoEquipBestGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
   const RARITY_RANK = ['common', 'fine', 'rare', 'epic', 'legendary', 'mythic', 'supreme'];
 

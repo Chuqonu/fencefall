@@ -104,6 +104,7 @@ import {
 } from '../i18n.js';
 import * as icons from './icons.js';
 import { h, btn, openPanel } from './controls.js';
+import { trainingButton, targetWashButton } from './training.js';
 import { bookButton } from './build-book.js';
 import { PLAN_UNLOCK_STAGE, activePlan } from '../systems/blueprints.js';
 import { trialButton, trialReport, recordsButton } from './frontier-records.js';
@@ -449,6 +450,13 @@ function act(ctx, action, payload, confirmed = false) {
   } catch {
     return {ok: false, reason: 'error'};
   }
+}
+
+function batchButton(ctx,kind,id,mode) {
+  return trainingButton(ctx,kind,id,quote => {
+    ctx.rerender();
+    setFlash(ctx,'ok','trainingDone',{n:quote.count},{powerDelta:quote.powerGain});
+  },mode);
 }
 
 function readCombatPower(profile) {
@@ -2384,7 +2392,9 @@ function renderArmory(ctx, root) {
     ctx.rerender();
   });
 
-  stack.append(h(doc, 'div', {className: 'm-armory-actions is-compact-row'}, [autoEquipBtn, specsBtn]));
+  stack.append(h(doc, 'div', {className: 'm-armory-actions is-compact-row'}, [
+    autoEquipBtn, batchButton(ctx,'squad',undefined,'compact'), specsBtn,
+  ]));
 
   // Sub-Tab Switcher: Strictly 2 Tabs — Parts Bag (部件背包) | Supply Crates (军需补给)
   if (local.armorySubTab !== 'gear' && local.armorySubTab !== 'crates') {
@@ -2606,6 +2616,7 @@ function renderArmory(ctx, root) {
     }
     wbActions.append(reinfBtn, forgeBtn);
     workbench.append(wbActions);
+    if (sLv < cmdLv) workbench.append(batchButton(ctx,'gear',modalSlot));
 
     if (eqItem) {
       const lockRow = h(doc, 'div', {className: 'm-detail-foot-row'});
@@ -3219,7 +3230,7 @@ function renderGemsPage(ctx, root) {
         const wBtn = btn(ctx, {
           testid: `btn-wash-gem-${modalGem.id}`,
           className: 'm-mini-btn',
-          disabled: (cur.washSolvent || 0) < washCost,
+          disabled: modalGem.locked || (cur.washSolvent || 0) < washCost,
         }, [currencyIcon(doc, 'washSolvent', 14), `${tr(api, lang, 'wash')} (${washCost})`]);
         wBtn.addEventListener('click', () => {
           const res = act(ctx, 'washGem', {gemId: modalGem.id, previewOnly: true});
@@ -3231,6 +3242,15 @@ function renderGemsPage(ctx, root) {
       }
     }
     modalCard.append(actions);
+    if (canWash && !pendingWash) {
+      const refit = targetWashButton(ctx, modalGem, result => {
+        if (result?.ok) {
+          ctx.rerender();
+          setFlash(ctx,'ok','targetWashDone',{name:formatGemEffect(result.affixId,result.value,lang)});
+        } else setFlash(ctx,'warn',result?.reason || 'staleWash');
+      });
+      if (refit) modalCard.append(refit);
+    }
     stack.append(modalCard);
   }
 
@@ -3729,7 +3749,8 @@ function renderSkills(ctx, root) {
       ctx.rerender();
     };
 
-    const headTap = h(doc, 'div', {className: 'm-skill-card-tap', title: tr(api, lang, 'tapForDetails')}, [
+    const headTap = h(doc, 'div', {className: 'm-skill-card-tap', title: tr(api, lang, 'tapForDetails'),
+      role: 'button', tabindex: '0', 'aria-expanded': String(isExpanded), 'data-testid':'skill-details-'+sid}, [
       h(doc, 'div', {className: 'm-skill-head-compact'}, [
         h(doc, 'div', {className: 'm-skill-icon-wrap'}, [
           catalogIcon(doc, sid, 36),
@@ -3758,6 +3779,12 @@ function renderSkills(ctx, root) {
       ]),
     ]);
     headTap.addEventListener('click', toggleExpand);
+    headTap.addEventListener('keydown', e => {
+      if (e.repeat || (e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault();
+      toggleExpand();
+      doc.querySelector?.('[data-testid="skill-details-'+sid+'"]')?.focus?.({preventScroll: true});
+    });
 
     const card = h(doc, 'article', {
       className: `m-card m-skill-card is-el-card-${sk.damageType}${!unlocked ? ' is-locked' : ''}${isExpanded ? ' is-expanded' : ''}${canUp ? ' is-ready' : ''}`,
@@ -3828,6 +3855,7 @@ function renderSkills(ctx, root) {
     }
     const toggleMsBtn = btn(ctx, {
       testid: `btn-toggle-ms-${sid}`,
+      'aria-expanded': String(isExpanded),
       className: `m-mini-btn m-ms-toggle-btn${isExpanded ? ' is-active' : ''}`,
       label: isExpanded ? '▴' : '▾',
       'aria-label': isExpanded ? tr(api, lang, 'hideMilestones') : tr(api, lang, 'showMilestones'),
@@ -3836,7 +3864,9 @@ function renderSkills(ctx, root) {
       e?.stopPropagation?.();
       toggleExpand();
     });
-    row.append(upBtn, toggleMsBtn);
+    row.append(upBtn);
+    if (unlocked && !maxed) row.append(batchButton(ctx,'skill',sid,'small'));
+    row.append(toggleMsBtn);
     card.append(row);
     list.append(card);
   }
@@ -3954,6 +3984,7 @@ function renderBastion(ctx, root) {
     });
   }
   hero.append(wrapDoubleFramedCta(doc, upBtn, canUp && !maxed));
+  if (!maxed) hero.append(batchButton(ctx,'wall'));
   stack.append(hero);
 
   // 10 Defense Line Skills — Crisp 2-Column Tactical Matrix

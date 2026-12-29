@@ -456,7 +456,7 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
     inset 0 1px 0 rgba(255, 250, 196, 0.40),
     inset 0 0 16px rgba(250, 204, 21, 0.16),
     0 0 18px rgba(250, 204, 21, 0.34);
-  animation: ff-supreme-shimmer 3.2s ease-in-out infinite;
+
 }
 .badge.is-r-common { color: #e2e8f0; background: rgba(58, 70, 90, 0.76); }
 .badge.is-r-fine { color: #a6ffd4; background: rgba(10, 68, 42, 0.9); }
@@ -513,8 +513,8 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
   50% { transform: scale(1.022); opacity: 1; }
 }
 @keyframes ff-supreme-shimmer {
-  0%, 100% { transform: translateZ(0) scale(1); opacity: 0.94; }
-  50% { transform: translateZ(0) scale(1.015); opacity: 1; }
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
 }
 @keyframes ff-boss-sheen {
   0%, 62%, 100% { transform: translateX(-140%) skewX(-22deg); opacity: 0; }
@@ -5208,7 +5208,10 @@ html.is-ios-standalone .hud.battle-top {
 .m-doll-rar-bar.is-r-epic { background: var(--r-epic); }
 .m-doll-rar-bar.is-r-legendary { background: var(--r-legendary); }
 .m-doll-rar-bar.is-r-mythic { background: var(--r-mythic); }
-.m-doll-rar-bar.is-r-supreme { background: var(--r-supreme); }
+.m-doll-rar-bar.is-r-supreme {
+  background: var(--r-supreme);
+  animation: ff-supreme-shimmer 3.2s ease-in-out infinite;
+}
 
 /* Set Resonance Strip inside Standalone Gear Workbench */
 .m-set-strip {
@@ -7414,3 +7417,89 @@ html.is-ios-standalone .hud.battle-top {
 .ff-prep-row:has(.ff-book-open) .ff-book-open { overflow-wrap: anywhere; }
 .ff-choice-ribbon .ff-choice-tag-txt { font-size: .65rem; }
 .ff-choice-ribbon-meta { flex-shrink: 0; }
+
+/* Review all resource changes before committing an upgrade. */
+.m-armory-actions.is-compact-row {
+  grid-template-columns: repeat(3, minmax(0,1fr));
+}
+.btn.ff-train-btn, .m-armory-actions.is-compact-row .m-mini-btn {
+  min-height: 44px; padding: 6px; font: 700 .8rem/1.25 var(--font-body);
+  text-transform: none; letter-spacing: 0; white-space: normal; gap: 4px;
+}
+.btn.ff-train-btn {
+  background: linear-gradient(125deg, #163641, #11232b);
+  color: #aaf0ff; border: 1px solid #588b96;
+}
+.btn.ff-train-btn.is-wide { width: 100%; }
+.btn.ff-train-btn.is-small { min-width: 48px; }
+.ff-train-amount {
+  display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px;
+}
+.ff-train-amount .btn { padding: 6px; min-height: 44px; font-size: .87rem; }
+.ff-train-amount .btn[aria-pressed="true"] { border-color: #ffba43; color: #ffd995; background: #3f3017; }
+.ff-train-rule, .ff-train-limit { font-size: .8rem; line-height: 1.5; margin: 7px 0; }
+.ff-train-rule { color: #c0d2df; }
+.ff-train-limit { color: #fdc473; }
+.ff-train-headline {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 4px 10px;
+  flex-wrap: wrap; margin: 12px 0 8px;
+}
+.ff-train-headline strong { font-size: 1.07rem; }
+.ff-train-headline > span { color: #7bf1be; font-weight: 700; }
+.ff-expense { display: grid; gap: 6px; padding: 9px; border-block: 1px solid #425565; background: #0b131b; }
+.ff-expense-row {
+  display: grid; grid-template-columns: 1.32fr .94fr 1.1fr; gap: 5px; align-items: center;
+  font-size: .82rem; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.ff-expense-row.is-head { color: #aabfce; font-size: .75rem; }
+.ff-expense-row span:first-child { display: flex; align-items: center; gap: 4px; text-align: left; }
+.ff-expense-row span:last-child:not(:first-child) { min-width: 0; }
+.ff-expense-row strong { color: #ffd786; }
+.ff-expense-row.is-low span:last-child { color: #ff9385; font-weight: 700; }
+.ff-train-slots { display: grid; gap: 3px; margin: 8px 0; }
+.ff-train-slot {
+  display: flex; align-items: center; gap: 7px; background: #19242f;
+  font-size: .81rem; padding: 5px 7px;
+}
+.ff-train-slot > div, .ff-target-choice > span, .ff-convert-gem > div { flex: 1; display: grid; gap: 2px; }
+.ff-train-slot small { font-size: .73rem; color: #bcdae9; }
+.ff-train-slot > span { color: #9deebd; font: 700 .82rem/1.25 var(--font-mono); }
+.ff-train-stats { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin: 10px 0 3px; }
+.ff-train-stats strong { color: #8dedc1; }
+.ff-preview-milestones > div { display: grid; gap: 3px; border-left: 2px solid #ffbb49; padding: 6px 8px; margin: 7px 0; background: #18232e; }
+.ff-preview-milestones span { color: #d5dfe7; font-size: .82rem; }
+.ff-wash-area { display: grid; gap: 4px; }
+.ff-wash-area small { color: #c4d8e3; font-size: .75rem; text-align: center; }
+.ff-convert-gem { display: flex; gap: 8px; align-items: center; background: #17232c; padding: 8px 10px; }
+.ff-convert-gem small { color: #adc1ce; }
+.ff-target-options:not([hidden]) { display: grid; gap: 5px; }
+.btn.ff-target-choice {
+  display: flex; align-items: center; gap: 9px; text-align: left; letter-spacing: 0;
+  padding: 8px 10px; border: 1px solid #507082; background: #132430;
+  text-transform: none; white-space: normal; font: 700 .87rem/1.32 var(--font-body);
+}
+.ff-target-choice small { font-size: .75rem; color: #9ee7cf; }
+.btn.ff-target-choice.is-locked { background: #191e24; border-color: #434854; }
+.ff-target-choice.is-locked small { color: #bbc7d3; }
+.ff-new-affix {
+  display: grid; margin: 7px 0 14px; gap: 4px; font-size: 1rem;
+  color: #8ff0c2; padding: 8px 10px; border-left: 2px solid #81dfc7; background: #102729;
+}
+.ff-wash-confirmation { color: #ffd493; margin-top: 14px; line-height: 1.55; }
+@media (max-width: 390px) {
+  .m-armory-actions.is-compact-row .m-mini-btn, .m-armory-actions .ff-train-btn { font-size: .75rem; padding: 6px 3px; }
+  .m-armory-actions.is-compact-row .btn > svg { width: 13px; height: 13px; }
+}
+
+/* The compact skill columns retain both resource prices on narrow screens. */
+.m-skill-card:not(.is-expanded) .m-skill-actions:has(.ff-train-btn) {
+  display: grid; grid-template-columns: minmax(0,1fr) 44px;
+}
+.m-skill-card:not(.is-expanded) .m-skill-up-btn { grid-column: 1/-1; min-height: 45px; }
+.m-skill-actions .m-ms-toggle-btn { width: 44px; min-height: 44px; }
+.m-skill-actions .m-btn-cost { font-size: .72rem; letter-spacing: 0; }
+.m-skill-card-tap:focus-visible { outline: 2px solid #ffb658; outline-offset: 3px; }
+@media (max-width: 355px) {
+  .m-skill-actions .m-skill-up-btn { padding: 4px 2px; }
+  .m-skill-actions .m-btn-cost { padding: 1px 2px; gap: 3px; }
+}

@@ -305,7 +305,9 @@ export function createRunState(options = {}) {
     effects: [],
     events: [],
     draft: null,
-    profileSnapshot: clone(prof),
+    // Keep the actual profile's reward ledger intact. Runs only need the
+    // settled IDs and the loadout, not a second copy of 128 detailed debriefs.
+    profileSnapshot: clone({...prof, settlementLedger: {}}),
     settlement: null,
     overdrive: {
       charge: 0,
