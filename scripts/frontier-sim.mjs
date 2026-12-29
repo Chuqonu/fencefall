@@ -1,6 +1,7 @@
 // Fixed-step campaign verifier. Synthetic fixtures only, no I/O with player saves.
 // node scripts/frontier-sim.mjs --stages=201-260 --profiles=legacy --seeds=11,42 --require-medal
-// node scripts/frontier-sim.mjs --profiles=legacy,income --routes=match,none,breach,arc,guard
+// node scripts/frontier-sim.mjs --profiles=legacy,income,scaled --routes=match,none,breach,arc,guard
+// node scripts/frontier-sim.mjs --trial --speed=3 --latency=.4 --modes=react,off --save-every=30
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -8,8 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { buildLegacyProfile, chooseBestDraft } from './simulation-fixtures.mjs';
 import { buildJourney } from './doctrines-profile.mjs';
 import {
-  advance, claimEliteRoulette, exportRun, prepare, startRun, takeEvents, triggerOverdrive,
+  advance, chooseDraft, claimEliteRoulette, exportRun, prepare, setSpeed, startRun, takeEvents, triggerOverdrive,
 } from '../src/engine.js';
+import { SKILLS } from '../src/data/skills.js';
 import { getFrontierTrial } from '../src/data/frontier.js';
 import { getStageSpec, TOTAL_STAGES } from '../src/data/expeditions.js';
 import { configureDoctrine, getDoctrineProgress } from '../src/systems/doctrines.js';
@@ -24,24 +26,52 @@ const POLICIES = {
   none: { prefSkills: ['thermobaric', 'electro_pierce', 'cyclone', 'fuel_bomb'], gunElem: ['electric', 'fire', 'ice'], truePctPriority: true },
 };
 
+function hintPolicy(guide, chosen) {
+  const base = POLICIES[chosen];
+  if (!guide) return base;
+  const skills = [...new Set([...guide.skills, ...base.prefSkills])].filter(id => id !== 'gun');
+  const element = SKILLS[guide.skills[0]]?.damageType;
+  return {
+    ...base, prefSkills: skills.slice(0, 4),
+    gunElem: ['ice', 'fire', 'electric'].includes(element) ? element : null,
+  };
+}
+
 const round = n => Math.round(n * 10) / 10;
 
-// Simulate a player who sees normal HUD cues. No targeting assistance or
-// aim boost. Leave 0.4s to respond to a warning, enough for four input polls.
-function respond(state, mode) {
+// Observe a charged button and the corresponding visible battle cue. Input
+// polls are spaced by 100ms of wall time at every speed. A player with a
+// 400ms reaction time spends 1.2 seconds of a 3× warning before answering.
+// No direct health edits, aim boost, shooting scripts or draft preview.
+function actionCue(state, mode) {
   const od = state.overdrive;
-  if (mode === 'off' || od.charge < od.maxCharge || od.activeTimer > 0) return;
+  if (mode === 'off' || od.charge < od.maxCharge || od.activeTimer > 0) return null;
   const f = state.systems.frontier;
-  if (mode === 'react' && f && state.fence.hp > state.fence.maxHp * 0.35) {
-    if (f.rule === 'tide' && (!f.tideAt || f.tideAt - state.time > 2.2)) return;
-    const salvo = f.salvo || f.flank;
-    if (f.rule === 'siege' && (!salvo || state.time - salvo.at < .4)) return;
-    if (state.trial && f.rule === 'convoy' && !state.enemies.some(e => e.frontierStacks > 0)) return;
-    if (state.trial && f.rule === 'relay' && f.heat < 52) return;
-    if (state.trial && f.rule === 'molten' && !f.tideAt && f.heat < 85) return;
-    if (f.rule === 'molten' && f.heat < 52 && !f.tideAt) return;
+  if (mode === 'ready' || !f || state.fence.hp <= state.fence.maxHp * 0.35) return 'ready';
+  if (f.tideAt) return 'tide';
+  if (f.rule === 'tide') return null;
+  if (f.rule === 'siege') return f.salvo || f.flank ? 'salvo' : null;
+  if (state.trial && f.rule === 'convoy') {
+    return state.enemies.some(e => e.frontierStacks > 0) ? 'plates' : null;
   }
-  assert.equal(triggerOverdrive(state).ok, true);
+  if (state.trial && f.rule === 'relay') return f.heat >= 52 ? 'heat' : null;
+  if (f.rule === 'molten') return f.heat >= (state.trial ? 85 : 52) ? 'heat' : null;
+  return 'ready';
+}
+
+function responder(mode, latency) {
+  let observed = null, since = 0;
+  return (state) => {
+    const cue = actionCue(state, mode);
+    if (cue !== observed) {
+      observed = cue;
+      since = state.time;
+    }
+    if (cue && (mode === 'ready' || state.time - since + 1e-7 >= latency * state.speed)) {
+      assert.equal(triggerOverdrive(state).ok, true);
+      observed = null;
+    }
+  };
 }
 
 function verifySave(state) {
@@ -57,11 +87,15 @@ function verifySave(state) {
   return restored;
 }
 
-export function simulateFrontier({ stage, profile, seed, route = 'match', mode = 'react', source = 'fixture', reload = true, trial = false }) {
+export function simulateFrontier({
+  stage, profile, seed, route = 'match', mode = 'react', source = 'fixture',
+  reload = true, trial = false, speed = 1, latency = .4, saveEvery = 0, picks = 'route',
+}) {
   const spec = getStageSpec(stage);
   assert.ok(spec);
-  const guide = trial ? getFrontierTrial(stage) : spec.frontier;
+  const guide = trial ? getFrontierTrial(stage) : spec.advice;
   const chosen = route === 'match' ? (guide?.doctrine || 'arc') : route;
+  const policy = picks === 'hint' ? hintPolicy(guide, chosen) : POLICIES[chosen];
   const p = structuredClone(profile);
   if (trial) {
     assert.ok(guide, 'Trials run only at Frontier chapter finales');
@@ -73,9 +107,15 @@ export function simulateFrontier({ stage, profile, seed, route = 'match', mode =
     p.settings.expedition = 'stage_' + stage;
   }
   assert.equal(configureDoctrine(p, { id: chosen === 'none' ? null : chosen }).ok, true);
-  const runId = [source, stage, seed, route, mode].join('-');
+  const runId = [source, stage, seed, route, mode, picks, speed].join('-');
   let state = startRun({ profile: p, stage, seed, runId, trial });
   assert.equal(state.trial, trial);
+  assert.equal(setSpeed(state, speed).ok, true);
+  const respond = responder(mode, latency);
+  const shieldsAtStart = state.fence.immunityHits || 0;
+  let nextSave = saveEvery, saveChecks = 0, approachChecked = false;
+  let warning = null, damagingHits = 0, shieldsSpent = 0, peakQueue = 0;
+  let earlyKills = 0, firstKill = null;
   let decisions = 0, windows = 0, roulettes = 0, peak = 0, hits = 0;
   let firstDraft = null, bossStart = null, bossEnd = null, savedAt = null;
   let minWall = 1, stalled = 0;
@@ -91,27 +131,47 @@ export function simulateFrontier({ stage, profile, seed, route = 'match', mode =
       firstDraft ??= round(state.time);
       while (state.phase === 'draft') {
         assert.ok(decisions < 90);
-        const result = chooseBestDraft(state, POLICIES[chosen]);
-        selected.push(result.cardId || result.id);
+        if (picks === 'first') {
+          selected.push(state.draft.options[0].id);
+          assert.equal(chooseDraft(state, 0).ok, true);
+        } else {
+          const result = chooseBestDraft(state, policy);
+          selected.push(result.cardId || result.id);
+        }
         decisions++;
       }
     }
-    respond(state, mode);
+    respond(state);
     const before = state.time;
     advance(state, .1);
     stalled = state.time === before ? stalled + 1 : 0;
     peak = Math.max(peak, state.enemies.length);
+    peakQueue = Math.max(peakQueue, state.director.queue.length);
+    if (state.kills) firstKill ??= round(state.time);
+    if (state.time <= 10) earlyKills = state.kills;
     minWall = Math.min(minWall, state.fence.hp / state.fence.maxHp);
     const events = takeEvents(state);
     for (const ev of events) {
-      if (ev.type === 'wall_hit') hits++;
+      if (ev.type === 'wall_hit') {
+        hits++;
+        if (ev.amount > 0) damagingHits++;
+        if (ev.blockedByImmunity) shieldsSpent++;
+      }
+      if (ev.type === 'boss_warning') warning = ev.time;
       if (ev.type === 'boss_spawn') bossStart = ev.time;
     }
     if (state.bossKills > 0 && bossEnd == null) bossEnd = state.time;
-    if (reload && !savedAt && state.phase === 'playing' && state.time > 15
-        && (getFrontierCue(state)?.tone === 'danger' || state.time >= 50)) {
-      savedAt = round(state.time);
-      state = verifySave(state);
+    if (reload && state.phase === 'playing') {
+      const first = !savedAt && state.time > 15 && (getFrontierCue(state)?.tone === 'danger' || state.time >= 50);
+      const approach = saveEvery > 0 && !approachChecked && Boolean(state.systems.waves?.approach);
+      if (first || approach || (saveEvery > 0 && state.time >= nextSave)) {
+        if (first) savedAt = round(state.time);
+        if (approach) approachChecked = true;
+        if (nextSave && state.time >= nextSave) nextSave += saveEvery;
+        state = verifySave(state);
+        assert.equal(state.speed, speed, 'speed changed after reload');
+        saveChecks++;
+      }
     }
   }
   const f = state.systems.frontier;
@@ -126,12 +186,14 @@ export function simulateFrontier({ stage, profile, seed, route = 'match', mode =
   if (objective) assert.equal(settlement.frontier.achieved, objective.achieved);
   assert.ok(Number.isFinite(state.stats.damage) && state.stats.damage >= 0);
   return {
-    stage, seed, source, route, chosen, mode, trial, atk: state.metaStats.baseAtk,
+    stage, seed, source, route, chosen, mode, picks, trial, speed, latency, atk: state.metaStats.baseAtk,
     power: state.metaStats.combatPower, maxHp: state.fence.maxHp,
     win: state.phase === 'victory', wave: state.wave.current,
     time: round(state.time), bossTime: bossStart && round((bossEnd ?? state.time) - bossStart),
     minWallPct: round(100 * minWall), hpPct: round(100 * state.fence.hp / state.fence.maxHp),
-    wallHits: hits, peak, kills: state.kills, firstDraft, decisions, windows, roulettes,
+    wallHits: hits, damagingHits, shieldsSpent, shieldsAtStart,
+    peak, peakQueue, kills: state.kills, firstKill, earlyKills, firstDraft, decisions, windows, roulettes,
+    warningLead: bossStart && warning ? round(bossStart - warning) : null, approachChecked,
     cards: selected, skills: state.learnedSkills, gun: state.gun.element,
     od: state.overdrive.uses, doctrine: getDoctrineProgress(state)?.met ?? false,
     medal: objective?.achieved ?? false, count: objective?.count, target: objective?.target,
@@ -140,7 +202,7 @@ export function simulateFrontier({ stage, profile, seed, route = 'match', mode =
       volleys: f.volleys, cooled: f.cooled, vented: round(f.vented), meltdowns: f.meltdowns,
       blocks: f.blockMask,
     },
-    savedAt, coins: settlement.coins, solvent: settlement.washSolvent,
+    savedAt, saveChecks, stars: settlement.stars, coins: settlement.coins, solvent: settlement.washSolvent,
   };
 }
 
@@ -168,29 +230,50 @@ function run() {
   const trial = Boolean(opts.trial);
   const stages = numbers(opts.stages || (trial ? '210,220,230,240,250,260' : '199-201,210,220,230,240,250,260'), 2, TOTAL_STAGES);
   const seeds = numbers(opts.seeds || '11,42,73', 0, 0xffffffff);
-  const profiles = choices(opts.profiles || 'legacy,income', ['legacy', 'income']);
+  const profiles = choices(opts.profiles || 'legacy,income', ['legacy', 'income', 'scaled']);
   const routes = choices(opts.routes || 'match', ['match', ...Object.keys(POLICIES)]);
   const modes = choices(opts.modes || 'react', ['react', 'ready', 'off']);
+  const picking = choices(opts.picks || 'route', ['route', 'hint', 'first']);
+  const [fixtureSeed] = numbers(opts['fixture-seed'] || '11', 0, 0xffffffff);
   const path = resolve(opts.out || 'artifacts/frontier-sim.json');
   const rows = [];
-  const settings = { trial, stages, seeds, profiles, routes, modes, reload: !opts['no-reload'] };
+  const speed = Number(opts.speed || 1), latency = Number(opts.latency || .4);
+  const saveEvery = Number(opts['save-every'] || 0);
+  assert.ok([1, 1.5, 2, 3, 10].includes(speed));
+  assert.ok(Number.isFinite(latency) && latency >= 0 && latency <= 10);
+  assert.ok(Number.isFinite(saveEvery) && saveEvery >= 0 && saveEvery <= 500);
+  const settings = { trial, stages, seeds, profiles, routes, modes, picking, fixtureSeed, speed, latency, saveEvery, reload: !opts['no-reload'] };
+  const scaled = new Map();
+  if (profiles.includes('scaled')) {
+    // Synthetic income through the previous stage (or through the original
+    // clear for trials). Independent conditional starts, not a career.
+    buildJourney({
+      through: Math.max(...stages) - (trial ? 0 : 1), seed: fixtureSeed, stars: 2,
+      onStage: (p, cleared) => {
+        const next = trial ? cleared : cleared + 1;
+        if (stages.includes(next)) scaled.set(next, structuredClone(p));
+      },
+    });
+  }
   const fixtures = {
     legacy: () => buildLegacyProfile(200),
-    income: () => buildJourney({ through: 200, seed: 11, stars: 2 }),
+    income: () => buildJourney({ through: 200, seed: fixtureSeed, stars: 2 }),
   };
   const start = Date.now();
   for (const source of profiles) {
     // Freeze the loadout at S200 to isolate encounter and tactic differences.
     // Direct engine snapshots skip stage selection, not combat.
-    const profile = fixtures[source]();
+    const frozen = fixtures[source]?.();
     for (const stage of stages) {
+      const profile = frozen || scaled.get(stage);
+      assert.ok(profile, 'Missing ' + source + ' fixture at ' + stage);
       const wins = [];
-      for (const route of routes) for (const mode of modes) for (const seed of seeds) {
-        const row = simulateFrontier({ source, stage, profile, seed, route, mode, trial, reload: settings.reload });
+      for (const route of routes) for (const mode of modes) for (const picks of picking) for (const seed of seeds) {
+        const row = simulateFrontier({ source, stage, profile, seed, route, mode, picks, trial, speed, latency, saveEvery, reload: settings.reload });
         rows.push(row);
         if (row.win) wins.push(row);
       }
-      const total = routes.length * modes.length * seeds.length;
+      const total = routes.length * modes.length * picking.length * seeds.length;
       const avgTime = wins.reduce((sum, row) => sum + row.time, 0) / Math.max(1, wins.length);
       console.log(source, stage, 'won', wins.length + '/' + total, 'medals', wins.filter(r => r.medal).length, 'mean win time', round(avgTime));
     }
