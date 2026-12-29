@@ -386,3 +386,23 @@ test('a non-endless live battle cannot inherit a result that blocks every future
   next.endless = false;
   assert.equal(validateRun(next).reason, 'invalid_settlement');
 });
+
+test('wall injury recap accepts old and partial runs and bounds each damage source', () => {
+  const raw = exportRun(startRun({ stage: 1, seed: 11, profile: createProfile('zh'), runId: 'injury-1' }));
+  raw.stats ??= {};
+  delete raw.stats.wallLoss;
+  assert.ok(validateRun(raw).ok);
+  for (const loss of [{}, { partial: false }, { melee: 0, blast: 1e12, partial: true },
+    { melee: 120, ranged: 18, blast: 110, burn: 40, other: 1, partial: false }]) {
+    raw.stats.wallLoss = loss;
+    const checked = validateRun(raw);
+    assert.ok(checked.ok);
+    assert.deepEqual(checked.value.stats.wallLoss, loss);
+  }
+  for (const loss of [null, [], 0, true, '0', { partial: 0 }, { partial: null }, { walls: 1 },
+    { melee: -1 }, { blast: 0.6 }, { burn: 1e12 + 1 }, { other: [] }, { ranged: '1' },
+    { other: Infinity }, { melee: NaN }, { ranged: null }, { melee: 1, partial: 'yes' }]) {
+    raw.stats.wallLoss = loss;
+    assert.ok(!validateRun(raw).ok);
+  }
+});

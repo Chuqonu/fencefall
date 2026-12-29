@@ -1281,6 +1281,21 @@ function validateWave(wave) {
   return pass(clean.value);
 }
 
+// Existing v4 runs have no wall loss attribution. Newer partially restored
+// runs may carry a subset of sources and an explicit partial flag.
+function validWallLoss(loss) {
+  if (loss === undefined) return true;
+  if (!isPlain(loss)) return false;
+  for (const [key, n] of Object.entries(loss)) {
+    if (key === 'partial') {
+      if (!isBool(n)) return false;
+    } else if (!['melee', 'ranged', 'blast', 'burn', 'other'].includes(key) || !isInt(n, 0, 1e12)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function validateRun(state) {
   if (!isPlain(state)) return fail('invalid_run');
   if (state.version !== CONTRACT_VERSION) return fail('invalid_version');
@@ -1338,7 +1353,7 @@ export function validateRun(state) {
   if (!fenceExtra.ok) return fenceExtra;
 
   // Stats
-  if (!isPlain(state.stats)) return fail('invalid_run');
+  if (!isPlain(state.stats) || !validWallLoss(state.stats.wallLoss)) return fail('invalid_run');
   if (!isNum(state.stats.damage, 0, MAX_STAT) || !isNum(state.stats.fenceDamage, 0, MAX_STAT)) return fail('invalid_bounds');
   if (!isInt(state.stats.crits, 0, MAX_UNIT_KILLS)) return fail('invalid_bounds');
   const stats = {
