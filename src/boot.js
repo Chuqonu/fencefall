@@ -279,7 +279,7 @@ export const ACTIONS = Object.freeze([
   'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion', 'setRenderer',
   'screen', 'selectStage', 'selectSlot', 'move', 'dragDrop', 'chooseDraft', 'rerollDraft',
   'claimEliteRoulette', 'manualAim', 'setTargeting', 'triggerOverdrive', 'dismissHint',
-  'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
+  'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
   'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash', 'resolveGemWash', 'openSupplyCrate',
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
   'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining', 'setBlueprint', 'focusDraft', 'chainMode',
@@ -379,7 +379,7 @@ function profileHash(p) {
     p.blueprints?.targets?.[p.doctrines?.active || 'standard'] || '',
     Object.keys(p.blueprints?.mastered || {}).length,
     p.campaign?.frontierTrials?.length ?? 0,
-    ...Object.values(p.doctrines?.routes || {}).map(r => [r.page, r.picks?.join(''), r.stages?.length].join('/')),
+    ...Object.values(p.doctrines?.routes || {}).map(r => [r.page, r.picks?.join(''), r.stages?.length, ...GEAR_SLOTS.map(k=>r.gear?.[k]||'')].join('/')),
     p.campaign?.highestCleared ?? 0,
     p.campaign?.selectedStage ?? 1,
     p.campaign?.frontierMedals?.length ?? 0,
@@ -1182,10 +1182,11 @@ export async function createController(options = {}) {
     if (action === 'reinforceSlot') return runMeta(progression.reinforceGearSlot, payload.slot);
     if (action === 'equipGear' || action === 'equip') return runMeta(progression.equipGearItem, payload.itemId || payload.id);
     if (action === 'autoEquipBest') return runMeta(progression.autoEquipBest);
-    if (action === 'autoEquipBestGear') return runMeta(progression.autoEquipBestGear);
+    if (action === 'autoEquipBestGear') return runMeta(progression.autoEquipBestGear, payload);
+    if (action === 'restoreAutoEquipGear') return runMeta(progression.restoreAutoEquipGear, payload);
     if (action === 'toggleGearLock') return runMeta(progression.toggleGearLock, payload.itemId || payload.id);
     if (action === 'salvageGear') return runMeta(progression.salvageGearItem, payload.itemId || payload.id);
-    if (action === 'salvageAllLowerGear') return runMeta(progression.salvageAllLowerGear);
+    if (action === 'salvageAllLowerGear') return runMeta(progression.salvageAllLowerGear, payload);
     if (action === 'forgeSlot') return runMeta(progression.forgeGearSlot, payload.slot);
 
     if (action === 'equipGem') {
@@ -1777,7 +1778,7 @@ export async function createController(options = {}) {
     'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
   ]);
   const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash']);
-  const EQUIP_SFX_ACTIONS = new Set(['configureDoctrine', 'setBlueprint', 'autoEquipBest', 'autoEquipBestGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
+  const EQUIP_SFX_ACTIONS = new Set(['configureDoctrine', 'setBlueprint', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
   const RARITY_RANK = ['common', 'fine', 'rare', 'epic', 'legendary', 'mythic', 'supreme'];
 
   function bestLootRarity(outcome) {

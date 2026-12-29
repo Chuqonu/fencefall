@@ -7529,3 +7529,166 @@ html.is-ios-standalone .hud.battle-top {
   .m-prefs .m-pref-row-top { flex-wrap: wrap; }
   .m-prefs .m-pref-row-top .m-row-inline { flex: 1 1 auto; justify-content: flex-end; }
 }
+
+/* Parts compared per slot, in the same reading order as the paper doll. */
+.ff-fit-total, .ff-fit-stat {
+  display: grid; align-items: center; gap: 8px; padding: 5px 2px;
+  grid-template-columns: minmax(0,1fr) auto minmax(3.7rem,auto); line-height: 1.25;
+  font-size: .85rem; font-variant-numeric: tabular-nums;
+}
+.ff-fit-total { font-weight: 800; font-size: 1rem; color: #ffce7b; border-bottom: 1px solid #61523d; }
+.ff-fit-stat { border-bottom: 1px solid #2a3540; }
+.ff-fit-stat :last-child, .ff-fit-total :last-child { text-align: right; }
+.ff-fit-stats .is-loss { color: #ffaca1; }
+.ff-fit-stats .is-gain { color: #8df0c3; }
+.ff-fit-hint { margin: 10px 0; font-size: .85rem; line-height: 1.45; color: #bfd1dc; }
+.ff-dialog .is-fit { color: #80efe1; }
+.btn.ff-swap-row {
+  width: 100%; padding: 8px 10px; display: grid; grid-template-columns: 100%; justify-items: stretch;
+  text-align: left; font-weight: 500; line-height: 1.4; font-size: .81rem; white-space: normal;
+  letter-spacing: 0; border: 1px solid #526271; background: #161c23; color: #c9d5e0;
+}
+.ff-swap-row + .ff-swap-row { margin-top: 9px; }
+.btn.ff-swap-row[aria-pressed="true"] { background: #122531; border-color: #38698b; }
+.ff-swap-head, .ff-fit-undo { display: flex; align-items: center; gap: 8px; }
+.ff-swap-head b { flex: 1; font-size: .94rem; color: #f1f4f9; }
+.ff-swap-head strong { color: #f3c97b; }
+.ff-swap-row[aria-pressed="true"] .ff-swap-head strong { color: #9ef1c9; }
+.ff-swap-compare { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; justify-content: stretch; }
+.ff-swap-compare > span:nth-child(2) { color: #96a9be; align-self: center; }
+.ff-swap-compare .ff-part-info {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  box-shadow: none; animation: none; min-width: 0; overflow-wrap: anywhere; border-left: 2px solid; padding-left: 7px;
+}
+.ff-swap-row[aria-pressed="true"] .ff-part-info:last-child,
+.ff-swap-row[aria-pressed="false"] .ff-part-info:first-child { color: #f8f8fa; }
+.ff-swap-compare .is-empty { border-color: transparent; }
+.ff-fit-undo {
+  padding: 6px 10px; font-size: .84rem; color: #b6e9da; background: #0e2826; border: 1px solid #376561;
+}
+.ff-fit-undo span { flex: 1; }
+.ff-fit-undo .btn { min-height: 44px; color: #ddf9f8; letter-spacing: 0; }
+.ff-fit-caption { flex-basis: 100%; text-align: center; font-size: .85rem; color: #b3edde; }
+.ff-fit-caption.is-loss { color: #ffc791; }
+@media (max-width: 364px) {
+  .ff-fit-total, .ff-fit-stat { gap: 4px; grid-template-columns: minmax(0,1fr) auto minmax(3.2rem,auto); font-size: .77rem; }
+  .ff-swap-compare { gap: 4px; }
+  .btn.ff-swap-row { font-size: .76rem; padding: 7px; }
+}
+@media (max-height: 430px) {
+  .ff-dialog[data-testid="fit-preview"] .ff-dialog-head small,
+  .ff-dialog[data-testid="fit-preview"] .ff-fit-caption { display: none; }
+  .ff-dialog[data-testid="fit-preview"] .ff-dialog-head h2 { font-size: 1.06rem; }
+}
+
+/* Debrief. Keep the outcome, spoils and the first useful decision together. */
+.meta-page.is-results .m-result-hero { gap: 10px; text-align: left; }
+.ff-settle-overview, .ff-settle-build, .ff-settle-analysis, .ff-settle-loot, .ff-settle-more {
+  display: flex; flex-direction: column; min-width: 0; gap: 8px;
+}
+.ff-settle-overview:empty, .ff-settle-build:empty, .ff-settle-analysis:empty,
+.ff-settle-loot:empty, .ff-settle-more:empty { display: none; }
+.m-result-hero .m-result-banner {
+  display: grid; grid-template-columns: minmax(64px,26%) minmax(0,1fr) auto;
+  grid-template-areas: "crest stage stage" "crest outcome stars" "badges badges badges";
+  gap: 3px 8px; padding: 2px 0;
+}
+.m-result-banner .m-result-crest { grid-area: crest; width: 100%; max-height: 44px; align-self: center; }
+.m-result-banner .m-result-stage-pill {
+  grid-area: stage; justify-self: start; padding: 0; font-size: .8rem; line-height: 1.4;
+  color: #ffd485; border: 0; background: none; white-space: normal;
+}
+.m-result-banner .m-result-title { grid-area: outcome; font-size: clamp(1.01rem,4.8vw,1.38rem); line-height: 1.3; }
+.m-result-banner .m-result-stars { grid-area: stars; gap: 3px; font-size: 1.38rem; }
+.m-result-banner .m-result-badges { grid-area: badges; justify-content: flex-start; padding-top: 3px; }
+.m-result-banner .m-result-badges .badge { letter-spacing: 0; font-size: .73rem; }
+.m-result-hero .m-stat-grid .m-bonus-tile { padding: 5px 3px; }
+.ff-settle-overview .m-result-sec-h { display: none; }
+.ff-settle-overview .m-loot-grid.m-loot-row-compact { gap: 4px; }
+.ff-settle-overview .m-loot-grid .m-loot-chip {
+  display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto;
+  text-align: left; flex: 1 0 23%; max-width: none; min-width: 65px; gap: 2px;
+  padding: 4px; align-items: center; justify-content: center; border-width: 1px;
+}
+.ff-settle-overview .m-loot-ico { width: 19px; height: auto; grid-row: 1 / span 2; }
+.ff-settle-overview .m-loot-exp { width: 20px; min-width: 0; padding: 3px 0; text-align: center; font-size: .49rem; letter-spacing: 0; }
+.ff-settle-overview .m-loot-amt { font-size: .75rem; line-height: 1.2; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.ff-settle-overview .m-loot-name { font-size: .65rem; line-height: 1.2; color: #cbd4db; overflow-wrap: anywhere; }
+.ff-result-fit.btn {
+  display: flex; gap: 9px; align-items: center; text-align: left; color: #aeefdb; border-color: #40796e;
+  background: #0b2726; font-size: .88rem; min-height: 48px; padding: 6px 10px;
+}
+.ff-result-fit.btn > span { flex: 1; }
+.ff-battle-review { display: grid; gap: 6px; font-size: .81rem; text-align: left; }
+.ff-battle-review p { margin: 3px 0 0; line-height: 1.46; color: #c7d6e0; }
+.ff-wall-report, .ff-sector-note { padding: 8px 10px; background: #101924de; border-left: 2px solid #5eaadc; }
+.ff-battle-review .ff-review-hint { color: #a8ead9; }
+.ff-review-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; line-height: 1.35; }
+.ff-review-head strong { margin-right: auto; }
+.ff-review-head span { color: #ffcb9a; }
+.ff-wall-report details { margin: 2px 0; font-size: .8rem; }
+.ff-wall-report summary { color: #9ac9e7; padding: 8px 0; cursor: pointer; }
+.ff-wall-share { display: grid; grid-template-columns: 1fr auto 4em; padding: 3px 0; font-variant-numeric: tabular-nums; }
+.ff-wall-share :last-child { text-align: right; color: #ffc477; }
+.ff-sector-note.is-warning { border-color: #ff9b6a; color: #ffcaaf; }
+.ff-sector-note.is-success { border-color: #57d1b3; color: #97e1ce; }
+.meta-page.is-results .m-stack { padding-bottom: 0; }
+.menu-root:has(.meta-page.is-results) { scroll-padding-block: 70px 126px; }
+.meta-page.is-results .m-settle-sticky-bar {
+  margin-top: auto; box-shadow: 0 -5px 14px rgba(5,9,17,.62); padding-block: 7px 8px;
+}
+.meta-page.is-results .m-settle-subrow > button { min-height: 44px; white-space: normal; letter-spacing: 0; }
+.meta-page.is-results .m-drop-chip .btn { min-height: 42px; }
+@media (max-width: 389px) {
+  .m-result-hero .m-result-banner { grid-template-columns: minmax(58px,21%) minmax(0,1fr) auto; gap: 4px; }
+  .m-result-banner .m-result-stars { font-size: 1.1rem; }
+  .m-result-banner .m-result-badges .badge { font-size: .68rem; }
+  .ff-settle-overview .m-loot-grid .m-loot-chip { min-width: 78px; flex-basis: 30%; }
+  .ff-settle-overview .m-loot-name { font-size: .69rem; }
+  .ff-settle-overview .m-loot-amt { font-size: .8rem; }
+}
+@media (min-width: 880px) {
+  .shell.is-menu:has(.meta-page.is-results) { max-width:1040px; }
+  .meta-page.is-results { width: min(968px,100%); }
+  .meta-page.is-results .m-result-hero {
+    display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; align-content: start;
+    padding: 18px; gap: 15px 22px; flex-grow: 1;
+  }
+  .m-result-hero > .m-result-banner { grid-column: 1; grid-row: 1; }
+  .m-result-hero .ff-settle-overview { grid-column: 1; grid-row: 2; }
+  .m-result-hero .ff-settle-build { grid-column: 2; grid-row: 1 / 5; gap: 12px; }
+  .m-result-hero .ff-settle-loot { grid-column: 1; grid-row: 3; gap: 10px; }
+  .m-result-hero .ff-settle-analysis { grid-column: 1; grid-row: 4; }
+  .m-result-hero .ff-settle-more { grid-column: 2; grid-row: 5; }
+  .meta-page.is-results .m-settle-sticky-bar { flex-direction: row-reverse; gap: 10px; }
+  .meta-page.is-results .m-settle-sticky-bar > * { flex: 1; }
+  .ff-battle-review, .m-result-hero .ff-debrief { font-size: .9rem; }
+}
+
+/* Spare parts. Keep the net yield visible while reviewing a long list. */
+.ff-salvage-slots { display: grid; gap: 6px; grid-template-columns: repeat(3, minmax(0,1fr)); }
+.ff-salvage-slots .btn { min-height: 44px; white-space: normal; font-size: .83rem; letter-spacing: 0; padding: 5px; }
+.ff-salvage-slots .btn[aria-pressed="true"] { background: #202e39; border-color: #78bbe4; color: #bceaff; }
+.ff-salvage-slots .btn[aria-pressed="false"] { opacity: .7; text-decoration: line-through; }
+.ff-salvage-totals { flex-basis: 100%; min-width: 0; }
+.ff-salvage-yield {
+  display: flex; gap: 5px 14px; flex-wrap: wrap; justify-content: center; font-size: .82rem;
+  color: #ffe399; font-weight: 750; font-variant-numeric: tabular-nums;
+}
+.ff-salvage-yield span { display: flex; align-items: center; gap: 4px; }
+.ff-salvage-yield small, .ff-salvage-warning { color: #ffb094; line-height: 1.55; }
+.ff-salvage-list { display: grid; gap: 6px; margin-top: 12px; }
+.ff-salvage-item { display: flex; gap: 8px; align-items: center; }
+.ff-salvage-item svg { flex-shrink: 0; }
+.ff-salvage-item strong, .ff-salvage-item small { display: block; font-size: .83rem; line-height: 1.45; }
+.ff-salvage-item small { color: #b6c4ce; font-weight: 500; }
+[data-testid="salvage-part"] .ff-salvage-item { margin: 4px 0 12px; }
+.btn.ff-spare {
+  color: #f2eeee; text-align: left; font-weight: 700; font-size: .85rem; justify-content: space-between;
+  padding: 8px; min-height: 54px; letter-spacing: 0; white-space: normal;
+}
+.btn.ff-spare > strong { color: #ffbaad; flex-shrink: 0; }
+.btn.ff-spare[aria-pressed="true"] { border-color: #76c195; background: #103028; }
+.btn.ff-spare[aria-pressed="true"] > strong { color: #9aeabc; }
+.ff-salvage-nav { display: flex; align-items: center; justify-content: space-between; padding: 6px 0 0; }
+.ff-salvage-nav button { min-height: 44px; min-width: 74px; font-size: 1.3rem; }

@@ -612,7 +612,7 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
     }
   }
 
-  finalDmg = frontierDamage(state, enemy, finalDmg, damageType, skillId, isDot, reactionType);
+  finalDmg = frontierDamage(state, enemy, finalDmg, damageType, skillId, isDot, reactionType, resistMult);
   const applied = Math.max(1, Math.min(enemy.hp, finalDmg));
   enemy.hp = Math.max(0, enemy.hp - applied);
   enemy.flashTimer = 0.08;
@@ -845,6 +845,7 @@ export function killEnemy(state, enemy, sourceSkillId = null, _options = {}) {
   if ((enemy.deathBlastWallDmgMult || 0) > 0 && enemy.y >= ARENA.fenceY - 64) {
     applyWallDamage(state, Math.round(enemy.damage * enemy.deathBlastWallDmgMult), enemy, {
       isMelee: false,
+      source: 'blast',
       hitX: enemy.x,
     });
     addEffect(state, {
@@ -1012,11 +1013,23 @@ export function applyWallDamage(state, rawDamage, attacker = null, opts = {}) {
   const appliedFlatDr = Math.min(flatDr, afterPct * 0.65);
   const finalDmg = Math.max(1, Math.round(afterPct - appliedFlatDr));
 
+  const beforeDamage = state.fence.hp;
   state.fence.hp = Math.max(0, state.fence.hp - finalDmg);
   state.fence.flashTimer = 0.22;
   state.fence.waveHitTaken = true;
   if (state.stats) {
-    state.stats.fenceDamage = (state.stats.fenceDamage || 0) + finalDmg;
+    const previousDamage = state.stats.fenceDamage || 0;
+    state.stats.fenceDamage = previousDamage + finalDmg;
+    // Report HP actually lost, excluding shield hits, deflections and overkill.
+    // Keep the existing gross damage counter for old saves and balance tests.
+    const key = isRanged ? 'ranged' : isMelee ? 'melee' : opts.source === 'blast' ? 'blast'
+      : opts.source === 'burn' ? 'burn' : 'other';
+    let loss = state.stats.wallLoss;
+    if (!loss || typeof loss !== 'object' || Array.isArray(loss)) {
+      loss = state.stats.wallLoss = previousDamage > 0 ? { partial: true } : {};
+    }
+    const previous = Number.isSafeInteger(loss[key]) && loss[key] > 0 ? loss[key] : 0;
+    loss[key] = Math.min(1e12, previous + Math.round(beforeDamage - state.fence.hp));
   }
 
   emit(state, 'wall_hit', {
@@ -1645,7 +1658,7 @@ function updateEnemyAttacks(state, dt) {
       if (state.fence.burnTick >= 0.5) {
         state.fence.burnTick -= 0.5;
         const dmg = Math.max(1, Math.round((state.fence.burnDps || 4) * 0.5));
-        applyWallDamage(state, dmg, null, { ignoreImmunity: true, ignoreShield: true });
+        applyWallDamage(state, dmg, null, { source: 'burn', ignoreImmunity: true, ignoreShield: true });
       }
     }
   }

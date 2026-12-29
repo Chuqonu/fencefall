@@ -105,6 +105,9 @@ import {
 import * as icons from './icons.js';
 import { h, btn, openPanel, confirmRunReplacement } from './controls.js';
 import { backupCard, localWarning } from './backups.js';
+import { openLoadout, undoGearNotice } from './loadouts.js';
+import { battleReview } from './debrief.js';
+import { reviewSingle, reviewSpares } from './salvage.js';
 import { trainingButton, targetWashButton } from './training.js';
 import { bookButton } from './build-book.js';
 import { PLAN_UNLOCK_STAGE, activePlan } from '../systems/blueprints.js';
@@ -2352,16 +2355,8 @@ function renderArmory(ctx, root) {
     testid: 'btn-auto-equip',
     className: `m-mini-btn m-auto-equip-btn${hasGearUpgrade ? ' btn-emerald' : ''}`,
   }, [navIcon(doc, 'armory', 15), h(doc, 'span', {text: tr(api, lang, 'autoEquipParts')})]);
-  autoEquipBtn.addEventListener('click', () => {
-    const {res, deltaPower} = actWithPowerDelta(ctx, 'autoEquipBestGear');
-    if (res?.ok) {
-      if ((res.gearChanged || 0) > 0) {
-        setFlash(ctx, 'ok', 'autoEquipPartsDone', {gear: res.gearChanged}, {powerDelta: deltaPower});
-      } else {
-        setFlash(ctx, 'ok', 'autoEquipPartsAlready');
-      }
-    }
-  });
+  autoEquipBtn.setAttribute('aria-haspopup', 'dialog');
+  autoEquipBtn.addEventListener('click', () => openLoadout(ctx,autoEquipBtn,(...args) => setFlash(ctx,...args)));
 
   const specsBtn = btn(ctx, {
     testid: 'btn-open-part-specs',
@@ -2386,6 +2381,9 @@ function renderArmory(ctx, root) {
   stack.append(h(doc, 'div', {className: 'm-armory-actions is-compact-row'}, [
     autoEquipBtn, batchButton(ctx,'squad',undefined,'compact'), specsBtn,
   ]));
+
+  const undo = undoGearNotice(ctx,(...args)=>setFlash(ctx,...args));
+  if (undo) stack.append(undo);
 
   // Sub-Tab Switcher: Strictly 2 Tabs — Parts Bag (部件背包) | Supply Crates (军需补给)
   if (local.armorySubTab !== 'gear' && local.armorySubTab !== 'crates') {
@@ -2531,13 +2529,12 @@ function renderArmory(ctx, root) {
       disabled: modalItem.locked,
       label: tr(api, lang, 'salvage'),
     });
-    salBtn.addEventListener('click', () => {
-      const res = act(ctx, 'salvageGear', {itemId: modalItem.id});
-      if (res?.ok) {
-        local.partModal = null;
-        ctx.rerender();
-      }
-    });
+    salBtn.setAttribute('aria-haspopup','dialog');
+    salBtn.addEventListener('click', () => reviewSingle(ctx,salBtn,modalItem,res=>{
+      local.partModal=null;
+      ctx.rerender();
+      setFlash(ctx,'ok','salvageSuccess',{count:1,stones:res.forgingStones,coins:res.coins});
+    }));
     bagActRow.append(eqBtn, lockBtn, salBtn);
     workbench.append(bagActRow);
   } else {
@@ -3327,13 +3324,8 @@ function renderArmoryGearBag(ctx, host, gearById) {
     testid: 'btn-salvage-lower',
     className: 'm-mini-btn btn-danger',
   }, [navIcon(doc, 'trash', 14), tr(api, lang, 'salvageLower')]);
-  salvageAllBtn.addEventListener('click', () => {
-    const res = act(ctx, 'salvageAllLowerGear');
-    if (res?.ok) {
-      if (res.count > 0) setFlash(ctx, 'ok', 'salvageSuccess', {count: res.count, stones: res.forgingStones, coins: res.coins});
-      else setFlash(ctx, 'warn', lang === 'zh' ? '没有可分解的多余部件。' : 'No lower-rarity spare parts to salvage.');
-    }
-  });
+  salvageAllBtn.setAttribute('aria-haspopup','dialog');
+  salvageAllBtn.addEventListener('click', () => reviewSpares(ctx,salvageAllBtn,(...args)=>setFlash(ctx,...args)));
   bar.append(
     fBtn,
     h(doc, 'span', {className: 'badge m-res-pill'}, [currencyIcon(doc, 'forgingStones', 14), formatNum(cur.forgingStones || 0, lang)]),
@@ -4290,7 +4282,7 @@ function renderResults(ctx, root) {
   // Trigger dramatic settlement intro (number rolls + staggered star stamps) ONLY once per run settlement,
   // never replaying on in-screen updates like tapping Equip Now on a dropped gem/gear!
   const runKey = `${run?.runId || ''}:${stageNum}:${outcome}:${s?.coins ?? 0}:${s?.kills ?? run?.kills ?? 0}`;
-  const playSettlementIntro = Boolean(ctx.isScreenEnter || ctx.hostState?.lastResultRunId !== runKey);
+  const playSettlementIntro = ctx.hostState?.lastResultRunId !== runKey;
   if (ctx.hostState) ctx.hostState.lastResultRunId = runKey;
 
   const stack = h(doc, 'div', {
@@ -4322,12 +4314,18 @@ function renderResults(ctx, root) {
     ]),
   ]);
 
+  const overview = h(doc,'div',{className:'ff-settle-overview'});
+  const nextBuild = h(doc,'div',{className:'ff-settle-build'});
+  const inventory = h(doc,'div',{className:'ff-settle-loot'});
+  const analysis = h(doc,'div',{className:'ff-settle-analysis'});
+  const further = h(doc,'div',{className:'ff-settle-more'});
+
   // Celebratory "NEW SKILL UNLOCKED!" Banner
   const newSkills = Array.isArray(s?.newlyUnlockedSkills)
     ? s.newlyUnlockedSkills.filter((sid) => Boolean(SKILLS[sid]))
     : [];
   if (newSkills.length > 0) {
-    hero.append(h(doc, 'div', {className: 'm-settle-unlock', 'data-testid': 'settlement-new-skills'}, [
+    nextBuild.append(h(doc, 'div', {className: 'm-settle-unlock', 'data-testid': 'settlement-new-skills'}, [
       h(doc, 'span', {className: 'm-settle-unlock-title', text: `★ ${tr(api, lang, 'newSkillUnlocked')}`}),
       h(doc, 'div', {className: 'm-settle-unlock-list'}, newSkills.map((sid) => {
         const sk = SKILLS[sid];
@@ -4381,13 +4379,26 @@ function renderResults(ctx, root) {
       dmgNode,
     ]),
   ]);
-  hero.append(summaryGrid);
+  overview.append(summaryGrid);
+  const review = battleReview(ctx);
+  if (review) nextBuild.append(review);
+  const notify = (...args) => setFlash(ctx,...args);
+  if (!endless && (badges.armoryGear || 0)>0) {
+    const fit = btn(ctx,{
+      testid:'btn-result-fit',className:'ff-result-fit','aria-haspopup':'dialog',
+    },[navIcon(doc,'armory',20),h(doc,'span',{text:lang==='zh'
+      ? '比较推荐部件 · '+badges.armoryGear : 'Compare parts · '+badges.armoryGear}),h(doc,'b',{text:'›'})]);
+    fit.addEventListener('click',()=>openLoadout(ctx,fit,notify));
+    nextBuild.append(fit);
+  }
+  const undo = undoGearNotice(ctx,notify);
+  if (undo && !endless) nextBuild.append(undo);
   if (!endless && run && (profile.campaign?.highestCleared || profile.doctrines?.debriefed)) {
-    hero.append(planDebrief(ctx, isWin && nextNum ? nextNum : stageNum, ctx.rerender));
+    nextBuild.append(planDebrief(ctx, isWin && nextNum ? nextNum : stageNum, ctx.rerender));
   }
   if (!endless && run && (s?.masteredCards?.length || activePlan(run.profileSnapshot) ||
       (isWin && stageNum === PLAN_UNLOCK_STAGE && s?.isFirstClear))) {
-    hero.append(bookButton(ctx, 'result'));
+    nextBuild.append(bookButton(ctx, 'result'));
   }
   if (s?.frontier) {
     const f = getFrontierObjective(run);
@@ -4395,7 +4406,7 @@ function renderResults(ctx, root) {
       const prize = s.frontier.isNew
         ? (lang === 'zh' ? '洗练剂 +2' : '+2 Solvent')
         : f.achieved ? '✓' : f.count + '/' + f.target;
-      hero.append(h(doc, 'div', {className: `ff-objective-result${f.achieved ? ' earned' : ''}`, 'data-testid': 'objective-result'}, [
+      nextBuild.append(h(doc, 'div', {className: `ff-objective-result${f.achieved ? ' earned' : ''}`, 'data-testid': 'objective-result'}, [
         h(doc, 'strong', {text: loc(f.name, lang) + ' · ' + prize}),
         h(doc, 'span', {text: f.achieved
           ? (lang === 'zh' ? `远征应变 ${s.frontier.medals}/${TOTAL_STAGES - FRONTIER_START + 1}` : `Frontier ${s.frontier.medals}/${TOTAL_STAGES - FRONTIER_START + 1}`)
@@ -4403,12 +4414,12 @@ function renderResults(ctx, root) {
       ]));
     }
   }
-  if (trial && s?.trial) hero.append(trialReport(ctx, s.trial));
+  if (trial && s?.trial) nextBuild.append(trialReport(ctx, s.trial));
   if (!endless && !trial && isWin) {
     const unlock = trialButton(ctx, stageNum, frontierActions(ctx), 'result');
-    if (unlock) hero.append(unlock);
+    if (unlock) nextBuild.append(unlock);
   }
-  if (stageNum === TOTAL_STAGES && !endless) hero.append(recordsButton(ctx, frontierActions(ctx)));
+  if ((stageNum === TOTAL_STAGES || trial) && !endless) nextBuild.append(recordsButton(ctx, frontierActions(ctx)));
   if (endless || isWin) {
     const bestWave = Number(profile.best?.endless?.wave) || 0;
     const extend = h(doc, 'div', {className: 'ff-endless', 'data-testid': 'endless-panel'});
@@ -4418,7 +4429,7 @@ function renderResults(ctx, root) {
       entry.addEventListener('click', () => act(ctx, 'endless'));
       extend.append(h(doc, 'p', {text: tr(api, lang, 'endlessRules')}), entry);
     }
-    hero.append(extend);
+    further.append(extend);
   }
 
   // Compact Centered RPG Multi-Loot Row (with staggered animateNumberRoll!)
@@ -4435,7 +4446,7 @@ function renderResults(ctx, root) {
     ].filter(([, amt]) => amt > 0);
 
     if (lootItems.length) {
-      hero.append(
+      overview.append(
         h(doc, 'h3', {className: 'm-section-h m-result-sec-h', text: tr(api, lang, 'rewardsTitle')}),
         h(doc, 'div', {className: 'm-loot-grid m-loot-row-compact', 'data-testid': 'result-loot-grid'}, lootItems.map(([k, amt], idx) => {
           const amtNode = h(doc, 'strong', {className: 'm-loot-amt', text: `+${formatNum(amt, lang)}`});
@@ -4502,7 +4513,9 @@ function renderResults(ctx, root) {
         const bucket = gemBucketOf(g);
         const bInfo = GEM_BUCKET_INFO[bucket];
         const isEq = Boolean(findGemSocket(profile, g.id));
-        const target = !isEq && gemById.has(g.id) ? findSmartGemPageSocket(profile, g, {strictUpgradeOnly: true}) : {bucket, socketIdx: -1};
+        const now = gemById.get(g.id);
+        const unchanged = now && now.affixId === g.affixId && now.rarity === g.rarity && now.value === g.value;
+        const target = !isEq && unchanged ? findSmartGemPageSocket(profile, now, {strictUpgradeOnly: true}) : {bucket, socketIdx: -1};
         let eqBtn = null;
         if (isEq || target.socketIdx >= 0) {
           eqBtn = btn(ctx, {
@@ -4530,7 +4543,7 @@ function renderResults(ctx, root) {
           eqBtn,
         ]));
       }
-      hero.append(
+      inventory.append(
         h(doc, 'h3', {className: 'm-section-h m-result-sec-h', text: tr(api, lang, 'lootDropsTitle')}),
         h(doc, 'div', {className: 'm-drop-grid', 'data-testid': 'result-drops'}, dropNodes)
       );
@@ -4566,7 +4579,7 @@ function renderResults(ctx, root) {
           ]),
         ]));
       }
-      hero.append(h(doc, 'div', {className: 'm-settle-milestones', 'data-testid': 'settlement-milestones'}, msRows));
+      inventory.append(h(doc, 'div', {className: 'm-settle-milestones', 'data-testid': 'settlement-milestones'}, msRows));
     }
   }
 
@@ -4631,15 +4644,16 @@ function renderResults(ctx, root) {
         ]),
       ]));
     });
-    hero.append(chart);
+    analysis.append(chart);
   } else if (hasHighlights) {
-    hero.append(h(doc, 'div', {className: 'm-combat-highlights', 'data-testid': 'combat-highlights'}, [
+    analysis.append(h(doc, 'div', {className: 'm-combat-highlights', 'data-testid': 'combat-highlights'}, [
       maxCombo > 0 ? h(doc, 'span', {className: 'm-hl-pill', text: `${tr(api, lang, 'maxComboStat')} ${maxCombo}×`}) : null,
       reactions > 0 ? h(doc, 'span', {className: 'm-hl-pill', text: `${tr(api, lang, 'reactionsStat')} ${formatNum(reactions, lang)}`}) : null,
       overdriveUses > 0 ? h(doc, 'span', {className: 'm-hl-pill', text: `${tr(api, lang, 'overdriveStat')} ${formatNum(overdriveUses, lang)}`}) : null,
     ]));
   }
 
+  hero.append(overview,nextBuild,inventory,analysis,further);
   stack.append(hero);
 
   // Sticky Bottom Action Dock — zero-scroll immediate thumb reach above .bottom-nav on 360×640 & 390×844
@@ -4647,7 +4661,7 @@ function renderResults(ctx, root) {
     className: `m-settle-sticky-bar${isWin ? ' is-victory' : ' is-defeat'}`,
     'data-testid': 'settlement-sticky-bar',
   });
-  if (isWin && nextId) {
+  if (isWin && nextId && !trial) {
     const nextBtn = btn(ctx, {
       testid: 'btn-next-stage',
       label: tr(api, lang, 'nextStageBtn', {n: nextNum}),
@@ -4694,7 +4708,7 @@ function renderResults(ctx, root) {
   retryBtn.addEventListener('click', () => act(ctx, 'restart'));
   const lobbyBtn = btn(ctx, {testid: 'btn-results-menu', label: tr(api, lang, 'resultsLobbyBtn')});
   lobbyBtn.addEventListener('click', () => {
-    if (isWin && nextNum > 0) {
+    if (isWin && nextNum > 0 && !trial) {
       local.stageNum = nextNum;
       local.chapterIdx = getChapterForStage(nextNum).index;
     }
