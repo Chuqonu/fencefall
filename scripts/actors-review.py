@@ -205,6 +205,12 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
          e.frontierStacks=last?[1,6,3,4][sector-6]:0;
          e.frontierPriority=last;
          e.frontierCarrier=id==='rail';
+         if(id==='rail') {
+           e.frontierStacks=name.includes('brake')?1:last?3:0;
+           if(name.includes('exposed')) e.frontierExposedUntil=s.time+2.6;
+           e.frontierWindow=4.8;
+           if(last) e.frontierDue=s.time+(1-ramp)*4.8;
+         }
          e.frontierRevealed=!(last&&id==='beacon');
          if(id==='beacon') f.beamX=92;
          if(id==='citadel') {

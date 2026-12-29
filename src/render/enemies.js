@@ -31,6 +31,7 @@ import {
 } from './frontier-paint.js';
 import { paintMist, paintDawnBadge } from './dawn-field.js';
 import { paintQueen } from './queen-paint.js';
+import { paintRailbreaker } from './rail-paint.js';
 import { paintRiverCrab } from './crab-paint.js';
 import { paintMorningStar, paintAnchorWarden } from './dawn-paint.js';
 import { drawGlowSprite, drawWetStreak } from './textures.js';
@@ -2810,6 +2811,11 @@ function drawBossDominanceBase(ctx, t, color, enraged, radius, L) {
 
 // Boss 1: Corpse Ball Overlord (Amalgamated Bio-Mass Colossus — twisted I-beams, gaunt skulls & clawing arms!)
 function drawBossCorpseBall(ctx, t, attacking, enemy, L) {
+  if (L.pose?.finale?.id==='rail') {
+    drawBossDominanceBase(ctx,t,'#ff8949',false,29,L);
+    paintRailbreaker(ctx,enemy,L);
+    return;
+  }
   const enraged = enemy?.enraged === true;
   const roll = t * (enraged ? 4.4 : 2.5);
   const rim = enraged ? '#ff4e22' : '#e0724c';
