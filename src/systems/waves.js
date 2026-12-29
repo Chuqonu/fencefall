@@ -78,7 +78,12 @@ function ensureWaveState(state) {
       pendingWaveClears: 0,
     };
   }
-  return state.systems.waves;
+  // Older and partial v4 snapshots may have an empty extension map.
+  // Subtracting undefined below would make every wave immediately due.
+  const sys = state.systems.waves;
+  if (!Number.isFinite(sys.timeShift) || sys.timeShift < 0) sys.timeShift = 0;
+  if (!Number.isFinite(sys.endlessNextAt)) sys.endlessNextAt = 0;
+  return sys;
 }
 
 function resolveStageNum(state) {

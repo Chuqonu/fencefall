@@ -6,7 +6,7 @@
  */
 import { ARENA, DAMAGE_TYPES, WAVES_PER_STAGE } from '../shared.js';
 import { ENEMIES } from '../data/enemies.js';
-import { getStageSpec } from '../data/expeditions.js';
+import { getStageSpec, getStagePhases } from '../data/expeditions.js';
 import { MIRROR_WARNING } from './frontier-artillery.js';
 import { validDawnActor, validDawnState } from './frontier-dawn-save.js';
 import { validEndlessSignal } from './frontier-endless.js';
@@ -75,7 +75,22 @@ export function validEncounterSnapshot(s, stage, f) {
           || !Number.isInteger(item.squadXp) || !(item.squadXp >= 1 && item.squadXp < ENEMIES[item.kind]?.xp)) return false;
     }
   }
-  const approach = s.systems?.waves?.approach;
+  const schedule = s.systems?.waves;
+  if (schedule !== undefined) {
+    if (!record(schedule) || !optional(schedule.timeShift, 0, MAX_TIME)) return false;
+    if (schedule.waveStartedAt != null && !inRange(schedule.waveStartedAt, 0, s.time + .001)) return false;
+    if (!optional(schedule.endlessNextAt, 0, MAX_TIME)) return false;
+    if (schedule.bossWarned !== undefined && typeof schedule.bossWarned !== 'boolean') return false;
+    if (schedule.timeShift > 0) {
+      // Pulling a wave forward cannot borrow beyond the next scheduled
+      // entry. A fresh run has no previous wave to pull forward from.
+      const index = s.director?.nextWave;
+      if (!Number.isInteger(index) || index <= 0) return false;
+      const next = getStagePhases(stage)?.[Math.min(index, WAVES_PER_STAGE - 1)];
+      if (!next || schedule.timeShift > next.from + .001) return false;
+    }
+  }
+  const approach = schedule?.approach;
   if (!optional(s.systems?.waves?.bossAt, 0, s.time)) return false;
   if (approach != null && !validApproach(approach, stage)) return false;
   for (const e of s.enemies) if (!validActor(e, f) || !validDawnActor(e, f, s)) return false;
