@@ -1,6 +1,6 @@
 // V14 awards 55% of stage coins and 45% of the other base rewards per
 // hour. Keep the exact fraction of one item between collections. With the
-// stage-300 rate and a 12h cap all intermediate values are safe integers.
+// final-stage rate and a 12h cap all intermediate values are safe integers.
 const HOUR = 3600_000;
 const DENOMINATOR = 20 * HOUR;
 const RATES = { coins: 11, blueprints: 9, manuals: 9, wallMats: 9, exp: 9 };

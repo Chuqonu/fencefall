@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { TOTAL_STAGES } from '../src/shared.js';
+import { accruePatrol } from '../src/systems/doctrines-patrol.js';
 import { createProfile } from '../src/state.js';
 import { validateProfile, exportSave, importSave } from '../src/storage.js';
 import { compactTransferProfile, encodeSyncToken, decodeSyncToken } from '../src/account.js';
@@ -37,7 +39,7 @@ function transfer(p) {
 }
 
 test('early patrol collection and reloads preserve whole payouts, fractional resources, drops and RNG order', () => {
-  for (const stage of [1, 5, 20, 66, 200, 300]) {
+  for (const stage of new Set([1, 5, 20, 66, 200, 300, TOTAL_STAGES])) {
     const once = fixture(stage);
     const full = claimIdlePatrol(once, now + 12 * hour);
     assert.equal(full.rewards.gems.length, 4);
@@ -195,4 +197,37 @@ test('a five-digit year does not reset sweep limits on every click or on date ro
     assert.equal(getActionableBadges(copy, t).menuBreakdown.sweepsLeft, 0);
     assert.equal(performQuickSweep(copy, t).reason, 'noSweepsLeft');
   }
+});
+
+test('the final patrol rate preserves every fraction and sweep never claims a supply or trial objective', () => {
+  const stage = TOTAL_STAGES;
+  const p = fixture(stage);
+  const keys = ['coins', 'exp', 'blueprints', 'manuals', 'wallMats'];
+  const denominator = 20 * hour;
+  const cap = 12 * hour;
+  const prior = Object.fromEntries(keys.map(key => [key, denominator - 1]));
+  prior.cycleMs = cap - 1;
+  const base = getStageBaseRewards(stage);
+  for (const elapsed of [1, hour - 1, hour, cap - 1, cap]) {
+    const result = accruePatrol(base, elapsed, prior);
+    for (const key of keys) {
+      const rate = key === 'coins' ? 11n : 9n;
+      const exact = BigInt(prior[key]) + BigInt(base[key]) * rate * BigInt(elapsed);
+      assert.ok(exact <= BigInt(Number.MAX_SAFE_INTEGER));
+      assert.equal(result.earned[key], Number(exact / BigInt(denominator)));
+      assert.equal(result.carry[key] || 0, Number(exact % BigInt(denominator)));
+    }
+  }
+  p.campaign.firstCleared.stage_10 = true;
+  p.campaign.firstCleared['stage_' + stage] = true;
+  p.campaign.rematches = { 10: 1 };
+  p.campaign.frontierTrials = [stage];
+  p.campaign.frontierFeats = { [stage]: 1 };
+  p.patrol.carry = prior;
+  const q = transfer(p);
+  const before = structuredClone(q.campaign);
+  assert.ok(claimIdlePatrol(q, now + cap).ok);
+  for (let i = 0; i < MAX_SWEEPS_PER_DAY; ++i) assert.ok(performQuickSweep(q, now + cap).ok);
+  assert.equal(performQuickSweep(q, now + cap).reason, 'noSweepsLeft');
+  assert.deepEqual(transfer(q).campaign, before);
 });
