@@ -450,6 +450,9 @@ function frontierActions(ctx) {
       local.lobbyModal=null;
       sourceActions(ctx).bag();
     },
+    review(stage,id,goal) {
+      sourceActions(ctx).visit(stage,id,true,true,goal);
+    },
     deployMission(stage) {
       local.lobbyModal=null;
       act(ctx,'start',{stage,rematch:true});
@@ -478,15 +481,15 @@ function sourceActions(ctx) {
       else act(ctx,'screen',{name:'gems'});
       doc.querySelector?.('[data-testid="gem-bag-section"]')?.scrollIntoView?.({block:'start'});
     },
-    visit(stage,id,trial,review) {
+    visit(stage,id,trial,review,trackedGoal) {
       if(api.getProfile()!==profile || !isStageUnlocked(profile,stage))return;
       frontierActions(ctx).visit(stage);
       const trigger=doc.querySelector?.('[data-testid="btn-tactics"]');
       const menu={...ctx,screen:'menu',rerender:()=>ctx.rerenderScreen('menu')};
       const checkTrial=()=>{
-        if(!trial || api.getProfile()!==profile || profile.doctrines?.active!==id)return;
+        if(!trial || api.getProfile()!==profile || (!trackedGoal&&profile.doctrines?.active!==id))return;
         const control=doc.querySelector?.('[data-testid="btn-trial-lobby"]');
-        trialDetails(menu,stage,control||trigger,frontierActions(menu));
+        trialDetails(menu,stage,control||trigger,frontierActions(menu),trackedGoal);
       };
       const prepare=()=>{menu.rerender();checkTrial();};
       // Navigation is explicit. Tactic, socket page, equipment and deployment

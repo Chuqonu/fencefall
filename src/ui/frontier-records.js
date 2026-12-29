@@ -4,12 +4,13 @@ import {STAGES_PER_CHAPTER, TOTAL_STAGES} from '../shared.js';
 import {FRONTIER_CHAPTERS, getFrontierTrial, isFrontierTrialUnlocked} from '../data/frontier.js';
 import {getStageSpec, highestUnlockedStage} from '../data/expeditions.js';
 import {SKILLS} from '../data/skills.js';
-import {GEM_AFFIXES} from '../data/meta-catalog.js';
+import {formatGemEffect} from '../i18n.js';
+import {GEM_AFFIXES,getGemAffixValue,getGemBucketForAffix} from '../data/meta-catalog.js';
 import {DOCTRINES, FRONTIER_START} from '../systems/doctrines.js';
 import {gemProgress} from '../systems/gem-goal.js';
-import {getTrialRewardPreview} from '../systems/progression.js';
+import {getTrialRewardPreview,getRecoveryTrialChoices} from '../systems/progression.js';
 import {getFrontierObjective} from '../systems/frontier.js';
-import {catalogIcon, navIcon} from './icons.js';
+import {catalogIcon, navIcon,gemShapeIcon} from './icons.js';
 import {h, btn, openPanel} from './controls.js';
 import {confirmFullBag} from './gem-space.js';
 import {chooseTrialGoal,earnedFeats,featCount} from './trial-goals.js';
@@ -19,7 +20,49 @@ const markCount = TOTAL_STAGES - FRONTIER_START + 1;
 const stageTitle = (stage, zh) => zh ? `第 ${stage} 关` : `Stage ${stage}`;
 const won = (profile, stage) => !!profile.campaign?.frontierTrials?.includes(stage);
 
-export function trialDetails(ctx, stage, trigger, actions) {
+// Only the six recovery trials have four distinct Star Core previews.
+// Compare without equipping. The standard tactics review still owns every
+// change of loadout, including linked pages and preferred parts.
+function prizeChoices(ctx,panel,stage,review) {
+  const {doc,profile,lang}=ctx;
+  const offers=getRecoveryTrialChoices(profile,stage);
+  if(!offers)return;
+  const zh=lang==='zh';
+  const target=gemProgress(profile);
+  const tracked=target&&!target.met?target.affixId:null;
+  const details=h(doc,'details',{className:'ff-prize-routes'},[
+    h(doc,'summary',{'data-testid':'trial-compare',text:zh?'按战术比较 4 种首胜星核':'Compare all 4 first-win cores'}),
+    h(doc,'p',{text:zh?'按出战战术发一颗。切换战术后重打不会再发。'
+      :'Your starting tactic sets the one prize for this trial. Replays never pay it again.'}),
+  ]);
+  for(const row of offers) {
+    const {routeId:id,affixId,withMedalAffixId:alt,rarity,selected}=row;
+    const route=DOCTRINES[id]?.name[lang]||(zh?'基础战术':'Standard');
+    const pinned=tracked===affixId||tracked===alt;
+    const effect=a=>formatGemEffect(a,getGemAffixValue(a,rarity),lang);
+    const name=(selected?'✓ ':'')+route+(pinned?(zh?' · 追踪':' · Pinned'):'');
+    const label=h(doc,'span',{},[
+      h(doc,'strong',{text:name}),h(doc,'span',{text:effect(affixId)}),
+    ]);
+    if(alt!==affixId)label.append(h(doc,'small',{text:(zh?'同场新勋章改为 ':'With a new medal instead · ')+effect(alt)}));
+    const items=[
+      gemShapeIcon(doc,getGemBucketForAffix(affixId),rarity,26),label,
+      h(doc,'b',{text:selected?(zh?'当前':'Current'):(zh?'核对 ›':'Review ›')}),
+    ];
+    const key='trial-choice-'+(id||'standard');
+    const choice=selected?h(doc,'div',{className:'ff-prize-route is-current','data-testid':key},items)
+      :btn(ctx,{className:'ff-prize-route',testid:key,'aria-haspopup':'dialog'},items);
+    if(!selected)choice.addEventListener('click',()=>{
+      if(ctx.api.getProfile()!==profile)return;
+      panel.close();
+      review(id);
+    });
+    details.append(choice);
+  }
+  panel.body.append(details);
+}
+
+export function trialDetails(ctx, stage, trigger, actions, trackedGoal) {
   const {doc, lang, profile} = ctx;
   if (!isFrontierTrialUnlocked(profile, stage)) return;
   const spec = getStageSpec(stage);
@@ -73,7 +116,8 @@ export function trialDetails(ctx, stage, trigger, actions) {
         'data-testid':'trial-gem-pin',text:guidance}));
     }
   }
-  const focused=chooseTrialGoal(ctx,panel,stage);
+  if(!earned)prizeChoices(ctx,panel,stage,id=>actions.review(stage,id,focused()));
+  const focused=chooseTrialGoal(ctx,panel,stage,trackedGoal);
   const normal = btn(ctx, {testid: 'btn-trial-prep', label: zh ? '前往备战' : 'Prepare'});
   normal.addEventListener('click', () => { panel.close(); actions.visit(stage); });
   const start = btn(ctx, {
@@ -196,6 +240,7 @@ export function recordsButton(ctx, actions) {
           challenge.addEventListener('click', () => {
             trialDetails(ctx, end, challenge, {
               bag() { panel.close(); actions.bag(); },
+              review(n,id,goal) { panel.close(); actions.review(n,id,goal); },
               visit(n) { panel.close(); actions.visit(n); },
               deploy(n,focus) { panel.close(); actions.deploy(n,focus); },
             });

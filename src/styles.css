@@ -8688,3 +8688,15 @@ html.is-ios-standalone .hud.battle-top {
 .ff-prize-choice { display:flex; align-items:center; color:#ffccb1; gap:9px; min-height:48px; line-height:1.4; font-size:.88rem; cursor:pointer; }
 .ff-prize-choice input { width:22px; height:22px; flex:none; margin:0; accent-color:#fbba53; }
 .ff-prize-choice:focus-within { outline:2px solid #ffd384; outline-offset:3px; }
+
+.ff-prize-routes { margin-top:8px; border:1px solid #49606e; background:#0d171f; text-align:left; }
+.ff-prize-routes summary { color:var(--route); font-size:.89rem; font-weight:750; cursor:pointer; line-height:1.4; min-height:44px; padding:12px 10px; }
+.ff-prize-routes p { color:#c5d5e0; margin:0 9px 9px; font-size:.83rem; line-height:1.4; }
+.ff-prize-routes .ff-prize-route { display:grid; align-items:center; grid-template-columns:26px minmax(0,1fr) auto; gap:7px; width:100%; white-space:normal; min-height:52px; text-align:left; padding:8px; line-height:1.36; background:#172733; border:0; border-top:1px solid #385263; color:#f2fcff; font-size:.85rem; font-weight:550; letter-spacing:0; }
+.ff-prize-routes .ff-prize-route.is-current { background:#123530; box-shadow:inset 3px 0 #69e6bc; }
+.ff-prize-route > span { display:grid; gap:3px; overflow-wrap:anywhere; }
+.ff-prize-route strong { color:#ffd58e; }
+.ff-prize-route small { color:#afe4f8; font-size:.8rem; }
+.ff-prize-route b { color:#91eacb; font-size:.77rem; }
+.ff-prize-routes button:focus-visible,.ff-prize-routes summary:focus-visible { outline:2px solid #fde696; outline-offset:-3px; }
+.ff-prize-routes button:hover { background:#20394a; }

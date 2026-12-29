@@ -1792,7 +1792,7 @@ export function updateCombat(state, dt) {
   if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused) return;
   if (!(dt > 0)) return;
 
-  updateFrontier(state, dt, applyWallDamage, addProjectile);
+  updateFrontier(state, dt, applyWallDamage, addProjectile, damageEnemy);
   if (state.fence?.hp <= 0) return;
 
   // Smoothly decay visual-only hit flash & recoil timers before new hits register this tick

@@ -25,6 +25,7 @@ import { getStageSpec, stageNumber } from './data/expeditions.js';
 import { createProfile, createRun, createRunState } from './state.js';
 import { computeMetaStats } from './systems/progression.js';
 import { ensureGunState, ensureMetaStats, syncGunState } from './systems/hero.js';
+import { finishFrontierEncounter } from './systems/frontier.js';
 import { beginRematch, updateRematch } from './systems/rematch.js';
 import { updateWaves } from './systems/waves.js';
 import { updateMovement } from './systems/movement.js';
@@ -262,7 +263,8 @@ function resolveOutcome(state) {
       state.wave.cleared = state.wave.total || WAVES_PER_STAGE;
       state.wave.done = true;
     }
-    // Trigger Wave 20 final clear heal before scoring stars
+    // Resolve any live objective before the last heal and the star tally.
+    finishFrontierEncounter(state);
     applyFinalWaveClearHeal(state);
     const stars = computeStars(state);
     state.phase = 'victory';

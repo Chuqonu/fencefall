@@ -146,6 +146,39 @@ def play(b, args):
                 click("track-"+args.track)
                 assert tid("track-"+args.track).get_attribute("aria-pressed")=="true"
                 snap("08-tracker")
+            if args.review_route:
+                assert args.seed is None
+                def inventory():
+                    return page.evaluate("""()=>{
+                      const p=window.__FENCEFALL_API__.getProfile();
+                      return {gems:p.gems,gear:p.gear,funds:p.currencies,styles:p.doctrines,
+                              trials:p.campaign.frontierTrials,runs:p.settledRuns.length};
+                    }""")
+                before=inventory()
+                click('trial-compare')
+                tid('trial-compare').evaluate("e=>e.scrollIntoView({block:'start'})")
+                route=args.review_route
+                choices=page.locator('.ff-prize-route')
+                assert choices.count()==4 and page.locator('button.ff-prize-route').count()==3
+                assert inventory()==before
+                wide=choices.evaluate_all("ns=>ns.filter(n=>n.scrollWidth>n.clientWidth+2).length")
+                assert not wide
+                snap('08a-prizes')
+                log('compare',rows=choices.all_inner_texts(),target=route)
+                click('trial-choice-'+route)
+                snap('08b-review')
+                assert inventory()==before
+                click('btn-source-stop' if route=='standard' else 'btn-tactics-apply')
+                tid('trial-brief').wait_for()
+                assert inventory()['styles']['active']==(None if route=='standard' else route)
+                assert inventory()['runs']==before['runs'] and inventory()['funds']==before['funds']
+                if args.track:assert tid("track-"+args.track).get_attribute('aria-pressed')=='true'
+                click('trial-compare')
+                assert 'is-current' in tid('trial-choice-'+route).get_attribute('class')
+                tid('trial-choice-'+route).evaluate("e=>e.scrollIntoView({block:'center'})")
+                snap('08c-switched')
+                log('reviewed',expected=tid('trial-choice-'+route).inner_text())
+                args.route=None if route=='standard' else route
         if args.menu_only:
             return
         if args.seed is None:
@@ -162,8 +195,10 @@ def play(b, args):
         log("deployed", **state(page))
         assert state(page)["stage"] == args.stage
         assert state(page)["trial"] == args.trial
-        if args.route:
+        if args.route or args.review_route:
             assert state(page)["route"] == args.route
+        if args.track:
+            assert page.evaluate(API+'.getState().systems.trialFocus')==args.track
         seen = set()
         card_count = 0
         grant_count = 0
@@ -371,6 +406,7 @@ if __name__ == "__main__":
     parser.add_argument("--lang", default="zh", choices=["zh","en"])
     parser.add_argument("--route", choices=["breach","arc","guard"])
     parser.add_argument("--renderer", default="webgl2", choices=["webgl2","canvas2d"])
+    parser.add_argument("--review-route",choices=["breach","arc","guard","standard"])
     parser.add_argument("--fixture")
     parser.add_argument("--seed", type=int)
     parser.add_argument("--plan")

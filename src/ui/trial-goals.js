@@ -35,12 +35,12 @@ export function featCount(profile,stage) {
   return getTrialRecord(profile,stage)?.filter(feat=>feat.earned).length || 0;
 }
 
-export function chooseTrialGoal(ctx,panel,stage) {
+export function chooseTrialGoal(ctx,panel,stage,initial) {
   const {doc,lang,profile}=ctx;
   const zh=lang==='zh';
   const feats=(getTrialRecord(profile,stage)||[]).filter(f=>f.bit);
   if (!feats.length) return ()=>undefined;
-  let selected=(feats.find(f=>!f.earned)||feats[0]).id;
+  let selected=(feats.find(f=>f.id===initial)||feats.find(f=>!f.earned)||feats[0]).id;
   const group=h(doc,'section',{className:'ff-trial-goals','data-testid':'trial-goals'},[
     h(doc,'strong',{text:zh?'追踪战功':'Track a distinction'}),
     h(doc,'p',{text:zh?'胜利时分别判定，可分局完成。追踪只改变提示，暂停时可换。'
