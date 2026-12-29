@@ -698,19 +698,25 @@ export function updateMovement(state, dt) {
     }
   }
 
-  // 8. Bandage Medic AoE ally heal aura (2.5% Max HP/s within 96px, cut -75% if healer is burning)
-  if (healers.length > 0) {
-    for (const healer of healers) {
-      const special = ENEMIES.bandage.special;
-      const healMult = getHealMultiplier(healer) * supplies;
-      const auraRange = special.auraRange || 96;
-      const auraPct = (special.auraHealPct || 0.025) * healMult;
-      for (const ally of living) {
-        if (ally.id === healer.id || ally.hp >= ally.maxHp || ally.burrowed) continue;
-        if (Math.hypot(ally.x - healer.x, ally.y - healer.y) <= auraRange) {
-          ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * auraPct * dt);
-        }
+  // 8. Only the strongest nearby medical aura applies, like Vanguard haste.
+  // In narrow lanes several dozen healers can occupy the same 96px area.
+  // Stacking their effects once healed more than 100% max HP per second.
+  if (healers.length && supplies > 0) {
+    const special = ENEMIES.bandage.special;
+    const radiusSq = special.auraRange ** 2;
+    const rate = special.auraHealPct * supplies * dt;
+    for (const ally of living) {
+      if (ally.hp >= ally.maxHp || ally.burrowed) continue;
+      let best = 0;
+      for (const healer of healers) {
+        if (ally === healer) continue;
+        const dx = ally.x - healer.x;
+        const dy = ally.y - healer.y;
+        if (dx * dx + dy * dy > radiusSq) continue;
+        best = Math.max(best, getHealMultiplier(healer));
+        if (best === 1) break;
       }
+      if (best > 0) ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * rate * best);
     }
   }
 }

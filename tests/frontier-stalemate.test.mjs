@@ -102,3 +102,30 @@ test('V14 stage 23 synthetic late save recovers an off-field regenerating medic 
   assert.equal(loaded.kills, 377);
   assert.ok(loaded.skillDamage.gun >= 20051);
 });
+
+test('medical auras use the strongest source, even in a packed lane with 45 medics', () => {
+  for (const reverse of [false, true]) {
+    const s = startRun({ stage: 208, seed: 42 });
+    const spawn = (kind) => {
+      const e = spawnEnemy(s, kind, { x: 180, y: 140, hp: 1000, exactStats: true });
+      e.speed = 0;
+      e.hp = 500;
+      return e;
+    };
+    const ally = spawn('walker');
+    const medics = Array.from({ length: 45 }, () => spawn('bandage'));
+    const healthy = medics.pop();
+    for (const m of medics) applyStatus(s, m, { type: 'burn', dps: 1, duration: 4 });
+    if (reverse) s.enemies.reverse();
+    updateMovement(s, 1);
+    assert.equal(ally.hp, 525);
+    assert.equal(healthy.hp, 536.25, 'self regen and one adjacent reduced aura');
+    assert.equal(medics[0].hp, 532.5, 'reduced self regen plus one healthy aura');
+    applyStatus(s, healthy, { type: 'freeze', duration: 1 });
+    updateMovement(s, 1);
+    assert.equal(ally.hp, 531.25, 'burning aura only');
+    for (const m of medics) m.y += 120;
+    updateMovement(s, 1);
+    assert.equal(ally.hp, 531.25);
+  }
+});
