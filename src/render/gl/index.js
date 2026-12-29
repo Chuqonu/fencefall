@@ -83,8 +83,8 @@ import {
   BASTION_ATMOSPHERE_NORTH_STAR,
 } from './world3d.js';
 import { createActors3D, computeHero3DAnchors } from './actors3d.js';
-import { applyStageLens, stageLens, unstagePoint, watchCanvasBox } from '../viewport.js';
-import { applyBattleLens } from './lens.js';
+import { applyStageLens, fitStageLens, stageLens, unstagePoint, watchCanvasBox } from '../viewport.js';
+import { frameBattleLens } from './lens.js';
 import { createActorSampler, labelHeight } from '../actor-motion.js';
 import {
   admitFeedback, bossExclusion, clusterReactions, coversBoss, drawApproachWarning, drawIncomingLanes,
@@ -2233,9 +2233,10 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     // amount, leaving HUD bars, input and the cached roadway behind.
     const cam=buildBattleCamera3D(CAMERA_3D,aspect);
     applyCameraRigToCamera3D(cam,rigPose);
-    const camTf=reduced || menu ? stageLens(null)
+    const liveLens=reduced || menu ? stageLens(null)
       : stageLens(state,1+cameraZoom,camX,camY+clamp(140*pitchRecoil,-2.5,2.5));
-    const compositeLens=applyBattleLens(cam,camTf,cachedView);
+    const camTf=fitStageLens(liveLens,menu?null:viewport.header());
+    const compositeLens=frameBattleLens(cam,liveLens,camTf,cachedView);
     if (canvas) canvas.__ffCameraTransform = camTf;
     if (overlayCanvas) overlayCanvas.__ffCameraTransform = camTf;
     lastCam = cam;
@@ -2305,7 +2306,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       texSize: dynQ.texSize, qualityTier: dynQ.tier, menuMode: rigPose.mode,
     });
     if (cachedView && environment) {
-      const key = [rigPose.mode, lighting.biome, biomePbrCache.revision, dynQ.texSize, lighting.neonPrimary, bossActive, !!rangePosRad, rangePosRad?.join(),
+      const key = [rigPose.mode, camTf.fit, lighting.biome, biomePbrCache.revision, dynQ.texSize, lighting.neonPrimary, bossActive, !!rangePosRad, rangePosRad?.join(),
         state.metaStats?.wallSkills?.includes('fire_moat'), reduced].join('|');
       draws += environment.render(postprocess.sceneTarget, key, () =>
         drawBackdrop(collectDynamicLights(null, 0, {lighting, maxLights:10})));

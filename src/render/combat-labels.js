@@ -233,9 +233,10 @@ export function drawApproachWarning(ctx, state, intro, now, reduced, lang, tf) {
   if (t<0 || t>=1) return false;
   const opacity=clamp(t*10+.42,0,1) * clamp((1-t)*5,0,1);
   const drift=reduced ? 0 : Math.cos(t*Math.PI*4)*2;
-  const center=ARENA.width*.5;
-  const width=lang==='zh' ? 96 : 131;
-  const y=43;
+  const low=tf?.headerTop>=31;
+  const center=low ? 73 : ARENA.width*.5;
+  const width=lang==='zh' ? 96 : low ? 111 : 131;
+  const y=low ? 579 : 43;
   const e=state.preview;
   const source=projectPoint(e.x,e.y+e.radius,0,true);
   const point=tf ? stagePoint(source.sx,source.sy,tf) : source;
@@ -251,11 +252,11 @@ export function drawApproachWarning(ctx, state, intro, now, reduced, lang, tf) {
     ctx.textBaseline='middle';
     ctx.font='900 11px system-ui, sans-serif';
     ctx.fillStyle='#ffdec7';
-    ctx.fillText(lang==='zh' ? '首领接近' : 'BOSS INCOMING',center,y+.44);
+    ctx.fillText(lang==='zh' ? '首领接近' : 'BOSS INCOMING',center,y+.44,width-8);
   }
   for (const d of [-1,1]) {
     const tx=point.sx+d*(25+drift);
-    const ty=clamp(point.sy-13,76,124);
+    const ty=clamp(point.sy-13,Math.max(76,(tf?.headerTop||0)+8),178);
     ctx.beginPath();
     ctx.moveTo(tx,ty);
     ctx.lineTo(tx+d*7.13,ty-4.4);
@@ -266,7 +267,7 @@ export function drawApproachWarning(ctx, state, intro, now, reduced, lang, tf) {
     ctx.strokeStyle='#511f29';
     ctx.lineWidth=1.18;
     ctx.stroke();
-    for (let i=0;i<3;i++) {
+    for (let i=0;i<(low?1:3);i++) {
       const edge=center+d*(width*.5+5+i*6);
       ctx.beginPath();
       ctx.moveTo(edge,y-8);

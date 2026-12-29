@@ -25,7 +25,7 @@
  * Simulation state and gameplay RNG are strictly read-only.
  */
 
-import { applyStageLens, stageLens, unstagePoint, watchCanvasBox } from './viewport.js';
+import { applyStageLens, fitStageLens, stageLens, unstagePoint, watchCanvasBox } from './viewport.js';
 import { visibilityGain } from './impact-layer.js';
 import { createActorSampler, footWorldY, labelHeight } from './actor-motion.js';
 import {
@@ -4070,9 +4070,9 @@ export function createRenderer(canvas) {
     };
 
     // Directional damped-spring camera impulse + smooth zoom (skipped cleanly under reducedMotion or !rich!)
-    const camTf = !rich || reduced || ui.isMenuBackdrop
-      || typeof ctx.scale!=='function' || typeof ctx.translate!=='function'
-      ? stageLens(null) : stageLens(state,camZoom,camX,camY,camZoomPivotY);
+    const hasLens=rich && !ui.isMenuBackdrop && typeof ctx.scale==='function' && typeof ctx.translate==='function';
+    const liveLens=(!hasLens || reduced) ? stageLens(null) : stageLens(state,camZoom,camX,camY,camZoomPivotY);
+    const camTf=fitStageLens(liveLens,hasLens?viewport.header():null);
     canvas.__ffCameraTransform=camTf;
     const didCamTransform=Boolean(camTf.shakeX || camTf.shakeY || camTf.zoomScale!==1);
     if (didCamTransform) {
@@ -4085,6 +4085,7 @@ export function createRenderer(canvas) {
 
     try {
       const worldOpts = {
+        overscan:camTf.fit<1,
         time: visualTime,
         reducedMotion: reduced,
         lighting,

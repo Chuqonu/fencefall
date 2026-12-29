@@ -64,6 +64,8 @@ PROBE=r"""async ({frames})=>{
   if (cv.__ffCameraTransform?.pivotY) {
     setScene('entry');
     s.overdrive.activeTimer=3;
+    // Give the live spring a real interval after resetting the run.
+    await next();
     for (const sec of [1.96,2,2.2]) {
       updateAt(sec);draw();await next();
       const p=point();
@@ -113,6 +115,55 @@ BLOOM=r"""async ()=>{
 }"""
 
 
+HEADER=r"""async ({pad,top,board,sec})=>{
+  document.body.className='shell';
+  const marker=document.querySelector('.battle-top') || document.body.appendChild(document.createElement('div'));
+  Object.assign(marker.style,{position:'absolute',display:innerWidth>=550&&innerWidth>=1.3*innerHeight?'none':'block',height:(98+pad)+'px',boxSizing:'border-box',
+    width:'100%',paddingTop:(5+pad)+'px',background:'#111920',color:'white',textAlign:'center',zIndex:99});
+  marker.className='hud battle-top';
+  marker.textContent='98 px header plus simulated inset '+pad;
+  const cv=document.querySelector('#game');
+  for(const el of document.querySelectorAll('canvas')) {
+    Object.assign(el.style,{width:board*9/16+'px',height:board+'px',top:top+'px',left:(innerWidth-board*9/16)*.5+'px'});
+  }
+  await new Promise(requestAnimationFrame);
+  await new Promise(requestAnimationFrame);
+  r.resize();
+  setScene('entry'); s.overdrive.activeTimer=3;
+  updateAt(sec);draw();
+  const rect=cv.getBoundingClientRect();
+  const tf=cv.__ffCameraTransform;
+  const {stagePoint}=await import('/src/render/viewport.js');
+  const batch=[];
+  for(const [x,y] of [[60,124],[282,78],[182,510],[201,178]]) {
+    const p=stagePoint(x,y,tf);
+    const scale=Math.min(cv.width/360,cv.height/640);
+    const w=Math.round(360*scale),h=Math.round(640*scale);
+    const px=(Math.round((cv.width-w)/2)+p.sx*w/360)/cv.width;
+    const py=(Math.round((cv.height-h)/2)+p.sy*h/640)/cv.height;
+    const sample=r.pointFromClient(rect.left+px*rect.width,rect.top+py*rect.height);
+    const error=Math.hypot(x-sample.sx,y-sample.sy);
+    if (!(error<.2)) throw Error('Input drift '+error);
+    batch.push({x,y,error});
+  }
+  return {tf,batch,board,top,pad,sec};
+}"""
+
+
+def frames_with_header(page,backend,args):
+    # Synthetic labels isolate projection from CSS changes. For actual HUD
+    # and touch use actors-battle.py and the packaged game.
+    records={}
+    for name,w,h,top,board,pad in [('short',320,568,0,568,0),('notch',390,844,75,694,58),
+                                  ('tall',375,812,73,666,0),('landscape',844,390,0,390,0)]:
+        page.set_viewport_size(dict(width=w,height=h))
+        row=page.evaluate(HEADER,dict(top=top,board=board,pad=pad,sec=2.1))
+        assert bool(row['tf'].get('headerTop'))==(name in ('short','notch')),row
+        records[name]=row
+        page.screenshot(path=args.out/(backend+'-'+name+'.png'))
+    return records
+
+
 def run(args):
     args.out.mkdir(parents=True,exist_ok=True)
     results={}
@@ -137,7 +188,12 @@ def run(args):
             page.route('**/*',intercept)
             page.goto(ORIGIN)
             setup=page.evaluate(REVIEW['SETUP'],dict(backend=backend,seed=14017,stage=1,size=15,portrait=False,facing=0,sampled=True))
+            headers=frames_with_header(page,backend,args) if args.headers else {}
+            if args.headers:
+                page.evaluate("""()=>{document.body.className='';document.querySelector('.battle-top').remove()}""")
+                page.set_viewport_size(dict(width=760,height=830))
             result=page.evaluate(PROBE,dict(frames=args.frames))
+            result['headers']=headers
             if backend=='gl' and not args.allow_reads:
                 result['bloom']=page.evaluate(BLOOM)
             print(backend,result,flush=True)
@@ -162,5 +218,6 @@ if __name__=='__main__':
     parser.add_argument('--root',type=Path,default=ROOT)
     parser.add_argument('--out',type=Path,default=ROOT/'artifacts'/'viewport')
     parser.add_argument('--frames',type=int,default=12)
+    parser.add_argument('--headers',action='store_true',help='Also verify short boards with simulated HUD insets')
     parser.add_argument('--allow-reads',action='store_true',help='Record a pre-observer baseline')
     run(parser.parse_args())

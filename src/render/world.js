@@ -4711,6 +4711,36 @@ function drawDynamicRampartDetails(ctx, state, ratio, lighting, time, reduced, m
   ctx.restore();
 }
 
+// The short-screen fit reveals up to 27 logical pixels on each side of
+// the original Canvas painting. Continue the metal facade into that margin
+// without stretching the pavement or changing the aiming coordinate grid.
+function drawExpandedFlanks(ctx,lighting) {
+  for(const side of [-1,1]) {
+    const x=side<0 ? 0 : W;
+    const led=side<0?lighting.neonPrimary:lighting.neonSecondary;
+    const strip=(d,y,w,h,color)=>{
+      ctx.fillStyle=color;
+      ctx.fillRect(x+side*d,y,side*w,h);
+    };
+    strip(0,0,40,H,'#0e1825');
+    strip(2,0,4,H,'#1a293a');
+    strip(8,0,1,H,'#29384b');
+    strip(17,0,7,H,'#172536');
+    strip(0,0,1,H,'#060d16');
+    for(let y=103;y<520;y+=83) {
+      strip(1,y,26,2,'#090e17');
+      strip(1,y+2,28,1,'#35444e');
+      strip(3,y+12,2,9,led);
+    }
+    strip(0,526,40,5,'#354656');
+    strip(2,527,23,1.5,led);
+    strip(0,539,40,4,'#08101b');
+    strip(0,553,40,6,'#273649');
+    strip(1,562,32,1.5,'#a0763e');
+    strip(8,570,2,30,'#455d72');
+  }
+}
+
 // =========================================================================
 // MINIMAL-CTX FALLBACK (for unit tests with fillRect-only stubs)
 // =========================================================================
@@ -4758,6 +4788,8 @@ export function drawWorld(ctx, state, options) {
     } else {
       renderStaticBackdrop(ctx, lighting, profile, hasBoss);
     }
+
+    if (opts.overscan) drawExpandedFlanks(ctx,lighting);
 
     // 2. Dynamic animated sky (aurora, stars, sweeping sky searchlights, beacons, holo scanlines, bokeh AV streams)
     drawLiveSkyAnimation(ctx, lighting, profile, time, reduced, hasBoss);

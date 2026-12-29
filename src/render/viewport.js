@@ -8,6 +8,7 @@ import { ARENA } from '../shared.js';
 export function watchCanvasBox(canvas,measure) {
   let observer=null;
   let bounds=null;
+  let header=null;
   if (typeof globalThis.ResizeObserver==='function') {
     try {
       observer=new globalThis.ResizeObserver(entries=>{
@@ -24,6 +25,7 @@ export function watchCanvasBox(canvas,measure) {
   function read(force=false) {
     if (!observer || force || !bounds) {
       const box=measure();
+      header=measureHeader(canvas,box);
       bounds=box?.width>2 && box?.height>2 ? box : null;
       return box;
     }
@@ -31,6 +33,7 @@ export function watchCanvasBox(canvas,measure) {
   }
   return {
     read,
+    header:()=>header,
     dirty:()=>!!observer && !bounds,
     dispose() {
       observer?.disconnect?.();
@@ -88,4 +91,42 @@ export function applyStageLens(ctx,tf) {
     ctx.translate(-tf.pivotX,-tf.pivotY);
   }
   if (tf.shakeX || tf.shakeY) ctx.translate(tf.shakeX,tf.shakeY);
+}
+
+// The boss panel is always allocated for a whole mission. Using its maximum
+// extent instead of the current label height avoids moving the target when a
+// wave starts. Keep a uniform pixel aspect and anchor the view at the foot of
+// the wall. The landscape shell puts the controls outside the arena.
+export function headerFrame(clientW,clientH,boardTop,boardHeight,extra=0) {
+  if (![clientW,clientH,boardTop,boardHeight,extra].every(Number.isFinite)
+      || clientW<1 || clientH<1 || boardHeight<2
+      || (clientW>=550 && clientW>=clientH*1.30)) return null;
+  const top=Math.max(0,(98+Math.max(0,extra)-boardTop)*ARENA.height/boardHeight);
+  if (top<31) return null;
+  const scale=Math.max(.87,1-Math.max(0,top+26-91)/(ARENA.height-91));
+  return {top,scale};
+}
+
+function measureHeader(canvas,box) {
+  const shell=canvas?.closest?.('.shell');
+  const win=canvas?.ownerDocument?.defaultView;
+  if (!shell || !win || !box) return null;
+  const header=shell.querySelector?.('.hud.battle-top');
+  if (!header) return null;
+  const pad=parseFloat(win.getComputedStyle(header).paddingTop)||5;
+  return headerFrame(win.innerWidth,win.innerHeight,box.top,box.height,pad-5);
+}
+
+// Compose the layout fit outside the live zoom. The same single inverse in
+// unstagePoint consequently handles the HUD, both renderers and shell input.
+export function fitStageLens(live,frame) {
+  if (!frame) return live;
+  const k=frame.scale;
+  return {
+    ...live,
+    zoomScale:k*live.zoomScale,
+    shakeY:live.shakeY+(1-k)*(ARENA.height-live.pivotY)/(k*live.zoomScale),
+    headerTop:frame.top,
+    fit:k,
+  };
 }

@@ -20,3 +20,18 @@ export function applyBattleLens(cam,tf,cached) {
   cam.stageLens=tf;
   return null;
 }
+
+// Cache the expanded, centred projection. The live impulse remains a sample
+// offset inside that plate. Sampling a smaller scene with an inverse zoom
+// would clamp at both curbs and repeat the edge pixels.
+export function frameBattleLens(cam,live,fitted,cached) {
+  const k=fitted.fit;
+  if (!cached || !(k<1)) return applyBattleLens(cam,fitted,cached);
+  const anchor=ARENA.height;
+  applyBattleLens(cam,{zoomScale:k,pivotX:ARENA.width*.5,pivotY:anchor,shakeX:0,shakeY:0},false);
+  return applyBattleLens(cam,{
+    zoomScale:live.zoomScale,
+    pivotX:live.pivotX,pivotY:anchor+(live.pivotY-anchor)*k,
+    shakeX:live.shakeX*k,shakeY:live.shakeY*k,
+  },true);
+}
