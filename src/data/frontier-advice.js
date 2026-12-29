@@ -48,6 +48,7 @@ const EXCEPTIONS = {
   7: plan('arc', 'electro_pierce thermobaric gun', '电磁击落乌鸦，温压清后排', 'Electro for crows, Thermo behind'),
   17: plan('arc', 'thermobaric electro_pierce gun', '火烧医疗兵，电磁穿盾', 'Burn medics, shock shields'),
   46: plan('arc', 'thermobaric dry_ice electro_pierce', '先清远射手，留冰火打毒蜂', 'Stop shooters, save ice for wasps'),
+  200: plan('arc', 'thermobaric dry_ice gun', '用火清霜兽与蜂群，冰拦电锯', 'Burn beasts and wasps, ice saws'),
   66: plan('breach', 'gun dry_ice high_energy_ray', '连发拆盾，分裂物理弹打首领', 'Burst strips armor. Split for boss'),
 };
 

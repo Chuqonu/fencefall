@@ -660,6 +660,9 @@ function buildStageSpec(n) {
     if (n === 66) {
       summaryEn = 'Freeze berserkers, strip shields with Burst, then keep physical bullets for +50% against the boss.';
       summaryZh = '用干冰阻止电锯冲锋，主炮连发快速拆盾。保留物理弹对付元素破解者，伤害提高 50%。';
+    } else if (n === 200) {
+      summaryEn = 'Use fire on the frost beasts and wasps. Freeze charging berserkers, then aim through the summoned pack at the Chaos Maker.';
+      summaryZh = '霜兽和毒蜂都怕火，干冰拦住电锯冲锋。混沌制造者会召唤尸群，保留穿透弹瞄准首领。';
     } else if (n === 35 || n === 40 || n === 45 || n === 50) {
       summaryEn = focusEn + '. Stop the charge with three unresisted hits or Overdrive. Deal +25% damage for 3s.';
       summaryZh = focusZh + '。蓄力时用不受抗性减伤的攻击直击首领三次，或启动超载。打断后首领在 3 秒内受到的伤害提高 25%。';
@@ -982,6 +985,16 @@ function buildStagePhases(n) {
       // Approach down the center, then left and right. The gun can pierce
       // the first two lines while the player builds area damage.
       for (const g of groups) g.laneX = w <= 2 ? ARENA.heroX : w === 3 ? 108 : 252;
+    }
+    if (n === 200 && w >= 5 && w <= 8) {
+      // The wasps expose a lane before the pierce-blocking herd arrives.
+      // Alternate sides without changing HP, XP or the enemy budget.
+      const lane = w % 2 === 0 ? 150 : 210;
+      for (const group of groups) {
+        if (group.isElite) continue;
+        group.laneX = lane + (group.kind === 'wasp' ? 12 : -8);
+        if (group.kind === 'frostbeast') group.delay += .8;
+      }
     }
     if ((n >= 51 && w === 1) || (n >= 151 && (w === 2 || w === 4))) {
       leadWithScouts(spec, w, groups);

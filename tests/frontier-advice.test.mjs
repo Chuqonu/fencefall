@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DOCTRINES } from '../src/data/doctrines.js';
-import { getStageSpec, recAtk, recPower, TOTAL_STAGES, walkerHp } from '../src/data/expeditions.js';
+import { getStagePhases, getStageSpec, recAtk, recPower, TOTAL_STAGES, walkerHp } from '../src/data/expeditions.js';
 import { SKILLS } from '../src/data/skills.js';
 
 test('all post-tutorial stages offer legal, localized loadout suggestions on demand', () => {
@@ -46,4 +46,20 @@ test('display power follows late gear and skill progression without changing att
   assert.ok(recPower(66) >= 10000 && recPower(66) <= 14000);
   assert.ok(recPower(200) >= 140000 && recPower(200) <= 170000);
   assert.ok(recPower(260) >= 190000 && recPower(260) <= 225000);
+});
+
+
+test('the old finale signals a clear lane before the frost beasts block piercing fire', () => {
+  const spec = getStageSpec(200);
+  assert.equal(spec.advice.doctrine, 'arc');
+  assert.ok(spec.advice.skills.includes('thermobaric'));
+  const phases = getStagePhases(200);
+  assert.equal(phases.at(-1).groups[0].kind, 'boss_chaos_maker');
+  for (let i = 4; i <= 7; i++) {
+    const groups = phases[i].groups.filter(g => !g.isElite);
+    const flock = groups.find(g => g.kind === 'wasp');
+    const herd = groups.find(g => g.kind === 'frostbeast');
+    assert.ok(flock.delay < herd.delay && Math.abs(herd.laneX - flock.laneX) < 30);
+    assert.ok(flock.count > 0 && herd.count > 0);
+  }
 });
