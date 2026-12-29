@@ -150,7 +150,9 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
            f.modules=bit?[0,7,6,0,4][bit]:0;
            if(last) f.pulse={id:e.id,bit,at:e.frontierDue-4.6,until:e.frontierDue,hits:0};
          }
-         if(id==='tether'&&last&&!portrait) {
+         if(id==='tether'&&last&&name.includes('pursuit')) {
+           f.link={aId:e.id,bId:'broken',remainingId:e.id,at:e.frontierDue-e.frontierWindow,until:e.frontierDue,hits:0};
+         } else if(id==='tether'&&last&&!portrait) {
            const aux=add('shield',312,z-76,1,{frontier:id,frontierRule:id,frontierAuxiliary:true,
              frontierPriority:true,frontierDue:e.frontierDue,frontierWindow:e.frontierWindow,frontierStacks:1});
            f.link={aId:e.id,bId:aux.id,at:e.frontierDue-e.frontierWindow,until:e.frontierDue,hits:0};

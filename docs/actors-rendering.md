@@ -207,3 +207,36 @@ python scripts/actors-viewport.py --frames 6 --out /tmp/actors-fbo
 python scripts/actors-materials.py --modes worker,blocked,resume,restore --stages 1,300 --no-capture --out /tmp/actors-jobs
 python scripts/actors-entry.py --views phone,tablet,rotated,desktop --phases immediate,warm --out /tmp/actors-entry
 ~~~
+
+## 第十五轮 · 短竖屏镜头
+
+320 × 568、中文、S300 的首领曾在出生后整段藏在血条里。6f4cbe7 按画布上沿、控件安全区和实际显示高度预留固定边界。整场镜头围绕城墙下沿等比调整，短屏示例比例 0.9173。主炮锚点、弹道、血条、触摸和鼠标用同一逆映射，不在首领出生的瞬间改变尺寸。软件 GL 先以宽视角生成街景，再进行动态镜头采样。Canvas 在原画面外续绘两侧金属框与指示灯。
+
+同种子 14017、S300、320 × 568 连选实包复测，预警移至城墙左侧，首领和护卫进场时可见。用带固定高度占位顶栏的独立页另测短屏、凹口安全区、长屏、横屏，两个后端各 16 个定位点误差均低于 0.001 逻辑像素。在此基础上，合成无尽 W65 现场的离线实包复测，浏览器在画面宽度 25%、高度 53% 处按住。两条路径均解析为世界坐标 (45,372)，成功拦截。两场含截图和跨进程操作，不作为性能比较。
+
+~~~sh
+python scripts/actors-viewport.py --headers --frames 6 --out /tmp/actors-fit
+python scripts/check-lanes.py --sample /tmp/w65.json --input touch --lang zh --width 320 --height 568 --renderer webgl2 --out /tmp/actors-touch
+~~~
+
+## 第十六轮 · 首场环境着色
+
+软件渲染的街景已缓存颜色和深度，仍会为不变的天空、地面和建筑编译动态绘制程序。对其单独选用固定灯位和更短的材质计算。保留法线、金属与粗糙度贴图、朝向反射、立交桥阴影、章节路牌和水面钠灯光迹。实际移动光源与关节继续每帧更新。硬件沿用完整环境程序，两个版本共用明亮地表的桥下遮光。
+
+10:47:44–10:49:42 UTC，两份 8814169 独立包仅环境程序不同。Linux Chromium 156.0.8078.79，4 CPU 配额，SwiftShader，回环单文件，种子 14017。每次重开浏览器，触屏与鼠标各六轮、每轮交换前后顺序，共 24 次。全部为 WebGL2，无脚本错误。
+
+| CSS 视口 | 有效首屏中位 ms | 按下开战至首个战斗画面后下一帧中位 ms | 早期 RAF 中位 fps |
+| --- | ---: | ---: | ---: |
+| 375 × 812 | 580 → 626 | 1410 → 1170 | 16.48 → 17.87 |
+| 1920 × 1080 | 698 → 578 | 1391 → 1212 | 16.10 → 15.58 |
+
+12 对中 9 对进入战斗更快。新版有效首屏最慢 816 ms，但点击进入战斗仍可能超过 1 秒。等菜单渲染就绪三个采样帧再点击的 8 次补测中，点击延迟中位分别从 797 降至 547 ms、从 909 降至 797 ms。每组仅两次，作为预热线索。另开 8 次启用 EXT_disjoint_timer_query_webgl2 的诊断，专门观察前三个环境程序的首次调用。375 × 812 天空、地面和城市三者合计中位 402 → 169 ms，1440 × 900 为 437 → 272 ms。查询会扰动帧时，后组不纳入前组。
+
+~~~sh
+python scripts/actors-startup.py before=/tmp/actors-before/dist plate=dist --rounds 6 --out /tmp/actors-plate.json
+python scripts/actors-startup.py before=/tmp/actors-before/dist plate=dist --warm --rounds 2 --out /tmp/actors-warm.json
+python scripts/actors-entry.py --dist dist --views phone,desktop --phases immediate --queries --out /tmp/actors-pass
+python scripts/actors-review.py --backend gl --stage 300 --scenes finale-charge,finale-charge-far --materials-ready --full-shaders --out /tmp/actors-full
+~~~
+
+`--full-shaders` 只在隔离浏览器中让能力检测选择硬件程序。底层仍是软件渲染，不能外推真机速度。
