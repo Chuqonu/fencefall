@@ -111,6 +111,7 @@ import { battleReview } from './debrief.js';
 import { reviewSingle, reviewSpares } from './salvage.js';
 import { presetButton } from './presets.js';
 import { collectButton, nextRewards } from './rewards.js';
+import { openRefit } from './refit.js';
 import { trainingButton, targetWashButton } from './training.js';
 import { bookButton } from './build-book.js';
 import { PLAN_UNLOCK_STAGE, activePlan } from '../systems/blueprints.js';
@@ -446,6 +447,16 @@ function act(ctx, action, payload, confirmed = false) {
   } catch {
     return {ok: false, reason: 'error'};
   }
+}
+
+function reviewRefit(ctx,trigger,stage) {
+  openRefit(ctx,trigger,stage,{
+    onApplied(result) {
+      ctx.rerender();
+      setFlash(ctx,'ok','refitDone',{n:result.levels},{powerDelta:result.powerGain});
+    },
+    manual: ctx.screen === 'armory' ? null : () => act(ctx,'screen',{name:'armory'}),
+  });
 }
 
 function batchButton(ctx,kind,id,mode) {
@@ -2392,7 +2403,11 @@ function renderArmory(ctx, root) {
   ]));
 
   const presets = presetButton(ctx,(...args)=>setFlash(ctx,...args));
-  if (presets) stack.append(presets);
+  const refit=btn(ctx,{testid:'btn-refit',className:'ff-refit-entry','aria-haspopup':'dialog'},[
+    navIcon(doc,'bolt',19),h(doc,'span',{text:lang==='zh'?'整备计划':'Upgrade plan'}),
+  ]);
+  refit.addEventListener('click',()=>reviewRefit(ctx,refit,profile.campaign.selectedStage));
+  stack.append(h(doc,'div',{className:'ff-armory-tools'},[refit,presets]));
   const undo = undoGearNotice(ctx,(...args)=>setFlash(ctx,...args));
   if (undo) stack.append(undo);
 
@@ -4671,7 +4686,8 @@ function renderResults(ctx, root) {
       primary: true,
       className: 'm-cta-btn m-settle-primary-btn',
     });
-    upgBtn.addEventListener('click', () => act(ctx, 'screen', {name: 'armory'}));
+    upgBtn.setAttribute('aria-haspopup','dialog');
+    upgBtn.addEventListener('click', () => reviewRefit(ctx,upgBtn,stageNum));
     stickyBar.append(upgBtn);
   }
 
@@ -4684,12 +4700,17 @@ function renderResults(ctx, root) {
       : (badges.gems || 0) > 0
         ? 'gems'
         : (badges.skills > 0 ? 'skills' : 'bastion');
+    const trainable=(badges.armorySlots||0)+(badges.skills||0)+(badges.bastion||0)>0;
     const quickUpgBtn = btn(ctx, {
       testid: 'btn-results-armory-quick',
       className: 'm-results-quick-btn',
-      label: tr(api, lang, 'goArmoryQuick', {n: upgradeTotal}),
+      'aria-haspopup':trainable?'dialog':undefined,
+      label:trainable?(lang==='zh'?'整备计划':'Upgrades')
+        :tr(api,lang,targetUpgradeScreen==='gems'?'tabGems':'tabArmory'),
     });
-    quickUpgBtn.addEventListener('click', () => act(ctx, 'screen', {name: targetUpgradeScreen}));
+    quickUpgBtn.addEventListener('click', () => trainable
+      ? reviewRefit(ctx,quickUpgBtn,!trial && nextNum ? nextNum : stageNum)
+      : act(ctx,'screen',{name:targetUpgradeScreen}));
     subRow.append(quickUpgBtn);
   }
   const retryBtn = btn(ctx, {testid: 'btn-replay', label: trial

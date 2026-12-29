@@ -17,6 +17,7 @@ import * as progression from './systems/progression.js';
 import {setChainMode, takeChain} from './systems/draft-chain.js';
 import {setBlueprint} from './systems/blueprints.js';
 import {collectClaims} from './systems/claims.js';
+import {applyRefit} from './systems/refit.js';
 import {configureDoctrine} from './systems/doctrines.js';
 import * as runes from './systems/runes.js';
 import * as storage from './storage.js';
@@ -284,7 +285,7 @@ export const ACTIONS = Object.freeze([
   'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash', 'resolveGemWash', 'openSupplyCrate',
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
   'saveDoctrineLoadout', 'deleteDoctrineLoadout', 'applyDoctrineLoadout', 'restoreDoctrineLoadout',
-  'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining', 'setBlueprint', 'focusDraft', 'chainMode',
+  'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining', 'applyRefit', 'setBlueprint', 'focusDraft', 'chainMode',
   'collectClaims', 'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
   'loginCode', 'logoutAccount', 'getSyncLink', 'vipTopUpMats', 'vipUnlockStages', 'vipResetProgress',
   'cloudConnect', 'cloudConnectWorker', 'cloudDisconnect', 'cloudSyncNow', 'cloudForcePush', 'cloudForcePull', 'getCloudPairingLink',
@@ -1196,6 +1197,7 @@ export async function createController(options = {}) {
 
     // --- Wave-1 Meta Progression Actions ---
     if (action === 'setBlueprint') return runMeta(setBlueprint, payload);
+    if (action === 'applyRefit') return runMeta(applyRefit,payload);
     if (action === 'applyTraining') return runMeta(progression.applyTraining, payload);
     if (action === 'saveDoctrineLoadout') return runMeta(progression.saveDoctrineLoadout, payload);
     if (action === 'deleteDoctrineLoadout') return runMeta(progression.deleteDoctrineLoadout, payload);
@@ -1798,7 +1800,7 @@ export async function createController(options = {}) {
   }
 
   const UPGRADE_SFX_ACTIONS = new Set([
-    'applyTraining', 'reinforceSlot', 'forgeSlot', 'upgradeSkill', 'upgradeBastion', 'claimStarterPack',
+    'applyTraining', 'applyRefit', 'reinforceSlot', 'forgeSlot', 'upgradeSkill', 'upgradeBastion', 'claimStarterPack',
     'collectClaims', 'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
   ]);
   const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash']);

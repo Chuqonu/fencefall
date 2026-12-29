@@ -537,6 +537,13 @@ export function mountShell(root, api) {
     'data-testid': 'menu-root',
   });
 
+  // The last tap on Overdrive can arrive just after victory. Its old
+  // coordinates overlap the codex tab on tall phones. Keep the screen visible
+  // and keyboard-accessible while absorbing only this short pointer spill.
+  const gestureGuard = el(doc,'div',{
+    class:'ff-transition-guard',hidden:true,'aria-hidden':'true','data-testid':'transition-guard',
+  });
+  gestureGuard.addEventListener('pointerdown',event=>event.preventDefault());
   shell.append(
     topbar,
     body,
@@ -550,6 +557,7 @@ export function mountShell(root, api) {
     overlayRoot,
     menuRoot,
     bottomNav,
+    gestureGuard,
   );
   root.replaceChildren(shell);
 
@@ -587,6 +595,19 @@ export function mountShell(root, api) {
   let layoutDirty = true;
   let lastLayoutMode = '';
   let lastScreen = 'menu';
+  let guardSequence=0;
+  function protectResultInput() {
+    const id=++guardSequence;
+    gestureGuard.hidden=false;
+    const start=()=>{
+      if (dead || guardSequence!==id) return;
+      scheduleTimer(()=>{ if (guardSequence===id) gestureGuard.hidden=true; },245);
+    };
+    // Count from the next render opportunity. A slow transition or shader
+    // compile should not consume the guard before the page becomes visible.
+    if (typeof win?.requestAnimationFrame==='function') win.requestAnimationFrame(start);
+    else start();
+  }
   let resizeRaf = 0;
 
   function scheduleTimer(fn, ms) {
@@ -1006,6 +1027,11 @@ export function mountShell(root, api) {
   function paint(state, profile, ui, enemyScan, allowTextUpdate) {
     const lang = languageOf(profile);
     const screen = screenName(ui, state);
+    if (screen==='results' && lastScreen==='battle') protectResultInput();
+    if (screen!=='results' && !gestureGuard.hidden) {
+      guardSequence++;
+      gestureGuard.hidden=true;
+    }
     lastScreen = screen;
     const phaseName = state?.phase || '';
     const paused = Boolean(state?.paused);

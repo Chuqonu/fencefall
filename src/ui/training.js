@@ -29,7 +29,7 @@ const titleFor = (kind,lang) => {
   return zh?'批量研究':'Research levels';
 };
 
-function expense(ctx, cost) {
+export function expense(ctx, cost) {
   const {doc,lang,profile} = ctx;
   const zh = lang==='zh';
   const list=h(doc,'div',{className:'ff-expense','data-testid':'training-cost'},[

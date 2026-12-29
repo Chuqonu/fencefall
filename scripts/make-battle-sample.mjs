@@ -2,23 +2,24 @@
  * equipment. Use for browser transition tests only. All waves and settlement
  * run through the same controller as a live fight.
  */
-import {writeFileSync} from 'node:fs';
+import {writeFileSync, readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {parseArgs} from 'node:util';
 import {createController} from '../src/boot.js';
-import {advance, takeEvents} from '../src/engine.js';
-import {loadProfile, loadRun, PROFILE_KEY, RUN_KEY} from '../src/storage.js';
+import {advance, takeEvents, exportRun} from '../src/engine.js';
+import {loadProfile, loadRun, saveRun, PROFILE_KEY, RUN_KEY} from '../src/storage.js';
 import {previewClaims} from '../src/systems/claims.js';
 import {buildLegacyProfile,scoreCard} from './simulation-fixtures.mjs';
 
 const {values}=parseArgs({options:{
   stage:{type:'string',default:'220'},seed:{type:'string',default:'1226261160'},
   route:{type:'string',default:'guard'},trial:{type:'boolean'},
+  from:{type:'string'},near:{type:'boolean'},
   lang:{type:'string',default:'en'},collect:{type:'boolean'},out:{type:'string'},
 }});
 const stage=Number(values.stage);
 const trial=!!values.trial;
-const profile=buildLegacyProfile(stage,{highest:stage,selected:stage,lang:values.lang,renderer:'webgl2'});
+const profile=values.from?JSON.parse(readFileSync(values.from,'utf8'))[PROFILE_KEY]:buildLegacyProfile(stage,{highest:stage,selected:stage,lang:values.lang,renderer:'webgl2'});
 const rows=new Map([[PROFILE_KEY,JSON.stringify(profile)]]);
 const memory={getItem:k=>rows.get(k)??null,setItem:(k,v)=>rows.set(k,v),removeItem:k=>rows.delete(k)};
 const api=await createController({storage:memory,fetch:()=>assert.fail('Unexpected network')});
@@ -33,6 +34,7 @@ act('start',{stage,trial,seed:Number(values.seed),runId:'test-'+stage+'-'+values
 act('speed',{value:3});
 const state=api.getState();
 let passes=0;
+let preceding=null;
 while (['playing','draft','roulette'].includes(state.phase)) {
   assert.ok(++passes<10000,'Fight stalled at '+state.time);
   if (state.eliteRoulette) { act('claimEliteRoulette');continue; }
@@ -42,8 +44,20 @@ while (['playing','draft','roulette'].includes(state.phase)) {
     continue;
   }
   if (state.overdrive.charge>=100) api.act('triggerOverdrive');
+  if (values.near && state.wave.current===20 && (!preceding || state.time-preceding.time>=.8)) {
+    preceding=structuredClone(exportRun(state));
+  }
   advance(state,.1);
   takeEvents(state);
+}
+if (values.near) {
+  assert.ok(preceding && state.phase==='victory');
+  const stored=saveRun(preceding,memory);
+  assert.ok(stored.ok,stored.reason);
+  const sample=JSON.stringify({[PROFILE_KEY]:JSON.parse(rows.get(PROFILE_KEY)),[RUN_KEY]:JSON.parse(rows.get(RUN_KEY))});
+  writeFileSync(values.out,sample);
+  console.log({phase:preceding.phase,seed:preceding.seed,time:preceding.time,remaining:state.time-preceding.time});
+  process.exit(0);
 }
 const paid=api.settleTerminal({immediate:true});
 assert.ok(paid.ok);
