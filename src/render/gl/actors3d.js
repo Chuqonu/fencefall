@@ -117,6 +117,21 @@ export function computeHero3DAnchors(outAnchor, outMuzzle, state, cam, aimAngle,
   return { camDepth, pxToWorld, heroScale, muz };
 }
 
+/**
+ * The top assembly is baked upright around its trunnion. Solve the translation
+ * from the live muzzle so barrel tip, beam and projectile always coincide.
+ * Returned coordinates are camera-right and camera-up in unscaled hero units.
+ */
+export function heroAssemblyPose(aimAngle, liveMuzzle) {
+  const angle = finite(aimAngle) ?? -Math.PI / 2;
+  const neutral = heroMuzzleOffset(angle);
+  return {
+    right: neutral.pivotX + liveMuzzle.x - neutral.x,
+    up: -(neutral.pivotY + liveMuzzle.y - neutral.y),
+    rotation: -(angle + Math.PI / 2),
+  };
+}
+
 // =========================================================================
 // GLSL 300 ES SHADER 1: INSTANCED GROUND CONTACT SHADOWS & AURA RINGS
 // =========================================================================
@@ -1135,36 +1150,37 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
       draws += drawInstancedBatch(te.sprite, 1);
     }
 
-    const heroSprite = actorAtlasCache.getHeroSprite({
-      element: gunElement,
-      aimAngle,
-      overdrive,
-      reloading,
-      totalLevels,
-      volleyCount: opts.volleyCount,
-      barrelAngle: opts.barrelAngle,
-      spinSpeed: opts.spinSpeed,
+    const heroOpts = { element: gunElement, overdrive, totalLevels };
+    const base = actorAtlasCache.getHeroSprite({ ...heroOpts, heroLayer: 'base' });
+    const assembly = actorAtlasCache.getHeroSprite({
+      ...heroOpts, heroLayer: 'assembly', reloading,
+      volleyCount: opts.volleyCount, barrelAngle: opts.barrelAngle, spinSpeed: opts.spinSpeed,
     });
-    if (heroSprite) {
-      const recoilKickWorld = recoil * 2.2 * heroGeom.pxToWorld;
-      const hx = heroAnchorOut[0] - Math.cos(aimAngle) * recoilKickWorld * 0.4;
-      const hy = heroAnchorOut[1] + 0.5;
-      const hz = heroAnchorOut[2] + recoilKickWorld * 0.5;
-      // Continuous sub-bucket micro-rotation eliminates any barrel-to-laser quantization gap!
-      const snapped = Number.isFinite(heroSprite.snappedAimAngle) ? heroSprite.snappedAimAngle : aimAngle;
-      const subRot = clamp(-(aimAngle - snapped), -0.09, 0.09);
+    const scale = heroGeom.heroScale * heroGeom.pxToWorld;
+    if (base) {
+      // Draw on the same plane without competing depth writes at the pivot.
+      gl.depthMask(false);
       pushActorInstance(
-        0, hx, hy, hz,
-        heroSprite.logicalW * heroGeom.heroScale * heroGeom.pxToWorld,
-        heroSprite.logicalH * heroGeom.heroScale * heroGeom.pxToWorld,
-        heroSprite.footU, heroSprite.footV, 0.0,
-        0.0, 0, 0, 0,
-        0, 0.0, 1.0, 0,
-        Math.abs(subRot) > 0.0005 ? 2.0 : 0.0, subRot, 1.0, 1.0
+        0, heroAnchorOut[0], heroAnchorOut[1] + .35, heroAnchorOut[2],
+        base.logicalW * scale, base.logicalH * scale, base.footU, base.footV, 0,
+        0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1
       );
-      draws += drawInstancedBatch(heroSprite, 1);
-      lastActorCount += 1 + turretEntries.length;
+      draws += drawInstancedBatch(base, 1);
+      gl.depthMask(true);
     }
+    if (assembly) {
+      const { right, up, rotation } = heroAssemblyPose(aimAngle, heroGeom.muz);
+      pushActorInstance(
+        0,
+        heroAnchorOut[0] + (cam.right[0] * right + cam.up[0] * up) * scale,
+        heroAnchorOut[1] + (cam.right[1] * right + cam.up[1] * up) * scale,
+        heroAnchorOut[2] + (cam.right[2] * right + cam.up[2] * up) * scale,
+        assembly.logicalW * scale, assembly.logicalH * scale, assembly.footU, assembly.footV, 0,
+        0, 0, 0, 0, 0, 0, 1, 0, 2, rotation, 1, 1
+      );
+      draws += drawInstancedBatch(assembly, 1);
+    }
+    lastActorCount += (base || assembly ? 1 : 0) + turretEntries.length;
 
     gl.bindVertexArray(null);
     gl.depthMask(true);

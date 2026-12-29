@@ -2364,6 +2364,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     });
 
     // 3b2. Ground Tactical Hardware via 256×256 3-Channel PBR (Armored Landmines, War-Rig/Tank/Train, Cryo Pylons, Fuel Canisters!)
+    actorAtlasCache.beginFrame();
     draws += actors3d.renderGroundHardware(cam, state, visualTime, lights, {
       lighting,
       hasBoss: bossActive,
@@ -2433,6 +2434,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       reduced,
       muzzle3D: defRes.muzzle3D,
     });
+
+    actorAtlasCache.endFrame();
 
     // 3f. Instanced 3D Bullets & Slim Warhead Wakes, Orbital Beams, Lightning, Cyclones, Drone Lasers, Shield Dome, Laser & Particles
     draws += vfx3d.renderVolumetricVfx(cam, state, visualTime, {
@@ -2541,6 +2544,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       particles: statParticles,
       actors: statActors,
       skeletons: actors3d?.getRigStats?.() || null,
+      atlas: actorAtlasCache?.stats() || null,
       hardwareActors: actors3d ? actors3d.getHardwareCounts() : null,
       qualityTier: statQuality?.tier || 'high',
       maxLights: statQuality?.maxLights || 32,

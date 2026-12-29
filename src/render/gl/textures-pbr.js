@@ -34,7 +34,7 @@
 import { clamp } from '../../shared.js';
 import { getBiomeLighting } from '../camera3d.js';
 import { drawEnemy, enemySize } from '../enemies.js';
-import { drawDefender, defenderSize } from '../defenders.js';
+import { drawDefender, defenderSize, heroMuzzleOffset } from '../defenders.js';
 import { getGatlingAssetRev } from '../gatling-assets.js';
 import { uploadTexture2D, getGLCaps } from './context.js';
 
@@ -3567,6 +3567,19 @@ function normalizeVehicleKind(rawKind) {
 // 6. HD-2.5D 3-CHANNEL PBR ACTOR & TACTICAL HARDWARE ATLAS CACHE
 // =========================================================================
 
+// Actual RGBA8 texels, including the non-power-of-two tails of the mip
+// chain. Driver allocation padding and offscreen canvases are separate.
+export function rgbaMipBytes(width, height, maps = 1) {
+  if (![width, height, maps].every(n => Number.isSafeInteger(n) && n > 0)) return 0;
+  let w = width, h = height, area = 0;
+  for (;;) {
+    area += w * h;
+    if (w === 1 && h === 1) return area * 4 * maps;
+    w = Math.max(1, Math.floor(w / 2));
+    h = Math.max(1, Math.floor(h / 2));
+  }
+}
+
 /**
  * Bounded LRU GPU Texture Cache that bakes:
  * - Any Fencefall Enemy (all 30+ types), Bosses (256x256 supersampled), Hero (256x256), Turrets
@@ -3583,6 +3596,10 @@ export class ActorAtlasCache {
     this.gl = gl || null;
     this.maxEntries = Math.max(32, Math.floor(opts.maxEntries || 512));
     const glCaps = this.gl ? getGLCaps(this.gl) : null;
+    const budget = (glCaps?.isSoftwareRenderer ? 32 : 48) * 1024 * 1024;
+    this.maxBytes = Number.isSafeInteger(opts.maxBytes) && opts.maxBytes > 0 ? opts.maxBytes : budget;
+    this._bytes = this._peakBytes = 0;
+    this._frameActive = false;
     this.enemySizePx = opts.enemySizePx || 128;
     this.bossSizePx = opts.bossSizePx || 256;
     this.heroSizePx = opts.heroSizePx || (glCaps?.isSoftwareRenderer ? 256 : 384);
@@ -3605,6 +3622,10 @@ export class ActorAtlasCache {
     return {
       count: this._cache.size,
       maxEntries: this.maxEntries,
+      bytes: this._bytes,
+      peakBytes: this._peakBytes,
+      maxBytes: this.maxBytes,
+      scratchBytes: Array.from(this._surfaces.values()).reduce((n, s) => n + 4 * s.width * s.height, 0),
       hits: this._hits,
       misses: this._misses,
       evictions: this._evictions,
@@ -3627,15 +3648,34 @@ export class ActorAtlasCache {
     if (entry.emissiveTex) this.gl.deleteTexture(entry.emissiveTex);
   }
 
-  _store(key, entry) {
-    this._cache.set(key, entry);
-    while (this._cache.size > this.maxEntries) {
+  // A later sprite miss must never invalidate a previously collected batch.
+  // Defer eviction until the current frame's draw calls have been submitted.
+  beginFrame() {
+    this._frameActive = true;
+  }
+
+  endFrame() {
+    this._frameActive = false;
+    this._trim();
+  }
+
+  _trim() {
+    while (this._cache.size > 1 && (this._cache.size > this.maxEntries || this._bytes > this.maxBytes)) {
       const oldestKey = this._cache.keys().next().value;
       const oldest = this._cache.get(oldestKey);
       this._cache.delete(oldestKey);
+      this._bytes -= oldest.bytes;
       this._deleteEntry(oldest);
       this._evictions += 1;
     }
+  }
+
+  _store(key, entry) {
+    entry.bytes = rgbaMipBytes(entry.width, entry.height, 3);
+    this._bytes += entry.bytes;
+    this._peakBytes = Math.max(this._peakBytes, this._bytes);
+    this._cache.set(key, entry);
+    if (!this._frameActive) this._trim();
     return entry;
   }
 
@@ -3837,30 +3877,35 @@ export class ActorAtlasCache {
   }
 
   /**
-   * Returns (or bakes & caches) the 256x256 supersampled 3-channel PBR sprite trio for the Rotary Gatling Turret.
-   * Uses rotational symmetry (`2π / barrelCount`) quantized to 6 smooth frames + `volleyTier` (1..5) + `spinBlur`
-   * so Volley physically widens the barrel cluster and Burst/Attack Speed visibly spin the 3D PBR barrels faster!
+   * Bake a fixed plinth and a barrel assembly facing straight up. Keeping
+   * azimuth, recoil and reload dip in the vertex transform avoids generating
+   * new mip chains on every touch drag. The legacy composite remains available
+   * to standalone callers. Spin wraps at one barrel pitch (6–16 barrels).
    */
   getHeroSprite(opts = {}) {
     if (this._disposed || !this.gl) return null;
+    const base = opts.heroLayer === 'base';
+    const assembly = opts.heroLayer === 'assembly';
+    const layer = base ? 'base' : assembly ? 'assembly' : 'composite';
     const element = String(opts.element || 'physical').toLowerCase();
     const overdrive = Boolean(opts.overdrive || opts.overdriveActive);
-    const reloading = Boolean(opts.reloading);
-    const totalLevels = Number.isFinite(opts.totalLevels) ? Math.min(12, Math.floor(opts.totalLevels / 3) * 3) : 0;
-    const volleyTier = clamp(Math.floor(Number(opts.volleyCount) || 1), 1, 5);
-    const barrelCount = 6 + (volleyTier - 1) * 2;
-    const pitchStep = (Math.PI * 2) / barrelCount;
-    const rawAngle = Number.isFinite(opts.barrelAngle) ? opts.barrelAngle : 0;
+    const reloading = !base && Boolean(opts.reloading);
+    const totalLevels = opts.totalLevels >= 6 ? 6 : !assembly && opts.totalLevels >= 4 ? 4 : 0;
+    const volleyTier = base ? 1 : clamp(Math.floor(Number(opts.volleyCount) || 1), 1, 6);
+    const pitchStep = (Math.PI * 2) / (6 + (volleyTier - 1) * 2);
+    const rawAngle = !base && Number.isFinite(opts.barrelAngle) ? opts.barrelAngle : 0;
     const normPhase = (((rawAngle % pitchStep) + pitchStep) % pitchStep) / pitchStep;
     const spinFrame = Math.floor(normPhase * 6) % 6;
     const bakedBarrelAngle = (spinFrame / 6) * pitchStep;
-    const spinSpeedVal = Number.isFinite(opts.spinSpeed) ? opts.spinSpeed : 0;
+    const spinSpeedVal = !base && Number.isFinite(opts.spinSpeed) ? opts.spinSpeed : 0;
     const spinBlur = spinSpeedVal > 24 ? 2 : (spinSpeedVal > 14 ? 1 : 0);
-    const { idx: aimBucket, snapped: snappedAimAngle } = quantizeAimAngle(opts.aimAngle, 36);
-    const pxSize = opts.size || this.heroSizePx;
+    const { idx: aimBucket, snapped: snappedAimAngle } = base || assembly
+      ? { idx: 0, snapped: -Math.PI / 2 }
+      : quantizeAimAngle(opts.aimAngle, 36);
+    const pxSize = opts.size || (assembly ? Math.round(this.heroSizePx * .75) : this.heroSizePx);
     const assetRev = getGatlingAssetRev();
 
-    const key = `h3|r${assetRev}|${element}|a${aimBucket}|v${volleyTier}|sp${spinFrame}|sb${spinBlur}|od${overdrive ? 1 : 0}|rl${reloading ? 1 : 0}|lv${totalLevels}|s${pxSize}`;
+    const key = `hero|${layer}|r${assetRev}|${element}|a${aimBucket}|v${volleyTier}|sp${spinFrame}|sb${spinBlur}|od${overdrive ? 1 : 0}|rl${reloading ? 1 : 0}|lv${totalLevels}|s${pxSize}`;
     const cached = this._touch(key);
     if (cached) return cached;
 
@@ -3872,14 +3917,13 @@ export class ActorAtlasCache {
     ctx.clearRect(0, 0, pxSize, pxSize);
 
     const sz = defenderSize({ kind: 'hero', type: 'hero' });
-    const logicalSpanW = 140;
-    const logicalSpanH = 140;
-    const bakeScale = Math.min((pxSize * 0.94) / logicalSpanW, (pxSize * 0.94) / logicalSpanH);
-
-    const footU = 0.5;
-    const footV = 0.79;
+    const logicalSpan = assembly ? 104 : 140;
+    const bakeScale = pxSize * .94 / logicalSpan;
+    const footU = .5;
+    const footV = assembly ? .5 : .79;
     const cx = pxSize * footU;
-    const footY = pxSize * footV;
+    const pivotY = assembly ? heroMuzzleOffset(snappedAimAngle).pivotY : 0;
+    const footY = pxSize * footV - pivotY * bakeScale;
 
     const heroUnit = {
       id: 'glbake_hero',
@@ -3897,7 +3941,8 @@ export class ActorAtlasCache {
         flash: 0,
         scale: bakeScale,
         time: 0,
-        gun: reloading ? { mag: 0, maxMag: 30, reloadTimer: 0.75, reloadTime: 1.5 } : null,
+        heroLayer: layer,
+        gun: reloading ? { element, mag: 0, maxMag: 30, reloadTimer: .75, reloadTime: 1.5 } : null,
         volleyCount: volleyTier,
         barrelAngle: bakedBarrelAngle,
         spinSpeed: spinBlur === 2 ? 32 : (spinBlur === 1 ? 18 : 6),
@@ -4191,6 +4236,8 @@ export class ActorAtlasCache {
       this._deleteEntry(entry);
     }
     this._cache.clear();
+    this._frameActive = false;
+    this._bytes = 0;
   }
 
   /**

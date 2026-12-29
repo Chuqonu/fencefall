@@ -1720,7 +1720,7 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
   const reloading = reloadTimer > 0;
   const reloadProg = reloading ? clamp(1 - reloadTimer / reloadTime, 0, 1) : 0;
 
-  const element = gun?.element || (
+  const element = gun?.element || opts.element || (
     (upg.gun_fire_bullet || upg.shrapnel || upg.napalm) ? "fire"
     : (upg.gun_cryo_bullet || upg.frostbite || upg.cryo_barrage) ? "ice"
     : (upg.gun_electro_bullet || upg.ricochet || upg.orbital_beam) ? "electric"
@@ -1754,7 +1754,10 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
     : (reduced ? 0 : (time * spinSpeed) % (Math.PI * 2));
 
   // EXACT muzzle coordinate locked to renderer.js & actors3d.js via heroMuzzleOffset!
-  const muz = heroMuzzleOffset(aimAngle, recoil, reloading && !reduced ? reloadProg : 0);
+  // The WebGL assembly rotates about the fixed trunnion. Its kick and reload
+  // displacement come from the live muzzle, never a quantised bake.
+  const assemblyOnly = opts.heroLayer === 'assembly';
+  const muz = heroMuzzleOffset(aimAngle, recoil, reloading && !reduced && !assemblyOnly ? reloadProg : 0);
   const weapon = {
     muzzleX: muz.x,
     muzzleY: muz.y,
@@ -1766,22 +1769,24 @@ function drawHeroGunner(ctx, unit, x, y, opts) {
   ctx.translate(x, y);
   ctx.scale(scale, scale);
 
-  // Pass 1: Holographic Deck Pad Ring, Live Magazine/Reload Arc & Contact AO
-  drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels, flash, recoil, null, lang, overdriveActive);
+  if (!assemblyOnly) {
+    // Pass 1: Holographic Deck Pad Ring, Live Magazine/Reload Arc & Contact AO
+    drawDeckHologram(ctx, gun, style, lighting, time, reduced, totalLevels, flash, recoil, null, lang, overdriveActive);
 
-  // Pass 2: Wide 4-Outrigger Hydraulic Siege Stabilizer Plinth, Azimuth Gear Ring & Squat Armored Trunnion Hull
-  drawGatlingPedestalBase(ctx, lighting, style, eliteTrim);
+    // Pass 2: Wide 4-Outrigger Hydraulic Siege Stabilizer Plinth, Azimuth Gear Ring & Squat Armored Trunnion Hull
+    drawGatlingPedestalBase(ctx, lighting, style, eliteTrim);
+  }
+  if (opts.heroLayer !== 'base') {
+    // Pass 3: Pivoting Heavy Vulcan Superstructure (Flush 20mm Drum + Servo Motor + V-Wing Blast Shield + Perforated Shroud + 6..16 Barrels + FLIR Optics)
+    drawGatlingRotaryAssembly(ctx, weapon, gatling, element, style, lighting, time, reduced, {
+      hasFire, hasFrost, hasArc, eliteTrim, reloading, overdriveActive, barrelAngle, spinSpeed, gun,
+    });
 
-  // Pass 3: Pivoting Heavy Vulcan Superstructure (Flush 20mm Drum + Servo Motor + V-Wing Blast Shield + Perforated Shroud + 6..16 Barrels + FLIR Optics)
-  drawGatlingRotaryAssembly(ctx, weapon, gatling, element, style, lighting, time, reduced, {
-    hasFire, hasFrost, hasArc, eliteTrim, reloading, overdriveActive, barrelAngle, spinSpeed, gun,
-  });
-
-  // Pass 4: High-Cadence 20mm Brass Shell Storm, Barrel Heat Smoke, Caliber-Scaled Muzzle Shockwave & Shield Bounce
-  drawEjectedShellsAndSmoke(ctx, weapon, recoil, flash, style, time, reduced);
-  drawOpticalMuzzleFlash(ctx, weapon, gatling, recoil, flash, element, style, time, reduced, overdriveActive);
-  drawGatlingMuzzleBounce(ctx, weapon, gatling, recoil, flash, style);
-
+    // Pass 4: High-Cadence 20mm Brass Shell Storm, Barrel Heat Smoke, Caliber-Scaled Muzzle Shockwave & Shield Bounce
+    drawEjectedShellsAndSmoke(ctx, weapon, recoil, flash, style, time, reduced);
+    drawOpticalMuzzleFlash(ctx, weapon, gatling, recoil, flash, element, style, time, reduced, overdriveActive);
+    drawGatlingMuzzleBounce(ctx, weapon, gatling, recoil, flash, style);
+  }
   ctx.restore();
 }
 
