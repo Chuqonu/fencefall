@@ -12,6 +12,8 @@ import {computeMetaStats, getTargetWashOptions, previewTraining} from '../system
 import {formatGemEffect, t} from '../i18n.js';
 import {catalogIcon, currencyIcon, gemShapeIcon, navIcon} from './icons.js';
 import {h, btn, openPanel} from './controls.js';
+import {gemKeepIds} from './gem-fit.js';
+import {remainingCopies} from './wash.js';
 
 const number = n => Number(n).toLocaleString('en-US', {maximumFractionDigits:2});
 const delta = (after,before) => (after >= before ? '+' : '') + number(after - before);
@@ -211,14 +213,14 @@ function washRequirement(opt,lang) {
   return track+(opt.frontier?' · Frontier medals ':' · Medals ')+progress+(opt.frontier?'':' or clear 200');
 }
 
-function washPanel(ctx,gem,trigger,onDone) {
+export function openTargetWash(ctx,gem,trigger,onDone,focus=null) {
   const {doc,lang,profile}=ctx;
   const zh=lang==='zh';
-  const quote=getTargetWashOptions(profile,gem.id);
+  const quote=getTargetWashOptions(profile,gem.id,{keepIds:gemKeepIds(profile)});
   if (!quote.ok) { onDone(quote); return; }
   const affinity=profile.doctrines?.active;
   const priority=opt=>(opt.unlocked?4:0)+(opt.affordable?2:0)+(opt.routeId===affinity?1:0);
-  const options=quote.options.sort((a,b)=>priority(b)-priority(a));
+  const options=[...quote.options].sort((a,b)=>priority(b)-priority(a));
   const panel=openPanel(ctx,{id:'target-wash',trigger,
     title:zh?'定向洗练':'Gem refit',subtitle:t(lang,'rarity.'+gem.rarity+'.name')});
   const intro=h(doc,'div',{className:'ff-convert-gem'},[
@@ -234,7 +236,7 @@ function washPanel(ctx,gem,trigger,onDone) {
   const back=btn(ctx,{testid:'btn-target-back',label:zh?'返回':'Back'});
   const action=btn(ctx,{testid:'btn-target-confirm',className:'ff-confirm',primary:true});
   panel.foot.append(back,action);
-  panel.body.append(intro,review,body,status);
+  panel.body.append(intro,remainingCopies(ctx,options[0]),review,body,status);
   let chosen=null;
   const reset=()=>{
     chosen=null;
@@ -286,7 +288,9 @@ function washPanel(ctx,gem,trigger,onDone) {
   action.addEventListener('click',()=>{
     if (!chosen||action.disabled) return;
     action.disabled=true;
-    const result=ctx.api.act('applyTargetWash',{gemId:gem.id,affixId:chosen.affixId,expected:chosen});
+    const result=ctx.api.getProfile()===profile?ctx.api.act('applyTargetWash',{
+      gemId:gem.id,affixId:chosen.affixId,expected:chosen,keepIds:gemKeepIds(profile),
+    }):{ok:false,reason:'staleWash'};
     if (!result.ok) {
       status.textContent=t(lang,result.reason||'staleWash');
       return;
@@ -294,13 +298,14 @@ function washPanel(ctx,gem,trigger,onDone) {
     panel.close();
     onDone(result);
   });
-  reset();
+  const start=focus&&options.find(row=>row.affixId===focus);
+  if(start)select(start);else reset();
   panel.show();
 }
 
 export function targetWashButton(ctx,gem,onDone) {
   const {doc,lang,profile}=ctx;
-  const info=getTargetWashOptions(profile,gem.id);
+  const info=getTargetWashOptions(profile,gem.id,{keepIds:gemKeepIds(profile)});
   if (!info.ok&&info.reason==='rarityTooLow') return null;
   const holder=h(doc,'div',{className:'ff-wash-area'});
   const b=btn(ctx,{testid:'btn-target-wash-'+gem.id,className:'ff-train-btn is-wide',
@@ -308,7 +313,7 @@ export function targetWashButton(ctx,gem,onDone) {
     navIcon(doc,'synergy',16),
     h(doc,'span',{text:lang==='zh'?'定向洗练 · 选择新词条':'Refit · Choose a new affix'}),
   ]);
-  b.addEventListener('click',()=>washPanel(ctx,gem,b,onDone));
+  b.addEventListener('click',()=>openTargetWash(ctx,gem,b,onDone));
   holder.append(b);
   if (!info.ok) holder.append(h(doc,'small',{text:t(lang,info.reason)}));
   return holder;

@@ -8406,3 +8406,38 @@ html.is-ios-standalone .hud.battle-top {
   .shell.is-battle .desktop-side-wing { display:none; }
   .shell.is-battle .panel-wrap { left:50%; transform:translateX(-50%); width:min(360px,92%); }
 }
+
+/* The same gem can belong to several presets. Show its exact odds, the
+   pending item and every affected page, with touch-sized decision buttons. */
+.ff-wash-odds { display:grid; gap:3px; }
+.ff-wash-odds > div {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px;
+  background:#172531; line-height:1.32; padding:8px 9px; color:#ddeaef;
+}
+.ff-wash-odds .ff-wash-odds-head { color:#a8c7d7; background:#223744; font-size:.8rem; }
+.ff-wash-odds b[data-chance] { color:#9ce8fc; font-variant-numeric:tabular-nums; }
+.ff-wash-paid { display:grid; gap:8px; min-width:0; background:#111f29; border:1px solid #344e60; padding:11px; }
+.ff-wash-paid p { margin:0; }
+.ff-wash-paid > small { color:#b1cedb; font-size:.8rem; }
+.ff-wash-paid > strong,.ff-wash-selected { color:#99f3cf; font-size:1rem; line-height:1.38; }
+.ff-wash-affected { color:#ffdc97; font-size:.86rem; line-height:1.35; padding:6px 8px; background:#342a22; }
+.ff-wash-paid .btn,.ff-dialog:is([data-testid="wash-pool"],[data-testid="wash-resolve"],[data-testid="target-wash"]) .ff-dialog-foot .btn {
+  font-size:.85rem; text-transform:none; min-height:46px; letter-spacing:0; padding:6px; white-space:normal; line-height:1.22;
+}
+.ff-wash-delta { min-width:0; }
+.ff-wash-delta summary { padding:11px 5px; color:#9ce8fc; cursor:pointer; margin-top:3px; background:#1d2b36; }
+.ff-wash-delta .ff-fit-stat,.ff-wash-delta .ff-fit-total { font-size:.8rem; gap:5px; }
+@media(max-width:367px) {
+  .ff-wash-paid { padding:7px; gap:6px; }
+  .ff-wash-delta .ff-fit-total,.ff-wash-delta .ff-fit-stat { font-size:.76rem; gap:4px; }
+}
+
+.m-gem-detail-modal.is-modal-open:has(.ff-wash-paid) {
+  max-height:min(720px,calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 20px));
+}
+@media (max-width:365px) {
+  .m-gem-detail-modal .m-detail-hero { gap:7px; }
+  .m-gem-detail-modal .m-detail-icon-box { width:60px; height:60px; flex-basis:60px; }
+  .m-gem-detail-modal .m-detail-icon-box svg { width:51px !important; height:51px !important; min-width:0 !important; min-height:0 !important; }
+  .m-gem-detail-modal .m-gem-modal-title { font-size:.94rem; }
+}

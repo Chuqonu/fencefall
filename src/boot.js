@@ -1260,7 +1260,8 @@ export async function createController(options = {}) {
     if (action === 'autoSynthesizeGems') return runMeta(progression.autoSynthesizeAllGems, payload);
     if (action === 'applyTargetWash') return runMeta(progression.applyTargetWash, payload);
     if (action === 'washGem') return runMeta(progression.washGem, payload.gemId || payload.id, payload);
-    if (action === 'resolveGemWash') return runMeta(progression.resolveGemWash, payload.gemId || payload.id, payload.accept !== false);
+    if (action === 'resolveGemWash') return runMeta(progression.resolveGemWash,
+      payload.gemId || payload.id, payload.accept === undefined ? true : payload.accept, payload);
     if (action === 'openSupplyCrate') {
       return runMeta(progression.openSupplyCrate, payload.tier ?? 'ordinary', payload.count ?? 1, payload);
     }

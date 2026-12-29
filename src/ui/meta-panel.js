@@ -120,6 +120,8 @@ import { collectButton, nextRewards } from './rewards.js';
 import { patrolProgress, reviewSpace, supplyReceipt } from './supply-report.js';
 import { openRefit } from './refit.js';
 import { trainingButton, targetWashButton } from './training.js';
+import { gemKeepIds } from './gem-fit.js';
+import { randomWash, paidWash } from './wash.js';
 import { bookButton } from './build-book.js';
 import { PLAN_UNLOCK_STAGE, activePlan } from '../systems/blueprints.js';
 import { trialButton, trialReport, recordsButton } from './frontier-records.js';
@@ -3283,36 +3285,9 @@ function renderGemsPage(ctx, root) {
       ]),
     ]);
 
+    const actions = h(doc, 'div', {className:'m-detail-actions'});
     if (pendingWash) {
-      const candText = formatGemEffect(pendingWash.affixId, pendingWash.value, lang);
-      modalCard.append(h(doc, 'div', {className: 'm-wash-preview', 'data-testid': `gem-wash-preview-${modalGem.id}`}, [
-        h(doc, 'span', {
-          className: 'badge badge-legend',
-          text: lang === 'zh' ? `新词条候选：${candText}` : `New Roll: ${candText}`,
-        }),
-      ]));
-    }
-
-    const actions = h(doc, 'div', {className: 'm-detail-actions'});
-    if (pendingWash) {
-      const applyBtn = btn(ctx, {
-        testid: `btn-wash-apply-${modalGem.id}`,
-        className: 'm-mini-btn btn-emerald m-detail-main-btn',
-        label: lang === 'zh' ? '替换新词条' : 'Apply New',
-      });
-      applyBtn.addEventListener('click', () => {
-        const {res, deltaPower} = actWithPowerDelta(ctx, 'resolveGemWash', {gemId: modalGem.id, accept: true});
-        if (res?.ok) setFlash(ctx, 'ok', 'washSuccess', undefined, {powerDelta: deltaPower});
-      });
-      const keepBtn = btn(ctx, {
-        testid: `btn-wash-keep-${modalGem.id}`,
-        className: 'm-mini-btn',
-        label: lang === 'zh' ? '保留原词条' : 'Keep Old',
-      });
-      keepBtn.addEventListener('click', () => {
-        act(ctx, 'resolveGemWash', {gemId: modalGem.id, accept: false});
-      });
-      actions.append(applyBtn, keepBtn);
+      modalCard.append(paidWash(ctx,modalGem,(...args)=>setFlash(ctx,...args)));
     } else {
       if (isEqHere) {
         const uneqBtn = btn(ctx, {
@@ -3366,18 +3341,15 @@ function renderGemsPage(ctx, root) {
         const wBtn = btn(ctx, {
           testid: `btn-wash-gem-${modalGem.id}`,
           className: 'm-mini-btn',
-          disabled: modalGem.locked || (cur.washSolvent || 0) < washCost,
-        }, [currencyIcon(doc, 'washSolvent', 14), `${tr(api, lang, 'wash')} (${washCost})`]);
-        wBtn.addEventListener('click', () => {
-          const res = act(ctx, 'washGem', {gemId: modalGem.id, previewOnly: true});
-          if (res?.ok && !res.preview) {
-            setFlash(ctx, 'ok', 'washSuccess');
-          }
-        });
+          disabled: modalGem.locked || gemKeepIds(profile).includes(modalGem.id),
+          'aria-haspopup':'dialog',
+        }, [currencyIcon(doc,'washSolvent',14),
+          (lang==='zh'?'随机洗练':'Reroll')+' ('+washCost+')']);
+        wBtn.addEventListener('click',()=>randomWash(ctx,modalGem,wBtn,(...args)=>setFlash(ctx,...args)));
         actions.append(wBtn);
       }
     }
-    modalCard.append(actions);
+    if(!pendingWash)modalCard.append(actions);
     if (canWash && !pendingWash) {
       const refit = targetWashButton(ctx, modalGem, result => {
         if (result?.ok) {
