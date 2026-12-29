@@ -258,10 +258,15 @@ export function drawApproachWarning(ctx, state, intro, now, reduced, lang, tf) {
 // The boss can be last in the depth-sorted list just as it comes through
 // the gate. Compute this exclusion before the first ordinary bar is drawn.
 export function bossExclusion(state) {
-  const boss=state.preview || state.enemies?.find(e=>e?.isBoss && !e.dead && e.hp>0);
+  const relay=state.systems?.frontier?.pulse;
+  const boss=state.preview || state.enemies?.find(e=>e?.isBoss && !e.dead && e.hp>0)
+    || (!state.endless && relay?.relay && state.enemies?.find(e=>e?.id===relay.id && e.frontierPriority && !e.dead));
   if (!boss || !Number.isFinite(boss.x) || !Number.isFinite(boss.y)) return null;
   const y=Math.min(ARENA.fenceY,boss.y+(boss.radius || 30));
   const p=projectPoint(boss.x,y,boss.layer==='air'?28:0,boss.approaching);
+  if (!boss.isBoss && relay?.relay && relay.id===boss.id) {
+    return {sx:p.sx,top:p.sy-30,bottom:Math.max(138,p.sy+18),w:23};
+  }
   const height=(boss.pose?.finale ? 102 : 87)*p.scale;
   return {sx:p.sx,top:p.sy-height-14,bottom:p.sy+6,w:Math.max(17,43*p.scale)};
 }
@@ -366,6 +371,30 @@ export function drawStreakTile(ctx,state,accent,highlight,ratio,pop) {
 // entry. Retain the actionable pips below the feet until the local health
 // bar and status icons can fit above the head again.
 export function drawArrivalPlate(ctx,state,enemy,x,y,barY,width,reduced,placed) {
+  // W16/18 can hand the charge to a small flier. At the horizon the
+  // traditional HP + four pips would cover the entire carrier. Keep this
+  // brief pulse attached under the body until the hand-off is resolved.
+  const pulse=state.systems?.frontier?.pulse;
+  if (!state.endless && !enemy.isBoss && enemy.frontierPriority && pulse?.relay && pulse.id===enemy.id) {
+    const w=Math.max(32,Math.round(width));
+    const left=Math.round(x-w*.5);
+    const side=clamp((x-171)/42,0,1);
+    const pin=Math.ceil(Math.max(116+17*side*side*(3-2*side),y+11));
+    reserveThreat(placed,x,barY-5,pin+8,w,false);
+    ctx.save();
+    const stem=Math.ceil(y+3);
+    if (pin-5>stem) {
+      ctx.fillStyle='#170f14';ctx.fillRect(Math.round(x)-1,stem,3,pin-5-stem);
+      ctx.fillStyle='#ffd96a';ctx.fillRect(Math.round(x),stem,1,pin-5-stem);
+    }
+    ctx.fillStyle='#151223';ctx.fillRect(left-1,pin-5,w+2,5);
+    const hp=enemy.maxHp>0 ? clamp(enemy.hp/enemy.maxHp,0,1) : 0;
+    ctx.fillStyle=hp<.28?'#ff7563':'#65fde4';
+    ctx.fillRect(left,pin-4,Math.round(w*hp),2);
+    ctx.restore();
+    drawLeaderGauge(ctx,enemy,x,pin,w,state.time,reduced);
+    return true;
+  }
   if (!enemy.isBoss || !state.wave?.bossSpawned || barY>=122) return false;
   const pin=Math.max(117,Math.ceil(y+7));
   const armed=enemy.frontierPriority || enemy.frontierStacks>0;

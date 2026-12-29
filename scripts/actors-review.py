@@ -57,6 +57,17 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
          const base = name==='frontier'?3:4;
          add(kinds[i], (360/base)*(.5+i%base),464-Math.floor(i/base)*97,i, name==='frontier'?{frontier:frontier[i],frontierRule:frontier[i],frontierStacks:5}:{});
        }
+    } else if(name.startsWith('relay-')) {
+       const air=name.includes('air');
+       const at=name.endsWith('near')?245:name.endsWith('mid')?83:2;
+       const wave=air?16:18;
+       s.wave.current=wave;
+       const carrier=add(air?'crow':'shield',268,at,1,
+         {waveNum:wave,frontier:'citadel',frontierRule:'citadel',frontierPriority:true,frontierRelay:true,
+          frontierWindow:4.6,frontierDue:14.08,frontierStacks:3});
+       const pulse={id:carrier.id,bit:2,at:9.48,until:14.08,hits:1,relay:wave};
+       s.systems.frontier={wave,id:'citadel',rule:'citadel',modules:6,pulse};
+       for(let i=0;i<14;i++) add(units[i*7%units.length],48+65*(i%5),402-106*Math.floor(i/5),i+3);
     } else if(name.startsWith('lane-')) {
        const next=name==='lane-right';
        const center=name==='lane-middle';
@@ -464,7 +475,7 @@ def run(browser,args,backend):
                 raise ValueError('Expected the basename of a captured actor state')
             saved=json.loads((args.recorded/('state-'+name+'.json')).read_text())
             assert saved['stageNumber']==args.stage and saved['seed']==args.seed
-            count=page.evaluate('v=>{window.s=v;return v.enemies.length}',saved)
+            count=page.evaluate('v=>{window.s={...v,runId:v.runId+"-frame-"+v.tick};return v.enemies.length}',saved)
             report['scenes'][name]=dict(count=count,recordedTick=saved['tick'],volley=args.volley)
         else:
             count=page.evaluate('name=>setScene(name)',name)

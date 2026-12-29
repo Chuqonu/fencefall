@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { admitImpact, sampleImpactLayers, visibilityGain } from '../src/render/impact-layer.js';
-import { drawArrivalPlate, reserveStreakTile, streakTile } from '../src/render/combat-labels.js';
+import { bossExclusion, coversBoss, drawArrivalPlate, reserveStreakTile, streakTile } from '../src/render/combat-labels.js';
 import { createActorSampler } from '../src/render/actor-motion.js';
 
 const boss={id:'core',kind:'boss_chaos_maker',isBoss:true,x:223,y:75,radius:31,hp:9000,maxHp:10000};
@@ -100,4 +100,29 @@ test('The crest, local charge and combo do not occupy the entry banner', () => {
   assert.equal(streakTile({...s,combo:{count:2}}),null);
   assert.equal(streakTile({...s,enemies:[],wave:{}}),null);
   assert.ok(streakTile(s).x>300);
+});
+
+test('Citadel wave relays stay attached below small carriers and have priority over overlapping bars', () => {
+  for(const relay of [16,18]) {
+    const pulse={id:'carrier',relay};
+    const e={id:pulse.id,kind:'wasp',layer:'air',hp:80,maxHp:100,x:272,y:1.5,
+      frontier:'citadel',frontierPriority:true,frontierStacks:3};
+    const state={time:18,systems:{frontier:{pulse}},enemies:[e]};
+    const mask=bossExclusion(state);
+    assert.ok(coversBoss(mask,210,86,16));
+    const cells=[],placed=[];
+    const c={save(){},restore(){},fillRect(x,y,w,h){cells.push({x,y,w,h});}};
+    const draw=x=>drawArrivalPlate(c,state,e,x,94,82,13,false,placed);
+    assert.ok(draw(216));
+    assert.equal(cells.filter(a=>a.h===3).length,4);
+    assert.ok(cells.every(a=>a.w<=3 || a.y>=128));
+    assert.ok(placed[0].reserved && !placed[0].boss);
+    e.frontierPriority=false;
+    assert.equal(draw(216),false);
+    assert.equal(bossExclusion(state),null);
+    e.frontierPriority=true;
+    state.endless=true;
+    assert.equal(draw(216),false);
+    assert.equal(bossExclusion(state),null);
+  }
 });
