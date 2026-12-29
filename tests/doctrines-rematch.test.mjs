@@ -69,6 +69,7 @@ function hold(s, index) {
 function finish(s, n, mode) {
   wave(s, n);
   const a = active(s);
+  if (mode === 'guided') mode = a.suggestedIndex ?? 0;
   if (mode === null) ticks(s, Math.round(a.duration / STEP) + 1);
   else if (mode === 'overdrive') {
     s.overdrive.activeTimer = 0;
@@ -82,7 +83,7 @@ function finish(s, n, mode) {
   assert.equal(active(s), null);
   assert.ok(validateRematchState(raw(s), s));
 }
-function complete(p, n, id, calls = [0, 0, 0, 0]) {
+function complete(p, n, id, calls = Array(4).fill('guided')) {
   const s = start(p, n, id);
   for (const [index, w] of REMATCH_WAVES.entries()) finish(s, w, calls[index]);
   return win(s);
@@ -119,7 +120,7 @@ test('only previously cleared chapter bosses allow a separate operation and lega
 });
 
 test('all five operations scan only the indicated horizontal bands and remain stationary while disabled or paused', () => {
-  for (const [stage, kind, radius] of [[10, 'fixed', 60], [50, 'gate', 60], [90, 'sweep', 42], [130, 'tag', 42], [170, 'link', 60]]) {
+  for (const [stage, kind, radius] of [[10, 'fixed', 60], [50, 'gate', 60], [90, 'sweep', 34], [130, 'tag', 42], [170, 'link', 60]]) {
     const p = owner(stage);
     const s = start(p, stage, 'bands-' + stage);
     wave(s, 3);
@@ -283,7 +284,7 @@ test('all 20 operation prizes fit the announced rarity and honor upgrades never 
     const held = structuredClone(p);
     assert.equal(settleRun(p, attempt), receipt);
     assert.deepEqual(p, held);
-    const repeated = settleRun(p, complete(p, stage, 'other-' + stage, [0, 1, 0, 0]));
+    const repeated = settleRun(p, complete(p, stage, 'other-' + stage, stage <= 20 ? [0, 1, 0, 0] : [0, 0, 0, 0]));
     assert.equal(repeated.rematch.saved, 4);
     assert.equal(repeated.rematch.perfect, false);
     assert.equal(repeated.rematch.reward, null);
@@ -515,4 +516,129 @@ test('an ordinary victory repairs missing stage proof without re-paying a record
   const recovered = startRun({ profile: restored, stage: 50, runId: 'replace-proof', seed: 2 });
   assert.equal(settleRun(restored, win(recovered)).isFirstClear, false);
   assert.ok(isRematchUnlocked(restored, 50));
+});
+
+test('the tutorial and old saves retain their layout, later missions require a deliberate side change for mastery', () => {
+  const p = owner();
+  for (let stage = 10; stage <= 200; stage += 10) {
+    // Exhaust all 16 left/right orders through the real hold, gate and
+    // relay logic. The fixture skips enemy movement and never pays a prize.
+    let blind = 0, singleSwitch = 0, hints = 0;
+    const options = [];
+    const original = start(p, stage, 'routes-' + stage);
+    assert.equal(getRematchStatus(original).pattern, stage <= 20 ? 1 : 2);
+    for (let bits = 0; bits < 16; ++bits) {
+      const s = structuredClone(original);
+      let greedy = true, changes = 0;
+      for (const [i, n] of REMATCH_WAVES.entries()) {
+        const pick = (bits >> i) & 1;
+        wave(s, n);
+        if (i > 0 && (pick !== ((bits >> (i - 1)) & 1))) ++changes;
+        const a = active(s);
+        const item = a.offers[pick];
+        const alternate = a.offers[1 - pick];
+        if (!bits) options.push(a.offers.map(x => x.id));
+        if (!item.needed && alternate.needed) greedy = false;
+        if (item.needed || alternate.needed) assert.ok(a.offers[a.suggestedIndex]?.needed);
+        else assert.equal(a.suggestedIndex, null);
+        if (!item.ready) ticks(s, 110);
+        hold(s, pick);
+        if (active(s)) {
+          assert.equal(active(s).suggestedIndex, 1 - pick);
+          hold(s, 1 - pick);
+        }
+        assert.equal(getRematchStatus(s).last.id, item.id);
+        assert.ok(validateRematchState(raw(s), s));
+      }
+      const q = getRematchStatus(s);
+      assert.equal(q.saved, 4);
+      assert.equal(q.perfect, !q.missing.length);
+      if (q.perfect) {
+        ++blind;
+        if (changes === 1) ++singleSwitch;
+      }
+      if (!changes) assert.equal(q.perfect, stage <= 20);
+      if (greedy) {
+        ++hints;
+        assert.ok(q.perfect);
+      }
+      assert.equal(s.events.filter(e => e.type === 'equip').length, 4);
+    }
+    assert.ok(hints > 0);
+    if (stage >= 30) {
+      assert.equal(blind, 8);
+      assert.equal(singleSwitch, 5);
+      for (let side = 0; side < 2; ++side) assert.equal(new Set(options.map(x => x[side])).size, 2);
+    }
+    const guided = start(p, stage, 'guided-' + stage);
+    for (const [i, n] of REMATCH_WAVES.entries()) {
+      wave(guided, n);
+      const a = active(guided);
+      for (const x of a.offers) {
+        assert.equal(x.lastChance, x.needed && !options.slice(i + 1).flat().includes(x.id));
+      }
+      const pick = a.suggestedIndex ?? 0;
+      if (!a.offers[pick].ready) ticks(guided, 110);
+      hold(guided, pick);
+      if (active(guided)) hold(guided, 1 - pick);
+    }
+    assert.equal(getRematchStatus(guided).perfect, true);
+  }
+});
+
+test('a held old sweep origin cannot claim a new moving crate and failed signals are silent', () => {
+  const p = owner();
+  for (const stage of [90, 100, 110, 120]) {
+    const s = start(p, stage, 'sweep-' + stage);
+    wave(s, 3);
+    setManualAim(s, true, 84, 200);
+    ticks(s, 340);
+    const q = getRematchStatus(s);
+    assert.equal(q.saved, 0);
+    assert.equal(q.last.result, 'missed');
+    assert.equal(s.events.filter(e => e.type === 'equip').length, 0);
+    finish(s, 8, 'overdrive');
+    assert.equal(getRematchStatus(s).saved, 1);
+    updateRematch(s, 0);
+    assert.equal(s.events.filter(e => e.type === 'equip').length, 1);
+    assert.ok(load(p, s).ok);
+  }
+});
+
+test('legacy rotations can resume mid-sweep or mid-link, but altered layout versions cannot replace a live decision', () => {
+  const p = owner();
+  for (const stage of [30, 50, 90, 130, 190]) {
+    const s = start(p, stage, 'old-' + stage);
+    delete raw(s).pattern;
+    finish(s, 3, 0);
+    wave(s, 8);
+    ticks(s, 12);
+    if (stage === 190) hold(s, 0);
+    const current = getRematchStatus(s);
+    assert.equal(current.pattern, 1);
+    if (stage === 90) assert.equal(current.active.offers[0].radius, 42);
+    const imported = load(p, s);
+    assert.ok(imported.ok);
+    assert.deepEqual(getRematchStatus(imported.run), current);
+    togglePause(imported.run, false);
+    if (stage === 190) hold(imported.run, 1);
+    else hold(imported.run, 0);
+    assert.ok(validateRun(exportRun(imported.run)).ok);
+    assert.equal(getRematchStatus(imported.run).saved, 2);
+    const old = structuredClone(s);
+    raw(old).pattern = 2;
+    assert.equal(validateRun(exportRun(old)).ok, false);
+  }
+  const s = start(p, 40, 'new');
+  finish(s, 3, 1);
+  wave(s, 8);
+  for (const edit of [
+    r => { delete r.pattern; }, r => { r.pattern = 1; }, r => { r.pattern = '2'; },
+    r => { r.picks[0].id = 'old'; }, r => { delete r.picks[0].id; },
+    r => { r.active.ids.reverse(); }, r => { r.active.ids.length = 1; },
+  ]) {
+    const hand = structuredClone(s);
+    edit(raw(hand));
+    assert.equal(validateRun(exportRun(hand)).ok, false);
+  }
 });

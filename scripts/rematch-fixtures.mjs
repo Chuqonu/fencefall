@@ -52,6 +52,9 @@ const fixtures = [
   [200, 's200-v14', read('legacy-archive/stage200-gun26-seed1-debrief.json').profile],
   [200, 's200-collector', read('continuation/final/save.json').profile],
 ];
+if (args.extended === 'yes') {
+  fixtures.push([30, 's30', regular(30, 'no')], [90, 's90', regular(90, 'no')], [140, 's140', regular(140, 'yes')]);
+}
 for (const [stage, label, raw] of fixtures) {
   const start = validateProfile(raw);
   assert.ok(start.ok);
@@ -73,7 +76,8 @@ for (const [stage, label, raw] of fixtures) {
   assert.ok(forecast.unlocked && !forecast.claimed);
   if (stage === 50) assert.ok(forecast.reward.matched && forecast.reward.affixId === 'gun_volley');
   save(label + '-before', p);
-  let last = null, first = null, capture = false, link = false;
+  let last = null, capture = false, link = false;
+  const hints = new Set();
   const active = label.includes('v14') ? 1 : 11;
   const fightId = 'rematch-sample-' + label + '-' + active;
   const result = fight(p, stage, active, 'balanced', {
@@ -88,8 +92,7 @@ for (const [stage, label, raw] of fixtures) {
       }
       const a = q.active;
       if (a.duration - a.timeLeft < 1.8 || state.tick % 12) return;
-      const open = a.offers.filter(x => x.ready);
-      const preferred = open.find(x => !q.counts[x.id]) || open[0];
+      const preferred = a.offers[a.suggestedIndex ?? a.offers.findIndex(x => x.ready)];
       if (preferred) setManualAim(state, true, preferred.x, preferred.y);
     },
     observeTick(state) {
@@ -98,9 +101,15 @@ for (const [stage, label, raw] of fixtures) {
       if (!a) return;
       if (!capture && state.time - a.at >= .2 && state.phase === 'playing') {
         const reload = save(label + '-call', p, state);
-        first = getRematchStatus(state);
-        assert.deepEqual(getRematchStatus(reload.run), first);
+        assert.deepEqual(getRematchStatus(reload.run), getRematchStatus(state));
         capture = true;
+      }
+      if (args.extended === 'yes' && !hints.has(a.wave) && (a.wave === 8 || a.wave === 18)
+          && state.time - a.at >= .2 && state.phase === 'playing') {
+        const suffix = a.wave === 8 ? '-next' : '-alert';
+        const reload = save(label + suffix, p, state);
+        assert.deepEqual(getRematchStatus(reload.run), getRematchStatus(state));
+        hints.add(a.wave);
       }
       if (a.firstIndex !== null && !link && state.phase === 'playing') {
         const reload = save(label + '-link', p, state);
