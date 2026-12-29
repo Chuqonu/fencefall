@@ -8152,3 +8152,18 @@ html.is-ios-standalone .hud.battle-top {
   .ff-supply-card { padding:7px; }
   .ff-supply-lines > span { padding:4px; gap:3px; font-size:.76rem; }
 }
+
+/* Keep a paired set intact by default. The alternative is always explicit. */
+.ff-fit-modes:not([hidden]) { display:flex; flex:none; gap:6px; padding:7px 10px; border-bottom:1px solid #425566; }
+.ff-fit-modes .btn { flex:1; min-width:0; padding:6px; font-size:.86rem; letter-spacing:0; white-space:normal; line-height:1.18; min-height:44px; }
+.ff-fit-modes .btn[aria-pressed=true] { background:#153b4c; border-color:#70cce4; color:#bcf5ff; box-shadow:inset 0 -2px #70cce4; }
+.ff-dialog[data-testid="fit-preview"] .ff-dialog-foot .btn { padding:6px; min-width:0; font-size:.86rem; letter-spacing:0; line-height:1.25; white-space:normal; }
+.ff-dialog[data-testid="fit-preview"] button[hidden] { display:none !important; }
+.ff-dialog[data-testid="fit-preview"] .ff-dialog-scroll > p:first-child { margin-top:0; }
+.ff-dialog[data-testid="fit-preview"] .ff-fit-trade.btn { background:#342319 !important; color:#ffdbad !important; border:1px solid #ffba75 !important; }
+.ff-dialog[data-testid="fit-preview"] .ff-fit-reset { color:#c3f4ff; border-color:#71c5db; }
+@media(max-height:430px) {
+  .ff-dialog[data-testid="fit-preview"] :is(.ff-dialog-foot,.ff-dialog-head,.ff-fit-modes) { padding-block:4px; gap:4px; }
+  .ff-dialog[data-testid="fit-preview"] .ff-fit-caption.is-loss { display:block; font-size:.75rem; }
+  .ff-dialog[data-testid="fit-preview"] .ff-plan-error { font-size:.75rem; }
+}

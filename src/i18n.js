@@ -262,6 +262,7 @@ const ROWS = [
   ['imprintedGear', 'Remove the imprint in Resonance first.', '请先在刻印共鸣中取下刻印。'],
   ['nativeGear', 'This part has an intrinsic set bonus.', '原生套件不能改刻。'],
   ['imprintRarity', 'An epic or better part with a sub-affix is required.', '需要带有副词缀的史诗或更高品质部件。'],
+  ['unsafeGearSelection', 'Partial fit breaks a bonus or lowers power. Select all or change parts.', '单独更换会拆共鸣或降战力，请调整部位或恢复全选。'],
   ['staleGear', 'Your parts or tactic changed. Review the new set first.', '部件或战术已变动，请重新核对方案。'],
   ['invalid_slots', 'Select at least one valid part slot.', '请至少选择一个有效的部位。'],
   ['partSpecsBtn', '6-Part Specs', '六件专精'],
