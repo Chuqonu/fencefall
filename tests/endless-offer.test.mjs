@@ -128,13 +128,22 @@ test('a victory result offers Next Stage in both languages, renders loot and dam
   const eclipse = render('en','victory','stage_260');
   assert.match(findByTestId(eclipse,'btn-next-stage').textContent,/261/);
   assert.ok(findByTestId(eclipse,'btn-endless'));
+  for (const language of ['zh','en']) {
+    for (const stage of [300,310,320,330,340,350,359]) {
+      const transition = render(language, 'victory', 'stage_' + stage);
+      assert.ok(findByTestId(transition, 'btn-next-stage')?.textContent.endsWith(String(stage+1)+(language==='zh'?' 关':'')));
+      assert.ok(findByTestId(transition, 'btn-endless'));
+    }
+  }
   // New campaign end offers Endless and no out-of-range next stage.
-  const finalEn = render('en', 'victory', 'stage_300');
+  const finalEn = render('en', 'victory', 'stage_360');
+  assert.ok(findByTestId(finalEn, 'btn-endless'));
   assert.ok(findByTestId(finalEn, 'btn-next-stage') === null);
-  assert.match(collectText(finalEn), /All 300 Stages Conquered/);
-  const finalZh = render('zh', 'victory', 'stage_300');
+  assert.match(collectText(finalEn), /All 360 Stages Conquered/);
+  const finalZh = render('zh', 'victory', 'stage_360');
+  assert.ok(findByTestId(finalZh, 'btn-endless'));
   assert.ok(findByTestId(finalZh, 'btn-next-stage') === null);
-  assert.match(collectText(finalZh), /300/);
+  assert.match(collectText(finalZh), /360/);
 
   // Endless mode i18n copy remains cleanly localized in both languages
   assert.equal(t('en', 'endlessEnter'), 'Continue Endless');
