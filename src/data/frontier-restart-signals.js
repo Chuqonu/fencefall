@@ -29,6 +29,7 @@ export const GATE_XS = Object.freeze([72, 288]);
 export const GATE_Y = 300;
 export const GATE_RADIUS = 45;
 export const MINE_START = 70;
+export const BACKWASH_SPAN = .85;
 
 export function readSluice(state) {
   const f = state?.systems?.frontier;
@@ -38,6 +39,7 @@ export function readSluice(state) {
     mine: m, side: m.side, flow: f.flow, input: m.input, gateX: GATE_XS[Number(m.side > 0)],
     gateY: GATE_Y, radius: GATE_RADIUS, remaining: Math.max(0, m.until - state.time),
     reversing: m.locked ? 0 : Math.max(0, m.reverseAt - state.time),
+    surge: !m.locked && m.reverseAt > 0 && state.time >= m.reverseAt && state.time < m.reverseAt + BACKWASH_SPAN,
   };
 }
 
@@ -70,6 +72,39 @@ export function readSalvage(state) {
   return { scraps, carrier: carrier || null, magnet, flash };
 }
 
+export const TRAIN_WIDTH = 104;
+export const TRAIN_DEPTH = 96;
+export const COUPLING_RADIUS = 37;
+
+export function couplingPoint(engine, wagon) {
+  return { x: (engine.x + wagon.x) / 2, y: (engine.y + wagon.y) / 2 };
+}
+
+export function readFortress(state) {
+  const f = state?.systems?.frontier;
+  if (state?.endless || f?.rule !== 'fortress') return null;
+  const train = f.train || null;
+  const flash = f.railFlash?.until > state.time ? f.railFlash : null;
+  if (!train && !flash) return null;
+  const actor = id => state.enemies?.find(e => e.id === id && e.hp > 0 && !e.dead) || null;
+  const engine = train && actor(train.id);
+  const result = { train, engine, ram: null, gun: null, links: [], flash };
+  if (engine) for (const module of train.wings || []) {
+    if (module.status !== 'linked') continue;
+    const wagon = actor(module.id);
+    if (!wagon) continue;
+    result[module.role] = wagon;
+    if (engine.y < 0 || wagon.y < 0) continue;
+    result.links.push({
+      id: 'coupling-' + wagon.id, role: module.role, ...couplingPoint(engine, wagon),
+      prevX: ((engine.prevX ?? engine.x) + (wagon.prevX ?? wagon.x)) / 2,
+      prevY: ((engine.prevY ?? engine.y) + (wagon.prevY ?? wagon.y)) / 2,
+      active: module.role === train.action, hold: module.hold, progress: module.hits / module.need,
+    });
+  }
+  return result;
+}
+
 /** Compact world-space view of the current mission's nonstandard map pins. */
 export function getFrontierMarkers(state) {
   const f = state?.systems?.frontier;
@@ -82,6 +117,10 @@ export function getFrontierMarkers(state) {
     if (markers.some(m => m.id === id)) return;
     markers.push({ id, x, y, kind });
   };
+  if (f.rule === 'fortress' && f.train) {
+    const rig = readFortress(state);
+    for (const link of rig.links) add(link, link.active ? 'target' : 'objective');
+  }
   if (f.rule === 'salvage') {
     add(f.magnet, 'objective');
     for (const piece of f.scraps || []) add(piece, 'target');
