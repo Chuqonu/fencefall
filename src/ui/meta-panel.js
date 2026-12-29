@@ -1,8 +1,8 @@
 /**
- * Fencefall v12 — Meta-Progression Screens & Post-Battle Settlement.
+ * Fencefall V14 — Meta-Progression Screens & Post-Battle Settlement.
  *
  * Screens:
- * 1. Lobby (`menu`): 200-Stage Campaign Diorama, Quick-Action Modals (Ops/Stages/Chests/Patrol/Sync),
+ * 1. Lobby (`menu`): Campaign diorama, frontier records, Quick-Action Modals (Ops/Stages/Chests/Patrol/Sync),
  *    Pre-Stage Intel & Deploy CTA.
  * 2. Gatling Parts (`armory`): 6-Part Rotary Gatling Showcase (Fire-Control Optics, Armored Gunshield,
  *    Rotary Barrels, Rotary Drive Motor, Belt Ammo Drum, Hydraulic Stabilizer) with distinct per-part
@@ -103,7 +103,9 @@ import {
   t as translate,
 } from '../i18n.js';
 import * as icons from './icons.js';
-import { h, btn } from './controls.js';
+import { h, btn, openPanel } from './controls.js';
+import { trialButton, trialReport, recordsButton } from './frontier-records.js';
+import { getFrontierTrial } from '../data/frontier.js';
 import { tacticsButton, planDebrief } from './tactics.js';
 import { getFrontierObjective } from '../systems/frontier.js';
 import { DOCTRINES, FRONTIER_START, getDoctrineGoal } from '../systems/doctrines.js';
@@ -391,7 +393,45 @@ function loc(value, lang) {
   return localize(value, lang) || value[lang] || value.en || value.zh || '';
 }
 
-function act(ctx, action, payload) {
+function frontierActions(ctx) {
+  return {
+    visit(stage) {
+      local.lobbyModal = null;
+      local.stageNum = stage;
+      local.chapterIdx = getChapterForStage(stage).index;
+      const res = act(ctx, 'selectStage', {stage});
+      if (res?.ok && ctx.screen !== 'menu') act(ctx, 'screen', {name: 'menu'});
+    },
+    deploy(stage) {
+      local.lobbyModal = null;
+      act(ctx, 'start', {stage, trial: true});
+    },
+  };
+}
+
+function act(ctx, action, payload, confirmed = false) {
+  const current = ctx.run;
+  if (!confirmed && (action === 'start' || action === 'restart') && current
+      && !['victory', 'defeat', 'abandon'].includes(current.phase)) {
+    const {doc, lang} = ctx;
+    const zh = lang === 'zh';
+    const panel = openPanel(ctx, {
+      id: 'replace-run', trigger: doc.activeElement,
+      title: zh ? '替换暂停的战斗？' : 'Replace paused battle?',
+      subtitle: zh ? '第 ' + current.stageNumber + ' 关 · 第 ' + current.wave.current + ' 波'
+        : 'Stage ' + current.stageNumber + ' · Wave ' + current.wave.current,
+    });
+    panel.body.append(h(doc, 'p', {text: zh
+      ? '开始新战斗会丢失本局构筑和未结算的奖励。要保留这局，请取消后选择继续战斗。'
+      : 'A new battle discards this build and unclaimed rewards. Cancel and resume to keep your run.'}));
+    const cancel = btn(ctx, {testid: 'btn-keep-run', label: zh ? '取消' : 'Cancel'});
+    cancel.addEventListener('click', panel.close);
+    const replace = btn(ctx, {testid: 'btn-replace-run', className: 'btn-danger', label: zh ? '确认替换' : 'Replace run'});
+    replace.addEventListener('click', () => { panel.close(); act(ctx, action, payload, true); });
+    panel.foot.append(cancel, replace);
+    panel.show();
+    return {ok: false, pending: true};
+  }
   try {
     const res = ctx.api?.act?.(action, payload);
     if (res && !res.ok && res.reason) {
@@ -1294,10 +1334,14 @@ function renderEnemyMicroPills(ctx, enemyDef) {
         ? tr(api, lang, `immune.${r.type}`)
         : r.kind === 'resist'
           ? `${tr(api, lang, `elemShort.${r.type}`)}-`
-          : loc(r.label, lang);
+          : r.kind === 'ballistic'
+            ? (lang === 'zh' ? '弹−' : 'KIN−')
+            : r.kind === 'heal_on_freeze'
+              ? (lang === 'zh' ? '冰回血' : 'Ice heals')
+              : loc(r.label, lang);
       pills.push(h(doc, 'span', {
         className: `m-mob-pill ${r.kind === 'immune' || r.kind === 'heal_on_freeze' ? 'is-imm' : 'is-res'}`,
-        text: lbl,
+        title: loc(r.label, lang) || lbl, text: lbl,
       }));
     }
   }
@@ -1456,7 +1500,7 @@ function renderMenu(ctx, root) {
   const atkRatio = metaStats.baseAtk / Math.max(1, spec.recAtk);
   // Maxed gear and gem procs can inflate power far beyond a stage's
   // recommendation. A weak base gun still struggles to earn the first pick.
-  const ratio = Math.min(powerRatio, atkRatio * 1.24);
+  const ratio = Math.min(powerRatio, atkRatio * 1.12);
   const readiness = ratio >= 1.02
     ? {cls: 'is-ready', label: tr(api, lang, 'readinessReady')}
     : ratio >= 0.72
@@ -1687,6 +1731,8 @@ function renderMenu(ctx, root) {
     ]),
   ]));
   stack.append(intelCard);
+  const trial = trialButton(ctx, stageNum, frontierActions(ctx));
+  if (trial) stack.append(trial);
 
   // --- 3. Compact 1-Line Free Welcome Gift Banner (while unclaimed) + Post-Claim 1-Tap Crate Jump ---
   const jumpToCrates = () => {
@@ -1791,6 +1837,7 @@ function renderMenu(ctx, root) {
     quickDock.append(qb);
   }
   stack.append(quickDock);
+  if (unlockedMax >= FRONTIER_START) stack.append(recordsButton(ctx, frontierActions(ctx)));
   if (!live && run?.settlement) {
     const report = btn(ctx, {testid: 'btn-last-report', className: 'ff-last-report',
       label: tr(api, lang, 'lastDebrief') + '  ·  ' + (run.endless
@@ -1995,6 +2042,8 @@ function renderStagePicker(ctx, currentChap, stageNum, closeModal) {
     });
   }
   campCard.append(modalDeployBtn);
+  const trial = trialButton(ctx, stageNum, frontierActions(ctx), 'map');
+  if (trial) campCard.append(trial);
   return campCard;
 }
 
@@ -2124,7 +2173,7 @@ function renderPatrol(ctx, closeModal) {
   const clearedCount = highestClearedStage(profile);
 
   const pending = getPatrolPendingRewards(profile);
-  const sweepsLeft = Math.max(0, MAX_SWEEPS_PER_DAY - (profile.patrol?.sweepsToday || 0));
+  const sweepsLeft = getActionableBadges(profile).menuBreakdown.sweepsLeft;
   const patrolCard = h(doc, 'section', {
     className: `m-card m-patrol-card m-lobby-modal is-modal-open`,
     'data-testid': 'patrol-card',
@@ -4228,6 +4277,7 @@ function renderResults(ctx, root) {
   // The original winning settlement stays on the run for idempotency, but
   // its currency, drops and stars must never look like a second reward.
   const s = endless ? null : (run?.settlement || null);
+  const trial = !endless && run?.trial ? getFrontierTrial(run.stageNumber) : null;
   const outcome = s?.result || (run?.phase === 'victory' || run?.phase === 'defeat' || run?.phase === 'abandon' ? run.phase : 'defeat');
   const isWin = outcome === 'victory';
   const stageNum = s?.stageNumber || run?.stageNum || run?.stageNumber || stageNumber(run?.expedition) || 1;
@@ -4268,7 +4318,9 @@ function renderResults(ctx, root) {
   const hero = h(doc, 'section', {className: `m-card m-result-hero${isWin ? ' is-victory' : ' is-defeat'}`}, [
     h(doc, 'div', {className: 'm-result-banner'}, [
       settlementCrestSvg(doc, isWin),
-      h(doc, 'span', {className: 'm-result-stage-pill', text: loc(spec?.name, lang) || tr(api, lang, 'stageLabel', {n: stageNum})}),
+      h(doc, 'span', {className: 'm-result-stage-pill', text: trial
+        ? (lang === 'zh' ? '试炼 · ' : 'Trial · ') + trial.name[lang]
+        : loc(spec?.name, lang) || tr(api, lang, 'stageLabel', {n: stageNum})}),
       h(doc, 'h2', {className: 'm-result-title', 'data-testid': 'result-outcome', text: outcomeTitle}),
       isWin ? starRow(doc, earnedStars, 3, 'm-stars m-result-stars', {staggerStamp: playSettlementIntro}) : null,
       badgeNodes.length ? h(doc, 'div', {className: 'm-result-badges'}, badgeNodes) : null,
@@ -4352,6 +4404,12 @@ function renderResults(ctx, root) {
       ]));
     }
   }
+  if (trial && s?.trial) hero.append(trialReport(ctx, s.trial));
+  if (!endless && !trial && isWin) {
+    const unlock = trialButton(ctx, stageNum, frontierActions(ctx), 'result');
+    if (unlock) hero.append(unlock);
+  }
+  if (stageNum === TOTAL_STAGES && !endless) hero.append(recordsButton(ctx, frontierActions(ctx)));
   if (endless || isWin) {
     const bestWave = Number(profile.best?.endless?.wave) || 0;
     const extend = h(doc, 'div', {className: 'ff-endless', 'data-testid': 'endless-panel'});
@@ -4631,7 +4689,9 @@ function renderResults(ctx, root) {
     quickUpgBtn.addEventListener('click', () => act(ctx, 'screen', {name: targetUpgradeScreen}));
     subRow.append(quickUpgBtn);
   }
-  const retryBtn = btn(ctx, {testid: 'btn-replay', label: tr(api, lang, 'retryStage', {n: stageNum}), primary: isWin && !nextId});
+  const retryBtn = btn(ctx, {testid: 'btn-replay', label: trial
+    ? (lang === 'zh' ? '再战试炼' : 'Retry trial')
+    : tr(api, lang, 'retryStage', {n: stageNum}), primary: isWin && !nextId});
   retryBtn.addEventListener('click', () => act(ctx, 'restart'));
   const lobbyBtn = btn(ctx, {testid: 'btn-results-menu', label: tr(api, lang, 'resultsLobbyBtn')});
   lobbyBtn.addEventListener('click', () => {

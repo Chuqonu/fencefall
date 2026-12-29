@@ -198,6 +198,9 @@ export function planDebrief(ctx, stage, onApply) {
     lines.push(h(doc, 'strong', {text: `${plan.name[lang]} · ${status}  ${progress}`}));
     if (result.unlockedNodes?.length) {
       lines.push(h(doc, 'p', {text: zh ? '已解锁新改装，打开手册选择分支。' : 'New mod unlocked. Choose a branch.'}));
+    }
+    if (result.isNew && result.convertedCoins != null) {
+      lines.push(h(doc, 'p', {text: (zh ? '宝石背包已满 · 金币 +' : 'Gem bag full · Coins +') + result.convertedCoins}));
     } else if (result.isNew && result.affixId && GEM_AFFIXES[result.affixId]) {
       const gem = GEM_AFFIXES[result.affixId].name[lang];
       lines.push(h(doc, 'p', {text: zh ? `定向掉落 · ${gem}` : `Targeted gem · ${gem}`}));

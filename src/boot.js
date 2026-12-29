@@ -845,7 +845,9 @@ export async function createController(options = {}) {
     }
 
     if (action === 'selectStage') {
-      const sNum = stageNumber(payload.stage ?? payload.stageId ?? payload.expedition);
+      const selected = payload.stage ?? payload.stageId ?? payload.expedition;
+      if (typeof selected === 'number' && !Number.isInteger(selected)) return {ok: false, reason: 'invalidStage'};
+      const sNum = stageNumber(selected);
       if (sNum <= 0) return {ok: false, reason: 'invalidStage'};
       if (!isStageUnlocked(profile, sNum)) return {ok: false, reason: 'stageLocked'};
       if (profile.campaign) profile.campaign.selectedStage = sNum;
@@ -1687,6 +1689,8 @@ export async function createController(options = {}) {
       if (nextRun) {
         run = nextRun;
         if (run.phase === 'playing') run.paused = true;
+        run.hiddenPaused = false;
+        if (run.manualAim) run.manualAim.active = false;
         engine.prepare?.(run);
         ui.screen = isTerminalPhase(run.phase) ? 'results' : 'battle';
       } else {
@@ -2050,6 +2054,7 @@ async function mount() {
   let c2dRenderer = null;
   let activeRenderer = null;
   let staticMenu = false;
+  let frozenBattleFrame = '';
   let activeBackend = 'canvas2d';
   let fallbackReason = '';
   let lastDrawnScreen = '';
@@ -2366,6 +2371,7 @@ async function mount() {
   const syncRendererBackend = (requestedMode) => {
     const desired = requestedMode === 'canvas2d' ? 'canvas2d' : 'webgl2';
     staticMenu = false;
+    frozenBattleFrame = '';
     lastDrawnScreen = '';
     if (desired === 'webgl2') activateWebGL2();
     else activateCanvas2D('');
@@ -2472,6 +2478,7 @@ async function mount() {
       return;
     }
     if (view.screen !== 'battle') {
+      frozenBattleFrame = '';
       const screenChanged = lastDrawnScreen !== view.screen;
       const leftBattle = lastDrawnScreen === 'battle';
       lastDrawnScreen = view.screen;
@@ -2542,6 +2549,16 @@ async function mount() {
       const prof = api.getProfile();
       const language = (prof?.settings?.language || prof?.language) === 'zh' ? 'zh' : 'en';
       const reducedMotion = Boolean(prof?.settings?.reducedMotion);
+      // A parked scene should not keep a second GPU queue running underneath
+      // a decision, drain a phone battery, or advance gait and camera time.
+      const frozen = state.paused || state.hiddenPaused || state.phase === 'draft'
+        || state.phase === 'roulette' || !!state.eliteRoulette;
+      const frameKey = frozen
+        ? [state.runId, state.tick, state.phase, activeBackend, language, reducedMotion,
+          view.selectedSlot, view.hoverSlot, state.draft?.id, state.eliteRoulette?.id].join('|')
+        : '';
+      if (frozen && frozenBattleFrame === frameKey && activeRenderer.isReady?.() !== false) return;
+      frozenBattleFrame = frameKey;
       const uiState = {
         selectedSlot: view.selectedSlot,
         hoverSlot: view.hoverSlot,
@@ -2692,6 +2709,7 @@ async function mount() {
   window.addEventListener('focus', maybePullOnForeground);
 
   const handleViewportResize = () => {
+    frozenBattleFrame = '';
     if (api.getUI().screen === 'battle') {
       try { activeRenderer?.resize?.(); } catch (error) { console.error(error); }
     } else {

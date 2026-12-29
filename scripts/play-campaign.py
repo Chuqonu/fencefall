@@ -15,13 +15,13 @@ context = runpy.run_path(str(ROOT / "scripts/check-browser.py"))["context"]
 API = "window.__FENCEFALL_API__"
 
 
-def synthetic(stage, lang, renderer, path=None):
+def synthetic(stage, lang, renderer, path=None, trial=False):
     if stage == 1 and not path and renderer == 'webgl2':
         return None
     if path:
         p = json.loads(Path(path).read_text())
     else:
-        options = dict(highest=stage-1, selected=200 if stage == 201 else stage, lang=lang, renderer=renderer)
+        options = dict(highest=stage if trial else stage-1, selected=200 if stage == 201 else stage, lang=lang, renderer=renderer)
         js = "import { buildLegacyProfile } from './scripts/simulation-fixtures.mjs'; " \
              + f"console.log(JSON.stringify(buildLegacyProfile({stage},{json.dumps(options)})))"
         p = json.loads(check_output(["node", "--input-type=module", "-e", js], cwd=ROOT))
@@ -47,7 +47,7 @@ def state(page):
     return page.evaluate("""() => {
       const a=window.__FENCEFALL_API__, r=a.getState();
       return {screen:a.getUI().screen, phase:r?.phase, paused:r?.paused, runId:r?.runId,
-        stage:r?.stageNumber, speed:r?.speed, wave:r?.wave.current, t:r?.time, kills:r?.kills, wall:r?.fence.hp,
+        stage:r?.stageNumber, seed:r?.seed, trial:r?.trial, speed:r?.speed, wave:r?.wave.current, t:r?.time, kills:r?.kills, wall:r?.fence.hp,
         overdrive:r?.overdrive.charge, uses:r?.overdrive.uses, cards:r?.draft?.options,
         roulette:!!r?.eliteRoulette, alive:r?.enemies.length, boss:r?.enemies.some(e=>e.isBoss),
         rule:r?.systems?.frontier?.rule, route:r?.metaStats.doctrine?.id,backend:getRenderStats().backend};
@@ -58,7 +58,7 @@ def play(b, args):
     out = args.out
     out.mkdir(exist_ok=True, parents=True)
     mobile = not args.desktop
-    fixture = synthetic(args.stage, args.lang, args.renderer, args.fixture)
+    fixture = synthetic(args.stage, args.lang, args.renderer, args.fixture, args.trial)
     page, errors = context(b, args.dist, mobile, args.lang, args.renderer, fixture, args.width, args.height, args.static)
     page.set_default_timeout(14000)
     tid = page.get_by_test_id
@@ -106,12 +106,27 @@ def play(b, args):
             click("btn-tactics-apply")
             assert page.evaluate(API+".getProfile().doctrines.active") == args.route
             snap("05-ready")
+        if args.trial:
+            click('btn-frontier-records')
+            snap("06-records")
+            click("btn-record-trial-"+str(args.stage))
+            snap("07-brief")
         if args.menu_only:
             return
-        click("btn-start")
+        if args.seed is None:
+            click("btn-trial-start" if args.trial else "btn-start")
+        else:
+            # Reproducible comparisons enter through the controller. The default
+            # unseeded mode above always uses the actual lobby/records button.
+            if args.trial:
+                click("trial-brief-close")
+                click("frontier-records-close")
+            assert page.evaluate("arg=>window.__FENCEFALL_API__.act('start',arg).ok",
+                                 dict(seed=args.seed,trial=args.trial,stage=args.stage))
         page.wait_for_function(API+".getUI().screen==='battle'")
         log("deployed", **state(page))
         assert state(page)["stage"] == args.stage
+        assert state(page)["trial"] == args.trial
         if args.route:
             assert state(page)["route"] == args.route
         seen = set()
@@ -126,6 +141,8 @@ def play(b, args):
                 summary = page.evaluate("""() => { const a=window.__FENCEFALL_API__, r=a.getState(),p=a.getProfile();
                   return {kills:r.kills,phase:r.phase,time:r.time,hp:r.fence.hp,skills:r.learnedSkills,upgrades:r.upgrades,
                     score:r.skillDamage,stats:r.stats,doctrine:r.settlement.doctrine,coins:r.settlement.coins,
+                    trial:r.settlement.trial,frontier:r.settlement.frontier,marks:p.campaign.frontierMedals,
+                    seals:p.campaign.frontierTrials,
                     next:p.campaign.selectedStage,highest:p.campaign.highestCleared,ledger:p.settledRuns.length,
                     renderer:getRenderStats()}; }""")
                 log("results",summary=summary,picks=card_count,crates=grant_count)
@@ -152,7 +169,7 @@ def play(b, args):
             if s["roulette"]:
                 if grant_count == 0:
                     snap("30-roulette")
-                log("roulette",wave=s["wave"])
+                log("roulette",wave=s["wave"],rolls=page.evaluate(API+".getState().eliteRoulette.rolls"))
                 grant_count+=1
                 click("btn-claim-roulette")
                 continue
@@ -203,9 +220,10 @@ if __name__ == "__main__":
     parser.add_argument("--route", choices=["breach","arc","guard"])
     parser.add_argument("--renderer", default="webgl2", choices=["webgl2","canvas2d"])
     parser.add_argument("--fixture")
+    parser.add_argument("--seed", type=int)
     parser.add_argument("--width", type=int)
     parser.add_argument("--height", type=int)
-    for flag in ("desktop","static","real-time","menu-only","endless"):
+    for flag in ("desktop","static","real-time","menu-only","endless","trial"):
         parser.add_argument("--"+flag, action="store_true")
     args = parser.parse_args()
     with sync_playwright() as p:

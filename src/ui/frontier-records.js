@@ -1,0 +1,182 @@
+/** Frontier marks and the six voluntary boss rematches. Build details on demand. */
+import {STAGES_PER_CHAPTER, TOTAL_STAGES} from '../shared.js';
+import {FRONTIER_CHAPTERS, getFrontierTrial, isFrontierTrialUnlocked} from '../data/frontier.js';
+import {getStageSpec, highestUnlockedStage} from '../data/expeditions.js';
+import {SKILLS} from '../data/skills.js';
+import {GEM_AFFIXES} from '../data/meta-catalog.js';
+import {DOCTRINES, FRONTIER_START} from '../systems/doctrines.js';
+import {getTrialRewardPreview} from '../systems/progression.js';
+import {getFrontierObjective} from '../systems/frontier.js';
+import {catalogIcon, navIcon} from './icons.js';
+import {h, btn, openPanel} from './controls.js';
+
+const trialCount = FRONTIER_CHAPTERS.length;
+const markCount = TOTAL_STAGES - FRONTIER_START + 1;
+const stageTitle = (stage, zh) => zh ? `第 ${stage} 关` : `Stage ${stage}`;
+const won = (profile, stage) => !!profile.campaign?.frontierTrials?.includes(stage);
+
+function trialDetails(ctx, stage, trigger, actions) {
+  const {doc, lang, profile} = ctx;
+  if (!isFrontierTrialUnlocked(profile, stage)) return;
+  const spec = getStageSpec(stage);
+  const trial = getFrontierTrial(stage);
+  const zh = lang === 'zh';
+  const earned = won(profile, stage);
+  const plan = DOCTRINES[trial.doctrine];
+  const panel = openPanel(ctx, {
+    id: 'trial-brief', trigger, title: trial.name[lang],
+    subtitle: stageTitle(stage, zh) + (zh ? ' · 首领试炼' : ' · Boss trial'),
+  });
+  panel.dialog.style.setProperty('--route', spec.frontier.accent);
+  panel.body.append(
+    h(doc, 'div', {className: 'ff-trial-head'}, [
+      catalogIcon(doc, spec.boss, 66),
+      h(doc, 'div', {}, [
+        h(doc, 'strong', {text: spec.bossTitle[lang]}),
+        h(doc, 'p', {text: trial.hint[lang]}),
+      ]),
+    ]),
+    h(doc, 'p', {className: 'ff-trial-tip', text: trial.counter[lang]}),
+    h(doc, 'div', {className: 'ff-trial-kit'}, [
+      h(doc, 'strong', {text: (zh ? '推荐战术 · ' : 'Suggested style · ') + plan.name[lang]}),
+      h(doc, 'div', {className: 'ff-plan-skills'}, trial.skills.map(id =>
+        h(doc, 'span', {}, [catalogIcon(doc, id, 24), SKILLS[id].name[lang]]))),
+      h(doc, 'span', {text: (zh ? '已装配 · ' : 'Equipped · ') +
+        (DOCTRINES[profile.doctrines?.active]?.name[lang] || (zh ? '基础' : 'Standard'))}),
+    ]),
+    h(doc, 'p', {className: 'ff-trial-reward', 'data-testid': 'trial-reward',
+      text: earned
+        ? (zh ? '✓ 首通奖励已领，重挑战仍有常规战利品。' : '✓ Trial reward claimed. Replays give regular loot.')
+        : (zh ? '首次胜利 · 试炼徽记与一颗至高宝石' : 'First win · Trial seal and a Supreme gem')}),
+  );
+  if (!earned) {
+    const preview = getTrialRewardPreview(profile, stage);
+    const affix = GEM_AFFIXES[preview.affixId].name[lang];
+    const dual = GEM_AFFIXES[preview.withMedalAffixId].name[lang];
+    const normalLoot = (zh ? '预计词条 · ' : 'Expected affix · ') + affix;
+    const extraLoot = (zh ? '同场新获战术勋章时改为 ' : 'With a new style medal · ') + dual;
+    panel.body.append(h(doc, 'p', {className: 'ff-trial-affix',
+      text: normalLoot + (dual === affix ? '' : '\n' + extraLoot)}));
+    if (preview.full) panel.body.append(h(doc, 'p', {className: 'ff-trial-full', role: 'alert', text: zh
+      ? '背包已满，至高宝石将折为 ' + preview.convertedCoins + ' 金币。建议先清理背包。'
+      : 'Bag full. This gem will convert to ' + preview.convertedCoins + ' coins. Make space first.'}));
+  }
+  const normal = btn(ctx, {testid: 'btn-trial-prep', label: zh ? '前往备战' : 'Prepare'});
+  normal.addEventListener('click', () => { panel.close(); actions.visit(stage); });
+  const start = btn(ctx, {
+    testid: 'btn-trial-start', primary: true, className: 'ff-confirm',
+    label: zh ? '挑战试炼' : 'Start trial',
+  });
+  start.addEventListener('click', () => { panel.close(); actions.deploy(stage); });
+  panel.foot.append(normal, start);
+  panel.show();
+}
+
+export function trialButton(ctx, stage, actions, source = 'lobby') {
+  const {profile, lang, doc} = ctx;
+  if (!isFrontierTrialUnlocked(profile, stage)) return null;
+  const trial = getFrontierTrial(stage);
+  const earned = won(profile, stage);
+  const zh = lang === 'zh';
+  const button = btn(ctx, {
+    testid: 'btn-trial-' + source,
+    className: 'ff-trial-btn' + (earned ? ' earned' : ''),
+    'aria-haspopup': 'dialog',
+  }, [
+    navIcon(doc, 'boss_skull', 18),
+    h(doc, 'strong', {text: (zh ? '试炼 · ' : 'Trial · ') + trial.name[lang]}),
+    h(doc, 'small', {text: earned ? (zh ? '✓ 已胜' : '✓ Won') : (zh ? '首胜至高宝石' : 'Supreme gem')}),
+    h(doc, 'span', {'aria-hidden': true, text: '›'}),
+  ]);
+  button.addEventListener('click', () => trialDetails(ctx, stage, button, actions));
+  return button;
+}
+
+export function trialReport(ctx, result) {
+  const {doc, lang, profile} = ctx;
+  const zh = lang === 'zh';
+  const trial = getFrontierTrial(result.stage);
+  const cleared = won(profile, result.stage);
+  const reward = result.convertedCoins != null
+    ? (zh ? `背包已满，折合金币 +${result.convertedCoins}` : `Bag full, +${result.convertedCoins} coins`)
+    : (zh ? '至高宝石 · ' : 'Supreme gem · ') + (GEM_AFFIXES[result.affixId]?.name?.[lang] || '');
+  return h(doc, 'section', {className: 'ff-objective-result' + (cleared ? ' earned' : ''), 'data-testid': 'trial-result'}, [
+    h(doc, 'strong', {text: (zh ? '试炼 · ' : 'Trial · ') + trial.name[lang] + `  ${result.medals}/${trialCount}`}),
+    h(doc, 'span', {text: result.isNew ? reward : cleared
+      ? (zh ? '✓ 首胜奖励已领取' : '✓ First win reward already claimed')
+      : trial.hint[lang]}),
+  ]);
+}
+
+export function recordsButton(ctx, actions) {
+  const {doc, profile, lang} = ctx;
+  const zh = lang === 'zh';
+  const marks = new Set(profile.campaign?.frontierMedals);
+  const trials = profile.campaign?.frontierTrials?.length || 0;
+  const title = zh ? '战区档案' : 'Frontier record';
+  const totals = zh
+    ? `应变 ${marks.size}/${markCount}　试炼 ${trials}/${trialCount}`
+    : `Marks ${marks.size}/${markCount}  ·  Trials ${trials}/${trialCount}`;
+  const button = btn(ctx, {className: 'ff-records-btn', testid: 'btn-frontier-records', 'aria-haspopup': 'dialog'}, [
+    navIcon(doc, 'shield', 20), h(doc, 'strong', {text: title}),
+    h(doc, 'span', {text: totals}), h(doc, 'b', {text: '›', 'aria-hidden': true}),
+  ]);
+  button.addEventListener('click', () => {
+    const panel = openPanel(ctx, {id: 'frontier-records', trigger: button, title, subtitle: totals});
+    const max = highestUnlockedStage(profile);
+    panel.body.append(h(doc, 'p', {className: 'ff-record-intro', text: zh
+      ? '达成战区目标并获胜，每关首次获得 2 份洗练剂。通关章末首领后可挑战额外试炼。'
+      : 'Win and meet a stage objective to earn 2 Solvent once. Beat each chapter boss to open its trial.'}));
+    for (const [i, area] of FRONTIER_CHAPTERS.entries()) {
+      const start = FRONTIER_START + i * STAGES_PER_CHAPTER;
+      const end = start + STAGES_PER_CHAPTER - 1;
+      const stages = Array.from({length: STAGES_PER_CHAPTER}, (_, n) => start + n);
+      const count = stages.filter(n => marks.has(n)).length;
+      const todo = stages.find(n => n <= max && !marks.has(n));
+      const stage = todo ?? Math.min(end, Math.max(start, max));
+      const trialOpen = isFrontierTrialUnlocked(profile, end);
+      const locked = start > max;
+      const entry = h(doc, 'section', {
+        className: 'ff-record-area' + (locked ? ' locked' : ''),
+        style: '--area:' + area.palette.accent,
+      }, [
+        h(doc, 'div', {className: 'ff-record-name'}, [
+          h(doc, 'strong', {text: area[lang]}),
+          h(doc, 'small', {text: `${start} – ${end}`}),
+          h(doc, 'b', {text: `${count}/${stages.length}`}),
+        ]),
+        h(doc, 'div', {className: 'ff-record-track', 'aria-hidden': true},
+          stages.map(n => h(doc, 'i', {className: marks.has(n) ? 'filled' : ''}))),
+      ]);
+      if (locked) {
+        entry.append(h(doc, 'p', {text: zh ? `通关第 ${start - 1} 关开放` : `Clear stage ${start - 1} to unlock`}));
+      } else {
+        if (todo) entry.append(h(doc, 'p', {text: getFrontierObjective(todo).goal[lang]}));
+        const row = h(doc, 'div', {className: 'ff-record-actions'});
+        const visit = btn(ctx, {testid: 'btn-record-stage-' + start, label: stageTitle(stage, zh) + ' ›'});
+        visit.addEventListener('click', () => { panel.close(); actions.visit(stage); });
+        row.append(visit);
+        if (trialOpen) {
+          const pending = !won(profile, end);
+          const challenge = btn(ctx, {testid: 'btn-record-trial-' + end,
+            className: pending ? 'is-pending' : '',
+            label: (pending ? '' : '✓ ') + (zh ? '试炼 · ' : 'Trial · ') + getFrontierTrial(end).name[lang]});
+          challenge.addEventListener('click', () => {
+            trialDetails(ctx, end, challenge, {
+              visit(n) { panel.close(); actions.visit(n); },
+              deploy(n) { panel.close(); actions.deploy(n); },
+            });
+          });
+          row.append(challenge);
+        } else {
+          row.append(h(doc, 'span', {text: zh ? `通关 ${end} 解锁试炼` : `Trial after stage ${end}`}));
+        }
+        entry.append(row);
+      }
+      panel.body.append(entry);
+    }
+    panel.foot.remove();
+    panel.show();
+  });
+  return button;
+}

@@ -1648,8 +1648,8 @@ html.is-ios-standalone .topbar {
   background: linear-gradient(180deg, #ffe584, #e67610);
   color: var(--gold-ink); border-color: #fff4be;
   box-shadow: inset 0 1px 0 rgba(255, 254, 228, 0.8), 0 0 16px rgba(255, 179, 71, 0.48);
-  animation: ff-gold-glow 1.6s ease-in-out infinite;
 }
+.m-chest-btn.is-ready > svg { animation: ff-gold-glow 1.6s ease-in-out infinite; }
 .m-chest-btn.is-claimed { background: rgba(10, 62, 40, 0.64); color: #a4ffd4; border-color: rgba(46, 242, 150, 0.44); }
 
 .m-key-milestones { display: flex; flex-direction: column; gap: 5px; padding-top: 6px; border-top: 1px solid rgba(56, 242, 255, 0.14); }
@@ -3971,7 +3971,15 @@ html.is-ios-standalone .topbar {
 .ff-roulette-modal.is-compact .ff-reel { height: 54px; }
 .ff-roulette-modal.is-compact .ff-roulette-reels { padding: 8px; gap: 6px; }
 .ff-roulette-modal.is-compact .ff-roulette-title { font-size: 1.15rem; margin: 2px 0 1px; }
-.ff-roulette-modal.is-compact .ff-roulette-awards { max-height: 240px; gap: 5px; }
+.ff-roulette-modal.is-compact { max-height: 100%; }
+.ff-roulette-modal.is-compact .ff-roulette-awards {
+  min-height: 0; max-height: 390px; gap: 5px; overscroll-behavior: contain;
+}
+.ff-roulette-modal.is-compact .ff-roulette-item, .ff-roulette-claim-btn { flex-shrink: 0; }
+@media (max-height: 500px) {
+  .ff-roulette-modal .ff-marquee-lights, .ff-roulette-modal.is-compact .ff-roulette-reels,
+  .ff-roulette-modal .ff-roulette-sub { display: none; }
+}
 .ff-roulette-modal.is-compact .ff-roulette-item { padding: 6px 8px; gap: 7px; }
 .ff-roulette-modal.is-compact .ff-roulette-claim-btn { min-height: 44px; font-size: 0.94rem; }
 .ff-roulette-modal.is-jackpot-1 {
@@ -3985,8 +3993,9 @@ html.is-ios-standalone .topbar {
 .ff-roulette-modal.is-jackpot-5 {
   border-color: #ffe055;
   box-shadow: inset 0 1px 0 rgba(255, 248, 184, 0.54), 0 0 0 1.5px #ffe055, 0 0 48px rgba(255, 179, 71, 0.64);
-  animation: ff-gold-glow 1.3s ease-in-out infinite;
 }
+/* The frame and claim button stay still, including on the five-card jackpot. */
+.ff-roulette-modal.is-jackpot-5 .ff-roulette-title { animation: ff-gold-glow 1.3s ease-in-out infinite; }
 .ff-roulette-modal.is-jackpot-5 .ff-bulb { animation-duration: 520ms; }
 .ff-marquee-lights {
   display: flex; justify-content: space-around; align-items: center;
@@ -7086,7 +7095,11 @@ html.is-ios-standalone .hud.battle-top {
   letter-spacing: -.01em;
 }
 .ff-lobby-hero .m-mob-pill { padding: 1px 3px; }
-.ff-lobby-hero .m-intel-micro-pills { gap: 2px; }
+.ff-lobby-hero .m-intel-micro-pills { gap: 2px; flex-wrap: wrap; overflow: visible; }
+.ff-lobby-hero .m-mob-pill { flex: 0 0 auto; max-width: 100%; }
+@media (max-width: 390px) {
+  .ff-lobby-hero .m-mob-pill { padding: 1px 2px; }
+}
 .ff-lobby-hero .ff-prep-row .ff-operator-tag {
   display: flex; flex-direction: row; align-items: center; gap: 7px;
   flex: 1; justify-content: flex-start; text-transform: none;
@@ -7193,3 +7206,56 @@ html.is-ios-standalone .hud.battle-top {
   .m-lobby-stack .m-quick-lbl { font-size: .87rem !important; }
   .m-lobby-stack .m-quick-sub { font-size: .78rem !important; }
 }
+
+/* Frontier campaign and boss trials */
+.ff-trial-btn.btn, .ff-records-btn.btn {
+  display: flex; align-items: center; gap: 7px; width: 100%; min-height: 48px;
+  padding: 8px 11px; text-align: left; white-space: normal;
+  font: 600 .88rem/1.3 var(--font-body); letter-spacing: 0; text-transform: none;
+  border: 1px solid #a57f49; color: #ffd481;
+  background: linear-gradient(111deg, #342715, #1b1e23);
+}
+.ff-trial-btn.btn strong, .ff-records-btn.btn strong { flex: 1; }
+.ff-trial-btn.btn small, .ff-records-btn.btn span {
+  color: #eee7ce; font-size: .78rem; font-weight: 600; text-align: right;
+}
+.ff-trial-btn.earned.btn, .ff-records-btn.btn {
+  background: linear-gradient(111deg, #112b35, #121b24); color: #90d8de; border-color: #385968;
+}
+.ff-records-btn.btn span { color: #d2dee4; white-space: pre-wrap; }
+.ff-records-btn.btn:focus-visible, .ff-trial-btn.btn:focus-visible, .ff-dialog .btn:focus-visible {
+  outline: 2px solid #ffd783; outline-offset: -4px;
+}
+.ff-trial-head {
+  display: flex; align-items: center; gap: 12px;
+  border: 1px solid #cbd4e530; padding: 8px 12px;
+  background: linear-gradient(110deg, #2b3a47, #131d26);
+}
+.ff-trial-head strong { color: var(--route); font-size: 1.07rem; }
+.ff-trial-head p { font-size: .86rem; margin-top: 3px; }
+.ff-trial-tip { font-size: .95rem; line-height: 1.6; margin: 14px 0; }
+.ff-trial-kit { display: grid; gap: 8px; border-top: 1px solid #485563; padding-top: 10px; }
+.ff-trial-kit > span { color: #bbcad5; }
+.ff-trial-reward { padding-top: 13px; font-weight: 700; color: #ffcf71; }
+.ff-trial-affix { margin: 5px 0 3px; white-space: pre-line; line-height: 1.55; }
+.ff-trial-full { background: #3c1b22; border-left: 2px solid #ff947f; padding: 8px 10px; margin-top: 8px; }
+.ff-record-intro, .ff-record-area p { line-height: 1.55; color: #cedce3; }
+.ff-record-area {
+  display: grid; gap: 7px; border-left: 3px solid var(--area); margin-top: 12px; padding: 10px;
+  background: linear-gradient(106deg, #202d39, #16212b);
+}
+.ff-record-area.locked { border-color: #576676; background: #141d25; }
+.ff-record-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.ff-record-name strong { font-size: 1rem; color: var(--area); }
+.ff-record-name small { font: 600 .76rem var(--font-mono); color: #b7c5d0; }
+.ff-record-name b { margin-left: auto; }
+.ff-record-track { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
+.ff-record-track i { height: 5px; background: #445465; }
+.ff-record-track i.filled { background: var(--area); }
+.ff-record-actions { display: grid; grid-template-columns: 1fr 1.7fr; align-items: center; gap: 6px; }
+.ff-record-actions .btn {
+  white-space: normal; letter-spacing: 0; text-transform: none; line-height: 1.25;
+  padding: 7px 4px; min-height: 44px; font: 700 .81rem/1.25 var(--font-body);
+}
+.ff-record-actions .btn.is-pending { color: #ffcf77; border-color: #b68753; }
+.ff-record-actions span { color: #c5d5df; text-align: center; font-size: .78rem; }

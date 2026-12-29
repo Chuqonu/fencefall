@@ -24,6 +24,7 @@ import {CAMERA_3D, unprojectScreen} from '../render/camera3d.js';
 import {ENEMIES, getEnemyResists, getEnemyWeaknesses} from '../data/enemies.js';
 import {SKILLS, getCard} from '../data/skills.js';
 import {getStageSpec, stageNumber} from '../data/expeditions.js';
+import {getFrontierTrial} from '../data/frontier.js';
 import {getFrontierCue, getFrontierObjective} from '../systems/frontier.js';
 import {DOCTRINES, getDoctrineProgress} from '../systems/doctrines.js';
 import {computeMetaStats, getActionableBadges} from '../systems/progression.js';
@@ -882,6 +883,12 @@ export function mountShell(root, api) {
       api.act('triggerOverdrive');
       return;
     }
+    if ((event.code === 'Enter' || event.code === 'Space' || event.code === 'NumpadEnter')
+        && screen === 'battle' && state?.eliteRoulette && !state.eliteRoulette.resolved && !state.hiddenPaused) {
+      event.preventDefault();
+      api.act('claimEliteRoulette');
+      return;
+    }
     if ((event.code === 'Space' || event.code === 'KeyP') && screen === 'battle' && state) {
       if (isTerminalPhase(state.phase) || isOverlayBlocking(state)) return;
       event.preventDefault();
@@ -1119,7 +1126,8 @@ export function mountShell(root, api) {
     const queuedCount = Array.isArray(state.director?.queue) ? state.director.queue.length : 0;
     const remCount = scan.aliveCount + queuedCount;
     const runLv = Math.max(1, Number(state.level) || ((Number(state.draftLevel) || 0) + 1));
-    const stageText = text('stageShort', {n: sNum});
+    const trial = state.trial && !state.endless ? getFrontierTrial(sNum) : null;
+    const stageText = trial ? ('◆' + sNum) : text('stageShort', {n: sNum});
     const waveText = state.endless
       ? text('endlessWave', {wave: Math.max(WAVES_PER_STAGE + 1, curWave)})
       : text('waveSegLabel', {cur: curWave, max: totalWaves});
@@ -1229,7 +1237,8 @@ export function mountShell(root, api) {
       }
       if (objective) goals.push(objective.name[lang] + ' · ' + objective.goal[lang] +
         '  ' + objective.count + '/' + objective.target);
-      if (stageSpec?.frontier && !state.endless) goals.push(stageSpec.frontier.counter[lang]);
+      if (trial) goals.push(trial.name[lang] + ' · ' + trial.counter[lang]);
+      else if (stageSpec?.frontier && !state.endless) goals.push(stageSpec.frontier.counter[lang]);
       pauseGoals.hidden = !goals.length;
       setText(pauseGoals, goals.join('\n'));
     }
