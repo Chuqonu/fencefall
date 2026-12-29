@@ -540,9 +540,9 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
     if (damageType === 'fire' && hasFrost) {
       // Thermal Shock (Steam): Fire hits Freeze/Frostbite -> +35% burst + AoE steam pulse (radius 48)
       reactionType = 'steam';
-      reactionBonus = finalDmg * 0.35;
+      reactionBonus = finalDmg * 0.35 * (1 + (meta.resonance?.steamBurstMult || 0));
       finalDmg += reactionBonus;
-      reactionSplashRadius = 48;
+      reactionSplashRadius = 48 * (1 + (meta.resonance?.steamRadiusPct || 0));
       reactionSplashDmg = Math.max(1, reactionBonus);
       reactionSplashType = 'fire';
     } else if (damageType === 'electric' && hasBurn) {
@@ -551,12 +551,12 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
       reactionBonus = finalDmg * 0.30;
       finalDmg += reactionBonus;
       reactionSplashRadius = 56;
-      reactionSplashDmg = Math.max(1, reactionBonus);
+      reactionSplashDmg = Math.max(1, reactionBonus * (1 + (meta.resonance?.overloadMult || 0)));
       reactionSplashType = 'electric';
     } else if (damageType === 'physical' && isExplosiveOrHeavy && hasFreeze) {
       // Cryo Shatter: Explosive/Heavy/Car Physical hits Frozen -> +35% shatter burst
       reactionType = 'shatter';
-      reactionBonus = finalDmg * 0.35;
+      reactionBonus = finalDmg * 0.35 * (1 + (meta.resonance?.shatterMult || 0));
       finalDmg += reactionBonus;
     }
   }
@@ -785,7 +785,7 @@ export function killEnemy(state, enemy, sourceSkillId = null, _options = {}) {
   if ((od.activeTimer || 0) <= 0) {
     const prevCharge = Number(od.charge) || 0;
     const gain = enemy.isBoss ? 35 : enemy.isElite ? 16 : 4;
-    od.charge = Math.min(maxCharge, prevCharge + gain);
+    od.charge = Math.min(maxCharge, prevCharge + gain * (1 + (state.metaStats?.resonance?.overdriveChargePct || 0)));
     if (prevCharge < maxCharge && od.charge >= maxCharge) {
       emit(state, 'overdrive_ready', {
         x: HERO_POS.x,

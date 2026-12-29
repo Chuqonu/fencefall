@@ -147,7 +147,8 @@ export function getGunStats(state) {
   // Magazine & Reload
   const baseParams = SKILLS.gun.baseParams;
   const maxMag = baseParams.magSize + (perks.magAdd || 0) + Math.max(0, Math.floor(num(meta.gunMagBonus, 0)));
-  const reloadTime = round4(baseParams.reloadTime * (perks.reloadMult || 1));
+  const reloadTime = round4(baseParams.reloadTime * (perks.reloadMult || 1)
+    * (1 - (meta.resonance?.reloadReduction || 0)));
   const idleRefillTime = baseParams.idleRefillTime;
 
   // Fire interval: 0.28s reduced directly by CDR and Rapid Fire (+10%/rank additive)

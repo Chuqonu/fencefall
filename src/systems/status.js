@@ -349,7 +349,8 @@ export function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
     const gemStacks = Math.floor(state?.metaStats?.specialGems?.freezeBurnStacks || 0);
     const maxStacks = infiniteStacks
       ? 999
-      : Math.max(STATUS_LIMITS.defaultFrostbiteMaxStacks, gemStacks, finite(spec.maxStacks) ? spec.maxStacks : 0);
+      : Math.max(STATUS_LIMITS.defaultFrostbiteMaxStacks, gemStacks, finite(spec.maxStacks) ? spec.maxStacks : 0)
+        + (state?.metaStats?.resonance?.frostburnMaxStacks || 0);
     const addStacks = Math.max(1, Math.floor(finite(spec.stacks) ? spec.stacks : 1));
     const perStackAmp = finite(spec.perStackAmp) ? spec.perStackAmp : 0.03;
     const frostburnDps = finite(spec.frostburnDps) ? spec.frostburnDps : 0;
