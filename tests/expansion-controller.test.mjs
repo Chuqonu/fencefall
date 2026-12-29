@@ -41,7 +41,7 @@ test('v4 legacy campaign selection, unauthorized trials and failed starts preser
   doAction(game, 'start', {stage: 201, seed: 123, runId: 'bridge'});
   const record = storage.getItem(RUN_KEY);
   const before = storage.getItem(PROFILE_KEY);
-  for (const stage of [0, 261, -1, 9.5, 'stage_261', '', {}, [], Infinity, NaN]) {
+  for (const stage of [0, 261, 301, -1, 9.5, 'stage_261', 'stage_301', '', {}, [], Infinity, NaN]) {
     for (const action of ['selectStage', 'start']) {
       assert.equal(game.act(action, {stage}).ok, false, action + ' allowed ' + stage);
     }
@@ -89,7 +89,7 @@ test('mid-fight tactics remain a snapshot across load, backup before resume and 
 });
 
 test('each cleared chapter finale offers a real opt-in rematch. Trial choice survives restart and transfer', async () => {
-  for (const stage of [210, 220, 230, 240, 250, 260]) {
+  for (const stage of [210, 220, 230, 240, 250, 260, 270, 280, 290, 300]) {
     const storage = savedAt(stage);
     const game = await launch(storage);
     assert.equal(getTrialRewardPreview(game.getProfile(), stage).unlocked, true);

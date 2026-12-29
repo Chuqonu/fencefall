@@ -112,26 +112,29 @@ function collectText(node) {
 test('a victory result offers Next Stage in both languages, renders loot and damage breakdown, and hides defeat upgrade CTA', () => {
   const zh = render('zh', 'victory', 'stage_1');
   assert.equal(findByTestId(zh, 'btn-next-stage')?.textContent, '下一关 · 第 2 关');
-  assert.equal(findByTestId(zh, 'btn-results-upgrade'), null);
+  assert.ok(findByTestId(zh, 'btn-results-upgrade') === null);
   assert.ok(findByTestId(zh, 'result-loot-grid'), 'zh victory shows multi-currency loot grid');
   assert.ok(findByTestId(zh, 'damage-breakdown'), 'zh victory shows skill damage breakdown');
 
   const en = render('en', 'victory', 'stage_1');
   assert.equal(findByTestId(en, 'btn-next-stage')?.textContent, 'Next · Stage 2');
-  assert.equal(findByTestId(en, 'btn-results-upgrade'), null);
+  assert.ok(findByTestId(en, 'btn-results-upgrade') === null);
   assert.ok(findByTestId(en, 'result-loot-grid'), 'en victory shows multi-currency loot grid');
   assert.ok(findByTestId(en, 'damage-breakdown'), 'en victory shows skill damage breakdown');
 
   const bridge = render('zh', 'victory', 'stage_200');
   assert.match(findByTestId(bridge, 'btn-next-stage').textContent, /201/);
   assert.ok(findByTestId(bridge, 'btn-endless'));
+  const eclipse = render('en','victory','stage_260');
+  assert.match(findByTestId(eclipse,'btn-next-stage').textContent,/261/);
+  assert.ok(findByTestId(eclipse,'btn-endless'));
   // New campaign end offers Endless and no out-of-range next stage.
-  const finalEn = render('en', 'victory', 'stage_260');
-  assert.equal(findByTestId(finalEn, 'btn-next-stage'), null);
-  assert.match(collectText(finalEn), /All 260 Stages Conquered/);
-  const finalZh = render('zh', 'victory', 'stage_260');
-  assert.equal(findByTestId(finalZh, 'btn-next-stage'), null);
-  assert.match(collectText(finalZh), /260/);
+  const finalEn = render('en', 'victory', 'stage_300');
+  assert.ok(findByTestId(finalEn, 'btn-next-stage') === null);
+  assert.match(collectText(finalEn), /All 300 Stages Conquered/);
+  const finalZh = render('zh', 'victory', 'stage_300');
+  assert.ok(findByTestId(finalZh, 'btn-next-stage') === null);
+  assert.match(collectText(finalZh), /300/);
 
   // Endless mode i18n copy remains cleanly localized in both languages
   assert.equal(t('en', 'endlessEnter'), 'Continue Endless');
@@ -141,8 +144,8 @@ test('a victory result offers Next Stage in both languages, renders loot and dam
 test('a defeat result shows an Armory/Skills upgrade CTA and partial loot in both languages', () => {
   const zh = render('zh', 'defeat', 'stage_5');
   const en = render('en', 'defeat', 'stage_5');
-  assert.equal(findByTestId(zh, 'btn-next-stage'), null);
-  assert.equal(findByTestId(en, 'btn-next-stage'), null);
+  assert.ok(findByTestId(zh, 'btn-next-stage') === null);
+  assert.ok(findByTestId(en, 'btn-next-stage') === null);
   assert.match(findByTestId(zh, 'btn-results-upgrade')?.textContent || '', /前往强化部件与技能/);
   assert.match(findByTestId(en, 'btn-results-upgrade')?.textContent || '', /Upgrade Parts & Skills/);
   assert.ok(findByTestId(zh, 'result-loot-grid'), 'defeat displays fail-safe partial loot');

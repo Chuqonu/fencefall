@@ -2,7 +2,7 @@
  * Fencefall v6 (1:1 《向僵尸开炮》) — Bilingual i18n & Number Formatting.
  *
  * Supports Simplified Chinese (`zh`) and English (`en`).
- * - Static UI chrome, 200-stage campaign copy, 8 currencies, 6 gear slots,
+ * - Static UI chrome, campaign copy, 8 currencies, 6 gear slots,
  *   7 rarities, Patrol/Sweep, Supply Crates, Elite Roulette, Damage Breakdown,
  *   and every action/toast reason code.
  * - Dynamic catalog lookups into SKILLS (14), DRAFT_CARDS (115), ENEMIES (30),
@@ -183,7 +183,7 @@ const ROWS = [
   ['healerTag', 'Healer', '医疗'],
   ['shieldTag', 'Shield', '护盾'],
 
-  // 200-Stage Campaign Lobby
+  // Campaign Lobby
   ['campaignTitle', `${TOTAL_STAGES}-Stage Campaign`, `${TOTAL_STAGES} 关末日战役`],
   ['stageLabel', 'Stage {n}', '第 {n} 关'],
   ['stageShort', 'S{n}', '第{n}关'],

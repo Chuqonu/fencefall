@@ -179,7 +179,7 @@ export const V11_UI_STRINGS = Object.freeze({
 });
 
 const ROMAN_SECTORS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
-  'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI', 'XXII', 'XXIII', 'XXIV', 'XXV', 'XXVI'];
+  'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI', 'XXII', 'XXIII', 'XXIV', 'XXV', 'XXVI', 'XXVII', 'XXVIII', 'XXIX', 'XXX'];
 
 function createDiagonalLeaderSvg(doc) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -1459,12 +1459,14 @@ function renderMenu(ctx, root) {
 
   // A returning player may have a legitimate replay selected. Offer a jump
   // to the frontier without overwriting the saved stage or active battle.
-  if (!live && clearedCount === FRONTIER_START - 1 && stageNum !== FRONTIER_START) {
+  const nextFront = clearedCount === FRONTIER_START-1 || clearedCount === 260 ? clearedCount+1 : null;
+  if (!live && nextFront && nextFront <= unlockedMax && stageNum !== nextFront) {
     const bridge = btn(ctx, {
       testid: 'btn-frontier-jump', className: 'ff-frontier-jump',
-      label: lang === 'zh' ? '新战区已开放 · 前往第 201 关  ›' : 'Frontier unlocked · Go to Stage 201  ›',
+      label: lang === 'zh' ? '新战区已开放 · 前往第 '+nextFront+' 关  ›'
+        : 'Frontier unlocked · Go to Stage '+nextFront+'  ›',
     });
-    bridge.addEventListener('click', () => act(ctx, 'selectStage', {stage: FRONTIER_START}));
+    bridge.addEventListener('click', () => act(ctx, 'selectStage', {stage: nextFront}));
     stack.append(bridge);
   }
 

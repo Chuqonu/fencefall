@@ -25,9 +25,9 @@ test('v6 1:1 skill, enemy, campaign, and meta catalogs are cleanly defined with 
   assert.equal(GEAR_SLOTS.length, 6);
   assert.equal(RARITIES.length, 7);
   assert.equal(CURRENCIES.length, 8);
-  assert.equal(TOTAL_STAGES, 260);
+  assert.equal(TOTAL_STAGES, 300);
   assert.equal(STAGE_ORDER.length, TOTAL_STAGES);
-  assert.equal(CHAPTERS.length, 26);
+  assert.equal(CHAPTERS.length, 30);
   assert.equal(REGULAR_ENEMY_KINDS.length, 18);
   assert.equal(BOSS_KINDS.length, 11);
   assert.equal(ENEMY_KINDS.length, 30);

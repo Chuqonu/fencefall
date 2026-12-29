@@ -250,11 +250,26 @@ class Journey:
         paused=False
         speed=0
         overload=0
+        pulse=begin+40
+        last_shape=None
+        repeat=0
         while time.monotonic()-begin<420:
             self.page.wait_for_timeout(160)
             s=self.page.evaluate(BATTLE)
             assert s.get('stage')==self.stage,(s,self.stage)
             actor_peak=max(actor_peak,s['actors'])
+            if time.monotonic()>=pulse:
+                self.log('pulse',s=s,tail=self.actions[-5:],inputs=len(self.actions))
+                pulse=time.monotonic()+40
+            shape=(s['phase'],s['wave'],s['time'],s.get('options'),s.get('chain'),s['paused'])
+            repeat=repeat+1 if shape==last_shape else 0
+            last_shape=shape
+            if repeat>32:
+                self.log('no-progress',s=s,tail=self.actions[-12:])
+                raise AssertionError('Neither time nor choices advanced')
+            if s['time']>360 and s['screen']=='battle':
+                self.log('stalled',s=s,enemies=self.page.evaluate(API+'.getState().enemies.slice(-5)'))
+                raise AssertionError('Six minutes of game time without a settlement')
             if s['screen']=='results':
                 result=self.page.evaluate(REPORT)
                 assert result['outcome'] in ('victory','defeat'),result
@@ -281,6 +296,8 @@ class Journey:
                 self.click('btn-pause-resume')
                 continue
             if not waves or s['wave']!=waves[-1][0]:
+                if s['wave'] in (1,10,20):
+                    self.log('wave',wave=s['wave'],seed=s['seed'],game_time=s['time'],hp=s['hp'])
                 waves.append([s['wave'],round(s['time'],2),s['hp'],s['actors']])
                 if self.stage in self.args.shots and s['wave'] in (3,12,20):
                     self.snapshot('w'+str(s['wave']))
@@ -357,7 +374,11 @@ class Journey:
         try:
             self.run()
         except Exception as exc:
-            self.log('interrupted',actions=self.actions,errors=self.errors,last=str(exc)[:850])
+            self.log('interrupted',actions=self.actions[-30:],errors=self.errors[-12:],last=str(exc)[:850])
+            try:
+                self.log('diagnosis',profile=self.profile(),s=self.page.evaluate(BATTLE))
+            except Exception as note:
+                print('Stopped page',str(note)[:140],flush=True)
             try:
                 self.snapshot('interrupted')
                 self.store('interrupted')

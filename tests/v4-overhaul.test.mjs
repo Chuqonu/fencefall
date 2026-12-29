@@ -109,7 +109,7 @@ function findTestId(node, id) {
 test('v6 removes all PvZ field modules, merge tower modules, harvest tower, and energy currency (Contract v4)', () => {
   assert.equal(CONTRACT_VERSION, 4);
   assert.equal(integrationInfo().contract, 4);
-  assert.equal(TOTAL_STAGES, 260);
+  assert.equal(TOTAL_STAGES, 300);
   assert.equal(existsSync('src/data/field-units.js'), false);
   assert.equal(existsSync('src/systems/field.js'), false);
   assert.equal(existsSync('src/data/recipes.js'), false);

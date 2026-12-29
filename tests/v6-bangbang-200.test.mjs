@@ -151,11 +151,11 @@ function richProfile(overrides = {}) {
 // 1. 200-STAGE CAMPAIGN, MONOTONIC CURVE & 20-WAVE CADENCE
 // ============================================================================
 
-test('v6 campaign: 260 stages, 26 chapters, lazy generation, strictly monotonic HP/ATK/Power', () => {
-  assert.equal(TOTAL_STAGES, 260);
+test('v6 campaign: 300 stages, 30 chapters, lazy generation, strictly monotonic HP/ATK/Power', () => {
+  assert.equal(TOTAL_STAGES, 300);
   assert.equal(STAGES_PER_CHAPTER, 10);
   assert.equal(WAVES_PER_STAGE, 20);
-  assert.equal(CHAPTERS.length, 26);
+  assert.equal(CHAPTERS.length, 30);
   assert.equal(STAGE_ORDER.length, TOTAL_STAGES);
   assert.equal(stageId(1), 'stage_1');
   assert.equal(stageId(200), 'stage_200');
@@ -794,16 +794,16 @@ test('v6 meta: Skill Lv.1-31 (+2% Crit DMG & milestones), Bastion Lv.1-120 + 10 
   assert.ok(wEvents.some((ev) => ev.type === 'wall_skill'), 'Bastion Defense Line skills fire in live combat');
 });
 
-test('v6 meta: 78 Chapter Star Chests, 52 Stage Key Milestones, Patrol/Sweep, Defeat Partial Rewards, v3->v4 Migration', () => {
+test('v6 meta: 90 Chapter Star Chests, 60 Stage Key Milestones, Patrol/Sweep, Defeat Partial Rewards, v3->v4 Migration', () => {
   const p = richProfile();
-  // Mark all 260 stages 3-star cleared (canonical stage_N keys)
+  // Mark all 300 stages 3-star cleared (canonical stage_N keys)
   p.campaign.highestCleared = TOTAL_STAGES;
   for (let st = 1; st <= TOTAL_STAGES; st += 1) {
     p.campaign.stars[`stage_${st}`] = 3;
     p.campaign.firstCleared[`stage_${st}`] = true;
   }
 
-  // 78 Chapter Star Chests (26 chapters 0..25 x 3 milestones: 10/20/30)
+  // 90 Chapter Star Chests (30 chapters 0..29 x 3 milestones: 10/20/30)
   let claimedChests = 0;
   for (let ch = 0; ch < CHAPTERS.length; ch += 1) {
     for (const ms of CHAPTER_CHEST_MILESTONES) {
@@ -813,9 +813,9 @@ test('v6 meta: 78 Chapter Star Chests, 52 Stage Key Milestones, Patrol/Sweep, De
       claimedChests += 1;
     }
   }
-  assert.equal(claimedChests, 78);
+  assert.equal(claimedChests, 90);
 
-  // 52 Stage Key Milestones (S5, S10, ..., S260)
+  // 60 Stage Key Milestones (S5, S10, ..., S300)
   let claimedKeys = 0;
   for (let st = STAGE_KEY_MILESTONE_STEP; st <= TOTAL_STAGES; st += STAGE_KEY_MILESTONE_STEP) {
     const r = claimStageKeyMilestone(p, st);
@@ -823,7 +823,7 @@ test('v6 meta: 78 Chapter Star Chests, 52 Stage Key Milestones, Patrol/Sweep, De
     assert.equal(claimStageKeyMilestone(p, st).ok, false, 'stage key milestone is idempotent');
     claimedKeys += 1;
   }
-  assert.equal(claimedKeys, 52);
+  assert.equal(claimedKeys, 60);
 
   // Idle Patrol & Quick Sweep
   const now0 = 1_700_000_000_000;

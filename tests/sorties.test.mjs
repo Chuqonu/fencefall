@@ -45,10 +45,10 @@ function schedule(expedition, time, runId) {
   return state;
 }
 
-test('exactly 260 sequential campaign stages exist across 26 chapters with 20 waves each and landmark bosses', () => {
-  assert.equal(TOTAL_STAGES, 260);
+test('exactly 300 sequential campaign stages exist across 30 chapters with 20 waves each and landmark bosses', () => {
+  assert.equal(TOTAL_STAGES, 300);
   assert.equal(STAGE_ORDER.length, TOTAL_STAGES);
-  assert.equal(CHAPTERS.length, 26);
+  assert.equal(CHAPTERS.length, 30);
   assert.equal(WAVES_PER_STAGE, 20);
 
   for (let n = 1; n <= TOTAL_STAGES; n += 1) {
@@ -90,7 +90,9 @@ test('exactly 260 sequential campaign stages exist across 26 chapters with 20 wa
   assert.equal(nextStageId('stage_1'), 'stage_2');
   assert.equal(nextStageId('stage_199'), 'stage_200');
   assert.equal(nextStageId('stage_200'), 'stage_201');
-  assert.equal(nextStageId('stage_260'), null);
+  assert.equal(nextStageId('stage_260'), 'stage_261');
+  assert.equal(nextStageId('stage_299'), 'stage_300');
+  assert.equal(nextStageId('stage_300'), null);
 });
 
 test('createRun preserves stage_1..stage_200 and milestone stages spawn their signature v6 enemies and bosses', () => {

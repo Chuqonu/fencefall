@@ -20,8 +20,10 @@ def synthetic(stage, lang, renderer, path=None, trial=False):
         return None
     if path:
         p = json.loads(Path(path).read_text())
+        if p.get('format') == 'fencefall-save':
+            p=p['profile']
     else:
-        options = dict(highest=stage if trial else stage-1, selected=200 if stage == 201 else stage, lang=lang, renderer=renderer)
+        options = dict(highest=stage if trial else stage-1, selected=stage-1 if stage in (201,261) else stage, lang=lang, renderer=renderer)
         js = "import { buildLegacyProfile } from './scripts/simulation-fixtures.mjs'; " \
              + f"console.log(JSON.stringify(buildLegacyProfile({stage},{json.dumps(options)})))"
         p = json.loads(check_output(["node", "--input-type=module", "-e", js], cwd=ROOT))
@@ -88,9 +90,9 @@ def play(b, args):
                 log("late-input",control=test_id,wave=curr["wave"],t=curr["t"])
     try:
         snap("00-lobby")
-        if args.stage == 201:
+        if args.stage in (201,261) and tid("btn-frontier-jump").count():
             click('btn-frontier-jump')
-            assert page.evaluate(API+".getProfile().campaign.selectedStage") == 201
+            assert page.evaluate(API+".getProfile().campaign.selectedStage") == args.stage
             snap("01-frontier")
         if args.stage > 1:
             click("btn-quick-stages")
