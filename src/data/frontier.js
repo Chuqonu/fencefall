@@ -289,8 +289,8 @@ const TRIALS = freezeDeep({
   210: {
     id: 'convoy',
     name: copy('镜面装甲', 'Mirror Plating'),
-    hint: copy('交替伤害拆复合板', 'Mix damage to strip armor'),
-    counter: copy('护板会适应同系连射。交替伤害或超载快速破板，拖延会招来炮击。', 'Armor adapts to repeated hits of one type. Switch damage types or Overdrive to strip it before the salvo.'),
+    hint: copy('混伤拆板，超载清反射', 'Mix damage. Vent by Overdrive'),
+    counter: copy('同系连击护板会为反射炮充能，满 4 格开始倒数。交替伤害破板并减少反射，超载清空充能。', 'Repeated hits of one type charge the mirror gun. Four bars start a countdown. Mix damage to strip plates and drain charge, or use Overdrive to clear it.'),
     doctrine: 'arc', skills: ['gun', 'electro_pierce', 'dry_ice'],
   },
   220: {
@@ -310,8 +310,8 @@ const TRIALS = freezeDeep({
   240: {
     id: 'siege',
     name: copy('交叉火网', 'Crossfire'),
-    hint: copy('双炮齐射，超载断一门', 'Overdrive stops one of two'),
-    counter: copy('两个引导者交错蓄力。超载只能中断更紧迫的一门，先集火另一门。', 'Two spotters charge in succession. Overdrive cancels the earlier shot. Focus your gun on the other spotter.'),
+    hint: copy('点杀主炮，手瞄断副炮', 'Kill the spotter. Jam the backup'),
+    counter: copy('击杀引导者可断主炮。副炮已锁定，手动瞄准命中任一标记或开启超载才能打断。超载优先断副炮。', 'Kill the spotter to stop the main gun. The backup is locked on. Hit either marker while aiming manually, or use Overdrive. Overdrive stops the backup first.'),
     doctrine: 'breach', skills: ['gun', 'guided_laser', 'airstrike'],
   },
   250: {
@@ -325,7 +325,7 @@ const TRIALS = freezeDeep({
     id: 'eclipse',
     name: copy('白昼重启', 'Second Sunrise'),
     hint: copy('双重规则，半血双炮', 'Paired threats, twin salvos'),
-    counter: copy('每五波换一组复合规则。食日者半血后引导双炮，超载只能断一门。', 'Paired threats rotate every five waves. At half HP the Sun Eater charges twin salvos. Overdrive stops only one.'),
+    counter: copy('每五波转入下一组威胁。食日者半血时引导双炮，手动瞄准命中标记或超载可断副炮。', 'Threats rotate every five waves. At half HP the Sun Eater charges twin salvos. Manually hit a marker or use Overdrive to jam the backup.'),
     doctrine: 'arc', skills: ['gun', 'dry_ice', 'electro_pierce'],
   },
 });

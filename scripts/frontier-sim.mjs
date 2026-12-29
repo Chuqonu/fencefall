@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { buildLegacyProfile, chooseBestDraft } from './simulation-fixtures.mjs';
 import { buildJourney } from './doctrines-profile.mjs';
 import {
-  advance, chooseDraft, claimEliteRoulette, exportRun, prepare, setSpeed, startRun, takeEvents, triggerOverdrive,
+  advance, chooseDraft, claimEliteRoulette, exportRun, prepare, setManualAim, setSpeed, startRun, takeEvents, triggerOverdrive,
 } from '../src/engine.js';
 import { SKILLS } from '../src/data/skills.js';
 import { getFrontierTrial } from '../src/data/frontier.js';
@@ -42,17 +42,18 @@ const round = n => Math.round(n * 10) / 10;
 // Observe a charged button and the corresponding visible battle cue. Input
 // polls are spaced by 100ms of wall time at every speed. A player with a
 // 400ms reaction time spends 1.2 seconds of a 3× warning before answering.
-// No direct health edits, aim boost, shooting scripts or draft preview.
+// Only the optional aim policy points at a visible marked spotter and
+// never activates Overdrive. It is an idealized reaction, not human input.
 function actionCue(state, mode) {
   const od = state.overdrive;
-  if (mode === 'off' || od.charge < od.maxCharge || od.activeTimer > 0) return null;
+  if (mode === 'off' || mode === 'aim' || od.charge < od.maxCharge || od.activeTimer > 0) return null;
   const f = state.systems.frontier;
   if (mode === 'ready' || !f || state.fence.hp <= state.fence.maxHp * 0.35) return 'ready';
   if (f.tideAt) return 'tide';
   if (f.rule === 'tide') return null;
   if (f.rule === 'siege') return f.salvo || f.flank ? 'salvo' : null;
   if (state.trial && f.rule === 'convoy') {
-    return state.enemies.some(e => e.frontierStacks > 0) ? 'plates' : null;
+    return f.echoAt ? 'reflect' : null;
   }
   if (state.trial && f.rule === 'relay') return f.heat >= 52 ? 'heat' : null;
   if (f.rule === 'molten') return f.heat >= (state.trial ? 85 : 52) ? 'heat' : null;
@@ -140,6 +141,13 @@ export function simulateFrontier({
         }
         decisions++;
       }
+    }
+    if (mode === 'aim') {
+      const f = state.systems?.frontier;
+      const salvo = f?.salvo || f?.flank;
+      const target = salvo && state.enemies.find(e => e.id === salvo.id && e.hp > 0);
+      const aim = target && state.time - salvo.at >= latency * speed;
+      setManualAim(state, !!aim, aim ? target.x : undefined, aim ? target.y : undefined);
     }
     respond(state);
     const before = state.time;
@@ -232,7 +240,7 @@ function run() {
   const seeds = numbers(opts.seeds || '11,42,73', 0, 0xffffffff);
   const profiles = choices(opts.profiles || 'legacy,income', ['legacy', 'income', 'scaled']);
   const routes = choices(opts.routes || 'match', ['match', ...Object.keys(POLICIES)]);
-  const modes = choices(opts.modes || 'react', ['react', 'ready', 'off']);
+  const modes = choices(opts.modes || 'react', ['react', 'ready', 'off', 'aim']);
   const picking = choices(opts.picks || 'route', ['route', 'hint', 'first']);
   const [fixtureSeed] = numbers(opts['fixture-seed'] || '11', 0, 0xffffffff);
   const path = resolve(opts.out || 'artifacts/frontier-sim.json');

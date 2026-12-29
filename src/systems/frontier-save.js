@@ -6,6 +6,7 @@
  */
 import { ARENA, DAMAGE_TYPES, WAVES_PER_STAGE } from '../shared.js';
 import { getStageSpec } from '../data/expeditions.js';
+import { MIRROR_WARNING } from './frontier-artillery.js';
 import { FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
 
 const MAX_TIME = 1e8 + 60;
@@ -67,7 +68,8 @@ export function validEncounterSnapshot(s, stage, f) {
   for (const e of s.enemies) if (!validActor(e, f)) return false;
   if (f === undefined) return true;
   if (!record(f)) return false;
-  if (!s.trial && (f.flank != null || f.pilotId != null)) return false;
+  if (!s.trial && (f.flank != null || f.pilotId != null || f.echo !== undefined || f.echoAt !== undefined)) return false;
+  if (f.echoAt > s.time + MIRROR_WARNING + 1e-6) return false;
   if (!s.endless && s.wave?.current != null && f.wave !== s.wave.current) return false;
   if (!Number.isInteger(f.wave) || !inRange(f.wave, 1, WAVES_PER_STAGE)) return false;
   const spec = getStageSpec(stage);
