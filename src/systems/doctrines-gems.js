@@ -25,6 +25,7 @@ const CAPS = {
 };
 
 const fail = reason => ({ ok: false, reason });
+const gemIdentity = g => [g.id, g.affixId, g.rarity, !!g.locked, g.pendingWash?.affixId ?? null, g.slot];
 const copyPage = sockets => Object.fromEntries(GEM_BUCKET_ORDER.map((key) => [key, sockets[key].slice()]));
 const visiblePage = (profile, index, sockets) => ({
   ...profile,
@@ -253,7 +254,7 @@ export function createGemFit(computeStats, score, strength = 1) {
     const after = computeStats(visiblePage(context, pageIndex, next));
     const ids = new Set([...Object.values(sockets).flat(), ...Object.values(next).flat()]);
     const details = profile.gems.bag.filter((g) => ids.has(g.id))
-      .map((g) => [g.id, g.affixId, g.rarity, !!g.locked, g.pendingWash?.affixId ?? null]);
+      .map(gemIdentity);
     const activePageIndex = profile.gems.activePageIndex;
     const quote = { ...result, before, after, powerGain: after.combatPower - before.combatPower, details, activePageIndex };
     return result.gemsChanged ? quote : { ...quote, ...fail(profile.gems.bag.length ? 'already_optimal' : 'emptyGems') };
@@ -269,23 +270,64 @@ export function createGemFit(computeStats, score, strength = 1) {
 
   function restore(profile, request) {
     const quote = request?.undo;
-    if (!quote?.ok || !Number.isInteger(quote.pageIndex)) return fail('staleGems');
-    const { pageIndex, sockets, next, fillOnly } = quote;
+    const stale = () => fail('staleGems');
+    if (!quote?.ok || !Number.isInteger(quote.pageIndex)
+        || !Array.isArray(quote.details) || !Array.isArray(quote.changes)
+        || !quote.changes.length || quote.gemsChanged !== quote.changes.length) return stale();
+    const { pageIndex, sockets, next, fillOnly, routeId } = quote;
     const page = profile?.gems?.pages?.[pageIndex];
-    if (!page || !sameQuote(next, page.sockets) || !sockets) return fail('staleGems');
-    const present = new Map(profile.gems.bag.map((g) => [g.id, getGemBucketForAffix(g.affixId)]));
+    if (!page || !sameQuote(next, page.sockets) || !sockets || !Array.isArray(profile.gems.bag)
+        || profile.gems.activePageIndex !== quote.activePageIndex || routeFor(profile, pageIndex) !== routeId) {
+      return stale();
+    }
+    const present = new Map(profile.gems.bag.map((g) => [g.id, g]));
+    const known = new Map();
+    for (const detail of quote.details) {
+      if (!Array.isArray(detail) || known.has(detail[0])) return stale();
+      known.set(detail[0], detail);
+    }
+    const changes = new Map();
+    for (const move of quote.changes) {
+      if (!move || !GEM_BUCKET_ORDER.includes(move.bucket) || !Number.isInteger(move.index)) return stale();
+      const key = move.bucket + ':' + move.index;
+      if (changes.has(key)) return stale();
+      changes.set(key, move);
+    }
+    const seen = new Set();
     for (const bucket of GEM_BUCKET_ORDER) {
       const row = sockets[bucket];
-      if (!Array.isArray(row) || row.length !== GEM_BUCKET_INFO[bucket].cap) return fail('staleGems');
-      const linked = row.filter((value) => value !== null);
-      if (new Set(linked).size !== linked.length || linked.some((id) => present.get(id) !== bucket)) return fail('staleGems');
+      if (!Array.isArray(row) || row.length !== GEM_BUCKET_INFO[bucket].cap) return stale();
+      for (let i = 0; i < row.length; ++i) {
+        const from = row[i], to = next[bucket][i];
+        if (from !== null) {
+          if (seen.has(from) || !present.has(from)
+              || getGemBucketForAffix(present.get(from).affixId) !== bucket) return stale();
+          seen.add(from);
+        }
+        if (from === to) continue;
+        const key = bucket + ':' + i;
+        const move = changes.get(key);
+        if (!move || move.from !== from || move.to !== to || !to || (fillOnly && from !== null)) return stale();
+        changes.delete(key);
+        for (const gemId of [from, to]) {
+          if (gemId === null) continue;
+          const gem = present.get(gemId);
+          if (!gem || gem.locked || gem.pendingWash || getGemBucketForAffix(gem.affixId) !== bucket
+              || !sameQuote(known.get(gemId), gemIdentity(gem))) return stale();
+        }
+      }
     }
-    const source = visiblePage(profile, pageIndex, sockets);
-    source.gems.activePageIndex = profile.gems.activePageIndex;
-    const current = preview(source, { pageIndex, fillOnly });
-    if (!current.ok || !sameQuote(quote, current)) return fail('staleGems');
-    page.sockets = copyPage(current.sockets);
-    return { ok: true, pageIndex, gemsChanged: current.gemsChanged, powerGain: current.before.combatPower - current.after.combatPower };
+    if (changes.size) return stale();
+    // New loot, training and unrelated sockets on other pages can change
+    // the best recommendation without invalidating the player's last fit.
+    const context = profile.doctrines ? { ...profile, doctrines: { ...profile.doctrines, active: routeId } } : profile;
+    const before = computeStats(visiblePage(context, pageIndex, next));
+    const after = computeStats(visiblePage(context, pageIndex, sockets));
+    page.sockets = copyPage(sockets);
+    return {
+      ok: true, pageIndex, gemsChanged: quote.gemsChanged, before, after,
+      powerGain: after.combatPower - before.combatPower,
+    };
   }
   function applyPageCaps(profile, index, totals) {
     // Include base gear and resonance. Opening drafts, cooldown and

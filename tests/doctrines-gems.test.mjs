@@ -361,3 +361,58 @@ test('lower-rarity volley rolls cannot cannibalize their own opening damage in a
     assert.equal(getActionableBadges(p).gemBuckets.quint, 0);
   }
 });
+
+test('loot, training and changes to untouched stones do not erase a safe undo', () => {
+  const p = owner();
+  const old = Array.from({ length: 5 }, () => stone(p, 'crit_rate', 'common'));
+  old.forEach((g, i) => wear(p, g, i));
+  const stable = stone(p, 'skill_cdr');
+  wear(p, stable, 0);
+  for (let i = 0; i < 5; ++i) stone(p, 'crit_rate', 'legendary');
+  const action = applyGemFit(p, { expected: previewGemFit(p) });
+  assert.ok(action.ok);
+  const keepIds = action.undo.changes.map((c) => c.from).filter(Boolean);
+  for (let i = 0; i < 5; ++i) stone(p, 'crit_rate', 'mythic');
+  const options = { keepIds, protectPlans: false };
+  const synthesis = previewGemSynthesis(p, options);
+  assert.ok(applyGemSynthesis(p, { ...options, expected: synthesis }).ok);
+  stone(p, 'crit_rate');
+  p.skills.gun = 25;
+  p.gear.slotLevels.helmet = 70;
+  assert.ok(toggleGemLock(p, stable.id).ok);
+  assert.ok(previewGemFit(p).ok);
+  const before = computeMetaStats(p);
+  const result = restoreGemFit(p, { undo: portable(action.undo) });
+  assert.ok(result.ok);
+  assert.deepEqual(page(p).mark, old.map((g) => g.id));
+  assert.deepEqual(result.before, before);
+  assert.deepEqual(result.after, computeMetaStats(p));
+  assert.equal(result.powerGain, computeMetaStats(p).combatPower - before.combatPower);
+  assert.ok(stable.locked);
+  assert.ok(validateProfile(p).ok);
+});
+
+test('missing, washed, locked, pending, and misidentified replaced gems make undo stale', () => {
+  const p = owner();
+  const old = Array.from({ length: 5 }, () => stone(p, 'crit_rate', 'epic'));
+  old.forEach((g, i) => wear(p, g, i));
+  for (let i = 0; i < 5; ++i) stone(p, 'crit_rate');
+  const result = applyGemFit(p, { expected: previewGemFit(p) });
+  assert.ok(result.ok);
+  for (const change of [
+    (s) => { s.gems.bag.shift(); },
+    (s) => { s.gems.bag[0].affixId = 'crit_dmg'; },
+    (s) => { s.gems.bag[0].locked = true; },
+    (s) => { s.gems.bag[0].pendingWash = { affixId: 'crit_dmg' }; },
+    (s, undo) => { undo.changes[0].from = null; },
+    (s, undo) => { undo.sockets.mark[0] = undo.sockets.mark[1]; },
+    (s, undo) => { undo.changes.push(undo.changes[0]); },
+  ]) {
+    const sample = structuredClone(p);
+    const undo = portable(result.undo);
+    change(sample, undo);
+    const before = structuredClone(sample);
+    assert.equal(restoreGemFit(sample, { undo }).reason, 'staleGems');
+    assert.deepEqual(sample, before);
+  }
+});
