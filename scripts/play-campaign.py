@@ -23,7 +23,7 @@ def synthetic(stage, lang, renderer, path=None, trial=False):
         if p.get('format') == 'fencefall-save':
             p=p['profile']
     else:
-        options = dict(highest=stage if trial else stage-1, selected=stage-1 if stage in (201,261) else stage, lang=lang, renderer=renderer)
+        options = dict(highest=stage if trial else stage-1, selected=stage-1 if stage in (201,261,301) else stage, lang=lang, renderer=renderer)
         js = "import { buildLegacyProfile } from './scripts/simulation-fixtures.mjs'; " \
              + f"console.log(JSON.stringify(buildLegacyProfile({stage},{json.dumps(options)})))"
         p = json.loads(check_output(["node", "--input-type=module", "-e", js], cwd=ROOT))
@@ -90,10 +90,21 @@ def play(b, args):
                 log("late-input",control=test_id,wave=curr["wave"],t=curr["t"])
     try:
         snap("00-lobby")
-        if args.stage in (201,261) and tid("btn-frontier-jump").count():
+        if args.stage in (201,261,301) and tid("btn-frontier-jump").count():
             click('btn-frontier-jump')
             assert page.evaluate(API+".getProfile().campaign.selectedStage") == args.stage
             snap("01-frontier")
+        if args.portraits:
+            icon=tid('stage-enemies').locator('.boss-portrait')
+            assert icon.count()==1
+            identity=icon.get_attribute('data-boss')
+            kind=icon.get_attribute('data-icon')
+            click('stage-enemy-'+kind)
+            assert tid('enemy-intel-modal').locator('.boss-portrait').get_attribute('data-boss')==identity
+            assert tid('boss-counter').is_visible()
+            snap('01-boss-dossier')
+            click('btn-close-modal-enemy')
+            log('profile-face',identity=identity,kind=kind)
         if args.stage > 1:
             click("btn-quick-stages")
             snap("02-map")
@@ -129,6 +140,8 @@ def play(b, args):
             snap("06-records")
             click("btn-record-trial-"+str(args.stage))
             snap("07-brief")
+            if args.portraits:
+                assert tid('trial-brief').locator('.boss-portrait').get_attribute('data-boss')==identity
             if args.track:
                 click("track-"+args.track)
                 assert tid("track-"+args.track).get_attribute("aria-pressed")=="true"
@@ -310,6 +323,10 @@ def play(b, args):
             if s["boss"] and "boss" not in seen:
                 log("boss",**s)
                 snap("81-boss")
+                if args.portraits:
+                    icon=tid('hud-boss-banner').locator('.boss-portrait')
+                    assert icon.get_attribute('data-boss')==identity
+                    log('hud-face',identity=identity,kind=icon.get_attribute('data-icon'))
                 seen.add("boss")
             if s["overdrive"] >= 100:
                 if mobile:
@@ -353,7 +370,7 @@ if __name__ == "__main__":
     parser.add_argument("--width", type=int)
     parser.add_argument("--height", type=int)
     parser.add_argument("--track",choices=["mastery","counter"])
-    for flag in ("follow-opener","collect","desktop","static","real-time","menu-only","endless","trial","chain"):
+    for flag in ("portraits","follow-opener","collect","desktop","static","real-time","menu-only","endless","trial","chain"):
         parser.add_argument("--"+flag, action="store_true")
     args = parser.parse_args()
     with sync_playwright() as p:

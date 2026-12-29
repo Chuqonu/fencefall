@@ -1,4 +1,5 @@
 /** Frontier marks and voluntary boss rematches. Build details on demand. */
+import {bossPortrait} from '../render/boss-portraits.js';
 import {STAGES_PER_CHAPTER, TOTAL_STAGES} from '../shared.js';
 import {FRONTIER_CHAPTERS, getFrontierTrial, isFrontierTrialUnlocked} from '../data/frontier.js';
 import {getStageSpec, highestUnlockedStage} from '../data/expeditions.js';
@@ -32,7 +33,7 @@ export function trialDetails(ctx, stage, trigger, actions) {
   panel.dialog.style.setProperty('--route', spec.frontier.accent);
   panel.body.append(
     h(doc, 'div', {className: 'ff-trial-head'}, [
-      catalogIcon(doc, spec.boss, 66),
+      bossPortrait(doc,stage,spec.boss,66)||catalogIcon(doc, spec.boss, 66),
       h(doc, 'div', {}, [
         h(doc, 'strong', {text: spec.bossTitle[lang]}),
         h(doc, 'p', {text: trial.hint[lang]}),

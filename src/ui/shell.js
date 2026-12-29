@@ -19,6 +19,7 @@
  *   - Upper-Left Vertical 5-Slot Skill Rail + Lower-Right Overdrive Button (`.is-just-ready` flash).
  *   - 10Hz HUD text throttling & zero per-frame `enemies.filter` allocations.
  */
+import {bossPortrait} from '../render/boss-portraits.js';
 import {ARENA, MAX_ACTIVE_SKILLS, WAVES_PER_STAGE} from '../shared.js';
 import {unstagePoint} from '../render/viewport.js';
 import {CAMERA_3D, unprojectScreen} from '../render/camera3d.js';
@@ -1465,7 +1466,7 @@ export function mountShell(root, api) {
       bossBanner.classList.toggle('is-arriving', activeBoss.y < 140);
       const bDef = ENEMIES[activeBoss.kind] || null;
       const spec = getStageSpec(sNum);
-      const bName = (spec?.boss === activeBoss.kind && spec?.bossTitle)
+      const bName = (!state.endless && spec?.boss === activeBoss.kind && spec?.bossTitle)
         ? localize(spec.bossTitle, lang)
         : (bDef ? localize(bDef.name, lang) : activeBoss.kind);
       setText(bossNameNode, bName);
@@ -1493,10 +1494,11 @@ export function mountShell(root, api) {
         : bossTrackFallbackBg;
       if (bossTrackUnder.style.background !== underBg) bossTrackUnder.style.background = underBg;
 
-      const bossKey = `${activeBoss.kind}:${lang}`;
+      const portraitStage=state.endless?0:sNum;
+      const bossKey = `${portraitStage}:${activeBoss.kind}:${lang}`;
       if (lastBossId !== bossKey) {
         lastBossId = bossKey;
-        bossIconHost.replaceChildren(catalogIcon(doc, activeBoss.kind, 38));
+        bossIconHost.replaceChildren(bossPortrait(doc,portraitStage,activeBoss.kind,38)||catalogIcon(doc, activeBoss.kind, 38));
         bossTagsRow.replaceChildren();
         if (bDef) {
           for (const w of getEnemyWeaknesses(bDef)) {
@@ -1753,7 +1755,7 @@ export function mountShell(root, api) {
     setText(phaseBadgeNode, pTxt);
     phaseBadgeNode.classList.toggle('is-danger', pTxt === text('fenceDanger'));
 
-    const entryName = state.systems?.waves?.approach && stageSpec?.bossTitle
+    const entryName = !state.endless && state.systems?.waves?.approach && stageSpec?.bossTitle
       ? (lang === 'zh' ? '首领接近 · ' : 'Boss approaching · ') + localize(stageSpec.bossTitle,lang)
       : '';
     const note = ui?.saveIssue && showPauseModal

@@ -16,6 +16,7 @@
  * 6. Codex & Settings (`codex`, `settings`, `howto`): 18 Zombies + 11 Bosses + 14 Skills + Settings/Sync.
  * 7. Post-Battle Settlement (`results`): 1★–3★ Victory or Fail-safe Defeat Loot & Damage Breakdown.
  */
+import {bossPortrait} from '../render/boss-portraits.js';
 import {
   CONTRACT_VERSION,
   GEAR_SLOTS,
@@ -1472,7 +1473,7 @@ function renderEnemyDetailModal(ctx, kind, spec, onClose) {
       modalCloseBtn(ctx, onClose, 'btn-close-modal-enemy'),
     ]),
     h(doc, 'div', {className: 'm-enemy-modal-hero'}, [
-      catalogIcon(doc, kind, 54),
+      bossPortrait(doc,spec?.stage,kind,54)||catalogIcon(doc, kind, 54),
       h(doc, 'div', {className: 'm-item-info'}, [
         h(doc, 'div', {className: 'm-item-title-row'}, [
           h(doc, 'h3', {text: titleName}),
@@ -1485,7 +1486,9 @@ function renderEnemyDetailModal(ctx, kind, spec, onClose) {
       ]),
     ]),
     renderEnemyIntelTags(ctx, eDef),
-    h(doc, 'p', {className: 'm-item-desc', text: loc(eDef.description, lang)}),
+    isBoss && spec?.boss===kind && spec?.frontier?.counter
+      ? h(doc,'p',{className:'ff-trial-tip','data-testid':'boss-counter',text:loc(spec.frontier.counter,lang)})
+      : h(doc, 'p', {className: 'm-item-desc', text: loc(eDef.description, lang)}),
   ]);
 }
 
@@ -1730,7 +1733,7 @@ function renderMenu(ctx, root) {
       title: accessibleName + ' · ' + tr(api, lang, 'tapForDetails'),
       'aria-label': accessibleName + ' · ' + tr(api, lang, 'tapForDetails'),
     }, [
-      h(doc, 'span', {className: 'm-intel-mob-ico'}, [catalogIcon(doc, kind, 32)]),
+      h(doc, 'span', {className: 'm-intel-mob-ico'}, [bossPortrait(doc,stageNum,kind,32)||catalogIcon(doc, kind, 32)]),
       h(doc, 'strong', {className: 'm-intel-mob-name', text: shortLabel}),
       renderEnemyMicroPills(ctx, eDef),
     ]);
