@@ -27,6 +27,12 @@ test('briefings distinguish troop mechanics from boss counters even in a differe
   assert.equal(breaker.advice.doctrine, 'breach');
   assert.ok(breaker.advice.skills.includes('gun') && breaker.advice.skills.includes('dry_ice'));
   assert.match(breaker.summary.zh, /干冰.*物理/);
+  for (const n of [57, 74]) {
+    const stage = getStageSpec(n);
+    assert.ok(stage.enemies.includes('berserker'));
+    assert.ok(stage.advice.skills.includes('dry_ice'));
+    assert.match(stage.advice.hint.zh, /物理/);
+  }
   const cliff = getStageSpec(237);
   assert.match(cliff.summary.en, /spotter/);
   assert.doesNotMatch(cliff.summary.en, /surge|tide/);

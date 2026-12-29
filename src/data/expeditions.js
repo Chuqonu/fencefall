@@ -657,7 +657,10 @@ function buildStageSpec(n) {
     focusZh = mo?.focusZh || advice.hint.zh;
     summaryEn = (boss ? bossTitle.en : chapter.shortName.en) + ' · ' + advice.hint.en + '.';
     summaryZh = (boss ? bossTitle.zh : chapter.shortName.zh) + ' · ' + advice.hint.zh + '。';
-    if (n === 66) {
+    if (n === 57) {
+      summaryEn = 'Keep physical bullets for the boss. Freeze burrowers as they surface or stop a charging berserker with Dry Ice.';
+      summaryZh = '保留物理弹打首领。掘地虫出土时可用冰冻拦截，电锯狂暴时干冰能打断冲锋。';
+    } else if (n === 66) {
       summaryEn = 'Freeze berserkers, strip shields with Burst, then keep physical bullets for +50% against the boss.';
       summaryZh = '用干冰阻止电锯冲锋，主炮连发快速拆盾。保留物理弹对付元素破解者，伤害提高 50%。';
     } else if (n === 200) {
