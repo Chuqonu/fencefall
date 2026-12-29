@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { admitImpact, sampleImpactLayers, visibilityGain } from '../src/render/impact-layer.js';
+import { drawArrivalPlate, reserveStreakTile, streakTile } from '../src/render/combat-labels.js';
+import { createActorSampler } from '../src/render/actor-motion.js';
+
+const boss={id:'core',kind:'boss_chaos_maker',isBoss:true,x:223,y:75,radius:31,hp:9000,maxHp:10000};
+const blast={kind:'explosion',x:223,y:76,radius:50,timer:.25,maxTimer:.26};
+const storm={kind:'fire_cyclone',x:210,y:98,radius:78,timer:1.4,maxTimer:1.8};
+const projectile={kind:'gun_bullet',id:'player',x:207,y:104,vx:50,vy:-740};
+
+test('Forty-two blasts and ten cyclones do not erase an active boss, threats or the sampled input', () => {
+  const enemyShot={...projectile,kind:'boss_bolt',id:'alarm',owner:'enemy'};
+  const effects=Array.from({length:42},(_,i)=>({...blast,x:218+i%9,y:77+i%3,id:'hit'+i}));
+  const hazards=Array.from({length:10},(_,i)=>({...storm,x:214+i%5,y:85+i,id:'wind'+i}));
+  const drone={id:'airframe',kind:'drone',x:90,y:241};
+  const mine={id:'ground',kind:'frag_mine',x:239,y:450};
+  hazards.push(drone,mine);
+  const s={time:118,tick:7090,phase:'playing',enemies:[boss],effects,hazards,
+    projectiles:[projectile,enemyShot]};
+  const original=JSON.stringify(s);
+  const sample=createActorSampler();
+  const view=sample(s);
+  assert.equal(view.effects.length,1);
+  assert.equal(view.effects[0].vfxCount,42);
+  assert.equal(view.effects[0].vfxBehind,true);
+  assert.ok(view.effects[0].vfxWeight>0 && view.effects[0].vfxWeight<.2);
+  assert.equal(view.hazards.filter(Boolean).length,3);
+  assert.equal(view.hazards[10],drone);
+  assert.equal(view.hazards[11],mine);
+  assert.equal(view.effectFocus.id,boss.id);
+  assert.equal(view.effectUnderlay,true);
+  assert.equal(view.projectiles.length,s.projectiles.length);
+  assert.equal(view.projectiles[1],enemyShot);
+  assert.equal(JSON.stringify(s),original);
+  assert.deepEqual(sample(s).effects,view.effects);
+});
+
+test('Different lanes, enemy warnings, major blasts and distinct damage types remain separate', () => {
+  const warning={...blast,owner:'enemy'};
+  const items=[blast,{...blast,x:32},{...blast,x:314},{...blast,damageType:'poison'},
+    {...blast,kind:'mega_explosion'},warning,{...blast,kind:'teleport_portal'}];
+  const result=sampleImpactLayers({effects:items},[boss],null,false);
+  assert.equal(result.effects.length,items.length);
+  assert.equal(result.effects[5],warning);
+  assert.equal(result.effects[6],items[6]);
+  const single=[blast];
+  assert.equal(sampleImpactLayers({effects:single},[],null,false).effects,single);
+  assert.equal(sampleImpactLayers({effects:single},[],null,true).effects[0].vfxWeight,.53);
+});
+
+test('A fresh matching impact keeps its own centre while the previous expired one disappears', () => {
+  const old=Object.freeze({...blast,id:'expired',timer:.01});
+  const fresh=Object.freeze({...blast,id:'fresh',x:blast.x+2});
+  const view=sampleImpactLayers({effects:Object.freeze([old,fresh])},[boss],null,false);
+  assert.equal(view.effects.length,1);
+  assert.equal(view.effects[0].id,'fresh');
+  assert.equal(view.effects[0].x,fresh.x);
+  assert.ok(!Object.hasOwn(fresh,'vfxCount'));
+});
+
+test('The nearest active commander takes priority, and a dead boss does not hide or dim a later shot', () => {
+  const e={...boss,id:'escort',isBoss:false,frontierPriority:true,frontierDue:14};
+  const earlier={...e,id:'first',frontierDue:12};
+  const dead={...boss,dead:true};
+  const focus=actors=>sampleImpactLayers({},actors,null,false).focus;
+  assert.equal(focus([e,boss]),boss);
+  assert.equal(focus([dead,e,earlier]),earlier);
+  assert.equal(focus([dead]),null);
+  assert.equal(visibilityGain(null,223,75),1);
+  assert.ok(visibilityGain(boss,223,75)>0 && visibilityGain(boss,223,75)<.2);
+  assert.equal(visibilityGain(boss,75,317),1);
+  assert.equal(visibilityGain(boss,NaN,20),1);
+});
+
+test('The visible impact cache holds one regular and one critical accent, then expires', () => {
+  const cues=[];
+  assert.ok(admitImpact(cues,50,130,false,3));
+  assert.ok(!admitImpact(cues,51,137,false,3.04));
+  assert.ok(admitImpact(cues,50,130,true,3.05));
+  assert.ok(!admitImpact(cues,49,129,true,3.07));
+  assert.ok(admitImpact(cues,116,148,true,3.07));
+  assert.ok(admitImpact(cues,51,137,true,3.09));
+  for(let i=0;i<300;i++) admitImpact(cues,180,60+i,true,4+i*.12);
+  assert.equal(cues.length,48);
+});
+
+test('The crest, local charge and combo do not occupy the entry banner', () => {
+  const s={time:5,enemies:[boss],combo:{count:734},wave:{bossSpawned:true}};
+  const placed=[];
+  let pin=[];
+  const c={save(){},restore(){},fillRect(x,y){pin.push(y);}};
+  const armed={...boss,frontier:'citadel',frontierPriority:true,frontierStacks:3};
+  assert.equal(drawArrivalPlate(c,s,armed,181,102,70,45,false,placed),true);
+  assert.ok(pin.length>=4 && pin.every(y=>y>=116));
+  assert.equal(drawArrivalPlate(c,s,armed,181,218,131,45,false,placed),false);
+  assert.ok(placed[0].boss && placed[0].reserved);
+  reserveStreakTile(placed,s);
+  assert.ok(placed[1].reserved && placed[1].sy>174);
+  assert.equal(streakTile({...s,combo:{count:2}}),null);
+  assert.equal(streakTile({...s,enemies:[],wave:{}}),null);
+  assert.ok(streakTile(s).x>300);
+});

@@ -317,3 +317,57 @@ export function firstDragStage(state) {
   const stage=state?.stageNumber ?? state?.stageNum ?? state?.stage;
   return stage===1 || stage==='stage_1' || (stage==null && state?.stageId==='stage_1');
 }
+
+// The upper right is occupied by the campaign signal and manual-aim
+// indicator. A slim timer and a number suffice while they are visible.
+// Keep the box in the curb, below the signal and away from a boss crest.
+export function streakTile(state) {
+  if (!(state?.combo?.count>=5)) return null;
+  const boss=bossExclusion(state);
+  if (!boss && !state.systems?.frontier && !state.endless) return null;
+  const right=ARENA.width-6;
+  const width=51;
+  const obstructed=boss && boss.sx+boss.w+8>right-width && boss.bottom>178 && boss.top<211;
+  // A crest can occupy 100 logical pixels in the foreground.
+  const y=obstructed ? 336 : 188;
+  return {x:right-width,y,w:width,h:20};
+}
+
+export function reserveStreakTile(placed,state) {
+  const p=streakTile(state);
+  if (p) placed.push({sx:p.x+p.w*.5,sy:p.y+10,w:p.w*.5+3,h:12,reserved:true});
+}
+
+export function drawStreakTile(ctx,state,accent,highlight,ratio,pop) {
+  const p=streakTile(state);
+  if (!p || typeof ctx?.fillText!=='function') return false;
+  ctx.save();
+  ctx.translate(p.x,p.y);
+  ctx.beginPath();
+  ctx.moveTo(4,0);ctx.lineTo(p.w,0);ctx.lineTo(p.w,p.h);
+  ctx.lineTo(0,p.h);ctx.lineTo(0,4);ctx.closePath();
+  ctx.fillStyle='rgba(4,11,22,.89)';ctx.fill();
+  ctx.lineWidth=.94;ctx.strokeStyle=accent;ctx.stroke();
+  ctx.fillStyle=accent;
+  ctx.fillRect(3,5,1.8,9);
+  ctx.fillRect(3,16.7,Math.max(0,(p.w-6)*ratio),1.7);
+  const count=Math.min(999999999,Math.floor(state.combo.count));
+  ctx.font=(pop>1.08?'900 13px':'900 12px')+' system-ui, sans-serif';
+  ctx.textAlign='right';ctx.textBaseline='middle';
+  ctx.fillStyle=highlight;
+  ctx.fillText(String(count)+'×',p.w-4.3,9,p.w-12);
+  ctx.restore();
+  return true;
+}
+
+// The page's main boss bar occupies the first part of the street during
+// entry. Retain the actionable pips below the feet until the local health
+// bar and status icons can fit above the head again.
+export function drawArrivalPlate(ctx,state,enemy,x,y,barY,width,reduced,placed) {
+  if (!enemy.isBoss || !state.wave?.bossSpawned || barY>=122) return false;
+  const pin=Math.max(117,Math.ceil(y+7));
+  const armed=enemy.frontierPriority || enemy.frontierStacks>0;
+  reserveThreat(placed,x,barY-5,armed?pin+7:y+3,width,true);
+  if (armed) drawLeaderGauge(ctx,enemy,x,pin,width,state.time,reduced);
+  return true;
+}

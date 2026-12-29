@@ -186,7 +186,10 @@ void main() {
     outputColor = vec4(pigment.rgb + rim*(fresnel*.015),opacity);
     return;
   }
-  if (combat.y>0.) lit = mix(lit,lit*vec3(.42,.78,.98)+vec3(.12,.61,1.)*(.21+fresnel*.85),combat.y);
+  if (combat.y>0.) {
+    float frost=combat.y*(1.-.89*smoothstep(.31,1.,emissive));
+    lit=mix(lit,lit*vec3(.42,.78,.98)+vec3(.12,.61,1.)*(.21+fresnel*.85),frost);
+  }
   if (combat.z>0.) lit += vec3(1.,.22,.024)*combat.z*(.12+.95*edge)*max(0.,.54-N.y);
   if (combat.z<0.) lit += vec3(.30,1.,.06)*(-combat.z)*(.08+fresnel);
   float hit = combat.x*(.58+.42*fresnel);

@@ -5505,7 +5505,8 @@ export function drawEnemyStatusOverlays(ctx, enemy, x, y, options = {}) {
   const reduced = Boolean(options.reducedMotion);
   const sc = Number.isFinite(options.scale) && options.scale > 0 ? options.scale : 1;
   const fog = clamp01(options.fog ?? 0);
-  const fade = 1 - fog * 0.34;
+  const important=!!(enemy.isBoss || enemy.frontierPriority);
+  const fade=(1-fog*.34)*(important ? .69 : 1);
   const sz = enemySize(enemy);
   const altApplied = Boolean(options.altitudeApplied || options.skipAltitude);
   const lift = altApplied ? 0 : enemyAltitude(enemy) * sc;
@@ -5513,7 +5514,7 @@ export function drawEnemyStatusOverlays(ctx, enemy, x, y, options = {}) {
   const canBlit = canBlitCache(ctx);
   const seed = seedFrom(enemy);
   const isBoss = Boolean(enemy.isBoss || BOSS_KINDS.has(enemy.kind));
-  const allowExtraGlow = isBoss || sc >= 0.72;
+  const allowExtraGlow = !important && sc>=.72;
   let usedExtraGlow = false;
 
   const cy = -sz.height * 0.50;
@@ -5572,7 +5573,24 @@ export function drawEnemyStatusOverlays(ctx, enemy, x, y, options = {}) {
   }
 
   // 3. Freeze — pre-baked Jagged Specular Translucent 3D Glacier Crystal Encasement (with baked glow)!
-  if (isFreeze) {
+  // A full crystal sprite and a full fire sprite can coexist on the same
+  // boss. Push these status shapes out to the contour so the weapon and
+  // face remain visible, even in an uninterrupted stream of hits.
+  if (isFreeze && important) {
+    ctx.fillStyle=rgba('#79dffc',.64*fade);
+    ctx.strokeStyle=rgba('#cbffff',.96*fade);
+    ctx.lineWidth=1.12;
+    for (const d of [-1,1]) {
+      ctx.beginPath();
+      ctx.moveTo(d*rx*.62,cy+ry*.87);
+      ctx.lineTo(d*rx*1.12,cy+ry*.36);
+      ctx.lineTo(d*rx*.98,cy-ry*.36);
+      ctx.lineTo(d*rx*.86,cy+ry*.12);
+      ctx.lineTo(d*rx*.78,cy+ry*.48);
+      ctx.closePath();
+      ctx.fill();ctx.stroke();
+    }
+  } else if (isFreeze) {
     const cw = sz.width * 1.06;
     const ch = sz.height * 1.08;
     const freezeSprite = canBlit ? getFreezeOverlaySprite() : null;
@@ -5602,7 +5620,22 @@ export function drawEnemyStatusOverlays(ctx, enemy, x, y, options = {}) {
   }
 
   // 4. Burn — single blit of pre-baked 4-frame turbulent volumetric flame + baked magma heat bloom!
-  if (isBurn) {
+  if (isBurn && important) {
+    for (const d of [-1,1]) {
+      const fx=d*rx*.45;
+      const hot=reduced ? 0 : Math.sin(time*9.8+seed+d*1.24)*.08;
+      drawGlow(ctx,fx,-4,rx*.44,'#ff691f',.45*fade);
+      ctx.fillStyle=rgba('#ff7026',.87*fade);
+      ctx.beginPath();ctx.moveTo(fx-d*rx*.21,-1);
+      ctx.lineTo(fx+d*rx*.16,-ry*(.61+hot));
+      ctx.lineTo(fx+d*rx*.17,-ry*.26);
+      ctx.lineTo(fx+d*rx*.28,-ry*(.57-hot));
+      ctx.lineTo(fx+d*rx*.27,-2);
+      ctx.closePath();ctx.fill();
+      ctx.fillStyle=rgba('#ffe07e',fade);
+      ctx.fillRect(fx-1,-5,2,4);
+    }
+  } else if (isBurn) {
     const burnPhase = reduced ? 0 : (Math.floor(time * 12 + seed * 3) & 3);
     const burnSprite = canBlit ? getBurnOverlaySprite(burnPhase) : null;
     if (burnSprite) {
@@ -5632,7 +5665,20 @@ export function drawEnemyStatusOverlays(ctx, enemy, x, y, options = {}) {
   }
 
   // 5. Paralyze — Batched High-Voltage Dual-Tone Electric Arcs (2 strokes total!)
-  if (isParalyze) {
+  if (isParalyze && important) {
+    ctx.beginPath();
+    for (const d of [-1,1]) {
+      const j=reduced ? 0 : Math.sin(time*21+seed+d)*2.14;
+      ctx.moveTo(d*rx*.66,cy-ry*.78);
+      ctx.lineTo(d*rx*.93,cy-ry*.32+j);
+      ctx.lineTo(d*rx*.76,cy-ry*.27);
+      ctx.lineTo(d*rx*1.04,cy+ry*.12-j);
+    }
+    ctx.strokeStyle=rgba('#ffd331',.92*fade);
+    ctx.lineWidth=2.34;ctx.stroke();
+    ctx.strokeStyle=rgba('#fffbe2',fade);
+    ctx.lineWidth=.89;ctx.stroke();
+  } else if (isParalyze) {
     const jag = reduced ? 0 : Math.sin(time * 44 + x) * 4.0;
     const jag2 = reduced ? 0 : Math.cos(time * 38 + y) * 3.2;
     if (allowExtraGlow && !usedExtraGlow) {

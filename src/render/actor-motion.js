@@ -4,6 +4,7 @@
 import { ARENA, STEP, clamp } from '../shared.js';
 import { ENEMIES } from '../data/enemies.js';
 import { dawnPose } from './dawn-signals.js';
+import { sampleImpactLayers } from './impact-layer.js';
 
 export const TURN = Math.PI * 2;
 
@@ -262,7 +263,10 @@ export function createActorSampler() {
     }
     const arrival = arrivalFor(state);
     const preview = arrival ? sampleEnemy(arrival, fraction, reduced, true, state) : null;
-    return { ...state, enemies: actors, preview, projectiles: projectileFrame(state.projectiles,projectiles,tick,fraction) };
+    const layers=sampleImpactLayers(state,actors,preview,reduced);
+    return { ...state, enemies: actors, preview, effects:layers.effects, hazards:layers.hazards,
+      effectFocus:layers.focus, effectUnderlay:layers.underlay,
+      projectiles:projectileFrame(state.projectiles,projectiles,tick,fraction) };
   };
 }
 

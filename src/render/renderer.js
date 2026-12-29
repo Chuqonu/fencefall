@@ -26,10 +26,11 @@
  */
 
 import { watchCanvasBox } from './viewport.js';
+import { visibilityGain } from './impact-layer.js';
 import { createActorSampler, footWorldY, labelHeight } from './actor-motion.js';
 import {
   admitFeedback, bossExclusion, coversBoss, drawApproachWarning, drawIncomingLanes,
-  drawLeaderGauge, firstDragStage, placeNumber, reserveThreat,
+  drawArrivalPlate, drawLeaderGauge, drawStreakTile, reserveStreakTile, firstDragStage, placeNumber, reserveThreat,
 } from './combat-labels.js';
 import * as worldRender from './world.js';
 import { paintDawnGround, paintDawnCable } from './dawn-field.js';
@@ -890,7 +891,7 @@ function drawEnemyProjectile(ctx, p, proj, rich, time, reduced, bloom, bloomBudg
   }
 }
 
-function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, bloomBudget, overdriveActive = false) {
+function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, bloomBudget, overdriveActive = false, focus = null) {
   const rich = isRichCtx(ctx);
   const proj = projectProjectilePos(projectile, target, muzzle);
 
@@ -949,7 +950,8 @@ function drawProjectile(ctx, projectile, target, muzzle, time, reduced, bloom, b
   }
 
   const life = finite(projectile.life);
-  const alpha = life != null && life < 0.35 ? Math.max(0.3, life / 0.35) : 1;
+  const lifeAlpha=life!=null && life<.35 ? Math.max(.3,life/.35) : 1;
+  const alpha=lifeAlpha*(.16+.84*visibilityGain(focus,projectile.x,projectile.y));
   const pScale = proj.scale;
   const isFireBullet = elem === 'fire';
   const isIceBullet = elem === 'ice' || elem === 'frost';
@@ -1977,7 +1979,7 @@ function emitSceneBloom(bloom, state, lighting, opts) {
     } else if (k === 'cyclone' || k === 'fire_cyclone' || k === 'frost_cyclone') {
       const p = projectPoint(h.x ?? 180, clamp(h.y ?? 260, 0, ARENA.fenceY), 22);
       const col = (k === 'fire_cyclone' || h.isFireTornado) ? '#ff6a22' : (k === 'frost_cyclone' || h.frostCyclone) ? '#62f2ff' : '#58ffc0';
-      bloom.addGlow(p.sx, p.sy, 46 * p.scale, col, 0.50);
+      bloom.addGlow(p.sx,p.sy,46*p.scale,col,.50*(h.vfxWeight??1));
     } else if (k === 'armored_car' || k === 'heavy_tank' || k === 'scorched_train') {
       const p = projectPoint(h.x ?? 180, clamp(h.y ?? 320, 0, ARENA.fenceY), 12);
       bloom.addGlow(p.sx, p.sy - 16 * p.scale, 36 * p.scale, k === 'scorched_train' ? '#ff6824' : '#94f0ff', 0.54);
@@ -2003,9 +2005,9 @@ function emitSceneBloom(bloom, state, lighting, opts) {
     const ef = runEffects[i];
     if (!ef || !Number.isFinite(ef.x) || !Number.isFinite(ef.y)) continue;
     const k = ef.kind;
-    const lifeFrac = (finite(ef.maxTimer) || finite(ef.duration)) > 0
+    const lifeFrac = (ef.vfxWeight??1)*((finite(ef.maxTimer) || finite(ef.duration)) > 0
       ? clamp((finite(ef.timer) ?? finite(ef.life) ?? 0.5) / (finite(ef.maxTimer) || finite(ef.duration)), 0, 1)
-      : 0.7;
+      : 0.7);
     if (lifeFrac <= 0.02) continue;
     const p = projectPoint(ef.x, clamp(ef.y, CAMERA_3D.worldMinY, ARENA.fenceY), 14);
     if (k === 'explosion' || k === 'mega_explosion' || k === 'nuke_explosion') {
@@ -2031,7 +2033,7 @@ function emitSceneBloom(bloom, state, lighting, opts) {
     if (str <= 0.02) continue;
     const p = projectPoint(fl.wx, clamp(fl.wy, CAMERA_3D.worldMinY, ARENA.fenceY), 16);
     const rad = fl.radius * p.scale * (0.8 + 0.4 * (1 - str));
-    bloom.addGlow(p.sx, p.sy, rad, fl.color, clamp(0.74 * fl.power * str, 0, 1));
+    bloom.addGlow(p.sx,p.sy,rad,fl.color,clamp(.74*fl.power*str,0,1)*visibilityGain(state.effectFocus,fl.wx,fl.wy));
   }
 
   // 4. Glowing Enemy Optics & Boss Reactor Cores (prioritized cap for locked 60 FPS)
@@ -2493,6 +2495,7 @@ function drawKillStreakHud(ctx, state, comboPop, time, reduced, lang) {
 
   const timerRatio = Number.isFinite(combo?.timer) ? clamp(combo.timer / 3.8, 0, 1) : 1;
   const popScale = reduced ? 1 : 1 + clamp(comboPop, 0, 1) * 0.16;
+  if (drawStreakTile(ctx,state,accent,hiCol,timerRatio,popScale)) return;
 
   // Positioned cleanly on upper-right boulevard edge below top HUD (zero HUD overlap!)
   const rx = ARENA.width - 10;
@@ -2949,7 +2952,7 @@ function drawFirstDragTutorialCue(ctx, state, time, reduced, lang, palette) {
   ctx.restore();
 }
 
-function drawEnemyHitWhiteFlash(ctx, anchor, whiteFlash) {
+function drawEnemyHitWhiteFlash(ctx, anchor, whiteFlash, protectedUnit=false) {
   if (!isRichCtx(ctx) || !(whiteFlash > 0.20)) return;
   const sc = anchor.scale;
   const rx = Math.max(4, anchor.size.width * 0.42 * sc);
@@ -2958,11 +2961,20 @@ function drawEnemyHitWhiteFlash(ctx, anchor, whiteFlash) {
   const prevComp = ctx.globalCompositeOperation;
   const prevAlpha = ctx.globalAlpha;
   ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = clamp(whiteFlash * 0.68, 0, 0.78);
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.ellipse(anchor.x, cy, rx, ry, 0, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.globalAlpha=clamp(whiteFlash*(protectedUnit?.3:.49),0,.61);
+  if (protectedUnit) {
+    // Keep the crest and active weapon visible through sustained damage.
+    ctx.save();
+    ctx.strokeStyle='#ffdfac';
+    ctx.lineWidth=Math.max(1.1,sc*2.4);
+    for(const a of [0,Math.PI]) {
+      ctx.beginPath();ctx.ellipse(anchor.x,cy,rx*1.17,ry,0,a-.64,a+.64);ctx.stroke();
+    }
+    ctx.restore();
+  } else {
+    ctx.fillStyle='#ffffff';
+    ctx.beginPath();ctx.ellipse(anchor.x,cy,rx,ry,0,0,Math.PI*2);ctx.fill();
+  }
   ctx.globalCompositeOperation = prevComp || 'source-over';
   ctx.globalAlpha = prevAlpha;
 }
@@ -4191,6 +4203,10 @@ export function createRenderer(canvas) {
       // 4. Perspective Ground Range Wash (clipped cleanly to boulevard road polygon!)
       if (showRange) drawRange(ctx, state, selected, false, warned, rangeCache);
 
+      if (state.effectUnderlay) {
+        if (state.hazards?.length) drawHazardsOverhead(ctx,state.hazards,visualTime,reduced,true);
+        if (state.effects?.length) drawRunEffects(ctx,state.effects,visualTime,reduced,true);
+      }
       if (rich && state.systems?.frontier?.link) paintDawnCable(ctx,state,groundEntries,airEntries);
 
       // 5. Ground Enemies Layer (back-to-front, with nonlinear scale, aerial fog, hit recoil & 1-frame white flash)
@@ -4205,7 +4221,7 @@ export function createRenderer(canvas) {
           fogColor: lighting.fogColor,
           rimColor: lighting.rimColor,
           keyLight: lighting.keyLight,
-          flash: hitFx.flash,
+          flash: (enemy.isBoss || enemy.frontierPriority) ? hitFx.flash*.48 : hitFx.flash,
           stepScale: anchor.stepScale,
           recoil: hitFx.recoilAmt,
           enemyCount: enemies.length,
@@ -4222,7 +4238,7 @@ export function createRenderer(canvas) {
             ctx.translate(-anchor.x, -anchor.y);
           }
           drawEnemy(ctx, enemy, anchor.x, anchor.y, enemyOpts);
-          if (hitFx.whiteFlash > 0.20) drawEnemyHitWhiteFlash(ctx, anchor, hitFx.whiteFlash);
+          if (hitFx.whiteFlash > 0.20) drawEnemyHitWhiteFlash(ctx,anchor,hitFx.whiteFlash,enemy.isBoss||enemy.frontierPriority);
           if (enemy.phased === true) ctx.globalAlpha = 1;
         });
         if (!enemy.dead && !enemy.burrowed) {
@@ -4259,7 +4275,7 @@ export function createRenderer(canvas) {
           fogColor: lighting.fogColor,
           rimColor: lighting.rimColor,
           keyLight: lighting.keyLight,
-          flash: hitFx.flash,
+          flash: (enemy.isBoss || enemy.frontierPriority) ? hitFx.flash*.48 : hitFx.flash,
           stepScale: anchor.stepScale,
           recoil: hitFx.recoilAmt,
           enemyCount: enemies.length,
@@ -4278,7 +4294,7 @@ export function createRenderer(canvas) {
           }
           if (enemy.approaching) ctx.globalAlpha = enemy.pose.visible;
           drawEnemy(ctx, enemy, anchor.x, anchor.y, airOpts);
-          if (hitFx.whiteFlash > 0.20) drawEnemyHitWhiteFlash(ctx, anchor, hitFx.whiteFlash);
+          if (hitFx.whiteFlash > 0.20) drawEnemyHitWhiteFlash(ctx,anchor,hitFx.whiteFlash,enemy.isBoss||enemy.frontierPriority);
         });
         if (!enemy.dead) {
           drawEnemyStatusOverlays(ctx, enemy, anchor.x, anchor.y, airOpts);
@@ -4449,7 +4465,8 @@ export function createRenderer(canvas) {
           reduced,
           canBloom ? bloom : null,
           bloomBudget,
-          overdriveActive
+          overdriveActive,
+          state.effectFocus
         );
       }
 
@@ -4504,6 +4521,7 @@ export function createRenderer(canvas) {
         const { enemy, anchor } = allEntries[i];
         if (enemy.dead || enemy.burrowed || enemy.approaching) continue;
         const cue = enemyCueLayout(enemy, anchor);
+        if (drawArrivalPlate(ctx,state,enemy,anchor.x,anchor.y,cue.barY,cue.barW,reduced,placed)) continue;
         if (!cue.isBoss && !enemy.frontierPriority && coversBoss(protectedBoss,cue.barX,cue.barY,cue.barW)) continue;
         const fresh = enemyFlash(enemy, hits, now, flashSpan) > 0.4;
         const maxHp = Number.isFinite(enemy.maxHp) && enemy.maxHp > 0 ? enemy.maxHp : null;
@@ -4562,7 +4580,8 @@ export function createRenderer(canvas) {
 
       // 18. Crisp Combat Particles, Floating Damage Numbers, Point-Blank/Far-Falloff & Text Popups
       if (rich) drawIncomingLanes(ctx,state,reduced);
-      isolate(ctx, () => effects.draw(ctx, { reducedMotion: reduced, lang, placed }));
+      reserveStreakTile(placed,state);
+      isolate(ctx, () => effects.draw(ctx, { reducedMotion: reduced, lang, placed, effectFocus:state.effectFocus }));
       isolate(ctx, () => drawRangeDamagePopups(ctx, rangePopups, state.popups, reduced, lang, placed));
 
       // 19. 3-Plane Depth Atmospheric Weather + Filmic Contrast & Overdrive Grade Shift

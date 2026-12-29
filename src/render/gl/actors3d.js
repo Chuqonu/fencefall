@@ -1035,7 +1035,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
       const flash = Math.max(clamp((e.hitFlashTimer || 0)/.06,0,1),clamp(cueFlash,0,1)*.58);
       const freeze = getEnemyStatusValue(e, 'freeze');
       const slow = Math.max(getEnemyStatusValue(e,'slow'),getEnemyStatusValue(e,'frostbite'));
-      const cryo = freeze>0 ? .93 : slow>0 ? .44 : 0;
+      const cryo=(freeze>0 ? .93 : slow>0 ? .44 : 0)*(isBoss||e.frontierPriority ? .67 : 1);
       const burn = getEnemyStatusValue(e,'burn')>0 ? 1 : 0;
       const poison = getEnemyStatusValue(e,'poison')>0 || getEnemyStatusValue(e,'vulnerable')>0 || getEnemyStatusValue(e,'paralyze')>0 ? .8 : 0;
 
@@ -1057,7 +1057,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
         const slope = slopeAt / (p.perspRatio + (p.roadRatioM1-p.perspRatioM1) * footWy/p.worldFenceY) ** 2;
         footScale = visualScale;
         footShade = .82 * (1-m.fog*.66) * e.pose.visible;
-        rig.add(e,SCRATCH_POS,visualScale,detail,m.fog,flash*(isBoss ? .78 : 1),cryo,burn,poison,recoil,slope,
+        rig.add(e,SCRATCH_POS,visualScale,detail,m.fog,flash*(isBoss ? .48 : 1),cryo,burn,poison,recoil,slope,
           reflections.select(e,m.fog,visualScale,crowded,flash));
       } else {
         // Older saves can contain retired species lacking a modern rig.

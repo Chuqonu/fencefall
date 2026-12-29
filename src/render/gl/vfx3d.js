@@ -30,6 +30,7 @@ import { ARENA, HERO_POS, clamp } from '../../shared.js';
 import { CAMERA_3D, getBiomeLighting } from '../camera3d.js';
 import { isAirEnemy, enemyAltitude } from '../enemies.js';
 import { beaconBand, railGates } from '../dawn-signals.js';
+import { admitImpact, visibilityGain } from '../impact-layer.js';
 import { createShaderBatch, createBuffer } from './context.js';
 import { deriveBattleCameraParams, worldTo3DInto } from './math3d.js';
 import { isColorblindMode, getElementLinearRgb } from './palette-cvd.js';
@@ -331,7 +332,7 @@ export function collectDynamicLights(state, time = 0, opts = {}) {
     if (!ef || !Number.isFinite(ef.x) || !Number.isFinite(ef.y)) continue;
     const maxT = finite(ef.maxTimer) ?? finite(ef.duration) ?? 0.35;
     const curT = finite(ef.timer) ?? finite(ef.life) ?? maxT;
-    const frac = maxT > 0 ? clamp(curT / maxT, 0, 1) : 0.7;
+    const frac = (ef.vfxWeight??1)*(maxT > 0 ? clamp(curT / maxT, 0, 1) : 0.7);
     if (frac <= 0.02) continue;
     const k = String(ef.kind || '');
     const wy = clamp(ef.y, cameraCfg.worldMinY, ARENA.fenceY);
@@ -409,7 +410,7 @@ export function collectDynamicLights(state, time = 0, opts = {}) {
       const c = (k === 'fire_cyclone' || h.isFireTornado)
         ? ELEM_RGB.fire
         : (k === 'frost_cyclone' || h.frostCyclone) ? ELEM_RGB.ice : ELEM_RGB.wind;
-      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], c[0], c[1], c[2], 240, 1.55);
+      pushLight(SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2], c[0], c[1], c[2], 240, 1.55*Math.max(.29,h.vfxWeight??1));
     } else if (k === 'armored_car' || k === 'heavy_tank' || k === 'scorched_train') {
       const wy = clamp(finite(h.y) ?? 320, cameraCfg.worldMinY, ARENA.fenceY);
       worldTo3DInto(SCRATCH_P0, finite(h.x) ?? 180, wy - 24, 22, cameraCfg);
@@ -1058,6 +1059,8 @@ export function createVfx3D(gl) {
     );
   }
 
+  const impactPoints=[];
+  let impactTime=0;
   function ingestEvents(events, state, opts = {}) {
     if (disposed || !Array.isArray(events) || events.length === 0) return;
     const cameraCfg = opts.cameraCfg || CAMERA_3D;
@@ -1116,6 +1119,7 @@ export function createVfx3D(gl) {
         worldTo3DInto(SCRATCH_P0, ex, clamp(ey, cameraCfg.worldMinY, ARENA.fenceY), 16, cameraCfg);
         const rgb = elemRgbOf(ev.element || ev.damageType || ev.skillId);
         const isCrit = Boolean(ev.crit || ev.isCrit || ev.pointBlank);
+        if (!admitImpact(impactPoints,ex,ey,isCrit,impactTime)) continue;
         emitBurst(
           SCRATCH_P0[0], SCRATCH_P0[1], SCRATCH_P0[2],
           rgb,
@@ -1221,6 +1225,7 @@ export function createVfx3D(gl) {
     const weather = lighting.weather || 'rain';
     const p = cam?.params || deriveBattleCameraParams(CAMERA_3D);
 
+    impactTime+=step;
     // 1. Ambient Biome Weather Particles (dynamic-quality scaled!)
     if (!reduced && step > 0) {
       const neonP = hexToLinearRgb(lighting.neonPrimary, [0.12, 0.88, 1.0]);
@@ -1807,7 +1812,8 @@ export function createVfx3D(gl) {
       bInstData[o + 8] = rgb[0] * boost;
       bInstData[o + 9] = rgb[1] * boost;
       bInstData[o + 10] = rgb[2] * boost;
-      bInstData[o + 11] = alpha;
+      bInstData[o+11]=isEnemyProjectile(pr) ? alpha
+        : alpha*(.42+.58*visibilityGain(state.effectFocus,pr.x,pr.y));
 
       bInstData[o + 12] = Math.min(1.65, rgb[0] * 0.55 + 0.95);
       bInstData[o + 13] = Math.min(1.65, rgb[1] * 0.55 + 0.92);
@@ -1893,7 +1899,7 @@ export function createVfx3D(gl) {
           const swayX = Math.sin(time * 9 + lv * 1.3 + i) * (5 + frac * 14);
           const swayZ = Math.cos(time * 8 + lv * 1.1 + i) * (4 + frac * 10);
           const rLv = baseR * (0.48 + frac * 0.92);
-          pushGroundDisc(SCRATCH_P0[0] + swayX, 6 + lv * 24, SCRATCH_P0[2] + swayZ, rLv, rLv * 1.35, c[0], c[1], c[2], (0.50 - frac * 0.12) * fade, 4);
+          pushGroundDisc(SCRATCH_P0[0] + swayX, 6 + lv * 24, SCRATCH_P0[2] + swayZ, rLv, rLv * 1.35, c[0], c[1], c[2], (0.50 - frac * 0.12) * fade * Math.max(.45,h.vfxWeight??1), 4);
         }
       } else if (k === 'airstrike_blast' || k === 'nuke_blast') {
         worldTo3DInto(SCRATCH_P0, hx, hy, 24, cameraCfg);
@@ -1961,14 +1967,14 @@ export function createVfx3D(gl) {
           const nx = topX + (SCRATCH_P0[0] - topX) * f + jx;
           const ny = topY + (SCRATCH_P0[1] - topY) * f;
           const nz = topZ + (SCRATCH_P0[2] - topZ) * f + jz;
-          pushBeamRibbon(lx, ly, lz, nx, ny, nz, 10.5 * ratio + 2.5, cam.eye, 0.36, 1.15, 1.65, 0.85 * ratio, 1);
+          pushBeamRibbon(lx, ly, lz, nx, ny, nz, 10.5 * ratio + 2.5, cam.eye, 0.36, 1.15, 1.65, 0.85 * ratio * Math.max(.37,ef.vfxWeight??1), 1);
           if (s === 3 || s === 5) {
             const dir = s === 3 ? 1 : -1;
-            pushBeamRibbon(nx, ny, nz, nx + dir * 34, ny - 52, nz + 14, 4.8, cam.eye, 0.30, 1.05, 1.50, 0.62 * ratio, 1);
+            pushBeamRibbon(nx, ny, nz, nx + dir * 34, ny - 52, nz + 14, 4.8, cam.eye, 0.30, 1.05, 1.50, 0.62 * ratio * Math.max(.37,ef.vfxWeight??1), 1);
           }
           lx = nx; ly = ny; lz = nz;
         }
-        pushGroundDisc(SCRATCH_P0[0], 2.6, SCRATCH_P0[2], 42 * (1.2 - ratio * 0.4), 70, 0.45, 1.20, 1.60, 0.72 * ratio, 6);
+        pushGroundDisc(SCRATCH_P0[0], 2.6, SCRATCH_P0[2], 42 * (1.2 - ratio * 0.4), 70, 0.45, 1.20, 1.60, 0.72 * ratio * (ef.vfxWeight??1), 6);
       } else if (k === 'arc_chain') {
         const pts = Array.isArray(ef.points) && ef.points.length >= 2
           ? ef.points
@@ -1988,7 +1994,7 @@ export function createVfx3D(gl) {
         worldTo3DInto(SCRATCH_P0, ef.x, clamp(ef.y, cameraCfg.worldMinY, ARENA.fenceY), 16, cameraCfg);
         const mult = k === 'nuke_explosion' ? 1.45 : k === 'mega_explosion' ? 1.22 : 0.95;
         const r = clamp((finite(ef.radius) ?? 42) * mult, 20, 130) * (0.65 + (1 - ratio) * 0.55);
-        pushBeamRibbon(SCRATCH_P0[0], 0, SCRATCH_P0[2], SCRATCH_P0[0], r * 1.25, SCRATCH_P0[2], r * 0.62, cam.eye, 1.45, 0.40, 0.08, 0.68 * ratio, 6);
+        pushBeamRibbon(SCRATCH_P0[0], 0, SCRATCH_P0[2], SCRATCH_P0[0], r * 1.25, SCRATCH_P0[2], r * 0.62, cam.eye, 1.45, 0.40, 0.08, 0.68 * ratio * (ef.vfxWeight??1), 6);
       } else if (k === 'instakill_slash') {
         worldTo3DInto(SCRATCH_P0, ef.x, clamp(ef.y, cameraCfg.worldMinY, ARENA.fenceY), 24, cameraCfg);
         const len = 34 + (1 - ratio) * 18;
@@ -2106,6 +2112,7 @@ export function createVfx3D(gl) {
   }
 
   function clear() {
+    impactTime=0;impactPoints.length=0;
     activeCount = 0;
     cursor = 0;
     weatherAccum = 0;

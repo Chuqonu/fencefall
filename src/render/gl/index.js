@@ -89,7 +89,7 @@ import { watchCanvasBox } from '../viewport.js';
 import { createActorSampler, labelHeight } from '../actor-motion.js';
 import {
   admitFeedback, bossExclusion, clusterReactions, coversBoss, drawApproachWarning, drawIncomingLanes,
-  drawLeaderGauge, firstDragStage, overlaySize, placeNumber, reactionText, reserveThreat,
+  drawArrivalPlate, drawLeaderGauge, drawStreakTile, reserveStreakTile, firstDragStage, overlaySize, placeNumber, reactionText, reserveThreat,
 } from '../combat-labels.js';
 import { createEnvironmentCache } from './environment.js';
 import { createLightCollector, collectDynamicLights, createVfx3D } from './vfx3d.js';
@@ -733,6 +733,7 @@ function drawKillStreakHud(ctx, state, comboPop, reduced, lang) {
 
   const timerRatio = Number.isFinite(combo?.timer) ? clamp(combo.timer / 3.8, 0, 1) : 1;
   const popScale = reduced ? 1 : 1 + clamp(comboPop, 0, 1) * 0.16;
+  if (drawStreakTile(ctx,state,accent,hiCol,timerRatio,popScale)) return;
 
   const rx = ARENA.width - 10;
   const topY = 120;
@@ -1917,6 +1918,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       const barY = spriteTop - (isElite ? 10 * sc : 2 * sc) - 4 * uiScale - barH;
       const barX = proj.sx - barW * 0.5;
 
+      if (drawArrivalPlate(ctx,state,enemy,proj.sx,proj.sy,barY,barW,reduced,placed)) continue;
       if (!isBoss && !enemy.frontierPriority && coversBoss(protectedBoss,barX,barY,barW)) continue;
       if (showBar && !priority) nonPriorityBars += 1;
       if (isBoss || enemy.frontierPriority) {
@@ -1941,6 +1943,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
     drawIncomingLanes(ctx,state,reduced);
     const combo = state.combo?.count >= 5;
+    reserveStreakTile(placed,state);
     drawDamagePopups(ctx, popups, now, reduced, lang, combo, placed);
     if (Array.isArray(state.popups) && state.popups.length) {
       const extra = [];

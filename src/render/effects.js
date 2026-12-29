@@ -17,6 +17,7 @@
  */
 import { ARENA, clamp, formatCompactNumber, slotGeometry } from '../shared.js';
 import { getFeedback } from '../feedback-table.js';
+import { admitImpact, visibilityGain } from './impact-layer.js';
 import { admitFeedback, clusterReactions, placeNumber, reactionText } from './combat-labels.js';
 import { readCssPalette } from '../motion.js';
 import {
@@ -4422,14 +4423,14 @@ function drawDrone3D(ctx, h, time, reduced, idx) {
  * Renders 3D overhead hazards (`run.hazards`) above enemies & projectiles:
  * High-Energy Ray/Wave, Guided Laser, Cyclones, Drones, Repair Drones, Airstrike/Nuke Blasts.
  */
-export function drawHazardsOverhead(ctx, hazards, time = 0, reduced = false) {
+export function drawHazardsOverhead(ctx, hazards, time = 0, reduced = false, behind = false) {
   if (!ctx || !Array.isArray(hazards) || hazards.length === 0) return;
   const rich = isRich(ctx);
   ctx.save();
   try {
     for (let i = 0; i < hazards.length; i++) {
       const h = hazards[i];
-      if (!h || !OVERHEAD_HAZARD_KINDS.has(h.kind)) continue;
+      if (!h || !OVERHEAD_HAZARD_KINDS.has(h.kind) || Boolean(h.vfxBehind)!==behind) continue;
       const x = finite(h.x) ?? ARENA.width / 2;
       const y = finite(h.y) ?? 220;
       const ratio = hazardRatio(h);
@@ -4449,7 +4450,7 @@ export function drawHazardsOverhead(ctx, hazards, time = 0, reduced = false) {
       } else if (h.kind === 'guided_laser') {
         drawGuidedLaser3D(ctx, h, fadeAmt, time, reduced, i);
       } else if (h.kind === 'cyclone' || h.kind === 'fire_cyclone' || h.kind === 'frost_cyclone') {
-        drawCyclone3D(ctx, h, fadeAmt, time, reduced, i);
+        drawCyclone3D(ctx,h,fadeAmt*Math.max(.31,h.vfxWeight??1),time,reduced,i);
       } else if (h.kind === 'airstrike_blast' || h.kind === 'nuke_blast') {
         const isNuke = h.kind === 'nuke_blast' || h.evolved === true;
         const r = clamp(finite(h.radius) || (isNuke ? 105 : 68), 28, 160);
@@ -4468,14 +4469,39 @@ export function drawHazardsOverhead(ctx, hazards, time = 0, reduced = false) {
 // PART 3: 3D-PROJECTED TRANSIENT RUN EFFECTS (`run.effects`)
 // =========================================================================
 
-export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
+// Automatic weapons can fire dozens of explosive rounds into one group.
+// Use an expanding ground shock and directional sparks under those actors;
+// single isolated blasts keep the full smoke and debris column.
+function drawImpactRing(ctx,x,y,r,age,weight,seed) {
+  const projected=projectSpan(x,y,r*(.42+.68*age),r*(.42+.68*age),0);
+  const {sx,sy,rx,ry,scale}=projected;
+  const fade=(1-age)*(.35+.65*weight);
+  drawGlowSprite(ctx,sx,sy,Math.max(8,rx*.91),'#ff813a',.52*fade);
+  ctx.lineWidth=Math.max(1,2.25*scale);
+  ctx.strokeStyle=rgba('#ffb469',.87*fade);
+  ctx.beginPath();
+  drawEllipse(ctx,sx,sy,rx,ry);ctx.stroke();
+  ctx.lineWidth=Math.max(.74,scale);
+  ctx.strokeStyle=rgba('#fff1a9',.94*fade);
+  ctx.beginPath();
+  for(let i=0;i<7;i++) {
+    const a=(i*.8976+seed%31);
+    const dx=Math.cos(a)*rx;
+    const dy=Math.sin(a)*ry;
+    ctx.moveTo(sx+dx*.74,sy+dy*.74);
+    ctx.lineTo(sx+dx*1.12,sy+dy*1.12);
+  }
+  ctx.stroke();
+}
+
+export function drawRunEffects(ctx, runEffects, time = 0, reduced = false, behind = false) {
   if (!ctx || !Array.isArray(runEffects) || runEffects.length === 0) return;
   const rich = isRich(ctx);
   ctx.save();
   try {
     for (let i = 0; i < runEffects.length; i++) {
       const ef = runEffects[i];
-      if (!ef || !ef.kind) continue;
+      if (!ef || !ef.kind || Boolean(ef.vfxBehind)!==behind) continue;
       const x = finite(ef.x) ?? ARENA.width / 2;
       const y = finite(ef.y) ?? 220;
       const t = finite(ef.timer) ?? 0.3;
@@ -4496,8 +4522,13 @@ export function drawRunEffects(ctx, runEffects, time = 0, reduced = false) {
         const isNuke = ef.kind === 'nuke_explosion';
         const isMega = ef.kind === 'mega_explosion' || isNuke;
         const r = clamp(finite(ef.radius) || (isNuke ? 98 : isMega ? 68 : 42), 16, 160);
-        drawCinematicBlast3D(ctx, x, y, r, ratio, isNuke, time, reduced, seed);
+        if (behind && !isMega) drawImpactRing(ctx,x,y,r,progress,ef.vfxWeight,seed);
+        else {
+          ctx.globalAlpha*=ef.vfxWeight??1;
+          drawCinematicBlast3D(ctx,x,y,r,ratio,isNuke,time,reduced,seed);
+        }
       } else if (ef.kind === 'electro_bolt') {
+        ctx.globalAlpha*=Math.max(.42,ef.vfxWeight??1);
         // 3D Sky-to-Street Orbital Lightning Strike with Secondary Branches, Anamorphic Flash & Wet-Road Glare!
         const endX = finite(ef.tx) ?? x;
         const hasTargetY = finite(ef.ty) != null && ef.ty > 0;
@@ -4888,6 +4919,7 @@ export function createEffects() {
   const floaters = [];
   const recentFeedback = [];
   const reactions = [];
+  const impactPoints=[];
   let feedbackTime = 0;
   const rings = [];
   const decals = [];
@@ -5609,6 +5641,10 @@ export function createEffects() {
     const point = visualPoint(desc);
     if (!point) return;
     const palette = paletteFor(desc.element, desc.behavior);
+    if (!admitImpact(impactPoints,point.x,point.y,desc.crit,feedbackTime)) {
+      showNumber(desc,point.x,point.y,seed,palette);
+      return;
+    }
     if (desc.delivery === 'pierce') {
       const aim = shotOctant(desc, point);
       pushNeedle(point.x, point.y, aim.x, aim.y, desc.crit ? 16 : 14, palette, desc.crit, 0.22);
@@ -7854,13 +7890,14 @@ export function createEffects() {
     }, alpha, true);
   }
 
-  function drawParticle(ctx, particle, reduced, rich) {
+  function drawParticle(ctx, particle, reduced, rich, target) {
     if (particle.richOnly && !rich) return;
     if (reduced && (particle.motionOnly || REDUCED_TRAILS.has(particle.kind))) {
       if (particle.markWhenReduced) drawReducedMark(ctx, particle, fade(particle));
       return;
     }
-    const alpha = fade(particle);
+    const alpha = fade(particle)*visibilityGain(target,particle.x,particle.y);
+    if (alpha<.018) return;
     switch (particle.kind) {
       case 'spark':
       case 'mote':
@@ -7953,9 +7990,10 @@ export function createEffects() {
         const ring = rings[i];
         if (ring.richOnly && !rich) continue;
         const veil = Number.isFinite(ring.veil) ? ring.veil : 0.95;
-        drawPixelRing(ctx, ring.x, ring.y, reduced ? ring.r0 : ring.r, ring.color, fade(ring) * veil, ring.weight);
+        const gain=visibilityGain(options?.effectFocus,ring.x,ring.y);
+        drawPixelRing(ctx,ring.x,ring.y,reduced?ring.r0:ring.r,ring.color,fade(ring)*veil*gain,ring.weight);
       }
-      for (let i = 0; i < particles.length; i++) drawParticle(ctx, particles[i], reduced, rich);
+      for (let i = 0; i < particles.length; i++) drawParticle(ctx, particles[i], reduced, rich,options?.effectFocus);
       if (rich && !reduced && (xpMotes.length > 0 || xpFlashes.length > 0)) {
         drawXpMotes(ctx, reduced);
       }
@@ -7989,6 +8027,7 @@ export function createEffects() {
     floaters.length = 0;
     recentFeedback.length = 0;
     reactions.length = 0;
+    impactPoints.length=0;
     feedbackTime = 0;
     rings.length = 0;
     decals.length = 0;
