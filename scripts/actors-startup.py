@@ -36,7 +36,7 @@ def main(opts):
     builds={k:Path(v) for k,v in (p.split('=',1) for p in opts.builds)}
     contexts={'mobile':(375,812),'desktop':(1920,1080)}
     summary=dict(utc=time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime()),
-        seed=SEED,intercept=opts.intercept,viewports=contexts,sha256={},samples=[],medians={})
+        seed=SEED,intercept=opts.intercept,warm=opts.warm,viewports=contexts,sha256={},samples=[],medians={})
     fixture=probe['synthetic'](1,'zh','webgl2')
     opts.out.parent.mkdir(parents=True,exist_ok=True)
     with ExitStack() as stack, sync_playwright() as pw:
@@ -48,7 +48,7 @@ def main(opts):
             for device in opts.devices.split(','):
                 width,height=contexts[device]
                 cfg=Namespace(width=width,height=height,dpr=1,desktop=device=='desktop',
-                    trace=False,static=False,intercept=opts.intercept,after_warmup=False,lobby_only=False)
+                    trace=False,static=False,intercept=opts.intercept,after_warmup=opts.warm,lobby_only=False)
                 for name in order:
                     browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'),
                         args=['--enable-unsafe-swiftshader','--disable-background-networking','--enable-precise-memory-info'])
@@ -79,5 +79,6 @@ if __name__=='__main__':
     parser.add_argument('--rounds',type=int,default=3)
     parser.add_argument('--devices',default='mobile,desktop')
     parser.add_argument('--intercept',action='store_true')
+    parser.add_argument('--warm',action='store_true',help='Wait for three renderer-ready frames before pressing start')
     parser.add_argument('--out',type=Path,default=ROOT/'artifacts'/'actors-startup.json')
     main(parser.parse_args())

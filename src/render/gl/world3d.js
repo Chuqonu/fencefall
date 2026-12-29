@@ -23,7 +23,8 @@
 
 import { clamp } from '../../shared.js';
 import { CAMERA_3D, getBiomeLighting } from '../camera3d.js';
-import { createShaderBatch, createBuffer, createFullscreenVao } from './context.js';
+import { createShaderBatch, createBuffer, createFullscreenVao, getGLCaps } from './context.js';
+import { PLATE_SKY, PLATE_ROAD, PLATE_CITY, UNDERPASS_GLSL } from './cached-shaders.js';
 import { deriveBattleCameraParams } from './math3d.js';
 import { MAX_DYNAMIC_LIGHTS } from './vfx3d.js';
 
@@ -399,6 +400,7 @@ const ROAD_FS = `#version 300 es
 precision highp float;
 
 const float PI = 3.14159265;
+${UNDERPASS_GLSL}
 
 uniform sampler2D uAlbedoTex;
 uniform sampler2D uNormalTex;
@@ -678,6 +680,7 @@ void main() {
   float fogAmt = clamp(pow(depthNorm, 1.95) * 0.82 * uFogDensity, 0.0, 0.96);
   vec3 fogCol = mix(uFogColor, uSkyHorizon * 0.85 + uKeyLight * 0.22, clamp(depthNorm * 0.75, 0.0, 1.0));
   color = mix(color, fogCol, fogAmt);
+  color = underpass(color, depthNorm, uSkyHorizon);
 
   fragColor = vec4(max(color, vec3(0.0)), 1.0);
 }
@@ -1746,10 +1749,11 @@ export function createWorld3D(gl, biomePbrCache, cameraCfg = CAMERA_3D) {
   if (!gl) return null;
 
   const fsVao = createFullscreenVao(gl);
+  const plate=getGLCaps(gl)?.isSoftwareRenderer && typeof gl.blitFramebuffer==='function';
   const [skyProg, roadProg, cityProg, rampartProg, volProg] = createShaderBatch(gl, [
-    [SKY_VS, SKY_FS, 'world:sky'],
-    [ROAD_VS, ROAD_FS, 'world:road-pbr'],
-    [CITY_VS, CITY_FS, 'world:city-3d'],
+    [SKY_VS, plate ? PLATE_SKY : SKY_FS, 'world:sky'],
+    [ROAD_VS, plate ? PLATE_ROAD : ROAD_FS, 'world:road-pbr'],
+    [CITY_VS, plate ? PLATE_CITY : CITY_FS, 'world:city-3d'],
     [RAMPART_VS, RAMPART_FS, 'world:rampart-pbr'],
     [VOLUMETRIC_WORLD_VS, VOLUMETRIC_WORLD_FS, 'world:volumetric'],
   ]);
