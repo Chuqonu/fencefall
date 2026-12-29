@@ -35,12 +35,39 @@ export function admitFeedback(recent, tag, sx, sy, seconds) {
 }
 
 export function reserveThreat(slots, x, top, bottom, width, boss) {
-  if (!boss && slots.length >= 3) return;
+  if (!boss && slots.length >= (slots.some(p=>p.horizon)?4:3)) return;
   slots.push({
     sx:x, sy:(top+bottom)*.5,
     w:Math.max(14,width*.5)+5, h:Math.max(10,(bottom-top)*.5)+6,
     boss, reserved:true,
   });
+}
+
+// Far squads are only 10–20 CSS pixels tall. Keep their occupied strip
+// clear even when the first hit in a wave is a crit. Merge neighbouring
+// silhouettes into one reserve so the budget stays bounded on large waves.
+export function reserveHorizon(slots,x,barY,foot,width) {
+  if (foot<74 || barY>150 || !Number.isFinite(x+barY+foot+width)) return;
+  const radius=clamp(width*.72,11,24);
+  const left=x-radius, right=x+radius;
+  const top=Math.max(72,barY-3),bottom=Math.min(174,foot+3);
+  const old=slots.find(p=>p.horizon);
+  if (!old) {
+    slots.push({sx:x,sy:(top+bottom)*.5,w:radius,h:(bottom-top)*.5,horizon:true,reserved:true});
+    return;
+  }
+  const loX=Math.min(left,old.sx-old.w),hiX=Math.max(right,old.sx+old.w);
+  const loY=Math.min(top,old.sy-old.h),hiY=Math.max(bottom,old.sy+old.h);
+  old.sx=(loX+hiX)*.5;
+  old.w=(hiX-loX)*.5;
+  old.sy=(loY+hiY)*.5;
+  old.h=(hiY-loY)*.5;
+}
+
+export function labelWidth(text,px) {
+  let width=0;
+  for(const c of text) width+=(c.charCodeAt(0)>255 ? 1 : c==='.' ? .36 : .70)*px;
+  return width;
 }
 
 // Keep the top notices, skill controls and living bosses unobstructed.
@@ -55,7 +82,7 @@ export function placeNumber(placed, x, y, width, height, combo = false) {
   if (baseY<255) {
     let nearby=0;
     for(const p of placed) {
-      if (!p.reserved && Math.abs(p.sx-x)<59 && Math.abs(p.sy-baseY)<46) nearby++;
+      if (!p.reserved && Math.abs((p.sourceX??p.sx)-x)<59 && Math.abs((p.sourceY??p.sy)-baseY)<46) nearby++;
     }
     if (nearby>=2) return null;
   }
@@ -68,9 +95,9 @@ export function placeNumber(placed, x, y, width, height, combo = false) {
     for (let i = 0; i < 3; i++) {
       const sy = Math.round(baseY + (i === 0 ? 0 : i === 1 ? -1 : 1) * Math.max(16, h * 2));
       if (sy - h < top-.5 || sy + h > ARENA.fenceY) continue;
-      if (combo && sx + w > 256 && sy + h > 115 && sy - h < 154) continue;
+      if (combo && sx + w > 256 && sy + h > 115 && sy - h < 154 && !placed.some(p=>p.streak)) continue;
       if (placed.some(p => Math.abs(p.sx - sx) < p.w + w && Math.abs(p.sy - sy) < p.h + h)) continue;
-      const slot = {sx, sy, w, h};
+      const slot = {sx, sy, w, h, sourceX:x, sourceY:baseY};
       placed.push(slot);
       return slot;
     }
@@ -342,7 +369,7 @@ export function streakTile(state) {
 
 export function reserveStreakTile(placed,state) {
   const p=streakTile(state);
-  if (p) placed.push({sx:p.x+p.w*.5,sy:p.y+10,w:p.w*.5+3,h:12,reserved:true});
+  if (p) placed.push({sx:p.x+p.w*.5,sy:p.y+10,w:p.w*.5+3,h:12,reserved:true,streak:true});
 }
 
 export function drawStreakTile(ctx,state,accent,highlight,ratio,pop) {
@@ -401,4 +428,54 @@ export function drawArrivalPlate(ctx,state,enemy,x,y,barY,width,reduced,placed) 
   reserveThreat(placed,x,barY-5,armed?pin+7:y+3,width,true);
   if (armed) drawLeaderGauge(ctx,enemy,x,pin,width,state.time,reduced);
   return true;
+}
+
+
+// Place short notices on the left wall flank. The top HUD belongs to the
+// current objective, the centre to aiming, and the right flank to input.
+export function drawBattleNotice(ctx,banner,now,reduced,lang) {
+  if (!banner || typeof ctx?.fillText!=='function' || typeof ctx?.beginPath!=='function') return;
+  const t=(now-banner.at)/banner.duration;
+  if (!(t>=0 && t<1)) return;
+  const zh=lang==='zh';
+  const title=zh?banner.titleZh||banner.titleEn:banner.titleEn||banner.titleZh;
+  const sub=zh?banner.subZh||banner.subEn:banner.subEn||banner.subZh;
+  const col=banner.color || '#ffe57a';
+  const accent=banner.accent || '#46e8ff';
+  const end=banner.priority>=5;
+  const fade=clamp(.36+t*5.4,0,1);
+  const width=end ? 200 : banner.isWaveClear ? (zh?96:117) : 127;
+  const height=sub ? 34 : 22;
+  const x=end ? (ARENA.width-width)/2 : 8-Math.round((reduced?0:9)*(1-fade));
+  const y=end?193:594-height;
+  const cx=x+width*.5;
+  ctx.save();
+  ctx.globalAlpha=fade*clamp((1-t)*4.8,0,1);
+  ctx.beginPath();
+  ctx.moveTo(x,y);
+  ctx.lineTo(x+width-7,y);
+  ctx.lineTo(x+width,y+7);
+  ctx.lineTo(x+width,y+height);
+  ctx.lineTo(x+7,y+height);
+  ctx.lineTo(x,y+height-7);
+  ctx.closePath();
+  ctx.fillStyle='rgba(4,11,22,.92)';
+  ctx.fill();
+  ctx.strokeStyle=col;
+  ctx.lineWidth=1;
+  ctx.stroke();
+  ctx.fillStyle=accent;
+  ctx.fillRect(x+2,y+2,2,height-10);
+  ctx.fillRect(x+width-4,y+8,2,height-10);
+  ctx.textAlign='center';
+  ctx.textBaseline='middle';
+  ctx.font=end ? '900 13px system-ui,sans-serif' : '850 11px system-ui,sans-serif';
+  ctx.fillStyle=sub?'#ffffff':col;
+  ctx.fillText(title,cx,y+11,width-13);
+  if (sub) {
+    ctx.font='760 10.5px system-ui,sans-serif';
+    ctx.fillStyle=col;
+    ctx.fillText(sub,cx,y+24,width-13);
+  }
+  ctx.restore();
 }

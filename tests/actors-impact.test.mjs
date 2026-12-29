@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { admitImpact, sampleImpactLayers, visibilityGain } from '../src/render/impact-layer.js';
-import { bossExclusion, coversBoss, drawArrivalPlate, reserveStreakTile, streakTile } from '../src/render/combat-labels.js';
+import { bossExclusion, coversBoss, drawArrivalPlate, drawBattleNotice, labelWidth, placeNumber, reserveHorizon, reserveStreakTile, streakTile } from '../src/render/combat-labels.js';
 import { createActorSampler } from '../src/render/actor-motion.js';
 
 const boss={id:'core',kind:'boss_chaos_maker',isBoss:true,x:223,y:75,radius:31,hp:9000,maxHp:10000};
@@ -163,4 +163,40 @@ test('A nearly burned out pool yields to a fresh neighbouring flame', () => {
   assert.equal(view.hazards[1].x,107);
   assert.equal(view.hazards[1].radius,47);
   assert.equal(view.hazards[1].vfxCount,2);
+});
+
+
+test('Far enemies share one protected strip even with many overlapping enrage badges',()=>{
+  const marks=[];
+  reserveHorizon(marks,NaN,81,102,19);
+  reserveHorizon(marks,194,288,310,23);
+  assert.equal(marks.length,0);
+  for(let i=0;i<40;i++) reserveHorizon(marks,146+i*1.8,82+i%4,101+i,22);
+  assert.equal(marks.length,1);
+  assert.ok(marks[0].reserved && marks[0].horizon);
+  reserveStreakTile(marks,{systems:{frontier:{}},combo:{count:56}});
+  const text=labelWidth('ENRAGE!',11.5);
+  for(let i=0;i<32;i++) placeNumber(marks,175+i*.3,105,text,11.5,true);
+  const shown=marks.filter(p=>!p.reserved);
+  assert.equal(shown.length,2);
+  assert.ok(shown.every(p=>Math.abs(p.sx-marks[0].sx)>=p.w+marks[0].w));
+  assert.equal(labelWidth('超载',12),24);
+});
+
+test('Both HUDs use the same low left notice, above the shield and off the gun',()=>{
+  const texts=[];
+  const noop=()=>{};
+  const ctx={save:noop,restore:noop,beginPath:noop,moveTo:noop,lineTo:noop,
+    closePath:noop,fill:noop,stroke:noop,fillRect:noop,fillText:(...args)=>texts.push(args)};
+  const banner={at:100,duration:1650,priority:2,titleEn:'Fire rate +45%',titleZh:'射速 +45%',
+    subEn:'Skill haste +25%',subZh:'技能冷却加速 +25%'};
+  for(const lang of ['zh','en']) for(const reduced of [false,true]) {
+    drawBattleNotice(ctx,banner,350,reduced,lang);
+    assert.equal(texts.at(-2)[0],lang==='zh'?banner.titleZh:banner.titleEn);
+    assert.equal(texts.at(-1)[0],lang==='zh'?banner.subZh:banner.subEn);
+  }
+  assert.ok(texts.every(([,x,y,w])=>x-w*.5>0 && x+w*.5<142 && y>550 && y<600));
+  drawBattleNotice(ctx,banner,1751,false,'en');
+  drawBattleNotice(ctx,banner,50,false,'zh');
+  assert.equal(texts.length,8);
 });

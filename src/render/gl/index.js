@@ -88,7 +88,7 @@ import { applyBattleLens } from './lens.js';
 import { createActorSampler, labelHeight } from '../actor-motion.js';
 import {
   admitFeedback, bossExclusion, clusterReactions, coversBoss, drawApproachWarning, drawIncomingLanes,
-  drawArrivalPlate, drawLeaderGauge, drawStreakTile, reserveStreakTile, firstDragStage, overlaySize, placeNumber, reactionText, reserveThreat,
+  drawArrivalPlate, drawBattleNotice, labelWidth, reserveHorizon, drawLeaderGauge, drawStreakTile, reserveStreakTile, firstDragStage, overlaySize, placeNumber, reactionText, reserveThreat,
 } from '../combat-labels.js';
 import { createEnvironmentCache } from './environment.js';
 import { createLightCollector, collectDynamicLights, selectDeckLights, createVfx3D } from './vfx3d.js';
@@ -772,63 +772,6 @@ function drawKillStreakHud(ctx, state, comboPop, reduced, lang) {
   ctx.restore();
 }
 
-function drawBannerHud(ctx, banner, now, reduced, lang) {
-  if (!banner) return;
-  const age = now - banner.at;
-  if (age < 0 || age > banner.duration) return;
-
-  const t = age / banner.duration;
-  const inA = clamp(0.35 + (t / 0.12) * 0.65, 0, 1);
-  const outA = clamp((1 - t) / 0.22, 0, 1);
-  const alpha = inA * outA;
-  if (alpha <= 0.02) return;
-
-  const isZh = lang === 'zh';
-  const title = isZh ? (banner.titleZh || banner.titleEn) : (banner.titleEn || banner.titleZh);
-  const sub = isZh ? (banner.subZh || banner.subEn || '') : (banner.subEn || banner.subZh || '');
-  const col = banner.color || '#ffd858';
-  const secCol = banner.accent || '#38f6ff';
-
-  const slideX = reduced ? 0 : (1 - inA) * (banner.isWaveClear ? 18 : 28);
-  // The gate and its approach lane occupy logical y=68..144. Keep notices
-  // on the skyline, clear of the first visible enemy silhouettes.
-  const cy = banner.isWaveClear ? 42 : banner.compact ? 43 : 45;
-  const bh = sub ? 32 : 22;
-  const bw = banner.isWaveClear ? 168 : banner.compact ? 182 : 228;
-  const bx = (ARENA.width - bw) * 0.5 + slideX;
-  const by = cy - bh * 0.5;
-
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  chamferRect(ctx, bx, by, bw, bh, 5);
-  ctx.fillStyle = 'rgba(5, 12, 24, 0.86)';
-  ctx.fill();
-  ctx.strokeStyle = rgba(col, 0.92);
-  ctx.lineWidth = 1.25;
-  ctx.stroke();
-
-  ctx.fillStyle = rgba(col, 0.72);
-  ctx.fillRect(bx - 16, cy - 0.8, 12, 1.6);
-  ctx.fillRect(bx + bw + 4, cy - 0.8, 12, 1.6);
-  ctx.fillStyle = rgba(secCol, 0.78);
-  ctx.fillRect(bx + 10, by + 1, bw - 20, 1.3);
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ffffff';
-  ctx.font = banner.compact
-    ? '900 10.5px system-ui, -apple-system, sans-serif'
-    : '900 11.5px system-ui, -apple-system, sans-serif';
-  ctx.fillText(title, bx + bw * 0.5, sub ? by + 11.5 : cy + 0.5, bw - 12);
-
-  if (sub) {
-    ctx.fillStyle = col;
-    ctx.font = '800 8px system-ui, -apple-system, sans-serif';
-    ctx.fillText(sub, bx + bw * 0.5, by + 23.5);
-  }
-  ctx.restore();
-}
-
 function drawBossCornerBrackets(ctx, bossThreatAt, now, reduced) {
   if (reduced || bossThreatAt == null) return;
   const dur = 1600;
@@ -909,9 +852,9 @@ function drawDamagePopups(ctx, popups, now, reduced, lang, combo, placed) {
       : `${formatCompactNumber(p.amount, lang)}${p.crit || p.pointBlank ? '!' : ''}`;
 
     const text = reactionText(p.cluster,baseText,lang);
+    if (sy<165 && !p.wall) scale=Math.min(scale,(p.isTag?11.5:12.5)/basePx);
     const height = basePx * scale;
-    let width = 0;
-    for (const c of text) width += (c.charCodeAt(0) > 255 ? 1 : c === '.' ? .36 : .7) * height;
+    const width=labelWidth(text,height);
     const slot = placeNumber(placed, sx, sy, width, height, combo);
     if (!slot) continue;
     ctx.save();
@@ -1712,10 +1655,10 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
           duration: 1650,
           color: palette.gold || '#ffd858',
           accent: palette.cyan || '#38f6ff',
-          titleEn: 'OVERDRIVE ENGAGED',
-          titleZh: '超载狂热启动',
-          subEn: '+45% FIRE RATE · +25% SKILL HASTE',
-          subZh: '射速 +45% · 技能冷却加速 +25%',
+          titleEn: 'Fire rate +45%',
+          titleZh: '射速 +45%',
+          subEn: 'Skill haste +25%',
+          subZh: '技能冷却加速 +25%',
         });
       } else if (type === 'evolution') {
         kickCamera(0, -4.4);
@@ -1923,6 +1866,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
       if (drawArrivalPlate(ctx,state,enemy,proj.sx,proj.sy,barY,barW,reduced,placed)) continue;
       if (!isBoss && !enemy.frontierPriority && coversBoss(protectedBoss,barX,barY,barW)) continue;
+      if (!isBoss && !enemy.frontierPriority) reserveHorizon(placed,proj.sx,barY,proj.sy,barW);
       if (showBar && !priority) nonPriorityBars += 1;
       if (isBoss || enemy.frontierPriority) {
         reserveThreat(placed,proj.sx,barY-6,proj.sy+3,barW,isBoss);
@@ -1991,8 +1935,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     drawBossCornerBrackets(ctx, bossThreatAt, now, reduced);
     const arriving = drawApproachWarning(ctx,state,bossIntro,now,reduced,lang,camTf);
     drawKillStreakHud(ctx, state, comboPop, reduced, lang);
-    if (!arriving && state.phase !== 'draft' && (!hasLiveBoss(state) || activeBanner?.priority>3)) {
-      drawBannerHud(ctx, activeBanner, now, reduced, lang);
+    if (!arriving && state.phase !== 'draft' && (!hasLiveBoss(state) || activeBanner?.priority>=2)) {
+      drawBattleNotice(ctx, activeBanner, now, reduced, lang);
     }
     drawBottomWallHpBar(ctx, state, visualTime, fenceFlash, aegisFlash, wallGhostRatio, reduced, lang, palette);
 

@@ -66,6 +66,7 @@ STATUS = r"""() => {
   return {t:r.time,tick:r.tick,wave:r.wave.current,seed:r.seed,screen:api.getUI().screen,phase:r.phase,
     speed:r.speed,paused:r.paused,route:r.metaStats.doctrine?.id,fence:r.fence.hp,
     unitCount:r.enemies.length,kills:r.kills,charge:r.overdrive?.charge,uses:r.overdrive?.uses,
+    active:r.overdrive?.activeTimer,
     cards:r.draft?.options,roulette:Boolean(r.eliteRoulette),preview,
     boss:b && {id:b.kind,y:b.y,x:b.x,phase:b.stridePhase,dx:b.strideDistance,hp:b.hp,max:b.maxHp,
       half:b.frontierFinal,alarm:b.frontierPriority,stacks:b.frontierStacks,rule:b.frontierRule},
@@ -111,6 +112,17 @@ def play(browser,args):
     def click(testid,optional=False):
         target=tid(testid)
         try:
+            if optional and args.direct:
+                point=target.evaluate("""el=>{
+                  const box=el.getBoundingClientRect();
+                  const x=box.left+box.width*.5,y=box.top+box.height*.5;
+                  return !el.disabled && el.contains(document.elementFromPoint(x,y)) ? [x,y] : null;
+                }""",timeout=700)
+                if point:
+                    (page.touchscreen.tap if mobile else page.mouse.click)(*point)
+                else:
+                    log("control-covered",target=testid)
+                return
             (target.tap if mobile else target.click)(timeout=850 if optional else 14000)
         except UiTimeout:
             # A draft, roulette or settlement can replace a combat control.
@@ -175,6 +187,11 @@ def play(browser,args):
                 log('wave',wave=wave,t=s['t'],alive=s['unitCount'],wall=s['fence'])
             b=s.get('boss')
             preview=s.get('preview')
+            if args.capture_notices:
+                if not preview and not b and s.get('active',0)>3.8:
+                    snap('30-overdrive',s)
+                if s['wave']==2 and not b:
+                    snap('20-cleared',s)
             if preview:
                 snap("70-arrival",s)
             elif b:
@@ -247,7 +264,7 @@ if __name__=='__main__':
     parser.add_argument('--route',choices=['guard','arc','breach'])
     parser.add_argument('--dist',type=Path,default=ROOT/'dist')
     parser.add_argument('--out',type=Path,default=ROOT/'artifacts'/'actor-battle')
-    for opt in ['desktop','trial','static','chain','archive-boss']:
+    for opt in ['desktop','trial','static','chain','archive-boss','direct','capture-notices']:
         parser.add_argument('--'+opt,action='store_true')
     args=parser.parse_args()
     with sync_playwright() as p:

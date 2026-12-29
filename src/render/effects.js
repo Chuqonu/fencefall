@@ -18,7 +18,7 @@
 import { ARENA, clamp, formatCompactNumber, slotGeometry } from '../shared.js';
 import { getFeedback } from '../feedback-table.js';
 import { admitImpact, visibilityGain } from './impact-layer.js';
-import { admitFeedback, clusterReactions, placeNumber, reactionText } from './combat-labels.js';
+import { admitFeedback, clusterReactions, labelWidth, placeNumber, reactionText } from './combat-labels.js';
 import { readCssPalette } from '../motion.js';
 import {
   CAMERA_3D,
@@ -7703,8 +7703,8 @@ export function createEffects() {
     } else {
       basePx = 11.6;
     }
-    const maxPx = floater.visualCluster ? 13 : isPopup ? 19 : (isCritNum ? 18 : 15);
-    const minPx = floater.visualCluster ? 11 : isCritNum ? 14 : (isPopup ? 11 : 10);
+    const maxPx = sy<165 ? 12 : floater.visualCluster ? 13 : isPopup ? 19 : (isCritNum ? 18 : 15);
+    const minPx = Math.min(maxPx,floater.visualCluster ? 11 : isCritNum ? 14 : (isPopup ? 11 : 10));
     const fontSize = clamp(Math.round(basePx * pop * depthMul), minPx, maxPx);
 
     const weight = (isCritNum || isPopup || floater.isPercentHp) ? 800 : 700;
@@ -7813,6 +7813,11 @@ export function createEffects() {
   function drawFloater(ctx, floater, reduced, lang, richText, fontState, placed) {
     const rich = richText != null ? richText : (isRich(ctx) && typeof ctx.fillText === 'function' && typeof ctx.strokeText === 'function');
     if (floater.richOnly && !rich) return;
+    // The integrated HUD already owns these cues. Keep particles and
+    // audio, but do not draw a second message over the aiming lane.
+    if (placed && (floater.popupTag==='overdrive_start' || floater.popupTag==='overdrive_ready'
+      || floater.popupTag==='level_up' || floater.popupTag==='evolution'
+      || floater.popupTag==='fire_tornado')) return;
     const alpha = fade(floater);
     const text = floaterDisplayText(floater, lang);
     if (!text || alpha < 0.02) return;
@@ -7828,8 +7833,8 @@ export function createEffects() {
       let sy = clamp(p.sy, 22, ARENA.height - 18);
 
       if (placed) {
-        const px = floater.crit || floater.isPopup ? 17 : 12;
-        const slot = placeNumber(placed,sx,sy,text.length*px*.72,px,true);
+        const px = sy<150 ? 12 : floater.crit || floater.isPopup ? 17 : 12;
+        const slot = placeNumber(placed,sx,sy,labelWidth(text,px),px,true);
         if (!slot) return;
         sx = slot.sx;
         sy = slot.sy;

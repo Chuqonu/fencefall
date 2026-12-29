@@ -30,7 +30,7 @@ import { visibilityGain } from './impact-layer.js';
 import { createActorSampler, footWorldY, labelHeight } from './actor-motion.js';
 import {
   admitFeedback, bossExclusion, coversBoss, drawApproachWarning, drawIncomingLanes,
-  drawArrivalPlate, drawLeaderGauge, drawStreakTile, reserveStreakTile, firstDragStage, placeNumber, reserveThreat,
+  drawArrivalPlate, drawBattleNotice, labelWidth, reserveHorizon, drawLeaderGauge, drawStreakTile, reserveStreakTile, firstDragStage, placeNumber, reserveThreat,
 } from './combat-labels.js';
 import * as worldRender from './world.js';
 import { paintDawnGround, paintDawnCable } from './dawn-field.js';
@@ -2657,75 +2657,6 @@ function drawBossThreatFrame(ctx, bossThreatAt, now, reduced) {
   ctx.restore();
 }
 
-function drawAwakeningBanner(ctx, banner, now, reduced, lang) {
-  if (!banner || !isRichCtx(ctx) || typeof ctx.fillText !== 'function') return;
-  const age = now - banner.at;
-  if (age < 0 || age > banner.duration) return;
-
-  const t = age / banner.duration;
-  const inAlpha = clamp(0.35 + (t / 0.12) * 0.65, 0, 1);
-  const outAlpha = clamp((1 - t) / 0.22, 0, 1);
-  const alpha = inAlpha * outAlpha;
-  if (alpha <= 0.02) return;
-
-  const isZh = lang === 'zh';
-  const title = isZh ? (banner.titleZh || banner.titleEn) : (banner.titleEn || banner.titleZh);
-  const sub = isZh ? (banner.subZh || banner.subEn || '') : (banner.subEn || banner.subZh || '');
-  const col = banner.color || '#ffd858';
-  const secCol = banner.accent || '#38f6ff';
-
-  const slideX = reduced ? 0 : (1 - inAlpha) * (banner.isWaveClear ? 18 : 28);
-  const W = CAMERA_3D.width;
-  const cy = banner.isWaveClear ? 42 : banner.compact ? 43 : 45;
-  const bh = sub ? 32 : (banner.isWaveClear ? 21 : 22);
-  const bw = banner.isWaveClear ? 168 : banner.compact ? 176 : 224;
-  const bx = (W - bw) * 0.5 + slideX;
-  const by = cy - bh * 0.5;
-
-  ctx.save();
-  ctx.globalAlpha = alpha;
-
-  // Sleek non-blocking holographic dark-glass ribbon across horizon mist
-  chamferRect(ctx, bx, by, bw, bh, banner.isWaveClear ? 4.5 : 5.5);
-  ctx.fillStyle = banner.isWaveClear ? 'rgba(5, 14, 26, 0.86)' : 'rgba(6, 10, 22, 0.84)';
-  ctx.fill();
-  ctx.strokeStyle = rgba(col, 0.90);
-  ctx.lineWidth = 1.25;
-  ctx.stroke();
-
-  // Horizontal scanning neon wing-lines flanking the banner
-  ctx.fillStyle = rgba(col, 0.72);
-  ctx.fillRect(bx - 16, cy - 0.8, 12, 1.6);
-  ctx.fillRect(bx + bw + 4, cy - 0.8, 12, 1.6);
-
-  // Subtle top neon highlight edge
-  ctx.fillStyle = rgba(secCol, 0.76);
-  ctx.fillRect(bx + 10, by + 1, bw - 20, 1.3);
-
-  // Crisp left/right accent pips on wave-clear celebration micro-banner
-  if (banner.isWaveClear) {
-    ctx.fillStyle = col;
-    ctx.fillRect(bx + 6, cy - 3.2, 2.2, 6.4);
-    ctx.fillRect(bx + bw - 8.2, cy - 3.2, 2.2, 6.4);
-  }
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = banner.isWaveClear ? '#e8feff' : '#ffffff';
-  ctx.font = banner.compact
-    ? '900 9.5px system-ui, -apple-system, sans-serif'
-    : '900 11px system-ui, -apple-system, sans-serif';
-  ctx.fillText(title, bx + bw * 0.5, sub ? by + 11.5 : cy + 0.5);
-
-  if (sub) {
-    ctx.fillStyle = col;
-    ctx.font = '800 8px system-ui, -apple-system, sans-serif';
-    ctx.fillText(sub, bx + bw * 0.5, by + 23.5);
-  }
-
-  ctx.restore();
-}
-
 // =========================================================================
 // V9 CHOREOGRAPHY OVERLAYS: BOSS INTRO, LOW-WALL VIGNETTE, SURGE & RETICLE
 // =========================================================================
@@ -3033,7 +2964,7 @@ function drawSingleRangePopup(ctx, popup, reduced, lang, richText, placed) {
 
   if (placed) {
     const px = isPointBlank ? 19 : 11;
-    const pos = placeNumber(placed, sx, sy, text.length * px * .68, px, true);
+    const pos = placeNumber(placed, sx, sy, labelWidth(text,px), px, true);
     if (!pos) return;
     sx = pos.sx;
     sy = pos.sy;
@@ -3661,10 +3592,10 @@ export function createRenderer(canvas) {
           duration: 1650,
           color: cssPalette.gold || '#ffd858',
           accent: cssPalette.cyan || '#38f6ff',
-          titleEn: 'OVERDRIVE ENGAGED',
-          titleZh: '超载狂热启动',
-          subEn: '+45% FIRE RATE · +25% SKILL HASTE',
-          subZh: '射速 +45% · 技能冷却加速 +25%',
+          titleEn: 'Fire rate +45%',
+          titleZh: '射速 +45%',
+          subEn: 'Skill haste +25%',
+          subZh: '技能冷却加速 +25%',
         });
       } else if (type === 'victory' || type === 'defeat' || (type === 'run_end' && (event.outcome === 'victory' || event.outcome === 'defeat'))) {
         const outcome = type === 'run_end' ? event.outcome : type;
@@ -4524,6 +4455,7 @@ export function createRenderer(canvas) {
         const isPriority = cue.isBoss || cue.isElite || hasWard || enemy.frontierPriority;
         const wantsHpBar = !undamaged || isPriority;
         const showHpBar = wantsHpBar && (isPriority || fodderHpBudget > 0);
+        if (!cue.isBoss && !enemy.frontierPriority) reserveHorizon(placed,anchor.x,cue.barY,anchor.y,cue.barW);
         if (cue.isBoss || enemy.frontierPriority) {
           reserveThreat(placed,anchor.x,cue.barY-6,anchor.y+3,cue.barW,cue.isBoss);
         }
@@ -4615,8 +4547,8 @@ export function createRenderer(canvas) {
     drawBossThreatFrame(ctx, bossThreatAt, now, reduced);
     const arriving = rich && drawApproachWarning(ctx,state,bossIntro,now,reduced,lang,camTf);
     drawKillStreakHud(ctx, state, comboPop, visualTime, reduced, lang);
-    if (!arriving && state.phase !== 'draft' && (!hasLiveBoss(state) || activeBanner?.priority>3)) {
-      drawAwakeningBanner(ctx, activeBanner, now, reduced, lang);
+    if (!arriving && state.phase !== 'draft' && (!hasLiveBoss(state) || activeBanner?.priority>=2)) {
+      drawBattleNotice(ctx, activeBanner, now, reduced, lang);
     }
     if (!hasEverDragged && !(manualAim && manualAim.active === true)) {
       drawFirstDragTutorialCue(ctx, state, visualTime, reduced, lang, cssPalette);
