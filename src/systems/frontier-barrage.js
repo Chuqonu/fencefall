@@ -10,7 +10,7 @@ const ARMOR_DRILLS = {
   35: ['元素', 'Elemental'],
   40: ['物理', 'Physical'],
   45: ['非冰火', 'Except ice/fire'],
-  50: ['非电能', 'No elec/energy'],
+  50: ['冰火风或物理', 'No elec/energy'],
 };
 const WARNING_SECONDS = 4.5;
 const EXPOSURE_SECONDS = 3;

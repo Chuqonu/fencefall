@@ -247,3 +247,42 @@ test('frontier state rejects forged, malformed and cross-sector values, includin
     {tideAt:-1}, {notice:'prototype'}, {blockMask:20}, {startedAt:null}, {cooled:0.5}, {stopped:1e12},
   ]) assert.equal(validateFrontierState({...f, ...patch}, 231), false, JSON.stringify(patch));
 });
+
+test('surviving leaders stop shielding, retaliating and earning marks when their five-wave sector ends', () => {
+  const s = atWave(251, 3);
+  const old = s.enemies.find(e => e.frontierRule === 'convoy');
+  old.y = 110;
+  tick(s);
+  assert.ok(old.frontierDue > 0 && old.frontierStacks === 8);
+  for (const wave of [6, 11]) {
+    s.time = getStagePhases(251)[wave - 1].from;
+    s.director.nextWave = wave - 1;
+    s.director.queue.length = 0;
+    updateWaves(s, STEP);
+    const f = s.systems.frontier;
+    assert.equal(f.rule, wave === 6 ? 'tide' : 'convoy');
+    assert.equal(old.frontierStacks, 0);
+    assert.equal(old.frontierPriority, false);
+    assert.equal(old.frontierDue, 0);
+    for (let i = 0; i < 5; ++i) {
+      shot(s, old);
+      tick(s, .2);
+    }
+    assert.equal(f.breaks, 0);
+    assert.equal(f.blockMask, 0);
+  }
+});
+
+test('a broken leader no longer gets a focus callout after death', () => {
+  const s = atWave(201, 3);
+  const e = s.enemies[0];
+  const f = s.systems.frontier;
+  for (let i = 0; i < 4; ++i) {
+    shot(s, e);
+    tick(s, .2);
+  }
+  assert.equal(f.notice, 'break');
+  assert.equal(getFrontierCue(s)?.tone, 'success');
+  e.dead = true;
+  assert.equal(getFrontierCue(s), null);
+});

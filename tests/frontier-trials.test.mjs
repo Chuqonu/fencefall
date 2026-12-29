@@ -190,3 +190,21 @@ test('import boundary rejects crossed directives, forged actor fields and implau
     assert.equal(validateRun(out).ok, false, String(mutate));
   }
 });
+
+test('trial cues identify the remaining gunner and distinguish same-target twin shots', () => {
+  const twins = trialAt(240, 3);
+  spawnEnemy(twins, 'antenna', { x: 60, y: 140 });
+  tick(twins);
+  assert.match(getFrontierCue(twins, 'en').hint, /both/);
+  twins.overdrive.charge = 100;
+  assert.match(getFrontierCue(twins, 'en').hint, /Overdrive/);
+  charge(twins);
+  assert.match(getFrontierCue(twins, 'en').hint, /last/);
+  const lone = trialAt(240, 3);
+  lone.enemies = lone.enemies.filter(e => e.isElite);
+  tick(lone);
+  assert.match(getFrontierCue(lone, 'zh').hint, /同一目标/);
+  const storm = trialAt(220, 5);
+  assert.match(getFrontierCue(storm, 'zh').hint, /引潮者/);
+  assert.match(getFrontierObjective(storm).goal.en, /pilots/);
+});

@@ -19,6 +19,10 @@ const pilotTide = (state, f) => state.trial && f.rule === 'tide';
 const active = (state) => !state.endless && state.stageNumber > 200 && state.systems?.frontier;
 const living = (e) => e && !e.dead && e.hp > 0;
 const isLeader = (e) => e.isBoss || e.isElite;
+// Eclipse can revisit a rule after five waves. Surviving leaders from an
+// earlier sector cannot earn a second response or continue its old attack.
+const holdsRule = (f, e) => e.frontierRule === f.rule && (f.id !== 'eclipse'
+  || Math.ceil(e.waveNum / 5) === Math.ceil(f.wave / 5));
 
 function notice(state, f, id, duration = 1.3) {
   f.notice = id;
@@ -40,7 +44,12 @@ function enterRule(state, f, rule) {
   f.platedX = null;
   f.nextSalvoAt = 0;
   for (const e of state.enemies) {
-    if (e.frontierPriority) e.frontierPriority = false;
+    if (!e.frontier) continue;
+    e.frontierPriority = false;
+    e.frontierStacks = 0;
+    e.frontierDue = 0;
+    e.frontierExposedUntil = 0;
+    e.frontierAffinity = null;
   }
 }
 
@@ -172,8 +181,8 @@ function prismDamage(state, f, enemy, amount, type, isDot) {
 export function frontierDamage(state, enemy, damage, damageType, skillId, isDot, reactionType) {
   const f = active(state);
   if (!f) {
-    return !state.endless && enemy.isBoss && enemy.counterStart
-      ? armorDrillDamage(state, enemy, damage, damageType, skillId, isDot) : damage;
+    return Math.max(1, !state.endless && enemy.isBoss && enemy.counterStart
+      ? armorDrillDamage(state, enemy, damage, damageType, skillId, isDot) : damage);
   }
   let amount = damage;
   if (f.rule === 'molten' && !isDot && (damageType === 'ice' || damageType === 'electric')
@@ -186,6 +195,7 @@ export function frontierDamage(state, enemy, damage, damageType, skillId, isDot,
     amount *= 0.68;
   }
 
+  if (!holdsRule(f, enemy)) return Math.max(1, amount);
   if (enemy.frontierRule === 'convoy') {
     amount = plateDamage(state, f, enemy, amount, damageType, skillId, isDot, reactionType);
   } else if (enemy.frontierRule === 'relay') {
@@ -374,7 +384,7 @@ export function updateFrontier(state, dt, applyWallDamage, addProjectile) {
         e.frontierExposedUntil = 0;
       }
     }
-    if (e.frontierRule !== f.rule) continue;
+    if (!holdsRule(f, e)) continue;
     if (state.trial && f.rule === 'convoy' && overdrive && e.frontierStacks > 0) {
       e.frontierStacks = Math.max(0, e.frontierStacks - 8);
       if (!e.frontierStacks) shatter(state, f, e, 3);
@@ -393,7 +403,7 @@ export function updateFrontier(state, dt, applyWallDamage, addProjectile) {
 const NOTICES = {
   break: ['护甲破裂', 'Armor broken', '趁现在集火', 'Concentrate fire'],
   cancel: ['已中断', 'Interrupted', '抢攻反击', 'Counterattack now'],
-  vent: ['排热成功', 'Vented', '炉温 −50', 'Heat −50'],
+  vent: ['排热成功', 'Vented', '炉温下降', 'Heat reduced'],
   blast: ['炉心喷发', 'Heat blast', '冰电直击可降温', 'Ice or electric hits cool'],
   shell: ['炮弹来袭', 'Salvo fired', '下次超载可打断', 'Overdrive cancels salvos'],
 };
@@ -441,14 +451,23 @@ export function getFrontierCue(state, lang = 'en') {
   if (!f || !Object.hasOwn(FRONTIER_RULES, f.rule)) return null;
   const zh = lang === 'zh';
   const rule = FRONTIER_RULES[f.rule];
+  const od = state.overdrive;
+  const ready = od && od.charge >= od.maxCharge && !(od.activeTimer > 0);
   const cue = (label, hint, ratio, tone = 'info') => ({ label, hint, ratio: clamp(ratio, 0, 1), tone });
   const remaining = until => Math.max(0, until - state.time).toFixed(1) + 's';
   const heat = (zh ? '炉温 ' : 'Heat ') + Math.floor(f.heat) + '%';
   if (hasTide(state, f) && f.tideAt > 0) {
     const pilot = pilotTide(state, f);
-    const hint = pilot ? (zh ? '击杀引潮者或超载' : 'Kill pilot or Overdrive')
-      : f.rule === 'molten' ? heat + (zh ? ' · 超载' : ' · Overdrive')
-      : zh ? '超载可截流' : 'Overdrive to cancel';
+    let hint;
+    if (f.rule === 'molten') {
+      hint = heat + (ready ? (zh ? ' · 超载截流' : ' · Overdrive') : (zh ? ' · 冰电降温' : ' · Ice or electric'));
+    } else if (pilot && f.pilotId) {
+      hint = ready ? (zh ? '点杀引潮者或超载' : 'Kill pilot or Overdrive')
+        : (zh ? '集火标记的引潮者' : 'Focus the pilot');
+    } else {
+      hint = ready ? (zh ? '现在超载可截流' : 'Overdrive to cancel')
+        : (zh ? '减速拦敌，超载截流' : 'Slow or Overdrive');
+    }
     return cue((zh ? '涨潮 ' : 'High tide ') + remaining(f.tideAt), hint,
       (f.tideAt - state.time) / (pilot ? PILOT_WARNING : TIDE_WARNING), 'danger');
   }
@@ -459,15 +478,25 @@ export function getFrontierCue(state, lang = 'en') {
   if (f.rule === 'siege' && (f.salvo || f.flank)) {
     const s = f.salvo || f.flank;
     const twin = f.salvo && f.flank;
-    const hint = twin ? (zh ? '超载断一门，集火另一门' : 'Stop one, aim at the other')
-      : zh ? '击杀标记目标或超载' : 'Kill spotter or Overdrive';
+    let hint;
+    if (twin && f.salvo.id === f.flank.id) {
+      hint = zh ? '同一目标，集火双炮手' : 'Focus the twin gunner';
+    } else if (twin) {
+      hint = ready ? (zh ? '超载断一门，瞄准另一门' : 'Overdrive, aim at second')
+        : (zh ? '集火两名标记敌人' : 'Focus both spotters');
+    } else if (ready) {
+      hint = zh ? '击杀标记或超载断炮' : 'Kill spotter or Overdrive';
+    } else {
+      hint = f.flank ? (zh ? '手动瞄准剩余炮手' : 'Aim at last spotter')
+        : (zh ? '手动瞄准标记目标' : 'Aim at the spotter');
+    }
     const title = twin ? (zh ? '双炮 ' : 'Twin ') : zh ? '炮击 ' : 'Salvo ';
     return cue(title + remaining(s.until), hint, (s.until - state.time) / (s.until - s.at), 'danger');
   }
   if (f.rule === 'convoy' || f.rule === 'relay') {
     let urgent = null;
     for (const e of state.enemies) {
-      if (living(e) && e.frontierRule === f.rule && e.frontierDue > state.time
+      if (living(e) && holdsRule(f, e) && e.frontierDue > state.time
           && (!urgent || urgent.frontierDue > e.frontierDue)) urgent = e;
     }
     if (urgent) {
@@ -482,18 +511,22 @@ export function getFrontierCue(state, lang = 'en') {
   if (state.trial && f.rule === 'relay' && f.heat >= 70) {
     return cue(heat, zh ? '碎镜或超载降温' : 'Shatter or Overdrive', f.heat / 100, 'danger');
   }
-  if (f.noticeUntil > state.time && Object.hasOwn(NOTICES, f.notice)) {
+  if (f.rule === 'molten' && f.heat >= 70) {
+    return cue(heat, zh ? '冰电直击或超载降温' : 'Ice, electric or Overdrive', f.heat / 100, 'danger');
+  }
+  if (f.noticeUntil > state.time && Object.hasOwn(NOTICES, f.notice)
+      && (f.notice !== 'break' || state.enemies.some(e => living(e) && e.frontierExposedUntil > state.time))) {
     const texts = NOTICES[f.notice];
     return cue(texts[zh ? 0 : 1], texts[zh ? 2 : 3], 1, ['blast', 'shell'].includes(f.notice) ? 'danger' : 'success');
   }
   if (f.rule === 'molten') {
-    return cue(heat, zh ? '冰电直击或超载降温' : 'Ice, electric or Overdrive', f.heat / 100, f.heat >= 70 ? 'danger' : 'info');
+    return cue(heat, zh ? '冰电直击或超载降温' : 'Ice, electric or Overdrive', f.heat / 100);
   }
   if (state.trial && f.rule === 'relay') {
     return cue(heat, zh ? '碎镜或超载降温' : 'Shatter or Overdrive', f.heat / 100);
   }
   if (f.rule === 'convoy' || f.rule === 'relay') {
-    const leader = state.enemies.find(e => living(e) && e.frontierRule === f.rule && e.frontierStacks > 0);
+    const leader = state.enemies.find(e => living(e) && holdsRule(f, e) && e.frontierStacks > 0);
     if (leader) {
       const max = f.rule === 'relay' ? 4 : leader.isBoss ? 12 : 8;
       return cue(rule.name[zh ? 'zh' : 'en'] + ' ×' + leader.frontierStacks, rule.hint[zh ? 'zh' : 'en'], leader.frontierStacks / max);
@@ -514,7 +547,9 @@ const OBJECTIVES = {
   },
   tide: {
     zh: '分潮者', en: 'Breakwater', thresholds: [2, 3, 4],
-    description: n => ({ zh: '涨潮预警时超载截流 ' + n + ' 次并通关', en: 'Cancel ' + n + ' tides with Overdrive and win' }),
+    description: (n, trial) => trial
+      ? { zh: '击杀引潮者或超载截流 ' + n + ' 次并通关', en: 'Stop ' + n + ' tides by killing pilots or using Overdrive and win' }
+      : { zh: '涨潮预警时超载截流 ' + n + ' 次并通关', en: 'Cancel ' + n + ' tides with Overdrive and win' },
     progress: f => f.interrupts,
   },
   relay: {
@@ -534,7 +569,10 @@ const OBJECTIVES = {
   },
   eclipse: {
     zh: '破晓先锋', en: 'Daybreak', thresholds: [2, 3, 3],
-    description: n => ({ zh: '每五波一段，完成 ' + n + ' 段应对并通关', en: 'Counter ' + n + ' five-wave sectors and win' }),
+    description: n => ({
+      zh: '每五波破板、截潮、碎镜、断炮或排热半管，完成 ' + n + ' 段并通关',
+      en: 'Break armor or prisms, stop tides or salvos, or vent 50 heat in ' + n + ' sectors and win',
+    }),
     progress: f => [1, 2, 4, 8].filter(bit => f.blockMask & bit).length,
   },
 };
@@ -553,7 +591,7 @@ export function getFrontierObjective(runOrStage) {
   const f = run?.systems?.frontier;
   const count = f?.id === id ? clamp(Math.floor(obj.progress(f)) || 0, 0, target) : 0;
   return {
-    id, name: { zh: obj.zh, en: obj.en }, goal: obj.description(target), count, target,
+    id, name: { zh: obj.zh, en: obj.en }, goal: obj.description(target, run?.trial), count, target,
     achieved: run?.phase === 'victory' && count >= target,
   };
 }
