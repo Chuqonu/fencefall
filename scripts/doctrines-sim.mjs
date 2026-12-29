@@ -8,6 +8,8 @@ import {
   createProfile, startRun, step, chooseDraft, claimEliteRoulette,
   takeEvents, triggerOverdrive, exportRun, abandonRun, setTargeting,
 } from '../src/engine.js';
+import { blueprintPath, blocksBlueprint } from '../src/systems/blueprints.js';
+import { getFocusOffer, focusDraft } from '../src/systems/drafts.js';
 import { settleRun } from '../src/systems/progression.js';
 import { validateRun } from '../src/storage.js';
 import { configureDoctrine, getDoctrineDraftHint, getDoctrineProgress } from '../src/systems/doctrines.js';
@@ -55,7 +57,9 @@ function boostNow(state, objective) {
 }
 
 export function fight(p, stage, seed, policy = 'balanced', options = {}) {
-  const state = startRun({ stage, seed, profile: p, difficulty: 'normal', runId: `fight-${seed}-${stage}-${policy}` });
+  const state = startRun({ stage, seed, profile: p, trial: options.trial === true, difficulty: 'normal', runId: `fight-${seed}-${stage}-${policy}` });
+  if (options.trial && !state.trial) throw Error('Trial locked at stage ' + stage);
+  let focused = 0, warningSeen = null;
   const cards = [];
   const openings = [];
   let roulettes = 0, peak = 0, checks = 0, firstKill, minHp = state.fence.hp;
@@ -83,16 +87,36 @@ export function fight(p, stage, seed, policy = 'balanced', options = {}) {
     }
     if (state.phase === 'draft') {
       verify('draft');
+      const path = options.focus ? blueprintPath(state) : null;
+      if (path && state.rerollsLeft > 0) {
+        const offer = getFocusOffer(state, path);
+        if (offer) {
+          if (!focusDraft(state, offer).ok) throw Error('Cannot focus ' + offer.id);
+          ++focused;
+          verify('focused draft');
+        }
+      }
       const opts = state.draft.options;
       const goal = objective && !getDoctrineProgress(state).met ? objective : null;
-      const priorities = opts.map((card) => guidedScore(state, card, policy, goal));
+      const priorities = opts.map((card) => {
+        const priority = guidedScore(state, card, policy, goal);
+        if (!path || path.complete || path.blocked) return priority;
+        if (path.candidates.has(card.id)) return priority + 1000;
+        return blocksBlueprint(state, card, path) ? priority - 1000 : priority;
+      });
       const best = priorities.indexOf(Math.max(...priorities));
       cards.push(opts[best].id);
       if (!openings.length || state.time !== openings.at(-1)) openings.push(state.time);
       if (!chooseDraft(state, best).ok) throw Error('Bad pick');
       continue;
     }
-    if (state.overdrive?.charge >= state.overdrive?.maxCharge && options.overdrive !== false && boostNow(state, objective)) triggerOverdrive(state);
+    const holdForTide = options.tides && state.systems.frontier?.rule === 'tide';
+    if (holdForTide && state.systems.frontier.tideAt > state.time) warningSeen ??= state.time;
+    else warningSeen = null;
+    if (state.overdrive?.charge >= state.overdrive?.maxCharge && options.overdrive !== false) {
+      const fire = holdForTide ? warningSeen !== null && state.time - warningSeen >= 0.5 : boostNow(state, objective);
+      if (fire) triggerOverdrive(state);
+    }
     step(state);
     if (state.kills && firstKill == null) firstKill = state.time;
     if (state.enemies.length > peak) peak = state.enemies.length;
@@ -118,6 +142,8 @@ export function fight(p, stage, seed, policy = 'balanced', options = {}) {
     top: skillDamage[0]?.[0], skills: state.learnedSkills, coins: s.coins, exp: s.exp,
     goal: progress?.key || null, frontier: s.frontier?.isNew || false,
     guided: Boolean(options.guided), mastered: s.masteredCards || [], stalled, cards,
+    ...(options.focus ? { focused, rerolls: state.draftRerollsUsed } : {}),
+    ...(options.trial ? { trial: s.trial } : {}),
   };
 }
 

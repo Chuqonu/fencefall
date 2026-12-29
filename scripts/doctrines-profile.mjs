@@ -24,7 +24,7 @@ export function fresh(seed = 11) {
   return p;
 }
 
-export function invest(p, { buyCrates = true, skills = RESEARCH, keepGear = false } = {}) {
+export function invest(p, { buyCrates = true, skills = RESEARCH, keepGear = false, trainWall = true } = {}) {
   const stage = p.campaign.highestCleared;
   for (const mission of getMissionStates(p)) {
     if (mission.claimable) claimMission(p, mission.id);
@@ -62,7 +62,7 @@ export function invest(p, { buyCrates = true, skills = RESEARCH, keepGear = fals
     for (const id of studied) {
       if (p.skills[id] < skillGoal && upgradeSkill(p, id).ok) changed = true;
     }
-    if (p.bastion.level < wallGoal && upgradeBastion(p).ok) changed = true;
+    if (trainWall && p.bastion.level < wallGoal && upgradeBastion(p).ok) changed = true;
     const order = priority.slice().sort((a, b) => p.gear.slotLevels[a] - p.gear.slotLevels[b]);
     for (const slot of order) {
       if (reinforceGearSlot(p, slot).ok) changed = true;
