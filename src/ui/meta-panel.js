@@ -104,6 +104,8 @@ import {
 } from '../i18n.js';
 import * as icons from './icons.js';
 import { h, btn, openPanel } from './controls.js';
+import { bookButton } from './build-book.js';
+import { PLAN_UNLOCK_STAGE, activePlan } from '../systems/blueprints.js';
 import { trialButton, trialReport, recordsButton } from './frontier-records.js';
 import { getFrontierTrial } from '../data/frontier.js';
 import { tacticsButton, planDebrief } from './tactics.js';
@@ -1500,7 +1502,8 @@ function renderMenu(ctx, root) {
   const atkRatio = metaStats.baseAtk / Math.max(1, spec.recAtk);
   // Maxed gear and gem procs can inflate power far beyond a stage's
   // recommendation. A weak base gun still struggles to earn the first pick.
-  const ratio = Math.min(powerRatio, atkRatio * 1.12);
+  const researchShare = Math.max(0, Math.min(1, (stageNum - 55) / 70));
+  const ratio = Math.min(powerRatio, atkRatio * (1.12 + 0.5 * researchShare));
   const readiness = ratio >= 1.02
     ? {cls: 'is-ready', label: tr(api, lang, 'readinessReady')}
     : ratio >= 0.72
@@ -1578,7 +1581,7 @@ function renderMenu(ctx, root) {
       !spec.frontier
         ? h(doc, 'p', {text: stageNum === 1
           ? (zh ? '自动开火，拖动瞄准。击杀升级后选一张强化卡。' : 'Auto-fire is on. Drag to aim. Pick a card when you level up.')
-          : loc(spec.focus, lang)})
+          : loc(spec.advice?.hint || spec.focus, lang)})
         : null,
     ]),
     h(doc, 'div', {className: 'ff-leader-wrap', 'data-testid': 'stage-leader-line'}, [
@@ -1724,6 +1727,7 @@ function renderMenu(ctx, root) {
     h(doc, 'div', {className: 'ff-prep-row'}, [
       bastionJumpBtn,
       clearedCount > 0 || profile.doctrines?.debriefed ? tacticsButton(ctx, spec, ctx.rerender) : null,
+      clearedCount >= PLAN_UNLOCK_STAGE ? bookButton(ctx) : null,
     ]),
     h(doc, 'div', {className: 'ff-deploy-cluster'}, [
       objTag,
@@ -3666,6 +3670,7 @@ function renderSkills(ctx, root) {
     ]),
   ]));
 
+  stack.append(bookButton(ctx, 'skills'));
   let readyCount = 0;
   for (const sid of sortedSkillIds) {
     const reqC = sid === 'gun' ? 1 : (ACTIVE_SKILL_UNLOCK_LEVELS[sid] || 1);
@@ -4389,6 +4394,10 @@ function renderResults(ctx, root) {
   hero.append(summaryGrid);
   if (!endless && run && (profile.campaign?.highestCleared || profile.doctrines?.debriefed)) {
     hero.append(planDebrief(ctx, isWin && nextNum ? nextNum : stageNum, ctx.rerender));
+  }
+  if (!endless && run && (s?.masteredCards?.length || activePlan(run.profileSnapshot) ||
+      (isWin && stageNum === PLAN_UNLOCK_STAGE && s?.isFirstClear))) {
+    hero.append(bookButton(ctx, 'result'));
   }
   if (s?.frontier) {
     const f = getFrontierObjective(run);

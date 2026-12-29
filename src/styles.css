@@ -7259,3 +7259,88 @@ html.is-ios-standalone .hud.battle-top {
 }
 .ff-record-actions .btn.is-pending { color: #ffcf77; border-color: #b68753; }
 .ff-record-actions span { color: #c5d5df; text-align: center; font-size: .78rem; }
+
+/* Field builds. The lobby only mounts the entry, never 37 card trees. */
+.btn.ff-book-open {
+  min-height: 48px; padding: 7px 10px; gap: 8px;
+  justify-content: flex-start; text-align: left; white-space: normal;
+  border: 1px solid #648c9a; background: linear-gradient(125deg, #162e38, #0e1a23);
+  color: #9fe8f6; text-transform: none; letter-spacing: 0;
+}
+.ff-book-open > span { min-width: 0; display: grid; gap: 2px; flex: 1; }
+.ff-book-open strong { font-size: .86rem; }
+.ff-book-open small { font: 600 .78rem/1.35 var(--font-body); color: #e3eef4; }
+.ff-book-open b { margin-left: auto; font-size: 1.1rem; }
+.btn.ff-book-result { width: 100%; }
+.ff-prep-row:has(.ff-book-open) { gap: 6px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
+.ff-prep-row:has(.ff-book-open) .btn { padding: 5px; gap: 4px; justify-content: center; min-width: 0; }
+.ff-prep-row:has(.ff-book-open) .btn > :last-child:not(:only-child) { display: none; }
+.ff-prep-row:has(.ff-book-open) .ff-operator-tag div,
+.ff-prep-row:has(.ff-book-open) .ff-tactics-button > span:first-of-type { min-width: 0; flex: 1; }
+.ff-prep-row:has(.ff-book-open) .ff-book-open small {
+  font-size: .73rem; display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+@media (max-width: 380px) {
+  .ff-prep-row:has(.ff-book-open) .btn > svg { width: 19px; height: 19px; }
+  .ff-prep-row:has(.ff-book-open) .btn { padding: 5px 3px; }
+  .ff-prep-row:has(.ff-book-open) .btn strong,
+  .ff-prep-row:has(.ff-book-open) .ff-op-line:not(.is-sub) { font-size: .76rem; }
+}
+@media (max-width: 341px) {
+  .ff-prep-row:has(.ff-book-open) .btn > svg { display: none; }
+  .ff-prep-row:has(.ff-book-open) .btn { text-align: center; }
+}
+.ff-book-preview {
+  padding: 10px; border-left: 2px solid var(--route);
+  background: linear-gradient(106deg, color-mix(in srgb, var(--route) 10%, #11202a), #131b23);
+  margin-bottom: 10px;
+}
+.ff-book-header { display: flex; gap: 10px; align-items: center; }
+.ff-book-header > div { display: grid; line-height: 1.3; }
+.ff-book-header strong { font-size: 1.05rem; color: #fff4e4; }
+.ff-book-header small { font-size: .78rem; color: #c3d4df; }
+.ff-book-description { margin: 7px 0; color: #e4edf3; font-size: .85rem; line-height: 1.5; }
+.ff-book-route > span { font-size: .75rem; font-weight: 700; color: #ffcc70; }
+.ff-path-steps { display: flex; flex-wrap: wrap; gap: 2px 7px; list-style: none; margin: 4px 0 0; padding: 0; }
+.ff-path-steps li { display: flex; align-items: center; gap: 3px; font-size: .8rem; }
+.ff-path-steps li + li::before { content: '›'; color: #ffca75; padding-right: 3px; }
+.ff-book-lock { color: #ffc97f; font-size: .82rem; }
+.ff-book-tabs { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 3px; }
+.ff-book-tabs .btn, .ff-book-paging .btn, .ff-book-grid .btn {
+  border: 1px solid #455762; padding: 5px; background: #131d25; letter-spacing: 0;
+  min-height: 42px; font: 700 .8rem/1.2 var(--font-body); text-transform: none; white-space: normal;
+}
+.ff-book-tabs .btn[aria-pressed=true], .ff-book-grid .btn[aria-pressed=true] {
+  background: #133746; border-color: #7fe5ef; color: #d1fcff;
+}
+.ff-book-grid {
+  display: grid; gap: 5px; margin: 8px 0; grid-template-columns: repeat(2, minmax(0,1fr));
+}
+.ff-book-grid .ff-book-card { gap: 6px; min-height: 48px; text-align: left; }
+.ff-book-card span { flex: 1; overflow-wrap: anywhere; }
+.ff-book-card b { color: #ffc670; }
+.ff-book-paging { display: flex; gap: 14px; align-items: center; justify-content: center; color: #c5d7e0; }
+.ff-book-paging .btn { min-width: 80px; }
+.ff-book-note { margin-top: 10px; font-size: .79rem; line-height: 1.5; color: #c3d4df; }
+.ff-draft-drawer:has(.ff-draft-guide) { max-height: min(66dvh, 460px); }
+.ff-draft-guide {
+  display: flex; gap: 6px; align-items: center; justify-content: center;
+  color: #ffe3a7; font: 600 .77rem/1.35 var(--font-body); text-align: center;
+}
+.ff-draft-guide > svg { flex-shrink: 0; }
+.ff-draft-guide strong { color: #95ebff; }
+.ff-choice-synergy.is-plan { color: #ccfcff; background: #034859; border-color: #5ecddb; }
+.ff-choice.is-tracked { outline: 2px solid #79edfb; outline-offset: 1px; }
+.ff-draft-footer { flex-direction: row; justify-content: center; gap: 7px; }
+.ff-draft-footer .ff-reroll-btn { min-height: 44px; }
+.ff-draft-footer:has(.ff-focus-btn) .ff-reroll-btn { min-width: 90px; padding: 5px; }
+.ff-draft-footer .ff-focus-btn {
+  display: grid; gap: 2px; min-height: 46px; flex: 1; padding: 5px;
+  color: #cdf9ff; background: #133442; border: 1px solid #74d5e3;
+  font: 700 .8rem/1.2 var(--font-body); text-transform: none; letter-spacing: 0; white-space: normal;
+}
+.ff-focus-btn small { font-size: .7rem; font-weight: 600; color: #f6d192; }
+
+/* Rerolls and queued picks keep their touch targets in place. */
+.ff-draft-drawer[data-next], .ff-draft-drawer[data-next] .ff-choice,
+.ff-draft-drawer[data-next] .ff-draft-item { animation: none; }

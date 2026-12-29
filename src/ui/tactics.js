@@ -7,7 +7,7 @@ import { catalogIcon, navIcon } from './icons.js';
 import { h, btn, openPanel } from './controls.js';
 
 function preferred(spec) {
-  if (spec?.frontier) return spec.frontier.doctrine;
+  if (spec?.advice || spec?.frontier) return (spec.advice || spec.frontier).doctrine;
   if (spec?.enemies?.some(k => k === 'armored' || k === 'shield')) return 'breach';
   if (spec?.enemies?.some(k => k === 'hyena' || k === 'burrower')) return 'guard';
   return 'arc';

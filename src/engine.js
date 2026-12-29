@@ -543,6 +543,9 @@ export function enterEndless(state) {
   // or a pre-v14 director. Continue the build at wave 21 exactly once.
   state.endless = true;
   state.trial = false;
+  // The debrief retains the mark. No crossfire timers or tide pilots should
+  // outlive their sector, including when wave 21 is reloaded.
+  if (state.systems) delete state.systems.frontier;
   state.phase = 'playing';
   state.paused = false;
   state.userPaused = false;

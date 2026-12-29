@@ -106,6 +106,21 @@ def play(b, args):
             click("btn-tactics-apply")
             assert page.evaluate(API+".getProfile().doctrines.active") == args.route
             snap("05-ready")
+        if args.plan:
+            click('btn-builds')
+            target = tid('plan-'+args.plan)
+            if not target.count():
+                for tab in ('evolution', 'combo'):
+                    click('book-tab-'+tab)
+                    while not target.count() and tid('btn-book-next').count() and tid('btn-book-next').is_enabled():
+                        click('btn-book-next')
+                    if target.count():
+                        break
+            click('plan-'+args.plan)
+            snap('05a-plan')
+            click('btn-plan-apply')
+            assert page.evaluate(API+".getProfile().blueprints.targets["+json.dumps(args.route or "standard")+"]") == args.plan
+            snap('05b-tracked')
         if args.trial:
             click('btn-frontier-records')
             snap("06-records")
@@ -142,7 +157,7 @@ def play(b, args):
                   return {kills:r.kills,phase:r.phase,time:r.time,hp:r.fence.hp,skills:r.learnedSkills,upgrades:r.upgrades,
                     score:r.skillDamage,stats:r.stats,doctrine:r.settlement.doctrine,coins:r.settlement.coins,
                     trial:r.settlement.trial,frontier:r.settlement.frontier,marks:p.campaign.frontierMedals,
-                    seals:p.campaign.frontierTrials,
+                    seals:p.campaign.frontierTrials,mastered:r.settlement.masteredCards,
                     next:p.campaign.selectedStage,highest:p.campaign.highestCleared,ledger:p.settledRuns.length,
                     renderer:getRenderStats()}; }""")
                 log("results",summary=summary,picks=card_count,crates=grant_count)
@@ -157,6 +172,17 @@ def play(b, args):
                 continue
             if s["cards"]:
                 idx = choose(s["cards"],args.route)
+                if args.plan:
+                    if tid("focus-draft").count():
+                        before = page.evaluate(API+".getState().rerollsLeft")
+                        snap(f"11-before-{before}")
+                        click("focus-draft")
+                        page.wait_for_function("(n)=>window.__FENCEFALL_API__.getState().rerollsLeft === n-1",arg=before)
+                        page.locator(".ff-choice.is-tracked").first.wait_for()
+                        s = state(page)
+                        snap(f"12-focus-{before}")
+                    if page.locator(".ff-choice.is-tracked").count():
+                        idx = int(page.locator(".ff-choice.is-tracked").first.get_attribute("data-index"))
                 if card_count in (0,3,13):
                     snap("10-draft-%02d"%card_count)
                 card_count+=1
@@ -221,6 +247,7 @@ if __name__ == "__main__":
     parser.add_argument("--renderer", default="webgl2", choices=["webgl2","canvas2d"])
     parser.add_argument("--fixture")
     parser.add_argument("--seed", type=int)
+    parser.add_argument("--plan")
     parser.add_argument("--width", type=int)
     parser.add_argument("--height", type=int)
     for flag in ("desktop","static","real-time","menu-only","endless","trial"):

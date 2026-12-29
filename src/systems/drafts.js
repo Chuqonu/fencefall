@@ -64,6 +64,33 @@ function fail(reason) {
 // merging crossed levels cleanly into a single multi-pick drawer (capped at 3 banked picks).
 const MIN_LATE_DRAFT_INTERVAL = 17.0;
 const MAX_BATCHED_PICKS = 3;
+const MIN_DECISION_GAP = 3;
+
+/** Hold newly earned cards in the XP meter. Never cover an entry warning,
+ * the first attack, or the last seconds of an interruptible barrage.
+ * A genuine wall emergency takes priority over all spacing. */
+function protectBattleMoment(state) {
+  if (state.fence?.hp <= state.fence?.maxHp * .3 && state.fence?.flashTimer > 0) return false;
+  const now = state.time;
+  const waves = state.systems?.waves;
+  const until = waves?.approach?.spawnAt;
+  if (Number.isFinite(until) && until >= now && until - now <= 2.1) return true;
+  if (Number.isFinite(waves?.bossAt) && now >= waves.bossAt && now - waves.bossAt < 1.65) return true;
+  const next = state.systems?.frontier;
+  if (next && !state.endless) {
+    const urgent = deadline => Number.isFinite(deadline) && deadline > now && deadline - now <= 1.8;
+    if (urgent(next.tideAt) || urgent(next.salvo?.until) || urgent(next.flank?.until)) return true;
+  }
+  const last = state.systems?.lastDecisionAt;
+  return Number.isFinite(last) && now >= last && now - last < MIN_DECISION_GAP - 1e-6;
+}
+
+function finishDecision(state) {
+  if (!(state.time > 0)) return;
+  state.systems ??= {};
+  state.systems.lastDecisionAt = state.time;
+}
+
 
 export function draftXpCost(level = 1) {
   const lv = Math.max(1, Math.floor(Number(level) || 1));
@@ -399,6 +426,7 @@ export function chooseDraft(state, index) {
   }
 
   if (!keptOpen) {
+    finishDecision(state);
     state.draft = null;
     state.phase = 'playing';
   }
@@ -538,6 +566,7 @@ export function claimEliteRoulette(state) {
   };
 
   const restoreUserPause = roulette.wasUserPaused === true || state.userPaused === true;
+  finishDecision(state);
   state.eliteRoulette = null;
   state.paused = restoreUserPause;
   if (state.phase === 'roulette') state.phase = 'playing';
@@ -587,6 +616,7 @@ export function updateDrafts(state) {
 
   // 1. Pending Elite Supply Crate Roulette takes priority!
   if (Array.isArray(state.pendingRoulettes) && state.pendingRoulettes.length > 0) {
+    if (protectBattleMoment(state)) return fail('pacing_deferred');
     const nextEntry = state.pendingRoulettes.shift();
     return rollEliteRoulette(state, nextEntry);
   }
@@ -600,6 +630,8 @@ export function updateDrafts(state) {
   if (!freeOpening && pending <= 0 && !hasXpReady) {
     return fail('not_ready');
   }
+
+  if (!freeOpening && protectBattleMoment(state)) return fail('pacing_deferred');
 
   // 3. Level 4+ Pacing Gate: keep Levels 1-3 fast & snappy, then hold Level 4+ popups for
   // MIN_LATE_DRAFT_INTERVAL seconds of uninterrupted combat while XP banks toward merged picks

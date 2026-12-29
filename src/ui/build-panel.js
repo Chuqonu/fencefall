@@ -18,6 +18,10 @@ import {DRAFT_CARDS, SKILLS, getCard} from '../data/skills.js';
 import {getStageSpec} from '../data/expeditions.js';
 import {ENEMIES} from '../data/enemies.js';
 import {formatNum, localize, t as translate} from '../i18n.js';
+import {getFocusOffer} from '../systems/drafts.js';
+import {getDoctrineDraftHint} from '../systems/doctrines.js';
+import {blueprintPath, blocksBlueprint} from '../systems/blueprints.js';
+import {cardLabel, lockLabel} from './build-book.js';
 import { getGunStats } from '../systems/hero.js';
 import {catalogIcon, navIcon} from './icons.js';
 import {flyIconToTarget, readCssPalette, triggerHaptic} from '../motion.js';
@@ -707,6 +711,10 @@ function renderDraft(state, lang, tr) {
   const runLv = Math.max(1, Number(state.level) || ((Number(state.draftLevel) || 0) + 1));
   const queued = Math.max(0, Math.floor(Number(state.draft?.queuedPicks ?? state.pendingDrafts ?? 0) || 0));
   const stageCtx = getStageEnemyContext(state);
+  const zh = lang === 'zh';
+  const path = blueprintPath(state);
+  const hint = getDoctrineDraftHint(state);
+  const focus = getFocusOffer(state, path);
   const options = Array.isArray(state.draft?.options) ? state.draft.options : [];
 
   // Pre-compute card option analyses so matching learned skill chips pulse with `.is-synergy-lit`
@@ -720,7 +728,10 @@ function renderDraft(state, lang, tr) {
     if (synergy?.partnerSkills) {
       for (const sid of synergy.partnerSkills) synergySkillIds.add(sid);
     }
-    return {info, tInfo, synergy, counter, warn};
+    const tracks = path?.candidates.has(info.id);
+    const conflict = blocksBlueprint(state, info.card, path);
+    const advice = hint ? getDoctrineDraftHint(state, info.card)?.tag?.[lang] : null;
+    return {info, tInfo, synergy, counter, warn, tracks, conflict, advice};
   });
 
   const drawer = el('section', {
@@ -789,6 +800,19 @@ function renderDraft(state, lang, tr) {
     }
   }
   drawer.append(slotBar);
+  if (path && !path.complete) {
+    const goal = cardLabel(path.target,lang);
+    const next = path.blocked
+      ? lockLabel(path.blocked, lang)
+      : (zh ? '还需 ' + path.steps.length + ' 张' : path.steps.length + ' to go');
+    drawer.append(el('p', {class: 'ff-draft-guide', 'data-testid': 'draft-guide'}, [
+      navIcon(doc,'synergy',15), el('strong',{text:goal}), el('span',{text:next}),
+    ]));
+  } else if (hint) {
+    drawer.append(el('p', {class: 'ff-draft-guide', 'data-testid': 'draft-guide'}, [
+      navIcon(doc,'bolt',14), el('span',{text:hint.advice[lang]}),
+    ]));
+  }
 
   // 3-Column Tactical Skill Cards
   const list = el('ol', {
@@ -797,7 +821,7 @@ function renderDraft(state, lang, tr) {
     'data-count': String(options.length),
   });
 
-  analyzed.forEach(({info, tInfo, synergy, counter, warn}, index) => {
+  analyzed.forEach(({info, tInfo, synergy, counter, warn, tracks, conflict, advice}, index) => {
     const rawName = loc(info.card.name, lang) || info.id;
     const cardName = info.kind === 'learn' ? stripLearnPrefix(rawName) : rawName;
     const cardDesc = loc(info.card.description, lang) || '';
@@ -813,7 +837,7 @@ function renderDraft(state, lang, tr) {
 
     // Unified color semantics: Card border = Tier/Rarity ONLY (`is-tier-*`, `is-evo`, `is-combo`)
     const cardBtn = btn({
-      class: `ff-choice ${tInfo.tierCls}${tInfo.isTier3 ? ' is-tier3-glow' : ''}`,
+      class: `ff-choice ${tInfo.tierCls}${tInfo.isTier3 ? ' is-tier3-glow' : ''}${tracks ? ' is-tracked' : ''}`,
       style: `--choice-accent:${info.skill.color || palette.gold};--card-delay:${index * 55}ms`,
       'data-action': 'chooseDraft',
       'data-index': String(index),
@@ -846,6 +870,18 @@ function renderDraft(state, lang, tr) {
 
     // Compact SVG Tactical Hints (zero emoji, max 2-3 crisp pills)
     const subTags = [];
+    if (tracks || conflict || advice) {
+      const label = conflict ? (zh ? '会中断目标' : 'Blocks plan')
+        : tracks ? (zh ? '构筑所需' : 'On plan') : advice;
+      subTags.push(el('span', {
+        class: conflict ? 'ff-choice-warn' : 'ff-choice-synergy is-plan',
+        'data-hint': conflict ? 'conflict' : tracks ? 'target' : 'doctrine',
+      }, [
+        navIcon(doc, conflict ? 'warn' : 'bolt', 11),
+        el('span', {text: label}),
+      ]));
+      cardBtn.setAttribute('aria-label', label + '. ' + cardBtn.getAttribute('aria-label'));
+    }
     if (info.kind === 'combo' && Array.isArray(info.card.requiresSkills) && info.card.requiresSkills.length > 1) {
       const pairText = info.card.requiresSkills.map((s) => loc(SKILLS[s]?.shortName, lang) || s).join('+');
       subTags.push(el('span', {class: 'ff-choice-combo-pill'}, [
@@ -853,7 +889,7 @@ function renderDraft(state, lang, tr) {
         el('span', {text: pairText}),
       ]));
     }
-    if (warn) {
+    if (warn && !conflict) {
       subTags.push(el('span', {
         class: 'ff-choice-warn',
         'data-hint': 'warn',
@@ -936,7 +972,17 @@ function renderDraft(state, lang, tr) {
     el('span', {text: `${tr('reroll')} (${rerollsLeft})`}),
   ]);
 
-  drawer.append(list, el('div', {class: 'ff-draft-footer'}, [rerollBtn]));
+  const focusLabel = focus ? cardLabel(focus.card,lang) : '';
+  const focusBtn = focus && rerollsLeft > 0 ? btn({
+    class: 'ff-focus-btn', 'data-action': 'focusDraft',
+    'data-testid': 'focus-draft', 'data-card': focus.id, 'data-replaced': focus.replaced,
+    'aria-label': zh ? '消耗 1 次刷新，将第 3 张替换为' + focusLabel
+      : 'Use one reroll to replace card 3 with ' + focusLabel,
+  }, [
+    el('strong', {text: (zh ? '换第 3 张 · ' : 'Swap #3 · ') + focusLabel}),
+    el('small',{text:zh ? '消耗 1 次刷新' : 'Costs 1 reroll'}),
+  ]) : null;
+  drawer.append(list, el('div', {class: 'ff-draft-footer'}, [rerollBtn, focusBtn]));
   return drawer;
 }
 
@@ -1382,7 +1428,11 @@ function bind(container) {
         launchDraftPickFlight(container, control, api);
         api.act('chooseDraft', {index});
       }
+    } else if (action === 'focusDraft') {
+      if (api.getState && api.getState()?.draft !== container.__ffShownDraft) return;
+      api.act('focusDraft', {id: control.getAttribute('data-card'), replaced: control.getAttribute('data-replaced')});
     } else if (action === 'rerollDraft') {
+      if (api.getState && api.getState()?.draft !== container.__ffShownDraft) return;
       api.act('rerollDraft');
     } else if (action === 'claimEliteRoulette') {
       api.act('claimEliteRoulette');
@@ -1461,8 +1511,11 @@ export function renderBuildPanel(container, state, api) {
     if (existingDraft?.getAttribute?.('data-testid') === 'build-draft' && container.__ffDraftSig === sig) {
       return;
     }
+    const continuing = existingDraft?.getAttribute?.('data-testid') === 'build-draft';
     container.__ffDraftSig = sig;
-    container.replaceChildren(renderDraft(state, lang, tr));
+    const next = renderDraft(state, lang, tr);
+    if (continuing) next.setAttribute('data-next', 'true');
+    container.replaceChildren(next);
     return;
   }
 
