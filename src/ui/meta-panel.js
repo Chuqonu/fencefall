@@ -90,6 +90,7 @@ import {
   getActiveGemPage,
   getChapterStars,
   getGearItemScore,
+  getSavedGearRoutes,
   getMissionStates,
   getPatrolPendingRewards,
   isGemEquippedAnyPage,
@@ -108,6 +109,7 @@ import { backupCard, localWarning } from './backups.js';
 import { openLoadout, undoGearNotice } from './loadouts.js';
 import { battleReview } from './debrief.js';
 import { reviewSingle, reviewSpares } from './salvage.js';
+import { presetButton } from './presets.js';
 import { trainingButton, targetWashButton } from './training.js';
 import { bookButton } from './build-book.js';
 import { PLAN_UNLOCK_STAGE, activePlan } from '../systems/blueprints.js';
@@ -2382,6 +2384,8 @@ function renderArmory(ctx, root) {
     autoEquipBtn, batchButton(ctx,'squad',undefined,'compact'), specsBtn,
   ]));
 
+  const presets = presetButton(ctx,(...args)=>setFlash(ctx,...args));
+  if (presets) stack.append(presets);
   const undo = undoGearNotice(ctx,(...args)=>setFlash(ctx,...args));
   if (undo) stack.append(undo);
 
@@ -2501,6 +2505,13 @@ function renderArmory(ctx, root) {
     ) : null,
   ]);
 
+  const savedFor = shownItem ? getSavedGearRoutes(profile,shownItem.id) : [];
+  if (savedFor.length) {
+    workbench.append(h(doc,'p',{className:'ff-preset-protected','data-testid':'saved-part-info'},[
+      navIcon(doc,'lock',14),
+      (lang==='zh'?'套装保护 · ':'Saved for ')+savedFor.map(id=>DOCTRINES[id].name[lang]).join(' · '),
+    ]));
+  }
   if (isBagItemInspect && modalItem) {
     const bagActRow = h(doc, 'div', {className: 'm-detail-actions'});
     const eqBtn = btn(ctx, {
@@ -2526,7 +2537,8 @@ function renderArmory(ctx, root) {
     const salBtn = btn(ctx, {
       testid: `btn-salvage-gear-${modalItem.id}`,
       className: 'm-mini-btn btn-danger',
-      disabled: modalItem.locked,
+      disabled: modalItem.locked || savedFor.length > 0,
+      title: savedFor.length ? tr(api,lang,'savedGear') : undefined,
       label: tr(api, lang, 'salvage'),
     });
     salBtn.setAttribute('aria-haspopup','dialog');
@@ -3358,6 +3370,7 @@ function renderArmoryGearBag(ctx, host, gearById) {
 
   // Archero 2 Compact 4-Column Square Part Tile Grid (tap any tile -> Part Detail Modal!)
   const grid = h(doc, 'div', {className: 'm-grid m-tile-grid-4', 'data-testid': 'gear-bag-grid'});
+  const savedIds=new Set(Object.values(profile.doctrines?.routes||{}).flatMap(r=>Object.values(r.gear||{})));
   for (const item of items) {
     const isEq = equippedMap[item.slot] === item.id;
     const isUpgrade = isUpgradeItem(item);
@@ -3373,7 +3386,7 @@ function renderArmoryGearBag(ctx, host, gearById) {
         : isUpgrade
           ? h(doc, 'span', {className: 'm-tile-tag is-upg', text: '▲'})
           : null,
-      item.locked
+      item.locked || savedIds.has(item.id)
         ? h(doc, 'span', {className: 'm-tile-lock', 'aria-hidden': 'true'}, [navIcon(doc, 'lock', 11)])
         : isEq && sLv > 0
           ? h(doc, 'span', {className: 'm-tile-stack is-lv', text: `+${sLv}`})

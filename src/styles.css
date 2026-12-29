@@ -7692,3 +7692,45 @@ html.is-ios-standalone .hud.battle-top {
 .btn.ff-spare[aria-pressed="true"] > strong { color: #9aeabc; }
 .ff-salvage-nav { display: flex; align-items: center; justify-content: space-between; padding: 6px 0 0; }
 .ff-salvage-nav button { min-height: 44px; min-width: 74px; font-size: 1.3rem; }
+
+/* One saved set for each tactic. */
+.ff-preset-entry.btn, .ff-recall.btn {
+  display: flex; justify-content: space-between; width: 100%; min-height: 46px; padding: 7px 10px; gap: 9px;
+  border-color: #42637a; background: #0f1d2af0; font-size: .85rem; letter-spacing: 0; color: #afdaf6;
+  text-align: left; white-space: normal;
+}
+.ff-preset-entry > strong { color: #e7f5fb; flex: 1; }
+.ff-recall.btn { margin-top: 9px; justify-content: center; }
+.ff-preset-protected { display: flex; align-items: center; gap: 5px; color: #a4e1ed; font-size: .8rem; }
+.ff-preset-info, .ff-preset-question { display: block; margin-bottom: 8px; color: #ffdc9f; font-size: .96rem; }
+.ff-preset-grid {
+  display: grid; gap: 5px; grid-template-columns: repeat(3, minmax(0,1fr)); margin: 0 0 10px;
+}
+.ff-preset-slot {
+  display: flex; gap: 6px; align-items: center; border: 1px solid #304051; background: #19232c; padding: 7px;
+  font-size: .78rem; line-height: 1.35; overflow-wrap: anywhere;
+}
+.ff-preset-slot.is-changed { border-color: var(--route); background: #192933; }
+.ff-preset-slot.is-missing { border-color: #fe9d70; }
+.ff-preset-slot > svg { flex: 0 0 auto; }
+.ff-preset-slot strong, .ff-preset-slot small { display: block; }
+.ff-preset-slot small { font-size: .72rem; color: #b5cad9; }
+.ff-preset-plan { display: grid; gap: 5px; font-size: .86rem; line-height: 1.45; padding: 10px; margin-bottom: 8px; background: #1a2733; border-left: 3px solid var(--route); }
+.ff-preset-plan > strong { color: var(--route); }
+.ff-preset-plan p { margin: 0; color: #d6e3eb; }
+.ff-preset-plan div { display: flex; align-items: center; gap: 7px; color: #a5dbed; }
+.ff-preset-detail { margin: 9px 0; font-size: .83rem; }
+.ff-preset-detail summary { padding: 12px 3px; color: #a6ddfb; cursor: pointer; }
+.ff-preset-swap { border-top: 1px solid #303b48; padding: 8px 2px; line-height: 1.45; }
+.ff-preset-swap > strong { display: block; color: #ffda8b; margin-bottom: 5px; }
+.ff-preset-remove.btn { display: flex; margin: 8px auto 0; min-height: 44px; font-size: .85rem; border-color: #633e3e; color: #ffbbac; }
+[data-testid="loadouts"] .ff-dialog-foot .btn { white-space: normal; letter-spacing: 0; line-height: 1.25; padding-inline: 6px; }
+@media (max-width: 500px) {
+  .ff-preset-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .ff-preset-slot { padding: 5px 7px; }
+}
+@media (max-height: 480px) {
+  [data-testid="loadouts"] .ff-dialog-head small, [data-testid="loadouts"] .ff-plan-tab small { display: none; }
+  [data-testid="loadouts"] .ff-plan-tab { min-height: 36px; }
+  [data-testid="loadouts"] .ff-dialog-head, [data-testid="loadouts"] .ff-dialog-foot { padding-block: 5px; }
+}

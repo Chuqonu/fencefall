@@ -282,6 +282,7 @@ export const ACTIONS = Object.freeze([
   'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
   'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash', 'resolveGemWash', 'openSupplyCrate',
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
+  'saveDoctrineLoadout', 'deleteDoctrineLoadout', 'applyDoctrineLoadout', 'restoreDoctrineLoadout',
   'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining', 'setBlueprint', 'focusDraft', 'chainMode',
   'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
   'loginCode', 'logoutAccount', 'getSyncLink', 'vipTopUpMats', 'vipUnlockStages', 'vipResetProgress',
@@ -1178,6 +1179,10 @@ export async function createController(options = {}) {
     // --- Wave-1 Meta Progression Actions ---
     if (action === 'setBlueprint') return runMeta(setBlueprint, payload);
     if (action === 'applyTraining') return runMeta(progression.applyTraining, payload);
+    if (action === 'saveDoctrineLoadout') return runMeta(progression.saveDoctrineLoadout, payload);
+    if (action === 'deleteDoctrineLoadout') return runMeta(progression.deleteDoctrineLoadout, payload);
+    if (action === 'applyDoctrineLoadout') return runMeta(progression.applyDoctrineLoadout, payload);
+    if (action === 'restoreDoctrineLoadout') return runMeta(progression.restoreDoctrineLoadout, payload);
     if (action === 'configureDoctrine') return runMeta(configureDoctrine, payload);
     if (action === 'reinforceSlot') return runMeta(progression.reinforceGearSlot, payload.slot);
     if (action === 'equipGear' || action === 'equip') return runMeta(progression.equipGearItem, payload.itemId || payload.id);
@@ -1778,7 +1783,7 @@ export async function createController(options = {}) {
     'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
   ]);
   const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash']);
-  const EQUIP_SFX_ACTIONS = new Set(['configureDoctrine', 'setBlueprint', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
+  const EQUIP_SFX_ACTIONS = new Set(['saveDoctrineLoadout','applyDoctrineLoadout','restoreDoctrineLoadout','configureDoctrine', 'setBlueprint', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
   const RARITY_RANK = ['common', 'fine', 'rare', 'epic', 'legendary', 'mythic', 'supreme'];
 
   function bestLootRarity(outcome) {

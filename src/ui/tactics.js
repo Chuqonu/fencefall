@@ -5,6 +5,7 @@ import { DOCTRINES, FRONTIER_START, getDoctrineView, getDoctrineGoal } from '../
 import { getStageSpec } from '../data/expeditions.js';
 import { catalogIcon, navIcon } from './icons.js';
 import { h, btn, openPanel } from './controls.js';
+import { openPresets } from './presets.js';
 
 function preferred(spec) {
   if (spec?.advice || spec?.frontier) return (spec.advice || spec.frontier).doctrine;
@@ -103,6 +104,24 @@ function openTactics(ctx, spec, trigger, onApply) {
       ? `本章 ${route.chapterMedals}/10 · 首获勋章掉落专属宝石，第 5、10 枚提质`
       : `${route.chapterMedals}/10 this chapter · Each new medal targets a gem. Quality rises at 5 and 10.`}));
     body.append(target);
+    let refreshRecall = () => {};
+    if (route.gear) {
+      const live = profile.doctrines.routes[route.id];
+      const recall = btn(ctx,{className:'ff-recall',testid:'btn-recall-preset','aria-haspopup':'dialog'});
+      refreshRecall = () => {
+        const pending = route.page !== live.page || route.picks.some((p,i) => p !== live.picks[i]);
+        recall.disabled = pending;
+        recall.textContent = pending
+          ? (zh?'先启用改动，再查看整套':'Apply your edits before recalling a set')
+          : (zh?'查看已存套装 · '+route.name.zh+'  ›':'Review '+route.name.en+' loadout  ›');
+      };
+      recall.addEventListener('click',()=>openPresets(ctx,recall,(action,result)=>{
+        panel.close();
+        onApply(result);
+      },route.id,true));
+      refreshRecall();
+      body.append(recall);
+    }
     const mods = h(doc, 'div', {className: 'ff-plan-mods'});
     route.nodes.forEach((node, index) => {
       const options = h(doc, 'div', {className: 'ff-plan-pair', role: 'group',
@@ -117,6 +136,7 @@ function openTactics(ctx, spec, trigger, onApply) {
         ]);
         b.addEventListener('click', () => {
           route.picks[index] = n;
+          refreshRecall();
           choices.forEach((item, j) => item.setAttribute('aria-pressed', String(j === n)));
         });
         return b;
@@ -143,7 +163,10 @@ function openTactics(ctx, spec, trigger, onApply) {
       const text = zh ? `第 ${i+1} 页 · ${count} 颗` : `Page ${i+1} · ${count} gems`;
       pagePicker.append(opt(i, text, route.page === i));
     }
-    pagePicker.addEventListener('change', () => { route.page = pagePicker.value === '' ? null : Number(pagePicker.value); });
+    pagePicker.addEventListener('change', () => {
+      route.page = pagePicker.value === '' ? null : Number(pagePicker.value);
+      refreshRecall();
+    });
     body.append(h(doc, 'section', {className: 'ff-plan-loadout'}, [
       h(doc, 'label', {}, [h(doc, 'strong', {text: zh ? '联动宝石页' : 'Gem preset'}), pagePicker]),
       h(doc, 'p', {text: (zh ? '推荐词条  ' : 'Affixes  ') + route.affixes.map(a => GEM_AFFIXES[a]?.name?.[lang]).filter(Boolean).join(' · ')}),
@@ -151,6 +174,11 @@ function openTactics(ctx, spec, trigger, onApply) {
         catalogIcon(doc, key, 21), SKILLS[key]?.name?.[lang],
       ]))),
     ]));
+    if (!route.gear) {
+      body.append(h(doc,'p',{className:'ff-fit-hint',text:zh
+        ? '在部件页保存这条路线的套装，即可在此切回整套。'
+        : 'Save this loadout in Parts to recall the set here.'}));
+    }
     body.append(h(doc, 'small', {className: 'ff-medals-total', text: zh
       ? `${route.name.zh}总勋章 ${route.medals}/${TOTAL_STAGES} · 第 ${FRONTIER_START} 关开启远征`
       : `${route.medals}/${TOTAL_STAGES} ${route.name.en} medals · Frontier starts at ${FRONTIER_START}`}));

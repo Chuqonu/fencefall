@@ -28,7 +28,7 @@ export function partStatChanges(quote) {
   return list.sort((a,b)=>Number(b.preferred)-Number(a.preferred));
 }
 
-function partInfo(ctx, item, route) {
+export function partInfo(ctx, item, route) {
   const {doc, lang}=ctx;
   if (!item) return h(doc,'span',{className:'ff-part-info is-empty',text:lang==='zh'?'空位':'Empty'});
   const fields = [];
@@ -66,7 +66,7 @@ function replacement(ctx, change, byId, route, toggle) {
   return row;
 }
 
-function comparison(ctx, quote) {
+export function comparison(ctx, quote) {
   const {doc,lang}=ctx;
   const zh=lang==='zh';
   const stats = h(doc,'div',{className:'ff-fit-stats'});
@@ -154,7 +154,7 @@ export function openLoadout(ctx, trigger, notify) {
       status.textContent=t(lang,result?.reason==='already_optimal'?'staleGear':result?.reason||'invalidProfile');
       return;
     }
-    undoByProfile.set(profile,result.undo);
+    rememberFit(profile,result.undo);
     panel.close();
     ctx.rerender();
     notify('ok','autoEquipPartsDone',{gear:result.gearChanged},{powerDelta:result.powerGain});
@@ -164,38 +164,54 @@ export function openLoadout(ctx, trigger, notify) {
   panel.show();
 }
 
-export function pendingFitIds(profile) {
+export function rememberFit(profile,undo) {
+  // Keep only the most recent optional undo. Never serialize interface state.
+  if (!undo) undoByProfile.delete(profile);
+  else undoByProfile.set(profile,undo);
+}
+
+function lastFit(profile) {
   const undo=undoByProfile.get(profile);
-  if (!undo || !undo.every(c => profile.gear.equipped[c.slot]===c.to &&
-      (c.from===null || profile.gear.bag.some(item=>item.id===c.from && item.slot===c.slot)))) return [];
-  return undo.map(c=>c.from).filter(Boolean);
+  if (!undo) return null;
+  const preset=!Array.isArray(undo);
+  const changes=preset?undo.replacements:undo;
+  const current=profile.gear.equipped;
+  if ((preset && (profile.doctrines.active!==undo.id || profile.gems.activePageIndex!==undo.page ||
+      !profile.doctrines.routes[undo.id].gear)) ||
+      !changes.every(c=>current[c.slot]===c.to &&
+        (c.from===null || profile.gear.bag.some(item=>item.id===c.from && item.slot===c.slot)))) {
+    undoByProfile.delete(profile);
+    return null;
+  }
+  return {undo,preset,changes};
+}
+
+export function pendingFitIds(profile) {
+  return lastFit(profile)?.changes.map(c=>c.from).filter(Boolean) || [];
 }
 
 export function undoGearNotice(ctx, notify) {
   const {doc,lang,profile,api}=ctx;
-  const undo=undoByProfile.get(profile);
-  if (!undo) return null;
+  const last=lastFit(profile);
+  if (!last) return null;
+  const {undo,preset}=last;
   const zh=lang==='zh';
-  const current=profile.gear.equipped;
-  if (!undo.every(change=>current[change.slot]===change.to &&
-      (change.from===null || profile.gear.bag.some(item=>item.id===change.from && item.slot===change.slot)))) {
-    undoByProfile.delete(profile);
-    return null;
-  }
   const restore=btn(ctx,{testid:'btn-fit-undo',className:'m-mini-btn'},[
     navIcon(doc,'reroll',15),zh?'撤销换装':'Undo swap',
   ]);
   restore.addEventListener('click',()=>{
     if (restore.disabled) return;
     restore.disabled=true;
-    const result=api.getProfile()===profile ? api.act('restoreAutoEquipGear',{undo}) : {ok:false};
+    const result=api.getProfile()===profile ? api.act(preset?'restoreDoctrineLoadout':'restoreAutoEquipGear',{undo}) : {ok:false};
     undoByProfile.delete(profile);
     ctx.rerender();
     if (result?.ok) notify('ok','fitRestored');
     else notify('warn','staleGear');
   });
   return h(doc,'div',{className:'ff-fit-undo'},[
-    h(doc,'span',{text:zh?'已换装 '+undo.length+' 件 · 下局生效':undo.length+' swapped · Next battle'}),
+    h(doc,'span',{text:preset
+      ? DOCTRINES[undo.id].name[lang]+(zh?'套装 · 下局生效':' loadout · Next battle')
+      :zh?'已换装 '+undo.length+' 件 · 下局生效':undo.length+' swapped · Next battle'}),
     restore,
   ]);
 }

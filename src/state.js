@@ -103,6 +103,7 @@ export function createDefaultProfile(language = 'en', options = {}) {
       claimedStageKeys: {},
       frontierMedals: [],
       frontierTrials: [],
+      frontierFeats: {},
     },
     patrol: {
       lastClaimMs: nowMs,
