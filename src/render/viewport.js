@@ -52,3 +52,40 @@ export function unstagePoint(rawSx,rawSy,tf) {
   const dy=Number.isFinite(tf.shakeY) ? tf.shakeY : 0;
   return {sx:(rawSx-px)/z+px-dx, sy:(rawSy-py)/z+py-dy};
 }
+
+// Keep the entry lane clear of the fixed boss panel even during Overdrive.
+// Ease in as the scout appears, then release the shot as its feet cross
+// into open street. The gun stays above the lower wall meter throughout.
+export function stageLens(state,zoom=1,shakeX=0,shakeY=0,pivotY=ARENA.height/2) {
+  const lead=state?.preview || state?.enemies?.find?.(e=>e?.isBoss && !e.dead);
+  let frame=0;
+  if (lead?.approaching) frame=lead.pose?.visible ?? 0;
+  else if (lead && lead.y<155) {
+    const x=Math.max(0,(lead.y-24)/131);
+    frame=1-x*x*(3-2*x);
+  }
+  const travel=8*frame;
+  return {
+    zoomScale:zoom>1.0005 ? zoom+frame*(Math.min(zoom,1.017)-zoom) : 1,
+    pivotX:ARENA.width/2,
+    pivotY:pivotY+frame*(96-pivotY),
+    shakeX:Math.abs(shakeX)>.04 ? shakeX : 0,
+    shakeY:travel+(Math.abs(shakeY)>.04 ? shakeY : 0),
+  };
+}
+
+export function stagePoint(sx,sy,tf) {
+  return {
+    sx:(sx+tf.shakeX-tf.pivotX)*tf.zoomScale+tf.pivotX,
+    sy:(sy+tf.shakeY-tf.pivotY)*tf.zoomScale+tf.pivotY,
+  };
+}
+
+export function applyStageLens(ctx,tf) {
+  if (tf.zoomScale!==1) {
+    ctx.translate(tf.pivotX,tf.pivotY);
+    ctx.scale(tf.zoomScale,tf.zoomScale);
+    ctx.translate(-tf.pivotX,-tf.pivotY);
+  }
+  if (tf.shakeX || tf.shakeY) ctx.translate(tf.shakeX,tf.shakeY);
+}

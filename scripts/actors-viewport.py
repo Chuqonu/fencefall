@@ -34,12 +34,15 @@ PROBE=r"""async ({frames})=>{
     const scale=Math.min(cv.width/360,cv.height/640);
     const w=Math.round(360*scale),h=Math.round(640*scale);
     const sx=241,sy=272;
-    const px=Math.round((cv.width-w)/2)+sx*w/360;
-    const py=Math.round((cv.height-h)/2)+sy*h/640;
+    const tf=cv.__ffCameraTransform;
+    const screenX=tf?(sx+tf.shakeX-tf.pivotX)*tf.zoomScale+tf.pivotX:sx;
+    const screenY=tf?(sy+tf.shakeY-tf.pivotY)*tf.zoomScale+tf.pivotY:sy;
+    const px=Math.round((cv.width-w)/2)+screenX*w/360;
+    const py=Math.round((cv.height-h)/2)+screenY*h/640;
     const start=count;
     const p=r.pointFromClient(rect.left+rect.width*px/cv.width,rect.top+rect.height*py/cv.height);
     if(!(Math.hypot(p.sx-sx,p.sy-sy)<.2)) throw Error('Pointer shifted '+JSON.stringify(p));
-    return {reads:count-start,...p};
+    return {reads:count-start,...p,tf};
   }
   const mobile=await resize(352,626,9,12);
   let p1=point();
@@ -57,8 +60,24 @@ PROBE=r"""async ({frames})=>{
   const p3=point();
   const desktop=await resize(420,740,70,24);
   const p4=point();
+  const pointers=[p1,p2,p3,p4];
+  if (cv.__ffCameraTransform?.pivotY) {
+    setScene('entry');
+    s.overdrive.activeTimer=3;
+    for (const sec of [1.96,2,2.2]) {
+      updateAt(sec);draw();await next();
+      const p=point();
+      if (!(p.tf.zoomScale>1 && p.tf.zoomScale<1.018 && p.tf.pivotY<=98))
+        throw Error('Missing entry lens '+JSON.stringify(p));
+      pointers.push(p);
+    }
+    r.render(s,{cameraMode:'battle',reducedMotion:true});
+    const p=point();
+    if (p.tf.zoomScale!==1 || p.tf.shakeX || p.tf.shakeY) throw Error('Motion remained active');
+    pointers.push(p);
+  }
   r.destroy?.();
-  return {stable,mobile,rotated,desktop,pointers:[p1,p2,p3,p4]};
+  return {stable,mobile,rotated,desktop,pointers};
 }"""
 
 
@@ -96,7 +115,7 @@ def run(args):
                 if not args.allow_reads:
                     assert rec['dirty'] and rec['reads']==1,rec
             if not args.allow_reads:
-                assert result['stable']==0,result
+                assert result['stable']==0 and len(result['pointers'])==8,result
                 assert all(point['reads']==1 for point in result['pointers']),result
             results[backend]={'initial':setup,'probe':result}
             ctx.close()

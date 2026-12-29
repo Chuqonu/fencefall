@@ -25,7 +25,7 @@
  * Simulation state and gameplay RNG are strictly read-only.
  */
 
-import { watchCanvasBox } from './viewport.js';
+import { applyStageLens, stageLens, unstagePoint, watchCanvasBox } from './viewport.js';
 import { visibilityGain } from './impact-layer.js';
 import { createActorSampler, footWorldY, labelHeight } from './actor-motion.js';
 import {
@@ -3881,10 +3881,11 @@ export function createRenderer(canvas) {
     }
     const deviceX = (clientX - box.left) * (canvas.width / box.width);
     const deviceY = (clientY - box.top) * (canvas.height / box.height);
-    return {
-      sx: (deviceX - view.offsetX) / view.destW * ARENA.width,
-      sy: (deviceY - view.offsetY) / view.destH * ARENA.height,
-    };
+    return unstagePoint(
+      (deviceX - view.offsetX) / view.destW * ARENA.width,
+      (deviceY - view.offsetY) / view.destH * ARENA.height,
+      canvas.__ffCameraTransform
+    );
   }
 
   function pointFromClient(clientX, clientY) {
@@ -4001,6 +4002,7 @@ export function createRenderer(canvas) {
     ctx.fillStyle = FIELD;
     ctx.fillRect(0, 0, ARENA.width, ARENA.height);
     if (!state) {
+      canvas.__ffCameraTransform=null;
       isolate(ctx, () => effects.draw(ctx, { reducedMotion: reduced, lang }));
       return;
     }
@@ -4136,25 +4138,14 @@ export function createRenderer(canvas) {
     };
 
     // Directional damped-spring camera impulse + smooth zoom (skipped cleanly under reducedMotion or !rich!)
-    const shakeX = reduced ? 0 : camX;
-    const shakeY = reduced ? 0 : camY;
-    const activeZoom = (rich && !reduced && camZoom > 1.0005 && typeof ctx.scale === 'function') ? camZoom : 1;
-    const didCamTransform = Boolean(
-      (Math.abs(shakeX) > 0.04 || Math.abs(shakeY) > 0.04 || activeZoom > 1.0005)
-      && typeof ctx.translate === 'function'
-    );
+    const camTf = !rich || reduced || ui.isMenuBackdrop
+      || typeof ctx.scale!=='function' || typeof ctx.translate!=='function'
+      ? stageLens(null) : stageLens(state,camZoom,camX,camY,camZoomPivotY);
+    canvas.__ffCameraTransform=camTf;
+    const didCamTransform=Boolean(camTf.shakeX || camTf.shakeY || camTf.zoomScale!==1);
     if (didCamTransform) {
       ctx.save();
-      if (activeZoom > 1.0005) {
-        const pivX = CAMERA_3D.vanishX;
-        const pivY = camZoomPivotY;
-        ctx.translate(pivX, pivY);
-        ctx.scale(activeZoom, activeZoom);
-        ctx.translate(-pivX, -pivY);
-      }
-      if (Math.abs(shakeX) > 0.04 || Math.abs(shakeY) > 0.04) {
-        ctx.translate(shakeX, shakeY);
-      }
+      applyStageLens(ctx,camTf);
     }
 
     const fenceFlash = cueStrength(fenceAt, now, reduced ? 100 : 200);
@@ -4619,7 +4610,7 @@ export function createRenderer(canvas) {
     drawFence(ctx, state, visualTime, fenceFlash, reduced, wallGhostRatio, cssPalette);
     drawWaveClearPulse(ctx, waveClearAt, now, reduced);
     drawBossThreatFrame(ctx, bossThreatAt, now, reduced);
-    const arriving = rich && drawApproachWarning(ctx,state,bossIntro,now,reduced,lang);
+    const arriving = rich && drawApproachWarning(ctx,state,bossIntro,now,reduced,lang,camTf);
     drawKillStreakHud(ctx, state, comboPop, visualTime, reduced, lang);
     if (!arriving && state.phase !== 'draft' && (!hasLiveBoss(state) || activeBanner?.priority>3)) {
       drawAwakeningBanner(ctx, activeBanner, now, reduced, lang);

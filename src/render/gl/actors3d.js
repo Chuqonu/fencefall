@@ -22,6 +22,7 @@ import { ENEMIES } from '../../data/enemies.js';
 import { footWorldY, sampleEnemy } from '../actor-motion.js';
 import { MAX_REFLECTIONS, createRoadReflections } from './road-reflections.js';
 import { bridgeLink } from '../dawn-signals.js';
+import { stagePoint } from '../viewport.js';
 import { createRigBatch } from './rig-batch.js';
 import { CAMERA_3D, getBiomeLighting } from '../camera3d.js';
 import {
@@ -96,7 +97,11 @@ export function computeHero3DAnchors(outAnchor, outMuzzle, state, cam, aimAngle,
   const p = cam?.params || deriveBattleCameraParams(cameraCfg);
   const heroX = finite(state?.hero?.x) ?? HERO_POS.x;
   const heroSy = p.deckHeroY + HERO_ANCHOR_Y_OFFSET; // 604 - 6 = 598
-  const hit = screenToWorld3D(heroX, heroSy, p.deckElevationY, cam, cameraCfg);
+  // The base is bolted to the deck, not the display. Undo the staged
+  // projection in screenToWorld3D using a point through that same lens.
+  const lens=cam?.stageLens;
+  const staged=lens ? stagePoint(heroX,heroSy,lens) : null;
+  const hit = screenToWorld3D(staged?.sx ?? heroX, staged?.sy ?? heroSy, p.deckElevationY, cam, cameraCfg);
 
   outAnchor[0] = hit.x;
   outAnchor[1] = p.deckElevationY;

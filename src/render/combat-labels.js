@@ -2,6 +2,7 @@
 // skill strip and top notices free of floating numbers.
 import { ARENA, clamp } from '../shared.js';
 import { projectPoint } from './camera3d.js';
+import { stagePoint } from './viewport.js';
 
 export function overlaySize(view) {
   // The adaptive 3D buffer can be as small as 0.72x when rendering on the
@@ -198,7 +199,7 @@ export function drawIncomingLanes(ctx,state,reduced) {
 // The DOM HUD already owns the boss name, resistances and health. Use
 // only the skyline for the short, skippable approach cue and point at
 // the actual lane. It ends immediately if the boss has already spawned.
-export function drawApproachWarning(ctx, state, intro, now, reduced, lang) {
+export function drawApproachWarning(ctx, state, intro, now, reduced, lang, tf) {
   if (!intro || intro.skipped || !state.preview || state.wave?.bossSpawned
     || state.phase!=='playing' || typeof ctx?.beginPath!=='function') return false;
   const t=(now-intro.at)/(intro.duration || 1500);
@@ -209,7 +210,8 @@ export function drawApproachWarning(ctx, state, intro, now, reduced, lang) {
   const width=lang==='zh' ? 96 : 131;
   const y=43;
   const e=state.preview;
-  const point=projectPoint(e.x,e.y+e.radius,0,true);
+  const source=projectPoint(e.x,e.y+e.radius,0,true);
+  const point=tf ? stagePoint(source.sx,source.sy,tf) : source;
   ctx.save();
   ctx.globalAlpha=opacity;
   ctx.fillStyle='rgba(26,9,20,.91)';

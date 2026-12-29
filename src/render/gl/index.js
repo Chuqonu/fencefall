@@ -55,8 +55,6 @@ import {
 import {
   buildBattleCamera3D,
   worldTo3DInto,
-  mat4Multiply,
-  mat4Invert,
 } from './math3d.js';
 import {
   createBiomePBRCache,
@@ -85,7 +83,8 @@ import {
   BASTION_ATMOSPHERE_NORTH_STAR,
 } from './world3d.js';
 import { createActors3D, computeHero3DAnchors } from './actors3d.js';
-import { watchCanvasBox } from '../viewport.js';
+import { applyStageLens, stageLens, unstagePoint, watchCanvasBox } from '../viewport.js';
+import { applyBattleLens } from './lens.js';
 import { createActorSampler, labelHeight } from '../actor-motion.js';
 import {
   admitFeedback, bossExclusion, clusterReactions, coversBoss, drawApproachWarning, drawIncomingLanes,
@@ -1831,7 +1830,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   }
 
   function renderHudOverlay(
-    state, ui, now, visualTime, shakeX, shakeY, cameraZoom,
+    state, ui, now, visualTime, camTf,
     reduced, lang, fenceFlash, aegisFlash, comboPop,
     wallHpRatio, manualAimLocked
   ) {
@@ -1852,14 +1851,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
     // --- World-Space Shaken & Zoomed Overlay Layer (Diegetic HP Bars + Damage Popups + Aim Tag) ---
     ctx.save();
-    if (!reduced && cameraZoom > 0.0005) {
-      ctx.translate(ARENA.width * 0.5, ARENA.height * 0.5);
-      ctx.scale(1 + cameraZoom, 1 + cameraZoom);
-      ctx.translate(-ARENA.width * 0.5, -ARENA.height * 0.5);
-    }
-    if (!reduced && (Math.abs(shakeX) > 0.04 || Math.abs(shakeY) > 0.04)) {
-      ctx.translate(shakeX, shakeY);
-    }
+    applyStageLens(ctx,camTf);
 
     const enemies = Array.isArray(state.enemies) ? state.enemies : [];
     const targeted = Object.create(null);
@@ -1986,7 +1978,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     drawXpOrbs(ctx, xpOrbs, xpArriveStr, reduced, palette);
 
     drawBossCornerBrackets(ctx, bossThreatAt, now, reduced);
-    const arriving = drawApproachWarning(ctx,state,bossIntro,now,reduced,lang);
+    const arriving = drawApproachWarning(ctx,state,bossIntro,now,reduced,lang,camTf);
     drawKillStreakHud(ctx, state, comboPop, reduced, lang);
     if (!arriving && state.phase !== 'draft' && (!hasLiveBoss(state) || activeBanner?.priority>3)) {
       drawBannerHud(ctx, activeBanner, now, reduced, lang);
@@ -2273,25 +2265,19 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     }
     const cachedView = dynQ.isSoftware && typeof gl.blitFramebuffer === 'function';
     if (cachedView && !environment) environment = createEnvironmentCache(gl);
-    const rigPose = menuCamera.update(frameDt, { reducedMotion: reduced || cachedView, time: visualTime });
+    // Entry to a live battle must restore the exact aiming projection on
+    // frame one. Menu-to-menu transitions can still use the spring rig.
+    const combat = !menu && menuCamera.getMenuCameraMode()==='battle';
+    const rigPose = menuCamera.update(frameDt, { reducedMotion: combat || reduced || cachedView, time: visualTime });
 
-    const fixedLens = reduced || cachedView;
-    const cam = buildBattleCamera3D(CAMERA_3D, aspect, fixedLens ? 0 : camX, fixedLens ? 0 : camY, fixedLens ? 0 : pitchRecoil);
-    applyCameraRigToCamera3D(cam, rigPose);
-
-    // Apply mathematically exact optical focal-length zoom for Overdrive (+5%) & Boss Intro (+6..7%)
-    const activeZoomScale = (!reduced && cameraZoom > 0.0005) ? (1 + cameraZoom) : 1;
-    if (!cachedView && activeZoomScale > 1.0005 && cam?.proj && cam?.view && cam?.viewProj) {
-      cam.proj[0] *= activeZoomScale;
-      cam.proj[5] *= activeZoomScale;
-      mat4Multiply(cam.viewProj, cam.proj, cam.view);
-      if (cam.invViewProj) mat4Invert(cam.invViewProj, cam.viewProj);
-    }
-    const camTf = {
-      zoomScale: activeZoomScale,
-      shakeX: reduced ? 0 : camX,
-      shakeY: reduced ? 0 : camY,
-    };
+    // A short vertical kick preserves the same projected ground point
+    // under the reticle. Physical pitch would move it by a depth-dependent
+    // amount, leaving HUD bars, input and the cached roadway behind.
+    const cam=buildBattleCamera3D(CAMERA_3D,aspect);
+    applyCameraRigToCamera3D(cam,rigPose);
+    const camTf=reduced || menu ? stageLens(null)
+      : stageLens(state,1+cameraZoom,camX,camY+clamp(140*pitchRecoil,-2.5,2.5));
+    const compositeLens=applyBattleLens(cam,camTf,cachedView);
     if (canvas) canvas.__ffCameraTransform = camTf;
     if (overlayCanvas) overlayCanvas.__ffCameraTransform = camTf;
     lastCam = cam;
@@ -2469,7 +2455,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       bloomTint: lighting.bloomTint || lighting.neonPrimary,
       // With a fixed projection, apply lens shift and zoom to the entire
       // scene in the final pass, matching the HUD transform exactly.
-      lens: cachedView ? {x: -camTf.shakeX / ARENA.width, y: camTf.shakeY / ARENA.height, scale: 1 / activeZoomScale} : null,
+      lens: compositeLens,
       sharpness: cachedView ? 0 : 0.28,
       chromaticAberration: reduced || cachedView ? 0 : (0.0005 + caSpike),
       vignetteStrength: bossActive ? 0.40 : 0.30,
@@ -2491,7 +2477,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
     // 5. Crisp Retina 2D Tactical HUD Overlay
     if (!menu) renderHudOverlay(
-      state, ui, now, visualTime, camX, camY, cameraZoom,
+      state, ui, now, visualTime, camTf,
       reduced, lang, fenceFlash, aegisFlash, comboPop,
       wallHpRatio, manualAimLocked
     );
@@ -2518,10 +2504,11 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     }
     const devX = (clientX - box.left) * (canvas.width / box.width);
     const devY = (clientY - box.top) * (canvas.height / box.height);
-    return {
-      sx: ((devX - view.offsetX) / view.destW) * ARENA.width,
-      sy: ((devY - view.offsetY) / view.destH) * ARENA.height,
-    };
+    return unstagePoint(
+      (devX - view.offsetX) / view.destW * ARENA.width,
+      (devY - view.offsetY) / view.destH * ARENA.height,
+      canvas.__ffCameraTransform
+    );
   }
 
   function pointFromClient(clientX, clientY) {
