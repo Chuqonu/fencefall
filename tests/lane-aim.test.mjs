@@ -2,11 +2,27 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createController} from '../src/boot.js';
 import {createRun,prepare,setManualAim} from '../src/engine.js';
+import {ARENA} from '../src/shared.js';
+import {updateCombat} from '../src/systems/combat.js';
 import {rollEliteRoulette} from '../src/systems/drafts.js';
 import {PROFILE_KEY,RUN_KEY,loadRun} from '../src/storage.js';
 import {readEndlessLane} from '../src/data/frontier-signals.js';
 import {createLaneKeys,signalHint} from '../src/ui/lane-aim.js';
 import {buildLegacyProfile} from '../scripts/simulation-fixtures.mjs';
+
+test('a pointer on the top or left edge fires along its real world vector, including zero',()=>{
+  for (const [x,y] of [[0,0],[0,203],[360,0],[70,0],[131,128]]) {
+    const s=prepare(createRun({stage:1,seed:23,runId:'boundary-pointer'}));
+    setManualAim(s,true,x,y);
+    updateCombat(s,1/60);
+    const shot=s.projectiles.find(p=>p.kind==='gun_bullet');
+    assert.ok(shot);
+    const expected=Math.atan2(y-ARENA.heroY,Math.min(ARENA.width-8,Math.max(8,x))-ARENA.heroX);
+    assert.ok(Math.abs(Math.atan2(shot.vy,shot.vx)-expected)<1e-9,'angle at '+[x,y]);
+    assert.equal(s.hero.angle,expected);
+    assert.ok(shot.critChanceAdd>=.15);
+  }
+});
 
 function threat() {
   const s=prepare(createRun({stage:1,seed:23,runId:'manual-aim-lane'}));

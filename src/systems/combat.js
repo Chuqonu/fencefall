@@ -1126,8 +1126,10 @@ function fireGunVolleyRow(state, gunStats, angle) {
 
 function resolveHeroAimAngle(state) {
   if (state.manualAim?.active) {
-    const tx = clamp(Number(state.manualAim.x) || ARENA.heroX, 8, ARENA.width - 8);
-    const ty = Math.min(ARENA.heroY - 24, Number(state.manualAim.y) || ARENA.fenceY * 0.5);
+    // The inverse camera transform can legitimately land on either zero edge.
+    const {x,y} = state.manualAim;
+    const tx = clamp(Number.isFinite(x) ? x : ARENA.heroX, 8, ARENA.width - 8);
+    const ty = Math.min(ARENA.heroY - 24, Number.isFinite(y) ? y : ARENA.fenceY * 0.5);
     return {
       hasTarget: true,
       angle: Math.atan2(ty - ARENA.heroY, tx - ARENA.heroX),
