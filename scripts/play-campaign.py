@@ -311,6 +311,12 @@ def play(b, args):
                 assert focused()==args.track
                 click("btn-pause-resume")
                 continue
+            # At 3x on a software GPU, even the screenshot may span most
+            # of the approach. Use the normal speed control before the boss.
+            if args.portraits and s["wave"]>=19 and s["speed"]>1:
+                if mobile:battle_control("btn-speed-cycle")
+                else:page.keyboard.press("1")
+                continue
             if s["wave"] not in seen:
                 seen.add(s["wave"])
                 log("wave",**s)
@@ -325,6 +331,7 @@ def play(b, args):
                 snap("81-boss")
                 if args.portraits:
                     icon=tid('hud-boss-banner').locator('.boss-portrait')
+                    assert icon.is_visible() and state(page)['screen']=='battle'
                     assert icon.get_attribute('data-boss')==identity
                     log('hud-face',identity=identity,kind=icon.get_attribute('data-icon'))
                 seen.add("boss")
@@ -334,7 +341,7 @@ def play(b, args):
                         battle_control("btn-overdrive")
                 else:
                     page.keyboard.press("e")
-            if s["speed"] < 3 and not args.real_time and s["t"] > 2:
+            if s["speed"] < 3 and not args.real_time and s["t"] > 2 and (not args.portraits or s["wave"]<19):
                 if mobile:
                     battle_control("btn-speed-cycle")
                 else:

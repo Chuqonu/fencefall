@@ -16,6 +16,8 @@
  * 6. Codex & Settings (`codex`, `settings`, `howto`): 18 Zombies + 11 Bosses + 14 Skills + Settings/Sync.
  * 7. Post-Battle Settlement (`results`): 1★–3★ Victory or Fail-safe Defeat Loot & Damage Breakdown.
  */
+import {supplyReport} from './auto-supply.js';
+import {canAutoSupply,autoSupplyOn} from '../systems/auto-supply.js';
 import {bossPortrait} from '../render/boss-portraits.js';
 import {
   CONTRACT_VERSION,
@@ -4375,6 +4377,15 @@ function renderSettingsBody(ctx, stack) {
   soundBtn.addEventListener('click', () => act(ctx, 'sound'));
   prefs.append(h(doc, 'div', {className: 'm-pref-row'}, [h(doc, 'span', {text: tr(api, lang, 'sound')}), soundBtn]));
 
+  if(canAutoSupply(profile)) {
+    const enabled=autoSupplyOn(profile);
+    const supply=btn(ctx,{testid:'settings-btn-supply',label:tr(api,lang,enabled?'on':'off'),active:enabled,
+      pressed:enabled,'aria-label':lang==='zh'?'自动领取精英补给':'Auto-collect elite drops'});
+    supply.addEventListener('click',()=>act(ctx,'autoSupply',{enabled:!enabled}));
+    prefs.append(h(doc,'div',{className:'m-pref-row'},[
+      h(doc,'span',{text:lang==='zh'?'自动领取精英补给':'Auto-collect elite drops'}),supply,
+    ]));
+  }
   const reduced = profile.settings?.reducedMotion === true;
   const motionBtn = btn(ctx, {testid: 'btn-reduced-motion', label: tr(api, lang, reduced ? 'on' : 'off'), active: reduced, pressed: reduced});
   motionBtn.addEventListener('click', () => act(ctx, 'reducedMotion', {value: !reduced}));
@@ -4833,6 +4844,7 @@ function renderResults(ctx, root) {
     ]));
   }
 
+  if(run?.systems?.supplyRecap)analysis.append(supplyReport(doc,run.systems.supplyRecap,lang));
   hero.append(overview,nextBuild,inventory,analysis,further);
   stack.append(hero);
 

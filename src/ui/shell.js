@@ -19,6 +19,8 @@
  *   - Upper-Left Vertical 5-Slot Skill Rail + Lower-Right Overdrive Button (`.is-just-ready` flash).
  *   - 10Hz HUD text throttling & zero per-frame `enemies.filter` allocations.
  */
+import {supplyToast,supplyReport,supplyLabel} from './auto-supply.js';
+import {canAutoSupply,autoSupplyOn} from '../systems/auto-supply.js';
 import {bossPortrait} from '../render/boss-portraits.js';
 import {ARENA, MAX_ACTIVE_SKILLS, WAVES_PER_STAGE} from '../shared.js';
 import {unstagePoint} from '../render/viewport.js';
@@ -375,13 +377,24 @@ export function mountShell(root, api) {
   const focusTrialBtn=controlButton(doc,'btn-trial-switch','focusTrial');
   focusTrialBtn.className='btn ff-pause-btn is-focus-trial';
   focusTrialBtn.hidden=true;
+  const supplyToggle=controlButton(doc,'btn-pause-supply','autoSupply');
+  supplyToggle.className='btn ff-pause-btn ff-auto-next';
+  supplyToggle.hidden=true;
+  const supplyHistory=el(doc,'div',{class:'ff-supply-history',hidden:true});
+  const supplyHeading=el(doc,'strong');
+  const supplyDetail=el(doc,'small');
+  const supplyNotice=el(doc,'aside',{class:'ff-auto-notice','data-testid':'hud-auto-drop',
+    role:'status','aria-live':'polite',hidden:true},[supplyHeading,supplyDetail]);
+  let latestSupply=null,receiptLanguage='';
   const pauseCard = el(doc, 'div', {class: 'ff-pause-card'}, [
     el(doc, 'div', {class: 'ff-pause-head'}, [pauseTitleNode, pauseMetaNode]),
     pauseGoals,
     focusTrialBtn,
     pauseResumeBtn,
     el(doc, 'div', {class: 'ff-pause-row'}, [pauseSpeedBtn, pauseSoundBtn]),
+    supplyToggle,
     el(doc, 'div', {class: 'ff-pause-actions'}, [pauseRestartBtn, menuButton]),
+    supplyHistory,
   ]);
 
   const pauseModal = el(doc, 'div', {
@@ -561,6 +574,7 @@ export function mountShell(root, api) {
     ftueCoach,
     skillBar,
     aimMap.root,
+    supplyNotice,
     desktopSideWing,
     pauseModal,
     overlayRoot,
@@ -703,6 +717,12 @@ export function mountShell(root, api) {
       dockChanged = true;
     }
     if (frameBox && shellBox && frameBox.width > 0 && shellBox.width > 0) {
+      // With no lower dock a banner would cover Overdrive and the wall.
+      // Put the compact receipt beside XP on short portrait layouts instead.
+      const wide=shellBox.width>=550&&shellBox.width/shellBox.height>=1.3;
+      const lowerDock=shellBox.width<=520&&shellBox.height>=740;
+      const host=wide||lowerDock?shell:xpStrip;
+      if(supplyNotice.parentNode!==host)host.append(supplyNotice);
       const bLeft = Math.max(0, Math.round(frameBox.left - shellBox.left));
       const bWidth = Math.round(frameBox.width);
       const bTop = Math.max(0, Math.round(frameBox.top - shellBox.top));
@@ -880,6 +900,10 @@ export function mountShell(root, api) {
       const next = CYCLE_SPEEDS[(idx + 1) % CYCLE_SPEEDS.length];
       api.act('speed', {value: next});
       maybeDismissHint();
+      return;
+    }
+    if(action==='autoSupply') {
+      api.act('autoSupply',{enabled:!autoSupplyOn(api?.getProfile?.())});
       return;
     }
     if (action === 'focusTrial') {
@@ -1101,6 +1125,21 @@ export function mountShell(root, api) {
     lastScreen=screen;
     wasPlaying=screen==='battle' && !held && phaseName==='playing' && !overlayOpen;
     const showPauseModal = screen === 'battle' && phaseName === 'playing' && held && !overlayOpen;
+    const recap=state?.systems?.supplyRecap;
+    if(recap!==latestSupply||receiptLanguage!==lang) {
+      receiptLanguage=lang;
+      latestSupply=recap;
+      supplyHistory.hidden=!recap;
+      supplyHistory.replaceChildren();
+      if(recap) {
+        const receipt=supplyToast(recap,lang);
+        setText(supplyHeading,receipt.caption);
+        setText(supplyDetail,receipt.detail);
+        supplyHistory.append(supplyReport(doc,recap,lang));
+      }
+    }
+    const showSupply=wasPlaying && recap && state.time-recap.at<2.3*(state.speed||1);
+    if(supplyNotice.hidden===!!showSupply)supplyNotice.hidden=!showSupply;
 
     setText(titleNode, text('title'));
     const nextLangAttr = lang === 'zh' ? 'zh-CN' : 'en';
@@ -1369,6 +1408,11 @@ export function mountShell(root, api) {
     const soundOn = profile?.settings?.sound === true;
     const pauseSoundIconKey = soundOn ? 'soundOn' : 'soundOff';
     if (showPauseModal && allowTextUpdate) {
+      supplyToggle.hidden=!canAutoSupply(profile);
+      if(!supplyToggle.hidden) {
+        supplyToggle.setAttribute('aria-pressed',String(autoSupplyOn(profile)));
+        setText(supplyToggle,supplyLabel(profile,lang));
+      }
       const objective = getFrontierObjective(state);
       const progress = getDoctrineProgress(state);
       const goals = [];
@@ -1953,6 +1997,7 @@ function menuStructuralKey(state, profile, ui, screen) {
     screen,
     lang,
     sound,
+    profile?.settings?.autoSupply?1:0,
     reduced,
     renderer,
     liveRun,
@@ -2009,6 +2054,7 @@ function battleCriticalKey(state, profile, ui, boss) {
     ui?.saveIssue || '',
     lang,
     sound,
+    profile?.settings?.autoSupply?1:0,
     reduced,
     state?.phase || '',
     state?.paused ? 1 : 0,
@@ -2026,6 +2072,7 @@ function battleCriticalKey(state, profile, ui, boss) {
     (state?.learnedSkills || []).join(','),
     Object.keys(state?.upgrades || {}).length,
     state?.eliteRoulette?.id || '',
+    state?.systems?.supplyRecap?.boxes||0,
     odMode,
     boss ? `${boss.kind}:${bossEnraged}` : '',
   ].join('|');

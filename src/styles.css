@@ -8579,3 +8579,51 @@ html.is-ios-standalone .hud.battle-top {
   .m-workbench .ff-exchange-entry { margin:2px 0; }
   .m-workbench .m-detail-actions { gap:6px; }
 }
+
+/* Auto-collection only handles rolls that offer no choices. The receipt
+   never takes a pointer or triggers layout changes on the battlefield. */
+.btn.ff-auto-next { width:100%; min-height:44px; flex-shrink:0;
+  color:#cde3f2; background:#182530; border:1px solid #496777;
+  font:600 .84rem/1.28 var(--font-body); text-transform:none; letter-spacing:0; white-space:normal; padding:6px;
+}
+.btn.ff-auto-next[aria-pressed="true"] { color:#b5f4dd; background:#102b26; border-color:#52a88e; }
+.ff-pause-card .btn.ff-auto-next { justify-content:center; }
+.ff-auto-notice {
+  position:absolute; z-index:23; pointer-events:none; display:grid; line-height:1.2;
+  gap:3px; padding:5px 7px; border-left:2px solid #ffd265; text-align:left;
+  background:#101a21ed; color:#ffda7b; font-size:.81rem;
+  left:calc(var(--board-left) + 7px); bottom:calc(max(30px,var(--board-height,800px) * .05) + 12px);
+  width:min(148px,calc(var(--board-width) * .47 - 12px));
+}
+.ff-auto-notice[hidden],.ff-supply-history[hidden] { display:none; }
+.ff-auto-notice small { color:#e5f4ff; font-size:.77rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ff-auto-report { font-size:.84rem; line-height:1.46; color:#d7ebf7; text-align:left; }
+.ff-auto-report summary { color:#ffdc9a; min-height:44px; cursor:pointer; padding:12px 5px 10px; }
+.ff-auto-report p { margin:6px 0; overflow-wrap:anywhere; }
+.ff-auto-report b { color:#a3e3ff; }
+.ff-auto-report>small { color:#abc6d8; }
+@media (max-width:520px) and (min-height:740px) {
+  .ff-auto-notice { left:7px; width:min(184px,calc(100% - 230px)); bottom:max(14px,calc(env(safe-area-inset-bottom,0px) + 10px)); }
+}
+@media (min-width:550px) and (min-aspect-ratio:13/10) {
+  .shell.is-battle .ff-auto-notice { left:var(--wing-x); width:var(--wing-size); bottom:calc(var(--wing-bottom) + 148px); }
+}
+@media (min-width:550px) and (min-aspect-ratio:13/10) and (max-height:565px) {
+  .shell.is-battle .ff-auto-notice { left:calc(var(--board-left) + 5px); width:calc(var(--board-width) - 10px);
+    top:var(--wing-top); bottom:auto; padding:3px 6px; }
+}
+@media (max-height:420px) {
+  .ff-roulette-modal.is-compact { padding:6px 8px; gap:4px; }
+  .ff-roulette-modal.is-compact .ff-roulette-eyebrow { display:none; }
+  .ff-roulette-modal.is-compact .ff-roulette-title { font-size:1rem; }
+}
+
+.xp-strip>.ff-auto-notice {
+  position:static; display:flex; flex:0 1 auto; align-items:center; gap:5px; padding:1px 5px;
+  width:auto; max-width:61%; white-space:nowrap; min-width:0; background:#1d1a10;
+  font-size:.74rem; border-color:#efc357; color:#ffda7b;
+}
+.xp-strip>.ff-auto-notice[hidden] { display:none; }
+.xp-strip:has(>.ff-auto-notice:not([hidden]))>.xp-val-text { display:none; }
+.xp-strip>.ff-auto-notice>small { font-size:.74rem; min-width:0; }
+.shell.has-boss .xp-strip:has(>.ff-auto-notice:not([hidden])) { height:18px; }

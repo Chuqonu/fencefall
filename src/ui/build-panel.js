@@ -18,6 +18,8 @@ import {DRAFT_CARDS, SKILLS, getCard} from '../data/skills.js';
 import {getStageSpec} from '../data/expeditions.js';
 import {ENEMIES} from '../data/enemies.js';
 import {formatNum, localize, t as translate} from '../i18n.js';
+import {supplyLabel} from './auto-supply.js';
+import {canAutoSupply,autoSupplyOn} from '../systems/auto-supply.js';
 import {chainSize, previewChain} from '../systems/draft-chain.js';
 import {openingAdvice,bestMatch} from '../systems/opening-advice.js';
 import {getFocusOffer, draftHasAlternatives} from '../systems/drafts.js';
@@ -1066,7 +1068,7 @@ function renderDraft(state, lang, tr, useChain = false) {
 // =========================================================================
 // 2. SLEEK ELITE SUPPLY CRATE ROULETTE MODAL
 // =========================================================================
-function renderEliteRoulette(state, lang, tr) {
+function renderEliteRoulette(state, lang, tr, profile) {
   const doc = currentDoc;
   const palette = readCssPalette(doc);
   const r = state.eliteRoulette || {};
@@ -1189,6 +1191,10 @@ function renderEliteRoulette(state, lang, tr) {
     ]));
   });
   modal.append(awardList);
+  if(canAutoSupply(profile))modal.append(btn({
+    class:'ff-auto-next','data-action':'autoSupply','data-testid':'btn-supply-next',
+    'aria-pressed':String(autoSupplyOn(profile)),text:supplyLabel(profile,lang,true),
+  }));
 
   const claimBtn = btn({
     primary: true,
@@ -1534,7 +1540,11 @@ function bind(container) {
     } else if (action === 'rerollDraft') {
       if (api.getState && api.getState()?.draft !== container.__ffShownDraft) return;
       api.act('rerollDraft');
+    } else if (action === 'autoSupply') {
+      if (api.getState && api.getState()?.eliteRoulette !== container.__ffShownSupply) return;
+      api.act('autoSupply',{enabled:control.getAttribute('aria-pressed')!=='true'});
     } else if (action === 'claimEliteRoulette') {
+      if (api.getState && api.getState()?.eliteRoulette !== container.__ffShownSupply) return;
       api.act('claimEliteRoulette');
     } else if (action === 'setTargeting') {
       const index = Number(control.getAttribute('data-index'));
@@ -1593,7 +1603,9 @@ export function renderBuildPanel(container, state, api) {
     }
     toggleClass(container, 'is-draft-drawer', false);
     toggleClass(container, 'is-roulette', true);
-    container.replaceChildren(renderEliteRoulette(state, lang, tr));
+    const profile=api?.getProfile?.()||state.profileSnapshot;
+    container.__ffShownSupply=state.eliteRoulette;
+    container.replaceChildren(renderEliteRoulette(state, lang, tr,profile));
     return;
   }
 
