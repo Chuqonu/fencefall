@@ -1526,32 +1526,23 @@ test('v7 Wave-2 UI (meta-panel): Lobby hierarchy & Rookie Ops, Armory all-slots 
   assert.ok(stack, 'Lobby renders m-stack');
   const stagePanel = findByTestId(host, 'stage-intel-panel');
   const starterCard = findByTestId(host, 'starter-pack-card');
-  const rookieOps = findByTestId(host, 'rookie-ops-card');
-  const accountCard = findByTestId(host, 'account-card');
-
-  assert.ok(stagePanel, 'Lobby renders stage-intel-panel');
-  assert.ok(starterCard, 'Lobby renders starter-pack-card for new player');
-  assert.ok(rookieOps, 'Lobby renders rookie-ops-card');
-  assert.ok(accountCard, 'Lobby renders account-card');
-
-  const idxStage = stack.children.indexOf(stagePanel);
-  const idxStarter = stack.children.indexOf(starterCard);
-  const idxOps = stack.children.indexOf(rookieOps);
-  const idxAccount = stack.children.indexOf(accountCard);
-  assert.ok(idxStage >= 0 && idxStarter > idxStage && idxOps > idxStarter && idxAccount > idxOps,
-    `Lobby order must be Hero Stage (${idxStage}) < Starter (${idxStarter}) < Rookie Ops (${idxOps}) < Guest Login (${idxAccount})`
-  );
-  assert.equal(findByTestId(accountCard, 'account-drawer'), null, 'Guest login drawer is collapsed by default');
-  assert.equal(
-    findAll(accountCard, (n) => n.tagName === 'BUTTON' && n.classList.contains('btn-primary')).length,
-    0,
-    'Collapsed guest strip has no competing btn-primary Login CTA'
-  );
-
-  // Claiming starter pack makes op_starter claimable in Rookie Ops
+  assert.ok(stagePanel && starterCard);
+  assert.ok(stack.children.indexOf(starterCard) > stack.children.indexOf(stagePanel));
+  const quick = findByTestId(host, 'lobby-quick-dock');
+  assert.ok(stack.children.indexOf(quick) > stack.children.indexOf(starterCard));
+  const ops = findByTestId(host, 'btn-quick-ops');
+  const account = findByTestId(host, 'btn-quick-account');
+  assert.ok(ops && account && quick.children.indexOf(ops) < quick.children.indexOf(account));
+  assert.equal(findByTestId(host, 'account-card'), null, 'No login controls outside account dialog');
+  assert.equal(findByTestId(host, 'account-drawer'), null);
+  assert.equal(findByTestId(host, 'rookie-ops-card'), null);
+  account.emit('click');
+  assert.ok(findByTestId(host, 'account-card'));
   assert.equal(claimStarterPack(profile).ok, true);
-  renderMetaPanel(host, 'menu', null, profile, api);
-  assert.ok(findByTestId(host, 'btn-claim-mission-op_starter'), 'op_starter shows Claim CTA right after starter pack');
+  findByTestId(host, 'btn-quick-ops').emit('click');
+  assert.ok(findByTestId(host, 'rookie-ops-card'));
+  assert.equal(findByTestId(host, 'account-card'), null);
+  assert.ok(findByTestId(host, 'btn-claim-mission-op_starter'), 'Starter mission can be claimed from Ops');
 
   // 2. Gatling Parts & Standalone Gems Page separation: Parts renders Gatling turret SVG + Auto-Equip + Crates badge (zero gems); Gems page defaults to gemBucketFilter === 'all'
   const critGem = createGemItem(profile, { bucket: 'mark', rarity: 'epic', affixId: 'crit_rate' });

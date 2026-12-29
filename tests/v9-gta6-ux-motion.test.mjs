@@ -1174,6 +1174,7 @@ test('v9 meta-panel & icons: Lobby declutter, persistent meta-toast-layer preser
     assert.equal(findByTestId(host, 'commander-header'), null, 'Lobby removed duplicate commander-header');
     assert.equal(findByTestId(host, 'currency-strip'), null, 'Lobby removed duplicate currency-strip');
 
+    findByTestId(host, 'btn-quick-patrol').click();
     const screenHost = findByTestId(host, 'meta-screen-host');
     const toastLayer = findByTestId(host, 'meta-toast-layer');
     const initialPage = findByTestId(host, 'meta-panel');

@@ -1390,7 +1390,6 @@ function renderMenu(ctx, root) {
   const live = Boolean(run && run.phase !== 'victory' && run.phase !== 'defeat' && run.phase !== 'abandon');
   const unlockedMax = highestUnlockedStage(profile);
   const clearedCount = highestClearedStage(profile);
-  const starsTotal = totalStarsEarned(profile);
   const cur = profile.currencies || {};
   const badges = getActionableBadges(profile);
   const mb = badges.menuBreakdown || {
@@ -1779,16 +1778,48 @@ function renderMenu(ctx, root) {
   }
   stack.append(quickDock);
 
-  // --- 5. Centered Modal: Rookie Ops & Milestone Bounties ---
-  stack.append(renderRookieOpsCard(ctx, root, {
-    asModal: true,
-    isOpen: local.lobbyModal === 'ops',
-    onClose: closeModal,
-  }));
+  // Construct just the open dialog. A cold launch needs one stage, not every
+  // reward, patrol, account and chapter preview hidden underneath the lobby.
+  if (local.lobbyModal === 'ops') {
+    stack.append(renderRookieOpsCard(ctx, root, {asModal: true, isOpen: true, onClose: closeModal}));
+  } else if (local.lobbyModal === 'stages') {
+    stack.append(renderStagePicker(ctx, currentChap, stageNum, closeModal));
+  } else if (local.lobbyModal === 'chests') {
+    stack.append(renderChestPicker(ctx, currentChap, closeModal));
+  } else if (local.lobbyModal === 'patrol') {
+    stack.append(renderPatrol(ctx, closeModal));
+  } else if (local.lobbyModal === 'account') {
+    stack.append(accountCard(ctx, {alwaysOpen: false, asModal: true, isOpen: true, onClose: closeModal}));
+  }
 
-  // --- 7. Centered Modal: 200-Stage Paginated Chapter Selector (10 Stages per Chapter) ---
+  // --- 11. Centered Modal: Zombie Intel Detail (on tap of any stage enemy portrait card) ---
+  if (local.lobbyModal && typeof local.lobbyModal === 'object' && local.lobbyModal.type === 'enemy') {
+    const detailModal = renderEnemyDetailModal(ctx, local.lobbyModal.kind, spec, closeModal);
+    if (detailModal) stack.append(detailModal);
+  }
+
+  // --- 12. Dimmed Backdrop when any Lobby Modal is open ---
+  if (local.lobbyModal != null) {
+    const backdrop = h(doc, 'div', {
+      className: 'm-modal-backdrop is-modal-open',
+      'data-testid': 'lobby-modal-backdrop',
+      'aria-hidden': 'true',
+    });
+    backdrop.addEventListener('click', closeModal);
+    stack.append(backdrop);
+  }
+
+  root.append(stack);
+}
+
+function renderStagePicker(ctx, currentChap, stageNum, closeModal) {
+  const {doc, api, lang, profile} = ctx;
+  const clearedCount = highestClearedStage(profile);
+  const starsTotal = totalStarsEarned(profile);
+  const unlockedMax = highestUnlockedStage(profile);
+  const unlocked = isStageUnlocked(profile, stageNum);
   const campCard = h(doc, 'section', {
-    className: `m-card m-campaign-card m-lobby-modal${local.lobbyModal === 'stages' ? ' is-modal-open' : ''}`,
+    className: `m-card m-campaign-card m-lobby-modal is-modal-open`,
     'data-testid': 'campaign-card',
     'data-modal': 'stages',
   });
@@ -1924,11 +1955,15 @@ function renderMenu(ctx, root) {
     });
   }
   campCard.append(modalDeployBtn);
-  stack.append(campCard);
+  return campCard;
+}
 
-  // --- 7. Centered Modal: Chapter Star Chests & Stage Key Milestones ---
+function renderChestPicker(ctx, currentChap, closeModal) {
+  const {doc, api, lang, profile} = ctx;
+  const clearedCount = highestClearedStage(profile);
+
   const chestsCard = h(doc, 'section', {
-    className: `m-card m-chests-modal m-lobby-modal${local.lobbyModal === 'chests' ? ' is-modal-open' : ''}`,
+    className: `m-card m-chests-modal m-lobby-modal is-modal-open`,
     'data-testid': 'chests-modal-card',
     'data-modal': 'chests',
   });
@@ -2041,13 +2076,17 @@ function renderMenu(ctx, root) {
     ]);
     chestsCard.append(keyRow);
   }
-  stack.append(chestsCard);
+  return chestsCard;
+}
 
-  // --- 8. Centered Modal: Armored Idle Patrol Truck & Quick Sweep ---
+function renderPatrol(ctx, closeModal) {
+  const {doc, api, lang, profile} = ctx;
+  const clearedCount = highestClearedStage(profile);
+
   const pending = getPatrolPendingRewards(profile);
   const sweepsLeft = Math.max(0, MAX_SWEEPS_PER_DAY - (profile.patrol?.sweepsToday || 0));
   const patrolCard = h(doc, 'section', {
-    className: `m-card m-patrol-card m-lobby-modal${local.lobbyModal === 'patrol' ? ' is-modal-open' : ''}`,
+    className: `m-card m-patrol-card m-lobby-modal is-modal-open`,
     'data-testid': 'patrol-card',
     'data-modal': 'patrol',
   }, [
@@ -2102,34 +2141,7 @@ function renderMenu(ctx, root) {
   });
   patrolActions.append(claimPatrolBtn, sweepBtn);
   patrolCard.append(patrolActions);
-  stack.append(patrolCard);
-
-  // --- 10. Centered Modal: Account / Multi-Device Cloud Sync ---
-  stack.append(accountCard(ctx, {
-    alwaysOpen: false,
-    asModal: true,
-    isOpen: local.lobbyModal === 'account',
-    onClose: closeModal,
-  }));
-
-  // --- 11. Centered Modal: Zombie Intel Detail (on tap of any stage enemy portrait card) ---
-  if (local.lobbyModal && typeof local.lobbyModal === 'object' && local.lobbyModal.type === 'enemy') {
-    const detailModal = renderEnemyDetailModal(ctx, local.lobbyModal.kind, spec, closeModal);
-    if (detailModal) stack.append(detailModal);
-  }
-
-  // --- 12. Dimmed Backdrop when any Lobby Modal is open ---
-  if (local.lobbyModal != null) {
-    const backdrop = h(doc, 'div', {
-      className: 'm-modal-backdrop is-modal-open',
-      'data-testid': 'lobby-modal-backdrop',
-      'aria-hidden': 'true',
-    });
-    backdrop.addEventListener('click', closeModal);
-    stack.append(backdrop);
-  }
-
-  root.append(stack);
+  return patrolCard;
 }
 
 function costBadge(doc, currencyKey, amountText) {
@@ -4691,6 +4703,7 @@ export function renderMetaPanel(container, screen, state, profile, api) {
   }
 
   const hostState = ensureHostLayers(container, doc);
+  const isFirstMenu = hostState.lastRenderedScreen == null && view === 'menu';
   const isScreenEnter = hostState.lastRenderedScreen !== view;
 
   if (local.screen !== view || isScreenEnter) {
@@ -4761,7 +4774,7 @@ export function renderMetaPanel(container, screen, state, profile, api) {
   };
 
   const root = h(doc, 'div', {
-    className: `meta-page${view === 'results' ? ' is-results' : ''}${isScreenEnter ? ' is-screen-enter' : ''}${safeProfile.settings?.reducedMotion ? ' is-reduced' : ''}`,
+    className: `meta-page${view === 'results' ? ' is-results' : ''}${isScreenEnter && !isFirstMenu ? ' is-screen-enter' : ''}${safeProfile.settings?.reducedMotion ? ' is-reduced' : ''}`,
     lang: lang === 'zh' ? 'zh-CN' : 'en',
     'data-testid': 'meta-panel',
     'data-screen': view,

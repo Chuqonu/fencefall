@@ -2340,9 +2340,21 @@ async function mount() {
 
   // Paint the interactive lobby before shader compilation and the first PBR bake.
   // A renderer switch or immediate deployment can satisfy this earlier.
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (!activeRenderer) syncRendererBackend(api.getProfile()?.settings?.renderer);
-  }));
+  const warmRenderer = () => {
+    if (!activeRenderer && !document.hidden) syncRendererBackend(api.getProfile()?.settings?.renderer);
+  };
+  // Two rAFs can still precede presentation on a cold compositor. Let the
+  // browser confirm the first content paint before submitting any GL work.
+  if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes('paint')) {
+    const observer = new PerformanceObserver((entries) => {
+      if (!entries.getEntriesByName('first-contentful-paint').length) return;
+      observer.disconnect();
+      requestAnimationFrame(warmRenderer);
+    });
+    observer.observe({type: 'paint', buffered: true});
+  } else {
+    requestAnimationFrame(() => requestAnimationFrame(warmRenderer));
+  }
 
   if (typeof audioMod.createAudio === 'function') {
     try { api.setAudio(audioMod.createAudio({settings: api.getProfile().settings})); }
@@ -2393,7 +2405,7 @@ async function mount() {
 
   draw = () => {
     const view = api.getUI();
-    if (!activeRenderer && view.screen === 'battle') {
+    if (!activeRenderer && view.screen === 'battle' && !fallbackReason) {
       syncRendererBackend(api.getProfile()?.settings?.renderer);
       return;
     }

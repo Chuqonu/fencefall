@@ -282,11 +282,16 @@ test('mobile-first v6 UI renders 200-Stage Lobby, Armory, Skills, Bastion, Codex
   const home = doc.createElement('div');
   renderMetaPanel(home, 'menu', null, profile, api);
   assert.ok(findTestId(home, 'starter-pack-card'), 'Starter Pack visible on Lobby');
+  assert.equal(findTestId(home, 'stage-grid'), null, 'Do not mount preview data on the first frame');
+  const openQuick = id => findTestId(home, 'btn-quick-' + id).listeners.click[0]();
+  openQuick('stages');
   assert.ok(findTestId(home, 'chapter-bar'), 'Chapter switcher rendered');
   const stageGrid = findTestId(home, 'stage-grid');
   assert.ok(stageGrid && stageGrid.children.length === 10, 'strictly 10 stages rendered per chapter');
+  openQuick('chests');
   assert.ok(findTestId(home, 'chapter-star-chests'), 'Chapter Star Chests rendered');
   assert.ok(findTestId(home, 'stage-intel-panel'), 'Pre-Stage Intel Panel rendered');
+  openQuick('patrol');
   assert.ok(findTestId(home, 'patrol-card'), 'Patrol & Quick Sweep card rendered');
   assert.ok(findTestId(home, 'btn-start'), 'Primary Deploy CTA rendered');
   assert.equal(findTestId(home, 'difficulty-bar'), null, 'No redundant difficulty bar on Lobby');
