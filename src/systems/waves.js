@@ -494,6 +494,7 @@ export function updateWaves(state, dt = 0) {
       if (spawned.isElite) state.wave.elitesSpawned = (state.wave.elitesSpawned || 0) + 1;
       if (spawned.isBoss) {
         state.wave.bossSpawned = true;
+        sys.bossAt = state.time;
         if (approach) {
           spawned.stridePhase = approach.phase;
           spawned.strideDistance = spawned.prevStrideDistance = approach.distance;

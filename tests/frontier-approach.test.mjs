@@ -19,7 +19,7 @@ function approach(stage, difficulty) {
 }
 
 test('a single off-field approach hands its actual lane, speed and stride to a live boss after reload', () => {
-  for (const stage of [5, 28, 100, 200]) {
+  for (const stage of [5, 28, 100, 200, 210, 220, 230, 240, 250, 260]) {
     for (const difficulty of ['normal', 'nightmare']) {
       let state = approach(stage, difficulty);
       const a = state.systems.waves.approach;
@@ -51,6 +51,11 @@ test('a single off-field approach hands its actual lane, speed and stride to a l
       assert.equal(boss.stridePhase, a.phase);
       assert.ok(Math.abs(boss.strideDistance - 2 * a.speed) < 1e-6);
       assert.equal(state.systems.waves.approach, null);
+      assert.equal(state.systems.waves.bossAt, state.time);
+      const checkpoint = exportRun(state);
+      assert.equal(validateRun(checkpoint).ok, true);
+      checkpoint.systems.waves.bossAt += 10;
+      assert.equal(validateRun(checkpoint).ok, false);
       assert.equal(state.events.filter(e => e.type === 'boss_spawn').length, 1);
       updateMovement(state, STEP);
       assert.ok(Math.abs(boss.strideDistance - (2 + STEP) * a.speed) < 1e-6);
