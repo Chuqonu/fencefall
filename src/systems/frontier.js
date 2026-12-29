@@ -9,6 +9,12 @@ import { armorDrillDamage, getArmorDrillCue, launchBarrage, updateArmorDrill } f
 
 const TIDE_WARNING = 2.6;
 const TIDE_DURATION = 3.2;
+const PILOT_WARNING = 4.6;
+// Trials combine existing behaviors instead of changing the health budget.
+// The Eclipse trial rotates through the same combinations in one battle.
+const hasTide = (state, f) => f.rule === 'tide' || (state.trial && f.rule === 'molten');
+const hasHeat = (state, f) => f.rule === 'molten' || (state.trial && f.rule === 'relay');
+const pilotTide = (state, f) => state.trial && f.rule === 'tide';
 const active = (state) => !state.endless && state.stageNumber > 200 && state.systems?.frontier;
 const living = (e) => e && !e.dead && e.hp > 0;
 const isLeader = (e) => e.isBoss || e.isElite;
@@ -26,7 +32,10 @@ function enterRule(state, f, rule) {
   f.heat = 0;
   f.blockVent = 0;
   f.lastCool = -1;
+  f.lastFeed = -1;
+  f.pilotId = null;
   f.salvo = null;
+  f.flank = null;
   f.platedX = null;
   f.nextSalvoAt = 0;
   for (const e of state.enemies) {
@@ -45,8 +54,9 @@ export function beginFrontierWave(state, spec, phase) {
   if (phase.frontierRule !== f.rule) enterRule(state, f, phase.frontierRule);
   f.wave = phase.wave;
   f.startedAt = state.time;
-  if (f.rule === 'tide' && phase.wave >= 5 && (phase.wave % 5 === 3 || phase.wave % 5 === 0)) {
-    f.tideAt = state.time + TIDE_WARNING;
+  if (hasTide(state, f) && !f.tideAt && phase.wave >= 5 && (phase.wave % 5 === 3 || phase.wave % 5 === 0)) {
+    f.tideAt = state.time + (pilotTide(state, f) ? PILOT_WARNING : TIDE_WARNING);
+    f.pilotId = null;
   }
 }
 
@@ -55,6 +65,9 @@ function plate(enemy) {
   enemy.frontierPriority = true;
   enemy.frontierExposedUntil = 0;
   enemy.frontierStripAt = 0;
+  enemy.frontierDue = 0;
+  enemy.frontierAffinity = null;
+  enemy.frontierNextChip = 0;
 }
 
 export function bindFrontierEnemy(state, enemy, spec) {
@@ -64,12 +77,17 @@ export function bindFrontierEnemy(state, enemy, spec) {
   enemy.frontierRule = rule;
   enemy.frontierStacks = 0;
   if (rule === 'convoy') plate(enemy);
+  const f = active(state);
+  if (f && pilotTide(state, f) && !f.pilotId && f.tideAt && f.wave === enemy.waveNum) {
+    f.pilotId = enemy.id;
+    enemy.frontierPriority = true;
+  }
 }
 
 /** Tide accelerates mobile ground groups. Already-slowed units keep their slow. */
 export function tideBoost(state, enemy, speedFactor) {
   const f = active(state);
-  if (f?.rule !== 'tide' || state.time >= f.tideUntil || speedFactor < 1
+  if (!f || !hasTide(state, f) || state.time >= f.tideUntil || speedFactor < 1
       || enemy.layer === 'air' || enemy.burrowed || enemy.y < 0) return 1;
   const remaining = f.tideUntil - state.time;
   const ramp = clamp(Math.min(remaining, TIDE_DURATION - remaining) / 0.3, 0, 1);
@@ -91,7 +109,7 @@ function vent(f, amount) {
 }
 
 function stopSpotter(f, enemy) {
-  if (enemy.frontierStopped || enemy.frontierFired) return;
+  if (enemy.frontierAuxiliary || enemy.frontierStopped || enemy.frontierFired) return;
   enemy.frontierStopped = true;
   f.stopped = (f.stopped || 0) + 1;
   markBlock(f);
@@ -99,20 +117,29 @@ function stopSpotter(f, enemy) {
 
 function shatter(state, f, enemy, duration) {
   enemy.frontierExposedUntil = state.time + duration;
+  enemy.frontierDue = 0;
   enemy.frontierStacks = 0;
   enemy.frontierPriority = false;
   f.breaks++;
+  if (state.trial && f.rule === 'relay' && enemy.frontierRule === 'relay') vent(f, 25);
   if (enemy.frontierRule === f.rule) markBlock(f);
   notice(state, f, 'break', duration);
   emit(state, 'popup', { x: enemy.x, y: enemy.y - enemy.radius, tag: 'shield_break' });
 }
 
-function plateDamage(state, f, enemy, amount, skillId, isDot, reactionType) {
+function plateDamage(state, f, enemy, amount, type, skillId, isDot, reactionType) {
   if (enemy.frontierStacks > 0) {
     // A single explosive projectile may generate several effects in one tick.
     // Break per volley, not per secondary damage callback.
     if (!isDot && state.time >= enemy.frontierStripAt) {
-      const strip = reactionType ? 4 : skillId === 'gun' ? (state.metaStats?.doctrine?.id === 'breach' ? 3 : 2) : 1;
+      let strip = reactionType ? 4 : skillId === 'gun' ? (state.metaStats?.doctrine?.id === 'breach' ? 3 : 2) : 1;
+      if (state.trial) {
+        // A mono-element build can still chip off one plate per second.
+        if (enemy.frontierAffinity && enemy.frontierAffinity !== type) strip = 4;
+        else strip = state.time >= enemy.frontierNextChip ? 1 : 0;
+        if (strip) enemy.frontierNextChip = state.time + 1;
+        enemy.frontierAffinity = type;
+      }
       enemy.frontierStripAt = state.time + 0.15;
       enemy.frontierStacks = Math.max(0, enemy.frontierStacks - strip);
       if (!enemy.frontierStacks) shatter(state, f, enemy, 3);
@@ -129,6 +156,10 @@ function prismDamage(state, f, enemy, amount, type, isDot) {
       enemy.frontierAffinity = null;
       shatter(state, f, enemy, 1.6);
       return amount * 1.4;
+    }
+    if (state.trial && enemy.frontierAffinity === type && state.time - f.lastFeed >= 0.2) {
+      f.lastFeed = state.time;
+      f.heat = Math.min(100, f.heat + 6);
     }
     enemy.frontierAffinity = type;
     enemy.frontierStacks = Math.min(4, enemy.frontierStacks + 1);
@@ -155,7 +186,7 @@ export function frontierDamage(state, enemy, damage, damageType, skillId, isDot,
   }
 
   if (enemy.frontierRule === 'convoy') {
-    amount = plateDamage(state, f, enemy, amount, skillId, isDot, reactionType);
+    amount = plateDamage(state, f, enemy, amount, damageType, skillId, isDot, reactionType);
   } else if (enemy.frontierRule === 'relay') {
     amount = prismDamage(state, f, enemy, amount, damageType, isDot);
     // Ensure the finale has a readable second phase even against a large crit.
@@ -179,9 +210,12 @@ function volley(state, applyWallDamage, enemy, hits, fraction) {
   }
 }
 
-function updateTide(state, f, overdrive) {
+function updateTide(state, f, overdrive, addProjectile) {
   if (!f.tideAt) return;
-  if (overdrive) {
+  const pilot = f.pilotId && state.enemies.find(e => e.id === f.pilotId && living(e));
+  if (overdrive || (f.pilotId && !pilot)) {
+    if (pilot) pilot.frontierPriority = false;
+    f.pilotId = null;
     f.tideAt = 0;
     markBlock(f);
     f.interrupts++;
@@ -190,11 +224,22 @@ function updateTide(state, f, overdrive) {
     f.tideAt = 0;
     f.tideUntil = state.time + TIDE_DURATION;
     f.surges++;
+    if (pilot) {
+      pilot.frontierPriority = false;
+      launchBarrage(state, addProjectile, pilot, 4, .2);
+      f.volleys++;
+    }
+    f.pilotId = null;
+    // The pressure wave arrives as a visible fan. It spends ordinary
+    // immunity charges and can be deflected like other ranged attacks.
+    launchBarrage(state, addProjectile, { x: ARENA.heroX, y: 24 }, f.wave >= 10 ? 8 : 6, .22, 'tentacle');
   }
 }
 
 function updateHeat(state, f, dt, overdrive, applyWallDamage) {
-  f.heat = clamp((Number(f.heat) || 0) + (8 + f.wave * 0.28) * dt, 0, 100);
+  const rise = f.rule === 'relay' ? 6 : 8 + f.wave * 0.28;
+  const pressure = f.tideUntil > state.time ? 2.5 : 1;
+  f.heat = clamp((Number(f.heat) || 0) + rise * pressure * dt, 0, 100);
   if (overdrive) {
     vent(f, 50);
     f.interrupts++;
@@ -208,9 +253,26 @@ function updateHeat(state, f, dt, overdrive, applyWallDamage) {
   }
 }
 
-function startSalvo(state, f, target) {
-  const duration = target.frontierFinal ? 3.6 : target.isBoss ? 5 : 4.4;
-  f.salvo = { id: target.id, at: state.time, until: state.time + duration };
+// Leaders charge a one-shot retaliation. Breaking the visible plates or
+// switching damage types clears the clock. No invisible passive wall damage.
+function updateRetaliation(state, f, enemy, addProjectile) {
+  if (!enemy.frontierStacks || enemy.frontierDue === -1 || enemy.burrowed || enemy.y < 10) return;
+  if (f.rule === 'relay' && enemy.frontierStacks < 4) return;
+  if (!enemy.frontierDue) {
+    enemy.frontierWindow = f.rule === 'convoy' ? 4.4 : 3.6;
+    enemy.frontierDue = state.time + enemy.frontierWindow;
+    enemy.frontierPriority = true;
+    return;
+  }
+  if (state.time < enemy.frontierDue) return;
+  enemy.frontierDue = -1;
+  enemy.frontierPriority = false;
+  launchBarrage(state, addProjectile, enemy, enemy.isBoss ? 5 : 3, enemy.isBoss ? .22 : .13);
+  f.volleys++;
+  notice(state, f, 'shell');
+}
+
+function armSalvo(state, target, duration) {
   target.frontierPriority = true;
   target.frontierStacks = 1;
   target.frontierArmed = true;
@@ -218,36 +280,68 @@ function startSalvo(state, f, target) {
     kind: 'barrage', x: target.x, y: target.y,
     targetX: target.x, targetY: ARENA.fenceY, duration, radius: 32,
   });
+  return { id: target.id, at: state.time, until: state.time + duration };
 }
 
-function updateSalvo(state, f, target, overdrive, addProjectile) {
-  if (f.salvo) {
-    if (target && !overdrive && state.time < f.salvo.until) {
-      const ratio = (state.time - f.salvo.at) / (f.salvo.until - f.salvo.at);
-      target.frontierStacks = clamp(Math.ceil(ratio * 12), 1, 12);
-      return;
-    }
+function armCrossfire(state, f, primary, duration) {
+  // A second operator uses an existing member of the formation. No extra
+  // enemy budget, loot or XP. A lone boss can operate both batteries.
+  let secondary;
+  for (const e of state.enemies) {
+    if (e === primary || !living(e) || e.frontierArmed || e.burrowed || e.y < 0 || e.waveNum !== f.wave) continue;
+    if (!secondary || isLeader(e) || (e.range && !secondary.range)) secondary = e;
+    if (isLeader(e)) break;
+  }
+  secondary ??= primary;
+  if (!isLeader(secondary)) {
+    secondary.frontier = f.id;
+    secondary.frontierRule = 'siege';
+    secondary.frontierAuxiliary = true;
+  }
+  f.flank = armSalvo(state, secondary, duration + 1.2);
+}
+
+function resolveSalvo(state, f, key, target, interrupt, addProjectile) {
+  const salvo = f[key];
+  if (!salvo) return;
+  if (target && !interrupt && state.time < salvo.until) {
+    const ratio = (state.time - salvo.at) / (salvo.until - salvo.at);
+    target.frontierPriority = true;
+    target.frontierStacks = clamp(Math.ceil(ratio * 12), 1, 12);
+    return;
+  }
+  if (target) {
+    target.frontierPriority = false;
+    target.frontierStacks = 0;
+  }
+  if (!target || interrupt) {
+    f.interrupts++;
     if (target) {
-      target.frontierPriority = false;
-      target.frontierStacks = 0;
+      stopSpotter(f, target);
+      target.frontierExposedUntil = state.time + 3;
     }
-    if (!target || overdrive) {
-      f.interrupts++;
-      if (target) {
-        stopSpotter(f, target);
-        target.frontierExposedUntil = state.time + 3;
-      }
-      notice(state, f, 'cancel');
-    } else {
-      f.volleys++;
-      target.frontierFired = true;
-      notice(state, f, 'shell');
-      launchBarrage(state, addProjectile, target, target.isBoss ? 6 : 4, target.isBoss ? 0.42 : 0.26);
-    }
-    f.salvo = null;
-    f.nextSalvoAt = state.time + 1.5;
-  } else if (target && state.time >= f.nextSalvoAt) {
-    startSalvo(state, f, target);
+    notice(state, f, 'cancel');
+  } else {
+    f.volleys++;
+    target.frontierFired = true;
+    notice(state, f, 'shell');
+    launchBarrage(state, addProjectile, target, target.isBoss ? 6 : 4, target.isBoss ? 0.42 : 0.26);
+  }
+  f[key] = null;
+  f.nextSalvoAt = state.time + 1.5;
+}
+
+function updateSalvos(state, f, candidate, overdrive, addProjectile) {
+  if (f.salvo || f.flank) {
+    const primary = f.salvo && state.enemies.find(e => e.id === f.salvo.id && living(e));
+    const secondary = f.flank && state.enemies.find(e => e.id === f.flank.id && living(e));
+    // Overdrive is intentionally consumed by at most one shot per activation.
+    resolveSalvo(state, f, 'salvo', primary, overdrive, addProjectile);
+    resolveSalvo(state, f, 'flank', secondary, overdrive && !primary, addProjectile);
+  } else if (candidate && state.time >= f.nextSalvoAt) {
+    const duration = candidate.frontierFinal ? 3.6 : candidate.isBoss ? 4.5 : 3.9;
+    f.salvo = armSalvo(state, candidate, duration);
+    if (state.trial) armCrossfire(state, f, candidate, duration);
   }
 }
 
@@ -263,8 +357,8 @@ export function updateFrontier(state, dt, applyWallDamage, addProjectile) {
   const overdrive = uses > f.lastOverdrive;
   f.lastOverdrive = uses;
 
-  if (f.rule === 'tide') updateTide(state, f, overdrive);
-  if (f.rule === 'molten') updateHeat(state, f, dt, overdrive, applyWallDamage);
+  if (hasTide(state, f)) updateTide(state, f, overdrive, addProjectile);
+  if (hasHeat(state, f)) updateHeat(state, f, dt, overdrive, applyWallDamage);
   f.platedX = null;
   let target = null;
   for (const e of state.enemies) {
@@ -280,18 +374,19 @@ export function updateFrontier(state, dt, applyWallDamage, addProjectile) {
       }
     }
     if (e.frontierRule !== f.rule) continue;
+    if (state.trial && f.rule === 'convoy' && overdrive && e.frontierStacks > 0) {
+      e.frontierStacks = Math.max(0, e.frontierStacks - 8);
+      if (!e.frontierStacks) shatter(state, f, e, 3);
+    }
+    if (f.rule === 'convoy' || f.rule === 'relay') updateRetaliation(state, f, e, addProjectile);
     if (f.rule === 'convoy' && e.frontierStacks > 0 && (f.platedX == null || e.isBoss)) f.platedX = e.x;
     if (f.rule === 'tide') e.frontierStacks = state.time < f.tideUntil ? 1 : 0;
     if (f.rule === 'molten') e.frontierStacks = Math.floor(f.heat * 0.12);
-    if (f.rule === 'siege') {
-      if (f.salvo) {
-        if (f.salvo.id === e.id) target = e;
-      } else if (!e.burrowed && e.y >= 24 && (e.isBoss || (!target && !e.frontierArmed))) {
-        target = e;
-      }
+    if (f.rule === 'siege' && !e.burrowed && e.y >= 12 && (e.isBoss || (!target && !e.frontierArmed))) {
+      target = e;
     }
   }
-  if (f.rule === 'siege') updateSalvo(state, f, target, overdrive, addProjectile);
+  if (f.rule === 'siege') updateSalvos(state, f, target, overdrive, addProjectile);
 }
 
 const NOTICES = {
@@ -326,8 +421,10 @@ export function validateFrontierState(f, stage) {
   if (!Number.isInteger(f.blockMask) || !inRange(f.blockMask, 0, 15)) return false;
   if (!Number.isInteger(f.stopped) || !inRange(f.stopped, 0, 100)) return false;
   if (!inRange(f.vented, 0, 1e10) || !inRange(f.blockVent, 0, 1e10)) return false;
-  if (f.salvo !== null) {
-    const salvo = f.salvo;
+  if (f.pilotId != null && (f.rule !== 'tide' || typeof f.pilotId !== 'string' || !/^e[0-9]{1,16}$/.test(f.pilotId))) return false;
+  if (!inRange(f.lastFeed ?? -1, -1, 1e8)) return false;
+  for (const salvo of [f.salvo, f.flank ?? null]) {
+    if (salvo === null) continue;
     if (f.rule !== 'siege' || !salvo || typeof salvo !== 'object') return false;
     if (typeof salvo.id !== 'string' || !/^e[0-9]{1,16}$/.test(salvo.id)) return false;
     if (!timestamp(salvo.at) || !timestamp(salvo.until) || !inRange(salvo.until - salvo.at, 0.01, 6)) return false;
@@ -344,22 +441,54 @@ export function getFrontierCue(state, lang = 'en') {
   const rule = FRONTIER_RULES[f.rule];
   const cue = (label, hint, ratio, tone = 'info') => ({ label, hint, ratio: clamp(ratio, 0, 1), tone });
   const remaining = until => Math.max(0, until - state.time).toFixed(1) + 's';
-  if (f.rule === 'tide' && f.tideAt > 0) {
-    return cue((zh ? '涨潮 ' : 'High tide ') + remaining(f.tideAt), zh ? '超载可截流' : 'Overdrive to cancel', (f.tideAt - state.time) / TIDE_WARNING, 'danger');
+  const heat = (zh ? '炉温 ' : 'Heat ') + Math.floor(f.heat) + '%';
+  if (hasTide(state, f) && f.tideAt > 0) {
+    const pilot = pilotTide(state, f);
+    const hint = pilot ? (zh ? '击杀引潮者或超载' : 'Kill pilot or Overdrive')
+      : f.rule === 'molten' ? heat + (zh ? ' · 超载' : ' · Overdrive')
+      : zh ? '超载可截流' : 'Overdrive to cancel';
+    return cue((zh ? '涨潮 ' : 'High tide ') + remaining(f.tideAt), hint,
+      (f.tideAt - state.time) / (pilot ? PILOT_WARNING : TIDE_WARNING), 'danger');
   }
-  if (f.rule === 'tide' && f.tideUntil > state.time) {
-    return cue(zh ? '潮汐突进' : 'Storm surge', zh ? '减速拦截地面敌人' : 'Slow ground units', (f.tideUntil - state.time) / TIDE_DURATION, 'danger');
+  if (hasTide(state, f) && f.tideUntil > state.time) {
+    const hint = f.rule === 'molten' ? heat + (zh ? ' · 冰电降温' : ' · Ice or electric') : zh ? '减速拦截地面敌人' : 'Slow ground units';
+    return cue(zh ? '潮汐突进' : 'Storm surge', hint, (f.tideUntil - state.time) / TIDE_DURATION, 'danger');
   }
-  if (f.rule === 'siege' && f.salvo) {
-    const s = f.salvo;
-    return cue((zh ? '炮击 ' : 'Salvo ') + remaining(s.until), zh ? '击杀标记目标或超载' : 'Kill spotter or Overdrive', (s.until - state.time) / (s.until - s.at), 'danger');
+  if (f.rule === 'siege' && (f.salvo || f.flank)) {
+    const s = f.salvo || f.flank;
+    const twin = f.salvo && f.flank;
+    const hint = twin ? (zh ? '超载断一门，集火另一门' : 'Stop one, aim at the other')
+      : zh ? '击杀标记目标或超载' : 'Kill spotter or Overdrive';
+    const title = twin ? (zh ? '双炮 ' : 'Twin ') : zh ? '炮击 ' : 'Salvo ';
+    return cue(title + remaining(s.until), hint, (s.until - state.time) / (s.until - s.at), 'danger');
+  }
+  if (f.rule === 'convoy' || f.rule === 'relay') {
+    let urgent = null;
+    for (const e of state.enemies) {
+      if (living(e) && e.frontierRule === f.rule && e.frontierDue > state.time
+          && (!urgent || urgent.frontierDue > e.frontierDue)) urgent = e;
+    }
+    if (urgent) {
+      const name = f.rule === 'convoy' ? (zh ? '护板' : 'Plates') : (zh ? '棱镜' : 'Prism');
+      const hint = f.rule === 'convoy'
+        ? (state.trial ? (zh ? '混伤或超载破板' : 'Switch type or Overdrive') : (zh ? '连射拆板，阻止反击' : 'Gun hits strip plates'))
+        : (state.trial ? heat + (zh ? ' · 换系' : ' · Switch type') : (zh ? '切换伤害类型打断' : 'Switch damage type'));
+      return cue(name + ' ×' + urgent.frontierStacks + ' · ' + remaining(urgent.frontierDue),
+        hint, (urgent.frontierDue - state.time) / urgent.frontierWindow, 'danger');
+    }
+  }
+  if (state.trial && f.rule === 'relay' && f.heat >= 70) {
+    return cue(heat, zh ? '碎镜或超载降温' : 'Shatter or Overdrive', f.heat / 100, 'danger');
   }
   if (f.noticeUntil > state.time && Object.hasOwn(NOTICES, f.notice)) {
     const texts = NOTICES[f.notice];
     return cue(texts[zh ? 0 : 1], texts[zh ? 2 : 3], 1, ['blast', 'shell'].includes(f.notice) ? 'danger' : 'success');
   }
   if (f.rule === 'molten') {
-    return cue((zh ? '炉温 ' : 'Heat ') + Math.floor(f.heat) + '%', zh ? '冰电直击或超载降温' : 'Ice, electric or Overdrive', f.heat / 100, f.heat >= 70 ? 'danger' : 'info');
+    return cue(heat, zh ? '冰电直击或超载降温' : 'Ice, electric or Overdrive', f.heat / 100, f.heat >= 70 ? 'danger' : 'info');
+  }
+  if (state.trial && f.rule === 'relay') {
+    return cue(heat, zh ? '碎镜或超载降温' : 'Shatter or Overdrive', f.heat / 100);
   }
   if (f.rule === 'convoy' || f.rule === 'relay') {
     const leader = state.enemies.find(e => living(e) && e.frontierRule === f.rule && e.frontierStacks > 0);

@@ -23,19 +23,19 @@ export const FRONTIER_RULES = freezeDeep({
   convoy: {
     name: copy('护板纵队', 'Armored Convoy'),
     hint: copy('连射拆板，趁破甲集火', 'Strip plates, then burst'),
-    counter: copy('精英、首领用护板减伤。主炮连击或元素反应拆得更快。护板破裂后抢攻。', 'Plate armor shields elites and bosses. Strip it with gun hits or reactions, then focus fire.'),
+    counter: copy('领队的护板保护同路敌人。用主炮连击或元素反应抢在倒数前拆板，阻止反击炮。', 'Plates shield an entire lane. Strip them with gun hits or reactions before the leader fires.'),
     doctrine: 'breach', skills: ['gun', 'electro_pierce', 'high_energy_ray'],
   },
   tide: {
     name: copy('潮汐突进', 'Storm Surge'),
     hint: copy('涨潮前超载，减速截流', 'Slow or Overdrive at high tide'),
-    counter: copy('涨潮使地面群体突进。减速能抵消加速，预警时启动超载可挡住整次涨潮。', 'Tides rush ground units forward. Slow negates the boost. Trigger Overdrive during the warning to cancel the surge.'),
+    counter: copy('涨潮冲击城墙并使地面敌人突进。减速可拦敌，预警时超载可截断整次涨潮。', 'Tides strike the wall and rush ground units forward. Slow negates the boost. Trigger Overdrive during a warning to stop both.'),
     doctrine: 'guard', skills: ['dry_ice', 'ice_storm', 'cyclone'],
   },
   relay: {
     name: copy('自适应棱镜', 'Adaptive Prism'),
     hint: copy('切换伤害类型，击碎棱镜', 'Alternate damage types'),
-    counter: copy('精英、首领连续承受同系攻击会逐渐减伤。交替命中两种伤害可击碎棱镜，物理也算。', 'Elites and bosses adapt to repeated hits of one type. Swap damage types to break the prism. Physical counts too.'),
+    counter: copy('棱镜吸收同系攻击后会反击。交替命中两种伤害即可击碎，物理也算。', 'Prisms retaliate after absorbing repeated hits of one type. Swap damage types to shatter them. Physical counts too.'),
     doctrine: 'arc', skills: ['thermobaric', 'electro_pierce', 'dry_ice'],
   },
   siege: {

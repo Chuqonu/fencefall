@@ -10,6 +10,7 @@ import { buildJourney } from './doctrines-profile.mjs';
 import {
   advance, claimEliteRoulette, exportRun, prepare, startRun, takeEvents, triggerOverdrive,
 } from '../src/engine.js';
+import { getFrontierTrial } from '../src/data/frontier.js';
 import { getStageSpec, TOTAL_STAGES } from '../src/data/expeditions.js';
 import { configureDoctrine, getDoctrineProgress } from '../src/systems/doctrines.js';
 import { getFrontierCue, getFrontierObjective } from '../src/systems/frontier.js';
@@ -33,8 +34,12 @@ function respond(state, mode) {
   const f = state.systems.frontier;
   if (mode === 'react' && f && state.fence.hp > state.fence.maxHp * 0.35) {
     if (f.rule === 'tide' && (!f.tideAt || f.tideAt - state.time > 2.2)) return;
-    if (f.rule === 'siege' && (!f.salvo || state.time - f.salvo.at < .4)) return;
-    if (f.rule === 'molten' && f.heat < 52) return;
+    const salvo = f.salvo || f.flank;
+    if (f.rule === 'siege' && (!salvo || state.time - salvo.at < .4)) return;
+    if (state.trial && f.rule === 'convoy' && !state.enemies.some(e => e.frontierStacks > 0)) return;
+    if (state.trial && f.rule === 'relay' && f.heat < 52) return;
+    if (state.trial && f.rule === 'molten' && !f.tideAt && f.heat < 85) return;
+    if (f.rule === 'molten' && f.heat < 52 && !f.tideAt) return;
   }
   assert.equal(triggerOverdrive(state).ok, true);
 }
@@ -45,20 +50,32 @@ function verifySave(state) {
   assert.equal(output.ok, true, 'stage ' + state.stageNumber + ', t=' + state.time + ': ' + output.reason);
   const restored = prepare(output.value);
   assert.ok(restored.paused);
+  assert.equal(restored.trial, state.trial);
   assert.deepEqual(getFrontierCue(restored, 'zh'), before);
   assert.deepEqual(getFrontierObjective(restored), getFrontierObjective(state));
   restored.paused = false;
   return restored;
 }
 
-export function simulateFrontier({ stage, profile, seed, route = 'match', mode = 'react', source = 'fixture', reload = true }) {
+export function simulateFrontier({ stage, profile, seed, route = 'match', mode = 'react', source = 'fixture', reload = true, trial = false }) {
   const spec = getStageSpec(stage);
   assert.ok(spec);
-  const chosen = route === 'match' ? (spec.frontier?.doctrine || 'arc') : route;
+  const guide = trial ? getFrontierTrial(stage) : spec.frontier;
+  const chosen = route === 'match' ? (guide?.doctrine || 'arc') : route;
   const p = structuredClone(profile);
+  if (trial) {
+    assert.ok(guide, 'Trials run only at Frontier chapter finales');
+    // Model a previously cleared sector without changing the gear budget.
+    p.campaign.highestCleared = stage;
+    p.campaign.selectedStage = stage;
+    p.campaign.firstCleared['stage_' + stage] = true;
+    p.campaign.stars['stage_' + stage] = 2;
+    p.settings.expedition = 'stage_' + stage;
+  }
   assert.equal(configureDoctrine(p, { id: chosen === 'none' ? null : chosen }).ok, true);
   const runId = [source, stage, seed, route, mode].join('-');
-  let state = startRun({ profile: p, stage, seed, runId });
+  let state = startRun({ profile: p, stage, seed, runId, trial });
+  assert.equal(state.trial, trial);
   let decisions = 0, windows = 0, roulettes = 0, peak = 0, hits = 0;
   let firstDraft = null, bossStart = null, bossEnd = null, savedAt = null;
   let minWall = 1, stalled = 0;
@@ -105,10 +122,11 @@ export function simulateFrontier({ stage, profile, seed, route = 'match', mode =
   const ledger = JSON.stringify(p.currencies);
   settleRun(p, { ...state, settlement: null });
   assert.equal(JSON.stringify(p.currencies), ledger, 'double payment ' + runId);
+  if (trial) assert.equal(settlement.trial?.isNew, state.phase === 'victory');
   if (objective) assert.equal(settlement.frontier.achieved, objective.achieved);
   assert.ok(Number.isFinite(state.stats.damage) && state.stats.damage >= 0);
   return {
-    stage, seed, source, route, chosen, mode, atk: state.metaStats.baseAtk,
+    stage, seed, source, route, chosen, mode, trial, atk: state.metaStats.baseAtk,
     power: state.metaStats.combatPower, maxHp: state.fence.maxHp,
     win: state.phase === 'victory', wave: state.wave.current,
     time: round(state.time), bossTime: bossStart && round((bossEnd ?? state.time) - bossStart),
@@ -147,14 +165,15 @@ function run() {
     const [key, value] = arg.replace(/^--/, '').split('=');
     return [key, value ?? true];
   }));
-  const stages = numbers(opts.stages || '199-201,210,220,230,240,250,260', 2, TOTAL_STAGES);
+  const trial = Boolean(opts.trial);
+  const stages = numbers(opts.stages || (trial ? '210,220,230,240,250,260' : '199-201,210,220,230,240,250,260'), 2, TOTAL_STAGES);
   const seeds = numbers(opts.seeds || '11,42,73', 0, 0xffffffff);
   const profiles = choices(opts.profiles || 'legacy,income', ['legacy', 'income']);
   const routes = choices(opts.routes || 'match', ['match', ...Object.keys(POLICIES)]);
   const modes = choices(opts.modes || 'react', ['react', 'ready', 'off']);
   const path = resolve(opts.out || 'artifacts/frontier-sim.json');
   const rows = [];
-  const settings = { stages, seeds, profiles, routes, modes, reload: !opts['no-reload'] };
+  const settings = { trial, stages, seeds, profiles, routes, modes, reload: !opts['no-reload'] };
   const fixtures = {
     legacy: () => buildLegacyProfile(200),
     income: () => buildJourney({ through: 200, seed: 11, stars: 2 }),
@@ -167,7 +186,7 @@ function run() {
     for (const stage of stages) {
       const wins = [];
       for (const route of routes) for (const mode of modes) for (const seed of seeds) {
-        const row = simulateFrontier({ source, stage, profile, seed, route, mode, reload: settings.reload });
+        const row = simulateFrontier({ source, stage, profile, seed, route, mode, trial, reload: settings.reload });
         rows.push(row);
         if (row.win) wins.push(row);
       }
