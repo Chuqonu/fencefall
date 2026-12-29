@@ -11,6 +11,7 @@ import {
 } from './frontier-boss.js';
 import { recordResponse, validReview } from './frontier-review.js';
 export { getFrontierReview } from './frontier-review.js';
+export { getTrialFeats, getTrialRecord } from './frontier-feats.js';
 import {
   MIRROR_LIMIT, MIRROR_WARNING, isLeader, living, markBlock, mirrorHit, notice,
   stopSpotter, updateMirror, updateRetaliation, updateSalvos,

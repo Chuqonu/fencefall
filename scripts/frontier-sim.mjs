@@ -15,7 +15,7 @@ import { SKILLS } from '../src/data/skills.js';
 import { getFrontierTrial } from '../src/data/frontier.js';
 import { getStageSpec, TOTAL_STAGES } from '../src/data/expeditions.js';
 import { configureDoctrine, getDoctrineProgress } from '../src/systems/doctrines.js';
-import { getFrontierCue, getFrontierObjective, getFrontierReview } from '../src/systems/frontier.js';
+import { getFrontierCue, getFrontierObjective, getFrontierReview, getTrialFeats } from '../src/systems/frontier.js';
 import { settleRun } from '../src/systems/progression.js';
 import { validateProfile, validateRun } from '../src/storage.js';
 
@@ -42,12 +42,20 @@ const round = n => Math.round(n * 10) / 10;
 // Observe a charged button and the corresponding visible battle cue. Input
 // polls are spaced by 100ms of wall time at every speed. A player with a
 // 400ms reaction time spends 1.2 seconds of a 3× warning before answering.
-// Only the optional aim policy points at a visible marked spotter and
-// never activates Overdrive. It is an idealized reaction, not human input.
+// 'aim' points at a visible priority enemy and never uses Overdrive.
+// 'selective' aims too, conserving charges for each trial's mastery budget.
+// Both assume accurate pointing. They are simulations, not human tests.
 function actionCue(state, mode) {
   const od = state.overdrive;
   if (mode === 'off' || mode === 'aim' || od.charge < od.maxCharge || od.activeTimer > 0) return null;
   const f = state.systems.frontier;
+  if (mode === 'selective' && f) {
+    const max = ({ 220: 4, 240: 3, 260: 6 })[state.stageNumber];
+    if (max && od.uses >= max) return null;
+    if (state.stageNumber === 220 && f.tideAt - state.time > 2.2) return null;
+    if (state.stageNumber === 240 && f.flank && f.flank.until - state.time > 2.4) return null;
+    if (state.stageNumber === 260 && !f.tideAt && !f.flank) return null;
+  }
   if (mode === 'ready' || !f || state.fence.hp <= state.fence.maxHp * 0.35) return 'ready';
   if (f.tideAt) return 'tide';
   if (f.bossAction?.kind === 'valve' && f.bossAction.result === 'active') return 'valve';
@@ -85,6 +93,7 @@ function verifySave(state) {
   assert.equal(restored.trial, state.trial);
   assert.deepEqual(getFrontierCue(restored, 'zh'), before);
   assert.deepEqual(getFrontierObjective(restored), getFrontierObjective(state));
+  assert.deepEqual(getTrialFeats(restored), getTrialFeats(state));
   assert.deepEqual(restored.systems.frontier?.review, state.systems.frontier?.review);
   restored.paused = false;
   return restored;
@@ -144,10 +153,12 @@ export function simulateFrontier({
         decisions++;
       }
     }
-    if (mode === 'aim') {
+    if (mode === 'aim' || mode === 'selective') {
       const f = state.systems?.frontier;
       const siren = f?.bossAction?.kind === 'siren' && f.bossAction.result === 'active' && f.bossAction;
-      const marker = f?.salvo || f?.flank || siren;
+      const pilot = f?.pilotId && { id: f.pilotId, started: f.startedAt };
+      const leader = f?.rule === 'convoy' && state.enemies.find(e => e.frontierStacks > 0 && e.y >= 0);
+      const marker = f?.salvo || f?.flank || siren || pilot || (leader && { id: leader.id, started: f.startedAt });
       const target = marker && state.enemies.find(e => e.id === marker.id && e.hp > 0);
       const aim = target && state.time - (marker.at ?? marker.started) >= latency * speed;
       setManualAim(state, !!aim, aim ? target.x : undefined, aim ? target.y : undefined);
@@ -192,6 +203,7 @@ export function simulateFrontier({
     assert.ok(review?.label.zh && review.label.en && review.hint.zh && review.hint.en);
     assert.ok(review.wave > 0 && review.wave <= state.wave.current);
   }
+  const feats = getTrialFeats(state)?.reduce((bits, feat) => feat.achieved ? bits | feat.bit : bits, 0);
   const settlement = settleRun(p, state);
   assert.equal(settlement.result, state.phase);
   assert.equal(validateProfile(p).ok, true, 'invalid profile ' + runId);
@@ -218,7 +230,8 @@ export function simulateFrontier({
       volleys: f.volleys, cooled: f.cooled, vented: round(f.vented), meltdowns: f.meltdowns,
       blocks: f.blockMask,
     },
-    bossAction: f?.bossAction,
+    bossAction: f?.bossAction, feats,
+    events: f?.review, pilots: f?.pilotKills, manualJams: f?.manualJams,
     review: review && { key: review.key, wave: review.wave, count: review.count, tone: review.tone },
     savedAt, saveChecks, stars: settlement.stars, coins: settlement.coins, solvent: settlement.washSolvent,
   };
@@ -250,7 +263,7 @@ function run() {
   const seeds = numbers(opts.seeds || '11,42,73', 0, 0xffffffff);
   const profiles = choices(opts.profiles || 'legacy,income', ['legacy', 'income', 'scaled']);
   const routes = choices(opts.routes || 'match', ['match', ...Object.keys(POLICIES)]);
-  const modes = choices(opts.modes || 'react', ['react', 'ready', 'off', 'aim']);
+  const modes = choices(opts.modes || 'react', ['react', 'ready', 'off', 'aim', 'selective']);
   const picking = choices(opts.picks || 'route', ['route', 'hint', 'first']);
   const [fixtureSeed] = numbers(opts['fixture-seed'] || '11', 0, 0xffffffff);
   const path = resolve(opts.out || 'artifacts/frontier-sim.json');
