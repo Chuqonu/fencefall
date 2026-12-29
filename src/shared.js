@@ -82,7 +82,7 @@ export const ACTIVE_SKILL_IDS = Object.freeze([
 export const SKILL_IDS = Object.freeze(['gun', ...ACTIVE_SKILL_IDS]);
 
 export const MAX_ACTIVE_SKILLS = 4;
-export const TOTAL_STAGES = 200;
+export const TOTAL_STAGES = 260;
 export const STAGES_PER_CHAPTER = 10;
 export const WAVES_PER_STAGE = 20;
 

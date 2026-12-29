@@ -1,11 +1,12 @@
 /**
- * 1:1 《向僵尸开炮》 200-Stage Campaign (20 Chapters × 10 Stages, 20 Waves/Stage).
+ * Campaign including six Frontier chapters (10 stages/chapter, 20 waves/stage).
  *
- * - Continuous Stage 1–200 scaling formulas (recAtk, recPower, walkerHp, walkerDmg, gearTier, stageEnemyCount)
- * - Handcrafted Stages 1–20 (Era 1) + iconic milestone Bosses through Stage 200
- * - Lazy-cached getStageSpec() & getStagePhases(): zero eager 200-stage wave expansion on module import!
+ * - Continuous Stage 1–260 scaling formulas (recAtk, recPower, walkerHp, walkerDmg, gearTier, stageEnemyCount)
+ * - Handcrafted stages 1–20, landmark encounters through stage 200, and six Frontier sectors
+ * - Lazy-cached getStageSpec() & getStagePhases(): zero eager campaign wave expansion on module import!
  */
 import {
+  ARENA,
   STAGES_PER_CHAPTER,
   TOTAL_STAGES,
   WAVES_PER_STAGE,
@@ -15,6 +16,7 @@ import {
   hashSeed,
 } from '../shared.js';
 import { ELITE_MODIFIER_IDS, ENEMIES } from './enemies.js';
+import { FRONTIER_CHAPTERS, arrangeFrontierWave, buildFrontierSpec } from './frontier.js';
 
 export { TOTAL_STAGES, STAGES_PER_CHAPTER, WAVES_PER_STAGE };
 
@@ -44,6 +46,7 @@ const RAW_CHAPTERS = [
   { id: 18, era: 5, biome: 'iron_throne', en: 'Iron Throne', zh: '钢铁王座', palette: { sky: '#1d1c22', ground: '#302e36', accent: '#f2b857' } },
   { id: 19, era: 5, biome: 'doomsday', en: 'Doomsday Inferno', zh: '末日炼狱', palette: { sky: '#360d0d', ground: '#471818', accent: '#ff4838' } },
   { id: 20, era: 5, biome: 'ruined_temple', en: 'Ruined Temple', zh: '破败神庙', palette: { sky: '#1d1226', ground: '#2f203a', accent: '#ffcf54' } },
+  ...FRONTIER_CHAPTERS,
 ];
 
 export const CHAPTERS = freezeDeep(
@@ -84,10 +87,10 @@ export function eraOfStage(s) {
   if (n <= 50) return 2;
   if (n <= 100) return 3;
   if (n <= 150) return 4;
-  return 5;
+  return n <= 200 ? 5 : 6;
 }
 
-const ERA_HP_MULTS = [1.0, 1.0, 1.15, 1.35, 1.80, 2.05];
+const ERA_HP_MULTS = [1.0, 1.0, 1.15, 1.35, 1.80, 2.05, 2.05];
 
 export function eraHpMult(s) {
   return ERA_HP_MULTS[eraOfStage(s)];
@@ -125,8 +128,12 @@ const REC_POWER_TABLE = [0, 120];
       hpStep = 1.036 + (isBoss5 ? 0.012 : 0);
     } else if (s <= 150) {
       hpStep = 1.028 + (isBoss5 ? 0.010 : 0);
-    } else {
+    } else if (s <= 200) {
       hpStep = 1.019 + (isBoss5 ? 0.008 : 0);
+    } else {
+      // Commander and slots are already capped. Most pressure comes from
+      // the formation, exposed windows and objectives, not stat checks.
+      hpStep = 1.00125;
     }
     rawHp *= hpStep;
     WALKER_HP_TABLE[s] = Math.max(WALKER_HP_TABLE[s - 1] + 1, Math.round(rawHp));
@@ -142,8 +149,10 @@ const REC_POWER_TABLE = [0, 120];
       dmgStep = 1.0285 + (isBoss5 ? 0.008 : 0);
     } else if (s <= 150) {
       dmgStep = 1.0185 + (isBoss5 ? 0.005 : 0);
-    } else {
+    } else if (s <= 200) {
       dmgStep = 1.0125 + (isBoss5 ? 0.004 : 0);
+    } else {
+      dmgStep = 1.0018;
     }
     rawDmg *= dmgStep;
     WALKER_DMG_TABLE[s] = Math.max(WALKER_DMG_TABLE[s - 1] + 1, Math.round(rawDmg));
@@ -160,7 +169,7 @@ const REC_POWER_TABLE = [0, 120];
     } else if (s <= 150) {
       atkStep = 1.0140 + (isBoss5 ? 0.003 : 0);
     } else {
-      atkStep = 1.0115 + (isBoss5 ? 0.002 : 0);
+      atkStep = s <= 200 ? 1.0085 : 1.0011;
     }
     rawAtk *= atkStep;
     REC_ATK_TABLE[s] = Math.max(REC_ATK_TABLE[s - 1] + 1, Math.round(rawAtk));
@@ -469,8 +478,8 @@ const MILESTONE_OVERRIDES = Object.freeze({
     en: 'Temple of Final Chaos', zh: '破败神庙·终焉之战',
     bossTitle: { en: 'Final Chaos Maker', zh: '终焉混沌制造者' },
     bossHpBonus: 1.5,
-    focusEn: 'Stage 200 Grand Finale — Ultimate Bastion Mastery!',
-    focusZh: '第 200 关终极神庙决战——向僵尸开炮巅峰试炼！',
+    focusEn: 'Defeat the Chaos Maker to open Iron Customs',
+    focusZh: '击破混沌制造者，开启铁潮海关',
   },
 });
 
@@ -592,7 +601,7 @@ function buildStageSpec(n) {
   const era = eraOfStage(n);
   const rng = createSeededRng(hashSeed(`stage_spec_${n}`));
 
-  const hc = HANDCRAFTED_STAGES[n] || null;
+  const hc = era === 6 ? buildFrontierSpec(n, chapter) : HANDCRAFTED_STAGES[n] || null;
   const mo = MILESTONE_OVERRIDES[n] || null;
 
   let enemies;
@@ -667,6 +676,7 @@ function buildStageSpec(n) {
     biome: chapter.biome,
     palette: chapter.palette,
     wavesCount: WAVES_PER_STAGE,
+    ...(hc?.frontier ? { frontier: hc.frontier } : {}),
     minutes: 4,
     xpPace: Math.round((1.0 + n * 0.008) * 100) / 100,
     boss,
@@ -694,7 +704,7 @@ function buildStageSpec(n) {
 }
 
 /**
- * Lazily builds and caches the lightweight Stage Spec for stage 1..200.
+ * Lazily builds and caches the lightweight Stage Spec for a single stage.
  * Never builds 20-wave spawn schedules until getStagePhases() is called.
  */
 export function getStageSpec(idOrNum) {
@@ -755,6 +765,28 @@ function makeGroup(kind, count, interval, delay, stageNum, waveNum, opts = {}) {
     dropsRoulette: Boolean(opts.dropsRoulette),
     exact: Boolean(opts.exact || opts.isElite || opts.isBoss),
   };
+}
+
+// Dense late-stage rosters can otherwise spend 20+ seconds firing into
+// shielded tanks with no first draft. Trade a few existing spawns for
+// wounded scouts. They must be intercepted to earn their extra experience.
+function leadWithScouts(spec, wave, groups) {
+  const count = wave === 1 ? 1 : 2;
+  const scoutKind = spec.enemies
+    .filter((id) => id !== 'burrower' && id !== 'berserker')
+    .sort((a, b) => ENEMIES[b].speed - ENEMIES[a].speed)[0];
+  if (!scoutKind || groups[0].count <= count) return;
+  const avgXp = spec.enemies.reduce((sum, id) => sum + ENEMIES[id].xp, 0) / spec.enemies.length;
+  const scout = makeGroup(scoutKind, count, count === 1 ? 0 : 0.35, 0, spec.stage, wave, {
+    hp: Math.round(spec.recAtk * 1.3) * (count === 1 ? 1 : 3),
+    speedScale: 1.48,
+    exact: true,
+  });
+  scout.scoutXp = Math.ceil((spec.totalEnemyCount + 85) * avgXp / 410);
+  scout.laneX = ARENA.heroX + (wave === 1 ? 0 : wave === 2 ? -34 : 34);
+  groups[0].count -= count;
+  for (const g of groups) g.delay += 0.75;
+  groups.unshift(scout);
 }
 
 function buildStagePhases(n) {
@@ -926,6 +958,16 @@ function buildStagePhases(n) {
       groups.push(makeGroup(tertiary, c3, span / c3, stagger * 2, n, w));
     }
 
+    const frontierRule = spec.frontier
+      ? arrangeFrontierWave(spec, w, groups, makeGroup, waveHpMult) : null;
+    if (n >= 101 && n <= 200 && w <= 4) {
+      // Approach down the center, then left and right. The gun can pierce
+      // the first two lines while the player builds area damage.
+      for (const g of groups) g.laneX = w <= 2 ? ARENA.heroX : w === 3 ? 108 : 252;
+    }
+    if ((n >= 51 && w === 1) || (n >= 151 && (w === 2 || w === 4))) {
+      leadWithScouts(spec, w, groups);
+    }
     const waveName = isBossWave
       ? { en: `Wave 20 · Boss: ${spec.bossTitle.en}`, zh: `第 20 波 · 首领：${spec.bossTitle.zh}` }
       : isFinalWave
@@ -952,6 +994,7 @@ function buildStagePhases(n) {
       horde: isSurgeWave || isEliteWave || w >= 16,
       name: waveName,
       groups,
+      ...(frontierRule ? { frontierRule } : {}),
     });
   }
 
@@ -959,7 +1002,7 @@ function buildStagePhases(n) {
 }
 
 /**
- * Lazily builds and caches the 20-wave phase array for stage 1..200.
+ * Lazily builds and caches the 20-wave phase array for a single stage.
  */
 export function getStagePhases(idOrNum) {
   const n = stageNumber(idOrNum);

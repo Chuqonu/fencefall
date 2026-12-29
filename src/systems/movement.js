@@ -15,6 +15,7 @@
  * - Knockback, cyclone vortex pull (respecting `knockbackImmune`), and Teleport-to-spawn
  */
 import { ARENA, DIFFICULTIES, clamp, emit, random, uid } from '../shared.js';
+import { bindFrontierEnemy, tideBoost } from './frontier.js';
 import { ELITE_MODIFIERS, ENEMIES } from '../data/enemies.js';
 import { getStageSpec, waveHpMult } from '../data/expeditions.js';
 import {
@@ -267,6 +268,7 @@ export function spawnEnemy(state, kind, overrides = {}) {
     ...drift,
   };
 
+  if (spec?.frontier) bindFrontierEnemy(state, enemy, spec);
   state.enemies.push(enemy);
   return enemy;
 }
@@ -529,6 +531,7 @@ export function updateMovement(state, dt) {
     }
 
     let speedMult = speedFactor;
+    if (state.systems?.frontier) speedMult *= tideBoost(state, enemy, speedFactor);
     if (enemy.enraged) {
       if (Number.isFinite(special?.enrageSpeedMult)) {
         speedMult *= special.enrageSpeedMult;

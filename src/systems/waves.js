@@ -11,6 +11,7 @@
 import { ARENA, DIFFICULTIES, WAVES_PER_STAGE, clamp, emit, hashSeed, random } from '../shared.js';
 import { ENEMIES, getEnemyResists, getEnemyWeaknesses } from '../data/enemies.js';
 import { getStagePhases, getStageSpec, stageNumber } from '../data/expeditions.js';
+import { beginFrontierWave } from './frontier.js';
 import { spawnEnemy, spawnScaledMinion } from './movement.js';
 
 export { spawnScaledMinion };
@@ -211,7 +212,8 @@ function enqueuePhase(state, phase, startAt) {
           eliteModifiers: Array.isArray(group.eliteModifiers) ? group.eliteModifiers.slice() : [],
           dropsRoulette: Boolean(group.dropsRoulette),
           waveNum,
-          spawnX: null,
+          spawnX: group.laneX == null ? null : group.laneX + (isSpecial || group.scoutXp ? 0 : (random(state) - 0.5) * 60),
+          ...(group.scoutXp ? { scoutXp: group.scoutXp } : {}),
         });
         totalScheduled += 1;
       }
@@ -227,7 +229,8 @@ function enqueuePhase(state, phase, startAt) {
       for (let sq = 0; sq < squadCount && emitted < count; sq += 1) {
         const members = Math.min(squadSize, count - emitted);
         const sqStart = startAt + delay + squadGap * sq;
-        const centerX = pickSquadCenterX(state, squadSerial);
+        const centerX = group.laneX == null ? pickSquadCenterX(state, squadSerial)
+          : group.laneX + (random(state) - 0.5) * 42;
         squadSerial += 1;
 
         for (let m = 0; m < members; m += 1) {
@@ -411,6 +414,7 @@ export function updateWaves(state, dt = 0) {
       if (state.fence) state.fence.waveHitTaken = false;
     }
 
+    if (spec?.frontier) beginFrontierWave(state, spec, phase);
     const scheduled = enqueuePhase(state, phase, startAt);
     director.nextWave += 1;
     state.wave.current = phase.wave;
@@ -474,6 +478,10 @@ export function updateWaves(state, dt = 0) {
       _spawnedInWave: true,
       everHit: false,
     };
+    if (Number.isInteger(item.scoutXp) && item.scoutXp > 0 && item.scoutXp <= 20) {
+      spawnOpts.xp = item.scoutXp;
+      spawnOpts.hitShield = 0;
+    }
     if (Number.isFinite(item.spawnX)) {
       spawnOpts.x = item.spawnX;
     }
