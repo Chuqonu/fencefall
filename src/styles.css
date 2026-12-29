@@ -8700,3 +8700,35 @@ html.is-ios-standalone .hud.battle-top {
 .ff-prize-route b { color:#91eacb; font-size:.77rem; }
 .ff-prize-routes button:focus-visible,.ff-prize-routes summary:focus-visible { outline:2px solid #fde696; outline-offset:-3px; }
 .ff-prize-routes button:hover { background:#20394a; }
+
+/* Public price before purchase, exact credits after it. */
+.ff-crate-terms { display:flex; align-items:center; gap:12px; background:#102839; padding:10px; border-left:2px solid #80daf5; }
+.ff-crate-terms > div { display:grid; gap:5px; }
+.ff-crate-terms strong { color:#ffe1a1; font-size:1.01rem; }
+.ff-crate-terms small { color:#e2f0f6; font:700 .83rem/1.2 var(--font-mono); }
+.ff-crate-room { display:flex; flex-wrap:wrap; gap:8px; }
+.ff-crate-room > button { flex:1; min-height:45px; }
+.ff-crate-actual { display:grid; gap:7px; line-height:1.4; font-size:.84rem; color:#e6f3fa; background:#101d2c; border-left:2px solid #85e9bb; padding:9px; text-align:left; }
+.ff-crate-actual > span { color:#bcd3e3; font-size:.8rem; }
+.ff-crate-net,.ff-crate-sums { display:flex; align-items:center; flex-wrap:wrap; column-gap:10px; row-gap:4px; }
+.ff-crate-net { justify-content:space-between; }
+.ff-crate-net strong { color:#90efd0; }
+.ff-crate-net b { color:#ffda86; }
+.ff-crate-credit,.ff-crate-label > span { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+.ff-crate-sums { border-top:1px solid #344452; padding-top:6px; }
+.ff-crate-sums.is-lost { color:#ffb597; }
+.ff-crate-processed > summary { font-weight:700; line-height:1.4; font-size:.86rem; padding:12px 4px; cursor:pointer; color:#eac596; min-height:44px; }
+.ff-crate-label { display:grid; justify-items:end; font-size:.79rem; line-height:1.35; gap:3px; color:#ffc981; }
+.ff-crate-label > span { color:#e6f1f5; }
+.m-crate-stage { scroll-margin-block:8px; }
+.m-crate-stage .m-crate-equip-btn { min-width:54px; min-height:44px; font-size:.8rem; }
+.m-crate-stage .m-crate-stage-head > button { width:44px; height:44px; }
+.m-crate-stage .m-crate-stage-head > button::after { inset:0; }
+.ff-single-socket { display:grid; align-items:center; gap:7px; grid-template-columns:auto minmax(0,1fr); font-size:.86rem; color:#c6dce7; margin-bottom:10px; }
+.ff-single-socket .ff-gem-label { min-height:50px; line-height:1.35; }
+.ff-single-socket .ff-gem-label b { white-space:normal; text-overflow:clip; overflow:visible; }
+@media (max-width:359px) {
+  .m-crate-item { padding:7px; gap:5px; }
+  .m-crate-item .m-crate-equip-btn { padding-inline:6px; }
+  .m-crate-stage .m-crate-stage-head > button { flex:none; }
+}

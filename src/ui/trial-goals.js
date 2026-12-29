@@ -16,13 +16,15 @@ function value(check,lang) {
 export const exceeded = feat => [feat,...feat.limits].find(c=>c.requirement==='max' && c.count>c.target);
 export function trialHud(feat,lang) {
   const failed=exceeded(feat);
+  if (!failed&&feat.blocked)return feat.blocked.label[lang];
   if (failed) return failed.name[lang]+' '+failed.count+'>'+failed.target;
   return feat.name[lang]+' '+(feat.requirement==='max'?'≤'+feat.target:Math.min(feat.count,feat.target)+'/'+feat.target);
 }
 
 export function trialStatus(feat,lang) {
   if (!feat) return '';
-  return [value(feat,lang),...feat.limits.map(check=>check.name[lang]+' '+value(check,lang))].join(' · ');
+  const blocked=feat.blocked&&!exceeded(feat)?(lang==='zh'?'第 '+feat.blocked.wave+' 波 · ':'Wave '+feat.blocked.wave+' · ')+feat.blocked.label[lang]+' · '+feat.blocked.hint[lang]+'\n':'';
+  return blocked+[value(feat,lang),...feat.limits.map(check=>check.name[lang]+' '+value(check,lang))].join(' · ');
 }
 
 export function trackedFeat(run) {

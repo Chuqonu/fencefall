@@ -1316,7 +1316,7 @@ export async function createController(options = {}) {
     if (action === 'claimStageKey') return runMeta(progression.claimStageKeyMilestone, payload.stageMilestone);
     if (action === 'claimPatrol') return runMeta(progression.claimIdlePatrol);
     if (action === 'quickSweep') return runMeta(progression.performQuickSweep);
-    if (action === 'claimStarterPack') return runMeta(progression.claimStarterPack);
+    if (action === 'claimStarterPack') return runMeta(progression.claimStarterPack,payload);
     if (action === 'claimMission') return runMeta(progression.claimMission, payload.id || payload.missionId);
 
     if (action === 'loginCode') return loginWithInput(payload.input ?? payload.code);

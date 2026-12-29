@@ -87,6 +87,7 @@ import {
 } from '../data/meta-catalog.js';
 import {
   GEM_BAG_LIMIT,GEAR_BAG_LIMIT,
+  previewSupplyCrate,previewStarterPack,
   computeGemPageStats,
   computeMetaStats,
   findGemSocket,
@@ -115,7 +116,8 @@ import { openLoadout, undoGearNotice, equipWithSetReview } from './loadouts.js';
 import { battleReview } from './debrief.js';
 import { reviewSingle, reviewSpares } from './salvage.js';
 import { openGemSynthesis, recycleButton } from './gem-tools.js';
-import { gemUndo, gemKeepIds, openGemFit, pageName } from './gem-fit.js';
+import { bindCrate, crateReceipt, convertedChip, reviewStarter, starterMessage } from './crate-review.js';
+import { gemUndo, gemKeepIds, openGemFit, pageName, socketWithReview } from './gem-fit.js';
 import { pageRows, appendPageControl } from './bag-page.js';
 import { exchangeButton } from './gear-exchange.js';
 import { imprintButton } from './engraving.js';
@@ -409,7 +411,7 @@ function findSmartGemPageSocket(profile, gem, {strictUpgradeOnly = false} = {}) 
   let weakestScore = Infinity;
   for (let i = 0; i < cap; i += 1) {
     const curGem = sockets[i] ? bagMap.get(sockets[i]) : null;
-    if (curGem?.locked) continue;
+    if (curGem?.locked || curGem?.pendingWash) continue;
     const sc = curGem ? gemAutoScore(curGem, profile.doctrines?.active) : -1;
     if (sc < weakestScore) {
       weakestScore = sc;
@@ -583,7 +585,7 @@ function actWithPowerDelta(ctx, action, payload) {
   if (!res?.ok) return {res, deltaPower: 0};
   const afterProfile = ctx.api?.getProfile?.() ?? ctx.profile;
   const nextPower = readCombatPower(afterProfile);
-  return {res, deltaPower: Math.max(0, nextPower - prevPower)};
+  return {res, deltaPower: nextPower - prevPower};
 }
 
 function pulseHighlightElement(el, reducedMotion = false) {
@@ -1876,19 +1878,32 @@ function renderMenu(ctx, root) {
       label: tr(api, lang, 'claimStarterPack'),
       className: 'm-mini-btn m-starter-cta btn-emerald is-starter-beacon',
     });
-    claimBtn.addEventListener('click', () => {
-      const {res, deltaPower} = actWithPowerDelta(ctx, 'claimStarterPack');
-      if (res?.ok) {
-        local.justClaimedStarter = true;
+    const offer=previewStarterPack(profile);
+    if(offer.atRisk||offer.capRisk?.length)claimBtn.setAttribute('aria-haspopup','dialog');
+    claimBtn.addEventListener('click',()=>reviewStarter(ctx,claimBtn,offer,{
+      stale:()=>{ctx.rerender();setFlash(ctx,'warn','staleStarter');},
+      bag:()=>sourceActions(ctx).bag(),
+      redeem(expected,confirmed) {
+        if(claimBtn.disabled||api.getProfile()!==profile)return;
+        claimBtn.disabled=true;
+        const {res,deltaPower}=actWithPowerDelta(ctx,'claimStarterPack',{expected,confirmed});
+        if(!res?.ok){ctx.rerender();return;}
+        const jump=res.rewards?.keys===2&&!res.atRisk&&!res.capRisk?.length;
+        local.justClaimedStarter=jump;
         ctx.rerender();
-        setFlash(ctx, 'ok', 'starterClaimed', undefined, {
-          powerDelta: deltaPower,
-          ctaLabel: tr(api, lang, 'starterOpenCratesCta'),
-          ctaTestid: 'btn-toast-open-crates',
-          onCta: jumpToCrates,
+        const inspect=!res.autoEquipped&&res.gemsAdded===1;
+        setFlash(ctx,'ok',starterMessage(res,lang),undefined,{
+          powerDelta:deltaPower,
+          ...(inspect?{
+            ctaLabel:lang==='zh'?'查看宝石':'View gem',ctaTestid:'starter-view-gem',
+            onCta:()=>inspectSupply(ctx,'gems',res.gem),
+          }:jump?{
+            ctaLabel:tr(api,lang,'starterOpenCratesCta'),ctaTestid:'btn-toast-open-crates',
+            onCta:jumpToCrates,
+          }:{}),
         });
-      }
-    });
+      },
+    }));
     const starter = h(doc, 'section', {
       className: 'm-starter m-starter-compact',
       'data-testid': 'starter-pack-card',
@@ -3399,17 +3414,7 @@ function renderGemsPage(ctx, root) {
             setFlash(ctx, 'warn', 'gemBucketFull', {cap: bInfo.cap, bucket: loc(bInfo.name, lang)});
             return;
           }
-          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {
-            bucket: target.bucket,
-            socketIdx: target.socketIdx,
-            gemId: modalGem.id,
-            pageIndex: activePageIdx,
-          });
-          if (res?.ok) {
-            local.gemModal = null;
-            ctx.rerender();
-            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(modalGem.affixId, modalGem.value, lang)}`, undefined, {powerDelta: deltaPower});
-          }
+          socketLootGem(ctx,eqBtn,modalGem,target,()=>{local.gemModal=null;});
         });
         actions.append(eqBtn);
       }
@@ -3612,11 +3617,69 @@ function renderArmoryGearBag(ctx, host, gearById) {
   appendPageControl(host,page,'bottom');
 }
 
+// The item on the receipt may have been dismantled or changed in a
+// different view. Look it up before quoting or applying any replacement.
+function socketLootGem(ctx,button,gem,target,after) {
+  const {lang,api,profile}=ctx;
+  socketWithReview(ctx,button,gem,target,remember=>{
+    if(!remember){setFlash(ctx,'warn','staleGems');return;}
+    const {res,deltaPower}=actWithPowerDelta(ctx,'equipGem',{
+      bucket:target.bucket,socketIdx:target.socketIdx,gemId:gem.id,pageIndex:profile.gems.activePageIndex,
+    });
+    if(!res?.ok)return;
+    remember();
+    after?.();
+    ctx.rerender();
+    setFlash(ctx,'ok',tr(api,lang,'equippedTag')+' · '+formatGemEffect(gem.affixId,gem.value,lang),undefined,{powerDelta:deltaPower});
+  });
+}
+
+function equipLootPart(ctx,button,item) {
+  const {lang,api,profile}=ctx;
+  if(!item||api.getProfile()!==profile||!profile.gear.bag.includes(item)){
+    setFlash(ctx,'warn','staleGear');return;
+  }
+  equipWithSetReview(ctx,button,item,remember=>{
+    const {res,deltaPower}=actWithPowerDelta(ctx,'equipGear',{itemId:item.id});
+    if(!res?.ok)return;
+    remember();
+    local.selectedGearSlot=item.slot;
+    ctx.rerender();
+    setFlash(ctx,'ok',tr(api,lang,'equippedTag')+' · '+tr(api,lang,item.slot),undefined,{powerDelta:deltaPower});
+  },true);
+}
+
 function renderSupplyCrates(ctx, host, badges = null) {
   const {doc, api, lang, profile} = ctx;
   const cur = profile.currencies || {};
   const pity = profile.cratePity || {ordinary: 0, radiant: 0, radiantMythic: 0};
 
+  const zh=lang==='zh';
+  if(local.lastCratePull && local.lastCratePull.owner!==profile) {
+    local.lastCratePull=null;
+    local.animatedCratePull=null;
+  }
+  const purchase={
+    stale() {ctx.rerender();setFlash(ctx,'warn','staleCrate');},
+    manage(kind) {
+      if(kind==='gems') { sourceActions(ctx).bag();return; }
+      local.armorySubTab='gear';
+      local.gearSlotFilter='all';
+      ctx.rerender();
+      doc.querySelector?.('[data-testid="armory-tabs"]')?.scrollIntoView?.({block:'start'});
+    },
+    buy(q,confirmed) {
+      const result=act(ctx,'openSupplyCrate',{tier:q.tier,count:q.count,expected:q,confirmed});
+      if(!result?.ok){ctx.rerender();return;}
+      local.lastCratePull={...result,owner:profile,
+        gems:result.gems.map(g=>({...g})),gear:result.gear.map(g=>({...g}))};
+      local.justClaimedStarter=false;
+      ctx.rerender();
+      const section=doc.querySelector?.('[data-testid="crate-pull-results"]');
+      section?.scrollIntoView?.({block:'start',behavior:'instant'});
+      section?.querySelector?.('[data-testid="btn-close-crate-pull"]')?.focus?.({preventScroll:true});
+    },
+  };
   if (local.lastCratePull) {
     const pull = local.lastCratePull;
     const isNewCratePull = local.animatedCratePull !== pull;
@@ -3639,17 +3702,14 @@ function renderSupplyCrates(ctx, host, badges = null) {
     const pityLeft = Math.max(1, pityMax - pityCur);
     const pityRarityName = tr(api, lang, pullTier === 'radiant' ? 'rarity.legendary.name' : 'rarity.epic.name');
 
-    const bonusEntries = [
-      ['coins', pull.currencies?.coins || 0],
-      ['manuals', pull.currencies?.manuals || 0],
-      ['washSolvent', pull.currencies?.washSolvent || 0],
-    ].filter(([, amt]) => amt > 0);
-
-    const closeBtn = btn(ctx, {className: 'm-mini-btn', label: '✕', testid: 'btn-close-crate-pull'});
+    const closeBtn = btn(ctx, {className: 'm-mini-btn', label: '✕', testid: 'btn-close-crate-pull','aria-label':zh?'关闭开箱结果':'Close crate receipt'});
     closeBtn.addEventListener('click', () => {
       local.lastCratePull = null;
       local.animatedCratePull = null;
       ctx.rerender();
+      const opener=doc.querySelector?.('[data-testid="btn-open-crate-'+pullTier+'-'+pull.count+'"]');
+      opener?.scrollIntoView?.({block:'nearest'});
+      opener?.focus?.({preventScroll:true});
     });
 
     let idx = 0;
@@ -3665,45 +3725,40 @@ function renderSupplyCrates(ctx, host, badges = null) {
       ]),
     ];
 
-    if (bonusEntries.length) {
-      stageChildren.push(h(doc, 'div', {className: 'm-crate-bonus', 'data-testid': 'crate-bonus-loot'}, [
-        h(doc, 'span', {className: 'm-crate-bonus-lbl', text: tr(api, lang, 'crateBonusLoot')}),
-        ...bonusEntries.map(([cKey, amt]) => h(doc, 'span', {className: `m-ops-rchip is-${cKey}`}, [
-          currencyIcon(doc, cKey, 13),
-          h(doc, 'span', {text: `+${formatNum(amt, lang)}`}),
-        ])),
-      ]));
-    }
-
-    const itemNodes = [];
+    stageChildren.push(crateReceipt(ctx,pull));
+    const itemNodes=[];
+    const processed=[];
+    const gemsById=new Map(profile.gems.bag.map(g=>[g.id,g]));
+    const partsById=new Map(profile.gear.bag.map(g=>[g.id,g]));
+    const gone=()=>h(doc,'span',{className:'ff-crate-label',text:zh?'已不在背包':'No longer in bag'});
     for (const g of pullGems) {
       const bucket = gemBucketOf(g);
       const bInfo = GEM_BUCKET_INFO[bucket];
-      const isEq = Boolean(findGemSocket(profile, g.id));
-      const eqBtn = btn(ctx, {
-        testid: `btn-crate-equip-gem-${g.id}`,
-        className: `m-mini-btn m-crate-equip-btn${isEq ? ' is-equipped' : ' btn-emerald'}`,
-        disabled: isEq,
-        label: tr(api, lang, isEq ? 'equippedTag' : 'equipNow'),
-      });
-      if (!isEq) {
-        eqBtn.addEventListener('click', () => {
-          const target = findSmartGemPageSocket(profile, g);
-          if (target.socketIdx < 0) {
-            setFlash(ctx, 'warn', 'gemBucketFull', {cap: bInfo.cap, bucket: loc(bInfo.name, lang)});
-            return;
-          }
-          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {
-            bucket: target.bucket,
-            socketIdx: target.socketIdx,
-            gemId: g.id,
-          });
-          if (res?.ok) {
-            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`, undefined, {powerDelta: deltaPower});
-          }
+      const actual=gemsById.get(g.id);
+      const isEq=!!findGemSocket(profile,g.id);
+      let eqBtn;
+      if(g.autoConverted)eqBtn=convertedChip(ctx,g);
+      else if(!actual)eqBtn=gone();
+      else if(actual.affixId!==g.affixId||actual.rarity!==g.rarity||actual.value!==g.value)
+        eqBtn=h(doc,'span',{className:'ff-crate-label',text:zh?'词条已改':'Affix changed'});
+      else {
+        const target=findSmartGemPageSocket(profile,actual);
+        const full=target.socketIdx<0;
+        const occupied=!full&&!!getActiveGemPage(profile)?.sockets?.[target.bucket]?.[target.socketIdx];
+        const review=occupied||actual.value<0;
+        eqBtn=btn(ctx,{
+          testid:'btn-crate-equip-gem-'+g.id,
+          className:'m-mini-btn m-crate-equip-btn'+(isEq?' is-equipped':' btn-emerald'),
+          disabled:isEq,'aria-haspopup':!isEq&&(review||full)?'dialog':null,
+          label:isEq?tr(api,lang,'equippedTag'):full?(zh?'查看':'Inspect'):review?(zh?'比较':'Review'):tr(api,lang,'equipNow'),
+        });
+        if(!isEq)eqBtn.addEventListener('click',()=>{
+          if(full){inspectSupply(ctx,'gems',actual);return;}
+          socketLootGem(ctx,eqBtn,actual,target);
         });
       }
-      itemNodes.push(h(doc, 'div', {
+      const row=g.autoConverted?processed:itemNodes;
+      row.push(h(doc, 'div', {
         className: `m-drop-chip m-crate-item is-r-${g.rarity}`,
         style: `--pop-delay:${(idx++) * 32}ms`,
       }, [
@@ -3717,27 +3772,25 @@ function renderSupplyCrates(ctx, host, badges = null) {
     }
 
     for (const eq of pullGear) {
-      const isEq = profile.gear?.equipped?.[eq.slot] === eq.id;
-      const eqBtn = btn(ctx, {
-        testid: `btn-crate-equip-gear-${eq.id}`,
-        className: `m-mini-btn m-crate-equip-btn${isEq ? ' is-equipped' : ' btn-emerald'}`,
-        disabled: isEq,
-        label: tr(api, lang, isEq ? 'equippedTag' : 'equipNow'),
-      });
-      if (!isEq) {
-        eqBtn.addEventListener('click', () => {
-          const prevSlot = local.selectedGearSlot;
-          const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: eq.id});
-          if (res?.ok) {
-            if (prevSlot !== eq.slot) {
-              local.selectedGearSlot = eq.slot;
-              ctx.rerender();
-            }
-            setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${tr(api, lang, eq.slot)}`, undefined, {powerDelta: deltaPower});
-          }
+      const current=profile.gear?.equipped?.[eq.slot];
+      const actual=partsById.get(eq.id);
+      const isEq=current===eq.id;
+      let eqBtn;
+      if(eq.autoSalvaged)eqBtn=convertedChip(ctx,eq);
+      else if(!actual)eqBtn=gone();
+      else if(actual.rarity!==eq.rarity||actual.slot!==eq.slot)
+        eqBtn=h(doc,'span',{className:'ff-crate-label',text:zh?'已锻造':'Reforged'});
+      else {
+        eqBtn=btn(ctx,{
+          testid:'btn-crate-equip-gear-'+eq.id,
+          className:'m-mini-btn m-crate-equip-btn'+(isEq?' is-equipped':' btn-emerald'),
+          disabled:isEq,'aria-haspopup':!isEq&&current?'dialog':null,
+          label:isEq?tr(api,lang,'equippedTag'):current?(zh?'比较':'Review'):tr(api,lang,'equipNow'),
         });
+        if(!isEq)eqBtn.addEventListener('click',()=>equipLootPart(ctx,eqBtn,actual));
       }
-      itemNodes.push(h(doc, 'div', {
+      const row=eq.autoSalvaged?processed:itemNodes;
+      row.push(h(doc, 'div', {
         className: `m-drop-chip m-crate-item is-r-${eq.rarity}`,
         style: `--pop-delay:${(idx++) * 32}ms`,
       }, [
@@ -3750,7 +3803,11 @@ function renderSupplyCrates(ctx, host, badges = null) {
       ]));
     }
 
-    stageChildren.push(h(doc, 'div', {className: 'm-drop-grid m-crate-items'}, itemNodes));
+    if(itemNodes.length)stageChildren.push(h(doc, 'div', {className: 'm-drop-grid m-crate-items'}, itemNodes));
+    if(processed.length)stageChildren.push(h(doc,'details',{className:'ff-crate-processed',open:!itemNodes.length},[
+      h(doc,'summary',{'data-testid':'crate-processed',text:(zh?'折币与分解明细':'Conversion details')+' · '+processed.length}),
+      h(doc,'div',{className:'m-crate-items'},processed),
+    ]));
     const showcase = h(doc, 'section', {
       className: `m-card m-crate-showcase m-crate-stage is-r-${bestRarity}${isNewCratePull ? ' is-crate-enter' : ''}`,
       'data-testid': 'crate-pull-results',
@@ -3816,11 +3873,7 @@ function renderSupplyCrates(ctx, host, badges = null) {
         costBadge(doc, b1UseKey ? 'keys' : 'diamonds', unlimitedDia ? '∞' : (b1UseKey ? spec.costKeys : spec.costDiamonds)),
       ]),
     ]);
-    b1.addEventListener('click', () => {
-      const res = act(ctx, 'openSupplyCrate', {tier, count: 1});
-      if (res?.ok) { local.lastCratePull = res; local.justClaimedStarter = false; ctx.rerender(); }
-    });
-
+    if(can1)bindCrate(ctx,b1,previewSupplyCrate(profile,tier,1),purchase);
     const b10UseKey = !unlimitedDia && (cur.keys || 0) >= spec.costKeys * 10;
     const tenPulls = Math.floor(tierKeyPulls / 10);
     const b10 = btn(ctx, {
@@ -3840,10 +3893,7 @@ function renderSupplyCrates(ctx, host, badges = null) {
         costBadge(doc, b10UseKey ? 'keys' : 'diamonds', unlimitedDia ? '∞' : (b10UseKey ? spec.costKeys * 10 : spec.costDiamonds * 10)),
       ]),
     ]);
-    b10.addEventListener('click', () => {
-      const res = act(ctx, 'openSupplyCrate', {tier, count: 10});
-      if (res?.ok) { local.lastCratePull = res; local.justClaimedStarter = false; ctx.rerender(); }
-    });
+    if(can10)bindCrate(ctx,b10,previewSupplyCrate(profile,tier,10),purchase);
     row.append(b1, b10);
     card.append(row);
     host.append(card);
@@ -4732,19 +4782,15 @@ function renderResults(ctx, root) {
         const eqCur = profile.gear?.equipped?.[eq.slot] ? gearById.get(profile.gear.equipped[eq.slot]) : null;
         const isUpgrade = gearById.has(eq.id) && !isEq && (!eqCur || getGearItemScore(eq, profile.doctrines?.active) > getGearItemScore(eqCur, profile.doctrines?.active));
         let eqBtn = null;
-        if (isEq || isUpgrade) {
+        if(eq.autoSalvaged)eqBtn=convertedChip(ctx,eq);
+        else if (isEq || isUpgrade) {
           eqBtn = btn(ctx, {
-            testid: `btn-drop-equip-gear-${eq.id}`,
-            className: `m-mini-btn m-crate-equip-btn${isEq ? ' is-equipped' : ' btn-emerald'}`,
+            testid: 'btn-drop-equip-gear-'+eq.id,
+            className: 'm-mini-btn m-crate-equip-btn'+(isEq?' is-equipped':' btn-emerald'),
             disabled: isEq,
-            label: tr(api, lang, isEq ? 'equippedTag' : 'equipNow'),
+            label: isEq?tr(api,lang,'equippedTag'):eqCur?(lang==='zh'?'比较':'Review'):tr(api,lang,'equipNow'),
           });
-          if (!isEq) {
-            eqBtn.addEventListener('click', () => {
-              const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGear', {itemId: eq.id});
-              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${tr(api, lang, eq.slot)}`, undefined, {powerDelta: deltaPower});
-            });
-          }
+          if (!isEq)eqBtn.addEventListener('click',()=>equipLootPart(ctx,eqBtn,gearById.get(eq.id)));
         }
         dropNodes.push(h(doc, 'div', {
           className: `m-drop-chip m-crate-item is-r-${eq.rarity}`,
@@ -4766,19 +4812,17 @@ function renderResults(ctx, root) {
         const unchanged = now && now.affixId === g.affixId && now.rarity === g.rarity && now.value === g.value;
         const target = !isEq && unchanged ? findSmartGemPageSocket(profile, now, {strictUpgradeOnly: true}) : {bucket, socketIdx: -1};
         let eqBtn = null;
-        if (isEq || target.socketIdx >= 0) {
+        if(g.autoConverted)eqBtn=convertedChip(ctx,g);
+        else if (isEq || target.socketIdx >= 0) {
+          const review=now?.value<0||getActiveGemPage(profile)?.sockets?.[target.bucket]?.[target.socketIdx];
           eqBtn = btn(ctx, {
-            testid: `btn-drop-equip-gem-${g.id}`,
-            className: `m-mini-btn m-crate-equip-btn${isEq ? ' is-equipped' : ' btn-emerald'}`,
+            testid: 'btn-drop-equip-gem-'+g.id,
+            className: 'm-mini-btn m-crate-equip-btn'+(isEq?' is-equipped':' btn-emerald'),
             disabled: isEq,
-            label: tr(api, lang, isEq ? 'equippedTag' : 'equipNow'),
+            label: isEq?tr(api,lang,'equippedTag'):review?(lang==='zh'?'比较':'Review'):tr(api,lang,'equipNow'),
           });
-          if (!isEq && target.socketIdx >= 0) {
-            eqBtn.addEventListener('click', () => {
-              const {res, deltaPower} = actWithPowerDelta(ctx, 'equipGem', {bucket: target.bucket, socketIdx: target.socketIdx, gemId: g.id});
-              if (res?.ok) setFlash(ctx, 'ok', `${tr(api, lang, 'equippedTag')}: ${formatGemEffect(g.affixId, g.value, lang)}`, undefined, {powerDelta: deltaPower});
-            });
-          }
+          if (!isEq && target.socketIdx >= 0)
+            eqBtn.addEventListener('click',()=>socketLootGem(ctx,eqBtn,now,target));
         }
         dropNodes.push(h(doc, 'div', {
           className: `m-drop-chip m-crate-item is-r-${g.rarity}${s.doctrine?.gemId === g.id ? ' is-medal-gem' : ''}`,

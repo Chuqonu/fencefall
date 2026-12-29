@@ -122,18 +122,20 @@ export function comparison(ctx, quote) {
 }
 
 // Hand-picking an item stays instant unless it would break a live tier.
-export function equipWithSetReview(ctx, trigger, item, apply) {
+export function equipWithSetReview(ctx, trigger, item, apply, review=false) {
   const {doc,lang,profile}=ctx;
   const {slot,id}=item;
   const from=profile.gear.equipped[slot]??null;
   const old=profile.gear.bag.find(part=>part.id===from);
   const replacements=[{slot,from,to:id}];
   const equip=()=>apply(()=>rememberFit(profile,replacements));
-  if (!partSet(old) || partSet(old)===partSet(item)) {equip();return;}
+  if (!old || (!review&&(!partSet(old) || partSet(old)===partSet(item)))) {equip();return;}
   const effects=projectSwap(profile,replacements);
-  if (!lostTiers(effects.activeBefore,effects.activeAfter).length) {equip();return;}
+  const loss=lostTiers(effects.activeBefore,effects.activeAfter).length>0;
+  if (!loss&&!review) {equip();return;}
   const zh=lang==='zh';
-  const panel=openPanel(ctx,{id:'set-break',trigger,title:zh?'换装会失去共鸣':'Lose a set bonus?',
+  const title=loss?(zh?'换装会失去共鸣':'Lose a set bonus?'):(zh?'比较新部件':'Compare parts');
+  const panel=openPanel(ctx,{id:'set-break',trigger,title,
     subtitle:t(lang,slot)});
   const stats=()=>computeMetaStats({...profile,gear:{...profile.gear,equipped:{...profile.gear.equipped,[slot]:id}}});
   const before=computeMetaStats(profile);
@@ -143,8 +145,8 @@ export function equipWithSetReview(ctx, trigger, item, apply) {
     ?'原件与刻印留在背包，可在部件页撤销换装。'
     :'The original part and imprint stay in your bag. Undo this swap in Parts.'}));
   const error=h(doc,'p',{className:'ff-plan-error',role:'alert'});
-  const cancel=btn(ctx,{testid:'btn-keep-tier',label:zh?'保留':'Keep set'});
-  const swap=btn(ctx,{testid:'btn-break-tier',label:zh?'仍然换装':'Swap anyway'});
+  const cancel=btn(ctx,{testid:'btn-keep-tier',label:zh?'保留':'Keep current'});
+  const swap=btn(ctx,{testid:'btn-break-tier',label:loss?(zh?'仍然换装':'Swap anyway'):(zh?'换装':'Equip')});
   cancel.addEventListener('click',panel.close);
   swap.addEventListener('click',()=>{
     if (swap.disabled) return;

@@ -1327,7 +1327,7 @@ export function mountShell(root, api) {
         && (!scan.activeBoss || cue.tone === 'danger' || cue.tone === 'success');
       signals.hidden = held || overlayOpen || (!showCue && !showMedal);
       medalText.hidden = !showMedal;
-      medalText.classList.toggle('is-missed',!!focus && !!exceeded(focus));
+      medalText.classList.toggle('is-missed',!!focus && !!(exceeded(focus)||focus.blocked));
       if (showMedal && focus) {
         setText(medalText,trialHud(focus,lang));
         medalText.setAttribute('aria-label',focus.goal[lang]+' '+trialStatus(focus,lang));

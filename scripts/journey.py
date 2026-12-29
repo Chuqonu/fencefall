@@ -202,6 +202,13 @@ class Journey:
                 key=f'btn-open-crate-{tier}-{size}'
                 if not self.tid(key).is_enabled():break
                 self.click(key)
+                if self.present('crate-review'):
+                    # Confirm the planned diamond spend. Keep the currency
+                    # if this trip would convert gear, gems, or overflow caps.
+                    if self.page.locator('[data-testid=crate-review] .ff-salvage-warning').count():
+                        self.click('crate-cancel')
+                        break
+                    self.click('crate-confirm')
                 if self.present('btn-close-crate-pull'):self.click('btn-close-crate-pull')
                 self.close_toast()
             self.click('armory-tab-gear')

@@ -139,6 +139,33 @@ function routeFor(profile, index) {
   return owners.length === 1 ? owners[0] : null;
 }
 
+// A hand-picked gem uses the same comparison and undo format as the
+// multi-socket planner, without asking that planner to choose the item.
+export function singleSocketQuote(profile,gemId,index,computeStats) {
+  const gems=profile?.gems;
+  const pageIndex=gems?.activePageIndex;
+  const current=gems?.pages?.[pageIndex]?.sockets;
+  const incoming=gems?.bag?.find(g=>g.id===gemId);
+  if(!current||!incoming||!Number.isInteger(index))return fail('staleGems');
+  const bucket=getGemBucketForAffix(incoming.affixId);
+  if(index<0||index>=current[bucket]?.length||current[bucket]?.includes(gemId))return fail('staleGems');
+  const from=current[bucket][index];
+  const old=from&&gems.bag.find(g=>g.id===from);
+  if(from&&(!old||old.locked||old.pendingWash))return fail('staleGems');
+  const sockets=copyPage(current);
+  const next=copyPage(current);
+  next[bucket][index]=gemId;
+  const before=computeStats(visiblePage(profile,pageIndex,sockets));
+  const after=computeStats(visiblePage(profile,pageIndex,next));
+  const changes=[{bucket,index,from,to:gemId}];
+  const details=[old,incoming].filter(Boolean).map(gemIdentity);
+  return {
+    ok:true, pageIndex, activePageIndex:pageIndex, sockets, next, changes, gemsChanged:1,
+    details, routeId:routeFor(profile,pageIndex), fillOnly:!from, canUndo:!incoming.locked&&!incoming.pendingWash,
+    before, after, powerGain:after.combatPower-before.combatPower,
+  };
+}
+
 // The score and stats functions come from progression.js to avoid an import
 // cycle. Both the quick action and detailed confirmation use this planner.
 export function createGemFit(computeStats, score, strength = 1) {

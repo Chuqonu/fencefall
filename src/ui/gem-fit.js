@@ -2,7 +2,9 @@
  * Undo stays local to the current game session and is never exported. */
 import {GEM_BUCKET_INFO,getGemBucketForAffix} from '../data/meta-catalog.js';
 import {DOCTRINES} from '../systems/doctrines.js';
-import {previewGemFit} from '../systems/progression.js';
+import {previewGemFit,computeMetaStats} from '../systems/progression.js';
+import {singleSocketQuote} from '../systems/doctrines-gems.js';
+import {sameQuote} from '../systems/doctrines-loadouts.js';
 import {getCard} from '../data/skills.js';
 import {t,formatGemEffect} from '../i18n.js';
 import {gemShapeIcon,navIcon} from './icons.js';
@@ -38,6 +40,52 @@ function gemLabel(ctx,gem) {
     h(doc,'span',{},[h(doc,'small',{text:t(lang,'rarity.'+gem.rarity+'.name')}),
       h(doc,'b',{text:formatGemEffect(gem.affixId,gem.value,lang)})]),
   ]);
+}
+
+// The player can equip into open sockets immediately. Replacing a stone
+// or taking a gun penalty always shows the exact trade and old socket.
+export function socketWithReview(ctx,trigger,item,target,apply) {
+  const {doc,lang,profile,api}=ctx;
+  const zh=lang==='zh';
+  const {socketIdx,bucket}=target;
+  const read=()=>singleSocketQuote(profile,item.id,socketIdx,computeMetaStats);
+  const quote=read();
+  const proceed=()=>apply(quote.ok?()=> {
+    if(quote.canUndo)undoByProfile.set(profile,quote);
+    else undoByProfile.delete(profile);
+  }:null);
+  if(api.getProfile()!==profile||!quote.ok||quote.changes[0].bucket!==bucket)return apply(null);
+  const old=profile.gems.bag.find(g=>g.id===quote.changes[0].from);
+  if(!old&&item.value>=0)return proceed();
+  const panel=openPanel(ctx,{
+    id:'socket-review',trigger,title:old?(zh?'核对宝石替换':'Review gem swap'):(zh?'核对枪伤变化':'Check gun damage'),
+    subtitle:pageName(lang,quote.pageIndex)+' · '+socketName(lang,bucket,socketIdx),
+  });
+  const group=h(doc,'section',{className:'ff-single-socket'},[
+    h(doc,'span',{text:zh?'当前':'Now'}),gemLabel(ctx,old),
+    h(doc,'span',{text:zh?'换成':'After'}),gemLabel(ctx,item),
+  ]);
+  panel.body.append(group,comparison(ctx,quote));
+  if(old)panel.body.append(h(doc,'p',{className:'ff-fit-hint',text:zh?'原宝石保留在背包，其他宝石页不变。'
+    :'The original stays in your bag. Other gem pages stay as they are.'}));
+  if(quote.canUndo)panel.body.append(h(doc,'p',{className:'ff-fit-hint',text:zh?'可在宝石页撤销本次镶嵌。'
+    :'Undo this fit on the Gems page.'}));
+  const error=h(doc,'p',{role:'alert',className:'ff-plan-error'});
+  const cancel=btn(ctx,{testid:'socket-keep',label:zh?'保留现状':'Keep current'});
+  cancel.addEventListener('click',panel.close);
+  const swap=btn(ctx,{testid:'socket-approve',primary:true,label:old?(zh?'替换宝石':'Swap gem'):(zh?'镶嵌':'Socket')});
+  swap.addEventListener('click',()=>{
+    if(swap.disabled)return;
+    swap.disabled=true;
+    if(api.getProfile()!==profile||!sameQuote(quote,read())) {
+      error.textContent=t(lang,'staleGems');return;
+    }
+    panel.close();
+    proceed();
+  });
+  panel.foot.append(error,cancel,swap);
+  panel.show();
+  cancel.focus?.({preventScroll:true});
 }
 
 function capNote(ctx,quote) {
