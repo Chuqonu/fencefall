@@ -1004,7 +1004,8 @@ export function mountShell(root, api) {
     if ((event.code === 'Enter' || event.code === 'Space' || event.code === 'NumpadEnter')
         && screen === 'battle' && state?.eliteRoulette && !state.eliteRoulette.resolved && !state.hiddenPaused) {
       event.preventDefault();
-      api.act('claimEliteRoulette');
+      if(gestureGuard.hidden && overlayRoot.__ffShownSupply===state.eliteRoulette)
+        api.act('claimEliteRoulette');
       return;
     }
     if ((event.code === 'Space' || event.code === 'KeyP') && screen === 'battle' && state) {
@@ -1019,10 +1020,13 @@ export function mountShell(root, api) {
     if (state.phase === 'draft' && !state.eliteRoulette) {
       if (digit >= 1 && digit <= 3) {
         event.preventDefault();
-        // Both touch and keyboard act on the exact set currently shown.
-        if (overlayRoot.__ffShownDraft && state.draft !== overlayRoot.__ffShownDraft) return;
+        // A speed key already in flight must not become the first card
+        // pick. The guard is shared with pointer input and expires once
+        // per new drawer, never once per card in a queued pick sequence.
+        if (!gestureGuard.hidden || state.draft !== overlayRoot.__ffShownDraft) return;
         const choice = overlayRoot.querySelector?.('[data-testid="draft-choice-' + (digit - 1) + '"]');
-        const chain = choice?.getAttribute('data-chain');
+        if(!choice || choice.disabled)return;
+        const chain = choice.getAttribute('data-chain');
         api.act('chooseDraft', chain ? {index: digit - 1, chain} : {index: digit - 1});
       }
       return;
@@ -1118,7 +1122,7 @@ export function mountShell(root, api) {
     const overlayOpen = screen === 'battle' && (draftOpen || rouletteOpen);
     const held = paused || hiddenPaused;
     // Protect the first decision from a shot aimed at the previous scene.
-    // Later picks in a single queue stay instant, as do deliberate hotkeys.
+    // Later picks in a single queue stay instant.
     if (screen==='results' && lastScreen==='battle') protectTransitionInput(245);
     else if (overlayOpen && wasPlaying) protectTransitionInput(130);
     else if (screen!=='results' && !overlayOpen && !gestureGuard.hidden) {
