@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createProfile, startRun } from '../src/engine.js';
 import { GEAR_SLOTS, STAGES_PER_CHAPTER, TOTAL_STAGES } from '../src/shared.js';
 import {
-  createGearItem, createGemItem, settleRun, GEAR_BAG_LIMIT, GEM_BAG_LIMIT,
+  createGearItem, createGemItem, settleRun, GEAR_BAG_LIMIT, GEM_BAG_LIMIT, claimIdlePatrol,
   equipGearItem, saveDoctrineLoadout, previewDoctrineLoadout, previewImprint, applyImprint,
 } from '../src/systems/progression.js';
 import { getFrontierTrial } from '../src/data/frontier.js';
@@ -95,6 +95,7 @@ function checkHistory(p, raw, full) {
   assert.deepEqual(restored.doctrines, p.doctrines);
   assert.deepEqual(restored.blueprints, p.blueprints);
   assert.deepEqual(restored.campaign, p.campaign);
+  assert.deepEqual(restored.patrol, p.patrol);
   assert.deepEqual(restored.settlementLedger, {});
   const ids = restored.settledRuns;
   if (full) assert.equal(ids.length, 2000);
@@ -130,6 +131,8 @@ test('a locked maximum inventory keeps all 2,000 IDs offline, trimming only olde
   while (p.gear.bag.length < GEAR_BAG_LIMIT) createGearItem(p, { rarity: 'supreme' });
   while (p.gems.bag.length < GEM_BAG_LIMIT) createGemItem(p, { rarity: 'supreme' });
   for (const item of [...p.gear.bag, ...p.gems.bag]) item.locked = true;
+  assert.ok(claimIdlePatrol(p, p.patrol.lastClaimMs + 7890123).ok);
+  assert.equal(p.patrol.carry.cycleMs, 7890123);
   p.gear.bag[0].baseAtk += 88; // customized legacy base stats must survive
   const before = structuredClone(p);
   const packed = compactTransferProfile(p);

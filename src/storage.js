@@ -36,6 +36,7 @@ import {
 import { GEAR_SET_IDS } from './data/runes.js';
 import { IMPRINT_LIMIT, validImprintedPart } from './systems/doctrines-imprint.js';
 import { sameQuote } from './systems/doctrines-loadouts.js';
+import { readPatrolCarry } from './systems/doctrines-patrol.js';
 import { ENEMIES, ENEMY_KINDS } from './data/enemies.js';
 import {
   BASTION_MAX_LEVEL,
@@ -765,7 +766,10 @@ export function validateProfile(raw) {
   const lastSweepDay = typeof rawPatrol.lastSweepDay === 'string' && rawPatrol.lastSweepDay.length <= 32
     ? rawPatrol.lastSweepDay
     : '1970-01-01';
+  const carry = readPatrolCarry(rawPatrol.carry);
+  if (!carry) return fail('invalid_bounds');
   const patrol = {
+    ...(Object.keys(carry).length ? { carry } : {}),
     lastClaimMs: rawPatrol.lastClaimMs ?? 0,
     sweepsToday: rawPatrol.sweepsToday ?? 0,
     lastSweepDay,

@@ -22,6 +22,7 @@ import { getFrontierObjective, getTrialFeats } from './frontier.js';
 import { getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
 import { activeGearAffixes, validImprintedPart } from './doctrines-imprint.js';
 import { createGemFit } from './doctrines-gems.js';
+import { accruePatrol } from './doctrines-patrol.js';
 import { createGemSynthesis, hasLooseRecipe } from './doctrines-synthesis.js';
 import { getImprintView, createImprintActions } from './doctrines-engraving.js';
 import { computeGearSetBonuses } from './runes.js';
@@ -135,7 +136,8 @@ function sweepWindow(profile, now) {
   const previous = profile.patrol?.lastSweepDay;
   const count = profile.patrol?.sweepsToday;
   if (!Number.isInteger(count) || count <= 0 || typeof previous !== 'string'
-    || !/^\d{4}-\d{2}-\d{2}$/.test(previous) || day > previous) return { day, used: 0 };
+    || !/^\d{4,5}-\d{2}-\d{2}$/.test(previous)
+    || Number(day.replaceAll('-', '')) > Number(previous.replaceAll('-', ''))) return { day, used: 0 };
   return { day: previous, used: count };
 }
 
@@ -2857,7 +2859,7 @@ export function claimChapterStarChest(profile, chapterIdx, milestone, options = 
     ok: true,
     chapterIdx: idx,
     milestone,
-    rewards: { coins, manuals, blueprints, washSolvent, keys, diamonds, gems, gear },
+    rewards: { ...receivedDrops(coins, gems, gear), manuals, blueprints, washSolvent, keys, diamonds },
   };
 }
 
@@ -2883,9 +2885,9 @@ export function claimStageKeyMilestone(profile, stageMilestone) {
   };
 }
 
-export function getPatrolPendingRewards(profile, nowMs = Date.now()) {
+function patrolQuote(profile, nowMs) {
   if (!isPlainObject(profile) || !validRewardTime(nowMs)) {
-    return {
+    return { pending: {
       elapsedMs: 0,
       hours: 0,
       maxHours: PATROL_MAX_HOURS,
@@ -2898,31 +2900,35 @@ export function getPatrolPendingRewards(profile, nowMs = Date.now()) {
       wallMats: 0,
       gemCount: 0,
       gearCount: 0,
+      gemProgressMs: 0, gearProgressMs: 0,
+      gemOverflowCount: 0, gearOverflowCount: 0,
       claimable: false,
-    };
+    } };
   }
   const now = nowMs;
   const lastMs = validRewardTime(profile.patrol?.lastClaimMs) ? profile.patrol.lastClaimMs : now;
   const maxMs = PATROL_MAX_HOURS * 3600_000;
-  const elapsedMs = clamp(now - lastMs, 0, maxMs);
+  const elapsedMs = clamp(Math.floor(now) - Math.floor(lastMs), 0, maxMs);
   const hours = elapsedMs / 3600_000;
   const baseStage = parseStageNumber(profile.campaign?.highestCleared);
   const base = getStageBaseRewards(baseStage);
-  const amount = (key, rate) => Math.min(Math.floor(base[key] * rate * hours),
+  const { earned, carry, drops, gemProgressMs, gearProgressMs } =
+    accruePatrol(base, elapsedMs, profile.patrol?.carry);
+  const amount = (key) => Math.min(earned[key],
     Math.max(0, MAX_CURRENCY_AMOUNT - (profile.currencies?.[key] || 0)));
-  const coins = amount('coins', 0.55);
-  const potential = Math.floor(base.exp * 0.45 * hours);
+  const coins = amount('coins');
+  const potential = earned.exp;
   const level = clamp(Math.floor(Number(profile.commander?.level) || 1), 1, COMMANDER_MAX_LEVEL);
   let needed = -(profile.commander?.exp || 0);
   for (let n = level; n < COMMANDER_MAX_LEVEL && needed < potential; ++n) needed += commanderExpNeeded(n);
   const exp = Math.max(0, Math.min(potential, needed));
-  const blueprints = amount('blueprints', 0.45);
-  const manuals = amount('manuals', 0.45);
-  const wallMats = amount('wallMats', 0.45);
-  const gemCount = Math.floor(hours / 3);
-  const gearCount = Math.floor(hours / 4);
+  const blueprints = amount('blueprints');
+  const manuals = amount('manuals');
+  const wallMats = amount('wallMats');
+  const gemCount = drops.filter((item) => item === 'gem').length;
+  const gearCount = drops.length - gemCount;
 
-  return {
+  const pending = {
     elapsedMs,
     hours: round4(hours),
     maxHours: PATROL_MAX_HOURS,
@@ -2935,51 +2941,80 @@ export function getPatrolPendingRewards(profile, nowMs = Date.now()) {
     wallMats,
     gemCount,
     gearCount,
+    gemProgressMs, gearProgressMs,
+    gemOverflowCount: Math.max(0, gemCount - Math.max(0, GEM_BAG_LIMIT - (profile.gems?.bag?.length || 0))),
+    gearOverflowCount: Math.max(0, gearCount - Math.max(0, GEAR_BAG_LIMIT - (profile.gear?.bag?.length || 0))),
     claimable: coins > 0 || exp > 0 || blueprints > 0 || manuals > 0 || wallMats > 0 || gemCount > 0 || gearCount > 0,
+  };
+  return { pending, carry, drops };
+}
+
+export function getPatrolPendingRewards(profile, nowMs = Date.now()) {
+  return patrolQuote(profile, nowMs).pending;
+}
+
+// Conversion has already credited the wallet inside createGemItem and
+// createGearItem. Include those exact amounts in the summary without ever
+// adding a second payout. The original drop records remain inspectable.
+function receivedDrops(coins, gems, gear) {
+  let convertedCoins = 0, convertedGems = 0, salvagedGear = 0, forgingStones = 0;
+  for (const gem of gems) {
+    if (!gem.autoConverted) continue;
+    ++convertedGems;
+    convertedCoins += gem.coins;
+  }
+  for (const item of gear) {
+    if (!item.autoSalvaged) continue;
+    ++salvagedGear;
+    convertedCoins += item.salvageYield.coins;
+    forgingStones += item.salvageYield.forgingStones;
+  }
+  return {
+    coins: coins + convertedCoins, forgingStones, convertedCoins, convertedGems, salvagedGear,
+    gemsAdded: gems.length - convertedGems, gearAdded: gear.length - salvagedGear, gems, gear,
   };
 }
 
 export function claimIdlePatrol(profile, nowMs = Date.now(), options = {}) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
   if (!validRewardTime(nowMs)) return fail('invalidTime');
-  ensureProfileMeta(profile);
-  const now = nowMs;
-  const pending = getPatrolPendingRewards(profile, now);
+  const { pending, carry, drops } = patrolQuote(profile, nowMs);
   if (!pending.claimable) return fail('nothingToClaim');
+  ensureProfileMeta(profile);
 
   const rng = makeRng(profile, options.rng);
   const weights = getStageDropRarityWeights(pending.baseStage);
   const gearTier = clamp(Math.ceil(pending.baseStage / STAGES_PER_CHAPTER), 1, 20);
 
-  addCurrency(profile, 'coins', pending.coins);
+  const coins = addCurrency(profile, 'coins', pending.coins);
   addCurrency(profile, 'blueprints', pending.blueprints);
   addCurrency(profile, 'manuals', pending.manuals);
   addCurrency(profile, 'wallMats', pending.wallMats);
   const expRes = addCommanderExp(profile, pending.exp);
 
-  const gems = [];
-  for (let i = 0; i < pending.gemCount; i += 1) {
-    const g = createGemItem(profile, { rarity: rollRarity(weights, rng), rng });
-    if (g) gems.push(g);
-  }
-  const gear = [];
-  for (let i = 0; i < pending.gearCount; i += 1) {
-    const item = createGearItem(profile, { tier: gearTier, rarity: rollRarity(weights, rng), rng });
-    if (item) gear.push(item);
+  const gems = [], gear = [];
+  for (const kind of drops) {
+    const rarity = rollRarity(weights, rng);
+    if (kind === 'gem') gems.push(createGemItem(profile, { rarity, rng }));
+    else gear.push(createGearItem(profile, { tier: gearTier, rarity, rng }));
   }
 
-  profile.patrol.lastClaimMs = now;
+  profile.patrol.lastClaimMs = nowMs;
+  if (profile.commander.level >= COMMANDER_MAX_LEVEL) delete carry.exp;
+  for (const key of ['coins', 'blueprints', 'manuals', 'wallMats']) {
+    if (profile.currencies[key] >= MAX_CURRENCY_AMOUNT) delete carry[key];
+  }
+  if (Object.keys(carry).length) profile.patrol.carry = carry;
+  else delete profile.patrol.carry;
   return {
     ok: true,
     levelsGained: expRes.ok ? expRes.levelsGained : 0,
     rewards: {
-      coins: pending.coins,
+      ...receivedDrops(coins, gems, gear),
       exp: expRes.expAdded || 0,
       blueprints: pending.blueprints,
       manuals: pending.manuals,
       wallMats: pending.wallMats,
-      gems,
-      gear,
     },
   };
 }
@@ -3024,11 +3059,9 @@ export function performQuickSweep(profile, nowMs = Date.now(), options = {}) {
     sweepsLeft: MAX_SWEEPS_PER_DAY - profile.patrol.sweepsToday,
     levelsGained: expRes.ok ? expRes.levelsGained : 0,
     rewards: {
-      coins,
+      ...receivedDrops(coins, gems, gear),
       exp: expRes.expAdded || 0,
       blueprints, manuals, wallMats,
-      gear,
-      gems,
     },
   };
 }
@@ -3331,9 +3364,9 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
   }
 
   const now = Number.isFinite(nowMs) ? nowMs : Date.now();
-  const lastClaimMs = Number.isFinite(profile.patrol?.lastClaimMs) ? profile.patrol.lastClaimMs : now;
-  const elapsedHours = clamp(now - lastClaimMs, 0, PATROL_MAX_HOURS * 3600_000) / 3600_000;
-  const patrolReady = elapsedHours >= 1 ? 1 : 0;
+  const pending = getPatrolPendingRewards(profile, now);
+  const patrolReady = Number(pending.claimable
+    && (pending.elapsedMs >= 3600_000 || pending.gemCount > 0 || pending.gearCount > 0));
   const sweepsUsed = sweepWindow(profile, now).used;
   const sweepsLeft = highestCleared >= 1 ? Math.max(0, MAX_SWEEPS_PER_DAY - sweepsUsed) : 0;
   const patrol = patrolReady + sweepsLeft;
