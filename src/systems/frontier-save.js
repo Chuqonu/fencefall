@@ -8,6 +8,7 @@ import { ARENA, DAMAGE_TYPES, WAVES_PER_STAGE } from '../shared.js';
 import { getStageSpec } from '../data/expeditions.js';
 import { MIRROR_WARNING } from './frontier-artillery.js';
 import { validDawnActor, validDawnState } from './frontier-dawn-save.js';
+import { validEndlessSignal } from './frontier-endless.js';
 import { validFormation } from './frontier-paths.js';
 import { FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
 
@@ -65,7 +66,7 @@ function validApproach(a, stage) {
 }
 
 export function validEncounterSnapshot(s, stage, f) {
-  if (!record(s) || !Array.isArray(s.enemies)) return false;
+  if (!record(s) || !Array.isArray(s.enemies) || !validEndlessSignal(s)) return false;
   const approach = s.systems?.waves?.approach;
   if (!optional(s.systems?.waves?.bossAt, 0, s.time)) return false;
   if (approach != null && !validApproach(approach, stage)) return false;

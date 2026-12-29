@@ -9,6 +9,7 @@ import { bindDawnEnemy, dawnDamage, enterDawnRule, updateDawn } from './frontier
 import { TRACKS } from '../data/frontier-signals.js';
 import { validDawnState } from './frontier-dawn-save.js';
 import { getDawnCue } from './frontier-dawn-cues.js';
+import { endlessCue, updateEndlessSignal } from './frontier-endless.js';
 import { validEncounterSnapshot } from './frontier-save.js';
 import {
   bossHit, checkBossEntry, finishBossAction, getBossCue, openBossAction, startPrism, validBossAction,
@@ -322,7 +323,8 @@ function updateHeat(state, f, dt, overdrive, applyWallDamage) {
 }
 
 export function updateFrontier(state, dt, applyWallDamage, addProjectile) {
-  if (!(dt > 0) || state.paused || state.hiddenPaused || state.phase !== 'playing' || state.endless) return;
+  if (!(dt > 0) || state.paused || state.hiddenPaused || state.phase !== 'playing') return;
+  if (state.endless) return updateEndlessSignal(state, dt, addProjectile);
   if (state.stageNumber <= 200) {
     if (state.wave?.bossSpawned) updateArmorDrill(state, addProjectile);
     return;
@@ -433,7 +435,8 @@ export function validateFrontierState(f, stage, snapshot = null) {
 }
 
 export function getFrontierCue(state, lang = 'en') {
-  if (!state || state.endless) return null;
+  if (!state) return null;
+  if (state.endless) return endlessCue(state, lang);
   if (state.stageNumber <= 200) return getArmorDrillCue(state, lang);
   const f = active(state);
   if (!f || !Object.hasOwn(FRONTIER_RULES, f.rule)) return null;

@@ -11,6 +11,7 @@
 import { ARENA, DIFFICULTIES, WAVES_PER_STAGE, clamp, emit, hashSeed, random } from '../shared.js';
 import { ENEMIES, getEnemyResists, getEnemyWeaknesses } from '../data/enemies.js';
 import { getStagePhases, getStageSpec, stageNumber } from '../data/expeditions.js';
+import { beginEndlessSignal, endlessFlank } from './frontier-endless.js';
 import { beginFrontierWave } from './frontier.js';
 import { spawnEnemy, spawnScaledMinion } from './movement.js';
 
@@ -274,14 +275,20 @@ function enqueueEndlessWave(state, sys, startAt) {
   const waveNum = WAVES_PER_STAGE + idx;
   // Retain V14's initial ramp without letting an arbitrarily deep save
   // generate Infinity, unplayable offscreen health or unsafe totals.
-  const scaleMult = Math.pow(1.16, Math.min(idx, 40));
+  const scaleMult = Math.pow(1.16, Math.min(idx, 120));
+  const flank = endlessFlank(waveNum);
   const enemies = spec?.enemies || ['walker', 'hyena', 'heavy'];
   const count = 24 + Math.min(36, idx * 4);
   const squadSize = 4;
 
   for (let i = 0; i < count; i += 1) {
-    const kind = enemies[i % enemies.length];
-    const def = ENEMIES[kind] || ENEMIES.walker;
+    const original = enemies[i % enemies.length];
+    const def = ENEMIES[original] || ENEMIES.walker;
+    // Preserve the original slot's base HP and damage budget. Only its
+    // silhouette, movement and attack role change on the flanking slots.
+    const flankIndex = Math.floor(i / 5);
+    const flanker = flank && i % 5 === 4;
+    const kind = flanker ? flank.pair[flankIndex % 2] : original;
     const sq = Math.floor(i / squadSize);
     const slot = i % squadSize;
     const centerX = pickSquadCenterX(state, sq);
@@ -298,10 +305,12 @@ function enqueueEndlessWave(state, sys, startAt) {
       speedScale: 1 + Math.min(0.4, idx * 0.03),
       isElite: i === 0 && (idx % 2 === 0 || idx % 3 === 0),
       isBoss: false,
-      eliteModifiers: i === 0 && idx % 2 === 0 ? ['frenzied'] : [],
+      eliteModifiers: i === 0 && idx % 2 === 0 ? [flank?.mod ?? 'frenzied'] : [],
       dropsRoulette: i === 0 && idx % 3 === 0,
       waveNum,
-      spawnX: i === 0 ? null : spawnX,
+      spawnX: i === 0 ? null : flanker
+        ? ((flankIndex + waveNum) % 2 === 0 ? 64 : 296) + Math.round((spawnX - ARENA.heroX) * .16)
+        : spawnX,
     });
   }
   state.director.queue.sort((a, b) => a.at - b.at);
@@ -312,6 +321,7 @@ function enqueueEndlessWave(state, sys, startAt) {
   state.wave.time = 0;
   sys.waveStartedAt = startAt;
   sys.endlessNextAt = startAt + 10;
+  beginEndlessSignal(state, sys, waveNum);
   emit(state, 'wave_start', {
     wave: waveNum,
     total: waveNum,
