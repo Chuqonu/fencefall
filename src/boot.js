@@ -2177,6 +2177,7 @@ async function mount() {
   };
 
   const activateCanvas2D = (reason = '') => {
+    glRenderer?.suspend?.();
     const inst = ensureCanvas2DRenderer();
     activeRenderer = inst;
     activeBackend = 'canvas2d';
@@ -2394,12 +2395,14 @@ async function mount() {
     const token = ++vtPendingToken;
     vtPending = true;
     const doSwap = () => {
-      if (token === vtPendingToken) vtPending = false;
+      if (token !== vtPendingToken) return;
+      vtPending = false;
       seen = '';
       lastInspectorLiveKey = '';
       try { shell?.render?.(); } catch (error) { console.error(error); }
       refresh({force: true, now: performance.now()});
       try { draw(); } catch (error) { console.error(error); }
+      if (toScreen !== 'battle' && !activeRenderer) requestAnimationFrame(warmRenderer);
     };
     const vt = runViewTransition(vtDir, doSwap, {reducedMotion: isReducedMotion()});
     if (!vt) {
@@ -2454,7 +2457,7 @@ async function mount() {
   const warmRenderer = () => {
     paintObserver?.disconnect();
     clearTimeout(warmTimeout);
-    if (!activeRenderer && !document.hidden) syncRendererBackend(api.getProfile()?.settings?.renderer);
+    if (!activeRenderer && !document.hidden && !vtPending) syncRendererBackend(api.getProfile()?.settings?.renderer);
   };
   // Two rAFs can still precede presentation on a cold compositor. Let the
   // browser confirm the first content paint before submitting any GL work.
@@ -2462,7 +2465,11 @@ async function mount() {
     paintObserver = new PerformanceObserver((entries) => {
       if (!entries.getEntriesByName('first-contentful-paint').length) return;
       paintObserver.disconnect();
-      requestAnimationFrame(warmRenderer);
+      clearTimeout(warmTimeout);
+      // Leave a brief input window after paint. An immediate deployment
+      // compiles directly for the battlefield instead of baking a whole city
+      // at lobby resolution and resizing it just as the player taps.
+      warmTimeout = setTimeout(() => requestAnimationFrame(warmRenderer), 220);
     });
     paintObserver.observe({type: 'paint', buffered: true});
     // Embedded browsers may implement paint timing without delivering FCP.
@@ -2538,7 +2545,8 @@ async function mount() {
         const reducedMotion = Boolean(prof?.settings?.reducedMotion);
         const nowMs = performance.now();
         const minInterval = activeBackend === 'webgl2' ? 66 : 200;
-        if (!screenChanged && (reducedMotion || staticMenu || nowMs - lastMenuDrawAt < minInterval)) return;
+        if (!screenChanged && !activeRenderer.needsRedraw?.()
+            && (reducedMotion || staticMenu || nowMs - lastMenuDrawAt < minInterval)) return;
         lastMenuDrawAt = nowMs;
         const camMode = resolveMenuCamMode(view.screen);
         try {
@@ -2604,7 +2612,8 @@ async function mount() {
         ? [state.runId, state.tick, state.phase, activeBackend, language, reducedMotion,
           view.selectedSlot, view.hoverSlot, state.draft?.id, state.eliteRoulette?.id].join('|')
         : '';
-      if (frozen && frozenBattleFrame === frameKey && activeRenderer.isReady?.() !== false) return;
+      if (frozen && frozenBattleFrame === frameKey && activeRenderer.isReady?.() !== false
+          && !activeRenderer.needsRedraw?.()) return;
       frozenBattleFrame = frameKey;
       const uiState = {
         selectedSlot: view.selectedSlot,
@@ -2750,8 +2759,16 @@ async function mount() {
     refresh({now: last});
   });
   window.addEventListener('pagehide', () => {
+    glRenderer?.suspend?.();
     if (!document.hidden && api.getUI().screen === 'battle') api.saveCheckpoint();
     api.flushCloudPush?.();
+  });
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) return;
+    frozenBattleFrame = '';
+    lastDrawnScreen = '';
+    last = performance.now();
+    requestAnimationFrame(warmRenderer);
   });
   window.addEventListener('focus', maybePullOnForeground);
 
@@ -2777,7 +2794,9 @@ async function mount() {
     last = now;
     const state = api.getState();
     const view = api.getUI();
-    if (state && view.screen === 'battle') {
+    // Rendering may compile shaders or await a view transition. Do not run
+    // an invisible battle, drain a magazine or level up before its first draw.
+    if (state && view.screen === 'battle' && activeRenderer && !vtPending && lastDrawnScreen === 'battle') {
       if (document.hidden) state.hiddenPaused = true;
       const prevPhase = state.phase;
       const prevRoulette = state.eliteRoulette;

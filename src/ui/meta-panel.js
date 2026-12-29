@@ -441,6 +441,10 @@ function act(ctx, action, payload, confirmed = false) {
       setFlash(ctx, 'warn', res.reason);
       return res;
     }
+    // Let the shell own the screen swap. Redrawing the old lobby here
+    // creates a spurious paused-run banner underneath the deployment.
+    if (res?.ok && ['start','restart','resume','endless'].includes(action)
+        && ctx.api?.getUI?.()?.screen === 'battle') return res;
     if (action === 'screen' && res?.ok && payload?.name && typeof ctx.rerenderScreen === 'function') {
       ctx.rerenderScreen(payload.name);
     } else {

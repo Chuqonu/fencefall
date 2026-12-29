@@ -5,7 +5,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-from statistics import median
 from playwright.sync_api import sync_playwright
 
 ORIGIN = "http://localhost/"
@@ -46,15 +45,24 @@ def context(browser, dist, mobile, lang, mode="webgl2", fixture=None, width=None
 
 
 def smoke(browser, args, mobile, mode, lang):
-    page, errors = context(browser, args.dist, mobile, lang, mode)
+    fixture=None
+    if mode == 'canvas2d':
+        # Exercise a real saved Canvas preference from the first frame. This
+        # catches accidental GL context creation before the selected backend.
+        from subprocess import check_output
+        raw=check_output(["node","--input-type=module","-e",
+            "import {createProfile} from './src/state.js';const p=createProfile('en');"+
+            "p.settings.renderer='canvas2d';console.log(JSON.stringify(p));"],cwd=ROOT)
+        fixture={'fencefall.v1.profile':json.loads(raw)}
+    page, errors = context(browser, args.dist, mobile, lang, mode, fixture)
     api = "window.__FENCEFALL_API__"
     prefix = ("mobile-" if mobile else "desktop-") + mode
     if mode == "canvas2d":
-        assert page.evaluate(api + ".act('setRenderer',{mode:'canvas2d'}).ok")
+        assert page.evaluate("getRenderStats().backend==='canvas2d' && !document.querySelector('canvas.field-gl')")
     page.screenshot(path=args.out / (prefix + "-lobby.png"))
     play = page.locator(".m-cta-btn").first
     play.tap() if mobile else play.click()
-    page.wait_for_function(api + ".getState()?.time > 2")
+    page.wait_for_function(api + ".getState()?.time > .6")
     board = page.locator("canvas.field:not(.field-gl)")
     bb = board.bounding_box()
     x, y = bb["x"] + bb["width"] * .68, bb["y"] + bb["height"] * .45
@@ -104,11 +112,13 @@ if __name__ == "__main__":
     parser.add_argument("--dist", type=Path, default=ROOT / "dist")
     parser.add_argument("--out", type=Path, default=ROOT / "artifacts/browser")
     parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--software-compositor", action="store_true")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
-                              args=["--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--disable-background-networking"])
+                              args=["--enable-unsafe-swiftshader", "--disable-background-networking"]
+                              + (["--use-angle=swiftshader"] if args.software_compositor else []))
         rows = []
         for _ in range(args.runs):
             for case in [(True, "webgl2", "zh-CN"), (False, "canvas2d", "en-US"), (True, "fallback", "zh-CN")]:
