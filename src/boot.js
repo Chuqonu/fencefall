@@ -14,6 +14,7 @@ import * as combat from './systems/combat.js';
 import * as hero from './systems/hero.js';
 import * as drafts from './systems/drafts.js';
 import * as progression from './systems/progression.js';
+import {setBlueprint} from './systems/blueprints.js';
 import {configureDoctrine} from './systems/doctrines.js';
 import * as runes from './systems/runes.js';
 import * as storage from './storage.js';
@@ -279,7 +280,7 @@ export const ACTIONS = Object.freeze([
   'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
   'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'resolveGemWash', 'openSupplyCrate',
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
-  'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining',
+  'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining', 'setBlueprint', 'focusDraft',
   'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
   'loginCode', 'logoutAccount', 'getSyncLink', 'vipTopUpMats', 'vipUnlockStages', 'vipResetProgress',
   'cloudConnect', 'cloudConnectWorker', 'cloudDisconnect', 'cloudSyncNow', 'cloudForcePush', 'cloudForcePull', 'getCloudPairingLink',
@@ -373,6 +374,9 @@ function profileHash(p) {
     skLvs,
     p.bastion?.level ?? 1,
     p.doctrines?.active || '',
+    p.blueprints?.targets?.[p.doctrines?.active || 'standard'] || '',
+    Object.keys(p.blueprints?.mastered || {}).length,
+    p.campaign?.frontierTrials?.length ?? 0,
     ...Object.values(p.doctrines?.routes || {}).map(r => [r.page, r.picks?.join(''), r.stages?.length].join('/')),
     p.campaign?.highestCleared ?? 0,
     p.campaign?.selectedStage ?? 1,
@@ -1069,6 +1073,12 @@ export async function createController(options = {}) {
 
     if (action === 'chooseDraft') return chooseDraft(payload.index);
 
+    if (action === 'focusDraft') {
+      if (!run) return {ok: false, reason: 'no-run'};
+      const res = drafts.focusDraft(run, payload);
+      if (res.ok) saveRun();
+      return res;
+    }
     if (action === 'rerollDraft') {
       if (!run) return {ok: false, reason: 'no-run'};
       const fn = engine.rerollDraft || drafts.rerollDraft;
@@ -1122,6 +1132,7 @@ export async function createController(options = {}) {
     }
 
     // --- Wave-1 Meta Progression Actions ---
+    if (action === 'setBlueprint') return runMeta(setBlueprint, payload);
     if (action === 'applyTraining') return runMeta(progression.applyTraining, payload);
     if (action === 'configureDoctrine') return runMeta(configureDoctrine, payload);
     if (action === 'reinforceSlot') return runMeta(progression.reinforceGearSlot, payload.slot);
@@ -1711,7 +1722,7 @@ export async function createController(options = {}) {
     'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
   ]);
   const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem']);
-  const EQUIP_SFX_ACTIONS = new Set(['configureDoctrine', 'autoEquipBest', 'autoEquipBestGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
+  const EQUIP_SFX_ACTIONS = new Set(['configureDoctrine', 'setBlueprint', 'autoEquipBest', 'autoEquipBestGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
   const RARITY_RANK = ['common', 'fine', 'rare', 'epic', 'legendary', 'mythic', 'supreme'];
 
   function bestLootRarity(outcome) {

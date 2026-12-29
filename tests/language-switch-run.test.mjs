@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import {createController} from '../src/boot.js';
 import {simulate} from '../src/engine.js';
 import {createProfile} from '../src/state.js';
-import {updateDrafts} from '../src/systems/drafts.js';
 
 function memoryStorage() {
   const data = new Map();
@@ -98,7 +97,8 @@ test('switching language during a run keeps fence HP, upgrades, learned skills, 
   assert.equal(state.time, 0);
   assert.equal(state.fence.hp, state.fence.maxHp);
 
-  elapse(state, 4);
+  // Switch during the approach and again at the real first level-up.
+  elapse(state, 2);
   markFence(state, 543);
   flip(api, state);
 
@@ -111,8 +111,7 @@ test('switching language during a run keeps fence HP, upgrades, learned skills, 
   assertKept(state, beforeReject, 'rejected language');
 
   assert.equal(state.phase, 'playing');
-  state.xp = state.nextDraftXp;
-  assert.equal(updateDrafts(state).ok, true);
+  elapse(state, 8);
   assert.equal(state.phase, 'draft');
   flip(api, state);
 

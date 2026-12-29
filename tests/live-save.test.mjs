@@ -43,6 +43,8 @@ test('live piercing shots near the arena edge round-trip until combat culls them
   const profile = createProfile();
   const state = createRun({seed: 17, profile, runId: 'live-projectile-save'});
   prepare(state);
+  // The live skill tree requires Dry Ice before Bullet Pierce.
+  assert.equal(applyDraftCard(state, 'learn_dry_ice').ok, true);
   assert.equal(applyDraftCard(state, 'gun_pierce').ok, true);
   spawnEnemy(state, 'heavy', {x: 14, y: ARENA.fenceY - 14, hp: 50000, maxHp: 50000, speed: 0, damage: 0});
 

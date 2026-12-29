@@ -20,9 +20,10 @@ import {
   xpRequiredForRunLevel,
 } from '../data/skills.js';
 import { applyDraftCard } from './hero.js';
+import { activePlan, blocksBlueprint, blueprintPath } from './blueprints.js';
 import { doctrineDraft } from './doctrines.js';
 
-const FALLBACK_OVERCLOCK_CARDS = Object.freeze([
+export const FALLBACK_OVERCLOCK_CARDS = Object.freeze([
   {
     id: 'gun_overclock',
     skillId: 'gun',
@@ -165,7 +166,7 @@ export function queuePendingDraftsIfOpen(state) {
   return gained;
 }
 
-function formatOption(state, card) {
+export function formatOption(state, card) {
   const currentRank = Math.max(0, Math.floor(Number(state?.upgrades?.[card.id]) || 0));
   const isEvo = card.kind === 'evolution' || card.kind === 'combo' || card.tier === 3;
   return {
@@ -298,6 +299,35 @@ export function rerollDraft(state) {
   return ok({ rerollsLeft: state.rerollsLeft, options: nextOptions });
 }
 
+/** Spend a regular reroll to exchange only the rightmost choice. The target
+ * belongs to the captured loadout; callers never supply a free card id. */
+export function getFocusOffer(state, path = blueprintPath(state)) {
+  if (!path?.steps.length || state.phase !== 'draft' || state.draft?.options?.length !== 3
+      || state.eliteRoulette || state.hiddenPaused) return null;
+  if (state.draft.options.some(o => path.candidates.has(o.id))) return null;
+  const card = path.steps[0];
+  if (!isCardEligible(card, state)) return null;
+  return {id: card.id, card, replaced: state.draft.options[2].id};
+}
+
+export function focusDraft(state, expected) {
+  if (!state || state.phase !== 'draft' || !state.draft) return fail('no_draft');
+  if (!Number.isInteger(state.rerollsLeft) || state.rerollsLeft <= 0) return fail('no_rerolls');
+  const offer = getFocusOffer(state);
+  if (!offer || expected?.id !== offer.id || expected?.replaced !== offer.replaced) {
+    return fail('focusUnavailable');
+  }
+  const options = state.draft.options.slice(0, 2);
+  options.push(formatOption(state, offer.card));
+  state.draft = {...state.draft, options};
+  state.rerollsLeft--;
+  state.draftRerollsUsed = (state.draftRerollsUsed || 0) + 1;
+  emit(state, 'draft_reroll', {
+    focused: offer.id, rerollsLeft: state.rerollsLeft, rerollsUsed: state.draftRerollsUsed,
+  });
+  return ok({focused: offer.id, rerollsLeft: state.rerollsLeft, options});
+}
+
 /**
  * Chooses draft option at `index`, applies the card to Gun or Active Skill, and either
  * continues seamlessly into the next queued pick (Multi-Level Merge Queue) or resumes combat.
@@ -412,6 +442,23 @@ export function chooseDraft(state, index) {
   });
 }
 
+export function getRoulettePool(virtualState, trackedId = null) {
+  const metaLevels = virtualState.metaStats?.skillLevels || {};
+  const allEligible = getEligibleCards(virtualState, metaLevels);
+  // Prefer upgrades/evolutions/combos for owned skills + Gun (non-learn cards)
+  const ownedPool = allEligible.filter((c) => c.kind !== 'learn');
+  let pool = ownedPool.length > 0 ? ownedPool : allEligible;
+  // A non-interactive supply drop must not lock out a planned element or
+  // spend the last slot on an unrelated skill. The player can still pivot.
+  if (trackedId) {
+    const path = blueprintPath(virtualState, trackedId);
+    if (path && !path.complete && !path.blocked) {
+      pool = pool.filter(c => !blocksBlueprint(virtualState, c, path));
+    }
+  }
+  return pool;
+}
+
 /**
  * Rolls an Elite Kill Supply Crate Roulette (`1` / `3` / `5` bonus cards from owned skills + Gun).
  * Each rolled card is evaluated sequentially on a virtual upgrades copy so earlier rolls can
@@ -424,7 +471,6 @@ export function rollEliteRoulette(state, entry = null) {
   const wave = entry?.wave || state.wave?.current || 1;
   const id = entry?.id || uid(state, 'roul');
 
-  const metaLevels = state.metaStats?.skillLevels || {};
   const virtualState = {
     upgrades: { ...(state.upgrades || {}) },
     learnedSkills: Array.isArray(state.learnedSkills) ? [...state.learnedSkills] : [],
@@ -433,13 +479,10 @@ export function rollEliteRoulette(state, entry = null) {
 
   const awardedCards = [];
   const awardedOptions = [];
+  const trackedId = activePlan(state.profileSnapshot)?.id;
 
   for (let i = 0; i < rolls; i += 1) {
-    const allEligible = getEligibleCards(virtualState, metaLevels);
-    // Prefer upgrades/evolutions/combos for owned skills + Gun (non-learn cards)
-    const ownedPool = allEligible.filter((c) => c.kind !== 'learn');
-    const pool = ownedPool.length > 0 ? ownedPool : allEligible;
-
+    const pool = getRoulettePool(virtualState, trackedId);
     let picked = weightedPickOne(state, pool, (c) => effectiveCardWeight(virtualState, c));
     if (!picked) {
       picked = FALLBACK_OVERCLOCK_CARDS[i % FALLBACK_OVERCLOCK_CARDS.length];
