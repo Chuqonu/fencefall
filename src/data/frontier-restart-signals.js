@@ -56,6 +56,20 @@ export function readAirlift(state) {
   return { carrier: carrier || null, pod, burst };
 }
 
+export const SCRAP_RANGE = 106;
+export const SCRAP_BLAST = 68;
+
+export function readSalvage(state) {
+  const f = state?.systems?.frontier;
+  if (state?.endless || f?.rule !== 'salvage') return null;
+  const scraps = f.scraps || [];
+  const magnet = f.magnet || null;
+  const flash = f.flash?.until > state.time ? f.flash : null;
+  if (!scraps.length && !magnet && !flash) return null;
+  const carrier = magnet && state.enemies?.find(e => e.id === magnet.id && !e.dead && e.hp > 0);
+  return { scraps, carrier: carrier || null, magnet, flash };
+}
+
 /** Compact world-space view of the current mission's nonstandard map pins. */
 export function getFrontierMarkers(state) {
   const f = state?.systems?.frontier;
@@ -68,6 +82,10 @@ export function getFrontierMarkers(state) {
     if (markers.some(m => m.id === id)) return;
     markers.push({ id, x, y, kind });
   };
+  if (f.rule === 'salvage') {
+    add(f.magnet, 'objective');
+    for (const piece of f.scraps || []) add(piece, 'target');
+  }
   if (f.rule === 'airlift' && f.pod) {
     const { carrier, pod } = readAirlift(state);
     add(carrier || pod, 'target');
