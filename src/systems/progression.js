@@ -1411,52 +1411,102 @@ function minRarityOf(a, b) {
   return (RARITY_INDEX[a] ?? 0) >= (RARITY_INDEX[b] ?? 0) ? a : b;
 }
 
-export function openSupplyCrate(profile, tier = 'ordinary', count = 1, options = {}) {
-  if (!isPlainObject(profile)) return fail('invalidProfile');
+// Read only public costs and capacity. No roll, item or future random
+// state is exposed. Gear can drop zero to one time per draw, gems once.
+export function previewSupplyCrate(profile, tier = 'ordinary', count = 1, options = {}) {
+  if (!isPlainObject(profile) || !isPlainObject(profile.currencies)) return fail('invalidProfile');
   if (typeof tier !== 'string' || !Object.hasOwn(SUPPLY_CRATES, tier)) return fail('invalidCrateTier');
   if (!isPlainObject(options) || (options.currency !== undefined
-    && options.currency !== 'diamonds' && options.currency !== 'keys')) return fail('invalidCurrency');
-  const spec = SUPPLY_CRATES[tier];
-  const draws = count;
-  if (!Number.isInteger(draws) || draws < 1 || draws > 10) return fail('invalidCount');
-  ensureProfileMeta(profile);
-
-  const keyCost = spec.costKeys * draws;
-  const diamondCost = spec.costDiamonds * draws;
-  let paidWith = null;
-  let cost = 0;
-
-  const unlimitedDia = hasUnlimitedDiamonds(profile);
-  if (options.currency === 'keys') {
-    if ((profile.currencies.keys || 0) < keyCost) return fail('insufficientKeys');
-    paidWith = 'keys';
-    cost = keyCost;
-  } else if (options.currency === 'diamonds') {
-    if (!unlimitedDia && (profile.currencies.diamonds || 0) < diamondCost) return fail('insufficientDiamonds');
-    paidWith = 'diamonds';
-    cost = diamondCost;
-  } else if (unlimitedDia) {
-    paidWith = 'diamonds';
-    cost = diamondCost;
-  } else if ((profile.currencies.keys || 0) >= keyCost) {
-    paidWith = 'keys';
-    cost = keyCost;
-  } else if ((profile.currencies.diamonds || 0) >= diamondCost) {
-    paidWith = 'diamonds';
-    cost = diamondCost;
-  } else {
-    return fail('insufficientCurrency');
+      && options.currency !== 'diamonds' && options.currency !== 'keys')) return fail('invalidCurrency');
+  if (!Number.isInteger(count) || count < 1 || count > 10) return fail('invalidCount');
+  const gems = profile.gems?.bag, gear = profile.gear?.bag;
+  if (!Array.isArray(gems) || !Array.isArray(gear) || gems.length > GEM_BAG_LIMIT || gear.length > GEAR_BAG_LIMIT) {
+    return fail('invalidProfile');
   }
+  const spec = SUPPLY_CRATES[tier];
+  const keyCost = spec.costKeys * count;
+  const diamondCost = spec.costDiamonds * count;
+  const unlimited = hasUnlimitedDiamonds(profile);
+  const balance = {};
+  for (const key of ['keys', 'diamonds', 'coins', 'manuals', 'washSolvent', 'forgingStones']) {
+    const n = profile.currencies[key] ?? 0;
+    if (!Number.isFinite(n) || n < 0 || n > MAX_CURRENCY_AMOUNT) return fail('invalidProfile');
+    balance[key] = n;
+  }
+  if (unlimited) balance.diamonds = UNLIMITED_DIAMONDS;
+  if (balance.coins === 0 && Number.isFinite(profile.currency) && profile.currency > 0) {
+    if (profile.currency > MAX_CURRENCY_AMOUNT) return fail('invalidProfile');
+    balance.coins = profile.currency;
+  }
+  let paidWith = options.currency;
+  if (!paidWith) {
+    if (unlimited) paidWith = 'diamonds';
+    else if (balance.keys >= keyCost) paidWith = 'keys';
+    else if (balance.diamonds >= diamondCost) paidWith = 'diamonds';
+    else return fail('insufficientCurrency');
+  }
+  const cost = paidWith === 'keys' ? keyCost : diamondCost;
+  const actualCost = paidWith === 'diamonds' && unlimited ? 0 : cost;
+  if (balance[paidWith] < actualCost) return fail(paidWith === 'keys' ? 'insufficientKeys' : 'insufficientDiamonds');
 
-  spendCurrency(profile, paidWith, cost);
+  const stage = profile.campaign?.highestCleared ?? 0;
+  const opened = profile.totalCratesOpened ?? 0;
+  const pity = {};
+  for (const key of ['ordinary', 'radiant', 'radiantMythic']) {
+    const v = profile.cratePity?.[key] ?? 0;
+    if (!Number.isInteger(v) || v < 0 || v > 1000) return fail('invalidProfile');
+    pity[key] = v;
+  }
+  if (!Number.isInteger(stage) || stage < 0 || stage > TOTAL_STAGES
+      || !Number.isInteger(opened) || opened < 0 || opened > 1e10) return fail('invalidProfile');
+
+  const baseStage = Math.max(1, stage);
+  const gemFree = GEM_BAG_LIMIT - gems.length;
+  const gearFree = GEAR_BAG_LIMIT - gear.length;
+  const convertedGems = Math.max(0, count - gemFree);
+  const maxSalvagedGear = Math.max(0, count - gearFree);
+  const baseCoins = count * (tier === 'radiant' ? 220 + 25 * baseStage : 90 + 12 * baseStage);
+  const maxTier = weights => RARITIES.filter(id => weights[id] > 0).at(-1);
+  const topGem = maxTier(spec.gemWeights);
+  const topGear = getGearSalvageYield(1, maxTier(getStageDropRarityWeights(baseStage)));
+  const capBounds = {
+    coins: baseCoins + convertedGems * gemOverflowCoins(topGem) + maxSalvagedGear * topGear.coins,
+    manuals: count * spec.manualsRange[1],
+    washSolvent: count * spec.solventRange[1],
+    forgingStones: maxSalvagedGear * topGear.forgingStones,
+  };
+  const capRisk = Object.keys(capBounds).filter(key => capBounds[key] > MAX_CURRENCY_AMOUNT - balance[key]);
+  return {
+    ok: true, tier, count, paidWith, cost, actualCost, unlimited, keyCost, diamondCost,
+    baseStage, baseCoins, gemFree, gearFree, gemsAdded: count - convertedGems,
+    convertedGems, maxSalvagedGear, atRisk: convertedGems > 0 || maxSalvagedGear > 0,
+    capRisk, balance, pity, opened,
+    // A quote cannot be reused, even at a capped lifetime counter with
+    // unlimited diamonds and two full inventories. Every draw creates an ID.
+    nextGemId: profile.gems.nextGemId ?? 1,
+  };
+}
+
+export function openSupplyCrate(profile, tier = 'ordinary', count = 1, options = {}) {
+  const quote = previewSupplyCrate(profile, tier, count, options);
+  if (!quote.ok) return quote;
+  if (options.expected !== undefined) {
+    if (!sameQuote(options.expected, quote)) return fail('staleCrate');
+    if ((quote.atRisk || quote.capRisk.length) && options.confirmed !== true) return fail('confirmCrateOverflow');
+  } else if (options.confirmed !== undefined) return fail('staleCrate');
+  const { paidWith, cost, actualCost, baseStage, baseCoins } = quote;
+  const draws = count;
+  const spec = SUPPLY_CRATES[tier];
+  ensureProfileMeta(profile);
+  if (!spendCurrency(profile, paidWith, cost)) return fail('insufficientCurrency');
   profile.totalCratesOpened = Math.min(1e10, (Number(profile.totalCratesOpened) || 0) + draws);
   const rng = makeRng(profile, options.rng);
-  const baseStage = Math.max(1, profile.campaign.highestCleared || 1);
   const gearTier = clamp(Math.ceil(baseStage / STAGES_PER_CHAPTER), 1, 20);
 
   const gems = [];
   const gear = [];
-  const currencies = { coins: 0, manuals: 0, washSolvent: 0 };
+  const currencies = { coins: 0, manuals: 0, washSolvent: 0, forgingStones: 0 };
+  const gross = { coins: baseCoins, manuals: 0, washSolvent: 0, forgingStones: 0 };
 
   for (let i = 0; i < draws; i += 1) {
     let rarity = rollRarity(spec.gemWeights, rng);
@@ -1495,13 +1545,16 @@ export function openSupplyCrate(profile, tier = 'ordinary', count = 1, options =
 
     const [minM, maxM] = spec.manualsRange;
     const manuals = minM + Math.floor(rng() * (maxM - minM + 1));
-    const coins = Math.round((tier === 'radiant' ? 220 : 90) + baseStage * (tier === 'radiant' ? 25 : 12));
+    const coins = baseCoins / draws;
+    gross.manuals += manuals;
+    if (gem?.autoConverted) gross.coins += gemOverflowCoins(gem.rarity);
     currencies.manuals += addCurrency(profile, 'manuals', manuals);
     currencies.coins += addCurrency(profile, 'coins', coins);
 
     const [minS, maxS] = spec.solventRange;
     if (maxS > 0) {
       const solvent = minS + Math.floor(rng() * (maxS - minS + 1));
+      gross.washSolvent += solvent;
       currencies.washSolvent += addCurrency(profile, 'washSolvent', solvent);
     }
 
@@ -1510,19 +1563,30 @@ export function openSupplyCrate(profile, tier = 'ordinary', count = 1, options =
         ? minRarityOf(rollRarity(getStageDropRarityWeights(baseStage), rng), 'rare')
         : rollRarity(getStageDropRarityWeights(baseStage), rng);
       const item = createGearItem(profile, { tier: gearTier, rarity: gRarity, rng });
+      if (item?.autoSalvaged) {
+        const salvage = getGearSalvageYield(item.tier, item.rarity);
+        gross.coins += salvage.coins;
+        gross.forgingStones += salvage.forgingStones;
+      }
       if (item) gear.push(item);
     }
   }
 
+  const received = receivedDrops(currencies.coins, gems, gear);
+  currencies.coins = received.coins;
+  currencies.forgingStones = received.forgingStones;
+  const lost = {};
+  for (const key of Object.keys(gross)) lost[key] = Math.max(0, gross[key] - currencies[key]);
   return {
     ok: true,
     tier,
     count: draws,
     paidWith,
     cost,
-    gems,
-    gear,
+    actualCost,
+    ...received,
     currencies,
+    lost,
     pity: { ...profile.cratePity },
   };
 }
@@ -3416,7 +3480,10 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
   const radiantKeyCost = Number(SUPPLY_CRATES.radiant?.costKeys) || 0;
   const keyPulls = Math.floor(keys / ordinaryKeyCost);
   const crateRadiantKeyPulls = radiantKeyCost > 0 ? Math.floor(keys / radiantKeyCost) : 0;
-  const armoryCrates = Math.min(99, keyPulls);
+  // The red dot advertises draws whose guaranteed gem still fits.
+  // Keep both real key-purchase counts available to the supply screen.
+  const gemSlots = Math.max(0, GEM_BAG_LIMIT - (profile.gems?.bag?.length || 0));
+  const armoryCrates = Math.min(99, keyPulls, gemSlots);
 
   // 3. Armory — Gatling Parts Bag (better unequipped parts) & Workbench Slots (Reinforce + Forge)
   const gearBag = Array.isArray(profile.gear?.bag) ? profile.gear.bag : [];
