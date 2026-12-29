@@ -48,6 +48,11 @@ export function readSluiceSplash(state) {
   return !state?.endless && f?.rule === 'sluice' && f.splash?.until > state.time ? f.splash : null;
 }
 
+export const POD_CAPTURE_TIME = .4;
+export const POD_GUIDE_TIME = .18;
+export const POD_LOCK_TIME = .48;
+export const POD_BLAST_RADIUS = 70;
+
 export function readAirlift(state) {
   const f = state?.systems?.frontier;
   if (state?.endless || f?.rule !== 'airlift') return null;
@@ -55,7 +60,12 @@ export function readAirlift(state) {
   const burst = f.burst?.until > state.time ? f.burst : null;
   if (!pod && !burst) return null;
   const carrier = pod?.phase === 'lift' && state.enemies?.find(e => e.id === pod.carrierId && !e.dead && e.hp > 0);
-  return { carrier: carrier || null, pod, burst };
+  return {
+    carrier: carrier || null, pod, burst,
+    captureRatio: pod?.armed ? 1 : Math.min(1, Math.max(0, pod?.jam || 0) / POD_CAPTURE_TIME),
+    guideRatio: Math.min(1, Math.max(0, pod?.guide || 0) / POD_GUIDE_TIME),
+    landingLocked: pod?.phase === 'drop' && pod.until - state.time <= POD_LOCK_TIME,
+  };
 }
 
 export const SCRAP_RANGE = 106;
