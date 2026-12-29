@@ -8,13 +8,13 @@
  * - NO flat 400 DPS cap on Burn! Supports both ATK-scaled fire burn AND uncapped True %HP burns
  *   (Fuel Bomb Lv.26 1%/s, Wind 风百, Thermo 温百, Electro 电百, Laser 激百, Scorched Earth, Fallout).
  * - Freeze stops movement & attack, immediately terminates `berserker` <30% invuln/enrage, and
- *   triggers `boss_abyssal` 4% Max HP heal!
+ *   triggers the catalogued `boss_abyssal` heal instead of freezing it.
  * - Paralyze interrupts & locks movement/attacks (respects statusResist like Thunder Lizard -50%).
  * - Vulnerable (+30% / +45% Drone) & stacking Frostbite (+3%/stack + Frostburn gem DoT).
  * - Respects `enemyDef.statusImmune`, Armored Zombie `hitShield` debuff immunity, `metaStats.debuffDurationPct`,
  *   `boss_glutton` -50% debuff duration, and `bandage`/`boss_troll` -75% (-80% Sulfur) heal suppression while burning.
  */
-import { DAMAGE_TYPES, clamp, emit } from '../shared.js';
+import { DAMAGE_TYPES, clamp, emit, random } from '../shared.js';
 import { ENEMIES, resolveElementResist } from '../data/enemies.js';
 
 export const STATUS_TYPES = Object.freeze([
@@ -128,6 +128,20 @@ export function statusDurationScale(enemy, type, state = null) {
 }
 
 /**
+ * A freezing contact can stop a charging Berserker even though the hit
+ * cannot damage it. Call only at an actual freeze-capable impact. Return
+ * true to consume that impact without triggering damage or on-hit bonuses.
+ * Generic ice damage, reflected damage and DoT ticks never use this path.
+ */
+export function freezeChargingBerserker(state, enemy, skillId, duration, chance = 1) {
+  if (!enemy?.enraged || !(enemy.invulnTimer > 0) || !getDef(enemy)?.special?.stoppedByFreeze
+      || !finite(duration) || duration <= 0 || isDead(enemy) || enemy.hitShield > 0
+      || isStatusImmune(enemy, 'freeze')) return false;
+  if (chance < 1 && random(state) >= chance) return false;
+  return applyStatus(state, enemy, { type: 'freeze', duration, skillId }).ok;
+}
+
+/**
  * Applies a status effect to an enemy.
  * Supports both `(state, enemy, spec)` and legacy `(enemy, spec)` call signatures.
  */
@@ -155,7 +169,7 @@ export function applyStatus(stateOrEnemy, enemyOrSpec, maybeSpec) {
 
   const def = getDef(enemy);
 
-  // Special case: Abyssal Leviathan heals 4% Max HP when hit by Freeze!
+  // Abyssal Leviathan heals instead. Repeated hits share one cooldown.
   if (type === 'freeze' && (def?.healOnFreeze || 0) > 0) {
     if ((enemy.freezeHealIcd || 0) <= 0) {
       const healAmt = Math.max(1, Math.round(enemy.maxHp * def.healOnFreeze));

@@ -29,6 +29,7 @@ import { getSkillMetaMultiplier } from '../data/skills.js';
 import { ensureGunState, ensureMetaStats, getGunStats, syncGunState } from './hero.js';
 import {
   applyStatus,
+  freezeChargingBerserker,
   getDamageTakenFactor,
   hasAnyDebuff,
   isBurning,
@@ -1366,6 +1367,7 @@ function spawnGunCryoShards(state, proj, hitEnemy, hitX, hitY) {
 }
 
 function handleGunBulletHit(state, proj, enemy, hitX, hitY) {
+  if (proj.element === 'ice' && freezeChargingBerserker(state, enemy, 'gun', proj.freezeDuration)) return;
   const wasFrozen = isFrozen(enemy);
   const dealt = damageEnemy(state, enemy, proj.coeff, {
     usePipeline: true,
@@ -1566,7 +1568,8 @@ function updateProjectiles(state, dt) {
       if (proj.kind === 'gun_bullet' || proj.kind === 'split_bullet') {
         handleGunBulletHit(state, proj, enemy, hx, hy);
       } else if (proj.kind === 'dry_ice_shard' && proj.skillId === 'gun') {
-        const dealt = damageEnemy(state, enemy, proj.coeff, {
+        const stopped = freezeChargingBerserker(state, enemy, 'gun', proj.freezeDuration);
+        const dealt = stopped ? 0 : damageEnemy(state, enemy, proj.coeff, {
           usePipeline: true,
           coeff: proj.coeff,
           inRunTotalMult: proj.inRunTotalMult ?? 1,

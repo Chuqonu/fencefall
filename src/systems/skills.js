@@ -21,6 +21,7 @@ import { ensureMetaStats } from './hero.js';
 import {
   applyPercentDot,
   applyStatus,
+  freezeChargingBerserker,
   isBurning,
   isFrostbitten,
   isFrozen,
@@ -540,6 +541,7 @@ function castDryIce(state) {
 }
 
 function onDryIceHit(state, proj, enemy, hx, hy) {
+  if (freezeChargingBerserker(state, enemy, 'dry_ice', proj.freezeDuration)) return;
   const dealt = damageEnemy(state, enemy, proj.coeff, {
     usePipeline: true,
     coeff: proj.coeff,
@@ -1568,6 +1570,7 @@ function castAirBlade(state) {
 }
 
 function onAirBladeHit(state, proj, enemy, hx, hy) {
+  if (freezeChargingBerserker(state, enemy, 'air_blade', proj.freezeDuration)) return;
   const dealt = damageEnemy(state, enemy, proj.coeff, {
     usePipeline: true,
     coeff: proj.coeff,
@@ -2394,6 +2397,7 @@ function updateHazards(state, dt) {
         for (const enemy of [...(state.enemies || [])]) {
           if (!isTargetableEnemy(enemy, true)) continue;
           if (Math.hypot(enemy.x - h.x, enemy.y - h.y) > h.radius + (enemy.radius || 12)) continue;
+          if (h.frostCyclone && freezeChargingBerserker(state, enemy, 'cyclone', .8, .25)) continue;
           const dealt = damageEnemy(state, enemy, h.coeff, {
             usePipeline: true,
             coeff: h.coeff,
@@ -2469,6 +2473,7 @@ function updateHazards(state, dt) {
           const d = Math.hypot(enemy.x - h.x, enemy.y - h.y);
           if (d > h.radius + (enemy.radius || 12)) continue;
           const inCore = d <= h.radius * 0.5;
+          if (freezeChargingBerserker(state, enemy, 'ice_storm', h.freezeDuration || 1.2, inCore ? 1 : .55)) continue;
           const dealt = damageEnemy(state, enemy, h.coeff, {
             usePipeline: true,
             coeff: h.coeff,
