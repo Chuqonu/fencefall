@@ -4,7 +4,7 @@
  * after the volatile per-run settlement ledger has been trimmed.
  */
 import { ARENA, DAMAGE_TYPES, RARITIES, STAGES_PER_CHAPTER, TOTAL_STAGES, clamp, emit } from '../shared.js';
-import { DOCTRINES, DOCTRINE_IDS, DOCTRINE_GATES, FRONTIER_START } from '../data/doctrines.js';
+import { DOCTRINES, DOCTRINE_IDS, DOCTRINE_GATES, DOCTRINE_GOALS, FRONTIER_START } from '../data/doctrines.js';
 import { GEM_PAGE_COUNT, RARITY_INDEX, getGemAffixValue, getStageFirstClearGemRarity } from '../data/meta-catalog.js';
 
 export { DOCTRINES, DOCTRINE_IDS, DOCTRINE_GATES, FRONTIER_START };
@@ -101,6 +101,13 @@ export function configureDoctrine(profile, payload) {
   return { ok: true, id, page: profile.gems?.activePageIndex ?? 0 };
 }
 
+export function getDoctrineGoal(id, stageNumber) {
+  if (!validId(id)) return null;
+  const stage = validStage(stageNumber) ? stageNumber : 1;
+  const order = stage <= 20 ? 0 : stage <= 50 ? stage % 2 : (stage - 1) % 3;
+  return DOCTRINE_GOALS[id][order];
+}
+
 export function getDoctrineView(profile, stageNumber) {
   const highest = profile?.campaign?.highestCleared || 0;
   const stage = validStage(stageNumber) ? stageNumber : (profile?.campaign?.selectedStage || 1);
@@ -110,6 +117,7 @@ export function getDoctrineView(profile, stageNumber) {
     const { stages, picks, page } = dossier.routes[id];
     return {
       ...def,
+      ...getDoctrineGoal(id, stage),
       stages: stages.slice(), picks: picks.slice(), page,
       medals: stages.length,
       earned: stages.includes(stage),
@@ -173,7 +181,11 @@ export function validDoctrineCombat(record, time) {
     && (record.element === null || DAMAGE_TYPES.includes(record.element))
     && Number.isFinite(record.lastHit) && record.lastHit >= 0 && record.lastHit <= time
     && Number.isFinite(record.nextProc) && record.nextProc >= 0 && record.nextProc <= time + 0.501
-    && Number.isInteger(record.shield) && record.shield >= 0 && record.shield <= 4);
+    && Number.isInteger(record.shield) && record.shield >= 0 && record.shield <= 4
+    && [record.burstHits ?? 0, record.burstSwitches ?? 0, record.lateUses ?? 0]
+      .every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 1e12)
+    && Number.isInteger(record.elements ?? 0) && (record.elements ?? 0) >= 0 && (record.elements ?? 0) < 32
+    && Number.isInteger(record.eliteWaves ?? 0) && (record.eliteWaves ?? 0) >= 0 && (record.eliteWaves ?? 0) < 16);
 }
 
 function blocksLeft(state, plan) {
@@ -185,10 +197,26 @@ export function getDoctrineProgress(state) {
   const plan = state?.metaStats?.doctrine;
   if (!validId(plan?.id)) return null;
   const { id } = plan;
-  const { target } = DOCTRINES[id];
+  const objective = getDoctrineGoal(id, state.stageNumber);
+  const { key, target } = objective;
   const rec = state.systems?.doctrine;
-  const current = (id === 'breach' ? rec?.hits : id === 'arc' ? rec?.switches : state.overdrive?.uses) || 0;
-  return { id, current, target, met: current >= target, shield: blocksLeft(state, plan) };
+  let current = rec?.[key] || 0;
+  if (key === 'uses') current = state.overdrive?.uses || 0;
+  if (key === 'mods') {
+    current = 0;
+    for (const mod in state.upgrades) {
+      if (mod.startsWith('gun_') && state.upgrades[mod] > 0) current += 1;
+    }
+  }
+  if (key === 'elements' || key === 'eliteWaves') {
+    let bits = current;
+    current = 0;
+    while (bits) {
+      current += 1;
+      bits &= bits - 1;
+    }
+  }
+  return { ...objective, id, current, met: current >= target, shield: blocksLeft(state, plan) };
 }
 
 function trimCooldown(state, seconds, longest) {
@@ -208,6 +236,7 @@ function gunProc(state, rec, period) {
   if (state.time + 1e-8 < rec.nextProc) return false;
   rec.nextProc = state.time + 0.2;
   rec.hits += 1;
+  if (state.overdrive?.activeTimer > 0) rec.burstHits = (rec.burstHits || 0) + 1;
   return rec.hits % period === 0;
 }
 
@@ -251,12 +280,14 @@ export function doctrineHit(state, enemy, skillId, damageType, hooks) {
   } else if (id === 'arc') {
     let factor = gun ? 0.88 : 1;
     if (damageType === 'physical' || !DAMAGE_TYPES.includes(damageType)) return factor;
+    rec.elements = (rec.elements || 0) | (1 << (DAMAGE_TYPES.indexOf(damageType) - 1));
     const window = picks[3] === 0 ? 8 : picks[3] === 1 ? 2 : 4;
     const switched = rec.element && rec.element !== damageType && state.time - rec.lastHit <= window;
     rec.element = damageType;
     rec.lastHit = state.time;
     if (!switched || state.time + 1e-8 < rec.nextProc) return factor;
     rec.switches += 1;
+    if (state.overdrive?.activeTimer > 0) rec.burstSwitches = (rec.burstSwitches || 0) + 1;
     factor *= picks[3] === 1 ? 1.85 : 1.4;
     if (picks[0] === 0) hooks.applyStatus(state, enemy, { type: 'slow', duration: 2, factor: 0.7, skillId });
     if (picks[0] === 1) {
@@ -284,7 +315,13 @@ export function doctrineOverdrive(state, hooks) {
   if (!plan) return;
   const { id, picks } = plan;
   if (id === 'guard') {
-    combatRecord(state).shield = picks[2] === 1 ? 4 : 2;
+    const rec = combatRecord(state);
+    rec.shield = picks[2] === 1 ? 4 : 2;
+    const wave = state.wave?.current;
+    if (wave >= 5 && wave <= 20 && wave % 5 === 0) {
+      rec.eliteWaves = (rec.eliteWaves || 0) | (1 << (wave / 5 - 1));
+    }
+    if (wave >= 15 && wave <= 20) rec.lateUses = (rec.lateUses || 0) + 1;
     if (picks[0] === 0) hooks.healWall(state, state.fence.maxHp * 0.06, 'field_repair');
   }
   if (id === 'arc' && picks[2] === 1) {

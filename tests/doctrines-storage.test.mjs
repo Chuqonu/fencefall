@@ -165,3 +165,85 @@ test('full inventories and all medals fit compact v4 transfer, with zero real HT
   }
   assert.deepEqual(p, before);
 });
+
+test('all six chapter trials require a prior standard clear and grant one Supreme gem across repeats, transfer and endless', () => {
+  const p = createProfile();
+  p.campaign.highestCleared = TOTAL_STAGES;
+  p.campaign.frontierTrials = [];
+  for (let stage = 210; stage <= TOTAL_STAGES; stage += 10) {
+    const make = (id) => {
+      const s = startRun({ stage, profile: p, seed: 123, runId: id });
+      s.trial = true;
+      s.wave.current = s.wave.cleared = 20;
+      s.phase = 'victory';
+      return s;
+    };
+    const locked = make('locked-' + stage);
+    assert.equal(validateRun(exportRun(locked)).ok, false);
+    const before = structuredClone(p.currencies);
+    assert.equal(settleRun(p, locked).coins, 0);
+    assert.deepEqual(p.currencies, before);
+    if (stage % 20 === 0) p.campaign.stars['stage_' + stage] = 2;
+    else p.campaign.firstCleared['stage_' + stage] = true;
+
+    const failed = make('failed-' + stage);
+    failed.phase = 'defeat';
+    assert.equal(settleRun(p, failed).trial.isNew, false);
+    assert.equal(p.campaign.frontierTrials.includes(stage), false);
+
+    const win = make('win-' + stage);
+    assert.equal(validateRun(exportRun(win)).ok, true);
+    const s = settleRun(p, win);
+    assert.equal(s.trial.isNew, true);
+    assert.equal(s.isFirstClear, false);
+    assert.equal(s.trial.medals, stage / 10 - 20);
+    assert.equal(s.gemDrops.find((g) => g.id === s.trial.gemId).rarity, 'supreme');
+    const local = store();
+    assert.ok(importSave(exportSave(p, exportRun(win)), local).ok);
+    const restored = loadProfile(local);
+    const loaded = loadRun(local);
+    assert.equal(loaded.trial, true);
+    assert.equal(settleRun(restored, loaded).trial.isNew, true);
+    assert.deepEqual(restored.gems, p.gems);
+    const repeat = make('repeat-' + stage);
+    const r = settleRun(restored, repeat);
+    assert.equal(r.trial.isNew, false);
+    assert.equal(s.gemDrops.length, r.gemDrops.length + 1);
+    const endless = make('endless-' + stage);
+    endless.endless = true;
+    assert.equal(settleRun(p, endless).coins, 0);
+  }
+  assert.deepEqual(p.campaign.frontierTrials, [210, 220, 230, 240, 250, 260]);
+  for (const invalid of [[211], [200], [260, 260], ['210'], [-1]]) {
+    assert.equal(validateProfile({ ...p, campaign: { ...p.campaign, frontierTrials: invalid } }).ok, false);
+  }
+  const live = exportRun(startRun({ stage: 210, profile: p, seed: 11 }));
+  for (const edit of [{ stageNumber: TOTAL_STAGES + 1 }, { stageNumber: 0 }, { stageNum: 1 },
+    { stageId: 'stage_1' }, { expedition: 'stage_1' }, { trial: 1 }, { trial: 'true' }]) {
+    assert.equal(validateRun({ ...live, ...edit }).ok, false);
+  }
+});
+
+test('max-level and full-bag debrief reports only actual gains and does not silently destroy any gear', () => {
+  const p = createProfile();
+  p.commander.level = 150;
+  p.campaign.highestCleared = 210;
+  p.campaign.firstCleared.stage_210 = true;
+  configureDoctrine(p, { id: 'guard' });
+  while (p.gear.bag.length < GEAR_BAG_LIMIT) createGearItem(p, { rarity: 'legendary' });
+  while (p.gems.bag.length < GEM_BAG_LIMIT) createGemItem(p, { rarity: 'legendary' });
+  const s = startRun({ stage: 210, profile: p, runId: 'full' });
+  s.trial = true;
+  s.phase = 'victory';
+  const before = structuredClone(p);
+  const res = settleRun(p, s);
+  assert.equal(res.trial.isNew, true);
+  assert.equal(res.trial.gemId, null);
+  assert.equal(res.trial.convertedCoins, 350);
+  assert.equal(res.coins, p.currencies.coins - before.currencies.coins);
+  assert.equal(res.forgingStones, p.currencies.forgingStones - before.currencies.forgingStones);
+  assert.equal(res.exp, 0);
+  assert.deepEqual(p.gear.bag, before.gear.bag);
+  assert.deepEqual(p.gems.bag, before.gems.bag);
+  assert.ok(validateProfile(p).ok);
+});

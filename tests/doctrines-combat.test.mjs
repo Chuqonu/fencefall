@@ -210,3 +210,61 @@ test('saving an active doctrine preserves progress, cooldowns and shield charges
     assert.equal(validateRun(invalid).ok, false);
   }
 });
+
+test('advanced goals count distinct upgrades, real elemental damage and separate elite waves, not duplicate taps', () => {
+  const [breach, arc, guard] = DOCTRINE_IDS.map((id) => ready(id));
+  for (const s of [breach, arc, guard]) s.stageNumber = 21;
+  breach.upgrades = { gun_burst: 3, gun_volley: 2, learn_thermobaric: 1 };
+  assert.equal(getDoctrineProgress(breach).current, 2);
+  breach.upgrades.gun_pierce = 1;
+  assert.ok(getDoctrineProgress(breach).met);
+  const e = makeEnemy(arc);
+  hit(arc, e);
+  hit(arc, e, 'thermobaric', 'fire');
+  hit(arc, e, 'thermobaric', 'fire');
+  hit(arc, e, 'dry_ice', 'ice');
+  assert.equal(getDoctrineProgress(arc).current, 2);
+  hit(arc, e, 'electro_pierce', 'electric');
+  assert.ok(getDoctrineProgress(arc).met);
+  for (const wave of [1, 5, 5]) {
+    guard.wave.current = wave;
+    guard.overdrive.activeTimer = 0;
+    overdrive(guard);
+  }
+  assert.equal(getDoctrineProgress(guard).current, 1);
+  guard.wave.current = 10;
+  guard.overdrive.activeTimer = 0;
+  overdrive(guard);
+  assert.ok(getDoctrineProgress(guard).met);
+});
+
+test('Overdrive objectives ignore ordinary shots, early activations and inactive switches', () => {
+  const [breach, arc, guard] = DOCTRINE_IDS.map((id) => ready(id));
+  for (const s of [breach, arc, guard]) s.stageNumber = 51;
+  const e = makeEnemy(arc), f = makeEnemy(breach);
+  hit(arc, e, 'thermobaric', 'fire');
+  hit(arc, e, 'dry_ice', 'ice');
+  hit(breach, f);
+  overdrive(guard);
+  for (const s of [breach, arc, guard]) assert.equal(getDoctrineProgress(s).current, 0);
+  overdrive(breach);
+  overdrive(arc);
+  for (let i = 1; i <= 20; i++) {
+    breach.time = i * 0.2;
+    hit(breach, f);
+    if (i <= 4) {
+      arc.time = i * 0.6;
+      hit(arc, e, i % 2 ? 'thermobaric' : 'dry_ice', i % 2 ? 'fire' : 'ice');
+    }
+  }
+  for (const wave of [15, 19]) {
+    guard.wave.current = wave;
+    guard.overdrive.activeTimer = 0;
+    overdrive(guard);
+  }
+  for (const s of [breach, arc, guard]) {
+    const goal = getDoctrineProgress(s);
+    assert.ok(goal.met);
+    assert.ok(goal.shortGoal.en.length <= 12 && goal.shortGoal.zh.length <= 5);
+  }
+});

@@ -27,6 +27,7 @@ export const DOCTRINES = freezeDeep({
     target: 60,
     skills: ['gun', 'armored_car', 'high_energy_ray'],
     firstCards: ['gun_volley', 'gun_burst', 'gun_dmg_amp'],
+    gearStats: ['gunDmgPct', 'critChance', 'critDamage', 'elem_physical'],
     affixes: ['gun_pierce', 'gun_volley', 'crit_rate', 'elite_boss_dmg', 'crit_dmg'],
     nodes: [
       [
@@ -57,6 +58,7 @@ export const DOCTRINES = freezeDeep({
     target: 6,
     skills: ['thermobaric', 'electro_pierce', 'dry_ice', 'cyclone'],
     firstCards: ['learn_thermobaric', 'learn_electro_pierce', 'learn_dry_ice', 'learn_cyclone'],
+    gearStats: ['elem_fire', 'elem_ice', 'elem_electric', 'elem_wind', 'elem_energy'],
     affixes: ['skill_cdr', 'elem_elec_dmg', 'elem_fire_dmg', 'elem_ice_dmg', 'debuff_dmg'],
     nodes: [
       [
@@ -87,6 +89,7 @@ export const DOCTRINES = freezeDeep({
     target: 2,
     skills: ['armored_car', 'dry_ice', 'ice_storm', 'drone'],
     firstCards: ['learn_armored_car', 'learn_dry_ice', 'learn_ice_storm', 'learn_drone'],
+    gearStats: ['wallMaxHp', 'baseAtk', 'eliteBossDmgPct'],
     affixes: ['wall_immunity', 'wave_heal', 'elite_kill_heal', 'kill_heal', 'skill_cdr'],
     nodes: [
       [
@@ -110,3 +113,27 @@ export const DOCTRINES = freezeDeep({
 });
 
 export const DOCTRINE_IDS = Object.freeze(Object.keys(DOCTRINES));
+
+function objective(key, target, shortZh, shortEn, zh, en) {
+  return { key, target, shortGoal: text(shortZh, shortEn), goal: text(zh, en) };
+}
+
+// The first two chapters teach one mechanic at a time. Later medals ask for
+// a deliberate draft or a timed Overdrive, never a particular rare card.
+export const DOCTRINE_GOALS = freezeDeep({
+  breach: [
+    { ...objective('hits', 60, '炮击轮次', 'Gun hits'), goal: DOCTRINES.breach.goal },
+    objective('mods', 3, '主炮改装', 'Gun mods', '取得 3 种不同主炮改装并通关', 'Clear with 3 distinct gun upgrades'),
+    objective('burstHits', 20, '超载炮击', 'Boost hits', '超载时主炮命中 20 轮并通关（0.2 秒计 1 轮）', 'Clear with 20 gun hits during Overdrive (one per 0.2s)'),
+  ],
+  arc: [
+    { ...objective('switches', 6, '元素连锁', 'Switches'), goal: DOCTRINES.arc.goal },
+    objective('elements', 3, '元素种类', 'Elements', '以 3 种不同非物理元素直击并通关', 'Hit with 3 different non-physical elements and win'),
+    objective('burstSwitches', 4, '超载连锁', 'Boost chains', '超载时触发 4 次连锁并通关（间隔 0.5 秒）', 'Clear with 4 switches during Overdrive (0.5s cooldown)'),
+  ],
+  guard: [
+    { ...objective('uses', 2, '超载', 'Overdrives'), goal: DOCTRINES.guard.goal },
+    objective('eliteWaves', 2, '精英波超载', 'Elite boosts', '第 5、10、15、20 波中任选两波启动超载并通关', 'Use Overdrive in 2 different waves among 5, 10, 15 and 20, then win'),
+    objective('lateUses', 2, '末段超载', 'Late boosts', '从第 15 波起启动 2 次超载并通关', 'Clear with 2 Overdrives from wave 15 onward'),
+  ],
+});

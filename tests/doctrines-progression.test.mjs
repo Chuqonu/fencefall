@@ -8,6 +8,8 @@ import {
 import {
   settleRun, computeMetaStats, previewTraining, applyTraining, reinforceGearSlot,
   upgradeBastion, upgradeSkill, getStageBaseRewards, claimStageKeyMilestone, claimChapterStarChest,
+  autoEquipBestGear, autoFillGemPage, clearGemPage, createGearItem, createGemItem, equipGem, getActionableBadges,
+  salvageAllLowerGear, setActiveGemPage, unequipGem,
 } from '../src/systems/progression.js';
 import {
   PROFILE_KEY, RUN_KEY, exportSave, importSave, loadProfile, loadRun, validateProfile, migrateProfile,
@@ -23,6 +25,7 @@ function store() {
 function completed(profile, stage, runId, result = 'victory', uses = 2) {
   const s = startRun({ profile, stage, runId, seed: 42, difficulty: 'normal' });
   for (let i = 0; i < uses; i++) {
+    s.wave.current = i === 0 ? 15 : 20;
     s.overdrive.charge = 100;
     s.overdrive.activeTimer = 0;
     assert.ok(triggerOverdrive(s).ok);
@@ -60,6 +63,8 @@ test('v1–v4 synthetic saves migrate idempotently, preserving star history and 
   p.campaign.stars.stage_200 = 3;
   p.campaign.firstCleared.stage_200 = true;
   delete p.doctrines;
+  delete p.campaign.frontierMedals;
+  delete p.campaign.frontierTrials;
   const memory = store();
   memory.setItem(PROFILE_KEY, JSON.stringify(p));
   const loaded = loadProfile(memory);
@@ -67,7 +72,7 @@ test('v1–v4 synthetic saves migrate idempotently, preserving star history and 
   assert.equal(info.active, null);
   assert.equal(info.unlocked, true);
   assert.deepEqual(info.routes[0].nodes.map((n) => n.unlocked), [true, true, true, false]);
-  assert.deepEqual(loaded.campaign, p.campaign);
+  assert.deepEqual(loaded.campaign, { ...p.campaign, frontierMedals: [], frontierTrials: [] });
   assert.deepEqual(loaded.currencies, p.currencies);
   assert.equal(computeMetaStats(loaded).baseAtk, computeMetaStats(p).baseAtk);
   assert.equal(settleRun(loaded, completed(loaded, 200, 'repeat200')).isFirstClear, false);
@@ -236,4 +241,94 @@ test('squad training balances lowest slots, honors commander and resource caps, 
   assert.ok(GEAR_SLOTS.every((slot) => p.gear.slotLevels[slot] === 4));
   assert.equal(applyTraining(p, req).reason, 'commanderLevelCap');
   assert.ok(getStageBaseRewards(TOTAL_STAGES).coins > 0);
+});
+
+test('auto equip reflects each tactic and quick salvage keeps best alternative equipment plus manual locks', () => {
+  const p = funds();
+  p.campaign.highestCleared = 30;
+  const parts = {};
+  for (const [id, stat, value] of [
+    ['breach', 'critChance', 0.05], ['arc', 'elem_electric', 0.14], ['guard', 'eliteBossDmgPct', 0.15],
+  ]) {
+    const part = createGearItem(p, { slot: 'helmet', rarity: 'epic' });
+    part.subAffixes = [{ id: 'sub_' + stat, stat, value }];
+    parts[id] = part;
+  }
+  const locked = createGearItem(p, { slot: 'helmet', rarity: 'common' });
+  locked.locked = true;
+  const spare = createGearItem(p, { slot: 'helmet', rarity: 'common' });
+  for (const id of ['guard', 'arc', 'breach']) {
+    assert.ok(configureDoctrine(p, { id }).ok);
+    assert.ok(getActionableBadges(p).armoryGear > 0);
+    assert.ok(autoEquipBestGear(p).ok);
+    assert.equal(p.gear.equipped.helmet, parts[id].id);
+    assert.equal(getActionableBadges(p).armoryGear, 0);
+    salvageAllLowerGear(p);
+    assert.ok(Object.values(parts).every((part) => p.gear.bag.includes(part)));
+    assert.ok(p.gear.bag.includes(locked));
+    assert.equal(p.gear.bag.includes(spare), false);
+  }
+});
+
+test('linked gem presets remember deliberate page switches; invalid pages never clear or edit a neighboring preset', () => {
+  const p = funds();
+  p.campaign.highestCleared = 30;
+  assert.ok(configureDoctrine(p, { id: 'breach', page: 0 }).ok);
+  const gun = createGemItem(p, { rarity: 'epic', affixId: 'gun_pierce' });
+  const status = createGemItem(p, { rarity: 'epic', affixId: 'debuff_dmg' });
+  const ids = [];
+  for (let i = 0; i < 4; ++i) {
+    const g = createGemItem(p, { rarity: 'common', affixId: 'crit_rate' });
+    g.locked = true;
+    ids.push(g.id);
+    assert.ok(equipGem(p, 'mark', i, g.id).ok);
+  }
+  assert.ok(autoFillGemPage(p).ok);
+  assert.deepEqual(p.gems.pages[0].sockets.mark, [...ids, gun.id]);
+  assert.equal(autoFillGemPage(p).reason, 'already_optimal');
+  assert.ok(configureDoctrine(p, { id: 'arc', page: 0 }).ok);
+  assert.ok(autoFillGemPage(p).ok);
+  assert.deepEqual(p.gems.pages[0].sockets.mark, [...ids, status.id]);
+  assert.ok(setActiveGemPage(p, 1).ok);
+  assert.equal(p.doctrines.routes.arc.page, 1);
+  assert.equal(p.doctrines.routes.breach.page, 0);
+  assert.ok(configureDoctrine(p, { id: 'guard' }).ok);
+  assert.ok(setActiveGemPage(p, 2).ok);
+  assert.equal(p.doctrines.routes.guard.page, null);
+  assert.ok(configureDoctrine(p, { id: 'arc' }).ok);
+  assert.equal(p.gems.activePageIndex, 1);
+  const valid = validateProfile(p);
+  assert.ok(valid.ok);
+  assert.equal(getDoctrineView(valid.value, 31).routes[1].page, 1);
+  const before = structuredClone(p.gems);
+  for (const invalid of [-1, 0.25, 3, '1', NaN, Infinity]) {
+    assert.equal(setActiveGemPage(p, invalid).ok, false);
+    assert.equal(clearGemPage(p, invalid).ok, false);
+    assert.equal(autoFillGemPage(p, invalid).ok, false);
+    assert.equal(equipGem(p, 'mark', 0, gun.id, invalid).ok, false);
+    assert.equal(unequipGem(p, 'mark', 1, invalid).ok, false);
+    assert.deepEqual(p.gems, before);
+  }
+});
+
+test('elapsed time alone does not grant salvage and capped resources report only gains', () => {
+  const p = funds();
+  const idle = startRun({ profile: p, stage: 200 });
+  idle.phase = 'abandon';
+  idle.time = 20;
+  const empty = settleRun(p, idle);
+  assert.equal(empty.coins + empty.exp + empty.blueprints + empty.wallMats + empty.manuals, 0);
+  const before = structuredClone(p.currencies);
+  assert.equal(claimStageKeyMilestone(p, 5.5).ok, false);
+  assert.equal(claimChapterStarChest(p, 0.1, 10).ok, false);
+  assert.deepEqual(p.currencies, before);
+  for (const key of Object.keys(p.currencies)) p.currencies[key] = 1e15;
+  p.currency = p.currencies.coins;
+  p.totalRuns = 1e10;
+  p.totalKills = 1e15;
+  const s = settleRun(p, completed(p, 5, 'cap'));
+  for (const key of ['coins', 'blueprints', 'manuals', 'wallMats', 'keys', 'washSolvent', 'diamonds', 'exp']) {
+    assert.equal(s[key], 0, key);
+  }
+  assert.ok(validateProfile(p).ok);
 });

@@ -13,8 +13,9 @@ import {
   createSeededRng,
   hashSeed,
 } from '../shared.js';
-import { applyDoctrineStats, settleDoctrine } from './doctrines.js';
+import { DOCTRINES, DOCTRINE_IDS, applyDoctrineStats, settleDoctrine } from './doctrines.js';
 import { getFrontierObjective } from './frontier.js';
+import { isFrontierTrialUnlocked } from '../data/frontier.js';
 import { computeGearSetBonuses } from './runes.js';
 import {
   ACTIVE_SKILL_UNLOCK_LEVELS,
@@ -307,6 +308,7 @@ function ensureProfileMeta(profile) {
     };
   }
   if (!Array.isArray(profile.campaign.frontierMedals)) profile.campaign.frontierMedals = [];
+  if (!Array.isArray(profile.campaign.frontierTrials)) profile.campaign.frontierTrials = [];
   if (!isPlainObject(profile.campaign.stars)) profile.campaign.stars = {};
   if (!isPlainObject(profile.campaign.firstCleared)) profile.campaign.firstCleared = {};
   if (!isPlainObject(profile.campaign.claimedChapterChests)) profile.campaign.claimedChapterChests = {};
@@ -393,7 +395,9 @@ export function addCommanderExp(profile, exp) {
     profile.commander.exp -= needed;
     profile.commander.level += 1;
   }
+  let expAdded = amount;
   if (profile.commander.level >= COMMANDER_MAX_LEVEL) {
+    expAdded = Math.max(0, amount - profile.commander.exp);
     profile.commander.level = COMMANDER_MAX_LEVEL;
     profile.commander.exp = 0;
   }
@@ -404,7 +408,7 @@ export function addCommanderExp(profile, exp) {
     oldLevel,
     newLevel: profile.commander.level,
     levelsGained: profile.commander.level - oldLevel,
-    expAdded: amount,
+    expAdded,
     newlyUnlockedSkills,
   };
 }
@@ -467,7 +471,7 @@ const SUB_AFFIX_SCORE_WEIGHTS = Object.freeze({
   wallMaxHp: 0.75,
 });
 
-export function getGearItemScore(item) {
+export function getGearItemScore(item, doctrineId = null) {
   if (!isPlainObject(item)) return 0;
   const rIdx = RARITY_INDEX[item.rarity] ?? 0;
   let subBonus = 0;
@@ -477,6 +481,7 @@ export function getGearItemScore(item) {
       const val = Math.max(0, Number(sub.value) || 0);
       const w = SUB_AFFIX_SCORE_WEIGHTS[sub.stat] ?? 300;
       subBonus += 35 + val * w;
+      if (DOCTRINES[doctrineId]?.gearStats?.includes(sub.stat)) subBonus += 135;
     }
   }
   return Math.round(
@@ -617,13 +622,27 @@ export function salvageAllLowerGear(profile) {
     if (best) bestUnequippedBySlot[slot] = best.id;
   }
 
+  // Quick salvage must not erase the best alternative for a different
+  // doctrine. This does not equip or lock anything on the player's behalf.
+  const reserved = new Set();
+  if (profile.doctrines?.active) {
+    for (const id of DOCTRINE_IDS) {
+      const best = new Map(GEAR_SLOTS.map((slot) => [slot, byId.get(profile.gear.equipped[slot])]));
+      for (const item of profile.gear.bag) {
+        const prev = best.get(item.slot);
+        if (!prev || getGearItemScore(item, id) > getGearItemScore(prev, id)) best.set(item.slot, item);
+      }
+      for (const item of best.values()) if (item) reserved.add(item.id);
+    }
+  }
+
   const kept = [];
   const salvagedIds = [];
   let totalStones = 0;
   let totalCoins = 0;
 
   for (const item of profile.gear.bag) {
-    if (equippedSet.has(item.id) || item.locked === true || bestUnequippedBySlot[item.slot] === item.id) {
+    if (equippedSet.has(item.id) || reserved.has(item.id) || item.locked === true || bestUnequippedBySlot[item.slot] === item.id) {
       kept.push(item);
       continue;
     }
@@ -708,8 +727,8 @@ export function getActiveGemPage(profile) {
 function getGemPageAt(profile, pageIdx) {
   const pages = Array.isArray(profile?.gems?.pages) ? profile.gems.pages : [];
   if (!pages.length) return { pageIndex: 0, page: null };
-  const rawIdx = Number.isInteger(pageIdx) ? pageIdx : (Number(profile?.gems?.activePageIndex) || 0);
-  const idx = clamp(Math.floor(rawIdx), 0, pages.length - 1);
+  const idx = pageIdx === undefined ? (profile?.gems?.activePageIndex ?? 0) : pageIdx;
+  if (!Number.isInteger(idx) || idx < 0 || idx >= pages.length) return { pageIndex: -1, page: null };
   return { pageIndex: idx, page: pages[idx] || null };
 }
 
@@ -834,8 +853,8 @@ export function createGemItem(profile, { bucket, slot, rarity = 'common', affixI
 
   if (profile.gems.bag.length >= GEM_BAG_LIMIT) {
     const bonusCoins = 50 * ((RARITY_INDEX[chosenRarity] ?? 0) + 1);
-    addCurrency(profile, 'coins', bonusCoins);
-    return { ...gem, autoConverted: true, coins: bonusCoins };
+    const coins = addCurrency(profile, 'coins', bonusCoins);
+    return { ...gem, autoConverted: true, coins };
   }
   profile.gems.bag.push(gem);
   return gem;
@@ -857,6 +876,7 @@ export function equipGem(profile, target, socketIdx, gemId, pageIdx) {
     if (gemBucket !== target) return fail('bucketMismatch');
 
     const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+    if (!page) return fail('invalidPage');
     const sockets = page.sockets[target];
     if (sockets[socketIdx] === gemId) {
       return { ok: true, pageIndex, bucket: target, socketIdx, gemId, replacedGemId: null, alreadyEquipped: true };
@@ -930,6 +950,7 @@ export function unequipGem(profile, targetOrGemId, socketIdx, pageIdx) {
     const cap = GEM_BUCKET_INFO[targetOrGemId].cap;
     if (socketIdx < 0 || socketIdx >= cap) return fail('invalidSocket');
     const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+    if (!page) return fail('invalidPage');
     const removedGemId = page.sockets[targetOrGemId][socketIdx] ?? null;
     page.sockets[targetOrGemId][socketIdx] = null;
     if (removedGemId && pageIndex === profile.gems.activePageIndex) {
@@ -953,6 +974,7 @@ export function unequipGem(profile, targetOrGemId, socketIdx, pageIdx) {
   // Mode C: By gemId directly (clears from active/specified page + legacy slot)
   if (typeof targetOrGemId === 'string' && socketIdx === undefined) {
     const { pageIndex, page } = getGemPageAt(profile, pageIdx);
+    if (!page) return fail('invalidPage');
     const removedFromPage = removeGemFromPage(page, targetOrGemId);
     const leg = findLegacyGemSocket(profile, targetOrGemId);
     if (leg) profile.gems.sockets[leg.slot][leg.socketIdx] = null;
@@ -977,11 +999,15 @@ export function unequipGem(profile, targetOrGemId, socketIdx, pageIdx) {
 export function setActiveGemPage(profile, pageIndex) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
   ensureProfileMeta(profile);
-  const idx = Math.floor(Number(pageIndex));
+  const idx = pageIndex;
   if (!Number.isInteger(idx) || idx < 0 || idx >= profile.gems.pages.length) {
     return fail('invalidPage');
   }
   profile.gems.activePageIndex = idx;
+  // An explicit switch updates this tactic's linked preset. An unbound
+  // tactic keeps following whichever page the player last chose.
+  const route = profile.doctrines?.routes?.[profile.doctrines?.active];
+  if (route && route.page !== null) route.page = idx < GEM_PAGE_COUNT ? idx : null;
   return { ok: true, pageIndex: idx, page: profile.gems.pages[idx] };
 }
 
@@ -1015,6 +1041,7 @@ export function autoFillGemPage(profile, pageIdx) {
 
   const gemById = new Map(profile.gems.bag.filter((g) => isPlainObject(g) && g.id).map((g) => [g.id, g]));
   let gemsChanged = 0;
+  const active = pageIndex === profile.gems.activePageIndex ? profile.doctrines?.active : null;
 
   for (const bucket of GEM_BUCKET_ORDER) {
     const cap = GEM_BUCKET_INFO[bucket].cap;
@@ -1037,7 +1064,7 @@ export function autoFillGemPage(profile, pageIdx) {
         && getGemBucketForAffix(g.affixId) === bucket
         && !lockedIds.has(g.id)
         && getGemAffixValue(g.affixId, g.rarity) !== null)
-      .sort((a, b) => gemAutoScore(b) - gemAutoScore(a) || String(a.id).localeCompare(String(b.id)));
+      .sort((a, b) => gemAutoScore(b, active) - gemAutoScore(a, active) || String(a.id).localeCompare(String(b.id)));
 
     const openIndices = [];
     for (let i = 0; i < cap; i += 1) {
@@ -1407,6 +1434,7 @@ export function openSupplyCrate(profile, tier = 'ordinary', count = 1, options =
 export function upgradeSkill(profile, skillId) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
   if (!SKILL_IDS.includes(skillId)) return fail('unknownSkill');
+  if (!getUnlockedSkills(profile).includes(skillId)) return fail('skillLocked');
   ensureProfileMeta(profile);
   const currentLv = profile.skills[skillId] || 1;
   const maxLv = getSkillMaxMetaLevel(skillId);
@@ -2163,6 +2191,27 @@ function computeNextMilestone(profile, stageNum = 1) {
   return { starChest, stageKey };
 }
 
+function trialReward(profile, state, stage, result, doctrine, drops, rng) {
+  if (!profile || state.trial !== true || state.endless) return null;
+  const medals = profile.campaign.frontierTrials;
+  const isNew = result === 'victory' && !medals.includes(stage);
+  const trial = { stage, isNew, medals: medals.length, gemId: null, affixId: null };
+  if (!isNew) return trial;
+  const fallback = ['opening_draft', 'crit_max_hp', 'all_pierce', 'thermo_pct_burn', 'skill_cdr', 'hit_max_hp'];
+  const pool = DOCTRINES[doctrine?.id]?.affixes || fallback;
+  const index = Math.floor(stage / STAGES_PER_CHAPTER) - 21;
+  let affixId = pool[index % pool.length];
+  if (affixId === doctrine?.affixId) affixId = pool[(index + 1) % pool.length];
+  const gem = createGemItem(profile, { rarity: 'supreme', affixId, rng });
+  medals.push(stage);
+  trial.medals = medals.length;
+  trial.affixId = gem.affixId;
+  if (gem.autoConverted) trial.convertedCoins = gem.coins;
+  else trial.gemId = gem.id;
+  drops.push(gem);
+  return trial;
+}
+
 export function settleRun(profile, runState) {
   if (!isPlainObject(runState)) {
     return {
@@ -2204,6 +2253,11 @@ export function settleRun(profile, runState) {
   }
 
   const runId = typeof runState.runId === 'string' ? runState.runId : '';
+  const invalidTrial = runState.trial !== undefined && (
+    typeof runState.trial !== 'boolean'
+    || (runState.trial && (!isFrontierTrialUnlocked(profile, runState.stageNumber)
+      || !isFrontierTrialUnlocked(runState.profileSnapshot, runState.stageNumber)))
+  );
 
   // Idempotency guard 2: runId already paid on this profile.
   if (isPlainObject(profile) && runId) {
@@ -2213,7 +2267,7 @@ export function settleRun(profile, runState) {
       runState.settlement = saved;
       return saved;
     }
-    if (profile.settledRuns.includes(runId) || runState.endless === true) {
+    if (profile.settledRuns.includes(runId) || runState.endless === true || invalidTrial) {
       const restoredStage = parseStageNumber(runState.stageNumber ?? runState.stageId ?? runState.expedition);
       const restored = Object.freeze({
         runId,
@@ -2252,7 +2306,7 @@ export function settleRun(profile, runState) {
 
   // A standalone endless snapshot is never a second campaign reward. The
   // original victory settlement remains available when it was preserved.
-  if (runState.endless === true) return settleRun(null, null);
+  if (runState.endless === true || invalidTrial) return settleRun(null, null);
 
   const stageNum = parseStageNumber(runState.stageNumber ?? runState.stageId ?? runState.expedition);
   const stageKey = `stage_${stageNum}`;
@@ -2271,6 +2325,8 @@ export function settleRun(profile, runState) {
 
   const hasProfile = isPlainObject(profile);
   if (hasProfile) ensureProfileMeta(profile);
+  const priorCoins = profile?.currencies?.coins || 0;
+  const priorStones = profile?.currencies?.forgingStones || 0;
 
   const isFirstClear = result === 'victory'
     && hasProfile
@@ -2296,11 +2352,14 @@ export function settleRun(profile, runState) {
   let diamonds = 0;
   let keys = 0;
   let washSolvent = frontier?.isNew ? 2 : 0;
-  const forgingStones = 0;
+  let forgingStones = 0;
   const gearDrops = [];
   const gemDrops = [];
   let firstClearBonus = null;
 
+  // If the bag has just one space left, reserve it for the one-time trial
+  // prize before rolling ordinary rewards.
+  const trial = trialReward(profile, runState, stageNum, result, doctrine, gemDrops, lootRng);
   const dropWeights = getStageDropRarityWeights(stageNum);
 
   if (result === 'victory') {
@@ -2367,23 +2426,25 @@ export function settleRun(profile, runState) {
         diamonds: fcDiamonds,
         keys: fcKeys,
         washSolvent: fcSolvent,
-        gemId: fcGem?.id ?? null,
+        gemId: fcGem?.autoConverted ? null : (fcGem?.id ?? null),
         gemRarity: fcGemRarity,
+        ...(fcGem?.autoConverted ? { convertedCoins: fcGem.coins } : {}),
       };
     }
   } else {
     // Fail-safe partial rewards on defeat (or non-empty abandon) proportional to wavesCleared / 20.
-    const unpaidInstantAbandon = result === 'abandon' && time <= 0 && kills <= 0 && wavesCleared <= 0;
+    const unpaidInstantAbandon = result === 'abandon' && kills <= 0 && wavesCleared <= 0;
     if (!unpaidInstantAbandon) {
       const rawRatio = (wavesCleared / WAVES_PER_STAGE) * PROGRESSION_RULES.defeatMaxRatio;
       const ratio = result === 'defeat'
         ? Math.max(PROGRESSION_RULES.defeatMinRatio, rawRatio)
-        : Math.max(0.10, rawRatio * 0.75);
+        : Math.max(Math.min(10, kills) * 0.002, rawRatio * 0.75);
       coins = Math.max(1, Math.round(base.coins * ratio));
       exp = Math.max(1, Math.round(base.exp * ratio));
-      blueprints = Math.max(1, Math.round(base.blueprints * ratio));
-      manuals = Math.max(1, Math.round(base.manuals * ratio));
-      wallMats = Math.max(1, Math.round(base.wallMats * ratio));
+      const minimum = result === 'defeat' ? 1 : 0;
+      blueprints = Math.max(minimum, Math.round(base.blueprints * ratio));
+      manuals = Math.max(minimum, Math.round(base.manuals * ratio));
+      wallMats = Math.max(minimum, Math.round(base.wallMats * ratio));
 
       const lootChance = (wavesCleared / WAVES_PER_STAGE) * 0.6;
       if (hasProfile && lootRng() < lootChance) {
@@ -2404,28 +2465,32 @@ export function settleRun(profile, runState) {
   let coinsAdded = coins;
 
   if (hasProfile) {
-    coinsAdded = addCurrency(profile, 'coins', coins);
-    addCurrency(profile, 'blueprints', blueprints);
-    addCurrency(profile, 'manuals', manuals);
-    addCurrency(profile, 'wallMats', wallMats);
-    addCurrency(profile, 'diamonds', diamonds);
-    addCurrency(profile, 'keys', keys);
-    addCurrency(profile, 'washSolvent', washSolvent);
+    addCurrency(profile, 'coins', coins);
+    // Include overflow conversions and report actual gains at resource caps.
+    coinsAdded = profile.currencies.coins - priorCoins;
+    forgingStones = profile.currencies.forgingStones - priorStones;
+    blueprints = addCurrency(profile, 'blueprints', blueprints);
+    manuals = addCurrency(profile, 'manuals', manuals);
+    wallMats = addCurrency(profile, 'wallMats', wallMats);
+    diamonds = addCurrency(profile, 'diamonds', diamonds);
+    keys = addCurrency(profile, 'keys', keys);
+    washSolvent = addCurrency(profile, 'washSolvent', washSolvent);
 
     const expRes = addCommanderExp(profile, exp);
+    exp = expRes.expAdded || 0;
     levelsGained = expRes.ok ? expRes.levelsGained : 0;
     newlyUnlockedSkills = expRes.ok && Array.isArray(expRes.newlyUnlockedSkills)
       ? [...expRes.newlyUnlockedSkills]
       : [];
 
-    profile.totalRuns = (Number(profile.totalRuns) || 0) + 1;
-    profile.totalKills = (Number(profile.totalKills) || 0) + kills;
+    profile.totalRuns = Math.min(1e10, (Number(profile.totalRuns) || 0) + 1);
+    profile.totalKills = Math.min(1e15, (Number(profile.totalKills) || 0) + kills);
 
     if (result === 'victory') {
       if (stageNum > profile.campaign.highestCleared) {
         profile.campaign.highestCleared = stageNum;
       }
-      const prevStars = Number(profile.campaign.stars[stageKey]) || 0;
+      const prevStars = Math.max(Number(profile.campaign.stars[stageKey]) || 0, Number(profile.campaign.stars[stageNum]) || 0);
       profile.campaign.stars[stageKey] = Math.max(prevStars, stars);
       profile.campaign.firstCleared[stageKey] = true;
       if (profile.campaign.selectedStage === stageNum && stageNum < TOTAL_STAGES) {
@@ -2474,6 +2539,7 @@ export function settleRun(profile, runState) {
     combatStats,
     doctrine,
     frontier,
+    trial,
     blueprints,
     manuals,
     wallMats,
@@ -2494,21 +2560,21 @@ export function settleRun(profile, runState) {
 
 export function getChapterStars(profile, chapterIdx) {
   if (!isPlainObject(profile)) return 0;
-  const idx = Math.floor(Number(chapterIdx));
+  const idx = chapterIdx;
   if (!Number.isInteger(idx) || idx < 0 || idx >= TOTAL_STAGES / STAGES_PER_CHAPTER) return 0;
   const starsMap = isPlainObject(profile.campaign?.stars) ? profile.campaign.stars : {};
   const start = idx * STAGES_PER_CHAPTER + 1;
   const end = start + STAGES_PER_CHAPTER - 1;
   let total = 0;
   for (let s = start; s <= end; s += 1) {
-    total += clamp(Math.floor(Number(starsMap[`stage_${s}`]) || 0), 0, 3);
+    total += clamp(Math.floor(Number(starsMap[`stage_${s}`] ?? starsMap[s]) || 0), 0, 3);
   }
   return total;
 }
 
 export function claimChapterStarChest(profile, chapterIdx, milestone, options = {}) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
-  const idx = Math.floor(Number(chapterIdx));
+  const idx = chapterIdx;
   if (!Number.isInteger(idx) || idx < 0 || idx >= TOTAL_STAGES / STAGES_PER_CHAPTER) {
     return fail('invalidChapter');
   }
@@ -2587,7 +2653,7 @@ export function claimChapterStarChest(profile, chapterIdx, milestone, options = 
 
 export function claimStageKeyMilestone(profile, stageMilestone) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
-  const m = Math.floor(Number(stageMilestone));
+  const m = stageMilestone;
   if (!Number.isInteger(m) || m < STAGE_KEY_MILESTONE_STEP || m > TOTAL_STAGES || m % STAGE_KEY_MILESTONE_STEP !== 0) {
     return fail('invalidMilestone');
   }
@@ -2637,7 +2703,7 @@ export function getPatrolPendingRewards(profile, nowMs = Date.now()) {
   const base = getStageBaseRewards(baseStage);
 
   const coins = Math.floor(base.coins * 0.55 * hours);
-  const exp = Math.floor(base.exp * 0.45 * hours);
+  const exp = profile.commander.level >= COMMANDER_MAX_LEVEL ? 0 : Math.floor(base.exp * 0.45 * hours);
   const blueprints = Math.floor(base.blueprints * 0.45 * hours);
   const manuals = Math.floor(base.manuals * 0.45 * hours);
   const wallMats = Math.floor(base.wallMats * 0.45 * hours);
@@ -2695,7 +2761,7 @@ export function claimIdlePatrol(profile, nowMs = Date.now(), options = {}) {
     levelsGained: expRes.ok ? expRes.levelsGained : 0,
     rewards: {
       coins: pending.coins,
-      exp: pending.exp,
+      exp: expRes.expAdded || 0,
       blueprints: pending.blueprints,
       manuals: pending.manuals,
       wallMats: pending.wallMats,
@@ -2750,7 +2816,7 @@ export function performQuickSweep(profile, nowMs = Date.now(), options = {}) {
     levelsGained: expRes.ok ? expRes.levelsGained : 0,
     rewards: {
       coins: base.coins,
-      exp: base.exp,
+      exp: expRes.expAdded || 0,
       blueprints: base.blueprints,
       manuals: base.manuals,
       wallMats: base.wallMats,
@@ -2944,7 +3010,7 @@ const GEM_AFFIX_STRATEGIC_TIER = Object.freeze({
   kill_heal: 2400,
 });
 
-export function gemAutoScore(gem) {
+export function gemAutoScore(gem, doctrineId = null) {
   const rIdx = RARITY_INDEX[gem?.rarity] ?? 0;
   const affixId = gem?.affixId;
   const spec = affixId ? GEM_AFFIXES[affixId] : null;
@@ -2953,6 +3019,11 @@ export function gemAutoScore(gem) {
     if (spec?.startSkill) strategic = 6600;
     else if (spec?.damageType) strategic = 6200;
     else strategic = 4500;
+  }
+  // Prefer route-compatible gems within the same rarity. Keep the opening
+  // draft and rare %HP effects competitive with the basic route affixes.
+  if (DOCTRINES[doctrineId]?.affixes?.includes(affixId)) {
+    strategic = Math.max(strategic, 7900 + Math.round(strategic * 0.2));
   }
   const val = getGemAffixValue(affixId, gem?.rarity);
   const tieBreak = Number.isFinite(Number(val)) ? Math.min(99, Math.round(Math.abs(Number(val)) * 10)) : 0;
@@ -3086,13 +3157,13 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
     const eqId = equippedGear[slot];
     const eqItem = typeof eqId === 'string' ? gearById.get(eqId) : null;
     const validEq = eqItem && eqItem.slot === slot ? eqItem : null;
-    const eqScore = validEq ? getGearItemScore(validEq) : -1;
+    const eqScore = validEq ? getGearItemScore(validEq, profile.doctrines?.active) : -1;
 
     let hasBetterGear = false;
     for (const item of gearBag) {
       if (!isPlainObject(item) || item.slot !== slot) continue;
       if (validEq && item.id === validEq.id) continue;
-      if (getGearItemScore(item) > eqScore) {
+      if (getGearItemScore(item, profile.doctrines?.active) > eqScore) {
         hasBetterGear = true;
         break;
       }
@@ -3135,6 +3206,10 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
   let armoryGems = 0;
   const activePage = getActiveGemPage(profile);
   const equippedAnyPageIds = new Set();
+  for (const slot of GEAR_SLOTS) {
+    const ids = profile.gems?.sockets?.[slot];
+    if (Array.isArray(ids)) for (const id of ids) if (typeof id === 'string') equippedAnyPageIds.add(id);
+  }
   if (Array.isArray(profile.gems?.pages)) {
     for (const pg of profile.gems.pages) {
       if (!isPlainObject(pg?.sockets)) continue;
@@ -3160,7 +3235,7 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
         if (g && getGemBucketForAffix(g.affixId) === bucket) {
           activeIds.add(g.id);
           if (!g.locked) {
-            const sc = gemAutoScore(g);
+            const sc = gemAutoScore(g, profile.doctrines?.active);
             if (sc < weakestUnlockedScore) weakestUnlockedScore = sc;
           }
         } else {
@@ -3184,7 +3259,7 @@ export function getActionableBadges(profile, nowMs = Date.now()) {
           if (gSlot && Object.hasOwn(slots, gSlot)) slots[gSlot] += 1;
         }
       } else if (emptySockets === 0 && Number.isFinite(weakestUnlockedScore)) {
-        const hasUpgrade = unequippedBucketGems.some((g) => gemAutoScore(g) > weakestUnlockedScore);
+        const hasUpgrade = unequippedBucketGems.some((g) => gemAutoScore(g, profile.doctrines?.active) > weakestUnlockedScore);
         if (hasUpgrade) {
           armoryGems += 1;
           gemBuckets[bucket] += 1;
@@ -3278,13 +3353,13 @@ export function autoEquipBestGear(profile) {
     const curId = profile.gear.equipped[slot];
     const curItem = typeof curId === 'string' ? gearById.get(curId) : null;
     const validCur = curItem && curItem.slot === slot ? curItem : null;
-    const curScore = validCur ? getGearItemScore(validCur) : -1;
+    const curScore = validCur ? getGearItemScore(validCur, profile.doctrines?.active) : -1;
 
     let best = validCur;
     let bestScore = curScore;
     for (const item of profile.gear.bag) {
       if (!isPlainObject(item) || item.slot !== slot) continue;
-      const score = getGearItemScore(item);
+      const score = getGearItemScore(item, profile.doctrines?.active);
       if (score > bestScore) {
         best = item;
         bestScore = score;
@@ -3362,7 +3437,7 @@ export function autoEquipBest(profile) {
           && GEM_AFFIXES[g.affixId]?.eligibleSlots.includes(slot)
           && getGemAffixValue(g.affixId, g.rarity) !== null
       )
-      .sort((a, b) => gemAutoScore(b) - gemAutoScore(a) || String(a.id).localeCompare(String(b.id)));
+      .sort((a, b) => gemAutoScore(b, profile.doctrines?.active) - gemAutoScore(a, profile.doctrines?.active) || String(a.id).localeCompare(String(b.id)));
 
     for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
       const curId = sockets[i];

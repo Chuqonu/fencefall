@@ -50,6 +50,7 @@ import {
   getSkillMaxMetaLevel,
 } from './data/meta-catalog.js';
 import { createDefaultProfile } from './state.js';
+import { isFrontierTrialUnlocked } from './data/frontier.js';
 import { validateFrontierState } from './systems/frontier.js';
 import { FRONTIER_START, readDoctrines, runDoctrine, validDoctrineCombat } from './systems/doctrines.js';
 import { addCommanderExp } from './systems/progression.js';
@@ -685,6 +686,10 @@ export function validateProfile(raw) {
   if (!Array.isArray(frontierMedals) || frontierMedals.length > TOTAL_STAGES - FRONTIER_START + 1
     || new Set(frontierMedals).size !== frontierMedals.length
     || frontierMedals.some((s) => !isInt(s, FRONTIER_START, profile.campaign.highestCleared))) return fail('invalid_profile');
+  const frontierTrials = profile.campaign.frontierTrials === undefined ? [] : profile.campaign.frontierTrials;
+  if (!Array.isArray(frontierTrials) || frontierTrials.length > TOTAL_STAGES - FRONTIER_START + 1
+    || new Set(frontierTrials).size !== frontierTrials.length
+    || frontierTrials.some((s) => !isFrontierTrialUnlocked(profile, s))) return fail('invalid_profile');
   const stars = {};
   if (isPlain(profile.campaign.stars)) {
     const keys = Object.keys(profile.campaign.stars);
@@ -835,6 +840,7 @@ export function validateProfile(raw) {
       highestCleared: profile.campaign.highestCleared,
       selectedStage: profile.campaign.selectedStage,
       frontierMedals: frontierMedals.slice(),
+      frontierTrials: frontierTrials.slice(),
       stars,
       firstCleared: firstCleared.value,
       claimedChapterChests: claimedChapterChests.value,
@@ -1242,8 +1248,9 @@ export function validateRun(state) {
   const snapshot = validateProfile(state.profileSnapshot);
   if (!snapshot.ok) return fail(snapshot.reason === 'invalid_version' ? 'invalid_version' : 'invalid_run');
   const plan = metaStats.value?.doctrine;
+  const expected = runDoctrine(snapshot.value);
+  if (expected && plan == null) return fail('invalid_run');
   if (plan != null) {
-    const expected = runDoctrine(snapshot.value);
     if (!expected || plan.id !== expected.id || !Array.isArray(plan.picks)
       || plan.picks.length !== expected.picks.length
       || expected.picks.some((v, i) => v !== plan.picks[i])) return fail('invalid_run');
@@ -1315,13 +1322,19 @@ export function validateRun(state) {
     nextId = mark.high + 1;
   }
 
-  const stageNum = isInt(state.stageNumber, 1, TOTAL_STAGES) ? state.stageNumber : 1;
-  const stageId = typeof state.stageId === 'string' && /^stage_\d+$/.test(state.stageId)
-    ? state.stageId
-    : `stage_${stageNum}`;
-  const expedition = typeof state.expedition === 'string' && /^[a-z0-9_]+$/.test(state.expedition) && state.expedition.length <= 32
-    ? state.expedition
-    : stageId;
+  // Stage aliases must all refer to the same battle. Never silently route
+  // malformed high stages to stage 1 or authorize a locked chapter trial.
+  const stageRef = state.stageId ?? state.expedition ?? '';
+  const fromId = typeof stageRef === 'string' ? /^stage_(\d+)$/.exec(stageRef) : null;
+  const stageNum = state.stageNumber ?? state.stageNum ?? (fromId ? Number(fromId[1]) : 1);
+  if (!isInt(stageNum, 1, TOTAL_STAGES)) return fail('invalid_bounds');
+  const stageId = `stage_${stageNum}`;
+  if ((state.stageNum !== undefined && state.stageNum !== stageNum)
+    || (state.stageId !== undefined && state.stageId !== stageId)
+    || (state.expedition !== undefined && state.expedition !== stageId)) return fail('invalid_run');
+  const expedition = stageId;
+  if (state.trial !== undefined && (!isBool(state.trial)
+    || (state.trial && !isFrontierTrialUnlocked(snapshot.value, stageNum)))) return fail('invalid_run');
 
   const value = {
     version: CONTRACT_VERSION,
@@ -1608,6 +1621,7 @@ export function importSave(text, storage) {
     const validatedRun = validateRun(parsed.run);
     if (!validatedRun.ok) return { ok: false, reason: validatedRun.reason };
     run = validatedRun.value;
+    if (run.trial && !isFrontierTrialUnlocked(profile.value, run.stageNumber)) return { ok: false, reason: 'invalid_run' };
   }
 
   const store = resolveStorage(storage, 'import');
