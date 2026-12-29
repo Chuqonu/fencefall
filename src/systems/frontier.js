@@ -5,6 +5,7 @@
  */
 import { ARENA, STAGES_PER_CHAPTER, TOTAL_STAGES, WAVES_PER_STAGE, clamp, emit } from '../shared.js';
 import { FRONTIER_CHAPTERS, FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
+import { validEncounterSnapshot } from './frontier-save.js';
 import { armorDrillDamage, getArmorDrillCue, launchBarrage, updateArmorDrill } from './frontier-barrage.js';
 
 const TIDE_WARNING = 2.6;
@@ -401,7 +402,8 @@ const inRange = (n, lo, hi) => Number.isFinite(n) && n >= lo && n <= hi;
 const timestamp = (n) => inRange(n, 0, 1e8 + 60);
 
 /** Older saves and unstarted Frontier runs do not carry a directive. */
-export function validateFrontierState(f, stage) {
+export function validateFrontierState(f, stage, snapshot = null) {
+  if (snapshot && !validEncounterSnapshot(snapshot, stage, f)) return false;
   if (f === undefined) return true;
   if (!f || typeof f !== 'object' || Array.isArray(f)) return false;
   if (!Number.isInteger(stage) || stage <= 200 || stage > TOTAL_STAGES) return false;

@@ -166,3 +166,27 @@ test('Second Sunrise rotates the paired threats, half-HP twin charge and endless
   assert.equal(getFrontierCue(s), null);
   assert.equal(getFrontierObjective(s), null);
 });
+
+test('import boundary rejects crossed directives, forged actor fields and implausible pilot or control state', () => {
+  const s = trialAt(260, 8);
+  tick(s);
+  for (const mutate of [
+    out => { out.trial = false; },
+    out => { out.systems.frontier.wave = 11; },
+    out => { out.systems.frontier.blockMask = 15; },
+    out => { out.enemies[0].frontierRule = 'eclipse'; },
+    out => { out.enemies[0].frontierStacks = 13; },
+    out => { out.enemies[0].frontierDue = 1e12; },
+    out => { out.enemies[0].frontierAffinity = 'fireball'; },
+    out => { out.enemies[0].frontierWindow = 0; },
+    out => { out.enemies[0].entryControls = { freeze: { remaining: 200 } }; },
+    out => { out.enemies[0].entryControls = { fake: { remaining: 2 } }; },
+    out => { out.enemies[0].activeHoverSec = -1; },
+    out => { out.systems.waves.approach = { kind: 'fake', x: 180 }; },
+  ]) {
+    const out = exportRun(s);
+    assert.ok(validateRun(out).ok);
+    mutate(out);
+    assert.equal(validateRun(out).ok, false, String(mutate));
+  }
+});
