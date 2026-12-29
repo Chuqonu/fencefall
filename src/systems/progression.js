@@ -2350,17 +2350,29 @@ const LATE_TRIAL_AFFIXES = {
   guard: ['teleport', 'instakill', 'debuff_duration', 'ignore_resist'],
 };
 
+// City recovery trials use the actual loadout brought to the fight. Each
+// column offers four distinct cores, each route rotates six different cores
+// and each of the eight core effects occurs three times across the six trials.
+// A win still uses the one original trial receipt, regardless of later swaps.
+const RECOVERY_TRIAL_AFFIXES = {
+  standard: ['laser_pct_burn', 'elec_pct_burn', 'gun_volley', 'wind_pct_burn', 'instakill', 'crit_max_hp'],
+  breach: ['gun_volley', 'crit_max_hp', 'elec_pct_burn', 'hit_max_hp', 'thermo_pct_burn', 'instakill'],
+  arc: ['elec_pct_burn', 'thermo_pct_burn', 'laser_pct_burn', 'gun_volley', 'wind_pct_burn', 'hit_max_hp'],
+  guard: ['hit_max_hp', 'wind_pct_burn', 'instakill', 'thermo_pct_burn', 'crit_max_hp', 'laser_pct_burn'],
+};
+
 function trialAffix(stage, route, medalAffixId) {
-  const late = stage > 260;
-  const pool = late ? LATE_TRIAL_AFFIXES[DOCTRINE_IDS.includes(route) ? route : 'standard'] : DOCTRINES[route]?.affixes || TRIAL_AFFIXES;
-  const index = Math.floor((stage - (late ? 261 : FRONTIER_START)) / STAGES_PER_CHAPTER);
+  const id = DOCTRINE_IDS.includes(route) ? route : 'standard';
+  const recovery = stage >= 301;
+  const pool = recovery ? RECOVERY_TRIAL_AFFIXES[id]
+    : stage >= 261 ? LATE_TRIAL_AFFIXES[id] : DOCTRINES[id]?.affixes || TRIAL_AFFIXES;
+  const firstStage = recovery ? 301 : stage >= 261 ? 261 : FRONTIER_START;
+  const index = Math.floor((stage - firstStage) / STAGES_PER_CHAPTER);
   const first = pool[index % pool.length];
   return first === medalAffixId ? pool[(index + 1) % pool.length] : first;
 }
 
-export function getTrialRewardPreview(profile, stage) {
-  if (!getFrontierTrial(stage)) return null;
-  const route = profile?.doctrines?.active;
+function trialRewardFor(profile, stage, route) {
   const medalAffixId = getDoctrineRewardPreview(profile, route, stage)?.affixId ?? null;
   const freeSlots = Math.max(0, GEM_BAG_LIMIT - (profile?.gems?.bag?.length || 0));
   const room = Math.max(0, MAX_CURRENCY_AMOUNT - (profile?.currencies?.coins || 0));
@@ -2373,6 +2385,22 @@ export function getTrialRewardPreview(profile, stage) {
     medalAffixId, freeSlots, full: freeSlots === 0,
     convertedCoins: freeSlots || claimed ? 0 : Math.min(room, gemOverflowCoins('supreme')),
   };
+}
+
+export function getTrialRewardPreview(profile, stage) {
+  if (!getFrontierTrial(stage)) return null;
+  return trialRewardFor(profile, stage, profile?.doctrines?.active);
+}
+
+// The four choices share a single first-win entitlement. This read-only
+// comparison never equips a different gear set, gem page or doctrine.
+export function getRecoveryTrialChoices(profile, stage) {
+  if (stage < 301 || !getFrontierTrial(stage)) return null;
+  const active = profile?.doctrines?.active;
+  const current = DOCTRINE_IDS.includes(active) ? active : null;
+  return [null, ...DOCTRINE_IDS].map(id => ({
+    ...trialRewardFor(profile, stage, id), selected: current === id,
+  }));
 }
 
 function trialReward(profile, state, stage, result, doctrine, drops, rng) {
