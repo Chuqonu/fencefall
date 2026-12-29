@@ -34,6 +34,7 @@ import {
   drawArrivalPlate, drawBattleNotice, labelWidth, reserveHorizon, drawLeaderGauge, drawStreakTile, reserveStreakTile, firstDragStage, placeNumber, reserveThreat,
 } from './combat-labels.js';
 import * as worldRender from './world.js';
+import { paintPrismLinks,paintPrism,drawPrismHud } from './prism.js';
 import { drawEscortHud, paintTowLine, paintTruck } from './escort-paint.js';
 import { paintDawnGround, paintDawnCable } from './dawn-field.js';
 import {
@@ -4135,6 +4136,7 @@ export function createRenderer(canvas) {
       }
       if (rich && state.systems?.frontier?.link) paintDawnCable(ctx,state,groundEntries,airEntries);
 
+      if (rich) paintPrismLinks(ctx,state.missionView);
       let truck=rich && state.missionView?.truck;
       if (truck && state.missionView.target) paintTowLine(ctx,state.missionView,groundEntries);
 
@@ -4235,6 +4237,8 @@ export function createRenderer(canvas) {
           drawEnemyStatusOverlays(ctx, enemy, anchor.x, anchor.y, airOpts);
         }
       }
+
+      if (rich) paintPrism(ctx,state.missionView?.prism);
 
       // 8. ELEVATED RAMPART PARAPET & COMMAND DECK FOREGROUND
       isolate(ctx, () => {
@@ -4520,6 +4524,7 @@ export function createRenderer(canvas) {
       // 18. Crisp Combat Particles, Floating Damage Numbers, Point-Blank/Far-Falloff & Text Popups
       if (rich) drawIncomingLanes(ctx,state,reduced);
       if (rich) drawEscortHud(ctx,state.missionView,placed);
+      if (rich) drawPrismHud(ctx,state.missionView,placed);
       reserveStreakTile(placed,state);
       isolate(ctx, () => effects.draw(ctx, { reducedMotion: reduced, lang, placed, effectFocus:state.effectFocus }));
       isolate(ctx, () => drawRangeDamagePopups(ctx, rangePopups, state.popups, reduced, lang, placed));

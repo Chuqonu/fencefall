@@ -117,6 +117,25 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
              frontierPriority:active,frontierWindow:3.8,frontierDue:active?s.time+(i===1?.8:2.1):0,
              frontierStacks:active?(i===1?1:3):0}:{});
        }
+    } else if(name.startsWith('prism')) {
+       const id='refraction',f=s.systems.frontier={id,rule:id,rays:[]};
+       const armed=name.includes('charge')||name.includes('echo')||name.includes('strong')||name.includes('free');
+       const y=name.includes('near')?409:name.includes('far')?45:212;
+       const fired=name.includes('fired'),strong=name.includes('strong');
+       const c=add('heavy',107,y,1,{frontier:id,frontierRule:id,isElite:true,
+          frontierCrystal:!fired,frontierPriority:!fired,frontierDue:s.time+1.5,frontierWindow:5.4,frontierStacks:fired?0:1});
+       const target=add('shield',276,y+52,2);
+       for(let i=0;i<12;i++) {
+         const yy=82+i%4*94,xx=54+Math.floor(i/4)*127;
+         if (Math.abs(yy-y)<68)continue;
+         add(units[i],xx,yy,i);
+       }
+       if(name.includes('free')) c.dead=true;
+       if (!fired) f.lens={id:c.id,targetId:target.id,at:s.time-3.81,until:s.time+1.59,
+          x:c.x,y:c.y,chargeAt:armed?s.time-1.96:0,releaseAt:armed?s.time+.64:0,
+          strong,wide:strong,echo:name.includes('echo')};
+       if(name.includes('echo'))s.trial=true;
+       if(fired)f.rays.push({x0:c.x,y0:c.y,x1:target.x,y1:target.y,at:s.time-.09,until:s.time+.35,strong});
     } else if(name.startsWith('escort')) {
        const id='rescue',f=s.systems.frontier={id,rule:id};
        const lost=name.includes('lost'),safe=name.includes('safe'),danger=name.includes('collision');
@@ -159,6 +178,15 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
        s.systems.frontier={id,rule,heat:ramp*100,
           tideAt:rule==='tide' ? s.time+(1-ramp)*2.6 : 0,
           salvo:rule==='siege' ? {id:e.id,at:s.time-ramp*3.6,until:s.time+(1-ramp)*3.6} : null};
+       if (id==='refraction' && last) {
+         e.frontierCrystal=e.frontierPriority=true;
+         e.frontierDue=s.time+.81;e.frontierWindow=4.4;e.frontierStacks=1;
+         if (!portrait) {
+           const q=add('shield',301,z-35,2);
+           s.systems.frontier.lens={id:e.id,targetId:q.id,at:s.time-3.81,until:s.time+1.59,x:e.x,y:e.y,
+             chargeAt:s.time-1.96,releaseAt:s.time+.64,strong:true,wide:true};
+         }
+       }
        if (id==='rescue') {
          const f=s.systems.frontier;
          if (name.includes('exposed')) e.frontierExposedUntil=s.time+2.3;

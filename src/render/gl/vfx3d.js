@@ -1663,6 +1663,13 @@ export function createVfx3D(gl) {
 
     // Submit before disposable effects so a full queue cannot suppress a
     // crossing or misrepresent a blackout. Share the normal additive pass.
+    if (state.missionView?.links) for(const beam of state.missionView.links) {
+      const a=worldTo3DInto(SCRATCH_P0,beam.x0,beam.y0,beam.z0,cameraCfg);
+      const b=worldTo3DInto(SCRATCH_P1,beam.x1,beam.y1,beam.z1,cameraCfg);
+      const tint=beam.hue;
+      pushBeamRibbon(a[0],a[1],a[2],b[0],b[1],b[2],beam.width,cam.eye,
+        (tint>>>16)/255,((tint>>>8)&255)/255,(tint&255)/255,beam.gain,0);
+    }
     const lane=sideBattery(state);
     if (lane) flankWarning(lane,cameraCfg);
     const band=beaconBand(state);

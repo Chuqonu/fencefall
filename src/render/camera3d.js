@@ -629,6 +629,13 @@ export const BIOME_LIGHTING = Object.freeze({
     searchlight:'#ffcb73',weather:'rain',vignetteColor:'#0c1522',exposure:1.01,
     bloomTint:'#b8fff2',fogDensity:.87,
   }),
+  refraction: makeRig(32, 'refraction', {
+    skyTop:'#151a39',skyMid:'#292c5c',skyHorizon:'#8077bd',
+    fogColor:'#393462',keyLight:'#e7d3ff',neonPrimary:'#86edff',neonSecondary:'#ef9fff',
+    rimColor:'#afd8ff',ambientDark:'#101628',roadTint:'#22213b',puddleSky:'#9dc1f4',
+    searchlight:'#eda5ff',weather:'aurora',vignetteColor:'#101222',exposure:1.03,
+    bloomTint:'#a8ceff',fogDensity:.98,
+  }),
 });
 
 export const CHAPTER_BIOMES = Object.freeze(CHAPTERS.map((ch) => ch.biome));

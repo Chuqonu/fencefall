@@ -1,6 +1,8 @@
 // Flight surfaces are curved sections between moving spars. A crow folds
 // its wrist and fans its primaries. Hornets have two smaller, offset pairs
 // of wings rooted at the thorax and a separate, curling sting.
+import { queenPose } from './queen-pose.js';
+import { queenWings,queenCrown } from './queen-rig.js';
 import { TURN } from './actor-motion.js';
 import { AMBER, BONE, CYAN, DARK, SIDES, STEEL, oval, shell, spike } from './rig-shapes.js';
 
@@ -137,9 +139,10 @@ function hornet(e,b,d,recoil,tint) {
   const bob = Math.cos(t)*motion;
   const h = (10.83+.69*bob-attack*1.14)*w;
   const z = (attack*2.4-recoil*3.66)*w;
-  const gold = queen ? e.enraged ? 0xff6139 : 0xfdc74d : 0xffbb32;
-  const venom = e.enraged ? 0xff443c : 0xb2f646;
-  const chitin = queen ? 0x4c284d : 0x30303c;
+  const variant=queen ? queenPose(e,recoil) : null;
+  const gold = variant ? variant.rim : queen ? e.enraged ? 0xff6139 : 0xfdc74d : 0xffbb32;
+  const venom = variant ? variant.lamp : e.enraged ? 0xff443c : 0xb2f646;
+  const chitin = variant ? variant.shell : queen ? 0x4c284d : 0x30303c;
   const bank = (e.pose.reduced ? .15 : 1)*travelX;
 
   // Three chitin bands on a hinged abdomen. The point of the sting curls
@@ -171,12 +174,13 @@ function hornet(e,b,d,recoil,tint) {
   oval(b,0,h+4.33*w,face+1.23*w,2.73*w,.74*w,1.74*w,gold,.12,.58);
   if(d) {
     spike(b,0,h+4.34*w,face+2.42*w,.95*w,0,h+1.34*w,face+3.27*w,gold,.18);
-    if (queen) {
+    if (queen && !variant) {
       b.segment(0,h+4.23*w,face,.82*w,0,h+7.47*w,face-.84*w,1.28*w,gold,.78,.92,.91,.19);
       spike(b,0,h+7.47*w,face-.84*w,1.32*w,0,h+10.73*w,face-2.77*w,gold,.36);
       oval(b,0,h+6.68*w,face+.18*w,.73*w,.81*w,.74*w,venom,1.77);
     }
   }
+  if (variant) queenCrown(b,variant);
   for(const side of SIDES) {
     // Large compound eyes and asymmetric forward-pointing mandibles.
     flightMark(e,b,side,side*3.74*w,h+2.56*w,z-.71*w,w,tint);
@@ -195,7 +199,8 @@ function hornet(e,b,d,recoil,tint) {
         oval(b,ex*1.08,h+3.01*w,face+4.04*w,.37*w,.35*w,.39*w,0xfbffee,1.63);
       }
     }
-    for(let i=0;i<2;i++) {
+    if (variant) queenWings(b,variant,side);
+    else for(let i=0;i<2;i++) {
       const flap = Math.sin(t+i*.71)*motion;
       const rootX = side*2.73*w;
       const rootY = h+(1.87-i*.64)*w;
@@ -241,7 +246,7 @@ function hornet(e,b,d,recoil,tint) {
     }
     if(queen) {
       // Swept crown, mandible guards and luminous venom chambers.
-      spike(b,ex*.78,h+3*w,face,1.23*w,side*5.71*w,h+10.36*w,face-4.69*w,gold,.41);
+      if (!variant) spike(b,ex*.78,h+3*w,face,1.23*w,side*5.71*w,h+10.36*w,face-4.69*w,gold,.41);
       spike(b,ex,h+2.11*w,face,1.41*w,side*7.33*w,h+4.87*w,face-3.77*w,0xc85d44,.29);
       b.segment(ex*.81,h-.4*w,face+2.28*w,.72*w,side*4.17*w,h-3.11*w,face+3.11*w,.49*w,gold);
       oval(b,side*4.14*w,h+2*w,z-2.62*w,1.36*w,1.64*w,2.41*w,venom,.62+attack*.57,.18,7);

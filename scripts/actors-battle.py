@@ -41,6 +41,13 @@ OBSERVE = r"""archive => {
         kind:boss?.kind??entry?.kind,hp:boss?.hp,frontier:r.systems.frontier?.rule,
         charge:boss?.frontierStacks,stats:getRenderStats(),
       });
+      if(archive && r.systems.frontier?.rule==='refraction') {
+        const f=r.systems.frontier,l=f.lens;
+        const tag=f.rays?.length ? (f.rays.length>1?'double':'fired') : !l ? null :
+          l.echo?'echo':!r.enemies.some(e=>e.id===l.id&&e.hp>0&&!e.dead)?'free':
+          l.strong?'strong':l.chargeAt?'charge':'dormant';
+        if (tag && !log.stills['prism-'+tag]) log.stills['prism-'+tag]=JSON.parse(JSON.stringify(r));
+      }
       if(archive && r.systems.frontier?.rule==='rescue') {
         const f=r.systems.frontier,t=f.truck;
         if (t) {
@@ -77,8 +84,8 @@ STATUS = r"""watch => {
   const api=window.__FENCEFALL_API__,r=api.getState(),f=r.systems.frontier;
   const b=r.enemies.find(e=>e.isBoss && !e.dead),preview=r.systems.waves?.approach;
   let objective=null;
-  if(watch && f?.rule==='rescue') {
-    const id=f.hook?.id || f.hazard?.id;
+  if(watch && (f?.rule==='rescue'||f?.rule==='refraction')) {
+    const id=f.hook?.id || f.hazard?.id || (f.lens?.chargeAt?f.lens.targetId:f.lens?.id);
     const e=id && r.enemies.find(a=>a.id===id && a.hp>0 && !a.dead);
     const cv=document.querySelector('[data-testid=field-canvas]');
     let aim=null;
@@ -91,7 +98,8 @@ STATUS = r"""watch => {
       const y=box.y+box.height/2+((sy+(t.shakeY||0)-py)*z+py-320)*scale;
       if(document.elementFromPoint(x,y)?.tagName==='CANVAS') aim={x,y,world:[e.x,e.y],id};
     }
-    objective={truck:f.truck,hook:f.hook,hazard:f.hazard,aim,braces:f.braces,
+    objective={kind:f.rule,truck:f.truck,hook:f.hook,hazard:f.hazard,aim,braces:f.braces,
+      lens:f.lens,rays:f.rays?.length,reflected:f.reflectedHits,boosted:f.boostedBursts,multi:f.multiBursts,
       lost:f.lost,delivered:f.delivered,repairs:f.repaired,detached:f.activeCuts};
   }
   return {objective,t:r.time,tick:r.tick,wave:r.wave.current,seed:r.seed,screen:api.getUI().screen,phase:r.phase,
@@ -221,9 +229,10 @@ def play(browser,args):
             b=s.get('boss')
             preview=s.get('preview')
             obj=s.get('objective')
-            if obj and obj.get('truck'):
-                vehicle=obj['truck']
-                key='crab' if (obj.get('hook') or {}).get('crab') else 'hook' if obj.get('hook') else 'collision' if obj.get('hazard') else vehicle['status']
+            if obj and (obj.get('truck') or obj.get('lens') or obj.get('rays')):
+                vehicle=obj.get('truck') or {}
+                lens=obj.get('lens') or {}
+                key='ray' if obj.get('rays') else 'echo' if lens.get('echo') else 'crystal' if lens else 'crab' if (obj.get('hook') or {}).get('crab') else 'hook' if obj.get('hook') else 'collision' if obj.get('hazard') else vehicle['status']
                 point=obj.get('aim')
                 if point and point['id'] not in objective_ids and not preview:
                     objective_ids.add(point['id'])
@@ -242,7 +251,7 @@ def play(browser,args):
                         if mobile:cdp.send("Input.dispatchTouchEvent",dict(type="touchEnd",touchPoints=[]))
                         else:page.mouse.up()
                     continue
-                if key in ('safe','lost','hook','crab','collision'):
+                if key in ('safe','lost','hook','crab','collision','ray','echo','crystal'):
                     snap('50-'+key,s)
                 if vehicle.get('repairTimer',0)>0:
                     snap('54-repair',s)
@@ -276,7 +285,8 @@ def play(browser,args):
             use_boost=not b or b.get('alarm') or s['fence']<5000
             if obj:
                 truck=obj.get('truck')
-                use_boost=obj.get('hook') or obj.get('hazard') or (truck and 0<truck['hp']<truck['maxHp'])
+                lens=obj.get('lens')
+                use_boost=obj.get('hook') or obj.get('hazard') or (truck and 0<truck['hp']<truck['maxHp']) or (lens and not lens.get('strong'))
             if not preview and s['charge']>=100 and use_boost:
                 if mobile and tid("btn-overdrive").is_enabled():
                     click("btn-overdrive",True)

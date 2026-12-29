@@ -91,6 +91,7 @@ import {
   admitFeedback, bossExclusion, clusterReactions, coversBoss, drawApproachWarning, drawIncomingLanes,
   drawArrivalPlate, drawBattleNotice, labelWidth, reserveHorizon, drawLeaderGauge, drawStreakTile, reserveStreakTile, firstDragStage, overlaySize, placeNumber, reactionText, reserveThreat,
 } from '../combat-labels.js';
+import { drawPrismHud } from '../prism.js';
 import { drawEscortHud } from '../escort-paint.js';
 import { createEnvironmentCache } from './environment.js';
 import { createLightCollector, collectDynamicLights, selectDeckLights, createVfx3D } from './vfx3d.js';
@@ -1892,6 +1893,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
     drawIncomingLanes(ctx,state,reduced);
     drawEscortHud(ctx,state.missionView,placed);
+    drawPrismHud(ctx,state.missionView,placed);
     const combo = state.combo?.count >= 5;
     reserveStreakTile(placed,state);
     drawDamagePopups(ctx, popups, now, reduced, lang, combo, placed);

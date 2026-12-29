@@ -299,6 +299,12 @@ const BIOME_PROFILES = Object.freeze({
     billboards:['WORKS','FERRY 31','AID'],moon:'haze',
     curbColor:'#344d50',curbHi:'#88bbbc',stripeColor:'#ffb65d',accent:'#89ffdd',
   },
+  refraction: {
+    skyline:'void_obelisks',flank:'temple_pillars',roadStyle:'runic',
+    puddleDensity:1.16,palms:false,avTraffic:false,streetLamps:true,
+    billboards:['ORE','PRISM 32','MINE'],moon:'aurora',
+    curbColor:'#514575',curbHi:'#aab7ed',stripeColor:'#69eaff',accent:'#b48fff',
+  },
 });
 
 // Irregular wet-asphalt rainwater pooling zones aligned under streetlamps, neon signs & horizon glow
