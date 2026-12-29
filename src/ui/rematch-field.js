@@ -22,6 +22,17 @@ export function supplyGains(lang,last) {
   return amounts.join(' · ')||(zh?'已满，收取计数有效':'Full · Pickup counted');
 }
 
+// A missed beacon cancels mastery, but does not cancel the first reward.
+// Surface the last chance only while the all-three objective is attainable.
+export function masteryHint(r,index) {
+  const a=r?.active;
+  if(!a||a.index===0||a.firstIndex!=null||r.saved!==a.index||
+     r.missing.length>r.total-a.index||!r.missing.length)return '';
+  const offer=a.offers[index];
+  if(!offer.needed)return 'taken';
+  return offer.lastChance?'last':'new';
+}
+
 export function rematchCue(state,lang,keyboard) {
   const r=getRematchStatus(state);
   if(!r)return null;
@@ -32,12 +43,16 @@ export function rematchCue(state,lang,keyboard) {
     const link=a.firstIndex!=null;
     const sides=a.offers.map(o=>text(lang,o.id));
     const aim=keyboard?(zh?'按住 ← 或 →':'Hold ← or →'):(zh?'按住光带':'Hold a lane');
+    const lastCall=a.offers.findIndex((_,i)=>masteryHint(r,i)==='last');
+    const lastHint=lastCall<0?'':(zh?'末次':'Last ')+sides[lastCall]+(lastCall?' →':' ←');
     const action=link?(a.firstIndex===0?(zh?'转到右侧 →':'Link right →'):(zh?'← 转到左侧':'← Link left')):
+      lastHint?lastHint:
       r.kind==='gate'?(zh?'按住亮起的一侧':'Hold lit side'):
-      r.kind==='link'?(zh?'先取一侧，再转向':'Pick, then cross'):aim;
+      r.kind==='link'?(zh?'先取一侧，再转向':'Pick, then cross'):
+      r.kind==='sweep'&&!keyboard?(zh?'跟随光带':'Follow a lane'):aim;
     const side=link?1-a.firstIndex:a.overdriveIndex;
-    const spoken=link?action:zh?'左侧'+sides[0]+'，右侧'+sides[1]+'。'+action:
-      'Left '+sides[0]+', right '+sides[1]+'. '+action;
+    const prefix=zh?'左侧'+sides[0]+'，右侧'+sides[1]+'。':'Left '+sides[0]+', right '+sides[1]+'. ';
+    const spoken=link?action:prefix+action;
     return {label:done+' · '+a.timeLeft.toFixed(1)+'s',hint:action,
       announcement:spoken+(zh?'。超载收取':' · Overdrive takes ')+sides[link?a.firstIndex:side],
       tone:'supply',ratio:a.timeLeft/a.duration};
@@ -144,9 +159,20 @@ function beacon(c,o,index,r,tf,lang) {
   if(!o.ready&&!chosen)c.globalAlpha=.62;
   crate(c,o.id,color);
   c.globalAlpha=1;
-  const label=chosen?(lang==='zh'?'已选':'Set'):!o.ready?(lang==='zh'?'等待':'Wait'):
-    a.firstIndex!=null?(lang==='zh'?'接力':'Link'):text(lang,o.id);
+  const label=chosen?(lang==='zh'?'已选':'Set'):a.firstIndex!=null?(lang==='zh'?'接力':'Link'):text(lang,o.id);
   c.translate(captionX(a.offers,index,tf)-x,0);
+  const hint=masteryHint(r,index);
+  if(hint||!o.ready&&!chosen) {
+    const last=hint==='last';
+    const flag=last?'#ffd678':!o.ready?'#b5bdc5':hint==='new'?color:'#afc6d3';
+    const tag=!o.ready?(lang==='zh'?'等待':'Wait'):last?(lang==='zh'?'末次':'LAST'):
+      hint==='new'?(lang==='zh'?'还缺':'Need'):'✓';
+    const w=tag==='✓'?11:21;
+    poly(c,[-w,-44,w,-44,w,-31,w-4,-27,-w,-27],last&&o.ready?flag:'#08131df8',flag);
+    c.font='bold 11px system-ui, sans-serif';c.textAlign='center';c.textBaseline='middle';
+    c.fillStyle=last&&o.ready?'#172532':flag;
+    c.fillText(tag,0,-35,w*2-5);
+  }
   const size=target?66:56;
   poly(c,[-size/2,25,size/2,25,size/2,42,size/2-4,46,-size/2,46],'#07131ef4',color);
   c.font='bold 13px system-ui, sans-serif';c.textAlign='center';c.textBaseline='middle';

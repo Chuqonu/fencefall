@@ -23,10 +23,12 @@ export function createLaneKeys(api) {
   let key=null;
   let owner=null;
   let signal=null;
+  let sweepSide=null;
   function release(code) {
     if (!key || (code && code!==key)) return;
     key=null;
     signal=null;
+    sweepSide=null;
     const previous=owner;
     owner=null;
     if (api.getState()===previous && previous.manualAim?.active) {
@@ -39,19 +41,28 @@ export function createLaneKeys(api) {
     if (i<0 || !state || state.phase!=='playing' || state.paused || state.hiddenPaused
       || (state.eliteRoulette && !state.eliteRoulette.resolved)) return false;
     const current=state.systems?.rematch?.active;
-    // Snapshot the beacon at the key press. Moving lanes still require
-    // timing. A held key never follows a target or the next signal.
-    const supply=current&&i!==1?getRematchStatus(state)?.active?.offers[i===0?0:1]:null;
+    // A direction can follow a moving *lane*, never an enemy. A second
+    // press is still needed to cross a relay or start another pickup.
+    const side=i===0?0:1;
+    const mission=current&&i!==1?getRematchStatus(state):null;
+    const supply=mission?.active?.offers[side];
     if(!supply&&!readEndlessLane(state))return false;
     owner=state;
     signal=current||null;
+    sweepSide=mission?.kind==='sweep'?side:null;
     key=code;
     const x=supply?supply.x:(i+.5)*ENDLESS_LANE_WIDTH;
     api.act('manualAim',{active:true,x,y:supply?supply.y:220});
     return true;
   }
   function update(state) {
-    if(key&&(owner!==state||(signal?signal!==state?.systems?.rematch?.active:!readEndlessLane(state))))release();
+    if(!key)return;
+    if(owner!==state||state.paused||state.hiddenPaused||state.phase!=='playing'||
+        (signal?signal!==state.systems?.rematch?.active:!readEndlessLane(state)))return release();
+    if(sweepSide===null||!state.manualAim?.active)return;
+    const tag=signal.tags[sweepSide];
+    if(Math.abs(tag.x-state.manualAim.x)>=2)
+      api.act('manualAim',{active:true,x:tag.x,y:tag.y});
   }
   return {press,release,update};
 }

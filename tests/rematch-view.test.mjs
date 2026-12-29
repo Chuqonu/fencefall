@@ -8,7 +8,7 @@ import {updateDrafts,claimEliteRoulette,draftXpCost} from '../src/systems/drafts
 import {unprojectScreen} from '../src/render/camera3d.js';
 import {unstagePoint} from '../src/render/viewport.js';
 import {createLaneKeys} from '../src/ui/lane-aim.js';
-import {beaconPoint,captionX,rematchCue,supplyGains} from '../src/ui/rematch-field.js';
+import {beaconPoint,captionX,masteryHint,rematchCue,supplyGains} from '../src/ui/rematch-field.js';
 import {missionSummary,findMissionReward} from '../src/ui/rematch.js';
 
 function profile(highest=200) {
@@ -150,4 +150,55 @@ test('the active pickup protects a hold, then the elite crate and XP choices ope
   assert.equal(s.phase,'draft');
   assert.equal(s.pendingRoulettes.length,0);
   assert.ok(s.xp<xp);
+});
+
+test('the last-chance cue points at the uncollected type and disappears if mastery is no longer possible',()=>{
+  const s=signal(30);
+  for(const nextWave of [8,13,18]) {
+    setManualAim(s,true,84,180);
+    ticks(s,38);
+    setManualAim(s,false);
+    s.wave.current=nextWave;
+    ticks(s);
+  }
+  const view=getRematchStatus(s);
+  assert.equal(view.pattern,2);
+  assert.deepEqual(view.missing,['repair']);
+  assert.equal(masteryHint(view,0),'taken');
+  assert.equal(masteryHint(view,1),'last');
+  assert.match(rematchCue(s,'zh',false).hint,/工程.*→/);
+  assert.match(rematchCue(s,'en',false).hint,/Repair.*→/);
+  assert.equal(masteryHint({...view,saved:2},1),'');
+  assert.equal(masteryHint({...view,active:{...view.active,firstIndex:0}},1),'');
+  setManualAim(s,true,276,180);
+  ticks(s,36);
+  assert.ok(getRematchStatus(s).perfect);
+});
+
+test('keyboard users can follow moving supplies but release immediately on pause, and never lock on to enemies',()=>{
+  let s=signal(90);
+  let calls=0;
+  const keys=createLaneKeys({getState:()=>s,act(action,{active,x,y}){
+    ++calls;
+    assert.equal(action,'manualAim');setManualAim(s,active,x,y);
+  }});
+  keys.press('ArrowLeft',s);
+  ticks(s,15);keys.update(s);
+  assert.ok(s.manualAim.x>108);
+  const n=calls;
+  keys.update(s);
+  assert.equal(calls,n);
+  s.paused=true;
+  keys.update(s);
+  assert.ok(!s.manualAim.active);
+  s.paused=false;
+  keys.press('ArrowRight',s);
+  for(let i=0;i<5;i++){ticks(s,10);keys.update(s);}
+  assert.ok(!s.manualAim.active&&getRematchStatus(s).saved===1);
+  s=signal(140);
+  keys.press('ArrowRight',s);
+  const aimed={...s.manualAim};
+  s.systems.rematch.active.tags[1].x+=30;
+  keys.update(s);
+  assert.deepEqual(s.manualAim,aimed);
 });

@@ -66,6 +66,9 @@ export function openMission(ctx,trigger,actions,n,onBack) {
   const head=h(doc,'div',{className:'ff-mission-goal','data-testid':'rematch-goal'},[
     h(doc,'b',{text:zh?'收取至少 3 份并通关':'Win with at least 3 pickups'}),
     h(doc,'span',{text:zh?'四次全收且三类齐全，记录完美。':'Mastery · All 4 pickups across all 3 types.'}),
+    h(doc,'span',{text:n<30?(zh?'优先选「还缺」的种类。':'Look for Need to collect a new type.')
+      :(zh?'左右换列才能收齐。「末次」是最后一次出现。'
+      :'Switch sides to collect all types. LAST marks a final chance.')}),
   ]);
   const waves=h(doc,'div',{className:'ff-mission-waves'},[
     ...REMATCH_WAVES.map(w=>h(doc,'span',{text:(zh?'第 '+w+' 波':'Wave '+w)})),

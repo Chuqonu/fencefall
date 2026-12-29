@@ -75,7 +75,7 @@ def run(b,a):
         assert not s.get('warning'),s.get('warning')
         if label:reads.append(dict(label=label,**s))
         return s
-    def aim(i,active):
+    def aim(i,active,moving=False):
         point=active['tags'][i]
         if a.input=='keys':
             key.down(['ArrowLeft','ArrowRight'][i])
@@ -96,10 +96,10 @@ def run(b,a):
               return [rect.left+rect.width/2+(sx-180)*k,rect.top+rect.height/2+(sy-320)*k];
             }""",[projection[0]['sx']+point['x']/360*(projection[1]['sx']-projection[0]['sx']),projection[0]['sy']])
         if mobile:
-            cdp.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':x,'y':y}]})
+            cdp.send('Input.dispatchTouchEvent',{'type':'touchMove' if moving else 'touchStart','touchPoints':[{'x':x,'y':y}]})
         else:
             page.mouse.move(x,y)
-            page.mouse.down()
+            if not moving:page.mouse.down()
     def release(i):
         if a.input=='keys':key.up(['ArrowLeft','ArrowRight'][i])
         elif mobile:cdp.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]})
@@ -185,6 +185,7 @@ def run(b,a):
             page.wait_for_function(API+".getUI().screen==='battle'")
         s=state('begin')
         assert s['stage']==a.stage and s['rematch'] and s['backend']==a.renderer
+        completed=len(s['rematch']['picks'])
         steps=0
         seen=set()
         restored=False
@@ -278,9 +279,19 @@ def run(b,a):
                 first=active['firstIndex']
                 i=0 if first is None else 1-first
                 if 40<a.stage<=80:i=int((s['time']-active['at'])/1.8)%2
+                if a.collect and first is None and active.get('ids'):
+                    collected={p.get('id') for p in s['rematch']['picks']}
+                    missing=[n for n,item in enumerate(active['ids']) if item not in collected]
+                    if len(missing)==1:i=missing[0]
                 aim(i,active)
                 try:
                     now=state('hold')
+                    if a.track and 80<a.stage<=120 and a.input!='keys':
+                        for _ in range(20):
+                            page.wait_for_timeout(54)
+                            pos=state().get('active')
+                            if not pos or pos['wave']!=wave:break
+                            aim(i,pos,True)
                     if now['active'] and now['active']['firstIndex']==first:
                         page.wait_for_function("""first=>{
                           const a=window.__FENCEFALL_API__.getState().systems?.rematch?.active;
@@ -294,8 +305,8 @@ def run(b,a):
                 if not latest['active'] and str(wave) not in seen:
                     seen.add(str(wave))
                     snap('30-picked-'+str(wave))
-                if a.quick and latest['rematch'] and latest['rematch']['picks']:
-                    assert latest['rematch']['picks'][0]['via'] in ('overdrive','aim')
+                if a.quick and latest['rematch'] and len(latest['rematch']['picks'])>completed:
+                    assert latest['rematch']['picks'][-1]['via'] in ('overdrive','aim')
                     if a.restore:assert restored
                     break
                 continue
@@ -329,7 +340,7 @@ if __name__=='__main__':
     ap.add_argument('--renderer',choices=['canvas2d','webgl2'],default='canvas2d')
     ap.add_argument('--width',type=int,default=375)
     ap.add_argument('--height',type=int,default=812)
-    for flag in ['full','tidy','fast','boost','map','ignore','restore','quick','preview','inspect','endless','perfect','static']:
+    for flag in ['collect','track','full','tidy','fast','boost','map','ignore','restore','quick','preview','inspect','endless','perfect','static']:
         ap.add_argument('--'+flag,action='store_true')
     a=ap.parse_args()
     with sync_playwright() as pw:
