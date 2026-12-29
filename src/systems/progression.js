@@ -3169,44 +3169,73 @@ export function performQuickSweep(profile, nowMs = Date.now(), options = {}) {
   };
 }
 
-export function claimStarterPack(profile) {
-  if (!isPlainObject(profile)) return fail('invalidProfile');
-  ensureProfileMeta(profile);
+// The starter is an existing one-time grant. Preview its fixed contents
+// and the actual active-page outcome before consuming that entitlement.
+export function previewStarterPack(profile) {
+  if (!isPlainObject(profile) || !isPlainObject(profile.currencies)) return fail('invalidProfile');
   if (profile.starterClaimed === true) return fail('alreadyClaimed');
+  if (profile.starterClaimed !== undefined && profile.starterClaimed !== false) return fail('invalidProfile');
+  const bag = profile.gems?.bag;
+  const { page, pageIndex } = getGemPageAt(profile);
+  const spec = STARTER_PACK.starterGem;
+  const sockets = page?.sockets?.[spec.bucket];
+  if (!Array.isArray(bag) || bag.length > GEM_BAG_LIMIT || !Array.isArray(sockets)
+      || sockets.length !== GEM_BUCKET_INFO[spec.bucket].cap) return fail('invalidProfile');
+  const gemFree = GEM_BAG_LIMIT - bag.length;
+  const socket = sockets.indexOf(null);
+  const willEquip = gemFree > 0 && socket >= 0;
+  const unlimited = hasUnlimitedDiamonds(profile);
+  const rewards = {}, lost = {};
+  let coinRoom = 0;
+  for (const [key, amount] of Object.entries(STARTER_PACK.currencies)) {
+    let held = profile.currencies[key] ?? 0;
+    if (key === 'coins' && held === 0 && Number.isFinite(profile.currency) && profile.currency > 0) held = profile.currency;
+    if (!Number.isFinite(held) || held < 0 || held > MAX_CURRENCY_AMOUNT) return fail('invalidProfile');
+    const due = key === 'diamonds' && unlimited ? 0 : amount;
+    rewards[key] = Math.min(due, MAX_CURRENCY_AMOUNT - held);
+    lost[key] = due - rewards[key];
+    if (key === 'coins') coinRoom = MAX_CURRENCY_AMOUNT - held - rewards.coins;
+  }
+  const convertedGems = gemFree ? 0 : 1;
+  const value = convertedGems * gemOverflowCoins(spec.rarity);
+  const convertedCoins = Math.min(value, coinRoom);
+  rewards.coins += convertedCoins;
+  lost.coins += value - convertedCoins;
+  return {
+    ok: true, gemFree, gemsAdded: 1 - convertedGems, convertedGems, convertedCoins,
+    atRisk: !gemFree, capRisk: Object.keys(lost).filter(key => lost[key] > 0),
+    rewards, lost, unlimited, pageIndex, socketIdx: willEquip ? socket : null, willEquip,
+  };
+}
 
+export function claimStarterPack(profile, options = {}) {
+  const quote = previewStarterPack(profile);
+  if (!quote.ok) return quote;
+  if (!isPlainObject(options)) return fail('staleStarter');
+  if (options.expected !== undefined) {
+    if (!sameQuote(options.expected, quote)) return fail('staleStarter');
+    if ((quote.atRisk || quote.capRisk.length) && options.confirmed !== true) return fail('confirmStarterOverflow');
+  } else if (options.confirmed !== undefined) return fail('staleStarter');
+  ensureProfileMeta(profile);
   profile.starterClaimed = true;
   const granted = {};
   for (const [key, amount] of Object.entries(STARTER_PACK.currencies)) {
-    granted[key] = addCurrency(profile, key, amount);
+    const credit = addCurrency(profile, key, amount);
+    granted[key] = key === 'diamonds' && quote.unlimited ? 0 : credit;
   }
-
-  const gem = createGemItem(profile, {
-    bucket: STARTER_PACK.starterGem.bucket,
-    slot: STARTER_PACK.starterGem.slot,
-    rarity: STARTER_PACK.starterGem.rarity,
-    affixId: STARTER_PACK.starterGem.affixId,
-  });
-
-  if (gem && !gem.autoConverted) {
-    const slotSockets = profile.gems.sockets[gem.slot];
-    const emptyIdx = slotSockets.indexOf(null);
-    if (emptyIdx !== -1) {
-      // Equip via legacy slot helper so BOTH legacy sockets AND Page 1 bucket socket stay synced!
-      equipGem(profile, gem.slot, emptyIdx, gem.id);
-    } else {
-      const b = getGemBucketForAffix(gem.affixId);
-      const activePage = getActiveGemPage(profile);
-      const bEmpty = activePage?.sockets?.[b]?.indexOf(null) ?? -1;
-      if (bEmpty !== -1) equipGem(profile, b, bEmpty, gem.id);
+  const gem = createGemItem(profile, STARTER_PACK.starterGem);
+  if (gem.autoConverted) granted.coins += gem.coins;
+  else if (quote.willEquip) {
+    // Keep the legacy helmet mirror when free. A duplicate legacy affix
+    // can block this helper without blocking the active standalone page.
+    const slot = profile.gems.sockets[gem.slot].indexOf(null);
+    if (slot !== -1) equipGem(profile, gem.slot, slot, gem.id);
+    if (getActiveGemPage(profile).sockets[gem.bucket][quote.socketIdx] === null) {
+      equipGem(profile, gem.bucket, quote.socketIdx, gem.id);
     }
   }
-
-  return {
-    ok: true,
-    rewards: granted,
-    bonus: granted.coins,
-    gem,
-  };
+  const autoEquipped = !gem.autoConverted && getActiveGemPage(profile).sockets[gem.bucket].includes(gem.id);
+  return { ...quote, rewards: granted, bonus: granted.coins, gem, autoEquipped };
 }
 
 // =============================================================================
