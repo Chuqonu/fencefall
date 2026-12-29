@@ -166,8 +166,22 @@ export function buildFrontierSpec(stage, chapter) {
     accent: chapter.palette.accent,
   };
   if (boss === 'boss_abyssal') {
-    frontier.counter = copy('涨潮前超载。首领受冰冻会回血，用电磁穿刺持续输出。', 'Overdrive before a surge. Freeze heals this boss. Use Electro Pierce.');
+    frontier.counter = id === 'siege'
+      ? copy('击杀标记敌人或开启超载断炮。首领受冰冻会回血，改用电磁穿刺。', 'Kill marked spotters or use Overdrive. Freeze heals the boss. Use Electro Pierce.')
+      : copy('涨潮时超载截流，减速拦截地面敌人。首领受冰冻会回血，改用电磁穿刺。', 'Overdrive during the tide warning or slow ground units. Freeze heals the boss. Use Electro Pierce.');
     frontier.skills = ['electro_pierce', 'cyclone', 'arc_electron'];
+  }
+  if (boss === 'boss_warden' && id === 'convoy') {
+    frontier.counter = copy('主炮连射拆板能解除整路防护。首领抵挡 65% 弹道伤害，破板后用冰暴和激光集火。', 'Strip plates to expose the lane. The boss blocks 65% of projectile damage. Use Ice Storm and lasers.');
+    frontier.skills = ['gun', 'ice_storm', 'guided_laser'];
+  }
+  if (boss === 'boss_elem_breaker' && id === 'relay') {
+    frontier.counter = copy('两种伤害交替命中即可碎镜。保留物理弹，首领抵挡 75% 元素伤害，受到的物理伤害提高 50%。', 'Alternate damage types to shatter prisms. Keep physical bullets. The boss resists 75% elemental damage but takes 50% extra physical.');
+    frontier.skills = ['gun', 'armored_car', 'electro_pierce'];
+  }
+  if (boss === 'boss_flame_overlord' && id === 'molten') {
+    frontier.counter = copy('冰电直击降温，超载排半管热。首领抵挡 75% 冰火伤害，用电磁穿刺兼顾输出与冷却。', 'Ice and electric hits cool the reactor. Overdrive vents half a meter. The boss resists ice and fire. Favor electric.');
+    frontier.skills = ['electro_pierce', 'arc_electron', 'gun'];
   }
   if (pattern) {
     const zh = cycle.map(r => SHORT_RULES[r].zh).join(' → ');

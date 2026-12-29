@@ -16,6 +16,7 @@ import {
   hashSeed,
 } from '../shared.js';
 import { ELITE_MODIFIER_IDS, ENEMIES } from './enemies.js';
+import { getStageAdvice } from './frontier-advice.js';
 import { FRONTIER_CHAPTERS, arrangeFrontierWave, buildFrontierSpec } from './frontier.js';
 
 export { TOTAL_STAGES, STAGES_PER_CHAPTER, WAVES_PER_STAGE };
@@ -175,7 +176,10 @@ const REC_POWER_TABLE = [0, 120];
     REC_ATK_TABLE[s] = Math.max(REC_ATK_TABLE[s - 1] + 1, Math.round(rawAtk));
     REC_POWER_TABLE[s] = Math.max(
       REC_POWER_TABLE[s - 1] + 1,
-      Math.round(REC_ATK_TABLE[s] * (1.8 + 0.012 * s))
+      // Display only. Match the starter loadout, skill growth through
+      // stage 100 and late gear procs measured in two synthetic careers.
+      Math.round(REC_ATK_TABLE[s] * (1.8 + Math.min(10, s - 1) * .12
+        + Math.min(100, s - 1) * .03 + Math.max(0, s - 101) * .05))
     );
   }
 }
@@ -459,8 +463,8 @@ const MILESTONE_OVERRIDES = Object.freeze({
     en: 'Void Sovereign Rift', zh: '虚空混沌二阶',
     bossTitle: { en: 'Chaos Maker II', zh: '混沌制造者·二阶' },
     bossHpBonus: 1.2,
-    focusEn: 'Burn max HP to pressure the Chaos Maker',
-    focusZh: '第 150 关第四纪元终战：真百分比流派大考！',
+    focusEn: 'Use physical hits to clear the Chaos Maker’s summons',
+    focusZh: '混沌制造者免控，物理弹穿透召唤群',
   },
   165: { boss: 'boss_wasp_queen', enemies: ['wasp', 'tennis', 'frostbeast'] },
   174: {
@@ -469,8 +473,8 @@ const MILESTONE_OVERRIDES = Object.freeze({
     en: 'Inferno Despair Wall', zh: '174关·火爹绝望壁垒',
     bossTitle: { en: 'Infernal Flame Overlord', zh: '烈焰掌控者·绝望之壁' },
     bossHpBonus: 1.25,
-    focusEn: 'Legendary Stage 174 Flame Overlord Wall!',
-    focusZh: '传说级第 174 关「火爹」终极壁垒！',
+    focusEn: 'Fire and ice deal 75% less to the Overlord',
+    focusZh: '烈焰掌控者抵挡 75% 冰火伤害',
   },
   200: {
     boss: 'boss_chaos_maker',
@@ -614,6 +618,7 @@ function buildStageSpec(n) {
   let focusZh;
   let summaryEn;
   let summaryZh;
+  let advice;
 
   if (hc) {
     enemies = hc.enemies.slice();
@@ -626,6 +631,7 @@ function buildStageSpec(n) {
     focusZh = hc.focusZh;
     summaryEn = hc.summaryEn;
     summaryZh = hc.summaryZh;
+    advice = hc.frontier || getStageAdvice(n, enemies, boss);
   } else {
     boss = resolveStageBoss(n, era, rng);
     bossTitle = mo?.bossTitle || (boss ? ENEMIES[boss].name : null);
@@ -646,23 +652,18 @@ function buildStageSpec(n) {
     shortEn = mo?.en || `${chapter.shortName.en} ${STAGE_SUFFIX_EN[slotInChap]}`;
     shortZh = mo?.zh || `${chapter.shortName.zh}·${STAGE_SUFFIX_ZH[slotInChap]}`;
 
-    const enemyNamesEn = enemies.map((k) => ENEMIES[k].name.en).join(' / ');
-    const enemyNamesZh = enemies.map((k) => ENEMIES[k].name.zh).join(' / ');
-
-    focusEn = mo?.focusEn || (boss ? `Boss: ${bossTitle.en}` : `Era ${era} · ${enemyNamesEn}`);
-    focusZh = mo?.focusZh || (boss ? `首领：${bossTitle.zh}` : `第 ${era} 纪元 · ${enemyNamesZh}`);
-
-    summaryEn = boss
-      ? `20-wave defense culminating against ${bossTitle.en}. Check elemental immunities & weaknesses before deploying!`
-      : `20-wave ${chapter.shortName.en} defense against ${enemyNamesEn}. Adapt gems & skills to enemy resistances!`;
-    summaryZh = boss
-      ? `20 波防线决战「${bossTitle.zh}」与 ${enemyNamesZh}，出战前务必查看克制与免疫情报！`
-      : `20 波「${chapter.shortName.zh}」防线迎战 ${enemyNamesZh}，合理搭配宝石与技能克制敌群！`;
-  }
-
-  if (n === 35 || n === 40 || n === 45 || n === 50) {
-    summaryEn = focusEn + '. Interrupt the charge with three unresisted direct hits or Overdrive. The exposed boss takes +25% damage for 3s.';
-    summaryZh = focusZh + '。蓄力时用不受抗性减伤的攻击直击首领三次，或启动超载。打断后首领在 3 秒内受到的伤害提高 25%。';
+    advice = getStageAdvice(n, enemies, boss);
+    focusEn = mo?.focusEn || advice.hint.en;
+    focusZh = mo?.focusZh || advice.hint.zh;
+    summaryEn = (boss ? bossTitle.en : chapter.shortName.en) + ' · ' + advice.hint.en + '.';
+    summaryZh = (boss ? bossTitle.zh : chapter.shortName.zh) + ' · ' + advice.hint.zh + '。';
+    if (n === 66) {
+      summaryEn = 'Freeze berserkers, strip shields with Burst, then keep physical bullets for +50% against the boss.';
+      summaryZh = '用干冰阻止电锯冲锋，主炮连发快速拆盾。保留物理弹对付元素破解者，伤害提高 50%。';
+    } else if (n === 35 || n === 40 || n === 45 || n === 50) {
+      summaryEn = focusEn + '. Stop the charge with three unresisted hits or Overdrive. Deal +25% damage for 3s.';
+      summaryZh = focusZh + '。蓄力时用不受抗性减伤的攻击直击首领三次，或启动超载。打断后首领在 3 秒内受到的伤害提高 25%。';
+    }
   }
   const wHp = walkerHp(n);
   const wDmg = walkerDmg(n);
@@ -681,6 +682,7 @@ function buildStageSpec(n) {
     palette: chapter.palette,
     wavesCount: WAVES_PER_STAGE,
     ...(hc?.frontier ? { frontier: hc.frontier } : {}),
+    advice,
     minutes: 4,
     xpPace: Math.round((1.0 + n * 0.008) * 100) / 100,
     boss,
