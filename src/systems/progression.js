@@ -2076,7 +2076,7 @@ export function computeGemPageStats(profile, pageIdx) {
     totals: {},
   };
   if (!isPlainObject(profile?.gems)) return summary;
-  const { page } = getGemPageAt(profile, pageIdx);
+  const { pageIndex, page } = getGemPageAt(profile, pageIdx);
   if (!page || !isPlainObject(page.sockets)) return summary;
   const gemBag = Array.isArray(profile.gems.bag) ? profile.gems.bag : [];
   const gemById = new Map(gemBag.filter((g) => isPlainObject(g) && g.id).map((g) => [g.id, g]));
@@ -2097,14 +2097,16 @@ export function computeGemPageStats(profile, pageIdx) {
       seen.add(gid);
       summary.socketedCount += 1;
       summary.byBucket[bucket] += 1;
-      const cur = summary.totals[gem.affixId] || { affixId: gem.affixId, count: 0, value: 0, extra: 0, unit: spec.unit || '' };
+      const cur = summary.totals[gem.affixId] || { affixId: gem.affixId, count: 0, value: 0, rawValue: 0, extra: 0, unit: spec.unit || '' };
       cur.count += 1;
-      cur.value = round4(cur.value + val);
+      cur.rawValue = round4(cur.rawValue + val);
+      cur.value = gem.affixId === 'arc_path_paralyze' ? Math.max(cur.value, val) : cur.rawValue;
       if (gem.affixId === 'gun_volley') cur.extra += spec.volleyAdd || 1;
       if (gem.affixId === 'gun_pierce') cur.extra += spec.pierceAdd || 1;
       summary.totals[gem.affixId] = cur;
     }
   }
+  gemFit.applyPageCaps(profile, pageIndex, summary.totals);
   return summary;
 }
 

@@ -6,7 +6,7 @@ import { RARITIES, createSeededRng } from '../src/shared.js';
 import { validateProfile } from '../src/storage.js';
 import {
   GEM_BAG_LIMIT, createGemItem, equipGem, unequipGem, washGem, toggleGemLock,
-  computeMetaStats, getActionableBadges, setActiveGemPage, autoFillGemPage, autoEquipBest,
+  computeMetaStats, computeGemPageStats, getActionableBadges, setActiveGemPage, autoFillGemPage, autoEquipBest,
   autoSynthesizeAllGems, previewGemFit, applyGemFit, restoreGemFit, previewGemSynthesis, applyGemSynthesis,
 } from '../src/systems/progression.js';
 
@@ -321,4 +321,43 @@ test('synthesis at full capacity uses only confirmed inputs, keeps the rest and 
     if (gem.locked) assert.ok(surviving.has(gem.id));
   }
   assert.ok(validateProfile(p).ok);
+});
+
+test('page totals show only the combat gain from capped stats, including inactive pages', () => {
+  const p = owner();
+  for (let i = 0; i < 5; ++i) {
+    wear(p, stone(p, 'opening_draft'), i, 1);
+    wear(p, stone(p, 'ignore_resist'), i, 1);
+    wear(p, stone(p, 'arc_path_paralyze', i < 2 ? 'legendary' : 'supreme'), i, 1);
+  }
+  const original = structuredClone(p);
+  const { totals } = computeGemPageStats(p, 1);
+  assert.equal(totals.opening_draft.rawValue, 5);
+  assert.equal(totals.opening_draft.value, 3);
+  assert.equal(totals.ignore_resist.rawValue, 3.5);
+  assert.equal(totals.ignore_resist.value, 1);
+  assert.ok(Object.values(totals).every((total) => total.capped));
+  assert.deepEqual(p, original);
+  assert.ok(setActiveGemPage(p, 1).ok);
+  const stats = computeMetaStats(p);
+  assert.equal(totals.arc_path_paralyze.value, stats.specialGems.arcPathParalyzeAtk);
+  assert.equal(totals.opening_draft.value, stats.openingExtraDrafts);
+  assert.equal(totals.ignore_resist.value, stats.ignoreResistChance);
+});
+
+test('lower-rarity volley rolls cannot cannibalize their own opening damage in a quick fit', () => {
+  const volley = (stats) => (1 + stats.gunVolleyBonus) * Math.max(0.2, 1 + stats.gunDmgPct + stats.elemDmg.physical);
+  for (const [rarity, count] of [['rare', 1], ['epic', 2], ['legendary', 3]]) {
+    const p = createProfile('zh', { nowMs: 1700000000000 });
+    const items = Array.from({ length: 3 }, () => stone(p, 'gun_volley', rarity));
+    const expected = previewGemFit(p);
+    assert.equal(expected.gemsChanged, count);
+    assert.ok(volley(expected.after) > volley(expected.before));
+    const manual = structuredClone(p);
+    for (let i = 0; i < items.length; i++) wear(manual, items[i], i);
+    assert.ok(volley(expected.after) >= volley(computeMetaStats(manual)));
+    assert.ok(applyGemFit(p, { expected }).ok);
+    assert.equal(previewGemFit(p).reason, 'already_optimal');
+    assert.equal(getActionableBadges(p).gemBuckets.quint, 0);
+  }
 });

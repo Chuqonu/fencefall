@@ -79,7 +79,7 @@ function chooseStrategy(stats, profile, id, strength) {
     if (path.target.id === 'gun_cryo_bullet') tracked.add('dry_ice');
   }
   return {
-    stats, id, target, tracked, strength,
+    stats, id, target, tracked, strength, pierceDamage: 0,
     skills: DOCTRINES[id]?.skills || [],
   };
 }
@@ -98,21 +98,37 @@ function rank(candidate, totals, counts, plan) {
     const suggested = affinity.some((name) => plan.skills.includes(name));
     const learned = affinity.some((name) => plan.stats.unlockedSkills.includes(name));
     if (!learned && !tracked) return -Infinity;
-    if (tracked) bonus += n ? 1200 : 6200;
-    else if (suggested) bonus += n ? 0 : 1450;
-    else if (CONDITIONS[id] && plan.id) bonus -= 3100;
+    const level = Math.max(...affinity.map((name) => plan.stats.skillLevels[name] || 1));
+    const trained = Math.min(1, (level - 1) / 13);
+    // Give an extra preference to skills trained up to their first evolution.
+    // The first copy can support a legitimate tracked evolution. Generic
+    // cooldown, wall blocks, volleys and critical hits still stack.
+    if (tracked) bonus += n ? trained * 450 : 1200 + trained * 1800;
+    else if (suggested) bonus += n ? 0 : trained * 500;
+    else if (CONDITIONS[id] && plan.id) bonus -= 1500;
+    if (CONDITIONS[id] && !tracked && level <= 1) bonus -= 1500;
   }
-  if (id === 'opening_draft') bonus += n === 0 ? 11000 : -250 * n;
-  if (id === 'gun_volley' && plan.id !== 'breach') bonus -= 1300 * n;
+  if (id === 'opening_draft') bonus += n ? -150 * n : 11000;
   if (id === 'gun_pierce' || id === 'all_pierce') {
     const pierced = (counts.gun_pierce || 0) + (totals.all_pierce || 0);
-    bonus -= Math.min(3, Math.max(0, pierced - 2)) * 1350;
+    bonus -= Math.min(3, Math.max(0, pierced - 2)) * 850;
+    if (candidate.value < 0 && pierced >= 2) return -Infinity;
   }
-  if (id === 'crit_rate' && plan.stats.critDamage > 4) bonus += Math.max(0, 2200 - 900 * n);
-  if (id === 'wall_immunity') bonus -= Math.max(0, n - 1) * 1200;
-  if (id === 'teleport' || id === 'thermo_burn_zone') bonus -= n * 1200;
-  if (id === 'skill_cdr') bonus -= n * 400;
-  if (id !== 'opening_draft' && id !== 'gun_volley' && n >= 2) bonus -= (n - 1) * 700;
+  if (id === 'gun_volley' && candidate.value < 0) {
+    // Estimate one opening volley if every parallel round connects.
+    // Three rare volley stones can reduce even this generous estimate to
+    // 0.8x base damage, versus 1.4x for just the first stone.
+    const shots = 1 + plan.stats.gunVolleyBonus + n;
+    const gunDamage = 1 + plan.stats.gunDmgPct + plan.stats.elemDmg.physical
+      + plan.pierceDamage + (totals.gun_volley || 0);
+    if ((shots + 1) * Math.max(0.2, gunDamage + candidate.value) <= shots * Math.max(0.2, gunDamage)) {
+      return -Infinity;
+    }
+  }
+  if (id === 'crit_rate' && plan.stats.critDamage > 4) bonus += Math.max(0, 1400 - 550 * n);
+  if (id === 'teleport' || id === 'thermo_burn_zone') bonus -= n * 800;
+  if (id === 'wall_immunity' && plan.id === 'guard' && n < 2) bonus += 800;
+  if (id === 'skill_cdr' && plan.id === 'arc') bonus += Math.max(0, 900 - n * 250);
   return capAdjusted + plan.strength * bonus;
 }
 
@@ -214,6 +230,12 @@ export function createGemFit(computeStats, score, strength = 1) {
         changes.push({ bucket, index: at, from: row[at], to: put[j] });
         next[bucket][at] = put[j];
       }
+      if (bucket === 'mark') {
+        for (const gemId of next.mark) {
+          const item = pool.get(gemId);
+          if (item?.gem.affixId === 'gun_pierce') plan.pierceDamage += item.value;
+        }
+      }
     }
     return {
       ok: true, pageIndex: index, routeId: id, target: plan.target, fillOnly, sockets, next,
@@ -265,5 +287,19 @@ export function createGemFit(computeStats, score, strength = 1) {
     page.sockets = copyPage(current.sockets);
     return { ok: true, pageIndex, gemsChanged: current.gemsChanged, powerGain: current.before.combatPower - current.after.combatPower };
   }
-  return { recommend, preview, apply, restore };
+  function applyPageCaps(profile, index, totals) {
+    // Include base gear and resonance. Opening drafts, cooldown and
+    // resistance bypass must show only what this page adds in combat.
+    let baseline;
+    for (const entry of Object.values(totals)) {
+      const cap = CAPS[entry.affixId];
+      if (cap) {
+        baseline ??= computeStats(visiblePage(profile, index, {}));
+        const room = Math.max(0, cap[1] - (baseline[cap[0]] || 0));
+        entry.value = Math.min(entry.value, Math.round(room * 10000) / 10000);
+      }
+      entry.capped = entry.value < entry.rawValue;
+    }
+  }
+  return { recommend, preview, apply, restore, applyPageCaps };
 }
