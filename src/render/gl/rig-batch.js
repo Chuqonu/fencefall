@@ -289,8 +289,9 @@ export function rigHeading(pose, slope, size) {
   return { sin:x/length, cos:z/length, forwardScale:length/size };
 }
 
-export function createRigBatch(gl) {
-  const program = createShaderProgram(gl, RIG_VS, RIG_FS, 'actors:articulation');
+export const RIG_PROGRAM = Object.freeze([RIG_VS,RIG_FS,'actors:articulation']);
+
+export function createRigBatch(gl,program=createShaderProgram(gl,...RIG_PROGRAM)) {
   if (!program) return null;
   const surface = createRigSurfaces(gl);
   const batches = [batch(gl,0),batch(gl,1),batch(gl,2)];

@@ -62,3 +62,31 @@ test('A full 438-unit queue grows once and reuses the same bounded stream on rep
   assert.ok(first.streamBytes<2*1024*1024);
   renderer.dispose();
 });
+
+test('The first creature never waits for a program link or a uniform lookup queued behind the street',()=>{
+  for(const spawn of [false,true]) {
+    const {gl}=drawRecorder();
+    let programs=0,freed=0;
+    gl.createProgram=()=>({number:++programs});
+    gl.deleteProgram=()=>{freed++;};
+    const locations=[];
+    gl.getUniformLocation=(program,name)=>{locations.push([program.number,name]);return name;};
+    const actors=createActors3D(gl,{},CAMERA_3D);
+    const loaded=programs;
+    assert.equal(loaded,3);
+    assert.equal(actors.getRigStats(),null);
+    const cam=buildBattleCamera3D(CAMERA_3D,360/640);
+    const state={stageNumber:1,enemies:[]};
+    actors.renderEnemies(cam,state,0,null);
+    if(spawn) {
+      const already=locations.filter(([n])=>n===3).length;
+      state.enemies.push({id:'first',kind:'walker',layer:'ground',x:139,y:130});
+      actors.renderEnemies(cam,state,.1,null);
+      assert.ok(already>0);
+      assert.equal(locations.filter(([n])=>n===3).length,already);
+      assert.equal(programs,loaded);
+    }
+    actors.dispose();actors.dispose();
+    assert.equal(freed,loaded);
+  }
+});

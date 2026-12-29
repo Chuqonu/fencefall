@@ -26,7 +26,7 @@ import { prismRig } from '../prism.js';
 import { repairTruck } from '../truck-rig.js';
 import { bridgeLink } from '../dawn-signals.js';
 import { stagePoint } from '../viewport.js';
-import { createRigBatch } from './rig-batch.js';
+import { createRigBatch,RIG_PROGRAM } from './rig-batch.js';
 import { CAMERA_3D, getBiomeLighting } from '../camera3d.js';
 import {
   enemySize,
@@ -473,14 +473,23 @@ void main() {
 export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
   if (!gl) return null;
 
-  const [shadowProg, actorProg] = createShaderBatch(gl, [
+  const [shadowProg, actorProg, rigProgram] = createShaderBatch(gl, [
     [SHADOW_VS, SHADOW_FS, 'actors:shadows'],
     [ACTOR_VS, ACTOR_FS, 'actors:pbr-instanced'],
+    RIG_PROGRAM,
   ]);
-  if (!shadowProg || !actorProg) {
+  if (!shadowProg || !actorProg || !rigProgram) {
+    rigProgram?.dispose();
     shadowProg?.dispose();
     actorProg?.dispose();
     return null;
+  }
+
+  // Resolve locations while the program batch is still local. Doing this
+  // on the first spawn forced a round trip behind several full frames of
+  // queued graphics. The mesh, materials and instance streams stay lazy.
+  for (const key of ['atlas','vp','eye','rim','key','fog','count','posRad[0]','colInt[0]']) {
+    rigProgram.uniform(key);
   }
 
   // Shadow centered unit quad [-0.5..+0.5]
@@ -1010,7 +1019,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     const truck=mission?.truck;
     const prism=mission?.prism;
     if (!rig && (enemies.length || state.preview || truck || prism || mission?.props?.length)) {
-      rig = createRigBatch(gl);
+      rig = createRigBatch(gl,rigProgram);
       if (!rig) throw new Error('Failed to initialise WebGL joint meshes');
     }
     rig?.begin(foot);
@@ -1446,7 +1455,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    rig?.dispose();
+    if (rig) rig.dispose(); else rigProgram.dispose();
     shadowProg.dispose();
     actorProg.dispose();
     gl.deleteVertexArray(shadowVao);
