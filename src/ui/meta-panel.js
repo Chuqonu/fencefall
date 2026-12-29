@@ -103,6 +103,9 @@ import {
   t as translate,
 } from '../i18n.js';
 import * as icons from './icons.js';
+import { h, btn } from './controls.js';
+import { tacticsButton, planDebrief } from './tactics.js';
+import { DOCTRINES, FRONTIER_START } from '../systems/doctrines.js';
 import {DEFAULT_CF_WORKER_URL, GITHUB_TOKEN_CREATE_URL} from '../cloud-sync.js';
 import {animateNumberRoll} from '../motion.js';
 import {emitMenuCameraMode} from './shell.js';
@@ -163,7 +166,7 @@ export const V11_UI_STRINGS = Object.freeze({
 });
 
 const ROMAN_SECTORS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
-  'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
+  'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI', 'XXII', 'XXIII', 'XXIV', 'XXV', 'XXVI'];
 
 function formatStageCoords(stageNum) {
   const n = Math.max(1, Number(stageNum) || 1);
@@ -380,41 +383,6 @@ function findSmartGemPageSocket(profile, gem, {strictUpgradeOnly = false} = {}) 
     return { bucket, socketIdx: -1 };
   }
   return { bucket, socketIdx: weakestIdx };
-}
-
-function h(doc, tag, attrs = {}, children = []) {
-  const node = doc.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v == null || v === false) continue;
-    if (k === 'className' || k === 'class') node.className = v;
-    else if (k === 'text') node.textContent = String(v);
-    else if (k === 'value') node.value = String(v);
-    else if (k === 'disabled' && v === true) node.disabled = true;
-    else if (k === 'selected' && v === true) node.selected = true;
-    else node.setAttribute(k, String(v));
-  }
-  const list = Array.isArray(children) ? children : [children];
-  for (const child of list) {
-    if (child == null || child === false) continue;
-    node.append(typeof child === 'string' || typeof child === 'number' ? doc.createTextNode(String(child)) : child);
-  }
-  return node;
-}
-
-function btn(ctx, opts, children = []) {
-  const {label, primary, disabled, pressed, active, className, testid, action, ...rest} = opts;
-  const cls = ['btn', primary ? 'btn-primary' : '', active ? 'is-active' : '', className || ''].filter(Boolean).join(' ');
-  const node = h(ctx.doc, 'button', {
-    type: 'button',
-    className: cls,
-    disabled: Boolean(disabled),
-    'data-testid': testid,
-    'data-action': action,
-    'aria-pressed': pressed != null ? (pressed ? 'true' : 'false') : undefined,
-    ...rest,
-  }, children);
-  if (label != null && children.length === 0) node.textContent = String(label);
-  return node;
 }
 
 function tr(api, lang, key, vars) {
@@ -1424,6 +1392,7 @@ function renderMenu(ctx, root) {
   const rec = stageClearRecord(profile, stageNum);
 
   const closeModal = () => {
+    if (local.lobbyModal === 'chests') local.chapterIdx = getChapterForStage(stageNum).index;
     local.lobbyModal = null;
     local.accountOpen = false;
     ctx.rerender();
@@ -1442,6 +1411,17 @@ function renderMenu(ctx, root) {
 
   if (api?.getUI?.()?.message === 'legacyRunReset') {
     stack.append(h(doc, 'div', {className: 'm-notice', text: tr(api, lang, 'legacyRunReset')}));
+  }
+
+  // A returning player may have a legitimate replay selected. Offer a jump
+  // to the frontier without overwriting the saved stage or active battle.
+  if (!live && clearedCount === FRONTIER_START - 1 && stageNum !== FRONTIER_START) {
+    const bridge = btn(ctx, {
+      testid: 'btn-frontier-jump', className: 'ff-frontier-jump',
+      label: lang === 'zh' ? '新战区已开放 · 前往第 201 关  ›' : 'Frontier unlocked · Go to Stage 201  ›',
+    });
+    bridge.addEventListener('click', () => act(ctx, 'selectStage', {stage: FRONTIER_START}));
+    stack.append(bridge);
   }
 
   // --- 1. Active Paused Run Banner (top priority if battle paused) ---
@@ -1495,7 +1475,7 @@ function renderMenu(ctx, root) {
     className: 'm-hero-nav',
     label: '‹',
     disabled: stageNum <= 1,
-    'aria-label': tr(api, lang, 'prevStageAria'),
+    'aria-label': tr(api, lang, 'priorStage'),
   });
   prevStageBtn.addEventListener('click', () => {
     const nextN = Math.max(1, stageNum - 1);
@@ -1510,7 +1490,7 @@ function renderMenu(ctx, root) {
     className: 'm-hero-nav',
     label: '›',
     disabled: stageNum >= TOTAL_STAGES,
-    'aria-label': tr(api, lang, 'nextStageAria'),
+    'aria-label': tr(api, lang, 'followingStage'),
   });
   nextStageBtn.addEventListener('click', () => {
     const nextN = Math.min(TOTAL_STAGES, stageNum + 1);
@@ -1521,7 +1501,7 @@ function renderMenu(ctx, root) {
   });
 
   const stagePad = String(stageNum).padStart(2, '0');
-  const sectorRoman = ROMAN_SECTORS[heroChap.index % ROMAN_SECTORS.length] || String(heroChap.index + 1);
+  const sectorRoman = ROMAN_SECTORS[heroChap.index] || String(heroChap.index + 1);
   const readyDots = ratio >= 1.02 ? 3 : ratio >= 0.72 ? 2 : 1;
   const squadTagText = `[${v11t(lang, 'lobbySquadTag')} // ${readyDots}/3 ${readiness.label.toUpperCase()}]`;
   const bastionLv = profile.bastion?.level || 1;
@@ -1529,7 +1509,7 @@ function renderMenu(ctx, root) {
 
   const stageBanner = h(doc, 'div', {
     className: `m-stage-diorama ff-hero-sightline${spec.hasBoss ? ' is-boss' : ''}`,
-    style: `--biome-accent:${spec.hasBoss ? '#dc2626' : '#f5a60a'}`,
+    style: `--biome-accent:${spec.frontier?.accent || (spec.hasBoss ? '#dc2626' : '#f5a60a')}`,
   }, [
     stageDioramaSvg(doc, heroChap.index, spec.hasBoss),
     h(doc, 'div', {className: 'm-stage-diorama-scrim'}),
@@ -1611,6 +1591,22 @@ function renderMenu(ctx, root) {
     });
     roster.append(mobBtn);
   }
+  if (spec.frontier) {
+    const rule = spec.frontier;
+    const guide = h(doc, 'details', {className: 'ff-brief', 'data-testid': 'frontier-brief',
+      style: `--theatre:${rule.accent || spec.palette.accent}`}, [
+      h(doc, 'summary', {}, [
+        navIcon(doc, 'shield', 18),
+        h(doc, 'strong', {text: loc(rule.name, lang)}),
+        h(doc, 'span', {text: loc(rule.hint, lang)}),
+      ]),
+      h(doc, 'p', {text: loc(rule.counter, lang)}),
+      h(doc, 'div', {className: 'ff-plan-skills'}, rule.skills.map(id => h(doc, 'span', {}, [
+        catalogIcon(doc, id, 21), loc(SKILLS[id]?.name, lang),
+      ]))),
+    ]);
+    intelCard.append(guide);
+  }
   intelCard.append(roster);
 
   const sectorText = tr(api, lang, 'sectorLabel', {roman: sectorRoman, num: heroChap.index + 1});
@@ -1666,7 +1662,10 @@ function renderMenu(ctx, root) {
   });
 
   intelCard.append(h(doc, 'div', {className: 'ff-lobby-cta-zone'}, [
-    bastionJumpBtn,
+    h(doc, 'div', {className: 'ff-prep-row'}, [
+      bastionJumpBtn,
+      clearedCount > 0 || profile.doctrines?.debriefed ? tacticsButton(ctx, spec, ctx.rerender) : null,
+    ]),
     h(doc, 'div', {className: 'ff-deploy-cluster'}, [
       objTag,
       wrapDoubleFramedCta(doc, startBtn, unlocked),
@@ -1777,6 +1776,14 @@ function renderMenu(ctx, root) {
     quickDock.append(qb);
   }
   stack.append(quickDock);
+  if (!live && run?.settlement) {
+    const report = btn(ctx, {testid: 'btn-last-report', className: 'ff-last-report',
+      label: tr(api, lang, 'lastDebrief') + '  ·  ' + (run.endless
+        ? tr(api, lang, 'endlessEnd', {wave: run.wave?.current || WAVES_PER_STAGE})
+        : tr(api, lang, 'stageLabel', {n: run.stageNumber})) + '  ›'});
+    report.addEventListener('click', () => act(ctx, 'screen', {name: 'results'}));
+    stack.append(report);
+  }
 
   // Construct just the open dialog. A cold launch needs one stage, not every
   // reward, patrol, account and chapter preview hidden underneath the lobby.
@@ -1905,7 +1912,17 @@ function renderStagePicker(ctx, currentChap, stageNum, closeModal) {
   campCard.append(chapBar);
 
   // 10-Stage Grid (strictly 10 buttons for active chapter)
-  const stageGrid = h(doc, 'div', {className: 'm-stage-grid-10', role: 'listbox', 'data-testid': 'stage-grid'});
+  const plan = DOCTRINES[profile.doctrines?.active];
+  const medals = new Set(profile.doctrines?.routes?.[plan?.id]?.stages || []);
+  if (plan) {
+    const count = [...medals].filter(n => n >= currentChap.stageStart && n <= currentChap.stageEnd).length;
+    campCard.append(h(doc, 'div', {className: 'ff-chapter-medals'}, [
+      catalogIcon(doc, plan.icon, 22),
+      h(doc, 'strong', {text: loc(plan.name, lang) + ' · ' + count + '/10'}),
+      h(doc, 'span', {text: loc(plan.goal, lang)}),
+    ]));
+  }
+  const stageGrid = h(doc, 'div', {className: 'm-stage-grid-10', role: 'group', 'data-testid': 'stage-grid'});
   for (let n = currentChap.stageStart; n <= currentChap.stageEnd; n += 1) {
     const sSpec = getStageSpec(n);
     const sUnlocked = isStageUnlocked(profile, n);
@@ -1917,7 +1934,10 @@ function renderStagePicker(ctx, currentChap, stageNum, closeModal) {
       className: `m-stage-cell${isSel ? ' is-active' : ''}${sSpec.hasBoss ? ' is-boss' : ''}${!sUnlocked ? ' is-locked' : ''}${isFrontier ? ' is-frontier' : ''}`,
       pressed: isSel,
       'data-stage': String(n),
+      'aria-label': loc(sSpec.name, lang) + (sUnlocked ? ' · ★ ' + sRec.stars : ' · ' + tr(api, lang, 'locked'))
+        + (medals.has(n) ? (lang === 'zh' ? ' · 已获勋章' : ' · Medal earned') : ''),
     }, [
+      medals.has(n) ? h(doc, 'i', {className: 'ff-cell-medal', text: '✓'}) : null,
       h(doc, 'div', {className: 'm-stage-cell-top'}, [
         h(doc, 'strong', {className: 'm-stage-num', text: String(n)}),
         sSpec.hasBoss ? h(doc, 'span', {className: 'm-boss-skull'}, [navIcon(doc, 'boss_skull', 11)]) : null,
@@ -1938,6 +1958,11 @@ function renderStagePicker(ctx, currentChap, stageNum, closeModal) {
     stageGrid.append(cell);
   }
   campCard.append(stageGrid);
+  const selectedSpec = getStageSpec(stageNum);
+  campCard.append(h(doc, 'div', {className: 'ff-selected-stage'}, [
+    h(doc, 'strong', {text: loc(selectedSpec.name, lang)}),
+    h(doc, 'p', {text: loc(selectedSpec.frontier?.counter || selectedSpec.summary, lang)}),
+  ]));
 
   const modalDeployBtn = btn(ctx, {
     testid: 'btn-modal-deploy',
@@ -4170,7 +4195,7 @@ function renderSettingsBody(ctx, stack) {
   });
   save.append(importArea, importBtn);
   stack.append(save);
-  stack.append(h(doc, 'p', {className: 'muted m-footnote', text: `Fencefall v9 (200 Stages) · Contract ${CONTRACT_VERSION}`}));
+  stack.append(h(doc, 'p', {className: 'muted m-footnote', text: `Fencefall V14 · ${TOTAL_STAGES} ${lang === 'zh' ? '关' : 'stages'} · v${CONTRACT_VERSION}`}));
 }
 
 // =========================================================================
@@ -4178,7 +4203,10 @@ function renderSettingsBody(ctx, stack) {
 // =========================================================================
 function renderResults(ctx, root) {
   const {doc, api, lang, run, profile} = ctx;
-  const s = run?.settlement || null;
+  const endless = run?.endless === true;
+  // The original winning settlement stays on the run for idempotency, but
+  // its currency, drops and stars must never look like a second reward.
+  const s = endless ? null : (run?.settlement || null);
   const outcome = s?.result || (run?.phase === 'victory' || run?.phase === 'defeat' || run?.phase === 'abandon' ? run.phase : 'defeat');
   const isWin = outcome === 'victory';
   const stageNum = s?.stageNumber || run?.stageNum || run?.stageNumber || stageNumber(run?.expedition) || 1;
@@ -4205,7 +4233,9 @@ function renderResults(ctx, root) {
   });
 
   // Celebratory Winged Crest + Outcome Banner
-  const outcomeTitle = isWin
+  const outcomeTitle = endless
+    ? tr(api, lang, 'endlessEnd', {wave: curWave})
+    : isWin
     ? tr(api, lang, 'victory')
     : (outcome === 'abandon' ? tr(api, lang, 'abandoned') : tr(api, lang, 'defeat'));
   const badgeNodes = [
@@ -4268,7 +4298,7 @@ function renderResults(ctx, root) {
   const summaryGrid = h(doc, 'div', {className: 'm-stat-grid'}, [
     h(doc, 'div', {className: 'm-bonus-tile'}, [
       h(doc, 'span', {className: 'm-bonus-k', text: tr(api, lang, 'wave')}),
-      h(doc, 'strong', {className: 'm-bonus-v', text: `${curWave}/${WAVES_PER_STAGE}`}),
+      h(doc, 'strong', {className: 'm-bonus-v', text: endless ? `∞ ${curWave}` : `${curWave}/${WAVES_PER_STAGE}`}),
     ]),
     h(doc, 'div', {className: 'm-bonus-tile'}, [
       h(doc, 'span', {className: 'm-bonus-k', text: tr(api, lang, 'kills')}),
@@ -4284,6 +4314,20 @@ function renderResults(ctx, root) {
     ]),
   ]);
   hero.append(summaryGrid);
+  if (!endless && run && (profile.campaign?.highestCleared || profile.doctrines?.debriefed)) {
+    hero.append(planDebrief(ctx, isWin && nextNum ? nextNum : stageNum, ctx.rerender));
+  }
+  if (endless || isWin) {
+    const bestWave = Number(profile.best?.endless?.wave) || 0;
+    const extend = h(doc, 'div', {className: 'ff-endless', 'data-testid': 'endless-panel'});
+    if (bestWave > 0) extend.append(h(doc, 'strong', {text: tr(api, lang, 'endlessBest', {wave: bestWave})}));
+    if (!endless) {
+      const entry = btn(ctx, {testid: 'btn-endless', label: tr(api, lang, 'endlessEnter')});
+      entry.addEventListener('click', () => act(ctx, 'endless'));
+      extend.append(h(doc, 'p', {text: tr(api, lang, 'endlessRules')}), entry);
+    }
+    hero.append(extend);
+  }
 
   // Compact Centered RPG Multi-Loot Row (with staggered animateNumberRoll!)
   if (s) {
@@ -4383,7 +4427,7 @@ function renderResults(ctx, root) {
           }
         }
         dropNodes.push(h(doc, 'div', {
-          className: `m-drop-chip m-crate-item is-r-${g.rarity}`,
+          className: `m-drop-chip m-crate-item is-r-${g.rarity}${s.doctrine?.gemId === g.id ? ' is-medal-gem' : ''}`,
           style: `--pop-delay:${(dropIdx++) * 30}ms`,
         }, [
           gemShapeIcon(doc, bucket, g.rarity, 30),
@@ -4524,7 +4568,7 @@ function renderResults(ctx, root) {
       act(ctx, 'start', {difficulty: 'normal', expedition: nextId});
     });
     stickyBar.append(nextBtn);
-  } else if (!isWin) {
+  } else if (!isWin && !endless) {
     const upgBtn = btn(ctx, {
       testid: 'btn-results-upgrade',
       label: tr(api, lang, 'goUpgradeBtn'),

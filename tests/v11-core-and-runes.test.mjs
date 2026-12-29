@@ -195,7 +195,7 @@ test('v11 Rebalanced Stage 1-200 curve eliminates S2/S5 cliffs and S200 runaway 
   const s2 = getStageSpec(2);
   const s4 = getStageSpec(4);
   const s5 = getStageSpec(5);
-  const s200 = getStageSpec(TOTAL_STAGES);
+  const s200 = getStageSpec(200);
 
   assert.equal(s1.walkerHp, 45);
   assert.equal(s1.recAtk, 66);

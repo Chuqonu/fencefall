@@ -110,7 +110,7 @@ test('per-code storage isolation between Guest, VIP CHUQONU, and normal tester c
   assert.equal(api.getProfile().currencies.coins, guestCoins);
 });
 
-test('VIP tester shortcuts top up all materials, unlock all 200 stages + Lv.60, and reset cleanly', async () => {
+test('VIP tester shortcuts top up all materials, unlock all 260 stages + Lv.60, and reset cleanly', async () => {
   const storage = memoryStorage();
   const api = await createController({storage});
 

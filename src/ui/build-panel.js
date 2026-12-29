@@ -1375,6 +1375,9 @@ function bind(container) {
     const action = control.getAttribute('data-action');
     if (action === 'chooseDraft') {
       const index = Number(control.getAttribute('data-index'));
+      // A double tap or a digit key may have advanced the queue before
+      // the previous three nodes were repainted. Only consume the shown card.
+      if (api.getState && api.getState()?.draft !== container.__ffShownDraft) return;
       if (Number.isInteger(index)) {
         launchDraftPickFlight(container, control, api);
         api.act('chooseDraft', {index});
@@ -1452,6 +1455,7 @@ export function renderBuildPanel(container, state, api) {
     }
     toggleClass(container, 'is-draft-drawer', true);
     toggleClass(container, 'is-roulette', false);
+    container.__ffShownDraft = state.draft;
     const sig = draftSignature(state, lang);
     const existingDraft = container.firstElementChild || container.children?.[0];
     if (existingDraft?.getAttribute?.('data-testid') === 'build-draft' && container.__ffDraftSig === sig) {

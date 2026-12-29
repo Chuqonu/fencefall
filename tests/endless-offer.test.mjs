@@ -122,13 +122,16 @@ test('a victory result offers Next Stage in both languages, renders loot and dam
   assert.ok(findByTestId(en, 'result-loot-grid'), 'en victory shows multi-currency loot grid');
   assert.ok(findByTestId(en, 'damage-breakdown'), 'en victory shows skill damage breakdown');
 
-  // Stage 200 finale has no next stage and displays the 200-stage completion banner
-  const finalEn = render('en', 'victory', 'stage_200');
+  const bridge = render('zh', 'victory', 'stage_200');
+  assert.match(findByTestId(bridge, 'btn-next-stage').textContent, /201/);
+  assert.ok(findByTestId(bridge, 'btn-endless'));
+  // New campaign end offers Endless and no out-of-range next stage.
+  const finalEn = render('en', 'victory', 'stage_260');
   assert.equal(findByTestId(finalEn, 'btn-next-stage'), null);
-  assert.match(collectText(finalEn), /All 200 Stages Conquered/);
-  const finalZh = render('zh', 'victory', 'stage_200');
+  assert.match(collectText(finalEn), /All 260 Stages Conquered/);
+  const finalZh = render('zh', 'victory', 'stage_260');
   assert.equal(findByTestId(finalZh, 'btn-next-stage'), null);
-  assert.match(collectText(finalZh), /200/);
+  assert.match(collectText(finalZh), /260/);
 
   // Endless mode i18n copy remains cleanly localized in both languages
   assert.equal(t('en', 'endlessEnter'), 'Continue Endless');

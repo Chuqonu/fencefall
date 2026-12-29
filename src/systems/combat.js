@@ -42,6 +42,11 @@ import {
   teleportEnemyToSpawn,
 } from './movement.js';
 import { queuePendingDraftsIfOpen } from './drafts.js';
+import { doctrineBlock, doctrineHit, doctrineOverdrive, doctrinePierce } from './doctrines.js';
+import { frontierDamage, updateFrontier } from './frontier.js';
+
+// Hooks keep doctrine helpers independent of the full damage pipeline.
+const doctrineEffects = { applyStatus, applyKnockback, healWall };
 
 // Compatibility constants preserved for legacy imports
 export const AURA_DAMAGE_CAP = 0.6;
@@ -288,6 +293,7 @@ export function triggerOverdrive(state) {
     }
   }
 
+  doctrineOverdrive(state, doctrineEffects);
   emit(state, 'overdrive_start', {
     x: HERO_POS.x,
     y: ARENA.fenceY,
@@ -350,6 +356,9 @@ export function selectTarget(state, origin = { x: ARENA.heroX, y: ARENA.heroY },
       score = enemy.y * 4 - d * 0.15 + (1 - hpRatio) * 110;
     }
 
+    if (enemy.frontierPriority && (targeting === 'priority' || targeting === 'ranged_or_air')) {
+      score += 15000;
+    }
     if (score > bestScore) {
       bestScore = score;
       best = enemy;
@@ -418,7 +427,7 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
 
   // 3. Armored Zombie / Fortified Elite Hit-Immunity Shield
   if ((enemy.hitShield || 0) > 0 && !isDot) {
-    enemy.hitShield -= 1;
+    enemy.hitShield = Math.max(0, enemy.hitShield - doctrinePierce(state, skillId));
     enemy.flashTimer = 0.08;
     emit(state, 'popup', {
       x: enemy.x,
@@ -552,6 +561,15 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
     }
   }
 
+  // Resolve elemental prerequisites against the pre-hit statuses. In
+  // particular, an ignition caused by a switch cannot prime its own reaction.
+  if (applyDistanceCurve && meta.doctrine) {
+    const factor = doctrineHit(state, enemy, skillId, damageType, doctrineEffects);
+    finalDmg *= factor;
+    reactionBonus *= factor;
+    reactionSplashDmg *= factor;
+  }
+
   // 9. Capped %HP Procs (暴百 Crit Max-HP / 头百 Hit Max-HP)
   if (allowProcs && !trueDamage && finalDmg > 0) {
     if (isCrit && (meta.critMaxHpPct || 0) > 0) {
@@ -594,6 +612,7 @@ export function damageEnemy(state, enemy, rawAmountOrCoeff, options = {}) {
     }
   }
 
+  finalDmg = frontierDamage(state, enemy, finalDmg, damageType, skillId, isDot, reactionType);
   const applied = Math.max(1, Math.min(enemy.hp, finalDmg));
   enemy.hp = Math.max(0, enemy.hp - applied);
   enemy.flashTimer = 0.08;
@@ -941,6 +960,9 @@ export function applyWallDamage(state, rawDamage, attacker = null, opts = {}) {
     });
     return 0;
   }
+
+  // A short-lived Overdrive shield gets spent before permanent gem charges.
+  if (doctrineBlock(state, rawDamage, attacker, opts)) return 0;
 
   // 3. Wall Immunity Stacks (blocks hit completely + 70% ATK counterattack!)
   if ((state.fence.immunityHits || 0) > 0 && !opts.ignoreImmunity) {
@@ -1749,6 +1771,9 @@ export function superweaponCooldown(id, _rank = 1, cdr = 0) {
 export function updateCombat(state, dt) {
   if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused) return;
   if (!(dt > 0)) return;
+
+  updateFrontier(state, dt, applyWallDamage);
+  if (state.fence?.hp <= 0) return;
 
   // Smoothly decay visual-only hit flash & recoil timers before new hits register this tick
   if (Array.isArray(state.enemies)) {

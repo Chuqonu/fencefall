@@ -20,6 +20,7 @@ import {
   xpRequiredForRunLevel,
 } from '../data/skills.js';
 import { applyDraftCard } from './hero.js';
+import { doctrineDraft } from './doctrines.js';
 
 const FALLBACK_OVERCLOCK_CARDS = Object.freeze([
   {
@@ -150,7 +151,7 @@ function consumeXpLevelUps(state) {
  */
 export function queuePendingDraftsIfOpen(state) {
   if (!state || state.phase !== 'draft' || !state.draft) return 0;
-  if (state.settlement || defeatOrVictoryPending(state)) return 0;
+  if ((state.settlement && !state.endless) || defeatOrVictoryPending(state)) return 0;
   const gained = consumeXpLevelUps(state);
   if (gained > 0) {
     state.pendingDrafts = ensurePendingDrafts(state) + gained;
@@ -237,6 +238,11 @@ export function generateDraft(state) {
 
   const picked = [];
   const remaining = eligible.slice();
+  const favored = doctrineDraft(state, eligible);
+  if (favored) {
+    picked.push(favored);
+    remaining.splice(remaining.indexOf(favored), 1);
+  }
 
   while (picked.length < 3 && remaining.length > 0) {
     // Encourage build variety on pick #2 when possible (mix Gun & Active Skill cards)
@@ -326,7 +332,7 @@ export function chooseDraft(state, index) {
     slotIndex = idx >= 0 ? idx + 1 : 0;
   }
 
-  const runEnded = Boolean(state.settlement || defeatOrVictoryPending(state));
+  const runEnded = Boolean((state.settlement && !state.endless) || defeatOrVictoryPending(state));
   if (!runEnded) {
     const extraGained = consumeXpLevelUps(state);
     if (extraGained > 0) {
@@ -520,7 +526,7 @@ export function updateDrafts(state) {
   if (!state || state.paused || state.hiddenPaused) {
     return fail('not_playing');
   }
-  if (state.settlement || defeatOrVictoryPending(state)) return fail('not_playing');
+  if ((state.settlement && !state.endless) || defeatOrVictoryPending(state)) return fail('not_playing');
 
   // If a draft is already open, absorb any newly crossed XP thresholds into the merge queue
   if (state.phase === 'draft' && state.draft) {

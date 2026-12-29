@@ -10,7 +10,7 @@
  *   WALL_SKILL_MAP (10), SUPPLY_CRATES (2), and ELITE_MODIFIERS (6).
  * - Compact number formatter `formatNum(n, lang)` (`1.2万/3.5亿` vs `12.3K/3.5M/1.4B`).
  */
-import {formatCompactNumber} from './shared.js';
+import {formatCompactNumber, TOTAL_STAGES} from './shared.js';
 import {SKILLS, DRAFT_CARD_MAP} from './data/skills.js';
 import {ENEMIES, ELITE_MODIFIERS} from './data/enemies.js';
 import {CHAPTERS} from './data/expeditions.js';
@@ -29,8 +29,8 @@ const ROWS = [
   // Brand & Navigation (5-Tab Bottom Bar + Settings)
   ['title', 'Fencefall', '最后一道防线'],
   ['titleLockup', 'Fencefall · 最后一道防线', 'Fencefall · 最后一道防线'],
-  ['subtitle', '200-Stage Gatling Bastion Defense', '200 关加特林重机枪防线'],
-  ['tagline', 'Hold the wall across 200 stages. Upgrade Gatling turret parts, socket LoL-style gem pages, and stack roguelike evolutions.', '死守 200 关末日防线，改装加特林六大部件、镶嵌独立宝石页与百变技能连携！'],
+  ['subtitle', `${TOTAL_STAGES}-Stage Gatling Bastion Defense`, `${TOTAL_STAGES} 关加特林重机枪防线`],
+  ['tagline', `Hold the wall across ${TOTAL_STAGES} stages. Upgrade Gatling turret parts, socket gem pages, and stack roguelike evolutions.`, `死守 ${TOTAL_STAGES} 关末日防线，改装加特林六大部件、镶嵌独立宝石页与百变技能连携！`],
   ['tabBattle', 'Battle', '战斗'],
   ['tabArmory', 'Parts', '部件'],
   ['tabGems', 'Gems', '宝石'],
@@ -178,7 +178,7 @@ const ROWS = [
   ['shieldTag', 'Shield', '护盾'],
 
   // 200-Stage Campaign Lobby
-  ['campaignTitle', '200-Stage Campaign', '200 关末日战役'],
+  ['campaignTitle', `${TOTAL_STAGES}-Stage Campaign`, `${TOTAL_STAGES} 关末日战役`],
   ['stageLabel', 'Stage {n}', '第 {n} 关'],
   ['stageShort', 'S{n}', '第{n}关'],
   ['playStage', 'Deploy · Stage {n}', '开始战斗 · 第 {n} 关'],
@@ -191,7 +191,7 @@ const ROWS = [
   ['stageKeyMilestones', 'Stage Clear Key Milestones', '通关里程碑钥匙奖励'],
   ['milestoneStage', 'Clear S{n}', '通第{n}关'],
   ['clearedOfTotal', 'Cleared {cleared}/{total}', '已通关 {cleared}/{total}'],
-  ['campaignCleared', 'All 200 Stages Conquered!', '全部 200 关圆满征服！'],
+  ['campaignCleared', `All ${TOTAL_STAGES} Stages Conquered!`, `全部 ${TOTAL_STAGES} 关圆满征服！`],
   ['firstClearBonus', '1st Clear Bonus', '首通必得宝石'],
   ['firstClearClaimed', 'Cleared', '已首通'],
   ['bossBadge', 'BOSS', '首领'],
@@ -383,6 +383,15 @@ const ROWS = [
   ['totalDamage', 'Total {val}', '总计 {val}'],
   ['goUpgradeBtn', 'Upgrade Parts & Skills', '前往强化部件与技能'],
   ['endlessEnter', 'Continue Endless', '继续无尽挑战'],
+  ['endlessRules', 'Keep this build and wall HP. Campaign loot is banked. Fight for a wave record.', '保留本局构筑与剩余墙血，战役奖励已入库。继续挑战最高波次。'],
+  ['endlessEnd', 'Endless · Wave {wave}', '无尽挑战 · 第 {wave} 波'],
+  ['endlessBest', 'Best wave {wave}', '最高纪录 {wave} 波'],
+  ['endlessWave', '∞ W{wave}', '无尽 {wave} 波'],
+  ['lastDebrief', 'Last report', '上局战报'],
+  ['invalidDoctrine', 'Invalid tactic. Choose again.', '无效战术，请重新选择。'],
+  ['doctrineLocked', 'Finish a battle to open tactics.', '完成一局战斗后解锁战术。'],
+  ['priorStage', 'Previous stage', '上一关'],
+  ['followingStage', 'Next stage', '下一关'],
 
   // Codex & Settings
   ['codexTabZombies', 'Zombies (18)', '僵尸 (18)'],
@@ -400,7 +409,7 @@ const ROWS = [
   ['soundOff', 'Sound Off', '音效关'],
   ['reducedMotion', 'Reduced Motion', '减少动效'],
   ['saveData', 'Save Backup (Export / Import)', '存档备份（导出 / 导入）'],
-  ['saveHelp', 'Export a JSON backup of your 200-stage campaign, parts, gems, and skills, or paste one to restore.', '导出包含 200 关进度、重机枪部件、宝石与技能的完整 JSON 存档，或粘贴恢复。'],
+  ['saveHelp', `Export a JSON backup of your ${TOTAL_STAGES}-stage campaign, parts, gems, and skills, or paste one to restore.`, `导出包含 ${TOTAL_STAGES} 关进度、重机枪部件、宝石与技能的完整 JSON 存档，或粘贴恢复。`],
   ['exportSave', 'Export Save', '导出存档'],
   ['copySave', 'Copy', '复制存档'],
   ['importSave', 'Import Save', '导入恢复'],
@@ -593,7 +602,7 @@ const ROWS = [
   ['quota', 'Browser storage is full. Free space and retry.', '浏览器存储空间已满，请清理空间后重试。'],
   ['storage_unavailable', 'Browser storage is unavailable in this mode.', '当前浏览器模式无法访问本地存储。'],
   ['importEmpty', 'Paste a save backup first.', '请先粘贴存档内容。'],
-  ['legacyRunReset', 'Profile upgraded to v6 (200 Stages)! Start a fresh stage.', '档案已自动升级至 200 关新版，请开启全新战斗！'],
+  ['legacyRunReset', 'Profile upgraded. Start a new battle to continue the campaign.', '档案已升级，请开启新一局战斗。'],
   ['accountTitle', 'Code Login · Multi-Device Test', '口令登录 · 多端测试'],
   ['guestMode', 'Guest Mode', '游客模式'],
   ['vipUnlimited', 'VIP · Unlimited Diamonds', 'VIP · 无限钻石'],
@@ -612,10 +621,10 @@ const ROWS = [
   ['vipOnly', 'VIP test account required.', '仅限 VIP 测试账号使用。'],
   ['vipToolsTitle', 'VIP Test Shortcuts', '测试快捷工具'],
   ['vipTopUpMats', 'Max All Mats', '补满全材料'],
-  ['vipUnlockStages', 'Unlock 200 Stages', '解锁 200 关'],
+  ['vipUnlockStages', `Unlock ${TOTAL_STAGES} Stages`, `解锁 ${TOTAL_STAGES} 关`],
   ['vipResetProgress', 'Reset Stage 1', '重置回第 1 关'],
   ['vipMatsToppedUp', 'All coins, keys, manuals, blueprints & stones topped up!', '已补满金币、钥匙、手册、图纸与锻造材料！'],
-  ['vipStagesUnlocked', 'All 200 stages & Commander Lv.60 unlocked!', '已解锁全部 200 关并提升至指挥官 Lv.60！'],
+  ['vipStagesUnlocked', `All ${TOTAL_STAGES} stages & Commander Lv.60 unlocked!`, `已解锁全部 ${TOTAL_STAGES} 关并提升至指挥官 Lv.60！`],
   ['vipProgressReset', 'Reset to Stage 1 fresh test save (Unlimited Diamonds kept).', '已重置回第 1 关初始测试存档（保留无限钻石）。'],
   ['cloudTitle', 'GitHub Gist Cloud Auto-Sync (Free)', 'GitHub Gist 自动云同步（免费私密）'],
   ['cloudHint', 'Auto-syncs PC & Phone saves into your private GitHub Gist.', '绑定后手机与电脑登录同一账号自动云同步，存档保存在你的私密 Gist 中。'],

@@ -539,8 +539,22 @@ export function enterEndless(state) {
   if (!state || typeof state !== 'object') return { ok: false, reason: 'bad-phase' };
   if (state.endless === true) return { ok: false, reason: 'already' };
   if (state.phase !== 'victory') return { ok: false, reason: 'bad-phase' };
+  // Imported victory snapshots may still carry a user pause, aim lock,
+  // or a pre-v14 director. Continue the build at wave 21 exactly once.
   state.endless = true;
   state.phase = 'playing';
   state.paused = false;
+  state.userPaused = false;
+  state.hiddenPaused = false;
+  if (state.manualAim) state.manualAim.active = false;
+  if (state.director) {
+    state.director.nextWave = WAVES_PER_STAGE;
+    state.director.done = true;
+    state.director.queue = [];
+  }
+  if (state.wave && typeof state.wave === 'object') {
+    state.wave.current = state.wave.cleared = WAVES_PER_STAGE;
+    state.wave.done = false;
+  }
   return { ok: true };
 }

@@ -24,6 +24,8 @@ import {CAMERA_3D, unprojectScreen} from '../render/camera3d.js';
 import {ENEMIES, getEnemyResists, getEnemyWeaknesses} from '../data/enemies.js';
 import {SKILLS, getCard} from '../data/skills.js';
 import {getStageSpec, stageNumber} from '../data/expeditions.js';
+import {getFrontierCue} from '../systems/frontier.js';
+import {DOCTRINES, getDoctrineProgress} from '../systems/doctrines.js';
 import {computeMetaStats, getActionableBadges} from '../systems/progression.js';
 import {catalogIcon, currencyIcon, dockIcon, navIcon, turretAvatarIcon} from './icons.js';
 import {formatNum, localize, t as translate} from '../i18n.js';
@@ -314,7 +316,14 @@ export function mountShell(root, api) {
   const messageNode = el(doc, 'p', {class: 'hud-message', 'data-testid': 'hud-message'});
   const liveNode = el(doc, 'p', {class: 'sr-only', 'aria-live': 'polite', 'data-testid': 'hud-live'});
 
-  hud.append(hudRow1, xpStrip, bossBanner, phaseBadgeNode, messageNode, fenceSrMirror, immunityBadge, liveNode);
+  const medalText = el(doc, 'span', {class: 'ff-hud-medal', 'data-testid': 'hud-medal', hidden: true});
+  const cueTitle = el(doc, 'strong');
+  const cueHint = el(doc, 'span');
+  const cueBar = el(doc, 'i');
+  const cueBox = el(doc, 'div', {class: 'ff-hud-cue', 'data-testid': 'hud-frontier', hidden: true},
+    [cueTitle, cueHint, cueBar]);
+  const signals = el(doc, 'div', {class: 'ff-signals'}, [medalText, cueBox]);
+  hud.append(hudRow1, xpStrip, bossBanner, signals, phaseBadgeNode, messageNode, fenceSrMirror, immunityBadge, liveNode);
 
   // =========================================================================
   // 3b. DIMMED TACTICAL PAUSE OVERLAY MODAL
@@ -721,7 +730,7 @@ export function mountShell(root, api) {
   }
 
   function onPointerDown(event) {
-    if (dead || (event.button != null && event.button !== 0)) return;
+    if (dead || pointerState || (event.button != null && event.button !== 0)) return;
     const state = readState();
     const ui = readUI();
     if (!state || screenName(ui, state) !== 'battle' || isOverlayBlocking(state)) return;
@@ -772,7 +781,7 @@ export function mountShell(root, api) {
     if (wasAiming) {
       const pos = clientToArena(event.clientX, event.clientY) || {x: ARENA.heroX, y: ARENA.fenceY * 0.5};
       api.act('manualAim', {active: false, x: pos.x, y: pos.y});
-    } else if (wasNearHero && dist <= 24) {
+    } else if (event.type !== 'pointercancel' && event.type !== 'lostpointercapture' && wasNearHero && dist <= 24) {
       const state = readState();
       const ui = readUI();
       if (state && !isOverlayBlocking(state)) {
@@ -842,7 +851,7 @@ export function mountShell(root, api) {
 
   function onKey(event) {
     if (dead || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (isTypingTarget(event.target)) return;
+    if (isTypingTarget(event.target) || event.defaultPrevented || event.target?.closest?.('dialog[open]')) return;
     const state = readState();
     const ui = readUI();
     const screen = screenName(ui, state);
@@ -898,6 +907,7 @@ export function mountShell(root, api) {
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerEnd);
   canvas.addEventListener('pointercancel', onPointerEnd);
+  canvas.addEventListener('lostpointercapture', onPointerEnd);
   shell.addEventListener('click', onControl);
   doc.addEventListener('keydown', onKey);
 
@@ -1108,7 +1118,9 @@ export function mountShell(root, api) {
     const remCount = scan.aliveCount + queuedCount;
     const runLv = Math.max(1, Number(state.level) || ((Number(state.draftLevel) || 0) + 1));
     const stageText = text('stageShort', {n: sNum});
-    const waveText = text('waveSegLabel', {cur: curWave, max: totalWaves});
+    const waveText = state.endless
+      ? text('endlessWave', {wave: Math.max(WAVES_PER_STAGE + 1, curWave)})
+      : text('waveSegLabel', {cur: curWave, max: totalWaves});
 
     if (runId !== lastRunId) {
       lastRunId = runId;
@@ -1124,9 +1136,31 @@ export function mountShell(root, api) {
       setText(remainValue, text('enemiesLeft', {n: remCount}));
     }
     const stageSpec = getStageSpec(state.stageId || state.expedition || sNum);
+    if (allowTextUpdate) {
+      const progress = getDoctrineProgress(state);
+      const cue = getFrontierCue(state, lang);
+      const showMedal = !!progress && !state.endless;
+      signals.hidden = held || overlayOpen || (!cue && !showMedal);
+      medalText.hidden = !showMedal;
+      if (showMedal) {
+        const plan = DOCTRINES[progress.id];
+        const value = progress.met ? '✓' : `${progress.current}/${progress.target}`;
+        const shield = progress.shield ? (lang === 'zh' ? ' 盾' : ' Shield ') + progress.shield : '';
+        setText(medalText, plan.name[lang] + ' ' + value + shield);
+        medalText.setAttribute('aria-label', plan.goal[lang] + ' ' + value + shield);
+        medalText.classList.toggle('is-done', progress.met);
+      }
+      cueBox.hidden = !cue;
+      if (cue) {
+        cueBox.dataset.tone = cue.tone;
+        setText(cueTitle, cue.label);
+        setText(cueHint, cue.hint);
+        setScaleX(cueBar, cue.ratio);
+      }
+    }
     const stageHasBoss = Boolean(stageSpec?.hasBoss || stageSpec?.boss || state.wave?.bossId || scan.boss);
     if (waveFinalBossIcoWrap) {
-      waveFinalBossIcoWrap.hidden = !stageHasBoss;
+      waveFinalBossIcoWrap.hidden = state.endless || !stageHasBoss;
     }
     for (let i = 0; i < waveSegments.length; i += 1) {
       const seg = waveSegments[i];
@@ -1268,7 +1302,7 @@ export function mountShell(root, api) {
         setText(bossHpTextNode, `${formatNum(hp, lang)} / ${formatNum(maxHp, lang)}`);
         setText(bossBarsCountNode, `×${barsLeft}`);
       }
-      bossBanner.classList.toggle('is-enraged', hp / maxHp <= 0.35);
+      bossBanner.classList.toggle('is-enraged', !!activeBoss.enraged || hp / maxHp <= 0.5);
       bossBanner.style?.setProperty?.('--boss-bar-color', barCol);
       if (bossTrackFill.style.background !== barCol) bossTrackFill.style.background = barCol;
       setScaleX(bossTrackFill, barFillPct);
@@ -1553,6 +1587,7 @@ export function mountShell(root, api) {
     canvas.removeEventListener('pointermove', onPointerMove);
     canvas.removeEventListener('pointerup', onPointerEnd);
     canvas.removeEventListener('pointercancel', onPointerEnd);
+    canvas.removeEventListener('lostpointercapture', onPointerEnd);
     shell.removeEventListener('click', onControl);
     doc.removeEventListener('keydown', onKey);
     doc.removeEventListener?.('visibilitychange', onVisibilityWake);
@@ -1727,6 +1762,8 @@ function menuStructuralKey(state, profile, ui, screen) {
     profile?.unlimitedDiamonds ? 1 : 0,
     profile?.accountCode || '',
     profile?.bastion?.level ?? 1,
+    profile?.doctrines?.active || '',
+    profile?.doctrines?.routes?.[profile?.doctrines?.active]?.picks?.join('') || '',
     profile?.gear?.bag?.length ?? 0,
     eq,
     sl,

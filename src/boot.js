@@ -1,4 +1,4 @@
-import {ARENA, DIFFICULTIES, GEAR_SLOTS, MAX_ACTIVE_SKILLS, SKILL_IDS, clone} from './shared.js';
+import {ARENA, DIFFICULTIES, GEAR_SLOTS, MAX_ACTIVE_SKILLS, SKILL_IDS, WAVES_PER_STAGE, clone} from './shared.js';
 import {createDefaultProfile, createRunState} from './state.js';
 import {
   highestUnlockedStageId,
@@ -13,6 +13,7 @@ import * as combat from './systems/combat.js';
 import * as hero from './systems/hero.js';
 import * as drafts from './systems/drafts.js';
 import * as progression from './systems/progression.js';
+import {configureDoctrine} from './systems/doctrines.js';
 import * as runes from './systems/runes.js';
 import * as storage from './storage.js';
 import * as i18n from './i18n.js';
@@ -277,7 +278,7 @@ export const ACTIONS = Object.freeze([
   'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
   'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'resolveGemWash', 'openSupplyCrate',
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
-  'upgradeSkill', 'upgradeBastion',
+  'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining',
   'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
   'loginCode', 'logoutAccount', 'getSyncLink', 'vipTopUpMats', 'vipUnlockStages', 'vipResetProgress',
   'cloudConnect', 'cloudConnectWorker', 'cloudDisconnect', 'cloudSyncNow', 'cloudForcePush', 'cloudForcePull', 'getCloudPairingLink',
@@ -370,6 +371,8 @@ function profileHash(p) {
     mSig,
     skLvs,
     p.bastion?.level ?? 1,
+    p.doctrines?.active || '',
+    ...Object.values(p.doctrines?.routes || {}).map(r => [r.page, r.picks?.join(''), r.stages?.length].join('/')),
     p.campaign?.highestCleared ?? 0,
     p.campaign?.selectedStage ?? 1,
     starSum,
@@ -422,7 +425,11 @@ export function computeUiMark(view, state, prof, cloud) {
     state?.hero?.targeting || '',
     state?.gun?.element || '',
     cloud ? `C:${cloud.rev}:${cloud.status}` : '',
-    profileHash(prof),
+    // Inventory cannot change an active run's combat snapshot. Scanning every
+    // gem and settlement on every frame penalizes precisely the longest saves.
+    view?.screen === 'battle'
+      ? [prof?.settings?.language, prof?.settings?.sound, prof?.settings?.reducedMotion, prof?.hintDismissed].join('|')
+      : profileHash(prof),
   ].join('||');
 }
 
@@ -691,6 +698,18 @@ export async function createController(options = {}) {
 
   function maybeSettle() {
     if (!run || !isTerminalPhase(run.phase)) return null;
+    if (run.endless) {
+      // Campaign loot and stars are final at wave 20. The extension only
+      // records a personal best and must replace its last playable checkpoint.
+      const wave = Math.min(100000, Number(run.wave?.current) || 0);
+      if (Number.isInteger(wave) && wave > WAVES_PER_STAGE && wave > (Number(profile.best?.endless?.wave) || 0)) {
+        profile.best ||= {};
+        profile.best.endless = {wave, stage: run.stageNumber, kills: run.kills, time: run.time};
+        saveProfile();
+      }
+      saveRun();
+      return run.settlement || null;
+    }
     if (run.settlement || settledIds.has(run.runId)) return run.settlement || null;
     settledIds.add(run.runId);
     try {
@@ -800,6 +819,7 @@ export async function createController(options = {}) {
         stageId: expedition,
         stage: sNum,
       });
+      storedRun = null;
       profile.settings.expedition = expedition;
       if (profile.campaign) profile.campaign.selectedStage = sNum;
       engine.prepare?.(run);
@@ -825,10 +845,11 @@ export async function createController(options = {}) {
 
     if (action === 'restart') {
       cancelTerminalChoreo();
-      const difficulty = run?.difficulty || profile.settings?.difficulty || 'normal';
-      const expedition = typeof run?.expedition === 'string'
-        ? run.expedition
-        : stageIdFor(run?.stageNum || profile.campaign?.selectedStage || 1);
+      const retry = run || storedRun;
+      const difficulty = retry?.difficulty || profile.settings?.difficulty || 'normal';
+      const expedition = typeof retry?.expedition === 'string'
+        ? retry.expedition
+        : stageIdFor(retry?.stageNum || profile.campaign?.selectedStage || 1);
       return perform('start', {difficulty, seed: payload.seed, expedition});
     }
 
@@ -868,6 +889,10 @@ export async function createController(options = {}) {
     }
 
     if (action === 'abandon') {
+      if (!run && storedRun) {
+        run = storedRun;
+        storedRun = null;
+      }
       if (!run) return {ok: false, reason: 'no-run'};
       cancelTerminalChoreo();
       if (typeof engine.abandonRun === 'function') {
@@ -882,6 +907,10 @@ export async function createController(options = {}) {
     }
 
     if (action === 'endless') {
+      if (!run && storedRun?.phase === 'victory') {
+        run = engine.prepare(storedRun);
+        storedRun = null;
+      }
       if (!run) return {ok: false, reason: 'no-run'};
       cancelTerminalChoreo();
       if (typeof engine.enterEndless === 'function') {
@@ -967,11 +996,16 @@ export async function createController(options = {}) {
     if (action === 'screen') {
       if (!SCREENS.includes(payload.name)) return {ok: false, reason: 'bad-screen'};
       if (payload.name === 'battle' && !run) return perform('resume');
-      if (payload.name === 'results' && !run) return {ok: false, reason: 'no-run'};
+      if (payload.name === 'results' && !run) {
+        if (!storedRun || !isTerminalPhase(storedRun.phase)) return {ok: false, reason: 'no-run'};
+        run = storedRun;
+        storedRun = null;
+      }
       if (payload.name !== 'battle') {
         cancelTerminalChoreo();
         if (ui.screen === 'battle' && run && run.phase === 'playing') {
           run.paused = true;
+          saveRun();
         }
       }
       ui.screen = payload.name;
@@ -1073,6 +1107,8 @@ export async function createController(options = {}) {
     }
 
     // --- Wave-1 Meta Progression Actions ---
+    if (action === 'applyTraining') return runMeta(progression.applyTraining, payload);
+    if (action === 'configureDoctrine') return runMeta(configureDoctrine, payload);
     if (action === 'reinforceSlot') return runMeta(progression.reinforceGearSlot, payload.slot);
     if (action === 'equipGear' || action === 'equip') return runMeta(progression.equipGearItem, payload.itemId || payload.id);
     if (action === 'autoEquipBest') return runMeta(progression.autoEquipBest);
@@ -1114,9 +1150,9 @@ export async function createController(options = {}) {
     if (action === 'synthesizeRunes') return runMeta(runes.synthesizeRunes, payload);
     if (action === 'setRuneWishlist') return runMeta(runes.setRuneWishlist, payload.bucket || payload.category, payload.affixId ?? payload.runeId);
     if (action === 'migrateToRunes') {
-      const mRes = runes.migrateV4ToV5(api.getProfile(), payload);
+      const mRes = runes.migrateV4ToV5(profile, payload);
       if (mRes?.ok && mRes.profile) {
-        Object.assign(api.getProfile(), { runes: mRes.profile.runes, migrationV5: mRes.profile.migrationV5 });
+        Object.assign(profile, { runes: mRes.profile.runes, migrationV5: mRes.profile.migrationV5 });
         return runMeta(() => ({ ok: true, report: mRes.report }));
       }
       return mRes;
@@ -1598,12 +1634,10 @@ export async function createController(options = {}) {
         : storage.exportSave(profile, runArg)
     );
     try {
-      let text;
-      try {
-        text = callExport(run ? exportRunSafe(run) : null);
-      } catch {
-        text = callExport(null);
-      }
+      // A loaded snapshot belongs in the backup even before pressing Continue.
+      // Never silently replace a rejected run with a profile-only backup.
+      const snapshot = run || storedRun;
+      const text = callExport(snapshot ? exportRunSafe(snapshot) : null);
       if (typeof text !== 'string') return {ok: false, reason: 'exportSave'};
       ui.exportText = text;
       return {ok: true, text};
@@ -1632,6 +1666,8 @@ export async function createController(options = {}) {
         profile.settings.renderer = rendererModeOf(profile);
       }
       const nextRun = imported.run && typeof imported.run === 'object' ? imported.run : loadStoredRun();
+      storedRun = null;
+      settledIds.clear();
       if (nextRun) {
         run = nextRun;
         if (run.phase === 'playing') run.paused = true;
@@ -1639,7 +1675,7 @@ export async function createController(options = {}) {
         ui.screen = isTerminalPhase(run.phase) ? 'results' : 'battle';
       } else {
         run = null;
-        storedRun = null;
+        if (ui.screen === 'battle' || ui.screen === 'results') ui.screen = 'menu';
       }
       if (imported.notice) { run = null; storedRun = null; ui.screen = 'menu'; }
       syncAudioAndLang();
@@ -1651,11 +1687,11 @@ export async function createController(options = {}) {
   }
 
   const UPGRADE_SFX_ACTIONS = new Set([
-    'reinforceSlot', 'forgeSlot', 'upgradeSkill', 'upgradeBastion', 'claimStarterPack',
+    'applyTraining', 'reinforceSlot', 'forgeSlot', 'upgradeSkill', 'upgradeBastion', 'claimStarterPack',
     'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
   ]);
   const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem']);
-  const EQUIP_SFX_ACTIONS = new Set(['autoEquipBest', 'autoEquipBestGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
+  const EQUIP_SFX_ACTIONS = new Set(['configureDoctrine', 'autoEquipBest', 'autoEquipBestGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
   const RARITY_RANK = ['common', 'fine', 'rare', 'epic', 'legendary', 'mythic', 'supreme'];
 
   function bestLootRarity(outcome) {
@@ -1826,6 +1862,7 @@ export async function createController(options = {}) {
       } catch (error) { console.error(error); }
     },
     settleTerminal,
+    saveCheckpoint: saveRun,
     cancelTerminalChoreo,
     isTerminalChoreoPending: () => terminalChoreoPending,
     getRenderStats() {
@@ -2603,7 +2640,11 @@ async function mount() {
   document.addEventListener('visibilitychange', () => {
     const state = api.getState();
     if (document.hidden) {
-      if (state) state.hiddenPaused = true;
+      if (state) {
+        state.hiddenPaused = true;
+        if (state.manualAim) state.manualAim.active = false;
+        if (api.getUI().screen === 'battle') api.saveCheckpoint();
+      }
       api.flushCloudPush?.();
     }
     last = performance.now();
@@ -2611,7 +2652,10 @@ async function mount() {
     maybePullOnForeground();
     refresh({now: last});
   });
-  window.addEventListener('pagehide', () => api.flushCloudPush?.());
+  window.addEventListener('pagehide', () => {
+    if (!document.hidden && api.getUI().screen === 'battle') api.saveCheckpoint();
+    api.flushCloudPush?.();
+  });
   window.addEventListener('focus', maybePullOnForeground);
 
   const handleViewportResize = () => {
@@ -2638,6 +2682,7 @@ async function mount() {
     if (state && view.screen === 'battle') {
       if (document.hidden) state.hiddenPaused = true;
       const prevPhase = state.phase;
+      const prevRoulette = state.eliteRoulette;
       try {
         if (typeof engine.advanceRun === 'function') engine.advanceRun(state, dt);
         else engine.advance?.(state, dt);
@@ -2657,6 +2702,8 @@ async function mount() {
       }
       if (state.phase !== prevPhase && (state.phase === 'victory' || state.phase === 'defeat' || state.phase === 'abandon')) {
         api.settleTerminal({alreadyEmitted: hasTerminalEvent});
+      } else if ((prevPhase !== 'draft' && state.phase === 'draft') || (!prevRoulette && state.eliteRoulette)) {
+        api.saveCheckpoint();
       }
     }
     const curScreen = api.getUI().screen;

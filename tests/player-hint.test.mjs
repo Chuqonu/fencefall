@@ -1,4 +1,4 @@
-// Stage intel (name, focus, summary) stays bilingual across all 200 stages,
+// Stage intel (name, focus, summary) stays bilingual across all 260 stages,
 // and the 20-wave director exposes accurate wave, elite, and boss signals.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,8 +16,8 @@ function assertBilingualText(obj, label) {
   assert.ok(obj.zh.trim().length > 0, `${label}.zh is empty`);
 }
 
-test('stage intel provides distinct bilingual name, focus, and summary across all 200 stages', () => {
-  const milestones = [1, 4, 5, 6, 8, 9, 10, 20, 35, 40, 45, 50, 100, 150, 200];
+test('stage intel provides distinct bilingual name, focus, and summary across all 260 stages', () => {
+  const milestones = Array.from({length: 260}, (_, i) => i + 1);
   for (const s of milestones) {
     const spec = getStageSpec(s);
     assert.ok(spec, `stage ${s}`);

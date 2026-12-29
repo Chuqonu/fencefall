@@ -19,6 +19,7 @@ import {
   computeMetaStats,
   parseStageNumber,
 } from './systems/progression.js';
+import { createDoctrines } from './systems/doctrines.js';
 import { getChapterForStage } from './data/expeditions.js';
 
 const VALID_SPEEDS = new Set([1, 1.5, 2, 3, 10]);
@@ -89,6 +90,7 @@ export function createDefaultProfile(language = 'en', options = {}) {
     bastion: {
       level: 1,
     },
+    doctrines: createDoctrines(),
     campaign: {
       highestCleared: 0,
       selectedStage: 1,
@@ -96,6 +98,7 @@ export function createDefaultProfile(language = 'en', options = {}) {
       firstCleared: {},
       claimedChapterChests: {},
       claimedStageKeys: {},
+      frontierMedals: [],
     },
     patrol: {
       lastClaimMs: nowMs,

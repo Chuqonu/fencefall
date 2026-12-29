@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {CHAPTERS, TOTAL_STAGES, WAVES_PER_STAGE, getStagePhases, getStageSpec} from '../src/data/expeditions.js';
 
-test('all 20 chapters, 200 stages, and 20-wave milestone schedules have clean bilingual names and zero 篱', () => {
-  assert.equal(CHAPTERS.length, 20);
+test('all 26 chapters, 260 stages, and 20-wave milestone schedules have clean bilingual names and zero 篱', () => {
+  assert.equal(CHAPTERS.length, 26);
   for (const ch of CHAPTERS) {
     assert.ok(ch.name.en.length > 0 && ch.name.zh.length > 0, `chapter ${ch.id}`);
     assert.equal(ch.name.zh.includes('篱'), false, ch.name.zh);
