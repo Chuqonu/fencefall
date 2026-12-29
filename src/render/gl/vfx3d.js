@@ -216,6 +216,24 @@ export function computeProjectile3DInto(out, p, muzzle3D, cameraCfg = CAMERA_3D,
 // 1. REAL-TIME 48-DYNAMIC-POINT-LIGHT COLLECTOR
 // =========================================================================
 
+// Deck meshes and defenders sit beyond the moat (z >= -10). Even
+// allowing 72 world units for a rotated barrel, distant streetlamps and
+// blast lights cannot reach them. Preserve the original light order.
+export function selectDeckLights(src,out) {
+  let n=0;
+  for (let i=0;i<src.count && n<out.posRad.length/4;i++) {
+    const p=i*4;
+    if(src.posRad[p+2]+src.posRad[p+3]<-82) continue;
+    for(let k=0;k<4;k++) {
+      out.posRad[n*4+k]=src.posRad[p+k];
+      out.colInt[n*4+k]=src.colInt[p+k];
+    }
+    n++;
+  }
+  out.count=n;
+  return out;
+}
+
 export function createLightCollector() {
   const lights = [];
   for (let i = 0; i < MAX_DYNAMIC_LIGHTS; i += 1) {

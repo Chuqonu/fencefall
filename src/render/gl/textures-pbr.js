@@ -3758,6 +3758,28 @@ function normalizeVehicleKind(rawKind) {
 // 6. HD-2.5D 3-CHANNEL PBR ACTOR & TACTICAL HARDWARE ATLAS CACHE
 // =========================================================================
 
+// Keep the original UVs, joint and optical centre, but skip fragments
+// across large transparent borders when drawing rotating hardware. Use
+// the existing albedo readback with padding for mip and bilinear support.
+export function actorInkBounds(rgba,width,height) {
+  let loX=width,loY=height,hiX=-1,hiY=-1;
+  for(let y=0;y<height;y++) {
+    for(let x=0,i=y*width*4+3;x<width;x++,i+=4) {
+      if (rgba[i]<8) continue;
+      if (loX>x) loX=x;
+      if (hiX<x) hiX=x;
+      if (loY>y) loY=y;
+      hiY=y;
+    }
+  }
+  if (hiX<0) return new Float32Array([0,0,1,1]);
+  const margin=Math.max(5,Math.ceil(Math.max(width,height)*.04));
+  return new Float32Array([
+    Math.max(0,loX-margin)/width,Math.max(0,loY-margin)/height,
+    Math.min(width,hiX+margin+1)/width,Math.min(height,hiY+margin+1)/height,
+  ]);
+}
+
 // Actual RGBA8 texels, including the non-power-of-two tails of the mip
 // chain. Driver allocation padding and offscreen canvases are separate.
 export function rgbaMipBytes(width, height, maps = 1) {
@@ -3926,6 +3948,7 @@ export class ActorAtlasCache {
       emissiveTex,
       width,
       height,
+      bounds:actorInkBounds(imgData.data,width,height),
       ...meta,
     };
     return this._store(key, entry);
@@ -3967,6 +3990,7 @@ export class ActorAtlasCache {
       emissiveTex,
       width,
       height,
+      bounds:actorInkBounds(albedoImg.data,width,height),
       ...meta,
     };
     return this._store(key, entry);

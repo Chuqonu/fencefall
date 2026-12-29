@@ -91,7 +91,7 @@ import {
   drawArrivalPlate, drawLeaderGauge, drawStreakTile, reserveStreakTile, firstDragStage, overlaySize, placeNumber, reactionText, reserveThreat,
 } from '../combat-labels.js';
 import { createEnvironmentCache } from './environment.js';
-import { createLightCollector, collectDynamicLights, createVfx3D } from './vfx3d.js';
+import { createLightCollector, collectDynamicLights, selectDeckLights, createVfx3D } from './vfx3d.js';
 import { getFeedback } from '../../feedback-table.js';
 import { MOTION, readCssPalette, triggerHaptic } from '../../motion.js';
 import { t as translate } from '../../i18n.js';
@@ -1051,6 +1051,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
   // --- Renderer Runtime & Feedback State ---
   const lightCollector = createLightCollector();
+  // The rampart shader evaluates up to sixteen point lights.
+  const nearLights = {count:0,posRad:new Float32Array(16*4),colInt:new Float32Array(16*4)};
   const heroAnchor3D = new Float32Array(3);
   const heroMuzzle3D = new Float32Array(3);
   const rangePos3D = new Float32Array(3);
@@ -1109,7 +1111,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
   // Stats telemetry
   let frameInterval = 0;
-  let previousMenu = false;
+  let previousDisplay = null;
   let statDrawCalls = 0;
   let statLights = 0;
   let statParticles = 0;
@@ -1412,8 +1414,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     statDpr = info.dpr;
     if (info.quality) statQuality = info.quality;
 
-    if (postprocess && (postprocess.width !== info.width || postprocess.height !== info.height)) {
-      postprocess.resize(info.width, info.height);
+    if (postprocess && (postprocess.width!==info.sceneWidth || postprocess.height!==info.sceneHeight)) {
+      postprocess.resize(info.sceneWidth,info.sceneHeight);
     }
 
     ensureOverlayCanvas();
@@ -2006,10 +2008,13 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     const frameDt = elapsedMs > 0 ? clamp(elapsedMs / 1000, 0.001, 0.1) : 1 / 60;
     lastFrameMs = now;
     const menu = !!ui.isMenuBackdrop;
-    const consecutive = previousMenu === menu && elapsedMs > 0 && elapsedMs <= 1200;
+    const frozen=!!(state?.paused || state?.hiddenPaused || state?.eliteRoulette
+      || state?.phase==='draft' || state?.phase==='roulette');
+    const display=menu ? 'menu' : frozen ? 'held' : 'battle';
+    const consecutive = previousDisplay===display && !frozen && elapsedMs > 0 && elapsedMs <= 1200;
     if (!consecutive || !frameInterval) frameInterval = consecutive ? elapsedMs : 0;
     else frameInterval += .12 * (elapsedMs - frameInterval);
-    previousMenu = menu;
+    previousDisplay=display;
 
     // 4-Tier Dynamic Quality Controller (`ultra` | `high` | `balanced` | `lite`)
     const dynQ = getDynamicQuality(canvas, glBundle.caps);
@@ -2320,6 +2325,9 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       manualAimLocked,
     });
     statLights = lights.count;
+    // On hardware preserve every original budget, including the exact
+    // first 16 rampart lights. Software has a smaller light list.
+    const deckLights=cachedView && lights.count<=16 ? selectDeckLights(lights,nearLights) : lights;
 
     // 2. Step Dynamic-Quality GPU Particle Engine (respects hitstop & visual slow-mo!)
     if (!hitStopActive && visualDt > 0) {
@@ -2378,7 +2386,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     });
 
     // 3d. Elevated Armored Fortress Rampart (with progressive crackTex fractures <70/40/20% HP, sandbags, ammo crates) & Fire Moat Curtain
-    draws += world3d.renderRampart(cam, state, visualTime, lights, {
+    draws += world3d.renderRampart(cam, state, visualTime, deckLights, {
       lighting,
       hasBoss: bossActive,
       fenceFlash,
@@ -2411,7 +2419,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       gatlingSpinVel += (goalSpin - gatlingSpinVel) * clamp(frameDt * rate, 0, 1);
       gatlingBarrelAngle = (gatlingBarrelAngle + gatlingSpinVel * (visualDt > 0 ? visualDt : frameDt)) % (Math.PI * 2);
     }
-    const defRes = actors3d.renderDefenders(cam, state, visualTime, lights, {
+    const defRes = actors3d.renderDefenders(cam, state, visualTime, deckLights, {
       lighting,
       hasBoss: bossActive,
       aimAngle: heroAimAngle,
@@ -2559,6 +2567,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       cssHeight: Math.round(view.cssH),
       dpr: Number(statDpr.toFixed(2)),
       hudDpr: overlayCanvas ? Number((overlayCanvas.width / view.cssW).toFixed(2)) : 0,
+      sceneWidth:postprocess?.width, sceneHeight:postprocess?.height,
+      sceneDpr:postprocess ? Number((postprocess.width / view.cssW).toFixed(2)) : 0,
       hdr: Boolean(postprocess?.isHalfFloat),
       toneMapMode: activeToneMapMode,
       menuCameraMode: menuCamera.getMenuCameraMode(),

@@ -171,7 +171,7 @@ void main() {
   }
   // Optical inserts remain saturated through fog. Ice and hot edges occupy
   // different parts of the silhouette, so both can be read on the same actor.
-  lit = mix(lit,fog,pigment.a*.38);
+  lit = mix(lit,fog,pigment.a*.21);
   lit += pigment.rgb*emissive*1.62;
   float opacity = abs(combat.w);
   // Fog retains a silhouette, a glint and the live hit flash. Concealment

@@ -36,6 +36,7 @@ import { createShaderBatch, createBuffer } from './context.js';
 import { deriveBattleCameraParams, worldTo3DInto, screenToWorld3D } from './math3d.js';
 import { MAX_DYNAMIC_LIGHTS, computeProjectile3DInto } from './vfx3d.js';
 
+const FULL_UV = new Float32Array([0,0,1,1]);
 const MAX_ACTORS = 450;
 const ACTOR_INSTANCE_FLOATS = 20; // 5 x vec4
 const MAX_SHADOWS = MAX_ACTORS * 3;
@@ -244,6 +245,7 @@ layout(location = 5) in vec4 aOrient;      // x = mode (0=billboard, 1=groundPla
 uniform mat4 uViewProj;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
+uniform vec4 uInk;
 
 out vec2 vUv;
 out vec3 vWorldPos;
@@ -263,14 +265,14 @@ void main() {
   float sqY = aOrient.w > 0.01 ? aOrient.w : 1.0;
 
   // uv.x = 0 left .. 1 right; uv.y = 0 top .. 1 bottom (matches textures-pbr.js UNPACK_FLIP_Y=false!)
-  vUv = aCorner;
-  float localRight = (aCorner.x - footU) * qw * sqX;
-  float localUp = (footV - aCorner.y) * qh * sqY;
+  vUv = mix(uInk.xy,uInk.zw,aCorner);
+  float localRight = (vUv.x - footU) * qw * sqX;
+  float localUp = (footV - vUv.y) * qh * sqY;
 
   vec3 worldPos;
   if (mode > 0.5 && mode < 1.5) {
     // Mode 1: Flush Ground-Plane Perspective PBR Decal (e.g. Military Armored Landmine)
-    float localZ = (aCorner.y - footV) * qh * sqY;
+    float localZ = (vUv.y - footV) * qh * sqY;
     worldPos = aPosQuadW.xyz + vec3(localRight, 0.0, localZ);
   } else if (mode > 1.5) {
     // Mode 2: In-Plane Rotated Camera-Facing PBR Sprite (Velocity-Aligned Warheads/Blades)
@@ -575,6 +577,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
 
   function drawInstancedBatch(sprite, count) {
     if (!sprite || count <= 0) return 0;
+    gl.uniform4fv(actorProg.uniform('uInk'),sprite.bounds || FULL_UV);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, sprite.albedoTex);
     gl.activeTexture(gl.TEXTURE1);

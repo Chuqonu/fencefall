@@ -301,7 +301,8 @@ uniform float uGamma;
 uniform float uTime;
 uniform int uToneMapMode;
 uniform float uAgxPunch;
-uniform vec3 uLens; // xy = sample offset, z = reciprocal zoom
+uniform vec3 uLens; // sample offset and reciprocal zoom
+uniform float uCubic;
 
 in vec2 vUv;
 out vec4 fragColor;
@@ -385,6 +386,12 @@ void main() {
   float dist2 = dot(centered, centered);
 
   vec2 sampleUv = centered * uLens.z + .5 + uLens.xy;
+  // An attenuated cubic weight for software zoom. Keep the bilinear
+  // sample continuous and centred, with no extra texture reads.
+  if (uCubic>0.) {
+    vec2 f=fract(sampleUv/uSceneTexelSize-.5);
+    sampleUv+=uSceneTexelSize*(smoothstep(vec2(0.),vec2(1.),f)-f)*uCubic;
+  }
   // 1. Sample unshifted center texel first so CAS micro-contrast sharpening never amplifies CA color fringes (BUG-12 fix)
   vec3 centerRaw = texture(uScene, sampleUv).rgb;
   float microScale = 1.0;
@@ -774,6 +781,7 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
     gl.bindTexture(gl.TEXTURE_2D, sceneTarget.texture);
     gl.uniform1i(compositeProg.uniform('uScene'), 0);
     gl.uniform3f(compositeProg.uniform('uLens'), opts.lens?.x || 0, opts.lens?.y || 0, opts.lens?.scale || 1);
+    gl.uniform1f(compositeProg.uniform('uCubic'), opts.lens || outW!==sceneTarget.width || outH!==sceneTarget.height ? .65 : 0);
 
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, bloomTargets[0].texture);

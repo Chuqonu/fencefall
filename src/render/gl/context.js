@@ -809,6 +809,7 @@ function getAdaptiveState(canvas, capsOrGl = null) {
       framesSinceAdjust: 0,
       framesSinceTierAdjust: 0,
       sampleCount: 0,
+      pressure:false,slow:0,recover:0,
       tierIndex: initialTierIndex,
       maxTierIndex: isSoftware ? 1 : 3,
       isSoftware,
@@ -910,6 +911,19 @@ export function recordFrameTime(canvas, frameMs, capsOrGl = null) {
   const alpha = st.sampleCount < 10 ? 0.25 : 0.08;
   st.emaFrameMs += (frameMs - st.emaFrameMs) * alpha;
 
+  // A software renderer keeps its upsampled output independent of the
+  // actor buffer. Reserve further reductions for sustained overload; a
+  // single large wave, chapter upload or pause should not blur the game.
+  if (st.isSoftware) {
+    if (!st.pressure) {
+      st.slow=st.emaFrameMs>102 ? (st.slow||0)+1 : 0;
+      if (st.slow>=40) { st.pressure=true; st.slow=0; }
+    } else {
+      st.recover=st.emaFrameMs<52 ? (st.recover||0)+1 : 0;
+      if (st.recover>=120) { st.pressure=false; st.recover=0; }
+    }
+  }
+
   // 1. 4-Tier Dynamic Quality Controller with asymmetric hysteresis (fast rescue, steady promotion)
   if (st.lockedTier == null) {
     const rescue = st.isSoftware && st.emaFrameMs > 35 && st.framesSinceTierAdjust >= 7;
@@ -932,10 +946,11 @@ export function recordFrameTime(canvas, frameMs, capsOrGl = null) {
   // 2. Fine-grained sub-tier DPR safety cushion at the floor ('lite' still exceeding 22ms)
   if (st.framesSinceAdjust >= 36) {
     const floor = st.isSoftware ? .82 : .72;
-    if (st.emaFrameMs > (st.isSoftware ? 42 : 22) && st.tierIndex === 0 && st.scale > floor) {
+    if (st.emaFrameMs > (st.isSoftware ? 58 : 22) && st.tierIndex === 0 && st.scale > floor) {
       st.scale = Math.max(floor, +(st.scale - 0.10).toFixed(3));
       st.framesSinceAdjust = 0;
-    } else if (st.emaFrameMs < 13.5 && st.scale < 1.0) {
+    } else if (st.emaFrameMs < (st.isSoftware ? 37 : 13.5) && st.scale < 1.0
+        && (!st.isSoftware || st.framesSinceAdjust>=120)) {
       st.scale = Math.min(1.0, +(st.scale + 0.08).toFixed(3));
       st.framesSinceAdjust = 0;
     }
@@ -958,6 +973,7 @@ export function resetAdaptiveDPR(canvas, capsOrGl = null) {
     framesSinceAdjust: 0,
     framesSinceTierAdjust: 0,
     sampleCount: 0,
+    pressure:false,slow:0,recover:0,
     tierIndex: isSoftware ? 1 : (lowMaxTex ? 1 : 2),
     maxTierIndex: isSoftware ? 1 : 3,
     isSoftware,
@@ -981,6 +997,7 @@ export function resizeCanvasAdaptive(gl, canvas, cssW, cssH, dprCap = 2.5, opts 
     return {
       width: 1,
       height: 1,
+      sceneWidth:1,sceneHeight:1,rescue:false,
       cssWidth: 1,
       cssHeight: 1,
       dpr: 1,
@@ -1020,11 +1037,14 @@ export function resizeCanvasAdaptive(gl, canvas, cssW, cssH, dprCap = 2.5, opts 
   const maxDim = Math.min(caps?.maxRenderbufferSize || 4096, caps?.maxTextureSize || 4096);
 
   // A fixed DPR floor scales quadratically with a large desktop window. On
-  // software GL budget physical scene pixels instead. The tactical overlay
-  // has a separate native-size buffer, and explicit capture sizes opt out.
-  if (quality.isSoftware && adaptiveEnabled) {
+  // software GL budget scene and presentation pixels independently. The
+  // upsampling pass also applies the active lens, avoiding a second soft
+  // browser resize on small screens. HUD and explicit captures opt out.
+  const soft=quality.isSoftware && adaptiveEnabled;
+  const rescue=soft && !!st.pressure;
+  if (soft) {
     const area = safeCssW * safeCssH;
-    const maxPixels = st.sampleCount > 90 && st.scale < .90 ? 288 * 512 : 324 * 576;
+    const maxPixels = rescue ? 324 * 576 : 378 * 672;
     const fit = Math.min(1, Math.sqrt(maxPixels / area));
     dpr = Math.min(nativeDpr, fit);
   }
@@ -1032,6 +1052,14 @@ export function resizeCanvasAdaptive(gl, canvas, cssW, cssH, dprCap = 2.5, opts 
   const targetW = clampNum(Math.round(safeCssW * dpr), 1, maxDim);
   const targetH = clampNum(Math.round(safeCssH * dpr), 1, maxDim);
 
+  // Software starts at a stable 324-pixel portrait width. On a busy
+  // battlefield reduce only the scene first, retaining the full composite
+  // for lens interpolation. A second cut requires a long >100 ms run.
+  const trimmed=soft && (rescue || (st.sampleCount>90 && st.scale<.90));
+  const scenePixels=trimmed ? 288*512 : 324*576;
+  const ratio=soft ? Math.min(1,Math.sqrt(scenePixels/(targetW*targetH))) : 1;
+  const sceneWidth=Math.max(1,Math.round(targetW*ratio));
+  const sceneHeight=Math.max(1,Math.round(targetH*ratio));
   let resized = false;
   if (canvas.width !== targetW || canvas.height !== targetH) {
     canvas.width = targetW;
@@ -1046,6 +1074,7 @@ export function resizeCanvasAdaptive(gl, canvas, cssW, cssH, dprCap = 2.5, opts 
   return {
     width: targetW,
     height: targetH,
+    sceneWidth,sceneHeight,rescue,
     cssWidth: safeCssW,
     cssHeight: safeCssH,
     dpr,
