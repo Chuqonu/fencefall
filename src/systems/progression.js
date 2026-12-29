@@ -16,6 +16,7 @@ import {
 } from '../shared.js';
 import { DOCTRINES, DOCTRINE_IDS, FRONTIER_START, applyDoctrineStats, getDoctrineRewardPreview, readDoctrines, settleDoctrine } from './doctrines.js';
 import { TARGET_WASH_ROUTES } from '../data/doctrines.js';
+import { createLoadoutActions, getSavedGearRoutes, savedGearIds } from './doctrines-loadouts.js';
 import { recordBlueprints } from './blueprints.js';
 import { getFrontierObjective } from './frontier.js';
 import { getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
@@ -520,10 +521,12 @@ export function getGearItemScore(item, doctrineId = null) {
 
 // Imported counters can be stale after inventory salvage or old migrations.
 // Probe only on allocation so loading a save never changes an existing item ID.
-function newItemId(inventory, counter, prefix) {
+function newItemId(inventory, counter, prefix, reserved = null) {
   let n = inventory[counter];
   if (!Number.isInteger(n) || n < 1 || n >= 1e9) n = 1;
-  while (inventory.bag.some((item) => item.id === prefix + n)) n = n >= 1e9 - 1 ? 1 : n + 1;
+  while (reserved?.has(prefix + n) || inventory.bag.some((item) => item.id === prefix + n)) {
+    n = n >= 1e9 - 1 ? 1 : n + 1;
+  }
   inventory[counter] = n + 1;
   return prefix + n;
 }
@@ -540,7 +543,7 @@ export function createGearItem(profile, { slot, rarity = 'common', rng } = {}) {
   const { baseAtk, baseHp } = getGearBaseStats(chosenSlot, chosenTier, chosenRarity);
   const subAffixes = rollGearSubAffixes(chosenRarity, chosenTier, nextRng);
   const item = {
-    id: newItemId(profile.gear, 'nextGearId', 'gear_'),
+    id: newItemId(profile.gear, 'nextGearId', 'gear_', savedGearIds(profile)),
     slot: chosenSlot,
     tier: chosenTier,
     rarity: chosenRarity,
@@ -620,6 +623,7 @@ export function salvageGearItem(profile, itemId) {
   const item = profile.gear.bag[idx];
   if (profile.gear.equipped[item.slot] === item.id) return fail('itemEquipped');
   if (item.locked === true) return fail('itemLocked');
+  if (getSavedGearRoutes(profile, itemId).length) return fail('savedGear');
   profile.gear.bag.splice(idx, 1);
   const yieldVal = getGearSalvageYield(1, item.rarity);
   const stonesGained = addCurrency(profile, 'forgingStones', yieldVal.forgingStones);
@@ -647,7 +651,7 @@ export function previewSalvageAllLowerGear(profile, options = {}) {
   if (excluded.size !== exclusions.length) return fail('invalid_items');
   for (const id of excluded) if (typeof id !== 'string' || !byId.has(id)) return fail('invalid_items');
   const keepIds = gear.bag.filter((item) => excluded.has(item.id)).map((item) => item.id);
-  const reserved = new Set([...Object.values(gear.equipped), ...keepIds]);
+  const reserved = new Set([...Object.values(gear.equipped), ...keepIds, ...savedGearIds(profile)]);
   const byRarity = Object.fromEntries(RARITIES.map((rarity) => [rarity, 0]));
   const salvagedIds = [], itemDetails = [];
   let protectedCount = 0;
@@ -2295,27 +2299,33 @@ function extractCombatStats(runState) {
   };
 }
 
-function computeNextMilestone(profile, stageNum = 1) {
+export function computeNextMilestone(profile, stageNum = 1) {
   if (!isPlainObject(profile)) return { starChest: null, stageKey: null };
   const totalChapters = TOTAL_STAGES / STAGES_PER_CHAPTER;
-  const startCh = clamp(Math.floor((stageNum - 1) / STAGES_PER_CHAPTER), 0, totalChapters - 1);
+  const stage = Number.isInteger(stageNum) ? stageNum : 1;
+  const startCh = clamp(Math.floor((stage - 1) / STAGES_PER_CHAPTER), 0, totalChapters - 1);
   const claimedChests = isPlainObject(profile.campaign?.claimedChapterChests)
     ? profile.campaign.claimedChapterChests
     : {};
 
+  // Show an unclaimed reward before a locked objective. Within each
+  // group, prefer the selected chapter, then continue in campaign order.
   let starChest = null;
+  let nextLocked = null;
   for (let offset = 0; offset < totalChapters && !starChest; offset += 1) {
     const chIdx = (startCh + offset) % totalChapters;
     const stars = getChapterStars(profile, chIdx);
     for (const targetStars of CHAPTER_CHEST_MILESTONES) {
       if (!claimedChests[`${chIdx}_${targetStars}`]) {
-        starChest = {
+        const chest = {
           chapter: chIdx + 1,
           chapterIdx: chIdx,
           stars,
           targetStars,
           claimable: stars >= targetStars,
         };
+        if (chest.claimable) starChest = chest;
+        else nextLocked ??= chest;
         break;
       }
     }
@@ -2337,7 +2347,7 @@ function computeNextMilestone(profile, stageNum = 1) {
     }
   }
 
-  return { starChest, stageKey };
+  return { starChest: starChest ?? nextLocked, stageKey };
 }
 
 const TRIAL_AFFIXES = ['opening_draft', 'crit_max_hp', 'all_pierce', 'thermo_pct_burn', 'skill_cdr', 'hit_max_hp'];
@@ -3523,6 +3533,14 @@ function bestUpgrade(bag, slot, current, routeId) {
   if (!replacement) return null;
   return { slot, from: current?.id ?? null, to: replacement.id, fromScore, toScore };
 }
+
+const loadouts = createLoadoutActions(computeMetaStats, getGearItemScore);
+export { getSavedGearRoutes };
+export const previewDoctrineLoadout = loadouts.preview;
+export const saveDoctrineLoadout = loadouts.save;
+export const deleteDoctrineLoadout = loadouts.remove;
+export const applyDoctrineLoadout = loadouts.apply;
+export const restoreDoctrineLoadout = loadouts.restore;
 
 // Sort requests into the game's six-slot display order. A malformed or
 // empty selection must never fall back to acting on the entire inventory.

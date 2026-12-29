@@ -4,6 +4,7 @@ import { createProfile, startRun } from '../src/engine.js';
 import { GEAR_SLOTS, RARITIES, TOTAL_STAGES } from '../src/shared.js';
 import {
   MAX_CURRENCY_AMOUNT, addCommanderExp, commanderExpNeeded, claimChapterStarChest, claimStageKeyMilestone,
+  computeNextMilestone,
   getActionableBadges, getPatrolPendingRewards, claimIdlePatrol, performQuickSweep, openSupplyCrate,
   claimMission, createGearItem, createGemItem, getGearItemScore, autoEquipBestGear, salvageAllLowerGear,
   previewTraining, applyTraining, getTrialRewardPreview, settleRun, equipGem, unequipGem, resolveGemWash,
@@ -487,4 +488,36 @@ test('stale or invalid salvage requests leave the entire inventory and wallet in
   assert.equal(p.currencies.coins, MAX_CURRENCY_AMOUNT);
   assert.equal(p.currency, MAX_CURRENCY_AMOUNT);
   assert.ok(validateProfile(p).ok);
+});
+
+test('debrief prefers payable milestones, then wraps back to the selected chapter without claiming anything', () => {
+  const p = profile();
+  for (let n = 1; n <= 10; n++) {
+    p.campaign.stars['stage_' + n] = 1;
+    p.campaign.stars['stage_' + (n + 20)] = 2;
+    p.campaign.stars['stage_' + (n + 30)] = 1;
+  }
+  const before = structuredClone(p);
+  const q = computeNextMilestone(p, 15);
+  assert.deepEqual(q.starChest, { chapter: 3, chapterIdx: 2, stars: 20, targetStars: 10, claimable: true });
+  assert.deepEqual(q.stageKey, { stageNum: TOTAL_STAGES, targetStage: 5, claimable: true });
+  assert.equal(computeNextMilestone(p, TOTAL_STAGES).starChest.chapter, 1);
+  assert.deepEqual(p, before);
+  for (const [chapter, target] of [[3, 10], [3, 20], [4, 10], [1, 10]]) {
+    const { starChest } = computeNextMilestone(p, 15);
+    assert.equal(starChest.chapter, chapter);
+    assert.equal(starChest.targetStars, target);
+    assert.equal(starChest.claimable, true);
+    assert.ok(claimChapterStarChest(p, chapter - 1, target).ok);
+    assert.equal(claimChapterStarChest(p, chapter - 1, target).reason, 'alreadyClaimed');
+  }
+  assert.deepEqual(computeNextMilestone(p, 15).starChest, {
+    chapter: 2, chapterIdx: 1, stars: 0, targetStars: 10, claimable: false,
+  });
+  for (let k = 5; k <= TOTAL_STAGES; k += 5) assert.ok(claimStageKeyMilestone(p, k).ok);
+  assert.equal(computeNextMilestone(p, 15).stageKey, null);
+  for (let i = 0; i < TOTAL_STAGES / 10; i++) {
+    for (const stars of [10, 20, 30]) p.campaign.claimedChapterChests[i + '_' + stars] = true;
+  }
+  assert.deepEqual(computeNextMilestone(p, TOTAL_STAGES), { starChest: null, stageKey: null });
 });

@@ -689,7 +689,7 @@ export function validateProfile(raw) {
   if (!isPlain(profile.campaign)) return fail('invalid_profile');
   if (!isInt(profile.campaign.highestCleared, 0, TOTAL_STAGES)) return fail('invalid_bounds');
   if (!isInt(profile.campaign.selectedStage, 1, TOTAL_STAGES)) return fail('invalid_bounds');
-  const doctrines = readDoctrines(profile.doctrines, profile.campaign.highestCleared);
+  const doctrines = readDoctrines(profile.doctrines, profile.campaign.highestCleared, gearById);
   const blueprints = readBlueprints(profile.blueprints, profile.campaign.highestCleared);
   if (!doctrines || !blueprints) return fail('invalid_profile');
   const frontierMedals = profile.campaign.frontierMedals === undefined ? [] : profile.campaign.frontierMedals;

@@ -3,7 +3,7 @@
  * to spend. Chapter rewards and ranks derive from those records, including
  * after the volatile per-run settlement ledger has been trimmed.
  */
-import { ARENA, DAMAGE_TYPES, RARITIES, STAGES_PER_CHAPTER, TOTAL_STAGES, clamp, emit } from '../shared.js';
+import { ARENA, DAMAGE_TYPES, GEAR_SLOTS, RARITIES, STAGES_PER_CHAPTER, TOTAL_STAGES, clamp, emit } from '../shared.js';
 import { SKILLS } from '../data/skills.js';
 import { DOCTRINES, DOCTRINE_IDS, DOCTRINE_GATES, DOCTRINE_GOALS, EARLY_BREACH_GOALS, FRONTIER_START } from '../data/doctrines.js';
 import { GEM_PAGE_COUNT, RARITY_INDEX, getGemAffixValue, getStageFirstClearGemRarity } from '../data/meta-catalog.js';
@@ -40,7 +40,7 @@ function isOpen(gate, stages, highest) {
 
 // Build a finite, canonical copy at the save boundary. Reject a partial or
 // malformed *new* dossier rather than silently wiping reward history.
-export function readDoctrines(raw, highest = 0) {
+export function readDoctrines(raw, highest = 0, gearById = null) {
   if (raw === undefined) return createDoctrines();
   if (!isRecord(raw) || (raw.active !== null && !validId(raw.active))
     || !isRecord(raw.routes) || typeof raw.debriefed !== 'boolean') return null;
@@ -48,6 +48,7 @@ export function readDoctrines(raw, highest = 0) {
   const out = createDoctrines();
   out.active = raw.active;
   out.debriefed = raw.debriefed;
+  const knownSlots = new Map();
   for (const id of DOCTRINE_IDS) {
     const record = raw.routes[id];
     if (!isRecord(record) || !validPicks(record.picks) || !validPage(record.page)) return null;
@@ -62,6 +63,27 @@ export function readDoctrines(raw, highest = 0) {
       if (record.picks[i] && !isOpen(DOCTRINE_GATES[i], stages, highest)) return null;
     }
     out.routes[id] = { picks: record.picks.slice(), page: record.page, stages: stages.slice() };
+    const parts = record.gear;
+    if (parts == null) continue;
+    if ((!out.debriefed && highest < 1) || !isRecord(parts)
+        || Object.keys(parts).length !== GEAR_SLOTS.length) return null;
+    const gear = {};
+    let present = 0;
+    for (const slot of GEAR_SLOTS) {
+      if (!Object.hasOwn(parts, slot)) return null;
+      const part = parts[slot];
+      gear[slot] = part;
+      if (part === null) continue;
+      if (typeof part !== 'string' || !/^[A-Za-z0-9._:-]{1,64}$/.test(part)) return null;
+      // The same helmet can serve several builds. A missing piece in an
+      // older backup remains a visible empty reference, never a free item.
+      if ((knownSlots.has(part) && knownSlots.get(part) !== slot)
+          || (gearById?.has(part) && gearById.get(part).slot !== slot)) return null;
+      knownSlots.set(part, slot);
+      present++;
+    }
+    if (!present) return null;
+    out.routes[id].gear = gear;
   }
   return out;
 }
@@ -129,6 +151,7 @@ export function getDoctrineView(profile, stageNumber) {
       ...def,
       ...getDoctrineGoal(id, stage),
       stages: stages.slice(), picks: picks.slice(), page,
+      gear: dossier.routes[id].gear ? { ...dossier.routes[id].gear } : null,
       medals: stages.length,
       earned: stages.includes(stage),
       chapterMedals: stages.filter((s) => chapterOf(s) === chapterOf(stage)).length,

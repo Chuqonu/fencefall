@@ -3,10 +3,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createProfile, startRun } from '../src/engine.js';
-import { TOTAL_STAGES } from '../src/shared.js';
+import { GEAR_SLOTS, STAGES_PER_CHAPTER, TOTAL_STAGES } from '../src/shared.js';
 import {
   createGearItem, createGemItem, settleRun, GEAR_BAG_LIMIT, GEM_BAG_LIMIT,
+  equipGearItem, saveDoctrineLoadout, previewDoctrineLoadout,
 } from '../src/systems/progression.js';
+import { getFrontierTrial } from '../src/data/frontier.js';
 import { PLAN_CARDS } from '../src/systems/blueprints.js';
 import { validateProfile, exportSave, importSave, STORAGE_LIMITS } from '../src/storage.js';
 import { buildSyncUrl, compactTransferProfile, encodeSyncToken, decodeSyncToken } from '../src/account.js';
@@ -25,14 +27,22 @@ function history() {
     p.campaign.stars['stage_' + i] = 3;
     p.campaign.firstCleared['stage_' + i] = true;
     if (i > 200) p.campaign.frontierMedals.push(i);
-    if (i > 200 && i % 10 === 0) p.campaign.frontierTrials.push(i);
+    if (getFrontierTrial(i)) p.campaign.frontierTrials.push(i);
     for (const route of Object.values(p.doctrines.routes)) route.stages.push(i);
     if (i % 5 === 0) p.campaign.claimedStageKeys[String(i)] = true;
   }
-  for (let c = 0; c < 26; ++c) {
+  for (let c = 0; c < TOTAL_STAGES / STAGES_PER_CHAPTER; ++c) {
     for (const n of [10, 20, 30]) p.campaign.claimedChapterChests[c + '_' + n] = true;
   }
-  for (const card of PLAN_CARDS) p.blueprints.mastered[card.id] = 260;
+  for (const card of PLAN_CARDS) p.blueprints.mastered[card.id] = TOTAL_STAGES;
+  for (const id of Object.keys(p.doctrines.routes)) {
+    for (const slot of GEAR_SLOTS) {
+      const item = createGearItem(p, { slot, rarity: 'supreme' });
+      assert.ok(equipGearItem(p, item.id).ok);
+    }
+    const expected = previewDoctrineLoadout(p, { id });
+    assert.ok(saveDoctrineLoadout(p, { id, expected }).ok);
+  }
   for (let i = 0; i < STORAGE_LIMITS.MAX_SETTLED; ++i) {
     const runId = 'run-1700000000000-00000000-0000-4000-b000-' + String(i).padStart(12, '0');
     p.settledRuns.push(runId);
