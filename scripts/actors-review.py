@@ -29,9 +29,9 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
   window.newState = () => createRun({stage, seed, runId:'actors-'+seed});
   const units = ['walker','hyena','heavy','twohead','crow','wasp','basketball','tennis','antenna','shield','armored','bandage','flame','lizard','frostbeast','berserker','splitter','burrower','mini_rusher'];
   const bosses = ['boss_corpse_ball','boss_glutton','boss_abyssal','boss_troll','boss_harvester','boss_elem_breaker','boss_flame_overlord','boss_storm_vanguard','boss_warden','boss_chaos_maker','boss_wasp_queen'];
-  const frontier = ['convoy','tide','relay','siege','molten','eclipse','tether','beacon','rail','citadel'];
-  const chapterBoss = [8,2,5,4,6,9,7,10,0,9].map(i => bosses[i]);
-  const sector = stage>=201 && stage<=300 ? Math.floor((stage-201)/10) : 5;
+  const frontier = ['convoy','tide','relay','siege','molten','eclipse','tether','beacon','rail','citadel','rescue','refraction'];
+  const chapterBoss = [8,2,5,4,6,9,7,10,0,9,1,10].map(i => bosses[i]);
+  const sector = stage>=201 && stage<=320 ? Math.floor((stage-201)/10) : 5;
   window.setScene = (name='close') => {
     const s = window.s = newState();
     s.runId+='-'+name; s.time = 12; s.tick = 720; s.wave.current=17;
@@ -117,6 +117,29 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
              frontierPriority:active,frontierWindow:3.8,frontierDue:active?s.time+(i===1?.8:2.1):0,
              frontierStacks:active?(i===1?1:3):0}:{});
        }
+    } else if(name.startsWith('escort')) {
+       const id='rescue',f=s.systems.frontier={id,rule:id};
+       const lost=name.includes('lost'),safe=name.includes('safe'),danger=name.includes('collision');
+       const near=name.includes('near'),far=name.includes('far');
+       const blocked=name.includes('hook'),repair=name.includes('repair'),hit=name.includes('hit');
+       const status=lost?'lost':safe?'safe':blocked?'blocked':'moving';
+       const y=safe?96:far?147:near?447:297;
+       const from=name.includes('left')?78:180,to=name.includes('left')?278:180;
+       const u=(462-y)/366,x=from+(to-from)*u*u*(3-2*u);
+       f.truck={id:'truck-1',ally:true,status,from,to,x,y,prevX:x,prevY:y,radius:16,
+         hp:lost?0:hit?1:3,maxHp:3,strideDistance:462-y,prevStrideDistance:462-y,
+         flashTimer:hit?.28:0,repairTimer:repair?.4:0,guardUntil:repair?s.time+1.4:0,expireAt:s.time+.96};
+       if(blocked || danger) {
+         const e=add(blocked?'shield':'hyena',blocked?249:x-9,blocked?90:y-94,3,
+           {isElite:blocked,frontier:id,frontierRule:id,frontierPriority:true,
+            frontierWindow:4.4,frontierDue:blocked?s.time+.88:0,frontierStacks:blocked?3:0});
+         if(blocked) f.hook={id:e.id,at:s.time-3.52,until:s.time+.88,need:6,hits:3};
+         else f.hazard={id:e.id};
+       }
+       if(name.includes('mix')) for(let i=0;i<29;i++) {
+         const xx=39+i%7*47,yy=80+Math.floor(i/7)*85;
+         if(Math.abs(xx-x)>44 || Math.abs(yy-y)>120) add(units[i%units.length],xx,yy,i);
+       }
     } else if(name.startsWith('finale')) {
        const id=frontier[sector];
        const kind=chapterBoss[sector];
@@ -136,7 +159,18 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
        s.systems.frontier={id,rule,heat:ramp*100,
           tideAt:rule==='tide' ? s.time+(1-ramp)*2.6 : 0,
           salvo:rule==='siege' ? {id:e.id,at:s.time-ramp*3.6,until:s.time+(1-ramp)*3.6} : null};
-       if(sector>=6) {
+       if (id==='rescue') {
+         const f=s.systems.frontier;
+         if (name.includes('exposed')) e.frontierExposedUntil=s.time+2.3;
+         if (last) {
+           const left=name.includes('left'),x=left?81:283,y=z<200?263:z-131;
+           f.truck={id:'truck-4',ally:true,status:'blocked',x,y,from:180,to:x,prevX:x,prevY:y,
+             strideDistance:462-y,prevStrideDistance:462-y,hp:2,maxHp:3,radius:16};
+           f.hook={id:e.id,at:s.time-4.5,until:s.time+.7,need:6,hits:2,crab:true};
+           e.frontierPriority=true;e.frontierDue=s.time+.7;e.frontierWindow=5.2;e.frontierStacks=4;
+         }
+       }
+       if(sector>=6 && sector<=9) {
          const f=s.systems.frontier;
          e.frontierWindow=4.6;
          e.frontierDue=last?s.time+(1-ramp)*4.6:0;

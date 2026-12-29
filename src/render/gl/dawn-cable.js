@@ -1,7 +1,7 @@
 // A bridge tether is a real, depth-tested 3D cable. Both endpoints are
 // already in world space, with the same altitude and stance as the actor.
 // The chain is static relative to those endpoints, including during pause.
-export function buildCable(b,from,to,urgent) {
+export function buildCable(b,from,to,urgent,bow=0) {
   const dx=to[0]-from[0], dy=to[1]-from[1], dz=to[2]-from[2];
   const width=Math.hypot(dx,dy,dz*.32);
   if (!Number.isFinite(width) || width<7) return;
@@ -11,7 +11,7 @@ export function buildCable(b,from,to,urgent) {
   let px=from[0], py=from[1], pz=from[2];
   for(let i=1;i<=count;i++) {
     const t=i/count;
-    const x=from[0]+dx*t, y=from[1]+dy*t-4*sag*t*(1-t), z=from[2]+dz*t;
+    const x=from[0]+dx*t+4*bow*t*(1-t), y=from[1]+dy*t-4*sag*t*(1-t), z=from[2]+dz*t;
     const brass=i%2;
     b.segment(px,py,pz,brass?2.18:1.76,x,y,z,1.98,
       brass?color:0x9c613e,1,1.1875,.72,brass?.75:.24,1);

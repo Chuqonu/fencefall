@@ -94,12 +94,15 @@ export function paintDawnCable(ctx,state,ground,air) {
   const from=pin(ground,l.aId)||pin(air,l.aId);
   const to=pin(ground,l.bId)||pin(air,l.bId);
   if (!from || !to) return;
+  paintChain(ctx,from,to,l.until-state.time<1.35);
+}
+
+export function paintChain(ctx,from,to,hot,bow=0) {
   const [x,y]=from, [tx,ty]=to;
   const length=Math.hypot(tx-x,ty-y);
   if (length<7) return;
-  const hot=l.until-state.time<1.35;
   const sag=Math.min(22,length*.14);
-  const ax=(x+tx)*.5, ay=(y+ty)*.5+sag;
+  const ax=(x+tx)*.5+2*bow, ay=(y+ty)*.5+sag;
   const color=hot?'#ff5c45':'#eba263';
   ctx.save();
   ctx.lineCap='round';
@@ -113,8 +116,8 @@ export function paintDawnCable(ctx,state,ground,air) {
   ctx.setLineDash?.([]);
   for(const t of [.24,.5,.76]) {
     ctx.save();
-    ctx.translate(x+(tx-x)*t,y+(ty-y)*t+2*sag*t*(1-t));
-    ctx.rotate(Math.atan2(ty-y+2*sag*(1-2*t),tx-x));
+    ctx.translate(x+(tx-x)*t+4*bow*t*(1-t),y+(ty-y)*t+2*sag*t*(1-t));
+    ctx.rotate(Math.atan2(ty-y+2*sag*(1-2*t),tx-x+4*bow*(1-2*t)));
     ctx.fillStyle='#281e25';ctx.fillRect(-2.6,-3.1,5.2,6.2);
     ctx.fillStyle=t===.5?'#fff5c5':color;ctx.fillRect(-1.55,-2.3,3.1,4.6);
     ctx.restore();

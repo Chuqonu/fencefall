@@ -110,6 +110,7 @@ export function placeNumber(placed, x, y, width, height, combo = false) {
 const THREATS = Object.freeze({
   convoy: ['#ffd169', 12], tide: ['#63ffe0', 1], relay: ['#ef9aff', 4],
   siege: ['#ff955c', 12], molten: ['#ffbe4b', 12],
+  rescue:['#ffbf61',4], refraction:['#89fcff',4],
   tether:['#ffa865',1], beacon:['#6afdea',6], rail:['#ff9354',3], citadel:['#ffe77e',4],
 });
 
@@ -123,7 +124,7 @@ export function drawLeaderGauge(ctx, enemy, x, y, width, time, reduced) {
     && enemy.frontierDue - time < 1.35;
   const dawn=enemy.pose?.dawn;
   const color = urgent ? '#ff6659' : dawn?.pursuing ? '#fff4ad' : style?.[0] || '#ffb967';
-  const max = drill ? 3 : dawn ? dawn.cost : id === 'convoy' && !enemy.isBoss ? 8 : style?.[1] || 1;
+  const max = drill ? 3 : enemy.pose?.rescue ? enemy.pose.rescue.need : dawn ? dawn.cost : id === 'convoy' && !enemy.isBoss ? 8 : style?.[1] || 1;
   const count = clamp(drill ? 3-(enemy.counterHits || 0) : Math.ceil(enemy.frontierStacks || 0),0,max);
   const w = Math.max(32,Math.round(width));
   const left = Math.round(x - w/2);

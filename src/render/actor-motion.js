@@ -3,6 +3,7 @@
 // state, reads a wall clock or consumes combat randomness.
 import { ARENA, STEP, clamp } from '../shared.js';
 import { ENEMIES } from '../data/enemies.js';
+import { rescuePose, sampleMission } from './recovery.js';
 import { dawnPose } from './dawn-signals.js';
 import { sampleImpactLayers } from './impact-layer.js';
 
@@ -96,6 +97,7 @@ function attackWeight(enemy, behind) {
 const CHIEFS = Object.freeze({
   convoy: 'boss_warden', tide: 'boss_abyssal', relay: 'boss_elem_breaker',
   siege: 'boss_harvester', molten: 'boss_flame_overlord', eclipse: 'boss_chaos_maker',
+  rescue:'boss_glutton', refraction:'boss_wasp_queen',
   tether:'boss_storm_vanguard', beacon:'boss_wasp_queen', rail:'boss_corpse_ball', citadel:'boss_chaos_maker',
 });
 
@@ -107,6 +109,7 @@ const PRISM_COLORS = Object.freeze({
 const CLEARANCE = Object.freeze({
   convoy:[75,86], tide:[68,78], relay:[68,74],
   siege:[71,79], molten:[80,86], eclipse:[88,98],
+  rescue:[67,79], refraction:[70,84],
   tether:[80,88], beacon:[60,68], rail:[66,78], citadel:[88,100],
 });
 
@@ -201,6 +204,7 @@ export function sampleEnemy(enemy, alpha, reduced = false, approaching = false, 
       travelX, travelY,
       reduced,
       dawn,
+      rescue: enemy.frontierPriority ? rescuePose(state,enemy,finite(state?.time,0)-behind*STEP,approaching) : null,
       finale: finaleAppearance(state,enemy,behind,approaching,dawn),
     },
   };
@@ -266,6 +270,7 @@ export function createActorSampler() {
     const layers=sampleImpactLayers(state,actors,preview,reduced);
     return { ...state, enemies: actors, preview, effects:layers.effects, hazards:layers.hazards,
       effectFocus:layers.focus, effectUnderlay:layers.underlay,
+      missionView:sampleMission(state,actors,fraction,reduced),
       projectiles:projectileFrame(state.projectiles,projectiles,tick,fraction) };
   };
 }

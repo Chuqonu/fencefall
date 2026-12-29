@@ -21,6 +21,7 @@ import { ARENA, HERO_POS, clamp, slotGeometry } from '../../shared.js';
 import { ENEMIES } from '../../data/enemies.js';
 import { footWorldY, sampleEnemy } from '../actor-motion.js';
 import { MAX_REFLECTIONS, createRoadReflections } from './road-reflections.js';
+import { repairTruck } from '../truck-rig.js';
 import { bridgeLink } from '../dawn-signals.js';
 import { stagePoint } from '../viewport.js';
 import { createRigBatch } from './rig-batch.js';
@@ -1003,13 +1004,16 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
       shadow(SCRATCH_GND[0]+x*footScale,SCRATCH_GND[2]+z*footScale,
         4.1*w*footScale,7.2*w*footScale,footShade*(1-lift*.25));
     }
-    if (!rig && (enemies.length || state.preview)) {
+    const mission=state.missionView;
+    const truck=mission?.truck;
+    if (!rig && (enemies.length || state.preview || truck)) {
       rig = createRigBatch(gl);
       if (!rig) throw new Error('Failed to initialise WebGL joint meshes');
     }
     rig?.begin(foot);
     reflections.begin(cam,opts.road);
     const link=bridgeLink(state);
+    let hookPin=null;
     let linkFrom=null,linkTo=null;
     const crowded = enemies.length > 36;
     const pixelDensity = gl.drawingBufferHeight / p.height * cam.proj[5] / p.fy;
@@ -1036,6 +1040,9 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
         const point=[SCRATCH_POS[0],SCRATCH_POS[1]+sz.height*.49*visualScale,SCRATCH_POS[2]];
         if (link.aId===e.id) linkFrom=point;
         else linkTo=point;
+      }
+      if (truck && mission.target===source && !e.burrowed) {
+        hookPin=[SCRATCH_POS[0],SCRATCH_POS[1]+sz.height*.54*visualScale,SCRATCH_POS[2]];
       }
       const cueRecoil = typeof hitRecoilFn === 'function' ? hitRecoilFn(e) : 0;
       const recoil = reduced ? 0 : clamp(Math.max(e.hitRecoil || 0, cueRecoil),0,1);
@@ -1065,8 +1072,9 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
         const slope = slopeAt / (p.perspRatio + (p.roadRatioM1-p.perspRatioM1) * footWy/p.worldFenceY) ** 2;
         footScale = visualScale;
         footShade = .82 * (1-m.fog*.66) * e.pose.visible;
-        rig.add(e,SCRATCH_POS,visualScale,detail,m.fog,flash*(isBoss ? .48 : 1),cryo,burn,poison,recoil,slope,
+        const attachment=rig.add(e,SCRATCH_POS,visualScale,detail,m.fog,flash*(isBoss ? .48 : 1),cryo,burn,poison,recoil,slope,
           reflections.select(e,m.fog,visualScale,crowded,flash));
+        if (attachment && mission?.target===source) hookPin=attachment;
       } else {
         // Older saves can contain retired species lacking a modern rig.
         const sprite = actorAtlasCache.getEnemySprite(e,{time:reduced?0:time,isBoss,isElite});
@@ -1081,6 +1089,16 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
       totalLiving++;
     }
 
+    if (truck) {
+      const pos=worldTo3DInto(SCRATCH_POS,truck.x,truck.y,0,cameraCfg);
+      const m=computePerspectiveMetrics(pos,truck.y,cam,p);
+      const scale=m.actorScale*m.pxToWorld;
+      const slope=slopeAt/(p.perspRatio+(p.roadRatioM1-p.perspRatioM1)*truck.y/p.worldFenceY)**2;
+      const heading=-Math.atan(truck.turn/slope);
+      shadow(pos[0],pos[2],18.2*scale,26.9*scale,.84*truck.visible);
+      rig.prop(pos,scale,heading,m.fog*.6,truck,repairTruck);
+      if (hookPin) rig.tether(hookPin,[pos[0],pos[1]+14*scale,pos[2]],mission.urgent,mission.bow);
+    }
     if (linkFrom && linkTo) rig.tether(linkFrom,linkTo,link.until-state.time<1.35);
     lastActorCount = totalLiving;
     let draws = 0;

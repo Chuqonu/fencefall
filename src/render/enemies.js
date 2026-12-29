@@ -30,6 +30,7 @@ import {
   paintBattery, paintFurnace, paintSunCorona, paintSunCore, paintSunMask, paintSunWrist,
 } from './frontier-paint.js';
 import { paintMist, paintDawnBadge } from './dawn-field.js';
+import { paintRiverCrab } from './crab-paint.js';
 import { paintMorningStar, paintAnchorWarden } from './dawn-paint.js';
 import { drawGlowSprite, drawWetStreak } from './textures.js';
 
@@ -2899,6 +2900,11 @@ function drawBossCorpseBall(ctx, t, attacking, enemy, L) {
 
 // Boss 2: The Glutton (Grotesque Surgical Bio-Horror Titan — torn necrotic rib-maw, chained shoulders & meat-hook!)
 function drawBossGlutton(ctx, t, attacking, enemy, L) {
+  if (L.pose?.finale?.id==='rescue') {
+    drawBossDominanceBase(ctx,t,'#ff6e35',false,31,L);
+    paintRiverCrab(ctx,enemy,L);
+    return;
+  }
   const enraged = enemy?.enraged === true;
   const stride = t * 2.9;
   const stomp = Math.abs(Math.sin(stride)) * -2.6;

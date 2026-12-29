@@ -41,6 +41,19 @@ OBSERVE = r"""archive => {
         kind:boss?.kind??entry?.kind,hp:boss?.hp,frontier:r.systems.frontier?.rule,
         charge:boss?.frontierStacks,stats:getRenderStats(),
       });
+      if(archive && r.systems.frontier?.rule==='rescue') {
+        const f=r.systems.frontier,t=f.truck;
+        if (t) {
+          const tag=t.status==='lost'?'lost':t.status==='safe'?'safe':f.hook?
+            (f.hook.crab?'crab':'hook'):f.hazard?'collision':t.flashTimer>0?'hit':
+            t.repairTimer>0?'repair':t.y<180?'far':t.y>415?'near':'moving';
+          const key='escort-'+tag;
+          if(!log.stills[key]) log.stills[key]=JSON.parse(JSON.stringify(r));
+          if(f.hook && r.manualAim?.active && !log.stills[key+'-aim']) {
+            log.stills[key+'-aim']=JSON.parse(JSON.stringify(r));
+          }
+        }
+      }
       if(archive && boss) {
         const f=r.systems.frontier;
         const bit=f?.pulse?.bit;
@@ -60,10 +73,28 @@ OBSERVE = r"""archive => {
   requestAnimationFrame(frame);
 }"""
 
-STATUS = r"""() => {
+STATUS = r"""watch => {
   const api=window.__FENCEFALL_API__,r=api.getState(),f=r.systems.frontier;
   const b=r.enemies.find(e=>e.isBoss && !e.dead),preview=r.systems.waves?.approach;
-  return {t:r.time,tick:r.tick,wave:r.wave.current,seed:r.seed,screen:api.getUI().screen,phase:r.phase,
+  let objective=null;
+  if(watch && f?.rule==='rescue') {
+    const id=f.hook?.id || f.hazard?.id;
+    const e=id && r.enemies.find(a=>a.id===id && a.hp>0 && !a.dead);
+    const cv=document.querySelector('[data-testid=field-canvas]');
+    let aim=null;
+    if(e && cv && e.y>=0) {
+      const box=cv.getBoundingClientRect(),scale=Math.min(box.width/360,box.height/640);
+      const t=cv.__ffCameraTransform||{},z=t.zoomScale??1,px=t.pivotX??180,py=t.pivotY??320;
+      const u=e.y/512/(2.75-1.75*e.y/512);
+      const sx=180+(e.x-180)*(68+128*u)/180,sy=102+428*u;
+      const x=box.x+box.width/2+((sx+(t.shakeX||0)-px)*z+px-180)*scale;
+      const y=box.y+box.height/2+((sy+(t.shakeY||0)-py)*z+py-320)*scale;
+      if(document.elementFromPoint(x,y)?.tagName==='CANVAS') aim={x,y,world:[e.x,e.y],id};
+    }
+    objective={truck:f.truck,hook:f.hook,hazard:f.hazard,aim,braces:f.braces,
+      lost:f.lost,delivered:f.delivered,repairs:f.repaired,detached:f.activeCuts};
+  }
+  return {objective,t:r.time,tick:r.tick,wave:r.wave.current,seed:r.seed,screen:api.getUI().screen,phase:r.phase,
     speed:r.speed,paused:r.paused,route:r.metaStats.doctrine?.id,fence:r.fence.hp,
     unitCount:r.enemies.length,kills:r.kills,charge:r.overdrive?.charge,uses:r.overdrive?.uses,
     active:r.overdrive?.activeTimer,
@@ -95,6 +126,8 @@ def play(browser,args):
     start=monotonic()
     events=[]
     captures=set()
+    objective_ids=set()
+    cdp=page.context.new_cdp_session(page) if args.watch_mission and mobile else None
     page.set_default_timeout(20000)
 
     def log(name,**values):
@@ -149,7 +182,7 @@ def play(browser,args):
             params=dict(seed=args.seed,stage=args.stage,trial=args.trial)
             assert page.evaluate("arg=>window.__FENCEFALL_API__.act('start',arg).ok",params)
         page.wait_for_function(API+".getUI().screen==='battle'")
-        first=page.evaluate(STATUS)
+        first=page.evaluate(STATUS,args.watch_mission)
         assert page.evaluate(API+".getState().stageNumber") == args.stage
         if args.route:
             assert first['route']==args.route, first
@@ -158,7 +191,7 @@ def play(browser,args):
         wave=-1
         while monotonic()-start<410:
             page.wait_for_timeout(150)
-            s=page.evaluate(STATUS)
+            s=page.evaluate(STATUS,args.watch_mission)
             if s['screen']=='results':
                 page.wait_for_timeout(550)
                 snap("90-result",s)
@@ -187,6 +220,32 @@ def play(browser,args):
                 log('wave',wave=wave,t=s['t'],alive=s['unitCount'],wall=s['fence'])
             b=s.get('boss')
             preview=s.get('preview')
+            obj=s.get('objective')
+            if obj and obj.get('truck'):
+                vehicle=obj['truck']
+                key='crab' if (obj.get('hook') or {}).get('crab') else 'hook' if obj.get('hook') else 'collision' if obj.get('hazard') else vehicle['status']
+                point=obj.get('aim')
+                if point and point['id'] not in objective_ids and not preview:
+                    objective_ids.add(point['id'])
+                    x,y=point['x'],point['y']
+                    if mobile:
+                        cdp.send("Input.dispatchTouchEvent",dict(type="touchStart",touchPoints=[dict(x=x,y=y)]))
+                    else:
+                        page.mouse.move(x,y)
+                        page.mouse.down()
+                    try:
+                        aim=page.evaluate(API+'.getState().manualAim')
+                        log('aim',key=key,target=point,actual=aim,t=s['t'])
+                        snap('52-'+key,s)
+                        page.wait_for_timeout(260)
+                    finally:
+                        if mobile:cdp.send("Input.dispatchTouchEvent",dict(type="touchEnd",touchPoints=[]))
+                        else:page.mouse.up()
+                    continue
+                if key in ('safe','lost','hook','crab','collision'):
+                    snap('50-'+key,s)
+                if vehicle.get('repairTimer',0)>0:
+                    snap('54-repair',s)
             if args.capture_notices:
                 if not preview and not b and s.get('active',0)>3.8:
                     snap('30-overdrive',s)
@@ -214,7 +273,11 @@ def play(browser,args):
                 snap("10-opening",s)
             elif wave>=9 and s["unitCount"]>=7:
                 snap("40-mid",s)
-            if not preview and s['charge']>=100 and (not b or b.get('alarm') or s['fence']<5000):
+            use_boost=not b or b.get('alarm') or s['fence']<5000
+            if obj:
+                truck=obj.get('truck')
+                use_boost=obj.get('hook') or obj.get('hazard') or (truck and 0<truck['hp']<truck['maxHp'])
+            if not preview and s['charge']>=100 and use_boost:
                 if mobile and tid("btn-overdrive").is_enabled():
                     click("btn-overdrive",True)
                 elif not mobile:
@@ -264,7 +327,7 @@ if __name__=='__main__':
     parser.add_argument('--route',choices=['guard','arc','breach'])
     parser.add_argument('--dist',type=Path,default=ROOT/'dist')
     parser.add_argument('--out',type=Path,default=ROOT/'artifacts'/'actor-battle')
-    for opt in ['desktop','trial','static','chain','archive-boss','direct','capture-notices']:
+    for opt in ['desktop','trial','static','chain','archive-boss','direct','capture-notices','watch-mission']:
         parser.add_argument('--'+opt,action='store_true')
     args=parser.parse_args()
     with sync_playwright() as p:

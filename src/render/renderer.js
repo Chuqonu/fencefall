@@ -34,6 +34,7 @@ import {
   drawArrivalPlate, drawBattleNotice, labelWidth, reserveHorizon, drawLeaderGauge, drawStreakTile, reserveStreakTile, firstDragStage, placeNumber, reserveThreat,
 } from './combat-labels.js';
 import * as worldRender from './world.js';
+import { drawEscortHud, paintTowLine, paintTruck } from './escort-paint.js';
 import { paintDawnGround, paintDawnCable } from './dawn-field.js';
 import {
   drawDefender,
@@ -4134,9 +4135,16 @@ export function createRenderer(canvas) {
       }
       if (rich && state.systems?.frontier?.link) paintDawnCable(ctx,state,groundEntries,airEntries);
 
+      let truck=rich && state.missionView?.truck;
+      if (truck && state.missionView.target) paintTowLine(ctx,state.missionView,groundEntries);
+
       // 5. Ground Enemies Layer (back-to-front, with nonlinear scale, aerial fog, hit recoil & 1-frame white flash)
       for (let i = 0; i < groundEntries.length; i++) {
         const { enemy, anchor } = groundEntries[i];
+        if (truck && enemy.y>truck.y) {
+          paintTruck(ctx,truck);
+          truck=null;
+        }
         const hitFx = resolveEnemyHitTransform(enemy, enemyFlash(enemy, hits, now, flashSpan));
         const enemyOpts = {
           time: visualTime,
@@ -4173,6 +4181,8 @@ export function createRenderer(canvas) {
           if (enemy.chargeGap > 0 || enemy.chargeTimer > 0) drawChargeMark(ctx, enemy, anchor);
         }
       }
+
+      if (truck) paintTruck(ctx,truck);
 
       // 6. Air Enemy Ground Shadows (projected flat onto wet boulevard below airborne threats)
       for (let i = 0; i < airEntries.length; i++) {
@@ -4509,6 +4519,7 @@ export function createRenderer(canvas) {
 
       // 18. Crisp Combat Particles, Floating Damage Numbers, Point-Blank/Far-Falloff & Text Popups
       if (rich) drawIncomingLanes(ctx,state,reduced);
+      if (rich) drawEscortHud(ctx,state.missionView,placed);
       reserveStreakTile(placed,state);
       isolate(ctx, () => effects.draw(ctx, { reducedMotion: reduced, lang, placed, effectFocus:state.effectFocus }));
       isolate(ctx, () => drawRangeDamagePopups(ctx, rangePopups, state.popups, reduced, lang, placed));

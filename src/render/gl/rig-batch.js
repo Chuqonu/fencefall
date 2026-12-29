@@ -297,8 +297,8 @@ export function createRigBatch(gl) {
   let disks = null;
   let current = batches[0];
   let ox=0, oy=0, oz=0, size=1, flash=0, ice=0, heat=0, haze=0, alpha=1;
-  let dropped=0, actors=0;
-  let sin=0, cos=1, contact=null, reflect=null;
+  let dropped=0, actors=0, props=0;
+  let sin=0, cos=1, contact=null, reflect=null, towPin=null;
   const sink = {
     segment(x,y,z,r,tx,ty,tz,tr,rgb,depth=1,shape=0,metal=.05,glow=0,material=metal>.42?1:0) {
       let target = current;
@@ -344,6 +344,9 @@ export function createRigBatch(gl) {
       }
       target.count++;
     },
+    tow(x,y,z) {
+      towPin=[ox+(x*cos+z*sin)*size,oy+y*size,oz+(z*cos-x*sin)*size];
+    },
     foot(x,z,w,lift) {
       contact?.(x*cos+z*sin,z*cos-x*sin,w,lift);
     },
@@ -353,6 +356,7 @@ export function createRigBatch(gl) {
     contact=foot;
     dropped=0;
     actors=0;
+    props=0;
   }
   function add(e, pos, scale, detail, fog, hit, cryo, burn, poison, recoil, roadSlope, reflector=null) {
     // Leave space for the full boss at the highest tier. Under unusual
@@ -370,20 +374,35 @@ export function createRigBatch(gl) {
     if (alpha < .01) return;
     if (e.pose.dawn?.concealed) alpha=-alpha;
     reflect=reflector;
+    towPin=null;
     buildRig(e, sink, detail, recoil);
     actors++;
+    return towPin;
   }
-  function tether(a,b,urgent) {
+  // Friendly vehicles and mission props share the depth-tested stream.
+  // They are not enemies, so do not increment enemy counts or reuse a
+  // previous creature's hit state, heading or foot contact transform.
+  function prop(pos,scale,yaw,fog,view,draw) {
+    if (!(view.visible>.001)) return;
+    current=batches[2];
+    ox=pos[0];oy=pos[1]+.35;oz=pos[2];size=scale;
+    sin=Math.sin(yaw);cos=Math.cos(yaw);
+    flash=(view.hit||0)*.28;ice=heat=0;haze=fog;alpha=view.visible;
+    reflect=null;
+    draw(sink,view);
+    props++;
+  }
+  function tether(a,b,urgent,bow=0) {
     // World-space accessories have no owner. Do not inherit the last unit's
     // yaw, hit flash, concealment, wet lamp budget or shadow contacts.
     current=batches[1];
     ox=oy=oz=sin=flash=ice=heat=haze=0;
     size=cos=alpha=1;
     reflect=null;
-    buildCable(sink,a,b,urgent);
+    buildCable(sink,a,b,urgent,bow);
   }
   function flush(cam, lighting, lights) {
-    if (actors === 0) return 0;
+    if (actors === 0 && props === 0) return 0;
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
@@ -422,9 +441,9 @@ export function createRigBatch(gl) {
     for(const item of batches) item.dispose();
   }
   return {
-    begin, add, tether, flush, dispose,
+    begin, add, prop, tether, flush, dispose,
     stats: () => ({
-      actors, dropped, parts:batches.map(item=>item.count),
+      actors, props, dropped, parts:batches.map(item=>item.count),
       streamBytes:batches.reduce((n,item)=>n+item.data.byteLength,0),
     }),
   };
