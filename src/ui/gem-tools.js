@@ -4,9 +4,10 @@
  */
 import {RARITIES} from '../shared.js';
 import {
-  GEM_BUCKET_INFO,GEM_BUCKET_ORDER,RARITY_INDEX,getGemBucketForAffix,
+  GEM_AFFIXES,GEM_BUCKET_INFO,GEM_BUCKET_ORDER,RARITY_INDEX,getGemBucketForAffix,
 } from '../data/meta-catalog.js';
 import {GEM_BAG_LIMIT,previewGemSynthesis,previewGemRecycle} from '../systems/progression.js';
+import {trackedGemIds} from '../systems/gem-goal.js';
 import {formatGemEffect,t} from '../i18n.js';
 import {btn,h,openPanel} from './controls.js';
 import {currencyIcon,gemShapeIcon,navIcon} from './icons.js';
@@ -18,6 +19,51 @@ const block=(doc,text)=>h(doc,'p',{className:'ff-fit-hint',text});
 const warning=(doc,text)=>h(doc,'p',{className:'ff-salvage-warning',text});
 const scopeName=(lang,id)=>id?GEM_BUCKET_INFO[id].name[lang]:lang==='zh'?'全部形状':'All shapes';
 const batchSize=8;
+
+function goalReservation(ctx,kind,onChange) {
+  const {doc,profile,lang}=ctx;
+  const zh=lang==='zh';
+  const undo=gemKeepIds(profile);
+  const reserved=new Set(trackedGemIds(profile));
+  let active=true;
+  let toggle;
+  if (reserved.size) {
+    const goal=profile.blueprints.gemTarget;
+    const name=GEM_AFFIXES[goal.affixId].name[lang];
+    toggle=btn(ctx,{testid:'btn-'+kind+'-goal',className:'ff-gem-protect',pressed:true});
+    const draw=()=>{
+      toggle.textContent=(active?(zh?'✓ 保护追踪 · ':'✓ Protect goal · '):(zh?'! 允许使用 · ':'! Allow use · '))+
+        name+' ×'+reserved.size;
+      toggle.setAttribute('aria-pressed',String(active));
+    };
+    draw();
+    toggle.addEventListener('click',()=>{
+      active=!active;
+      draw();
+      onChange();
+      toggle.focus?.({preventScroll:true});
+    });
+  }
+  return {
+    toggle,
+    keep:()=>active?[...new Set([...undo,...reserved])]:undo,
+    warn(parent,ids) {
+      if(active||!ids?.length)return;
+      let used=0;
+      for(const id of ids)if(reserved.has(id))++used;
+      if(!used)return;
+      const msg=kind==='synth'
+        ?(zh?'会消耗追踪中的 '+used+' 颗原件。新宝石的词条随机。'
+          :'Uses '+used+' tracked originals. New effects are random.')
+        :(zh?'会移除 '+used+' 颗追踪宝石，剩余 '+(reserved.size-used)+' 颗。'
+          :'Removes '+used+' tracked gems, leaving '+(reserved.size-used)+'.');
+      const note=warning(doc,msg);
+      note.setAttribute('data-testid',kind+'-goal-loss');
+      note.setAttribute('data-used',String(used));
+      parent.append(note);
+    },
+  };
+}
 
 function selectScope(ctx,initial,testid,change) {
   const {doc,lang}=ctx;
@@ -35,7 +81,7 @@ function protection(ctx,record) {
   const zh=lang==='zh';
   const labels={
     equipped:zh?'已镶嵌':'Socketed',locked:zh?'已锁定':'Locked',pending:zh?'洗练待定':'Pending',
-    keep:zh?'手动或撤销保留':'Reserved or undo',plans:zh?'战术优选':'Tactic picks',
+    keep:zh?'追踪、手动或撤销保留':'Goal, reserved or undo',plans:zh?'战术优选':'Tactic picks',
     supreme:zh?'至高':'Supreme',top:zh?'优先保留':'Best copies',
   };
   const rows=Object.entries(record.protected||{}).filter(([,n])=>n>0)
@@ -149,7 +195,7 @@ export function openGemSynthesis(ctx,trigger,notify,preferred) {
   let bucket=GEM_BUCKET_ORDER.includes(preferred)?preferred:null;
   const byId=new Map(profile.gems.bag.map(item=>[item.id,item]));
   const extra=new Set();
-  const keep=gemKeepIds(profile);
+  const goal=goalReservation(ctx,'synth',paint);
   let protectPlans=true;
   let quote;
   const panel=openPanel(ctx,{id:'gem-synthesis',trigger,title:zh?'宝石合成':'Combine gems',
@@ -164,7 +210,7 @@ export function openGemSynthesis(ctx,trigger,notify,preferred) {
   cancel.addEventListener('click',panel.close);
   const confirm=btn(ctx,{testid:'btn-synth-apply',className:'ff-confirm',primary:true});
   function options() {
-    const keepIds=new Set(keep);
+    const keepIds=new Set(goal.keep());
     for (const gem of byId.values()) if (extra.has(gem.affixId)) keepIds.add(gem.id);
     return {bucket,protectPlans,keepIds:[...keepIds]};
   }
@@ -174,6 +220,8 @@ export function openGemSynthesis(ctx,trigger,notify,preferred) {
     protect.textContent=protectPlans?(zh?'✓ 保护战术优选':'✓ Protect tactic picks')
       :(zh?'! 允许合成战术优选':'! Tactic picks included');
     body.replaceChildren(scope,protect);
+    if(goal.toggle)body.append(goal.toggle);
+    goal.warn(body,quote.consumedIds);
     if (!protectPlans) {
       body.append(warning(doc,zh?'未镶嵌的战术优选可能被消耗。锁定、已镶嵌、待洗练或撤销所需的宝石仍保留。'
         :'This can use spare tactic picks. Locked, socketed, pending and undo gems stay protected.'));
@@ -241,7 +289,7 @@ export function openGemRecycle(ctx,trigger,notify,preferred) {
   const zh=lang==='zh';
   const byId=new Map(profile.gems.bag.map(g=>[g.id,g]));
   let bucket=GEM_BUCKET_ORDER.includes(preferred)?preferred:null;
-  const keepIds=gemKeepIds(profile);
+  const goal=goalReservation(ctx,'recycle',()=>{selected.clear();show();});
   let rows=[];
   const selected=new Set();
   let quote=null;
@@ -257,7 +305,7 @@ export function openGemRecycle(ctx,trigger,notify,preferred) {
   const review=btn(ctx,{testid:'btn-recycle-review',className:'ff-confirm',
     label:zh?'核对回收':'Review'});
   function options() {
-    return {bucket,keepIds,excludeIds:rows.filter(r=>!selected.has(r.id)).map(r=>r.id)};
+    return {bucket,keepIds:goal.keep(),excludeIds:rows.filter(r=>!selected.has(r.id)).map(r=>r.id)};
   }
   function update() {
     quote=previewGemRecycle(profile,options());
@@ -309,9 +357,10 @@ export function openGemRecycle(ctx,trigger,notify,preferred) {
   }
   function show() {
     status.textContent='';
-    const all=previewGemRecycle(profile,{bucket,keepIds});
+    const all=previewGemRecycle(profile,{bucket,keepIds:goal.keep()});
     rows=all.items||[];
     body.replaceChildren(scope);
+    if(goal.toggle)body.append(goal.toggle);
     body.append(block(doc,zh?'优先选低品质。每个词条保留最多 5 颗最佳原件，并额外保护已镶嵌、上锁、待洗练、撤销和战术优选。'
       :'Lowest grades first. We keep the best 5 per effect plus socketed, locked, pending, undo and tactic picks.'));
     const protectedGems=protection(ctx,all);
@@ -360,6 +409,7 @@ export function openGemRecycle(ctx,trigger,notify,preferred) {
         h(doc,'span',{text:(zh?'空位 ':'Free ')+approved.freeBefore+' → '+approved.freeAfter}),
       ]),
       warning(doc,zh?'回收会永久移除下列宝石，无法撤销。':'Recycling permanently removes these gems. It cannot be undone.'));
+    goal.warn(body,approved.ids);
     let lossAccepted=false;
     const back=btn(ctx,{testid:'btn-recycle-back',label:zh?'修改':'Edit'});
     const ok=btn(ctx,{testid:'btn-recycle-apply',className:'btn-danger ff-confirm',disabled:approved.capped,

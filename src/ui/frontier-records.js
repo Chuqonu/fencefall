@@ -1,10 +1,11 @@
-/** Frontier marks and the six voluntary boss rematches. Build details on demand. */
+/** Frontier marks and voluntary boss rematches. Build details on demand. */
 import {STAGES_PER_CHAPTER, TOTAL_STAGES} from '../shared.js';
 import {FRONTIER_CHAPTERS, getFrontierTrial, isFrontierTrialUnlocked} from '../data/frontier.js';
 import {getStageSpec, highestUnlockedStage} from '../data/expeditions.js';
 import {SKILLS} from '../data/skills.js';
 import {GEM_AFFIXES} from '../data/meta-catalog.js';
 import {DOCTRINES, FRONTIER_START} from '../systems/doctrines.js';
+import {gemProgress} from '../systems/gem-goal.js';
 import {getTrialRewardPreview} from '../systems/progression.js';
 import {getFrontierObjective} from '../systems/frontier.js';
 import {catalogIcon, navIcon} from './icons.js';
@@ -16,7 +17,7 @@ const markCount = TOTAL_STAGES - FRONTIER_START + 1;
 const stageTitle = (stage, zh) => zh ? `第 ${stage} 关` : `Stage ${stage}`;
 const won = (profile, stage) => !!profile.campaign?.frontierTrials?.includes(stage);
 
-function trialDetails(ctx, stage, trigger, actions) {
+export function trialDetails(ctx, stage, trigger, actions) {
   const {doc, lang, profile} = ctx;
   if (!isFrontierTrialUnlocked(profile, stage)) return;
   const spec = getStageSpec(stage);
@@ -58,6 +59,17 @@ function trialDetails(ctx, stage, trigger, actions) {
     const extraLoot = (zh ? '同场新获战术勋章时改为 ' : 'With a new style medal · ') + dual;
     panel.body.append(h(doc, 'p', {className: 'ff-trial-affix',
       text: normalLoot + (dual === affix ? '' : '\n' + extraLoot)}));
+    const pin=gemProgress(profile);
+    if(!preview.full && pin && !pin.met && [preview.affixId,preview.withMedalAffixId].includes(pin.affixId)) {
+      const changing=preview.affixId!==preview.withMedalAffixId;
+      const guidance=changing
+        ?(pin.affixId===preview.withMedalAffixId
+          ?(zh?'同场首胜并取得新勋章才能获得追踪宝石。':'Earn a new medal on this first win for your pinned gem.')
+          :(zh?'先在普通关取得勋章。试炼首胜时新获勋章会换掉追踪宝石。':'Win the medal in the normal stage first. A new medal on this win changes your pinned reward.'))
+        :(zh?'试炼首次胜利将获得追踪宝石。':'Win this trial for the first time to earn your pinned gem.');
+      panel.body.append(h(doc,'p',{className:changing?'ff-trial-full':'ff-trial-tip',
+        'data-testid':'trial-gem-pin',text:guidance}));
+    }
     if (preview.full) panel.body.append(h(doc, 'p', {className: 'ff-trial-full', role: 'alert', text: zh
       ? '背包已满，至高宝石将折为 ' + preview.convertedCoins + ' 金币。建议先清理背包。'
       : 'Bag full. This gem will convert to ' + preview.convertedCoins + ' coins. Make space first.'}));

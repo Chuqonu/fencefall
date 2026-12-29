@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createProfile} from '../src/state.js';
 import {createController} from '../src/boot.js';
-import {GEM_BAG_LIMIT,createGemItem} from '../src/systems/progression.js';
+import {GEM_BAG_LIMIT,createGemItem,getDoctrineRewardSources,previewGemRecycle,previewGemSynthesis} from '../src/systems/progression.js';
 import {readBlueprints} from '../src/systems/blueprints.js';
 import {PROFILE_KEY,validateProfile} from '../src/storage.js';
-import {firstSource,gemProgress,readGemTarget,setGemTarget,MAX_GEM_TARGET} from '../src/systems/gem-goal.js';
+import {firstSource,gemProgress,trackedGemIds,readGemTarget,setGemTarget,MAX_GEM_TARGET} from '../src/systems/gem-goal.js';
 
 const affixId='hit_max_hp',minRarity='supreme';
 test('tracking one more gem counts equipped and locked items once and never changes the bag or a paid roll',async()=>{
@@ -66,4 +66,45 @@ test('the next step prefers an immediate win to a paid change and shows locked p
   assert.equal(firstSource(q).kind,'now');
   assert.equal(firstSource({...q,unlocked:false}),null);
   assert.equal(firstSource(null),null);
+});
+
+test('auto-advancing the map after four medals keeps the advertised fifth prize at stage 151',()=>{
+  const p=createProfile();
+  p.campaign.highestCleared=200;
+  p.campaign.selectedStage=201;
+  const expected=[152,153,154,155,151];
+  for (const stage of expected) {
+    const q=getDoctrineRewardSources(p,{affixId:'gun_pierce',minRarity:'supreme',stablePath:true});
+    const row=firstSource(q).row;
+    assert.equal(row.stage,151);
+    assert.equal(row.nextStage,stage);
+    assert.equal(row.chapterMedals,5);
+    assert.equal(row.routeId,'breach');
+    assert.equal(row.gemRarity,'supreme');
+    p.doctrines.active=row.routeId;
+    p.doctrines.routes.breach.stages.push(stage);
+    p.campaign.selectedStage=stage+1;
+  }
+});
+
+test('the pin protects matching originals at or above the chosen grade in both batch previews',()=>{
+  const p=createProfile();
+  const add=rarity=>createGemItem(p,{rarity,affixId:'crit_rate'}).id;
+  for(let i=0;i<24;i++)add('rare');
+  const matches=Array.from({length:51},()=>add('epic'));
+  matches.push(add('supreme'));
+  assert.ok(setGemTarget(p,{affixId:'crit_rate',minRarity:'epic'}).ok);
+  const keepIds=trackedGemIds(p);
+  assert.deepEqual(keepIds,matches);
+  assert.equal(gemProgress(p).have,keepIds.length);
+  const ids=(q)=>q.ids||q.consumedIds;
+  for(const preview of [previewGemRecycle,previewGemSynthesis]){
+    const safe=preview(p,{keepIds});
+    assert.ok(safe.ok);
+    assert.ok(ids(safe).length);
+    assert.ok(!ids(safe).some(id=>matches.includes(id)));
+    assert.ok(ids(preview(p)).some(id=>matches.includes(id)));
+  }
+  setGemTarget(p,{affixId:null});
+  assert.deepEqual(trackedGemIds(p),[]);
 });

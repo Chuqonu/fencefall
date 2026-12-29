@@ -38,7 +38,7 @@ export function expense(ctx, cost) {
     h(doc,'div',{className:'ff-expense-row is-head'},[
       h(doc,'span',{text:zh?'资源':'Resource'}),
       h(doc,'span',{text:zh?'消耗':'Cost'}),
-      h(doc,'span',{text:zh?'剩余':'Balance'}),
+      h(doc,'span',{text:zh?'剩余':'After'}),
     ]),
   ]);
   for (const [key,amount] of Object.entries(cost)) {

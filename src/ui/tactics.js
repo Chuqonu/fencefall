@@ -24,13 +24,13 @@ function condition(route, node, zh) {
     : `${have}/${node.required} ${range}medals or clear stage ${node.unlockStage}`;
 }
 
-function openTactics(ctx, spec, trigger, onApply) {
+export function openTactics(ctx, spec, trigger, onApply, initialRoute=null) {
   const {doc, lang, profile} = ctx;
   const zh = lang === 'zh';
   // All edits are local until Apply. Cancel, Escape, and a tab switch are free.
   const view = getDoctrineView(profile, spec.stage);
   const suggested = preferred(spec);
-  let selected = view.routes.find(r => r.id === (view.active || suggested)) || view.routes[0];
+  let selected = view.routes.find(r => r.id === (initialRoute || view.active || suggested)) || view.routes[0];
   const panel = openPanel(ctx, {
     id: 'tactics', trigger, title: zh ? '战术手册' : 'Tactics',
     subtitle: zh ? '随时免费改配 · 下局生效' : 'Free to change · Applies next run',
@@ -219,11 +219,15 @@ export function planDebrief(ctx, stage, onApply) {
   const lines = [];
   if (plan) {
     const target = result.target || plan.target;
-    const progress = Math.min(result.current, target) + '/' + target;
+    const previousStage=run.settlement.stageNumber||run.stageNumber;
+    const owned=profile.doctrines?.routes?.[result.id]?.stages.includes(previousStage);
+    const task=result.shortGoal?.[lang]||getDoctrineGoal(result.id,previousStage)?.shortGoal?.[lang];
+    const progress=(task||'')+' '+result.current+(zh?' · 目标 ':' · Goal ')+target;
     const status = result.isNew
       ? (zh ? '新勋章' : 'Medal earned')
-      : result.earned ? (zh ? '已获勋章' : 'Medal kept') : (zh ? '挑战未完成' : 'Try again');
-    lines.push(h(doc, 'strong', {text: `${plan.name[lang]} · ${status}  ${progress}`}));
+      : owned || result.earned ? (zh ? '已有勋章' : 'Already earned') : (zh ? '挑战未完成' : 'Try again');
+    lines.push(h(doc,'strong',{text:plan.name[lang]+' · '+status}),
+      h(doc,'p',{'data-testid':'debrief-progress',text:progress}));
     if (result.unlockedNodes?.length) {
       lines.push(h(doc, 'p', {text: zh ? '已解锁新改装，打开手册选择分支。' : 'New mod unlocked. Choose a branch.'}));
     }
@@ -232,7 +236,7 @@ export function planDebrief(ctx, stage, onApply) {
     } else if (result.isNew && result.affixId && GEM_AFFIXES[result.affixId]) {
       const gem = GEM_AFFIXES[result.affixId].name[lang];
       lines.push(h(doc, 'p', {text: zh ? `定向掉落 · ${gem}` : `Targeted gem · ${gem}`}));
-    } else if (!result.earned) {
+    } else if (!result.earned && !owned) {
       lines.push(h(doc, 'p', {text: (result.goal || plan.goal)[lang]}));
     }
   } else {

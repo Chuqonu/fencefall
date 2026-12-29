@@ -111,7 +111,7 @@ import { openLoadout, undoGearNotice, equipWithSetReview } from './loadouts.js';
 import { battleReview } from './debrief.js';
 import { reviewSingle, reviewSpares } from './salvage.js';
 import { openGemSynthesis, recycleButton } from './gem-tools.js';
-import { gemUndo, openGemFit, pageName } from './gem-fit.js';
+import { gemUndo, gemKeepIds, openGemFit, pageName } from './gem-fit.js';
 import { pageRows, appendPageControl } from './bag-page.js';
 import { imprintButton } from './engraving.js';
 import { setMark } from './gear-sets.js';
@@ -120,13 +120,13 @@ import { collectButton, nextRewards } from './rewards.js';
 import { patrolProgress, reviewSpace, supplyReceipt } from './supply-report.js';
 import { openRefit } from './refit.js';
 import { trainingButton, targetWashButton } from './training.js';
-import { gemKeepIds } from './gem-fit.js';
+import { gemGuideButton } from './gem-guide.js';
 import { randomWash, paidWash } from './wash.js';
 import { bookButton } from './build-book.js';
 import { PLAN_UNLOCK_STAGE, activePlan } from '../systems/blueprints.js';
-import { trialButton, trialReport, recordsButton } from './frontier-records.js';
+import { trialButton, trialDetails, trialReport, recordsButton } from './frontier-records.js';
 import { getFrontierTrial } from '../data/frontier.js';
-import { tacticsButton, planDebrief } from './tactics.js';
+import { openTactics, tacticsButton, planDebrief } from './tactics.js';
 import { getFrontierObjective } from '../systems/frontier.js';
 import { DOCTRINES, FRONTIER_START, getDoctrineGoal } from '../systems/doctrines.js';
 import {DEFAULT_CF_WORKER_URL, GITHUB_TOKEN_CREATE_URL} from '../cloud-sync.js';
@@ -444,6 +444,61 @@ function frontierActions(ctx) {
     deploy(stage,trialFocus) {
       local.lobbyModal = null;
       act(ctx, 'start', {stage, trial: true, trialFocus});
+    },
+  };
+}
+
+function sourceActions(ctx) {
+  const {doc,lang,api,profile}=ctx;
+  const zh=lang==='zh';
+  const notify=(...args)=>setFlash(ctx,...args);
+  return {
+    notify,
+    inspect(item){inspectSupply(ctx,'gems',item);},
+    bag() {
+      local.gemModal=null;
+      local.gemStatsModalOpen=false;
+      local.gemBucketFilter=local.gemRarityFilter=local.gemEffectFilter='all';
+      if(ctx.screen==='gems')ctx.rerender();
+      else act(ctx,'screen',{name:'gems'});
+      doc.querySelector?.('[data-testid="gem-bag-section"]')?.scrollIntoView?.({block:'start'});
+    },
+    visit(stage,id,trial,review) {
+      if(api.getProfile()!==profile || !isStageUnlocked(profile,stage))return;
+      frontierActions(ctx).visit(stage);
+      const trigger=doc.querySelector?.('[data-testid="btn-tactics"]');
+      const menu={...ctx,screen:'menu',rerender:()=>ctx.rerenderScreen('menu')};
+      const checkTrial=()=>{
+        if(!trial || api.getProfile()!==profile || profile.doctrines?.active!==id)return;
+        const control=doc.querySelector?.('[data-testid="btn-trial-lobby"]');
+        trialDetails(menu,stage,control||trigger,frontierActions(menu));
+      };
+      const prepare=()=>{menu.rerender();checkTrial();};
+      // Navigation is explicit. Tactic, socket page, equipment and deployment
+      // remain unchanged until the player confirms them in their own panels.
+      if(!review){checkTrial();return;}
+      if(id) {
+        openTactics(menu,getStageSpec(stage),trigger,prepare,id);
+      } else {
+        const panel=openPanel(ctx,{id:'source-standard',trigger,
+          title:zh?'核对基础战术':'Review standard tactic',
+          subtitle:zh?'第 '+stage+' 关 · 试炼':'Trial · Stage '+stage});
+        panel.body.append(h(doc,'p',{text:zh?'这项首胜奖励需要停用战术。当前宝石页和部件保持不变。'
+          :'This first-win reward requires the standard tactic. Your gem page and parts stay as they are.'}));
+        const keep=btn(ctx,{testid:'btn-source-keep',label:zh?'保留当前':'Keep tactic'});
+        const stop=btn(ctx,{testid:'btn-source-stop',label:zh?'停用战术':'Use standard',primary:true});
+        keep.addEventListener('click',panel.close);
+        stop.addEventListener('click',()=>{
+          if(!stop.disabled && api.getProfile()===profile && api.act('configureDoctrine',{id:null}).ok) {
+            stop.disabled=true;
+            panel.close();
+            prepare();
+          }
+        });
+        panel.foot.append(keep,stop);
+        panel.show();
+        keep.focus?.({preventScroll:true});
+      }
     },
   };
 }
@@ -1499,7 +1554,8 @@ function renderMenu(ctx, root) {
 
   // A returning player may have a legitimate replay selected. Offer a jump
   // to the frontier without overwriting the saved stage or active battle.
-  const nextFront = clearedCount === FRONTIER_START-1 || clearedCount === 260 ? clearedCount+1 : null;
+  const nextFront = [FRONTIER_START-1,260,300].includes(clearedCount) && clearedCount<TOTAL_STAGES
+    ?clearedCount+1:null;
   if (!live && nextFront && nextFront <= unlockedMax && stageNum !== nextFront) {
     const bridge = btn(ctx, {
       testid: 'btn-frontier-jump', className: 'ff-frontier-jump',
@@ -1784,6 +1840,8 @@ function renderMenu(ctx, root) {
   stack.append(intelCard);
   const trial = trialButton(ctx, stageNum, frontierActions(ctx));
   if (trial) stack.append(trial);
+  const pinned=gemGuideButton(ctx,sourceActions(ctx),'lobby');
+  if(pinned)stack.append(pinned);
 
   // --- 3. Compact 1-Line Free Welcome Gift Banner (while unclaimed) + Post-Claim 1-Tap Crate Jump ---
   const jumpToCrates = () => {
@@ -2948,7 +3006,7 @@ function renderGemsPage(ctx, root) {
   }
   const undoFit=gemUndo(ctx,(...args)=>setFlash(ctx,...args));
   if (undoFit) headCard.append(undoFit);
-  stack.append(headCard);
+  stack.append(headCard,gemGuideButton(ctx,sourceActions(ctx)));
 
   // --- 2. Archero 2 Compact 18-Socket Rune Board (3 Star Cores + 5 Marks + 5 Seals + 5 Glyphs) ---
   //     Shape = Category (monochrome neutral framing) · Color = Rarity ONLY
@@ -3359,6 +3417,7 @@ function renderGemsPage(ctx, root) {
       });
       if (refit) modalCard.append(refit);
     }
+    if(!pendingWash)modalCard.append(gemGuideButton(ctx,sourceActions(ctx),'detail',modalGem));
     stack.append(modalCard);
   }
 
@@ -4544,6 +4603,17 @@ function renderResults(ctx, root) {
           ? (lang === 'zh' ? `远征应变 ${s.frontier.medals}/${TOTAL_STAGES - FRONTIER_START + 1}` : `Frontier ${s.frontier.medals}/${TOTAL_STAGES - FRONTIER_START + 1}`)
           : loc(f.goal, lang)}),
       ]));
+    }
+  }
+  const pinned=gemGuideButton(ctx,sourceActions(ctx),'result');
+  if(pinned) {
+    nextBuild.append(pinned);
+    const front=highestUnlockedStage(profile);
+    if(isWin && stageNum + 1 < front && highestClearedStage(profile)<TOTAL_STAGES) {
+      const back=btn(ctx,{testid:'btn-result-front',className:'ff-source-go',
+        label:lang==='zh'?'回到主线 · 第 '+front+' 关备战':'Return to campaign · Prepare stage '+front});
+      back.addEventListener('click',()=>frontierActions(ctx).visit(front));
+      nextBuild.append(back);
     }
   }
   if (trial && s?.trial) nextBuild.append(trialReport(ctx, s.trial));

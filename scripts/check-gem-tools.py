@@ -19,6 +19,11 @@ def check(b,a):
     data=game['synthetic'](300,a.lang,a.renderer,a.fixture)
     p=data['fencefall.v1.profile']
     p['settings']['reducedMotion']=True
+    pinned=set()
+    if a.pin:
+        assert a.case in ['capped','mixed']
+        pinned={g['id'] for g in p['gems']['bag'] if g['affixId']=='crit_rate'}
+        p['blueprints']['gemTarget']=dict(affixId='crit_rate',minRarity='common',count=min(1024,len(pinned)+1))
     if a.case=='legacy':
         pages=p['gems']['pages']
         for i in range(3,8):
@@ -82,6 +87,15 @@ def check(b,a):
         count=lambda:read_metric('synth-summary','consumed')
         admitted=count()
         assert admitted>0
+        if a.pin:
+            assert tid('btn-synth-goal').get_attribute('aria-pressed')=='true'
+            click('btn-synth-goal')
+            loss=read_metric('synth-goal-loss','used')
+            assert 0<loss<len(pinned)
+            snapshot('35-tracked-spend')
+            click('btn-synth-goal')
+            assert count()==admitted and tid('synth-goal-loss').count()==0
+            samples['goalSynth']=dict(reserved=len(pinned),avoided=loss)
         tid('synth-scope').select_option('mark')
         assert count()<=admitted
         tid('synth-scope').select_option('all')
@@ -108,6 +122,7 @@ def check(b,a):
         tid('synth-result').wait_for()
         after=current()
         assert before['inventory']-after['inventory']==consumed-kept
+        if a.pin:assert pinned<=set(after['ids'])
         assert len(set(before['ids'])-set(after['ids']))==consumed
         assert len(set(after['ids'])-set(before['ids']))==kept
         assert after['unique']==after['inventory']
@@ -227,6 +242,22 @@ def check(b,a):
             tid('gem-recycle').wait_for()
             assert read_metric('recycle-count','count')==0
             assert tid('btn-recycle-review').is_disabled()
+            if a.pin:
+                assert tid('btn-recycle-goal').get_attribute('aria-pressed')=='true'
+                if a.case=='capped':assert not tid('recycle-pick-1').count()
+                snapshot('17-tracked')
+                click('btn-recycle-goal')
+                click('recycle-pick-all')
+                click('btn-recycle-review')
+                loss=read_metric('recycle-goal-loss','used')
+                assert loss>0
+                if a.case=='capped':assert loss==1019
+                snapshot('18-tracked-review')
+                click('btn-recycle-back')
+                click('btn-recycle-goal')
+                assert read_metric('recycle-count','count')==0
+                if a.case=='capped':click('btn-recycle-goal')
+                samples['goalRecycle']=dict(reserved=len(pinned),previewLoss=loss)
             click('recycle-pick-10')
             assert read_metric('recycle-count','count')==10
             plus=page.locator('dialog [data-testid^="recycle-more-"]:enabled').first
@@ -257,6 +288,8 @@ def check(b,a):
             close_notice()
             after=current()
             assert after['inventory']==before['inventory']-1
+            if a.pin and a.case=='mixed':assert pinned<=set(after['ids'])
+            if a.pin and a.case=='capped':assert len(pinned-set(after['ids']))==1
             assert after['balance']-before['balance']==payout
             assert set(before['keep'])<=set(after['ids'])
             assert after['rng']==before['rng'] and after['pages']==before['pages']
@@ -285,6 +318,7 @@ if __name__=='__main__':
     ap.add_argument('--height',type=int)
     ap.add_argument('--lang',choices=['zh','en'],default='zh')
     ap.add_argument('--desktop',action='store_true')
+    ap.add_argument('--pin',action='store_true')
     ap.add_argument('--static',action='store_true')
     ap.add_argument('--renderer',choices=['canvas2d','webgl2'],default='canvas2d')
     a=ap.parse_args()

@@ -14,10 +14,22 @@ export function readGemTarget(input) {
   return {affixId,minRarity,count};
 }
 
+function counts(gem,affixId,rarity) {
+  return gem.affixId===affixId && RARITY_INDEX[gem.rarity]>=RARITY_INDEX[rarity];
+}
+
+// Used to initialize a reversible reservation for a *single* batch preview.
+// The pin must never block the last way to make room in a full inventory.
+export function trackedGemIds(profile) {
+  const goal=readGemTarget(profile?.blueprints?.gemTarget);
+  if(!goal||!Array.isArray(profile.gems?.bag)) return [];
+  return profile.gems.bag.filter(gem=>counts(gem,goal.affixId,goal.minRarity)).map(gem=>gem.id);
+}
+
 function owned(profile,affixId,rarity) {
   let count=0;
   for(const gem of profile.gems.bag) {
-    if (gem.affixId===affixId && RARITY_INDEX[gem.rarity]>=RARITY_INDEX[rarity])++count;
+    if (counts(gem,affixId,rarity))++count;
   }
   return count;
 }

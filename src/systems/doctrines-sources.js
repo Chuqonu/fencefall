@@ -179,7 +179,9 @@ export function createRewardSources({ previewTrial, getWashOptions, equipped, ge
       owned: owned.length, ownedAtTier: owned.filter((g) => RARITY_INDEX[g.rarity] >= RARITY_INDEX[minRarity]).length,
       unlocked: highest > 0 || dossier.debriefed, freeSlots, full: !freeSlots,
     };
-    const prefer = preference(dossier.active, profile.campaign.selectedStage);
+    // Winning a replay auto-selects the next map. A published multi-map
+    // itinerary must not change its final stage just because that happened.
+    const prefer = preference(dossier.active, options.stablePath ? null : profile.campaign.selectedStage);
     return {
       ...view, ...medalSources(view, dossier, prefer),
       ...trialSources(profile, view, dossier, prefer, previewTrial),
