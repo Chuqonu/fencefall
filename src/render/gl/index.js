@@ -2378,6 +2378,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
     // 3c. Contact Shadows (1 instanced draw) + 250+ GPU-Instanced PBR Zombies & Bosses (with 1-frame white flash + hit recoil!)
     draws += actors3d.renderEnemies(cam, state, visualTime, lights, {
+      road: ui.roadReflections === false ? null : biomePbrCache.road,
       lighting,
       hasBoss: bossActive,
       reduced,

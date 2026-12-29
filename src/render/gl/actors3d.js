@@ -20,6 +20,7 @@
 import { ARENA, HERO_POS, clamp, slotGeometry } from '../../shared.js';
 import { ENEMIES } from '../../data/enemies.js';
 import { footWorldY, sampleEnemy } from '../actor-motion.js';
+import { MAX_REFLECTIONS, createRoadReflections } from './road-reflections.js';
 import { createRigBatch } from './rig-batch.js';
 import { CAMERA_3D, getBiomeLighting } from '../camera3d.js';
 import {
@@ -35,6 +36,7 @@ import { MAX_DYNAMIC_LIGHTS, computeProjectile3DInto } from './vfx3d.js';
 
 const MAX_ACTORS = 450;
 const ACTOR_INSTANCE_FLOATS = 20; // 5 x vec4
+const MAX_SHADOWS = MAX_ACTORS * 3;
 const SHADOW_INSTANCE_FLOATS = 8; // 2 x vec4
 
 const SCRATCH_POS = new Float32Array(3);
@@ -146,12 +148,20 @@ layout(location = 2) in vec4 aRadZAlpha;   // x = radiusZ, y = shadowAlpha, z = 
 uniform mat4 uViewProj;
 
 out vec2 vUv;
+flat out vec3 vSignal;
 out vec3 vMeta; // x = alpha, y = auraType, z = phase
 
 void main() {
   vUv = aCorner * 2.0;
   vMeta = vec3(aRadZAlpha.y, aRadZAlpha.z, aRadZAlpha.w);
   vec3 worldPos = aPosRadX.xyz + vec3(aCorner.x * aPosRadX.w * 2.0, 0.0, aCorner.y * aRadZAlpha.x * 2.0);
+  vSignal = vec3(0.);
+  if (aRadZAlpha.z < 0.) {
+    uint ink = uint(aRadZAlpha.w);
+    vec3 rgb = vec3(ink >> 16, (ink >> 8) & 255u, ink & 255u) / 255.;
+    vSignal = rgb*rgb*aRadZAlpha.y;
+    vMeta.z = worldPos.x*.53-worldPos.z*.94;
+  }
   gl_Position = uViewProj * vec4(worldPos, 1.0);
 }
 `;
@@ -163,10 +173,20 @@ uniform float uTime;
 
 in vec2 vUv;
 in vec3 vMeta;
+flat in vec3 vSignal;
 
 out vec4 fragColor;
 
 void main() {
+  if (vMeta.y<0.) {
+    float phase=sin(vMeta.z);
+    float x=vUv.x+phase*.09;
+    float pool=max(0.,1.-x*x-vUv.y*vUv.y);
+    float strip=max(0.,1.-abs(x)*3.4);
+    float ripple=.37+.63*smoothstep(-.93,.38,phase);
+    fragColor=vec4(vSignal*pool*pool*(.43+1.32*strip*ripple),0.);
+    return;
+  }
   float r2 = dot(vUv, vUv);
   if (r2 > 1.0) discard;
   float r = sqrt(r2);
@@ -195,7 +215,7 @@ void main() {
   }
 
   if (alpha < 0.01) discard;
-  fragColor = vec4(col, alpha);
+  fragColor = vec4(col*alpha, alpha);
 }
 `;
 
@@ -459,7 +479,8 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
   ]);
   const shadowVao = gl.createVertexArray();
   const shadowQuadVbo = createBuffer(gl, shadowQuad, gl.ARRAY_BUFFER, gl.STATIC_DRAW);
-  const shadowInstData = new Float32Array(MAX_ACTORS * SHADOW_INSTANCE_FLOATS);
+  const reflections = createRoadReflections();
+  const shadowInstData = new Float32Array((MAX_SHADOWS + MAX_REFLECTIONS) * SHADOW_INSTANCE_FLOATS);
   const shadowInstVbo = createBuffer(gl, shadowInstData, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
 
   gl.bindVertexArray(shadowVao);
@@ -571,13 +592,15 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     return 1;
   }
 
-  function flushShadowBatch(cam, time, shadowCount) {
+  function flushShadowBatch(cam, time, shadowCount, road=null) {
     if (shadowCount <= 0) return 0;
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(false);
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    // Premultiplied shadows and additive (alpha zero) highlights can share
+    // the same stream, blend equation and draw call.
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.disable(gl.CULL_FACE);
 
     shadowProg.use();
@@ -586,8 +609,13 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
 
     gl.bindVertexArray(shadowVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, shadowInstVbo);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, shadowInstData.subarray(0, shadowCount * SHADOW_INSTANCE_FLOATS));
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, shadowCount);
+    // A single upload feeds both shadow and reflection quads. The latter
+    // reuse the existing VAO and are additive, limited by the actual road mask.
+    const lamps=road ? reflections.count : 0;
+    const start=shadowCount*SHADOW_INSTANCE_FLOATS;
+    if (lamps) shadowInstData.set(reflections.data,start);
+    gl.bufferSubData(gl.ARRAY_BUFFER,0,shadowInstData,0,start+lamps*SHADOW_INSTANCE_FLOATS);
+    gl.drawArraysInstanced(gl.TRIANGLES,0,6,shadowCount+lamps);
     gl.bindVertexArray(null);
     return 1;
   }
@@ -950,7 +978,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     let footScale = 1;
     let footShade = 1;
     function shadow(x,z,rx,rz,opacity,aura=0,phase=0) {
-      if (shadowCount >= MAX_ACTORS) return;
+      if (shadowCount >= MAX_SHADOWS) return;
       const so = shadowCount++ * SHADOW_INSTANCE_FLOATS;
       shadowInstData[so] = x;
       shadowInstData[so+1] = .35;
@@ -962,7 +990,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
       shadowInstData[so+7] = phase;
     }
     function foot(x,z,w,lift) {
-      if(lift>3.5 || shadowCount>=MAX_ACTORS-enemies.length) return;
+      if(lift>3.5 || shadowCount>=MAX_SHADOWS-Math.min(MAX_ACTORS,enemies.length)) return;
       shadow(SCRATCH_GND[0]+x*footScale,SCRATCH_GND[2]+z*footScale,
         4.1*w*footScale,7.2*w*footScale,footShade*(1-lift*.25));
     }
@@ -971,6 +999,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
       if (!rig) throw new Error('Failed to initialise WebGL joint meshes');
     }
     rig?.begin(foot);
+    reflections.begin(cam,opts.road);
     const crowded = enemies.length > 36;
     const pixelDensity = gl.drawingBufferHeight / p.height * cam.proj[5] / p.fy;
     const slopeAt = p.dFar*p.roadRatioM1*p.perspRatio/(p.worldFenceY*p.cosP);
@@ -1015,7 +1044,8 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
         const slope = slopeAt / (p.perspRatio + (p.roadRatioM1-p.perspRatioM1) * footWy/p.worldFenceY) ** 2;
         footScale = visualScale;
         footShade = .82 * (1-m.fog*.66) * e.pose.visible;
-        rig.add(e,SCRATCH_POS,visualScale,detail,m.fog,flash*(isBoss ? .78 : 1),cryo,burn,poison,recoil,slope);
+        rig.add(e,SCRATCH_POS,visualScale,detail,m.fog,flash*(isBoss ? .78 : 1),cryo,burn,poison,recoil,slope,
+          reflections.select(e,m.fog,visualScale,crowded,flash));
       } else {
         // Older saves can contain retired species lacking a modern rig.
         const sprite = actorAtlasCache.getEnemySprite(e,{time:reduced?0:time,isBoss,isElite});
@@ -1032,7 +1062,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
 
     lastActorCount = totalLiving;
     let draws = 0;
-    draws += flushShadowBatch(cam, time, shadowCount);
+    draws += flushShadowBatch(cam, time, shadowCount, opts.road);
     if (rig) draws += rig.flush(cam,lighting,lightPack);
     draws += drawGroupedActorBatches(cam, time, lighting, lightPack, groups, true);
 
@@ -1376,7 +1406,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     renderDefenders,
     renderAerialHardware,
     getActorCount: () => lastActorCount,
-    getRigStats: () => rig?.stats() || null,
+    getRigStats: () => rig ? {...rig.stats(), reflections:reflections.count} : null,
     getHardwareCounts: () => ({ ...hwCounts }),
     dispose,
   };

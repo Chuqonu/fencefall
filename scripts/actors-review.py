@@ -198,7 +198,7 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
        }
     }
   };
-  window.draw = () => r.render(s,{language:'zh',lang:'zh',cameraMode:'battle',range:false});
+  window.draw = (wet=true) => r.render(s,{language:'zh',lang:'zh',cameraMode:'battle',range:false,roadReflections:wet});
   if(portrait){
     window.poseAt = (phase, attack) => {
       const e = s.enemies[0];
@@ -241,7 +241,7 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
         const lights=collectDynamicLights(s,0,{lighting,maxLights:10});
         post.beginScene();
         world.renderBackdrop(cam,s,0,lights,options);
-        actors.renderEnemies(cam,s,0,lights,options);
+        actors.renderEnemies(cam,s,0,lights,{...options,road:pbr.road});
         post.endScene({bloomPasses:2,time:0,exposure:lighting.exposure,chromaticAberration:0});
         if(gl.getError())throw Error('Portrait GL error');
       };
@@ -296,6 +296,39 @@ PROFILE = r"""async ({frames, warm}) => {
     heap:performance.memory?.usedJSHeapSize,err:document.getElementById('game').getContext('webgl2')?.getError()};
 }"""
 
+PAIRS = r"""async ({frames, warm, pairs}) => {
+  const cv=document.getElementById('game');
+  const gl=cv.getContext('webgl2');
+  const {setQualityTier}=await import('/src/render/gl/context.js');
+  setQualityTier(cv,'balanced',gl);
+  const rows=[];
+  for (let p=0;p<pairs;p++) for (const enabled of (p%2 ? [true,false] : [false,true])) {
+    const times=[],submits=[];
+    for (let i=0;i<frames+warm;i++) {
+      const now=await new Promise(requestAnimationFrame);
+      s.time=12+i/60;s.tick=720+i;
+      for(const e of s.enemies) {
+        e.strideDistance=e.originStride+i*e.speed/60;
+        e.prevStrideDistance=e.strideDistance-e.speed/60;
+        e.y=e.originY+Math.sin(i/42)*8;
+        e.prevY=e.originY+Math.sin((i-1)/42)*8;
+      }
+      const start=performance.now();
+      draw(enabled);
+      if(i>=warm) {
+        times.push(now);
+        submits.push(performance.now()-start);
+      }
+    }
+    const dt=times.slice(1).map((t,i)=>t-times[i]);
+    const stats=r.getStats();
+    if(gl.getError()) throw Error('Unexpected GL error');
+    if(s.enemies.length && Boolean(stats.skeletons.reflections)!==enabled) throw Error('Unexpected light count');
+    rows.push({pair:p,enabled,dt,submits,stats,fps:(frames-1)*1000/(times.at(-1)-times[0])});
+  }
+  return rows;
+}"""
+
 def run(browser,args,backend):
     ctx = browser.new_context(viewport={'width':args.width,'height':args.width if args.portrait else round(args.width*16/9)},
                               device_scale_factor=1,offline=True,service_workers='block')
@@ -333,6 +366,17 @@ def run(browser,args,backend):
                 page.screenshot(path=args.out/(backend+'-'+name+suffix+'.png'))
         print(name,count,flush=True)
         if args.frames and name in ['empty','close','crowd','bosses']:
+            if args.reflection_pairs:
+                rows=page.evaluate(PAIRS,dict(frames=args.frames,warm=args.warm,pairs=args.reflection_pairs))
+                assert len({(r['stats']['width'],r['stats']['height']) for r in rows})==1
+                report['scenes'][name]={'count':count,'runs':rows}
+                for on in [False,True]:
+                    selected=[r for r in rows if r['enabled']==on]
+                    submits=[n for r in selected for n in r['submits']]
+                    med=statistics.median(r['fps'] for r in selected)
+                    print('reflections',on,'RAF median',round(med,2),'JS ms',round(statistics.median(submits),2),
+                          'count',(selected[0]['stats']['skeletons'] or {}).get('reflections',0),flush=True)
+                continue
             rec=page.evaluate(PROFILE,dict(frames=args.frames,warm=args.warm))
             assert not rec.get('err'), rec
             rec['count']=count
@@ -361,12 +405,15 @@ if __name__ == '__main__':
     parser.add_argument('--crowd',type=int,default=90)
     parser.add_argument('--frames',type=int,default=0)
     parser.add_argument('--warm',type=int,default=4)
+    parser.add_argument('--reflection-pairs',type=int,default=0)
     parser.add_argument('--portrait',action='store_true')
     parser.add_argument('--poses',type=int,default=0,help='Evenly spaced phases from one motion cycle in portrait mode')
     parser.add_argument('--attack',action='store_true')
     parser.add_argument('--no-capture',action='store_true')
     parser.add_argument('--allow-drops',action='store_true',help='Collect a pre-fix dropped-geometry baseline')
     args = parser.parse_args()
+    if args.reflection_pairs and (args.frames<2 or args.backend!='gl' or args.portrait):
+        parser.error('--reflection-pairs needs --backend gl, a 3D scene and at least 2 frames')
     if (args.poses or args.attack) and not args.portrait:
         parser.error('--poses and --attack require --portrait')
     args.out.mkdir(parents=True,exist_ok=True)

@@ -31,6 +31,7 @@
  *     `[0.75..1.00]` High-tech exoskeleton server spire w/ billboard & 24H tech plaza
  */
 
+import { makeWetMask } from './road-reflections.js';
 import { previewPixels, PREVIEW_SIZE } from './material-preview.js';
 import { beginMaterialJob } from './material-jobs.js';
 import { clamp } from '../../shared.js';
@@ -117,7 +118,9 @@ function hash2i(ix, iy, seed) {
 }
 
 function smoothstep(edge0, edge1, x) {
-  const t = clamp((x - edge0) / Math.max(1e-6, edge1 - edge0), 0, 1);
+  const span = edge1 - edge0;
+  if (Math.abs(span) < 1e-6) return x < edge0 ? 0 : 1;
+  const t = clamp((x - edge0) / span, 0, 1);
   return t * t * (3 - 2 * t);
 }
 
@@ -807,6 +810,7 @@ function uploadRoadPBR(gl, { albedo, normalData, roughData }, S, biome) {
     albedoTex,
     normalTex,
     roughnessTex,
+    wetMask: makeWetMask(roughData,S),
     size: S,
     biome,
     dispose() {
@@ -1960,6 +1964,7 @@ export function createBiomePBRCache(gl, maxBiomes = 4, opts = {}) {
     suspend,
     beginFrame() { drawn = revision; },
     get revision() { return revision; },
+    get road() { return active?.road || null; },
     needsRedraw() { return !disposed && (drawn !== revision || Boolean(active?.preview && !job)); },
     stats() {
       return { count: map.size, hits, misses, evictions, bytes: residentBytes(), peakBytes, maxBytes,

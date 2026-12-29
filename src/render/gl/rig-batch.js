@@ -286,7 +286,7 @@ export function createRigBatch(gl) {
   let current = batches[0];
   let ox=0, oy=0, oz=0, size=1, flash=0, ice=0, heat=0, haze=0, alpha=1;
   let dropped=0, actors=0;
-  let sin=0, cos=1, contact=null;
+  let sin=0, cos=1, contact=null, reflect=null;
   const sink = {
     segment(x,y,z,r,tx,ty,tz,tr,rgb,depth=1,shape=0,metal=.05,glow=0,material=metal>.42?1:0) {
       let target = current;
@@ -326,6 +326,10 @@ export function createRigBatch(gl) {
       data[i+19] = alpha;
       data[i+20] = sin;
       data[i+21] = cos;
+      if (reflect && glow>.48 && shape<1.2) {
+        reflect((data[i]+data[i+4])*.5, (data[i+1]+data[i+5])*.5, (data[i+2]+data[i+6])*.5,
+          (data[i+3]+data[i+7])*.5,rgb,glow);
+      }
       target.count++;
     },
     foot(x,z,w,lift) {
@@ -338,7 +342,7 @@ export function createRigBatch(gl) {
     dropped=0;
     actors=0;
   }
-  function add(e, pos, scale, detail, fog, hit, cryo, burn, poison, recoil, roadSlope) {
+  function add(e, pos, scale, detail, fog, hit, cryo, burn, poison, recoil, roadSlope, reflector=null) {
     // Leave space for the full boss at the highest tier. Under unusual
     // endless formations downgrade a whole unit before dropping any joint.
     if (detail===2 && !e.isBoss && batches[2].count+278>CAPACITY[2]) detail=1;
@@ -352,6 +356,7 @@ export function createRigBatch(gl) {
     flash=hit;ice=cryo;heat=burn || -poison;
     haze=fog;alpha=e.pose.visible;
     if (alpha < .01) return;
+    reflect=reflector;
     buildRig(e, sink, detail, recoil);
     actors++;
   }
