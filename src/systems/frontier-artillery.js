@@ -2,6 +2,7 @@
  * that shields, deflects or heals the wall works against every volley. */
 import { ARENA, clamp, emit } from '../shared.js';
 import { launchBarrage } from './frontier-barrage.js';
+import { recordResponse } from './frontier-review.js';
 
 export const MIRROR_LIMIT = 4;
 export const MIRROR_WARNING = 3.6;
@@ -24,6 +25,7 @@ export function stopSpotter(f, enemy) {
   if (enemy.frontierAuxiliary || enemy.frontierStopped || enemy.frontierFired) return;
   enemy.frontierStopped = true;
   f.stopped = (f.stopped || 0) + 1;
+  recordResponse(f, 'spotter');
   markBlock(f);
 }
 
@@ -37,6 +39,7 @@ export function mirrorHit(state, f, repeat) {
   if (f.echoAt && !f.echo) {
     f.echoAt = 0;
     f.interrupts++;
+    recordResponse(f, 'discharged');
     notice(state, f, 'cancel');
   } else if (!f.echoAt && f.echo === MIRROR_LIMIT) {
     f.echoAt = state.time + MIRROR_WARNING;
@@ -47,6 +50,7 @@ export function updateMirror(state, f, overdrive, addProjectile) {
   if (overdrive) {
     if (f.echoAt) {
       f.interrupts++;
+      recordResponse(f, 'discharged');
       notice(state, f, 'cancel');
     }
     f.echo = 0;
@@ -55,6 +59,7 @@ export function updateMirror(state, f, overdrive, addProjectile) {
     const hits = 4 + f.echo;
     launchBarrage(state, addProjectile, { x: ARENA.heroX, y: 24 }, hits, .03 * hits);
     f.volleys++;
+    recordResponse(f, 'reflected');
     f.echo = 0;
     f.echoAt = 0;
     notice(state, f, 'shell');
@@ -77,6 +82,7 @@ export function updateRetaliation(state, f, enemy, addProjectile) {
   enemy.frontierPriority = false;
   launchBarrage(state, addProjectile, enemy, enemy.isBoss ? 5 : 3, enemy.isBoss ? .22 : .13);
   f.volleys++;
+  recordResponse(f, f.rule === 'convoy' ? 'armorFire' : 'prismFire');
   notice(state, f, 'shell');
 }
 
@@ -130,6 +136,7 @@ function resolveSalvo(state, f, key, target, interrupt, addProjectile) {
   }
   if ((!target && !delayed) || interrupt) {
     f.interrupts++;
+    if (delayed) recordResponse(f, 'jam');
     if (target) {
       if (!delayed || target.id !== f.salvo?.id) stopSpotter(f, target);
       target.frontierExposedUntil = state.time + 3;
@@ -137,6 +144,7 @@ function resolveSalvo(state, f, key, target, interrupt, addProjectile) {
     notice(state, f, 'cancel');
   } else {
     f.volleys++;
+    recordResponse(f, delayed ? 'backup' : 'artillery');
     if (target) target.frontierFired = true;
     notice(state, f, 'shell');
     if (delayed) {

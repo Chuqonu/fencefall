@@ -6,6 +6,8 @@
 import { ARENA, STAGES_PER_CHAPTER, TOTAL_STAGES, WAVES_PER_STAGE, clamp, emit } from '../shared.js';
 import { FRONTIER_CHAPTERS, FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
 import { validEncounterSnapshot } from './frontier-save.js';
+import { recordResponse, validReview } from './frontier-review.js';
+export { getFrontierReview } from './frontier-review.js';
 import {
   MIRROR_LIMIT, MIRROR_WARNING, isLeader, living, markBlock, mirrorHit, notice,
   stopSpotter, updateMirror, updateRetaliation, updateSalvos,
@@ -104,17 +106,23 @@ export function tideBoost(state, enemy, speedFactor) {
 function vent(f, amount) {
   const removed = Math.min(f.heat, amount);
   f.heat -= removed;
+  const meters = Math.floor(f.vented / 100);
   f.vented = (f.vented || 0) + removed;
+  if (Math.floor(f.vented / 100) > meters) recordResponse(f, 'vent');
   f.blockVent = (f.blockVent || 0) + removed;
   if (f.blockVent >= 50) markBlock(f);
 }
 
 function shatter(state, f, enemy, duration) {
+  const lastSecond = enemy.frontierRule === 'convoy' && enemy.frontierDue > state.time
+    && enemy.frontierDue - state.time <= 1;
   enemy.frontierExposedUntil = state.time + duration;
   enemy.frontierDue = 0;
   enemy.frontierStacks = 0;
   enemy.frontierPriority = false;
   f.breaks++;
+  recordResponse(f, enemy.frontierRule === 'relay' ? 'prism' : 'armor');
+  if (lastSecond) recordResponse(f, 'lastSecond');
   if (state.trial && f.rule === 'relay' && enemy.frontierRule === 'relay') vent(f, 25);
   if (enemy.frontierRule === f.rule) markBlock(f);
   notice(state, f, 'break', duration);
@@ -218,11 +226,13 @@ function updateTide(state, f, overdrive, addProjectile) {
     f.tideAt = 0;
     markBlock(f);
     f.interrupts++;
+    recordResponse(f, 'tideStop');
     notice(state, f, 'cancel');
   } else if (state.time >= f.tideAt) {
     f.tideAt = 0;
     f.tideUntil = state.time + TIDE_DURATION;
     f.surges++;
+    recordResponse(f, 'surges');
     if (pilot) {
       pilot.frontierPriority = false;
       launchBarrage(state, addProjectile, pilot, 4, .2);
@@ -246,6 +256,7 @@ function updateHeat(state, f, dt, overdrive, applyWallDamage) {
   }
   if (f.heat >= 100) {
     f.meltdowns++;
+    recordResponse(f, 'eruption');
     f.heat = 12;
     notice(state, f, 'blast');
     volley(state, applyWallDamage, null, 4, 0.24);
@@ -332,6 +343,7 @@ export function validateFrontierState(f, stage, snapshot = null) {
   if (!inRange(f.vented, 0, 1e10) || !inRange(f.blockVent, 0, 1e10)) return false;
   if (f.pilotId != null && (f.rule !== 'tide' || typeof f.pilotId !== 'string' || !/^e[0-9]{1,16}$/.test(f.pilotId))) return false;
   if (!inRange(f.lastFeed ?? -1, -1, 1e8)) return false;
+  if (!validReview(f)) return false;
   if (f.echo !== undefined || f.echoAt !== undefined) {
     if (f.rule !== 'convoy' || !Number.isInteger(f.echo) || !inRange(f.echo, 0, MIRROR_LIMIT)) return false;
     if (!timestamp(f.echoAt ?? 0) || (f.echoAt && !f.echo) || (f.echo === MIRROR_LIMIT && !f.echoAt)) return false;

@@ -1,0 +1,156 @@
+/**
+ * Keep one count and the last wave per event type. No per-hit history,
+ * player identifiers or inferred damage attribution. A fired barrage may
+ * have been blocked by a successful wall defense.
+ */
+import { TOTAL_STAGES, WAVES_PER_STAGE } from '../shared.js';
+import { getStageSpec } from '../data/expeditions.js';
+import { FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
+
+const text = (zh, en) => ({ zh, en });
+const event = (meter, zh, en, nextZh, nextEn) => ({
+  meter, label: text(zh, en), hint: text(nextZh, nextEn),
+  threat: meter === 'volleys' || meter === 'surges' || meter === 'meltdowns',
+});
+
+const VALID_KEYS = {
+  convoy: ['armor', 'lastSecond', 'armorFire', 'reflected', 'discharged'],
+  tide: ['surges', 'tideStop'],
+  relay: ['prism', 'prismFire', 'eruption', 'vent'],
+  siege: ['artillery', 'backup', 'jam', 'spotter'],
+  molten: ['eruption', 'vent', 'surges', 'tideStop'],
+};
+
+const EVENTS = {
+  armor: event('breaks', '拆除护板', 'Plate breaks',
+    '连发拆板后继续瞄准领队，抓住 3 秒破甲期。', 'Focus the leader for three seconds after breaking its plates.'),
+  lastSecond: event('breaks', '最后 1 秒破板', 'Last-second breaks',
+    '下次把主炮对准有标记的领队，提早拆板。', 'Line up the marked leader with your gun before the countdown.'),
+  armorFire: event('volleys', '护板反击', 'Armor salvos',
+    '优先主炮连发或元素反应，倒数结束前拆完护板。', 'Use Burst or reactions on the marked leader before the timer runs out.'),
+  reflected: event('volleys', '镜面反击', 'Mirror salvos',
+    '换伤害类型削弱反射。留超载给 4 格满后的倒数。', 'Mix damage types to drain charge. Save Overdrive for the four-bar warning.'),
+  discharged: event('interrupts', '化解反射', 'Mirror cancels',
+    '交替使用主炮和异系技能，减少同系连击蓄能。', 'Pair your gun with a different element to limit mirror charge.'),
+  surges: event('surges', '涨潮冲击', 'Surges through',
+    '等涨潮倒数再开超载。没充满时用减速拦地面敌人。', 'Wait for the tide warning to use Overdrive. Slow ground units while charging.'),
+  tideStop: event('interrupts', '截断涨潮', 'Tides stopped',
+    '预警时超载可以同时挡住冲击和突进。', 'Overdrive during a warning stops both the impact and the rush.'),
+  prism: event('breaks', '击碎棱镜', 'Prisms broken',
+    '保留物理弹搭配元素技能，碎镜后集中输出。', 'Pair physical bullets with an elemental skill, then focus the exposed prism.'),
+  prismFire: event('volleys', '棱镜反击', 'Prism salvos',
+    '同系直击会叠层。让主炮和技能打出不同伤害。', 'Equip a skill that deals a different damage type from your gun.'),
+  artillery: event('volleys', '主炮齐射', 'Main salvos',
+    '炮击倒数时手动瞄准引导者，主炮会造成额外伤害。', 'Aim at the marked spotter during the countdown for bonus gun damage.'),
+  backup: event('volleys', '副炮齐射', 'Backup salvos',
+    '手瞄命中任一标记可断副炮。标记消失后仍可超载。', 'Hit either marker manually. Overdrive still works after the spotter falls.'),
+  jam: event('interrupts', '中断副炮', 'Backups jammed',
+    '先手瞄命中标记断副炮，超载就能留给主炮。', 'Jam the backup with a manual hit to save Overdrive for the main shot.'),
+  spotter: event('stopped', '首炮前压制', 'Spotters stopped',
+    '引导者出现时优先集火，超载可打断紧急炮击。', 'Focus the spotter early and save Overdrive for a late interrupt.'),
+  eruption: event('meltdowns', '炉心喷发', 'Heat blasts',
+    '用冰电直击持续降温。炉温过半后超载排热。', 'Cool with ice or electric hits. Vent with Overdrive above half heat.'),
+  vent: event('vented', '累计排热整管', 'Full meters vented',
+    '保留一项高频冰电攻击，避免过热。', 'Keep a fast ice or electric attack to prevent overheating.'),
+};
+
+export function recordResponse(f, key) {
+  const review = f.review ??= {};
+  const entry = review[key] ??= { count: 0, wave: f.wave };
+  entry.count++;
+  entry.wave = f.wave;
+}
+
+/** Old and partially completed battles can have no report yet. */
+export function validReview(f) {
+  if (f.review === undefined) return true;
+  if (!f.review || typeof f.review !== 'object' || Array.isArray(f.review)) return false;
+  for (const [key, entry] of Object.entries(f.review)) {
+    if (f.id !== 'eclipse' && !VALID_KEYS[f.id]?.includes(key)) return false;
+    if (!Object.hasOwn(EVENTS, key) || !entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+    const meter = EVENTS[key].meter;
+    const limit = meter === 'vented' ? Math.floor(f.vented / 100) : f[meter];
+    if (!Number.isInteger(entry.wave) || entry.wave < 1 || entry.wave > f.wave) return false;
+    if (!Number.isFinite(limit) || !Number.isInteger(entry.count) || entry.count < 1 || entry.count > limit) return false;
+  }
+  return true;
+}
+
+function describe(state, key, entry) {
+  const data = EVENTS[key];
+  const { count, wave } = entry;
+  const f = state.systems.frontier;
+  const rule = f.id === 'eclipse' ? ruleAtWave(getStageSpec(state.stageNumber).frontier, wave) : f.id;
+  let hint = data.hint;
+  if ((key === 'eruption' || key === 'vent') && rule === 'relay') {
+    hint = text('切换伤害类型击碎棱镜，每次排热 25 点。', 'Alternate types. Each shattered prism vents 25 heat.');
+  }
+  if (state.trial && (key === 'tideStop' || key === 'surges') && rule === 'tide') {
+    hint = text('优先集火标记的引潮者，倒数快结束再开超载。', 'Focus the marked pilot. Use Overdrive if the warning is about to end.');
+  }
+  return {
+    key, count, wave, tone: data.threat ? 'warning' : 'success', hint,
+    label: text(data.label.zh + ' ×' + count + ' · 最近第 ' + wave + ' 波',
+      data.label.en + ' ×' + count + ' · Last W' + wave),
+  };
+}
+
+/** Report observed successes or threats. Never turn incoming fire into a
+ * claim that the wall took damage, or a missed goal into a cause of loss. */
+export function getFrontierReview(state) {
+  if (!state || state.endless || !['victory', 'defeat'].includes(state.phase)) return null;
+  const stage = state.stageNumber;
+  if (!Number.isInteger(stage) || stage <= 200 || stage > TOTAL_STAGES) return null;
+  const f = state.systems?.frontier;
+  if (!f || !Object.hasOwn(FRONTIER_RULES, f.rule) || !validReview(f)) return null;
+  const victory = state.phase === 'victory';
+  const wave = f.wave;
+  const log = f.review || {};
+  let risk, success;
+  for (const key of Object.keys(log)) {
+    const entry = log[key];
+    if (EVENTS[key].threat) {
+      if (!risk || entry.wave >= log[risk].wave) risk = key;
+    } else if (!success || entry.wave >= log[success].wave) {
+      success = key;
+    }
+  }
+  const latestWasRisk = risk && (!success || log[risk].wave >= log[success].wave);
+  if (risk && (victory ? latestWasRisk : wave - log[risk].wave <= 3)) {
+    return describe(state, risk, log[risk]);
+  }
+
+  const rule = FRONTIER_RULES[f.rule];
+  if (victory && f.id === 'eclipse') {
+    const spec = getStageSpec(stage).frontier;
+    const blocks = WAVES_PER_STAGE / 5;
+    const count = [1, 2, 4, 8].filter(bit => f.blockMask & bit).length;
+    const firstMiss = [0, 1, 2, 3].find(n => !(f.blockMask & (1 << n)));
+    if (firstMiss !== undefined) {
+      const begin = firstMiss * 5 + 1;
+      return {
+        key: 'sector', tone: 'info', count, wave: begin,
+        label: text('应对 ' + count + '/' + blocks + ' · 第 ' + begin + '–' + (begin + 4) + ' 波未达标',
+          count + '/' + blocks + ' sectors · Missed W' + begin + '–' + (begin + 4)),
+        hint: FRONTIER_RULES[ruleAtWave(spec, begin)].hint,
+      };
+    }
+  }
+  if (victory && success) {
+    const key = log.lastSecond ? 'lastSecond' : success;
+    return describe(state, key, log[key]);
+  }
+
+  // A defeat before the first leader, or an older snapshot without the log,
+  // still has a real wave and a relevant action for that stretch of the run.
+  const count = Number.isInteger(state.kills) ? state.kills : 0;
+  return {
+    key: 'wave', count, wave, tone: 'info',
+    label: text('第 ' + wave + ' 波' + (victory ? '守住' : '失守') + ' · 击杀 ' + count,
+      (victory ? 'Held W' : 'Lost W') + wave + ' · ' + count + ' kills'),
+    hint: wave < 3
+      ? text('先补主炮连发或范围技能，再准备第 3 波领队。', 'Start with Burst or area damage for the wave 3 leader.')
+      : rule.hint,
+  };
+}
+

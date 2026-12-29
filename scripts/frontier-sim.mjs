@@ -15,7 +15,7 @@ import { SKILLS } from '../src/data/skills.js';
 import { getFrontierTrial } from '../src/data/frontier.js';
 import { getStageSpec, TOTAL_STAGES } from '../src/data/expeditions.js';
 import { configureDoctrine, getDoctrineProgress } from '../src/systems/doctrines.js';
-import { getFrontierCue, getFrontierObjective } from '../src/systems/frontier.js';
+import { getFrontierCue, getFrontierObjective, getFrontierReview } from '../src/systems/frontier.js';
 import { settleRun } from '../src/systems/progression.js';
 import { validateProfile, validateRun } from '../src/storage.js';
 
@@ -84,6 +84,7 @@ function verifySave(state) {
   assert.equal(restored.trial, state.trial);
   assert.deepEqual(getFrontierCue(restored, 'zh'), before);
   assert.deepEqual(getFrontierObjective(restored), getFrontierObjective(state));
+  assert.deepEqual(restored.systems.frontier?.review, state.systems.frontier?.review);
   restored.paused = false;
   return restored;
 }
@@ -184,6 +185,11 @@ export function simulateFrontier({
   }
   const f = state.systems.frontier;
   const objective = getFrontierObjective(state);
+  const review = getFrontierReview(state);
+  if (objective) {
+    assert.ok(review?.label.zh && review.label.en && review.hint.zh && review.hint.en);
+    assert.ok(review.wave > 0 && review.wave <= state.wave.current);
+  }
   const settlement = settleRun(p, state);
   assert.equal(settlement.result, state.phase);
   assert.equal(validateProfile(p).ok, true, 'invalid profile ' + runId);
@@ -210,6 +216,7 @@ export function simulateFrontier({
       volleys: f.volleys, cooled: f.cooled, vented: round(f.vented), meltdowns: f.meltdowns,
       blocks: f.blockMask,
     },
+    review: review && { key: review.key, wave: review.wave, count: review.count, tone: review.tone },
     savedAt, saveChecks, stars: settlement.stars, coins: settlement.coins, solvent: settlement.washSolvent,
   };
 }
