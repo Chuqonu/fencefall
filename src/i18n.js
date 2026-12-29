@@ -958,8 +958,30 @@ export function formatGemEffect(affixId, value, lang = 'en') {
     const modTxt = pctMod === 0 ? '' : (l === 'zh' ? ` (枪伤${pctMod > 0 ? '+' : ''}${pctMod}%)` : ` (Gun ${pctMod > 0 ? '+' : ''}${pctMod}%)`);
     return (l === 'zh' ? `穿透 +1${modTxt}` : `Pierce +1${modTxt}`);
   }
+  if(affixId==='instakill') {
+    const chance=(Math.round(numVal*1000)/10)+'%';
+    return l==='zh'?chance+' 几率秒杀普通敌人':chance+' chance to execute regular foes';
+  }
   if (spec.unit === '%') return `${name} +${Math.round(numVal * 1000) / 10}%`;
-  if (spec.unit === '%hp') return `${name} ${Math.round(numVal * 1000) / 10}%HP`;
+  if (spec.unit === '%hp') {
+    const zh=l==='zh';
+    const pct=(Math.round(numVal*1000)/10)+'%';
+    if(affixId==='crit_max_hp'||affixId==='hit_max_hp') {
+      const crit=affixId==='crit_max_hp';
+      const rank=spec.values.indexOf(numVal);
+      const cap=spec.capMults?.[rank];
+      const limit=cap?(zh?'（上限 '+cap+' 倍攻击）':' (max '+cap+'× ATK)'):'';
+      return (zh?(crit?'暴击':'命中')+'追加目标最大生命的 '+pct
+        :(crit?'Crits':'Hits')+' deal +'+pct+' of max HP')+limit;
+    }
+    if(affixId==='thermo_pct_burn')return zh?'温压弹 · '+pct+' 最大生命，灼烧 '+pct+'/秒'
+      :'Thermobaric · '+pct+' max HP + '+pct+'/s burn';
+    if(affixId==='laser_pct_burn')return zh?'激光命中冻伤目标 · '+pct+' 最大生命/秒'
+      :'Laser on frostbite · '+pct+' max HP/s';
+    const skill=affixId==='wind_pct_burn'?(zh?'旋风':'Cyclone')
+      :affixId==='elec_pct_burn'?(zh?'电磁穿刺':'Electro Pierce'):name;
+    return skill+' · '+pct+(zh?' 最大生命/秒':' max HP/s');
+  }
   if (spec.unit === '%atk') return `${name} ${Math.round(numVal * 100)}%ATK`;
   if (spec.unit === 's') return `${name} ${numVal}s`;
   if (spec.unit === 'hits') return l === 'zh' ? `免疫前 ${numVal} 次伤害` : `Block ${numVal} Wall Hits`;

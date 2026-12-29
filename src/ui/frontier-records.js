@@ -5,7 +5,7 @@ import {FRONTIER_CHAPTERS, getFrontierTrial, isFrontierTrialUnlocked} from '../d
 import {getStageSpec, highestUnlockedStage} from '../data/expeditions.js';
 import {SKILLS} from '../data/skills.js';
 import {formatGemEffect} from '../i18n.js';
-import {GEM_AFFIXES,getGemAffixValue,getGemBucketForAffix} from '../data/meta-catalog.js';
+import {getGemAffixValue,getGemBucketForAffix} from '../data/meta-catalog.js';
 import {DOCTRINES, FRONTIER_START} from '../systems/doctrines.js';
 import {gemProgress} from '../systems/gem-goal.js';
 import {getTrialRewardPreview,getRecoveryTrialChoices} from '../systems/progression.js';
@@ -98,8 +98,9 @@ export function trialDetails(ctx, stage, trigger, actions, trackedGoal) {
   );
   const preview=earned?null:getTrialRewardPreview(profile,stage);
   if (preview) {
-    const affix = GEM_AFFIXES[preview.affixId].name[lang];
-    const dual = GEM_AFFIXES[preview.withMedalAffixId].name[lang];
+    const effect = id=>formatGemEffect(id,getGemAffixValue(id,'supreme'),lang);
+    const affix = effect(preview.affixId);
+    const dual = effect(preview.withMedalAffixId);
     const normalLoot = (zh ? '预计词条 · ' : 'Expected affix · ') + affix;
     const extraLoot = (zh ? '同场新获战术勋章时改为 ' : 'With a new style medal · ') + dual;
     panel.body.append(h(doc, 'p', {className: 'ff-trial-affix',
@@ -170,7 +171,7 @@ export function trialReport(ctx, result) {
   const cleared = won(profile, result.stage);
   const reward = result.convertedCoins != null
     ? (zh ? `背包已满，折合金币 +${result.convertedCoins}` : `Bag full, +${result.convertedCoins} coins`)
-    : (zh ? '至高宝石 · ' : 'Supreme gem · ') + (GEM_AFFIXES[result.affixId]?.name?.[lang] || '');
+    : (zh ? '至高宝石 · ' : 'Supreme gem · ') + (result.affixId?formatGemEffect(result.affixId,getGemAffixValue(result.affixId,'supreme'),lang):'');
   return h(doc, 'section', {className: 'ff-objective-result' + (cleared ? ' earned' : ''), 'data-testid': 'trial-result'}, [
     h(doc, 'strong', {text: (zh ? '试炼 · ' : 'Trial · ') + trial.name[lang] + `  ${result.medals}/${trialCount}`}),
     h(doc, 'span', {text: result.isNew ? reward : cleared

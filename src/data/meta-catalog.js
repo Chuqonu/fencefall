@@ -613,7 +613,7 @@ export const GEM_AFFIXES = freezeDeep({
     values: [null, null, null, null, 0.01, 0.02, 0.03],
     capMults: [null, null, null, null, 2500, 5000, 10000],
     unit: '%',
-    name: { en: 'Instakill Non-Boss', zh: '秒杀非首领（致命伤害）' },
+    name: { en: 'Execute regular foes', zh: '秒杀普通敌人' },
     desc: {
       en: 'Chance on hit to execute non-Elite/Boss zombies (up to 2500×/5000×/10000× ATK).',
       zh: '造成伤害时有概率秒杀普通怪物（伤害上限 2500×/5000×/10000× 攻击力）。',
@@ -824,8 +824,8 @@ export const GEM_AFFIXES = freezeDeep({
     unit: '%hp',
     name: { en: 'Cyclone True %HP Burn', zh: '风百（旋风真百分比燃烧）' },
     desc: {
-      en: 'Cyclone inflicts uncapped X% Max HP true burn over 3s.',
-      zh: '旋风加农命中附带无上限 X% 最大生命值真伤燃烧（持续 3 秒）。',
+      en: 'Cyclone burns for a share of the target’s max HP each second for 3s. No ATK cap.',
+      zh: '旋风加农命中后，按目标最大生命值每秒灼烧，基础持续 3 秒，无攻击力上限。',
     },
   },
   thermo_pct_burn: {
@@ -837,8 +837,8 @@ export const GEM_AFFIXES = freezeDeep({
     unit: '%hp',
     name: { en: 'Thermobaric True %HP Burn', zh: '温百（温压弹真百分比燃烧）' },
     desc: {
-      en: 'Thermobaric explosion adds uncapped +2% Max HP true burn damage.',
-      zh: '温压弹爆炸追加无上限 +2% 最大生命值真伤燃烧。',
+      en: 'Thermobaric adds 2% of max HP on impact, then 2% per second for 2s. No ATK cap.',
+      zh: '温压弹爆炸追加目标最大生命值 2% 的真伤，随后每秒灼烧 2%，基础持续 2 秒，无攻击力上限。',
     },
   },
   elec_pct_burn: {
@@ -850,8 +850,8 @@ export const GEM_AFFIXES = freezeDeep({
     unit: '%hp',
     name: { en: 'Electro True %HP Burn', zh: '电百（电磁穿刺真百分比灼烧）' },
     desc: {
-      en: 'Electro Pierce inflicts uncapped 2.5% Max HP true shock burn over 5s.',
-      zh: '电磁穿刺命中附带无上限 2.5% 最大生命值灼电真伤（持续 5 秒）。',
+      en: 'Electro Pierce deals 2.5% of the target’s max HP per second for 5s. No ATK cap.',
+      zh: '电磁穿刺命中后，每秒造成目标最大生命值 2.5% 的真伤，基础持续 5 秒，无攻击力上限。',
     },
   },
   laser_pct_burn: {
@@ -863,8 +863,8 @@ export const GEM_AFFIXES = freezeDeep({
     unit: '%hp',
     name: { en: 'Guided Laser True %HP Frostburn', zh: '激百（制导激光真百分比冻伤）' },
     desc: {
-      en: 'Guided Laser inflicts uncapped 0.5% Max HP/s true damage on frostbitten targets.',
-      zh: '制导激光对冻伤目标造成无上限 0.5% 最大生命值/秒真伤。',
+      en: 'Guided Laser on frostbite deals 0.5% of max HP per second for 1.5s. No ATK cap.',
+      zh: '制导激光命中冻伤目标后，每秒造成目标最大生命值 0.5% 的真伤，基础持续 1.5 秒，无攻击力上限。',
     },
   },
   freeze_burn_stacks: {
