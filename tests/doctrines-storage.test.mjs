@@ -406,3 +406,46 @@ test('wall injury recap accepts old and partial runs and bounds each damage sour
     assert.ok(!validateRun(raw).ok);
   }
 });
+
+test('sparse and mismatched historical receipts never corrupt a restored battle or pay twice', () => {
+  const p = createProfile();
+  const runId = 'restored-paid';
+  const first = startRun({ profile: p, stage: 1, seed: 45, runId });
+  first.phase = 'victory';
+  const receipt = settleRun(p, first);
+  const minimal = { runId, currency: receipt.currency, result: receipt.result, coins: receipt.coins };
+  for (const [row, amount] of [
+    [minimal, receipt.coins],
+    [receipt, receipt.coins],
+    [{ ...receipt, gearDrops: [null] }, 0],
+    [{ ...receipt, gemDrops: [{}] }, 0],
+    [{ ...receipt, masteredCards: ['not-a-card'] }, 0],
+    [{ ...receipt, wave: 1e10 }, 0],
+    [{ ...receipt, stageNumber: 2, stageId: 'stage_2' }, 0],
+    [{ ...receipt, difficulty: 'veteran' }, 0],
+    [{ ...receipt, result: 'defeat' }, 0],
+    [{ ...receipt, stageId: 'stage_2' }, 0],
+  ]) {
+    const raw = structuredClone(p);
+    raw.settlementLedger[runId] = row;
+    const loaded = validateProfile(raw);
+    assert.ok(loaded.ok);
+    const owner = loaded.value;
+    const before = structuredClone(owner);
+    const replay = startRun({ profile: owner, stage: 1, seed: 45, runId });
+    replay.phase = 'victory';
+    const again = settleRun(owner, replay);
+    assert.equal(again.coins, amount);
+    assert.ok(validateRun(exportRun(replay)).ok);
+    assert.deepEqual(owner, before);
+    const stored = importSave(exportSave(owner, exportRun(replay)), store());
+    assert.ok(stored.ok);
+    const settled = structuredClone(stored.profile);
+    settleRun(stored.profile, stored.run);
+    assert.deepEqual(stored.profile, settled);
+  }
+  const ambiguous = structuredClone(p);
+  ambiguous.settledRuns = [];
+  ambiguous.settlementLedger[runId].gemDrops = [null];
+  assert.ok(!validateProfile(ambiguous).ok);
+});

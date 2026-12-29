@@ -2446,7 +2446,10 @@ export function settleRun(profile, runState) {
 
   // Idempotency guard 1: run already carries its settlement.
   if (isSettlement(runState.settlement) && runState.settlement.runId === runState.runId) {
-    if (isPlainObject(profile)) rememberSettlement(profile, runState.settlement);
+    if (isPlainObject(profile) && (!Array.isArray(profile.settledRuns)
+        || !profile.settledRuns.includes(runState.runId))) {
+      rememberSettlement(profile, runState.settlement);
+    }
     return runState.settlement;
   }
 
@@ -2461,12 +2464,26 @@ export function settleRun(profile, runState) {
   if (isPlainObject(profile) && runId) {
     ensureLedger(profile);
     const saved = Object.hasOwn(profile.settlementLedger, runId) ? profile.settlementLedger[runId] : null;
-    if (isSettlement(saved) && saved.runId === runId) {
-      runState.settlement = saved;
-      return saved;
+    const paid = isSettlement(saved) && saved.runId === runId;
+    const restoredStage = parseStageNumber(runState.stageNumber ?? runState.stageId ?? runState.expedition);
+    const difficulty = readDifficulty(runState);
+    if (paid && !invalidTrial
+        && (saved.stageNumber === undefined || saved.stageNumber === restoredStage)
+        && (saved.stageId === undefined || saved.stageId === 'stage_' + restoredStage)
+        && (saved.difficulty === undefined || saved.difficulty === difficulty)
+        && (runState.endless || saved.result === resolveResult(runState))
+        && (!saved.trial || runState.trial || runState.endless)) {
+      // Sparse historical receipts retain the original award display. Fill
+      // only missing live-run fields, without modifying the owner's ledger.
+      const complete = saved.time !== undefined && saved.kills !== undefined
+        && saved.wave !== undefined && saved.difficulty !== undefined;
+      runState.settlement = complete ? saved : Object.freeze({
+        stageNumber: restoredStage, stageId: 'stage_' + restoredStage,
+        difficulty, time: 0, kills: 0, wave: 0, ...saved,
+      });
+      return runState.settlement;
     }
-    if (profile.settledRuns.includes(runId) || runState.endless === true || invalidTrial) {
-      const restoredStage = parseStageNumber(runState.stageNumber ?? runState.stageId ?? runState.expedition);
+    if (paid || profile.settledRuns.includes(runId) || runState.endless === true || invalidTrial) {
       const restored = Object.freeze({
         runId,
         stageId: `stage_${restoredStage}`,

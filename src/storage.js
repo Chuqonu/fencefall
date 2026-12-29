@@ -814,6 +814,14 @@ export function validateProfile(raw) {
   }
   const ledger = profile.settlementLedger === undefined ? pass({}) : sanitizeJson(profile.settlementLedger);
   if (!ledger.ok || !isPlain(ledger.value)) return fail(ledger.reason === 'invalid_bounds' ? 'invalid_bounds' : 'invalid_profile');
+  // A stale receipt can be copied back onto a live run after a reload.
+  // Keep the permanent paid ID when discarding corrupt optional details.
+  // Without matching payment history, reject the ambiguous record instead.
+  for (const [id, receipt] of Object.entries(ledger.value)) {
+    if (validHistoryReceipt(id, receipt)) continue;
+    if (!settledRuns.includes(id)) return fail('invalid_profile');
+    delete ledger.value[id];
+  }
   const best = profile.best === undefined ? pass({}) : sanitizeJson(profile.best);
   if (!best.ok || !isPlain(best.value)) return fail(best.reason === 'invalid_bounds' ? 'invalid_bounds' : 'invalid_profile');
 
@@ -1262,6 +1270,22 @@ function validRewardDetails(receipt, stage) {
         || (trial.newFeats & ~trial.feats) || (receipt.result !== 'victory' && trial.newFeats)) return false;
   }
   return true;
+}
+
+// Older ledgers may contain only runId, result and currency. Stage,
+// outcome and difficulty are matched again against the actual replay.
+function validHistoryReceipt(id, receipt) {
+  if (!isPlain(receipt) || receipt.runId !== id || !isId(id) || !RESULTS.has(receipt.result)
+      || !isNum(receipt.currency, 0, MAX_CURRENCY)) return false;
+  if ((receipt.difficulty !== undefined && !isDifficulty(receipt.difficulty))
+      || (receipt.time !== undefined && !isNum(receipt.time, 0, MAX_TIME))
+      || (receipt.kills !== undefined && !isInt(receipt.kills, 0, MAX_UNIT_KILLS))
+      || (receipt.wave !== undefined && !isInt(receipt.wave, 0, MAX_WAVE))) return false;
+  const stage = receipt.stageNumber ?? (typeof receipt.stageId === 'string'
+    ? Number(receipt.stageId.slice(6)) : 1);
+  if (!isInt(stage, 1, TOTAL_STAGES) || receipt.stageNumber === null
+      || (receipt.stageId !== undefined && receipt.stageId !== 'stage_' + stage)) return false;
+  return validRewardDetails(receipt, stage);
 }
 
 function validateSettlement(settlement, runId, difficulty) {
