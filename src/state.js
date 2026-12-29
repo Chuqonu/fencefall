@@ -20,6 +20,7 @@ import {
   parseStageNumber,
 } from './systems/progression.js';
 import { createDoctrines } from './systems/doctrines.js';
+import { isFrontierTrialUnlocked } from './data/frontier.js';
 import { getChapterForStage } from './data/expeditions.js';
 
 const VALID_SPEEDS = new Set([1, 1.5, 2, 3, 10]);
@@ -99,6 +100,7 @@ export function createDefaultProfile(language = 'en', options = {}) {
       claimedChapterChests: {},
       claimedStageKeys: {},
       frontierMedals: [],
+      frontierTrials: [],
     },
     patrol: {
       lastClaimMs: nowMs,
@@ -202,6 +204,7 @@ export function createRunState(options = {}) {
     difficulty,
     stageId: canonicalStageId,
     stageNumber: stageNum,
+    trial: options?.trial === true && isFrontierTrialUnlocked(prof, stageNum),
     stageNum,
     biome: chapter?.biome || 'wasteland',
     expedition: canonicalStageId,

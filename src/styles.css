@@ -7004,3 +7004,192 @@ html.is-ios-standalone .hud.battle-top {
   .ff-mod.btn { padding: 7px; }
   .ff-medals span { font-size: .66rem; }
 }
+
+/* Preserve the portrait sightline, with a separate preparation column on PCs. */
+.ff-base-showcase { display: none; }
+.ff-lobby-hero .ff-hero-sightline {
+  align-items: stretch;
+  background: linear-gradient(105deg, rgba(9,15,21,.96),rgba(11,19,27,.54) 68%,rgba(18,26,34,.2)) !important;
+  min-height: 0;
+  padding: 8px 10px 9px;
+  gap: 6px;
+}
+.ff-lobby-hero .ff-stage-kicker-row { align-items: center; }
+.ff-lobby-hero .ff-stage-kicker { display: flex; align-items: center; gap: 9px; }
+.ff-lobby-hero .ff-stage-stencil-num {
+  font: 800 1.04rem/1.25 var(--font-mono);
+  letter-spacing: .02em;
+  white-space: nowrap;
+  color: #fed07a;
+}
+.ff-zone-name {
+  font-size: .82rem;
+  color: #dbe4e9;
+  line-height: 1.18;
+  padding-left: 9px;
+  border-left: 1px solid #86949c;
+}
+.ff-lobby-hero .ff-stage-stencil-sub {
+  font-size: clamp(1.55rem, 7.8vw, 2.3rem);
+  line-height: 1.12;
+  text-transform: none;
+  overflow-wrap: anywhere;
+  letter-spacing: .02em;
+  color: #fff9ed;
+  margin-bottom: 4px;
+}
+.ff-stage-nav-pair { padding-top: 0; }
+.ff-stage-nav-pair .m-hero-nav, .m-modal-close, .m-stage-arrow {
+  min-width: 42px; width: 42px; min-height: 42px; height: 42px;
+  font-size: 1.18rem; padding: 0;
+}
+.ff-lobby-hero .ff-bare-telemetry {
+  color: #d2dfe9; letter-spacing: 0; font: 500 .78rem/1.42 var(--font-body); gap: 6px;
+}
+.ff-recommended { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.ff-recommended span { white-space: nowrap; }
+.ff-recommended strong { margin-left: 2px; }
+.ff-bare-telemetry strong.is-ready-low { color: #ffad96; }
+.ff-bare-telemetry strong.is-ready-ok { color: #90ebcc; }
+.ff-lobby-hero .ff-leader-wrap { width: 100%; margin: 0; }
+.ff-lobby-hero .ff-leader-svg { height: 7px; opacity: .65; }
+.ff-lobby-hero .ff-squad-tag {
+  display: flex; align-items: center; flex-direction: row; gap: 6px;
+  padding: 3px 6px; letter-spacing: 0;
+}
+.ff-lobby-hero .ff-clear-mark { font-size: .73rem; letter-spacing: 0; }
+.ff-lobby-hero .m-intel-roster {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  overflow: visible;
+}
+.ff-lobby-hero .m-intel-mob {
+  min-width: 0;
+  width: 100%;
+  max-width: none;
+  padding: 5px 2px;
+  min-height: 80px;
+  height: auto;
+  gap: 3px;
+  background: #0b131adc;
+}
+.ff-lobby-hero .m-intel-mob.is-boss { background: #34171bd9; order: -1; }
+.ff-lobby-hero .m-intel-mob-name {
+  line-height: 1.18;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  letter-spacing: -.01em;
+}
+.ff-lobby-hero .m-mob-pill { padding: 1px 3px; }
+.ff-lobby-hero .m-intel-micro-pills { gap: 2px; }
+.ff-lobby-hero .ff-prep-row .ff-operator-tag {
+  display: flex; flex-direction: row; align-items: center; gap: 7px;
+  flex: 1; justify-content: flex-start; text-transform: none;
+  padding: 6px 10px;
+  background: #0c151ce6;
+}
+.ff-op-line, .ff-op-line.is-sub { display: block; font-size: .82rem; letter-spacing: 0; }
+.ff-op-line.is-sub { font-size: .74rem; }
+.ff-operator-tag > span:last-child { margin-left: auto; font-size: 1.16rem; }
+.ff-obj-tag.ff-ghost-tag {
+  letter-spacing: 0; text-transform: none; text-align: right;
+  font-family: var(--font-body); font-weight: 600; color: #e4edf4; background: #101920e6;
+}
+.ff-brief .ff-objective { padding-top: 7px; color: #ffce7e; }
+.ff-objective-result {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px;
+  text-align: left; font-size: .78rem; color: #c1d1dc;
+  padding: 9px 8px; background: #15202a; border-left: 2px solid #9bb3c5;
+}
+.ff-objective-result.earned { border-color: #ffc247; }
+.ff-objective-result.earned strong { color: #ffd275; }
+.ff-pause-goals { color: #cbdce8; white-space: pre-line; font-size: .83rem; line-height: 1.52; text-align: left; }
+.ff-pause-card { max-height: calc(100dvh - 30px); overflow-y: auto; }
+.ff-gem-plan { color: #c2dce7; font-size: .8rem; line-height: 1.3; }
+.ff-debrief { text-align: left; }
+.m-settle-subrow .btn { min-height: 42px; }
+.shell.is-menu .menu-root:has(.meta-page.is-results) { padding-bottom: 0; }
+.ff-lobby-hero:has(.ff-brief) .ff-cta-sub { letter-spacing: .05em; }
+.ff-last-report.btn { background: #0e171fd9; border: 1px solid #647b8e66; }
+.shell:has(.is-modal-open) .menu-root { overscroll-behavior: contain; }
+@media (max-width: 440px) {
+  .top-tools.ff-bracket { padding: 1px 2px 1px 4px; gap: 4px; }
+  .topbar .top-settings-btn { width: 39px; min-width: 39px; height: 39px; min-height: 39px; }
+  .topbar .top-settings-btn::after { inset: -2px; }
+  .top-tools .top-currencies { display: grid; grid-template-columns: auto auto; gap: 3px 7px; }
+  .top-tools .top-chip strong { font-size: .71rem; }
+  .top-tools .top-chip.is-coin { grid-column: 1 / -1; }
+  .top-tools .top-chip.is-key { justify-content: flex-end; }
+  .m-modal-head-tools { margin-left: auto; }
+  .m-stage-prog-head { gap: 6px; }
+  .ff-lobby-hero .ff-op-line, .ff-tactics-button strong { font-size: .82rem; }
+  .ff-lobby-hero .ff-op-line.is-sub { font-size: .74rem; }
+  .ff-ready .ff-squad-dots { display: none; }
+}
+@media (max-width: 355px) {
+  .topbar .brand-crest { display: none; }
+  .topbar .brand-sub-row { gap: 3px; }
+  .ff-lobby-hero .ff-stage-kicker { display: block; }
+  .ff-zone-name { display: block; padding: 0; border: none; margin-top: 3px; }
+  .ff-squad-tag .ff-squad-dots { display: none; }
+  .ff-leader-stars .m-stars { font-size: .74rem; }
+  .ff-lobby-hero .ff-prep-row .ff-operator-tag { padding: 5px 6px; }
+  .ff-lobby-hero .m-mob-pill { padding: 1px; }
+}
+@media (min-width: 880px) {
+  .shell.is-menu:has(.meta-page[data-screen="menu"]) { max-width: 1040px; }
+  .meta-page[data-screen="menu"] { width: min(968px,100%); }
+  .m-lobby-stack { gap: 14px; padding: 14px 0; }
+  .m-card.ff-lobby-hero {
+    display: grid; grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    align-items: start;
+    gap: 12px 24px; padding: 0;
+  }
+  .ff-lobby-hero > :not(.ff-lobby-cta-zone) { grid-column: 1; }
+  .ff-lobby-cta-zone {
+    grid-column: 2; grid-row: 1 / 4; align-self: stretch; justify-content: flex-end;
+    gap: 12px; margin: 0;
+  }
+  .ff-base-showcase {
+    flex: 1; min-height: 172px; display: grid;
+    place-items: center; position: relative;
+    background:
+      radial-gradient(ellipse at 52% 72%, #5c829654, transparent 65%),
+      repeating-linear-gradient(0deg, transparent 0 23px,#d3eafe0b 23px 24px),
+      repeating-linear-gradient(90deg, transparent 0 23px,#d3eafe0b 23px 24px),
+      #0b131cd6;
+    outline: 1px solid #a4c9dd44;
+  }
+  .ff-base-designation {
+    position: absolute; inset: 12px 16px auto; display: flex; align-items: center;
+    justify-content: space-between; font: 700 .85rem/1.2 var(--font-mono); letter-spacing: .06em;
+    color: #cedce3;
+  }
+  .ff-base-designation span { color: #ffc153; }
+  .ff-base-showcase .m-gatling-stage-svg {
+    width: auto; height: clamp(160px, 25vh, 245px); margin-top: 18px;
+  }
+  .ff-lobby-hero .ff-hero-sightline { padding: 18px; min-height: 215px; justify-content: space-between; }
+  .ff-lobby-hero .ff-stage-stencil-sub { font-size: clamp(2rem, 3.4vw, 2.85rem); }
+  .ff-lobby-hero .ff-stage-stencil-num { font-size: 1.18rem; }
+  .ff-lobby-hero .ff-zone-name { font-size: .94rem; }
+  .ff-lobby-hero .ff-bare-telemetry { font-size: .92rem; }
+  .ff-lobby-hero .ff-bare-telemetry p { font-size: .93rem !important; }
+  .ff-lobby-hero .m-intel-mob { min-height: 100px; justify-content: center; gap: 6px; }
+  .ff-lobby-hero .m-intel-mob-ico svg { width: 42px; height: 42px; }
+  .ff-lobby-hero .m-intel-mob-name { font-size: .86rem !important; }
+  .m-lobby-stack .m-starter.m-starter-compact { flex-direction: row; align-items: center; gap: 16px; }
+  .m-lobby-stack .m-starter-top { align-items: center; }
+  .m-lobby-stack .m-starter-copy h3 { font-size: .94rem; }
+  .m-lobby-stack .m-starter-copy p { font-size: .82rem; }
+  .m-lobby-stack .m-starter-cta { width: auto; min-width: 200px; min-height: 46px; }
+  .m-lobby-stack .m-quick-btn { flex-direction: row; gap: 9px; min-height: 62px; }
+  .m-lobby-stack .m-quick-lbl { font-size: .87rem !important; }
+  .m-lobby-stack .m-quick-sub { font-size: .78rem !important; }
+}

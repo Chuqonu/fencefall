@@ -7,6 +7,7 @@ import {
   stageIdFor,
   stageNumber,
 } from './data/expeditions.js';
+import {isFrontierTrialUnlocked} from './data/frontier.js';
 import {SKILLS} from './data/skills.js';
 import * as engine from './engine.js';
 import * as combat from './systems/combat.js';
@@ -375,6 +376,7 @@ function profileHash(p) {
     ...Object.values(p.doctrines?.routes || {}).map(r => [r.page, r.picks?.join(''), r.stages?.length].join('/')),
     p.campaign?.highestCleared ?? 0,
     p.campaign?.selectedStage ?? 1,
+    p.campaign?.frontierMedals?.length ?? 0,
     starSum,
     Object.keys(p.campaign?.claimedChapterChests || {}).length,
     Object.keys(p.campaign?.claimedStageKeys || {}).length,
@@ -786,10 +788,8 @@ export async function createController(options = {}) {
 
   function perform(action, payload) {
     if (action === 'start') {
-      cancelTerminalChoreo();
       const requested = payload.difficulty || profile.settings?.difficulty || 'normal';
       const difficulty = Object.prototype.hasOwnProperty.call(DIFFICULTIES, requested) ? requested : 'normal';
-      profile.settings.difficulty = difficulty;
       const seed = Number.isFinite(Number(payload.seed))
         ? Number(payload.seed) >>> 0
         : Math.floor(Math.random() * 0x100000000) >>> 0;
@@ -801,14 +801,24 @@ export async function createController(options = {}) {
         : null;
       const savedExp = campExp || settingsExp || highestUnlockedStageId(profile);
       const rawStage = payload.expedition ?? payload.stageId ?? payload.stage;
-      const requestedId = typeof rawStage === 'number'
-        ? stageIdFor(rawStage)
-        : (typeof rawStage === 'string' && isExpedition(rawStage) ? rawStage : null);
+      if (rawStage != null && (!stageNumber(rawStage)
+          || (typeof rawStage === 'number' && !Number.isInteger(rawStage)))) {
+        return {ok: false, reason: 'invalidStage'};
+      }
+      const requestedId = rawStage == null ? null : stageIdFor(stageNumber(rawStage));
       const expedition = requestedId || (isStageUnlocked(profile, savedExp) ? savedExp : highestUnlockedStageId(profile));
       if (stageNumber(expedition) > 0 && !isStageUnlocked(profile, expedition)) {
         return {ok: false, reason: 'stageLocked'};
       }
       const sNum = stageNumber(expedition) || 1;
+      if (payload.trial !== undefined && typeof payload.trial !== 'boolean') {
+        return {ok: false, reason: 'invalidTrial'};
+      }
+      if (payload.trial && !isFrontierTrialUnlocked(profile, sNum)) {
+        return {ok: false, reason: 'trialLocked'};
+      }
+      cancelTerminalChoreo();
+      profile.settings.difficulty = difficulty;
       const runCreator = engine.startRun || engine.createRun || createRunState;
       run = runCreator({
         seed,
@@ -818,6 +828,7 @@ export async function createController(options = {}) {
         expedition,
         stageId: expedition,
         stage: sNum,
+        trial: payload.trial === true,
       });
       storedRun = null;
       profile.settings.expedition = expedition;
@@ -850,7 +861,7 @@ export async function createController(options = {}) {
       const expedition = typeof retry?.expedition === 'string'
         ? retry.expedition
         : stageIdFor(retry?.stageNum || profile.campaign?.selectedStage || 1);
-      return perform('start', {difficulty, seed: payload.seed, expedition});
+      return perform('start', {difficulty, seed: payload.seed, expedition, trial: retry?.trial === true});
     }
 
     if (action === 'resume') {
@@ -861,6 +872,8 @@ export async function createController(options = {}) {
         run = storedRun;
         storedRun = null;
         if (run.phase === 'playing') run.paused = true;
+        if (run.manualAim) run.manualAim.active = false;
+        run.hiddenPaused = false;
         engine.prepare?.(run);
         ui.screen = isTerminalPhase(run.phase) ? 'results' : 'battle';
         return {ok: true, paused: run.paused === true};
@@ -1515,15 +1528,18 @@ export async function createController(options = {}) {
     const prevRenderer = rendererModeOf(profile);
 
     if (parsed.kind === 'sync') {
-      activeCode = parsed.code || null;
-      account.saveActiveCode(activeCode, injected);
-      if (activeCode) recentCodes = account.rememberCode(activeCode, injected);
-
-      const candidate = parsed.profile;
-      const savePayload = storage.exportSave(candidate, null);
-      const store = currentStore();
+      // Keep the current local slot selected until the offline transfer
+      // validates and both destination writes have succeeded.
+      const targetCode = parsed.code || null;
+      let savePayload;
+      try { savePayload = storage.exportSave(parsed.profile, null); }
+      catch { return {ok: false, reason: 'invalidSave'}; }
+      const store = account.scopedStorage(injected, targetCode);
       const imported = store ? storage.importSave(savePayload, store) : storage.importSave(savePayload);
       if (!imported?.ok) return {ok: false, reason: imported?.reason || 'invalidSave'};
+      activeCode = targetCode;
+      account.saveActiveCode(activeCode, injected);
+      if (activeCode) recentCodes = account.rememberCode(activeCode, injected);
       profile = imported.profile;
       account.applyAccountEntitlements(profile, activeCode);
       saveProfile({markDirty: true, pushImmediate: true});
@@ -2033,6 +2049,7 @@ async function mount() {
   let glRenderer = null;
   let c2dRenderer = null;
   let activeRenderer = null;
+  let staticMenu = false;
   let activeBackend = 'canvas2d';
   let fallbackReason = '';
   let lastDrawnScreen = '';
@@ -2348,6 +2365,8 @@ async function mount() {
 
   const syncRendererBackend = (requestedMode) => {
     const desired = requestedMode === 'canvas2d' ? 'canvas2d' : 'webgl2';
+    staticMenu = false;
+    lastDrawnScreen = '';
     if (desired === 'webgl2') activateWebGL2();
     else activateCanvas2D('');
     try { activeRenderer?.resize?.(); } catch (error) { console.error(error); }
@@ -2377,18 +2396,24 @@ async function mount() {
 
   // Paint the interactive lobby before shader compilation and the first PBR bake.
   // A renderer switch or immediate deployment can satisfy this earlier.
+  let paintObserver = null;
+  let warmTimeout;
   const warmRenderer = () => {
+    paintObserver?.disconnect();
+    clearTimeout(warmTimeout);
     if (!activeRenderer && !document.hidden) syncRendererBackend(api.getProfile()?.settings?.renderer);
   };
   // Two rAFs can still precede presentation on a cold compositor. Let the
   // browser confirm the first content paint before submitting any GL work.
   if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes('paint')) {
-    const observer = new PerformanceObserver((entries) => {
+    paintObserver = new PerformanceObserver((entries) => {
       if (!entries.getEntriesByName('first-contentful-paint').length) return;
-      observer.disconnect();
+      paintObserver.disconnect();
       requestAnimationFrame(warmRenderer);
     });
-    observer.observe({type: 'paint', buffered: true});
+    paintObserver.observe({type: 'paint', buffered: true});
+    // Embedded browsers may implement paint timing without delivering FCP.
+    warmTimeout = setTimeout(warmRenderer, 1800);
   } else {
     requestAnimationFrame(() => requestAnimationFrame(warmRenderer));
   }
@@ -2459,7 +2484,7 @@ async function mount() {
         const reducedMotion = Boolean(prof?.settings?.reducedMotion);
         const nowMs = performance.now();
         const minInterval = activeBackend === 'webgl2' ? 66 : 200;
-        if (!screenChanged && (reducedMotion || nowMs - lastMenuDrawAt < minInterval)) return;
+        if (!screenChanged && (reducedMotion || staticMenu || nowMs - lastMenuDrawAt < minInterval)) return;
         lastMenuDrawAt = nowMs;
         const camMode = resolveMenuCamMode(view.screen);
         try {
@@ -2491,6 +2516,12 @@ async function mount() {
             range: false,
             isMenuBackdrop: true,
           });
+          if (screenChanged && activeBackend === 'webgl2') {
+            const stats = activeRenderer.getStats?.();
+            // Keep the city backdrop while avoiding a permanent GPU queue on
+            // software renderers and phones that hit the lowest quality tier.
+            staticMenu = !!stats?.isSoftware || stats?.qualityTier === 'lite';
+          }
           if (hudCanvas) clearCanvas2D(hudCanvas);
         } catch (error) {
           console.error('[fencefall] menu render failed', error);
@@ -2646,6 +2677,8 @@ async function mount() {
         if (api.getUI().screen === 'battle') api.saveCheckpoint();
       }
       api.flushCloudPush?.();
+    } else {
+      requestAnimationFrame(warmRenderer);
     }
     last = performance.now();
     api.syncMusic?.();

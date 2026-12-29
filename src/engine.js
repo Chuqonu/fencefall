@@ -542,6 +542,7 @@ export function enterEndless(state) {
   // Imported victory snapshots may still carry a user pause, aim lock,
   // or a pre-v14 director. Continue the build at wave 21 exactly once.
   state.endless = true;
+  state.trial = false;
   state.phase = 'playing';
   state.paused = false;
   state.userPaused = false;

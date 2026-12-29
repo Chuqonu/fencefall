@@ -105,7 +105,8 @@ import {
 import * as icons from './icons.js';
 import { h, btn } from './controls.js';
 import { tacticsButton, planDebrief } from './tactics.js';
-import { DOCTRINES, FRONTIER_START } from '../systems/doctrines.js';
+import { getFrontierObjective } from '../systems/frontier.js';
+import { DOCTRINES, FRONTIER_START, getDoctrineGoal } from '../systems/doctrines.js';
 import {DEFAULT_CF_WORKER_URL, GITHUB_TOKEN_CREATE_URL} from '../cloud-sync.js';
 import {animateNumberRoll} from '../motion.js';
 import {emitMenuCameraMode} from './shell.js';
@@ -167,15 +168,6 @@ export const V11_UI_STRINGS = Object.freeze({
 
 const ROMAN_SECTORS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
   'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI', 'XXII', 'XXIII', 'XXIV', 'XXV', 'XXVI'];
-
-function formatStageCoords(stageNum) {
-  const n = Math.max(1, Number(stageNum) || 1);
-  const latDeg = 34 + Math.floor((n * 3) / 60);
-  const latMin = String((11 + n * 7) % 60).padStart(2, '0');
-  const lonDeg = 118 + Math.floor((n * 5) / 60);
-  const lonMin = String((24 + n * 11) % 60).padStart(2, '0');
-  return `LAT ${latDeg}°${latMin}'N // LON ${lonDeg}°${lonMin}'E`;
-}
 
 function createDiagonalLeaderSvg(doc) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -372,14 +364,14 @@ function findSmartGemPageSocket(profile, gem, {strictUpgradeOnly = false} = {}) 
   for (let i = 0; i < cap; i += 1) {
     const curGem = sockets[i] ? bagMap.get(sockets[i]) : null;
     if (curGem?.locked) continue;
-    const sc = curGem ? gemAutoScore(curGem) : -1;
+    const sc = curGem ? gemAutoScore(curGem, profile.doctrines?.active) : -1;
     if (sc < weakestScore) {
       weakestScore = sc;
       weakestIdx = i;
     }
   }
   if (weakestIdx < 0) return { bucket, socketIdx: -1 };
-  if (strictUpgradeOnly && gemAutoScore(gem) <= weakestScore) {
+  if (strictUpgradeOnly && gemAutoScore(gem, profile.doctrines?.active) <= weakestScore) {
     return { bucket, socketIdx: -1 };
   }
   return { bucket, socketIdx: weakestIdx };
@@ -1460,7 +1452,11 @@ function renderMenu(ctx, root) {
   }
 
   // --- 2. HERO STAGE SHOWCASE DIORAMA + SINGLE-ROW VERTICAL ZOMBIES + GIANT DEPLOY CTA ---
-  const ratio = metaStats.combatPower / Math.max(1, spec.recPower);
+  const powerRatio = metaStats.combatPower / Math.max(1, spec.recPower);
+  const atkRatio = metaStats.baseAtk / Math.max(1, spec.recAtk);
+  // Maxed gear and gem procs can inflate power far beyond a stage's
+  // recommendation. A weak base gun still struggles to earn the first pick.
+  const ratio = Math.min(powerRatio, atkRatio * 1.24);
   const readiness = ratio >= 1.02
     ? {cls: 'is-ready', label: tr(api, lang, 'readinessReady')}
     : ratio >= 0.72
@@ -1503,45 +1499,53 @@ function renderMenu(ctx, root) {
   const stagePad = String(stageNum).padStart(2, '0');
   const sectorRoman = ROMAN_SECTORS[heroChap.index] || String(heroChap.index + 1);
   const readyDots = ratio >= 1.02 ? 3 : ratio >= 0.72 ? 2 : 1;
-  const squadTagText = `[${v11t(lang, 'lobbySquadTag')} // ${readyDots}/3 ${readiness.label.toUpperCase()}]`;
+  const squadTagText = readiness.label;
+  const objective = getFrontierObjective(stageNum);
+  const objectiveEarned = profile.campaign?.frontierMedals?.includes(stageNum);
+  const zh = lang === 'zh';
   const bastionLv = profile.bastion?.level || 1;
   const gunLv = profile.skills?.gun || 1;
 
   const stageBanner = h(doc, 'div', {
     className: `m-stage-diorama ff-hero-sightline${spec.hasBoss ? ' is-boss' : ''}`,
-    style: `--biome-accent:${spec.frontier?.accent || (spec.hasBoss ? '#dc2626' : '#f5a60a')}`,
+    style: `--biome-accent:${spec.palette?.accent || '#f5a60a'}`,
   }, [
     stageDioramaSvg(doc, heroChap.index, spec.hasBoss),
     h(doc, 'div', {className: 'm-stage-diorama-scrim'}),
     h(doc, 'div', {className: 'ff-hero-top-controls'}, [
       h(doc, 'div', {className: 'ff-hero-headline-grp'}, [
         h(doc, 'div', {className: 'ff-stage-kicker-row'}, [
-          h(doc, 'span', {className: 'ff-stage-stencil-num', text: lang === 'zh' ? `STAGE ${stagePad}` : `STAGE ${stagePad}`}),
+          h(doc, 'div', {className: 'ff-stage-kicker'}, [
+            h(doc, 'span', {className: 'ff-stage-stencil-num', text: zh ? `第 ${stagePad} 关` : `STAGE ${stagePad}`}),
+            h(doc, 'span', {className: 'ff-zone-name', text: loc(heroChap.shortName, lang)}),
+          ]),
           h(doc, 'div', {className: 'ff-stage-nav-pair'}, [prevStageBtn, nextStageBtn]),
         ]),
-        h(doc, 'h2', {
-          className: 'ff-stage-stencil-sub',
-          'data-testid': 'stage-title',
-          text: lang === 'zh' ? loc(spec.name, lang) : `SECTOR ${sectorRoman} · ${loc(spec.name, lang)}`,
-        }),
+        h(doc, 'h2', {className: 'ff-stage-stencil-sub', 'data-testid': 'stage-title', text: loc(spec.shortName, lang)}),
       ]),
     ]),
-    // Bare zero-box stacked monospace telemetry directly over open storm fog!
     h(doc, 'div', {className: 'ff-bare-telemetry', 'data-testid': 'stage-bare-telemetry'}, [
-      h(doc, 'p', {text: `${v11t(lang, 'lobbyZoneLabel')}: ${loc(heroChap.shortName, lang).toUpperCase()}${spec.hasBoss ? ` // ${tr(api, lang, 'bossBadge').toUpperCase()}` : ''}`}),
-      h(doc, 'p', {}, [
-        h(doc, 'span', {text: `${tr(api, lang, 'recPowerLabel').toUpperCase()}: `}),
-        h(doc, 'strong', {className: powerReadyCls, text: `${formatNum(metaStats.combatPower, lang)}/${formatNum(spec.recPower, lang)}`}),
-        h(doc, 'span', {text: ` // ${tr(api, lang, 'recAtkLabel').toUpperCase()}: `}),
-        h(doc, 'strong', {className: atkReadyCls, text: `${formatNum(metaStats.baseAtk, lang)}/${formatNum(spec.recAtk, lang)}`}),
+      h(doc, 'div', {className: 'ff-recommended'}, [
+        h(doc, 'span', {}, [tr(api, lang, 'recPowerLabel') + ' ',
+          h(doc, 'strong', {className: powerReadyCls, text: formatNum(spec.recPower, lang)})]),
+        h(doc, 'span', {}, [tr(api, lang, 'recAtkLabel') + ' ',
+          h(doc, 'strong', {className: atkReadyCls, text: formatNum(spec.recAtk, lang)})]),
       ]),
-      h(doc, 'p', {text: `${v11t(lang, 'lobbyThreatLabel')}: ${sectorRoman} [${loc(spec.focus, lang).toUpperCase()}]`}),
+      !spec.frontier
+        ? h(doc, 'p', {text: stageNum === 1
+          ? (zh ? '自动开火，拖动瞄准。击杀升级后选一张强化卡。' : 'Auto-fire is on. Drag to aim. Pick a card when you level up.')
+          : loc(spec.focus, lang)})
+        : null,
     ]),
-    // Diagonal architectural leader-line divider + stage coordinates
     h(doc, 'div', {className: 'ff-leader-wrap', 'data-testid': 'stage-leader-line'}, [
       createDiagonalLeaderSvg(doc),
       h(doc, 'div', {className: 'ff-leader-meta'}, [
-        h(doc, 'span', {className: 'ff-coord-text', text: formatStageCoords(stageNum)}),
+        h(doc, 'div', {className: `ff-ghost-tag ff-squad-tag ${readiness.cls}`, 'data-testid': 'stage-readiness'}, [
+          h(doc, 'span', {className: 'ff-ghost-tag-txt', text: squadTagText}),
+          h(doc, 'span', {className: 'ff-squad-dots', 'aria-hidden': 'true'}, [0, 1, 2].map((di) =>
+            h(doc, 'span', {className: `ff-squad-dot${di < readyDots ? ' is-lit' : ''}`})
+          )),
+        ]),
         h(doc, 'div', {className: 'ff-leader-stars'}, [
           starRow(doc, rec.stars, 3),
           rec.clears > 0
@@ -1549,16 +1553,6 @@ function renderMenu(ctx, root) {
             : h(doc, 'span', {className: 'ff-clear-mark', text: tr(api, lang, 'firstClearBonus')}),
         ]),
       ]),
-    ]),
-    // Whisper-thin 1px ghost tag: [SQUAD 01 // 3/3 READY] + 3 indicator dots
-    h(doc, 'div', {
-      className: `ff-ghost-tag ff-squad-tag ${readiness.cls}`,
-      'data-testid': 'stage-readiness',
-    }, [
-      h(doc, 'span', {className: 'ff-ghost-tag-txt', text: squadTagText}),
-      h(doc, 'span', {className: 'ff-squad-dots', 'aria-hidden': 'true'}, [0, 1, 2].map((di) =>
-        h(doc, 'span', {className: `ff-squad-dot${di < readyDots ? ' is-lit' : ''}`})
-      )),
     ]),
   ]);
 
@@ -1569,17 +1563,20 @@ function renderMenu(ctx, root) {
     stageBanner,
   ]);
 
+  // Keep boss intel visible even at 320 px. All cards still open the full dossier.
   // Single-Row Vertical Zombie Portrait Cards (tap any card -> centered Zombie Intel modal!)
   const roster = h(doc, 'div', {className: 'm-intel-roster', 'data-testid': 'stage-enemies'});
   for (const kind of spec.allEnemyKinds) {
     const eDef = ENEMIES[kind];
     if (!eDef) continue;
     const isBoss = Boolean(eDef.isBoss);
-    const shortLabel = isBoss && spec.bossTitle ? loc(spec.bossTitle, lang) : loc(eDef.name, lang);
+    const accessibleName = loc(isBoss && spec.boss === kind && spec.bossTitle || eDef.name, lang);
+    const shortLabel = zh ? accessibleName : accessibleName.replace(/ Zombie$/, '');
     const mobBtn = btn(ctx, {
       testid: `stage-enemy-${kind}`,
       className: `m-intel-mob${isBoss ? ' is-boss' : ''}`,
-      title: tr(api, lang, 'tapForDetails'),
+      title: accessibleName + ' · ' + tr(api, lang, 'tapForDetails'),
+      'aria-label': accessibleName + ' · ' + tr(api, lang, 'tapForDetails'),
     }, [
       h(doc, 'span', {className: 'm-intel-mob-ico'}, [catalogIcon(doc, kind, 32)]),
       h(doc, 'strong', {className: 'm-intel-mob-name', text: shortLabel}),
@@ -1601,6 +1598,9 @@ function renderMenu(ctx, root) {
         h(doc, 'span', {text: loc(rule.hint, lang)}),
       ]),
       h(doc, 'p', {text: loc(rule.counter, lang)}),
+      objective ? h(doc, 'p', {className: 'ff-objective', text: (objectiveEarned ? '✓ ' : '') +
+        loc(objective.name, lang) + ' · ' + loc(objective.goal, lang)
+          + (objectiveEarned ? '' : zh ? ' · 首获洗练剂 ×2' : ' · +2 Solvent on first award')}) : null,
       h(doc, 'div', {className: 'ff-plan-skills'}, rule.skills.map(id => h(doc, 'span', {}, [
         catalogIcon(doc, id, 21), loc(SKILLS[id]?.name, lang),
       ]))),
@@ -1642,7 +1642,9 @@ function renderMenu(ctx, root) {
     h(doc, 'span', {
       className: `ff-ghost-tag ff-obj-tag${spec.hasBoss ? ' is-boss' : ''}`,
       'data-testid': 'stage-objective-tag',
-      text: `[${v11t(lang, spec.hasBoss ? 'lobbyObjBoss' : 'lobbyObjSecure')}]`,
+      text: objective
+        ? (objectiveEarned ? '✓ ' + loc(objective.name, lang) : loc(objective.goal, lang))
+        : (spec.hasBoss ? tr(api, lang, 'bossWave20') : (zh ? '坚守 20 波' : 'Hold for 20 waves')),
     }),
   ]);
 
@@ -1650,18 +1652,31 @@ function renderMenu(ctx, root) {
     testid: 'btn-open-bastion',
     className: 'ff-ghost-tag ff-operator-tag',
   }, [
-    h(doc, 'span', {className: 'ff-op-line', text: v11t(lang, 'lobbyOperatorTag')}),
-    h(doc, 'span', {
-      className: 'ff-op-line is-sub',
-      text: `GUN LV.${gunLv} // ${v11t(lang, 'lobbyBastionJump')} LV.${bastionLv} ↗`,
-    }),
+    catalogIcon(doc, 'reinforced_armor', 26),
+    h(doc, 'div', {}, [
+      h(doc, 'span', {className: 'ff-op-line', text: v11t(lang, 'lobbyBastionJump')}),
+      h(doc, 'span', {className: 'ff-op-line is-sub', text: `Lv.${bastionLv}`}),
+    ]),
+    h(doc, 'span', {'aria-hidden': 'true', text: '›'}),
   ]);
   bastionJumpBtn.addEventListener('click', () => {
     local.lobbyModal = null;
     act(ctx, 'screen', {name: 'bastion'});
   });
 
+  // The desktop layout uses the released turret art as the preparation
+  // station. Reuse the same image as Parts and avoid decoding it on phones.
+  const showcase = h(doc, 'div', {className: 'ff-base-showcase'}, [
+    h(doc, 'div', {className: 'ff-base-designation'}, [
+      h(doc, 'strong', {text: zh ? 'M-61 加特林' : 'M-61 GATLING'}),
+      h(doc, 'span', {text: 'Lv.' + gunLv}),
+    ]),
+  ]);
+  if (globalThis.matchMedia?.('(min-width: 880px)')?.matches) {
+    showcase.append(renderGatlingShowcase(doc, 225));
+  }
   intelCard.append(h(doc, 'div', {className: 'ff-lobby-cta-zone'}, [
+    showcase,
     h(doc, 'div', {className: 'ff-prep-row'}, [
       bastionJumpBtn,
       clearedCount > 0 || profile.doctrines?.debriefed ? tacticsButton(ctx, spec, ctx.rerender) : null,
@@ -1919,7 +1934,7 @@ function renderStagePicker(ctx, currentChap, stageNum, closeModal) {
     campCard.append(h(doc, 'div', {className: 'ff-chapter-medals'}, [
       catalogIcon(doc, plan.icon, 22),
       h(doc, 'strong', {text: loc(plan.name, lang) + ' · ' + count + '/10'}),
-      h(doc, 'span', {text: loc(plan.goal, lang)}),
+      h(doc, 'span', {text: loc(getDoctrineGoal(plan.id, stageNum).goal, lang)}),
     ]));
   }
   const stageGrid = h(doc, 'div', {className: 'm-stage-grid-10', role: 'group', 'data-testid': 'stage-grid'});
@@ -2725,6 +2740,12 @@ function renderGemsPage(ctx, root) {
     })
   );
   headCard.append(presetRow);
+  const tactic = DOCTRINES[profile.doctrines?.active];
+  if (tactic) {
+    headCard.append(h(doc, 'p', {className: 'ff-gem-plan', text: lang === 'zh'
+      ? `一键最优优先搭配「${tactic.name.zh}」，已锁定的镶嵌位置不变。`
+      : `Auto-Fill favors ${tactic.name.en}. Locked sockets stay in place.`}));
+  }
 
   const pageActRow = h(doc, 'div', {className: 'gp-page-actions is-3col'});
   const autoFillBtn = btn(ctx, {
@@ -4316,6 +4337,20 @@ function renderResults(ctx, root) {
   hero.append(summaryGrid);
   if (!endless && run && (profile.campaign?.highestCleared || profile.doctrines?.debriefed)) {
     hero.append(planDebrief(ctx, isWin && nextNum ? nextNum : stageNum, ctx.rerender));
+  }
+  if (s?.frontier) {
+    const f = getFrontierObjective(run);
+    if (f) {
+      const prize = s.frontier.isNew
+        ? (lang === 'zh' ? '洗练剂 +2' : '+2 Solvent')
+        : f.achieved ? '✓' : f.count + '/' + f.target;
+      hero.append(h(doc, 'div', {className: `ff-objective-result${f.achieved ? ' earned' : ''}`, 'data-testid': 'objective-result'}, [
+        h(doc, 'strong', {text: loc(f.name, lang) + ' · ' + prize}),
+        h(doc, 'span', {text: f.achieved
+          ? (lang === 'zh' ? `远征应变 ${s.frontier.medals}/${TOTAL_STAGES - FRONTIER_START + 1}` : `Frontier ${s.frontier.medals}/${TOTAL_STAGES - FRONTIER_START + 1}`)
+          : loc(f.goal, lang)}),
+      ]));
+    }
   }
   if (endless || isWin) {
     const bestWave = Number(profile.best?.endless?.wave) || 0;

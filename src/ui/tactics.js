@@ -1,7 +1,7 @@
 import { STAGES_PER_CHAPTER, TOTAL_STAGES } from '../shared.js';
 import { SKILLS } from '../data/skills.js';
 import { GEM_AFFIXES, GEM_PAGE_COUNT } from '../data/meta-catalog.js';
-import { DOCTRINES, FRONTIER_START, getDoctrineView } from '../systems/doctrines.js';
+import { DOCTRINES, FRONTIER_START, getDoctrineView, getDoctrineGoal } from '../systems/doctrines.js';
 import { getStageSpec } from '../data/expeditions.js';
 import { catalogIcon, navIcon } from './icons.js';
 import { h, btn, openPanel } from './controls.js';
@@ -190,7 +190,8 @@ export function planDebrief(ctx, stage, onApply) {
   const plan = DOCTRINES[result?.id];
   const lines = [];
   if (plan) {
-    const progress = Math.min(result.current, plan.target) + '/' + plan.target;
+    const target = result.target || plan.target;
+    const progress = Math.min(result.current, target) + '/' + target;
     const status = result.isNew
       ? (zh ? '新勋章' : 'Medal earned')
       : result.earned ? (zh ? '已获勋章' : 'Medal kept') : (zh ? '挑战未完成' : 'Try again');
@@ -201,12 +202,12 @@ export function planDebrief(ctx, stage, onApply) {
       const gem = GEM_AFFIXES[result.affixId].name[lang];
       lines.push(h(doc, 'p', {text: zh ? `定向掉落 · ${gem}` : `Targeted gem · ${gem}`}));
     } else if (!result.earned) {
-      lines.push(h(doc, 'p', {text: plan.goal[lang]}));
+      lines.push(h(doc, 'p', {text: (result.goal || plan.goal)[lang]}));
     }
   } else {
     lines.push(h(doc, 'strong', {text: zh ? '试试新的打法' : 'Pick a combat style'}));
     const suggested = DOCTRINES[preferred(spec)];
-    lines.push(h(doc, 'p', {text: (zh ? '推荐' : 'Try ') + suggested.name[lang] + ' · ' + suggested.goal[lang]}));
+    lines.push(h(doc, 'p', {text: (zh ? '推荐' : 'Try ') + suggested.name[lang] + ' · ' + getDoctrineGoal(suggested.id, stage).goal[lang]}));
   }
   if (spec.frontier) lines.push(h(doc, 'p', {text: stageLabel(stage, zh) + ' · ' + spec.frontier.hint[lang]}));
   if (profile.doctrines?.active && result?.id !== profile.doctrines.active) {

@@ -180,8 +180,13 @@ def play(b, args):
                     page.keyboard.press("3")
         raise AssertionError("UI failed to reach a terminal result")
     except Exception as exc:
-        snap("failure")
-        print(page.locator("body").inner_text()[-1100:], state(page), errors, flush=True)
+        log("failed",message=str(exc),errors=errors)
+        try:
+            print(page.locator("body").inner_text(timeout=3000)[-1100:], state(page), flush=True)
+            if not isinstance(exc,UiTimeout) or "screenshot" not in str(exc):
+                snap("failure")
+        except Exception as diagnostic:
+            print("Diagnostic capture failed",str(diagnostic)[:300],flush=True)
         raise
     finally:
         (out/"play.json").write_text(json.dumps({"events":events, "errors":errors},indent=2,ensure_ascii=False))

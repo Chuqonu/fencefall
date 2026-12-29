@@ -24,7 +24,7 @@ import {CAMERA_3D, unprojectScreen} from '../render/camera3d.js';
 import {ENEMIES, getEnemyResists, getEnemyWeaknesses} from '../data/enemies.js';
 import {SKILLS, getCard} from '../data/skills.js';
 import {getStageSpec, stageNumber} from '../data/expeditions.js';
-import {getFrontierCue} from '../systems/frontier.js';
+import {getFrontierCue, getFrontierObjective} from '../systems/frontier.js';
 import {DOCTRINES, getDoctrineProgress} from '../systems/doctrines.js';
 import {computeMetaStats, getActionableBadges} from '../systems/progression.js';
 import {catalogIcon, currencyIcon, dockIcon, navIcon, turretAvatarIcon} from './icons.js';
@@ -361,8 +361,10 @@ export function mountShell(root, api) {
   const menuButtonText = el(doc, 'span');
   menuButton.append(navIcon(doc, 'menu', 15), menuButtonText);
 
+  const pauseGoals = el(doc, 'div', {class: 'ff-pause-goals', 'data-testid': 'pause-goals', hidden: true});
   const pauseCard = el(doc, 'div', {class: 'ff-pause-card'}, [
     el(doc, 'div', {class: 'ff-pause-head'}, [pauseTitleNode, pauseMetaNode]),
+    pauseGoals,
     pauseResumeBtn,
     el(doc, 'div', {class: 'ff-pause-row'}, [pauseSpeedBtn, pauseSoundBtn]),
     el(doc, 'div', {class: 'ff-pause-actions'}, [pauseRestartBtn, menuButton]),
@@ -1146,8 +1148,9 @@ export function mountShell(root, api) {
         const plan = DOCTRINES[progress.id];
         const value = progress.met ? '✓' : `${progress.current}/${progress.target}`;
         const shield = progress.shield ? (lang === 'zh' ? ' 盾' : ' Shield ') + progress.shield : '';
-        setText(medalText, plan.name[lang] + ' ' + value + shield);
-        medalText.setAttribute('aria-label', plan.goal[lang] + ' ' + value + shield);
+        const label = (progress.shortGoal || plan.name)[lang];
+        setText(medalText, label + ' ' + value + shield);
+        medalText.setAttribute('aria-label', (progress.goal || plan.goal)[lang] + ' ' + value + shield);
         medalText.classList.toggle('is-done', progress.met);
       }
       cueBox.hidden = !cue;
@@ -1215,6 +1218,21 @@ export function mountShell(root, api) {
     // Dimmed Tactical Pause Modal labels & live states
     const soundOn = profile?.settings?.sound === true;
     const pauseSoundIconKey = soundOn ? 'soundOn' : 'soundOff';
+    if (showPauseModal && allowTextUpdate) {
+      const objective = getFrontierObjective(state);
+      const progress = getDoctrineProgress(state);
+      const goals = [];
+      if (progress && !state.endless) {
+        const plan = DOCTRINES[progress.id];
+        goals.push(plan.name[lang] + ' · ' + (progress.goal || plan.goal)[lang] +
+          '  ' + Math.min(progress.current, progress.target) + '/' + progress.target);
+      }
+      if (objective) goals.push(objective.name[lang] + ' · ' + objective.goal[lang] +
+        '  ' + objective.count + '/' + objective.target);
+      if (stageSpec?.frontier && !state.endless) goals.push(stageSpec.frontier.counter[lang]);
+      pauseGoals.hidden = !goals.length;
+      setText(pauseGoals, goals.join('\n'));
+    }
     setText(pauseTitleNode, text('pauseTitle'));
     setText(pauseMetaNode, `${stageText} · ${waveText}`);
     setText(pauseResumeText, text('pauseResume'));
