@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { watchCanvasBox } from '../src/render/viewport.js';
+import { watchCanvasBox, unstagePoint } from '../src/render/viewport.js';
 
 test('Dimensions reuse the observed layout. Pointer and explicit viewport changes measure immediately', t => {
   const saved=globalThis.ResizeObserver;
@@ -45,4 +45,18 @@ test('An unsupported observer does not trap the renderer at an obsolete size', t
   assert.equal(watcher.read().height,640);
   assert.equal(watcher.dirty(),false);
   watcher.dispose();
+});
+
+test('The inverse stage transform undoes zoom and shake before mapping aim and slots', () => {
+  for(const pivotY of [118,195,320,360]) for(const z of [1,1.05,1.11]) {
+    for(const [x,y] of [[0,0],[127.5,180.25],[230,483.5],[360,640]]) {
+      const tf={zoomScale:z,pivotX:180,pivotY,shakeX:3.4,shakeY:-2.5};
+      const {sx,sy}=unstagePoint((x-180+tf.shakeX)*z+180,(y-pivotY+tf.shakeY)*z+pivotY,tf);
+      assert.ok(Math.abs(sx-x)<1e-8 && Math.abs(sy-y)<1e-8);
+    }
+  }
+  for(const tf of [undefined,null,{},{zoomScale:0,shakeX:NaN,shakeY:Infinity,pivotY:NaN}]) {
+    assert.deepEqual(unstagePoint(60,204,tf),{sx:60,sy:204});
+  }
+  assert.deepEqual(unstagePoint(142.5,367.5,{zoomScale:1.25}),{sx:150,sy:358});
 });

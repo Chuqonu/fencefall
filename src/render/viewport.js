@@ -1,3 +1,5 @@
+import { ARENA } from '../shared.js';
+
 // Moving combat HUD values can leave layout dirty. Reading the canvas
 // bounding rect in every draw forces the browser to flush that work before
 // submitting the scene. Cache dimensions between observer notifications.
@@ -36,4 +38,17 @@ export function watchCanvasBox(canvas,measure) {
       bounds=null;
     },
   };
+}
+
+// The game projects the street first, then zooms around a screen pivot
+// and applies shake inside that zoom. Undo the same operations in reverse.
+// A renderer switching backends may not yet have drawn its first frame.
+export function unstagePoint(rawSx,rawSy,tf) {
+  if (!tf) return {sx:rawSx,sy:rawSy};
+  const z=Number.isFinite(tf.zoomScale) && tf.zoomScale>.5 ? tf.zoomScale : 1;
+  const px=Number.isFinite(tf.pivotX) ? tf.pivotX : ARENA.width/2;
+  const py=Number.isFinite(tf.pivotY) ? tf.pivotY : ARENA.height/2;
+  const dx=Number.isFinite(tf.shakeX) ? tf.shakeX : 0;
+  const dy=Number.isFinite(tf.shakeY) ? tf.shakeY : 0;
+  return {sx:(rawSx-px)/z+px-dx, sy:(rawSy-py)/z+py-dy};
 }
