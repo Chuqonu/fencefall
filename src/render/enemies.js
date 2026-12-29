@@ -30,7 +30,7 @@ import {
   paintBattery, paintFurnace, paintSunCorona, paintSunCore, paintSunMask, paintSunWrist,
 } from './frontier-paint.js';
 import { paintMist, paintDawnBadge } from './dawn-field.js';
-import { paintMorningStar } from './dawn-paint.js';
+import { paintMorningStar, paintAnchorWarden } from './dawn-paint.js';
 import { drawGlowSprite, drawWetStreak } from './textures.js';
 
 export const AIR_ALTITUDE = 24;
@@ -3866,6 +3866,11 @@ function drawBossFlameOverlord(ctx, t, attacking, _enemy, L) {
 
 // Boss 8: Storm Vanguard (Layered Cyber-Valkyrie Tempest Exo-Knight — curved plasma wings & twin-rail storm lance!)
 function drawBossStormVanguard(ctx, t, attacking, enemy, L) {
+  if (L.pose?.finale?.id==='tether') {
+    drawBossDominanceBase(ctx,t,'#ef9d5b',false,31,L);
+    paintAnchorWarden(ctx,enemy,L);
+    return;
+  }
   const enraged = enemy?.enraged === true;
   const rim = enraged ? '#ffe84c' : '#64ffc6';
   drawBossDominanceBase(ctx, t, '#52dc98', enraged, 29, L);

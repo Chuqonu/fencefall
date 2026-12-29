@@ -7,6 +7,7 @@ import { DARK, STEEL, BONE, AMBER, CYAN, CORAL, SIDES, oval, shell, spike, step,
 import { buildBeast } from './beast-rigs.js';
 import { buildFlier } from './wing-rigs.js';
 import { morningStar } from './star-rig.js';
+import { anchorWarden } from './anchor-rig.js';
 import { cliffGunner, furnaceRig, gateCore, gateHalf, inverter, pilotRig, sunEater } from './frontier-rigs.js';
 
 const CAST = Object.freeze({
@@ -666,6 +667,7 @@ function insignia(e,b) {
 }
 
 export function buildRig(e,b,detail=1,recoil=0) {
+  if (e.pose.finale?.id === 'tether') return anchorWarden(e,b,recoil);
   if (e.pose.finale?.id === 'citadel') return morningStar(e,b,recoil);
   if (e.pose.finale?.id === 'eclipse') return sunEater(e,b,recoil);
   if (e.pose.finale?.id === 'relay') return inverter(e,b,recoil);

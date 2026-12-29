@@ -2,6 +2,8 @@
 // weapon states with the mesh renderer, while retaining V14's ink edges.
 import { drawGlowSprite } from './textures.js';
 import { starPose, starArm as armPose } from './star-pose.js';
+import { anchorPose, anchorArm } from './anchor-pose.js';
+import { step } from './rig-shapes.js';
 
 const TURN=Math.PI*2;
 const SIDES=[-1,1];
@@ -196,5 +198,124 @@ export function paintMorningStar(ctx,e,L) {
   }
   panel(ctx,[-1.91,-3.46,0,-11.82,1.91,-3.46,0,0],BRASS);
   panel(ctx,[-1.39,1.54,1.39,1.54,0,7.18],BRASS,null);
+  ctx.restore();
+}
+
+// S270. The wrists use the same geared turns and hook lag as the 3D
+// capstans. Their downward-facing breaks leave the lantern cores visible.
+const COPPER=['#ffbe6d','#b96736','#63301f'];
+const IRON=['#b2d8e1','#547a91','#223c56'];
+
+function winchInk(ctx,p,d,tint) {
+  const a=anchorArm(p,d);
+  const x=a.wx,y=-a.wy+(a.wz-8)*.34;
+  const sx=a.sx,sy=-a.sy+a.sz*.30;
+  const ex=a.ex,ey=-a.ey+a.ez*.32;
+  const hx=a.hx,hy=y+(a.wy-a.hy)+(a.hz-a.wz)*.29;
+  const hot=a.deploying ? '#ff6348' : tint;
+  ctx.save();
+  ctx.scale(d,1);
+  line(ctx,sx,sy,ex,ey,11.8,INK);
+  line(ctx,ex,ey,x,y,10.3,INK);
+  line(ctx,ex,ey,x,y,8.38,'#40738a');
+  orb(ctx,ex,ey,4.76,'#965231',INK);
+  for(const side of SIDES) line(ctx,ex+side*2.33,ey,x+side*2.36,y,1.63,'#a4c5d2');
+
+  // Backlighting mast, then the split-steel shoulder guard.
+  ctx.save();
+  ctx.translate(sx,sy);
+  const mast=a.deploying?-4.31:0;
+  line(ctx,2,-4,8,-23+mast,1.95,INK);
+  orb(ctx,8,-23+mast,1.16,tint);
+  panel(ctx,[-1,-5,3,-16+mast,8,-15+mast,8,-2],COPPER);
+  line(ctx,4.38,-15+mast,7.46,-14.11+mast,2.78,hot);
+  panel(ctx,[-7,-4,-2,-10,8,-8.45,12,1,9,9,2,10,-4,6],IRON);
+  panel(ctx,[-5,-1,11,0,8,8,2,9,-4,5],BLUE);
+  panel(ctx,[-6,-4,11,-1,11,2,-6,-1],BRASS);
+  for(let i=0;i<3;i++) line(ctx,i*2.31+1,1.5,i*2.31+.21,5.81,1.12,i===1?AQUA:'#a3c8d7');
+  ctx.restore();
+
+  // Three chain links hang into the forged lower fork.
+  line(ctx,x,y,hx,hy,2.23,INK);
+  for(let i=1;i<=3;i++) {
+    const t=i*.25;
+    orb(ctx,x*(1-t)+hx*t,y*(1-t)+hy*t,1.57,INK,i===2?GOLD:PALE,.94);
+  }
+  ctx.save();
+  ctx.translate(hx,hy);
+  const r=a.deploying?8.2:6.85;
+  rim(ctx,0,-.57,r,.14,Math.PI-.28,4.45,INK);
+  rim(ctx,0,-.57,r,.14,Math.PI-.28,2.84,'#d88441');
+  rim(ctx,0,-.57,r-.58,.28,Math.PI-.56,1.14,hot);
+  for(const side of SIDES) {
+    ctx.save();ctx.scale(side,1);
+    panel(ctx,[r-2.46,3.71,r+1.85,-5.07,r+1.83,1.82,r,3.75],ENAMEL);
+    panel(ctx,[r-.35,.21,r-4.05,-2.2,r-1.65,2.01],BRASS);
+    ctx.restore();
+  }
+  panel(ctx,[-1.68,-2.75,1.68,-2.75,1.21,6.81,0,8.5,-1.21,6.81],IRON);
+  line(ctx,-4.01,-1.17,4.01,-1.17,1.71,'#ffce79');
+  ctx.restore();
+
+  ctx.translate(x,y);
+  orb(ctx,0,0,7.44,'#528096',INK,1.15);
+  orb(ctx,0,0,6.29,INK,'#c26c35',1.39);
+  for(let i=0;i<3;i++) rim(ctx,0,0,4.57,-a.turn+i*TURN/3,1.42,1.3,hot);
+  orb(ctx,0,0,2.14,hot,GOLD,1.01);
+  orb(ctx,-.62,-.76,.87,PALE);
+  if (a.deploying) drawGlowSprite(ctx,0,0,10.91,hot,.53);
+  ctx.restore();
+}
+
+export function paintAnchorWarden(ctx,e,L) {
+  const p=anchorPose(e,L.recoil||0);
+  const tint='#'+p.hot.toString(16).padStart(6,'0');
+  ctx.save();
+  ctx.lineJoin='round';
+  ctx.lineCap='round';
+  for(const d of SIDES) {
+    const foot=step(e,{},d<0?0:.5,5.4,.57);
+    const x=d*9.2+foot.x,y=-foot.lift+foot.z*.19;
+    const knee=d*10.63+foot.x*.38,h=-p.hipY*.55-foot.lift*.75+foot.z*.08;
+    line(ctx,p.x+d*6,-p.hipY,knee,h,10.4,INK);
+    line(ctx,p.x+d*6,-p.hipY,knee,h,7.12,'#3c6077');
+    line(ctx,p.x+d*6.47,-p.hipY,knee+d*2,h,1.65,'#c28b59');
+    line(ctx,knee,h,x,y-3.14,8.58,INK);
+    line(ctx,knee,h,x,y-3.14,6.47,'#6889a1');
+    ctx.save();
+    ctx.translate(x,y);
+    panel(ctx,[-5,-6.3,-2.5,-8,3.2,-8,5,-5.1,5.6,-1.5,3.64,.72,-4.8,.6],COPPER);
+    line(ctx,-3.61,-1.67,3.77,-1.67,.81,GOLD);
+    ctx.restore();
+    orb(ctx,knee,h,4.78,'#38627a',INK);
+    panel(ctx,[knee-3.44,h-2.14,knee+3.44,h-2.14,knee+2.1,h+2.83,knee-2.1,h+2.83],BRASS);
+  }
+  ctx.save();
+  ctx.translate(p.x,-p.y);
+  panel(ctx,[-16,-10,16,-10,10,12,0,16,-10,12],BLUE);
+  panel(ctx,[-10,9,0,12,10,9,9,14,0,17,-9,14],COPPER);
+  for(const d of SIDES) line(ctx,0,1,14*d,-6,3.5,'#bddeeb');
+  orb(ctx,0,2.68,8.56,INK,'#c3783b',1.82);
+  rim(ctx,0,2.68,6.68,.16,TURN-.32,.87,p.exposed?AQUA:'#e6b270');
+  if (p.lit) rim(ctx,0,2.68,9.2,-Math.PI*.5,p.charge*TURN,1.6,tint);
+  for(const d of SIDES) {
+    line(ctx,d*4.11,3.74,0,6.63,1.92,tint);
+    panel(ctx,[d*2.42,3.33,d*4.59,1.77,d*5.13,4.77],tint,null);
+  }
+  line(ctx,0,.44,0,6.35,1.92,tint);
+  line(ctx,-2.04,1.57,2.04,1.57,1.27,tint);
+  orb(ctx,0,-.65,1.34,INK,PALE,1.07);
+  ctx.restore();
+  for(const d of SIDES) winchInk(ctx,p,d,tint);
+  ctx.translate(p.x,-p.y-13+p.press*2.45);
+  panel(ctx,[-8.44,-2,-7.56,-6.31,-3,-8.1,4,-8.1,8,-5,8.79,3,3,7,-4,7,-8,4],IRON);
+  panel(ctx,[-8.17,-4.8,-4.38,-8.12,4.11,-8.12,8.33,-4.8,5,-3,-5,-3],ENAMEL);
+  orb(ctx,0,-5.34,1.36,tint,INK,.48);
+  orb(ctx,0,1.63,5.96,INK,GOLD,1.23);
+  for(const d of SIDES) {
+    line(ctx,d*.74,1.94,d*4.15,.35,2.18,p.pursuit?tint:AQUA);
+    line(ctx,d*6.74,-2.19,d*6.81,5.1,2.41,'#bd6a40');
+  }
+  line(ctx,-1.63,4.72,1.63,4.72,1.92,'#7da5b8');
   ctx.restore();
 }
