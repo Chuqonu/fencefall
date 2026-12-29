@@ -5,6 +5,7 @@
  * pending salvo is cancelled, so a target reference is not a foreign key.
  */
 import { ARENA, DAMAGE_TYPES, WAVES_PER_STAGE } from '../shared.js';
+import { ENEMIES } from '../data/enemies.js';
 import { getStageSpec } from '../data/expeditions.js';
 import { MIRROR_WARNING } from './frontier-artillery.js';
 import { validDawnActor, validDawnState } from './frontier-dawn-save.js';
@@ -67,6 +68,13 @@ function validApproach(a, stage) {
 
 export function validEncounterSnapshot(s, stage, f) {
   if (!record(s) || !Array.isArray(s.enemies) || !validEndlessSignal(s)) return false;
+  if (Array.isArray(s.director?.queue)) {
+    for (const item of s.director.queue) {
+      if (item?.squadXp === undefined) continue;
+      if (stage < 10 || stage > 50 || item.waveNum !== 1 || item.scoutXp !== undefined || item.isElite || item.isBoss
+          || !Number.isInteger(item.squadXp) || !(item.squadXp >= 1 && item.squadXp < ENEMIES[item.kind]?.xp)) return false;
+    }
+  }
   const approach = s.systems?.waves?.approach;
   if (!optional(s.systems?.waves?.bossAt, 0, s.time)) return false;
   if (approach != null && !validApproach(approach, stage)) return false;

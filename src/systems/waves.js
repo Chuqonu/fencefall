@@ -1,8 +1,8 @@
 /**
- * Lazy-loaded 20-Wave Stage Director (Stages 1–200).
+ * Lazy-loaded 20-wave campaign director.
  *
  * Strictly adheres to #7, #8, #13, #14:
- * - NEVER eager-expands 200 stages at import! Lazily calls `getStagePhases(run.stageId)` for the active stage only.
+ * - Resolve phases only for the active stage.
  * - Authentic 20-wave cadence: Elites on W5/10/15 (with ELITE_MODIFIERS & Supply Roulette drops),
  *   Dual Elites S51+ W10 & S101+ W10/15, Boss (or Dual Mega-Elites) on W20.
  * - Properly passes scaled HP/ATK/speed/modifiers into `spawnEnemy`.
@@ -17,7 +17,7 @@ import { spawnEnemy, spawnScaledMinion } from './movement.js';
 
 export { spawnScaledMinion };
 
-// Lightweight Stage-1 fallback export for legacy callers without eager 200-stage expansion.
+// Legacy fallback without eager campaign expansion.
 export const WAVES = Object.freeze([]);
 
 const EARLY_PULL_CLEAR_AGE = 1.2;
@@ -180,6 +180,27 @@ function pickSquadCenterX(state, squadIdx) {
   return clamp(base + jitter, ARENA.enemyMinX + 22, ARENA.enemyMaxX - 22);
 }
 
+// W1 in stages 10–50. Promote the first regular in place after the
+// difficulty count has been applied. Leave all spawn lanes and random
+// draws intact. Redistribute XP inside this group without adding any.
+function sendScoutAhead(queue, opening) {
+  const scout = queue[0];
+  if (!scout || scout.waveNum !== 1 || scout.isBoss || scout.isElite) return;
+  scout.scoutXp = ENEMIES[scout.kind].xp;
+  scout.hp = Math.min(scout.hp, opening.maxHp);
+  scout.speedScale = Math.max(scout.speedScale, 1.26);
+  for (let i = queue.length - 1; i > 0; --i) {
+    const item = queue[i];
+    if (item.waveNum !== 1 || item.isElite || item.isBoss) continue;
+    item.at = quantize(item.at + .65);
+    const base = ENEMIES[item.kind].xp;
+    const transfer = Math.min(opening.xp - scout.scoutXp, base - 1);
+    if (transfer <= 0) continue;
+    scout.scoutXp += transfer;
+    item.squadXp = base - transfer;
+  }
+}
+
 function enqueuePhase(state, phase, startAt) {
   const diff = DIFFICULTIES[state.difficulty] || DIFFICULTIES.normal;
   const countScale = Number.isFinite(diff.count) ? diff.count : 1;
@@ -263,6 +284,7 @@ function enqueuePhase(state, phase, startAt) {
   }
 
   state.director.queue.sort((a, b) => a.at - b.at);
+  if (phase.openingScout) sendScoutAhead(state.director.queue, phase.openingScout);
   return totalScheduled;
 }
 
@@ -491,6 +513,8 @@ export function updateWaves(state, dt = 0) {
     if (Number.isInteger(item.scoutXp) && item.scoutXp > 0 && item.scoutXp <= 20) {
       spawnOpts.xp = item.scoutXp;
       spawnOpts.hitShield = 0;
+    } else if (Number.isInteger(item.squadXp) && item.squadXp >= 1 && item.squadXp < ENEMIES[item.kind]?.xp) {
+      spawnOpts.xp = item.squadXp;
     }
     if (Number.isFinite(item.spawnX)) {
       spawnOpts.x = item.spawnX;

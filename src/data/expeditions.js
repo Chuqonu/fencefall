@@ -776,6 +776,13 @@ function makeGroup(kind, count, interval, delay, stageNum, waveNum, opts = {}) {
   };
 }
 
+// Match the opening draft to the roster's XP scale, including its
+// projected elites. The player earns this XP only on a real kill.
+function firstPickXp(spec) {
+  const avgXp = spec.enemies.reduce((sum, id) => sum + ENEMIES[id].xp, 0) / spec.enemies.length;
+  return Math.ceil((spec.totalEnemyCount + 85) * avgXp / 410);
+}
+
 // Dense late-stage rosters can otherwise spend 20+ seconds firing into
 // shielded tanks with no first draft. Trade a few existing spawns for
 // wounded scouts. They must be intercepted to earn their extra experience.
@@ -785,13 +792,12 @@ function leadWithScouts(spec, wave, groups) {
     .filter((id) => id !== 'burrower' && id !== 'berserker')
     .sort((a, b) => ENEMIES[b].speed - ENEMIES[a].speed)[0];
   if (!scoutKind || groups[0].count <= count) return;
-  const avgXp = spec.enemies.reduce((sum, id) => sum + ENEMIES[id].xp, 0) / spec.enemies.length;
   const scout = makeGroup(scoutKind, count, count === 1 ? 0 : 0.35, 0, spec.stage, wave, {
     hp: Math.round(spec.recAtk * 1.3) * (count === 1 ? 1 : 3),
     speedScale: 1.48,
     exact: true,
   });
-  scout.scoutXp = Math.ceil((spec.totalEnemyCount + 85) * avgXp / 410);
+  scout.scoutXp = firstPickXp(spec);
   scout.laneX = ARENA.heroX + (wave === 1 ? 0 : wave === 2 ? -34 : 34);
   groups[0].count -= count;
   for (const g of groups) g.delay += 0.75;
@@ -1025,6 +1031,8 @@ function buildStagePhases(n) {
       horde: isSurgeWave || isEliteWave || w >= 16,
       name: waveName,
       groups,
+      ...(w === 1 && n >= 10 && n <= 50
+        ? { openingScout: { xp: firstPickXp(spec), maxHp: Math.round(spec.recAtk * 2.2) } } : {}),
       ...(frontierRule ? { frontierRule } : {}),
     });
   }
