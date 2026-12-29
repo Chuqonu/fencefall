@@ -1,5 +1,6 @@
 // Mission objects are sampled for display only. They never enter the enemy
 // pool, aim assist, hit events, saves or the combat random stream.
+import { sampleSalvage,sampleTrain } from './yard-state.js';
 import { sampleAirlift } from './airlift-state.js';
 import { sampleSluice } from './sluice-state.js';
 import { samplePrism } from './prism-state.js';
@@ -54,6 +55,8 @@ export function sampleMission(state,actors,alpha,reduced) {
   const f=state?.systems?.frontier;
   if (!f || state.endless) return null;
   const now=finite(state.time)-(1-clamp(finite(alpha,1),0,1))*STEP;
+  if (f.rule==='salvage') return sampleSalvage(state,actors,alpha,now,reduced);
+  if (f.rule==='fortress') return sampleTrain(state,actors,now,reduced);
   if (f.rule==='airlift') return sampleAirlift(state,actors,alpha,now,reduced);
   if (f.rule==='sluice') return sampleSluice(state,alpha,now,reduced);
   if (f.rule==='refraction') return samplePrism(state,actors,now,reduced);

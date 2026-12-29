@@ -650,6 +650,20 @@ export const BIOME_LIGHTING = Object.freeze({
     searchlight:'#ffc45a',weather:'neon_mist',vignetteColor:'#13152c',exposure:1.02,
     bloomTint:'#ffe966',fogDensity:.85,
   }),
+  salvage: makeRig(35, 'salvage', {
+    skyTop:'#2b2436',skyMid:'#60343a',skyHorizon:'#c3844e',
+    fogColor:'#8f5849',keyLight:'#ffdf9c',neonPrimary:'#ffc752',neonSecondary:'#65ddff',
+    rimColor:'#ffd283',ambientDark:'#21181f',roadTint:'#332430',puddleSky:'#e49f65',
+    searchlight:'#ffa364',weather:'embers',vignetteColor:'#1c1118',exposure:1.01,
+    bloomTint:'#ffc45f',fogDensity:.96,
+  }),
+  fortress: makeRig(36, 'fortress', {
+    skyTop:'#1b152f',skyMid:'#39263f',skyHorizon:'#ad5353',
+    fogColor:'#753f58',keyLight:'#ffdcaf',neonPrimary:'#ff7856',neonSecondary:'#9fd7ff',
+    rimColor:'#ff946b',ambientDark:'#191326',roadTint:'#231d31',puddleSky:'#d36967',
+    searchlight:'#ff9173',weather:'rain',vignetteColor:'#120c1d',exposure:1.03,
+    bloomTint:'#ff8869',fogDensity:.89,
+  }),
 });
 
 export const CHAPTER_BIOMES = Object.freeze(CHAPTERS.map((ch) => ch.biome));

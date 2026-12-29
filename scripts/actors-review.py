@@ -29,9 +29,9 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
   window.newState = () => createRun({stage, seed, runId:'actors-'+seed});
   const units = ['walker','hyena','heavy','twohead','crow','wasp','basketball','tennis','antenna','shield','armored','bandage','flame','lizard','frostbeast','berserker','splitter','burrower','mini_rusher'];
   const bosses = ['boss_corpse_ball','boss_glutton','boss_abyssal','boss_troll','boss_harvester','boss_elem_breaker','boss_flame_overlord','boss_storm_vanguard','boss_warden','boss_chaos_maker','boss_wasp_queen'];
-  const frontier = ['convoy','tide','relay','siege','molten','eclipse','tether','beacon','rail','citadel','rescue','refraction','sluice','airlift'];
-  const chapterBoss = [8,2,5,4,6,9,7,10,0,9,1,10,2,10].map(i => bosses[i]);
-  const sector = stage>=201 && stage<=340 ? Math.floor((stage-201)/10) : 5;
+  const frontier = ['convoy','tide','relay','siege','molten','eclipse','tether','beacon','rail','citadel','rescue','refraction','sluice','airlift','salvage','fortress'];
+  const chapterBoss = [8,2,5,4,6,9,7,10,0,9,1,10,2,10,8,4].map(i => bosses[i]);
+  const sector = stage>=201 && stage<=360 ? Math.floor((stage-201)/10) : 5;
   window.setScene = (name='close') => {
     const s = window.s = newState();
     s.runId+='-'+name; s.time = 12; s.tick = 720; s.wave.current=17;
@@ -117,6 +117,21 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
              frontierPriority:active,frontierWindow:3.8,frontierDue:active?s.time+(i===1?.8:2.1):0,
              frontierStacks:active?(i===1?1:3):0}:{});
        }
+    } else if(name.startsWith('scrap')) {
+       const f=s.systems.frontier={id:'salvage',rule:'salvage',scraps:[]};
+       const x=153, y=name.includes('far')?104:224;
+       const lift=name.includes('coil')||name.includes('reverse');
+       const carrier=lift?add('heavy',x,y-47,1,{frontier:'salvage',frontierRule:'salvage',frontierMagnet:true,
+         frontierPriority:true,frontierDue:s.time+1.81,frontierWindow:5.1,frontierStacks:1,isElite:true}):null;
+       if(lift) f.magnet={id:carrier.id,x,y,prevX:x,prevY:y-1,at:s.time-3.3,until:s.time+1.8,
+          charge:.79,reversing:name.includes('reverse')};
+       const group=[[x-47,y+28],[x+36,y-9],[x+7,y+57],[x+120,y+68],[x-12,y+177]];
+       f.scraps=group.map(([x,y],i)=>({x,y,prevX:x-1,prevY:y-1,id:'s-'+i,radius:10,wave:i+1,hold:i===2?.81:0}));
+       if(name.includes('blast')) {
+          f.flash={at:s.time-.19,until:s.time+.29,detonated:true,radius:68,points:f.scraps};
+          f.scraps=[];
+       }
+       if(name.includes('mix'))for(let i=0;i<28;i++)add(units[i%units.length],32+(i%7)*50,120+Math.floor(i/7)*78,i);
     } else if(name.startsWith('pod')) {
        const f=s.systems.frontier={id:'airlift',rule:'airlift'};
        const lift=name.includes('lift');

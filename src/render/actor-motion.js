@@ -165,10 +165,14 @@ export function sampleEnemy(enemy, alpha, reduced = false, approaching = false, 
   const dy = y - finite(enemy.prevY, y);
   const distance = Math.max(0, finite(enemy.strideDistance, 0));
   const travelled = distance - finite(enemy.prevStrideDistance, distance);
-  const limit = clamp(Math.abs(finite(enemy.speed, 30)) * STEP * 4, 3, 8);
+  // Towed cars can orbit backwards through part of a turn. The
+  // simulation caps this motion and disables knockback while coupled.
+  const tow=enemy.frontierCoupled===true &&
+    (enemy.frontierTrain==='ram'||enemy.frontierTrain==='gun');
+  const limit = clamp(Math.abs(finite(enemy.speed, 30)) * STEP * 4, tow?4:3, 8);
   // A teleport, counterattack, push or load must not streak across the road.
   const continuous = dx * dx + dy * dy <= limit * limit
-    && dy >= -.001 && travelled >= 0 && travelled <= limit;
+    && (tow || dy >= -.001) && travelled >= 0 && travelled <= limit;
   const behind = continuous ? 1 - clamp(finite(alpha, 1), 0, 1) : 0;
   const stride = Math.max(0, distance - travelled * behind);
   const seed = Number.isFinite(enemy.stridePhase) ? enemy.stridePhase : actorSeed(enemy.id);

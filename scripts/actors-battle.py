@@ -41,6 +41,20 @@ OBSERVE = r"""archive => {
         kind:boss?.kind??entry?.kind,hp:boss?.hp,frontier:r.systems.frontier?.rule,
         charge:boss?.frontierStacks,stats:getRenderStats(),
       });
+      if(archive && r.systems.frontier?.rule==='salvage') {
+        const f=r.systems.frontier,m=f.magnet;
+        const tag=f.flash?(f.flash.detonated?'blast':'lost'):m?.reversing?'flip':
+          f.scraps?.some(e=>e.hold>.01)?'hold':m?'pull':f.scraps?.length?'idle':null;
+        if (tag && !log.stills['iron-'+tag]) log.stills['iron-'+tag]=JSON.parse(JSON.stringify(r));
+        if (m?.boss&&!log.stills['iron-boss'])log.stills['iron-boss']=JSON.parse(JSON.stringify(r));
+      }
+      if(archive && r.systems.frontier?.rule==='fortress') {
+        const f=r.systems.frontier,t=f.train,sw=f.turnout;
+        const tag=sw?(sw.choice?'selected':sw.hold>0?'press':'switch'):f.railFlash?'brake':
+          t?.wings.some(w=>w.hold>0)?'hold':t?.action||null;
+        if (tag && !log.stills['train-'+tag])log.stills['train-'+tag]=JSON.parse(JSON.stringify(r));
+        if (t&&boss&&!log.stills['train-boss'])log.stills['train-boss']=JSON.parse(JSON.stringify(r));
+      }
       if(archive && r.systems.frontier?.rule==='airlift') {
         const {pod:p,burst:b}=r.systems.frontier;
         const tag=b?(b.armed?'blast':'supply'):!p?null:p.phase==='lift'?'lift':
@@ -99,7 +113,7 @@ STATUS = r"""watch => {
   const api=window.__FENCEFALL_API__,r=api.getState(),f=r.systems.frontier;
   const b=r.enemies.find(e=>e.isBoss && !e.dead),preview=r.systems.waves?.approach;
   let objective=null;
-  if(watch && ['rescue','refraction','sluice','airlift'].includes(f?.rule)) {
+  if(watch && ['rescue','refraction','sluice','airlift','salvage','fortress'].includes(f?.rule)) {
     let id=f.mine?.id || f.hook?.id || f.hazard?.id || (f.lens?.chargeAt?f.lens.targetId:f.lens?.id);
     let e=f.mine?{x:f.mine.side>0?288:72,y:300}:id && r.enemies.find(a=>a.id===id && a.hp>0 && !a.dead);
     let height=0;
@@ -121,6 +135,32 @@ STATUS = r"""watch => {
         }
       }
     }
+    let operation=null;
+    if(f.rule==='salvage') {
+      const pieces=f.scraps||[];
+      const linked=p=>pieces.filter(v=>Math.hypot(p.x-v.x,p.y-v.y)<=106).length;
+      const first=pieces.slice().sort((a,b)=>linked(b)-linked(a))[0];
+      if(first && (linked(first)>=2||f.magnet?.until-r.time<1.8)) {
+        id=first.id;
+        operation='scrap';
+        e=first;height=4.74;
+      }
+    }
+    if(f.rule==='fortress') {
+      const t=f.train,sw=f.turnout;
+      if(sw&&!sw.choice) {
+        operation='switch';
+        e={x:(sw.wave/5)%2?72:288,y:286};id='lever-'+sw.wave;
+      } else if(t) {
+        const wing=t.wings.find(w=>w.status==='linked'&&w.role===t.action)
+          || t.wings.find(w=>w.status==='linked');
+        const car=r.enemies.find(a=>a.id===wing?.id),engine=r.enemies.find(a=>a.id===t.id);
+        if(car && engine && car.y>0 && engine.y>0) {
+          operation='coupling';id=car.id;
+          e={x:(car.x+engine.x)*.5,y:(car.y+engine.y)*.5};height=7.4;
+        }
+      }
+    }
     const cv=document.querySelector('[data-testid=field-canvas]');
     let aim=null;
     if(e && cv && e.y>=0) {
@@ -133,6 +173,10 @@ STATUS = r"""watch => {
       if(document.elementFromPoint(x,y)?.tagName==='CANVAS') aim={x,y,world:[e.x,e.y],id};
     }
     objective={kind:f.rule,truck:f.truck,hook:f.hook,hazard:f.hazard,aim,braces:f.braces,
+      operation,sw:f.turnout,car:f.train?.action,lever:f.preparedStops,
+      stop:f.manualStops,gun:f.gunStops,ram:f.ramStops,both:f.doubleBreaks,uncouple:f.railFlash,
+      scraps:f.scraps?.length,magnet:f.magnet,burstSize:f.flash?.points?.length,
+      recovered:f.ironGranted,linked:f.linkedBursts,triples:f.manualTriples,
       pod:f.pod,burst:f.burst,landed:f.podHits,cluster:f.podClusters,guided:f.podGuided,shields:f.podShields,
       mine:f.mine,splash:f.splash,nets:f.interrupts,backwash:f.backwashes,steered:f.steered,shocks:f.shocks,
       lens:f.lens,rays:f.rays?.length,reflected:f.reflectedHits,boosted:f.boostedBursts,multi:f.multiBursts,
@@ -163,6 +207,8 @@ def timing(samples):
 def mission_key(obj):
     if not obj:
         return None
+    if obj.get('operation'):
+        return obj['operation']
     if obj.get('mine'):
         return 'east' if obj['mine']['side']>0 else 'west'
     if obj.get('pod'):
@@ -291,6 +337,12 @@ def play(browser,args):
             b=s.get('boss')
             preview=s.get('preview')
             obj=s.get('objective')
+            if obj and (obj.get('sw') or {}).get('choice'):
+                snap('53-selected',s)
+            if obj and obj.get('uncouple'):
+                snap('54-unhook',s)
+            if obj and obj.get('magnet'):
+                snap('53-magnet',s)
             if obj and obj.get('splash'):
                 snap('54-'+('catch' if obj['splash']['ok'] else 'escape'),s)
             if obj and obj.get('burst'):
@@ -313,7 +365,19 @@ def play(browser,args):
                         aim=page.evaluate(API+'.getState().manualAim')
                         log('aim',key=key,target=point,actual=aim,t=s['t'])
                         snap('52-'+key,s)
-                        if pod:
+                        if key in ('switch','coupling','scrap'):
+                            try:
+                                page.wait_for_function('''([id,key,t])=>{
+                                  const r=window.__FENCEFALL_API__.getState();
+                                  const f=r.systems.frontier;
+                                  return !f||r.time>t+1.21||r.phase!=='playing'||r.paused||
+                                    r.eliteRoulette||r.draft||(key==='switch'&&(!f.turnout||f.turnout.choice))||
+                                    (key==='scrap'&&!f.scraps.some(a=>a.id===id))||
+                                    (key==='coupling'&&!f.train?.wings.some(a=>a.id===id&&a.status==='linked'));
+                                }''',arg=[point['id'],key,s['t']],timeout=8000)
+                            except UiTimeout:
+                                log('input_timeout',target=point)
+                        elif pod:
                             try:
                                 page.wait_for_function('''([id,key,t])=>{
                                   const r=window.__FENCEFALL_API__.getState();

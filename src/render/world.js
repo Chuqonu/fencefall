@@ -317,6 +317,18 @@ const BIOME_PROFILES = Object.freeze({
     billboards:['TWR','34','DROP'],moon:'haze',
     curbColor:'#4b4752',curbHi:'#afb0d7',stripeColor:'#e8c365',accent:'#ffc446',
   },
+  salvage: {
+    skyline:'refinery',flank:'harbor_dock',roadStyle:'dockyard',
+    puddleDensity:.59,palms:false,avTraffic:false,streetLamps:true,
+    billboards:['IRON','CRANE','35'],moon:'blood',
+    curbColor:'#665144',curbHi:'#e5bd87',stripeColor:'#efc764',accent:'#ffb05b',
+  },
+  fortress: {
+    skyline:'cloud_towers',flank:'skybridge',roadStyle:'conduit',
+    puddleDensity:1.12,palms:false,avTraffic:false,streetLamps:true,
+    billboards:['36','END','RAIL'],moon:'blood',
+    curbColor:'#513645',curbHi:'#f48771',stripeColor:'#ff9674',accent:'#ff835d',
+  },
 });
 
 // Irregular wet-asphalt rainwater pooling zones aligned under streetlamps, neon signs & horizon glow
