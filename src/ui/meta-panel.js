@@ -110,6 +110,7 @@ import { openLoadout, undoGearNotice } from './loadouts.js';
 import { battleReview } from './debrief.js';
 import { reviewSingle, reviewSpares } from './salvage.js';
 import { presetButton } from './presets.js';
+import { collectButton, nextRewards } from './rewards.js';
 import { trainingButton, targetWashButton } from './training.js';
 import { bookButton } from './build-book.js';
 import { PLAN_UNLOCK_STAGE, activePlan } from '../systems/blueprints.js';
@@ -411,9 +412,9 @@ function frontierActions(ctx) {
       const res = act(ctx, 'selectStage', {stage});
       if (res?.ok && ctx.screen !== 'menu') act(ctx, 'screen', {name: 'menu'});
     },
-    deploy(stage) {
+    deploy(stage,trialFocus) {
       local.lobbyModal = null;
-      act(ctx, 'start', {stage, trial: true});
+      act(ctx, 'start', {stage, trial: true, trialFocus});
     },
   };
 }
@@ -1221,6 +1222,8 @@ function renderRookieOpsCard(ctx, root, {asModal = false, isOpen = false, onClos
     ]),
   ]));
 
+  const bundle = asModal && collectButton(ctx,(...args)=>setFlash(ctx,...args));
+  if (bundle) card.append(bundle);
   const list = h(doc, 'div', {className: 'm-ops-list'});
   for (const m of visible) {
     const pct = Math.min(100, Math.round((m.progress / Math.max(1, m.target)) * 100));
@@ -2095,6 +2098,8 @@ function renderChestPicker(ctx, currentChap, closeModal) {
     ]),
   ]));
 
+  const bundle = collectButton(ctx,(...args)=>setFlash(ctx,...args));
+  if (bundle) chestsCard.append(bundle);
   const starRatio = Math.min(1, Math.max(0, chStars / 30));
   const chestRow = h(doc, 'div', {className: 'm-chest-strip', 'data-testid': 'chapter-star-chests'}, [
     h(doc, 'div', {className: 'm-chest-head'}, [
@@ -4562,38 +4567,8 @@ function renderResults(ctx, root) {
       );
     }
 
-    // Next Milestone Progress Strip (Star Chest + Stage Key, GPU scaleX meters)
-    const nm = s.nextMilestone;
-    if (nm && (nm.starChest || nm.stageKey)) {
-      const msRows = [];
-      if (nm.starChest) {
-        const sc = nm.starChest;
-        const scRatio = Math.min(1, Math.max(0, sc.stars / Math.max(1, sc.targetStars)));
-        msRows.push(h(doc, 'div', {className: `m-settle-ms-row${sc.claimable ? ' is-claimable' : ''}`}, [
-          h(doc, 'div', {className: 'm-ops-top'}, [
-            h(doc, 'span', {text: tr(api, lang, 'nextStarChest', {ch: sc.chapter, cur: sc.stars, target: sc.targetStars})}),
-            sc.claimable ? h(doc, 'span', {className: 'badge badge-legend', text: tr(api, lang, 'claim')}) : null,
-          ]),
-          h(doc, 'div', {className: 'meter-track is-star'}, [
-            h(doc, 'div', {className: 'meter-fill is-gold', style: `transform:scaleX(${scRatio.toFixed(4)})`}),
-          ]),
-        ]));
-      }
-      if (nm.stageKey) {
-        const skm = nm.stageKey;
-        const skRatio = Math.min(1, Math.max(0, skm.stageNum / Math.max(1, skm.targetStage)));
-        msRows.push(h(doc, 'div', {className: `m-settle-ms-row${skm.claimable ? ' is-claimable' : ''}`}, [
-          h(doc, 'div', {className: 'm-ops-top'}, [
-            h(doc, 'span', {text: tr(api, lang, 'nextStageKey', {cur: skm.stageNum, target: skm.targetStage})}),
-            skm.claimable ? h(doc, 'span', {className: 'badge badge-legend', text: tr(api, lang, 'claim')}) : null,
-          ]),
-          h(doc, 'div', {className: 'meter-track is-exp'}, [
-            h(doc, 'div', {className: 'meter-fill is-xp', style: `transform:scaleX(${skRatio.toFixed(4)})`}),
-          ]),
-        ]));
-      }
-      inventory.append(h(doc, 'div', {className: 'm-settle-milestones', 'data-testid': 'settlement-milestones'}, msRows));
-    }
+    const milestones = nextRewards(ctx,stageNum,notify);
+    if (milestones) inventory.append(milestones);
   }
 
   // Skill Damage Breakdown (伤害统计) + DPS (dmg/s) + Combat Highlights

@@ -31,6 +31,7 @@ import {computeMetaStats, getActionableBadges} from '../systems/progression.js';
 import {catalogIcon, currencyIcon, dockIcon, navIcon, turretAvatarIcon} from './icons.js';
 import {formatNum, localize, t as translate} from '../i18n.js';
 import {confirmRunReplacement} from './controls.js';
+import {trackedFeat,trialStatus,trialHud,exceeded} from './trial-goals.js';
 import {readCssPalette, triggerHaptic} from '../motion.js';
 
 const CYCLE_SPEEDS = [1, 2, 3];
@@ -364,9 +365,13 @@ export function mountShell(root, api) {
   menuButton.append(navIcon(doc, 'menu', 15), menuButtonText);
 
   const pauseGoals = el(doc, 'div', {class: 'ff-pause-goals', 'data-testid': 'pause-goals', hidden: true});
+  const focusTrialBtn=controlButton(doc,'btn-trial-switch','focusTrial');
+  focusTrialBtn.className='btn ff-pause-btn is-focus-trial';
+  focusTrialBtn.hidden=true;
   const pauseCard = el(doc, 'div', {class: 'ff-pause-card'}, [
     el(doc, 'div', {class: 'ff-pause-head'}, [pauseTitleNode, pauseMetaNode]),
     pauseGoals,
+    focusTrialBtn,
     pauseResumeBtn,
     el(doc, 'div', {class: 'ff-pause-row'}, [pauseSpeedBtn, pauseSoundBtn]),
     el(doc, 'div', {class: 'ff-pause-actions'}, [pauseRestartBtn, menuButton]),
@@ -817,6 +822,11 @@ export function mountShell(root, api) {
       maybeDismissHint();
       return;
     }
+    if (action === 'focusTrial') {
+      const current=readState()?.systems?.trialFocus;
+      api.act('focusTrial',{value:current==='mastery'?'counter':'mastery'});
+      return;
+    }
     if (action === 'triggerOverdrive') {
       const state = readState();
       if (!state || state.phase !== 'playing' || state.paused || state.hiddenPaused || isOverlayBlocking(state)) return;
@@ -1174,16 +1184,23 @@ export function mountShell(root, api) {
       setText(remainValue, text('enemiesLeft', {n: remCount}));
     }
     const stageSpec = getStageSpec(state.stageId || state.expedition || sNum);
+    const trialGoal = trial && allowTextUpdate ? trackedFeat(state) : null;
     if (allowTextUpdate) {
       const progress = getDoctrineProgress(state);
       const cue = getFrontierCue(state, lang);
       const entry = !!state.systems?.waves?.approach;
-      const showMedal = !!progress && !state.endless && !entry && !scan.activeBoss && cue?.tone !== 'danger';
+      const focus = trialGoal;
+      const showMedal = !!(focus||progress) && !state.endless && !entry && !scan.activeBoss && cue?.tone !== 'danger';
       const showCue = !!cue && (!entry || cue.tone === 'danger')
         && (!scan.activeBoss || cue.tone === 'danger' || cue.tone === 'success');
       signals.hidden = held || overlayOpen || (!showCue && !showMedal);
       medalText.hidden = !showMedal;
-      if (showMedal) {
+      medalText.classList.toggle('is-missed',!!focus && !!exceeded(focus));
+      if (showMedal && focus) {
+        setText(medalText,trialHud(focus,lang));
+        medalText.setAttribute('aria-label',focus.goal[lang]+' '+trialStatus(focus,lang));
+        medalText.classList.toggle('is-done',focus.met);
+      } else if (showMedal) {
         const plan = DOCTRINES[progress.id];
         const value = progress.met ? '✓' : `${progress.current}/${progress.target}`;
         const shield = progress.shield ? (lang === 'zh' ? ' 盾' : ' Shield ') + progress.shield : '';
@@ -1272,6 +1289,12 @@ export function mountShell(root, api) {
       }
       if (objective) goals.push(objective.name[lang] + ' · ' + objective.goal[lang] +
         '  ' + objective.count + '/' + objective.target);
+      const focus=trialGoal;
+      focusTrialBtn.hidden=!focus;
+      if (focus) {
+        goals.push(focus.name[lang]+' · '+focus.goal[lang]+'\n'+trialStatus(focus,lang));
+        setText(focusTrialBtn,lang==='zh'?'切换追踪战功':'Switch trial tracker');
+      }
       if (trial) goals.push(trial.name[lang] + ' · ' + trial.counter[lang]);
       else if (stageSpec?.frontier && !state.endless) goals.push(stageSpec.frontier.counter[lang]);
       if (stageSpec?.frontier?.formationHint && !state.endless) goals.push(stageSpec.frontier.formationHint[lang]);
@@ -1458,6 +1481,14 @@ export function mountShell(root, api) {
         setText(overdrivePct, `${odPctInt}%`);
         overdriveBtn.setAttribute('aria-label', `${text('overdriveShort')} ${odPctInt}%`);
       }
+      const limit=trialGoal?.limits.find(c=>c.id==='overdrive');
+      if (limit) {
+        const used=limit.count+'/'+limit.target;
+        setText(overdriveLabel,(lang==='zh'?'超载 ':'OD ')+used);
+        const advice=lang==='zh'?'本局战功已用超载 ':'Overdrives for this goal ';
+        overdriveBtn.setAttribute('aria-label',overdriveBtn.getAttribute('aria-label')+' · '+advice+used);
+      }
+      overdriveBtn.classList.toggle('at-trial-limit',!!limit && limit.count>=limit.target);
       overdriveBtn.setAttribute('title', text('overdriveHint'));
     }
 

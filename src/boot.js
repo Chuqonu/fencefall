@@ -16,6 +16,7 @@ import * as drafts from './systems/drafts.js';
 import * as progression from './systems/progression.js';
 import {setChainMode, takeChain} from './systems/draft-chain.js';
 import {setBlueprint} from './systems/blueprints.js';
+import {collectClaims} from './systems/claims.js';
 import {configureDoctrine} from './systems/doctrines.js';
 import * as runes from './systems/runes.js';
 import * as storage from './storage.js';
@@ -276,7 +277,7 @@ export function createTerminalChoreography({
 }
 
 export const ACTIONS = Object.freeze([
-  'start', 'resume', 'restart', 'abandon', 'pause', 'speed', 'language', 'sound', 'reducedMotion', 'setRenderer',
+  'start', 'resume', 'restart', 'abandon', 'pause', 'focusTrial', 'speed', 'language', 'sound', 'reducedMotion', 'setRenderer',
   'screen', 'selectStage', 'selectSlot', 'move', 'dragDrop', 'chooseDraft', 'rerollDraft',
   'claimEliteRoulette', 'manualAim', 'setTargeting', 'triggerOverdrive', 'dismissHint',
   'reinforceSlot', 'equipGear', 'equip', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'toggleGearLock', 'salvageGear', 'salvageAllLowerGear', 'forgeSlot',
@@ -284,7 +285,7 @@ export const ACTIONS = Object.freeze([
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
   'saveDoctrineLoadout', 'deleteDoctrineLoadout', 'applyDoctrineLoadout', 'restoreDoctrineLoadout',
   'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining', 'setBlueprint', 'focusDraft', 'chainMode',
-  'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
+  'collectClaims', 'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
   'loginCode', 'logoutAccount', 'getSyncLink', 'vipTopUpMats', 'vipUnlockStages', 'vipResetProgress',
   'cloudConnect', 'cloudConnectWorker', 'cloudDisconnect', 'cloudSyncNow', 'cloudForcePush', 'cloudForcePull', 'getCloudPairingLink',
   'exportSave', 'importSave', 'previewSave', 'retrySave', 'rescueSave', 'hover', 'endless',
@@ -420,6 +421,7 @@ export function computeUiMark(view, state, prof, cloud) {
     view?.exportText?.length || 0,
     state?.runId || '',
     state?.phase || '',
+    state?.trial ? state.systems?.trialFocus || '' : '',
     state?.paused ? 1 : 0,
     state?.hiddenPaused ? 1 : 0,
     state?.speed ?? 1,
@@ -853,6 +855,10 @@ export async function createController(options = {}) {
       if (payload.trial !== undefined && typeof payload.trial !== 'boolean') {
         return {ok: false, reason: 'invalidTrial'};
       }
+      if (payload.trialFocus !== undefined &&
+          (!payload.trial || !['counter','mastery'].includes(payload.trialFocus))) {
+        return {ok:false,reason:'invalidTrial'};
+      }
       if (payload.trial && !isFrontierTrialUnlocked(profile, sNum)) {
         return {ok: false, reason: 'trialLocked'};
       }
@@ -873,6 +879,7 @@ export async function createController(options = {}) {
       profile.settings.expedition = expedition;
       if (profile.campaign) profile.campaign.selectedStage = sNum;
       engine.prepare?.(run);
+      if (run.trial && payload.trialFocus) run.systems.trialFocus=payload.trialFocus;
       ui.screen = 'battle';
       ui.selectedSlot = -1;
       ui.hoverSlot = -1;
@@ -902,7 +909,18 @@ export async function createController(options = {}) {
       const expedition = typeof retry?.expedition === 'string'
         ? retry.expedition
         : stageIdFor(retry?.stageNum || profile.campaign?.selectedStage || 1);
-      return perform('start', {difficulty, seed: payload.seed, expedition, trial: retry?.trial === true});
+      const trial=retry?.trial===true;
+      const trialFocus=trial && ['counter','mastery'].includes(retry.systems?.trialFocus)
+        ? retry.systems.trialFocus : undefined;
+      return perform('start', {difficulty, seed: payload.seed, expedition, trial, trialFocus});
+    }
+
+    if (action === 'focusTrial') {
+      if (!run?.trial || run.endless || run.phase!=='playing' || !run.paused
+          || !['counter','mastery'].includes(payload.value)) return {ok:false,reason:'invalidTrial'};
+      run.systems.trialFocus=payload.value;
+      saveRun();
+      return {ok:true};
     }
 
     if (action === 'resume') {
@@ -1238,6 +1256,7 @@ export async function createController(options = {}) {
     if (action === 'upgradeSkill') return runMeta(progression.upgradeSkill, payload.skillId || payload.id);
     if (action === 'upgradeBastion') return runMeta(progression.upgradeBastion);
 
+    if (action === 'collectClaims') return runMeta(collectClaims,payload);
     if (action === 'claimChapterChest') {
       return runMeta(progression.claimChapterStarChest, payload.chapterIdx, payload.milestone);
     }
@@ -1780,7 +1799,7 @@ export async function createController(options = {}) {
 
   const UPGRADE_SFX_ACTIONS = new Set([
     'applyTraining', 'reinforceSlot', 'forgeSlot', 'upgradeSkill', 'upgradeBastion', 'claimStarterPack',
-    'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
+    'collectClaims', 'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
   ]);
   const SYNTH_SFX_ACTIONS = new Set(['synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash']);
   const EQUIP_SFX_ACTIONS = new Set(['saveDoctrineLoadout','applyDoctrineLoadout','restoreDoctrineLoadout','configureDoctrine', 'setBlueprint', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);

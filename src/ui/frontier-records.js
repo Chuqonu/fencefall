@@ -9,6 +9,7 @@ import {getTrialRewardPreview} from '../systems/progression.js';
 import {getFrontierObjective} from '../systems/frontier.js';
 import {catalogIcon, navIcon} from './icons.js';
 import {h, btn, openPanel} from './controls.js';
+import {chooseTrialGoal,earnedFeats,featCount} from './trial-goals.js';
 
 const trialCount = FRONTIER_CHAPTERS.length;
 const markCount = TOTAL_STAGES - FRONTIER_START + 1;
@@ -61,13 +62,14 @@ function trialDetails(ctx, stage, trigger, actions) {
       ? '背包已满，至高宝石将折为 ' + preview.convertedCoins + ' 金币。建议先清理背包。'
       : 'Bag full. This gem will convert to ' + preview.convertedCoins + ' coins. Make space first.'}));
   }
+  const focused=chooseTrialGoal(ctx,panel,stage);
   const normal = btn(ctx, {testid: 'btn-trial-prep', label: zh ? '前往备战' : 'Prepare'});
   normal.addEventListener('click', () => { panel.close(); actions.visit(stage); });
   const start = btn(ctx, {
     testid: 'btn-trial-start', primary: true, className: 'ff-confirm',
     label: zh ? '挑战试炼' : 'Start trial',
   });
-  start.addEventListener('click', () => { panel.close(); actions.deploy(stage); });
+  start.addEventListener('click', () => { panel.close(); actions.deploy(stage,focused()); });
   panel.foot.append(normal, start);
   panel.show();
 }
@@ -85,7 +87,7 @@ export function trialButton(ctx, stage, actions, source = 'lobby') {
   }, [
     navIcon(doc, 'boss_skull', 18),
     h(doc, 'strong', {text: (zh ? '试炼 · ' : 'Trial · ') + trial.name[lang]}),
-    h(doc, 'small', {text: earned ? (zh ? '✓ 已胜' : '✓ Won') : (zh ? '首胜至高宝石' : 'Supreme gem')}),
+    h(doc, 'small', {text: earned ? (zh ? '战功 ' : 'Honors ')+featCount(profile,stage)+'/3' : (zh ? '首胜至高宝石' : 'Supreme gem')}),
     h(doc, 'span', {'aria-hidden': true, text: '›'}),
   ]);
   button.addEventListener('click', () => trialDetails(ctx, stage, button, actions));
@@ -105,6 +107,7 @@ export function trialReport(ctx, result) {
     h(doc, 'span', {text: result.isNew ? reward : cleared
       ? (zh ? '✓ 首胜奖励已领取' : '✓ First win reward already claimed')
       : trial.hint[lang]}),
+    earnedFeats(ctx,result),
   ]);
 }
 
@@ -127,6 +130,9 @@ export function recordsButton(ctx, actions) {
     panel.body.append(h(doc, 'p', {className: 'ff-record-intro', text: zh
       ? '达成战区目标并获胜，每关首次获得 2 份洗练剂。通关章末首领后可挑战额外试炼。'
       : 'Win and meet a stage objective to earn 2 Solvent once. Beat each chapter boss to open its trial.'}));
+    const earnedTotal=FRONTIER_CHAPTERS.reduce((sum,_,i)=>sum+featCount(profile,FRONTIER_START+(i+1)*STAGES_PER_CHAPTER-1),0);
+    panel.body.append(h(doc,'strong',{className:'ff-record-honors','data-testid':'trial-honors',
+      text:(zh?'试炼战功 ':'Trial honors ')+earnedTotal+'/'+(trialCount*3)}));
     for (const [i, area] of FRONTIER_CHAPTERS.entries()) {
       const start = FRONTIER_START + i * STAGES_PER_CHAPTER;
       const end = start + STAGES_PER_CHAPTER - 1;
@@ -157,14 +163,15 @@ export function recordsButton(ctx, actions) {
         visit.addEventListener('click', () => { panel.close(); actions.visit(stage); });
         row.append(visit);
         if (trialOpen) {
-          const pending = !won(profile, end);
+          const honors=featCount(profile,end);
+          const pending = honors<3;
           const challenge = btn(ctx, {testid: 'btn-record-trial-' + end,
             className: pending ? 'is-pending' : '',
-            label: (pending ? '' : '✓ ') + (zh ? '试炼 · ' : 'Trial · ') + getFrontierTrial(end).name[lang]});
+            label: (pending ? '' : '✓ ') + (zh ? '试炼 · ' : 'Trial · ') + getFrontierTrial(end).name[lang]+'  '+honors+'/3'});
           challenge.addEventListener('click', () => {
             trialDetails(ctx, end, challenge, {
               visit(n) { panel.close(); actions.visit(n); },
-              deploy(n) { panel.close(); actions.deploy(n); },
+              deploy(n,focus) { panel.close(); actions.deploy(n,focus); },
             });
           });
           row.append(challenge);

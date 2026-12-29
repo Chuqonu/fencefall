@@ -7734,3 +7734,46 @@ html.is-ios-standalone .hud.battle-top {
   [data-testid="loadouts"] .ff-plan-tab { min-height: 36px; }
   [data-testid="loadouts"] .ff-dialog-head, [data-testid="loadouts"] .ff-dialog-foot { padding-block: 5px; }
 }
+
+.btn.ff-collect {
+  display: flex; gap: 8px; min-height: 46px; align-items: center; justify-content: start; width: 100%;
+  background: #272117; border-color: #a07733; color: #ffd87d; font-size: .9rem;
+  text-align: left; letter-spacing: 0; padding: 7px 12px;
+}
+.ff-collect strong { flex: 1; }
+.ff-earned-preview { display: grid; gap: 2px; font-size: .88rem; }
+.ff-earned-preview > div {
+  display: flex; align-items: center; gap: 10px; padding: 7px 8px; background: #1a262f;
+  font-variant-numeric: tabular-nums;
+}
+.ff-earned-preview span { flex: 1; }
+.ff-earned-preview b { color: #ffe08d; }
+.m-settle-ms-row .m-ops-top strong { color: #b1bfc9; }
+.m-settle-ms-row.is-claimable .m-ops-top strong { color: #ade9be; }
+.m-settle-ms-row .m-ops-top { font-size: .83rem; }
+
+.ff-trial-goals { display:grid; gap:7px; margin-top:12px; font-size:.88rem; }
+.ff-trial-goals p { color:#aec5d7; font-size:.81rem; line-height:1.4; margin:0; }
+.ff-feat.btn {
+  display:grid; width:100%; align-items:center; grid-template-columns:minmax(0,1fr) auto;
+  gap:3px 8px; text-align:left; min-height:58px; letter-spacing:0; padding:8px 10px;
+  white-space:normal; line-height:1.4; font-size:.86rem; color:#dfe9f2;
+}
+.ff-feat[aria-pressed="true"] { border-color: var(--route); background: #1b2e40; color:var(--route); }
+.ff-feat[aria-pressed="true"] strong::before { content:"◆ "; }
+.ff-feat > span { grid-column:span 2; color:#ccdae5; font-weight:500; font-size:.81rem; }
+.ff-feat small { font-size:.79rem; }
+.ff-earned-feats { display:grid; flex:1 1 100%; gap:4px; margin-top:5px; font-size:.83rem; }
+.ff-earned-feat { padding:0 8px; background:#0d1721; }
+.ff-earned-feat summary { padding:11px 0; cursor:pointer; }
+.ff-earned-feat b { float:right; color:#bbcddb; }
+.ff-earned-feat.is-new b { color:#87e9bc; }
+.ff-earned-feat p { margin:0 0 8px; color:#c7d5e1; line-height:1.45; }
+.ff-record-honors { display:block; padding:6px 0; color:#ffda93; }
+.ff-pause-btn.is-focus-trial { font-size:.84rem; color:#ffd49a; }
+.ff-pause-card .ff-pause-goals { line-height:1.4; }
+.ff-pause-card:has(.is-focus-trial:not([hidden])) { gap:7px; }
+.ff-pause-card:has(.is-focus-trial:not([hidden])) .ff-pause-goals { font-size:.79rem; }
+
+.ff-hud-medal.is-missed { color:#ffae96; border-left:2px solid #fa825e; }
+.overdrive-btn.at-trial-limit .overdrive-label { color:#ffcec7; background:#642421; padding:0 3px; }

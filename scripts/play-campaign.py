@@ -127,6 +127,10 @@ def play(b, args):
             snap("06-records")
             click("btn-record-trial-"+str(args.stage))
             snap("07-brief")
+            if args.track:
+                click("track-"+args.track)
+                assert tid("track-"+args.track).get_attribute("aria-pressed")=="true"
+                snap("08-tracker")
         if args.menu_only:
             return
         if args.seed is None:
@@ -138,7 +142,7 @@ def play(b, args):
                 click("trial-brief-close")
                 click("frontier-records-close")
             assert page.evaluate("arg=>window.__FENCEFALL_API__.act('start',arg).ok",
-                                 dict(seed=args.seed,trial=args.trial,stage=args.stage))
+                                 dict(seed=args.seed,trial=args.trial,stage=args.stage,**({'trialFocus':args.track} if args.track else {})))
         page.wait_for_function(API+".getUI().screen==='battle'")
         log("deployed", **state(page))
         assert state(page)["stage"] == args.stage
@@ -164,6 +168,46 @@ def play(b, args):
                     next:p.campaign.selectedStage,highest:p.campaign.highestCleared,ledger:p.settledRuns.length,
                     renderer:getRenderStats()}; }""")
                 log("results",summary=summary,picks=card_count,inputs=input_count,crates=grant_count)
+                if args.trial:
+                    tid("trial-feats-result").evaluate("e=>e.scrollIntoView({block:'center'})")
+                    snap("90a-feats")
+                    log("feats",text=tid("trial-feats-result").inner_text())
+                if args.collect:
+                    def funds():
+                        return page.evaluate("""() => {
+                            const p=window.__FENCEFALL_API__.getProfile();
+                            return {...p.currencies,gear:p.gear.bag.length,gems:p.gems.bag.length};
+                        }""")
+                    def pending():
+                        return page.evaluate("""() => {
+                            const p=window.__FENCEFALL_API__.getProfile();
+                            return {chests:p.campaign.claimedChapterChests,
+                              keys:p.campaign.claimedStageKeys,missions:p.claimedMissions};
+                        }""")
+                    before=funds()
+                    ready=tid("btn-collect-ready")
+                    ready.evaluate("e=>e.scrollIntoView({block:'center'})")
+                    snap("90b-ready")
+                    click("btn-collect-ready")
+                    snap("90c-review")
+                    expected=page.locator('[data-claim]').evaluate_all("""a=>Object.fromEntries(
+                        a.map(e=>[e.dataset.claim,Number(e.dataset.value)]))""")
+                    click("btn-claim-cancel")
+                    assert funds()==before
+                    click("btn-collect-ready")
+                    click("btn-claim-confirm")
+                    tid("claim-review").wait_for(state="detached")
+                    paid=funds()
+                    assert all(paid[k]-before[k]==expected.get(k,0) for k in before),(before,paid,expected)
+                    ledger=pending()
+                    snap("90d-paid")
+                    page.reload()
+                    click("btn-last-report")
+                    assert paid==funds() and pending()==ledger
+                    assert not ready.count()
+                    snap("90e-reloaded")
+                    log("paid",before=before,expected=expected,paid=paid,
+                        receipts={k:len(v) for k,v in ledger.items()})
                 if args.endless and summary["phase"]=="victory":
                     click("btn-endless")
                     page.wait_for_function(API+".getState().wave.current>=21")
@@ -211,6 +255,21 @@ def play(b, args):
                 click("btn-claim-roulette")
                 continue
             if s["paused"]:
+                click("btn-pause-resume")
+                continue
+            if args.track and "track" not in seen and s["phase"]=="playing" and s["t"]>.1:
+                battle_control("btn-pause")
+                if not state(page)["paused"]:
+                    continue
+                seen.add("track")
+                def focused():
+                    return page.evaluate(API+".getState().systems.trialFocus")
+                assert focused()==args.track
+                snap("08a-pause")
+                click("btn-trial-switch")
+                assert focused()!=args.track
+                click("btn-trial-switch")
+                assert focused()==args.track
                 click("btn-pause-resume")
                 continue
             if s["wave"] not in seen:
@@ -266,7 +325,8 @@ if __name__ == "__main__":
     parser.add_argument("--plan")
     parser.add_argument("--width", type=int)
     parser.add_argument("--height", type=int)
-    for flag in ("desktop","static","real-time","menu-only","endless","trial","chain"):
+    parser.add_argument("--track",choices=["mastery","counter"])
+    for flag in ("collect","desktop","static","real-time","menu-only","endless","trial","chain"):
         parser.add_argument("--"+flag, action="store_true")
     args = parser.parse_args()
     with sync_playwright() as p:
