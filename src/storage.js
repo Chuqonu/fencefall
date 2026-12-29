@@ -62,6 +62,9 @@ import {
 } from './data/meta-catalog.js';
 import { createDefaultProfile } from './state.js';
 import { getFrontierTrial, isFrontierTrialUnlocked } from './data/frontier.js';
+import { readRematches, rematchReceiptValid } from './systems/rematch-ledger.js';
+import { isRematchUnlocked, validateRematchState, getRematchStatus } from './systems/rematch.js';
+import { rematchReward } from './data/rematch.js';
 import { validateFrontierState } from './systems/frontier.js';
 import { DOCTRINE_GATES, DOCTRINE_IDS, FRONTIER_START, readDoctrines, runDoctrine, validDoctrineCombat } from './systems/doctrines.js';
 import { autoSupplyOn, validSupplyRecap } from './systems/auto-supply.js';
@@ -712,6 +715,8 @@ export function validateProfile(raw) {
     if (!item.imprint) continue;
     if (++marked > IMPRINT_LIMIT || !validImprintedPart(item, profile)) return fail('invalid_profile');
   }
+  const rematches = readRematches(profile);
+  if (!rematches) return fail('invalid_profile');
   const frontierMedals = profile.campaign.frontierMedals === undefined ? [] : profile.campaign.frontierMedals;
   if (!Array.isArray(frontierMedals) || frontierMedals.length > TOTAL_STAGES - FRONTIER_START + 1
     || new Set(frontierMedals).size !== frontierMedals.length
@@ -891,6 +896,7 @@ export function validateProfile(raw) {
     campaign: {
       highestCleared: profile.campaign.highestCleared,
       selectedStage: profile.campaign.selectedStage,
+      ...(Object.keys(rematches).length ? { rematches } : {}),
       frontierMedals: frontierMedals.slice(),
       frontierTrials: frontierTrials.slice(),
       frontierFeats,
@@ -1248,6 +1254,7 @@ function validateDirector(director) {
 // additions become visible controls after reload, so validate nested items
 // before the UI dereferences their IDs, categories, or translated labels.
 function validRewardDetails(receipt, stage) {
+  if (!rematchReceiptValid(receipt, stage)) return false;
   for (const key of ['coins', 'exp', 'levelsGained', 'blueprints', 'manuals', 'wallMats', 'keys',
     'diamonds', 'washSolvent', 'forgingStones', 'wavesCleared']) {
     if (receipt[key] !== undefined && !isNum(receipt[key], 0, MAX_CURRENCY)) return false;
@@ -1633,6 +1640,7 @@ export function validateRun(state) {
   const receipt = settlement.value;
   if (receipt && ((!state.endless && receipt.result !== state.phase)
     || (receipt.trial && !state.endless && !state.trial)
+    || (receipt.rematch && !state.endless && !state.systems?.rematch)
     || (receipt.stageNumber !== undefined && receipt.stageNumber !== stageNum)
     || (receipt.stageId !== undefined && receipt.stageId !== stageId)
     || !validRewardDetails(receipt, stageNum))) return fail('invalid_settlement');
@@ -1731,7 +1739,16 @@ export function validateRun(state) {
         || queue.some((entry) => !isPlain(entry) || !ACTIVE_SKILL_SET.has(entry.skillId)
           || !isNum(entry.delay, 0, 120)))) return fail('invalid_run');
     if (!validSupplyRecap(sysClean.value.supplyRecap,state.time)) return fail('invalid_run');
+    if (!validateRematchState(sysClean.value.rematch, state)) return fail('invalid_run');
     if (!validateFrontierState(sysClean.value.frontier, stageNum, state)) return fail('invalid_run');
+    if (receipt?.rematch && !state.endless) {
+      const status = getRematchStatus(state);
+      const earned = receipt.rematch;
+      if (!status || earned.saved !== status.saved || !sameQuote(earned.counts, status.counts)
+          || (earned.isNew && !sameQuote(earned.reward, rematchReward(profile, stageNum)))) {
+        return fail('invalid_settlement');
+      }
+    }
     value.systems = sysClean.value;
   }
 
@@ -1934,6 +1951,7 @@ export function importSave(text, storage) {
     const validatedRun = validateRun(parsed.run);
     if (!validatedRun.ok) return { ok: false, reason: validatedRun.reason };
     run = validatedRun.value;
+    if (run.systems?.rematch && !isRematchUnlocked(profile.value, run.stageNumber)) return fail('invalid_run');
     if (run.trial && !isFrontierTrialUnlocked(profile.value, run.stageNumber)) return { ok: false, reason: 'invalid_run' };
     // A paired debrief or Endless save can restore a payment proof omitted
     // by an old compact profile. Never issue its reward a second time.

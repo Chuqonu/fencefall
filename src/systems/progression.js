@@ -21,6 +21,8 @@ import { recordBlueprints } from './blueprints.js';
 import { getFrontierObjective, getTrialFeats } from './frontier.js';
 import { getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
 import { activeGearAffixes, validImprintedPart } from './doctrines-imprint.js';
+import { createRematches } from './rematch-ledger.js';
+import { isRematchUnlocked, validateRematchState } from './rematch.js';
 import { createGemFit } from './doctrines-gems.js';
 import { createGearExchange } from './doctrines-exchange.js';
 import { createGearPlanner } from './doctrines-safe-fit.js';
@@ -2318,6 +2320,11 @@ export function computeNextMilestone(profile, stageNum = 1) {
   return { starChest: starChest ?? nextLocked, stageKey };
 }
 
+const rematches = createRematches({
+  limit: GEM_BAG_LIMIT, coinMax: MAX_CURRENCY_AMOUNT, convert: gemOverflowCoins, createGem: createGemItem,
+});
+export const getRematchView = rematches.preview;
+
 const TRIAL_AFFIXES = ['opening_draft', 'crit_max_hp', 'all_pierce', 'thermo_pct_burn', 'skill_cdr', 'hit_max_hp'];
 
 // The later trial catalog is a separate rotation. Extending it never
@@ -2430,6 +2437,9 @@ export function settleRun(profile, runState) {
   }
 
   const runId = typeof runState.runId === 'string' ? runState.runId : '';
+  const contract = runState.systems?.rematch;
+  const invalidRematch = contract !== undefined && (!isRematchUnlocked(profile, runState.stageNumber)
+    || !validateRematchState(contract, runState));
   const invalidTrial = runState.trial !== undefined && (
     typeof runState.trial !== 'boolean'
     || (runState.trial && (!isFrontierTrialUnlocked(profile, runState.stageNumber)
@@ -2443,7 +2453,8 @@ export function settleRun(profile, runState) {
     const paid = isSettlement(saved) && saved.runId === runId;
     const restoredStage = parseStageNumber(runState.stageNumber ?? runState.stageId ?? runState.expedition);
     const difficulty = readDifficulty(runState);
-    if (paid && !invalidTrial
+    if (paid && !invalidTrial && !invalidRematch
+        && (runState.endless || Boolean(saved.rematch) === Boolean(contract))
         && (saved.stageNumber === undefined || saved.stageNumber === restoredStage)
         && (saved.stageId === undefined || saved.stageId === 'stage_' + restoredStage)
         && (saved.difficulty === undefined || saved.difficulty === difficulty)
@@ -2460,7 +2471,7 @@ export function settleRun(profile, runState) {
       return runState.settlement;
     }
     if (paid || hasPaidId(profile, runId) || hasPaidId(runState.profileSnapshot, runId)
-        || runState.endless === true || invalidTrial) {
+        || runState.endless === true || invalidTrial || invalidRematch) {
       const restored = Object.freeze({
         runId,
         stageId: `stage_${restoredStage}`,
@@ -2499,7 +2510,7 @@ export function settleRun(profile, runState) {
 
   // A standalone endless snapshot is never a second campaign reward. The
   // original victory settlement remains available when it was preserved.
-  if (runState.endless === true || invalidTrial) return settleRun(null, null);
+  if (runState.endless === true || invalidTrial || invalidRematch) return settleRun(null, null);
 
   const stageNum = parseStageNumber(runState.stageNumber ?? runState.stageId ?? runState.expedition);
   const stageKey = `stage_${stageNum}`;
@@ -2551,8 +2562,9 @@ export function settleRun(profile, runState) {
   const gemDrops = [];
   let firstClearBonus = null;
 
-  // If the bag has just one space left, reserve it for the one-time trial
-  // prize before rolling ordinary rewards.
+  // Reserve the last free slot for an announced operation or trial prize
+  // before rolling ordinary rewards.
+  const rematch = rematches.settle(profile, runState, result, gemDrops, lootRng);
   const trial = trialReward(profile, runState, stageNum, result, doctrine, gemDrops, lootRng);
   const dropWeights = getStageDropRarityWeights(stageNum);
 
@@ -2687,7 +2699,7 @@ export function settleRun(profile, runState) {
       const prevStars = Math.max(Number(profile.campaign.stars[stageKey]) || 0, Number(profile.campaign.stars[stageNum]) || 0);
       profile.campaign.stars[stageKey] = Math.max(prevStars, stars);
       profile.campaign.firstCleared[stageKey] = true;
-      if (profile.campaign.selectedStage === stageNum && stageNum < TOTAL_STAGES) {
+      if (!rematch && profile.campaign.selectedStage === stageNum && stageNum < TOTAL_STAGES) {
         profile.campaign.selectedStage = stageNum + 1;
         if (isPlainObject(profile.settings)) {
           profile.settings.expedition = `stage_${profile.campaign.selectedStage}`;
@@ -2735,6 +2747,7 @@ export function settleRun(profile, runState) {
     masteredCards,
     frontier,
     trial,
+    ...(rematch ? { rematch } : {}),
     blueprints,
     manuals,
     wallMats,
