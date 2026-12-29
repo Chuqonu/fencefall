@@ -34,15 +34,15 @@ function play(stage, seed) {
   if (plans && !plans.setBlueprint(profile,{id:flags.plan}).ok) throw new Error('Plan locked');
   const state = engine.startRun({profile, stage, seed, runId:'pace-' + stage + '-' + seed});
   const decisions = [], actions = [], supplies = [], goal = [], hp = state.fence.maxHp;
-  let lastDecision = -Infinity, minWall = hp, firstShot = null, firstKill = null;
+  let lastTick = -Infinity, minWall = hp, firstShot = null, firstKill = null;
   let bossAt = null, bossEnd = null, focus = 0, maxEnemies = 0, guard = 0;
   let windows = 0, stack = 0, maxStack = 0, hurries = 0, warnAt = null;
   const record = (type, id) => {
-    const gap = state.time - lastDecision;
-    if (gap > .2) { windows++; if (gap < 3 - 1e-6) hurries++; stack = 0; }
+    const gap = state.tick - lastTick;
+    if (gap > 12) { windows++; if (gap < 180) hurries++; stack = 0; }
     stack++;
     maxStack = Math.max(maxStack, stack);
-    lastDecision = state.time;
+    lastTick = state.tick;
     actions.push([round(state.time),state.wave.current,type,id]);
   };
   while (['playing','draft','roulette'].includes(state.phase)) {
@@ -86,7 +86,10 @@ function play(stage, seed) {
     maxEnemies = Math.max(maxEnemies,state.enemies.length);
   }
   const result = ['victory','defeat'].includes(state.phase) ? settleRun(profile,state) : {};
-  const duringEntry = bossAt == null ? 0 : actions.filter(([t]) => t >= (warnAt ?? bossAt-2) && t < bossAt+1.6).length;
+  const duringEntry = bossAt == null ? 0 : actions.filter(([t]) => {
+    const ticks = Math.round(t * 60) - Math.round(bossAt * 60);
+    return ticks >= -120 && ticks < 96;
+  }).length;
   return {
     stage, seed, profile:preset || 'era', route:flags.route || null, baseAtk:state.metaStats.baseAtk, hp,
     result:result.result || 'stalled', seconds:round(state.time), kills:state.kills, wave:state.wave.current,
