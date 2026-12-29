@@ -2026,7 +2026,7 @@ export function drawManualAim(ctx, originX, originY, manualAim, element = 'physi
   ctx.stroke();
 
   // 4b. Razor-Sharp `+15% CRIT` / `+15% 暴击` Tactical Lock Micro-Tag above locked reticle!
-  if (locked && typeof ctx.fillText === 'function') {
+  if (locked && !opts?.wallCue && typeof ctx.fillText === 'function') {
     const tagText = lang === 'zh' ? '+15% 暴击' : '+15% CRIT';
     ctx.font = '900 8.5px system-ui, -apple-system, sans-serif';
     const tw = typeof ctx.measureText === 'function' ? ctx.measureText(tagText).width : (lang === 'zh' ? 44 : 46);

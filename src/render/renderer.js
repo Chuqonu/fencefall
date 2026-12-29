@@ -25,6 +25,7 @@
  * Simulation state and gameplay RNG are strictly read-only.
  */
 
+import { drawWallAimCue, wallAimCue } from './aim-cue.js';
 import { applyStageLens, fitStageLens, stageLens, unstagePoint, watchCanvasBox } from './viewport.js';
 import { visibilityGain } from './impact-layer.js';
 import { createActorSampler, footWorldY, labelHeight } from './actor-motion.js';
@@ -4257,12 +4258,13 @@ export function createRenderer(canvas) {
           locked: manualAimLocked,
           lang,
         };
+        const wallCue=wallAimCue(state);
         isolate(ctx, () => {
           drawManualAim(ctx, muzzleSx, muzzleSy, projectedAim, state.gun?.element || 'physical', visualTime, reduced, {
             locked: manualAimLocked,
-            lang,
+            lang, wallCue,
           });
-          drawManualAimCritTag(ctx, aimP, manualAimLocked, lang, cssPalette);
+          if (!wallCue) drawManualAimCritTag(ctx, aimP, manualAimLocked, lang, cssPalette);
         });
       }
 
@@ -4548,6 +4550,7 @@ export function createRenderer(canvas) {
     drawBossThreatFrame(ctx, bossThreatAt, now, reduced);
     const arriving = rich && drawApproachWarning(ctx,state,bossIntro,now,reduced,lang,camTf);
     drawKillStreakHud(ctx, state, comboPop, visualTime, reduced, lang);
+    if (rich) drawWallAimCue(ctx,state,manualAimLocked,lang);
     if (!arriving && state.phase !== 'draft' && (!hasLiveBoss(state) || activeBanner?.priority>=2)) {
       drawBattleNotice(ctx, activeBanner, now, reduced, lang);
     }

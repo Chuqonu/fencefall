@@ -83,6 +83,7 @@ import {
   BASTION_ATMOSPHERE_NORTH_STAR,
 } from './world3d.js';
 import { createActors3D, computeHero3DAnchors } from './actors3d.js';
+import { drawWallAimCue, wallAimCue } from '../aim-cue.js';
 import { applyStageLens, fitStageLens, stageLens, unstagePoint, watchCanvasBox } from '../viewport.js';
 import { frameBattleLens } from './lens.js';
 import { createActorSampler, labelHeight } from '../actor-motion.js';
@@ -1918,7 +1919,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     }
 
     // Compact `+15% 暴击` / `CRIT +15%` reticle pill tag while dragging!
-    drawManualAimCritTag(ctx, state, manualAimLocked, lang, palette);
+    if (!wallAimCue(state)) drawManualAimCritTag(ctx, state, manualAimLocked, lang, palette);
 
     // Stage 1 Wave 1 first-time dragging-hand cue (vanishes immediately once player drags!)
     drawFirstDragTutorialCue(ctx, state, hasDraggedAim, visualTime, reduced, lang, palette);
@@ -1935,6 +1936,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     drawBossCornerBrackets(ctx, bossThreatAt, now, reduced);
     const arriving = drawApproachWarning(ctx,state,bossIntro,now,reduced,lang,camTf);
     drawKillStreakHud(ctx, state, comboPop, reduced, lang);
+    drawWallAimCue(ctx,state,manualAimLocked,lang);
     if (!arriving && state.phase !== 'draft' && (!hasLiveBoss(state) || activeBanner?.priority>=2)) {
       drawBattleNotice(ctx, activeBanner, now, reduced, lang);
     }
