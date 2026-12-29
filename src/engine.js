@@ -25,6 +25,7 @@ import { getStageSpec, stageNumber } from './data/expeditions.js';
 import { createProfile, createRun, createRunState } from './state.js';
 import { computeMetaStats } from './systems/progression.js';
 import { ensureGunState, ensureMetaStats, syncGunState } from './systems/hero.js';
+import { beginRematch, updateRematch } from './systems/rematch.js';
 import { updateWaves } from './systems/waves.js';
 import { updateMovement } from './systems/movement.js';
 import { ensureStatuses, updateStatuses } from './systems/status.js';
@@ -134,6 +135,7 @@ export function prepare(state) {
  */
 export function startRun(options = {}) {
   const run = createRunState(options);
+  if(options?.rematch===true)beginRematch(run);
   return prepare(run);
 }
 
@@ -286,6 +288,7 @@ function stepBody(state) {
   state.tick += 1;
 
   updateWaves(state, STEP);
+  if(state.systems.rematch)updateRematch(state,STEP);
   if (halted(state)) return;
 
   updateMovement(state, STEP);
@@ -547,6 +550,7 @@ export function enterEndless(state) {
   // outlive their sector, including when wave 21 is reloaded.
   if (state.systems) {
     delete state.systems.frontier;
+    delete state.systems.rematch;
     delete state.systems.trialFocus;
   }
   state.phase = 'playing';

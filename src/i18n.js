@@ -191,6 +191,8 @@ const ROWS = [
   ['nextStageBtn', 'Next · Stage {n}', '下一关 · 第 {n} 关'],
   ['retryStage', 'Retry · Stage {n}', '再战第 {n} 关'],
   ['invalidStage', 'Choose a valid stage.', '请选择有效关卡。'],
+  ['invalidRematch', 'Choose a valid supply mission.', '请选择有效的补给行动。'],
+  ['rematchLocked', 'Clear the regular stage first.', '请先通关对应的普通关。'],
   ['invalidTrial', 'Choose a valid trial.', '请选择有效试炼。'],
   ['trialLocked', 'Clear this chapter boss first.', '请先通关本章首领关。'],
   ['stageLocked', 'Clear Stage {prev} to unlock', '通关第 {prev} 关解锁'],

@@ -16,6 +16,7 @@ import * as drafts from './systems/drafts.js';
 import * as progression from './systems/progression.js';
 import {setChainMode, takeChain} from './systems/draft-chain.js';
 import {setAutoSupply,syncAutoSupply} from './systems/auto-supply.js';
+import {isRematchUnlocked} from './data/rematch.js';
 import {setGemTarget} from './systems/gem-goal.js';
 import {setBlueprint} from './systems/blueprints.js';
 import {collectClaims} from './systems/claims.js';
@@ -886,6 +887,9 @@ export async function createController(options = {}) {
           (!payload.trial || !['counter','mastery'].includes(payload.trialFocus))) {
         return {ok:false,reason:'invalidTrial'};
       }
+      if((payload.rematch!==undefined&&typeof payload.rematch!=='boolean')||
+          (payload.rematch&&payload.trial))return {ok:false,reason:'invalidRematch'};
+      if(payload.rematch&&!isRematchUnlocked(profile,sNum))return {ok:false,reason:'rematchLocked'};
       if (payload.trial && !isFrontierTrialUnlocked(profile, sNum)) {
         return {ok: false, reason: 'trialLocked'};
       }
@@ -901,6 +905,7 @@ export async function createController(options = {}) {
         stageId: expedition,
         stage: sNum,
         trial: payload.trial === true,
+        rematch: payload.rematch === true,
       });
       storedRun = null;
       profile.settings.expedition = expedition;
@@ -939,7 +944,8 @@ export async function createController(options = {}) {
       const trial=retry?.trial===true;
       const trialFocus=trial && ['counter','mastery'].includes(retry.systems?.trialFocus)
         ? retry.systems.trialFocus : undefined;
-      return perform('start', {difficulty, seed: payload.seed, expedition, trial, trialFocus});
+      const rematch=!!retry?.systems?.rematch;
+      return perform('start', {difficulty, seed: payload.seed, expedition, trial, trialFocus, rematch});
     }
 
     if (action === 'focusTrial') {

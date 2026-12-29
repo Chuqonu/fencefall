@@ -43,6 +43,7 @@ import {
   teleportEnemyToSpawn,
 } from './movement.js';
 import { queuePendingDraftsIfOpen } from './drafts.js';
+import { updateRematch } from './rematch.js';
 import { doctrineBlock, doctrineHit, doctrineOverdrive, doctrinePierce } from './doctrines.js';
 import { frontierDamage, updateFrontier } from './frontier.js';
 
@@ -295,6 +296,7 @@ export function triggerOverdrive(state) {
   }
 
   doctrineOverdrive(state, doctrineEffects);
+  if(state.systems?.rematch)updateRematch(state,0);
   emit(state, 'overdrive_start', {
     x: HERO_POS.x,
     y: ARENA.fenceY,
