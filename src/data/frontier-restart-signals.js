@@ -1,0 +1,92 @@
+/** Read-only combat data for both renderers. The truck is an ally, never a target. */
+export const RESCUE_START_Y = 462;
+export const RESCUE_EXIT_Y = 96;
+export const RESCUE_FLASH = .32;
+export const RESCUE_REPAIR = .6;
+
+export function readRescue(state) {
+  const f = state?.systems?.frontier;
+  const truck = f?.truck;
+  if (state?.endless || f?.rule !== 'rescue' || !truck?.ally) return null;
+  const hook = f.hook;
+  const target = hook ? state.enemies?.find(e => e.id === hook.id && !e.dead && e.hp > 0) : null;
+  const hazard = f.hazard ? state.enemies?.find(e => e.id === f.hazard.id && !e.dead && e.hp > 0) : null;
+  return { truck, target: target ?? null, hook: target ? hook : null, hazard: hazard ?? null };
+}
+
+/** If the carrier falls, the charged lens remains at its last position. */
+export function readRefraction(state) {
+  const f = state?.systems?.frontier;
+  if (state?.endless || f?.rule !== 'refraction') return null;
+  const lens = f.lens;
+  const rays = f.rays || [];
+  if (!lens && !rays.length) return null;
+  const actor = id => id && state.enemies?.find(e => e.id === id && !e.dead && e.hp > 0 && !e.burrowed && e.y >= 0);
+  return { lens, crystal: actor(lens?.id) || null, target: actor(lens?.targetId) || null, rays };
+}
+
+export const GATE_XS = Object.freeze([72, 288]);
+export const GATE_Y = 300;
+export const GATE_RADIUS = 45;
+export const MINE_START = 70;
+
+export function readSluice(state) {
+  const f = state?.systems?.frontier;
+  const m = f?.mine;
+  if (!m || state.endless || f.rule !== 'sluice') return null;
+  return {
+    mine: m, side: m.side, flow: f.flow, input: m.input, gateX: GATE_XS[Number(m.side > 0)],
+    gateY: GATE_Y, radius: GATE_RADIUS, remaining: Math.max(0, m.until - state.time),
+    reversing: m.locked ? 0 : Math.max(0, m.reverseAt - state.time),
+  };
+}
+
+export function readSluiceSplash(state) {
+  const f = state?.systems?.frontier;
+  return !state?.endless && f?.rule === 'sluice' && f.splash?.until > state.time ? f.splash : null;
+}
+
+export function readAirlift(state) {
+  const f = state?.systems?.frontier;
+  if (state?.endless || f?.rule !== 'airlift') return null;
+  const pod = f.pod || null;
+  const burst = f.burst?.until > state.time ? f.burst : null;
+  if (!pod && !burst) return null;
+  const carrier = pod?.phase === 'lift' && state.enemies?.find(e => e.id === pod.carrierId && !e.dead && e.hp > 0);
+  return { carrier: carrier || null, pod, burst };
+}
+
+/** Compact world-space view of the current mission's nonstandard map pins. */
+export function getFrontierMarkers(state) {
+  const f = state?.systems?.frontier;
+  const markers = [];
+  if (state?.endless || !f) return markers;
+  const add = (actor, kind) => {
+    if (!actor || markers.length >= 6) return;
+    const { id, x, y } = actor;
+    if (!id || !Number.isFinite(x) || !Number.isFinite(y) || y < 0) return;
+    if (markers.some(m => m.id === id)) return;
+    markers.push({ id, x, y, kind });
+  };
+  if (f.rule === 'airlift' && f.pod) {
+    const { carrier, pod } = readAirlift(state);
+    add(carrier || pod, 'target');
+    if (pod.phase === 'drop') add({ id: 'landing-pad', x: pod.targetX, y: pod.targetY }, 'objective');
+  }
+  if (f.rule === 'sluice' && f.mine) {
+    const gate = readSluice(state);
+    add(f.mine, 'target');
+    add({ id: 'lit-net', x: gate.gateX, y: gate.gateY }, 'objective');
+  }
+  if (f.rule === 'rescue' && f.truck?.ally && f.truck.hp > 0) add(f.truck, 'ally');
+  if (f.rule === 'refraction' && f.lens) {
+    const beam = readRefraction(state);
+    add(beam.crystal || f.lens, beam.crystal ? 'target' : 'objective');
+    add(beam.target, 'objective');
+  }
+  for (const e of state.enemies || []) {
+    if (markers.length >= 6) break;
+    if (e?.frontierPriority && !e.dead && !e.burrowed && e.hp > 0) add(e, 'target');
+  }
+  return markers;
+}
