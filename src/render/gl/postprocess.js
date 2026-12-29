@@ -450,7 +450,7 @@ void main() {
   mapped = mix(mapped, uVignetteColor, vig * uVignetteStrength);
 
   if (uDamageFlash > 0.001) {
-    float rim = smoothstep(0.14, 0.76, dist2 * 2.15);
+    float rim = smoothstep(0.22, 0.85, dist2 * 2.15);
     mapped += vec3(0.95, 0.12, 0.20) * (rim * uDamageFlash * 0.58);
   }
 

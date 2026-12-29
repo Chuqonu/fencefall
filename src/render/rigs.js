@@ -3,13 +3,8 @@
 // (weapon tips, horns, blades and lamps) follow the same skeleton as the body.
 import { footCycle, strideLength, TURN } from './actor-motion.js';
 
-const DARK = 0x182235;
-const STEEL = 0x83a2b8;
-const BONE = 0xdcd7b0;
-const AMBER = 0xffb32e;
-const CYAN = 0x48edff;
-const CORAL = 0xff465d;
-const SIDES = [-1,1];
+import { DARK, STEEL, BONE, AMBER, CYAN, CORAL, SIDES, oval, shell, spike } from './rig-shapes.js';
+import { cliffGunner, furnaceRig, gateCore, gateHalf, inverter, pilotRig, sunEater } from './frontier-rigs.js';
 
 const CAST = Object.freeze({
   // Tunic, skin, leg armour, optical insert
@@ -30,16 +25,6 @@ export const FRONTIER_TINT = Object.freeze({
   convoy:0xffca52, tide:0x47f2d5, relay:0xea83ff,
   siege:0xff9149, molten:0xffb636, eclipse:0xd8e2ff,
 });
-
-function oval(b,x,y,z,rx,ry,rz,color,glow=0,metal=.04,material) {
-  b.segment(x,y-ry,z,rx,x,y+ry,z,rx,color,rz/rx,0,metal,glow,material);
-}
-function shell(b,x,y,z,rx,ry,rz,color,glow=0,metal=.74,material) {
-  b.segment(x,y-ry,z,rx,x,y+ry,z,rx,color,rz/rx,1,metal,glow,material);
-}
-function spike(b,x,y,z,r,tx,ty,tz,color,glow=0) {
-  b.segment(x,y,z,r,tx,ty,tz,.06,color,.82,.55,.48,glow);
-}
 
 // Contact offsets are measured in arena travel, then projected through the
 // local road derivative. The velocity vector includes lateral lane drift.
@@ -403,9 +388,11 @@ function crawler(e,b,d,recoil) {
 
 function juggernaut(e,b,d,recoil) {
   const guardian=e.kind==='boss_warden';
+  const gate=e.pose.finale?.id==='convoy' ? e.pose.finale : null;
   const giant=e.kind==='boss_troll';
   const glutton=e.kind==='boss_glutton';
   const fire=e.kind==='boss_flame_overlord';
+  const furnace=e.pose.finale?.id==='molten';
   const {cycle,motion,attack}=e.pose;
   const a=cycle*TURN;
   const lean=Math.sin(a)*motion;
@@ -413,9 +400,9 @@ function juggernaut(e,b,d,recoil) {
   const h=21.33+lean*lean*2.32;
   const chest=h+20.86-attack*3.52-recoil*2.64;
   const z=2.14+attack*4.31-recoil*3.04;
-  const skin=fire?0x67333b:guardian?0x405776:glutton?0x983e5d:0x75964c;
+  const skin=furnace ? 0x473640 : fire?0x67333b:guardian?0x405776:glutton?0x983e5d:0x75964c;
   const trim=e.enraged ? 0xff5135 : fire?0xff731a:guardian?CYAN:glutton?0xa7fa54:0x7fff9e;
-  const armor=fire?0x60251c:guardian?0x617689:glutton?0x533340:0x586241;
+  const armor=furnace ? 0x332630 : fire?0x60251c:guardian?0x617689:glutton?0x533340:0x586241;
   const x=lean*1.57;
   for(const side of SIDES) {
     const f=step(e,b,side>0 ? .5 : 0,4.83);
@@ -447,9 +434,11 @@ function juggernaut(e,b,d,recoil) {
     shell(b,x,chest-5,z,16.4,10.84,10.2,armor);
     for(const side of SIDES) for(let i=0;i<3;i++)
       b.segment(x+side*(13-i),chest+1-i*4,z+10.62,1.65,x,chest-2-i*4,z+12,1.32,
-        fire?trim:STEEL,.71,1,.7,fire ? .92 : 0);
-    oval(b,x,chest-7,z+11.85,3.21,4.62,2.34,trim,1.72);
+        furnace ? 0x8f513c : fire?trim:STEEL,.71,1,.7,fire && !furnace ? .92 : 0);
+    if (furnace) furnaceRig(e,b,x,chest-9.8,z+15.7);
+    else if (!gate) oval(b,x,chest-7,z+11.85,3.21,4.62,2.34,trim,1.72);
   }
+  if (gate) gateCore(e,b,x,21.4,z+12.26);
   for (const side of SIDES) {
     const stride=turn*side;
     const sx=x+side*16.9, sz=z+stride*2.37;
@@ -458,19 +447,31 @@ function juggernaut(e,b,d,recoil) {
     const ez=sz+4.15+stride*6;
     const wrist=elbowX-side*2.05;
     const wy=ey-8.83+attack*4.72+(giant&&side>0?4:0);
-    const wz=ez+6.18+attack*8.4;
+    const wz=guardian ? Math.min(ez+6.18+attack*8.4,12.7+attack*8) : ez+6.18+attack*8.4;
     b.segment(sx,chest,sz,6.22,elbowX,ey,ez,4.31,skin);
     b.segment(elbowX,ey,ez,5.12,wrist,wy,wz,4.42,armor,1,.72,.52);
     oval(b,wrist,wy-.9,wz,5.12,5.04,5.17,skin);
     shell(b,sx,chest+2.8,sz,7.23,5.85,7.73,armor,0,.72,3);
     shell(b,sx,chest+3.2,sz+7.79,5.07,.74,.7,trim,1.42);
+    if (furnace) {
+      shell(b,wrist,wy+2,wz,5.32,2.29,5.5,0x3b2934,0,.88,3);
+      for(let i=0;i<2;i++) {
+        b.segment(sx+side*(i*3),chest+1,sz+5.63,1.18,elbowX+side*2,
+          ey+i*4,ez+3.82,1.04,i ? 0x783f36 : 0x7e7976,.78,.91,.86);
+      }
+    }
     if(guardian) {
-      const surface = 19+attack*8.1+stride*2.83;
-      const lift = 26+lean*side*1.65;
-      const px = side*(13.21+attack*2.4);
-      shield(b,px,lift,surface,12.78,21.77,0x405775,trim,2);
-      for(let j=0;j<3;j++) shell(b,px+(j-1)*4.92,lift-.8,surface+3.86,1.68,1.71,.61,AMBER,.86);
-      b.segment(side*3.41,lift-17.9,surface+3,.71,side*.87,lift+18.1,surface+3.3,.67,CYAN,1,.68,.63,1.46);
+      const rail = gate ? (1-gate.charge)**2*9.32 : 0;
+      const surface = 19+attack*8.1+stride*(gate ? .68 : 2.83);
+      const lift = 26+lean*side*(gate ? .34 : 1.65);
+      const spread = rail+attack*2.4;
+      const px = side*(13.21+spread);
+      shield(b,px,lift,surface,12.78,21.77,gate ? 0x27456c : 0x405775,trim,2);
+      if (gate) gateHalf(e,b,side,px,lift,surface,spread,sx,chest,sz);
+      else {
+        for(let j=0;j<3;j++) shell(b,px+(j-1)*4.92,lift-.8,surface+3.86,1.68,1.71,.61,AMBER,.86);
+        b.segment(side*3.41,lift-17.9,surface+3,.71,side*.87,lift+18.1,surface+3.3,.67,CYAN,1,.68,.63,1.46);
+      }
       // Articulating shoulder lamps remain visible above both halves.
       shell(b,sx,chest+12,sz,4.19,5.12,5.58,0x3c4959,0,.77,3);
       shell(b,sx,chest+12,sz+5.5,2.67,2.53,1.73,DARK);
@@ -478,7 +479,7 @@ function juggernaut(e,b,d,recoil) {
     } else {
       for(let i=0;i<3;i++) {
         const px=x+side*(12.34+i*5.26);
-        spike(b,px,chest+5,sz,3.11,px+side*(1.03+i*1.37),
+        if (!furnace) spike(b,px,chest+5,sz,3.11,px+side*(1.03+i*1.37),
           chest+11.37+2.86*(i%2),sz-4.48,fire?trim:BONE,fire?1.45:0);
         spike(b,wrist-2.64+i*2.6,wy-2.2,wz+3,1.23,wrist-3.36+i*3.11,
           wy-6.17,wz+6.94,fire?trim:BONE,fire ? .95 : 0);
@@ -514,7 +515,8 @@ function harvester(e,b) {
   const {cycle,motion,attack}=e.pose;
   const a=cycle*TURN;
   const y=30+.68*Math.sin(3*a)*motion;
-  const paint=0xb46a24;
+  const battery=e.pose.finale?.id==='siege';
+  const paint=battery ? 0x576c51 : 0xb46a24;
   const bright=e.enraged?CORAL:AMBER;
   for(const side of SIDES) {
     const x=side*20.8;
@@ -532,6 +534,7 @@ function harvester(e,b) {
       shell(b,x,y+7+i*2,-.25,2.97,.42,1.07,bright,1.1);
     }
   }
+  if (battery) return cliffGunner(e,b,y);
   shell(b,0,y-3,0,17.46,15.79,16.5,paint);
   shell(b,0,y+9,-2,13,9.92,10.44,0x323d4e);
   shell(b,0,y+11,9.4,10.36,5.18,2.47,0x192332);
@@ -575,9 +578,12 @@ function leviathan(e,b,recoil) {
   }
   oval(b,0,h,z,20.4,19.21,17.69,body,0,.41,5);
   oval(b,0,h+10.14,z-2.34,19.47,18.23,16.12,0x18507c,0,.64,5);
-  oval(b,0,h+12.6,z+13.94,5.84,6.1,4.2,DARK);
-  oval(b,0,h+12.6,z+17.88,3.91,4.84,2.31,trim,1.34);
-  shell(b,0,h+12.6,z+20,.92,3.22,1.61,DARK);
+  if (e.pose.finale?.id==='tide') pilotRig(e,b,h,z);
+  else {
+    oval(b,0,h+12.6,z+13.94,5.84,6.1,4.2,DARK);
+    oval(b,0,h+12.6,z+17.88,3.91,4.84,2.31,trim,1.34);
+    shell(b,0,h+12.6,z+20,.92,3.22,1.61,DARK);
+  }
   oval(b,0,h-4.91,z+15.67,12.42,6.51,4.31,0x071420);
   for(const side of SIDES) {
     for(let i=0;i<3;i++){
@@ -738,6 +744,8 @@ function insignia(e,b) {
 }
 
 export function buildRig(e,b,detail=1,recoil=0) {
+  if (e.pose.finale?.id === 'eclipse') return sunEater(e,b,recoil);
+  if (e.pose.finale?.id === 'relay') return inverter(e,b,recoil);
   switch(e.kind) {
     case 'hyena': case 'lizard': case 'mini_rusher': case 'frostbeast':
       beast(e,b,detail,recoil); break;
@@ -754,5 +762,5 @@ export function buildRig(e,b,detail=1,recoil=0) {
       spectre(e,b,recoil); break;
     default: human(e,b,detail,recoil);
   }
-  if (e.frontier || e.isElite) insignia(e,b);
+  if (!e.pose.finale && (e.frontier || e.isElite)) insignia(e,b);
 }

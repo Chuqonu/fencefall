@@ -85,8 +85,8 @@ import {
   BASTION_ATMOSPHERE_NORTH_STAR,
 } from './world3d.js';
 import { createActors3D, computeHero3DAnchors } from './actors3d.js';
-import { createActorSampler } from '../actor-motion.js';
-import { admitFeedback, drawLeaderGauge, overlaySize, placeNumber, reserveThreat } from '../combat-labels.js';
+import { createActorSampler, labelHeight } from '../actor-motion.js';
+import { admitFeedback, bossExclusion, coversBoss, drawApproachWarning, drawIncomingLanes, drawLeaderGauge, overlaySize, placeNumber, reserveThreat } from '../combat-labels.js';
 import { createEnvironmentCache } from './environment.js';
 import { createLightCollector, collectDynamicLights, createVfx3D } from './vfx3d.js';
 import { getFeedback } from '../../feedback-table.js';
@@ -587,161 +587,6 @@ function drawXpOrbs(ctx, orbs, xpArriveStr, reduced, palette) {
   }
 }
 
-const ELEM_LABEL_ZH = Object.freeze({
-  physical: '物理', fire: '火焰', ice: '冰霜', electric: '雷电', wind: '旋风', energy: '能量', poison: '毒素',
-});
-const ELEM_LABEL_EN = Object.freeze({
-  physical: 'PHYS', fire: 'FIRE', ice: 'ICE', electric: 'ELEC', wind: 'WIND', energy: 'ENERGY', poison: 'POISON',
-});
-
-/**
- * Crisp Skippable 1.5s Boss Intro Overlay (`boss_warning`):
- * Animated diagonal warning chevron strips + Cyberpunk Boss Name + Element Weakness badges!
- */
-function drawBossIntroOverlay(ctx, intro, now, reduced, lang, palette) {
-  if (!intro || intro.skipped) return;
-  const age = now - intro.at;
-  const dur = intro.duration || 1500;
-  if (age < 0 || age >= dur) return;
-
-  const t = age / dur;
-  const inA = clamp(0.78 + (t / 0.12) * 0.22, 0, 1);
-  const outA = clamp((1 - t) / 0.20, 0, 1);
-  const alpha = inA * outA;
-  if (alpha <= 0.01) return;
-
-  const isZh = lang === 'zh';
-  const dangerCol = palette?.danger || '#ff3258';
-  const goldCol = palette?.gold || '#ffd858';
-  const cyanCol = palette?.cyan || '#38f2ff';
-  const elCols = isColorblindMode() ? getElementHudMap(true) : (palette?.elements || ELEM_TEXT_COL);
-
-  // Positioned strictly right of the upper-left 5-slot skill rail (x=5..47) with >=9px gutter
-  const cardX = 56;
-  const cardW = 290;
-  const cardCx = cardX + cardW * 0.5; // 201
-  const cardY = 178;
-  const weaks = Array.isArray(intro.weaknesses) ? intro.weaknesses.slice(0, 3) : [];
-  const cardH = weaks.length > 0 ? 84 : 60;
-  const slideY = reduced ? 0 : (1 - MOTION.ease.outExpo(inA)) * -18;
-
-  ctx.save();
-  ctx.globalAlpha = alpha;
-
-  // Top & bottom animated diagonal warning chevron hazard strips clipped strictly to [cardX, cardX + cardW]
-  const stripScroll = reduced ? 0 : ((now * 0.08) % 24);
-  for (const sy of [cardY - 11 + slideY, cardY + cardH + 3 + slideY]) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(cardX, sy, cardW, 8);
-    ctx.clip();
-    ctx.fillStyle = 'rgba(18, 4, 10, 0.90)';
-    ctx.fillRect(cardX, sy, cardW, 8);
-    ctx.fillStyle = dangerCol;
-    for (let sx = cardX - 24 + stripScroll; sx < cardX + cardW + 24; sx += 24) {
-      ctx.beginPath();
-      ctx.moveTo(sx, sy + 8);
-      ctx.lineTo(sx + 10, sy);
-      ctx.lineTo(sx + 20, sy);
-      ctx.lineTo(sx + 10, sy + 8);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  // Main Cyberpunk Boss Apex Threat Card
-  ctx.save();
-  ctx.translate(0, slideY);
-  chamferRect(ctx, cardX, cardY, cardW, cardH, 8);
-  ctx.fillStyle = 'rgba(8, 10, 22, 0.92)';
-  ctx.fill();
-  ctx.strokeStyle = rgba(dangerCol, 0.94);
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  // Left & right crimson accent brackets
-  ctx.fillStyle = dangerCol;
-  ctx.fillRect(cardX + 3, cardY + 8, 3, cardH - 16);
-  ctx.fillRect(cardX + cardW - 6, cardY + 8, 3, cardH - 16);
-
-  ctx.textBaseline = 'middle';
-
-  // Eyebrow with crisp canvas-drawn vector warning triangle (ZERO emoji!)
-  const incomingLabel = translate(lang, 'bossIncoming') || (isZh ? '首领逼近！' : 'BOSS INCOMING');
-  ctx.font = '900 10.5px system-ui, -apple-system, sans-serif';
-  const labelW = ctx.measureText(incomingLabel).width;
-  const triW = 11;
-  const triGap = 5;
-  const eyebrowW = triW + triGap + labelW;
-  const triCx = cardCx - eyebrowW * 0.5 + triW * 0.5;
-  const eyeY = cardY + 16;
-
-  // Vector gold warning triangle + dark exclamation glyph
-  ctx.beginPath();
-  ctx.moveTo(triCx, eyeY - 5.2);
-  ctx.lineTo(triCx + 5.6, eyeY + 4.4);
-  ctx.lineTo(triCx - 5.6, eyeY + 4.4);
-  ctx.closePath();
-  ctx.fillStyle = goldCol;
-  ctx.fill();
-  ctx.fillStyle = '#120810';
-  ctx.fillRect(triCx - 0.85, eyeY - 2.2, 1.7, 3.8);
-  ctx.fillRect(triCx - 0.85, eyeY + 2.3, 1.7, 1.4);
-
-  ctx.textAlign = 'left';
-  ctx.fillStyle = goldCol;
-  ctx.fillText(incomingLabel, triCx + triW * 0.5 + triGap, eyeY + 0.4);
-
-  // Boss Name centered strictly on cardCx
-  const bossTitle = (intro.bossName && typeof intro.bossName === 'object')
-    ? (isZh ? (intro.bossName.zh || intro.bossName.en) : (intro.bossName.en || intro.bossName.zh))
-    : (typeof intro.bossName === 'string' && intro.bossName ? intro.bossName : (isZh ? '高危首领目标' : 'APEX BOSS TARGET'));
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '900 16px system-ui, -apple-system, sans-serif';
-  ctx.fillText(bossTitle, cardCx, cardY + 38);
-
-  // Element Weakness Badges centered strictly on cardCx
-  if (weaks.length > 0) {
-    const prefix = isZh ? '弱点:' : 'WEAK:';
-    ctx.font = '800 10px system-ui, -apple-system, sans-serif';
-    const prefixW = Math.ceil(ctx.measureText(prefix).width) + 6;
-    const pillW = 54;
-    const pillH = 18;
-    const gap = 6;
-    const totalW = prefixW + weaks.length * pillW + Math.max(0, weaks.length - 1) * gap;
-    let px = cardCx - totalW * 0.5;
-    const py = cardY + 62;
-
-    ctx.textAlign = 'left';
-    ctx.fillStyle = rgba(cyanCol, 0.94);
-    ctx.fillText(prefix, px, py + 0.5);
-    px += prefixW;
-
-    for (let i = 0; i < weaks.length; i += 1) {
-      const el = String(weaks[i]).toLowerCase();
-      const col = elCols[el] || ELEM_TEXT_COL[el] || goldCol;
-      const txt = isZh ? (ELEM_LABEL_ZH[el] || el.toUpperCase()) : (ELEM_LABEL_EN[el] || el.toUpperCase());
-      chamferRect(ctx, px, py - pillH * 0.5, pillW, pillH, 3.5);
-      ctx.fillStyle = rgba(col, 0.24);
-      ctx.fill();
-      ctx.strokeStyle = rgba(col, 0.90);
-      ctx.lineWidth = 1.1;
-      ctx.stroke();
-
-      ctx.textAlign = 'center';
-      ctx.fillStyle = col;
-      ctx.font = '800 10px system-ui, -apple-system, sans-serif';
-      ctx.fillText(txt, px + pillW * 0.5, py + 0.6);
-      px += pillW + gap;
-    }
-  }
-
-  ctx.restore();
-  ctx.restore();
-}
-
 /**
  * Draws the compact `+15% 暴击` / `CRIT +15%` holographic tag beside the manual-aim reticle while dragging.
  */
@@ -1015,7 +860,7 @@ function drawDamagePopups(ctx, popups, now, reduced, lang, combo, placed) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  const priority = p => p.isTag ? 3 : p.pointBlank ? 2 : p.crit ? 1 : 0;
+  const priority = p => p.wall ? 4 : p.isTag ? 3 : p.pointBlank ? 2 : p.crit ? 1 : 0;
   const ordered = popups.slice().sort((a,b) => priority(b) - priority(a) || b.lastHitAt - a.lastHitAt);
   for (let i = 0; i < ordered.length && placed.length < 12; i += 1) {
     const p = ordered[i];
@@ -1056,7 +901,7 @@ function drawDamagePopups(ctx, popups, now, reduced, lang, combo, placed) {
             ? 14.2
             : 11.4;
 
-    const text = p.isTag
+    const text = p.wall ? '−'+formatCompactNumber(p.amount,lang) : p.isTag
       ? (isZh ? (p.textZh || p.textEn) : (p.textEn || p.textZh))
       : `${formatCompactNumber(p.amount, lang)}${p.crit || p.pointBlank ? '!' : ''}`;
 
@@ -1419,6 +1264,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       popKickAt: at,
       hitCount: 1,
       targetId: data.targetId || null,
+      wall: data.wall===true,
       life: data.life || 0.72,
       wx: finite(data.wx) ?? HERO_POS.x,
       wy: finite(data.wy) ?? 260,
@@ -1705,12 +1551,6 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
           at,
           duration: fb?.introMs || 1500,
           zoomPeak: reduced ? 0 : (fb?.zoom || 0.07),
-          bossKind: ev.bossKind || ev.bossId || null,
-          bossName: ev.bossName || null,
-          tier: ev.tier || null,
-          weaknesses: Array.isArray(ev.weaknesses) ? ev.weaknesses : [],
-          resists: Array.isArray(ev.resists) ? ev.resists : [],
-          wave: ev.wave || null,
           skipped: false,
         };
         if (fb?.shake && !reduced) kickCamera(0, fb.shake * 14);
@@ -1814,6 +1654,17 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
           fenceAt = at;
           wallGhostHoldUntil = Math.max(wallGhostHoldUntil, at + (fb?.ghostDelayMs || 300));
           const dmg = finite(ev.amount) ?? finite(ev.damage) ?? 0;
+          if (dmg>0) {
+            const x=finite(ev.x) ?? HERO_POS.x;
+            const pending=popups.find(p=>p.wall && at-p.lastHitAt<260 && Math.abs(x-p.wx)<94);
+            if (pending) {
+              pending.amount+=dmg;
+              pending.lastHitAt=pending.popKickAt=at;
+              pending.at=Math.max(pending.at,at-180);
+            } else {
+              pushPopup(at,{wx:x,wy:ARENA.fenceY,wall:true,amount:dmg,color:'#ffb076',life:.78});
+            }
+          }
           kickCamera(Math.sin(at * 0.05) * 0.9, dmg > 120 ? 5.6 : (fb?.shake || 0.24) * 14);
           if (!reduced) caSpike = Math.max(caSpike, 0.0085);
           safeHaptic(fb?.haptic, at, reduced, 140);
@@ -1871,18 +1722,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
         kickCamera(0, 4.8);
         if (!reduced) caSpike = Math.max(caSpike, 0.012);
         addBlastFlash(at, ev.x ?? HERO_POS.x, ev.y ?? 80, '#ff3458', 150, 400, 1.2);
-        if (!bossIntro || bossIntro.skipped || (at - bossIntro.at) >= bossIntro.duration) {
-          showBanner(at, {
-            priority: 3,
-            duration: 2000,
-            color: palette.danger || '#ff3a62',
-            accent: palette.gold || '#ffd858',
-            titleEn: translate('en', 'bossIncoming'),
-            titleZh: translate('zh', 'bossIncoming'),
-            subEn: 'HIGH-THREAT APEX TARGET',
-            subZh: '高危首领侵入防线',
-          });
-        }
+        // The live DOM boss bar takes over from the approach markers.
+        bossIntro = null;
       } else if (type === 'boss_enrage') {
         const fb = getFeedback('boss_enrage', reduced);
         bossThreatAt = at;
@@ -2010,6 +1851,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     const crowdedHorde = enemies.length > 24;
     let nonPriorityBars = 0;
     const placed = [];
+    const protectedBoss = bossExclusion(state);
 
     // Sort nearest first for massive-horde HP bar budget prioritization
     const living = [];
@@ -2040,11 +1882,11 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
       const showBar = (!undamaged || isBoss || isElite || hasWard || enemy.frontierPriority)
         && (priority || !crowdedHorde || nonPriorityBars < (massiveHorde ? 6 : 10) || (marked && nonPriorityBars < 14));
-      if (showBar && !priority) nonPriorityBars += 1;
 
       const sc = proj.scale;
       const uiScale = clamp(sc, 0.62, 1.15);
-      const spriteTop = proj.sy - sz.height * sc * (isBoss ? 1.25 : isElite ? 1.25 : 1.04);
+      const extent = labelHeight(enemy,sz.height,true);
+      const spriteTop = proj.sy - extent * sc;
       const rawW = isBoss
         ? Math.min(78, Math.max(54, sz.width * 1.15))
         : isElite
@@ -2055,6 +1897,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       const barY = spriteTop - (isElite ? 10 * sc : 2 * sc) - 4 * uiScale - barH;
       const barX = proj.sx - barW * 0.5;
 
+      if (!isBoss && !enemy.frontierPriority && coversBoss(protectedBoss,barX,barY,barW)) continue;
+      if (showBar && !priority) nonPriorityBars += 1;
       if (isBoss || enemy.frontierPriority) {
         reserveThreat(placed,proj.sx,barY-6,proj.sy+3,barW,isBoss);
       }
@@ -2075,6 +1919,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       }
     }
 
+    drawIncomingLanes(ctx,state,reduced);
     const combo = state.combo?.count >= 5;
     drawDamagePopups(ctx, popups, now, reduced, lang, combo, placed);
     if (Array.isArray(state.popups) && state.popups.length) {
@@ -2118,9 +1963,9 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     drawXpOrbs(ctx, xpOrbs, xpArriveStr, reduced, palette);
 
     drawBossCornerBrackets(ctx, bossThreatAt, now, reduced);
-    drawBossIntroOverlay(ctx, bossIntro, now, reduced, lang, palette);
+    const arriving = drawApproachWarning(ctx,state,bossIntro,now,reduced,lang);
     drawKillStreakHud(ctx, state, comboPop, reduced, lang);
-    if (state.phase !== 'draft') {
+    if (!arriving && state.phase !== 'draft') {
       drawBannerHud(ctx, activeBanner, now, reduced, lang);
     }
     drawBottomWallHpBar(ctx, state, visualTime, fenceFlash, aegisFlash, wallGhostRatio, reduced, lang, palette);
@@ -2586,7 +2431,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
     // 4. HDR POST-PROCESSING: Dynamic-Quality Dual-Kawase Bloom (1..4 passes) + CAS Sharpening + ACES Tone Map + Overdrive Grade
     const lowWallPulse = (wallHpRatio < 0.30 && wallHpRatio > 0)
-      ? (reduced ? 0.16 : (0.12 + 0.14 * Math.pow(0.5 + 0.5 * Math.sin(visualTime * 5.6), 2.0)))
+      ? (reduced ? 0.06 : (0.07 + 0.11 * Math.pow(0.5 + 0.5 * Math.sin(visualTime * 5.6), 2.0)))
       : 0;
     const postOpts = {
       exposure: (lighting.exposure || 1.04) + (overdriveActive && !reduced ? 0.10 : 0),
@@ -2601,7 +2446,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       chromaticAberration: reduced || cachedView ? 0 : (0.0005 + caSpike),
       vignetteStrength: bossActive ? 0.40 : 0.30,
       vignetteColor: lighting.vignetteColor || '#03040a',
-      damageFlash: clamp(fenceFlash * 0.70 + lowWallPulse + (bossThreatAt != null ? cueStrength(bossThreatAt, now, 1200) * 0.30 : 0), 0, 1),
+      damageFlash: clamp(fenceFlash * (reduced ? .12 : .40) + lowWallPulse
+        + (bossThreatAt != null && !reduced ? cueStrength(bossThreatAt, now, 1200) * .18 : 0), 0, .58),
       time: visualTime,
       toneMapMode: ui?.toneMapMode ?? activeToneMapMode,
       agxPunch: Number.isFinite(ui?.agxPunch) ? ui.agxPunch : activeAgxPunch,

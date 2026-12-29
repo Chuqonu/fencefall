@@ -7,7 +7,7 @@ import { createRigSurfaces } from './rig-surfaces.js';
 import { clamp } from '../../shared.js';
 
 const STRIDE = 20;
-const CAPACITY = [5200, 4800, 2304];
+const CAPACITY = [5200, 5376, 3200, 192];
 
 const RIG_VS = `#version 300 es
 precision highp float;
@@ -38,21 +38,34 @@ void main() {
   float cap = aProfile.w;
   float tile = floor(aShape.y * .5);
   float plate = aShape.y - tile * 2.;
-  float slope = (aBase.w-aTip.w) / lengthAxis;
-  vec2 ring = aProfile.xy;
-  vec2 squared = ring / max(.01,max(abs(ring.x),abs(ring.y)));
   float h = t*2.-1.;
-  float radius = mix(aBase.w,aTip.w,t);
-  float edge = h*h;
-  float profile = mix(sqrt(max(.025,1.-.97*edge)), 1.-.155*edge*edge, plate);
-  vec2 off = mix(ring,squared,plate) * profile * radius;
-  vec3 p = mix(aBase.xyz,aTip.xyz,t);
-  p += axisX * off.x + axisZ * (off.y*aShape.x);
-  vec2 n = mix(ring, squared*squared*squared, plate);
-  float arc = mix(h*radius*2./(lengthAxis*profile), h*edge*.60,plate);
-  vec3 N = axisX*n.x + axisZ*(n.y / aShape.x) + axisY*(slope+arc);
-  if (abs(cap)>.5) N = axisY*cap;
-  normal = normalize(N);
+  vec2 ring = aProfile.xy;
+  vec3 p;
+  if (plate>1.20) {
+    // Circumferential sweep around a local axis. A single cylinder profile
+    // becomes an open pipe section with independent end caps.
+    float theta = (plate-1.25)*12.56637061 + t*aShape.x;
+    vec3 across = cross(axisY,axisX);
+    vec3 radial = axisX*cos(theta) + across*sin(theta);
+    vec3 tangent = across*cos(theta) - axisX*sin(theta);
+    vec3 normalRing = radial*ring.x + axisY*ring.y;
+    p = aBase.xyz + radial*aBase.w + normalRing*aTip.w;
+    normal = abs(cap)>.5 ? tangent*cap : normalRing;
+  } else {
+    float slope = (aBase.w-aTip.w) / lengthAxis;
+    vec2 squared = ring / max(.01,max(abs(ring.x),abs(ring.y)));
+    float radius = mix(aBase.w,aTip.w,t);
+    float edge = h*h;
+    float profile = mix(sqrt(max(.025,1.-.97*edge)), 1.-.155*edge*edge, plate);
+    vec2 off = mix(ring,squared,plate) * profile * radius;
+    p = mix(aBase.xyz,aTip.xyz,t);
+    p += axisX * off.x + axisZ * (off.y*aShape.x);
+    vec2 n = mix(ring, squared*squared*squared, plate);
+    float arc = mix(h*radius*2./(lengthAxis*profile), h*edge*.60,plate);
+    vec3 N = axisX*n.x + axisZ*(n.y / aShape.x) + axisY*(slope+arc);
+    if (abs(cap)>.5) N = axisY*cap;
+    normal = normalize(N);
+  }
   materialUV = (vec2(mod(tile,4.),floor(tile*.25)) + .5 + vec2(ring.x,-h)*.44) * vec2(.25,.5);
   pos = p;
   pigment = vec4(aTint.rgb*aTint.rgb,aTint.w);
@@ -87,7 +100,7 @@ void main() {
   // cast metal catches a small hard key and a cool rim.
   vec3 mask = texture(atlas,materialUV).rgb;
   vec3 paint = pigment.rgb * (mask.r*1.45) + vec3(.085,.132,.176)*mask.g;
-  float metal = finish.x;
+  float metal = max(0.,finish.x);
   float emissive = finish.y;
   float nDotV = clamp(dot(N,V),0.,1.);
   float edge = 1.-nDotV;
@@ -118,6 +131,11 @@ void main() {
   // different parts of the silhouette, so both can be read on the same actor.
   lit = mix(lit,fog,pigment.a*.38);
   lit += pigment.rgb*emissive*1.62;
+  // The unlit occluder eclipsing the inner sun remains dark on hit.
+  if (finish.x<0.) {
+    outputColor = vec4(pigment.rgb + rim*(fresnel*.015),combat.w);
+    return;
+  }
   if (combat.y>0.) lit = mix(lit,lit*vec3(.42,.78,.98)+vec3(.12,.61,1.)*(.21+fresnel*.85),combat.y);
   if (combat.z>0.) lit += vec3(1.,.22,.024)*combat.z*(.12+.95*edge)*max(0.,.54-N.y);
   if (combat.z<0.) lit += vec3(.30,1.,.06)*(-combat.z)*(.08+fresnel);
@@ -151,7 +169,9 @@ export function makeProfile(sides, rings) {
 }
 
 function batch(gl, level) {
-  const profile = level === 0 ? makeProfile(4,3) : level === 1 ? makeProfile(8,5) : makeProfile(12,7);
+  const profile = level === 0 ? makeProfile(4,3)
+    : level === 1 ? makeProfile(8,5)
+    : level === 2 ? makeProfile(12,7) : makeProfile(32,5);
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
   const vertex = gl.createBuffer();
@@ -199,13 +219,25 @@ export function createRigBatch(gl) {
   if (!program) return null;
   const surface = createRigSurfaces(gl);
   const batches = [batch(gl,0),batch(gl,1),batch(gl,2)];
+  let disks = null;
   let current = batches[0];
   let ox=0, oy=0, oz=0, size=1, flash=0, ice=0, heat=0, haze=0, alpha=1;
   let dropped=0, actors=0;
   const sink = {
     segment(x,y,z,r,tx,ty,tz,tr,rgb,depth=1,shape=0,metal=.05,glow=0,material=metal>.42?1:0) {
-      const data = current.data;
-      const i = current.count * STRIDE;
+      let target = current;
+      // The exposed limb of the moon needs a round contour in close-ups.
+      // Allocate this small, high-sided profile only in a sector finale.
+      if (material===8) {
+        if (!disks) {
+          disks = batch(gl,3);
+          batches.push(disks);
+        }
+        material = 0;
+        target = disks;
+      }
+      const data = target.data;
+      const i = target.count * STRIDE;
       if (i >= data.length) { dropped++; return; }
       if ((x-tx)**2 + (y-ty)**2 + (z-tz)**2 < .0001) return;
       data[i] = ox+x*size;
@@ -228,7 +260,7 @@ export function createRigBatch(gl) {
       data[i+17] = ice;
       data[i+18] = heat;
       data[i+19] = alpha;
-      current.count++;
+      target.count++;
     },
     foot:null,
   };
@@ -239,6 +271,10 @@ export function createRigBatch(gl) {
     actors=0;
   }
   function add(e, pos, scale, detail, fog, hit, cryo, burn, poison, recoil, roadSlope) {
+    // Leave space for the full boss at the highest tier. Under unusual
+    // endless formations downgrade a whole unit before dropping any joint.
+    if (detail===2 && !e.isBoss && batches[2].count+278>CAPACITY[2]) detail=1;
+    if (detail===1 && batches[1].count+58>CAPACITY[1]) detail=0;
     current=batches[detail];
     ox=pos[0];oy=pos[1]+.38;oz=pos[2];size=scale;
     sink.stepX = 1 / size;

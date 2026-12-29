@@ -1,6 +1,7 @@
 // One logical pixel grid shared by both combat HUDs. Keep the near gate,
 // skill strip and top notices free of floating numbers.
 import { ARENA, clamp } from '../shared.js';
+import { projectPoint } from './camera3d.js';
 
 export function overlaySize(view) {
   // The adaptive 3D buffer can be as small as 0.72x when rendering on the
@@ -16,7 +17,7 @@ export function overlaySize(view) {
 // the same screen region for one second, while allowing independent lanes.
 const DELAYS = Object.freeze({
   immune: 1, resist: 1, wall_immune: 1, deflect: 1, weak: .55, heal: .55,
-  frozen: .55, paralyze: .55, teleport: .55,
+  frozen: .55, paralyze: .55, teleport: .55, shield_break: .78,
 });
 
 export function admitFeedback(recent, tag, sx, sy, seconds) {
@@ -77,14 +78,15 @@ const THREATS = Object.freeze({
 
 export function drawLeaderGauge(ctx, enemy, x, y, width, time, reduced) {
   if (!enemy.frontierPriority && !(enemy.frontierStacks > 0)) return;
+  const drill = enemy.counterUntil>time;
   const id = enemy.frontierRule || enemy.frontier;
   const style = THREATS[id];
   if (!style && !enemy.frontierPriority) return;
   const urgent = Number.isFinite(enemy.frontierDue) && enemy.frontierDue > time
     && enemy.frontierDue - time < 1.35;
   const color = urgent ? '#ff6659' : style?.[0] || '#ffb967';
-  const max = id === 'convoy' && !enemy.isBoss ? 8 : style?.[1] || 1;
-  const count = clamp(Math.ceil(enemy.frontierStacks || 0),0,max);
+  const max = drill ? 3 : id === 'convoy' && !enemy.isBoss ? 8 : style?.[1] || 1;
+  const count = clamp(drill ? 3-(enemy.counterHits || 0) : Math.ceil(enemy.frontierStacks || 0),0,max);
   const w = Math.max(32,Math.round(width));
   const left = Math.round(x - w/2);
   const top = Math.max(4,Math.round(y));
@@ -116,4 +118,136 @@ export function drawLeaderGauge(ctx, enemy, x, y, width, time, reduced) {
     }
   }
   ctx.restore();
+}
+
+// Aiming marks follow each projectile's actual velocity. Three direction
+// chevrons are enough for dense salvos. The numerical damage is shown by
+// wall_hit only if a shield or deflection did not stop the shot.
+export function incomingLanes(state) {
+  const result=[];
+  if (!Array.isArray(state?.projectiles)) return result;
+  for (const p of state.projectiles) {
+    if (p?.owner!=='enemy' || !(p.vy>0) || !Number.isFinite(p.x)
+      || !Number.isFinite(p.y) || !Number.isFinite(p.vx) || !Number.isFinite(p.vy)) continue;
+    const eta=(ARENA.fenceY-p.y)/p.vy;
+    if (!(eta>0 && eta<1.6) || p.life<eta) continue;
+    const x=clamp(p.x+p.vx*eta, 8, ARENA.width-8);
+    const existing=result.find(m=>Math.abs(m.x-x)<35);
+    if (existing) {
+      if (eta<existing.eta) {existing.eta=eta; existing.x=x;}
+      continue;
+    }
+    if (result.length<3) result.push({x,eta});
+    else {
+      let furthest=result[0];
+      for(const m of result) if(m.eta>furthest.eta) furthest=m;
+      if (eta<furthest.eta) {furthest.eta=eta; furthest.x=x;}
+    }
+  }
+  return result;
+}
+
+export function drawIncomingLanes(ctx,state,reduced) {
+  if (typeof ctx?.beginPath!=='function' || typeof ctx?.stroke!=='function') return;
+  const incoming=incomingLanes(state);
+  if (!incoming.length) return;
+  ctx.save();
+  ctx.lineJoin='round';
+  for(const lane of incoming) {
+    const pin=projectPoint(lane.x,ARENA.fenceY);
+    const x=clamp(pin.sx,13,ARENA.width-13);
+    const ready=1-clamp(lane.eta,0,1);
+    const y=pin.sy-(reduced ? 4 : 2+5*(1-ready));
+    const color=lane.eta<.32 ? '#ff564d' : '#ffa138';
+    const spread=6.5+5*(1-ready);
+    ctx.fillStyle='rgba(26, 10, 19, .82)';
+    ctx.fillRect(x-spread-1,pin.sy-1,spread*2+2,4);
+    ctx.fillStyle=color;
+    ctx.fillRect(x-spread,pin.sy,spread*2,2);
+    ctx.beginPath();
+    ctx.moveTo(x-5.54,y-6);
+    ctx.lineTo(x,y-1.32);
+    ctx.lineTo(x+5.54,y-6);
+    ctx.strokeStyle='#270f1e';
+    ctx.lineWidth=4.28;
+    ctx.stroke();
+    ctx.strokeStyle=lane.eta<.32 ? '#ffec94' : color;
+    ctx.lineWidth=2.14;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// The DOM HUD already owns the boss name, resistances and health. Use
+// only the skyline for the short, skippable approach cue and point at
+// the actual lane. It ends immediately if the boss has already spawned.
+export function drawApproachWarning(ctx, state, intro, now, reduced, lang) {
+  if (!intro || intro.skipped || !state.preview || state.wave?.bossSpawned
+    || state.phase!=='playing' || typeof ctx?.beginPath!=='function') return false;
+  const t=(now-intro.at)/(intro.duration || 1500);
+  if (t<0 || t>=1) return false;
+  const opacity=clamp(t*10+.42,0,1) * clamp((1-t)*5,0,1);
+  const drift=reduced ? 0 : Math.cos(t*Math.PI*4)*2;
+  const center=ARENA.width*.5;
+  const width=lang==='zh' ? 96 : 131;
+  const y=43;
+  const e=state.preview;
+  const point=projectPoint(e.x,e.y+e.radius,0,true);
+  ctx.save();
+  ctx.globalAlpha=opacity;
+  ctx.fillStyle='rgba(26,9,20,.91)';
+  ctx.fillRect(center-width*.5,y-10,width,20);
+  ctx.fillStyle='#ff7165';
+  ctx.fillRect(center-width*.5,y-10,width,1.41);
+  ctx.fillRect(center-width*.5,y+9,width,1.2);
+  if (typeof ctx.fillText==='function') {
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    ctx.font='900 11px system-ui, sans-serif';
+    ctx.fillStyle='#ffdec7';
+    ctx.fillText(lang==='zh' ? '首领接近' : 'BOSS INCOMING',center,y+.44);
+  }
+  for (const d of [-1,1]) {
+    const tx=point.sx+d*(25+drift);
+    const ty=clamp(point.sy-13,76,124);
+    ctx.beginPath();
+    ctx.moveTo(tx,ty);
+    ctx.lineTo(tx+d*7.13,ty-4.4);
+    ctx.lineTo(tx+d*7.13,ty+4.4);
+    ctx.closePath();
+    ctx.fillStyle='#ff9c62';
+    ctx.fill();
+    ctx.strokeStyle='#511f29';
+    ctx.lineWidth=1.18;
+    ctx.stroke();
+    for (let i=0;i<3;i++) {
+      const edge=center+d*(width*.5+5+i*6);
+      ctx.beginPath();
+      ctx.moveTo(edge,y-8);
+      ctx.lineTo(edge+d*3.7,y-8);
+      ctx.lineTo(edge+d*6.71,y+8);
+      ctx.lineTo(edge+d*3.08,y+8);
+      ctx.closePath();
+      ctx.fillStyle=i===0 ? '#ffc34e' : '#ed4d41';
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+  return true;
+}
+
+// The boss can be last in the depth-sorted list just as it comes through
+// the gate. Compute this exclusion before the first ordinary bar is drawn.
+export function bossExclusion(state) {
+  const boss=state.preview || state.enemies?.find(e=>e?.isBoss && !e.dead && e.hp>0);
+  if (!boss || !Number.isFinite(boss.x) || !Number.isFinite(boss.y)) return null;
+  const y=Math.min(ARENA.fenceY,boss.y+(boss.radius || 30));
+  const p=projectPoint(boss.x,y,boss.layer==='air'?28:0,boss.approaching);
+  const height=(boss.pose?.finale ? 102 : 87)*p.scale;
+  return {sx:p.sx,top:p.sy-height-14,bottom:p.sy+6,w:Math.max(17,43*p.scale)};
+}
+
+export function coversBoss(mask,x,y,w) {
+  return mask && x+w+4>mask.sx-mask.w && x-4<mask.sx+mask.w
+    && y+7>mask.top && y-18<mask.bottom;
 }

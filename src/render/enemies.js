@@ -25,6 +25,10 @@
 
 import { lerpColor, rgba } from './camera3d.js';
 import { footCycle, strideLength, TURN } from './actor-motion.js';
+import {
+  paintGateCore, paintGateHalf, paintPilotFins, paintCompass, paintInverter,
+  paintBattery, paintFurnace, paintSunCorona, paintSunCore, paintSunMask, paintSunWrist,
+} from './frontier-paint.js';
 import { drawGlowSprite, drawWetStreak } from './textures.js';
 
 export const AIR_ALTITUDE = 24;
@@ -3064,6 +3068,9 @@ function drawBossAbyssal(ctx, t, attacking, enemy, L) {
   ctx.save();
   ctx.translate(0, Math.sin(t * 3.4) * 2.2);
 
+  const pilot = L.pose?.finale?.id==='tide';
+  if (pilot) paintPilotFins(ctx,L.pose);
+
   // 6 Organic Multi-Segment Tapered Kraken Tentacles (thick muscular bases -> writhing curled whip tips + suction pods!)
   const tentacleSpecs = [
     [-1, 0, -28, 1.04, 1.0], [-1, 1, -18, 0.96, 1.2], [-1, 2, -38, 0.80, 0.7],
@@ -3165,6 +3172,8 @@ function drawBossAbyssal(ctx, t, attacking, enemy, L) {
   drawGlow(ctx, 0, -54.5, 9.2, '#4ef8ff', 0.68);
   ctx.fillStyle = '#dcfffc';
   ctx.beginPath(); ctx.ellipse(0, -54.5, 2.6, 3.8, 0, 0, Math.PI * 2); ctx.fill();
+
+  if (pilot) paintCompass(ctx,L.pose);
 
   // Triple plasma-hydro orbs swirling during attack
   if (attacking) {
@@ -3408,6 +3417,12 @@ function drawBossHarvester(ctx, t, attacking, enemy, L) {
     drawGlow(ctx, s * 14.5, -67.0, 7.2, enraged ? '#ff3a18' : '#ff7420', enraged ? 0.85 : 0.58);
   }
 
+  if (L.pose?.finale?.id==='siege') {
+    paintBattery(ctx,L.pose);
+    ctx.restore();
+    return;
+  }
+
   // Multi-faceted sloped Militech hazard-yellow & dark-gunmetal siege hull (angular armor, NOT a flat box!)
   shadePlate(ctx, () => {
     ctx.beginPath();
@@ -3494,6 +3509,12 @@ function drawBossElemBreaker(ctx, t, attacking, enemy, L) {
 
   ctx.save();
   ctx.translate(0, Math.sin(t * 4.2) * 2.6);
+
+  if (L.pose?.finale?.id==='relay') {
+    paintInverter(ctx,L.pose);
+    ctx.restore();
+    return;
+  }
 
   // BACK half of dual counter-rotating 3D perspective nullifier gyro rings
   for (const [tilt, col, rx, ry] of [
@@ -3762,6 +3783,8 @@ function drawBossFlameOverlord(ctx, t, attacking, _enemy, L) {
     }
   }
 
+  if (L.pose?.finale?.id==='molten') paintFurnace(ctx,L.pose);
+
   // Sculpted Segmented Ridged Obsidian Demon Horns (charred dark basalt + glowing ember cracks!)
   const hy = -54.5;
   for (const s of [-1, 1]) {
@@ -4016,7 +4039,9 @@ function drawBossWarden(ctx, t, attacking, enemy, L) {
   }
 
   // TWIN GIGANTIC ANGLED COMPOSITE-TITANIUM SIEGE TOWER SHIELDS with battle scars & reactive hex grid!
-  const spread = attacking ? 4.8 : 0;
+  const gate = L.pose?.finale?.id==='convoy' ? L.pose.finale : null;
+  const spread = gate ? (1-gate.charge)**2*9.32 + L.pose.attack*2.4 : attacking ? 4.8 : 0;
+  if (gate) paintGateCore(ctx,gate);
   for (const s of [-1, 1]) {
     const innerX = s < 0 ? -1.8 - spread : 1.8 + spread;
     const outerX = s < 0 ? -29.2 - spread : 29.2 + spread;
@@ -4061,6 +4086,7 @@ function drawBossWarden(ctx, t, attacking, enemy, L) {
     ctx.strokeStyle = emissive(rim, L);
     ctx.lineWidth = 1.8;
     ctx.beginPath(); ctx.moveTo(innerX, -43.5); ctx.lineTo(innerX, -7.5); ctx.stroke();
+    if (gate) paintGateHalf(ctx,gate,s,spread);
   }
 
   // Deeply recessed angular fortress bunker-helmet glaring over shield battlements
@@ -4084,10 +4110,11 @@ function drawBossWarden(ctx, t, attacking, enemy, L) {
 // Boss 10: Chaos Maker (Apex S+ Eldritch Cyberpunk Sovereign — dark cosmic battle-shroud, relic halo & void-claws!)
 function drawBossChaosMaker(ctx, t, attacking, _enemy, L) {
   const pulse = 0.72 + 0.28 * Math.sin(t * 6.5);
-  const rim = '#d668ff';
+  const solar = L.pose?.finale?.id==='eclipse' ? L.pose.finale : null;
+  const rim = solar ? (solar.last ? '#ff7a42' : '#a5eaff') : '#d668ff';
   drawBossDominanceBase(ctx, t, '#b84cf2', true, 34, L);
 
-  drawGlow(ctx, 0, -39, 44, '#8c24eb', 0.42 * pulse);
+  drawGlow(ctx, 0, -39, 44, solar ? rim : '#8c24eb', 0.42 * pulse);
   drawGlow(ctx, 0, -49, 22, '#e6b842', 0.28 * pulse);
 
   ctx.save();
@@ -4108,40 +4135,43 @@ function drawBossChaosMaker(ctx, t, attacking, _enemy, L) {
     }
   }
 
-  // LEVITATING FRACTURED OBSIDIAN & ANTIQUE-GOLD RELIC HALO BEHIND HEAD (NO cartoon paper-crown zigzag!)
-  const haloLift = Math.sin(t * 4.5) * 1.2;
-  ctx.save();
-  ctx.translate(0, -52.5 + haloLift);
-  // Broken outer dark-steel & gold sacred eclipse ring
-  ctx.strokeStyle = rgba('#221034', 0.92);
-  ctx.lineWidth = 4.2;
-  ctx.beginPath(); ctx.arc(0, 0, 17.5, Math.PI * 0.96, Math.PI * 2.04); ctx.stroke();
-  ctx.strokeStyle = emissive('#dfb038', L);
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.arc(0, 0, 17.5, Math.PI * 1.00, Math.PI * 1.40);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(0, 0, 17.5, Math.PI * 1.60, Math.PI * 2.00);
-  ctx.stroke();
-  // Asymmetric gothic blackened-obsidian & tarnished-gold relic thorns radiating off halo ring
-  const thorns = [
-    [-1.48, 12.0, 2.2], [-0.95, 10.5, 1.9], [-0.46, 13.5, 2.1],
-    [0.0, 17.0, 2.6],
-    [0.46, 13.5, 2.1], [0.95, 10.5, 1.9], [1.48, 12.0, 2.2],
-  ];
-  for (const [ang, len, hw] of thorns) {
+  if (solar) paintSunCorona(ctx,L.pose);
+  else {
+    // LEVITATING FRACTURED OBSIDIAN & ANTIQUE-GOLD RELIC HALO BEHIND HEAD (NO cartoon paper-crown zigzag!)
+    const haloLift = Math.sin(t * 4.5) * 1.2;
     ctx.save();
-    ctx.rotate(ang);
-    shadePlate(ctx, () => {
-      ctx.beginPath();
-      ctx.moveTo(-hw, -15.2); ctx.lineTo(0, -15.2 - len); ctx.lineTo(hw, -15.2);
-      ctx.lineTo(0, -12.6);
-      ctx.closePath();
-    }, -hw, -15.2 - len, hw, -12.6, '#f6e088', '#8a621c', '#180c24', L, '#f2ca58', { rimAlpha: 0.45 });
+    ctx.translate(0, -52.5 + haloLift);
+    // Broken outer dark-steel & gold sacred eclipse ring
+    ctx.strokeStyle = rgba('#221034', 0.92);
+    ctx.lineWidth = 4.2;
+    ctx.beginPath(); ctx.arc(0, 0, 17.5, Math.PI * 0.96, Math.PI * 2.04); ctx.stroke();
+    ctx.strokeStyle = emissive('#dfb038', L);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, 17.5, Math.PI * 1.00, Math.PI * 1.40);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 17.5, Math.PI * 1.60, Math.PI * 2.00);
+    ctx.stroke();
+    // Asymmetric gothic blackened-obsidian & tarnished-gold relic thorns radiating off halo ring
+    const thorns = [
+      [-1.48, 12.0, 2.2], [-0.95, 10.5, 1.9], [-0.46, 13.5, 2.1],
+      [0.0, 17.0, 2.6],
+      [0.46, 13.5, 2.1], [0.95, 10.5, 1.9], [1.48, 12.0, 2.2],
+    ];
+    for (const [ang, len, hw] of thorns) {
+      ctx.save();
+      ctx.rotate(ang);
+      shadePlate(ctx, () => {
+        ctx.beginPath();
+        ctx.moveTo(-hw, -15.2); ctx.lineTo(0, -15.2 - len); ctx.lineTo(hw, -15.2);
+        ctx.lineTo(0, -12.6);
+        ctx.closePath();
+      }, -hw, -15.2 - len, hw, -12.6, '#f6e088', '#8a621c', '#180c24', L, '#f2ca58', { rimAlpha: 0.45 });
+      ctx.restore();
+    }
     ctx.restore();
   }
-  ctx.restore();
 
   // Layered Tattered Dark Cosmic Battle-Shroud (deep midnight obsidian-indigo rags, NOT bright purple dress!)
   const sway = Math.sin(t * 4.4) * 3.0;
@@ -4191,28 +4221,33 @@ function drawBossChaosMaker(ctx, t, attacking, _enemy, L) {
     }, s * 7, -49.5, s * 21, -9.5, '#341654', '#160828', '#06020e', L, rim, { rimAlpha: 0.42 });
   }
 
-  // Blazing golden-violet sternum void-singularity aperture
-  drawGlow(ctx, 0, -33.5, 13.5, '#f4c842', 0.68);
-  ctx.fillStyle = '#080212';
-  ctx.beginPath();
-  ctx.moveTo(0, -40.5); ctx.lineTo(6.0, -33.5); ctx.lineTo(0, -26.5); ctx.lineTo(-6.0, -33.5); ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = '#ffdf64';
-  ctx.lineWidth = 1.3;
-  ctx.stroke();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.arc(0, -33.5, 2.0, 0, Math.PI * 2); ctx.fill();
+  if (solar) paintSunCore(ctx,L.pose);
+  else {
+    // Blazing golden-violet sternum void-singularity aperture
+    drawGlow(ctx, 0, -33.5, 13.5, '#f4c842', 0.68);
+    ctx.fillStyle = '#080212';
+    ctx.beginPath();
+    ctx.moveTo(0, -40.5); ctx.lineTo(6.0, -33.5); ctx.lineTo(0, -26.5); ctx.lineTo(-6.0, -33.5); ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#ffdf64';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(0, -33.5, 2.0, 0, Math.PI * 2); ctx.fill();
+  }
 
   // Curved Layered Obsidian & Tarnished-Gold Cathedral Shoulder Mantle + Gauntleted Void-Claw Arms!
   for (const s of [-1, 1]) {
     // Articulated gauntleted arms extending from beneath curved mantle
-    const castY = -20.0 + (attacking ? Math.sin(t * 10 + s) * 5.0 : Math.sin(t * 3.8 + s) * 2.2);
+    const solarLift = solar?.last ? 6.4 + solar.charge*4.31 : 0;
+    const castY = -20.0 - solarLift + (attacking ? Math.sin(t * 10 + s) * 5.0 : Math.sin(t * 3.8 + s) * 2.2);
     const elX = s * 23.0, elY = -33.5 + (attacking ? Math.sin(t * 10 + s) * 2.0 : 0);
-    const wrX = s * 25.5, wrY = castY;
+    const wrX = s * (25.5+solarLift*.42), wrY = castY;
     shadeLimb(ctx, s * 15.5, -42.0, elX, elY, 3.6, 2.6, '#3c1e58', '#0c0416', L, rim);
     shadeLimb(ctx, elX, elY, wrX, wrY, 2.6, 2.0, '#c69838', '#2a1608', L, '#f6d468');
     // Armored gauntleted wrist plate + elongated obsidian/gold conjuring void-claws!
-    drawGlow(ctx, wrX, wrY + 2.5, 9.0, '#d258ff', 0.64);
+    if (solar) paintSunWrist(ctx,L.pose,wrX,wrY);
+    else drawGlow(ctx, wrX, wrY + 2.5, 9.0, '#d258ff', 0.64);
     for (let c = -1; c <= 1; c++) {
       ctx.strokeStyle = c === 0 ? '#fff098' : '#d6a43c';
       ctx.lineWidth = 1.15;
@@ -4254,15 +4289,18 @@ function drawBossChaosMaker(ctx, t, attacking, _enemy, L) {
   ctx.fillStyle = '#04010a';
   ctx.beginPath(); ctx.ellipse(0, hy, 7.6, 8.8, 0, 0, Math.PI * 2); ctx.fill();
   shadeSkull3D(ctx, 0, hy + 0.5, 6.0, 7.2, 0, '#441a66', '#160726', '#05010c', L, rim);
-  for (const [ex, ey, er] of [
-    [-3.0, hy - 0.4, 1.55], [3.0, hy - 0.4, 1.55],
-    [0, hy - 3.6, 1.3],
-    [-2.0, hy + 2.8, 1.05], [2.0, hy + 2.8, 1.05],
-  ]) {
-    const ec = attacking ? '#ffffff' : '#ffea58';
-    drawGlow(ctx, ex, ey, er * 3.4, ec, 0.85);
-    ctx.fillStyle = ec;
-    ctx.beginPath(); ctx.arc(ex, ey, er, 0, Math.PI * 2); ctx.fill();
+  if (solar) paintSunMask(ctx,L.pose,hy);
+  else {
+    for (const [ex, ey, er] of [
+      [-3.0, hy - 0.4, 1.55], [3.0, hy - 0.4, 1.55],
+      [0, hy - 3.6, 1.3],
+      [-2.0, hy + 2.8, 1.05], [2.0, hy + 2.8, 1.05],
+    ]) {
+      const ec = attacking ? '#ffffff' : '#ffea58';
+      drawGlow(ctx, ex, ey, er * 3.4, ec, 0.85);
+      ctx.fillStyle = ec;
+      ctx.beginPath(); ctx.arc(ex, ey, er, 0, Math.PI * 2); ctx.fill();
+    }
   }
 
   // Front orbiting 3D Chaos Obelisk Runes sweeping IN FRONT of battle-shroud!

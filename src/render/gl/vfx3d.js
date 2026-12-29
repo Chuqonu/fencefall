@@ -644,6 +644,11 @@ void main() {
   float sLen = length(side);
   side = sLen > 0.001 ? (side / sLen) : vec3(1.0, 0.0, 0.0);
 
+  if (aCoreCol.a > 3.5) {
+    // Keep a visible nose when a boss fires directly at the camera.
+    dir = normalize(cross(toCam,side));
+  }
+
   // Taper slightly toward tail
   float along = aCorner.y; // -1 at tail, +0.2 at nose tip
   float tAlong = clamp((along + 1.0) / 1.2, 0.0, 1.0);
@@ -672,6 +677,16 @@ void main() {
   float across = abs(vUv.x); // 0 center .. 1 edge
   float along = vUv.y;       // 0 tail .. 1 nose
   float kind = vCoreCol.a;
+
+  if (kind>3.5) {
+    float arm = abs(along + .32*across - .88);
+    float wing = (1.-smoothstep(.074,.17,arm)) * (1.-smoothstep(.73,1.,across));
+    float wake = (1.-smoothstep(.08,.24,across)) * smoothstep(.1,.68,along);
+    float ember = max(0.,1.-length(vec2(across*2.5,(along-.78)*4.52)));
+    vec3 light = vec3(2.14,.13,.042)*(wing+.47*wake) + vec3(1.,1.,.44)*ember;
+    fragColor = vec4(light,clamp(wing+wake,0.,1.));
+    return;
+  }
 
   float head = smoothstep(0.62, 0.90, along) * smoothstep(0.98, 0.86, along);
   float tailFade = smoothstep(0.02, 0.82, along);
@@ -1720,6 +1735,7 @@ export function createVfx3D(gl) {
       const rgb = projectileRgb(pr, overdriveActive);
       const k = String(pr.kind || '');
       const isCrit = Boolean(pr.crit || pr.isCrit);
+      const incoming = isEnemyProjectile(pr) && (k==='boss_bolt' || pr.projectileKind==='chaos_bolt');
       const isBlade = k === 'air_blade';
       const isIce = k === 'dry_ice' || k === 'dry_ice_shard' || k === 'glacier';
       const isMissile = k === 'thermobaric' || k === 'interceptor_missile';
@@ -1741,12 +1757,12 @@ export function createVfx3D(gl) {
       bInstData[o] = SCRATCH_P0[0] - dx * backShift;
       bInstData[o + 1] = SCRATCH_P0[1] - dy * backShift;
       bInstData[o + 2] = SCRATCH_P0[2] - dz * backShift;
-      bInstData[o + 3] = trailLen;
+      bInstData[o + 3] = incoming ? 22 : trailLen;
 
       bInstData[o + 4] = dx;
       bInstData[o + 5] = dy;
       bInstData[o + 6] = dz;
-      bInstData[o + 7] = thick;
+      bInstData[o + 7] = incoming ? 10 : thick;
 
       bInstData[o + 8] = rgb[0] * boost;
       bInstData[o + 9] = rgb[1] * boost;
@@ -1756,7 +1772,7 @@ export function createVfx3D(gl) {
       bInstData[o + 12] = Math.min(1.65, rgb[0] * 0.55 + 0.95);
       bInstData[o + 13] = Math.min(1.65, rgb[1] * 0.55 + 0.92);
       bInstData[o + 14] = Math.min(1.65, rgb[2] * 0.55 + 0.88);
-      bInstData[o + 15] = isBlade ? 0.0 : isIce ? 1.0 : isMissile ? 3.0 : 0.0;
+      bInstData[o + 15] = incoming ? 4.0 : isBlade ? 0.0 : isIce ? 1.0 : isMissile ? 3.0 : 0.0;
 
       bulletCount += 1;
     }

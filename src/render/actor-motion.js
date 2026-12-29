@@ -77,17 +77,84 @@ function arrivalFor(state) {
 
 // Approach, attack, contact and recovery all depend on simulation time.
 // The countdown freezes naturally when the combat engine suspends an attack.
-function attackWeight(enemy) {
+function attackWeight(enemy, behind) {
   if (!enemy.attacking) return 0;
   const interval = Math.max(.25, finite(enemy.attackInterval, 1.2))
     * (enemy.isBoss && enemy.enraged && enemy.kind !== 'boss_corpse_ball' ? .8 : 1);
-  const remaining = clamp(finite(enemy.attackTimer, interval), 0, interval);
+  const frozen = enemy.statuses?.freeze?.remaining || enemy.statuses?.stun?.remaining
+    || enemy.statuses?.paralyze?.remaining;
+  const remaining = clamp(finite(enemy.attackTimer,interval) + (frozen ? 0 : behind*STEP), 0, interval);
   const age = interval - remaining;
   if (age < .25) return 1 - smooth(age / .25);
   return smooth((.15 - remaining) / .15) * 1.40 - smooth((.34 - remaining) / .19) * .40;
 }
 
-export function sampleEnemy(enemy, alpha, reduced = false, approaching = false) {
+// Chapter titles belong to the stage, not to every instance of a given
+// species. Only a campaign finale receives these silhouette changes.
+const CHIEFS = Object.freeze({
+  convoy: 'boss_warden', tide: 'boss_abyssal', relay: 'boss_elem_breaker',
+  siege: 'boss_harvester', molten: 'boss_flame_overlord', eclipse: 'boss_chaos_maker',
+});
+
+const PRISM_COLORS = Object.freeze({
+  physical:0xd7dfff, fire:0xff693e, wind:0x68f6a8,
+  ice:0x58dbff, electric:0xffda37, energy:0xdf65ff,
+});
+
+const CLEARANCE = Object.freeze({
+  convoy:[75,86], tide:[68,78], relay:[68,74],
+  siege:[71,79], molten:[80,86], eclipse:[88,98],
+});
+
+// Tall crests and fully deployed gun carriages must remain below the
+// tactical plate. Reserve the envelope for the whole movement cycle.
+export function labelHeight(actor, height, gl=false) {
+  const key=actor.pose?.finale?.id;
+  if (Object.hasOwn(CLEARANCE,key)) return CLEARANCE[key][gl ? 1 : 0];
+  if (gl) return height * (actor.isBoss || actor.isElite ? 1.25 : 1.08);
+  return height;
+}
+
+function finaleAppearance(state, enemy, interpolation, approaching) {
+  if (!state || state.endless || !enemy.isBoss || !enemy.frontier
+    || state.stageNumber <= 200 || state.stageNumber % 10 !== 0
+    || CHIEFS[enemy.frontier] !== enemy.kind) return null;
+  const f = state.systems?.frontier;
+  const now = finite(state.time,0) - interpolation * STEP;
+  const id = enemy.frontier;
+  const last = enemy.frontierFinal === true;
+  const rule = enemy.frontierRule || (id==='eclipse' ? (last ? 'siege' : 'relay') : id);
+  const stacks = clamp(finite(enemy.frontierStacks, approaching && rule==='convoy' ? 12 : 0),0,12);
+  let charge = 0, warning = 0;
+  const due = finite(enemy.frontierDue, 0);
+  if (due > now && enemy.frontierPriority) {
+    warning = clamp(1 - (due-now)/Math.max(.01,finite(enemy.frontierWindow, 4)),0,1);
+  }
+  if (rule === 'convoy') charge = stacks/12;
+  else if (rule === 'relay') charge = clamp(stacks/4,0,1);
+  else if (rule === 'molten') charge = clamp(finite(f?.heat,stacks*100/12)/100,0,1);
+  else if (rule === 'tide') {
+    if (f?.tideAt>now) warning = clamp(1-(f.tideAt-now)/(f.pilotId?4.6:2.6),0,1);
+    charge = f?.tideUntil>now ? 1 : warning;
+  } else if (rule === 'siege' && enemy.frontierPriority) {
+    for (const signal of [f?.salvo,f?.flank]) {
+      if (!signal || signal.id!==enemy.id || !Number.isFinite(signal.at)
+        || !Number.isFinite(signal.until) || signal.until<=signal.at) continue;
+      const t = (now-signal.at)/(signal.until-signal.at);
+      charge = Math.max(charge,clamp(t,0,1));
+    }
+    if (!charge) charge = stacks/12;
+    warning = charge;
+  }
+  return {
+    id, last, rule, stacks, charge, warning,
+    affinity: enemy.frontierAffinity || null,
+    tint: Object.hasOwn(PRISM_COLORS,enemy.frontierAffinity) ? PRISM_COLORS[enemy.frontierAffinity] : 0xe46bf7,
+    exposed: finite(enemy.frontierExposedUntil,0)>now,
+  };
+}
+
+export function sampleEnemy(enemy, alpha, reduced = false, approaching = false, state = null) {
   const x = enemy.x;
   const y = enemy.y;
   const dx = x - finite(enemy.prevX, x);
@@ -103,7 +170,10 @@ export function sampleEnemy(enemy, alpha, reduced = false, approaching = false) 
   const seed = Number.isFinite(enemy.stridePhase) ? enemy.stridePhase : actorSeed(enemy.id);
   const length = strideLength(enemy.kind);
   const flying = enemy.layer === 'air';
-  const cycles = seed + stride / length + (flying ? finite(enemy.activeHoverSec, 0) * 2.7 : 0);
+  const hovering = flying && enemy.attacking && !enemy.statuses?.freeze?.remaining
+    && !enemy.statuses?.stun?.remaining && !enemy.statuses?.paralyze?.remaining;
+  const hoverSec = Math.max(0,finite(enemy.activeHoverSec,0) - (hovering ? behind*STEP : 0));
+  const cycles = seed + stride / length + (flying ? hoverSec * 2.7 : 0);
   const stop = ARENA.fenceY - Math.max(finite(enemy.radius, 12), finite(enemy.range, 0));
   // Settle into a planted stance over the final half stride. Attack motion
   // stays independent of the legs. Flying enemies may hover at range.
@@ -116,12 +186,42 @@ export function sampleEnemy(enemy, alpha, reduced = false, approaching = false) 
     ...enemy, approaching,
     x: x - behind * dx, y: y - behind * dy,
     pose: {
-      seed, stride, cycles, cycle: cycles - Math.floor(cycles), attack: attackWeight(enemy),
+      seed, stride, cycles, cycle: cycles - Math.floor(cycles), attack: attackWeight(enemy,behind),
       visible: progress, gait, motion: gait * (reduced ? .20 : 1),
       travelX: drift * inverse, travelY: speed * inverse,
       reduced,
+      finale: finaleAppearance(state,enemy,behind,approaching),
     },
   };
+}
+
+// As with the walkers, a projectile is never extrapolated beyond a
+// simulation sample. A projectile born this frame has no former position.
+// IDs are not stable across restarts, so key records by object identity.
+function projectileFrame(items, history, tick, alpha) {
+  if (!Array.isArray(items) || items.length===0) return items;
+  const result=[];
+  for (const p of items) {
+    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+    const info=history.get(p);
+    if (!info) {
+      history.set(p,{tick,x:p.x,y:p.y,dx:0,dy:0});
+      result.push(p);
+      continue;
+    }
+    if (info.tick!==tick) {
+      const steps=tick-info.tick;
+      const bounded=steps>0 && steps<=12;
+      let dx=bounded ? (p.x-info.x)/steps : 0;
+      let dy=bounded ? (p.y-info.y)/steps : 0;
+      const limit=clamp(finite(p.speed,720)*STEP*1.48,3,24);
+      if (dx*dx+dy*dy>limit*limit) { dx=0; dy=0; }
+      info.x=p.x; info.y=p.y; info.tick=tick; info.dx=dx; info.dy=dy;
+    }
+    if (alpha>=1 || (!info.dx && !info.dy)) result.push(p);
+    else result.push({...p,x:p.x-info.dx*(1-alpha),y:p.y-info.dy*(1-alpha)});
+  }
+  return result;
 }
 
 // 60 Hz fixed simulation, variable display cadence. Hold the last fraction
@@ -130,6 +230,7 @@ export function createActorSampler() {
   let run = null;
   let tick = null;
   let fraction = 0;
+  let projectiles = new WeakMap();
   return function sampleActors(state, reduced = false) {
     if (!state || !Array.isArray(state.enemies)) return state;
     const advance = finite(state.accumulator, STEP) / STEP;
@@ -137,6 +238,7 @@ export function createActorSampler() {
     const held = state.paused || state.hiddenPaused || state.phase !== 'playing'
       || (state.eliteRoulette && !state.eliteRoulette.resolved);
     if (!sameTick) {
+      if (run!==state || state.tick<tick) projectiles=new WeakMap();
       tick = state.tick;
       run = state;
       fraction = held ? 1 : clamp(advance, 0, 1);
@@ -146,11 +248,11 @@ export function createActorSampler() {
     const actors = [];
     for (const enemy of state.enemies) {
       if (!enemy || !Number.isFinite(enemy.x) || !Number.isFinite(enemy.y)) continue;
-      actors.push(sampleEnemy(enemy, fraction, reduced));
+      actors.push(sampleEnemy(enemy, fraction, reduced, false, state));
     }
     const arrival = arrivalFor(state);
-    const preview = arrival ? sampleEnemy(arrival, fraction, reduced, true) : null;
-    return { ...state, enemies: actors, preview };
+    const preview = arrival ? sampleEnemy(arrival, fraction, reduced, true, state) : null;
+    return { ...state, enemies: actors, preview, projectiles: projectileFrame(state.projectiles,projectiles,tick,fraction) };
   };
 }
 

@@ -25,8 +25,8 @@
  * Simulation state and gameplay RNG are strictly read-only.
  */
 
-import { createActorSampler, footWorldY } from './actor-motion.js';
-import { drawLeaderGauge, placeNumber, reserveThreat } from './combat-labels.js';
+import { createActorSampler, footWorldY, labelHeight } from './actor-motion.js';
+import { bossExclusion, coversBoss, drawApproachWarning, drawIncomingLanes, drawLeaderGauge, placeNumber, reserveThreat } from './combat-labels.js';
 import * as worldRender from './world.js';
 import {
   drawDefender,
@@ -73,7 +73,6 @@ import {
   getMetalDeckTexture,
 } from './textures.js';
 import { getUnitStats } from '../data/towers.js';
-import { ENEMIES } from '../data/enemies.js';
 import { getFeedback } from '../feedback-table.js';
 import { MOTION, readCssPalette, triggerHaptic } from '../motion.js';
 import { ARENA, HERO_POS, clamp, hitSlot as hitSlotAt, slotGeometry } from '../shared.js';
@@ -792,7 +791,7 @@ function drawEnemyProjectile(ctx, p, proj, rich, time, reduced, bloom, bloomBudg
   }
 
   const glowCol = subKind === 'zap' ? '#70eeff'
-    : (subKind === 'chaos_bolt' || p.kind === 'boss_bolt') ? '#e85cff'
+    : (subKind === 'chaos_bolt' || p.kind === 'boss_bolt') ? '#ff6433'
     : subKind === 'basketball' ? '#ff822e'
     : subKind === 'tennis' ? '#dcff44'
     : subKind === 'tentacle' ? '#48f0e6'
@@ -856,13 +855,15 @@ function drawEnemyProjectile(ctx, p, proj, rich, time, reduced, bloom, bloomBudg
     ctx.fillStyle = '#e4fffc';
     ctx.beginPath(); ctx.arc(-1.5, -1.5, 2.0, 0, Math.PI * 2); ctx.fill();
   } else if (subKind === 'chaos_bolt' || p.kind === 'boss_bolt') {
-    drawGlowSprite(ctx, 0, 0, 17, '#e24cff', 0.85, 'lighter');
-    ctx.fillStyle = '#f08cff';
-    ctx.strokeStyle = '#ffe668';
-    ctx.lineWidth = 1.45;
-    ctx.beginPath(); ctx.arc(0, 0, 5.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(0, 0, 2.2, 0, Math.PI * 2); ctx.fill();
+    drawGlowSprite(ctx, 0, 0, 15, '#ff4f36', 0.76, 'lighter');
+    // A red chevron is reserved for incoming bolts on both renderers.
+    ctx.fillStyle='#ff5a38';
+    ctx.beginPath();
+    ctx.moveTo(0,7.44); ctx.lineTo(-6.31,-5.4); ctx.lineTo(0,-2.2);
+    ctx.lineTo(6.31,-5.4); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle='#370e18'; ctx.lineWidth=1.19; ctx.stroke();
+    ctx.fillStyle='#fff2b8';
+    ctx.beginPath(); ctx.arc(0,.31,1.97,0,Math.PI*2); ctx.fill();
   } else {
     drawGlowSprite(ctx, 0, 0, 11, '#9cf44e', 0.56, 'lighter');
     ctx.fillStyle = '#a4f654';
@@ -1766,7 +1767,7 @@ function enemyCueLayout(enemy, anchor) {
   const isElite = Boolean(enemy?.isElite && !isBoss);
   const sc = anchor.scale;
   const uiScale = clamp(sc, 0.62, 1.15);
-  const spriteTop = anchor.y - anchor.size.height * sc;
+  const spriteTop = anchor.y - labelHeight(enemy,anchor.size.height) * sc;
   const rawW = isBoss
     ? Math.min(78, Math.max(54, anchor.size.width * 1.15))
     : isElite
@@ -2719,52 +2720,6 @@ function drawAwakeningBanner(ctx, banner, now, reduced, lang) {
 // =========================================================================
 // V9 CHOREOGRAPHY OVERLAYS: BOSS INTRO, LOW-WALL VIGNETTE, SURGE & RETICLE
 // =========================================================================
-const ELEM_BADGE_LABELS = Object.freeze({
-  physical: { en: 'PHYS', zh: '物理', color: '#f5cd78' },
-  fire: { en: 'FIRE', zh: '火', color: '#ff6b35' },
-  ice: { en: 'ICE', zh: '冰', color: '#38f2ff' },
-  electric: { en: 'ELEC', zh: '电', color: '#ffe84d' },
-  wind: { en: 'WIND', zh: '风', color: '#2ef296' },
-  energy: { en: 'ENER', zh: '能', color: '#cf6eff' },
-});
-
-function normalizeElemList(raw) {
-  if (!Array.isArray(raw)) return [];
-  const out = [];
-  for (let i = 0; i < raw.length; i++) {
-    const item = raw[i];
-    const key = typeof item === 'string'
-      ? item.toLowerCase()
-      : (item && typeof item === 'object' ? String(item.element || item.id || item.type || '').toLowerCase() : '');
-    if (key && ELEM_BADGE_LABELS[key] && !out.includes(key)) out.push(key);
-  }
-  return out;
-}
-
-function resolveBossIntroInfo(event) {
-  const kind = String(event?.bossKind || event?.bossId || '');
-  const spec = kind && ENEMIES[kind] ? ENEMIES[kind] : null;
-  const rawName = event?.bossName;
-  const nameEn = (rawName && typeof rawName === 'object' ? rawName.en : (typeof rawName === 'string' && rawName ? rawName : null))
-    || spec?.name?.en
-    || 'APEX BOSS';
-  const nameZh = (rawName && typeof rawName === 'object' ? rawName.zh : (typeof rawName === 'string' && rawName ? rawName : null))
-    || spec?.name?.zh
-    || nameEn;
-  const tier = String(event?.tier || spec?.bossTier || '');
-  let weaknesses = normalizeElemList(event?.weaknesses);
-  let resists = normalizeElemList(event?.resists);
-  if (!weaknesses.length && !resists.length && spec?.resists && typeof spec.resists === 'object') {
-    for (const [el, mult] of Object.entries(spec.resists)) {
-      const k = String(el).toLowerCase();
-      if (!ELEM_BADGE_LABELS[k] || !Number.isFinite(mult)) continue;
-      if (mult > 1.05) weaknesses.push(k);
-      else if (mult < 0.95) resists.push(k);
-    }
-  }
-  return { kind, nameEn, nameZh, tier, weaknesses, resists };
-}
-
 function drawLowWallVignette(ctx, ratio, time, reduced, palette) {
   if (!isRichCtx(ctx) || !(ratio < 0.30)) return;
   const fb = getFeedback('fence_low', reduced);
@@ -2874,132 +2829,6 @@ function drawOverdriveGradeShift(ctx, overdriveActive, time, reduced, palette) {
   grade.addColorStop(1.0, rgba(gold, 0.070 * shimmer));
   ctx.fillStyle = grade;
   ctx.fillRect(0, 0, W, H);
-  ctx.restore();
-}
-
-function drawBossIntroOverlay(ctx, intro, now, reduced, lang, palette) {
-  if (!intro || !isRichCtx(ctx)) return;
-  const dur = intro.duration || 1500;
-  const age = now - intro.at;
-  if (age < 0 || age > dur) return;
-
-  const t = age / dur;
-  const inA = 0.35 + 0.65 * MOTION.ease.outExpo(clamp(t / 0.14, 0, 1));
-  const outA = clamp((1 - t) / 0.20, 0, 1);
-  const alpha = inA * outA;
-  if (alpha <= 0.02) return;
-
-  const W = CAMERA_3D.width;
-  const isZh = lang === 'zh';
-  const danger = palette?.danger || '#ff3366';
-  const gold = palette?.gold || '#ffb347';
-  const scroll = reduced ? 0 : ((age * 0.065) % 22);
-
-  ctx.save();
-  ctx.globalAlpha = alpha;
-
-  // 1. Top & Bottom Diagonal Hazard Warning Chevron Strips (clear of top HUD & bottom Wall HP bar!)
-  const drawChevronBand = (y, h, dir) => {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, y, W, h);
-    if (typeof ctx.clip === 'function') ctx.clip();
-    ctx.fillStyle = 'rgba(18, 4, 10, 0.86)';
-    ctx.fillRect(0, y, W, h);
-    ctx.fillStyle = rgba(danger, 0.90);
-    const shift = dir > 0 ? scroll : -scroll;
-    for (let sx = -44 + shift; sx < W + 44; sx += 22) {
-      ctx.beginPath();
-      ctx.moveTo(sx, y + h);
-      ctx.lineTo(sx + 10, y + h);
-      ctx.lineTo(sx + 17, y);
-      ctx.lineTo(sx + 7, y);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.fillStyle = rgba(gold, 0.72);
-    ctx.fillRect(0, y, W, 1.1);
-    ctx.fillRect(0, y + h - 1.1, W, 1.1);
-    ctx.restore();
-  };
-  drawChevronBand(60, 10, 1);
-  drawChevronBand(594, 10, -1);
-
-  // 2. Centered Boss Intro Card (Boss Name + Tier + Element Weakness / Resist Badges)
-  if (typeof ctx.fillText === 'function') {
-    const info = intro.info || { nameEn: 'APEX BOSS', nameZh: '高危首领', tier: '', weaknesses: [], resists: [] };
-    const bossTitle = isZh ? info.nameZh : info.nameEn;
-    const eyebrow = isZh ? '首领逼近 · 高危警报' : 'BOSS INCOMING · HIGH THREAT';
-    const hasBadges = (info.weaknesses.length + info.resists.length) > 0;
-    const cardW = 246;
-    const cardH = hasBadges ? 66 : 46;
-    const slideY = reduced ? 0 : (1 - inA) * -14;
-    const bx = (W - cardW) * 0.5;
-    const by = 104 + slideY;
-
-    chamferRect(ctx, bx, by, cardW, cardH, 6.5);
-    ctx.fillStyle = 'rgba(8, 7, 16, 0.90)';
-    ctx.fill();
-    ctx.strokeStyle = rgba(danger, 0.95);
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    // Inner gold top hairline + side brackets
-    ctx.fillStyle = rgba(gold, 0.85);
-    ctx.fillRect(bx + 14, by + 1.2, cardW - 28, 1.4);
-    ctx.fillStyle = danger;
-    ctx.fillRect(bx + 2, by + 8, 3.0, cardH - 16);
-    ctx.fillRect(bx + cardW - 5, by + 8, 3.0, cardH - 16);
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = danger;
-    ctx.font = '800 8px system-ui, -apple-system, sans-serif';
-    ctx.fillText(eyebrow, W * 0.5, by + 13);
-
-    const headline = info.tier ? `[${info.tier}] ${bossTitle}` : bossTitle;
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 13.5px system-ui, -apple-system, sans-serif';
-    ctx.fillText(headline, W * 0.5, by + 30);
-
-    if (hasBadges) {
-      const pills = [];
-      for (let i = 0; i < info.weaknesses.length && pills.length < 3; i++) {
-        const el = info.weaknesses[i];
-        const meta = ELEM_BADGE_LABELS[el];
-        const col = palette?.elements?.[el] || meta.color;
-        pills.push({ text: isZh ? `弱点:${meta.zh}` : `WEAK:${meta.en}`, color: col, bg: 'rgba(22, 34, 48, 0.94)' });
-      }
-      for (let i = 0; i < info.resists.length && pills.length < 4; i++) {
-        const el = info.resists[i];
-        const meta = ELEM_BADGE_LABELS[el];
-        pills.push({ text: isZh ? `抗性:${meta.zh}` : `RES:${meta.en}`, color: '#9ab0c4', bg: 'rgba(20, 14, 24, 0.90)' });
-      }
-      ctx.font = '800 8px system-ui, -apple-system, sans-serif';
-      const pillGap = 5;
-      const widths = pills.map((p) => {
-        const tw = typeof ctx.measureText === 'function' ? ctx.measureText(p.text).width : p.text.length * 5.2;
-        return Math.max(44, tw + 10);
-      });
-      const totalW = widths.reduce((a, b) => a + b, 0) + Math.max(0, pills.length - 1) * pillGap;
-      let px = W * 0.5 - totalW * 0.5;
-      const py = by + 44;
-      const ph = 14.5;
-      for (let i = 0; i < pills.length; i++) {
-        const pw = widths[i];
-        const pill = pills[i];
-        chamferRect(ctx, px, py, pw, ph, 2.5);
-        ctx.fillStyle = pill.bg;
-        ctx.fill();
-        ctx.strokeStyle = rgba(pill.color, 0.85);
-        ctx.lineWidth = 0.9;
-        ctx.stroke();
-        ctx.fillStyle = pill.color;
-        ctx.fillText(pill.text, px + pw * 0.5, py + ph * 0.54);
-        px += pw + pillGap;
-      }
-    }
-  }
   ctx.restore();
 }
 
@@ -3876,19 +3705,7 @@ export function createRenderer(canvas) {
         bossThreatAt = at;
         kickCamera(0, 4.8);
         addBlastFlash(at, event.x ?? HERO_POS.x, event.y ?? 80, '#ff3458', 150, 400, 1.2);
-        const info = resolveBossIntroInfo(event);
-        if (!bossIntro || (at - bossIntro.at) > (bossIntro.duration || 1500)) {
-          showBanner(at, {
-            priority: 3,
-            duration: 2000,
-            color: cssPalette.danger || '#ff3a62',
-            accent: cssPalette.gold || '#ffd858',
-            titleEn: info.nameEn || 'BOSS AWAKENED',
-            titleZh: info.nameZh || '首领降临',
-            subEn: 'HIGH-THREAT APEX TARGET',
-            subZh: '高危首领侵入防线',
-          });
-        }
+        bossIntro = null;
       } else if (type === 'boss_enrage') {
         const fb = getFeedback('boss_enrage', lastReducedMotion);
         kickCamera(0, (fb?.shake || 0.32) * 14);
@@ -3940,7 +3757,6 @@ export function createRenderer(canvas) {
           at,
           duration: introMs,
           zoom: fb?.zoom || 0,
-          info: resolveBossIntroInfo(event),
         };
         if (fb?.shake > 0) kickCamera(0, fb.shake * 14);
         triggerHaptic(fb?.haptic, lastReducedMotion);
@@ -4668,11 +4484,13 @@ export function createRenderer(canvas) {
       const crowdedHorde = allEntries.length > 24;
       const massiveHorde = allEntries.length > 55;
       let fodderHpBudget = massiveHorde ? 6 : crowdedHorde ? 10 : 999;
+      const protectedBoss = bossExclusion(state);
       const placed = [];
       for (let i = allEntries.length - 1; i >= 0; i--) {
         const { enemy, anchor } = allEntries[i];
         if (enemy.dead || enemy.burrowed || enemy.approaching) continue;
         const cue = enemyCueLayout(enemy, anchor);
+        if (!cue.isBoss && !enemy.frontierPriority && coversBoss(protectedBoss,cue.barX,cue.barY,cue.barW)) continue;
         const fresh = enemyFlash(enemy, hits, now, flashSpan) > 0.4;
         const maxHp = Number.isFinite(enemy.maxHp) && enemy.maxHp > 0 ? enemy.maxHp : null;
         const undamaged = maxHp != null && Number.isFinite(enemy.hp) && enemy.hp >= maxHp;
@@ -4729,6 +4547,7 @@ export function createRenderer(canvas) {
       }
 
       // 18. Crisp Combat Particles, Floating Damage Numbers, Point-Blank/Far-Falloff & Text Popups
+      if (rich) drawIncomingLanes(ctx,state,reduced);
       isolate(ctx, () => effects.draw(ctx, { reducedMotion: reduced, lang, placed }));
       isolate(ctx, () => drawRangeDamagePopups(ctx, rangePopups, state.popups, reduced, lang, placed));
 
@@ -4767,9 +4586,9 @@ export function createRenderer(canvas) {
     drawFence(ctx, state, visualTime, fenceFlash, reduced, wallGhostRatio, cssPalette);
     drawWaveClearPulse(ctx, waveClearAt, now, reduced);
     drawBossThreatFrame(ctx, bossThreatAt, now, reduced);
-    drawBossIntroOverlay(ctx, bossIntro, now, reduced, lang, cssPalette);
+    const arriving = rich && drawApproachWarning(ctx,state,bossIntro,now,reduced,lang);
     drawKillStreakHud(ctx, state, comboPop, visualTime, reduced, lang);
-    if (state.phase !== 'draft') {
+    if (!arriving && state.phase !== 'draft') {
       drawAwakeningBanner(ctx, activeBanner, now, reduced, lang);
     }
     if (!hasEverDragged && !(manualAim && manualAim.active === true)) {

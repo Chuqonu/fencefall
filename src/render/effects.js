@@ -7632,6 +7632,7 @@ export function createEffects() {
     }
     const base = formatDamageNumber(floater.amount, lang);
     if (!base) return '';
+    if (floater.channel === 'fence') return '−'+base;
     if (floater.channel === 'heal' || floater.channel === 'energy') return `+${base}`;
     if (floater.crit) return `${base}!`;
     return base;

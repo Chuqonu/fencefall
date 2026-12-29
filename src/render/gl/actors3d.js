@@ -960,7 +960,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     for(let i=state.preview ? -1 : 0; i<enemies.length && totalLiving<MAX_ACTORS-12; i++) {
       const source = i<0 ? state.preview : enemies[i];
       if (!source || source.dead || !Number.isFinite(source.x) || !Number.isFinite(source.y)) continue;
-      const e = source.pose ? source : sampleEnemy(source,1,reduced);
+      const e = source.pose ? source : sampleEnemy(source,1,reduced,false,state);
       if (e.pose.visible < .01) continue;
       const sz = enemySize(e);
       const air = isAirEnemy(e);

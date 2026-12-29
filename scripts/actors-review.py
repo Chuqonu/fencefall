@@ -16,7 +16,7 @@ body {margin:0;overflow:hidden;background:#0d1014}
 canvas {position:absolute;inset:0;width:100%;height:100%}
 </style><body><canvas id="game"></canvas><canvas id="overlay"></canvas></body>'''
 
-SETUP = r"""async ({backend, seed, stage, size, portrait}) => {
+SETUP = r"""async ({backend, seed, stage, size, portrait, sampled}) => {
   const [{createRun}, {spawnEnemy}, {ENEMIES}, {createRenderer}, {createWebGL2BattleRenderer}, {getGatlingBattleSprites}] =
     await Promise.all(['state', 'systems/movement', 'data/enemies', 'render/renderer', 'render/gl/index', 'render/gatling-assets']
       .map(file => import('/src/' + file + '.js')));
@@ -25,11 +25,13 @@ SETUP = r"""async ({backend, seed, stage, size, portrait}) => {
   const renderer = portrait ? {} : backend === 'gl' ? createWebGL2BattleRenderer(cv,hud) : createRenderer(cv);
   if (!renderer) throw new Error('Renderer unavailable: '+backend);
   window.r = renderer;
+  const sampleEnemy = sampled ? (await import('/src/render/actor-motion.js')).sampleEnemy : e=>e;
   window.newState = () => createRun({stage, seed, runId:'actors-'+seed});
   const units = ['walker','hyena','heavy','twohead','crow','wasp','basketball','tennis','antenna','shield','armored','bandage','flame','lizard','frostbeast','berserker','splitter','burrower','mini_rusher'];
   const bosses = ['boss_corpse_ball','boss_glutton','boss_abyssal','boss_troll','boss_harvester','boss_elem_breaker','boss_flame_overlord','boss_storm_vanguard','boss_warden','boss_chaos_maker','boss_wasp_queen'];
   const frontier = ['convoy','tide','relay','siege','molten','eclipse'];
   const chapterBoss = [8,2,5,4,6,9].map(i => bosses[i]);
+  const sector = stage>=210 && stage<=260 ? Math.floor((stage-201)/10) : 5;
   window.setScene = (name='close') => {
     const s = window.s = newState();
     s.runId+='-'+name; s.time = 12; s.tick = 720; s.wave.current=17;
@@ -53,6 +55,38 @@ SETUP = r"""async ({backend, seed, stage, size, portrait}) => {
        for(let i=0;i<kinds.length;i++){
          const base = name==='frontier'?3:4;
          add(kinds[i], (360/base)*(.5+i%base),464-Math.floor(i/base)*97,i, name==='frontier'?{frontier:frontier[i],frontierRule:frontier[i],frontierStacks:5}:{});
+       }
+    } else if(name.startsWith('finale')) {
+       const id=frontier[sector];
+       const kind=chapterBoss[sector];
+       const last=name.includes('last') || name.includes('charge');
+       const ramp=name.includes('charge') ? .86 : name.includes('last') ? .4 : 0;
+       const rule=id==='eclipse' ? last ? 'siege' : 'relay' : id;
+       const z=name.includes('far') ? 48 : name.includes('mid') ? 254 : 450;
+       const plates=last ? 5 : 12;
+       const stacks=rule==='convoy' ? plates : rule==='relay' ? 3 : Math.round(ramp*12);
+       const e=add(kind,180,z,0,{
+         frontier:id,frontierRule:rule,frontierFinal:last,frontierStacks:stacks,
+         frontierPriority:rule==='convoy'||(rule==='siege'&&ramp>0),
+         frontierAffinity:'fire', frontierDue:rule==='convoy' ? s.time+(1-ramp)*4.4 : 0,
+         frontierWindow:4.4, hp:last ? 2487 : 5342, maxHp:6000,
+       });
+       s.wave.current=20;s.wave.bossSpawned=true;
+       s.systems.frontier={id,rule,heat:ramp*100,
+          tideAt:rule==='tide' ? s.time+(1-ramp)*2.6 : 0,
+          salvo:rule==='siege' ? {id:e.id,at:s.time-ramp*3.6,until:s.time+(1-ramp)*3.6} : null};
+    } else if(name==='salvo'||name==='wall'){
+       const e=add('boss_harvester',151,187,5,{frontier:'siege',frontierRule:'siege',frontierFinal:true,frontierPriority:true,frontierStacks:11});
+       s.wave.current=20;s.wave.bossSpawned=true;
+       s.fence.hp=s.fence.maxHp*.19;
+       s.projectiles=[];
+       for(let i=0;i<5;i++) s.projectiles.push({
+         id:'barrage-'+i,attackerId:e.id,sourceId:e.id,kind:'boss_bolt',owner:'enemy',projectileKind:'chaos_bolt',
+         x:e.x+(i-2)*26,y:327+32*i,vx:(i-2)*32,vy:303,radius:6,damageType:'energy',damage:460,life:1.5,
+       });
+       if (name==='wall') {
+         renderer.render?.(s);
+         renderer.ingestEvents?.([{type:'wall_hit',x:123,y:512,amount:116,ratio:.19}]);
        }
     } else if(name==='immune'){
        s.combo={count:899,timer:1.92};
@@ -85,9 +119,11 @@ SETUP = r"""async ({backend, seed, stage, size, portrait}) => {
     } else if(name==='step'){
        for(const [i,id] of ['walker','heavy','hyena','lizard','crow'].entries()) add(id,50+65*i,440,i);
     } else if(name==='entry'){
-       const kind='boss_chaos_maker', def=ENEMIES[kind], radius=def.radius, speed=def.speed*1.65;
-       s.systems.waves={approach:{kind,radius,x:158,y:-16-speed*2,prevY:-16-speed*2,layer:def.layer, distance:0,prevDistance:0,phase:.13,speed,at:12,spawnAt:14}};
+       const kind=chapterBoss[sector], def=ENEMIES[kind], radius=def.radius, speed=def.speed*1.65;
+       s.systems.waves={approach:{kind,radius,frontier:stage>200?frontier[sector]:null,x:158,y:-16-speed*2,prevY:-16-speed*2,layer:def.layer, distance:0,prevDistance:0,phase:.13,speed,at:12,spawnAt:14}};
        s.wave.current=19;
+       renderer.render?.(s);
+       renderer.ingestEvents?.([{type:'boss_warning',kind,bossId:kind,x:158,y:-16-speed*2}]);
     } else if(name.startsWith('boss_')){
        add(name,180,450,0);
     } else if(name!=='empty'){
@@ -101,9 +137,10 @@ SETUP = r"""async ({backend, seed, stage, size, portrait}) => {
     s.time = 12+sec; s.tick = 720+Math.floor(sec*60); s.accumulator = sec % (1/60);
     if(a && sec>=2){
        const e=spawnEnemy(s,a.kind,{x:a.x,y:-16,hp:100000,exactStats:true});
-       Object.assign(e,{originY:-16-2*a.speed,originX:a.x,speed:a.speed,stridePhase:a.phase});
+       Object.assign(e,{originY:-16-2*a.speed,originX:a.x,speed:a.speed,frontier:a.frontier,stridePhase:a.phase});
        s.systems.waves.approach=null;
        s.wave.current=20;s.wave.bossSpawned=true;
+       renderer.ingestEvents?.([{type:'boss_spawn',kind:e.kind,x:e.x,y:e.y}]);
     } else if(a) {
        a.y=-16-(2-sec)*a.speed;a.prevY=-16-(2-prev)*a.speed;
        a.distance=sec*a.speed;a.prevDistance=prev*a.speed;
@@ -156,7 +193,7 @@ SETUP = r"""async ({backend, seed, stage, size, portrait}) => {
       const ctx=cv.getContext('2d');
       const {drawEnemy}=await import('/src/render/enemies.js');
       window.draw=()=>{
-        const e=s.enemies[0];
+        const e=sampleEnemy(s.enemies[0],1,false,false,s);
         const lighting=getBiomeLighting(s,e.isBoss);
         ctx.fillStyle='#1e2833';
         ctx.fillRect(0,0,cv.width,cv.height);
@@ -210,7 +247,7 @@ def run(browser,args,backend):
             return route.fulfill(path=path,content_type='application/javascript')
         errors.append('Unexpected resource '+url[:120]);route.abort()
     page.route('**/*',intercept); page.goto(ORIGIN)
-    report=page.evaluate(SETUP,dict(backend=backend,seed=args.seed,stage=args.stage,size=args.crowd,portrait=args.portrait))
+    report=page.evaluate(SETUP,dict(backend=backend,seed=args.seed,stage=args.stage,size=args.crowd,portrait=args.portrait, sampled=(args.root/'src/render/actor-motion.js').exists()))
     print(backend,report,flush=True)
     report['chromium']=browser.version
     report['scenes']={}
