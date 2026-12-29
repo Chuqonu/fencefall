@@ -130,6 +130,15 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
        for(const e of [r,q]){
          e.hitFlashTimer = .044; e.flashTimer = .065; e.hitRecoil = .75; e.hp*=.56;
        }
+    } else if(name==='flight'){
+       for (let i=0;i<24;i++) {
+         const col=i%5;
+         const row=Math.floor(i/5);
+         const kind=(i%2)?'wasp':'crow';
+         const e=add(kind,46+67*col,447-84*row,i);
+         e.stridePhase=(i%7)/7;
+       }
+       add('boss_wasp_queen',182,221,25);
     } else if(name==='crossing'){
        for(const [i,id] of ['walker','hyena','armored','shield','crow','heavy','wasp','lizard'].entries()) {
          add(id,48+88*(i%4),425-83*Math.floor(i/4),i,{speed:31,travelSign:i%2?-1:1});

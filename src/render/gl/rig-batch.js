@@ -75,8 +75,20 @@ void main() {
     float bulb = sqrt(max(.1,1.-.84*h*h));
     float span = mix(aBase.w,aTip.w,t)*bulb;
     float camber = (1.-ring.x*ring.x)*.19;
-    p = mix(aBase.xyz,aTip.xyz,t);
-    p += chord*(ring.x*span) + lift*((camber+ring.y*aShape.x)*span);
+    float along = t;
+    float bow = 0.;
+    if (plate < 1.10) {
+      // A bowed shaft and an oblique, blunt cut give each primary a leading
+      // edge and a trailing vane. Both wings bend toward the same air flow.
+      float side = sign(dot(chord,forward));
+      float curl = t*(1.-t);
+      along += (ring.x*side-.45) * min(.19,aTip.w/lengthAxis) * t*t*t;
+      bow = -side*curl*aBase.w*2.15;
+      span = mix(aBase.w,aTip.w,t) * (.85+curl*.63);
+      camber += .72*curl;
+    }
+    p = mix(aBase.xyz,aTip.xyz,along);
+    p += chord*(ring.x*span+bow) + lift*((camber+ring.y*aShape.x)*span);
     float slope = (aBase.w-aTip.w)/lengthAxis;
     normal = abs(cap)>.5 ? axisY*cap : normalize(chord*(ring.x*aShape.x+.38*ring.x*ring.y)
       + lift*ring.y + axisY*((slope+h*.58)*aShape.x));

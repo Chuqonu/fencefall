@@ -20,7 +20,7 @@ test('Flight surfaces and attack poses are finite, periodic and anchored through
       for(let i=0;i<32;i++) {
         const parts=frame(kind,i/32,detail,attack);
         assert.equal(parts.length,start.length);
-        const spread=parts.filter(p=>p[10]===1.125);
+        const spread=parts.filter(p=>p[10]===1.125 || p[10]===1.0625);
         if (kind==='crow') {
           assert.ok(spread.length>=9);
           assert.ok(spread.every(p=>p[13]===8));

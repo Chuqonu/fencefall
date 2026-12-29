@@ -8,6 +8,8 @@ const RAVEN = 0x282544;
 const VIOLET = 0xba87ff;
 const FEATHER = 8;
 const MEMBRANE = 9;
+// From the outermost remex inwards. The second primary reaches farthest.
+const PRIMARY_X = [21.41,22.15,20.74,18.62,15.91,12.43];
 
 function foil(b,x,y,z,r,tx,ty,tz,tr,ink,depth,material,light=0) {
   b.segment(x,y,z,r,tx,ty,tz,tr,ink,depth,1.125,.21,light,material);
@@ -32,7 +34,6 @@ function crow(e,b,d,recoil,tint) {
   const t = cycle*TURN;
   const beat = Math.sin(t)*motion;
   const sweep = Math.cos(t)*motion;
-  const lag = Math.sin(t-.63)*motion;
   const bank = (e.pose.reduced ? .18 : 1) * travelX;
   const h = 10.4 + .92*sweep - attack*2.12;
   const z = attack*3.4 - recoil*3.72;
@@ -80,19 +81,29 @@ function crow(e,b,d,recoil,tint) {
     foil(b,side*1.84,h+1.5,z,3.65,elbowX,elbowY,elbowZ,4.78,mantle,.47,FEATHER);
     foil(b,elbowX,elbowY,elbowZ,4.66,wristX,wristY,wristZ,3.49,0x443668,.36,FEATHER);
     // The long pinions open on the downstroke and tuck during recovery.
-    const n = d>1 ? 6 : d ? 4 : 2;
-    const spread = 1.07 - .23*sweep;
+    const n = d>1 ? 6 : d ? 4 : 3;
+    const spread = 1.03 - .22*sweep;
     for(let i=0;i<n;i++) {
       const f = i/(n-1);
-      const x = side*(21.7-9.4*f-2.28*beat*beat);
-      const y = h+3.18+lag*(9.3-1.84*f)+lean+1.42*f;
-      const depth = z+3.63-(1.84+10.86*f)*spread+sweep*2.72;
+      const lag = Math.sin(t-.52-.32*f)*motion;
+      const x = side*(PRIMARY_X[Math.round(f*5)]-2.23*beat*beat);
+      const y = h+3.74+lag*(8.92-3.28*f)+lean-.94*f+.57*Math.sin(f*Math.PI);
+      const depth = z+3.64-(2.41+10.92*f)*spread+sweep*2.66;
       const rx = wristX-side*4.13*f;
       const ry = wristY-(wristY-elbowY)*f;
       const rz = wristZ-(wristZ-elbowZ)*f;
-      const r = d>1 ? 2.31 : d ? 2.89 : 4.34;
-      foil(b,rx,ry,rz,r,x,y,depth,.38,i%2 ? 0x544084 : 0x34345e,.32,FEATHER);
-      if (!i && d) b.segment(rx,ry+.2,rz,.38,x,y+.11,depth,.11,VIOLET,.77,.03,.28,.58);
+      const r = d>1 ? 2.57 : d ? 3.11 : 4.24;
+      const tip = (1.32+.39*f)*(d>1 ? 1 : d ? 1.48 : 2.07);
+      b.segment(rx,ry,rz,r,x,y,depth,tip,i%2 ? 0x494073 : 0x373356,
+        .21,1.0625,.16,0,FEATHER);
+      if (!i && d) b.segment(rx,ry+.2,rz,.33,x,y+.11,depth,.09,VIOLET,.77,.03,.28,.46);
+      if (d>1) {
+        // Shorter, delayed secondaries form a continuous inner vane.
+        const f2=.58+.10*f;
+        const ay=ry+(y-ry)*f2+.82+.42*sweep;
+        b.segment(rx-side*.8,ry+.32,rz,2.09,rx+(x-rx)*f2,ay,rz+(depth-rz)*f2,
+          1.52,i%2 ? 0x675592 : 0x574988,.23,1.0625,.25,.01,FEATHER);
+      }
     }
     if (d>1) {
       // Metallic wing knuckle, two rows of smaller coverts.
@@ -101,7 +112,7 @@ function crow(e,b,d,recoil,tint) {
         const f = k/4;
         const wx = side*(3.85+f*5.71);
         const wy = h+2.17+beat*(2.45+f*3.3)+lean*f;
-        foil(b,wx,wy,z,1.27,wx+side*1.81,wy-.87+lag*1.45,z-6.55+f,1.04,
+        foil(b,wx,wy,z,1.27,wx+side*1.81,wy-.87+Math.sin(t-.24)*motion*1.45,z-6.55+f,1.04,
           k%2 ? 0x463764 : 0x63518f,.34,FEATHER);
       }
     }
@@ -209,12 +220,20 @@ function hornet(e,b,d,recoil,tint) {
     // Three pairs of jointed tarsi. Rear legs are tucked at distance.
     const legs = d || queen ? 3 : 1;
     for(let i=0;i<legs;i++) {
-      const span = 6.21+i*1.16;
-      const kx = side*span*w;
-      const ky = h + (-1.62+Math.sin(t+i*.91)*motion*.58)*w;
-      const kz = z + (3.1-3.1*i)*w;
-      b.segment(side*2.53*w,h,kz,.64*w,kx,ky,kz+.84*w,.54*w,gold,.96,.35,.57);
-      spike(b,kx,ky,kz+.84*w,.63*w,kx+side*(.34+i*.21)*w,ky-4.57*w,kz+(3.19-i*1.42)*w,chitin);
+      const kx = side*(5.75+i*2.27)*w;
+      const ky = h + (-.6-i*.71+Math.sin(t+i*.91)*motion*.55)*w;
+      const kz = z + (3.43-3.68*i)*w;
+      const tx = side*(6.13+i*1.92+attack*.94)*w;
+      const ty = h - (5.41-.68*i)*w;
+      const tz = kz + (3.26-i*.46)*w;
+      b.segment(side*1.87*w,h-.63*w,kz,.87*w,kx,ky,kz+.82*w,.56*w,gold,.92,.52,.61);
+      if (d) {
+        oval(b,kx,ky,kz+.82*w,.7*w,.74*w,.74*w,chitin,.01,.69);
+        b.segment(kx,ky,kz+.82*w,.58*w,tx,ty,tz,.32*w,chitin);
+        spike(b,tx,ty,tz,.43*w,tx-side*.82*w,ty-1.39*w,tz+1.32*w,queen?gold:BONE);
+      } else {
+        spike(b,kx,ky,kz+.82*w,.69*w,tx,ty-1.3*w,tz,chitin);
+      }
     }
     if(queen) {
       // Swept crown, mandible guards and luminous venom chambers.
