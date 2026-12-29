@@ -9,7 +9,7 @@ import { t, formatSubAffix } from '../i18n.js';
 import { catalogIcon } from './icons.js';
 import { h, btn, openPanel } from './controls.js';
 import { PATTERN_ART, setName, shortName, describeResonance, lostTiers } from './gear-sets.js';
-import { comparison } from './loadouts.js';
+import { comparison, pendingFitIds } from './loadouts.js';
 
 const undoByProfile=new WeakMap();
 
@@ -18,6 +18,10 @@ const undoByProfile=new WeakMap();
 export function pendingImprintIds(profile) {
   const undo=undoByProfile.get(profile);
   return undo?getImprintUndoIds(profile,{undo}):[];
+}
+
+export function pendingPartIds(profile) {
+  return [...new Set([...pendingFitIds(profile),...pendingImprintIds(profile)])];
 }
 
 const routeSets={breach:'vanguard_ballistics',guard:'aegis_bastion',arc:'tesla_grid'};

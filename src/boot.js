@@ -286,7 +286,7 @@ export const ACTIONS = Object.freeze([
   'applyGemFit', 'restoreGemFit', 'applyGemSynthesis', 'applyGemRecycle',
   'equipGem', 'unequipGem', 'setGemPage', 'clearGemPage', 'autoFillGemPage', 'toggleGemLock', 'synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash', 'resolveGemWash', 'openSupplyCrate',
   'setRunePage', 'clearRunePage', 'allocateRune', 'fillRuneCategory', 'refineRune', 'synthesizeRunes', 'setRuneWishlist', 'migrateToRunes',
-  'applyImprint', 'restoreImprint',
+  'applyImprint', 'restoreImprint', 'applyGearExchange', 'restoreGearExchange',
   'saveDoctrineLoadout', 'deleteDoctrineLoadout', 'applyDoctrineLoadout', 'restoreDoctrineLoadout',
   'upgradeSkill', 'upgradeBastion', 'configureDoctrine', 'applyTraining', 'applyRefit', 'setBlueprint', 'setGemTarget', 'focusDraft', 'chainMode',
   'collectClaims', 'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep', 'claimStarterPack', 'claimMission',
@@ -1222,6 +1222,8 @@ export async function createController(options = {}) {
     if (action === 'setBlueprint') return runMeta(setBlueprint, payload);
     if (action === 'applyImprint') return runMeta(progression.applyImprint,payload);
     if (action === 'restoreImprint') return runMeta(progression.restoreImprint,payload);
+    if (action === 'applyGearExchange') return runMeta(progression.applyGearExchange,payload);
+    if (action === 'restoreGearExchange') return runMeta(progression.restoreGearExchange,payload);
     if (action === 'applyRefit') return runMeta(applyRefit,payload);
     if (action === 'applyTraining') return runMeta(progression.applyTraining, payload);
     if (action === 'saveDoctrineLoadout') return runMeta(progression.saveDoctrineLoadout, payload);
@@ -1832,7 +1834,7 @@ export async function createController(options = {}) {
     'collectClaims', 'claimChapterChest', 'claimStageKey', 'claimPatrol', 'quickSweep',
   ]);
   const SYNTH_SFX_ACTIONS = new Set(['applyGemSynthesis','synthesizeGems', 'autoSynthesizeGems', 'washGem', 'applyTargetWash']);
-  const EQUIP_SFX_ACTIONS = new Set(['applyGemFit','restoreGemFit','applyImprint','restoreImprint','saveDoctrineLoadout','applyDoctrineLoadout','restoreDoctrineLoadout','configureDoctrine', 'setBlueprint', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
+  const EQUIP_SFX_ACTIONS = new Set(['applyGemFit','restoreGemFit','applyImprint','restoreImprint','applyGearExchange','restoreGearExchange','saveDoctrineLoadout','applyDoctrineLoadout','restoreDoctrineLoadout','configureDoctrine', 'setBlueprint', 'autoEquipBest', 'autoEquipBestGear', 'restoreAutoEquipGear', 'autoFillGemPage', 'equipGear', 'equip', 'equipGem']);
   const RARITY_RANK = ['common', 'fine', 'rare', 'epic', 'legendary', 'mythic', 'supreme'];
 
   function bestLootRarity(outcome) {

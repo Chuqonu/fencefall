@@ -6,7 +6,7 @@ import { formatSubAffix, t } from '../i18n.js';
 import { currencyIcon, catalogIcon } from './icons.js';
 import { h, btn, openPanel } from './controls.js';
 import { setMark } from './gear-sets.js';
-import { pendingFitIds } from './loadouts.js';
+import { pendingPartIds } from './engraving.js';
 
 const PAGE = 8;
 const n = value => Number(value).toLocaleString('en-US');
@@ -65,12 +65,12 @@ export function reviewSingle(ctx,trigger,item,onDone) {
   const earn=getGearSalvageYield(1,item.rarity);
   const coins=Math.min(earn.coins,MAX_CURRENCY_AMOUNT-profile.currencies.coins);
   const forgingStones=Math.min(earn.forgingStones,MAX_CURRENCY_AMOUNT-profile.currencies.forgingStones);
-  const removesUndo=pendingFitIds(profile).includes(item.id);
+  const removesUndo=pendingPartIds(profile).includes(item.id);
   panel.body.append(itemSummary(ctx,item),yieldLine(ctx,{
     coins,forgingStones,capped:coins!==earn.coins || forgingStones!==earn.forgingStones,
   }),h(doc,'p',{className:'ff-salvage-warning',text:removesUndo
-    ? (zh?'这是上一次换下的部件。分解后将无法撤销换装，也无法找回该部件。'
-         :'This part was just replaced. Salvaging permanently removes it and disables undo.')
+    ? (zh?'此部件用于撤销换装或刻印。分解后不能撤销，也无法找回该部件。'
+         :'Salvaging this part permanently removes it and disables equipment or engraving undo.')
     : (zh?'分解后无法找回这件部件。':'This permanently removes the part.')}));
   if (item.setId) panel.body.append(setMark(ctx,item),h(doc,'p',{className:'ff-salvage-warning',text:zh
     ?'这是旧版原生套件。常规掉落不会再生成这条原生套装属性。'
@@ -92,7 +92,7 @@ export function reviewSingle(ctx,trigger,item,onDone) {
 export function reviewSpares(ctx,trigger,notify) {
   const {doc,lang,profile,api}=ctx;
   const zh=lang==='zh';
-  const keep=new Set(pendingFitIds(profile));
+  const keep=new Set(pendingPartIds(profile));
   const byId=new Map(profile.gear.bag.map(g=>[g.id,g]));
   const initial=previewSalvageAllLowerGear(profile,{keepIds:[...keep]});
   if (!initial.ok) { notify('warn',initial.reason); return; }
@@ -102,7 +102,7 @@ export function reviewSpares(ctx,trigger,notify) {
     subtitle:zh?'确认后无法撤销':'This cannot be undone',
   });
   const intro=h(doc,'p',{className:'ff-fit-hint',text:zh
-    ?'已保留上锁件、穿戴件、套装、刻印、各战术优选和换装前的原件。点选下方部件可额外保留。'
+    ?'已保留上锁件、穿戴件、套装、刻印、各战术优选和可撤销操作所需的原件。点选下方部件可额外保留。'
     :'Equipped, locked, set, engraved and recommended parts are protected, along with parts for undo. Tap a spare to keep it.'});
   const selection=h(doc,'div',{className:'ff-salvage-slots'});
   const listing=h(doc,'div',{className:'ff-salvage-list'});

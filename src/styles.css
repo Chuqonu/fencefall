@@ -8496,3 +8496,86 @@ html.is-ios-standalone .hud.battle-top {
   .ff-dialog[data-testid="gem-guide"] :is(.ff-dialog-head,.ff-dialog-foot,.ff-source-picker) { padding-block:4px; gap:5px; }
   .ff-dialog[data-testid="gem-guide"] :is(.ff-dialog-head small,.ff-source-picker label > span) { display:none; }
 }
+
+/* Spare equipment. The selected roll and both try-on deltas stay legible
+   without relying on rarity colors or on the computed tactic score. */
+.ff-exchange-entry { display:grid; gap:6px; margin:8px 0; min-width:0; }
+.btn.ff-exchange-open {
+  display:flex; gap:10px; justify-content:flex-start; align-items:center; width:100%;
+  min-height:54px; padding:8px 11px; white-space:normal; text-align:left;
+  text-transform:none; letter-spacing:0; color:#e4f7ff; border:1px solid #4c7394;
+  background:linear-gradient(113deg,#163142,#14232e); box-shadow:inset 3px 0 #75ceef;
+}
+.btn.ff-exchange-open>span { flex:1; display:grid; gap:4px; }
+.btn.ff-exchange-open strong { font:700 .93rem/1.24 var(--font-body); }
+.btn.ff-exchange-open small { font:500 .8rem/1.3 var(--font-body); color:#c6d9ec; }
+.btn.ff-exchange-open>b { font-size:1.25rem; color:#9adcfa; }
+.ff-exchange-refund {
+  display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap;
+  gap:5px; color:#bef6d6; background:#142721; border:1px solid #41655a; padding:4px 6px;
+}
+.ff-exchange-refund small { overflow-wrap:anywhere; }
+.btn.ff-exchange-undo { color:#a2f6d3; min-height:44px; white-space:normal; letter-spacing:0; }
+.ff-dialog[data-testid="gear-exchange"] { --route:#83e8ff; width:min(96%,520px); }
+.ff-dialog[data-testid="gear-exchange"] .ff-dialog-foot { gap:7px; }
+.ff-dialog[data-testid="gear-exchange"] .ff-dialog-foot .btn {
+  min-width:0; font-size:.88rem; padding:5px; min-height:44px; white-space:normal;
+  overflow-wrap:anywhere; letter-spacing:0; line-height:1.22; text-transform:none;
+}
+.ff-exchange-step { font-size:.98rem; line-height:1.45; margin:0 0 9px; color:#ffe0a4; outline:none; }
+.ff-exchange-name { display:flex; align-items:center; gap:7px; min-width:0; font-size:.92rem; }
+.ff-exchange-name strong { color:#ecf5ff; flex:1; }
+.ff-exchange-name small { color:#b6cddd; overflow-wrap:anywhere; max-width:36%; font:.87rem var(--font-mono); }
+.ff-exchange-filter:not(:empty) { margin-block:10px; }
+.ff-dialog[data-testid="gear-exchange"] select {
+  width:100%; min-height:44px; border-radius:4px; padding:4px 10px; font-size:.94rem;
+  background:#132b3c; border:1px solid #497591; color:#edf8ff;
+}
+.ff-exchange-nav { display:grid; grid-template-columns:48px minmax(0,1fr) 48px; gap:8px; margin-bottom:8px; }
+.ff-exchange-nav .btn { min-height:44px; font-size:1.25rem; }
+.ff-exchange-cards { display:grid; gap:7px; }
+.btn.ff-exchange-part,.btn.ff-exchange-row {
+  display:grid; width:100%; gap:5px; padding:9px; white-space:normal; min-height:48px; text-align:left;
+  font:500 .9rem/1.35 var(--font-body); align-items:center; justify-content:stretch;
+  text-transform:none; letter-spacing:0; background:#162731; border:1px solid #385568; color:#e4f4f8;
+}
+.btn.ff-exchange-part[aria-pressed="true"] { border-color:#7ce6ff; box-shadow:inset 3px 0 #7ce6ff; }
+.ff-exchange-attrs { color:#d1e1ea; font-size:.82rem; }
+.btn.ff-exchange-part>small,.btn.ff-exchange-row>small { color:#92dfff; font-size:.79rem; }
+.btn.ff-exchange-row { grid-template-columns:minmax(0,1fr) auto; margin:7px 0; }
+.btn.ff-exchange-row.is-match { color:#adf8ca; background:#16302d; border-color:#426f5f; }
+.ff-exchange-matrix {
+  display:grid; gap:7px; margin-bottom:10px; padding:9px; background:#162632;
+  border:1px solid #42647a; box-shadow:inset 0 2px #63c1e9;
+}
+.ff-exchange-matrix+.ff-exchange-matrix { box-shadow:inset 0 2px #f0b564; }
+.ff-exchange-matrix>small { font-size:.83rem; color:#c5d8e3; line-height:1.45; }
+.ff-exchange-matrix>small.is-loss { color:#ffb197; }
+.ff-exchange-matrix>small.is-gain { color:#8de4b8; }
+.ff-exchange-delta {
+  display:grid; align-items:center; grid-template-columns:1fr auto 1fr; gap:7px;
+  overflow-wrap:anywhere; font-size:.9rem; line-height:1.35; color:#d1dfeb;
+}
+.ff-exchange-delta>b { color:#92dfff; }
+.ff-exchange-delta strong { color:#b3f9cc; text-align:right; }
+.ff-exchange-compare { border-top:1px solid #365060; }
+.ff-exchange-compare summary { cursor:pointer; padding:12px 0 6px; color:#acf0ff; font-size:.85rem; min-height:44px; }
+.ff-exchange-cost { display:flex; justify-content:space-between; flex:1 0 100%; color:#ffdd9a; gap:5px; flex-wrap:wrap; }
+.ff-exchange-cost>span { display:inline-flex; align-items:center; gap:4px; font:700 .86rem var(--font-mono); }
+.ff-dialog[data-testid="gear-exchange"] .ff-plan-error:not(:empty) { flex:1 0 100%; line-height:1.3; }
+@media(max-height:480px){
+  .ff-dialog[data-testid="gear-exchange"] :is(.ff-dialog-head,.ff-dialog-foot) { padding-block:4px; gap:4px; }
+  .ff-dialog[data-testid="gear-exchange"] .ff-dialog-head small { display:none; }
+}
+
+.ff-exchange-note:not(:empty) { margin:6px 0 10px; }
+.ff-exchange-note .ff-salvage-warning { line-height:1.38; }
+.ff-exchange-matrix .ff-exchange-compare[open] { padding-bottom:4px; }
+.m-workbench.m-detail-modal.is-modal-open,.m-gem-detail-modal.is-modal-open {
+  max-height:min(calc(100dvh - 24px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)),660px);
+}
+@media(max-height:630px){
+  .m-workbench.m-detail-modal.is-modal-open,.m-gem-detail-modal.is-modal-open { gap:7px; padding:10px !important; }
+  .m-workbench .ff-exchange-entry { margin:2px 0; }
+  .m-workbench .m-detail-actions { gap:6px; }
+}

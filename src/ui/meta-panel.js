@@ -113,6 +113,7 @@ import { reviewSingle, reviewSpares } from './salvage.js';
 import { openGemSynthesis, recycleButton } from './gem-tools.js';
 import { gemUndo, gemKeepIds, openGemFit, pageName } from './gem-fit.js';
 import { pageRows, appendPageControl } from './bag-page.js';
+import { exchangeButton } from './gear-exchange.js';
 import { imprintButton } from './engraving.js';
 import { setMark } from './gear-sets.js';
 import { presetButton } from './presets.js';
@@ -2696,6 +2697,8 @@ function renderArmory(ctx, root) {
     }));
     bagActRow.append(eqBtn, lockBtn, salBtn);
     workbench.append(bagActRow);
+    const exchange=exchangeButton(ctx,(...args)=>setFlash(ctx,...args),modalItem);
+    if(exchange)workbench.append(exchange);
   } else {
     if (otherSlotUpgrades > 0 && nextOtherSlot) {
       const hintBtn = btn(ctx, {
@@ -3517,6 +3520,8 @@ function renderArmoryGearBag(ctx, host, gearById) {
   if (bag.length>24) bar.append(h(doc,'span',{className:'ff-capacity'+(bag.length>=GEAR_BAG_LIMIT?' is-full':''),
     'data-testid':'gear-capacity',text:bag.length+'/'+GEAR_BAG_LIMIT}));
   host.append(bar);
+  const exchange=exchangeButton(ctx,(...args)=>setFlash(ctx,...args));
+  if(exchange)host.append(exchange);
 
   const scores=new Map(bag.filter(Boolean).map(g=>[g.id,getGearItemScore(g,profile.doctrines?.active)]));
   const isUpgradeItem = (item) => {
