@@ -85,6 +85,7 @@ import {
   BASTION_ATMOSPHERE_NORTH_STAR,
 } from './world3d.js';
 import { createActors3D, computeHero3DAnchors } from './actors3d.js';
+import { watchCanvasBox } from '../viewport.js';
 import { createActorSampler, labelHeight } from '../actor-motion.js';
 import {
   admitFeedback, bossExclusion, clusterReactions, coversBoss, drawApproachWarning, drawIncomingLanes,
@@ -1397,9 +1398,10 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     };
   }
 
-  function resize(cssW, cssH, dpr) {
+  const viewport=watchCanvasBox(canvas,measureCanvasBox);
+  function resize(cssW, cssH, dpr, force=true) {
     if (disposed || glBundle.isLost()) return view;
-    const box = measureCanvasBox();
+    const box = finite(cssW)>1 && finite(cssH)>1 ? null : viewport.read(force);
     const wCss = finite(cssW) != null && cssW > 1 ? cssW : box.width;
     const hCss = finite(cssH) != null && cssH > 1 ? cssH : box.height;
     const dprCap = finite(dpr) != null && dpr > 0 ? dpr : 2.5;
@@ -2001,7 +2003,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     const lang = ui.lang || ui.language || ui.settings?.language
       || state?.profileSnapshot?.language || state?.profileSnapshot?.settings?.language || 'en';
 
-    resize();
+    resize(null,null,null,false);
     const now = frameStart;
     // Physics and camera integration clamp large deltas. Display cadence must
     // use the actual interval (including GPU back-pressure), not that clamp.
@@ -2504,7 +2506,10 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     if (disposed || !Number.isFinite(clientX) || !Number.isFinite(clientY)) {
       return { sx: Number.NaN, sy: Number.NaN };
     }
-    const box = measureCanvasBox();
+    const box = viewport.read(true);
+    if (box.width>2 && box.height>2 && (box.width!==view.cssW || box.height!==view.cssH)) {
+      resize(box.width,box.height);
+    }
     if (!(box.width > 0) || !(box.height > 0) || !(view.destW > 0) || !(view.destH > 0) || !(canvas.width > 0) || !(canvas.height > 0)) {
       return { sx: Number.NaN, sy: Number.NaN };
     }
@@ -2615,6 +2620,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       canvas.removeEventListener('pointerdown', handleCanvasPointerDown);
     }
     resetCues();
+    viewport.dispose();
     world3d?.dispose();
     actors3d?.dispose();
     vfx3d?.dispose();
@@ -2641,7 +2647,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     skipBossIntro,
     resize,
     isReady,
-    needsRedraw: () => biomePbrCache?.needsRedraw() || false,
+    needsRedraw: () => viewport.dirty() || biomePbrCache?.needsRedraw() || false,
     suspend: () => biomePbrCache?.suspend(),
     getStats,
     dispose,

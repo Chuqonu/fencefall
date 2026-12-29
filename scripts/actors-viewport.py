@@ -1,0 +1,113 @@
+"""Verify observer-driven resize and live pointer coordinates on both local renderers."""
+from pathlib import Path
+import argparse
+import os
+import json
+import runpy
+from playwright.sync_api import sync_playwright
+
+ROOT=Path(__file__).resolve().parents[1]
+REVIEW=runpy.run_path(str(Path(__file__).with_name('actors-review.py')))
+ORIGIN=REVIEW['ORIGIN']
+
+PROBE=r"""async ({frames})=>{
+  const cv=document.querySelector('#game');
+  const hud=document.querySelector('#overlay');
+  const read=cv.getBoundingClientRect.bind(cv);
+  let count=0;
+  cv.getBoundingClientRect=()=>{count++;return read();};
+  setScene('close');
+  const next=()=>new Promise(requestAnimationFrame);
+  async function resize(w,h,left,top) {
+    for (const el of [cv,hud]) {
+      Object.assign(el.style,{width:w+'px',height:h+'px',left:left+'px',top:top+'px'});
+    }
+    await next();await next();
+    const dirty=!!r.needsRedraw?.();
+    const start=count;
+    draw();await next();
+    return {dirty,reads:count-start,width:cv.width,height:cv.height,
+      overlay:[hud.width,hud.height],expected:[w,h]};
+  }
+  function point() {
+    const rect=read();
+    const scale=Math.min(cv.width/360,cv.height/640);
+    const w=Math.round(360*scale),h=Math.round(640*scale);
+    const sx=241,sy=272;
+    const px=Math.round((cv.width-w)/2)+sx*w/360;
+    const py=Math.round((cv.height-h)/2)+sy*h/640;
+    const start=count;
+    const p=r.pointFromClient(rect.left+rect.width*px/cv.width,rect.top+rect.height*py/cv.height);
+    if(!(Math.hypot(p.sx-sx,p.sy-sy)<.2)) throw Error('Pointer shifted '+JSON.stringify(p));
+    return {reads:count-start,...p};
+  }
+  const mobile=await resize(352,626,9,12);
+  let p1=point();
+  const start=count;
+  for(let i=0;i<frames;i++) {
+    await next();
+    s.time+=1/60;s.tick++;
+    document.body.style.setProperty('--score',i);
+    draw();
+  }
+  const stable=count-start;
+  cv.style.left='23px';cv.style.top='42px';
+  const p2=point();
+  const rotated=await resize(690,380,0,0);
+  const p3=point();
+  const desktop=await resize(420,740,70,24);
+  const p4=point();
+  r.destroy?.();
+  return {stable,mobile,rotated,desktop,pointers:[p1,p2,p3,p4]};
+}"""
+
+
+def run(args):
+    args.out.mkdir(parents=True,exist_ok=True)
+    results={}
+    with sync_playwright() as p:
+        browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'),
+            args=['--enable-unsafe-swiftshader','--use-angle=swiftshader','--disable-background-networking'])
+        for backend in ['2d','gl']:
+            ctx=browser.new_context(viewport={'width':760,'height':830},offline=True,service_workers='block')
+            page=ctx.new_page()
+            errors=[]
+            page.on('pageerror',lambda e: errors.append(str(e)))
+            page.on('console',lambda m: errors.append(m.text[:500]) if m.type=='error' or 'WebGL: INVALID' in m.text else None)
+            def intercept(route):
+                url=route.request.url
+                if url==ORIGIN:
+                    return route.fulfill(body=REVIEW['HTML'],content_type='text/html')
+                path=(args.root/url[len(ORIGIN):]).resolve()
+                if url.startswith(ORIGIN+'src/') and path.is_relative_to(args.root.resolve()) and path.is_file() and path.suffix=='.js':
+                    return route.fulfill(path=path,content_type='application/javascript')
+                errors.append('Unexpected resource '+url[:120])
+                route.abort()
+            page.route('**/*',intercept)
+            page.goto(ORIGIN)
+            setup=page.evaluate(REVIEW['SETUP'],dict(backend=backend,seed=14017,stage=1,size=15,portrait=False,facing=0,sampled=True))
+            result=page.evaluate(PROBE,dict(frames=args.frames))
+            print(backend,result,flush=True)
+            assert not errors,errors
+            for scene in ['mobile','rotated','desktop']:
+                rec=result[scene]
+                width,height=rec['overlay'] if backend=='gl' else [rec['width'],rec['height']]
+                assert [width,height]==rec['expected'],rec
+                if not args.allow_reads:
+                    assert rec['dirty'] and rec['reads']==1,rec
+            if not args.allow_reads:
+                assert result['stable']==0,result
+                assert all(point['reads']==1 for point in result['pointers']),result
+            results[backend]={'initial':setup,'probe':result}
+            ctx.close()
+        (args.out/'viewport.json').write_text(json.dumps(dict(version=browser.version,frames=args.frames,**results),indent=2))
+        browser.close()
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root',type=Path,default=ROOT)
+    parser.add_argument('--out',type=Path,default=ROOT/'artifacts'/'viewport')
+    parser.add_argument('--frames',type=int,default=12)
+    parser.add_argument('--allow-reads',action='store_true',help='Record a pre-observer baseline')
+    run(parser.parse_args())

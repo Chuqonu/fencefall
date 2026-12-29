@@ -25,6 +25,7 @@
  * Simulation state and gameplay RNG are strictly read-only.
  */
 
+import { watchCanvasBox } from './viewport.js';
 import { createActorSampler, footWorldY, labelHeight } from './actor-motion.js';
 import {
   admitFeedback, bossExclusion, coversBoss, drawApproachWarning, drawIncomingLanes,
@@ -3835,9 +3836,10 @@ export function createRenderer(canvas) {
     };
   }
 
-  function resize() {
+  const viewport=watchCanvasBox(canvas,measureElement);
+  function resize(force=true) {
     if (destroyed) return;
-    const box = measureElement();
+    const box = viewport.read(force);
     const dpr = currentDpr();
     if (!(box.width > 2) || !(box.height > 2)) {
       if (!(canvas.width > 0) || !(canvas.height > 0)) {
@@ -3845,7 +3847,7 @@ export function createRenderer(canvas) {
         canvas.height = ARENA.height;
       }
       layout(canvas.width, canvas.height, dpr);
-      return;
+      return box;
     }
     const targetW = Math.max(1, Math.round(box.width * dpr));
     const targetH = Math.max(1, Math.round(box.height * dpr));
@@ -3854,14 +3856,14 @@ export function createRenderer(canvas) {
       canvas.height = targetH;
     }
     layout(box.width, box.height, dpr);
+    return box;
   }
 
   function screenFromClient(clientX, clientY) {
     if (destroyed || !Number.isFinite(clientX) || !Number.isFinite(clientY)) {
       return { sx: Number.NaN, sy: Number.NaN };
     }
-    resize();
-    const box = measureElement();
+    const box = resize();
     if (!(box.width > 0) || !(box.height > 0) || !(view.destW > 0) || !(view.destH > 0) || !(canvas.width > 0) || !(canvas.height > 0)) {
       return { sx: Number.NaN, sy: Number.NaN };
     }
@@ -4614,7 +4616,7 @@ export function createRenderer(canvas) {
     const reduced = !!(viewUi.settings && viewUi.settings.reducedMotion) || !!viewUi.reducedMotion;
     state = sampleActors(state, reduced);
     lastReducedMotion = reduced;
-    resize();
+    resize(false);
     const now = nowMs();
     const frameDt = lastFrameMs == null ? 1 / 60 : clamp((now - lastFrameMs) / 1000, 0.001, 0.1);
     lastFrameMs = now;
@@ -4838,10 +4840,11 @@ export function createRenderer(canvas) {
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    viewport.dispose();
     effects.clear();
     resetCues();
     pending = [];
   }
 
-  return { draw, render: draw, ingestEvents, resize, destroy, pointFromClient, hitSlot };
+  return { draw, render: draw, ingestEvents, resize, destroy, pointFromClient, hitSlot, needsRedraw:viewport.dirty };
 }
