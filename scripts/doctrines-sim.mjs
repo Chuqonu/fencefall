@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { TOTAL_STAGES } from '../src/shared.js';
 import {
   createProfile, startRun, step, chooseDraft, claimEliteRoulette,
-  takeEvents, triggerOverdrive, exportRun,
+  takeEvents, triggerOverdrive, exportRun, abandonRun,
 } from '../src/engine.js';
 import { settleRun } from '../src/systems/progression.js';
 import { validateRun } from '../src/storage.js';
@@ -39,7 +39,14 @@ export function fight(p, stage, seed, policy = 'balanced', options = {}) {
   const cards = [];
   const openings = [];
   let roulettes = 0, peak = 0, checks = 0, firstKill, minHp = state.fence.hp;
+  let stalled = null;
   while (state.phase === 'playing' || state.phase === 'draft') {
+    if (state.time >= options.abandonAt) {
+      stalled = state.enemies.slice(0, 3).map(({ kind, y, hp, maxHp, isElite, isBoss }) =>
+        ({ kind, y, hp, maxHp, isElite, isBoss }));
+      abandonRun(state);
+      break;
+    }
     if (state.time >= 650) throw Error('Stalled wave at ' + stage);
     if (state.eliteRoulette && !state.eliteRoulette.resolved) {
       if (!claimEliteRoulette(state).ok) throw Error('Bad roulette');
@@ -81,7 +88,8 @@ export function fight(p, stage, seed, policy = 'balanced', options = {}) {
     kills: state.kills, stars: s.stars, attack: state.metaStats.baseAtk,
     gun: Math.round(100 * state.skillDamage.gun / Math.max(1, totalDamage)),
     top: skillDamage[0]?.[0], skills: state.learnedSkills, coins: s.coins, exp: s.exp,
-    cards,
+    goal: progress?.key || null, frontier: s.frontier?.isNew || false,
+    stalled, cards,
   };
 }
 

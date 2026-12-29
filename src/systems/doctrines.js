@@ -358,6 +358,20 @@ export function doctrineBlock(state, rawDamage, attacker, opts = {}) {
   return true;
 }
 
+// Both the briefing and the settlement use the same rarity floor and
+// deterministic affix rotation, with no profile mutation or RNG advancement.
+export function getDoctrineRewardPreview(profile, id, stage) {
+  if (!validId(id) || !validStage(stage)) return null;
+  const stages = profile?.doctrines?.routes?.[id]?.stages || [];
+  if (stages.includes(stage)) return null;
+  const chapterMedals = 1 + stages.filter((s) => chapterOf(s) === chapterOf(stage)).length;
+  const base = getStageFirstClearGemRarity(stage);
+  const bonus = chapterMedals === STAGES_PER_CHAPTER ? 2 : chapterMedals === 5 ? 1 : 0;
+  const gemRarity = RARITIES[Math.min(RARITIES.length - 1, RARITY_INDEX[base] + bonus)];
+  const pool = DOCTRINES[id].affixes.filter((a) => getGemAffixValue(a, gemRarity) !== null);
+  return { gemRarity, affixId: pool[(stage - 1) % pool.length], chapterMedals };
+}
+
 // Called once, after settlement's paid-run check but before recording a victory.
 // All progress is attributed to the loadout that actually fought this battle.
 export function settleDoctrine(profile, state, result, stage) {
@@ -370,7 +384,8 @@ export function settleDoctrine(profile, state, result, stage) {
   const { id } = progress;
   const route = dossier.routes[id];
   const earned = result === 'victory' && progress.met;
-  const isNew = earned && !route.stages.includes(stage);
+  const reward = earned ? getDoctrineRewardPreview(profile, id, stage) : null;
+  const isNew = Boolean(reward);
   const highest = profile.campaign.highestCleared;
   const nextHighest = result === 'victory' ? Math.max(stage, highest) : highest;
   const previous = DOCTRINE_GATES.map((gate) => isOpen(gate, route.stages, highest));
@@ -380,18 +395,9 @@ export function settleDoctrine(profile, state, result, stage) {
   for (let i = 0; i < DOCTRINE_GATES.length; ++i) {
     if (!previous[i] && isOpen(DOCTRINE_GATES[i], route.stages, nextHighest)) unlockedNodes.push(i);
   }
-  let gemRarity = null;
-  let affixId = null;
-  if (isNew) {
-    const base = getStageFirstClearGemRarity(stage);
-    const bonus = chapterMedals === STAGES_PER_CHAPTER ? 2 : chapterMedals === 5 ? 1 : 0;
-    gemRarity = RARITIES[Math.min(RARITIES.length - 1, RARITY_INDEX[base] + bonus)];
-    const pool = DOCTRINES[id].affixes.filter((a) => getGemAffixValue(a, gemRarity) !== null);
-    affixId = pool[(stage - 1) % pool.length];
-  }
   return {
     ...progress, earned, isNew, medals: route.stages.length, chapterMedals,
     chapterComplete: chapterMedals === STAGES_PER_CHAPTER,
-    unlockedNodes, gemId: null, gemRarity, affixId,
+    unlockedNodes, gemId: null, gemRarity: reward?.gemRarity ?? null, affixId: reward?.affixId ?? null,
   };
 }

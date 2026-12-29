@@ -441,8 +441,11 @@ export function getSlotReinforceBonus(slot, level) {
 
 export function getSlotReinforceCost(currentLevel) {
   const lv = clamp(Math.floor(Number(currentLevel) || 0), 0, GEAR_SLOT_MAX_LEVEL);
+  // Keep the first fifteen reinforcement levels and the blueprint curve.
+  // Ease the late six-slot coin bottleneck while keeping every step dearer.
+  const late = Math.max(0, lv - 15);
   return {
-    coins: Math.round(60 + 35 * lv + 2.6 * lv * lv),
+    coins: Math.round(60 + 35 * lv + 2.6 * lv * lv - 0.8 * late * late),
     blueprints: Math.max(1, Math.round(1 + 0.45 * lv + 0.008 * lv * lv)),
   };
 }

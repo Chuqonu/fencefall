@@ -13,9 +13,9 @@ import {
   createSeededRng,
   hashSeed,
 } from '../shared.js';
-import { DOCTRINES, DOCTRINE_IDS, applyDoctrineStats, settleDoctrine } from './doctrines.js';
+import { DOCTRINES, DOCTRINE_IDS, FRONTIER_START, applyDoctrineStats, getDoctrineRewardPreview, settleDoctrine } from './doctrines.js';
 import { getFrontierObjective } from './frontier.js';
-import { isFrontierTrialUnlocked } from '../data/frontier.js';
+import { getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
 import { computeGearSetBonuses } from './runes.js';
 import {
   ACTIVE_SKILL_UNLOCK_LEVELS,
@@ -2123,7 +2123,13 @@ function rememberSettlement(profile, settlement) {
       if (old) delete profile.settlementLedger[old];
     }
   }
-  if (!profile.settlementLedger[id]) profile.settlementLedger[id] = settlement;
+  // A valid run ID may be 96 characters. Serialized object keys have a
+  // separate, stricter 64-character limit, so keep those IDs only in the
+  // paid-run list. Special object names must never become ledger properties.
+  if (id.length <= 64 && id !== '__proto__' && id !== 'prototype' && id !== 'constructor'
+      && !Object.hasOwn(profile.settlementLedger, id)) {
+    profile.settlementLedger[id] = settlement;
+  }
   const keep = new Set(profile.settledRuns.slice(-LEDGER_LIMIT));
   for (const key of Object.keys(profile.settlementLedger)) {
     if (!keep.has(key)) delete profile.settlementLedger[key];
@@ -2191,17 +2197,39 @@ function computeNextMilestone(profile, stageNum = 1) {
   return { starChest, stageKey };
 }
 
+const TRIAL_AFFIXES = ['opening_draft', 'crit_max_hp', 'all_pierce', 'thermo_pct_burn', 'skill_cdr', 'hit_max_hp'];
+
+function trialAffix(stage, route, medalAffixId) {
+  const pool = DOCTRINES[route]?.affixes || TRIAL_AFFIXES;
+  const index = Math.floor((stage - FRONTIER_START) / STAGES_PER_CHAPTER);
+  const first = pool[index % pool.length];
+  return first === medalAffixId ? pool[(index + 1) % pool.length] : first;
+}
+
+export function getTrialRewardPreview(profile, stage) {
+  if (!getFrontierTrial(stage)) return null;
+  const route = profile?.doctrines?.active;
+  const medalAffixId = getDoctrineRewardPreview(profile, route, stage)?.affixId ?? null;
+  const freeSlots = Math.max(0, GEM_BAG_LIMIT - (profile?.gems?.bag?.length || 0));
+  const room = Math.max(0, MAX_CURRENCY_AMOUNT - (profile?.currencies?.coins || 0));
+  return {
+    stage, unlocked: isFrontierTrialUnlocked(profile, stage),
+    claimed: Boolean(profile?.campaign?.frontierTrials?.includes(stage)),
+    rarity: 'supreme',
+    affixId: trialAffix(stage, route, null),
+    withMedalAffixId: trialAffix(stage, route, medalAffixId),
+    medalAffixId, freeSlots, full: freeSlots === 0,
+    convertedCoins: freeSlots ? 0 : Math.min(room, 50 * (RARITY_INDEX.supreme + 1)),
+  };
+}
+
 function trialReward(profile, state, stage, result, doctrine, drops, rng) {
   if (!profile || state.trial !== true || state.endless) return null;
   const medals = profile.campaign.frontierTrials;
   const isNew = result === 'victory' && !medals.includes(stage);
   const trial = { stage, isNew, medals: medals.length, gemId: null, affixId: null };
   if (!isNew) return trial;
-  const fallback = ['opening_draft', 'crit_max_hp', 'all_pierce', 'thermo_pct_burn', 'skill_cdr', 'hit_max_hp'];
-  const pool = DOCTRINES[doctrine?.id]?.affixes || fallback;
-  const index = Math.floor(stage / STAGES_PER_CHAPTER) - 21;
-  let affixId = pool[index % pool.length];
-  if (affixId === doctrine?.affixId) affixId = pool[(index + 1) % pool.length];
+  const affixId = trialAffix(stage, doctrine?.id, doctrine?.affixId);
   const gem = createGemItem(profile, { rarity: 'supreme', affixId, rng });
   medals.push(stage);
   trial.medals = medals.length;
@@ -2213,7 +2241,10 @@ function trialReward(profile, state, stage, result, doctrine, drops, rng) {
 }
 
 export function settleRun(profile, runState) {
-  if (!isPlainObject(runState)) {
+  if (!isPlainObject(runState) || typeof runState.runId !== 'string'
+    || !/^[A-Za-z0-9._:-]{1,96}$/.test(runState.runId)
+    || (runState.stageNumber !== undefined && (!Number.isInteger(runState.stageNumber)
+        || runState.stageNumber < 1 || runState.stageNumber > TOTAL_STAGES))) {
     return {
       runId: '',
       stageId: 'stage_1',
@@ -2247,7 +2278,7 @@ export function settleRun(profile, runState) {
   }
 
   // Idempotency guard 1: run already carries its settlement.
-  if (isSettlement(runState.settlement)) {
+  if (isSettlement(runState.settlement) && runState.settlement.runId === runState.runId) {
     if (isPlainObject(profile)) rememberSettlement(profile, runState.settlement);
     return runState.settlement;
   }
@@ -2262,8 +2293,8 @@ export function settleRun(profile, runState) {
   // Idempotency guard 2: runId already paid on this profile.
   if (isPlainObject(profile) && runId) {
     ensureLedger(profile);
-    const saved = profile.settlementLedger[runId];
-    if (isSettlement(saved)) {
+    const saved = Object.hasOwn(profile.settlementLedger, runId) ? profile.settlementLedger[runId] : null;
+    if (isSettlement(saved) && saved.runId === runId) {
       runState.settlement = saved;
       return saved;
     }
@@ -2508,7 +2539,7 @@ export function settleRun(profile, runState) {
       kills: Math.max(cleanNonNeg(prevBest.kills), kills),
       time: Math.max(cleanNonNeg(prevBest.time), time),
       currency: Math.max(cleanNonNeg(prevBest.currency), coinsAdded),
-      victories: (cleanNonNeg(prevBest.victories)) + (result === 'victory' ? 1 : 0),
+      victories: Math.min(1e15, cleanNonNeg(prevBest.victories) + (result === 'victory' ? 1 : 0)),
       bestVictoryTime: result === 'victory'
         ? (prevBest.bestVictoryTime == null ? time : Math.min(prevBest.bestVictoryTime, time))
         : (prevBest.bestVictoryTime ?? null),

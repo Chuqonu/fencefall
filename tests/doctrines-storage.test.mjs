@@ -73,6 +73,7 @@ test('frontier objective pays once per stage across retries, late completion, ex
     for (let i = 0; i < 40; ++i) step(s);
     const target = getFrontierObjective(s).target;
     s.systems.frontier.breaks = earned ? target : target - 1;
+    s.systems.frontier.wave = 20;
     s.phase = 'victory';
     s.wave.current = s.wave.cleared = 20;
     return s;

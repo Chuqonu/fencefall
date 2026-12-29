@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createProfile, startRun, exportRun, triggerOverdrive } from '../src/engine.js';
+import { getSlotReinforceCost } from '../src/data/meta-catalog.js';
 import { TOTAL_STAGES, GEAR_SLOTS } from '../src/shared.js';
 import {
-  configureDoctrine, getDoctrineView, createDoctrines, DOCTRINE_IDS, DOCTRINES,
+  configureDoctrine, getDoctrineView, getDoctrineRewardPreview, createDoctrines, DOCTRINE_IDS, DOCTRINES,
 } from '../src/systems/doctrines.js';
 import {
   settleRun, computeMetaStats, previewTraining, applyTraining, reinforceGearSlot,
   upgradeBastion, upgradeSkill, getStageBaseRewards, claimStageKeyMilestone, claimChapterStarChest,
   autoEquipBestGear, autoFillGemPage, clearGemPage, createGearItem, createGemItem, equipGem, getActionableBadges,
-  salvageAllLowerGear, setActiveGemPage, unequipGem,
+  salvageAllLowerGear, setActiveGemPage, unequipGem, getTrialRewardPreview, GEM_BAG_LIMIT,
 } from '../src/systems/progression.js';
 import {
   PROFILE_KEY, RUN_KEY, exportSave, importSave, loadProfile, loadRun, validateProfile, migrateProfile,
@@ -331,4 +332,89 @@ test('elapsed time alone does not grant salvage and capped resources report only
     assert.equal(s[key], 0, key);
   }
   assert.ok(validateProfile(p).ok);
+});
+
+test('late slot costs are strictly increasing, protect the opening curve and never refund an existing level', () => {
+  let previous = 0, total = 0;
+  for (let level = 0; level < 150; ++level) {
+    const price = getSlotReinforceCost(level).coins;
+    const legacy = Math.round(60 + 35 * level + 2.6 * level * level);
+    assert.ok(price > previous);
+    if (level <= 15) assert.equal(price, legacy);
+    else assert.ok(price <= legacy);
+    previous = price;
+    total += price;
+  }
+  assert.equal(total * 6, 15882672);
+  assert.equal(getSlotReinforceCost(100).coins, 23780);
+  const p = funds();
+  p.gear.slotLevels.gloves = 150;
+  const loaded = validateProfile(p).value;
+  assert.equal(loaded.gear.slotLevels.gloves, 150);
+  assert.equal(loaded.currencies.coins, p.currencies.coins);
+  assert.equal(applyTraining(loaded, { kind: 'gear', id: 'gloves', count: 1 }).reason, 'maxLevel');
+});
+
+test('trial forecast is pure, handles a same-affix medal and reserves the final bag slot for the Supreme prize', () => {
+  const p = createProfile();
+  p.campaign.highestCleared = 250;
+  assert.equal(getTrialRewardPreview(p, 249), null);
+  assert.equal(getTrialRewardPreview(p, 250).unlocked, false);
+  p.campaign.firstCleared.stage_250 = true;
+  assert.ok(configureDoctrine(p, { id: 'guard' }).ok);
+  const before = structuredClone(p);
+  const preview = getTrialRewardPreview(p, 250);
+  assert.deepEqual(preview, {
+    stage: 250, unlocked: true, claimed: false, rarity: 'supreme',
+    affixId: 'skill_cdr', withMedalAffixId: 'wall_immunity', medalAffixId: 'skill_cdr',
+    freeSlots: GEM_BAG_LIMIT, full: false, convertedCoins: 0,
+  });
+  assert.equal(getDoctrineRewardPreview(p, 'guard', 250).chapterMedals, 1);
+  assert.deepEqual(p, before);
+  const miss = completed(p, 250, 'miss', 'victory', 0);
+  miss.trial = true;
+  const single = settleRun(p, miss);
+  assert.equal(single.trial.affixId, preview.affixId);
+  assert.equal(single.doctrine.isNew, false);
+  assert.equal(getTrialRewardPreview(p, 250).claimed, true);
+  while (before.gems.bag.length < GEM_BAG_LIMIT - 1) createGemItem(before, { rarity: 'epic' });
+  assert.equal(getTrialRewardPreview(before, 250).freeSlots, 1);
+  const win = completed(before, 250, 'double');
+  win.trial = true;
+  const double = settleRun(before, win);
+  assert.equal(double.trial.affixId, preview.withMedalAffixId);
+  assert.equal(double.doctrine.affixId, preview.medalAffixId);
+  assert.equal(double.trial.gemId, before.gems.bag.at(-1).id);
+  assert.equal(double.doctrine.gemId, null);
+  assert.ok(double.doctrine.convertedCoins > 0);
+  assert.equal(getDoctrineRewardPreview(before, 'guard', 250), null);
+  const full = getTrialRewardPreview(before, 260);
+  assert.equal(full.full, true);
+  assert.equal(full.convertedCoins, 350);
+  before.currency = before.currencies.coins = 1e15 - 30;
+  assert.equal(getTrialRewardPreview(before, 260).convertedCoins, 30);
+});
+
+test('all legal run IDs are payable once and serializable even when unsuitable for JSON ledger keys', () => {
+  const p = createProfile();
+  for (const id of ['prototype', '__proto__', 'constructor', 'toString', 'a'.repeat(96)]) {
+    const win = completed(p, 1, id);
+    const fresh = structuredClone(win);
+    assert.ok(settleRun(p, win).coins > 0);
+    const checked = validateProfile(p);
+    assert.ok(checked.ok, checked.reason);
+    assert.ok(checked.value.settledRuns.includes(id));
+    const before = structuredClone(checked.value);
+    settleRun(checked.value, fresh);
+    assert.deepEqual(checked.value, before);
+  }
+  for (const fields of [
+    { runId: '' }, { runId: 'x'.repeat(97) }, { runId: 'id with spaces' }, { runId: {} },
+    { stageNumber: 0 }, { stageNumber: 1.5 }, { stageNumber: TOTAL_STAGES + 1 }, { stageNumber: Infinity },
+  ]) {
+    const bad = Object.assign(completed(p, 1, 'invalid'), fields);
+    const before = structuredClone(p);
+    assert.equal(settleRun(p, bad).coins, 0);
+    assert.deepEqual(p, before);
+  }
 });

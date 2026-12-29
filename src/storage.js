@@ -1418,7 +1418,7 @@ export function validateRun(state) {
     if (!isPlain(state.systems)) return fail('invalid_run');
     const sysClean = sanitizeJson(state.systems);
     if (!sysClean.ok) return sysClean;
-    if (!validateFrontierState(sysClean.value.frontier, stageNum)) return fail('invalid_run');
+    if (!validateFrontierState(sysClean.value.frontier, stageNum, state)) return fail('invalid_run');
     value.systems = sysClean.value;
   }
 
