@@ -163,3 +163,47 @@ python scripts/check-lanes.py --sample /tmp/w80.json --input keys --direct --lan
 ~~~
 
 侧炮独立包交互使用战役模拟脚本生成的无尽波次现场副本，不能使用玩家存档。
+
+## 第十二轮 · 小屏轮廓与大波成本
+
+软件 GL 在动态分辨率降至 288 × 512 后，远处首领和主炮边缘同时发虚。对照 288、324、375 像素宽的场景缓冲和输出分辨率，另试了远距离曲面替代方案。后者没有稳定收益，保留原网格。f6e2bd9 裁掉装备四周的全透明区域，缩短大波中无影响的灯光列表，在最后一遍着色中直接还原至显示尺寸。长期高负载时分两级退让。HUD 独立分辨率维持至少每 CSS 像素 1 个像素。
+
+12 月 29 日 09:51–10:04 UTC，4 CPU 配额，Linux Chromium 156.0.8078.79，SwiftShader，其他人为重负载暂停。按相同顺序、相同镜头使用种子 14017，两版交替正反各一轮。自动画质，每段预热 9 帧后采 24 帧，读实际 RAF 间隔。旧版以 8057792 的渲染层为准。以下为每秒帧数，四个场景分别是 15 只近景、91 只混战、S300 蓄力及 49 枚在途弹丸。
+
+| 视口宽度与版本 | 近景 | 混战 | 蓄力 | 弹群 |
+| --- | ---: | ---: | ---: | ---: |
+| 375 旧 | 17.92 | 14.01 | 16.63 | 18.40 |
+| 375 新 | 19.58 | 14.15 | 16.33 | 21.23 |
+| 608 旧 | 16.24 | 11.22 | 14.53 | 17.58 |
+| 608 新 | 15.95 | 11.80 | 13.40 | 16.24 |
+
+较宽画面上，新方案的清晰度收益伴随部分场景约 1 帧每秒的代价。合成密集关与实际存盘重绘共用控制器，前两列为测试阵型，后两列为实战记录重绘。重绘不含菜单、DOM 及此前弹出的瞬态数字。
+
+同一时段另用 16 个全新浏览器进程打开本地回环上的单文件包，各设备、各版本 4 次。375 × 812 有效首屏中位 604 → 512 ms，按下开战至首次战斗绘制后下一帧 1188 → 1176 ms，开局 17.08 → 18.01 fps。1920 × 1080 分别为 634 → 554 ms，1302 → 1133 ms，13.27 → 17.00 fps。有效首屏取浏览器 FCP 和开战按钮可命中时刻的较晚者。该次使用过载阈值微调前的候选版本，阈值要在连续 90 帧后才会触发。四次样本不足以证明小幅差异具有统计显著性。
+
+~~~sh
+python scripts/actors-detail.py before=/tmp/actors-before final=. --width 375 --quality auto --rounds 2 --warm 9 --frames 24 --recorded /tmp/actors-run --scenes close,crowd,charge-0,open --capture --out /tmp/actors-detail
+python scripts/actors-startup.py before=/tmp/actors-before/dist final=dist --rounds 4 --out /tmp/actors-start.json
+~~~
+
+## 第十三轮 · 火池、瞄点与浮字
+
+S300 试炼种子 15077。温压与干冰混合构筑曾让 60 个爆心、32 片火池、70 枚在途弹丸一起把晨星主宰照白。对照同一战斗状态重绘，重合火池保留最有代表性的火线，独立落点、不同种类、进化状态、敌方警告和地雷各自保留。Canvas 避开放大弱点区域的光晕。GL 外缘按每片火的真实点燃时间展开，前 320 ms 有明显的点火轮廓，减少动画后保留静态边界。主核在待机和蓄力之间切换蓝、橙两色。
+
+实包英文 375 × 812 发现顶部的超载横幅盖住扫灯计数，远处的狂暴大字盖住整列守卫。32262f0 将短通知移到城墙左侧，普通小队在远处共享一个浮字避让区。中文 320 × 568 复测还发现 Canvas 重复显示觉醒、升级，已去重。
+
+上述实包测试采用合成旧档、离线请求拦截、同种子按钮操作。实战开局由固定种子的本地测试入口触发，选卡、变速、超载使用浏览器真实输入。S300 种子 14017 的英文 375 × 812 WebGL2 从开局到胜利共 120.03 游戏秒，524 个活动帧间隔，10.93 fps，峰值 39 个敌人、98 枚弹丸。后续服务器繁忙时，同为低优先级进程，英文 GL 与短屏中文 Canvas 分别只有 3.41 和 4.25 fps，也均通关。实际触控时序影响选卡和开火，两场不可用于比较渲染性能。以上均为云端软件渲染，未使用真机或独立显卡。
+
+~~~sh
+python scripts/actors-battle.py --archive-boss --stage 300 --seed 14017 --route breach --renderer canvas2d --lang zh --width 320 --height 568 --chain --direct --capture-notices --out /tmp/actors-narrow
+~~~
+
+## 第十四轮 · 初次战斗的显存分配
+
+8814169 在首次构造 HDR 帧缓冲前量好画布，首次仅分配当前画质需要的光晕层。浏览器测试覆盖初始 2 层、升至 4 层、旋转与缩放、降至 1 层、关闭、恢复 4 层及重复释放。S1 与 S300 各以 Worker 正常、被拒绝、后台恢复、GL 上下文丢失四种情况测试离线材质生成，均完成并释放。用诊断脚本记录的首个 draw 调用耗时仅供定位，正式启动数据另用无插桩的启动脚本。
+
+~~~sh
+python scripts/actors-viewport.py --frames 6 --out /tmp/actors-fbo
+python scripts/actors-materials.py --modes worker,blocked,resume,restore --stages 1,300 --no-capture --out /tmp/actors-jobs
+python scripts/actors-entry.py --views phone,tablet,rotated,desktop --phases immediate,warm --out /tmp/actors-entry
+~~~
