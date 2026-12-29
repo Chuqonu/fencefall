@@ -9,7 +9,7 @@ import { BEAM_RADIUS, TRACKS } from '../src/data/frontier-signals.js';
 import { validateRun } from '../src/storage.js';
 import { addProjectile, applyWallDamage, damageEnemy } from '../src/systems/combat.js';
 import {
-  frontierDamage, getFrontierCue, getFrontierObjective, getFrontierReview, getTrialFeats,
+  frontierDamage, getFrontierCue, getFrontierObjective, getFrontierReview, getTrialFeats, getTrialRecord,
   tideBoost, updateFrontier, validateFrontierState,
 } from '../src/systems/frontier.js';
 import { updateWaves } from '../src/systems/waves.js';
@@ -418,4 +418,137 @@ test('Morning Star allows a visible entrance and still charges if slowed or hit 
     assert.equal(zone(s).pulse.hits, 0);
     assert.equal(zone(s).pulse.until, s.time + 4.6);
   }
+});
+
+function bareCore(legacy = false) {
+  const s = encounter(300, 20, true);
+  const f = zone(s);
+  f.modules = 0;
+  f.blockMask = 7;
+  if (legacy) delete f.coreFocused;
+  tick(s);
+  assert.equal(f.pulse.bit, 0);
+  return s;
+}
+
+test('the new trial keeps the charging core in view for three beats before a passive interrupt', () => {
+  let s = bareCore();
+  assert.equal(zone(s).coreFocused, false);
+  assert.ok(getFrontierCue(s, 'en').hint.includes('Overdrive'));
+  assert.ok(getTrialFeats(s)[2].goal.zh.includes('手瞄'));
+  for (let i = 0; i < 3; i++) {
+    hit(s, leader(s), i % 2 ? 'electric' : 'physical');
+    assert.equal(zone(s).pulse.hits, i + 1);
+    tick(s, 1.03);
+    hit(s, leader(s), i % 2 ? 'physical' : 'electric');
+    assert.equal(zone(s).pulse.hits, i + 1);
+    s = resume(s);
+    tick(s, .08);
+  }
+  hit(s, leader(s), 'electric');
+  assert.equal(zone(s).pulse, null);
+  assert.equal(zone(s).review.coreStop.count, 1);
+  assert.equal(zone(s).coreFocused, false);
+  assert.equal(getTrialFeats(s)[2].limits[0].count, 0);
+  tick(s, 1.51);
+  assert.equal(zone(s).pulse.bit, 0);
+  setManualAim(s, true, leader(s).x, leader(s).y);
+  hit(s, leader(s));
+  assert.equal(zone(s).pulse.hits, 2);
+  assert.equal(zone(s).pulse.focus, 'aim');
+  assert.equal(zone(s).coreFocused, false);
+  s = resume(s);
+  setManualAim(s, true, leader(s).x, leader(s).y);
+  tick(s, .16);
+  hit(s, leader(s));
+  assert.equal(zone(s).pulse, null);
+  assert.equal(zone(s).coreFocused, true);
+  assert.equal(getTrialFeats(s)[2].limits[0].count, 1);
+  tick(s, 1.51);
+  kill(s, leader(s));
+  assert.equal(zone(s).review.coreStop.count, 3);
+  s.phase = 'victory';
+  assert.equal(getTrialFeats(s)[2].achieved, true);
+});
+
+test('a shot under Overdrive or a deliberate activation qualifies only on a successful final interrupt', () => {
+  let s = bareCore();
+  drive(s);
+  assert.equal(zone(s).pulse.focus, 'boost');
+  assert.equal(zone(s).pulse.hits, 2);
+  s = resume(s);
+  tick(s, 4.3);
+  assert.equal(zone(s).volleys, 1);
+  assert.equal(zone(s).coreFocused, false);
+
+  s = bareCore();
+  hit(s, leader(s));
+  drive(s);
+  tick(s, .2);
+  hit(s, leader(s), 'electric');
+  assert.equal(zone(s).coreFocused, true);
+  assert.equal(zone(s).review.coreStop.count, 1);
+  s = resume(s);
+  assert.equal(zone(s).coreFocused, true);
+
+  s = encounter(300, 20, true);
+  zone(s).modules = 0;
+  zone(s).blockMask = 7;
+  leader(s).y = 16;
+  drive(s);
+  assert.equal(zone(s).pulse, null);
+  leader(s).y = 48;
+  tick(s);
+  hit(s, leader(s));
+  assert.equal(zone(s).pulse.focus, 'active');
+  kill(s, leader(s));
+  assert.equal(zone(s).coreFocused, true);
+  const relay = encounter(300, 18, true);
+  zone(relay).modules = 0;
+  zone(relay).blockMask = 7;
+  tick(relay);
+  drive(relay);
+  kill(relay, leader(relay));
+  assert.equal(zone(relay).review.coreStop.wave, 18);
+  assert.equal(zone(relay).coreFocused, false);
+});
+
+test('pre-existing trial snapshots and records retain their original Until Dawn condition', () => {
+  let s = bareCore(true);
+  assert.equal(zone(s).coreFocused, undefined);
+  assert.equal(getTrialFeats(s)[2].goal.zh.includes('手瞄'), false);
+  for (let i = 0; i < 3; i++) {
+    if (i) tick(s, 2.61);
+    s = resume(s);
+    for (const type of ['physical', 'electric', 'physical', 'electric']) {
+      hit(s, leader(s), type);
+      tick(s, .16);
+    }
+    assert.equal(zone(s).pulse, null);
+    assert.equal(zone(s).review.coreStop.count, i + 1);
+  }
+  s.phase = 'victory';
+  assert.equal(getTrialFeats(s)[2].achieved, true);
+  const profile = s.profileSnapshot;
+  profile.campaign.frontierTrials = [300];
+  profile.campaign.frontierFeats = { 300: 3 };
+  assert.deepEqual(getTrialRecord(profile, 300).map(feat => feat.earned), [true, true, true]);
+});
+
+test('the focus flag is rejected on forged pulses, old snapshots, ordinary stages and modules', () => {
+  const s = bareCore();
+  for (const value of [1, null, 'yes', true]) reject(s, f => { f.coreFocused = value; });
+  reject(s, f => { f.pulse.focus = 'other'; });
+  reject(s, f => { f.pulse.focus = 'boost'; });
+  const older = bareCore(true);
+  reject(older, f => { f.pulse.focus = 'aim'; });
+  const module = encounter(300, 20, true);
+  tick(module);
+  reject(module, f => { f.pulse.focus = 'boost'; });
+  const ordinary = encounter(300, 20);
+  tick(ordinary);
+  assert.equal(zone(ordinary).coreFocused, undefined);
+  reject(ordinary, f => { f.coreFocused = false; });
+  const other = encounter(270, 3, true);
+  reject(other, f => { f.coreFocused = false; });
 });

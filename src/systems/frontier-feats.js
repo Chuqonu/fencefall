@@ -34,16 +34,25 @@ function goals(n, f, run) {
         'Jam 4 charges with ice or electric hits. Win with at most 4 Overdrives and 1 rail salvo'),
         f.brakes, 4, [od(4), limit('volleys', '轨炮', 'Rail salvos', f.volleys, 1)]],
     ];
-    case 300: return [
-      [copy('拆解', 'Dismantle'), copy('前三段拆除全部 3 个模组并获胜', 'Strip all 3 modules in their opening sectors and win'),
-        [1, 2, 4].filter(bit => f.blockMask & bit).length, 3],
-      [copy('守至黎明', 'Until Dawn'), copy('打断主核 3 次，含末波，全场反击零发并获胜',
-        'Interrupt the core 3 times, including the last wave. Win without a counter-volley'),
-        f.review?.coreStop?.count, 3, [
-          limit('last', '末波断核', 'Final interrupt', Number(f.review?.coreStop?.wave === WAVES_PER_STAGE), 1, 'min'),
-          limit('volleys', '反击炮', 'Salvos', f.volleys, 0),
+    case 300: {
+      const legacy = run?.systems?.frontier && f.coreFocused === undefined;
+      const last = f.review?.coreStop?.wave === WAVES_PER_STAGE;
+      const goal = legacy
+        ? copy('打断主核 3 次，含末波，全场反击零发并获胜',
+          'Interrupt the core 3 times, including the last wave. Win without a counter-volley')
+        : copy('断核 3 次，末波用手瞄或超载，零反击获胜',
+          'Stop 3 charges. Aim or use Overdrive on the final core. Win without counterfire.');
+      const finished = legacy
+        ? limit('last', '末波断核', 'Final interrupt', Number(last), 1, 'min')
+        : limit('last', '末波主动', 'Final focus', Number(last && f.coreFocused), 1, 'min');
+      return [
+        [copy('拆解', 'Dismantle'), copy('前三段拆除全部 3 个模组并获胜', 'Strip all 3 modules in their opening sectors and win'),
+          [1, 2, 4].filter(bit => f.blockMask & bit).length, 3],
+        [copy('守至黎明', 'Until Dawn'), goal, f.review?.coreStop?.count, 3, [
+          finished, limit('volleys', '反击炮', 'Salvos', f.volleys, 0),
         ]],
-    ];
+      ];
+    }
     case 210: return [
       [copy('消镜', 'Discharge'), copy('解除 2 次满格反射预警并获胜', 'Defuse 2 charged reflections and win'), f.review?.discharged?.count, 2],
       [copy('无返火', 'Clear Skies'), copy('拆除 9 组护板，反击炮零发并获胜', 'Break 9 plate sets and win without a counter-volley'),

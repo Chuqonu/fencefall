@@ -537,8 +537,8 @@ const TRIALS = freezeDeep({
   300: {
     id: 'citadel', name: copy('极昼反转', 'Polar Reversal'),
     hint: copy('拆模组，交替命中破核', 'Strip modules, mix hits'),
-    counter: copy('前三段各应变 2 次拆模组。第 16、18 波中继和末波主核需交替伤害。手瞄或超载抵两击。',
-      'Counter 2 threats per sector. Mix damage on relays at waves 16 and 18 and the final core. Aim or use Overdrive for 2 hits.'),
+    counter: copy('前三段各应变 2 次拆模组。第 16、18 波中继和末波主核需交替伤害。末波每 1.1 秒一格，手瞄或开超载抵两击。',
+      'Counter 2 threats per sector. Mix hits on relays at waves 16 and 18. The core opens a bar every 1.1s. Aim or activate Overdrive for 2 hits.'),
     doctrine: 'arc', skills: ['gun', 'electro_pierce', 'dry_ice'],
   },
 });

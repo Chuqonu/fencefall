@@ -71,6 +71,9 @@ export function beginFrontierWave(state, spec, phase) {
     id: spec.frontier.id, rule: null, wave: 0, lastOverdrive: state.overdrive?.uses || 0,
     breaks: 0, surges: 0, interrupts: 0, volleys: 0, cooled: 0, meltdowns: 0,
     stopped: 0, blockMask: 0, vented: 0,
+    // Opt in only at encounter creation. Resumed trials from the
+    // earlier build keep the original timing and achievement rules.
+    ...(state.stageNumber === 300 && state.trial ? { coreFocused: false } : {}),
   };
   if (phase.frontierRule !== f.rule) enterRule(state, f, phase.frontierRule);
   f.wave = phase.wave;

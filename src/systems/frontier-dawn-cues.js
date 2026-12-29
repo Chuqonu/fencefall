@@ -36,8 +36,10 @@ export function getDawnCue(state, f, zh) {
   }
   if (f.pulse) {
     const pulse = f.pulse;
-    const hint = pulse.bit === 0 && state.trial
-      ? txt('交替伤害或手瞄', 'Mix damage or aim') : PULSE_HINT[pulse.bit][at];
+    const focus = !pulse.bit && !pulse.relay && f.coreFocused === false && !pulse.focus;
+    const hint = focus ? txt('手瞄或开超载', 'Aim or Overdrive')
+      : pulse.bit === 0 && state.trial
+        ? txt('交替伤害或手瞄', 'Mix damage or aim') : PULSE_HINT[pulse.bit][at];
     const title = !pulse.bit && pulse.relay ? txt('中继核', 'Relay') : PULSE_TITLE[pulse.bit][at];
     return warning(title + ' ×' + (4 - pulse.hits), hint, pulse.until, pulse.until - pulse.at);
   }
@@ -68,6 +70,12 @@ export function getDawnCue(state, f, zh) {
       progress / goal, progress >= goal ? 'success' : 'info');
   }
   if (state.time < f.noticeUntil && f.notice === 'cancel') {
+    if (f.rule === 'citadel' && f.coreFocused !== undefined && f.review?.coreStop) {
+      const count = Math.min(3, f.review.coreStop.count);
+      const hint = f.volleys ? txt('已遭反击，守住城墙', 'Salvo fired. Hold')
+        : f.coreFocused ? txt('末波主动断核成功', 'Final focus met') : txt('末波手瞄或超载', 'Aim on wave 20');
+      return cue(txt('已断核 ', 'Core stops ') + count + '/3', hint, count / 3, 'success');
+    }
     const done = { tether: ['已断索', 'Link cut'], beacon: ['已显形', 'Revealed'], rail: ['已拦车', 'Stopped'], citadel: ['已断炮', 'Interrupted'] };
     const objective = getFrontierObjective(state);
     const score = objective.count + '/' + objective.target;
@@ -76,6 +84,9 @@ export function getDawnCue(state, f, zh) {
     return cue(done[f.rule][at], hint, objective.count / objective.target, 'success');
   }
   if (f.rule === 'citadel') {
+    if (f.coreFocused === false && !f.modules && f.wave >= 19) {
+      return cue(txt('末波主核', 'Final core'), txt('留超载或手瞄', 'Save boost or aim'));
+    }
     const modules = Number(!!(f.modules & 1)) + Number(!!(f.modules & 2)) + Number(!!(f.modules & 4));
     return cue(txt('剩余模组 ', 'Modules left ') + modules, txt('超载可抵两击', 'Overdrive adds 2 hits'), (3 - modules) / 3);
   }

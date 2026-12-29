@@ -44,7 +44,8 @@ const round = n => Math.round(n * 10) / 10;
 // 400ms reaction time spends 1.2 seconds of a 3× warning before answering.
 // 'aim' points at a visible priority enemy and never uses Overdrive.
 // 'selective' aims too, conserving charges for each trial's mastery budget.
-// Both assume accurate pointing. They are simulations, not human tests.
+// 'reserve' keeps Overdrive from W14 for the final core charge at Dawn.
+// Aiming modes assume accurate pointing. All modes simulate player inputs.
 function actionCue(state, mode) {
   const od = state.overdrive;
   if (mode === 'off' || mode === 'aim' || od.charge < od.maxCharge || od.activeTimer > 0) return null;
@@ -55,6 +56,9 @@ function actionCue(state, mode) {
     if (state.stageNumber === 220 && f.tideAt - state.time > 2.2) return null;
     if (state.stageNumber === 240 && f.flank && f.flank.until - state.time > 2.4) return null;
     if (state.stageNumber === 260 && !f.tideAt && !f.flank) return null;
+  }
+  if (mode === 'reserve' && f?.id === 'citadel' && state.trial && state.stageNumber === 300 && f.wave >= 14) {
+    return f.wave === 20 && f.pulse?.bit === 0 && !f.pulse.relay ? 'pulse' : null;
   }
   if (mode === 'ready' || !f || state.fence.hp <= state.fence.maxHp * 0.35) return 'ready';
   if (f.pulse) return 'pulse';
@@ -245,7 +249,7 @@ export function simulateFrontier({
     counters: f && {
       breaks: f.breaks, surges: f.surges, interrupts: f.interrupts, stops: f.stopped,
       volleys: f.volleys, cooled: f.cooled, vented: round(f.vented), meltdowns: f.meltdowns,
-      modules: f.modules, fastLinks: f.fastLinks, guidedLinks: f.guidedLinks,
+      modules: f.modules, coreFocused: f.coreFocused, fastLinks: f.fastLinks, guidedLinks: f.guidedLinks,
       darkLights: f.darkLights, darkGuided: f.darkGuided, manualLights: f.manualLights, guidedLights: f.guidedLights,
       earlyCarts: f.earlyCarts, brakes: f.brakes, jammedRails: f.jammedRails,
       blocks: f.blockMask, precision: f.precisionBreaks, pairs: f.prismPairs,
@@ -284,7 +288,7 @@ function run() {
   const seeds = numbers(opts.seeds || '11,42,73', 0, 0xffffffff);
   const profiles = choices(opts.profiles || 'legacy,income', ['legacy', 'income', 'scaled']);
   const routes = choices(opts.routes || 'match', ['match', ...Object.keys(POLICIES)]);
-  const modes = choices(opts.modes || 'react', ['react', 'ready', 'off', 'aim', 'selective']);
+  const modes = choices(opts.modes || 'react', ['react', 'ready', 'off', 'aim', 'selective', 'reserve']);
   const picking = choices(opts.picks || 'route', ['route', 'hint', 'first']);
   const [fixtureSeed] = numbers(opts['fixture-seed'] || '11', 0, 0xffffffff);
   const path = resolve(opts.out || 'artifacts/frontier-sim.json');

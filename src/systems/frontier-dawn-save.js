@@ -15,7 +15,7 @@ const absent = (obj, keys) => keys.every(key => obj[key] === undefined);
 const DAWN_FIELDS = [
   'link', 'beamX', 'pulse', 'nextPulseAt', 'modules', 'quota', 'sectorScore',
   'fastLinks', 'guidedLinks', 'darkLights', 'darkGuided', 'manualLights', 'guidedLights',
-  'brakes', 'jammedRails', 'earlyCarts', 'relayWave',
+  'brakes', 'jammedRails', 'earlyCarts', 'relayWave', 'coreFocused',
 ];
 const ACTOR_FIELDS = ['frontierGate', 'frontierCarrier', 'frontierRevealed', 'frontierHiddenTwice', 'frontierLinks', 'frontierRelay'];
 
@@ -60,6 +60,10 @@ function validLink(f, now, trial) {
 }
 
 function validModules(f, stage, snapshot, cycle, now) {
+  if (f.coreFocused !== undefined) {
+    if (stage !== 300 || snapshot?.trial === false || typeof f.coreFocused !== 'boolean') return false;
+    if (f.coreFocused && (f.wave !== 20 || f.review?.coreStop?.wave !== 20)) return false;
+  }
   if (f.relayWave !== undefined && (!isCoreRelayWave(stage, f.relayWave) || f.relayWave > f.wave)) return false;
   if (f.id !== 'citadel') return f.pulse === null && absent(f, ['modules', 'quota', 'sectorScore']);
   if (!integer(f.modules, 0, 7) || f.quota !== (stage >= 298 ? 2 : 1)
@@ -84,6 +88,9 @@ function validModules(f, stage, snapshot, cycle, now) {
   const target = snapshot?.enemies?.find(e => e.id === p.id);
   if (target && p.relay !== undefined && (target.waveNum !== p.relay || target.isBoss)) return false;
   if (target?.frontierRelay && p.relay !== target.waveNum) return false;
+  if (p.focus !== undefined && (f.coreFocused === undefined || f.wave !== 20 || p.bit !== 0 || p.relay !== undefined
+      || (target && !target.isBoss) || !['aim', 'boost', 'active'].includes(p.focus)
+      || p.hits < (p.focus === 'boost' ? 2 : 1))) return false;
   if (target && (target.frontierRule !== 'citadel' || !near(target.frontierDue, p.until)
       || target.frontierStacks !== 4 - p.hits)) return false;
   return true;

@@ -11,6 +11,7 @@ import { recordResponse } from './frontier-review.js';
 
 const MODULE = { tether: 1, beacon: 2, rail: 4 };
 const PULSE_COST = 4;
+const CORE_BEAT = 1.1;
 const HIT_GAP = .14;
 const ready = e => living(e) && !e.burrowed && e.y >= 0;
 const find = (state, id) => state.enemies.find(e => e.id === id && living(e));
@@ -251,15 +252,26 @@ function cancelPulse(state, f, e, expose) {
     // A delayed relay hit may straddle a wave. It is still a relay
     // interruption, never the W20 boss hit required for Until Dawn.
     credit(state, f, 'coreStop', f.pulse.relay);
+    if (f.pulse.focus) f.coreFocused = true;
   }
   clear(state, e, expose);
-  f.nextPulseAt = state.time + 2.6;
+  const finalCore = f.coreFocused !== undefined && !f.pulse.bit && !f.pulse.relay;
+  f.nextPulseAt = state.time + (finalCore ? 1.5 : 2.6);
   f.pulse = null;
 }
 
 function pulseHit(state, f, e, type, skill, aimed, od) {
   const p = f.pulse;
-  if (!p || p.id !== e.id || (!od && state.time < e.frontierStripAt)) return;
+  if (!p || p.id !== e.id) return;
+  if (!p.bit && f.coreFocused !== undefined && e.isBoss) {
+    // The trial core exposes one segment every 1.1s. An aimed gun hit
+    // or an Overdrive activation breaks cadence. Direct hits while
+    // already boosted still qualify, but leave the telegraph visible.
+    if (aimed || od) p.focus = aimed ? 'aim' : 'boost';
+    else if (!p.focus && state.overdrive?.activeTimer > 0) p.focus = 'active';
+    if (p.focus !== 'aim' && p.focus !== 'boost' && state.time < p.at + CORE_BEAT * p.hits) return;
+  }
+  if (!od && state.time < e.frontierStripAt) return;
   const mix = !p.bit && state.trial;
   const qualifies = p.bit === 1 ? skill === 'gun'
     : p.bit === 2 ? type === 'energy' || type === 'electric'
