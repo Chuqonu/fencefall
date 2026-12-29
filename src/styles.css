@@ -8627,3 +8627,64 @@ html.is-ios-standalone .hud.battle-top {
 .xp-strip:has(>.ff-auto-notice:not([hidden]))>.xp-val-text { display:none; }
 .xp-strip>.ff-auto-notice>small { font-size:.74rem; min-width:0; }
 .shell.has-boss .xp-strip:has(>.ff-auto-notice:not([hidden])) { height:18px; }
+
+/* Optional old-city missions. The painter and pointer share world-space
+   transforms. The overlay is allocated only on an actual live signal. */
+.ff-supply-signals {
+  position:absolute; z-index:3; inset:0; display:block; width:100%; height:100%; pointer-events:none;
+}
+.shell:not(.is-battle) .ff-supply-signals,.ff-supply-signals[hidden] { display:none; }
+.ff-hud-cue[data-tone="supply"] { background:#28200df0; color:#ffe28c; }
+.btn.ff-mission-row {
+  width:100%; display:flex; justify-content:flex-start; align-items:center; text-align:left;
+  min-height:60px; gap:9px; margin:7px 0; padding:8px 10px; background:#172932;
+  border:1px solid #436071; border-left:3px solid var(--route,#7ee4c2);
+  text-transform:none; white-space:normal; font:600 .88rem/1.28 var(--font-body); letter-spacing:0;
+}
+.btn.ff-mission-row > span { display:grid; gap:4px; flex:1; min-width:0; }
+.btn.ff-mission-row strong { color:#f2fbff; font-weight:750; }
+.btn.ff-mission-row small { color:#b5d1de; font-size:.8rem; font-weight:500; }
+.btn.ff-mission-row b { color:#ffdc92; font-size:.8rem; overflow-wrap:anywhere; max-width:34%; }
+.btn.ff-mission-row.is-entry { margin:0; min-height:50px; }
+.btn.ff-mission-row:disabled { opacity:.73; border-left-color:#6e8189; }
+.ff-mission-pages {
+  display:grid; gap:4px; grid-template-columns:repeat(5,minmax(0,1fr));
+  padding:8px; border-bottom:1px solid #334d5e;
+}
+.ff-mission-pages .btn { min-width:0; padding:2px; font:700 .78rem/1.12 var(--font-mono); min-height:44px; letter-spacing:0; }
+.ff-mission-pages .btn[aria-pressed="true"] { color:#f9fcff; border-color:var(--route); background:#1f3342; box-shadow:inset 0 -3px var(--route); }
+.ff-mission-totals { color:#c8e9f8; flex:2; font-size:.84rem; line-height:1.34; }
+.ff-mission-group { margin:0; font-size:1rem; font-weight:800; color:var(--route); }
+.ff-mission-goal { display:grid; gap:3px; font-size:.9rem; line-height:1.37; }
+.ff-mission-goal b { font-size:1.01rem; color:#ffdc92; }
+.ff-mission-goal span { color:#c7d8e0; }
+.ff-mission-reward { display:flex; align-items:center; gap:10px; background:#142a2a; border-left:2px solid #6ad4a3; margin:10px 0; padding:8px 10px; }
+.ff-mission-reward span { display:grid; gap:4px; line-height:1.35; }
+.ff-mission-reward strong { font-size:.92rem; color:#acffd1; }
+.ff-mission-reward small { font-size:.77rem; color:#d3e8e3; }
+.ff-mission-waves { display:grid; grid-template-columns:repeat(4,1fr); gap:5px; margin-top:12px; }
+.ff-mission-waves span { background:#203844; padding:6px 1px; font-weight:700; text-align:center; color:var(--route); font-size:.8rem; }
+.ff-mission-rule { margin:10px 0 6px; color:#edfbff; line-height:1.46; font-size:.94rem; }
+.ff-mission-item { display:grid; align-items:center; gap:7px; grid-template-columns:28px 3.25rem 1fr; padding:8px 1px; border-bottom:1px solid #2e4551; line-height:1.4; font-size:.84rem; }
+.ff-mission-item.is-ammo b { color:#ffcf62; }
+.ff-mission-item.is-repair b { color:#79f5b1; }
+.ff-mission-item.is-tech b { color:#6fe4ff; }
+.ff-mission-result { display:grid; gap:5px; text-align:left; padding:10px; border:1px solid #36596d; background:#142631; }
+.ff-mission-result strong { font-size:.94rem; color:#98edcb; }
+.ff-mission-result p { font-size:.85rem; line-height:1.4; margin:0; color:#c8deee; }
+.ff-dialog:is([data-testid="rematch-brief"],[data-testid="rematch-list"]) .ff-dialog-foot .btn { white-space:normal; min-width:0; padding:6px; font-size:.86rem; letter-spacing:0; line-height:1.3; text-transform:none; }
+@media(max-width:380px) {
+  .ff-mission-pages { gap:3px; padding:5px; }
+  .ff-mission-pages .btn { font-size:.69rem; font-family:var(--font-body); }
+  .ff-mission-totals { font-size:.78rem; }
+}
+@media(max-height:480px) {
+  .ff-dialog:is([data-testid="rematch-brief"],[data-testid="rematch-list"]) :is(.ff-dialog-head,.ff-dialog-foot) { padding-block:4px; gap:4px; }
+  .ff-dialog:is([data-testid="rematch-brief"],[data-testid="rematch-list"]) .ff-dialog-head small { display:none; }
+  .ff-mission-pages { padding-block:3px; }
+}
+
+.ff-prize-block { display:grid; gap:3px; padding:10px; margin-bottom:10px; background:#341e22; border-left:2px solid #fa9c83; }
+.ff-prize-choice { display:flex; align-items:center; color:#ffccb1; gap:9px; min-height:48px; line-height:1.4; font-size:.88rem; cursor:pointer; }
+.ff-prize-choice input { width:22px; height:22px; flex:none; margin:0; accent-color:#fbba53; }
+.ff-prize-choice:focus-within { outline:2px solid #ffd384; outline-offset:3px; }

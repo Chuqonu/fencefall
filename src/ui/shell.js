@@ -19,6 +19,8 @@
  *   - Upper-Left Vertical 5-Slot Skill Rail + Lower-Right Overdrive Button (`.is-just-ready` flash).
  *   - 10Hz HUD text throttling & zero per-frame `enemies.filter` allocations.
  */
+import {createSupplySignals,rematchCue} from './rematch-field.js';
+import {getRematchSpec,getRematchStatus,REMATCH_ITEMS} from '../systems/rematch.js';
 import {supplyToast,supplyReport,supplyLabel} from './auto-supply.js';
 import {canAutoSupply,autoSupplyOn} from '../systems/auto-supply.js';
 import {bossPortrait} from '../render/boss-portraits.js';
@@ -565,6 +567,7 @@ export function mountShell(root, api) {
   });
   gestureGuard.addEventListener('pointerdown',event=>event.preventDefault());
   const aimMap=createAimMap(doc);
+  const supplySignals=createSupplySignals(doc,fieldFrame,canvas);
   shell.append(
     topbar,
     body,
@@ -964,7 +967,7 @@ export function mountShell(root, api) {
     const ui = readUI();
     const screen = screenName(ui, state);
 
-    if (screen==='battle' && state?.endless && !pointerState && !isOverlayBlocking(state)
+    if (screen==='battle' && (state?.endless||state?.systems?.rematch?.active) && !pointerState && !isOverlayBlocking(state)
         && laneKeys.press(event.code,state)) {
       showKeys=true;
       event.preventDefault();
@@ -1288,7 +1291,7 @@ export function mountShell(root, api) {
     const remCount = scan.aliveCount + queuedCount;
     const runLv = Math.max(1, Number(state.level) || ((Number(state.draftLevel) || 0) + 1));
     const trial = state.trial && !state.endless ? getFrontierTrial(sNum) : null;
-    const stageText = trial ? ('◆' + sNum) : text('stageShort', {n: sNum});
+    const stageText = trial ? ('◆' + sNum) : state.systems?.rematch ? ('◇'+sNum) : text('stageShort', {n: sNum});
     const waveText = state.endless
       ? text('endlessWave', {wave: Math.max(WAVES_PER_STAGE + 1, curWave)})
       : text('waveSegLabel', {cur: curWave, max: totalWaves});
@@ -1311,10 +1314,11 @@ export function mountShell(root, api) {
     const trialGoal = trial && allowTextUpdate ? trackedFeat(state) : null;
     if (allowTextUpdate) {
       const progress = getDoctrineProgress(state);
-      const cue = getFrontierCue(state, lang);
+      const mission=state.systems?.rematch?rematchCue(state,lang,showKeys):null;
+      const cue = mission || getFrontierCue(state, lang);
       const entry = !!state.systems?.waves?.approach;
       const focus = trialGoal;
-      const showMedal = !!(focus||progress) && !state.endless && !entry && !scan.activeBoss && cue?.tone !== 'danger';
+      const showMedal = !mission && !!(focus||progress) && !state.endless && !entry && !scan.activeBoss && cue?.tone !== 'danger';
       const showCue = !!cue && (!entry || cue.tone === 'danger')
         && (!scan.activeBoss || cue.tone === 'danger' || cue.tone === 'success');
       signals.hidden = held || overlayOpen || (!showCue && !showMedal);
@@ -1336,7 +1340,7 @@ export function mountShell(root, api) {
       const lane=state.endless && showCue ? readEndlessLane(state) : null;
       const announcement=lane && !held && !overlayOpen
         ?(lang==='zh'?'侧炮来袭，':'Incoming salvo. ')+signalHint({...lane,progress:0},lang,showKeys):'';
-      setText(signalAnnouncement,announcement);
+      setText(signalAnnouncement,(!held&&!overlayOpen&&mission?.announcement)||announcement);
       cueBox.hidden = !showCue;
       if (showCue) {
         cueBox.dataset.tone = cue.tone;
@@ -1416,6 +1420,21 @@ export function mountShell(root, api) {
       const objective = getFrontierObjective(state);
       const progress = getDoctrineProgress(state);
       const goals = [];
+      const mission=state.systems?.rematch?getRematchStatus(state):null;
+      if(mission) {
+        const spec=getRematchSpec(mission.stage);
+        const zh=lang==='zh';
+        const counts=Object.entries(mission.counts).map(([id,n])=>REMATCH_ITEMS[id].title[lang]+' '+n);
+        const controls=showKeys?(zh?'也可按住 ← 或 →。':' Hold ← or →. '):'';
+        goals.push(spec.title[lang]+' · '+mission.saved+'/4 · '+counts.join(' / '));
+        const claimed=!!profile?.campaign?.rematches?.[mission.stage];
+        const goal=claimed?(zh?'首奖已领，收满 4 份和全部三类可达成完美。'
+          :'First reward claimed. Take all 4 and every type for mastery.')
+          :(zh?'收满 3 份并获胜得首奖。':'Win with 3 for the first reward.');
+        goals.push(spec.rule[lang]+controls+(zh?'超载收取闪电标记的一份。'
+          :' Overdrive takes the marked drop. ')+goal);
+        if(mission.active)goals.push(mission.active.offers.map(o=>REMATCH_ITEMS[o.id].title[lang]+' · '+REMATCH_ITEMS[o.id].effect[lang]).join('\n'));
+      }
       if (state.endless && state.wave?.current>=61) {
         const keys=showKeys?(lang==='zh'?'也可按住 ← 左、↑ 中、→ 右。':' Hold ← for left, ↑ for center or → for right.'):'';
         goals.push((lang==='zh'?'侧炮预警时，在标记区域累计按住 0.8 秒。双发要依次换区，超载可全部拦截。'
@@ -1856,7 +1875,7 @@ export function mountShell(root, api) {
   }, 180);
   if (timer && typeof timer.unref === 'function') timer.unref();
 
-  return {render, destroy, canvas, hudCanvas, overlayRoot, panelRoot, menuRoot};
+  return {render, destroy, canvas, hudCanvas, overlayRoot, panelRoot, menuRoot,paintSupply:supplySignals.paint};
 
   function text(key, vars) {
     try {
@@ -2073,6 +2092,9 @@ function battleCriticalKey(state, profile, ui, boss) {
     Object.keys(state?.upgrades || {}).length,
     state?.eliteRoulette?.id || '',
     state?.systems?.supplyRecap?.boxes||0,
+    state?.systems?.rematch?.picks?.length??'',
+    state?.systems?.rematch?.active?.wave??'',
+    state?.systems?.rematch?.active?.firstIndex??'',
     odMode,
     boss ? `${boss.kind}:${bossEnraged}` : '',
   ].join('|');

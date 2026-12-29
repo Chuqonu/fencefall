@@ -3,6 +3,9 @@
  * perspective belongs to the main canvas and does not affect this surface.
  */
 import {ARENA} from '../shared.js';
+import {getFrontierMarkers} from '../data/frontier-restart-signals.js';
+import {getRematchStatus} from '../systems/rematch.js';
+import {supplyColors} from './rematch-field.js';
 import {readEndlessLane} from '../data/frontier-signals.js';
 import {h} from './controls.js';
 
@@ -47,6 +50,45 @@ function mapGrid(ctx,w,h,warning) {
   ctx.fillRect(w/2-7,h-5,14,5);
 }
 
+function missionMarkers(ctx,state,w,h) {
+  const sx=w/ARENA.width,sy=h/ARENA.fenceY;
+  if(state.systems?.rematch?.active) {
+    const active=getRematchStatus(state)?.active;
+    for(const offer of active?.offers||[]) {
+      const color=supplyColors[offer.id];
+      const width=2*offer.radius*sx,x=offer.x*sx,edge=x-width/2;
+      ctx.fillStyle=color+(offer.ready?'38':'0d');
+      ctx.fillRect(edge,0,width,h);
+      ctx.fillStyle=color+(offer.ready?'ee':'5b');
+      ctx.fillRect(edge,0,width,3);
+      ctx.fillRect(edge,h-5,width*offer.progress,5);
+      ctx.fillRect(x-3,h*.55-3,6,6);
+    }
+    return;
+  }
+  if(!state.systems?.frontier||state.endless||state.stageNumber<301)return;
+  for(const item of getFrontierMarkers(state)) {
+    if(item.x<0||item.x>ARENA.width||item.y<0||item.y>ARENA.fenceY)continue;
+    const x=item.x*sx,y=item.y*sy;
+    ctx.fillStyle='#071721';
+    ctx.fillRect(x-6,y-6,12,12);
+    if(item.kind==='ally') {
+      ctx.fillStyle='#82ffc2';
+      ctx.fillRect(x-5,y-1.5,10,3);
+      ctx.fillRect(x-1.5,y-5,3,10);
+    } else if(item.kind==='objective') {
+      ctx.strokeStyle='#72e6fc';ctx.lineWidth=2;
+      ctx.beginPath();ctx.arc(x,y,5,0,Math.PI*2);ctx.stroke();
+    } else {
+      ctx.fillStyle=marker;
+      ctx.fillRect(x-3,y-3,6,6);
+      ctx.strokeStyle=marker;ctx.lineWidth=1.5;ctx.beginPath();
+      ctx.moveTo(x,y-8);ctx.lineTo(x+8,y);ctx.lineTo(x,y+8);ctx.lineTo(x-8,y);
+      ctx.closePath();ctx.stroke();
+    }
+  }
+}
+
 function paint(ctx,state,w,h) {
   mapGrid(ctx,w,h,state.endless?readEndlessLane(state):null);
   const sx=w/ARENA.width,sy=h/ARENA.fenceY;
@@ -66,6 +108,7 @@ function paint(ctx,state,w,h) {
       ctx.lineTo(x,y-8);ctx.lineTo(x+8,y);ctx.lineTo(x,y+8);ctx.closePath();ctx.stroke();
     }
   }
+  missionMarkers(ctx,state,w,h);
   const a=state.manualAim;
   if(a?.active) {
     const x=a.x*sx,y=a.y*sy;
@@ -89,7 +132,7 @@ export function createAimMap(doc) {
     tip,h(doc,'div',{className:'ff-map-caption'},[title,bonus]),surface,
   ]);
   let ctx=null,dirty=true,lang=null,lastTime=-Infinity,lastRun=null,lastActive=false;
-  let w=0,hgt=0;
+  let w=0,hgt=0,legend='';
   function resize() {dirty=true;}
   function update(state,locale,now) {
     if(!state||state.phase!=='playing'||state.hiddenPaused||state.paused||(state.eliteRoulette&&!state.eliteRoulette.resolved))return;
@@ -109,12 +152,16 @@ export function createAimMap(doc) {
     }
     if(!ctx||!w||!hgt)return;
     const active=!!state.manualAim?.active;
-    if(lang!==locale || active!==lastActive) {
+    const kind=state.systems?.rematch?'supply':state.stageNumber>=301&&!state.endless?'front':'ordinary';
+    if(lang!==locale || active!==lastActive || legend!==kind) {
+      legend=kind;
       lang=locale;
       const zh=lang==='zh';
       title.textContent=active?(zh?'松开转自动':'Release for auto'):(zh?'按住瞄准':'Hold to aim');
       bonus.textContent=zh?'暴击 +15%':'+15% crit';
-      tip.textContent=zh?'亮点是敌人，金框标记首领和重点目标。松开恢复自动射击。':
+      tip.textContent=kind==='supply'?(zh?'按住光带收取补给，松开恢复自动射击。':'Hold a lit band to take a supply. Release for auto-aim.'):
+        kind==='front'?(zh?'金框为目标，蓝圈为设施，绿十字为友方或已选线路。':'Gold marks targets, cyan rings mark objectives, green crosses mark allies or a chosen route.'):
+        zh?'亮点是敌人，金框标记首领和重点目标。松开恢复自动射击。':
         'Dots are enemies. Gold marks bosses and priority targets. Release to resume auto-aim.';
       surface.setAttribute('aria-label',title.textContent+' · '+bonus.textContent);
     }

@@ -2757,6 +2757,7 @@ async function mount() {
         renderWithRenderer(activeRenderer, state, uiState);
         c2dFrameMs = c2dFrameMs * 0.9 + (performance.now() - frameStart) * 0.1;
       }
+      shell?.paintSupply?.(state,language,reducedMotion);
     }
   };
 

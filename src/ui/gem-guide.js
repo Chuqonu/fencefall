@@ -12,6 +12,7 @@ import {formatGemEffect,t} from '../i18n.js';
 import {btn,h,openPanel} from './controls.js';
 import {gemShapeIcon,catalogIcon,navIcon} from './icons.js';
 import {gemKeepIds} from './gem-fit.js';
+import {findMissionReward} from './rematch.js';
 import {openTargetWash} from './training.js';
 
 const grade=(lang,id)=>t(lang,'rarity.'+id+'.name');
@@ -168,6 +169,34 @@ function openGuide(ctx,trigger,actions,seed,mode) {
     }
     return card;
   }
+  function mission(row) {
+    const id=row.needsPin?current.affixId:row.reward.affixId;
+    const card=category('mission',[
+      h(doc,'div',{className:'ff-source-title'},[
+        navIcon(doc,'crate',21),
+        h(doc,'strong',{text:zh?'旧城补给行动':'City supply run'}),
+        h(doc,'b',{text:stageText(zh,row.stage)}),
+      ]),
+      h(doc,'span',{className:'ff-source-gem',text:grade(lang,row.rarity)+' · '+effect(lang,id,row.rarity)}),
+      note(doc,zh?'四次信号收取至少三份并获胜。每关首奖仅一次。'
+        :'Win with 3 of 4 pickups. This stage pays its prize once.'),
+    ]);
+    if(row.needsPin)card.append(note(doc,zh?'先在下方追踪这个词条，再来核对首奖。'
+      :'Pin this affix below, then return to check the new prize.',true));
+    else {
+      if(row.reward.tracked)card.append(note(doc,zh?'此关首奖可由追踪目标决定。请在出战前核对。'
+        :'This stage can reward a pinned affix. Review the prize before starting.'));
+      const check=btn(ctx,{testid:'source-go-mission',className:'ff-source-go',
+        label:zh?'核对补给行动':'Review supply mission','aria-haspopup':'dialog'});
+      check.addEventListener('click',()=>{
+        if(!fresh()){status.textContent=t(lang,'staleGems');return;}
+        panel.close();
+        actions.mission(row.stage,trigger);
+      });
+      card.append(check);
+    }
+    return card;
+  }
   function workshop(row) {
     const card=category('wash',[heading(row.routeId,zh?'定向洗练':'Refit')]);
     const offer=row.offer;
@@ -179,7 +208,7 @@ function openGuide(ctx,trigger,actions,seed,mode) {
       return card;
     }
     if(!offer) {
-      const shape=GEM_BUCKET_INFO[current.bucket].name[lang];
+      const shape=GEM_BUCKET_INFO[current.bucket].shortName[lang];
       card.append(note(doc,zh
         ?'需要闲置的'+grade(lang,row.minRarity)+'及以上'+shape+'宝石。锁定、镶嵌、待洗或撤销需要的宝石不会被选中。'
         :'Needs a free '+shape+' gem of grade '+grade(lang,row.minRarity)+' or higher. Locked, socketed, pending and Undo gems are protected.'));
@@ -267,7 +296,9 @@ function openGuide(ctx,trigger,actions,seed,mode) {
     if(!q.unlocked) {
       body.append(note(doc,zh?'先完成首场战斗，再选择一条战术路线。':'Finish your first battle to choose a tactic.'));
     } else {
+      const option=findMissionReward(profile,q.affixId,q.minRarity);
       if(q.immediate)body.append(medal(q.immediate,'now'));
+      if(option&&!option.tracked)body.append(mission(option));
       const [first,...others]=q.trials;
       if(first?.condition==='win')body.append(trial(first,'trial'));
       if(q.planned)body.append(medal(q.planned,'plan'));
@@ -284,10 +315,11 @@ function openGuide(ctx,trigger,actions,seed,mode) {
         });
         body.append(extra);
       }
+      if(option?.tracked)body.append(mission(option));
       if(q.wash)body.append(workshop(q.wash));
       if(q.nextUnlock)body.append(medal(q.nextUnlock,'future'));
       if(q.trialUnlock)body.append(trial(q.trialUnlock,'future-trial'));
-      if(!q.immediate && !q.planned && !q.trials.length && !q.trialUnlock && !q.nextUnlock) {
+      if(!option && !q.immediate && !q.planned && !q.trials.length && !q.trialUnlock && !q.nextUnlock) {
         body.append(note(doc,zh?'未找到可保证该词条的关卡。普通掉落和合成仍有机会获得。'
           :'No guaranteed stage reward remains for this affix. Regular drops and combining may still yield it.'));
       }
@@ -343,6 +375,13 @@ export function gemGuideButton(ctx,actions,mode='bag',seed=null) {
         return;
       }
       const next=firstSource(sources);
+      const option=findMissionReward(profile,pin.affixId,pin.minRarity);
+      if(option&&!option.needsPin && (!next || (!option.tracked&&!sources.immediate)||
+         ['wash','learn','later'].includes(next.kind))) {
+        hint.textContent=(zh?'下一步 · 补给行动 · ':'Next · Supply run · ')+stageText(zh,option.stage);
+        trigger.dataset.next=String(option.stage);
+        return;
+      }
       if (!next)return;
       const {kind,row}=next;
       const name=tactic(lang,row.routeId);

@@ -71,6 +71,9 @@ const MIN_DECISION_GAP = 3;
  * the first attack, or the last seconds of an interruptible barrage.
  * A genuine wall emergency takes priority over all spacing. */
 function protectBattleMoment(state) {
+  // Preserve a supply hold across an XP threshold. Resume the normal offer
+  // order after pickup or expiry. No discount, skipped choice, or extra roll.
+  if(state.systems?.rematch?.active && !state.endless)return true;
   // Keep a two-lane hold continuous. Rewards and XP remain banked until
   // the volley resolves. This check does not close an already open decision.
   const signal=state.endless && state.systems?.waves?.endlessSignal;

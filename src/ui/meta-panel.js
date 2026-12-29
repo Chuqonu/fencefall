@@ -16,6 +16,7 @@
  * 6. Codex & Settings (`codex`, `settings`, `howto`): 18 Zombies + 11 Bosses + 14 Skills + Settings/Sync.
  * 7. Post-Battle Settlement (`results`): 1★–3★ Victory or Fail-safe Defeat Loot & Damage Breakdown.
  */
+import {missionButton,missionReport,openMission} from './rematch.js';
 import {supplyReport} from './auto-supply.js';
 import {canAutoSupply,autoSupplyOn} from '../systems/auto-supply.js';
 import {bossPortrait} from '../render/boss-portraits.js';
@@ -445,6 +446,15 @@ function frontierActions(ctx) {
       const res = act(ctx, 'selectStage', {stage});
       if (res?.ok && ctx.screen !== 'menu') act(ctx, 'screen', {name: 'menu'});
     },
+    bag() {
+      local.lobbyModal=null;
+      sourceActions(ctx).bag();
+    },
+    deployMission(stage) {
+      local.lobbyModal=null;
+      act(ctx,'start',{stage,rematch:true});
+    },
+    inspect(item){inspectSupply(ctx,'gems',item);},
     deploy(stage,trialFocus) {
       local.lobbyModal = null;
       act(ctx, 'start', {stage, trial: true, trialFocus});
@@ -458,6 +468,7 @@ function sourceActions(ctx) {
   const notify=(...args)=>setFlash(ctx,...args);
   return {
     notify,
+    mission(n,trigger){openMission(ctx,trigger,frontierActions(ctx),n);},
     inspect(item){inspectSupply(ctx,'gems',item);},
     bag() {
       local.gemModal=null;
@@ -1952,6 +1963,8 @@ function renderMenu(ctx, root) {
     quickDock.append(qb);
   }
   stack.append(quickDock);
+  const missions=missionButton(ctx,frontierActions(ctx),'board');
+  if(missions)stack.append(missions);
   if (unlockedMax >= FRONTIER_START) stack.append(recordsButton(ctx, frontierActions(ctx)));
   if (!live && run?.settlement) {
     const report = btn(ctx, {testid: 'btn-last-report', className: 'ff-last-report',
@@ -2159,6 +2172,8 @@ function renderStagePicker(ctx, currentChap, stageNum, closeModal) {
   campCard.append(modalDeployBtn);
   const trial = trialButton(ctx, stageNum, frontierActions(ctx), 'map');
   if (trial) campCard.append(trial);
+  const mission=missionButton(ctx,frontierActions(ctx),'map',stageNum);
+  if(mission)campCard.append(mission);
   return campCard;
 }
 
@@ -4475,6 +4490,7 @@ function renderResults(ctx, root) {
   // its currency, drops and stars must never look like a second reward.
   const s = endless ? null : (run?.settlement || null);
   const trial = !endless && run?.trial ? getFrontierTrial(run.stageNumber) : null;
+  const mission=!endless&&s?.rematch;
   const outcome = s?.result || (run?.phase === 'victory' || run?.phase === 'defeat' || run?.phase === 'abandon' ? run.phase : 'defeat');
   const isWin = outcome === 'victory';
   const stageNum = s?.stageNumber || run?.stageNum || run?.stageNumber || stageNumber(run?.expedition) || 1;
@@ -4517,6 +4533,7 @@ function renderResults(ctx, root) {
       settlementCrestSvg(doc, isWin),
       h(doc, 'span', {className: 'm-result-stage-pill', text: trial
         ? (lang === 'zh' ? '试炼 · ' : 'Trial · ') + trial.name[lang]
+        : mission ? (lang==='zh'?'补给行动 · 第 '+stageNum+' 关':'Supply run · Stage '+stageNum)
         : loc(spec?.name, lang) || tr(api, lang, 'stageLabel', {n: stageNum})}),
       h(doc, 'h2', {className: 'm-result-title', 'data-testid': 'result-outcome', text: outcomeTitle}),
       isWin ? starRow(doc, earnedStars, 3, 'm-stars m-result-stars', {staggerStamp: playSettlementIntro}) : null,
@@ -4590,6 +4607,14 @@ function renderResults(ctx, root) {
     ]),
   ]);
   overview.append(summaryGrid);
+  if(mission) {
+    nextBuild.append(missionReport(ctx,frontierActions(ctx),mission));
+    const next=missionButton(ctx,frontierActions(ctx),'board');
+    if(next)nextBuild.append(next);
+  } else if(!endless&&isWin&&!trial) {
+    const unlock=missionButton(ctx,frontierActions(ctx),'result',stageNum);
+    if(unlock)nextBuild.append(unlock);
+  }
   const review = battleReview(ctx);
   if (review) nextBuild.append(review);
   const notify = (...args) => setFlash(ctx,...args);
@@ -4604,7 +4629,7 @@ function renderResults(ctx, root) {
   const undo = undoGearNotice(ctx,notify);
   if (undo && !endless) nextBuild.append(undo);
   if (!endless && run && (profile.campaign?.highestCleared || profile.doctrines?.debriefed)) {
-    nextBuild.append(planDebrief(ctx, isWin && nextNum ? nextNum : stageNum, ctx.rerender));
+    nextBuild.append(planDebrief(ctx, !mission && isWin && nextNum ? nextNum : stageNum, ctx.rerender));
   }
   if (!endless && run && (s?.masteredCards?.length || activePlan(run.profileSnapshot) ||
       (isWin && stageNum === PLAN_UNLOCK_STAGE && s?.isFirstClear))) {
@@ -4626,9 +4651,9 @@ function renderResults(ctx, root) {
   }
   const pinned=gemGuideButton(ctx,sourceActions(ctx),'result');
   if(pinned)nextBuild.append(pinned);
-  if(!endless && (pinned||trial) && isWin && highestClearedStage(profile)<TOTAL_STAGES) {
+  if(!endless && (pinned||trial||mission) && isWin && highestClearedStage(profile)<TOTAL_STAGES) {
     const front=highestUnlockedStage(profile);
-    if(stageNum + 1 < front || (trial && stageNum < front)) {
+    if(stageNum + 1 < front || ((trial||mission) && stageNum < front)) {
       const back=btn(ctx,{testid:'btn-result-front',className:'ff-source-go',
         label:lang==='zh'?'回到主线 · 第 '+front+' 关备战':'Return to campaign · Prepare stage '+front});
       back.addEventListener('click',()=>frontierActions(ctx).visit(front));
@@ -4853,7 +4878,7 @@ function renderResults(ctx, root) {
     className: `m-settle-sticky-bar${isWin ? ' is-victory' : ' is-defeat'}`,
     'data-testid': 'settlement-sticky-bar',
   });
-  if (isWin && nextId && !trial) {
+  if (isWin && nextId && !trial && !mission) {
     const nextBtn = btn(ctx, {
       testid: 'btn-next-stage',
       label: tr(api, lang, 'nextStageBtn', {n: nextNum}),
@@ -4896,17 +4921,18 @@ function renderResults(ctx, root) {
         :tr(api,lang,targetUpgradeScreen==='gems'?'tabGems':'tabArmory'),
     });
     quickUpgBtn.addEventListener('click', () => trainable
-      ? reviewRefit(ctx,quickUpgBtn,!trial && nextNum ? nextNum : stageNum)
+      ? reviewRefit(ctx,quickUpgBtn,!mission && !trial && nextNum ? nextNum : stageNum)
       : act(ctx,'screen',{name:targetUpgradeScreen}));
     subRow.append(quickUpgBtn);
   }
   const retryBtn = btn(ctx, {testid: 'btn-replay', label: trial
     ? (lang === 'zh' ? '再战试炼' : 'Retry trial')
+    : mission?(lang==='zh'?'再战行动':'Retry run')
     : tr(api, lang, 'retryStage', {n: stageNum}), primary: isWin && !nextId});
   retryBtn.addEventListener('click', () => act(ctx, 'restart'));
   const lobbyBtn = btn(ctx, {testid: 'btn-results-menu', label: tr(api, lang, 'resultsLobbyBtn')});
   lobbyBtn.addEventListener('click', () => {
-    if (isWin && nextNum > 0 && !trial) {
+    if (isWin && nextNum > 0 && !trial && !mission) {
       local.stageNum = nextNum;
       local.chapterIdx = getChapterForStage(nextNum).index;
     }

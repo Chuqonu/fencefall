@@ -11,6 +11,7 @@ import {getTrialRewardPreview} from '../systems/progression.js';
 import {getFrontierObjective} from '../systems/frontier.js';
 import {catalogIcon, navIcon} from './icons.js';
 import {h, btn, openPanel} from './controls.js';
+import {confirmFullBag} from './gem-space.js';
 import {chooseTrialGoal,earnedFeats,featCount} from './trial-goals.js';
 
 const trialCount = FRONTIER_CHAPTERS.length;
@@ -52,8 +53,8 @@ export function trialDetails(ctx, stage, trigger, actions) {
         ? (zh ? '✓ 首通奖励已领，重挑战仍有常规战利品。' : '✓ Trial reward claimed. Replays give regular loot.')
         : (zh ? '首次胜利 · 试炼徽记与一颗至高宝石' : 'First win · Trial seal and a Supreme gem')}),
   );
-  if (!earned) {
-    const preview = getTrialRewardPreview(profile, stage);
+  const preview=earned?null:getTrialRewardPreview(profile,stage);
+  if (preview) {
     const affix = GEM_AFFIXES[preview.affixId].name[lang];
     const dual = GEM_AFFIXES[preview.withMedalAffixId].name[lang];
     const normalLoot = (zh ? '预计词条 · ' : 'Expected affix · ') + affix;
@@ -71,9 +72,6 @@ export function trialDetails(ctx, stage, trigger, actions) {
       panel.body.append(h(doc,'p',{className:changing?'ff-trial-full':'ff-trial-tip',
         'data-testid':'trial-gem-pin',text:guidance}));
     }
-    if (preview.full) panel.body.append(h(doc, 'p', {className: 'ff-trial-full', role: 'alert', text: zh
-      ? '背包已满，至高宝石将折为 ' + preview.convertedCoins + ' 金币。建议先清理背包。'
-      : 'Bag full. This gem will convert to ' + preview.convertedCoins + ' coins. Make space first.'}));
   }
   const focused=chooseTrialGoal(ctx,panel,stage);
   const normal = btn(ctx, {testid: 'btn-trial-prep', label: zh ? '前往备战' : 'Prepare'});
@@ -82,7 +80,21 @@ export function trialDetails(ctx, stage, trigger, actions) {
     testid: 'btn-trial-start', primary: true, className: 'ff-confirm',
     label: zh ? '挑战试炼' : 'Start trial',
   });
-  start.addEventListener('click', () => { panel.close(); actions.deploy(stage,focused()); });
+  confirmFullBag(ctx,panel,actions,'trial',preview,start);
+  start.addEventListener('click', () => {
+    if(start.disabled)return;
+    const latest=getTrialRewardPreview(ctx.api.getProfile(),stage);
+    if(!latest?.unlocked||latest.claimed!==earned||
+      (preview&&(latest.freeSlots!==preview.freeSlots||latest.convertedCoins!==preview.convertedCoins||
+      latest.affixId!==preview.affixId||latest.withMedalAffixId!==preview.withMedalAffixId))) {
+      panel.body.prepend(h(doc,'p',{className:'ff-trial-full',role:'alert',
+        text:zh?'奖励已更新，请重新查看。':'Reward changed. Reopen to review.'}));
+      panel.body.scrollTop=0;
+      return;
+    }
+    panel.close();
+    actions.deploy(stage,focused());
+  });
   panel.foot.append(normal, start);
   panel.show();
 }
@@ -183,6 +195,7 @@ export function recordsButton(ctx, actions) {
             label: (pending ? '' : '✓ ') + (zh ? '试炼 · ' : 'Trial · ') + getFrontierTrial(end).name[lang]+'  '+honors+'/3'});
           challenge.addEventListener('click', () => {
             trialDetails(ctx, end, challenge, {
+              bag() { panel.close(); actions.bag(); },
               visit(n) { panel.close(); actions.visit(n); },
               deploy(n,focus) { panel.close(); actions.deploy(n,focus); },
             });
