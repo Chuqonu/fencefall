@@ -200,6 +200,11 @@ def play(b, args):
                     paid=funds()
                     assert all(paid[k]-before[k]==expected.get(k,0) for k in before),(before,paid,expected)
                     ledger=pending()
+                    if args.endless:
+                        # Only the two disposable game slots in this isolated profile.
+                        packet=page.evaluate("""()=>Object.fromEntries(['fencefall.v1.profile','fencefall.v1.run']
+                            .map(k=>[k,JSON.parse(localStorage.getItem(k))]))""")
+                        (out/"victory-slots.json").write_text(json.dumps(packet,ensure_ascii=False))
                     snap("90d-paid")
                     page.reload()
                     click("btn-last-report")
@@ -209,8 +214,21 @@ def play(b, args):
                     log("paid",before=before,expected=expected,paid=paid,
                         receipts={k:len(v) for k,v in ledger.items()})
                 if args.endless and summary["phase"]=="victory":
+                    page.evaluate("""() => {
+                      window.__transition=[];
+                      const from=performance.now();
+                      function watch(){
+                        const a=window.__FENCEFALL_API__,s=a.getState();
+                        const mark=[Math.round(performance.now()-from),a.getUI().screen,s.phase,s.wave.current,Number(s.time.toFixed(3))];
+                        if(window.__transition.length<300)window.__transition.push(mark);
+                        if (s.wave.current<21 && performance.now()-from<25000) requestAnimationFrame(watch);
+                      }
+                      document.querySelector('[data-testid=btn-endless]').addEventListener('click',()=>requestAnimationFrame(watch),{once:true});
+                    }""")
                     click("btn-endless")
-                    page.wait_for_function(API+".getState().wave.current>=21")
+                    log("endless-pressed")
+                    page.wait_for_function(API+".getState().wave.current>=21",timeout=25000)
+                    log("first-endless-frame",trace=page.evaluate("window.__transition"))
                     page.wait_for_timeout(650)
                     snap("91-endless")
                     log("endless",**state(page))
@@ -300,7 +318,8 @@ def play(b, args):
     except Exception as exc:
         log("failed",message=str(exc),errors=errors)
         try:
-            print(page.locator("body").inner_text(timeout=3000)[-1100:], state(page), flush=True)
+            log('diagnose',status=state(page),trace=page.evaluate("window.__transition"))
+            print(page.locator("body").inner_text(timeout=3000)[-1100:],flush=True)
             if not isinstance(exc,UiTimeout) or "screenshot" not in str(exc):
                 snap("failure")
         except Exception as diagnostic:
