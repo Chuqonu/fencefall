@@ -21,6 +21,7 @@ import { ARENA, HERO_POS, clamp, slotGeometry } from '../../shared.js';
 import { ENEMIES } from '../../data/enemies.js';
 import { footWorldY, sampleEnemy } from '../actor-motion.js';
 import { MAX_REFLECTIONS, createRoadReflections } from './road-reflections.js';
+import { bridgeLink } from '../dawn-signals.js';
 import { createRigBatch } from './rig-batch.js';
 import { CAMERA_3D, getBiomeLighting } from '../camera3d.js';
 import {
@@ -1000,6 +1001,8 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
     }
     rig?.begin(foot);
     reflections.begin(cam,opts.road);
+    const link=bridgeLink(state);
+    let linkFrom=null,linkTo=null;
     const crowded = enemies.length > 36;
     const pixelDensity = gl.drawingBufferHeight / p.height * cam.proj[5] / p.fy;
     const slopeAt = p.dFar*p.roadRatioM1*p.perspRatio/(p.worldFenceY*p.cosP);
@@ -1021,6 +1024,11 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
       const m = computePerspectiveMetrics(SCRATCH_POS,footWy,cam,p);
       const size = isBoss ? 1.16 : isElite ? 1.30 : 1.16;
       const visualScale = size * m.actorScale * m.pxToWorld;
+      if (link && e.hp>0 && !e.burrowed && (link.aId===e.id || link.bId===e.id)) {
+        const point=[SCRATCH_POS[0],SCRATCH_POS[1]+sz.height*.49*visualScale,SCRATCH_POS[2]];
+        if (link.aId===e.id) linkFrom=point;
+        else linkTo=point;
+      }
       const cueRecoil = typeof hitRecoilFn === 'function' ? hitRecoilFn(e) : 0;
       const recoil = reduced ? 0 : clamp(Math.max(e.hitRecoil || 0, cueRecoil),0,1);
       const cueFlash = typeof hitFlashFn === 'function' ? hitFlashFn(e) : (e.flashTimer || 0)*6;
@@ -1060,6 +1068,7 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
       totalLiving++;
     }
 
+    if (linkFrom && linkTo) rig.tether(linkFrom,linkTo,link.until-state.time<1.35);
     lastActorCount = totalLiving;
     let draws = 0;
     draws += flushShadowBatch(cam, time, shadowCount, opts.road);

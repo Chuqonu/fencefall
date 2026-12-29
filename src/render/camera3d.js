@@ -594,6 +594,34 @@ export const BIOME_LIGHTING = Object.freeze({
     searchlight: '#e2ccff', weather: 'spores', vignetteColor: '#050512', exposure: 1.04,
     bloomTint: '#bcbbff', fogDensity: 1.07,
   }),
+  tether: makeRig(27, 'tether', {
+    skyTop: '#071424', skyMid: '#193051', skyHorizon: '#716a7f',
+    fogColor: '#293e56', keyLight: '#ffb876', neonPrimary: '#ff9954', neonSecondary: '#78b6f3',
+    rimColor: '#deebff', ambientDark: '#0c1120', roadTint: '#27232e', puddleSky: '#ffac65',
+    searchlight: '#ffc18a', weather: 'rain', vignetteColor: '#080a18', exposure: 1.05,
+    bloomTint: '#ffa761', fogDensity: .93,
+  }),
+  beacon: makeRig(28, 'beacon', {
+    skyTop: '#051c24', skyMid: '#0f3c48', skyHorizon: '#66b9b9',
+    fogColor: '#195865', keyLight: '#ffdc95', neonPrimary: '#7df0dc', neonSecondary: '#fac66d',
+    rimColor: '#bbf5ff', ambientDark: '#031414', roadTint: '#152730', puddleSky: '#6be3ec',
+    searchlight: '#fff1bc', weather: 'neon_mist', vignetteColor: '#02141c', exposure: 1.03,
+    bloomTint: '#83e9db', fogDensity: 1.13,
+  }),
+  rail: makeRig(29, 'rail', {
+    skyTop: '#291c2a', skyMid: '#45252b', skyHorizon: '#bd6f49',
+    fogColor: '#703934', keyLight: '#ffe3a5', neonPrimary: '#ff8e43', neonSecondary: '#84d7e6',
+    rimColor: '#ffbf88', ambientDark: '#170d13', roadTint: '#301f23', puddleSky: '#e27844',
+    searchlight: '#ffd36f', weather: 'embers', vignetteColor: '#160d10', exposure: 1.01,
+    bloomTint: '#ff985a', fogDensity: 1.01,
+  }),
+  citadel: makeRig(30, 'citadel', {
+    skyTop: '#153754', skyMid: '#4882a6', skyHorizon: '#f9d993',
+    fogColor: '#588198', keyLight: '#ffe3a7', neonPrimary: '#ffe397', neonSecondary: '#70eef2',
+    rimColor: '#e8fcff', ambientDark: '#111d31', roadTint: '#132b39', puddleSky: '#ffe0a3',
+    searchlight: '#fff4db', weather: 'aurora', vignetteColor: '#091528', exposure: 1.01,
+    bloomTint: '#fff1b7', fogDensity: .77,
+  }),
 });
 
 export const CHAPTER_BIOMES = Object.freeze(CHAPTERS.map((ch) => ch.biome));
@@ -603,17 +631,20 @@ const BOSS_CACHE = new Map();
 function applyBossShift(rig) {
   let shifted = BOSS_CACHE.get(rig.biome);
   if (shifted) return shifted;
+  // Retain enough of the dawn and fog palettes to read each arena while
+  // the boss takes the field. The foreground warning still uses red.
+  const weight = rig.chapter >= 27 ? .46 : 1;
   shifted = makeRig(rig.chapter, rig.biome, {
     ...rig,
-    skyTop: lerpColor(rig.skyTop, '#180209', 0.64),
-    skyMid: lerpColor(rig.skyMid, '#4a091a', 0.60),
-    skyHorizon: lerpColor(rig.skyHorizon, '#9e1828', 0.58),
-    fogColor: lerpColor(rig.fogColor, '#6c1424', 0.54),
-    keyLight: lerpColor(rig.keyLight, '#ff5848', 0.48),
-    rimColor: lerpColor(rig.rimColor, '#ff4268', 0.50),
-    puddleSky: lerpColor(rig.puddleSky, '#ff3858', 0.54),
-    searchlight: lerpColor(rig.searchlight, '#ff8e78', 0.46),
-    bloomTint: lerpColor(rig.bloomTint, '#ff3a5e', 0.56),
+    skyTop: lerpColor(rig.skyTop, '#180209', 0.64 * weight),
+    skyMid: lerpColor(rig.skyMid, '#4a091a', 0.60 * weight),
+    skyHorizon: lerpColor(rig.skyHorizon, '#9e1828', 0.58 * weight),
+    fogColor: lerpColor(rig.fogColor, '#6c1424', 0.54 * weight),
+    keyLight: lerpColor(rig.keyLight, '#ff5848', 0.48 * weight),
+    rimColor: lerpColor(rig.rimColor, '#ff4268', 0.50 * weight),
+    puddleSky: lerpColor(rig.puddleSky, '#ff3858', 0.54 * weight),
+    searchlight: lerpColor(rig.searchlight, '#ff8e78', 0.46 * weight),
+    bloomTint: lerpColor(rig.bloomTint, '#ff3a5e', 0.56 * weight),
     fogDensity: Math.min(1.25, (rig.fogDensity || 1) + 0.08),
     exposure: Math.min(1.20, rig.exposure + 0.06),
   });

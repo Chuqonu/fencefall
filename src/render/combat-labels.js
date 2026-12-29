@@ -82,6 +82,7 @@ export function placeNumber(placed, x, y, width, height, combo = false) {
 const THREATS = Object.freeze({
   convoy: ['#ffd169', 12], tide: ['#63ffe0', 1], relay: ['#ef9aff', 4],
   siege: ['#ff955c', 12], molten: ['#ffbe4b', 12],
+  tether:['#ffa865',1], beacon:['#6afdea',6], rail:['#ff9354',3], citadel:['#ffe77e',4],
 });
 
 export function drawLeaderGauge(ctx, enemy, x, y, width, time, reduced) {
@@ -92,8 +93,9 @@ export function drawLeaderGauge(ctx, enemy, x, y, width, time, reduced) {
   if (!style && !enemy.frontierPriority) return;
   const urgent = Number.isFinite(enemy.frontierDue) && enemy.frontierDue > time
     && enemy.frontierDue - time < 1.35;
-  const color = urgent ? '#ff6659' : style?.[0] || '#ffb967';
-  const max = drill ? 3 : id === 'convoy' && !enemy.isBoss ? 8 : style?.[1] || 1;
+  const dawn=enemy.pose?.dawn;
+  const color = urgent ? '#ff6659' : dawn?.pursuing ? '#fff4ad' : style?.[0] || '#ffb967';
+  const max = drill ? 3 : dawn ? dawn.cost : id === 'convoy' && !enemy.isBoss ? 8 : style?.[1] || 1;
   const count = clamp(drill ? 3-(enemy.counterHits || 0) : Math.ceil(enemy.frontierStacks || 0),0,max);
   const w = Math.max(32,Math.round(width));
   const left = Math.round(x - w/2);
@@ -108,6 +110,13 @@ export function drawLeaderGauge(ctx, enemy, x, y, width, time, reduced) {
       ctx.fillStyle = i<count ? color : '#41495e';
       ctx.fillRect(left+x0,top,Math.max(1,x1-x0-1),3);
     }
+  }
+  if (dawn?.active) {
+    const pixels=Math.max(1,Math.round(w*(1-dawn.charge)));
+    ctx.fillStyle='#161a20';
+    ctx.fillRect(left-1,top+3,w+2,2);
+    ctx.fillStyle=urgent?'#ff9a7e':'#fff8e8';
+    ctx.fillRect(left,top+4,pixels,1);
   }
   if (enemy.frontierPriority && typeof ctx.beginPath === 'function' && typeof ctx.moveTo === 'function') {
     const offset = reduced ? 0 : Math.sin(time * (urgent ? 11 : 6)) * 1.15;

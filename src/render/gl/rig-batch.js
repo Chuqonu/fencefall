@@ -3,6 +3,7 @@
 // driver workload to one draw per detail level even in mixed hordes.
 import { createShaderProgram } from './context.js';
 import { buildRig } from '../rigs.js';
+import { buildCable } from './dawn-cable.js';
 import { createRigSurfaces } from './rig-surfaces.js';
 import { clamp } from '../../shared.js';
 
@@ -172,9 +173,17 @@ void main() {
   // different parts of the silhouette, so both can be read on the same actor.
   lit = mix(lit,fog,pigment.a*.38);
   lit += pigment.rgb*emissive*1.62;
+  float opacity = abs(combat.w);
+  // Fog retains a silhouette, a glint and the live hit flash. Concealment
+  // reduces damage but never stops a player aiming at the actual body.
+  if (combat.w<0.) {
+    float mist = .64+.36*cos(pos.y*.84);
+    lit = lit*.44 + vec3(.067,.66,.61)*(.12+mist*.066+fresnel*.74);
+    opacity *= .79;
+  }
   // The unlit occluder eclipsing the inner sun remains dark on hit.
   if (finish.x<0.) {
-    outputColor = vec4(pigment.rgb + rim*(fresnel*.015),combat.w);
+    outputColor = vec4(pigment.rgb + rim*(fresnel*.015),opacity);
     return;
   }
   if (combat.y>0.) lit = mix(lit,lit*vec3(.42,.78,.98)+vec3(.12,.61,1.)*(.21+fresnel*.85),combat.y);
@@ -182,7 +191,7 @@ void main() {
   if (combat.z<0.) lit += vec3(.30,1.,.06)*(-combat.z)*(.08+fresnel);
   float hit = combat.x*(.58+.42*fresnel);
   lit += (vec3(.50,.41,.31)*(.32+edge) + lit*.36 + vec3(.26,.49,.72)*fresnel)*hit;
-  outputColor = vec4(lit,combat.w);
+  outputColor = vec4(lit,opacity);
 }`;
 
 export function makeProfile(sides, rings) {
@@ -356,9 +365,19 @@ export function createRigBatch(gl) {
     flash=hit;ice=cryo;heat=burn || -poison;
     haze=fog;alpha=e.pose.visible;
     if (alpha < .01) return;
+    if (e.pose.dawn?.concealed) alpha=-alpha;
     reflect=reflector;
     buildRig(e, sink, detail, recoil);
     actors++;
+  }
+  function tether(a,b,urgent) {
+    // World-space accessories have no owner. Do not inherit the last unit's
+    // yaw, hit flash, concealment, wet lamp budget or shadow contacts.
+    current=batches[1];
+    ox=oy=oz=sin=flash=ice=heat=haze=0;
+    size=cos=alpha=1;
+    reflect=null;
+    buildCable(sink,a,b,urgent);
   }
   function flush(cam, lighting, lights) {
     if (actors === 0) return 0;
@@ -400,7 +419,7 @@ export function createRigBatch(gl) {
     for(const item of batches) item.dispose();
   }
   return {
-    begin, add, flush, dispose,
+    begin, add, tether, flush, dispose,
     stats: () => ({
       actors, dropped, parts:batches.map(item=>item.count),
       streamBytes:batches.reduce((n,item)=>n+item.data.byteLength,0),

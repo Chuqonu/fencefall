@@ -3,6 +3,7 @@
 // state, reads a wall clock or consumes combat randomness.
 import { ARENA, STEP, clamp } from '../shared.js';
 import { ENEMIES } from '../data/enemies.js';
+import { dawnPose } from './dawn-signals.js';
 
 export const TURN = Math.PI * 2;
 
@@ -94,6 +95,7 @@ function attackWeight(enemy, behind) {
 const CHIEFS = Object.freeze({
   convoy: 'boss_warden', tide: 'boss_abyssal', relay: 'boss_elem_breaker',
   siege: 'boss_harvester', molten: 'boss_flame_overlord', eclipse: 'boss_chaos_maker',
+  tether:'boss_storm_vanguard', beacon:'boss_wasp_queen', rail:'boss_corpse_ball', citadel:'boss_chaos_maker',
 });
 
 const PRISM_COLORS = Object.freeze({
@@ -104,6 +106,7 @@ const PRISM_COLORS = Object.freeze({
 const CLEARANCE = Object.freeze({
   convoy:[75,86], tide:[68,78], relay:[68,74],
   siege:[71,79], molten:[80,86], eclipse:[88,98],
+  tether:[80,88], beacon:[60,68], rail:[66,78], citadel:[88,100],
 });
 
 // Tall crests and fully deployed gun carriages must remain below the
@@ -115,7 +118,7 @@ export function labelHeight(actor, height, gl=false) {
   return height;
 }
 
-function finaleAppearance(state, enemy, interpolation, approaching) {
+function finaleAppearance(state, enemy, interpolation, approaching, dawn) {
   if (!state || state.endless || !enemy.isBoss || !enemy.frontier
     || state.stageNumber <= 200 || state.stageNumber % 10 !== 0
     || CHIEFS[enemy.frontier] !== enemy.kind) return null;
@@ -125,7 +128,7 @@ function finaleAppearance(state, enemy, interpolation, approaching) {
   const last = enemy.frontierFinal === true;
   const rule = enemy.frontierRule || (id==='eclipse' ? (last ? 'siege' : 'relay') : id);
   const stacks = clamp(finite(enemy.frontierStacks, approaching && rule==='convoy' ? 12 : 0),0,12);
-  let charge = 0, warning = 0;
+  let charge = dawn?.charge || 0, warning = 0;
   const due = finite(enemy.frontierDue, 0);
   if (due > now && enemy.frontierPriority) {
     warning = clamp(1 - (due-now)/Math.max(.01,finite(enemy.frontierWindow, 4)),0,1);
@@ -186,6 +189,7 @@ export function sampleEnemy(enemy, alpha, reduced = false, approaching = false, 
   const previousX = clamp(finite(enemy.prevFacingX,currentX), -1, 1);
   const travelX = currentX + (previousX - currentX) * behind;
   const travelY = Math.sqrt(Math.max(0, 1 - travelX * travelX));
+  const dawn=enemy.frontier ? dawnPose(state,enemy,finite(state?.time,0)-behind*STEP,approaching) : null;
   const progress = approaching ? smooth(stride / Math.max(1, enemy.speed * 1.35)) : 1;
   return {
     ...enemy, approaching,
@@ -195,7 +199,8 @@ export function sampleEnemy(enemy, alpha, reduced = false, approaching = false, 
       visible: progress, gait, motion: gait * (reduced ? .20 : 1),
       travelX, travelY,
       reduced,
-      finale: finaleAppearance(state,enemy,behind,approaching),
+      dawn,
+      finale: finaleAppearance(state,enemy,behind,approaching,dawn),
     },
   };
 }

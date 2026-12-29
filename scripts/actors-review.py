@@ -29,9 +29,9 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
   window.newState = () => createRun({stage, seed, runId:'actors-'+seed});
   const units = ['walker','hyena','heavy','twohead','crow','wasp','basketball','tennis','antenna','shield','armored','bandage','flame','lizard','frostbeast','berserker','splitter','burrower','mini_rusher'];
   const bosses = ['boss_corpse_ball','boss_glutton','boss_abyssal','boss_troll','boss_harvester','boss_elem_breaker','boss_flame_overlord','boss_storm_vanguard','boss_warden','boss_chaos_maker','boss_wasp_queen'];
-  const frontier = ['convoy','tide','relay','siege','molten','eclipse'];
-  const chapterBoss = [8,2,5,4,6,9].map(i => bosses[i]);
-  const sector = stage>=210 && stage<=260 ? Math.floor((stage-201)/10) : 5;
+  const frontier = ['convoy','tide','relay','siege','molten','eclipse','tether','beacon','rail','citadel'];
+  const chapterBoss = [8,2,5,4,6,9,7,10,0,9].map(i => bosses[i]);
+  const sector = stage>=201 && stage<=300 ? Math.floor((stage-201)/10) : 5;
   window.setScene = (name='close') => {
     const s = window.s = newState();
     s.runId+='-'+name; s.time = 12; s.tick = 720; s.wave.current=17;
@@ -52,10 +52,47 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
        for(let i=0;i<size;i++) add(units[(i*7)%units.length], 28+(i%10)*33, 474-Math.floor(i/10)*gap+5*Math.sin(i*3),i,{isElite:i%19===0});
        add(bosses[9],190,405,111);
     } else if(name==='bosses'||name==='frontier') {
-       const kinds=name==='frontier'?chapterBoss:bosses;
+       const kinds=name==='frontier'?chapterBoss.slice(0,stage>260?10:6):bosses;
        for(let i=0;i<kinds.length;i++){
          const base = name==='frontier'?3:4;
          add(kinds[i], (360/base)*(.5+i%base),464-Math.floor(i/base)*97,i, name==='frontier'?{frontier:frontier[i],frontierRule:frontier[i],frontierStacks:5}:{});
+       }
+    } else if(name==='cable'||name==='pursuit') {
+       const pursuing=name==='pursuit';
+       const id=stage>=291?'citadel':'tether';
+       const common={frontier:id,frontierRule:'tether',frontierPriority:true,
+         frontierWindow:pursuing?3.2:6.2,frontierDue:s.time+(pursuing?.89:3.1),
+         frontierStacks:pursuing?2:1};
+       const a=add('armored',76,320,0,{...common,isElite:true});
+       const b=pursuing?null:add('crow',275,394,1,{...common,frontierAuxiliary:true});
+       s.trial=pursuing;
+       s.systems.frontier={id,rule:'tether',link:{aId:a.id,bId:b?.id||'down',
+         at:s.time-3.1,until:a.frontierDue,remainingId:pursuing?a.id:null}};
+       for(let i=0;i<10;i++) add(units[i],54+63*(i%5),453-240*Math.floor(i/5),i+2);
+    } else if(['beacon','beacon-edge','blackout'].includes(name)) {
+       const id=stage>=291?'citadel':'beacon';
+       s.trial=name==='blackout';
+       s.systems.frontier={id,rule:'beacon',beamX:s.trial?null:name==='beacon-edge'?20:158};
+       for(let i=0;i<12;i++){
+         const x=63+i%4*83;
+         const hidden=s.trial||Math.abs(x-s.systems.frontier.beamX)>46;
+         const marked=i===1||i===6||i===8;
+         add(['armored','crow','walker','heavy'][i%4],x,437-Math.floor(i/4)*119,i,
+           marked?{frontier:id,frontierRule:'beacon',frontierRevealed:!hidden,isElite:true,
+             frontierPriority:hidden,frontierWindow:3.8,frontierDue:hidden?s.time+2.6:0,
+             frontierStacks:hidden?6:0}:{});
+       }
+    } else if(name==='rail') {
+       const id=stage>=291?'citadel':'rail';
+       s.systems.frontier={id,rule:'rail'};
+       for(let i=0;i<12;i++){
+         const x=63+i%4*83;
+         const active=i===1||i===6;
+         const marked=active||i===8;
+         add(['heavy','armored','shield','walker'][i%4],x,405-Math.floor(i/4)*143,i,
+           marked?{frontier:id,frontierRule:'rail',frontierCarrier:true,isElite:true,
+             frontierPriority:active,frontierWindow:3.8,frontierDue:active?s.time+(i===1?.8:2.1):0,
+             frontierStacks:active?(i===1?1:3):0}:{});
        }
     } else if(name.startsWith('finale')) {
        const id=frontier[sector];
@@ -76,6 +113,26 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
        s.systems.frontier={id,rule,heat:ramp*100,
           tideAt:rule==='tide' ? s.time+(1-ramp)*2.6 : 0,
           salvo:rule==='siege' ? {id:e.id,at:s.time-ramp*3.6,until:s.time+(1-ramp)*3.6} : null};
+       if(sector>=6) {
+         const f=s.systems.frontier;
+         e.frontierWindow=4.6;
+         e.frontierDue=last?s.time+(1-ramp)*4.6:0;
+         e.frontierStacks=last?[1,6,3,4][sector-6]:0;
+         e.frontierPriority=last;
+         e.frontierCarrier=id==='rail';
+         e.frontierRevealed=!(last&&id==='beacon');
+         if(id==='beacon') f.beamX=92;
+         if(id==='citadel') {
+           const bit=name.includes('core')?0:name.includes('rail')?4:name.includes('light')?2:1;
+           f.modules=bit?[0,7,6,0,4][bit]:0;
+           if(last) f.pulse={id:e.id,bit,at:e.frontierDue-4.6,until:e.frontierDue,hits:0};
+         }
+         if(id==='tether'&&last&&!portrait) {
+           const aux=add('shield',312,z-76,1,{frontier:id,frontierRule:id,frontierAuxiliary:true,
+             frontierPriority:true,frontierDue:e.frontierDue,frontierWindow:e.frontierWindow,frontierStacks:1});
+           f.link={aId:e.id,bId:aux.id,at:e.frontierDue-e.frontierWindow,until:e.frontierDue,hits:0};
+         }
+       }
     } else if(name==='reactions'){
        const pile=[];
        for (let i=0;i<9;i++) {
@@ -149,6 +206,7 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
        const kind=chapterBoss[sector], def=ENEMIES[kind], radius=def.radius, speed=def.speed*1.65;
        s.systems.waves={approach:{kind,radius,frontier:stage>200?frontier[sector]:null,x:158,y:-16-speed*2,prevY:-16-speed*2,layer:def.layer, distance:0,prevDistance:0,phase:.13,speed,at:12,spawnAt:14}};
        s.wave.current=19;
+       if (stage>=291) s.systems.frontier={id:'citadel',rule:'citadel',modules:7};
        renderer.render?.(s);
        renderer.ingestEvents?.([{type:'boss_warning',kind,bossId:kind,x:158,y:-16-speed*2}]);
     } else if(name.startsWith('boss_')){

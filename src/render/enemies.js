@@ -29,6 +29,7 @@ import {
   paintGateCore, paintGateHalf, paintPilotFins, paintCompass, paintInverter,
   paintBattery, paintFurnace, paintSunCorona, paintSunCore, paintSunMask, paintSunWrist,
 } from './frontier-paint.js';
+import { paintMist, paintDawnBadge } from './dawn-field.js';
 import { drawGlowSprite, drawWetStreak } from './textures.js';
 
 export const AIR_ALTITUDE = 24;
@@ -5916,6 +5917,10 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
       ctx.rotate(bank);
       ctx.translate(0, sz.height * .5);
     }
+    if (pose?.dawn?.concealed) {
+      ctx.save();
+      ctx.globalAlpha*=.66;
+    }
     if (cachedEntry) {
       ctx.drawImage(
         cachedEntry.canvas,
@@ -5927,6 +5932,11 @@ export function drawEnemy(ctx, enemy, x, y, options = {}) {
     } else {
       PAINTERS[kind](ctx, t, attacking, enemy, L);
     }
+    if (pose?.dawn?.concealed) {
+      ctx.restore();
+      paintMist(ctx,sz);
+    }
+    if (pose?.dawn && !pose.finale && !enemy.burrowed) paintDawnBadge(ctx,sz,enemy);
     if (bank) ctx.restore();
 
     if (!enemy.burrowed && enemy.hitShield > 0) {

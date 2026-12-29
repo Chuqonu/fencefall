@@ -31,6 +31,7 @@ import {
   drawLeaderGauge, firstDragStage, placeNumber, reserveThreat,
 } from './combat-labels.js';
 import * as worldRender from './world.js';
+import { paintDawnGround, paintDawnCable } from './dawn-field.js';
 import {
   drawDefender,
   defenderSize,
@@ -4157,6 +4158,7 @@ export function createRenderer(canvas) {
 
       // 1. World Sky, Painterly fBm Clouds, Mega-City Horizon & Textured Wet Boulevard
       isolate(ctx, () => worldRender.drawWorld(ctx, state, worldOpts));
+      if (rich && state.systems?.frontier) paintDawnGround(ctx,state);
 
       // 2. Ground Hazards, Projected Legacy Clouds, Armored Vehicles & Street Decals (BENEATH zombies!)
       const clouds = Array.isArray(state.clouds) ? state.clouds : [];
@@ -4186,6 +4188,8 @@ export function createRenderer(canvas) {
 
       // 4. Perspective Ground Range Wash (clipped cleanly to boulevard road polygon!)
       if (showRange) drawRange(ctx, state, selected, false, warned, rangeCache);
+
+      if (rich && state.systems?.frontier?.link) paintDawnCable(ctx,state,groundEntries,airEntries);
 
       // 5. Ground Enemies Layer (back-to-front, with nonlinear scale, aerial fog, hit recoil & 1-frame white flash)
       for (let i = 0; i < groundEntries.length; i++) {

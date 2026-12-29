@@ -269,6 +269,30 @@ const BIOME_PROFILES = Object.freeze({
     billboards: ['LUNA', 'CORE 26'], moon: 'aurora',
     curbColor: '#524676', curbHi: '#cbcaef', stripeColor: '#a992ff', accent: '#dce5ff',
   },
+  tether: {
+    skyline: 'mesa_comms', flank: 'skybridge', roadStyle: 'highway',
+    puddleDensity: .73, palms: false, avTraffic: true, streetLamps: true,
+    billboards: ['SPAN', 'LINE 27', 'WINCH'], moon: 'crescent',
+    curbColor: '#564854', curbHi: '#e8be9e', stripeColor: '#ffb85d', accent: '#ff9954',
+  },
+  beacon: {
+    skyline: 'harbor_cranes', flank: 'harbor_dock', roadStyle: 'dockyard',
+    puddleDensity: 1.52, palms: false, avTraffic: false, streetLamps: true,
+    billboards: ['LIGHT', 'PIER 28'], moon: 'haze',
+    curbColor: '#3c565e', curbHi: '#a7eddd', stripeColor: '#95ffed', accent: '#7defda',
+  },
+  rail: {
+    skyline: 'refinery', flank: 'harbor_dock', roadStyle: 'highway',
+    puddleDensity: .42, palms: false, avTraffic: false, streetLamps: true,
+    billboards: ['YARD', 'GATE 29', 'TRACK'], moon: 'blood',
+    curbColor: '#665354', curbHi: '#efb495', stripeColor: '#ff9655', accent: '#ff825d',
+  },
+  citadel: {
+    skyline: 'cloud_towers', flank: 'temple_pillars', roadStyle: 'conduit',
+    puddleDensity: .88, palms: false, avTraffic: true, streetLamps: false,
+    billboards: ['DAWN', 'CORE 30'], moon: 'aurora',
+    curbColor: '#315367', curbHi: '#d5f6ff', stripeColor: '#ffe397', accent: '#ffe599',
+  },
 });
 
 // Irregular wet-asphalt rainwater pooling zones aligned under streetlamps, neon signs & horizon glow

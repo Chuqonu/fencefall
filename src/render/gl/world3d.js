@@ -74,11 +74,11 @@ export function computeWetAsphaltParams(lighting = null, opts = {}) {
   let fogDensityScale = 1.0;
 
   // Stage-theme micro-tuning (coastal harbors / storm towers slicker; scorched magma drier)
-  if (biome === 'tide' || biome.includes('harbor') || biome.includes('storm') || biome.includes('polar')) {
+  if (biome === 'tide' || biome === 'beacon' || biome.includes('harbor') || biome.includes('storm') || biome.includes('polar')) {
     roughnessScale -= 0.05;
     sheen += 0.10;
     bastionAtmoMix += 0.10;
-  } else if (biome === 'molten' || biome.includes('magma') || biome.includes('scorched') || biome.includes('canyon')) {
+  } else if (biome === 'molten' || biome === 'rail' || biome.includes('magma') || biome.includes('scorched') || biome.includes('canyon')) {
     roughnessScale += 0.06;
     sheen -= 0.06;
     bastionAtmoMix -= 0.08;

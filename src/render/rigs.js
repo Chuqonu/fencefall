@@ -3,7 +3,7 @@
 // (weapon tips, horns, blades and lamps) follow the same skeleton as the body.
 import { TURN } from './actor-motion.js';
 
-import { DARK, STEEL, BONE, AMBER, CYAN, CORAL, SIDES, oval, shell, spike, step } from './rig-shapes.js';
+import { DARK, STEEL, BONE, AMBER, CYAN, CORAL, SIDES, oval, shell, spike, step, arc } from './rig-shapes.js';
 import { buildBeast } from './beast-rigs.js';
 import { buildFlier } from './wing-rigs.js';
 import { cliffGunner, furnaceRig, gateCore, gateHalf, inverter, pilotRig, sunEater } from './frontier-rigs.js';
@@ -26,6 +26,7 @@ const CAST = Object.freeze({
 export const FRONTIER_TINT = Object.freeze({
   convoy:0xffca52, tide:0x47f2d5, relay:0xea83ff,
   siege:0xff9149, molten:0xffb636, eclipse:0xd8e2ff,
+  tether:0xffad62, beacon:0x6bfce2, rail:0xff884f, citadel:0xffdf78,
 });
 
 // Two-link inverse kinematics in the sagittal plane. Heel travel is linear
@@ -592,6 +593,43 @@ function spectre(e,b,recoil) {
   shell(b,0,h+4,z+13.45,2.32,2.43,.65,DARK);
 }
 
+// Silhouette codes read at range and in monochrome: paired hooks, a pair
+// of optical fins, striped ammunition drums, or an orbiting triad.
+function dawnInsignia(e,b) {
+  const d=e.pose.dawn;
+  const low=['hyena','lizard','wasp','crow','burrower','splitter','mini_rusher'].includes(e.kind);
+  const heavy=e.kind==='heavy'||e.kind==='frostbeast';
+  const y=e.isBoss?39:low?10:heavy?22:18;
+  const w=e.isBoss?22:low?6:heavy?13:8.5;
+  const r=e.isBoss?1.65:low?.84:1;
+  const a=e.pose.cycle*TURN;
+  const tint=d.exposed ? 0xfff0b7 : FRONTIER_TINT[d.rule];
+  const flare=d.active?.84+.92*d.charge:.23;
+  if (d.rule==='tether' && !d.active && e.frontierAuxiliary) return;
+  for(const side of SIDES) {
+    const x=side*w;
+    const z=w*.54;
+    if(d.rule==='tether') {
+      const lift=(d.pursuing?5:0)+Math.sin(a)*side*r*.68;
+      b.segment(x*.62,y,z-2,1.26*r,x*1.24,y+lift,z,1.38*r,0x9d623a,.86,.48,.77);
+      const color=d.pursuing ? 0xff6541 : tint;
+      arc(b,x*1.23,y+lift,z,3.14*r,side<0?.63:2.51,4.64,1.2*r,color,flare);
+    } else if(d.rule==='beacon') {
+      const ty=y+r*(d.concealed?8:3);
+      b.segment(x*.62,y-1,z-2,2.1*r,x*1.25,ty,z-3,1.55*r,0x1a756f,.82,1,.72);
+      oval(b,x*1.25,ty,z-2,1.87*r,2.63*r,1.7*r,tint,flare);
+    } else if(d.rule==='rail') {
+      const ty=y+r*(d.active?11:7), sx=x*1.29;
+      b.segment(x*.91,y-6*r,1,3.7*r,sx,ty,1,3.18*r,0x893e26,.87,1.1875,.79,.04,4);
+      for(const k of [-1,1]) shell(b,sx,ty+(k*1.7-2)*r,3.95*r,2.7*r,.86*r,1.25*r,tint,flare);
+    } else {
+      const ty=y+3*r+Math.cos(a)*r*side;
+      spike(b,x,ty,z,2.7*r,x*1.15,ty+5*r,z,tint,flare);
+      spike(b,x,ty,z,2.7*r,x*.84,ty-5*r,z,0x98eeff,.64);
+    }
+  }
+}
+
 function insignia(e,b) {
   const chapter=e.frontier;
   const tint=FRONTIER_TINT[chapter] || AMBER;
@@ -634,6 +672,7 @@ export function buildRig(e,b,detail=1,recoil=0) {
       buildBeast(e,b,detail,recoil); break;
     case 'crow': case 'wasp': case 'boss_wasp_queen':
       buildFlier(e,b,detail,recoil,FRONTIER_TINT[e.frontier] || (e.isElite ? AMBER : 0));
+      if(e.pose.dawn && !e.pose.finale) dawnInsignia(e,b);
       return;
     case 'burrower': case 'splitter':
       crawler(e,b,detail,recoil); break;
@@ -646,5 +685,8 @@ export function buildRig(e,b,detail=1,recoil=0) {
       spectre(e,b,recoil); break;
     default: human(e,b,detail,recoil);
   }
-  if (!e.pose.finale && (e.frontier || e.isElite)) insignia(e,b);
+  if (!e.pose.finale && (e.frontier || e.isElite)) {
+    if (e.pose.dawn) dawnInsignia(e,b);
+    else insignia(e,b);
+  }
 }

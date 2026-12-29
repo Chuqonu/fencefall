@@ -29,6 +29,7 @@
 import { ARENA, HERO_POS, clamp } from '../../shared.js';
 import { CAMERA_3D, getBiomeLighting } from '../camera3d.js';
 import { isAirEnemy, enemyAltitude } from '../enemies.js';
+import { beaconBand, railGates } from '../dawn-signals.js';
 import { createShaderBatch, createBuffer } from './context.js';
 import { deriveBattleCameraParams, worldTo3DInto } from './math3d.js';
 import { isColorblindMode, getElementLinearRgb } from './palette-cvd.js';
@@ -837,7 +838,7 @@ void main() {
     float plume = 0.82 + 0.18 * vnoise(vUv * 8.0 + vec2(0.0, -uTime * 4.5));
     col = mix(col, col * 1.22 + vec3(0.22, 0.14, 0.06), core * 0.55);
     a *= (core * 0.78 + ring) * plume;
-  } else {
+  } else if (vMode < 7.5) {
     // Mode 7: RAZOR-THIN Tactical Laser Trigger Ring (frag_mine / drone laser target — ZERO blurry fill!)
     if (r > 0.96 || r < 0.72) discard;
     float ang = atan(c.y, c.x);
@@ -847,6 +848,23 @@ void main() {
     float pat = clamp(hairRing + cardinalTicks * 0.95, 0.0, 1.0);
     col = mix(col, col * 1.25 + vec3(0.18, 0.08, 0.08), cardinalTicks * 0.45);
     a *= pat;
+  } else if (vMode < 8.5) {
+    // Foglight Quay. The outer edge is the actual reveal boundary.
+    float edge = abs(c.x);
+    float border = smoothstep(.91,.985,edge);
+    float rays = max(0.,cos(c.x*19.+.6)); rays *= rays*rays;
+    float taper = (.38+.62*smoothstep(.0,.13,vUv.y))*(1.-.36*vUv.y);
+    col = mix(col,vec3(.56,1.24,1.06),border*.78);
+    a *= taper*(.068+.038*rays+.67*border+.034*(1.-edge));
+  } else {
+    // Railbreak. Broken diagonal hazard tape and a pair of end lamps
+    // distinguish a crossing from the beam even in monochrome.
+    float edge = abs(c.y);
+    float end = smoothstep(.951,.968,abs(c.x));
+    float dash = 1.-smoothstep(.14,.24,abs(fract(vUv.x*22.-vUv.y*.49)-.5));
+    float rail = 1.-smoothstep(.10,.30,abs(edge-.75));
+    col = mix(col,vec3(1.32,.55,.09),max(end,rail*.35));
+    a *= (.012+.49*dash+.23*rail+1.05*end)*(1.-smoothstep(.88,1.,edge));
   }
 
   if (a < 0.005) discard;
@@ -1562,6 +1580,26 @@ export function createVfx3D(gl) {
     const cameraCfg = opts.cameraCfg || CAMERA_3D;
     let draws = 0;
     resetQuads();
+
+    // Submit before disposable effects so a full queue cannot suppress a
+    // crossing or misrepresent a blackout. Share the normal additive pass.
+    const band=beaconBand(state);
+    const gates=railGates(state);
+    if (band) {
+      const {x0,x1,u0,u1}=band;
+      const a=worldTo3DInto(SCRATCH_P0,x0,0,.68,cameraCfg);
+      const b=worldTo3DInto(SCRATCH_P1,x1,ARENA.fenceY,.68,cameraCfg);
+      pushQuad(a[0],a[1],a[2],u0,0, b[0],a[1],a[2],u1,0,
+        b[0],b[1],b[2],u1,1, a[0],b[1],b[2],u0,1,
+        .14,1.,.87,.82,8);
+    }
+    if (gates) for(const y of gates) {
+      const a=worldTo3DInto(SCRATCH_P0,0,y-5,.74,cameraCfg);
+      const b=worldTo3DInto(SCRATCH_P1,ARENA.width,y+5,.74,cameraCfg);
+      pushQuad(a[0],a[1],a[2],0,0,b[0],a[1],a[2],1,0,
+        b[0],b[1],b[2],1,1,a[0],b[1],b[2],0,1,
+        .96,.29,.033,.87,9);
+    }
 
     // 1. Legacy ground clouds
     const clouds = Array.isArray(state.clouds) ? state.clouds : [];
