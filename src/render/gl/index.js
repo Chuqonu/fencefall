@@ -85,6 +85,7 @@ import {
   BASTION_ATMOSPHERE_NORTH_STAR,
 } from './world3d.js';
 import { createActors3D, computeHero3DAnchors } from './actors3d.js';
+import { createEnvironmentCache } from './environment.js';
 import { createLightCollector, collectDynamicLights, createVfx3D } from './vfx3d.js';
 import { getFeedback } from '../../feedback-table.js';
 import { MOTION, readCssPalette, triggerHaptic } from '../../motion.js';
@@ -1131,6 +1132,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   let vfx3d = createVfx3D(gl);
   let postprocess = createPostProcessor(gl, Math.max(2, canvas.width || 360), Math.max(2, canvas.height || 640), glBundle.useHalfFloat);
   const menuCamera = createMenuCameraController('battle');
+  let environment = null;
   let activeToneMapMode = 'agx';
   let activeAgxPunch = 1.0;
 
@@ -1139,6 +1141,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     actors3d?.dispose();
     vfx3d?.dispose();
     postprocess?.dispose();
+    environment?.dispose();
+    environment = null;
     biomePbrCache?.dispose();
     actorAtlasCache?.dispose();
     glBundle.dispose();
@@ -1241,7 +1245,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   let lastCam = null;
 
   // Stats telemetry
-  let statFps = 60;
+  let frameInterval = 0;
+  let previousMenu = false;
   let statDrawCalls = 0;
   let statLights = 0;
   let statParticles = 0;
@@ -1472,6 +1477,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     actors3d?.dispose();
     vfx3d?.dispose();
     postprocess?.dispose();
+    environment?.dispose();
+    environment = null;
 
     const q = getDynamicQuality(canvas, glBundle.caps);
     lastTexSize = q.texSize;
@@ -2103,9 +2110,16 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
     resize();
     const now = frameStart;
-    const frameDt = lastFrameMs == null ? 1 / 60 : clamp((now - lastFrameMs) / 1000, 0.001, 0.1);
+    // Physics and camera integration clamp large deltas. Display cadence must
+    // use the actual interval (including GPU back-pressure), not that clamp.
+    const elapsedMs = lastFrameMs == null ? 0 : now - lastFrameMs;
+    const frameDt = elapsedMs > 0 ? clamp(elapsedMs / 1000, 0.001, 0.1) : 1 / 60;
     lastFrameMs = now;
-    statFps = statFps * 0.90 + (1 / Math.max(0.001, frameDt)) * 0.10;
+    const menu = !!ui.isMenuBackdrop;
+    const consecutive = previousMenu === menu && elapsedMs > 0 && elapsedMs <= 1200;
+    if (!consecutive || !frameInterval) frameInterval = consecutive ? elapsedMs : 0;
+    else frameInterval += .12 * (elapsedMs - frameInterval);
+    previousMenu = menu;
 
     // 4-Tier Dynamic Quality Controller (`ultra` | `high` | `balanced` | `lite`)
     const dynQ = getDynamicQuality(canvas, glBundle.caps);
@@ -2359,14 +2373,17 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     if (ui && typeof ui.cameraMode === 'string' && isValidMenuCameraMode(ui.cameraMode) && ui.cameraMode !== menuCamera.getMenuCameraMode()) {
       menuCamera.setMenuCameraMode(ui.cameraMode, { reducedMotion: reduced });
     }
-    const rigPose = menuCamera.update(frameDt, { reducedMotion: reduced, time: visualTime });
+    const cachedView = dynQ.isSoftware && typeof gl.blitFramebuffer === 'function';
+    if (cachedView && !environment) environment = createEnvironmentCache(gl);
+    const rigPose = menuCamera.update(frameDt, { reducedMotion: reduced || cachedView, time: visualTime });
 
-    const cam = buildBattleCamera3D(CAMERA_3D, aspect, reduced ? 0 : camX, reduced ? 0 : camY, reduced ? 0 : pitchRecoil);
+    const fixedLens = reduced || cachedView;
+    const cam = buildBattleCamera3D(CAMERA_3D, aspect, fixedLens ? 0 : camX, fixedLens ? 0 : camY, fixedLens ? 0 : pitchRecoil);
     applyCameraRigToCamera3D(cam, rigPose);
 
     // Apply mathematically exact optical focal-length zoom for Overdrive (+5%) & Boss Intro (+6..7%)
     const activeZoomScale = (!reduced && cameraZoom > 0.0005) ? (1 + cameraZoom) : 1;
-    if (activeZoomScale > 1.0005 && cam?.proj && cam?.view && cam?.viewProj) {
+    if (!cachedView && activeZoomScale > 1.0005 && cam?.proj && cam?.view && cam?.viewProj) {
       cam.proj[0] *= activeZoomScale;
       cam.proj[5] *= activeZoomScale;
       mat4Multiply(cam.viewProj, cam.proj, cam.view);
@@ -2437,15 +2454,19 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     const flashSpan = reduced ? 80 : FLASH_MS;
 
     // 3a. Sky Dome + Wet Asphalt PBR Road + GTA 6 3D Urban City Canyon (Jersey barriers, awnings, NCPD cruisers, SECTOR 09 gantry)
-    draws += world3d.renderBackdrop(cam, state, visualTime, lights, {
-      lighting,
-      hasBoss: bossActive,
-      reduced,
-      rangePosRad,
-      texSize: dynQ.texSize,
-      qualityTier: dynQ.tier,
-      menuMode: rigPose.mode,
+    const drawBackdrop = (lamps) => world3d.renderBackdrop(cam, state, visualTime, lamps, {
+      lighting, hasBoss: bossActive, reduced, rangePosRad,
+      texSize: dynQ.texSize, qualityTier: dynQ.tier, menuMode: rigPose.mode,
     });
+    if (cachedView && environment) {
+      const key = [rigPose.mode, state.biome, lighting.neonPrimary, bossActive, !!rangePosRad, rangePosRad?.join(),
+        state.metaStats?.wallSkills?.includes('fire_moat'), reduced].join('|');
+      draws += environment.render(postprocess.sceneTarget, key, () =>
+        drawBackdrop(collectDynamicLights(null, 0, {lighting, maxLights:10})));
+      draws += environment.lightPools(cam, lights);
+    } else {
+      draws += drawBackdrop(lights);
+    }
 
     // 3b. Ground Hazards (Fire Pools, Cryo Perimeter, Razor-Thin frag_mine Laser Ring, Vehicle Headlight Beams & Manual Aim Reticle)
     draws += vfx3d.renderGroundVfx(cam, state, visualTime, {
@@ -2543,8 +2564,11 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       bloomThreshold: postprocess.isHalfFloat ? 1.02 : 0.78,
       bloomIntensity: postprocess.isHalfFloat ? 0.36 : 0.48,
       bloomTint: lighting.bloomTint || lighting.neonPrimary,
-      sharpness: 0.28,
-      chromaticAberration: reduced ? 0 : (0.0005 + caSpike),
+      // With a fixed projection, apply lens shift and zoom to the entire
+      // scene in the final pass, matching the HUD transform exactly.
+      lens: cachedView ? {x: -camTf.shakeX / ARENA.width, y: camTf.shakeY / ARENA.height, scale: 1 / activeZoomScale} : null,
+      sharpness: cachedView ? 0 : 0.28,
+      chromaticAberration: reduced || cachedView ? 0 : (0.0005 + caSpike),
       vignetteStrength: bossActive ? 0.40 : 0.30,
       vignetteColor: lighting.vignetteColor || '#03040a',
       damageFlash: clamp(fenceFlash * 0.70 + lowWallPulse + (bossThreatAt != null ? cueStrength(bossThreatAt, now, 1200) * 0.30 : 0), 0, 1),
@@ -2570,7 +2594,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
 
     const frameDurMs = nowMs() - frameStart;
     statFrameMs = statFrameMs * 0.90 + frameDurMs * 0.10;
-    recordFrameTime(canvas, frameDurMs, glBundle.caps);
+    if (consecutive && !menu) recordFrameTime(canvas, Math.max(elapsedMs, frameDurMs), glBundle.caps);
 
     statDrawCalls = draws;
     statParticles = vfx3d.getParticleCount();
@@ -2618,7 +2642,9 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   function getStats() {
     return {
       backend: 'webgl2',
-      fps: Math.round(statFps),
+      fps: frameInterval ? Math.round(1000 / frameInterval) : 0,
+      frameIntervalMs: Number(frameInterval.toFixed(2)),
+      environment: environment?.stats() || null,
       drawCalls: statDrawCalls,
       lights: statLights,
       particles: statParticles,
@@ -2685,6 +2711,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     actors3d?.dispose();
     vfx3d?.dispose();
     postprocess?.dispose();
+    environment?.dispose();
+    environment = null;
     biomePbrCache?.dispose();
     actorAtlasCache?.dispose();
     glBundle.dispose();

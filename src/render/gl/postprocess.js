@@ -301,6 +301,7 @@ uniform float uGamma;
 uniform float uTime;
 uniform int uToneMapMode;
 uniform float uAgxPunch;
+uniform vec3 uLens; // xy = sample offset, z = reciprocal zoom
 
 in vec2 vUv;
 out vec4 fragColor;
@@ -383,15 +384,16 @@ void main() {
   vec2 centered = vUv - vec2(0.5);
   float dist2 = dot(centered, centered);
 
+  vec2 sampleUv = centered * uLens.z + .5 + uLens.xy;
   // 1. Sample unshifted center texel first so CAS micro-contrast sharpening never amplifies CA color fringes (BUG-12 fix)
-  vec3 centerRaw = texture(uScene, vUv).rgb;
+  vec3 centerRaw = texture(uScene, sampleUv).rgb;
   float microScale = 1.0;
   if (uSharpness > 0.005) {
     vec2 ts = uSceneTexelSize;
-    vec3 nC = texture(uScene, clamp(vUv + vec2(0.0,  ts.y), vec2(0.0005), vec2(0.9995))).rgb;
-    vec3 sC = texture(uScene, clamp(vUv + vec2(0.0, -ts.y), vec2(0.0005), vec2(0.9995))).rgb;
-    vec3 eC = texture(uScene, clamp(vUv + vec2( ts.x, 0.0), vec2(0.0005), vec2(0.9995))).rgb;
-    vec3 wC = texture(uScene, clamp(vUv + vec2(-ts.x, 0.0), vec2(0.0005), vec2(0.9995))).rgb;
+    vec3 nC = texture(uScene, clamp(sampleUv + vec2(0.0,  ts.y), vec2(0.0005), vec2(0.9995))).rgb;
+    vec3 sC = texture(uScene, clamp(sampleUv + vec2(0.0, -ts.y), vec2(0.0005), vec2(0.9995))).rgb;
+    vec3 eC = texture(uScene, clamp(sampleUv + vec2( ts.x, 0.0), vec2(0.0005), vec2(0.9995))).rgb;
+    vec3 wC = texture(uScene, clamp(sampleUv + vec2(-ts.x, 0.0), vec2(0.0005), vec2(0.9995))).rgb;
 
     vec3 cT = reinhardCompress(max(centerRaw, vec3(0.0)));
     vec3 nT = reinhardCompress(max(nC, vec3(0.0)));
@@ -414,8 +416,8 @@ void main() {
   vec3 sceneCol;
   if (uChromaticAberration > 0.00005) {
     vec2 caShift = centered * (uChromaticAberration * (0.45 + 1.65 * dist2));
-    float r = texture(uScene, clamp(vUv + caShift, vec2(0.0005), vec2(0.9995))).r;
-    float b = texture(uScene, clamp(vUv - caShift, vec2(0.0005), vec2(0.9995))).b;
+    float r = texture(uScene, clamp(sampleUv + caShift, vec2(0.0005), vec2(0.9995))).r;
+    float b = texture(uScene, clamp(sampleUv - caShift, vec2(0.0005), vec2(0.9995))).b;
     sceneCol = vec3(r, centerRaw.g, b) * microScale;
   } else {
     sceneCol = centerRaw * microScale;
@@ -423,7 +425,7 @@ void main() {
 
   // 2. Optical Dual-Kawase Bloom fusion
   vec3 bloomCol = uBloomIntensity > 0.0001
-    ? texture(uBloom, vUv).rgb * uBloomTint * uBloomIntensity
+    ? texture(uBloom, sampleUv).rgb * uBloomTint * uBloomIntensity
     : vec3(0.0);
   vec3 hdr = max(sceneCol + bloomCol, vec3(0.0));
 
@@ -768,6 +770,7 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, sceneTarget.texture);
     gl.uniform1i(compositeProg.uniform('uScene'), 0);
+    gl.uniform3f(compositeProg.uniform('uLens'), opts.lens?.x || 0, opts.lens?.y || 0, opts.lens?.scale || 1);
 
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, bloomTargets[0].texture);

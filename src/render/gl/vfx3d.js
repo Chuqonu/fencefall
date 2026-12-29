@@ -471,6 +471,7 @@ export function collectDynamicLights(state, time = 0, opts = {}) {
     }
   }
 
+  out.movingCount = count;
   // 8. Biome Flanking Cyberpunk Streetlamps + Neon Signage + Distant Police/Emergency Strobes
   const lampZs = maxLights <= 22 ? [-260, -920] : [-190, -560, -980, -1380];
   for (let i = 0; i < lampZs.length && count < maxLights - 2; i += 1) {

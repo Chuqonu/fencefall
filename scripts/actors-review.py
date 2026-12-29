@@ -1,0 +1,184 @@
+"""Offline render comparison. Requires Playwright for Python and a Chromium binary.
+Exercises the shipped ESM renderer directly on seeded fixtures. Use check-browser.py
+to test the packaged game, its controls and start-up separately.
+"""
+import argparse
+import json
+import os
+import statistics
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+ORIGIN = 'http://localhost/'
+HTML = '''<!doctype html><meta charset="utf-8"><style>
+body {margin:0;overflow:hidden;background:#0d1014}
+canvas {position:absolute;inset:0;width:100%;height:100%}
+</style><body><canvas id="game"></canvas><canvas id="overlay"></canvas></body>'''
+
+SETUP = r"""async ({backend, seed, stage, size}) => {
+  const [{createRun}, {spawnEnemy}, {ENEMIES}, {createRenderer}, {createWebGL2BattleRenderer}, {getGatlingBattleSprites}] =
+    await Promise.all(['state', 'systems/movement', 'data/enemies', 'render/renderer', 'render/gl/index', 'render/gatling-assets']
+      .map(file => import('/src/' + file + '.js')));
+  const cv = document.getElementById('game');
+  const hud = document.getElementById('overlay');
+  const renderer = backend === 'gl' ? createWebGL2BattleRenderer(cv,hud) : createRenderer(cv);
+  if (!renderer) throw new Error('Renderer unavailable: '+backend);
+  window.r = renderer;
+  window.newState = () => createRun({stage, seed, runId:'actors-'+seed});
+  const units = ['walker','hyena','heavy','twohead','crow','wasp','basketball','tennis','antenna','shield','armored','bandage','flame','lizard','frostbeast','berserker','splitter','burrower','mini_rusher'];
+  const bosses = ['boss_corpse_ball','boss_glutton','boss_abyssal','boss_troll','boss_harvester','boss_elem_breaker','boss_flame_overlord','boss_storm_vanguard','boss_warden','boss_chaos_maker','boss_wasp_queen'];
+  const frontier = ['convoy','tide','relay','siege','molten','eclipse'];
+  const chapterBoss = [8,2,5,4,6,9].map(i => bosses[i]);
+  window.setScene = (name='close') => {
+    const s = window.s = newState();
+    s.time = 12; s.tick = 720; s.wave.current=17;
+    function add(kind, x, y, i=0, extra={}) {
+      const e=spawnEnemy(s,kind,{x,y, hp:6000, exactStats:true, isElite:extra.isElite});
+      Object.assign(e,{prevX:x, prevY:y, strideDistance: 37+i*4, prevStrideDistance: 37+i*4},extra);
+      e.originY = y;
+      e.originX = x;
+      if (i%4===0&&name==='crowd') {e.hp*=.7; e.statuses.burn={type:'burn',remaining:1.25};}
+      if (i%4===2&&name==='crowd') e.statuses.slow={type:'slow',remaining:1};
+      return e;
+    }
+    if(name==='close'){
+       const kinds = ['walker','hyena','armored','berserker','shield','lizard','bandage','crow','heavy','twohead','flame','wasp','splitter','burrower','antenna'];
+       for(let i=0;i<kinds.length;i++) add(kinds[i],50+(i%5)*65,488-Math.floor(i/5)*62,i);
+    } else if(name==='crowd'){
+       for(let i=0;i<size;i++) add(units[(i*7)%units.length], 28+(i%10)*33, 474-Math.floor(i/10)*39+5*Math.sin(i*3),i,{isElite:i%19===0});
+       add(bosses[9],190,405,111);
+    } else if(name==='bosses'||name==='frontier') {
+       const kinds=name==='frontier'?chapterBoss:bosses;
+       for(let i=0;i<kinds.length;i++){
+         const base = name==='frontier'?3:4;
+         add(kinds[i], (360/base)*(.5+i%base),464-Math.floor(i/base)*97,i, name==='frontier'?{frontier:frontier[i],frontierRule:frontier[i],frontierStacks:5}:{});
+       }
+    } else if(name==='impact'){
+       const r = add('boss_warden',170,410,0);
+       const q = add('armored',85,460,1,{isElite:true});
+       add('lizard',240,465,2);
+       for(const e of [r,q]){
+         e.hitFlashTimer = .044; e.flashTimer = .065; e.hitRecoil = .75; e.hp*=.56;
+       }
+    } else if(name==='step'){
+       for(const [i,id] of ['walker','heavy','hyena','lizard','crow'].entries()) add(id,50+65*i,440,i);
+    } else if(name==='entry'){
+       const kind='boss_chaos_maker', def=ENEMIES[kind], radius=def.radius, speed=def.speed*1.65;
+       s.systems.waves={approach:{kind,radius,x:158,y:-16-speed*2,prevY:-16-speed*2,layer:def.layer, distance:0,prevDistance:0,phase:.13,speed,at:12,spawnAt:14}};
+       s.wave.current=19;
+    } else if(name.startsWith('boss_')){
+       add(name,180,450,0);
+    } else if(name!=='empty'){
+       add(name,180,456,0);
+    }
+    return s.enemies.length;
+  };
+  window.updateAt = sec => {
+    const prev = Math.max(0,sec - 1/60);
+    const a = s.systems.waves?.approach;
+    s.time = 12+sec; s.tick = 720+Math.floor(sec*60); s.accumulator = sec % (1/60);
+    if(a && sec>=2){
+       const e=spawnEnemy(s,a.kind,{x:a.x,y:-16,hp:100000,exactStats:true});
+       Object.assign(e,{originY:-16-2*a.speed,originX:a.x,speed:a.speed,stridePhase:a.phase});
+       s.systems.waves.approach=null;
+       s.wave.current=20;
+    } else if(a) {
+       a.y=-16-(2-sec)*a.speed;a.prevY=-16-(2-prev)*a.speed;
+       a.distance=sec*a.speed;a.prevDistance=prev*a.speed;
+    }
+    for (const e of s.enemies) {
+       const d = e.originY < -16 ? 0 : 37;
+       e.prevY = e.originY+e.speed*prev;
+       e.y = e.originY+e.speed*sec;
+       e.strideDistance=d+e.speed*sec;
+       e.prevStrideDistance=d+e.speed*prev;
+    }
+  };
+  window.draw = () => r.render(s,{language:'zh',lang:'zh',cameraMode:'battle',range:false});
+  const t = performance.now();
+  while (getGatlingBattleSprites().rev<2 && performance.now()-t<2000) await new Promise(requestAnimationFrame);
+  setScene('empty'); draw();
+  return {backend,seed,stage,dim:[cv.width,cv.height],stats:r.getStats?.()};
+}"""
+
+PROFILE = r"""async ({frames, warm}) => {
+  const raf = [], cpu = [];
+  for(let i=0;i<warm+frames;i++) {
+    const now = await new Promise(requestAnimationFrame);
+    const start = performance.now();
+    s.time += 1/60;s.tick++;
+    draw();
+    if(i>=warm) {
+      raf.push(now);
+      cpu.push(performance.now()-start);
+    }
+  }
+  const elapsed = raf.slice(1).map((t,i)=>t-raf[i]);
+  return {fps:(frames-1)*1000/(raf.at(-1)-raf[0]),elapsed,cpu,stats:r.getStats?.(),
+    heap:performance.memory?.usedJSHeapSize,err:document.getElementById('game').getContext('webgl2')?.getError()};
+}"""
+
+def run(browser,args,backend):
+    ctx = browser.new_context(viewport={'width':args.width,'height':round(args.width*16/9)},
+                              device_scale_factor=1,offline=True,service_workers='block')
+    page=ctx.new_page()
+    errors=[]
+    page.on('pageerror',lambda err: errors.append(str(err)))
+    page.on('console',lambda m: errors.append(m.text[:1000]) if m.type=='error' or 'WebGL: INVALID' in m.text else None)
+    def intercept(route):
+        url=route.request.url
+        if url==ORIGIN:
+            return route.fulfill(body=HTML,content_type='text/html')
+        path=(args.root/url[len(ORIGIN):]).resolve()
+        if url.startswith(ORIGIN+'src/') and path.is_relative_to(args.root.resolve()) and path.is_file() and path.suffix=='.js':
+            return route.fulfill(path=path,content_type='application/javascript')
+        errors.append('Unexpected resource '+url[:120]);route.abort()
+    page.route('**/*',intercept); page.goto(ORIGIN)
+    report=page.evaluate(SETUP,dict(backend=backend,seed=args.seed,stage=args.stage,size=args.crowd))
+    print(backend,report,flush=True)
+    report['scenes']={}
+    for name in args.scenes.split(','):
+        count=page.evaluate('name=>setScene(name)',name)
+        times=([0,.1,.2,.3,.4,.5,.6,.7,.8] if name=='step' else
+               [0,.5,1,1.5,1.98,2,2.25,2.75,3.5,5] if name=='entry' else [None])
+        for i,t in enumerate(times):
+            suffix='' if t is None else f'-{i:02d}'
+            page.evaluate('t=>{if(t!==null)updateAt(t);draw()}',t)
+            if not args.no_capture:
+                page.screenshot(path=args.out/(backend+'-'+name+suffix+'.png'))
+        print(name,count,flush=True)
+        if args.frames and name in ['empty','close','crowd','bosses']:
+            rec=page.evaluate(PROFILE,dict(frames=args.frames,warm=args.warm))
+            assert not rec.get('err'), rec
+            rec['count']=count
+            for k in ['cpu','elapsed']:
+                rec[k+'_median']=statistics.median(rec[k])
+                rec[k+'_p95']=sorted(rec[k])[int((len(rec[k])-1)*.95)]
+            report['scenes'][name]=rec
+            print('fps %.2f   frame median %.2f ms   JS median %.2f ms' % (rec['fps'],rec['elapsed_median'],rec['cpu_median']),flush=True)
+    assert not errors,errors
+    (args.out/(backend+'.json')).write_text(json.dumps(report,indent=2))
+    ctx.close()
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root',type=Path,default=ROOT)
+    parser.add_argument('--out',type=Path,default=ROOT/'artifacts'/'actors')
+    parser.add_argument('--scenes',default='empty,close,bosses,impact,crowd,step,entry,frontier')
+    parser.add_argument('--backend',choices=['gl','2d','both'],default='both')
+    parser.add_argument('--seed',type=int,default=14017)
+    parser.add_argument('--stage',type=int,default=200)
+    parser.add_argument('--width',type=int,default=360)
+    parser.add_argument('--crowd',type=int,default=90)
+    parser.add_argument('--frames',type=int,default=0)
+    parser.add_argument('--warm',type=int,default=4)
+    parser.add_argument('--no-capture',action='store_true')
+    args = parser.parse_args()
+    args.out.mkdir(parents=True,exist_ok=True)
+    with sync_playwright() as p:
+        browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'),
+            args=['--enable-unsafe-swiftshader','--use-angle=swiftshader','--disable-background-networking'])
+        for backend in (['gl','2d'] if args.backend=='both' else [args.backend]):
+            run(browser,args,backend)
+        browser.close()
