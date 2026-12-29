@@ -982,7 +982,16 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   const gl = glBundle.gl;
 
   const palette = readCssPalette(globalThis.document);
+  const viewport=watchCanvasBox(canvas,measureCanvasBox);
   const initQuality = getDynamicQuality(canvas, glBundle.caps);
+  // The shell canvas starts life at 360×640. Allocate the scene attachments
+  // at the fitted, measured size once; allocating at the constructor default
+  // first caused an immediate reallocation and another chain of GL checks.
+  function createFittedPost(q) {
+    const box=viewport.read(true);
+    const info=resizeCanvasAdaptive(gl,canvas,box.width,box.height);
+    return createPostProcessor(gl,info.sceneWidth,info.sceneHeight,glBundle.useHalfFloat,q);
+  }
   let lastTexSize = initQuality.texSize;
 
   let biomePbrCache = createBiomePBRCache(gl, 4, { progressive: true, texSize: initQuality.texSize });
@@ -990,7 +999,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   let world3d = createWorld3D(gl, biomePbrCache, CAMERA_3D);
   let actors3d = createActors3D(gl, actorAtlasCache, CAMERA_3D);
   let vfx3d = createVfx3D(gl);
-  let postprocess = createPostProcessor(gl, Math.max(2, canvas.width || 360), Math.max(2, canvas.height || 640), glBundle.useHalfFloat);
+  let postprocess = createFittedPost(initQuality);
   const menuCamera = createMenuCameraController('battle');
   let environment = null;
   const sampleActors = createActorSampler();
@@ -1006,6 +1015,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     environment = null;
     biomePbrCache?.dispose();
     actorAtlasCache?.dispose();
+    viewport.dispose();
     glBundle.dispose();
     return null;
   }
@@ -1360,7 +1370,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     world3d = createWorld3D(gl, biomePbrCache, CAMERA_3D);
     actors3d = createActors3D(gl, actorAtlasCache, CAMERA_3D);
     vfx3d = createVfx3D(gl);
-    postprocess = createPostProcessor(gl, Math.max(2, canvas.width || 360), Math.max(2, canvas.height || 640), glBundle.useHalfFloat);
+    postprocess = createFittedPost(q);
     if (postprocess) {
       postprocess.setToneMapMode?.(activeToneMapMode);
       postprocess.setAgxPunch?.(activeAgxPunch);
@@ -1400,7 +1410,6 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     };
   }
 
-  const viewport=watchCanvasBox(canvas,measureCanvasBox);
   function resize(cssW, cssH, dpr, force=true) {
     if (disposed || glBundle.isLost()) return view;
     const box = finite(cssW)>1 && finite(cssH)>1 ? null : viewport.read(force);
@@ -2639,7 +2648,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   }
 
   // Initial viewport layout
-  resize();
+  resize(null,null,null,false);
 
   const rendererApi = {
     render,

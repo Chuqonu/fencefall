@@ -80,6 +80,38 @@ PROBE=r"""async ({frames})=>{
   return {stable,mobile,rotated,desktop,pointers};
 }"""
 
+BLOOM=r"""async ()=>{
+  const {createGLContext}=await import('/src/render/gl/context.js');
+  const {createPostProcessor}=await import('/src/render/gl/postprocess.js');
+  const canvas=document.createElement('canvas');
+  const bundle=createGLContext(canvas);
+  const gl=bundle.gl;
+  const post=createPostProcessor(gl,321,571,false,{bloomPasses:2});
+  const dims=()=>post.bloomTargets.map(t=>[t.width,t.height]);
+  const count=()=>post.bloomTargets.length;
+  const pass=passes=>{
+    post.beginScene();
+    const draws=post.endScene({bloomPasses:passes});
+    if(draws!==(passes?passes*2:1)||post.lastBloomPasses!==passes) throw Error('Invalid pass count');
+    const error=gl.getError();
+    if(error) throw Error('WebGL error '+error);
+    return {passes,draws,dims:dims()};
+  };
+  const frames=[pass(2)];
+  if(count()!==2) throw Error('Unexpected initial bloom work');
+  const first=post.bloomTargets.slice();
+  frames.push(pass(4));
+  if(count()!==4 || !first.every((t,i)=>post.bloomTargets[i]===t)) throw Error('Missing resources after promotion');
+  post.resize(472,760);
+  frames.push(pass(1),pass(0),pass(4));
+  const shift=bundle.caps.isSoftwareRenderer?2:1;
+  if(!dims().every(([w,h],i)=>w===(472>>(shift+i)) && h===(760>>(shift+i)))) throw Error('Stale targets after resize');
+  post.dispose();post.dispose();
+  if(count() || post.endScene({bloomPasses:2})) throw Error('FBO resources leaked');
+  bundle.dispose();
+  return frames;
+}"""
+
 
 def run(args):
     args.out.mkdir(parents=True,exist_ok=True)
@@ -106,6 +138,8 @@ def run(args):
             page.goto(ORIGIN)
             setup=page.evaluate(REVIEW['SETUP'],dict(backend=backend,seed=14017,stage=1,size=15,portrait=False,facing=0,sampled=True))
             result=page.evaluate(PROBE,dict(frames=args.frames))
+            if backend=='gl' and not args.allow_reads:
+                result['bloom']=page.evaluate(BLOOM)
             print(backend,result,flush=True)
             assert not errors,errors
             for scene in ['mobile','rotated','desktop']:

@@ -529,7 +529,7 @@ function parseColorVec3(input, fallback = [1, 1, 1]) {
  *
  * Returns `null` cleanly if WebGL 2 resources fail to allocate.
  */
-export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat = undefined) {
+export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat = undefined, options = {}) {
   if (!gl) return null;
 
   const caps = getGLCaps(gl);
@@ -579,26 +579,31 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
   const bloomTargets = [];
   const bloomShift = caps?.isSoftwareRenderer ? 2 : 1;
 
-  for (let i = 0; i < BLOOM_LEVELS; i += 1) {
-    const bw = Math.max(2, curW >> (i + bloomShift));
-    const bh = Math.max(2, curH >> (i + bloomShift));
-    const rt = createRenderTarget(gl, bw, bh, {
-      hdr: actualHalfFloat,
-      depth: false,
-      filter: gl.LINEAR,
-      wrap: gl.CLAMP_TO_EDGE,
-    });
-    if (!rt) {
-      for (const prev of bloomTargets) prev.dispose();
-      sceneTarget.dispose();
-      prefilterProg.dispose();
-      downProg.dispose();
-      upProg.dispose();
-      compositeProg.dispose();
-      fsVao.dispose();
-      return null;
+  // Allocate only the selected quality tier's bloom levels at first.
+  // Promotion adds the smaller targets as needed. The standalone API
+  // keeps all four by default so existing callers can inspect each mip.
+  function ensureBloomLevels(requested) {
+    while (bloomTargets.length<requested) {
+      const shift=bloomTargets.length+bloomShift;
+      const target=createRenderTarget(gl,Math.max(2,curW>>shift),Math.max(2,curH>>shift),{
+        hdr:actualHalfFloat,depth:false,filter:gl.LINEAR,wrap:gl.CLAMP_TO_EDGE,
+      });
+      if (!target) return false;
+      bloomTargets.push(target);
     }
-    bloomTargets.push(rt);
+    return true;
+  }
+  const initialLevels=Number.isFinite(options?.bloomPasses)
+    ? clamp(Math.round(options.bloomPasses),1,BLOOM_LEVELS) : BLOOM_LEVELS;
+  if (!ensureBloomLevels(initialLevels)) {
+    for (const prev of bloomTargets) prev.dispose();
+    sceneTarget.dispose();
+    prefilterProg.dispose();
+    downProg.dispose();
+    upProg.dispose();
+    compositeProg.dispose();
+    fsVao.dispose();
+    return null;
   }
 
   let disposed = false;
@@ -641,13 +646,16 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
     gl.depthFunc(gl.LEQUAL);
   }
 
-  let lastBloomPasses = BLOOM_LEVELS;
-  let lastBloomDraws = BLOOM_LEVELS * 2 - 1;
+  let lastBloomPasses = initialLevels;
+  let lastBloomDraws = initialLevels * 2 - 1;
 
   function renderBloom(opts = {}) {
     if (disposed) return null;
     const reqPasses = Number.isFinite(opts.bloomPasses) ? Math.round(opts.bloomPasses) : BLOOM_LEVELS;
     const passes = clamp(reqPasses, 1, BLOOM_LEVELS);
+    if (passes>bloomTargets.length && !ensureBloomLevels(passes)) {
+      throw Error('WebGL2 bloom target allocation failed');
+    }
     lastBloomPasses = passes;
 
     const threshold = Number.isFinite(opts.bloomThreshold)
@@ -853,7 +861,7 @@ export function createPostProcessor(gl, width = 360, height = 640, useHalfFloat 
     curW = nw;
     curH = nh;
     sceneTarget.resize(curW, curH);
-    for (let i = 0; i < BLOOM_LEVELS; i += 1) {
+    for (let i = 0; i < bloomTargets.length; i += 1) {
       const bw = Math.max(2, curW >> (i + bloomShift));
       const bh = Math.max(2, curH >> (i + bloomShift));
       bloomTargets[i].resize(bw, bh);
