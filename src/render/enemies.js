@@ -30,6 +30,7 @@ import {
   paintBattery, paintFurnace, paintSunCorona, paintSunCore, paintSunMask, paintSunWrist,
 } from './frontier-paint.js';
 import { paintMist, paintDawnBadge } from './dawn-field.js';
+import { paintMorningStar } from './dawn-paint.js';
 import { drawGlowSprite, drawWetStreak } from './textures.js';
 
 export const AIR_ALTITUDE = 24;
@@ -4154,6 +4155,11 @@ function drawBossWarden(ctx, t, attacking, enemy, L) {
 
 // Boss 10: Chaos Maker (Apex S+ Eldritch Cyberpunk Sovereign — dark cosmic battle-shroud, relic halo & void-claws!)
 function drawBossChaosMaker(ctx, t, attacking, _enemy, L) {
+  if (L.pose?.finale?.id==='citadel') {
+    drawBossDominanceBase(ctx,t,'#ffc874',false,34,L);
+    paintMorningStar(ctx,_enemy,L);
+    return;
+  }
   const pulse = 0.72 + 0.28 * Math.sin(t * 6.5);
   const solar = L.pose?.finale?.id==='eclipse' ? L.pose.finale : null;
   const rim = solar ? (solar.last ? '#ff7a42' : '#a5eaff') : '#d668ff';

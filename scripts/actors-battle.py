@@ -18,9 +18,12 @@ API = campaign["API"]
 
 # One animation observer in the temporary, fully offline Playwright context.
 # Avoid layout measurements, canvas readbacks and per-frame JSON serialization.
-OBSERVE = r"""() => {
+OBSERVE = r"""archive => {
   const api=window.__FENCEFALL_API__;
   const log=window.frameProbe={times:[],checkpoint:[],stop:false};
+  // Optional, bounded snapshots of this script's disposable synthetic run.
+  // Keep recording separate from timings intended for performance claims.
+  if(archive) log.stills={};
   const origin=performance.now();
   let previous=0,active=false,tick=0;
   function frame(at) {
@@ -38,6 +41,16 @@ OBSERVE = r"""() => {
         kind:boss?.kind??entry?.kind,hp:boss?.hp,frontier:r.systems.frontier?.rule,
         charge:boss?.frontierStacks,stats:getRenderStats(),
       });
+      if(archive && boss) {
+        const f=r.systems.frontier;
+        const bit=f?.pulse?.bit;
+        const tag=boss.y<1?'arrival':boss.frontierPriority?'charge-'+(bit??'other')
+          :boss.y>72?'open':'moving';
+        if(!log.stills[tag]) log.stills[tag]=JSON.parse(JSON.stringify(r));
+        if(!log.stills.volley && boss.y>1 && boss.hitFlashTimer>0 && r.projectiles.length>=12) {
+          log.stills.volley=JSON.parse(JSON.stringify(r));
+        }
+      }
       tick=r.tick;
     }
     previous=at;
@@ -56,7 +69,7 @@ STATUS = r"""() => {
     cards:r.draft?.options,roulette:Boolean(r.eliteRoulette),preview,
     boss:b && {id:b.kind,y:b.y,x:b.x,phase:b.stridePhase,dx:b.strideDistance,hp:b.hp,max:b.maxHp,
       half:b.frontierFinal,alarm:b.frontierPriority,stacks:b.frontierStacks,rule:b.frontierRule},
-    salvo:f?.salvo,flank:f?.flank,heat:f?.heat,interrupts:f?.interrupts,
+    pulse:f?.pulse, modules:f?.modules, salvo:f?.salvo,flank:f?.flank,heat:f?.heat,interrupts:f?.interrupts,
     incoming:r.projectiles.filter(p=>p.owner==='enemy').length};
 }"""
 
@@ -128,7 +141,7 @@ def play(browser,args):
         assert page.evaluate(API+".getState().stageNumber") == args.stage
         if args.route:
             assert first['route']==args.route, first
-        page.evaluate(OBSERVE)
+        page.evaluate(OBSERVE,args.archive_boss)
         log('start',stage=args.stage,version=browser.version,state=first)
         wave=-1
         while monotonic()-start<410:
@@ -167,6 +180,8 @@ def play(browser,args):
             elif b:
                 if "71-spawn" not in captures:
                     snap("71-spawn",s)
+                elif s.get('pulse'):
+                    snap('76-device-'+str(s['pulse']['bit']),s)
                 elif b.get("half"):
                     if b.get("alarm"):
                         snap("75-counter",s)
@@ -205,13 +220,16 @@ def play(browser,args):
           return {log,stats:getRenderStats(),error:gl?.getError(),
             fcp:performance.getEntriesByName('first-contentful-paint')[0]?.startTime};
         }""")
+        stills=metrics.get('log',{}).pop('stills',{})
+        for label,frame in stills.items():
+            (args.out/('state-'+label+'.json')).write_text(json.dumps(frame,ensure_ascii=False))
         rows=metrics.get('log',{}).get('times',[])
         summary={"all":timing(rows), "early":timing([r for r in rows if r[1]<5]),
                  "mid":timing([r for r in rows if 8<=r[1]<=16]),
                  "arrival":timing([r for r in rows if r[4]==1]),
                  "boss":timing([r for r in rows if r[4]==2])}
         log('summary',timing=summary,fcp=metrics.get('fcp'),gl=metrics.get('error'),errors=errors)
-        payload={"events":events,"metrics":metrics,"summary":summary}
+        payload={"events":events,"metrics":metrics,"summary":summary,"stills":list(stills)}
         (args.out/'battle.json').write_text(json.dumps(payload,ensure_ascii=False,indent=2))
         page.context.close()
         assert not metrics.get("error"),metrics.get("error")
@@ -229,7 +247,7 @@ if __name__=='__main__':
     parser.add_argument('--route',choices=['guard','arc','breach'])
     parser.add_argument('--dist',type=Path,default=ROOT/'dist')
     parser.add_argument('--out',type=Path,default=ROOT/'artifacts'/'actor-battle')
-    for opt in ['desktop','trial','static','chain']:
+    for opt in ['desktop','trial','static','chain','archive-boss']:
         parser.add_argument('--'+opt,action='store_true')
     args=parser.parse_args()
     with sync_playwright() as p:

@@ -1040,6 +1040,11 @@ export function createActors3D(gl, actorAtlasCache, cameraCfg = CAMERA_3D) {
       const poison = getEnemyStatusValue(e,'poison')>0 || getEnemyStatusValue(e,'vulnerable')>0 || getEnemyStatusValue(e,'paralyze')>0 ? .8 : 0;
 
       if (!e.burrowed) {
+        if (e.pose.finale?.id==='citadel') {
+          const lift=Math.sin(e.pose.cycles*6.283185)*e.pose.motion;
+          shadow(SCRATCH_GND[0],SCRATCH_GND[2]-2,
+            26+lift,38+lift*1.6,(.81-lift*.07)*(1-m.fog*.38)*e.pose.visible);
+        }
         const radius = sz.width*size*(air ? .51 : .59);
         shadow(SCRATCH_GND[0]+wz*.19,SCRATCH_GND[2]+wz*.11,
           radius,radius*(isBoss?1.24:1.48),(air ? .38 : .79)*(1-m.fog*.45)*e.pose.visible,

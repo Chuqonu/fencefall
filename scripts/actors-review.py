@@ -100,7 +100,7 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
        const last=name.includes('last') || name.includes('charge');
        const ramp=name.includes('charge') ? .86 : name.includes('last') ? .4 : 0;
        const rule=id==='eclipse' ? last ? 'siege' : 'relay' : id;
-       const z=name.includes('far') ? 48 : name.includes('mid') ? 254 : 450;
+       const z=name.includes('far') ? 48 : name.includes('mid') ? 254 : name.includes('mix') ? 312 : 450;
        const plates=last ? 5 : 12;
        const stacks=rule==='convoy' ? plates : rule==='relay' ? 3 : Math.round(ramp*12);
        const e=add(kind,180,z,0,{
@@ -131,6 +131,16 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
            const aux=add('shield',312,z-76,1,{frontier:id,frontierRule:id,frontierAuxiliary:true,
              frontierPriority:true,frontierDue:e.frontierDue,frontierWindow:e.frontierWindow,frontierStacks:1});
            f.link={aId:e.id,bId:aux.id,at:e.frontierDue-e.frontierWindow,until:e.frontierDue,hits:0};
+         }
+       }
+       if(name.includes('mix')) {
+         let j=0;
+         for(let row=0;row<5;row++) for(let col=0;col<7;col++) {
+           const x=39+47*col, y=110+row*75;
+           if ((row===2||row===3)&&Math.abs(x-180)<66) continue;
+           const unit=add(units[(j*7+2)%units.length],x,y,j+1,{isElite:j%11===2});
+           if(j%5===0) unit.hp*=.66;
+           j++;
          }
        }
     } else if(name==='reactions'){
@@ -255,6 +265,35 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
          e.strideDistance=travelled;
        }
     }
+  };
+  // An identical, deliberately dense volley for visual A/B tests. Keep
+  // this stress fixture separate from captured game states by default.
+  window.volley = () => {
+    const b=s.enemies.find(e=>e.isBoss&&!e.dead);
+    if(!b)throw Error('Volley needs a living boss');
+    b.statuses.paralyze={type:'paralyze',remaining:.25};
+    b.statuses.freeze={type:'freeze',remaining:.62};
+    b.statuses.burn={type:'burn',remaining:.82};
+    b.hitFlashTimer=.049; b.hitRecoil=.64;
+    for(let i=0;i<5;i++) for(let j=0;j<6;j++) {
+      const y=b.y+9+(500-b.y)*j/6;
+      const x=b.x+(i-2)*(13-j*.92);
+      s.projectiles.push({id:'fx-'+i+'-'+j,kind:'gun_bullet',owner:'player',element:'electric',
+        skillId:'gun',x,y,vx:(i-2)*23,vy:-750,radius:3.1,visualScale:1.48,life:1.64,
+        isBallistic:true,targetId:b.id});
+    }
+    for(let i=0;i<5;i++) {
+      s.effects.push({x:b.x+i-2,y:b.y,kind:'explosion',radius:32,timer:.16,maxTimer:.24});
+      s.effects.push({x:b.x+i-2,y:b.y,kind:'electro_bolt',radius:24,timer:.12,maxTimer:.20});
+    }
+    draw();
+    const events=[];
+    for(let i=0;i<24;i++) {
+      const x=b.x+(i%3-1)*5,y=b.y+(i%4-2)*2;
+      events.push({type:'hit',x,y,amount:38500+i,crit:i%4===1,targetId:b.id,
+        element:i%2?'electric':'ice',skillId:'gun',delivery:i%3?'pierce':'splash'});
+    }
+    renderer.ingestEvents?.(events);
   };
   window.draw = (wet=true) => r.render(s,{language:'zh',lang:'zh',cameraMode:'battle',range:false,roadReflections:wet});
   if(portrait){
@@ -408,7 +447,17 @@ def run(browser,args,backend):
     report['chromium']=browser.version
     report['scenes']={}
     for name in args.scenes.split(','):
-        count=page.evaluate('name=>setScene(name)',name)
+        if args.recorded:
+            if not name.replace('-','').isalnum():
+                raise ValueError('Expected the basename of a captured actor state')
+            saved=json.loads((args.recorded/('state-'+name+'.json')).read_text())
+            assert saved['stageNumber']==args.stage and saved['seed']==args.seed
+            count=page.evaluate('v=>{window.s=v;return v.enemies.length}',saved)
+            report['scenes'][name]=dict(count=count,recordedTick=saved['tick'],volley=args.volley)
+        else:
+            count=page.evaluate('name=>setScene(name)',name)
+        if args.volley:
+            page.evaluate('()=>volley()')
         times=([0,.125,.25,.375,.5,.75,1,1.125,1.25,1.5,1.75] if name=='crossing' else
                [0,.1,.2,.3,.4,.5,.6,.7,.8] if name=='step' else
                [0,.5,1,1.5,1.98,2,2.25,2.75,3.5,5] if name=='entry' else [None])
@@ -465,11 +514,15 @@ if __name__ == '__main__':
     parser.add_argument('--warm',type=int,default=4)
     parser.add_argument('--reflection-pairs',type=int,default=0)
     parser.add_argument('--portrait',action='store_true')
+    parser.add_argument('--recorded',type=Path,help='Replay synthetic states archived by actors-battle.py --archive-boss')
+    parser.add_argument('--volley',action='store_true',help='Overlay the same scripted volley on each boss fixture')
     parser.add_argument('--poses',type=int,default=0,help='Evenly spaced phases from one motion cycle in portrait mode')
     parser.add_argument('--attack',action='store_true')
     parser.add_argument('--no-capture',action='store_true')
     parser.add_argument('--allow-drops',action='store_true',help='Collect a pre-fix dropped-geometry baseline')
     args = parser.parse_args()
+    if (args.recorded or args.volley) and (args.portrait or args.frames):
+        parser.error('Use screen-size stills for --recorded or --volley')
     if args.reflection_pairs and (args.frames<2 or args.backend!='gl' or args.portrait):
         parser.error('--reflection-pairs needs --backend gl, a 3D scene and at least 2 frames')
     if (args.poses or args.attack) and not args.portrait:
