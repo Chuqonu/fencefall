@@ -58,6 +58,7 @@ function boostNow(state, objective) {
 
 export function fight(p, stage, seed, policy = 'balanced', options = {}) {
   const state = startRun({ stage, seed, profile: p, rematch: options.rematch === true, trial: options.trial === true, difficulty: 'normal', runId: options.runId || `fight-${seed}-${stage}-${policy}` });
+  if (options.rematch && !state.systems?.rematch) throw Error('Operation locked at stage ' + stage);
   if (options.trial && !state.trial) throw Error('Trial locked at stage ' + stage);
   let focused = 0, warningSeen = null;
   const cards = [];

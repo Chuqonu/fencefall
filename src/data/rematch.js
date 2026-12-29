@@ -41,9 +41,9 @@ export function getRematchSpec(stage) {
 export function isRematchUnlocked(p, stage) {
   if (!getRematchSpec(stage) || !Number.isInteger(p?.campaign?.highestCleared) || p.campaign.highestCleared < stage) return false;
   const key = 'stage_' + stage;
-  const stars = p.campaign.stars?.[key] ?? p.campaign.stars?.[stage];
+  const valid = n => Number.isInteger(n) && n >= 1 && n <= 3;
   return p.campaign.firstCleared?.[key] === true || p.campaign.firstCleared?.[stage] === true
-    || (Number.isInteger(stars) && stars >= 1 && stars <= 3);
+    || valid(p.campaign.stars?.[key]) || valid(p.campaign.stars?.[stage]);
 }
 export function rematchReward(p, stage) {
   const spec = getRematchSpec(stage);

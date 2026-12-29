@@ -2223,6 +2223,19 @@ function computeVictoryStars(state) {
   return 1;
 }
 
+// The historical high-water mark records that specific stage. Older
+// expeditions could skip intermediate stages, so a lower missing entry
+// needs a matching victory receipt before we suppress its first-clear prize.
+function hadRecordedVictory(profile, stage, key) {
+  const c = profile.campaign;
+  if (c.highestCleared === stage || c.firstCleared[key] || c.firstCleared[stage]
+      || c.stars[key] > 0 || c.stars[stage] > 0) return true;
+  if (c.highestCleared < stage) return false;
+  return Object.values(profile.settlementLedger || {}).some(receipt =>
+    isSettlement(receipt) && receipt.result === 'victory'
+    && (receipt.stageNumber === stage || receipt.stageId === key));
+}
+
 function isSettlement(value) {
   return isPlainObject(value)
     && typeof value.runId === 'string'
@@ -2534,9 +2547,7 @@ export function settleRun(profile, runState) {
 
   const isFirstClear = result === 'victory'
     && hasProfile
-    && !profile.campaign.firstCleared[stageKey]
-    && !profile.campaign.firstCleared[stageNum]
-    && !(profile.campaign.stars[stageKey] > 0 || profile.campaign.stars[stageNum] > 0);
+    && !hadRecordedVictory(profile, stageNum, stageKey);
 
   const doctrine = hasProfile ? settleDoctrine(profile, runState, result, stageNum) : null;
   const masteredCards = hasProfile && result === 'victory' ? recordBlueprints(profile, runState) : [];
