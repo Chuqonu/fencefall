@@ -22,6 +22,7 @@ import { getFrontierObjective, getTrialFeats } from './frontier.js';
 import { getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
 import { activeGearAffixes, validImprintedPart } from './doctrines-imprint.js';
 import { createGemFit } from './doctrines-gems.js';
+import { createRewardSources, workshopAccess } from './doctrines-sources.js';
 import { accruePatrol } from './doctrines-patrol.js';
 import { appendPaidId, hasPaidId } from './doctrines-history.js';
 import { createGemSynthesis, createGemRecycle, hasLooseRecipe } from './doctrines-synthesis.js';
@@ -1106,6 +1107,10 @@ export const previewGemSynthesis = gemSynthesis.preview;
 export const applyGemSynthesis = gemSynthesis.apply;
 export const previewGemRecycle = gemRecycle.preview;
 export const applyGemRecycle = gemRecycle.apply;
+export const getDoctrineRewardSources = createRewardSources({
+  previewTrial: getTrialRewardPreview, getWashOptions: getTargetWashOptions,
+  equipped: isGemEquippedAnyPage, gemLimit: GEM_BAG_LIMIT,
+});
 
 export function autoFillGemPage(profile, pageIdx) {
   if (!isPlainObject(profile)) return fail('invalidProfile');
@@ -1375,11 +1380,8 @@ export function getTargetWashOptions(profile, gemId) {
     const resource = funds.coins < cost.coins ? 'insufficientCoins'
       : funds.washSolvent < cost.washSolvent ? 'insufficientWashSolvent'
       : funds[material] < cost[material] ? missing : null;
-    const stages = dossier.routes[routeId].stages;
     for (const frontier of [false, true]) {
-      const earned = frontier ? stages.filter((n) => n >= FRONTIER_START).length : stages.length;
-      const required = frontier ? 3 : 5;
-      const unlocked = earned >= required || (!frontier && highest >= FRONTIER_START - 1);
+      const { earned, required, unlocked } = workshopAccess(dossier, highest, routeId, frontier);
       for (const affixId of frontier ? rare : regular) {
         if (affixId === gem.affixId || getGemBucketForAffix(affixId) !== bucket) continue;
         const value = getGemAffixValue(affixId, gem.rarity);
