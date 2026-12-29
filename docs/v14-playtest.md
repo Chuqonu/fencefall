@@ -121,3 +121,10 @@
 - 老版连续长测保留上一包的过场处理，第 119 关胜利后最后一记超载点到图鉴，存档已有 119 个已结算编号，选中 120。采用原第 118 关已结算档和种子 1785183439 在新引擎重建末波，选卡来自测试策略。重新点按旧超载位置，触摸和鼠标都被过场保护接下，停留在结算，之后开战均正确进入 120。现保护战斗切换到结果与第一项选择，后续连选保留快速操作。
 - `python scripts/check-viewport.py --lang en --battle --aim-map --controls --sizes 844x390 --strict --out artifacts/land`，`python scripts/check-lanes.py --sample 80波样本.json --input touch --map --width 812 --height 375 --renderer webgl2 --lang en --out artifacts/flank`。`node scripts/make-battle-sample.mjs --stage=300 --seed=15077 --route=arc --trial --at-wave=20 --out=w20.json` 生成进场存档，传入 `check-viewport.py --slots w20.json --sizes 844x390 --aim-map --renderer webgl2` 重测。
 - 固定检查点 11a 的连续浏览器档在第 130 关后有 388 星、123 枚战术勋章，指挥官 99、城墙 82。第 91–118 和 120–130 关 39 份完整战报中未记到实际城墙损血。已打通者的投入优势较大，本轮数据支持增加可选的中段挑战。该队列会使用首包、升级、战术和超载，不能代表未整备的普通玩家。
+
+### 洗练与保留原件
+
+- 检查点 21，`21f6358`。普通洗练会剔除当前词条，并按旧存档的部件限制过滤。起手加选的实际概率，在一颗闲置宝石和保留旧头盔槽的宝石上分别为 6.87% 和 7.69%。相同条件下花 24 份洗练剂随机洗三次，至少一次出现该词条的概率为 19.23%。目标已解锁时还可花同样的洗练剂，加金币和材料定向替换。面板分别显示这些代价，预览不会推进随机序列。
+- 替换前显示同级以上是否只剩一个原件，标出受影响的所有宝石页。「第 1、8 页」表示同时影响两页。洗练待定时，刷新仍保留已付费的候选，锁住后可先解锁再决定。窄屏英文操作按钮曾被遮挡，缩短文案并让正文独立滚动。
+- `node scripts/doctrines-wash.mjs --out=artifacts/wash`，再执行 `python scripts/check-wash.py --input artifacts/wash --case duplicates --out artifacts/preview`。四个离线合成存档共 39 项操作，随机洗练剂 24 → 16，刷新、保留旧件不再扣费，单件、锁定和撤销保护均验证。独立重建 843 项测试通过，截图及日志在 `evidence/25-wash`。
+- 连战的第 138 关胜利后，旧检查点 11a 再次遇到最后一次超载点进图鉴。沿用已结算存档，139 关起切换到检查点 21，逐关更新最新存档，每十关另存一份，保留所用包号。
