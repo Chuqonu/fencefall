@@ -1,3 +1,4 @@
+import { TOTAL_STAGES } from '../src/shared.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRun, exportRun } from '../src/engine.js';
@@ -21,7 +22,7 @@ function approach(stage, difficulty) {
 }
 
 test('a single off-field approach hands its actual lane, speed and stride to a live boss after reload', () => {
-  for (const stage of [5, 28, 100, 200, 210, 220, 230, 240, 250, 260, 270, 280, 290, 300]) {
+  for (const stage of [5, 28, 100, ...Array.from({ length: TOTAL_STAGES / 10 - 19 }, (_, i) => 200 + i * 10)]) {
     for (const difficulty of ['normal', 'nightmare']) {
       let state = approach(stage, difficulty);
       const a = state.systems.waves.approach;

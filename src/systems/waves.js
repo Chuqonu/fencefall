@@ -12,6 +12,7 @@ import { ARENA, DIFFICULTIES, WAVES_PER_STAGE, clamp, emit, hashSeed, random } f
 import { ENEMIES, getEnemyResists, getEnemyWeaknesses } from '../data/enemies.js';
 import { getStagePhases, getStageSpec, stageNumber } from '../data/expeditions.js';
 import { beginEndlessSignal, endlessFlank } from './frontier-endless.js';
+import { formTrain } from './frontier-fortress.js';
 import { beginFrontierWave } from './frontier.js';
 import { spawnEnemy, spawnScaledMinion } from './movement.js';
 
@@ -500,8 +501,11 @@ export function updateWaves(state, dt = 0) {
 
   // Spawn due entries from queue (respecting MAX_LIVING_ENEMIES cap for buttery FPS, prioritizing Elites/Bosses)
   let livingCount = countLiving(state);
+  // Leave room for a locomotive and its two already-budgeted escorts.
+  const railway = !state.endless && spec?.frontier?.id === 'fortress';
+  const ordinaryCap = railway ? MAX_LIVING_ENEMIES - 3 : MAX_LIVING_ENEMIES;
   while (director.queue.length > 0) {
-    const item = takeNextDueEntry(director.queue, state.time, livingCount < MAX_LIVING_ENEMIES);
+    const item = takeNextDueEntry(director.queue, state.time, livingCount < ordinaryCap);
     if (!item) break;
     const spawnOpts = {
       hp: item.hp,
@@ -530,6 +534,11 @@ export function updateWaves(state, dt = 0) {
     if (spawned) {
       livingCount += 1;
       state.wave.spawned = (state.wave.spawned || 0) + 1;
+      if (railway && (spawned.isElite || spawned.isBoss)) {
+        const cars = formTrain(state, spawned, spawnEnemy, MAX_LIVING_ENEMIES - livingCount);
+        state.wave.spawned += cars;
+        livingCount += cars;
+      }
       if (spawned.isElite) state.wave.elitesSpawned = (state.wave.elitesSpawned || 0) + 1;
       if (spawned.isBoss) {
         state.wave.bossSpawned = true;

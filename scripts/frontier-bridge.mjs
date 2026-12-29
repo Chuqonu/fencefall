@@ -48,7 +48,9 @@ function endless(run) {
 }
 
 const args = Object.fromEntries(process.argv.slice(2).map(t => t.replace(/^--/, '').split('=')));
-const stages = (args.stages || '200,260,270,280,290,300').split(',').map(Number);
+const stages = args.stages
+  ? args.stages.split(',').map(Number)
+  : Array.from({ length: (TOTAL_STAGES - 200) / 10 + 1 }, (_, i) => 200 + i * 10);
 const seed = Number(args.seed || 11);
 const rows = [];
 for (const boundary of stages) {

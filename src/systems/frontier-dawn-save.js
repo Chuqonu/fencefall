@@ -20,7 +20,7 @@ const DAWN_FIELDS = [
 const ACTOR_FIELDS = ['frontierGate', 'frontierCarrier', 'frontierRevealed', 'frontierHiddenTwice', 'frontierLinks', 'frontierRelay'];
 
 export function validDawnActor(e, f, s) {
-  if (!f || s.stageNumber <= 260 || !e.frontier) return absent(e, ACTOR_FIELDS);
+  if (!f || s.stageNumber <= 260 || s.stageNumber > 300 || !e.frontier) return absent(e, ACTOR_FIELDS);
   if (e.frontierRule === 'rail') {
     if (typeof e.frontierCarrier !== 'boolean' || !integer(e.frontierGate, -1, 2)) return false;
     const early = railArmsOnEntry(s.stageNumber, e.waveNum, e.isBoss, s.trial);
@@ -97,7 +97,7 @@ function validModules(f, stage, snapshot, cycle, now) {
 }
 
 export function validDawnState(f, stage, snapshot, cycle) {
-  if (stage <= 260) return absent(f, DAWN_FIELDS);
+  if (stage <= 260 || stage > 300) return absent(f, DAWN_FIELDS);
   if (!['tether', 'beacon', 'rail', 'citadel'].includes(f.rule)) return false;
   const now = snapshot?.time ?? 1e8;
   if (!validLink(f, now, snapshot?.trial) || !validModules(f, stage, snapshot, cycle, now)) return false;

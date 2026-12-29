@@ -90,6 +90,22 @@ export function objectiveReview(state, f) {
   const min = objective.target;
   if (!advancedConvoy(stage) && !advancedRelay(stage)) {
     const hints = {
+      fortress: {
+        zh: '提前一波按住道岔预拆。来车后瞄准联钩或手瞄主炮命中车厢。',
+        en: 'Hold a switch one wave early. Hold a coupling or hit the car with aimed shots on arrival.',
+      },
+      salvage: {
+        zh: '看到连爆 ×2 以上时，按住任一相连废铁或开超载。',
+        en: 'When Chain shows ×2 or higher, hold a linked piece or boost.',
+      },
+      airlift: {
+        zh: '夺舱后按住敌群引导落点，等炸弹命中再松手。',
+        en: 'Guide a captured bomb into a crowd. Keep aiming until impact.',
+      },
+      refraction: {
+        zh: '晶体蓄光时，手瞄晶体或侧翼目标。超载也能增强折射。',
+        en: 'Aim at the crystal or its flank target while it charges, or boost the beam with Overdrive.',
+      },
       tether: {
         zh: '先手瞄任一端或超载命中，再击杀一端、追击另一端。',
         en: 'Aim at either end or hit it during Overdrive. Kill one, then hit its partner.',
@@ -106,7 +122,7 @@ export function objectiveReview(state, f) {
     return {
       key: f.id, wave: f.wave, count: objective.count, tone: 'info',
       label: { zh: objective.name.zh + ' ' + score, en: objective.name.en + ' ' + score },
-      hint: hints[f.id],
+      hint: hints[f.id] || objective.goal,
     };
   }
   return {
@@ -143,6 +159,26 @@ const SPECTRUM = {
 };
 
 const ADVANCED = {
+  fortress: {
+    zh: '拆车手', en: 'Coupling Cutter', thresholds: [0, 2, 3],
+    description: n => ({ zh: '手瞄拆掉 ' + n + ' 节车厢并通关，道岔预拆也算', en: 'Manually cut ' + n + ' cars and win. Switches count' }),
+    progress: f => f.manualStops || 0,
+  },
+  salvage: {
+    zh: '拆解师', en: 'Dismantler', thresholds: [0, 2, 3],
+    description: n => ({ zh: '手瞄或超载连爆两块以上废铁，完成 ' + n + ' 次并通关', en: 'Aim or boost to chain at least 2 pieces on ' + n + ' occasions and win' }),
+    progress: f => f.activeLinks || 0,
+  },
+  airlift: {
+    zh: '领航员', en: 'Bombardier', thresholds: [0, 2, 3],
+    description: n => ({ zh: '手瞄引导空投炸弹命中 ' + n + ' 次并通关', en: 'Land ' + n + ' manually guided bombs and win' }),
+    progress: f => f.podGuided || 0,
+  },
+  refraction: {
+    zh: '引光者', en: 'Prism Pilot', thresholds: [0, 4, 7],
+    description: n => ({ zh: '手瞄或超载增强折射，命中 ' + n + ' 次并通关', en: 'Boost ' + n + ' successful rays with aim or Overdrive and win' }),
+    progress: f => f.boostedBursts || 0,
+  },
   convoy: PRECISION, relay: SPECTRUM,
   tether: {
     zh: '引索手', en: 'Line Cutter', thresholds: [0, 2, 3],
@@ -171,6 +207,36 @@ const ADVANCED = {
 };
 
 const OBJECTIVES = {
+  fortress: {
+    zh: '扳闸员', en: 'Rail Guard', thresholds: [3, 4, 6],
+    description: n => ({ zh: '拆掉 ' + n + ' 节武装车厢并通关', en: 'Disable ' + n + ' car weapons and win' }),
+    progress: f => f.interrupts || 0,
+  },
+  salvage: {
+    zh: '引爆员', en: 'Demolitionist', thresholds: [4, 6, 8],
+    description: n => ({ zh: '引爆 ' + n + ' 块废铁并通关', en: 'Detonate ' + n + ' scrap pieces and win' }),
+    progress: f => f.interrupts || 0,
+  },
+  airlift: {
+    zh: '截空员', en: 'Interceptor', thresholds: [2, 3, 5],
+    description: n => ({ zh: '截获 ' + n + ' 个空投舱并通关', en: 'Claim ' + n + ' cargo pods and win' }),
+    progress: f => f.interrupts || 0,
+  },
+  sluice: {
+    zh: '净水员', en: 'Mine Sweeper', thresholds: [2, 4, 5],
+    description: n => ({ zh: '导入亮网 ' + n + ' 枚浮雷并通关', en: 'Steer ' + n + ' mines into the lit net and win' }),
+    progress: f => f.interrupts || 0,
+  },
+  refraction: {
+    zh: '接光员', en: 'Beam Guide', thresholds: [2, 4, 5],
+    description: n => ({ zh: '折射命中侧翼 ' + n + ' 次并通关', en: 'Hit the flank with ' + n + ' beams and win' }),
+    progress: f => f.interrupts || 0,
+  },
+  rescue: {
+    zh: '护桥人', en: 'Bridge Keeper', thresholds: [2, 3, 4],
+    description: n => ({ zh: '送达 ' + n + ' 辆抢修车并通关', en: 'Deliver ' + n + ' repair trucks and win' }),
+    progress: f => f.delivered || 0,
+  },
   tether: {
     zh: '解索员', en: 'Unbound', thresholds: [2, 4, 5],
     description: n => ({ zh: '击杀一端后追击另一端，断索 ' + n + ' 次并通关', en: 'Kill one end and hit the survivor. Cut ' + n + ' links and win' }),

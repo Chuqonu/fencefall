@@ -1,5 +1,5 @@
 // Fixed-step campaign verifier. Synthetic fixtures only, no I/O with player saves.
-// node scripts/frontier-sim.mjs --stages=201-300 --profiles=legacy --seeds=11,42 --require-medal
+// node scripts/frontier-sim.mjs --stages=201-360 --profiles=scaled --seeds=11,42 --require-clear
 // node scripts/frontier-sim.mjs --profiles=legacy,income,scaled --routes=match,none,breach,arc,guard
 // node scripts/frontier-sim.mjs --trial --speed=3 --latency=.4 --modes=react,off --save-every=30
 import assert from 'node:assert/strict';
@@ -14,6 +14,8 @@ import {
 import { SKILLS } from '../src/data/skills.js';
 import { getFrontierTrial, isFrontierTrialUnlocked } from '../src/data/frontier.js';
 import { getStageSpec, TOTAL_STAGES } from '../src/data/expeditions.js';
+import { getFrontierMarkers, readFortress, GATE_XS } from '../src/data/frontier-restart-signals.js';
+import { largestChain } from '../src/systems/frontier-salvage.js';
 import { configureDoctrine, getDoctrineProgress } from '../src/systems/doctrines.js';
 import { getFrontierCue, getFrontierObjective, getFrontierReview, getTrialFeats } from '../src/systems/frontier.js';
 import { settleRun } from '../src/systems/progression.js';
@@ -56,6 +58,33 @@ function actionCue(state, mode) {
     if (state.stageNumber === 220 && f.tideAt - state.time > 2.2) return null;
     if (state.stageNumber === 240 && f.flank && f.flank.until - state.time > 2.4) return null;
     if (state.stageNumber === 260 && !f.tideAt && !f.flank) return null;
+  }
+  if (f?.id === 'fortress' && mode !== 'ready') {
+    if (!f.train?.action || (mode === 'selective' && f.train.until - state.time > 2.4)) return null;
+    return f.train.wave + '-' + f.train.action;
+  }
+  if (f?.id === 'salvage' && mode !== 'ready') {
+    const m = f.magnet;
+    if (!m || !f.scraps.length) return null;
+    const group = largestChain(f.scraps);
+    if (mode === 'selective' && (m.until - state.time > 3.4 || f.scraps.length >= 3)) return null;
+    if (state.time - m.at < 1.2 && !(group & (group - 1))) return null;
+    return 'magnet';
+  }
+  if (f?.id === 'airlift' && mode !== 'ready') {
+    if (!f.pod || f.pod.armed) return null;
+    if (mode === 'selective' && f.pod.phase === 'lift') return null;
+    return 'pod';
+  }
+  if (f?.id === 'sluice' && mode !== 'ready') {
+    if (!f.mine || f.mine.locked) return null;
+    if (mode === 'selective' && (!f.mine.reverseAt || od.uses >= 2)) return null;
+    return 'steer';
+  }
+  if (f?.id === 'refraction' && mode !== 'ready') return f.lens && !f.lens.strong ? 'lens' : null;
+  if (f?.id === 'rescue' && mode !== 'ready') {
+    if ((mode === 'reserve' || mode === 'selective') && state.stageNumber === 310 && f.wave >= 16 && !f.hook?.crab) return null;
+    return f.hook ? 'hook' : f.hazard ? 'block' : null;
   }
   if (mode === 'reserve' && f?.id === 'citadel' && state.trial && state.stageNumber === 300 && f.wave >= 14) {
     return f.wave === 20 && f.pulse?.bit === 0 && !f.pulse.relay ? 'pulse' : null;
@@ -104,6 +133,8 @@ function verifySave(state) {
   assert.equal(restored.trial, state.trial);
   assert.deepEqual(getFrontierCue(restored, 'zh'), before);
   assert.deepEqual(getFrontierObjective(restored), getFrontierObjective(state));
+  assert.deepEqual(restored.systems.frontier, state.systems.frontier);
+  assert.deepEqual(getFrontierMarkers(restored), getFrontierMarkers(state));
   assert.deepEqual(getTrialFeats(restored), getTrialFeats(state));
   assert.deepEqual(restored.systems.frontier?.review, state.systems.frontier?.review);
   restored.paused = false;
@@ -112,7 +143,7 @@ function verifySave(state) {
 
 export function simulateFrontier({
   stage, profile, seed, route = 'match', mode = 'react', source = 'fixture',
-  reload = true, trial = false, speed = 1, latency = .4, saveEvery = 0, picks = 'route', onSettled,
+  reload = true, trial = false, speed = 1, latency = .4, saveEvery = 0, picks = 'route', onSettled, onTick,
 }) {
   const spec = getStageSpec(stage);
   assert.ok(spec);
@@ -140,6 +171,8 @@ export function simulateFrontier({
   const shieldsAtStart = state.fence.immunityHits || 0;
   let nextSave = saveEvery, saveChecks = 0, approachChecked = false;
   let warning = null, damagingHits = 0, shieldsSpent = 0, peakQueue = 0;
+  let firstDamage = null, firstTrain = null, turns = 0;
+  let visibleTrain = 0, peakTurn = 0, fullyVisible = 0, railWave = 0;
   let earlyKills = 0, firstKill = null;
   let decisions = 0, windows = 0, roulettes = 0, peak = 0, hits = 0;
   let firstDraft = null, bossStart = null, bossEnd = null, savedAt = null;
@@ -174,15 +207,48 @@ export function simulateFrontier({
       const survivor = f?.link && { id: f.link.remainingId || f.link.bId, started: f.link.pursuitAt ?? f.link.at };
       const hidden = state.enemies.find(e => e.frontierRevealed === false && e.frontierDue > 0 && e.hp > 0);
       const beam = hidden && { id: hidden.id, started: hidden.frontierDue - hidden.frontierWindow };
-      const marker = f?.salvo || f?.flank || siren || pilot || survivor || beam || f?.pulse
+      const prism = f?.lens && { id: f.lens.chargeAt && f.lens.targetId || f.lens.id, at: f.lens.at };
+      const rudder = f?.mine && { at: f.mine.at, x: GATE_XS[Number(f.mine.side > 0)], y: 50 };
+      const pod = f?.pod;
+      const cargo = pod && { at: pod.at, id: pod.carrierId };
+      const landing = pod?.phase === 'drop' && (pod.armed
+        ? state.enemies.filter(e => e.hp > 0 && !e.burrowed && e.y >= 0)
+          .sort((a, b) => b.y - a.y)[0] : pod);
+      const mask = f?.magnet ? largestChain(f.scraps) : 0;
+      const pair = mask & (mask - 1);
+      const chain = mode === 'selective' ? pair & (pair - 1) : pair;
+      const piece = mask && (chain || f.magnet.until - state.time < 2.6)
+        && f.scraps.find((p, i) => mask & (1 << i));
+      const metal = piece && { at: f.magnet.at };
+      const rig = (f?.train || f?.turnout) && readFortress(state);
+      const coupling = rig?.links?.find(l => l.active);
+      const lever = f?.turnout && !f.turnout.choice && rig.switches.find(p => p.role === (f.turnout.wave % 10 ? 'ram' : 'gun'));
+      const rail = lever ? { at: f.turnout.at } : coupling && { at: rig.train.at };
+      const marker = rail || metal || cargo || rudder || prism || f?.hook || f?.hazard || f?.salvo || f?.flank || siren || pilot || survivor || beam || f?.pulse
         || (leader && { id: leader.id, started: f.startedAt });
-      const target = marker && state.enemies.find(e => e.id === marker.id && e.hp > 0);
+      const target = lever || coupling || piece || landing || rudder || marker && state.enemies.find(e => e.id === marker.id && e.hp > 0);
       const aim = target && state.time - (marker.at ?? marker.started) >= latency * speed;
       setManualAim(state, !!aim, aim ? target.x : undefined, aim ? target.y : undefined);
     }
     respond(state);
     const before = state.time;
+    const priorDamage = state.stats.fenceDamage || 0;
     advance(state, .1);
+    if (state.stats.fenceDamage > priorDamage) firstDamage ??= state.wave.current;
+    if (state.systems.frontier?.train) {
+      const rig = readFortress(state);
+      if (rig?.links.length) {
+        firstTrain ??= round(state.time);
+        visibleTrain += state.time - before;
+        if (rig.links.length === 2) fullyVisible += state.time - before;
+        peakTurn = Math.max(peakTurn, rig.train.turn);
+        if (rig.train.turn >= .5 && railWave !== rig.train.wave) {
+          turns++;
+          railWave = rig.train.wave;
+        }
+      }
+    }
+    if (onTick) onTick(state);
     stalled = state.time === before ? stalled + 1 : 0;
     peak = Math.max(peak, state.enemies.length);
     peakQueue = Math.max(peakQueue, state.director.queue.length);
@@ -240,7 +306,11 @@ export function simulateFrontier({
     win: state.phase === 'victory', wave: state.wave.current,
     time: round(state.time), bossTime: bossStart && round((bossEnd ?? state.time) - bossStart),
     minWallPct: round(100 * minWall), hpPct: round(100 * state.fence.hp / state.fence.maxHp),
-    wallHits: hits, damagingHits, shieldsSpent, shieldsAtStart,
+    // Visual event counts are lower bounds in very busy waves. The
+    // cumulative damage value is independent of the capped event queue.
+    wallHits: hits, damagingHits, shieldsSpent, shieldsAtStart, firstDamage, grossWallDamage: state.stats.fenceDamage,
+    ...(f?.id === 'fortress' ? { firstTrain, turns, visibleTrain: round(visibleTrain),
+      fullyVisible: round(fullyVisible), peakTurn: round(peakTurn) } : {}),
     peak, peakQueue, kills: state.kills, firstKill, earlyKills, firstDraft, decisions, windows, roulettes,
     warningLead: bossStart && warning ? round(bossStart - warning) : null, approachChecked,
     cards: selected, skills: state.learnedSkills, gun: state.gun.element,
@@ -249,6 +319,16 @@ export function simulateFrontier({
     counters: f && {
       breaks: f.breaks, surges: f.surges, interrupts: f.interrupts, stops: f.stopped,
       volleys: f.volleys, cooled: f.cooled, vented: round(f.vented), meltdowns: f.meltdowns,
+      trains: f.trainCount, gunStops: f.gunStops, ramStops: f.ramStops, manualStops: f.manualStops,
+      doubles: f.doubleBreaks, activeTrains: f.aimedTrains, prepared: f.preparedStops, manualRoles: f.manualRoles,
+      metal: f.scrapCreated, chained: f.linkedBursts, activeLinks: f.activeLinks, manualLinks: f.manualLinks, triples: f.manualTriples, maxScrap: f.largestLink,
+      armor: f.ironGranted, metalHits: f.scrapVictims,
+      pods: f.podCount, queenPods: f.queenPods, guided: f.podGuided, podHits: f.podHits,
+      clusters: f.podClusters, victims: f.podVictims, shields: f.podShields,
+      launched: f.launched, backwashes: f.backwashes, steered: f.steered, shocks: f.shocks,
+      reflectedHits: f.reflectedHits, boostedBursts: f.boostedBursts, multiBursts: f.multiBursts, queenUses: f.queenUses,
+      dispatched: f.dispatched, delivered: f.delivered, lost: f.lost, bumps: f.bumps,
+      activeCuts: f.activeCuts, braces: f.braces, repaired: f.repaired, crabCut: f.crabCut, hookMisses: f.hookMisses,
       modules: f.modules, coreFocused: f.coreFocused, fastLinks: f.fastLinks, guidedLinks: f.guidedLinks,
       darkLights: f.darkLights, darkGuided: f.darkGuided, manualLights: f.manualLights, guidedLights: f.guidedLights,
       earlyCarts: f.earlyCarts, brakes: f.brakes, jammedRails: f.jammedRails,
@@ -286,7 +366,7 @@ function run() {
   const finales = Array.from({ length: (TOTAL_STAGES - 200) / 10 }, (_, i) => 210 + i * 10).join(',');
   const stages = numbers(opts.stages || (trial ? finales : '199-201,' + finales), 2, TOTAL_STAGES);
   const seeds = numbers(opts.seeds || '11,42,73', 0, 0xffffffff);
-  const profiles = choices(opts.profiles || 'legacy,income', ['legacy', 'income', 'scaled']);
+  const profiles = choices(opts.profiles || 'legacy,income', ['legacy', 'income', 'restart', 'scaled']);
   const routes = choices(opts.routes || 'match', ['match', ...Object.keys(POLICIES)]);
   const modes = choices(opts.modes || 'react', ['react', 'ready', 'off', 'aim', 'selective', 'reserve']);
   const picking = choices(opts.picks || 'route', ['route', 'hint', 'first']);
@@ -314,10 +394,11 @@ function run() {
   const fixtures = {
     legacy: () => buildLegacyProfile(200),
     income: () => buildJourney({ through: 200, seed: fixtureSeed, stars: 2 }),
+    restart: () => buildJourney({ through: 300, seed: fixtureSeed, stars: 2 }),
   };
   const start = Date.now();
   for (const source of profiles) {
-    // Freeze the loadout at S200 to isolate encounter and tactic differences.
+    // Freeze loadouts at the selected checkpoint to isolate encounter differences.
     // Direct engine snapshots skip stage selection, not combat.
     const frozen = fixtures[source]?.();
     for (const stage of stages) {

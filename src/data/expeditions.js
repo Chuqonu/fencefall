@@ -1,8 +1,8 @@
 /**
  * Campaign including ten Frontier chapters (10 stages/chapter, 20 waves/stage).
  *
- * - Continuous Stage 1–300 scaling formulas (recAtk, recPower, walkerHp, walkerDmg, gearTier, stageEnemyCount)
- * - Handcrafted stages 1–20, landmark encounters through stage 200, and ten Frontier sectors
+ * - Continuous campaign scaling formulas (recAtk, recPower, walkerHp, walkerDmg, gearTier, stageEnemyCount)
+ * - Handcrafted stages 1–20, landmark encounters through stage 200, and sixteen Frontier sectors
  * - Lazy-cached getStageSpec() & getStagePhases(): zero eager campaign wave expansion on module import!
  */
 import {
@@ -899,7 +899,10 @@ function buildStagePhases(n) {
     } else if (isEliteWave) {
       // Waves 5, 10, 15: Elite Spawn (+ Supply Roulette drop!) + dense escort swarm
       const eliteWalkMult = w === 5 ? 14 : w === 10 ? 18 : 22;
-      const eliteKind = w === 5 ? secondary : w === 10 ? tertiary : (spec.enemies[2] || primary);
+      // Hang a drop pod from a real flyer. Keep the original elite HP
+      // budget, roulette and wave size, including a possible ground escort.
+      const eliteKind = spec.frontier?.id === 'airlift' && n >= 334
+        ? spec.enemies[0] : w === 5 ? secondary : w === 10 ? tertiary : (spec.enemies[2] || primary);
       const eliteCount = isDualElite ? 2 : 1;
       const modCount = n >= 151 ? 2 : n >= 51 ? 1 : 0;
 

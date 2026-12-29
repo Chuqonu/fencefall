@@ -35,9 +35,9 @@ function shot(s, enemy, damageType = 'physical', amount = 100) {
   return damageEnemy(s, enemy, amount, { damageType, skillId: 'gun', noCrit: true, allowProcs: false });
 }
 
-test('all ten sectors are reachable from the old finale, with real lineups, lane plans and bilingual objectives', () => {
-  assert.equal(TOTAL_STAGES, 300);
-  assert.equal(CHAPTERS.length, 30);
+test('all sectors are reachable from the old finale, with real lineups, lane plans and bilingual objectives', () => {
+  assert.equal(TOTAL_STAGES, 360);
+  assert.equal(CHAPTERS.length, TOTAL_STAGES / 10);
   assert.equal(getStageSpec(200).boss, 'boss_chaos_maker');
   assert.equal(getStageSpec(200).frontier, undefined);
   assert.equal(getFrontierObjective(200), null);
@@ -87,8 +87,8 @@ test('all ten sectors are reachable from the old finale, with real lineups, lane
     assert.equal(supplies, 3);
   }
   assert.equal(layouts.size, 5);
-  assert.equal(names.size, 100);
-  assert.equal(rules.size, 10);
+  assert.equal(names.size, TOTAL_STAGES - 200);
+  assert.equal(rules.size, (TOTAL_STAGES - 200) / 10);
   assert.equal(nextStageId(TOTAL_STAGES), null);
   assert.equal(getStageSpec(TOTAL_STAGES + 1), null);
 });

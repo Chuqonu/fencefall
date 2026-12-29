@@ -51,7 +51,7 @@ test('a fresh gunner gets multiple visible hits and the first draft in wave one'
 });
 
 test('W1 vanguards preserve every regular, random spawn lane and raw XP budget at all four difficulties', () => {
-  for (const stage of [3, 9, 51, 105, 200, 260, 300]) assert.equal(getStagePhases(stage)[0].openingScout, undefined);
+  for (const stage of [3, 9, 51, 105, 200, 260, 300, 301, 360]) assert.equal(getStagePhases(stage)[0].openingScout, undefined);
   for (let stage = 10; stage <= 50; ++stage) {
     const phases = getStagePhases(stage);
     const { groups, from, openingScout } = phases[0];

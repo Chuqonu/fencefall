@@ -9,6 +9,11 @@ import { ENEMIES } from '../data/enemies.js';
 import { getStageSpec, getStagePhases } from '../data/expeditions.js';
 import { MIRROR_WARNING } from './frontier-artillery.js';
 import { validDawnActor, validDawnState } from './frontier-dawn-save.js';
+import { validCarriage } from './frontier-fortress-save.js';
+import { validMagnetCarrier } from './frontier-salvage-save.js';
+import { validPayload } from './frontier-airlift-save.js';
+import { validCrystal } from './frontier-refraction-save.js';
+import { validEscortContact } from './frontier-rescue-save.js';
 import { validEndlessSignal } from './frontier-endless.js';
 import { validFormation } from './frontier-paths.js';
 import { FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
@@ -93,7 +98,10 @@ export function validEncounterSnapshot(s, stage, f) {
   const approach = schedule?.approach;
   if (!optional(s.systems?.waves?.bossAt, 0, s.time)) return false;
   if (approach != null && !validApproach(approach, stage)) return false;
-  for (const e of s.enemies) if (!validActor(e, f) || !validDawnActor(e, f, s)) return false;
+  for (const e of s.enemies) {
+    if (!validActor(e, f) || !validDawnActor(e, f, s) || !validEscortContact(e, f) || !validCrystal(e, f)
+        || !validPayload(e, f) || !validMagnetCarrier(e, f) || !validCarriage(e, f, s)) return false;
+  }
   if (f === undefined) return stage <= 260 || s.endless === true || !s.director?.nextWave;
   if (!record(f)) return false;
   if (!s.trial && (f.flank != null || f.pilotId != null || f.echo !== undefined || f.echoAt !== undefined)) return false;

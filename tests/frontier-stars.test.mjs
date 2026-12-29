@@ -36,10 +36,13 @@ test('legacy expeditions preserve real scores and malformed values neither clamp
   const p = { expeditions: { stage_1: { clears: 4, bestTime: 32 }, stage_2: { clears: 2, stars: 3 } } };
   assert.deepEqual(stageClearRecord(p, 1), { clears: 4, stars: 0, bestTime: 32 });
   assert.equal(totalStarsEarned(p), 3);
+  for (const invalid of ['2', 'stage_-1', 2.4, null, true, {}, [], NaN, TOTAL_STAGES + 1]) {
+    assert.equal(getRecordedStars(p, invalid), 0);
+  }
   for (const value of [0, -1, 1.5, 4, 1e8, NaN, Infinity, '3', true, {}, []]) {
     const profile = { campaign: { stars: { 1: value, stage_1: value, stage_2: 2, 2: value } } };
     assert.equal(getRecordedStars(profile, 1), 0);
     assert.equal(totalStarsEarned(profile), 2);
-    assert.equal(getRecordedStars(profile, value), value === 2 ? 2 : 0);
+    assert.equal(getRecordedStars(profile, 2), 2);
   }
 });

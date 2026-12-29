@@ -3,6 +3,10 @@
  * wave queue. Only the selected stage is turned into groups and directives.
  */
 import { freezeDeep, STAGES_PER_CHAPTER } from '../shared.js';
+import {
+  RECOVERY_FINALES, RECOVERY_MODIFIERS, RECOVERY_REGIONS, RECOVERY_RULES, RECOVERY_STAGES,
+  RECOVERY_TRIALS, briefRecovery,
+} from './frontier-restart.js';
 
 const copy = (zh, en) => ({ zh, en });
 
@@ -21,9 +25,11 @@ export const FRONTIER_CHAPTERS = freezeDeep([
   region(28, 'beacon', '雾灯内港', 'Foglight Quay', '#153136', '#2b4848', '#93ffe1'),
   region(29, 'rail', '沉轨运场', 'Sunken Rail', '#332521', '#493738', '#ff905e'),
   region(30, 'citadel', '黎明中枢', 'Dawn Citadel', '#1e3c47', '#40535a', '#ffe599'),
+  ...RECOVERY_REGIONS.map(row => region(...row)),
 ]);
 
 export const FRONTIER_RULES = freezeDeep({
+  ...RECOVERY_RULES,
   convoy: {
     name: copy('护板纵队', 'Armored Convoy'),
     hint: copy('连射拆板，趁破甲集火', 'Strip plates, then burst'),
@@ -98,6 +104,7 @@ function mission(zh, en, lineup, formation, boss = null, cycle = null) {
 }
 
 const MISSIONS = {
+  ...RECOVERY_STAGES,
   convoy: [
     mission('废轨哨卡', 'Rail Checkpoint', 'twohead heavy armored', 'column'),
     mission('双向闸门', 'Twin Gates', 'hyena armored shield', 'pincer'),
@@ -221,6 +228,7 @@ const MISSIONS = {
 };
 
 const FINALES = {
+  ...RECOVERY_FINALES,
   convoy: copy('重闸守卫', 'Gatekeeper'),
   tide: copy('深渊领航员', 'Abyss Pilot'),
   relay: copy('反相使者', 'Inverter'),
@@ -258,6 +266,7 @@ export function buildFrontierSpec(stage, chapter) {
     formationHint: FORMATION_HINTS[formation],
     accent: chapter.palette.accent,
   };
+  if (stage > 300) briefRecovery(stage, frontier);
   if (boss === 'boss_abyssal' && stage <= 260) {
     frontier.counter = id === 'siege'
       ? copy('击杀标记敌人或开启超载断炮。首领受冰冻会回血，改用电磁穿刺。', 'Kill marked spotters or use Overdrive. Freeze heals the boss. Use Electro Pierce.')
@@ -376,6 +385,7 @@ export function ruleAtWave(frontier, wave) {
 // The director adds spacing within a group, keeping openings deliberate.
 const LANES = [74, 180, 286];
 const VANGUARD_PAIRS = {
+  ...RECOVERY_MODIFIERS,
   convoy: ['vanguard_aura', 'armored_shell'],
   tide: ['frenzied', 'vanguard_aura'],
   relay: ['regenerating', 'armored_shell'],
@@ -399,7 +409,7 @@ export function arrangeFrontierWave(spec, wave, groups, makeGroup, waveHpMult) {
   // The third wave in a block previews the upcoming elite's mechanic
   // without consuming a roulette, an extra supply or a full elite's budget.
   if (wave % 5 === 3) {
-    const candidate = rule === 'siege'
+    const candidate = rule === 'airlift' ? spec.enemies[0] : rule === 'siege'
       ? spec.enemies.find(k => ['basketball', 'wasp', 'tennis', 'antenna'].includes(k))
       : spec.enemies[Math.floor(wave / 5) % 3];
     const captain = makeGroup(candidate || spec.enemies[1], 1, 0, 0, spec.stage, wave, {
@@ -462,12 +472,24 @@ export function arrangeFrontierWave(spec, wave, groups, makeGroup, waveHpMult) {
         break;
     }
   }
+  if (spec.stage === 309) {
+    for (const g of escorts) {
+      if (g.kind === 'frostbeast') {
+        g.delay += 1.3;
+        g.laneX = LANES[wing];
+      } else if (g.kind === 'twohead') {
+        g.delay = .15;
+        g.laneX = LANES[2 - wing];
+      }
+    }
+  }
   return rule;
 }
 
 // Optional rematches. A visible stage or a high selected index alone is
 // insufficient: require the original clear/stars record for that finale.
 const TRIALS = freezeDeep({
+  ...RECOVERY_TRIALS,
   210: {
     id: 'convoy',
     name: copy('镜面装甲', 'Mirror Plating'),

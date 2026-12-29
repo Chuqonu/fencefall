@@ -6,6 +6,18 @@
 import { ARENA, STAGES_PER_CHAPTER, TOTAL_STAGES, WAVES_PER_STAGE, clamp, emit } from '../shared.js';
 import { FRONTIER_CHAPTERS, FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
 import { bindDawnEnemy, dawnDamage, enterDawnRule, updateDawn } from './frontier-dawn.js';
+import { beginEscort, escortCue, escortDamage, finishEscort, updateEscort } from './frontier-rescue.js';
+import { beginFortress, finishFortress, fortressCue, trainDamage, updateFortress } from './frontier-fortress.js';
+import { validFortress } from './frontier-fortress-save.js';
+import { beginSalvage, salvageHit, salvageCue, updateSalvage } from './frontier-salvage.js';
+import { validSalvage } from './frontier-salvage-save.js';
+import { beginAirlift, strikeCarrier, airliftCue, updateAirlift } from './frontier-airlift.js';
+import { validAirlift } from './frontier-airlift-save.js';
+import { beginSluice, finishSluice, pumpBank, sluiceCue, updateSluice } from './frontier-sluice.js';
+import { validSluice } from './frontier-sluice-save.js';
+import { beginRefraction, captureLight, refractionCue, updateRefraction } from './frontier-refraction.js';
+import { validRefraction } from './frontier-refraction-save.js';
+import { validEscortState } from './frontier-rescue-save.js';
 import { TRACKS } from '../data/frontier-signals.js';
 import { validDawnState } from './frontier-dawn-save.js';
 import { getDawnCue } from './frontier-dawn-cues.js';
@@ -41,7 +53,7 @@ const holdsRule = (f, e) => e.frontierRule === f.rule && ((f.id !== 'eclipse' &&
 
 function enterRule(state, f, rule) {
   f.rule = rule;
-  if (state.stageNumber > 260) enterDawnRule(state, f);
+  if (state.stageNumber > 260 && state.stageNumber <= 300) enterDawnRule(state, f);
   f.notice = null;
   f.tideAt = 0;
   f.tideUntil = 0;
@@ -78,6 +90,12 @@ export function beginFrontierWave(state, spec, phase) {
   if (phase.frontierRule !== f.rule) enterRule(state, f, phase.frontierRule);
   f.wave = phase.wave;
   f.startedAt = state.time;
+  if (f.id === 'fortress') beginFortress(state, f);
+  if (f.id === 'salvage') beginSalvage(f);
+  if (f.id === 'airlift') beginAirlift(f);
+  if (f.id === 'sluice') beginSluice(f);
+  if (f.id === 'refraction') beginRefraction(f);
+  if (f.id === 'rescue') beginEscort(state, f);
   if (hasTide(state, f) && !f.tideAt && phase.wave >= 5 && (phase.wave % 5 === 3 || phase.wave % 5 === 0)) {
     f.tideAt = state.time + (pilotTide(state, f) ? PILOT_WARNING : TIDE_WARNING);
     f.pilotId = null;
@@ -102,7 +120,7 @@ export function bindFrontierEnemy(state, enemy, spec) {
   enemy.frontierRule = rule;
   enemy.frontierStacks = 0;
   if (rule === 'convoy') plate(enemy);
-  if (state.stageNumber > 260) bindDawnEnemy(state, enemy);
+  if (state.stageNumber > 260 && state.stageNumber <= 300) bindDawnEnemy(state, enemy);
   const f = active(state);
   if (f && pilotTide(state, f) && !f.pilotId && f.tideAt && f.wave === enemy.waveNum) {
     f.pilotId = enemy.id;
@@ -204,6 +222,24 @@ export function frontierDamage(state, enemy, damage, damageType, skillId, isDot,
     return Math.max(1, !state.endless && enemy.isBoss && enemy.counterStart
       ? armorDrillDamage(state, enemy, damage, damageType, skillId, isDot) : damage);
   }
+  if (f.id === 'fortress') return Math.max(1, trainDamage(state, f, enemy, damage, damageType, skillId, isDot));
+  if (f.id === 'salvage') {
+    salvageHit(state, f, enemy, Math.max(1, damage), damageType, isDot);
+    return Math.max(1, damage);
+  }
+  if (f.id === 'airlift') {
+    strikeCarrier(state, f, enemy, damageType, skillId, isDot);
+    return Math.max(1, damage);
+  }
+  if (f.id === 'sluice') {
+    pumpBank(state, f, enemy, damageType, isDot);
+    return Math.max(1, damage);
+  }
+  if (f.id === 'refraction') {
+    captureLight(state, f, enemy, damage, damageType, skillId, isDot);
+    return Math.max(1, damage);
+  }
+  if (f.id === 'rescue') return Math.max(1, escortDamage(state, f, enemy, damage, damageType, skillId, isDot));
   if (state.stageNumber > 260) {
     return holdsRule(f, enemy)
       ? dawnDamage(state, f, enemy, Math.max(1, damage), damageType, skillId, isDot)
@@ -325,7 +361,7 @@ function updateHeat(state, f, dt, overdrive, applyWallDamage) {
   }
 }
 
-export function updateFrontier(state, dt, applyWallDamage, addProjectile) {
+export function updateFrontier(state, dt, applyWallDamage, addProjectile, damageEnemy) {
   if (!(dt > 0) || state.paused || state.hiddenPaused || state.phase !== 'playing') return;
   if (state.endless) return updateEndlessSignal(state, dt, addProjectile);
   if (state.stageNumber <= 200) {
@@ -337,6 +373,12 @@ export function updateFrontier(state, dt, applyWallDamage, addProjectile) {
   const uses = state.overdrive?.uses || 0;
   const overdrive = uses > f.lastOverdrive;
   f.lastOverdrive = uses;
+  if (f.id === 'fortress') return updateFortress(state, f, dt, overdrive, addProjectile);
+  if (f.id === 'salvage') return updateSalvage(state, f, dt, overdrive, damageEnemy);
+  if (f.id === 'airlift') return updateAirlift(state, f, dt, overdrive, damageEnemy);
+  if (f.id === 'sluice') return updateSluice(state, f, dt, overdrive, addProjectile, damageEnemy);
+  if (f.id === 'refraction') return updateRefraction(state, f, overdrive, addProjectile, damageEnemy);
+  if (f.id === 'rescue') return updateEscort(state, f, dt, overdrive, addProjectile);
   if (state.stageNumber > 260) return updateDawn(state, f, overdrive, addProjectile);
 
   if (state.trial && f.rule === 'convoy') updateMirror(state, f, overdrive, addProjectile);
@@ -418,6 +460,11 @@ export function validateFrontierState(f, stage, snapshot = null) {
       || !inRange(f.manualJams, 0, f.review?.jam?.count ?? 0) || !['siege', 'eclipse'].includes(f.id))) return false;
   if (snapshot && !snapshot.trial && (f.pilotKills !== undefined || f.manualJams !== undefined)) return false;
   if (!snapshot && !validDawnState(f, stage)) return false;
+  if (!validFortress(f, stage, snapshot)) return false;
+  if (!validSalvage(f, stage, snapshot)) return false;
+  if (!validAirlift(f, stage, snapshot)) return false;
+  if (!validSluice(f, stage, snapshot)) return false;
+  if (!validEscortState(f, stage, snapshot) || !validRefraction(f, stage, snapshot)) return false;
   if (!validObjectiveCounters(f, stage, snapshot?.time)) return false;
   if (!validReview(f) || !validBossAction(f, stage, snapshot)) return false;
   if (f.echo !== undefined || f.echoAt !== undefined) {
@@ -437,6 +484,18 @@ export function validateFrontierState(f, stage, snapshot = null) {
   return true;
 }
 
+// An empty road is safe. Do not keep players waiting while a surviving
+// final escort covers the last few metres after the battle is decided.
+export function finishFrontierEncounter(state) {
+  if (!state || state.endless || state.phase !== 'playing' || !(state.fence?.hp > 0)
+      || !state.director?.done || state.director.queue?.length || state.wave.current !== WAVES_PER_STAGE) return;
+  const f = state.systems?.frontier;
+  if (!f || state.enemies.some(living)) return;
+  if (f.id === 'rescue') finishEscort(state, f);
+  if (f.id === 'sluice') finishSluice(state, f);
+  if (f.id === 'fortress') finishFortress(state, f);
+}
+
 export function getFrontierCue(state, lang = 'en') {
   if (!state) return null;
   if (state.endless) return endlessCue(state, lang);
@@ -444,6 +503,12 @@ export function getFrontierCue(state, lang = 'en') {
   const f = active(state);
   if (!f || !Object.hasOwn(FRONTIER_RULES, f.rule)) return null;
   const zh = lang === 'zh';
+  if (f.id === 'fortress') return fortressCue(state, f, zh);
+  if (f.id === 'salvage') return salvageCue(state, f, zh);
+  if (f.id === 'airlift') return airliftCue(state, f, zh);
+  if (f.id === 'sluice') return sluiceCue(state, f, zh);
+  if (f.id === 'refraction') return refractionCue(state, f, zh);
+  if (f.id === 'rescue') return escortCue(state, f, zh);
   if (state.stageNumber > 260) return getDawnCue(state, f, zh);
   const rule = FRONTIER_RULES[f.rule];
   const od = state.overdrive;

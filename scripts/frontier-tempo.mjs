@@ -3,6 +3,7 @@
 // node scripts/frontier-tempo.mjs --dir=artifacts/rebuilt --stages=10-50 --scale=77 --offset=2187729
 //   --reference=../reference --out=artifacts/frontier/tempo.json
 import assert from 'node:assert/strict';
+import { TOTAL_STAGES } from '../src/shared.js';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -19,9 +20,9 @@ const round = n => Math.round(n * 100) / 100;
 assert.ok([scale, offset].every(Number.isSafeInteger));
 assert.ok(kits.every(k => k === 'yes' || k === 'no'));
 const stages = new Set();
-for (const range of (args.stages || '1-300').split(',')) {
+for (const range of (args.stages || '1-' + TOTAL_STAGES).split(',')) {
   const [a, b = a] = range.split('-').map(Number);
-  assert.ok(Number.isInteger(a) && Number.isInteger(b) && a >= 1 && a <= b && b <= 300);
+  assert.ok(Number.isInteger(a) && Number.isInteger(b) && a >= 1 && a <= b && b <= TOTAL_STAGES);
   for (let n = a; n <= b; n++) stages.add(n);
 }
 

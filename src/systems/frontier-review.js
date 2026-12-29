@@ -11,10 +11,16 @@ import { FRONTIER_RULES, ruleAtWave } from '../data/frontier.js';
 const text = (zh, en) => ({ zh, en });
 const event = (meter, zh, en, nextZh, nextEn) => ({
   meter, label: text(zh, en), hint: text(nextZh, nextEn),
-  threat: meter === 'volleys' || meter === 'surges' || meter === 'meltdowns',
+  threat: meter === 'hookMisses' || meter === 'volleys' || meter === 'surges' || meter === 'meltdowns',
 });
 
 const VALID_KEYS = {
+  fortress: ['gunCut', 'ramCut', 'railFire', 'ramRush'],
+  salvage: ['scrapBoom', 'recycled'],
+  airlift: ['podRecovery', 'armorDrop'],
+  sluice: ['net', 'breach'],
+  refraction: ['reflectedBeam', 'mirrorFire'],
+  rescue: ['truckSafe', 'truckLost', 'hookCut', 'hookStrike', 'roadBlock'],
   convoy: ['armor', 'lastSecond', 'armorFire', 'reflected', 'discharged'],
   tide: ['surges', 'tideStop'],
   relay: ['prism', 'prismFire', 'eruption', 'vent'],
@@ -27,6 +33,41 @@ const VALID_KEYS = {
 };
 
 const EVENTS = {
+  gunCut: event('gunStops', '拦截列车炮', 'Cannons stopped',
+    '压制两侧武器后，集火暴露的车头。', 'After both cuts, focus the exposed engine.'),
+  ramCut: event('ramStops', '截停冲角', 'Rams stopped',
+    '转向时按住联钩，让炮车也脱离编组。', 'Hold the cannon coupling through the turn to disarm the other car.'),
+  railFire: event('volleys', '列车炮开火', 'Cannon salvos',
+    '按住车钩或开超载，赶在火炮蓄满前拆掉它。', 'Hold the lit coupling or boost while the cannon is charging.'),
+  ramRush: event('surges', '冲角突进', 'Ram charges',
+    '倒数时拆掉冲角。它已突进时，可以用减速或冰冻。', 'Cut the ram during the warning. If it rushes, use a slow or freeze.'),
+  scrapBoom: event('interrupts', '废铁引爆', 'Scrap detonated',
+    '等磁吊把废铁拉到一起再引爆，连片越大伤害越高。', 'Wait for the magnet to group pieces. Larger chains hit harder.'),
+  recycled: event('volleys', '废铁回收', 'Scrap reclaimed',
+    '超载直接引爆最大一组。手瞄单块也能拦下回收。', 'Boost to detonate the largest group or hold a single piece to deny armor.'),
+  podRecovery: event('interrupts', '截获空投', 'Pods claimed',
+    '炸弹下落时按住敌群。落点锁定前，把敌人引到圆圈里。', 'Aim at a group before the landing circle locks in.'),
+  armorDrop: event('volleys', '敌方空投', 'Enemy supplies',
+    '先打运载机。没夺下的护盾舱可以按住 0.4 秒或超载接管。', 'Focus the carrier. Hold a falling shield pod for 0.4s or boost to claim it.'),
+  net: event('interrupts', '浮雷入网', 'Mines caught',
+    '成功入网时会电击同侧敌人。按住目标一侧可把地面敌人冲入电网。',
+    'A catch shocks enemies on that bank. Hold the lit side to sweep ground targets into the current.'),
+  breach: event('volleys', '浮雷漏网', 'Mines escaped',
+    '看亮网方向，及早按住对应半边。超载能稳住逆流。', 'Hold toward the lit net early. Use Overdrive to resist a backwash.'),
+  reflectedBeam: event('interrupts', '折射', 'Refractions',
+    '蓄光时瞄准侧翼或开超载。电系和能量命中能加宽光束。', 'Aim across the flank or boost while charging. Electric and energy hits widen rays.'),
+  mirrorFire: event('volleys', '晶体反击', 'Crystal salvos',
+    '击中携晶者即可截住反击。持续伤害无法给晶体充能。', 'Hit the carrier directly to stop the attack. Damage over time cannot charge it.'),
+  roadBlock: event('braces', '拦下冲撞', 'Collisions stopped',
+    '手瞄车前威胁，超载能拦截并修补车体。', 'Aim at the blocker. Overdrive protects and repairs the truck.'),
+  truckSafe: event('delivered', '抢修车抵达', 'Trucks delivered',
+    '利用到站后 6 秒的增伤清理下一批敌人。', 'Use the 6s damage boost to clear the next pack.'),
+  truckLost: event('volleys', '抢修车损坏', 'Trucks lost',
+    '先打车道前方的近战敌人，手瞄拉钩者或开超载。', 'Clear the truck lane, then aim at the hook or use Overdrive.'),
+  hookCut: event('interrupts', '解钩', 'Hooks cut',
+    '提前瞄准拉钩者。主炮、冰电和超载都能解围。', 'Focus hooks with gunfire, ice or electric hits. Overdrive frees the truck.'),
+  hookStrike: event('hookMisses', '拖钩命中', 'Hook strikes',
+    '拉钩时集火标记，来不及就开超载。', 'Focus the marked attacker. Use Overdrive before the hook tightens.'),
   linkCut: event('interrupts', '断开锚索', 'Links cut',
     '一端倒下后追击另一端。穿透可同时命中两端。', 'Hit the survivor after the first end falls. Pierce can reach both.'),
   snap: event('volleys', '锚索反击', 'Link salvos',
@@ -105,6 +146,11 @@ function describe(state, key, entry) {
   const f = state.systems.frontier;
   const rule = f.id === 'eclipse' ? ruleAtWave(getStageSpec(state.stageNumber).frontier, wave) : f.id;
   let hint = data.hint;
+  if (key === 'truckSafe' && wave === 20) {
+    hint = f.delivered === 4
+      ? text('车队全部抵达。更早抵达可把增伤留给末波。', 'All trucks delivered. An earlier arrival lets you use the boost against the last wave.')
+      : text('手瞄撞击标记或开超载，争取护送全部四辆车。', 'Aim at blockers or boost to bring all four trucks through.');
+  }
   if ((key === 'eruption' || key === 'vent') && rule === 'relay') {
     hint = text('切换伤害类型击碎棱镜，每次排热 25 点。', 'Alternate types. Each shattered prism vents 25 heat.');
   }

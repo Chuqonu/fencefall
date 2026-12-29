@@ -16,6 +16,9 @@
  */
 import { ARENA, DIFFICULTIES, WAVES_PER_STAGE, clamp, emit, random, uid } from '../shared.js';
 import { bindFrontierEnemy, tideBoost } from './frontier.js';
+import { alignTrain, trackSpeed, trainRush, trainSpeed } from './frontier-fortress.js';
+import { GATE_Y } from '../data/frontier-restart-signals.js';
+import { steerGround } from './frontier-sluice.js';
 import { advanceFormation, planFormation } from './frontier-paths.js';
 import { ELITE_MODIFIERS, ENEMIES } from '../data/enemies.js';
 import { getStageSpec, waveHpMult } from '../data/expeditions.js';
@@ -315,6 +318,7 @@ export function spawnScaledMinion(state, kind, x, y, hpMultScale = 1.0, opts = {
  * Applies knockback along -y, respecting knockback immunity & burrowed state.
  */
 export function applyKnockback(enemy, distPx) {
+  if (enemy?.frontierCoupled) return false;
   if (!enemy || enemy.dead || enemy.hp <= 0 || enemy.burrowed) return false;
   if (!(distPx > 0)) return false;
   if (Array.isArray(enemy.statusImmune) && enemy.statusImmune.includes('knockback')) return false;
@@ -334,6 +338,7 @@ export function applyKnockback(enemy, distPx) {
  * Pulls an enemy toward a cyclone / vortex center, respecting knockback immunity & burrowed state.
  */
 export function pullEnemyToward(enemy, tx, ty, strength, dt) {
+  if (enemy?.frontierCoupled) return false;
   if (!enemy || enemy.dead || enemy.hp <= 0 || enemy.burrowed) return false;
   if (!(strength > 0) || !(dt > 0)) return false;
   if (Array.isArray(enemy.statusImmune) && enemy.statusImmune.includes('knockback')) return false;
@@ -362,6 +367,7 @@ export function pullEnemyToward(enemy, tx, ty, strength, dt) {
  * Teleports a non-Boss enemy back near the top of the arena (Boots Teleport Gem / Warp Counter).
  */
 export function teleportEnemyToSpawn(state, enemy) {
+  if (enemy?.frontierCoupled) return false;
   if (!enemy || enemy.dead || enemy.hp <= 0 || enemy.isBoss || enemy.burrowed) return false;
   const fromX = enemy.x;
   const fromY = enemy.y;
@@ -464,9 +470,22 @@ export function updateMovement(state, dt) {
   }
 
   const turnBlend = 1 - Math.exp(-dt * 11);
+  const train = state.systems?.frontier?.train;
+  let railLimit = ARENA.fenceY, railSpeed = 1;
+  if (train) {
+    for (const e of living) {
+      if (!e.frontierCoupled) continue;
+      prepareEntry(e, dt);
+      restoreEntryControl(e);
+      railLimit = Math.min(railLimit, getStopY(e));
+    }
+    railSpeed = trainSpeed(living);
+  }
   for (const enemy of living) {
-    prepareEntry(enemy, dt);
-    restoreEntryControl(enemy);
+    if (!train || !enemy.frontierCoupled) {
+      prepareEntry(enemy, dt);
+      restoreEntryControl(enemy);
+    }
     // Interpolation anchors belong to simulation time. A paused frame never
     // advances the pose and a pull, knockback or teleport earns no stride.
     enemy.prevFacingX = finite(enemy.facingX, 0);
@@ -593,13 +612,17 @@ export function updateMovement(state, dt) {
     }
 
     // 7. Movement & Stop-Line Logic
-    const stopY = getStopY(enemy);
-    const speedFactor = getSpeedFactor(enemy);
+    // Coupled cars move with the engine after its status-adjusted step.
+    if (enemy.frontierCoupled && enemy.frontierTrain !== 'engine') continue;
+    const ownStop = getStopY(enemy);
+    const stopY = enemy.frontierCoupled ? railLimit : ownStop;
+    const speedFactor = enemy.frontierCoupled ? railSpeed : getSpeedFactor(enemy);
     if (speedFactor <= 0 || isIncapacitated(enemy)) {
       continue;
     }
 
     let speedMult = speedFactor;
+    if (enemy.frontierRushUntil && speedFactor >= 1) speedMult *= trainRush(state, enemy);
     if (state.systems?.frontier) speedMult *= tideBoost(state, enemy, speedFactor);
     if (enemy.enraged) {
       if (Number.isFinite(special?.enrageSpeedMult)) {
@@ -642,8 +665,13 @@ export function updateMovement(state, dt) {
 
     if (enemy.y < stopY - 0.5) {
       enemy.attacking = false;
-      const travel = enemy.speed * speedMult * dt;
-      enemy.y = enemy.march ? advanceFormation(enemy, travel, stopY) : Math.min(stopY, enemy.y + travel);
+      const speed = enemy.speed * speedMult;
+      const travel = (enemy.frontierCoupled ? trackSpeed(state.stageNumber, enemy, speed, speedFactor) : speed) * dt;
+      const f = state.systems?.frontier;
+      const river = f?.rule === 'sluice' && f.mine && !state.endless && !enemy.isBoss
+        && !enemy.burrowed && enemy.layer === 'ground' && enemy.y >= 0 && enemy.y < GATE_Y;
+      if (river) enemy.y = steerGround(enemy, f, travel, stopY);
+      else enemy.y = enemy.march ? advanceFormation(enemy, travel, stopY) : Math.min(stopY, enemy.y + travel);
 
       // Gentle lateral drift during approach (not for burrowed or boss)
       if (!enemy.burrowed && enemy.driftAmp && enemy.driftFreq) {
@@ -655,7 +683,8 @@ export function updateMovement(state, dt) {
 
       // Tunnel Burrower telegraphs & surfaces after first 45% of lane
       if (enemy.burrowed && special?.burrowUntilRatio > 0) {
-        const surfaceY = ARENA.fenceY * special.burrowUntilRatio;
+        const wet = f?.rule === 'sluice' && !state.endless;
+        const surfaceY = ARENA.fenceY * (wet ? .25 : special.burrowUntilRatio);
         if (!enemy.surfaceTelegraphSent && enemy.y >= surfaceY - 28 && enemy.y < surfaceY) {
           enemy.surfaceTelegraphSent = true;
           enemy.telegraphTimer = 0.65;
@@ -690,7 +719,7 @@ export function updateMovement(state, dt) {
 
     if (enemy.y >= stopY - 0.5) {
       enemy.y = stopY;
-      enemy.attacking = true;
+      enemy.attacking = stopY >= ownStop - .5;
       enemy.driftVelocity = 0;
       // Air units keep beating their wings while in firing range. Hard
       // control returned above, so frozen or paused units never change pose.
@@ -712,6 +741,8 @@ export function updateMovement(state, dt) {
       enemy.facingX = facing * (1 - turnBlend);
     }
   }
+
+  if (train) alignTrain(state, train, turnBlend);
 
   // 8. Only the strongest nearby medical aura applies, like Vanguard haste.
   // In narrow lanes several dozen healers can occupy the same 96px area.
