@@ -4606,10 +4606,10 @@ function renderResults(ctx, root) {
     }
   }
   const pinned=gemGuideButton(ctx,sourceActions(ctx),'result');
-  if(pinned) {
-    nextBuild.append(pinned);
+  if(pinned)nextBuild.append(pinned);
+  if(!endless && (pinned||trial) && isWin && highestClearedStage(profile)<TOTAL_STAGES) {
     const front=highestUnlockedStage(profile);
-    if(isWin && stageNum + 1 < front && highestClearedStage(profile)<TOTAL_STAGES) {
+    if(stageNum + 1 < front || (trial && stageNum < front)) {
       const back=btn(ctx,{testid:'btn-result-front',className:'ff-source-go',
         label:lang==='zh'?'回到主线 · 第 '+front+' 关备战':'Return to campaign · Prepare stage '+front});
       back.addEventListener('click',()=>frontierActions(ctx).visit(front));
