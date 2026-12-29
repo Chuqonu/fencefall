@@ -23,7 +23,7 @@ import { getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
 import { activeGearAffixes, validImprintedPart } from './doctrines-imprint.js';
 import { createGemFit } from './doctrines-gems.js';
 import { accruePatrol } from './doctrines-patrol.js';
-import { createGemSynthesis, hasLooseRecipe } from './doctrines-synthesis.js';
+import { createGemSynthesis, createGemRecycle, hasLooseRecipe } from './doctrines-synthesis.js';
 import { getImprintView, createImprintActions } from './doctrines-engraving.js';
 import { computeGearSetBonuses } from './runes.js';
 import {
@@ -1095,11 +1095,17 @@ export function clearGemPage(profile, pageIdx) {
 
 const gemFit = createGemFit(computeMetaStats, gemAutoScore);
 const gemSynthesis = createGemSynthesis(gemFit, synthesizeGems);
+const gemRecycle = createGemRecycle(gemFit, {
+  gemLimit: GEM_BAG_LIMIT, coinLimit: MAX_CURRENCY_AMOUNT, overflowValue: gemOverflowCoins,
+  addCoins: (profile, amount) => addCurrency(profile, 'coins', amount),
+});
 export const previewGemFit = gemFit.preview;
 export const applyGemFit = gemFit.apply;
 export const restoreGemFit = gemFit.restore;
 export const previewGemSynthesis = gemSynthesis.preview;
 export const applyGemSynthesis = gemSynthesis.apply;
+export const previewGemRecycle = gemRecycle.preview;
+export const applyGemRecycle = gemRecycle.apply;
 
 export function autoFillGemPage(profile, pageIdx) {
   if (!isPlainObject(profile)) return fail('invalidProfile');

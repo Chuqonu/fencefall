@@ -4,7 +4,10 @@
  * counts before any inventory or RNG change.
  */
 import { GEAR_SLOTS, RARITIES, clone } from '../shared.js';
-import { GEM_BUCKET_ORDER, SYNTHESIS_COUNT, getGemBucketForAffix } from '../data/meta-catalog.js';
+import {
+  GEM_BUCKET_INFO, GEM_BUCKET_ORDER, GEM_PAGE_COUNT, GEM_SOCKETS_PER_SLOT,
+  RARITY_INDEX, SYNTHESIS_COUNT, getGemAffixValue, getGemBucketForAffix,
+} from '../data/meta-catalog.js';
 import { DOCTRINE_IDS } from '../data/doctrines.js';
 import { sameQuote } from './doctrines-loadouts.js';
 
@@ -23,14 +26,19 @@ function recommendReserves(profile, fit) {
 }
 
 function equipped(gems) {
+  if (!Array.isArray(gems.pages) || gems.pages.length !== GEM_PAGE_COUNT) return null;
   const worn = new Set();
   for (const page of gems.pages) {
     for (const b of GEM_BUCKET_ORDER) {
-      for (const id of page.sockets[b]) if (id) worn.add(id);
+      const row = page?.sockets?.[b];
+      if (!Array.isArray(row) || row.length !== GEM_BUCKET_INFO[b].cap) return null;
+      for (const id of row) if (id) worn.add(id);
     }
   }
   for (const slot of GEAR_SLOTS) {
-    for (const id of gems.sockets?.[slot] || []) if (id) worn.add(id);
+    const row = gems.sockets?.[slot];
+    if (!Array.isArray(row) || row.length !== GEM_SOCKETS_PER_SLOT) return null;
+    for (const id of row) if (id) worn.add(id);
   }
   return worn;
 }
@@ -39,6 +47,7 @@ export function hasLooseRecipe(profile) {
   const gems = profile.gems;
   if (gems.bag.length < SYNTHESIS_COUNT) return false;
   const worn = equipped(gems);
+  if (!worn) return false;
   const counts = {};
   for (const gem of gems.bag) {
     if (gem.locked || gem.pendingWash || gem.rarity === 'supreme' || worn.has(gem.id)) continue;
@@ -63,6 +72,7 @@ export function createGemSynthesis(fit, synthesize) {
     if (requested.length !== keep.size) return fail('invalid_items');
 
     const worn = equipped(gems);
+    if (!worn) return fail('invalidProfile');
     const plans = protectPlans ? recommendReserves(profile, fit) : new Set();
     const fixed = { equipped: 0, locked: 0, pending: 0, keep: 0, plans: 0, supreme: 0 };
     const groups = {};
@@ -145,6 +155,104 @@ export function createGemSynthesis(fit, synthesize) {
     profile.gems.nextGemId = draft.gems.nextGemId;
     profile.metaRng = draft.metaRng;
     return { ...current, created: clone(retained) };
+  }
+
+  return { preview, apply };
+}
+
+// Recovery path for established inventories that cannot synthesize any
+// further. It never runs as a side effect of a drop, a recommendation, a
+// synthesis or a badge check. Reuse the exact V14 overflow exchange rate.
+export function createGemRecycle(fit, { gemLimit, coinLimit, overflowValue, addCoins }) {
+  function preview(profile, options = {}) {
+    const gems = profile?.gems;
+    const balance = profile?.currencies?.coins;
+    if (!Array.isArray(gems?.bag) || gems.bag.length > gemLimit || !Array.isArray(gems.pages)
+        || !Number.isSafeInteger(balance) || balance < 0 || balance > coinLimit) return fail('invalidProfile');
+    if (!options || typeof options !== 'object' || Array.isArray(options)) return fail('invalid_items');
+    const { bucket = null, keepIds = [], excludeIds = [] } = options;
+    if (bucket !== null && !GEM_BUCKET_ORDER.includes(bucket)) return fail('invalidBucket');
+    const seen = new Set();
+    for (const gem of gems.bag) {
+      if (!gem || typeof gem.id !== 'string' || !gem.id || seen.has(gem.id)
+          || !GEAR_SLOTS.includes(gem.slot)
+          || getGemAffixValue(gem.affixId, gem.rarity) === null) return fail('invalidProfile');
+      seen.add(gem.id);
+    }
+    const validIds = (ids) => Array.isArray(ids) && ids.length <= seen.size
+      && new Set(ids).size === ids.length && ids.every((id) => seen.has(id));
+    if (!validIds(keepIds) || !validIds(excludeIds)) return fail('invalid_items');
+    const keep = new Set(keepIds);
+    const exclude = new Set(excludeIds);
+    const worn = equipped(gems);
+    if (!worn) return fail('invalidProfile');
+    const plans = recommendReserves(profile, fit);
+    const fixed = { equipped: 0, locked: 0, pending: 0, keep: 0, plans: 0, top: 0 };
+    const reason = new Map();
+    const groups = new Map();
+    for (const gem of gems.bag) {
+      if (bucket && getGemBucketForAffix(gem.affixId) !== bucket) continue;
+      const why = gem.locked ? 'locked' : gem.pendingWash ? 'pending' : worn.has(gem.id) ? 'equipped'
+        : keep.has(gem.id) ? 'keep' : plans.has(gem.id) ? 'plans' : null;
+      if (why) {
+        ++fixed[why];
+        reason.set(gem.id, why);
+      }
+      // A pending choice can replace the original affix. Keep it in
+      // addition to five usable copies, even on the three-slot star row.
+      if (gem.pendingWash) continue;
+      if (!groups.has(gem.affixId)) groups.set(gem.affixId, []);
+      groups.get(gem.affixId).push(gem);
+    }
+    const items = [];
+    for (const copies of groups.values()) {
+      copies.sort((a, b) => RARITY_INDEX[b.rarity] - RARITY_INDEX[a.rarity]
+        || Number(reason.has(b.id)) - Number(reason.has(a.id)));
+      for (const [index, gem] of copies.entries()) {
+        if (reason.has(gem.id)) continue;
+        if (index < 5) {
+          ++fixed.top;
+          continue;
+        }
+        items.push({
+          id: gem.id, affixId: gem.affixId, rarity: gem.rarity, slot: gem.slot,
+          bucket: getGemBucketForAffix(gem.affixId), coins: overflowValue(gem.rarity),
+          selected: !exclude.has(gem.id),
+        });
+      }
+    }
+    items.sort((a, b) => RARITY_INDEX[a.rarity] - RARITY_INDEX[b.rarity]);
+    const byRarity = Object.fromEntries(RARITIES.map((id) => [id, 0]));
+    const ids = [];
+    let baseCoins = 0;
+    for (const row of items) {
+      if (!row.selected) continue;
+      ids.push(row.id);
+      ++byRarity[row.rarity];
+      baseCoins += row.coins;
+    }
+    const coins = Math.min(coinLimit - balance, baseCoins);
+    const freeBefore = gemLimit - gems.bag.length;
+    return {
+      ...(ids.length ? { ok: true } : fail(gems.bag.length ? 'nothingToRecycle' : 'emptyGems')),
+      bucket, keepIds: [...keep].sort(), excludeIds: [...exclude].sort(), items, ids,
+      count: ids.length, byRarity, protected: fixed,
+      protectedCount: Object.values(fixed).reduce((sum, n) => sum + n, 0),
+      balance, coins, baseCoins, lostCoins: baseCoins - coins, capped: coins < baseCoins,
+      freeBefore, freeAfter: freeBefore + ids.length,
+    };
+  }
+
+  function apply(profile, options) {
+    if (options?.confirmed !== true) return fail('confirmRecycle');
+    const current = preview(profile, options);
+    if (!current.ok) return current;
+    if (!sameQuote(options.expected, current)) return fail('staleGems');
+    if (current.capped && options.allowLoss !== true) return fail('recycleCapped');
+    const ids = new Set(current.ids);
+    profile.gems.bag = profile.gems.bag.filter((gem) => !ids.has(gem.id));
+    if (current.coins) addCoins(profile, current.coins);
+    return current;
   }
 
   return { preview, apply };
