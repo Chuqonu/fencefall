@@ -31,6 +31,7 @@ import {
 } from './frontier-paint.js';
 import { paintMist, paintDawnBadge } from './dawn-field.js';
 import { paintQueen } from './queen-paint.js';
+import { paintBroodship } from './broodship-paint.js';
 import { paintSpillway } from './salamander-paint.js';
 import { paintRailbreaker } from './rail-paint.js';
 import { paintRiverCrab } from './crab-paint.js';
@@ -4398,6 +4399,10 @@ function drawBossChaosMaker(ctx, t, attacking, _enemy, L) {
 
 // Boss 11: Mutant Wasp Queen (AIRBORNE Biomechanical Cyber-Hornet Empress — curved veined wings & organic segmented carapace!)
 function drawBossWaspQueen(ctx, t, attacking, enemy, L) {
+  if (L.pose?.finale?.id==='airlift') {
+    paintBroodship(ctx,enemy,L);
+    return;
+  }
   if (paintQueen(ctx,enemy,L)) return;
   const enraged = enemy?.enraged === true;
   const rim = enraged ? '#ff443c' : '#f2c842';

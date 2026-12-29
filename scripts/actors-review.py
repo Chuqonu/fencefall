@@ -29,9 +29,9 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
   window.newState = () => createRun({stage, seed, runId:'actors-'+seed});
   const units = ['walker','hyena','heavy','twohead','crow','wasp','basketball','tennis','antenna','shield','armored','bandage','flame','lizard','frostbeast','berserker','splitter','burrower','mini_rusher'];
   const bosses = ['boss_corpse_ball','boss_glutton','boss_abyssal','boss_troll','boss_harvester','boss_elem_breaker','boss_flame_overlord','boss_storm_vanguard','boss_warden','boss_chaos_maker','boss_wasp_queen'];
-  const frontier = ['convoy','tide','relay','siege','molten','eclipse','tether','beacon','rail','citadel','rescue','refraction','sluice'];
-  const chapterBoss = [8,2,5,4,6,9,7,10,0,9,1,10,2].map(i => bosses[i]);
-  const sector = stage>=201 && stage<=330 ? Math.floor((stage-201)/10) : 5;
+  const frontier = ['convoy','tide','relay','siege','molten','eclipse','tether','beacon','rail','citadel','rescue','refraction','sluice','airlift'];
+  const chapterBoss = [8,2,5,4,6,9,7,10,0,9,1,10,2,10].map(i => bosses[i]);
+  const sector = stage>=201 && stage<=340 ? Math.floor((stage-201)/10) : 5;
   window.setScene = (name='close') => {
     const s = window.s = newState();
     s.runId+='-'+name; s.time = 12; s.tick = 720; s.wave.current=17;
@@ -117,6 +117,28 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
              frontierPriority:active,frontierWindow:3.8,frontierDue:active?s.time+(i===1?.8:2.1):0,
              frontierStacks:active?(i===1?1:3):0}:{});
        }
+    } else if(name.startsWith('pod')) {
+       const f=s.systems.frontier={id:'airlift',rule:'airlift'};
+       const lift=name.includes('lift');
+       const guided=name.includes('guide'),locked=name.includes('lock');
+       const armed=guided || name.includes('ally');
+       const impact=name.includes('burst');
+       const t=locked?.93:.47;
+       const y=name.includes('far')?35:205;
+       const x=name.includes('left')?42:133;
+       const targetX=locked?x+15:x+66;
+       const targetY=locked?y+9:y+94;
+       const carrier=lift?add('wasp',x-9,y-15,3,{frontier:'airlift',frontierRule:'airlift',
+         frontierPriority:true,frontierWindow:3.8,frontierDue:s.time+1.5,frontierStacks:3,frontierPayload:true}):null;
+       if(impact) f.burst={x:targetX,y:targetY,age:.21,at:s.time-.16,until:s.time+.32,radius:70,armed,guided,hits:3};
+       else f.pod={id:'drop-4',carrierId:carrier?.id,queen:false,side:1,phase:lift?'lift':'drop',
+         x,y,prevX:x-.66,prevY:y-.77,radius:12,blastRadius:70,targetX,targetY,
+         armed,guided,charge:armed?7:4,need:7,jam:name.includes('jam')?.27:0,guide:guided?.18:0,
+         at:s.time-3.2*t,until:s.time+3.2*(1-t)};
+       if(name.includes('mix')||impact) for(let i=0;i<28;i++) {
+         const xx=27+(i%7)*51,yy=112+Math.floor(i/7)*86;
+         add(units[i%units.length],xx,yy,i);
+       }
     } else if(name.startsWith('sluice')) {
        const f=s.systems.frontier={id:'sluice',rule:'sluice'};
        const side=name.includes('left')?-1:1;
@@ -200,6 +222,17 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
        s.systems.frontier={id,rule,heat:ramp*100,
           tideAt:rule==='tide' ? s.time+(1-ramp)*2.6 : 0,
           salvo:rule==='siege' ? {id:e.id,at:s.time-ramp*3.6,until:s.time+(1-ramp)*3.6} : null};
+       if(id==='airlift' && last) {
+         const f=s.systems.frontier;
+         const side=name.includes('right')?1:-1;
+         const x=e.x+side*19,y=e.y+15,drop=name.includes('release');
+         e.frontierPriority=e.frontierPayload=!drop;
+         e.frontierWindow=3.8;e.frontierDue=drop?0:s.time+1.1;e.frontierStacks=drop?0:3;
+         f.pod={id:'drop-8',carrierId:e.id,queen:true,side,phase:drop?'drop':'lift',
+           x,y:y+(drop?30:0),prevX:x,prevY:y-1,radius:12,blastRadius:70,targetX:x+40,targetY:Math.min(482,y+112),
+           armed:drop,guided:false,charge:drop?7:4,need:7,jam:0,guide:0,
+           at:s.time-(drop?.32:2.7),until:s.time+(drop?2.88:1.1)};
+       }
        if(id==='sluice' && last) {
          const f=s.systems.frontier;
          f.flow=-.9;

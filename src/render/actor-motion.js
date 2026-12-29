@@ -3,6 +3,7 @@
 // state, reads a wall clock or consumes combat randomness.
 import { ARENA, STEP, clamp } from '../shared.js';
 import { ENEMIES } from '../data/enemies.js';
+import { flightBay } from './airlift-state.js';
 import { surgeWarning } from './sluice-state.js';
 import { chiefId } from './chief-kinds.js';
 import { rescuePose, sampleMission } from './recovery.js';
@@ -102,7 +103,7 @@ const PRISM_COLORS = Object.freeze({
 const CLEARANCE = Object.freeze({
   convoy:[75,86], tide:[68,78], relay:[68,74],
   siege:[71,79], molten:[80,86], eclipse:[88,98],
-  rescue:[67,79], refraction:[70,84], sluice:[66,77],
+  rescue:[67,79], refraction:[70,84], sluice:[66,77], airlift:[69,83],
   tether:[80,88], beacon:[60,68], rail:[66,78], citadel:[88,100],
 });
 
@@ -150,6 +151,7 @@ function finaleAppearance(state, enemy, interpolation, approaching, dawn) {
   return {
     id, last, rule, stacks, charge, warning,
     current:id==='sluice'?surgeWarning(state):null,
+    bay:id==='airlift'?flightBay(state,enemy):null,
     affinity: enemy.frontierAffinity || null,
     tint: Object.hasOwn(PRISM_COLORS,enemy.frontierAffinity) ? PRISM_COLORS[enemy.frontierAffinity] : 0xe46bf7,
     exposed: finite(enemy.frontierExposedUntil,0)>now,

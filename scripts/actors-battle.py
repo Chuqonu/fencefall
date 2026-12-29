@@ -41,6 +41,13 @@ OBSERVE = r"""archive => {
         kind:boss?.kind??entry?.kind,hp:boss?.hp,frontier:r.systems.frontier?.rule,
         charge:boss?.frontierStacks,stats:getRenderStats(),
       });
+      if(archive && r.systems.frontier?.rule==='airlift') {
+        const {pod:p,burst:b}=r.systems.frontier;
+        const tag=b?(b.armed?'blast':'supply'):!p?null:p.phase==='lift'?'lift':
+          p.until-r.time<.48?'locked':p.guided?'guided':p.armed?'armed':p.jam>0?'capture':'drop';
+        if(tag && !log.stills['pod-'+tag])log.stills['pod-'+tag]=JSON.parse(JSON.stringify(r));
+        if(p && boss && !log.stills['queen-'+p.phase])log.stills['queen-'+p.phase]=JSON.parse(JSON.stringify(r));
+      }
       if(archive && r.systems.frontier?.rule==='sluice') {
         const f=r.systems.frontier,m=f.mine,fresh=m && m.y<107;
         const tag=f.splash?(f.splash.ok?'caught':'lost'):!m?null:fresh?'launch':m.locked?'lock':
@@ -92,21 +99,41 @@ STATUS = r"""watch => {
   const api=window.__FENCEFALL_API__,r=api.getState(),f=r.systems.frontier;
   const b=r.enemies.find(e=>e.isBoss && !e.dead),preview=r.systems.waves?.approach;
   let objective=null;
-  if(watch && ['rescue','refraction','sluice'].includes(f?.rule)) {
-    const id=f.mine?.id || f.hook?.id || f.hazard?.id || (f.lens?.chargeAt?f.lens.targetId:f.lens?.id);
-    const e=f.mine?{x:f.mine.side>0?288:72,y:300}:id && r.enemies.find(a=>a.id===id && a.hp>0 && !a.dead);
+  if(watch && ['rescue','refraction','sluice','airlift'].includes(f?.rule)) {
+    let id=f.mine?.id || f.hook?.id || f.hazard?.id || (f.lens?.chargeAt?f.lens.targetId:f.lens?.id);
+    let e=f.mine?{x:f.mine.side>0?288:72,y:300}:id && r.enemies.find(a=>a.id===id && a.hp>0 && !a.dead);
+    let height=0;
+    if(f.pod) {
+      const p=f.pod;
+      const lift=p.phase==='lift';
+      id=p.id+'-'+(lift?'lift':p.armed?'guide':'take');
+      if(lift) {
+        if(f.podCount%2) e=r.enemies.find(a=>a.id===p.carrierId&&a.hp>0&&!a.dead);
+      } else if(p.until-r.time>.48) {
+        if(p.armed) {
+          const live=r.enemies.filter(a=>a.hp>0&&!a.dead&&a.y>0&&!a.burrowed);
+          const score=a=>live.filter(b=>Math.hypot(b.x-a.x,b.y-a.y)<p.blastRadius).length;
+          const target=live.sort((a,b)=>score(b)-score(a))[0];
+          e=target?{x:target.x,y:Math.min(470,target.y+24)}:{x:p.targetX,y:p.targetY};
+        } else {
+          e=p;
+          height=7.41+((p.queen?17.62:14.22)-7.41)*(p.until-r.time)/(p.until-p.at);
+        }
+      }
+    }
     const cv=document.querySelector('[data-testid=field-canvas]');
     let aim=null;
     if(e && cv && e.y>=0) {
       const box=cv.getBoundingClientRect(),scale=Math.min(box.width/360,box.height/640);
       const t=cv.__ffCameraTransform||{},z=t.zoomScale??1,px=t.pivotX??180,py=t.pivotY??320;
       const u=e.y/512/(2.75-1.75*e.y/512);
-      const sx=180+(e.x-180)*(68+128*u)/180,sy=102+428*u;
+      const sx=180+(e.x-180)*(68+128*u)/180,sy=102+428*u-height*(.38+.68*u)*.85;
       const x=box.x+box.width/2+((sx+(t.shakeX||0)-px)*z+px-180)*scale;
       const y=box.y+box.height/2+((sy+(t.shakeY||0)-py)*z+py-320)*scale;
       if(document.elementFromPoint(x,y)?.tagName==='CANVAS') aim={x,y,world:[e.x,e.y],id};
     }
     objective={kind:f.rule,truck:f.truck,hook:f.hook,hazard:f.hazard,aim,braces:f.braces,
+      pod:f.pod,burst:f.burst,landed:f.podHits,cluster:f.podClusters,guided:f.podGuided,shields:f.podShields,
       mine:f.mine,splash:f.splash,nets:f.interrupts,backwash:f.backwashes,steered:f.steered,shocks:f.shocks,
       lens:f.lens,rays:f.rays?.length,reflected:f.reflectedHits,boosted:f.boostedBursts,multi:f.multiBursts,
       lost:f.lost,delivered:f.delivered,repairs:f.repaired,detached:f.activeCuts};
@@ -131,6 +158,27 @@ def timing(samples):
     return {"frames":len(dt),"fps":round(1000*len(dt)/max(.1,total),2),
             "medianMs":round(median(dt),2),"p95Ms":dt[int((len(dt)-1)*.95)],
             "maxEnemies":max(row[2] for row in samples),"maxProjectiles":max(row[3] for row in samples)}
+
+
+def mission_key(obj):
+    if not obj:
+        return None
+    if obj.get('mine'):
+        return 'east' if obj['mine']['side']>0 else 'west'
+    if obj.get('pod'):
+        p=obj['pod']
+        if p['phase']=='lift':
+            return 'carrier'
+        return 'guide' if p['armed'] else 'takeover'
+    if obj.get('rays'):
+        return 'ray'
+    if obj.get('lens'):
+        return 'echo' if obj['lens'].get('echo') else 'crystal'
+    if obj.get('hook'):
+        return 'crab' if obj['hook'].get('crab') else 'hook'
+    if obj.get('truck'):
+        return 'collision' if obj.get('hazard') else obj['truck']['status']
+    return None
 
 
 def play(browser,args):
@@ -245,11 +293,13 @@ def play(browser,args):
             obj=s.get('objective')
             if obj and obj.get('splash'):
                 snap('54-'+('catch' if obj['splash']['ok'] else 'escape'),s)
-            if obj and (obj.get('truck') or obj.get('lens') or obj.get('rays') or obj.get('mine')):
+            if obj and obj.get('burst'):
+                snap('54-'+('blast' if obj['burst']['armed'] else 'supply'),s)
+            key=mission_key(obj)
+            if key:
                 vehicle=obj.get('truck') or {}
-                lens=obj.get('lens') or {}
                 mine=obj.get('mine')
-                key=('east' if mine['side']>0 else 'west') if mine else 'ray' if obj.get('rays') else 'echo' if lens.get('echo') else 'crystal' if lens else 'crab' if (obj.get('hook') or {}).get('crab') else 'hook' if obj.get('hook') else 'collision' if obj.get('hazard') else vehicle['status']
+                pod=obj.get('pod')
                 point=obj.get('aim')
                 if point and (mine or point['id'] not in objective_ids) and not preview:
                     objective_ids.add(point['id'])
@@ -263,7 +313,18 @@ def play(browser,args):
                         aim=page.evaluate(API+'.getState().manualAim')
                         log('aim',key=key,target=point,actual=aim,t=s['t'])
                         snap('52-'+key,s)
-                        if mine:
+                        if pod:
+                            try:
+                                page.wait_for_function('''([id,key,t])=>{
+                                  const r=window.__FENCEFALL_API__.getState();
+                                  const p=r.systems.frontier?.pod;
+                                  return !p||p.id!==id||r.time>t+1.17||r.phase!=='playing'||r.paused||
+                                    r.eliteRoulette||r.draft||(key==='takeover'&&p.armed)||
+                                    (key==='carrier'&&p.phase!=='lift');
+                                }''',arg=[pod['id'],key,s['t']],timeout=6000)
+                            except UiTimeout:
+                                log('input_timeout',target=point)
+                        elif mine:
                             # Keep a real finger down through an approaching wave.
                             # A draft, roulette or entry interrupts the gesture.
                             try:
@@ -280,7 +341,7 @@ def play(browser,args):
                         if mobile:cdp.send("Input.dispatchTouchEvent",dict(type="touchEnd",touchPoints=[]))
                         else:page.mouse.up()
                     continue
-                if key in ('safe','lost','hook','crab','collision','ray','echo','crystal'):
+                if key in ('safe','lost','hook','crab','collision','ray','echo','crystal','carrier','guide','takeover'):
                     snap('50-'+key,s)
                 if vehicle.get('repairTimer',0)>0:
                     snap('54-repair',s)
