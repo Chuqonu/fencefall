@@ -553,7 +553,9 @@ export function isFrontierTrialUnlocked(profile, stageNumber) {
   if (!getFrontierTrial(stageNumber) || !c || !Number.isInteger(c.highestCleared)
       || c.highestCleared < stageNumber) return false;
   const key = 'stage_' + stageNumber;
-  const stars = c.stars?.[key] ?? c.stars?.[stageNumber];
+  // A retained zero on one key must not hide an earned star on the
+  // other storage convention. Neither shape relaxes the progression gate.
+  const cleared = v => Number.isInteger(v) && v >= 1 && v <= 3;
   return c.firstCleared?.[key] === true || c.firstCleared?.[stageNumber] === true
-    || (Number.isInteger(stars) && stars > 0 && stars <= 3);
+    || cleared(c.stars?.[key]) || cleared(c.stars?.[stageNumber]);
 }

@@ -102,3 +102,16 @@ test('only real sector finales with clear evidence unlock a trial', () => {
     assert.equal(getFrontierTrial(x), null);
   }
 });
+
+test('a legitimate star on either legacy key survives an empty or invalid counterpart', () => {
+  for (const invalid of [0, -1, 4, 1.5, '2', false, null, {}, []]) {
+    const p = { campaign: { highestCleared: 210, stars: { 210: invalid, stage_210: invalid } } };
+    assert.equal(isFrontierTrialUnlocked(p, 210), false);
+    p.campaign.stars[210] = 2;
+    assert.equal(isFrontierTrialUnlocked(p, 210), true);
+    p.campaign.stars = { 210: invalid, stage_210: 1 };
+    assert.equal(isFrontierTrialUnlocked(p, 210), true);
+    p.campaign.highestCleared = 209;
+    assert.equal(isFrontierTrialUnlocked(p, 210), false);
+  }
+});
