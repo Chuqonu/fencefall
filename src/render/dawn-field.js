@@ -2,7 +2,7 @@
 // world boundaries and already sampled actor anchors drive both views.
 import { ARENA } from '../shared.js';
 import { projectPoint } from './camera3d.js';
-import { beaconBand, bridgeLink, railGates } from './dawn-signals.js';
+import { beaconBand, bridgeLink, railGates, sideBattery } from './dawn-signals.js';
 
 const TAU=Math.PI*2;
 
@@ -73,8 +73,10 @@ function crossing(ctx,y) {
 export function paintDawnGround(ctx,state) {
   const band=beaconBand(state);
   const gates=railGates(state);
-  if (!band && !gates) return;
+  const lane=sideBattery(state);
+  if (!band && !gates && !lane) return;
   ctx.save();
+  if (lane) paintSideBattery(ctx,lane);
   if (band) beam(ctx,band);
   if (gates) for(const y of gates) crossing(ctx,y);
   ctx.restore();
@@ -182,4 +184,63 @@ export function paintDawnBadge(ctx,size,enemy) {
     ctx.restore();
   }
   ctx.restore();
+}
+
+function batteryBand(ctx,lane,from,to,held) {
+  if (to-from<.001) return;
+  const l=projectPoint(lane.left,from),r=projectPoint(lane.right,from);
+  const bl=projectPoint(lane.left,to),br=projectPoint(lane.right,to);
+  const hot=lane.urgent;
+  const glow=held?'#62ffe3':hot?'#ff5951':'#ff943f';
+  const bright=held?'#bcfff0':hot?'#ffdac3':'#ffe29b';
+  ctx.beginPath();
+  ctx.moveTo(l.sx,l.sy);ctx.lineTo(r.sx,r.sy);
+  ctx.lineTo(br.sx,br.sy);ctx.lineTo(bl.sx,bl.sy);ctx.closePath();
+  ctx.fillStyle=held?'rgba(37,220,195,.14)':hot?'rgba(255,57,39,.18)':'rgba(255,121,54,.13)';
+  ctx.fill();
+  for(const [a,b,d] of [[l,bl,1],[r,br,-1]]) {
+    line(ctx,a.sx+d,a.sy,b.sx+d,b.sy,3.5,'rgba(32,13,25,.83)');
+    line(ctx,a.sx+d,a.sy,b.sx+d,b.sy,2.21,glow);
+    const rows=Math.floor((b.sy-a.sy)/9);
+    for(let n=0;n<rows;n++) {
+      const y=a.sy+9*n+1;
+      const u=(y-a.sy)/(b.sy-a.sy);
+      const x=a.sx+(b.sx-a.sx)*u+d*1.65;
+      line(ctx,x,y,x+d*4.34,y+4.72,1.36,bright);
+    }
+  }
+  if (held && from>0) line(ctx,l.sx,l.sy,r.sx,r.sy,1.71,bright);
+}
+
+function paintSideBattery(ctx,lane) {
+  batteryBand(ctx,lane,0,lane.front,false);
+  batteryBand(ctx,lane,lane.front,ARENA.fenceY,true);
+  const warn=lane.urgent?'#ff6857':'#ffb354';
+  // Each bracket points to the inside of the real input boundary. The
+  // coloured rail climbs only while the player's aim is in this lane.
+  for(const y of [116,238,354,444]) {
+    const tint=y>=lane.front?'#68ffe1':warn;
+    for (const d of [-1,1]) {
+      const pin=projectPoint(d<0?lane.right:lane.left,y);
+      const span=6+pin.scale*5.8;
+      const x=pin.sx+d*5;
+      ctx.beginPath();
+      ctx.moveTo(x,pin.sy-span*.87);ctx.lineTo(x+d*span,pin.sy);
+      ctx.lineTo(x,pin.sy+span*.87);ctx.lineTo(x+d*span*.33,pin.sy);ctx.closePath();
+      ctx.strokeStyle='#2b1822';ctx.lineWidth=2.3;ctx.stroke();
+      ctx.fillStyle=tint;ctx.fill();
+    }
+  }
+  for(const [y,dy] of [[83,1],[462,-1]]) {
+    const p=projectPoint(lane.center,y);
+    const w=7+p.scale*4.4;
+    ctx.beginPath();
+    ctx.moveTo(p.sx-w,p.sy-dy*4);
+    ctx.lineTo(p.sx,p.sy+dy*7);
+    ctx.lineTo(p.sx+w,p.sy-dy*4);
+    ctx.closePath();
+    ctx.strokeStyle='#24121d';ctx.lineWidth=2.1;ctx.stroke();
+    ctx.fillStyle=y>=lane.front?'#7fffe7':warn;
+    ctx.fill();
+  }
 }

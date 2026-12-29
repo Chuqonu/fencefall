@@ -2,7 +2,7 @@
 // Read the director's live values. A blackout, broken cable or detached
 // module must disappear even when the same entities are reused on load.
 import { ARENA, clamp } from '../shared.js';
-import { BEAM_RADIUS, TRACKS } from '../data/frontier-signals.js';
+import { BEAM_RADIUS, TRACKS, readEndlessLane } from '../data/frontier-signals.js';
 
 export function beaconBand(state) {
   const f=state?.systems?.frontier;
@@ -53,5 +53,25 @@ export function dawnPose(state,e,now,approaching) {
     concealed:rule==='beacon' && !approaching && e.frontierRevealed===false,
     carrier:rule==='rail' && e.frontierCarrier===true,
     exposed:Number.isFinite(e.frontierExposedUntil) && e.frontierExposedUntil>now,
+  };
+}
+
+// Endless batteries warn only the currently requested third. Completion,
+// cancellation or the next step arrives through the same director contract
+// as the HUD. A near-complete hold is still a live target.
+export function sideBattery(state) {
+  if (!state?.endless || !Number.isFinite(state.wave?.current)) return null;
+  const s=state.systems?.waves?.endlessSignal;
+  if (!s || !Number.isInteger(s.step) || !Number.isInteger(s.step ? s.second : s.first)
+    || !Number.isFinite(s.held) || s.held<0 || !Number.isFinite(s.duration)
+    || !Number.isFinite(s.elapsed) || s.elapsed<0 || s.elapsed>=s.duration) return null;
+  const lane=readEndlessLane(state);
+  if (!lane || ![lane.x,lane.halfWidth,lane.progress,lane.remaining].every(Number.isFinite)
+    || lane.x<lane.halfWidth || lane.x+lane.halfWidth>ARENA.width
+    || lane.step<1 || lane.step>lane.count || lane.progress>=1) return null;
+  return {
+    left:lane.x-lane.halfWidth, right:lane.x+lane.halfWidth, center:lane.x,
+    urgent:lane.remaining<=1.35, progress:lane.progress,
+    front:ARENA.fenceY*(1-lane.progress),
   };
 }

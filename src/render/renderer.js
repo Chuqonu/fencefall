@@ -4172,7 +4172,7 @@ export function createRenderer(canvas) {
 
       // 1. World Sky, Painterly fBm Clouds, Mega-City Horizon & Textured Wet Boulevard
       isolate(ctx, () => worldRender.drawWorld(ctx, state, worldOpts));
-      if (rich && state.systems?.frontier) paintDawnGround(ctx,state);
+      if (rich && (state.systems?.frontier || state.endless)) paintDawnGround(ctx,state);
 
       // 2. Ground Hazards, Projected Legacy Clouds, Armored Vehicles & Street Decals (BENEATH zombies!)
       const clouds = Array.isArray(state.clouds) ? state.clouds : [];

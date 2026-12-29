@@ -57,6 +57,18 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled, facing}) => {
          const base = name==='frontier'?3:4;
          add(kinds[i], (360/base)*(.5+i%base),464-Math.floor(i/base)*97,i, name==='frontier'?{frontier:frontier[i],frontierRule:frontier[i],frontierStacks:5}:{});
        }
+    } else if(name.startsWith('lane-')) {
+       const next=name==='lane-right';
+       const center=name==='lane-middle';
+       s.endless=true;
+       s.wave.current=next?80:center?75:65;
+       s.systems.waves={};
+       s.systems.waves.endlessSignal={wave:s.wave.current,first:center?1:0,
+         second:next?2:null,step:next?1:0,elapsed:name==='lane-near'?5.6:2.1,
+         duration:next?8.4:6.4,held:name==='lane-near'?.766:name==='lane-held'?.41:0,
+         result:name==='lane-cancelled'?'held':null};
+       for(let i=0;i<25;i++) add(units[(i*7)%units.length],
+         50+i%5*64,440-Math.floor(i/5)*83,i,{isElite:i%9===0});
     } else if(name==='cable'||name==='pursuit') {
        const pursuing=name==='pursuit';
        const id=stage>=291?'citadel':'tether';

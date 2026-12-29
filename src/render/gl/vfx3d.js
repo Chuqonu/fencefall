@@ -29,7 +29,7 @@
 import { ARENA, HERO_POS, clamp } from '../../shared.js';
 import { CAMERA_3D, getBiomeLighting } from '../camera3d.js';
 import { isAirEnemy, enemyAltitude } from '../enemies.js';
-import { beaconBand, railGates } from '../dawn-signals.js';
+import { beaconBand, railGates, sideBattery } from '../dawn-signals.js';
 import { admitImpact, visibilityGain } from '../impact-layer.js';
 import { createShaderBatch, createBuffer } from './context.js';
 import { deriveBattleCameraParams, worldTo3DInto } from './math3d.js';
@@ -857,7 +857,7 @@ void main() {
     float taper = (.38+.62*smoothstep(.0,.13,vUv.y))*(1.-.36*vUv.y);
     col = mix(col,vec3(.56,1.24,1.06),border*.78);
     a *= taper*(.068+.038*rays+.67*border+.034*(1.-edge));
-  } else {
+  } else if (vMode<9.5) {
     // Railbreak. Broken diagonal hazard tape and a pair of end lamps
     // distinguish a crossing from the beam even in monochrome.
     float edge = abs(c.y);
@@ -866,6 +866,26 @@ void main() {
     float rail = 1.-smoothstep(.10,.30,abs(edge-.75));
     col = mix(col,vec3(1.32,.55,.09),max(end,rail*.35));
     a *= (.012+.49*dash+.23*rail+1.05*end)*(1.-smoothstep(.88,1.,edge));
+  } else if (vMode<10.5) {
+    // Endless flank. World-aligned rails continue through the transition
+    // from amber to mint and remain underneath actors and aimed rounds.
+    float edge=1.-abs(c.x);
+    float rail=1.-smoothstep(.031,.059,edge);
+    float slash=1.-smoothstep(.12,.24,abs(fract(vWorldPos.z*.038-edge*2.6)-.5));
+    float hatch=slash*(1.-smoothstep(.09,.16,edge));
+    col=mix(col,col+vec3(.25,.17,.10),hatch);
+    a*=.043+rail*.88+hatch*.55;
+  } else if (vMode<11.5) {
+    // Side brackets point inward. Mirror the UVs for the right rail.
+    float h=abs(c.y);
+    float tip=1.-h;
+    float silhouette=(1.-smoothstep(tip-.065,tip+.075,vUv.x))
+      *smoothstep(tip*.32-.08,tip*.32+.04,vUv.x);
+    a*=silhouette;
+  } else {
+    // Facing triangles make the centreline visible through broken fire.
+    float span=1.-vUv.y;
+    a*=1.-smoothstep(span-.07,span+.03,abs(c.x));
   }
 
   if (a < 0.005) discard;
@@ -1576,6 +1596,32 @@ export function createVfx3D(gl) {
     return 1;
   }
 
+  function flankRegion(x0,x1,y0,y1,tint,alpha,mode,cfg) {
+    if (Math.abs(y1-y0)<.001) return;
+    const a=worldTo3DInto(SCRATCH_P0,x0,y0,.84,cfg);
+    const b=worldTo3DInto(SCRATCH_P1,x1,y1,.84,cfg);
+    pushQuad(a[0],a[1],a[2],0,0,b[0],a[1],a[2],1,0,
+      b[0],b[1],b[2],1,1,a[0],b[1],b[2],0,1,
+      tint[0],tint[1],tint[2],alpha,mode);
+  }
+
+  function flankWarning(lane,cfg) {
+    const {left:l,right:r,center:x,front:y}=lane;
+    const hot=lane.urgent ? [1.78,.15,.065] : [1.48,.42,.045];
+    const ready=[.24,1.44,.95];
+    flankRegion(l,r,0,y,hot,.91,10,cfg);
+    flankRegion(l,r,y,ARENA.fenceY,ready,.91,10,cfg);
+    for(const at of [116,238,354,444]) {
+      const tint=at>=y ? ready : hot;
+      const h=16.8-at*.017;
+      const w=25-at*.019;
+      flankRegion(l+3,l+w,at-h,at+h,tint,1.3,11,cfg);
+      flankRegion(r-3,r-w,at-h,at+h,tint,1.3,11,cfg);
+    }
+    flankRegion(x-19,x+19,69,96,y<=83?ready:hot,1.22,12,cfg);
+    flankRegion(x-10,x+10,465,457,y<=462?ready:hot,1.22,12,cfg);
+  }
+
   /**
    * Pass 1 (BEFORE Actors): 3D Ground Hazards, Legacy Clouds, Fire Pools, Frost Fields,
    * Airstrike Markers, Armored Vehicles & Manual Aim Holographic Ground Reticle.
@@ -1588,6 +1634,8 @@ export function createVfx3D(gl) {
 
     // Submit before disposable effects so a full queue cannot suppress a
     // crossing or misrepresent a blackout. Share the normal additive pass.
+    const lane=sideBattery(state);
+    if (lane) flankWarning(lane,cameraCfg);
     const band=beaconBand(state);
     const gates=railGates(state);
     if (band) {
