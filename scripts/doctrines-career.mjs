@@ -59,7 +59,7 @@ function costLedger(before, profile) {
 
 export function playCareer({
   seed = 11, through = TOTAL_STAGES, strategy = 'adaptive', maxAttempts = 12, check = false,
-  buyCrates = true, starter = true, policy = 'balanced', out = null,
+  buyCrates = true, starter = true, policy = 'balanced', guided = false, out = null,
 } = {}) {
   if (!Number.isInteger(through) || through < 1 || through > TOTAL_STAGES) throw Error('Invalid campaign length');
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100) throw Error('Invalid retry limit');
@@ -69,7 +69,7 @@ export function playCareer({
   invest(profile, { buyCrates });
   const opening = { ...costLedger(budget, profile), ...describe(profile) };
   const rows = [];
-  const config = { seed, through, strategy, maxAttempts, check, buyCrates, starter, policy };
+  const config = { seed, through, strategy, maxAttempts, check, buyCrates, starter, policy, guided };
   if (out) mkdirSync(out, { recursive: true });
   function save() {
     const summary = {
@@ -106,7 +106,7 @@ export function playCareer({
       const style = policy === 'route' ? (profile.doctrines?.active || 'balanced') : policy;
       // A fight taking over 6 minutes counts as a stall. Use the same legal
       // abandon and retry actions as a player instead of fabricating a win.
-      const row = fight(profile, stage, fightSeed, style, { check, abandonAt: 360 });
+      const row = fight(profile, stage, fightSeed, style, { check, guided, abandonAt: 360 });
       if (!['victory', 'defeat', 'abandon'].includes(row.result)) throw Error('Unexpected outcome');
       invest(profile, { buyCrates });
       const next = validateProfile(profile);
@@ -134,7 +134,7 @@ if (resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
     strategy: arg.strategy || 'adaptive', seed: Number(arg.seed || 11), through: Number(arg.through || TOTAL_STAGES),
     maxAttempts: Number(arg.attempts || 12), out: resolve(arg.out || 'artifacts/career'),
     buyCrates: arg.crates !== 'no', starter: arg.starter !== 'no', check: arg.check === 'yes',
-    policy: arg.policy || 'balanced',
+    policy: arg.policy || 'balanced', guided: arg.guided === 'yes',
   });
   console.log(result.summary);
   if (result.summary.cleared < result.summary.through) process.exitCode = 1;

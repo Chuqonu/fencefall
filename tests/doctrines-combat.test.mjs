@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createProfile, startRun, triggerOverdrive, exportRun, prepare, step } from '../src/engine.js';
-import { configureDoctrine, getDoctrineProgress, getDoctrineView, DOCTRINE_IDS, DOCTRINES } from '../src/systems/doctrines.js';
+import { configureDoctrine, getDoctrineDraftHint, getDoctrineGoal, getDoctrineProgress, getDoctrineView, DOCTRINE_IDS, DOCTRINES } from '../src/systems/doctrines.js';
 import { applyWallDamage, damageEnemy } from '../src/systems/combat.js';
 import { spawnEnemy } from '../src/systems/movement.js';
 import { getGunStats } from '../src/systems/hero.js';
+import { getCard } from '../src/data/skills.js';
 import { generateDraft, rerollDraft } from '../src/systems/drafts.js';
 import { validateRun } from '../src/storage.js';
 
@@ -267,4 +268,116 @@ test('Overdrive objectives ignore ordinary shots, early activations and inactive
     assert.ok(goal.met);
     assert.ok(goal.shortGoal.en.length <= 12 && goal.shortGoal.zh.length <= 5);
   }
+});
+
+test('all 780 route objectives have readable short labels and every new chapter mixes control, loadout and timing', () => {
+  for (const id of DOCTRINE_IDS) {
+    const chapters = Array.from({ length: 6 }, () => new Set());
+    for (let stage = 1; stage <= 260; ++stage) {
+      const goal = getDoctrineGoal(id, stage);
+      assert.ok(goal.target > 0 && Number.isInteger(goal.target));
+      assert.ok(goal.shortGoal.en.length <= 12 && goal.shortGoal.zh.length <= 5);
+      assert.ok(goal.goal.zh.length && goal.goal.en.length);
+      if (stage > 200) chapters[Math.floor((stage - 201) / 10)].add(goal.key);
+    }
+    assert.ok(chapters.every((c) => c.size === 3));
+  }
+});
+
+test('a focus medal works by manual aim or the accessible Specials switch, counting one volley per window', () => {
+  const s = ready('breach');
+  const e = makeEnemy(s);
+  s.stageNumber = 201;
+  hit(s, e);
+  assert.equal(getDoctrineProgress(s).current, 0);
+  for (let i = 1; i <= 12; ++i) {
+    s.time = i * 0.2;
+    s.manualAim.active = i <= 6;
+    s.hero.targeting = i <= 6 ? 'foremost' : 'priority';
+    hit(s, e);
+    hit(s, e);
+    assert.equal(getDoctrineProgress(s).current, i);
+  }
+  assert.equal(getDoctrineDraftHint(s), null);
+  s.systems.doctrine.focusHits = 1e11;
+  assert.equal(validateRun(exportRun(s)).ok, false);
+});
+
+test('single-Overdrive element medals keep best progress across activations, including reload', () => {
+  const s = ready('arc');
+  s.stageNumber = 201;
+  s.stageId = s.expedition = 'stage_201';
+  s.stageNum = 201;
+  const e = makeEnemy(s);
+  overdrive(s);
+  hit(s, e, 'thermobaric', 'fire');
+  hit(s, e, 'electro_pierce', 'electric');
+  assert.equal(getDoctrineProgress(s).current, 2);
+  s.overdrive.activeTimer = 0;
+  overdrive(s);
+  hit(s, e, 'dry_ice', 'ice');
+  assert.equal(getDoctrineProgress(s).current, 2);
+  const checkpoint = validateRun(exportRun(s));
+  assert.ok(checkpoint.ok, checkpoint.reason);
+  const copy = prepare(checkpoint.value);
+  hit(copy, copy.enemies[0], 'electro_pierce', 'electric');
+  hit(copy, copy.enemies[0], 'thermobaric', 'fire');
+  assert.ok(getDoctrineProgress(copy).met);
+  assert.equal(getDoctrineProgress(s).current, 2);
+});
+
+test('advanced draft hints suggest only distinct new gun upgrades, missing elemental sources and defense skills', () => {
+  const [gun, arc, wall] = DOCTRINE_IDS.map((id) => ready(id));
+  for (const s of [gun, arc, wall]) s.stageNumber = 202;
+  gun.upgrades = { gun_volley: 1 };
+  assert.equal(getDoctrineDraftHint(gun).remaining, 5);
+  assert.equal(getDoctrineDraftHint(gun, getCard('gun_volley')).relevant, false);
+  assert.equal(getDoctrineDraftHint(gun, getCard('gun_dmg_amp')).tag.zh, '新主炮改装');
+  arc.learnedSkills = ['thermobaric', 'armored_car'];
+  assert.equal(getDoctrineDraftHint(arc, getCard('learn_fuel_bomb')).relevant, false);
+  assert.equal(getDoctrineDraftHint(arc, getCard('gun_cryo_bullet')).tag.zh, '补冰系');
+  arc.upgrades = { gun_cryo_bullet: 1 };
+  assert.equal(getDoctrineDraftHint(arc, getCard('learn_dry_ice')).relevant, false);
+  assert.equal(getDoctrineDraftHint(arc, getCard('learn_drone')).relevant, false);
+  assert.equal(getDoctrineDraftHint(wall, getCard('learn_armored_car')).tag.en, 'Defender');
+  wall.learnedSkills = ['armored_car', 'thermobaric'];
+  assert.equal(getDoctrineDraftHint(wall).remaining, 1);
+  wall.learnedSkills.push('drone');
+  assert.equal(getDoctrineDraftHint(wall), null);
+  arc.endless = true;
+  assert.equal(getDoctrineDraftHint(arc), null);
+  gun.profileSnapshot.doctrines.routes.breach.stages.push(202);
+  assert.equal(getDoctrineDraftHint(gun), null);
+});
+
+test('elite-wave milestones ignore duplicate activations, late arrivals and non-boosted impacts', () => {
+  const [gun, arc, wall] = DOCTRINE_IDS.map((id) => ready(id));
+  const e = makeEnemy(gun), f = makeEnemy(arc);
+  for (const s of [gun, arc, wall]) s.stageNumber = 203;
+  for (const wave of [4, 5, 5, 10, 15, 20]) {
+    for (const s of [gun, arc, wall]) {
+      s.wave.current = wave;
+      s.time += 2;
+      s.overdrive.activeTimer = 0;
+    }
+    hit(gun, e);
+    hit(arc, f, 'thermobaric', 'fire');
+    for (const s of [gun, arc, wall]) overdrive(s);
+    gun.time += 0.3;
+    arc.time += 0.6;
+    hit(gun, e);
+    hit(arc, f, 'electro_pierce', 'electric');
+    for (const s of [gun, arc, wall]) assert.equal(getDoctrineProgress(s).current, Math.floor(wave / 5));
+  }
+  wall.stageNumber = 201;
+  assert.ok(getDoctrineProgress(wall).met);
+  const guard = ready('guard');
+  guard.stageNumber = 201;
+  for (const [wave, time] of [[5, 3.01], [10, 3], [10, 2], [14, 0]]) {
+    guard.wave.current = wave;
+    guard.wave.time = time;
+    guard.overdrive.activeTimer = 0;
+    overdrive(guard);
+  }
+  assert.equal(getDoctrineProgress(guard).current, 1);
 });

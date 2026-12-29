@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { TOTAL_STAGES } from '../src/shared.js';
 import {
   createProfile, startRun, step, chooseDraft, claimEliteRoulette,
-  takeEvents, triggerOverdrive, exportRun, abandonRun,
+  takeEvents, triggerOverdrive, exportRun, abandonRun, setTargeting,
 } from '../src/engine.js';
 import { settleRun } from '../src/systems/progression.js';
 import { validateRun } from '../src/storage.js';
-import { configureDoctrine, getDoctrineProgress } from '../src/systems/doctrines.js';
+import { configureDoctrine, getDoctrineDraftHint, getDoctrineProgress } from '../src/systems/doctrines.js';
 import { buildJourney, describe } from './doctrines-profile.mjs';
 
 const PLANS = {
@@ -34,12 +34,40 @@ function score(card, plan) {
   return (card.kind === 'learn' ? 206 : (plan === 'arc' ? 128 : 106) + (card.tier || 1) * 10) - index * 8;
 }
 
+function guidedScore(state, card, policy, objective) {
+  const base = score(card, policy);
+  if (!objective) return base;
+  const hint = getDoctrineDraftHint(state, card);
+  if (hint?.relevant) return 300 + base;
+  // Keep an active slot free for a missing defense skill or element.
+  if (card.kind === 'learn' && (objective.id === 'arc' || objective.key === 'defenders')) return base - 240;
+  return base;
+}
+
+function boostNow(state, objective) {
+  if (!objective || !objective.key.endsWith('Waves') || getDoctrineProgress(state)?.met) return true;
+  const wave = state.wave.current;
+  // Hold charge for the last two waves leading up to each elite group.
+  if (wave % 5 >= 3) return false;
+  if (wave % 5) return true;
+  if (objective.key === 'earlyWaves' || objective.key === 'eliteWaves') return true;
+  return state.enemies.some((e) => e.y >= 0 && !e.dead && !e.burrowed);
+}
+
 export function fight(p, stage, seed, policy = 'balanced', options = {}) {
   const state = startRun({ stage, seed, profile: p, difficulty: 'normal', runId: `fight-${seed}-${stage}-${policy}` });
   const cards = [];
   const openings = [];
   let roulettes = 0, peak = 0, checks = 0, firstKill, minHp = state.fence.hp;
   let stalled = null;
+  const objective = options.guided ? getDoctrineDraftHint(state) : null;
+  if (objective?.key === 'focusHits') setTargeting(state, 'priority');
+  function verify(when) {
+    if (!options.check) return;
+    const checked = validateRun(exportRun(state));
+    if (!checked.ok) throw Error('Invalid ' + when + ' S' + stage + '@' + state.time + ': ' + checked.reason);
+    ++checks;
+  }
   while (state.phase === 'playing' || state.phase === 'draft') {
     if (state.time >= options.abandonAt) {
       stalled = state.enemies.slice(0, 3).map(({ kind, y, hp, maxHp, isElite, isBoss }) =>
@@ -49,32 +77,32 @@ export function fight(p, stage, seed, policy = 'balanced', options = {}) {
     }
     if (state.time >= 650) throw Error('Stalled wave at ' + stage);
     if (state.eliteRoulette && !state.eliteRoulette.resolved) {
+      verify('supply');
       if (!claimEliteRoulette(state).ok) throw Error('Bad roulette');
       ++roulettes;
     }
     if (state.phase === 'draft') {
+      verify('draft');
       const opts = state.draft.options;
-      let best = 0;
-      for (let i = 1; i < opts.length; ++i) if (score(opts[i], policy) > score(opts[best], policy)) best = i;
+      const goal = objective && !getDoctrineProgress(state).met ? objective : null;
+      const priorities = opts.map((card) => guidedScore(state, card, policy, goal));
+      const best = priorities.indexOf(Math.max(...priorities));
       cards.push(opts[best].id);
       if (!openings.length || state.time !== openings.at(-1)) openings.push(state.time);
       if (!chooseDraft(state, best).ok) throw Error('Bad pick');
       continue;
     }
-    if (state.overdrive?.charge >= state.overdrive?.maxCharge && options.overdrive !== false) triggerOverdrive(state);
+    if (state.overdrive?.charge >= state.overdrive?.maxCharge && options.overdrive !== false && boostNow(state, objective)) triggerOverdrive(state);
     step(state);
     if (state.kills && firstKill == null) firstKill = state.time;
     if (state.enemies.length > peak) peak = state.enemies.length;
     minHp = Math.min(minHp, state.fence.hp);
     if (state.events.length > 150) takeEvents(state);
-    if (options.check && state.tick % 1800 === 0) {
-      const checked = validateRun(exportRun(state));
-      if (!checked.ok) throw Error('Invalid live run S' + stage + '@' + state.time + ': ' + checked.reason);
-      ++checks;
-    }
+    if (options.check && state.tick % 1800 === 0) verify('live run');
   }
   const progress = getDoctrineProgress(state);
   const s = settleRun(p, state);
+  verify('settlement');
   const duration = Math.round(state.time * 10) / 10;
   const skillDamage = Object.entries(state.skillDamage).sort((a, b) => b[1] - a[1]);
   const totalDamage = skillDamage.reduce((sum, [, dmg]) => sum + dmg, 0);
@@ -89,7 +117,7 @@ export function fight(p, stage, seed, policy = 'balanced', options = {}) {
     gun: Math.round(100 * state.skillDamage.gun / Math.max(1, totalDamage)),
     top: skillDamage[0]?.[0], skills: state.learnedSkills, coins: s.coins, exp: s.exp,
     goal: progress?.key || null, frontier: s.frontier?.isNew || false,
-    stalled, cards,
+    guided: Boolean(options.guided), mastered: s.masteredCards || [], stalled, cards,
   };
 }
 
@@ -133,7 +161,7 @@ if (resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
           if (!result.ok) throw Error('Bad doctrine: ' + result.reason);
         }
         const policy = arg.policy || (id === 'none' ? 'balanced' : id);
-        const row = fight(profile, stage, seed, policy, { check: arg.check === 'yes', overdrive: arg.od !== 'no' });
+        const row = fight(profile, stage, seed, policy, { check: arg.check === 'yes', overdrive: arg.od !== 'no', guided: arg.guided === 'yes' });
         rows.push(row);
         console.log(seed, stage, id, row.result, row.wave, row.duration, row.minHp, row.actions, row.medal ? '*' : '');
       }

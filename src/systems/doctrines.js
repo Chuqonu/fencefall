@@ -4,6 +4,7 @@
  * after the volatile per-run settlement ledger has been trimmed.
  */
 import { ARENA, DAMAGE_TYPES, RARITIES, STAGES_PER_CHAPTER, TOTAL_STAGES, clamp, emit } from '../shared.js';
+import { SKILLS } from '../data/skills.js';
 import { DOCTRINES, DOCTRINE_IDS, DOCTRINE_GATES, DOCTRINE_GOALS, FRONTIER_START } from '../data/doctrines.js';
 import { GEM_PAGE_COUNT, RARITY_INDEX, getGemAffixValue, getStageFirstClearGemRarity } from '../data/meta-catalog.js';
 
@@ -104,7 +105,13 @@ export function configureDoctrine(profile, payload) {
 export function getDoctrineGoal(id, stageNumber) {
   if (!validId(id)) return null;
   const stage = validStage(stageNumber) ? stageNumber : 1;
-  const order = stage <= 20 ? 0 : stage <= 50 ? stage % 2 : (stage - 1) % 3;
+  // Teach one mechanic, then mix loadout and timing decisions into the
+  // rotation. A chapter on the frontier features each of the advanced goals.
+  const order = stage <= 20 ? 0
+    : stage <= 50 ? stage % 2
+    : stage <= 100 ? (stage - 1) % 3
+    : stage < FRONTIER_START ? [3, 0, 1, 4, 2, 5][(stage - 101) % 6]
+    : 3 + ((stage - FRONTIER_START) % 3);
   return DOCTRINE_GOALS[id][order];
 }
 
@@ -182,15 +189,36 @@ export function validDoctrineCombat(record, time) {
     && Number.isFinite(record.lastHit) && record.lastHit >= 0 && record.lastHit <= time
     && Number.isFinite(record.nextProc) && record.nextProc >= 0 && record.nextProc <= time + 0.501
     && Number.isInteger(record.shield) && record.shield >= 0 && record.shield <= 4
-    && [record.burstHits ?? 0, record.burstSwitches ?? 0, record.lateUses ?? 0]
+    && [record.burstHits ?? 0, record.burstSwitches ?? 0, record.lateUses ?? 0, record.focusHits ?? 0]
       .every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 1e12)
-    && Number.isInteger(record.elements ?? 0) && (record.elements ?? 0) >= 0 && (record.elements ?? 0) < 32
-    && Number.isInteger(record.eliteWaves ?? 0) && (record.eliteWaves ?? 0) >= 0 && (record.eliteWaves ?? 0) < 16);
+    && [record.elements ?? 0, record.activeElements ?? 0].every((v) => Number.isInteger(v) && v >= 0 && v < 32)
+    && Number.isInteger(record.burstElements ?? 0) && (record.burstElements ?? 0) >= 0 && (record.burstElements ?? 0) <= 5
+    && [record.eliteWaves, record.earlyWaves, record.burstWaves, record.chainWaves]
+      .every((v) => v === undefined || (Number.isInteger(v) && v >= 0 && v < 16))
+    && (record.focusHits || 0) <= record.hits && (record.burstHits || 0) <= record.hits
+    && (record.burstSwitches || 0) <= record.switches
+    && !(record.earlyWaves & ~record.eliteWaves) && !(record.activeElements & ~record.elements)
+    && (record.burstElements || 0) <= countBits(record.elements || 0)
+    && countBits(record.burstWaves || 0) <= (record.burstHits || 0)
+    && countBits(record.chainWaves || 0) <= (record.burstSwitches || 0));
 }
 
 function blocksLeft(state, plan) {
   if (plan?.id !== 'guard' || (!(state.overdrive?.activeTimer > 0) && plan.picks[2] !== 0)) return 0;
   return state.systems?.doctrine?.shield || 0;
+}
+
+function countBits(mask) {
+  let n = 0;
+  while (mask) {
+    n += 1;
+    mask &= mask - 1;
+  }
+  return n;
+}
+
+function eliteWaveBit(wave) {
+  return wave >= 5 && wave <= 20 && wave % 5 === 0 ? 1 << (wave / 5 - 1) : 0;
 }
 
 export function getDoctrineProgress(state) {
@@ -208,15 +236,64 @@ export function getDoctrineProgress(state) {
       if (mod.startsWith('gun_') && state.upgrades[mod] > 0) current += 1;
     }
   }
-  if (key === 'elements' || key === 'eliteWaves') {
-    let bits = current;
-    current = 0;
-    while (bits) {
-      current += 1;
-      bits &= bits - 1;
+  if (key === 'defenders') {
+    current = DOCTRINES.guard.skills.filter((skill) => state.learnedSkills?.includes(skill)).length;
+  }
+  if (key === 'elements' || key.endsWith('Waves')) current = countBits(current);
+  return { ...objective, id, current, met: current >= target, shield: blocksLeft(state, plan) };
+}
+
+const elementTags = {
+  fire: { zh: '补火系', en: 'Add fire' }, ice: { zh: '补冰系', en: 'Add ice' },
+  energy: { zh: '补能量', en: 'Add energy' }, wind: { zh: '补风系', en: 'Add wind' },
+  electric: { zh: '补电系', en: 'Add shock' },
+};
+
+// A card can unlock a way to earn a medal. It never earns credit for future
+// hits. Do not recommend a duplicate element just because it has yet to fire.
+export function getDoctrineDraftHint(state, card = null) {
+  if (!state || state.endless) return null;
+  const progress = getDoctrineProgress(state);
+  if (!progress || progress.met) return null;
+  const { id, key, target, current } = progress;
+  if (state.profileSnapshot?.doctrines?.routes?.[id]?.stages?.includes(state.stageNumber)) return null;
+  const remaining = target - current;
+  let advice = progress.goal;
+  let tag = null;
+  if (key === 'mods') {
+    advice = { zh: '还需 ' + remaining + ' 种新主炮改装，同款升级不计', en: remaining + ' more distinct gun mods. Repeats do not count.' };
+    if (card?.id?.startsWith('gun_') && !state.upgrades?.[card.id]) tag = { zh: '新主炮改装', en: 'New gun mod' };
+  } else if (key === 'defenders') {
+    if (card?.kind === 'learn' && DOCTRINES.guard.skills.includes(card.skillId)
+      && !state.learnedSkills?.includes(card.skillId)) tag = { zh: '防守技能', en: 'Defender' };
+  } else if (key === 'focusHits') {
+    advice = { zh: '按住战场瞄准，或点主炮将索敌改为「高危」', en: 'Hold to aim, or tap the gun and choose Specials.' };
+  } else if (key === 'earlyWaves' || key === 'eliteWaves') {
+    advice = key === 'earlyWaves'
+      ? { zh: '为 5、10、15、20 波留好超载，开波 3 秒内使用', en: 'Save Overdrive for the first 3s of waves 5, 10, 15 and 20.' }
+      : { zh: '留好超载，在不同精英波启动', en: 'Save Overdrive for separate elite waves.' };
+  } else if (id === 'arc') {
+    const known = new Set();
+    for (const skill of state.learnedSkills || []) {
+      const element = SKILLS[skill]?.damageType;
+      if (Object.hasOwn(elementTags, element)) known.add(element);
+    }
+    const mods = state.upgrades;
+    if (mods?.gun_fire_bullet) known.add('fire');
+    if (mods?.gun_cryo_bullet) known.add('ice');
+    if (mods?.gun_electro_bullet) known.add('electric');
+    const element = card?.kind === 'learn' ? SKILLS[card.skillId]?.damageType : card?.effects?.convertElement;
+    const required = key === 'elements' || key === 'burstElements' ? target : 2;
+    if (known.size < required && Object.hasOwn(elementTags, element) && !known.has(element)) tag = elementTags[element];
+    if (key === 'elements') {
+      advice = { zh: '还需命中 ' + remaining + ' 种新元素，元素弹也有效', en: 'Hit with ' + remaining + ' more elements. Elemental bullets count.' };
+    } else if (key === 'burstElements') {
+      advice = { zh: '带齐三系，等技能就绪再超载', en: 'Bring 3 elements and boost when skills are ready.' };
+    } else if (key === 'switches') {
+      advice = { zh: '选不同元素的技能或子弹，交替命中', en: 'Mix elements on skills or bullets to alternate hits.' };
     }
   }
-  return { ...objective, id, current, met: current >= target, shield: blocksLeft(state, plan) };
+  return { ...progress, remaining, advice, relevant: Boolean(tag), tag };
 }
 
 function trimCooldown(state, seconds, longest) {
@@ -236,7 +313,11 @@ function gunProc(state, rec, period) {
   if (state.time + 1e-8 < rec.nextProc) return false;
   rec.nextProc = state.time + 0.2;
   rec.hits += 1;
-  if (state.overdrive?.activeTimer > 0) rec.burstHits = (rec.burstHits || 0) + 1;
+  if (state.manualAim?.active || state.hero?.targeting === 'priority') rec.focusHits = (rec.focusHits || 0) + 1;
+  if (state.overdrive?.activeTimer > 0) {
+    rec.burstHits = (rec.burstHits || 0) + 1;
+    rec.burstWaves = (rec.burstWaves || 0) | eliteWaveBit(state.wave?.current);
+  }
   return rec.hits % period === 0;
 }
 
@@ -280,14 +361,22 @@ export function doctrineHit(state, enemy, skillId, damageType, hooks) {
   } else if (id === 'arc') {
     let factor = gun ? 0.88 : 1;
     if (damageType === 'physical' || !DAMAGE_TYPES.includes(damageType)) return factor;
-    rec.elements = (rec.elements || 0) | (1 << (DAMAGE_TYPES.indexOf(damageType) - 1));
+    const elementBit = 1 << (DAMAGE_TYPES.indexOf(damageType) - 1);
+    rec.elements = (rec.elements || 0) | elementBit;
+    if (state.overdrive?.activeTimer > 0 && !(rec.activeElements & elementBit)) {
+      rec.activeElements = (rec.activeElements || 0) | elementBit;
+      rec.burstElements = Math.max(rec.burstElements || 0, countBits(rec.activeElements));
+    }
     const window = picks[3] === 0 ? 8 : picks[3] === 1 ? 2 : 4;
     const switched = rec.element && rec.element !== damageType && state.time - rec.lastHit <= window;
     rec.element = damageType;
     rec.lastHit = state.time;
     if (!switched || state.time + 1e-8 < rec.nextProc) return factor;
     rec.switches += 1;
-    if (state.overdrive?.activeTimer > 0) rec.burstSwitches = (rec.burstSwitches || 0) + 1;
+    if (state.overdrive?.activeTimer > 0) {
+      rec.burstSwitches = (rec.burstSwitches || 0) + 1;
+      rec.chainWaves = (rec.chainWaves || 0) | eliteWaveBit(state.wave?.current);
+    }
     factor *= picks[3] === 1 ? 1.85 : 1.4;
     if (picks[0] === 0) hooks.applyStatus(state, enemy, { type: 'slow', duration: 2, factor: 0.7, skillId });
     if (picks[0] === 1) {
@@ -318,12 +407,15 @@ export function doctrineOverdrive(state, hooks) {
     const rec = combatRecord(state);
     rec.shield = picks[2] === 1 ? 4 : 2;
     const wave = state.wave?.current;
-    if (wave >= 5 && wave <= 20 && wave % 5 === 0) {
-      rec.eliteWaves = (rec.eliteWaves || 0) | (1 << (wave / 5 - 1));
+    const bit = eliteWaveBit(wave);
+    if (bit) {
+      rec.eliteWaves = (rec.eliteWaves || 0) | bit;
+      if (state.wave.time <= 3 + 1e-8) rec.earlyWaves = (rec.earlyWaves || 0) | bit;
     }
     if (wave >= 15 && wave <= 20) rec.lateUses = (rec.lateUses || 0) + 1;
     if (picks[0] === 0) hooks.healWall(state, state.fence.maxHp * 0.06, 'field_repair');
   }
+  if (id === 'arc') combatRecord(state).activeElements = 0;
   if (id === 'arc' && picks[2] === 1) {
     for (const skill of state.learnedSkills || []) state.skillCooldowns[skill] = 0;
   }

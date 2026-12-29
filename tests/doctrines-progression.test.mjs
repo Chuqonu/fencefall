@@ -25,8 +25,12 @@ function store() {
 
 function completed(profile, stage, runId, result = 'victory', uses = 2) {
   const s = startRun({ profile, stage, runId, seed: 42, difficulty: 'normal' });
+  if (uses >= 2 && stage >= 101) {
+    s.learnedSkills = ['armored_car', 'dry_ice'];
+    uses = 4;
+  }
   for (let i = 0; i < uses; i++) {
-    s.wave.current = i === 0 ? 15 : 20;
+    s.wave.current = uses === 4 ? (i + 1) * 5 : i === 0 ? 15 : 20;
     s.overdrive.charge = 100;
     s.overdrive.activeTimer = 0;
     assert.ok(triggerOverdrive(s).ok);
