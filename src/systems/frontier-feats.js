@@ -1,6 +1,7 @@
 /** Trial achievements are independent. Upper bounds describe a budget, not
  * a promise that the objective will still be met at the end of the fight. */
 import { STAGES_PER_CHAPTER, WAVES_PER_STAGE } from '../shared.js';
+import { closedTrialWindow } from './frontier-trial-window.js';
 import { FRONTIER_CHAPTERS, getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
 
 const copy = (zh, en) => ({ zh, en });
@@ -150,6 +151,10 @@ export function getTrialFeats(stageOrRun) {
     const feat = { id: i ? 'mastery' : 'counter', bit: i + 1, name, goal, count, target, requirement, limits };
     feat.met = valid && fits(feat) && limits.every(fits);
     feat.achieved = victory && feat.met && f.wave === WAVES_PER_STAGE;
+    if (valid && (run.phase === 'playing' || run.phase === 'draft')) {
+      const blocked = closedTrialWindow(stage, f, feat);
+      if (blocked) feat.blocked = blocked;
+    }
     return feat;
   })];
 }

@@ -23,10 +23,14 @@ export function beginRefraction(f) {
   });
 }
 
+export function refractionWave(stage, wave) {
+  return wave % 5 === 0 || wave % 5 === 3 || (stage >= 314 && wave % 5 === 2);
+}
+
 function carrier(state, f) {
   if (state.time < f.nextLens || f.wave <= f.lensWave) return null;
-  const regular = f.wave % 5 === 2 && state.stageNumber >= 314;
-  if (!regular && f.wave % 5 !== 0 && f.wave % 5 !== 3) return null;
+  if (!refractionWave(state.stageNumber, f.wave)) return null;
+  const regular = f.wave % 5 === 2;
   let reserve;
   for (const e of state.enemies) {
     if (e.waveNum !== f.wave || !e._spawnedInWave || !ready(e)) continue;
