@@ -52,11 +52,15 @@ function countLiving(state) {
 
 function ensureWaveState(state) {
   if (!state.wave || typeof state.wave !== 'object') {
+    // v4 also accepts a numeric wave. Retain the authoritative number
+    // before converting it to the live object (old Endless totals were 20).
+    const cap = state.endless ? WAVES_PER_STAGE + ENDLESS_LIMIT : WAVES_PER_STAGE;
+    const current = Number.isInteger(state.wave) ? clamp(state.wave, 1, cap) : 1;
     state.wave = {
-      current: 1,
-      total: WAVES_PER_STAGE,
-      cleared: 0,
-      time: 0,
+      current,
+      total: Math.max(current, WAVES_PER_STAGE),
+      cleared: current - 1,
+      time: Number.isFinite(state.waveTime) ? Math.max(0, state.waveTime) : 0,
       spawned: 0,
       totalInWave: 0,
       elitesSpawned: 0,
@@ -75,7 +79,6 @@ function ensureWaveState(state) {
       waveStartedAt: null,
       bossWarned: false,
       endlessIndex: 0,
-      endlessNextAt: 0,
       pendingWaveClears: 0,
     };
   }
@@ -83,7 +86,12 @@ function ensureWaveState(state) {
   // Subtracting undefined below would make every wave immediately due.
   const sys = state.systems.waves;
   if (!Number.isFinite(sys.timeShift) || sys.timeShift < 0) sys.timeShift = 0;
-  if (!Number.isFinite(sys.endlessNextAt)) sys.endlessNextAt = 0;
+  if (!Number.isFinite(state.wave.time)) state.wave.time = 0;
+  if (state.endless) sys.endlessIndex = Math.max(0, state.wave.current - WAVES_PER_STAGE);
+  if (!Number.isFinite(sys.endlessNextAt)) {
+    sys.endlessNextAt = state.endless && state.wave.current > WAVES_PER_STAGE
+      ? state.time + Math.max(0, 10 - state.wave.time) : 0;
+  }
   return sys;
 }
 
@@ -297,8 +305,7 @@ function enqueuePhase(state, phase, startAt) {
 function enqueueEndlessWave(state, sys, startAt) {
   const stageNum = resolveStageNum(state);
   const spec = getStageSpec(stageNum);
-  const previous = Number.isInteger(sys.endlessIndex) ? sys.endlessIndex : 0;
-  const idx = clamp(Math.max(previous, state.wave.current - WAVES_PER_STAGE) + 1, 1, ENDLESS_LIMIT);
+  const idx = clamp(state.wave.current - WAVES_PER_STAGE + 1, 1, ENDLESS_LIMIT);
   sys.endlessIndex = idx;
   const waveNum = WAVES_PER_STAGE + idx;
   // Retain V14's initial ramp without letting an arbitrarily deep save
@@ -572,8 +579,9 @@ export function updateWaves(state, dt = 0) {
 export function getWaveInfo(state) {
   const stageNum = resolveStageNum(state);
   const spec = getStageSpec(stageNum);
-  const current = clamp(Math.floor(Number(state?.wave?.current) || 1), 1, WAVES_PER_STAGE + ENDLESS_LIMIT);
-  const total = Math.max(WAVES_PER_STAGE, Math.floor(Number(state?.wave?.total) || WAVES_PER_STAGE));
+  const current = clamp(Math.floor(Number(state?.wave?.current ?? state?.wave) || 1), 1, WAVES_PER_STAGE + ENDLESS_LIMIT);
+  const total = Math.max(WAVES_PER_STAGE, state?.endless ? current : 0,
+    Math.floor(Number(state?.wave?.total) || WAVES_PER_STAGE));
   const living = countLiving(state || {});
   const queued = Array.isArray(state?.director?.queue) ? state.director.queue.length : 0;
   return {
@@ -581,7 +589,7 @@ export function getWaveInfo(state) {
     wave: current,
     current,
     total,
-    cleared: Math.floor(Number(state?.wave?.cleared) || 0),
+    cleared: Number.isInteger(state?.wave) ? current - 1 : Math.floor(Number(state?.wave?.cleared) || 0),
     remaining: living + queued,
     living,
     queued,
@@ -625,7 +633,7 @@ export function bossApproaching(state) {
   const stageNum = resolveStageNum(state);
   const spec = getStageSpec(stageNum);
   if (!spec?.boss) return false;
-  const cur = Number(state.wave?.current) || 1;
+  const cur = Number(state.wave?.current ?? state.wave) || 1;
   // BUG-16 fix: Once Endless Waves (21+) begin or Wave 20 Boss is already slain,
   // release Boss BGM unless a live/queued Boss is actually present!
   if (state.endless === true || cur > WAVES_PER_STAGE || (Number(state.bossKills) > 0 && state.wave?.bossSpawned)) {

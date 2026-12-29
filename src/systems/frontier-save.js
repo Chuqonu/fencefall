@@ -84,7 +84,13 @@ export function validEncounterSnapshot(s, stage, f) {
   if (schedule !== undefined) {
     if (!record(schedule) || !optional(schedule.timeShift, 0, MAX_TIME)) return false;
     if (schedule.waveStartedAt != null && !inRange(schedule.waveStartedAt, 0, s.time + .001)) return false;
-    if (!optional(schedule.endlessNextAt, 0, MAX_TIME)) return false;
+    // The previous wave can have a stale total of 20, but its optional
+    // Endless counter must never advance play beyond the saved number.
+    const wave = s.wave?.current ?? s.wave;
+    const maxIndex = s.endless ? Math.max(0, wave - WAVES_PER_STAGE) : 0;
+    if (schedule.endlessIndex !== undefined && (!Number.isInteger(schedule.endlessIndex)
+        || !inRange(schedule.endlessIndex, 0, maxIndex))) return false;
+    if (!optional(schedule.endlessNextAt, 0, s.endless ? s.time + 10.001 : 0)) return false;
     if (schedule.bossWarned !== undefined && typeof schedule.bossWarned !== 'boolean') return false;
     if (schedule.timeShift > 0) {
       // Pulling a wave forward cannot borrow beyond the next scheduled
