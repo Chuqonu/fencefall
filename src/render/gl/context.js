@@ -220,6 +220,8 @@ export function createGLContext(canvas, options = {}) {
   const handleContextRestored = (event) => {
     lost = false;
     probed = probeGLCapabilities(gl);
+    gl.disable(gl.DITHER);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     ctxBundle.caps = probed.caps;
     ctxBundle.extensions = probed.extensions;
     ctxBundle.useHalfFloat = probed.caps.useHalfFloat;

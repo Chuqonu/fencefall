@@ -31,6 +31,8 @@
  *     `[0.75..1.00]` High-tech exoskeleton server spire w/ billboard & 24H tech plaza
  */
 
+import { previewPixels, PREVIEW_SIZE } from './material-preview.js';
+import { beginMaterialJob } from './material-jobs.js';
 import { clamp } from '../../shared.js';
 import { getBiomeLighting } from '../camera3d.js';
 import { drawEnemy, enemySize } from '../enemies.js';
@@ -141,7 +143,15 @@ function periodicNoise(x, y, period, seed) {
   return a + (b - a) * fy;
 }
 
-function buildPeriodicFbmGrid(size, basePeriod, octaves, seed) {
+// Shared by the worker and the single-threaded fallback. The public synchronous
+// bakers also use these same loops for deterministic exports and headless tests.
+function finishBake(iterator) {
+  let step;
+  do { step = iterator.next(); } while (!step.done);
+  return step.value;
+}
+
+function* buildPeriodicFbmGrid(size, basePeriod, octaves, seed) {
   const out = new Float32Array(size * size);
   const invSize = 1 / size;
   let norm = 0;
@@ -155,6 +165,7 @@ function buildPeriodicFbmGrid(size, basePeriod, octaves, seed) {
   let minV = 1e9;
   let maxV = -1e9;
   for (let y = 0; y < size; y += 1) {
+    if ((y & 7) === 0) yield;
     const v = y * invSize;
     const row = y * size;
     for (let x = 0; x < size; x += 1) {
@@ -257,12 +268,13 @@ function byteClamp(v) {
  * Optional `flatMask` (`Float32Array` in [0..1]) flattens normals toward `(0, 0, 1)`
  * inside standing puddles.
  */
-function heightFieldToNormalMap(heightField, size, strength = 3.2, flatMask = null) {
+function* heightFieldToNormalMap(heightField, size, strength = 3.2, flatMask = null) {
   const out = new Uint8Array(size * size * 4);
   const mask = size - 1;
   const isPow2 = (size & mask) === 0;
 
   for (let y = 0; y < size; y += 1) {
+    if ((y & 7) === 0) yield;
     const ym = isPow2 ? ((y - 1) & mask) : ((y - 1 + size) % size);
     const yp = isPow2 ? ((y + 1) & mask) : ((y + 1) % size);
     const rowM = ym * size;
@@ -362,9 +374,13 @@ function resolveLightingRig(biomeOrLighting) {
 export function generateRoadPBR(gl, biomeOrLighting = 'wasteland', opts = {}) {
   if (!gl) return null;
   const rig = resolveLightingRig(biomeOrLighting);
+  const S = resolveSurfaceSize(gl, opts);
+  return uploadRoadPBR(gl, finishBake(roadPixels(rig, S)), S, rig.biome || 'wasteland');
+}
+
+function* roadPixels(rig, S) {
   const biome = rig.biome || 'wasteland';
   const seed = hashString(`road_v9_${biome}`);
-  const S = resolveSurfaceSize(gl, opts);
   const { stepShift, stepMask, invStep } = getGridSampleConfig(S);
 
   const isVolcanic = VOLCANIC_BIOMES.has(biome);
@@ -376,11 +392,11 @@ export function generateRoadPBR(gl, biomeOrLighting = 'wasteland', opts = {}) {
   const neonPrim = hexToRgb(rig.neonPrimary, [54, 244, 255]);
   const neonSec = hexToRgb(rig.neonSecondary, [255, 63, 124]);
 
-  const puddleGrid = buildPeriodicFbmGrid(NOISE_GRID, 4, 4, seed + 17);
-  const macroGrid = buildPeriodicFbmGrid(NOISE_GRID, 4, 4, seed + 131);
-  const crackGridA = buildPeriodicFbmGrid(NOISE_GRID, 5, 3, seed + 409);
-  const crackGridB = buildPeriodicFbmGrid(NOISE_GRID, 6, 3, seed + 823);
-  const oilGrid = buildPeriodicFbmGrid(NOISE_GRID, 4, 3, seed + 1451);
+  const puddleGrid = yield* buildPeriodicFbmGrid(NOISE_GRID, 4, 4, seed + 17);
+  const macroGrid = yield* buildPeriodicFbmGrid(NOISE_GRID, 4, 4, seed + 131);
+  const crackGridA = yield* buildPeriodicFbmGrid(NOISE_GRID, 5, 3, seed + 409);
+  const crackGridB = yield* buildPeriodicFbmGrid(NOISE_GRID, 6, 3, seed + 823);
+  const oilGrid = yield* buildPeriodicFbmGrid(NOISE_GRID, 4, 3, seed + 1451);
 
   const albedo = new Uint8Array(S * S * 4);
   const roughData = new Uint8Array(S * S * 4);
@@ -459,6 +475,7 @@ export function generateRoadPBR(gl, biomeOrLighting = 'wasteland', opts = {}) {
   const s193 = (seed + 193) | 0;
 
   for (let y = 0; y < S; y += 1) {
+    if ((y & 3) === 0) yield;
     const v = y * invS;
     const row = y * S;
 
@@ -774,8 +791,12 @@ export function generateRoadPBR(gl, biomeOrLighting = 'wasteland', opts = {}) {
     }
   }
 
-  const normalData = heightFieldToNormalMap(height, S, S >= 1024 ? 1.85 : 1.35, puddleArr);
+  const normalData = yield* heightFieldToNormalMap(height, S, S >= 1024 ? 1.85 : 1.35, puddleArr);
 
+  return { albedo, normalData, roughData };
+}
+
+function uploadRoadPBR(gl, { albedo, normalData, roughData }, S, biome) {
   const texOpts = { width: S, height: S, wrap: gl.REPEAT, mipmap: true, anisotropy: 4 };
   const albedoTex = uploadTexture2D(gl, albedo, texOpts);
   const normalTex = uploadTexture2D(gl, normalData, texOpts);
@@ -812,7 +833,7 @@ export function generateRoadPBR(gl, biomeOrLighting = 'wasteland', opts = {}) {
  * - `B`: Tangent-space bevel normal Y (`ny * 0.5 + 0.5`)
  * - `A`: Fracture cavity alpha (`0.35..0.75`) + exposed steel rebar mask (`0.84..1.0`)
  */
-function generateRampartCrackBuffer(S, seed) {
+function* generateRampartCrackBuffer(S, seed) {
   const crackField = new Float32Array(S * S); // progressive threshold R in [0..1]
   const spallField = new Float32Array(S * S); // spalled crater depth in [0..1]
   const crackHeight = new Float32Array(S * S);
@@ -901,6 +922,7 @@ function generateRampartCrackBuffer(S, seed) {
   // 1. Primary impact fracture hubs & major branching fault trunks (visible below 70% HP!)
   const impactHubs = [];
   for (let h = 0; h < 6; h += 1) {
+    yield;
     const hx = Math.floor(((h + 0.22 + rand() * 0.55) / 6) * S) & mask;
     const hy = Math.floor((0.20 + rand() * 0.64) * S) & mask;
     impactHubs.push({ x: hx, y: hy, rad: (16 + rand() * 14) * scaleFactor });
@@ -937,6 +959,7 @@ function generateRampartCrackBuffer(S, seed) {
   const rebarHalfW = Math.max(1.2, 2.0 * scaleFactor);
 
   for (let y = 0; y < S; y += 1) {
+    if ((y & 3) === 0) yield;
     const ym = (y - 1) & mask;
     const yp = (y + 1) & mask;
     const rowM = ym * S;
@@ -1013,15 +1036,19 @@ function generateRampartCrackBuffer(S, seed) {
 export function generateRampartPBR(gl, biomeOrLighting = 'wasteland', opts = {}) {
   if (!gl) return null;
   const rig = resolveLightingRig(biomeOrLighting);
+  const S = resolveSurfaceSize(gl, opts);
+  return uploadRampartPBR(gl, finishBake(rampartPixels(rig, S)), S, rig.biome || 'wasteland');
+}
+
+function* rampartPixels(rig, S) {
   const biome = rig.biome || 'wasteland';
   const seed = hashString(`rampart_v9_${biome}`);
-  const S = resolveSurfaceSize(gl, opts);
   const { stepShift, stepMask, invStep } = getGridSampleConfig(S);
   const pxScale = S / 512;
 
   const neonPrim = hexToRgb(rig.neonPrimary, [54, 244, 255]);
-  const grimeGrid = buildPeriodicFbmGrid(NOISE_GRID, 4, 4, seed + 53);
-  const concreteGrid = buildPeriodicFbmGrid(NOISE_GRID, 8, 3, seed + 227);
+  const grimeGrid = yield* buildPeriodicFbmGrid(NOISE_GRID, 4, 4, seed + 53);
+  const concreteGrid = yield* buildPeriodicFbmGrid(NOISE_GRID, 8, 3, seed + 227);
 
   const albedo = new Uint8Array(S * S * 4);
   const roughData = new Uint8Array(S * S * 4);
@@ -1046,6 +1073,7 @@ export function generateRampartPBR(gl, biomeOrLighting = 'wasteland', opts = {})
   const s307 = (seed + 307) | 0;
 
   for (let y = 0; y < S; y += 1) {
+    if ((y & 3) === 0) yield;
     const v = y * invS;
     const row = y * S;
     const py = y & panelMask;
@@ -1266,9 +1294,13 @@ export function generateRampartPBR(gl, biomeOrLighting = 'wasteland', opts = {})
     }
   }
 
-  const normalData = heightFieldToNormalMap(height, S, S >= 1024 ? 4.4 : 3.8, null);
-  const crackData = generateRampartCrackBuffer(S, seed + 9001);
+  const normalData = yield* heightFieldToNormalMap(height, S, S >= 1024 ? 4.4 : 3.8, null);
+  const crackData = yield* generateRampartCrackBuffer(S, seed + 9001);
 
+  return { albedo, normalData, roughData, crackData };
+}
+
+function uploadRampartPBR(gl, { albedo, normalData, roughData, crackData }, S, biome) {
   const texOpts = { width: S, height: S, wrap: gl.REPEAT, mipmap: true, anisotropy: 4 };
   const albedoTex = uploadTexture2D(gl, albedo, texOpts);
   const normalTex = uploadTexture2D(gl, normalData, texOpts);
@@ -1310,16 +1342,20 @@ export function generateRampartPBR(gl, biomeOrLighting = 'wasteland', opts = {})
 export function generateFacadeAtlas(gl, biomeOrLighting = 'wasteland', opts = {}) {
   if (!gl) return null;
   const rig = resolveLightingRig(biomeOrLighting);
+  const S = resolveSurfaceSize(gl, opts);
+  return uploadFacadeAtlas(gl, finishBake(facadePixels(rig, S)), S, rig.biome || 'wasteland');
+}
+
+function* facadePixels(rig, S) {
   const biome = rig.biome || 'wasteland';
   const seed = hashString(`facade_v9_${biome}`);
-  const S = resolveSurfaceSize(gl, opts);
   const { stepShift, stepMask, invStep } = getGridSampleConfig(S);
 
   const neonPrim = hexToRgb(rig.neonPrimary, [54, 244, 255]);
   const neonSec = hexToRgb(rig.neonSecondary, [255, 63, 124]);
   const keyRgb = hexToRgb(rig.keyLight, [255, 190, 98]);
 
-  const grimeGrid = buildPeriodicFbmGrid(NOISE_GRID, 4, 3, seed + 61);
+  const grimeGrid = yield* buildPeriodicFbmGrid(NOISE_GRID, 4, 3, seed + 61);
 
   const albedo = new Uint8Array(S * S * 4);
   const emissive = new Uint8Array(S * S * 4);
@@ -1334,6 +1370,7 @@ export function generateFacadeAtlas(gl, biomeOrLighting = 'wasteland', opts = {}
   const s13 = (seed + 13) | 0;
 
   for (let y = 0; y < S; y += 1) {
+    if ((y & 3) === 0) yield;
     const v = y * invS;
     const row = y * S;
     const inShopBand = v >= 0.855 && v <= 0.992;
@@ -1704,8 +1741,12 @@ export function generateFacadeAtlas(gl, biomeOrLighting = 'wasteland', opts = {}
     }
   }
 
-  const normalData = heightFieldToNormalMap(height, S, S >= 1024 ? 4.2 : 3.6, null);
+  const normalData = yield* heightFieldToNormalMap(height, S, S >= 1024 ? 4.2 : 3.6, null);
 
+  return { albedo, normalData, emissive, roughData };
+}
+
+function uploadFacadeAtlas(gl, { albedo, normalData, emissive, roughData }, S, biome) {
   const texOpts = { width: S, height: S, wrap: gl.REPEAT, mipmap: true, anisotropy: 4 };
   const albedoTex = uploadTexture2D(gl, albedo, texOpts);
   const normalTex = uploadTexture2D(gl, normalData, texOpts);
@@ -1731,64 +1772,209 @@ export function generateFacadeAtlas(gl, biomeOrLighting = 'wasteland', opts = {}
   };
 }
 
+// Jobs never access WebGL, game state or the network. Only the current
+// chapter's colour rig and requested size cross this boundary.
+function* materialLayers(rig, size) {
+  yield { name: 'road', pixels: yield* roadPixels(rig, size) };
+  yield { name: 'rampart', pixels: yield* rampartPixels(rig, size) };
+  yield { name: 'facade', pixels: yield* facadePixels(rig, size) };
+}
+
+function runMaterialWorker() {
+  self.onmessage = ({ data }) => {
+    for (const layer of materialLayers(data.rig, data.size)) {
+      if (layer) self.postMessage(layer, Object.values(layer.pixels).map(array => array.buffer));
+    }
+    self.close();
+  };
+}
+
+// Keep a single source of truth for offline index.html, the ESM build and
+// restrictive hosts. These are closed-over functions and constants from the
+// package itself. No names, colours or other inputs are inserted as code.
+export function materialWorkerSource() {
+  const funcs = [
+    samplePixelSign, hashString, hash2i, smoothstep, quintic, periodicNoise,
+    buildPeriodicFbmGrid, getGridSampleConfig, sampleGrid, hexToRgb, byteClamp,
+    heightFieldToNormalMap, generateRampartCrackBuffer,
+    roadPixels, rampartPixels, facadePixels, materialLayers, runMaterialWorker,
+  ];
+  return [
+    '"use strict";',
+    'const clamp=' + clamp.toString() + ';',
+    'const NOISE_GRID=' + NOISE_GRID + ';',
+    'const PIXEL_FONT_5X7=' + JSON.stringify(PIXEL_FONT_5X7) + ';',
+    'const VOLCANIC_BIOMES=new Set(' + JSON.stringify([...VOLCANIC_BIOMES]) + ');',
+    'const FROZEN_BIOMES=new Set(' + JSON.stringify([...FROZEN_BIOMES]) + ');',
+    'const BIO_VOID_BIOMES=new Set(' + JSON.stringify([...BIO_VOID_BIOMES]) + ');',
+    ...funcs.map(fn => fn.toString()),
+    'runMaterialWorker();',
+  ].join('\n');
+}
+
+const UPLOAD = { road: uploadRoadPBR, rampart: uploadRampartPBR, facade: uploadFacadeAtlas };
+
+function previewMaterials(rig) {
+  const seed = hashString(`road_v9_${rig.biome}`);
+  // Same first octaves as the final puddle mask. A surface upgrade changes
+  // detail, not the positions of the main pools of reflected light.
+  const puddles = finishBake(buildPeriodicFbmGrid(32, 4, 3, seed + 17));
+  return previewPixels(seed, {
+    primary: hexToRgb(rig.neonPrimary),
+    secondary: hexToRgb(rig.neonSecondary),
+    key: hexToRgb(rig.keyLight),
+    roadTint: hexToRgb(rig.roadTint, [18,24,38]),
+    wetThreshold: VOLCANIC_BIOMES.has(rig.biome) ? .78 : FROZEN_BIOMES.has(rig.biome) ? .54 : .57,
+  }, puddles);
+}
+
+function releaseMaterials(entry) {
+  entry.road?.dispose();
+  entry.rampart?.dispose();
+  entry.facade?.dispose();
+}
+
+function materialBytes(entry) {
+  const road = entry.road?.size || 0;
+  const rampart = entry.rampart?.size || 0;
+  const facade = entry.facade?.size || 0;
+  return rgbaMipBytes(road,road,3) + rgbaMipBytes(rampart,rampart,4) + rgbaMipBytes(facade,facade,4);
+}
+
 /**
- * Bounded LRU cache of per-biome GPU PBR surface sets (`{ road, rampart, facade, lighting, biome, texSize }`).
- * Automatically scales texture resolution (`1024` hardware GPU / `512` software & lite GPUs)
- * and evicts/disposes GPU textures cleanly when exceeding `maxBiomes`.
+ * Bound resident PBR textures by bytes as well as biome count. Reserve room
+ * for both preview and final mips before allocation. Only a complete group
+ * can replace a preview, so the rampart never lags a chapter behind the road.
+ * The synchronous API is kept for tooling and direct callers.
  */
 export function createBiomePBRCache(gl, maxBiomes = 4, opts = {}) {
   const cap = Math.max(1, Math.floor(maxBiomes || 4));
-  let defaultTexSize = Number.isFinite(opts?.texSize) ? opts.texSize : null;
+  const progressive = Boolean(opts.progressive && typeof requestAnimationFrame === 'function');
+  const defaultBudget = (getGLCaps(gl)?.isSoftwareRenderer ? 32 : 64) * 1024 * 1024;
+  const maxBytes = Number.isSafeInteger(opts.maxBytes) && opts.maxBytes > 0 ? opts.maxBytes : defaultBudget;
+  let defaultTexSize = Number.isFinite(opts.texSize) ? opts.texSize : null;
   const map = new Map();
   let disposed = false;
+  let job = null;
+  let active = null;
+  let revision = 0;
+  let drawn = 0;
+  let hits = 0, misses = 0, evictions = 0, peakBytes = 0;
+  let mode = 'synchronous', fallback = '', lastBakeMs = 0;
 
-  function evictIfNeeded() {
-    while (map.size > cap) {
-      const oldestKey = map.keys().next().value;
-      const entry = map.get(oldestKey);
-      map.delete(oldestKey);
-      if (entry) {
-        entry.road?.dispose?.();
-        entry.rampart?.dispose?.();
-        entry.facade?.dispose?.();
-      }
-    }
+  function residentBytes() {
+    let bytes = job ? materialBytes(job.staged) : 0;
+    for (const entry of map.values()) bytes += materialBytes(entry);
+    return bytes;
+  }
+
+  function suspend() {
+    if (!job) return;
+    job.stop();
+    releaseMaterials(job.staged);
+    job = null;
+  }
+
+  function requestDetail(entry) {
+    if (!entry.preview || job?.entry === entry) return;
+    const { lighting, biome, texSize } = entry;
+    const start = performance.now();
+    const task = { entry, staged: {} };
+    job = task;
+    task.stop = beginMaterialJob({
+      source: materialWorkerSource,
+      layers: materialLayers,
+      allowWorker: opts.worker !== false,
+      rig: lighting,
+      size: texSize,
+      status(next, reason) {
+        mode = next;
+        fallback = reason;
+      },
+      accept({ name, pixels }) {
+        if (job !== task || disposed) return;
+        // A blocked worker may have sent one or more layers before fallback.
+        if (task.staged[name]) return;
+        task.staged[name] = UPLOAD[name](gl, pixels, texSize, biome);
+        peakBytes = Math.max(peakBytes, residentBytes());
+        if (name !== 'facade') return;
+        releaseMaterials(entry);
+        Object.assign(entry, task.staged, { preview: false });
+        job = null;
+        revision++;
+        lastBakeMs = Math.round(performance.now() - start);
+      },
+    });
   }
 
   return {
     get(biomeOrLighting = 'wasteland', callOpts = {}) {
       if (disposed || !gl) return null;
       const lighting = resolveLightingRig(biomeOrLighting);
-      const biomeKey = lighting.biome || 'wasteland';
-      const texSize = resolveSurfaceSize(gl, {
-        texSize: callOpts?.texSize ?? defaultTexSize ?? undefined,
-      });
-      const key = `${biomeKey}@${texSize}`;
+      const biome = lighting.biome || 'wasteland';
+      const texSize = resolveSurfaceSize(gl, { texSize: callOpts?.texSize ?? defaultTexSize ?? undefined });
+      const key = `${biome}@${texSize}`;
       const hit = map.get(key);
+      if (active?.preview && active !== hit) {
+        // Never retain a second, partially baked chapter. Restart only if
+        // the player actually selects it again, including BFCache restore.
+        suspend();
+        map.delete(`${active.biome}@${active.texSize}`);
+        releaseMaterials(active);
+        active = null;
+      }
       if (hit) {
+        hits++;
+        active = hit;
         map.delete(key);
         map.set(key, hit);
+        requestDetail(hit);
         return hit;
       }
-      const genOpts = { texSize };
-      const road = generateRoadPBR(gl, lighting, genOpts);
-      const rampart = generateRampartPBR(gl, lighting, genOpts);
-      const facade = generateFacadeAtlas(gl, lighting, genOpts);
-      const entry = { biome: biomeKey, texSize, lighting, road, rampart, facade };
+      misses++;
+      const wanted = rgbaMipBytes(texSize,texSize,11) + (progressive ? rgbaMipBytes(PREVIEW_SIZE,PREVIEW_SIZE,11) : 0);
+      while (map.size && (map.size >= cap || residentBytes() + wanted > maxBytes)) {
+        const oldestKey = map.keys().next().value;
+        releaseMaterials(map.get(oldestKey));
+        map.delete(oldestKey);
+        evictions++;
+      }
+      const entry = { biome, texSize, lighting, preview: progressive };
+      if (progressive) {
+        const preview = previewMaterials(lighting);
+        for (const name of Object.keys(UPLOAD)) {
+          entry[name] = UPLOAD[name](gl, preview[name], PREVIEW_SIZE, biome);
+        }
+      } else {
+        const genOpts = { texSize };
+        entry.road = generateRoadPBR(gl, lighting, genOpts);
+        entry.rampart = generateRampartPBR(gl, lighting, genOpts);
+        entry.facade = generateFacadeAtlas(gl, lighting, genOpts);
+      }
       map.set(key, entry);
-      evictIfNeeded();
+      active = entry;
+      peakBytes = Math.max(peakBytes, residentBytes());
+      requestDetail(entry);
       return entry;
+    },
+    suspend,
+    beginFrame() { drawn = revision; },
+    get revision() { return revision; },
+    needsRedraw() { return !disposed && (drawn !== revision || Boolean(active?.preview && !job)); },
+    stats() {
+      return { count: map.size, hits, misses, evictions, bytes: residentBytes(), peakBytes, maxBytes,
+        mode, fallback, revision, lastBakeMs, pending: !!job, size: active?.road?.size || 0,
+        target: active?.texSize || 0, biome: active?.biome || null };
     },
     setTexSize(sz) {
       defaultTexSize = Number.isFinite(sz) ? sz : null;
     },
     clear() {
-      for (const entry of map.values()) {
-        entry.road?.dispose?.();
-        entry.rampart?.dispose?.();
-        entry.facade?.dispose?.();
-      }
+      suspend();
+      for (const entry of map.values()) releaseMaterials(entry);
       map.clear();
+      active = null;
+      revision++;
     },
     dispose() {
       if (disposed) return;
@@ -3598,7 +3784,7 @@ export class ActorAtlasCache {
     const glCaps = this.gl ? getGLCaps(this.gl) : null;
     const budget = (glCaps?.isSoftwareRenderer ? 32 : 48) * 1024 * 1024;
     this.maxBytes = Number.isSafeInteger(opts.maxBytes) && opts.maxBytes > 0 ? opts.maxBytes : budget;
-    this._bytes = this._peakBytes = 0;
+    this._bytes = this._peakBytes = this._scratchBytes = 0;
     this._frameActive = false;
     this.enemySizePx = opts.enemySizePx || 128;
     this.bossSizePx = opts.bossSizePx || 256;
@@ -3625,7 +3811,7 @@ export class ActorAtlasCache {
       bytes: this._bytes,
       peakBytes: this._peakBytes,
       maxBytes: this.maxBytes,
-      scratchBytes: Array.from(this._surfaces.values()).reduce((n, s) => n + 4 * s.width * s.height, 0),
+      scratchBytes: this._scratchBytes,
       hits: this._hits,
       misses: this._misses,
       evictions: this._evictions,
@@ -3637,7 +3823,10 @@ export class ActorAtlasCache {
     let surf = this._surfaces.get(k);
     if (surf) return surf;
     surf = createOffscreenCanvas2D(pxSize, pxSize);
-    if (surf) this._surfaces.set(k, surf);
+    if (surf) {
+      this._surfaces.set(k, surf);
+      this._scratchBytes += 4 * surf.width * surf.height;
+    }
     return surf;
   }
 
@@ -4248,6 +4437,7 @@ export class ActorAtlasCache {
     this._disposed = true;
     this.clear();
     this._surfaces.clear();
+    this._scratchBytes = 0;
     this.gl = null;
   }
 }

@@ -219,6 +219,14 @@ SETUP = r"""async ({backend, seed, stage, size, portrait, sampled}) => {
   const t = performance.now();
   while (getGatlingBattleSprites().rev<2 && performance.now()-t<2000) await new Promise(requestAnimationFrame);
   setScene('empty'); draw();
+  if (r.getStats?.().biomes?.pending) {
+    const start = performance.now();
+    while (r.getStats().biomes.pending && performance.now() - start < 20000) {
+      await new Promise(requestAnimationFrame);
+    }
+    if (r.getStats().biomes.pending) throw Error('Chapter bake did not complete');
+    draw();
+  }
   return {backend,seed,stage,dim:[cv.width,cv.height],stats:r.getStats?.()};
 }"""
 

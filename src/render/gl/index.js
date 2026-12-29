@@ -984,7 +984,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
   const initQuality = getDynamicQuality(canvas, glBundle.caps);
   let lastTexSize = initQuality.texSize;
 
-  let biomePbrCache = createBiomePBRCache(gl, 4, { texSize: initQuality.texSize });
+  let biomePbrCache = createBiomePBRCache(gl, 4, { progressive: true, texSize: initQuality.texSize });
   let actorAtlasCache = createActorAtlasCache(gl, { maxEntries: 240 });
   let world3d = createWorld3D(gl, biomePbrCache, CAMERA_3D);
   let actors3d = createActors3D(gl, actorAtlasCache, CAMERA_3D);
@@ -1334,21 +1334,25 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     });
   }
 
-  // Handle WebGL context restore cleanly!
-  glBundle.onContextRestored(() => {
+  // A restored context rejects all old texture and VAO handles. Release our
+  // references while the original context is lost and cancel material jobs
+  // before any more pixel buffers can arrive.
+  glBundle.onContextLost(() => {
     if (disposed) return;
-    biomePbrCache?.clear();
-    actorAtlasCache?.clear();
+    biomePbrCache?.dispose();
+    actorAtlasCache?.dispose();
     world3d?.dispose();
     actors3d?.dispose();
     vfx3d?.dispose();
     postprocess?.dispose();
     environment?.dispose();
     environment = null;
-
+  });
+  glBundle.onContextRestored(() => {
+    if (disposed) return;
     const q = getDynamicQuality(canvas, glBundle.caps);
     lastTexSize = q.texSize;
-    biomePbrCache = createBiomePBRCache(gl, 4, { texSize: q.texSize });
+    biomePbrCache = createBiomePBRCache(gl, 4, { progressive: true, texSize: q.texSize });
     actorAtlasCache = createActorAtlasCache(gl, { maxEntries: 240 });
     world3d = createWorld3D(gl, biomePbrCache, CAMERA_3D);
     actors3d = createActors3D(gl, actorAtlasCache, CAMERA_3D);
@@ -2337,6 +2341,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     }
 
     // 3. BEGIN LINEAR HDR 3D SCENE PASS
+    biomePbrCache.beginFrame();
     postprocess.beginScene([0.008, 0.012, 0.026, 1.0]);
 
     let draws = 0;
@@ -2348,7 +2353,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       texSize: dynQ.texSize, qualityTier: dynQ.tier, menuMode: rigPose.mode,
     });
     if (cachedView && environment) {
-      const key = [rigPose.mode, state.biome, lighting.neonPrimary, bossActive, !!rangePosRad, rangePosRad?.join(),
+      const key = [rigPose.mode, lighting.biome, biomePbrCache.revision, dynQ.texSize, lighting.neonPrimary, bossActive, !!rangePosRad, rangePosRad?.join(),
         state.metaStats?.wallSkills?.includes('fire_moat'), reduced].join('|');
       draws += environment.render(postprocess.sceneTarget, key, () =>
         drawBackdrop(collectDynamicLights(null, 0, {lighting, maxLights:10})));
@@ -2545,6 +2550,7 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
       actors: statActors,
       skeletons: actors3d?.getRigStats?.() || null,
       atlas: actorAtlasCache?.stats() || null,
+      biomes: biomePbrCache?.stats() || null,
       hardwareActors: actors3d ? actors3d.getHardwareCounts() : null,
       qualityTier: statQuality?.tier || 'high',
       maxLights: statQuality?.maxLights || 32,
@@ -2630,6 +2636,8 @@ export function createWebGL2BattleRenderer(canvas, hudOverlayCanvas = null) {
     skipBossIntro,
     resize,
     isReady,
+    needsRedraw: () => biomePbrCache?.needsRedraw() || false,
+    suspend: () => biomePbrCache?.suspend(),
     getStats,
     dispose,
     destroy: dispose,
