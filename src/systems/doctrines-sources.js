@@ -3,6 +3,7 @@
 // resources, changes the selected route or records a target in the save.
 import { RARITIES, STAGES_PER_CHAPTER, TOTAL_STAGES } from '../shared.js';
 import { GEM_AFFIXES, RARITY_INDEX, getGemAffixValue, getGemBucketForAffix } from '../data/meta-catalog.js';
+import { preferWashSpare, washKeep } from './doctrines-wash.js';
 import { TARGET_WASH_ROUTES } from '../data/doctrines.js';
 import {
   DOCTRINES, DOCTRINE_IDS, FRONTIER_START, getDoctrineGoal, getDoctrineRewardPreview, readDoctrines,
@@ -103,6 +104,7 @@ function trialSources(profile, view, dossier, prefer, preview) {
       const row = {
         routeId, stage, condition, requiredClears, unlockAfter: stage, unlocked: offer.unlocked,
         gemRarity: 'supreme', affixId: view.affixId, baseAffixId: offer.affixId,
+        freeSlots: offer.freeSlots, full: offer.full, convertedCoins: offer.convertedCoins,
         medalAffixId: offer.medalAffixId, withMedalAffixId: offer.withMedalAffixId,
         ...(condition === 'win' ? {} : getDoctrineGoal(routeId, stage)),
       };
@@ -121,7 +123,7 @@ export function workshopAccess(dossier, highest, routeId, frontier) {
   return { earned, required, unlocked: earned >= required || (!frontier && highest >= FRONTIER_START - 1) };
 }
 
-function workshop(profile, view, dossier, getOptions, equipped) {
+function workshop(profile, view, dossier, getOptions, equipped, keep) {
   const { affixId, minRarity, bucket, highestUnlocked } = view;
   const routeId = DOCTRINE_IDS.find((id) => TARGET_WASH_ROUTES[id].regular.includes(affixId)
     || TARGET_WASH_ROUTES[id].frontier.includes(affixId));
@@ -130,12 +132,12 @@ function workshop(profile, view, dossier, getOptions, equipped) {
   const stages = new Set(dossier.routes[routeId].stages);
   const { earned, required, unlocked } = workshopAccess(dossier, profile.campaign.highestCleared, routeId, frontier);
   const floor = RARITIES[Math.max(RARITY_INDEX.epic, RARITY_INDEX[minRarity])];
-  const eligible = profile.gems.bag.filter((g) => g.affixId !== affixId && !g.locked && !g.pendingWash
+  const eligible = profile.gems.bag.filter((g) => g.affixId !== affixId && !g.locked && !g.pendingWash && !keep.has(g.id)
     && getGemBucketForAffix(g.affixId) === bucket && RARITY_INDEX[g.rarity] >= RARITY_INDEX[floor]
     && getGemAffixValue(affixId, g.rarity) !== null && !equipped(profile, g.id));
   // Prefer the cheapest suitable spare. Direct the user to the workshop
   // for its standard confirmation. This query is never a spending action.
-  eligible.sort((a, b) => RARITY_INDEX[a.rarity] - RARITY_INDEX[b.rarity]);
+  if (eligible.length > 1) eligible.sort(preferWashSpare(profile.gems.bag));
   const options = eligible.length ? getOptions(profile, eligible[0].id).options : [];
   const offer = options.find((row) => row.affixId === affixId) ?? null;
   let nextStage = null;
@@ -162,6 +164,8 @@ export function createRewardSources({ previewTrial, getWashOptions, equipped, ge
     if (!dossier) return fail('invalidProfile');
     const affixId = options?.affixId;
     if (typeof affixId !== 'string' || !Object.hasOwn(GEM_AFFIXES, affixId)) return fail('invalidAffix');
+    const keep = washKeep(profile.gems.bag, options);
+    if (!keep) return fail('invalidKeepIds');
     const desired = options.minRarity === undefined ? RARITIES[0] : options.minRarity;
     if (!RARITIES.includes(desired)) return fail('invalidRarity');
     const minRarity = RARITIES.find((r) => RARITY_INDEX[r] >= RARITY_INDEX[desired]
@@ -179,7 +183,7 @@ export function createRewardSources({ previewTrial, getWashOptions, equipped, ge
     return {
       ...view, ...medalSources(view, dossier, prefer),
       ...trialSources(profile, view, dossier, prefer, previewTrial),
-      wash: workshop(profile, view, dossier, getWashOptions, equipped),
+      wash: workshop(profile, view, dossier, getWashOptions, equipped, keep),
     };
   };
 }

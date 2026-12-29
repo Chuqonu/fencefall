@@ -23,6 +23,7 @@ import { getFrontierTrial, isFrontierTrialUnlocked } from '../data/frontier.js';
 import { activeGearAffixes, validImprintedPart } from './doctrines-imprint.js';
 import { createGemFit } from './doctrines-gems.js';
 import { createGearPlanner } from './doctrines-safe-fit.js';
+import { countWashCopies, randomWashPreview, washKeep } from './doctrines-wash.js';
 import { createRewardSources, workshopAccess } from './doctrines-sources.js';
 import { accruePatrol } from './doctrines-patrol.js';
 import { appendPaidId, hasPaidId } from './doctrines-history.js';
@@ -1251,85 +1252,49 @@ export function autoSynthesizeAllGems(profile, options = {}) {
   return synthesizeGems(profile, { all: true, bucket: options.bucket, rng: options.rng });
 }
 
-export function washGem(profile, gemId, options = {}) {
-  if (!isPlainObject(profile)) return fail('invalidProfile');
-  ensureProfileMeta(profile);
-  const gem = profile.gems.bag.find((g) => g && g.id === gemId);
-  if (!gem) return fail('gemNotFound');
-  if (gem.pendingWash) return fail('pendingWash');
-  if (gem.locked) return fail('gemLocked');
-  const rIdx = RARITY_INDEX[gem.rarity] ?? 0;
-  if (rIdx < RARITY_INDEX.epic) return fail('rarityTooLow');
-  const cost = getGemWashCost(gem.rarity);
-  if ((profile.currencies.washSolvent || 0) < cost) return fail('insufficientWashSolvent');
-
-  const blockedAffixes = new Set([gem.affixId]);
-  const legLoc = findLegacyGemSocket(profile, gem.id);
-  if (legLoc) {
-    const byId = new Map(profile.gems.bag.map((g) => [g.id, g]));
-    for (let i = 0; i < GEM_SOCKETS_PER_SLOT; i += 1) {
-      if (i === legLoc.socketIdx) continue;
-      const other = byId.get(profile.gems.sockets[legLoc.slot][i]);
-      if (other) blockedAffixes.add(other.affixId);
-    }
-  }
-
-  const bucket = getGemBucketForAffix(gem.affixId);
-  let pool = getEligibleGemAffixesByBucket(bucket, gem.rarity).filter((a) => !blockedAffixes.has(a.id));
-  if (legLoc) {
-    // A legacy slot and every preset referencing this gem must stay valid.
-    pool = pool.filter((a) => a.eligibleSlots.includes(legLoc.slot));
-  }
-  if (!pool.length) return fail('noAlternativeAffix');
-
-  spendCurrency(profile, 'washSolvent', cost);
-  const nextRng = makeRng(profile, options.rng);
-  const picked = weightedPick(pool, (a) => a.weight ?? 1, nextRng);
-  const oldAffixId = gem.affixId;
-  const oldValue = gem.value;
-  const candidateValue = getGemAffixValue(picked.id, gem.rarity);
-  if (options.previewOnly === true) {
-    gem.pendingWash = { affixId: picked.id, value: candidateValue };
-    return {
-      ok: true,
-      preview: true,
-      gemId: gem.id,
-      oldAffixId,
-      oldValue,
-      newAffixId: picked.id,
-      newValue: candidateValue,
-      cost,
-    };
-  }
-  delete gem.pendingWash;
-  gem.affixId = picked.id;
-  gem.bucket = getGemBucketForAffix(picked.id);
-  if (!picked.eligibleSlots.includes(gem.slot)) {
-    gem.slot = picked.eligibleSlots[0] || gem.slot;
-  }
-  gem.value = candidateValue;
-  return {
-    ok: true,
-    gemId: gem.id,
-    oldAffixId,
-    newAffixId: gem.affixId,
-    newValue: gem.value,
-    cost,
-  };
+export function getGemWashPreview(profile, gemId, options = {}) {
+  return randomWashPreview(profile, gemId, options, findLegacyGemSocket, MAX_CURRENCY_AMOUNT);
 }
 
-export function resolveGemWash(profile, gemId, accept = true) {
-  if (!isPlainObject(profile)) return fail('invalidProfile');
-  ensureProfileMeta(profile);
+export function washGem(profile, gemId, options = {}) {
+  const quote = getGemWashPreview(profile, gemId, options);
+  if (!quote.ok || !quote.affordable) return fail(quote.reason);
+  if (options.expected !== undefined && !sameQuote(options.expected, quote)) return fail('staleWash');
+  const gem = profile.gems.bag.find(g => g.id === gemId);
+  const { cost, oldAffixId, oldValue } = quote;
+  if (!spendCurrency(profile, 'washSolvent', cost)) return fail('insufficientWashSolvent');
+  const picked = weightedPick(quote.options, a => a.weight, makeRng(profile, options.rng));
+  const newAffixId = picked.affixId, newValue = picked.value;
+  if (options.previewOnly === true) {
+    gem.pendingWash = { affixId: newAffixId, value: newValue };
+    return { ok: true, preview: true, gemId, oldAffixId, oldValue, newAffixId, newValue, cost };
+  }
+  gem.affixId = newAffixId;
+  gem.bucket = quote.bucket;
+  const slots = GEM_AFFIXES[newAffixId].eligibleSlots;
+  if (!slots.includes(gem.slot)) gem.slot = slots[0] || gem.slot;
+  gem.value = newValue;
+  return { ok: true, gemId, oldAffixId, newAffixId, newValue, cost };
+}
+
+export function resolveGemWash(profile, gemId, accept = true, options = {}) {
+  if (!Array.isArray(profile?.gems?.bag)) return fail('invalidProfile');
+  if (typeof accept !== 'boolean') return fail('staleWash');
   const gem = profile.gems.bag.find((g) => g && g.id === gemId);
   if (!gem) return fail('gemNotFound');
   if (!isPlainObject(gem.pendingWash)) return fail('noPendingWash');
   const oldAffixId = gem.affixId;
   const { affixId: nextAffixId, value: nextValue } = gem.pendingWash;
+  if (options?.expected !== undefined && !sameQuote(options.expected, gem.pendingWash)) return fail('staleWash');
   if (accept) {
+    if (gem.locked) return fail('gemLocked');
+    const keep = washKeep(profile.gems.bag, options);
+    if (!keep) return fail('invalidKeepIds');
+    if (keep.has(gemId)) return fail('gemProtected');
     // A legacy socket can change after the paid preview, including on a
     // different device. Preserve the pending choice if it no longer fits.
-    if (!Object.hasOwn(GEM_AFFIXES, nextAffixId) || getGemAffixValue(nextAffixId, gem.rarity) == null
+    if (nextAffixId === oldAffixId || !Object.hasOwn(GEM_AFFIXES, nextAffixId)
+      || getGemAffixValue(nextAffixId, gem.rarity) == null
       || getGemBucketForAffix(nextAffixId) !== getGemBucketForAffix(oldAffixId)) return fail('noAlternativeAffix');
     const location = findLegacyGemSocket(profile, gemId);
     if (location) {
@@ -1363,7 +1328,7 @@ const WASH_COINS = { epic: 1500, legendary: 4500, mythic: 15000, supreme: 45000 
 
 // A quote never changes a gem, a page, a wallet, a lock or the RNG state.
 // The full list also explains how to unlock recipes on inactive routes.
-export function getTargetWashOptions(profile, gemId) {
+export function getTargetWashOptions(profile, gemId, settings = {}) {
   const reject = (reason) => ({ ok: false, reason, options: [] });
   if (!Array.isArray(profile?.gems?.bag) || !isPlainObject(profile.currencies)) return reject('invalidProfile');
   const gem = profile.gems.bag.find((g) => g?.id === gemId);
@@ -1371,6 +1336,9 @@ export function getTargetWashOptions(profile, gemId) {
   if (!Object.hasOwn(WASH_COINS, gem.rarity)) return reject('rarityTooLow');
   if (gem.locked) return reject('gemLocked');
   if (gem.pendingWash) return reject('pendingWash');
+  const keep = washKeep(profile.gems.bag, settings);
+  if (!keep) return reject('invalidKeepIds');
+  if (keep.has(gemId)) return reject('gemProtected');
   if (isGemEquippedAnyPage(profile, gemId)) return reject('gemEquipped');
   const highest = profile.campaign?.highestCleared;
   if (!Number.isInteger(highest) || highest < 0 || highest > TOTAL_STAGES) return reject('invalidProfile');
@@ -1378,6 +1346,7 @@ export function getTargetWashOptions(profile, gemId) {
   if (!dossier || !Object.hasOwn(GEM_AFFIXES, gem.affixId)) return reject('invalidProfile');
   const bucket = getGemBucketForAffix(gem.affixId);
   const unit = getGemWashCost(gem.rarity);
+  const copies = countWashCopies(profile.gems.bag)(gem);
   const options = [];
   for (const routeId of DOCTRINE_IDS) {
     const { material, missing, regular, frontier: rare } = TARGET_WASH_ROUTES[routeId];
@@ -1398,7 +1367,7 @@ export function getTargetWashOptions(profile, gemId) {
         if (value === null) continue;
         options.push({
           gemId, rarity: gem.rarity, bucket, oldAffixId: gem.affixId, oldValue: gem.value,
-          affixId, value, routeId, frontier, earned, required, unlocked,
+          affixId, value, routeId, frontier, earned, required, unlocked, ...copies,
           cost: { ...cost }, affordable: !resource, reason: unlocked ? resource : 'doctrineLocked',
         });
       }
@@ -1411,12 +1380,15 @@ export function getTargetWashOptions(profile, gemId) {
 export function applyTargetWash(profile, request) {
   if (!isPlainObject(request) || !isPlainObject(request.expected)) return fail('staleWash');
   const { gemId, affixId, expected } = request;
-  const offer = getTargetWashOptions(profile, gemId);
+  const offer = getTargetWashOptions(profile, gemId, request);
   if (!offer.ok) return fail(offer.reason);
   const quote = offer.options.find((option) => option.affixId === affixId);
   if (!quote) return fail('staleWash');
   if (!quote.unlocked || !quote.affordable) return fail(quote.reason);
-  const fields = ['gemId', 'rarity', 'bucket', 'oldAffixId', 'oldValue', 'affixId', 'value', 'routeId', 'frontier'];
+  const fields = [
+    'gemId', 'rarity', 'bucket', 'oldAffixId', 'oldValue', 'affixId', 'value', 'routeId', 'frontier',
+    'ownedAtTier', 'remainingAtTier', 'pendingAtTier', 'lastCopy', 'stableSameTier',
+  ];
   if (!expected.unlocked || !expected.affordable || fields.some((field) => expected[field] !== quote[field])
       || Object.keys(quote.cost).some((key) => expected.cost?.[key] !== quote.cost[key])) return fail('staleWash');
   const gem = profile.gems.bag.find((g) => g.id === gemId);
@@ -2372,7 +2344,7 @@ export function getTrialRewardPreview(profile, stage) {
   const room = Math.max(0, MAX_CURRENCY_AMOUNT - (profile?.currencies?.coins || 0));
   const claimed = Boolean(profile?.campaign?.frontierTrials?.includes(stage));
   return {
-    stage, unlocked: isFrontierTrialUnlocked(profile, stage), claimed,
+    stage, routeId: DOCTRINE_IDS.includes(route) ? route : null, unlocked: isFrontierTrialUnlocked(profile, stage), claimed,
     rarity: 'supreme',
     affixId: trialAffix(stage, route, null),
     withMedalAffixId: trialAffix(stage, route, medalAffixId),

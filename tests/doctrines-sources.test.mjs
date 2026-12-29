@@ -231,7 +231,7 @@ test('a full bag is flagged without changing prize forecasts or suggesting equip
   assert.equal(q.wash.offer.gemId, spare.id);
   assert.equal(q.wash.offer.reason, 'doctrineLocked');
   assert.ok(RARITY_INDEX[q.minRarity] >= RARITY_INDEX.mythic);
-  assert.deepEqual(q.trialUnlock, empty.trialUnlock);
+  assert.deepEqual(q.trialUnlock, { ...empty.trialUnlock, freeSlots: 0, full: true, convertedCoins: 350 });
   assert.deepEqual(p, before);
 });
 

@@ -371,7 +371,7 @@ test('trial forecast is pure, handles a same-affix medal and reserves the final 
   const before = structuredClone(p);
   const preview = getTrialRewardPreview(p, 250);
   assert.deepEqual(preview, {
-    stage: 250, unlocked: true, claimed: false, rarity: 'supreme',
+    stage: 250, routeId: 'guard', unlocked: true, claimed: false, rarity: 'supreme',
     affixId: 'skill_cdr', withMedalAffixId: 'wall_immunity', medalAffixId: 'skill_cdr',
     freeSlots: GEM_BAG_LIMIT, full: false, convertedCoins: 0,
   });
